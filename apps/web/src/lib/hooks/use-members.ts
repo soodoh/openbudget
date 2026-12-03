@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	type QueryClient,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import type {
 	AddMemberInput,
 	BudgetMemberDto,
@@ -6,63 +11,112 @@ import type {
 } from "../contracts/planning";
 import { queryKeys } from "../contracts/query-keys";
 
+export class BudgetMemberRequestError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+		this.name = "BudgetMemberRequestError";
+	}
+}
+
+async function requestMembers<T>(
+	path: string,
+	fallback: string,
+	options?: RequestInit,
+): Promise<T> {
+	const res = await fetch(path, options);
+	if (!res.ok) {
+		const body = (await res.json().catch(() => null)) as {
+			error?: unknown;
+		} | null;
+		throw new BudgetMemberRequestError(
+			typeof body?.error === "string" ? body.error : fallback,
+			res.status,
+		);
+	}
+	return res.json() as Promise<T>;
+}
+
+function membersUrl(budgetId: string, memberId?: string) {
+	const path = `/api/budgets/${encodeURIComponent(budgetId)}/members`;
+	return memberId === undefined
+		? path
+		: `${path}/${encodeURIComponent(memberId)}`;
+}
+
+function invalidateMembership(queryClient: QueryClient, budgetId: string) {
+	return Promise.all([
+		queryClient.invalidateQueries({ queryKey: queryKeys.members(budgetId) }),
+		queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+	]);
+}
+
 export function useMembers(budgetId: string) {
 	return useQuery({
 		queryKey: queryKeys.members(budgetId),
-		queryFn: async () => {
-			const res = await fetch(`/api/budgets/${budgetId}/members`);
-			if (!res.ok) throw new Error("Failed to fetch budget members");
-			return res.json() as Promise<BudgetMemberDto[]>;
-		},
+		queryFn: () =>
+			requestMembers<BudgetMemberDto[]>(
+				membersUrl(budgetId),
+				"Failed to fetch budget members",
+			),
 	});
 }
 
 export function useAddMember(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: AddMemberInput) => {
-			const res = await fetch(`/api/budgets/${budgetId}/members`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(input),
-			});
-			if (!res.ok) throw new Error("Failed to add budget member");
-			return res.json() as Promise<BudgetMemberDto>;
-		},
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: queryKeys.members(budgetId) }),
+		mutationFn: (input: AddMemberInput) =>
+			requestMembers<BudgetMemberDto>(
+				membersUrl(budgetId),
+				"Failed to add budget member",
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			),
+		onSuccess: () => invalidateMembership(queryClient, budgetId),
 	});
 }
 
 export function useUpdateMemberRole(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({
+		mutationFn: ({
 			memberId,
 			role,
-		}: UpdateMemberRoleInput & { memberId: string }) => {
-			const res = await fetch(`/api/budgets/${budgetId}/members/${memberId}`, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ role }),
-			});
-			if (!res.ok) throw new Error("Failed to update budget member role");
-		},
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: queryKeys.members(budgetId) }),
+		}: UpdateMemberRoleInput & { memberId: string }) =>
+			requestMembers<{ ok: true }>(
+				membersUrl(budgetId, memberId),
+				"Failed to update budget member role",
+				{
+					method: "PATCH",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ role }),
+				},
+			),
+		onSuccess: () => invalidateMembership(queryClient, budgetId),
 	});
 }
 
-export function useRemoveMember(budgetId: string) {
+export function useRemoveMember(
+	budgetId: string,
+	onSelfRemoved: () => Promise<void>,
+) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (memberId: string) => {
-			const res = await fetch(`/api/budgets/${budgetId}/members/${memberId}`, {
-				method: "DELETE",
-			});
-			if (!res.ok) throw new Error("Failed to remove budget member");
+		mutationFn: ({ memberId }: { memberId: string; isSelf: boolean }) =>
+			requestMembers<{ ok: true }>(
+				membersUrl(budgetId, memberId),
+				"Failed to remove budget member",
+				{ method: "DELETE" },
+			),
+		onSuccess: async (_, { isSelf }) => {
+			// Leave settings before the refreshed budget list drops this budget.
+			if (isSelf) await onSelfRemoved();
+			await invalidateMembership(queryClient, budgetId);
 		},
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: queryKeys.members(budgetId) }),
 	});
 }

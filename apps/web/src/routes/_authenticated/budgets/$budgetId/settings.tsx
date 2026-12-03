@@ -1,15 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { BudgetSettings } from "@/components/settings/budget-settings";
 
 export const Route = createFileRoute(
 	"/_authenticated/budgets/$budgetId/settings",
-)({
-	component: BudgetSettingsPage,
-});
+)({ component: BudgetSettingsPage });
 
 function BudgetSettingsPage(): React.ReactElement {
+	const { budgetId } = Route.useParams();
+	const { session } = Route.useRouteContext();
 	return (
-		<div className="p-4">
-			<h2 className="text-xl font-semibold">Budget Settings</h2>
-		</div>
+		<BudgetSettings
+			key={budgetId}
+			budgetId={budgetId}
+			signedInEmail={session.user.email}
+		/>
 	);
 }

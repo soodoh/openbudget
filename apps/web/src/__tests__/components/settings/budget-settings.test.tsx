@@ -1,0 +1,425 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	Outlet,
+	RouterProvider,
+	useParams,
+} from "@tanstack/react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { BudgetSettings } from "@/components/settings/budget-settings";
+import type { BudgetSummary } from "@/lib/contracts/budget";
+import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetMemberDto } from "@/lib/contracts/planning";
+import { useBudgets } from "@/lib/hooks/use-budgets";
+
+const original: BudgetSummary = {
+	id: "original",
+	name: "Household",
+	currency: "USD",
+	role: "owner",
+};
+const owner: BudgetMemberDto = {
+	id: "o",
+	budgetId: original.id,
+	userId: "user-o",
+	name: "Casey",
+	email: "casey@example.com",
+	role: "owner",
+};
+const memberUrl = "/api/budgets/original/members";
+
+async function renderSettings() {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={client}>
+				<Outlet />
+			</QueryClientProvider>
+		),
+	});
+	const budget = createRoute({
+		getParentRoute: () => root,
+		path: "budgets/$budgetId",
+	});
+	const settings = createRoute({
+		getParentRoute: () => budget,
+		path: "settings",
+		component: () => (
+			<BudgetSettings
+				budgetId={useParams({ strict: false }).budgetId ?? ""}
+				signedInEmail={owner.email}
+			/>
+		),
+	});
+	const router = createRouter({
+		routeTree: root.addChildren([
+			createRoute({
+				getParentRoute: () => root,
+				path: "/",
+				component: () => {
+					const { data: budgets } = useBudgets();
+					return (
+						<>
+							<h1>All Budgets</h1>
+							{budgets?.map(({ id, name }) => (
+								<p key={id}>{name}</p>
+							))}
+						</>
+					);
+				},
+			}),
+			budget.addChildren([
+				createRoute({
+					getParentRoute: () => budget,
+					path: "/",
+					component: () => <h1>Plan</h1>,
+				}),
+				settings,
+			]),
+		]),
+		history: createMemoryHistory({
+			initialEntries: ["/budgets/original/settings"],
+		}),
+	});
+	await render(<RouterProvider router={router} />);
+	return { router, client };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("requests a fresh copy without changing the original and opens the new budget", async () => {
+	const fresh: BudgetSummary = {
+		id: "fresh",
+		name: "A Fresh Budget",
+		currency: "USD",
+		role: "owner",
+	};
+	const budgets = [original];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			mutations(url, init?.method, JSON.parse(String(init?.body)));
+			if (
+				url !== "/api/budgets/original/fresh-start" ||
+				init?.method !== "POST"
+			)
+				throw new Error(`Unexpected request ${url}`);
+			budgets.push(fresh);
+			return Response.json(fresh, { status: 201 });
+		}),
+	);
+	const { client, router } = await renderSettings();
+	await expect
+		.element(page.getByText(/Your original budget stays untouched/))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("New Budget Name").fill(fresh.name);
+	await dialog.getByLabelText("Start Month").fill("2026-06");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith(
+		"/api/budgets/original/fresh-start",
+		"POST",
+		{ name: fresh.name, month: "2026-06" },
+	);
+	expect(router.state.location.pathname).toBe("/budgets/fresh");
+	expect(client.getQueryData(["budgets"])).toEqual([original, fresh]);
+});
+
+it("lets owners add, change and remove members and preserves server feedback", async () => {
+	const sam: BudgetMemberDto = {
+		...owner,
+		id: "s",
+		userId: "user-s",
+		name: "Sam",
+		email: "sam@example.com",
+		role: "editor",
+	};
+	let members = [owner];
+	const memberMutations = vi.fn();
+	const fetchMembers = vi.fn(async (url: string, init?: RequestInit) => {
+		if (!init?.method && url === "/api/budgets")
+			return Response.json([original]);
+		if (!init?.method && url === memberUrl) return Response.json(members);
+		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+		memberMutations(url, init?.method, body);
+		if (url === memberUrl && init?.method === "POST") {
+			if (body.email !== sam.email)
+				return Response.json({ error: "User not found" }, { status: 404 });
+			members = [owner, { ...sam, role: body.role }];
+			return Response.json(members[1], { status: 201 });
+		}
+		if (url === `${memberUrl}/o`)
+			return Response.json(
+				{
+					error:
+						init?.method === "DELETE"
+							? "Cannot remove the last owner"
+							: "Cannot demote the last owner",
+				},
+				{ status: 409 },
+			);
+		if (url === `${memberUrl}/s` && init?.method === "PATCH") {
+			members = [owner, { ...sam, role: body.role }];
+			return Response.json({ ok: true });
+		}
+		if (url === `${memberUrl}/s` && init?.method === "DELETE") {
+			members = [owner];
+			return Response.json({ ok: true });
+		}
+		throw new Error(`Unexpected request ${url}`);
+	});
+	vi.stubGlobal("fetch", fetchMembers);
+	await renderSettings();
+	const caseyRole = page.getByRole("combobox", { name: /Role for Casey/ });
+	const removeCasey = page.getByRole("button", { name: /Remove Casey/ });
+	await removeCasey.click();
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Cannot remove the last owner");
+	await caseyRole.click();
+	await page.getByRole("option", { name: "Viewer" }).click();
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Cannot demote the last owner");
+	await expect.element(caseyRole).toMatchTextContent(/Owner/);
+	const email = page.getByLabelText("Email address");
+	await email.fill("missing@example.com");
+	await page.getByRole("button", { name: "Add Member" }).click();
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("No registered user found with that email address.");
+	await email.fill(sam.email);
+	await page.getByRole("combobox", { name: "Role", exact: true }).click();
+	await page.getByRole("option", { name: "Editor" }).click();
+	await page.getByRole("button", { name: "Add Member" }).click();
+	const samRole = page.getByRole("combobox", { name: /Role for Sam/ });
+	await expect.element(samRole).toMatchTextContent(/Editor/);
+	await samRole.click();
+	await page.getByRole("option", { name: "Viewer" }).click();
+	await expect.element(samRole).toMatchTextContent(/Viewer/);
+	await page.getByRole("button", { name: /Remove Sam/ }).click();
+	await expect.element(page.getByText(sam.email)).not.toBeInTheDocument();
+	expect(memberMutations).toHaveBeenCalledWith(memberUrl, "POST", {
+		email: sam.email,
+		role: "editor",
+	});
+	expect(memberMutations).toHaveBeenCalledWith(`${memberUrl}/s`, "PATCH", {
+		role: "viewer",
+	});
+	expect(memberMutations).toHaveBeenCalledWith(
+		`${memberUrl}/s`,
+		"DELETE",
+		undefined,
+	);
+	expect(
+		fetchMembers.mock.calls.filter(([url]) => url === "/api/budgets"),
+	).toHaveLength(4);
+});
+
+it("returns to all budgets when one of two owners removes themselves", async () => {
+	const coOwner: BudgetMemberDto = {
+		...owner,
+		id: "co-owner",
+		userId: "user-co-owner",
+		name: "Sam",
+		email: "sam@example.com",
+	};
+	const refreshBudgets = Promise.withResolvers<void>();
+	let removed = false;
+	const fetchMembers = vi.fn((url: string, init?: RequestInit) => {
+		if (url === "/api/budgets") {
+			return removed
+				? refreshBudgets.promise.then(() => Response.json([]))
+				: Promise.resolve(Response.json([original]));
+		}
+		if (url === memberUrl) {
+			return Promise.resolve(
+				removed
+					? Response.json({ error: "Forbidden" }, { status: 403 })
+					: Response.json([owner, coOwner]),
+			);
+		}
+		if (url === `${memberUrl}/${owner.id}` && init?.method === "DELETE") {
+			removed = true;
+			return Promise.resolve(Response.json({ ok: true }));
+		}
+		throw new Error(`Unexpected request ${url}`);
+	});
+	vi.stubGlobal("fetch", fetchMembers);
+	const { router, client } = await renderSettings();
+	try {
+		await expect.element(page.getByText(coOwner.email)).toBeVisible();
+		await page.getByRole("button", { name: /Remove Casey/ }).click();
+		await expect
+			.element(page.getByRole("heading", { name: "All Budgets" }))
+			.toBeVisible();
+		expect(router.state.location.pathname).toBe("/");
+		expect(removed).toBe(true);
+	} finally {
+		refreshBudgets.resolve();
+	}
+	await expect.poll(() => client.getQueryData(["budgets"])).toEqual([]);
+});
+
+it.each(["viewer", "editor"] as const)(
+	"enforces %s role access and leaves the read-only member list visible",
+	async (role: BudgetRole) => {
+		let budget = { ...original, role };
+		const changes = vi.fn();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === "/api/budgets") return Response.json([budget]);
+				if (url === memberUrl) return Response.json([owner]);
+				if (url === "/api/budgets/original" && init?.method === "PATCH") {
+					const input = JSON.parse(String(init.body));
+					changes(input);
+					budget = { ...budget, ...input };
+					return Response.json(budget);
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+		await renderSettings();
+		await expect
+			.element(page.getByText("Only owners can manage sharing."))
+			.toBeVisible();
+		await expect.element(page.getByText(owner.email)).toBeVisible();
+		await expect
+			.element(
+				page.getByRole("button", {
+					name: /Fresh Start|Delete Budget|Add Member|Remove Casey/,
+				}),
+			)
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("combobox", { name: /Role for Casey/ }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: "Full Budget Snapshot (JSON)" }),
+			)
+			.toBeEnabled();
+		const name = page.getByLabelText("Budget Name");
+		const currency = page.getByRole("combobox", { name: "Currency" });
+		const save = page.getByRole("button", { name: "Save Changes" });
+		if (role === "viewer") {
+			await expect.element(name).toBeDisabled();
+			await expect.element(currency).toBeDisabled();
+			await expect.element(save).toBeDisabled();
+			expect(changes).not.toHaveBeenCalled();
+		} else {
+			await name.fill("Edited Household");
+			await currency.click();
+			await page.getByRole("option", { name: "EUR — Euro (€)" }).click();
+			await save.click();
+			await expect.element(page.getByText("Settings saved.")).toBeVisible();
+			expect(changes).toHaveBeenCalledExactlyOnceWith({
+				name: "Edited Household",
+				currency: "EUR",
+			});
+		}
+	},
+);
+
+it("requires the exact budget name before deleting and returns to the dashboard", async () => {
+	let budgets = [original];
+	const deleted = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/budgets") return Response.json(budgets);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url === "/api/budgets/original" && init?.method === "DELETE") {
+				deleted();
+				budgets = [];
+				return Response.json({ ok: true });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	const { router } = await renderSettings();
+	await page
+		.getByRole("button", { name: "Delete Budget", exact: true })
+		.click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("Budget Name").fill("household");
+	const confirm = dialog.getByRole("button", {
+		name: "Permanently Delete Budget",
+	});
+	await expect.element(confirm).toBeDisabled();
+	await dialog.getByLabelText("Budget Name").fill(original.name);
+	await confirm.click();
+	await expect
+		.element(page.getByRole("heading", { name: "All Budgets" }))
+		.toBeVisible();
+	expect(deleted).toHaveBeenCalledOnce();
+	expect(router.state.location.pathname).toBe("/");
+});
+
+it("downloads each export format with its server-provided filename", async () => {
+	const budget = { ...original, role: "viewer" };
+	const downloads = vi.fn();
+	const anchorClick = vi
+		.spyOn(HTMLAnchorElement.prototype, "click")
+		.mockImplementation(function (this: HTMLAnchorElement) {
+			downloads(this.download);
+		});
+	const exports = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			if (url === "/api/budgets") return Response.json([budget]);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url.startsWith("/api/budgets/original/exports?format=")) {
+				const format = url.split("=")[1];
+				exports(format);
+				return new Response("original budget data", {
+					headers: {
+						"Content-Disposition": `attachment; filename="openbudget.${format}"`,
+					},
+				});
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	try {
+		await renderSettings();
+		await page.getByRole("button", { name: "Transactions (CSV)" }).click();
+		await page
+			.getByRole("button", { name: "Budget Assignments (CSV)" })
+			.click();
+		await page
+			.getByRole("button", { name: "Full Budget Snapshot (JSON)" })
+			.click();
+		await expect
+			.poll(() => downloads.mock.calls.map(([filename]) => filename))
+			.toEqual([
+				"openbudget.csv",
+				"openbudget.assignments-csv",
+				"openbudget.json",
+			]);
+		expect(exports.mock.calls.map(([format]) => format)).toEqual([
+			"csv",
+			"assignments-csv",
+			"json",
+		]);
+	} finally {
+		anchorClick.mockRestore();
+	}
+});
