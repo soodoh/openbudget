@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,47 +7,52 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@/components/ui/popover";
-import { fromMinorUnits, toMinorUnits } from "@/lib/currency";
-import { useAssignMoney } from "@/lib/hooks/use-budget-grid";
+import { formatMinorForInput } from "@/lib/currency";
+import { evaluateMinorExpression } from "@/lib/math-expression";
 
 interface AssignPopoverProps {
 	categoryId: string;
-	budgetId: string;
-	month: string;
 	currency: string;
 	currentAssigned: number;
+	pending: boolean;
+	onAssign: (amount: number) => Promise<boolean>;
 }
 
 export function AssignPopover({
 	categoryId,
-	budgetId,
-	month,
 	currency,
 	currentAssigned,
+	pending,
+	onAssign,
 }: AssignPopoverProps) {
+	const inputId = useId();
 	const [open, setOpen] = useState(false);
-	const [value, setValue] = useState(
-		fromMinorUnits(currentAssigned, currency).toFixed(2),
-	);
-	const assignMoney = useAssignMoney(budgetId);
-
-	function handleSave() {
-		const amount = Number.parseFloat(value);
-		if (!Number.isNaN(amount)) {
-			assignMoney.mutate(
-				{ categoryId, month, amount: toMinorUnits(amount, currency) },
-				{ onSuccess: () => setOpen(false) },
-			);
-		}
+	const initialValue = formatMinorForInput(currentAssigned, currency);
+	const [draft, setDraft] = useState({
+		categoryId,
+		currentAssigned,
+		currency,
+		value: initialValue,
+	});
+	const value =
+		draft.categoryId === categoryId &&
+		draft.currentAssigned === currentAssigned &&
+		draft.currency === currency
+			? draft.value
+			: initialValue;
+	function setValue(value: string) {
+		setDraft({ categoryId, currentAssigned, currency, value });
 	}
-
-	function handleKeyDown(e: React.KeyboardEvent) {
-		if (e.key === "Enter") handleSave();
-		else if (e.key === "Escape") setOpen(false);
-	}
+	const amount = evaluateMinorExpression(value, currency);
 
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover
+			open={open}
+			onOpenChange={(next) => {
+				if (next) setValue(initialValue);
+				setOpen(next);
+			}}
+		>
 			<PopoverTrigger
 				render={
 					<Button variant="outline" size="sm">
@@ -56,34 +61,38 @@ export function AssignPopover({
 				}
 			/>
 			<PopoverContent side="bottom" align="start">
-				<div className="space-y-3">
+				<form
+					className="space-y-3"
+					onSubmit={async (event) => {
+						event.preventDefault();
+						if (amount !== null && !pending && (await onAssign(amount)))
+							setOpen(false);
+					}}
+				>
 					<div className="space-y-1.5">
-						<Label htmlFor="assign-amount">Amount ({currency})</Label>
+						<Label htmlFor={inputId}>Amount ({currency})</Label>
 						<Input
-							id="assign-amount"
-							type="number"
-							step="0.01"
-							min="0"
+							id={inputId}
 							value={value}
-							onChange={(e) => setValue(e.target.value)}
-							onKeyDown={handleKeyDown}
-							placeholder="0.00"
-							autoFocus
+							onChange={(event) => setValue(event.target.value)}
 						/>
 					</div>
 					<p className="text-xs text-muted-foreground">
-						Quick-assign options coming soon
+						{amount === null
+							? "Enter a valid amount or math expression."
+							: "Use a negative amount to unassign money."}
 					</p>
 					<div className="flex gap-2">
 						<Button
+							type="submit"
 							size="sm"
-							onClick={handleSave}
-							disabled={assignMoney.isPending}
+							disabled={pending || amount === null}
 							className="flex-1"
 						>
-							{assignMoney.isPending ? "Saving..." : "Save"}
+							{pending ? "Saving…" : "Save"}
 						</Button>
 						<Button
+							type="button"
 							size="sm"
 							variant="outline"
 							onClick={() => setOpen(false)}
@@ -92,7 +101,7 @@ export function AssignPopover({
 							Cancel
 						</Button>
 					</div>
-				</div>
+				</form>
 			</PopoverContent>
 		</Popover>
 	);

@@ -1,21 +1,29 @@
+import { cn } from "@/lib/utils";
+
+export const gridColumns =
+	"grid grid-cols-[minmax(112px,1fr)_repeat(3,minmax(108px,128px))] gap-2";
+
 export function GridHeader() {
 	return (
 		<div
-			className="grid items-center gap-2 px-4 py-2"
-			style={{ gridTemplateColumns: "1fr 90px 90px 90px" }}
+			className={cn(
+				gridColumns,
+				"sticky top-0 z-10 items-center border-b bg-background px-[9px] py-2",
+			)}
 		>
-			<span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Category
-			</span>
-			<span className="text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Assigned
-			</span>
-			<span className="text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Activity
-			</span>
-			<span className="text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Available
-			</span>
+			{["Category", "Assigned", "Activity", "Available"].map(
+				(column, index) => (
+					<span
+						key={column}
+						className={cn(
+							"text-xs font-medium uppercase tracking-wide text-muted-foreground",
+							index > 0 && "text-right",
+						)}
+					>
+						{column}
+					</span>
+				),
+			)}
 		</div>
 	);
 }

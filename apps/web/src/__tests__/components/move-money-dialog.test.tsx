@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MoveMoneyDialog } from "@/components/budget/move-money-dialog";
-import type { GridData } from "@/lib/services/budget-grid-service";
+import type { GridData } from "@/lib/contracts/budget";
 
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }));
 vi.mock("@/lib/hooks/use-budget-grid", () => ({
@@ -80,7 +80,7 @@ const gridData: GridData = {
 
 beforeEach(() => mutate.mockReset());
 
-describe("MoveMoneyDialog dependency compatibility", () => {
+describe("MoveMoneyDialog", () => {
 	it("selects categories and submits minor units through the updated UI components", async () => {
 		const onOpenChange = vi.fn();
 		await render(
@@ -98,13 +98,17 @@ describe("MoveMoneyDialog dependency compatibility", () => {
 			.element(page.getByRole("button", { name: "Move", exact: true }))
 			.toBeDisabled();
 		await page.getByRole("combobox").nth(0).click();
-		await page.getByRole("option", { name: "Groceries", exact: true }).click();
+		await page
+			.getByRole("option", { name: "Groceries $100.00", exact: true })
+			.click();
 		await page.getByRole("combobox").nth(1).click();
 		await expect
-			.element(page.getByRole("option", { name: "Groceries", exact: true }))
+			.element(
+				page.getByRole("option", { name: "Groceries $100.00", exact: true }),
+			)
 			.toHaveAttribute("aria-disabled", "true");
-		await page.getByRole("option", { name: "Rent", exact: true }).click();
-		await page.getByLabelText("Amount (USD)").fill("12.34");
+		await page.getByRole("option", { name: "Rent $0.00", exact: true }).click();
+		await page.getByLabelText("Amount (USD)").fill("10 + 2.34");
 		await page.getByRole("button", { name: "Move", exact: true }).click();
 
 		expect(mutate).toHaveBeenCalledWith(
@@ -137,10 +141,78 @@ describe("MoveMoneyDialog dependency compatibility", () => {
 			.toMatchTextContent("Rent");
 		await page.getByRole("combobox").nth(0).click();
 		await expect
-			.element(page.getByRole("option", { name: "Groceries", exact: true }))
+			.element(
+				page.getByRole("option", { name: "Groceries $100.00", exact: true }),
+			)
 			.toBeVisible();
 		await expect
-			.element(page.getByRole("option", { name: "Rent", exact: true }))
+			.element(page.getByRole("option", { name: "Rent $0.00", exact: true }))
 			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("option", { name: /Ready to Assign/ }))
+			.not.toBeInTheDocument();
+	});
+
+	it("moves from a funded Ready to Assign to the preset target with its preset amount", async () => {
+		await render(
+			<MoveMoneyDialog
+				budgetId="budget"
+				month={gridData.month}
+				gridData={{ ...gridData, readyToAssign: 2500 }}
+				open
+				presetTarget="rent"
+				presetAmount={1250}
+				filterSource
+				onOpenChange={vi.fn()}
+			/>,
+		);
+		await expect
+			.element(page.getByLabelText("Amount (USD)"))
+			.toHaveValue("12.50");
+		await page.getByRole("combobox", { name: "From" }).click();
+		await page
+			.getByRole("option", { name: "Ready to Assign $25.00", exact: true })
+			.click();
+		await page.getByRole("button", { name: "Move", exact: true }).click();
+		expect(mutate).toHaveBeenCalledWith(
+			{
+				fromCategoryId: null,
+				toCategoryId: "rent",
+				month: gridData.month,
+				amount: 1250,
+			},
+			expect.anything(),
+		);
+	});
+
+	it("moves from the preset category back to Ready to Assign", async () => {
+		await render(
+			<MoveMoneyDialog
+				budgetId="budget"
+				month={gridData.month}
+				gridData={gridData}
+				open
+				presetSource="groceries"
+				onOpenChange={vi.fn()}
+			/>,
+		);
+		await expect
+			.element(page.getByRole("combobox", { name: "From" }))
+			.toMatchTextContent("Groceries");
+		await page.getByRole("combobox", { name: "To" }).click();
+		await page
+			.getByRole("option", { name: "Ready to Assign $0.00", exact: true })
+			.click();
+		await page.getByLabelText("Amount (USD)").fill("20 / 2");
+		await page.getByRole("button", { name: "Move", exact: true }).click();
+		expect(mutate).toHaveBeenCalledWith(
+			{
+				fromCategoryId: "groceries",
+				toCategoryId: null,
+				month: gridData.month,
+				amount: 1000,
+			},
+			expect.anything(),
+		);
 	});
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -9,153 +9,399 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { fromMinorUnits } from "@/lib/currency";
 import type {
+	AssignmentChange,
 	GridCategory,
 	GridData,
-} from "@/lib/services/budget-grid-service";
-import { cn } from "@/lib/utils";
+} from "@/lib/contracts/budget";
+import { formatCurrency } from "@/lib/currency";
+import {
+	useDeleteCategory,
+	useSetCategoryHidden,
+	useUpdateCategoryNotes,
+} from "@/lib/hooks/use-categories";
 import { AssignPopover } from "./assign-popover";
-import { MoveMoneyDialog } from "./move-money-dialog";
+import { AutoAssign } from "./auto-assign";
+import { CategoryActivity } from "./category-activity";
+import { formatMonth } from "./month-navigator";
+import { TargetEditor } from "./target-editor";
 
 interface CategoryInspectorProps {
-	category: GridCategory;
-	currency: string;
 	budgetId: string;
-	month: string;
 	gridData: GridData;
-	onDelete: (id: string) => void;
+	selectedCategories: GridCategory[];
+	assignmentPending: boolean;
+	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
+	onAutoAssign: (changes: AssignmentChange[]) => Promise<boolean>;
+	onRemoveSelection: (ids: string[]) => void;
+	onClearSelection: () => void;
+	onMove: (category: GridCategory) => void;
+	onError: (error: Error) => void;
 }
 
-function formatCurrency(minorUnits: number, currency: string): string {
-	return new Intl.NumberFormat("en-US", {
-		style: "currency",
-		currency,
-	}).format(fromMinorUnits(minorUnits, currency));
-}
-
-function availableColor(amount: number): string {
-	if (amount > 0) return "text-green-600 dark:text-green-400";
-	if (amount < 0) return "text-red-600 dark:text-red-400";
-	return "text-foreground";
+function Total({
+	label,
+	value,
+	currency,
+}: {
+	label: React.ReactNode;
+	value: number;
+	currency: string;
+}) {
+	return (
+		<div className="flex items-center justify-between gap-2">
+			<dt className="text-muted-foreground">{label}</dt>
+			<dd className="shrink-0 font-medium tabular-nums">
+				{formatCurrency(value, currency)}
+			</dd>
+		</div>
+	);
 }
 
 export function CategoryInspector({
-	category,
-	currency,
 	budgetId,
-	month,
 	gridData,
-	onDelete,
+	selectedCategories,
+	assignmentPending,
+	onAssign,
+	onAutoAssign,
+	onRemoveSelection,
+	onClearSelection,
+	onMove,
+	onError,
 }: CategoryInspectorProps) {
-	const [moveMoneOpen, setMoveMoneyOpen] = useState(false);
-	const [deleteOpen, setDeleteOpen] = useState(false);
+	const { currency, month, summary } = gridData;
+	const category =
+		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
+	const selectedIds = selectedCategories.map(({ id }) => id);
+	const counts = selectedCategories.reduce(
+		(totals, selected) => ({
+			assigned: totals.assigned + selected.assigned,
+			activity: totals.activity + selected.activity,
+			available: totals.available + selected.available,
+			underfunded: totals.underfunded + selected.plan.needed,
+		}),
+		{ assigned: 0, activity: 0, available: 0, underfunded: 0 },
+	);
 
 	return (
-		<div className="w-72 shrink-0 space-y-4 rounded-lg border bg-card p-4">
-			<div>
-				<h3 className="font-semibold">{category.name}</h3>
-				<p className="text-xs text-muted-foreground">Category details</p>
-			</div>
-
-			<Separator />
-
-			<div className="space-y-3">
-				<div className="flex items-center justify-between">
-					<span className="text-sm text-muted-foreground">Assigned</span>
-					<span className="text-lg font-semibold tabular-nums">
-						{formatCurrency(category.assigned, currency)}
-					</span>
+		<section aria-label="Budget inspector" className="space-y-4 text-sm">
+			<header className="flex items-start justify-between gap-1.5">
+				<div className="min-w-0">
+					<h3 className="break-words text-base font-semibold">
+						{category?.name ??
+							(selectedIds.length
+								? `${selectedIds.length} Categories Selected`
+								: "Month Summary")}
+					</h3>
+					<p className="text-xs text-muted-foreground">{formatMonth(month)}</p>
 				</div>
-				<div className="flex items-center justify-between">
-					<span className="text-sm text-muted-foreground">Activity</span>
-					<span className="text-lg font-semibold tabular-nums">
-						{formatCurrency(category.activity, currency)}
-					</span>
-				</div>
-				<div className="flex items-center justify-between">
-					<span className="text-sm text-muted-foreground">Available</span>
-					<span
-						className={cn(
-							"text-lg font-semibold tabular-nums",
-							availableColor(category.available),
-						)}
+				{selectedIds.length > 0 && (
+					<Button
+						className="shrink-0"
+						variant="ghost"
+						size="xs"
+						onClick={onClearSelection}
 					>
-						{formatCurrency(category.available, currency)}
-					</span>
-				</div>
-			</div>
-
+						Clear selection
+					</Button>
+				)}
+			</header>
+			<dl className="space-y-2">
+				{selectedIds.length === 0 ? (
+					<>
+						<Total
+							label="Left Over from Last Month"
+							value={summary.leftoverFromLastMonth}
+							currency={currency}
+						/>
+						<Total
+							label={`Assigned in ${formatMonth(month, false)}`}
+							value={summary.totalAssigned}
+							currency={currency}
+						/>
+						<Total
+							label="Activity"
+							value={summary.totalActivity}
+							currency={currency}
+						/>
+						<Total
+							label="Total Available"
+							value={summary.totalAvailable}
+							currency={currency}
+						/>
+						<Total
+							label="Total Underfunded"
+							value={summary.totalUnderfunded}
+							currency={currency}
+						/>
+					</>
+				) : (
+					<>
+						<Total
+							label="Assigned"
+							value={counts.assigned}
+							currency={currency}
+						/>
+						<Total
+							label={
+								category ? (
+									<CategoryActivity
+										key={`${month}:${category.id}`}
+										category={category}
+										budgetId={budgetId}
+										month={month}
+										currency={currency}
+									/>
+								) : (
+									"Activity"
+								)
+							}
+							value={counts.activity}
+							currency={currency}
+						/>
+						<Total
+							label="Available"
+							value={counts.available}
+							currency={currency}
+						/>
+						{!category && (
+							<Total
+								label="Underfunded"
+								value={counts.underfunded}
+								currency={currency}
+							/>
+						)}
+					</>
+				)}
+			</dl>
 			<Separator />
+			{category && (
+				<>
+					<div className="flex flex-wrap gap-2">
+						<AssignPopover
+							categoryId={category.id}
+							currency={currency}
+							currentAssigned={category.assigned}
+							pending={assignmentPending}
+							onAssign={(amount) => onAssign(category, amount)}
+						/>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={assignmentPending}
+							onClick={() => onMove(category)}
+						>
+							Move Money
+						</Button>
+					</div>
+					<TargetEditor
+						key={`target:${category.id}`}
+						categoryId={category.id}
+						budgetId={budgetId}
+						target={category.plan.target}
+						currency={currency}
+						onError={onError}
+					/>
+					<CategoryNotes
+						key={`notes:${category.id}`}
+						category={category}
+						budgetId={budgetId}
+						onError={onError}
+					/>
+					<Separator />
+				</>
+			)}
+			<AutoAssign
+				key={JSON.stringify([month, ...selectedIds])}
+				budgetId={budgetId}
+				month={month}
+				categoryIds={selectedIds.length ? selectedIds : undefined}
+				currency={currency}
+				pending={assignmentPending}
+				onApply={onAutoAssign}
+				onError={onError}
+			/>
+			{category && (
+				<>
+					<Separator />
+					<CategoryActions
+						key={`actions:${category.id}`}
+						budgetId={budgetId}
+						category={category}
+						categories={gridData.groups.flatMap((group) => group.categories)}
+						onRemoveSelection={onRemoveSelection}
+						onError={onError}
+					/>
+				</>
+			)}
+		</section>
+	);
+}
 
-			<div className="space-y-2">
-				<AssignPopover
-					categoryId={category.id}
-					budgetId={budgetId}
-					month={month}
-					currency={currency}
-					currentAssigned={category.assigned}
+function CategoryNotes({
+	category,
+	budgetId,
+	onError,
+}: {
+	category: GridCategory;
+	budgetId: string;
+	onError: (error: Error) => void;
+}) {
+	const notes = category.notes ?? "";
+	const [draft, setDraft] = useState(notes);
+	const nextNotes = draft.trim();
+	const updateNotes = useUpdateCategoryNotes(budgetId);
+	useEffect(() => setDraft(notes), [notes]);
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (nextNotes !== notes && !updateNotes.isPending)
+					void updateNotes
+						.mutateAsync({
+							categoryId: category.id,
+							notes: nextNotes || null,
+						})
+						.catch(onError);
+			}}
+		>
+			<label className="block space-y-1">
+				<span className="font-medium">Category Notes</span>
+				<textarea
+					value={draft}
+					onChange={(event) => setDraft(event.target.value)}
+					disabled={updateNotes.isPending}
+					rows={3}
+					className="w-full resize-y rounded-lg border border-input bg-background p-2 text-sm"
 				/>
-				<Button
-					variant="outline"
-					size="sm"
-					className="w-full"
-					onClick={() => setMoveMoneyOpen(true)}
-				>
-					Move Money
-				</Button>
-			</div>
+			</label>
+			<Button
+				type="submit"
+				variant="outline"
+				size="sm"
+				disabled={nextNotes === notes || updateNotes.isPending}
+			>
+				Save Notes
+			</Button>
+		</form>
+	);
+}
 
-			<Separator />
-
-			<div className="rounded-md bg-muted/50 p-3">
-				<p className="text-xs text-muted-foreground">
-					Targets coming in a future update
-				</p>
-			</div>
-
-			<Separator />
-
+function CategoryActions({
+	budgetId,
+	category,
+	categories,
+	onRemoveSelection,
+	onError,
+}: {
+	budgetId: string;
+	category: GridCategory;
+	categories: GridCategory[];
+	onRemoveSelection: (ids: string[]) => void;
+	onError: (error: Error) => void;
+}) {
+	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [reassignTo, setReassignTo] = useState("");
+	const setHidden = useSetCategoryHidden(budgetId);
+	const deleteCategory = useDeleteCategory(budgetId);
+	return (
+		<div className="flex flex-wrap gap-2">
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={setHidden.isPending || deleteCategory.isPending}
+				onClick={() => {
+					void setHidden
+						.mutateAsync({
+							categoryId: category.id,
+							isHidden: !category.isHidden,
+						})
+						.then(() => {
+							if (!category.isHidden) onRemoveSelection([category.id]);
+						})
+						.catch(onError);
+				}}
+			>
+				{category.isHidden ? "Unhide Category" : "Hide Category"}
+			</Button>
 			<Button
 				variant="destructive"
 				size="sm"
-				className="w-full"
-				onClick={() => setDeleteOpen(true)}
+				disabled={setHidden.isPending || deleteCategory.isPending}
+				onClick={() => {
+					setReassignTo("");
+					setDeleteOpen(true);
+				}}
 			>
 				Delete Category
 			</Button>
-
-			<MoveMoneyDialog
-				budgetId={budgetId}
-				month={month}
-				gridData={gridData}
-				open={moveMoneOpen}
-				onOpenChange={setMoveMoneyOpen}
-				presetTarget={category.id}
-				filterSource={true}
-			/>
-
-			<Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+			<Dialog
+				open={deleteOpen}
+				onOpenChange={(open) => {
+					if (!deleteCategory.isPending) setDeleteOpen(open);
+				}}
+			>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Delete &quot;{category.name}&quot;?</DialogTitle>
+						<DialogTitle>Delete “{category.name}”?</DialogTitle>
 						<DialogDescription>
-							Deleting this category will leave any associated transactions
-							uncategorized. This action cannot be undone.
+							Delete this category permanently. Transactions will be
+							uncategorized unless you choose another category.
 						</DialogDescription>
 					</DialogHeader>
+					<label className="block space-y-1 text-sm">
+						<span>Reassign transactions to…</span>
+						<select
+							aria-label="Reassign transactions to…"
+							value={reassignTo}
+							onChange={(event) => setReassignTo(event.target.value)}
+							disabled={deleteCategory.isPending}
+							className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm"
+						>
+							<option value="">Leave uncategorized</option>
+							{categories
+								.filter((other) => other.id !== category.id)
+								.map((other) => (
+									<option key={other.id} value={other.id}>
+										{other.name}
+									</option>
+								))}
+						</select>
+					</label>
 					<DialogFooter>
-						<Button variant="outline" onClick={() => setDeleteOpen(false)}>
+						<Button
+							variant="outline"
+							disabled={deleteCategory.isPending}
+							onClick={() => setDeleteOpen(false)}
+						>
 							Cancel
 						</Button>
 						<Button
 							variant="destructive"
-							onClick={() => {
-								onDelete(category.id);
-								setDeleteOpen(false);
+							disabled={deleteCategory.isPending}
+							onClick={async () => {
+								try {
+									await deleteCategory.mutateAsync(
+										reassignTo
+											? {
+													categoryId: category.id,
+													reassignToCategoryId: reassignTo,
+												}
+											: category.id,
+									);
+									onRemoveSelection([category.id]);
+								} catch (error) {
+									onError(
+										error instanceof Error ? error : new Error(String(error)),
+									);
+								} finally {
+									setDeleteOpen(false);
+								}
 							}}
 						>
-							Delete
+							Delete Category
 						</Button>
 					</DialogFooter>
 				</DialogContent>

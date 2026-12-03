@@ -1,0 +1,778 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { BudgetView } from "@/components/budget/budget-view";
+import {
+	formatMonth,
+	getCurrentMonth,
+} from "@/components/budget/month-navigator";
+import type {
+	AssignmentBatchInput,
+	GridCategory,
+	GridData,
+	TargetSpec,
+} from "@/lib/contracts/budget";
+import { addMonths } from "@/lib/contracts/common";
+import type { AutoAssignStrategy } from "@/lib/contracts/planning";
+import { computeCategoryPlan } from "@/lib/planning/target-progress";
+
+const month = getCurrentMonth();
+const grid = () => page.getByRole("region", { name: "Budget grid" });
+const inspector = () => page.getByRole("region", { name: "Budget inspector" });
+const button = (name: string) =>
+	page.getByRole("button", { name, exact: true });
+const editButton = (category = "Groceries") =>
+	grid().getByRole("button", {
+		name: new RegExp(`Edit assigned for ${category}`),
+	});
+const assignedInput = (category = "Groceries") =>
+	grid().getByRole("textbox", { name: `Assigned for ${category}` });
+const autoAssign = (strategy: string) =>
+	inspector()
+		.getByRole("region", { name: "Auto-Assign" })
+		.getByRole("button", { name: strategy });
+
+function fixtureCategory(
+	id: string,
+	name: string,
+	props: Partial<GridCategory> = {},
+): GridCategory {
+	return {
+		id,
+		name,
+		sortOrder: 0,
+		isHidden: false,
+		assigned: 0,
+		activity: 0,
+		available: 0,
+		notes: null,
+		linkedAccountId: null,
+		cashOverspent: 0,
+		creditOverspent: 0,
+		plan: {
+			target: null,
+			scheduledOutflow: 0,
+			scheduledCount: 0,
+			funded: 0,
+			needed: 0,
+			status: "none",
+		},
+		...props,
+	};
+}
+
+async function renderBudget(currency = "USD") {
+	const groceries = fixtureCategory("groceries", "Groceries", {
+		assigned: 10000,
+		activity: -2000,
+	});
+	const rent = fixtureCategory("rent", "Rent", {
+		activity: -2500,
+		creditOverspent: 2500,
+	});
+	const utilities = fixtureCategory("utilities", "Utilities");
+	utilities.plan.scheduledOutflow = 4000;
+	utilities.plan.scheduledCount = 1;
+	const holiday = fixtureCategory("holiday", "Holiday", { isHidden: true });
+	const archive = {
+		id: "archive",
+		name: "Archive",
+		isHidden: true,
+		categories: [fixtureCategory("old", "Old Bills")],
+	};
+	const groups = [
+		{
+			id: "essentials",
+			name: "Essentials",
+			isHidden: false,
+			categories: [groceries, rent, utilities, holiday],
+		},
+		archive,
+	];
+	const categories = [
+		groceries,
+		rent,
+		utilities,
+		holiday,
+		...archive.categories,
+	];
+	const months = new Map([
+		[month, new Map(categories.map((cat) => [cat.id, cat.assigned]))],
+	]);
+	const requests: {
+		method: string;
+		path: string;
+		search: string;
+		body: unknown;
+	}[] = [];
+	const server = {
+		requests,
+		months,
+		assignResponse: undefined as Promise<Response> | undefined,
+		batchResponse: undefined as Promise<Response> | undefined,
+	};
+
+	function snapshot(requestedMonth: string): GridData {
+		const assigned = months.get(requestedMonth);
+		const groupData = groups.map((group, sortOrder) => {
+			const items = group.categories.map((cat, order) => {
+				const amount = assigned?.get(cat.id) ?? 0;
+				const available = amount + cat.activity;
+				return {
+					...cat,
+					sortOrder: order,
+					assigned: amount,
+					available,
+					plan: computeCategoryPlan({
+						...cat.plan,
+						month: requestedMonth,
+						assigned: amount,
+						activity: cat.activity,
+						available,
+					}),
+				};
+			});
+			return {
+				...group,
+				sortOrder,
+				categories: items,
+				assigned: items.reduce((sum, item) => sum + item.assigned, 0),
+				activity: items.reduce((sum, item) => sum + item.activity, 0),
+				available: items.reduce((sum, item) => sum + item.available, 0),
+			};
+		});
+		const totalAssigned = groupData.reduce(
+			(sum, group) => sum + group.assigned,
+			0,
+		);
+		return {
+			month: requestedMonth,
+			currency,
+			readyToAssign: 10000 - totalAssigned,
+			groups: groupData,
+			readyToAssignBreakdown: {
+				inflows: 10000,
+				leftoverFromPriorMonth: 0,
+				assignedThisMonth: totalAssigned,
+				assignedInFuture: 0,
+				priorCashOverspent: 0,
+				stealingFromFuture: 0,
+			},
+			summary: {
+				leftoverFromLastMonth: 0,
+				totalAssigned,
+				totalActivity: groupData.reduce(
+					(sum, group) => sum + group.activity,
+					0,
+				),
+				totalAvailable: groupData.reduce(
+					(sum, group) => sum + group.available,
+					0,
+				),
+				totalUnderfunded: groupData
+					.flatMap((group) => group.categories)
+					.reduce((sum, cat) => sum + cat.plan.needed, 0),
+			},
+		};
+	}
+
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		const url = new URL(String(input), location.origin);
+		const path = url.pathname.replace("/api/budgets/budget/", "");
+		const method = init?.method ?? "GET";
+		const body: unknown =
+			typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+		requests.push({ method, path, search: url.search, body });
+		const ok = () => Response.json({ ok: true });
+		if (path === "grid")
+			return Response.json(snapshot(url.searchParams.get("month") ?? month));
+		if (path === "grid/assign") {
+			if (server.assignResponse) return server.assignResponse;
+			const edit = body as {
+				month: string;
+				categoryId: string;
+				amount: number;
+			};
+			const values = months.get(edit.month) ?? new Map<string, number>();
+			values.set(edit.categoryId, edit.amount);
+			months.set(edit.month, values);
+			return ok();
+		}
+		if (path === "grid/batch-assign" || path === "auto-assign/apply") {
+			if (path === "grid/batch-assign" && server.batchResponse)
+				return server.batchResponse;
+			const edit = body as AssignmentBatchInput;
+			const values = months.get(edit.month) ?? new Map<string, number>();
+			if (
+				edit.changes.some(
+					({ categoryId, before }) => (values.get(categoryId) ?? 0) !== before,
+				)
+			)
+				return Response.json({ error: "Assignment changed" }, { status: 409 });
+			for (const { categoryId, after } of edit.changes)
+				values.set(categoryId, after);
+			months.set(edit.month, values);
+			return ok();
+		}
+		if (path === "auto-assign/preview") {
+			const input = body as {
+				month: string;
+				strategy: AutoAssignStrategy;
+				categoryIds?: string[];
+			};
+			const items = snapshot(input.month)
+				.groups.flatMap((group) => group.categories)
+				.filter((cat) =>
+					input.categoryIds
+						? input.categoryIds.includes(cat.id)
+						: cat.id === "utilities",
+				)
+				.map((cat) => ({
+					categoryId: cat.id,
+					categoryName: cat.name,
+					before: cat.assigned,
+					after: cat.assigned + 500,
+				}));
+			return Response.json({
+				month: input.month,
+				strategy: input.strategy,
+				items,
+				totalChange: items.length * 500,
+			});
+		}
+		if (path.startsWith("targets/")) {
+			const category = categories.find(
+				(cat) => cat.id === path.split("/").at(-1),
+			);
+			if (category) {
+				category.plan.target =
+					method === "DELETE" ? null : (body as TargetSpec);
+				return category.plan.target
+					? Response.json({
+							id: "target",
+							categoryId: category.id,
+							...category.plan.target,
+						})
+					: ok();
+			}
+		}
+		if (
+			path === "categories/groups/archive" ||
+			path === "categories/groups/essentials"
+		) {
+			const group = groups.find((item) => item.id === path.split("/").at(-1));
+			if (group && method === "PATCH") {
+				Object.assign(group, body);
+				return ok();
+			}
+			if (group && method === "DELETE") {
+				groups.splice(groups.indexOf(group), 1);
+				return ok();
+			}
+		}
+		if (path.startsWith("categories/")) {
+			const category = categories.find(
+				(cat) => cat.id === path.split("/").at(-1),
+			);
+			if (category && method === "PATCH") {
+				Object.assign(category, body);
+				return ok();
+			}
+			if (category && method === "DELETE") {
+				for (const group of groups)
+					group.categories = group.categories.filter(
+						(cat) => cat.id !== category.id,
+					);
+				return ok();
+			}
+		}
+		if (path === "transactions")
+			return Response.json({
+				transactions: [
+					{
+						id: "store",
+						payeeName: "Corner Store",
+						date: `${month}-12`,
+						amount: -2000,
+						splits: [],
+					},
+				],
+				nextCursor: null,
+			});
+		throw new Error(`Unexpected test request: ${method} ${path}`);
+	});
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	await render(
+		<QueryClientProvider client={client}>
+			<BudgetView budgetId="budget" />
+		</QueryClientProvider>,
+	);
+	await expect.element(grid()).toBeVisible();
+	return server;
+}
+
+async function editAssigned(draft: string, key = "Enter") {
+	await editButton().click();
+	const input = assignedInput();
+	await input.fill(draft);
+	await userEvent.keyboard(`{${key}}`);
+}
+
+beforeEach(async () => {
+	await page.viewport(1440, 960);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("BudgetView", () => {
+	it("edits Assigned with signed expressions, commits on blur and cancels on Escape", async () => {
+		const server = await renderBudget();
+		await editButton().click();
+		await expect.element(assignedInput()).toHaveValue("100.00");
+		await assignedInput().fill("+50");
+		await userEvent.keyboard("{Enter}");
+		await expect.element(editButton()).toHaveTextContent("$50.00");
+		await expect.element(editButton()).toBeEnabled();
+		await editAssigned("-25", "Tab");
+		await expect.element(editButton()).toHaveTextContent("-$25.00");
+		await expect.element(editButton()).toBeEnabled();
+		await editAssigned("120+45", "Escape");
+		await expect.element(editButton()).toHaveTextContent("-$25.00");
+		expect(
+			server.requests
+				.filter(({ path }) => path === "grid/assign")
+				.map(({ body }) => body),
+		).toEqual([
+			{ month, categoryId: "groceries", amount: 5000 },
+			{ month, categoryId: "groceries", amount: -2500 },
+		]);
+	});
+
+	it("uses zero-decimal JPY for the inline editor and Assign popover", async () => {
+		const server = await renderBudget("JPY");
+		await editButton().click();
+		await expect.element(assignedInput()).toHaveValue("10000");
+		await assignedInput().fill("120+45");
+		await userEvent.keyboard("{Enter}");
+		await expect.element(editButton()).toHaveTextContent("¥165");
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		await inspector()
+			.getByRole("button", { name: "Assign", exact: true })
+			.click();
+		const amount = page.getByRole("textbox", { name: "Amount (JPY)" });
+		await expect.element(amount).toHaveValue("165");
+		await amount.fill("-100");
+		await page.getByRole("button", { name: "Save", exact: true }).click();
+		await expect.element(editButton()).toHaveTextContent("-¥100");
+		expect(
+			server.requests.filter(({ path }) => path === "grid/assign").at(-1)?.body,
+		).toEqual({ month, categoryId: "groceries", amount: -100 });
+	});
+
+	it("rolls back an optimistic assignment and shows a dismissible error", async () => {
+		const server = await renderBudget();
+		const result = Promise.withResolvers<Response>();
+		server.assignResponse = result.promise;
+		await editAssigned("200");
+		await expect.element(editButton()).toHaveTextContent("$200.00");
+		await expect.element(button("Undo")).toBeDisabled();
+		result.resolve(
+			Response.json({ error: "Could not save assignment" }, { status: 500 }),
+		);
+		await expect
+			.element(page.getByRole("alert"))
+			.toMatchTextContent("Could not save assignment");
+		await expect.element(editButton()).toHaveTextContent("$100.00");
+		await expect.element(button("Undo")).toBeDisabled();
+		await button("Dismiss").click();
+		await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("keeps the dock stable across selection modes and scopes Auto-Assign previews", async () => {
+		const server = await renderBudget();
+		const dock = page.getByRole("complementary");
+		await expect
+			.element(dock.getByRole("heading", { name: "Month Summary" }))
+			.toBeVisible();
+		const width = dock.element().getBoundingClientRect().width;
+		await autoAssign("Underfunded").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("Utilities")).toBeVisible();
+		await button("Cancel").click();
+		await grid().getByRole("checkbox", { name: "Select Groceries" }).click();
+		await expect
+			.element(dock.getByRole("heading", { name: "Groceries" }))
+			.toBeVisible();
+		await autoAssign("Spent Last Month").click();
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await button("Cancel").click();
+		await grid().getByRole("checkbox", { name: "Select Rent" }).click();
+		await expect
+			.element(dock.getByRole("heading", { name: "2 Categories Selected" }))
+			.toBeVisible();
+		expect(dock.element().getBoundingClientRect().width).toBe(width);
+		await autoAssign("Average Assigned").click();
+		await expect.element(preview.getByText("Rent")).toBeVisible();
+		await button("Apply Auto-Assign").click();
+		await expect.element(preview).not.toBeInTheDocument();
+		await expect.element(editButton()).toHaveTextContent("$105.00");
+		await expect.element(button("Undo")).toBeEnabled();
+		expect(
+			server.requests
+				.filter(({ path }) => path === "auto-assign/preview")
+				.map(({ body }) => body),
+		).toEqual([
+			{ month, strategy: "underfunded" },
+			{ month, strategy: "spent_last_month", categoryIds: ["groceries"] },
+			{
+				month,
+				strategy: "average_assigned",
+				categoryIds: ["groceries", "rent"],
+			},
+		]);
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/apply")?.body,
+		).toEqual({
+			month,
+			changes: [
+				{ categoryId: "groceries", before: 10000, after: 10500 },
+				{ categoryId: "rent", before: 0, after: 500 },
+			],
+		});
+		await button("Undo").click();
+		await expect.element(editButton()).toHaveTextContent("$100.00");
+		await grid().getByRole("button", { name: "Rent", exact: true }).click();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Groceries" }))
+			.toBeVisible();
+		await button("Clear selection").click();
+		await expect
+			.element(dock.getByRole("heading", { name: "Month Summary" }))
+			.toBeVisible();
+		await grid()
+			.getByRole("checkbox", { name: "Select all in Essentials" })
+			.click();
+		await expect
+			.element(dock.getByRole("heading", { name: "3 Categories Selected" }))
+			.toBeVisible();
+	});
+
+	it("creates, edits and deletes targets and shows notes and category activity", async () => {
+		const server = await renderBudget();
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		const targetType = inspector().getByLabelText("Target type");
+		await targetType.selectOptions("balance_by_date");
+		await inspector().getByLabelText("Target date").fill(`${month}-28`);
+		await inspector().getByLabelText("Target amount (USD)").fill("120 + 45");
+		await button("Create Target").click();
+		await expect.element(button("Save Target")).toBeEnabled();
+		expect(
+			server.requests.find(({ path }) => path === "targets/groceries")?.body,
+		).toEqual({
+			type: "balance_by_date",
+			targetDate: `${month}-28`,
+			amount: 16500,
+			monthlyContribution: null,
+		});
+		await targetType.selectOptions("debt_payoff");
+		await inspector()
+			.getByLabelText(/Target date/)
+			.fill("");
+		await inspector()
+			.getByLabelText(/Monthly contribution/)
+			.fill("25");
+		await button("Save Target").click();
+		await expect.element(button("Delete Target")).toBeEnabled();
+		expect(
+			server.requests.filter(({ path }) => path === "targets/groceries").at(-1)
+				?.body,
+		).toMatchObject({ type: "debt_payoff", monthlyContribution: 2500 });
+		await button("Delete Target").click();
+		await expect.element(button("Create Target")).toBeVisible();
+		await inspector().getByLabelText("Category Notes").fill("Buy in bulk");
+		await button("Save Notes").click();
+		await expect.element(button("Save Notes")).toBeDisabled();
+		expect(
+			server.requests.find(({ path }) => path === "categories/groceries")?.body,
+		).toEqual({ notes: "Buy in bulk" });
+		await button("Activity").click();
+		await expect
+			.element(
+				page
+					.getByRole("dialog", { name: "Groceries activity" })
+					.getByRole("listitem"),
+			)
+			.toMatchTextContent("Corner Store");
+		const activityQuery = new URLSearchParams(
+			server.requests.find(({ path }) => path === "transactions")?.search,
+		);
+		expect(activityQuery.get("categoryId")).toBe("groceries");
+		expect(activityQuery.get("startDate")).toBe(`${month}-01`);
+	});
+
+	it("filters views and search, disables sorting on subsets, and restores hidden entries", async () => {
+		const server = await renderBudget();
+		const views = page.getByRole("group", { name: "Budget views" });
+		await views.getByRole("button", { name: "Overspent", exact: true }).click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Rent.*credit overspending/,
+				}),
+			)
+			.toBeVisible();
+		await expect.element(editButton()).not.toBeInTheDocument();
+		await expect
+			.element(grid().getByRole("button", { name: "Rent", exact: true }))
+			.toBeVisible();
+		expect(
+			grid()
+				.element()
+				.querySelector('button[aria-label="Drag to reorder Rent"]'),
+		).toHaveProperty("disabled", true);
+		await views
+			.getByRole("button", { name: "Underfunded", exact: true })
+			.click();
+		await expect
+			.element(
+				grid().getByRole("progressbar", {
+					name: "Utilities: Upcoming: $40.00",
+				}),
+			)
+			.toBeVisible();
+		await views
+			.getByRole("button", { name: "Money Available", exact: true })
+			.click();
+		await expect.element(editButton()).toBeVisible();
+		await expect
+			.element(grid().getByRole("button", { name: "Rent", exact: true }))
+			.not.toBeInTheDocument();
+		await views.getByRole("button", { name: "All", exact: true }).click();
+		await page
+			.getByRole("searchbox", { name: "Search categories" })
+			.fill("UtIl");
+		await expect
+			.element(grid().getByRole("button", { name: "Utilities", exact: true }))
+			.toBeVisible();
+		await expect.element(editButton()).not.toBeInTheDocument();
+		await page.getByRole("searchbox", { name: "Search categories" }).fill("");
+		await button("Collapse All").click();
+		await expect.element(editButton()).not.toBeInTheDocument();
+		await button("Expand All").click();
+		await expect.element(editButton()).toBeVisible();
+		await page.getByText("Hidden Categories (2)").click();
+		await button("Holiday").click();
+		await button("Unhide Category").click();
+		await expect
+			.element(grid().getByRole("button", { name: "Holiday", exact: true }))
+			.toBeVisible();
+		await button("Hide Category").click();
+		await expect
+			.element(grid().getByRole("button", { name: "Holiday", exact: true }))
+			.not.toBeInTheDocument();
+		await button("Restore Holiday").click();
+		await expect
+			.element(grid().getByRole("button", { name: "Holiday", exact: true }))
+			.toBeVisible();
+		await button("Restore Archive").click();
+		await expect
+			.element(grid().getByRole("button", { name: "Old Bills", exact: true }))
+			.toBeVisible();
+		await button("Archive actions").click();
+		await page.getByRole("menuitem", { name: "Hide Group" }).click();
+		await expect
+			.element(grid().getByRole("button", { name: "Old Bills", exact: true }))
+			.not.toBeInTheDocument();
+		expect(
+			server.requests
+				.filter(({ path }) => path === "categories/groups/archive")
+				.at(-1)?.body,
+		).toEqual({ isHidden: true });
+	});
+
+	it("undoes and redoes confirmed assignments by month and recovers from stale batch conflicts", async () => {
+		const server = await renderBudget();
+		await editAssigned("150");
+		await expect.element(button("Undo")).toBeEnabled();
+		await userEvent.keyboard("{Control>}z{/Control}");
+		await expect.element(editButton()).toHaveTextContent("$100.00");
+		await expect.element(button("Redo")).toBeEnabled();
+		await userEvent.keyboard("{Control>}{Shift>}Z{/Shift}{/Control}");
+		await expect.element(editButton()).toHaveTextContent("$150.00");
+		await expect.element(button("Undo")).toBeEnabled();
+		await button("Previous month").click();
+		await expect.element(editButton()).toHaveTextContent("$0.00");
+		await expect.element(button("Undo")).toBeDisabled();
+		await button("Today").click();
+		await expect.element(button("Undo")).toBeEnabled();
+		const batch = Promise.withResolvers<Response>();
+		server.batchResponse = batch.promise;
+		await button("Undo").click();
+		await expect.element(editButton()).toHaveTextContent("$100.00");
+		server.months.get(month)?.set("groceries", 3300);
+		batch.resolve(
+			Response.json({ error: "Assignment changed" }, { status: 409 }),
+		);
+		await expect
+			.element(page.getByRole("alert"))
+			.toMatchTextContent(
+				"Assigned amounts changed since this edit. Undo or redo was not applied.",
+			);
+		await expect.element(editButton()).toHaveTextContent("$33.00");
+		expect(
+			server.requests
+				.filter(({ path }) => path === "grid/batch-assign")
+				.map(({ body }) => body),
+		).toEqual([
+			{
+				month,
+				changes: [{ categoryId: "groceries", before: 15000, after: 10000 }],
+			},
+			{
+				month,
+				changes: [{ categoryId: "groceries", before: 10000, after: 15000 }],
+			},
+			{
+				month,
+				changes: [{ categoryId: "groceries", before: 15000, after: 10000 }],
+			},
+		]);
+		expect(
+			server.requests.some(
+				({ path, search }) =>
+					path === "grid" && search === `?month=${addMonths(month, -1)}`,
+			),
+		).toBe(true);
+	});
+
+	it("surfaces a stale Auto-Assign preview without recording an assignment", async () => {
+		const server = await renderBudget();
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		await autoAssign("Assigned Last Month").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview).toBeVisible();
+		server.months.get(month)?.set("groceries", 12500);
+		await button("Apply Auto-Assign").click();
+		await expect.element(preview).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("alert"))
+			.toMatchTextContent("Assigned amounts changed; preview again");
+		await expect.element(editButton()).toHaveTextContent("$125.00");
+		await expect.element(button("Undo")).toBeDisabled();
+	});
+
+	it("shows Ready to Assign breakdown and navigates directly to another month", async () => {
+		const server = await renderBudget();
+		await page.getByText("All Money Assigned", { exact: true }).click();
+		for (const label of [
+			"Inflows",
+			"Leftover from Prior Month",
+			"Assigned This Month",
+			"Assigned in Future",
+			"Prior Cash Overspending",
+			"Stealing from Future",
+		]) {
+			await expect
+				.element(page.getByText(label, { exact: true }))
+				.toBeVisible();
+		}
+		await editAssigned("125");
+		await expect
+			.element(page.getByText("Ready to Assign · Overspent", { exact: true }))
+			.toBeVisible();
+		await button(formatMonth(month)).click();
+		const future = addMonths(month, 3);
+		await page.getByLabelText("Month and year").fill(future);
+		await button("Go to month").click();
+		await expect.element(button(formatMonth(future))).toBeVisible();
+		await expect
+			.element(page.getByText("Ready to Assign", { exact: true }))
+			.toBeVisible();
+		expect(
+			server.requests.some(
+				({ path, search }) => path === "grid" && search === `?month=${future}`,
+			),
+		).toBe(true);
+	});
+
+	it("confirms category deletion with a transaction reassignment, and group deletion separately", async () => {
+		const server = await renderBudget();
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		await inspector().getByRole("button", { name: "Delete Category" }).click();
+		const deleteCategory = page.getByRole("dialog", {
+			name: "Delete “Groceries”?",
+		});
+		await deleteCategory
+			.getByRole("combobox", { name: "Reassign transactions to…" })
+			.selectOptions("rent");
+		await deleteCategory
+			.getByRole("button", { name: "Delete Category" })
+			.click();
+		await expect.element(editButton()).not.toBeInTheDocument();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Month Summary" }))
+			.toBeVisible();
+		expect(
+			server.requests.find(
+				({ method, path }) =>
+					method === "DELETE" && path === "categories/groceries",
+			)?.search,
+		).toBe("?reassignToCategoryId=rent");
+		await button("Essentials actions").click();
+		await page.getByRole("menuitem", { name: "Delete Group" }).click();
+		const deleteGroup = page.getByRole("dialog", {
+			name: "Delete “Essentials”?",
+		});
+		await expect.element(deleteGroup).toBeVisible();
+		await deleteGroup.getByRole("button", { name: "Delete Group" }).click();
+		await expect
+			.element(grid().getByRole("button", { name: "Rent", exact: true }))
+			.not.toBeInTheDocument();
+	});
+
+	it("uses a mobile inspector sheet and preconfigures the available pills", async () => {
+		await page.viewport(390, 844);
+		await renderBudget();
+		await expect
+			.element(page.getByRole("complementary"))
+			.not.toBeInTheDocument();
+		await button("Inspector").click();
+		const sheet = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(sheet.getByRole("heading", { name: "Month Summary" }))
+			.toBeVisible();
+		await sheet.getByRole("button", { name: "Close" }).click();
+		await grid().getByRole("button", { name: "Rent", exact: true }).click();
+		await expect
+			.element(sheet.getByRole("heading", { name: "Rent" }))
+			.toBeVisible();
+		await sheet.getByRole("button", { name: "Close" }).click();
+		await grid()
+			.getByRole("button", { name: /Move money for Rent/ })
+			.click();
+		await expect
+			.element(page.getByRole("combobox", { name: "To" }))
+			.toMatchTextContent("Rent");
+		await expect
+			.element(page.getByLabelText("Amount (USD)"))
+			.toHaveValue("25.00");
+		await button("Cancel").click();
+		await grid()
+			.getByRole("button", { name: /Move money for Groceries/ })
+			.click();
+		await expect
+			.element(page.getByRole("combobox", { name: "From" }))
+			.toMatchTextContent("Groceries");
+	});
+});

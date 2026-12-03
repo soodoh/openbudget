@@ -6,236 +6,469 @@ import {
 	type DragStartEvent,
 } from "@dnd-kit/core";
 import {
+	arrayMove,
 	SortableContext,
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { Plus } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Plus } from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import type { GridCategory, GridData } from "@/lib/contracts/budget";
+import { formatCurrency } from "@/lib/currency";
 import {
 	useCreateCategory,
 	useCreateCategoryGroup,
+	useDeleteCategoryGroup,
 	useMoveCategory,
 	useRenameCategory,
 	useRenameCategoryGroup,
 	useReorderCategories,
 	useReorderGroups,
+	useSetCategoryGroupHidden,
+	useSetCategoryHidden,
 } from "@/lib/hooks/use-categories";
-import type {
-	GridCategory,
-	GridData,
-} from "@/lib/services/budget-grid-service";
 import { CategoryGroupRow } from "./category-group-row";
-import { CategoryRow } from "./category-row";
 import { GridHeader } from "./grid-header";
+
+const gridViews = [
+	"All",
+	"Underfunded",
+	"Overspent",
+	"Money Available",
+] as const;
+type GridView = (typeof gridViews)[number];
 
 interface BudgetGridProps {
 	gridData: GridData;
 	budgetId: string;
-	selectedCategoryId: string | null;
+	selectedCategoryIds: ReadonlySet<string>;
+	assignmentPending: boolean;
+	canUndo: boolean;
+	canRedo: boolean;
+	onReplay: (direction: "undo" | "redo") => void;
 	onSelectCategory: (id: string) => void;
+	onToggleCategorySelection: (id: string) => void;
+	onToggleGroupSelection: (ids: string[]) => void;
+	onRemoveSelection: (ids: string[]) => void;
+	onAssign: (category: GridCategory, amount: number) => void;
+	onMove: (category: GridCategory) => void;
+	onError: (error: Error) => void;
+}
+
+function matchesView(category: GridCategory, view: GridView): boolean {
+	switch (view) {
+		case "All":
+			return true;
+		case "Underfunded":
+			return category.plan.needed > 0;
+		case "Overspent":
+			return category.available < 0;
+		case "Money Available":
+			return category.available > 0;
+	}
 }
 
 export function BudgetGrid({
 	gridData,
 	budgetId,
-	selectedCategoryId,
+	selectedCategoryIds,
+	assignmentPending,
+	canUndo,
+	canRedo,
+	onReplay,
 	onSelectCategory,
+	onToggleCategorySelection,
+	onToggleGroupSelection,
+	onRemoveSelection,
+	onAssign,
+	onMove,
+	onError,
 }: BudgetGridProps) {
 	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
 		new Set(),
 	);
-	const [isAddingGroup, setIsAddingGroup] = useState(false);
-	const [newGroupName, setNewGroupName] = useState("");
+	const [view, setView] = useState<GridView>("All");
+	const [search, setSearch] = useState("");
+	const [newGroupName, setNewGroupName] = useState<string | null>(null);
 	const [activeCategory, setActiveCategory] = useState<GridCategory | null>(
 		null,
 	);
-
+	const addingGroup = useRef(false);
 	const createGroup = useCreateCategoryGroup(budgetId);
 	const reorderGroups = useReorderGroups(budgetId);
 	const reorderCategories = useReorderCategories(budgetId);
 	const moveCategory = useMoveCategory(budgetId);
 	const renameCategory = useRenameCategory(budgetId);
-	const renameCategoryGroup = useRenameCategoryGroup(budgetId);
+	const renameGroup = useRenameCategoryGroup(budgetId);
 	const createCategory = useCreateCategory(budgetId);
+	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
+	const setCategoryHidden = useSetCategoryHidden(budgetId);
+	const deleteGroup = useDeleteCategoryGroup(budgetId);
+	const query = search.trim().toLowerCase();
+	const filtered = view !== "All" || !!query;
+	const visibleGroups = gridData.groups.flatMap((group) => {
+		if (group.isHidden) return [];
+		const categories = group.categories.filter(
+			(category) =>
+				!category.isHidden &&
+				matchesView(category, view) &&
+				category.name.toLowerCase().includes(query),
+		);
+		if (filtered && categories.length === 0) return [];
+		return [
+			{
+				...group,
+				categories,
+				assigned: categories.reduce((sum, cat) => sum + cat.assigned, 0),
+				activity: categories.reduce((sum, cat) => sum + cat.activity, 0),
+				available: categories.reduce((sum, cat) => sum + cat.available, 0),
+			},
+		];
+	});
+	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
+	const hiddenCategories = gridData.groups
+		.filter((group) => !group.isHidden)
+		.flatMap((group) =>
+			group.categories.filter((category) => category.isHidden),
+		);
+	const hiddenCount =
+		hiddenCategories.length +
+		hiddenGroups.reduce((sum, group) => sum + group.categories.length, 0);
+	const allCollapsed =
+		visibleGroups.length > 0 &&
+		visibleGroups.every((group) => collapsedGroups.has(group.id));
 
 	function toggleCollapse(groupId: string) {
-		setCollapsedGroups((prev) => {
-			const next = new Set(prev);
-			if (next.has(groupId)) {
-				next.delete(groupId);
-			} else {
-				next.add(groupId);
+		setCollapsedGroups((previous) => {
+			const next = new Set(previous);
+			if (next.has(groupId)) next.delete(groupId);
+			else next.add(groupId);
+			return next;
+		});
+	}
+
+	function toggleAllGroups() {
+		setCollapsedGroups((previous) => {
+			const next = new Set(previous);
+			for (const group of visibleGroups) {
+				if (allCollapsed) next.delete(group.id);
+				else next.add(group.id);
 			}
 			return next;
 		});
 	}
 
-	function handleDragStart(event: DragStartEvent) {
-		const { active } = event;
-		const allCategories: GridCategory[] = ([] as GridCategory[]).concat(
-			...gridData.groups.map((g) => g.categories),
+	function handleDragStart({ active }: DragStartEvent) {
+		if (filtered) return;
+		setActiveCategory(
+			gridData.groups
+				.flatMap((group) => group.categories)
+				.find((category) => category.id === active.id) ?? null,
 		);
-		const cat = allCategories.find((c) => c.id === active.id);
-		setActiveCategory(cat ?? null);
 	}
 
-	function handleDragEnd(event: DragEndEvent) {
-		const { active, over } = event;
+	function handleDragEnd({ active, over }: DragEndEvent) {
 		setActiveCategory(null);
-
-		if (!over || active.id === over.id) return;
-
+		if (filtered || !over || active.id === over.id) return;
 		const activeId = String(active.id);
 		const overId = String(over.id);
-
-		const groupIds = gridData.groups.map((g) => g.id);
-		const isGroupReorder =
-			groupIds.includes(activeId) && groupIds.includes(overId);
-
-		if (isGroupReorder) {
-			const oldIndex = groupIds.indexOf(activeId);
-			const newIndex = groupIds.indexOf(overId);
-			const reordered = [...groupIds];
-			reordered.splice(oldIndex, 1);
-			reordered.splice(newIndex, 0, activeId);
-			reorderGroups.mutate(reordered);
+		// Reorder against the full server order, including hidden entries not in the sortable list.
+		const groupIds = gridData.groups.map((group) => group.id);
+		if (groupIds.includes(activeId) && groupIds.includes(overId)) {
+			void reorderGroups
+				.mutateAsync(
+					arrayMove(
+						groupIds,
+						groupIds.indexOf(activeId),
+						groupIds.indexOf(overId),
+					),
+				)
+				.catch(onError);
 			return;
 		}
-
-		const activeGroup = gridData.groups.find((g) =>
-			g.categories.some((c) => c.id === activeId),
+		const fromGroup = gridData.groups.find((group) =>
+			group.categories.some((category) => category.id === activeId),
 		);
-		const overGroup = gridData.groups.find(
-			(g) => g.id === overId || g.categories.some((c) => c.id === overId),
+		const toGroup = gridData.groups.find(
+			(group) =>
+				group.id === overId ||
+				group.categories.some((category) => category.id === overId),
 		);
-
-		if (!activeGroup || !overGroup) return;
-
-		if (activeGroup.id === overGroup.id) {
-			const categoryIds = activeGroup.categories.map((c) => c.id);
-			const oldIndex = categoryIds.indexOf(activeId);
-			const newIndex = categoryIds.includes(overId)
-				? categoryIds.indexOf(overId)
-				: categoryIds.length - 1;
-			const reordered = [...categoryIds];
-			reordered.splice(oldIndex, 1);
-			reordered.splice(newIndex, 0, activeId);
-			reorderCategories.mutate({
-				groupId: activeGroup.id,
-				orderedIds: reordered,
-			});
+		if (!fromGroup || !toGroup) return;
+		const categoryIds = toGroup.categories.map((category) => category.id);
+		const targetIndex = categoryIds.indexOf(overId);
+		if (fromGroup.id === toGroup.id) {
+			void reorderCategories
+				.mutateAsync({
+					groupId: toGroup.id,
+					orderedIds: arrayMove(
+						categoryIds,
+						categoryIds.indexOf(activeId),
+						targetIndex >= 0 ? targetIndex : categoryIds.length - 1,
+					),
+				})
+				.catch(onError);
 		} else {
-			const targetIndex = overGroup.categories.findIndex(
-				(c) => c.id === overId,
-			);
-			const sortOrder =
-				targetIndex >= 0 ? targetIndex : overGroup.categories.length;
-			moveCategory.mutate({
-				categoryId: activeId,
-				targetGroupId: overGroup.id,
-				sortOrder,
-			});
+			void moveCategory
+				.mutateAsync({
+					categoryId: activeId,
+					targetGroupId: toGroup.id,
+					sortOrder: targetIndex >= 0 ? targetIndex : categoryIds.length,
+				})
+				.catch(onError);
 		}
 	}
 
-	function handleAddGroup() {
-		const trimmed = newGroupName.trim();
-		if (trimmed) {
-			createGroup.mutate({ name: trimmed });
-		}
-		setNewGroupName("");
-		setIsAddingGroup(false);
+	function finishAddGroup(save: boolean) {
+		if (!addingGroup.current) return;
+		addingGroup.current = false;
+		const name = newGroupName?.trim();
+		if (save && name) void createGroup.mutateAsync({ name }).catch(onError);
+		setNewGroupName(null);
 	}
 
-	function handleAddGroupKeyDown(e: React.KeyboardEvent) {
-		if (e.key === "Enter") handleAddGroup();
-		else if (e.key === "Escape") {
-			setNewGroupName("");
-			setIsAddingGroup(false);
-		}
+	function removeGroupSelection(groupId: string) {
+		onRemoveSelection(
+			gridData.groups
+				.find((group) => group.id === groupId)
+				?.categories.map((category) => category.id) ?? [],
+		);
 	}
 
-	const groupIds = gridData.groups.map((g) => g.id);
+	function setGroupVisibility(groupId: string, isHidden: boolean) {
+		void setGroupHidden
+			.mutateAsync({ groupId, isHidden })
+			.then(() => {
+				if (isHidden) removeGroupSelection(groupId);
+			})
+			.catch(onError);
+	}
 
 	return (
-		<div className="flex flex-col">
-			<GridHeader />
-			<ScrollArea className="flex-1">
-				<DndContext
-					collisionDetection={closestCenter}
-					onDragStart={handleDragStart}
-					onDragEnd={handleDragEnd}
+		<div className="space-y-3">
+			<div className="flex flex-wrap items-center gap-2">
+				<fieldset className="flex flex-wrap gap-1" aria-label="Budget views">
+					{gridViews.map((item) => (
+						<Button
+							key={item}
+							variant={view === item ? "secondary" : "outline"}
+							size="sm"
+							className="rounded-full"
+							aria-pressed={view === item}
+							onClick={() => setView(item)}
+						>
+							{item}
+						</Button>
+					))}
+				</fieldset>
+				<Input
+					type="search"
+					className="min-w-28 flex-1"
+					aria-label="Search categories"
+					placeholder="Search categories"
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+				/>
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={!visibleGroups.length}
+					onClick={toggleAllGroups}
 				>
-					<SortableContext
-						items={groupIds}
-						strategy={verticalListSortingStrategy}
+					{allCollapsed ? "Expand All" : "Collapse All"}
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={!canUndo}
+					onClick={() => onReplay("undo")}
+				>
+					Undo
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={!canRedo}
+					onClick={() => onReplay("redo")}
+				>
+					Redo
+				</Button>
+			</div>
+			<section
+				className="max-h-[65dvh] overflow-auto overscroll-contain rounded-md border"
+				aria-label="Budget grid"
+			>
+				<div className="min-w-[480px]">
+					<GridHeader />
+					<DndContext
+						collisionDetection={closestCenter}
+						onDragStart={handleDragStart}
+						onDragEnd={handleDragEnd}
+						onDragCancel={() => setActiveCategory(null)}
 					>
-						<div className="space-y-2 px-2 pb-4">
-							{gridData.groups.map((group) => (
-								<CategoryGroupRow
-									key={group.id}
-									group={group}
-									currency={gridData.currency}
-									isCollapsed={collapsedGroups.has(group.id)}
-									onToggleCollapse={toggleCollapse}
-									onRenameGroup={(id, name) =>
-										renameCategoryGroup.mutate({ groupId: id, name })
-									}
-									onAddCategory={(groupId, name) =>
-										createCategory.mutate({ groupId, name })
-									}
-									selectedCategoryId={selectedCategoryId}
-									onSelectCategory={onSelectCategory}
-									onRenameCategory={(id, name) =>
-										renameCategory.mutate({ categoryId: id, name })
-									}
-								/>
-							))}
-
-							{isAddingGroup ? (
-								<div className="rounded-md border border-dashed p-2">
-									<Input
-										value={newGroupName}
-										onChange={(e) => setNewGroupName(e.target.value)}
-										onBlur={handleAddGroup}
-										onKeyDown={handleAddGroupKeyDown}
-										placeholder="Group name"
-										className="h-8 text-sm"
-										autoFocus
+						<SortableContext
+							items={visibleGroups.map((group) => group.id)}
+							strategy={verticalListSortingStrategy}
+						>
+							<div className="space-y-2 py-2">
+								{visibleGroups.map((group) => (
+									<CategoryGroupRow
+										key={group.id}
+										group={group}
+										currency={gridData.currency}
+										isCollapsed={collapsedGroups.has(group.id)}
+										dragDisabled={filtered}
+										assignmentPending={assignmentPending}
+										selectedCategoryIds={selectedCategoryIds}
+										onToggleCollapse={toggleCollapse}
+										onRenameGroup={(groupId, name) =>
+											void renameGroup
+												.mutateAsync({ groupId, name })
+												.catch(onError)
+										}
+										onSetGroupHidden={setGroupVisibility}
+										onDeleteGroup={async (id) => {
+											await deleteGroup
+												.mutateAsync(id)
+												.then(() => removeGroupSelection(id))
+												.catch(onError);
+										}}
+										onAddCategory={(groupId, name) =>
+											void createCategory
+												.mutateAsync({ groupId, name })
+												.catch(onError)
+										}
+										onToggleGroupSelection={onToggleGroupSelection}
+										onSelectCategory={onSelectCategory}
+										onToggleCategorySelection={onToggleCategorySelection}
+										onRenameCategory={(categoryId, name) =>
+											void renameCategory
+												.mutateAsync({ categoryId, name })
+												.catch(onError)
+										}
+										onAssign={onAssign}
+										onMove={onMove}
+										onError={onError}
 									/>
+								))}
+								{!visibleGroups.length && (
+									<p className="px-3 py-2 text-sm text-muted-foreground">
+										{filtered
+											? "No categories match this view."
+											: "No visible category groups."}
+									</p>
+								)}
+								{!filtered &&
+									(newGroupName !== null ? (
+										<div className="px-2">
+											<Input
+												ref={focusInput}
+												value={newGroupName}
+												onChange={(event) =>
+													setNewGroupName(event.target.value)
+												}
+												onBlur={() => finishAddGroup(true)}
+												onKeyDown={(event) => {
+													if (event.key === "Enter" || event.key === "Escape")
+														finishAddGroup(event.key === "Enter");
+												}}
+												placeholder="Group name"
+											/>
+										</div>
+									) : (
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={() => {
+												addingGroup.current = true;
+												setNewGroupName("");
+											}}
+										>
+											<Plus />
+											Add Group
+										</Button>
+									))}
+							</div>
+						</SortableContext>
+						<DragOverlay>
+							{activeCategory && !filtered && (
+								<div className="flex justify-between rounded-md border bg-background px-3 py-2 text-sm shadow-lg">
+									<span>{activeCategory.name}</span>
+									<span>
+										{formatCurrency(
+											activeCategory.available,
+											gridData.currency,
+										)}
+									</span>
 								</div>
-							) : (
+							)}
+						</DragOverlay>
+					</DndContext>
+				</div>
+			</section>
+			{(hiddenCategories.length > 0 || hiddenGroups.length > 0) && (
+				<details className="group rounded-md border p-3 text-sm">
+					<summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
+						<ChevronDown className="size-4 group-open:rotate-180" />
+						Hidden Categories ({hiddenCount})
+					</summary>
+					<ul className="mt-2 space-y-1">
+						{hiddenGroups.map((group) => (
+							<li
+								key={group.id}
+								className="flex items-center justify-between gap-2"
+							>
+								<span>
+									{group.name}{" "}
+									<span className="text-muted-foreground">(group)</span>
+								</span>
+								<Button
+									variant="outline"
+									size="xs"
+									aria-label={`Restore ${group.name}`}
+									disabled={setGroupHidden.isPending}
+									onClick={() => setGroupVisibility(group.id, false)}
+								>
+									Restore
+								</Button>
+							</li>
+						))}
+						{hiddenCategories.map((category) => (
+							<li
+								key={category.id}
+								className="flex items-center justify-between gap-2"
+							>
 								<Button
 									variant="ghost"
 									size="sm"
-									className="gap-1.5 text-muted-foreground"
-									onClick={() => setIsAddingGroup(true)}
+									aria-pressed={selectedCategoryIds.has(category.id)}
+									onClick={() => onSelectCategory(category.id)}
 								>
-									<Plus className="size-4" />
-									Add Group
+									{category.name}
 								</Button>
-							)}
-						</div>
-					</SortableContext>
-
-					<DragOverlay>
-						{activeCategory ? (
-							<div className="rounded-md border bg-background shadow-lg opacity-90">
-								<CategoryRow
-									category={activeCategory}
-									currency={gridData.currency}
-									isSelected={false}
-									onSelect={() => {}}
-									onRename={() => {}}
-								/>
-							</div>
-						) : null}
-					</DragOverlay>
-				</DndContext>
-			</ScrollArea>
+								<Button
+									variant="outline"
+									size="xs"
+									aria-label={`Restore ${category.name}`}
+									disabled={setCategoryHidden.isPending}
+									onClick={() =>
+										void setCategoryHidden
+											.mutateAsync({ categoryId: category.id, isHidden: false })
+											.catch(onError)
+									}
+								>
+									Restore
+								</Button>
+							</li>
+						))}
+					</ul>
+				</details>
+			)}
 		</div>
 	);
+}
+
+function focusInput(input: HTMLInputElement | null) {
+	input?.focus();
 }

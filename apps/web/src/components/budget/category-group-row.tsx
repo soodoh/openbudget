@@ -4,52 +4,83 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, ChevronRight, GripVertical, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+	ChevronDown,
+	ChevronRight,
+	Ellipsis,
+	GripVertical,
+	Plus,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { fromMinorUnits } from "@/lib/currency";
-import type { GridGroup } from "@/lib/services/budget-grid-service";
+import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
+import { formatCurrency } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { CategoryRow } from "./category-row";
+import { gridColumns } from "./grid-header";
 
 interface CategoryGroupRowProps {
 	group: GridGroup;
 	currency: string;
 	isCollapsed: boolean;
+	dragDisabled: boolean;
+	assignmentPending: boolean;
+	selectedCategoryIds: ReadonlySet<string>;
 	onToggleCollapse: (id: string) => void;
 	onRenameGroup: (id: string, name: string) => void;
+	onSetGroupHidden: (id: string, isHidden: boolean) => void;
+	onDeleteGroup: (id: string) => Promise<void>;
 	onAddCategory: (groupId: string, name: string) => void;
-	selectedCategoryId: string | null;
+	onToggleGroupSelection: (ids: string[]) => void;
 	onSelectCategory: (id: string) => void;
+	onToggleCategorySelection: (id: string) => void;
 	onRenameCategory: (id: string, name: string) => void;
-}
-
-function formatCurrency(minorUnits: number, currency: string): string {
-	return new Intl.NumberFormat("en-US", {
-		style: "currency",
-		currency,
-	}).format(fromMinorUnits(minorUnits, currency));
+	onAssign: (category: GridCategory, amount: number) => void;
+	onMove: (category: GridCategory) => void;
+	onError: (error: Error) => void;
 }
 
 export function CategoryGroupRow({
 	group,
 	currency,
 	isCollapsed,
+	dragDisabled,
+	assignmentPending,
+	selectedCategoryIds,
 	onToggleCollapse,
 	onRenameGroup,
+	onSetGroupHidden,
+	onDeleteGroup,
 	onAddCategory,
-	selectedCategoryId,
+	onToggleGroupSelection,
 	onSelectCategory,
+	onToggleCategorySelection,
 	onRenameCategory,
+	onAssign,
+	onMove,
+	onError,
 }: CategoryGroupRowProps) {
-	const [isEditingName, setIsEditingName] = useState(false);
-	const [editValue, setEditValue] = useState(group.name);
-	const [isAddingCategory, setIsAddingCategory] = useState(false);
-	const [newCategoryName, setNewCategoryName] = useState("");
-	const nameInputRef = useRef<HTMLInputElement>(null);
-	const addInputRef = useRef<HTMLInputElement>(null);
-
+	const [nameDraft, setNameDraft] = useState<string | null>(null);
+	const [newCategoryName, setNewCategoryName] = useState<string | null>(null);
+	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [deleting, setDeleting] = useState(false);
+	const renaming = useRef(false);
+	const adding = useRef(false);
 	const {
 		attributes,
 		listeners,
@@ -57,90 +88,51 @@ export function CategoryGroupRow({
 		transform,
 		transition,
 		isDragging,
-	} = useSortable({ id: group.id });
+	} = useSortable({ id: group.id, disabled: dragDisabled });
+	const categoryIds = group.categories.map((category) => category.id);
+	const selectedCount = categoryIds.filter((id) =>
+		selectedCategoryIds.has(id),
+	).length;
 
-	const style = {
-		transform: CSS.Transform.toString(transform),
-		transition,
-	};
-
-	useEffect(() => {
-		if (isEditingName && nameInputRef.current) {
-			nameInputRef.current.focus();
-			nameInputRef.current.select();
-		}
-	}, [isEditingName]);
-
-	useEffect(() => {
-		if (isAddingCategory && addInputRef.current) {
-			addInputRef.current.focus();
-		}
-	}, [isAddingCategory]);
-
-	function handleDoubleClick(e: React.MouseEvent) {
-		e.stopPropagation();
-		setEditValue(group.name);
-		setIsEditingName(true);
+	function finishRename(save: boolean) {
+		if (!renaming.current) return;
+		renaming.current = false;
+		const name = nameDraft?.trim();
+		if (save && name && name !== group.name) onRenameGroup(group.id, name);
+		setNameDraft(null);
 	}
 
-	function commitGroupRename() {
-		const trimmed = editValue.trim();
-		if (trimmed && trimmed !== group.name) {
-			onRenameGroup(group.id, trimmed);
-		}
-		setIsEditingName(false);
+	function finishAdd(save: boolean) {
+		if (!adding.current) return;
+		adding.current = false;
+		const name = newCategoryName?.trim();
+		if (save && name) onAddCategory(group.id, name);
+		setNewCategoryName(null);
 	}
-
-	function handleGroupKeyDown(e: React.KeyboardEvent) {
-		if (e.key === "Enter") {
-			commitGroupRename();
-		} else if (e.key === "Escape") {
-			setEditValue(group.name);
-			setIsEditingName(false);
-		}
-	}
-
-	function commitAddCategory() {
-		const trimmed = newCategoryName.trim();
-		if (trimmed) {
-			onAddCategory(group.id, trimmed);
-		}
-		setNewCategoryName("");
-		setIsAddingCategory(false);
-	}
-
-	function handleAddKeyDown(e: React.KeyboardEvent) {
-		if (e.key === "Enter") {
-			commitAddCategory();
-		} else if (e.key === "Escape") {
-			setNewCategoryName("");
-			setIsAddingCategory(false);
-		}
-	}
-
-	const categoryIds = group.categories.map((c) => c.id);
 
 	return (
 		<div
 			ref={setNodeRef}
-			style={style}
+			style={{ transform: CSS.Transform.toString(transform), transition }}
 			className={cn(
-				"rounded-md border border-border/50",
+				"rounded-md border border-border/60",
 				isDragging && "opacity-50",
-				group.isHidden && "opacity-50",
 			)}
 		>
 			<div
-				className="grid items-center gap-2 rounded-t-md bg-muted/50 px-2 py-2"
-				style={{ gridTemplateColumns: "1fr 90px 90px 90px" }}
+				className={cn(
+					gridColumns,
+					"items-center rounded-t-md bg-muted/50 px-2 py-2",
+				)}
 			>
 				<div className="flex min-w-0 items-center gap-1">
 					<button
 						{...attributes}
 						{...listeners}
-						className="shrink-0 cursor-grab touch-none text-muted-foreground/50 hover:text-muted-foreground active:cursor-grabbing"
-						tabIndex={-1}
-						aria-label="Drag to reorder group"
+						type="button"
+						disabled={dragDisabled}
+						className="shrink-0 cursor-grab touch-none text-muted-foreground disabled:invisible"
+						aria-label={`Drag to reorder ${group.name}`}
 					>
 						<GripVertical className="size-4" />
 					</button>
@@ -148,8 +140,8 @@ export function CategoryGroupRow({
 						type="button"
 						className="shrink-0 text-muted-foreground hover:text-foreground"
 						onClick={() => onToggleCollapse(group.id)}
-						tabIndex={-1}
-						aria-label={isCollapsed ? "Expand group" : "Collapse group"}
+						aria-expanded={!isCollapsed}
+						aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${group.name}`}
 					>
 						{isCollapsed ? (
 							<ChevronRight className="size-4" />
@@ -157,38 +149,91 @@ export function CategoryGroupRow({
 							<ChevronDown className="size-4" />
 						)}
 					</button>
-					{isEditingName ? (
+					<input
+						type="checkbox"
+						className="shrink-0 accent-primary"
+						aria-label={`Select all in ${group.name}`}
+						disabled={!categoryIds.length}
+						checked={selectedCount > 0 && selectedCount === categoryIds.length}
+						ref={(input) => {
+							if (input)
+								input.indeterminate =
+									selectedCount > 0 && selectedCount < categoryIds.length;
+						}}
+						onChange={() => onToggleGroupSelection(categoryIds)}
+					/>
+					{nameDraft !== null ? (
 						<Input
-							ref={nameInputRef}
-							value={editValue}
-							onChange={(e) => setEditValue(e.target.value)}
-							onBlur={commitGroupRename}
-							onKeyDown={handleGroupKeyDown}
-							className="h-6 py-0 text-sm font-semibold"
+							aria-label={`Rename ${group.name}`}
+							ref={focusAndSelect}
+							value={nameDraft}
+							onChange={(event) => setNameDraft(event.target.value)}
+							onBlur={() => finishRename(true)}
+							onKeyDown={(event) => {
+								if (event.key === "Enter" || event.key === "Escape")
+									finishRename(event.key === "Enter");
+							}}
+							className="h-7 text-sm font-semibold"
 						/>
 					) : (
-						<button
-							type="button"
-							className="truncate text-sm font-semibold text-left bg-transparent border-none p-0 cursor-default"
-							onDoubleClick={handleDoubleClick}
+						<span
+							className="min-w-0 flex-1 truncate text-sm font-semibold"
+							title={group.name}
 						>
 							{group.name}
-						</button>
+						</span>
 					)}
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									aria-label={`${group.name} actions`}
+								/>
+							}
+						>
+							<Ellipsis />
+						</DropdownMenuTrigger>
+						<DropdownMenuContent>
+							<DropdownMenuItem
+								onClick={() => {
+									renaming.current = true;
+									setNameDraft(group.name);
+								}}
+							>
+								Rename Group
+							</DropdownMenuItem>
+							<DropdownMenuItem
+								onClick={() => onSetGroupHidden(group.id, !group.isHidden)}
+							>
+								{group.isHidden ? "Unhide Group" : "Hide Group"}
+							</DropdownMenuItem>
+							<DropdownMenuItem
+								variant="destructive"
+								onClick={() => setDeleteOpen(true)}
+							>
+								Delete Group
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 				</div>
-				<span className="text-right text-sm tabular-nums font-medium">
-					{formatCurrency(group.assigned, currency)}
-				</span>
-				<span className="text-right text-sm tabular-nums text-muted-foreground">
-					{formatCurrency(group.activity, currency)}
-				</span>
-				<span className="text-right text-sm tabular-nums font-medium">
-					{formatCurrency(group.available, currency)}
-				</span>
+				{[group.assigned, group.activity, group.available].map(
+					(amount, index) => (
+						<span
+							key={["assigned", "activity", "available"][index]}
+							className={cn(
+								"text-right text-sm whitespace-nowrap tabular-nums",
+								index === 1 ? "text-muted-foreground" : "font-medium",
+							)}
+						>
+							{formatCurrency(amount, currency)}
+						</span>
+					),
+				)}
 			</div>
-
 			{!isCollapsed && (
-				<div className="px-2 pb-1 pt-0.5">
+				<div className="py-0.5">
 					<SortableContext
 						items={categoryIds}
 						strategy={verticalListSortingStrategy}
@@ -198,21 +243,29 @@ export function CategoryGroupRow({
 								key={category.id}
 								category={category}
 								currency={currency}
-								isSelected={selectedCategoryId === category.id}
+								isSelected={selectedCategoryIds.has(category.id)}
+								dragDisabled={dragDisabled}
+								assignmentPending={assignmentPending}
 								onSelect={onSelectCategory}
+								onToggleCheckbox={onToggleCategorySelection}
 								onRename={onRenameCategory}
+								onAssign={onAssign}
+								onMove={onMove}
+								onError={onError}
 							/>
 						))}
 					</SortableContext>
-
-					{isAddingCategory ? (
-						<div className="flex items-center gap-2 px-2 py-1">
+					{newCategoryName !== null ? (
+						<div className="px-2 py-1">
 							<Input
-								ref={addInputRef}
+								ref={focusAndSelect}
 								value={newCategoryName}
-								onChange={(e) => setNewCategoryName(e.target.value)}
-								onBlur={commitAddCategory}
-								onKeyDown={handleAddKeyDown}
+								onChange={(event) => setNewCategoryName(event.target.value)}
+								onBlur={() => finishAdd(true)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter" || event.key === "Escape")
+										finishAdd(event.key === "Enter");
+								}}
 								placeholder="Category name"
 								className="h-7 text-sm"
 							/>
@@ -221,15 +274,63 @@ export function CategoryGroupRow({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="mt-0.5 h-7 w-full justify-start gap-1 text-xs text-muted-foreground"
-							onClick={() => setIsAddingCategory(true)}
+							className="mt-0.5 h-7 w-full justify-start text-xs text-muted-foreground"
+							onClick={() => {
+								adding.current = true;
+								setNewCategoryName("");
+							}}
 						>
-							<Plus className="size-3" />
+							<Plus />
 							Add Category
 						</Button>
 					)}
 				</div>
 			)}
+			<Dialog
+				open={deleteOpen}
+				onOpenChange={(next) => {
+					if (!deleting) setDeleteOpen(next);
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Delete “{group.name}”?</DialogTitle>
+						<DialogDescription>
+							This permanently deletes the group and all its categories,
+							including hidden categories.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							disabled={deleting}
+							onClick={() => setDeleteOpen(false)}
+						>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							disabled={deleting}
+							onClick={async () => {
+								setDeleting(true);
+								try {
+									await onDeleteGroup(group.id);
+								} finally {
+									setDeleteOpen(false);
+									setDeleting(false);
+								}
+							}}
+						>
+							Delete Group
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
+}
+
+function focusAndSelect(input: HTMLInputElement | null) {
+	input?.focus();
+	input?.select();
 }
