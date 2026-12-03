@@ -1,0 +1,49 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { Month } from "./common";
+import type { TransactionListFilter } from "./ledger";
+
+const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
+const transactions = (budgetId: string) => ["transactions", budgetId] as const;
+const reports = (budgetId: string) => ["reports", budgetId] as const;
+
+export const queryKeys = {
+	budgets: () => ["budgets"] as const,
+	budgetGrids,
+	budgetGrid: (budgetId: string, month: Month) =>
+		[...budgetGrids(budgetId), month] as const,
+	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	payees: (budgetId: string) => ["payees", budgetId] as const,
+	transactions,
+	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
+		[...transactions(budgetId), filter] as const,
+	targets: (budgetId: string) => ["targets", budgetId] as const,
+	scheduledTransactions: (budgetId: string) =>
+		["scheduled-transactions", budgetId] as const,
+	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
+	reports,
+	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>
+		[...reports(budgetId), "spending-breakdown", startMonth, endMonth] as const,
+	incomeExpense: (budgetId: string, startMonth: Month, endMonth: Month) =>
+		[...reports(budgetId), "income-expense", startMonth, endMonth] as const,
+	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
+		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
+	members: (budgetId: string) => ["budget-members", budgetId] as const,
+};
+
+export async function invalidateBudgetFinancialQueries(
+	queryClient: QueryClient,
+	budgetId: string,
+): Promise<void> {
+	const keys = [
+		queryKeys.budgetGrids(budgetId),
+		queryKeys.accounts(budgetId),
+		queryKeys.payees(budgetId),
+		queryKeys.transactions(budgetId),
+		queryKeys.targets(budgetId),
+		queryKeys.scheduledTransactions(budgetId),
+		queryKeys.reports(budgetId),
+	];
+	await Promise.all(
+		keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+	);
+}

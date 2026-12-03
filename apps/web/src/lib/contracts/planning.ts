@@ -1,0 +1,172 @@
+import type { AssignmentChange, TargetSpec } from "./budget";
+import type {
+	BudgetRole,
+	Day,
+	Minor,
+	Month,
+	ScheduleFrequency,
+} from "./common";
+
+export interface TargetDto extends TargetSpec {
+	id: string;
+	categoryId: string;
+}
+
+export type UpsertTargetInput = Pick<TargetSpec, "type" | "amount"> &
+	Partial<Pick<TargetSpec, "targetDate" | "monthlyContribution">>;
+
+export type AutoAssignStrategy =
+	| "underfunded"
+	| "assigned_last_month"
+	| "spent_last_month"
+	| "average_assigned"
+	| "average_spent"
+	| "reset_assigned"
+	| "reset_available";
+
+export interface AutoAssignPreviewItem extends AssignmentChange {
+	categoryName: string;
+}
+
+export interface AutoAssignPreview {
+	month: Month;
+	strategy: AutoAssignStrategy;
+	items: AutoAssignPreviewItem[];
+	totalChange: Minor;
+}
+
+export interface ScheduledTransactionDto {
+	id: string;
+	accountId: string;
+	accountName: string;
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+	nextDate: Day;
+	endDate: Day | null;
+	amount: Minor;
+	payeeId: string | null;
+	payeeName: string | null;
+	categoryId: string | null;
+	categoryName: string | null;
+	memo: string | null;
+}
+
+export interface CreateScheduledInput {
+	accountId: string;
+	frequency: ScheduleFrequency;
+	intervalDays?: number | null;
+	nextDate: Day;
+	endDate?: Day | null;
+	amount: Minor;
+	payeeId?: string | null;
+	categoryId?: string | null;
+	memo?: string | null;
+}
+
+export type UpdateScheduledInput = Partial<CreateScheduledInput>;
+
+export type ImportFileType = "csv" | "ofx";
+
+export interface ImportColumnMap {
+	date: string;
+	amount?: string;
+	inflow?: string;
+	outflow?: string;
+	payee?: string;
+	memo?: string;
+	importId?: string;
+}
+
+export interface ImportMappingDto {
+	id: string;
+	budgetId: string;
+	name: string;
+	fileType: ImportFileType;
+	columnMap: ImportColumnMap;
+}
+
+export interface ImportRowPreview {
+	rowNumber: number;
+	date: Day | null;
+	amount: Minor | null;
+	payeeName: string | null;
+	memo: string | null;
+	importId: string | null;
+	status: "ready" | "duplicate" | "invalid";
+	error: string | null;
+}
+
+export interface ImportPreviewResponse {
+	columns: string[];
+	rows: ImportRowPreview[];
+}
+
+export interface ImportCommitInput {
+	accountId: string;
+	fileType: ImportFileType;
+	contents: string;
+	columnMap?: ImportColumnMap;
+}
+
+export interface ImportCommitResponse {
+	importedCount: number;
+	duplicateCount: number;
+	invalidCount: number;
+}
+
+export interface SpendingBreakdownItem {
+	categoryId: string | null;
+	categoryName: string | null;
+	amount: Minor;
+}
+
+export interface SpendingBreakdownReport {
+	startMonth: Month;
+	endMonth: Month;
+	total: Minor;
+	items: SpendingBreakdownItem[];
+}
+
+export interface IncomeExpenseMonthRow {
+	month: Month;
+	income: Minor;
+	expenses: Minor;
+	net: Minor;
+}
+
+export interface IncomeExpenseReport {
+	startMonth: Month;
+	endMonth: Month;
+	rows: IncomeExpenseMonthRow[];
+}
+
+export interface NetWorthPoint {
+	month: Month;
+	assets: Minor;
+	liabilities: Minor;
+	netWorth: Minor;
+}
+
+export interface NetWorthReport {
+	startMonth: Month;
+	endMonth: Month;
+	points: NetWorthPoint[];
+}
+
+export interface BudgetMemberDto {
+	id: string;
+	budgetId: string;
+	userId: string;
+	name: string;
+	email: string;
+	role: BudgetRole;
+}
+
+export interface AddMemberInput {
+	email: string;
+	role: BudgetRole;
+}
+
+export interface UpdateMemberRoleInput {
+	role: BudgetRole;
+}

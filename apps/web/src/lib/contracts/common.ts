@@ -1,0 +1,107 @@
+export type Minor = number;
+export type Month = string;
+export type Day = string;
+export type BudgetRole = "owner" | "editor" | "viewer";
+export type AccountType =
+	| "checking"
+	| "savings"
+	| "cash"
+	| "credit_card"
+	| "tracking";
+export type EntryKind = "normal" | "opening" | "adjustment";
+export type FlagColor =
+	| "red"
+	| "orange"
+	| "yellow"
+	| "green"
+	| "blue"
+	| "purple";
+export type ScheduleFrequency =
+	| "once"
+	| "daily"
+	| "weekly"
+	| "biweekly"
+	| "monthly"
+	| "yearly"
+	| "custom_days";
+export type TargetType =
+	| "monthly_funding"
+	| "refill_up_to"
+	| "balance"
+	| "balance_by_date"
+	| "debt_payoff";
+
+export function isValidMonth(value: unknown): value is Month {
+	return (
+		typeof value === "string" &&
+		value.length === 7 &&
+		/^\d{4}-(0[1-9]|1[0-2])$/.test(value) &&
+		!value.startsWith("0000")
+	);
+}
+
+export function isValidDay(value: unknown): value is Day {
+	if (
+		typeof value !== "string" ||
+		value.length !== 10 ||
+		!/^\d{4}-\d{2}-\d{2}$/.test(value)
+	) {
+		return false;
+	}
+	const month = monthFromDay(value);
+	return (
+		isValidMonth(month) &&
+		value.slice(8) !== "00" &&
+		value <= lastDayOfMonth(month)
+	);
+}
+
+export function isValidMinor(value: unknown): value is Minor {
+	return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+export function addMonths(month: Month, delta: number): Month {
+	if (!isValidMonth(month) || !Number.isSafeInteger(delta)) {
+		throw new RangeError("Expected a valid month and an integer month offset");
+	}
+	const index =
+		Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 + delta;
+	if (index < 12 || index >= 10000 * 12) {
+		throw new RangeError("Resulting month is outside years 0001–9999");
+	}
+	const year = String(Math.floor(index / 12)).padStart(4, "0");
+	const monthOfYear = String((index % 12) + 1).padStart(2, "0");
+	return `${year}-${monthOfYear}`;
+}
+
+export function compareMonths(a: Month, b: Month): -1 | 0 | 1 {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function monthFromDay(day: Day): Month {
+	return day.slice(0, 7);
+}
+
+export function lastDayOfMonth(month: Month): Day {
+	if (!isValidMonth(month)) throw new RangeError("Expected a valid month");
+	const year = Number(month.slice(0, 4));
+	const monthOfYear = month.slice(5);
+	if (monthOfYear === "02") {
+		const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+		return `${month}-${leap ? 29 : 28}`;
+	}
+	const days = ["04", "06", "09", "11"].includes(monthOfYear) ? 30 : 31;
+	return `${month}-${days}`;
+}
+
+export function monthRange(startMonth: Month, endMonth: Month): Month[] {
+	if (!isValidMonth(startMonth) || !isValidMonth(endMonth)) {
+		throw new RangeError("Expected valid start and end months");
+	}
+	const months: Month[] = [];
+	for (let month = startMonth; month <= endMonth; month = addMonths(month, 1)) {
+		months.push(month);
+		if (month === endMonth) break;
+	}
+	return months;
+}
