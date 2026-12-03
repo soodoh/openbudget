@@ -1,0 +1,467 @@
+import { and, eq, inArray, lte, max, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+	category,
+	categoryGroup,
+	financialAccount,
+	transaction,
+} from "@/db/schema";
+import {
+	type AccountType,
+	type Day,
+	isValidDay,
+	isValidMinor,
+	type Minor,
+} from "@/lib/contracts/common";
+import type {
+	AccountSummary,
+	CreateAccountInput,
+	ReconcileInput,
+	ReconcilePreview,
+	ReconcileResult,
+	UpdateAccountInput,
+} from "@/lib/contracts/ledger";
+import { generateId } from "@/lib/id";
+import {
+	type DbExecutor,
+	type LedgerDb,
+	ledgerInput,
+	PayeeService,
+	requireBudget,
+	ServiceError,
+} from "./payee-service";
+
+const accountFields = z.object({
+	name: z.string().trim().min(1),
+	type: z.enum(["checking", "savings", "cash", "credit_card", "tracking"]),
+	onBudget: z.boolean().optional(),
+});
+const createInput = accountFields.extend({
+	openingBalance: z
+		.number()
+		.refine(isValidMinor, "Expected integer minor units")
+		.default(0),
+	openingDate: z
+		.string()
+		.refine(isValidDay, "Expected a valid YYYY-MM-DD date")
+		.default(() => new Date().toISOString().slice(0, 10)),
+});
+const updateInput = accountFields.partial().extend({
+	closed: z.boolean().optional(),
+	sortOrder: z.number().int().optional(),
+});
+const reconcileInput = z.object({
+	accountId: z.string().min(1),
+	date: createInput.shape.openingDate.unwrap(),
+	statementBalance: createInput.shape.openingBalance.unwrap(),
+	createAdjustment: z.boolean().optional(),
+});
+const paymentGroup = "Credit Card Payments";
+
+export function requireAccount(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+) {
+	const row = db
+		.select()
+		.from(financialAccount)
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				eq(financialAccount.id, accountId),
+			),
+		)
+		.get();
+	if (!row) throw new ServiceError(404, "Account not found");
+	return row;
+}
+
+function accountSummaries(
+	db: DbExecutor,
+	budgetId: string,
+	accountId?: string,
+) {
+	return db
+		.select({
+			id: financialAccount.id,
+			budgetId: financialAccount.budgetId,
+			name: financialAccount.name,
+			type: sql<AccountType>`${financialAccount.type}`,
+			onBudget: financialAccount.onBudget,
+			closed: financialAccount.closed,
+			sortOrder: financialAccount.sortOrder,
+			workingBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
+			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
+			linkedCategoryId: category.id,
+		})
+		.from(financialAccount)
+		.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
+		.leftJoin(category, eq(category.linkedAccountId, financialAccount.id))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				accountId === undefined
+					? undefined
+					: eq(financialAccount.id, accountId),
+			),
+		)
+		.groupBy(financialAccount.id, category.id)
+		.orderBy(financialAccount.sortOrder, financialAccount.id);
+}
+
+function validateAccountSummary(summary: AccountSummary): AccountSummary {
+	const { workingBalance, clearedBalance, unclearedBalance } = summary;
+	if (
+		![workingBalance, clearedBalance, unclearedBalance].every(
+			Number.isSafeInteger,
+		)
+	)
+		throw new ServiceError(400, "Account balance exceeds safe integer range");
+	return summary;
+}
+
+function getAccountSummary(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+): AccountSummary {
+	const summary = accountSummaries(db, budgetId, accountId).get();
+	if (!summary) throw new ServiceError(404, "Account not found");
+	return validateAccountSummary(summary);
+}
+
+function createPaymentCategory(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+	name: string,
+) {
+	let group = db
+		.select({ id: categoryGroup.id })
+		.from(categoryGroup)
+		.where(
+			and(
+				eq(categoryGroup.budgetId, budgetId),
+				sql`lower(${categoryGroup.name}) = lower(${paymentGroup})`,
+			),
+		)
+		.orderBy(categoryGroup.sortOrder, categoryGroup.id)
+		.get();
+	if (!group) {
+		const last = db
+			.select({ order: max(categoryGroup.sortOrder) })
+			.from(categoryGroup)
+			.where(eq(categoryGroup.budgetId, budgetId))
+			.get();
+		group = { id: generateId() };
+		db.insert(categoryGroup)
+			.values({
+				...group,
+				budgetId,
+				name: paymentGroup,
+				sortOrder: (last?.order ?? -1) + 1,
+			})
+			.run();
+	}
+	const last = db
+		.select({ order: max(category.sortOrder) })
+		.from(category)
+		.where(eq(category.groupId, group.id))
+		.get();
+	db.insert(category)
+		.values({
+			id: generateId(),
+			groupId: group.id,
+			linkedAccountId: accountId,
+			name,
+			sortOrder: (last?.order ?? -1) + 1,
+		})
+		.run();
+}
+
+function requireOpenAccount(account: { closed: boolean }) {
+	if (account.closed)
+		throw new ServiceError(409, "Cannot post to a closed account");
+}
+
+export function requireOpenAccounts(
+	db: DbExecutor,
+	budgetId: string,
+	accountIds: (string | null | undefined)[],
+) {
+	const ids = [...new Set(accountIds.filter((id) => id != null))];
+	const accounts = db
+		.select({
+			id: financialAccount.id,
+			onBudget: financialAccount.onBudget,
+			closed: financialAccount.closed,
+		})
+		.from(financialAccount)
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				inArray(financialAccount.id, ids),
+			),
+		)
+		.all();
+	for (const account of accounts) requireOpenAccount(account);
+	if (accounts.length !== ids.length)
+		throw new ServiceError(404, "Account not found");
+	return Object.fromEntries(
+		accounts.map((account) => [account.id, account] as const),
+	);
+}
+
+function hasTransactions(db: DbExecutor, accountId: string): boolean {
+	return Boolean(
+		db
+			.select({ id: transaction.id })
+			.from(transaction)
+			.where(eq(transaction.accountId, accountId))
+			.get(),
+	);
+}
+
+function postAccountBalance(
+	db: DbExecutor,
+	budgetId: string,
+	entry: {
+		accountId: string;
+		date: Day;
+		amount: Minor;
+		entryKind: "opening" | "adjustment";
+	},
+) {
+	const reconciled = entry.entryKind === "adjustment";
+	const name = reconciled
+		? "Reconciliation Balance Adjustment"
+		: "Starting Balance";
+	const { id: payeeId } = new PayeeService(db).findOrCreateByName(
+		budgetId,
+		name,
+	);
+	const id = generateId();
+	db.insert(transaction)
+		.values({
+			...entry,
+			id,
+			payeeId,
+			categoryId: null,
+			cleared: true,
+			reconciled,
+			approved: true,
+		})
+		.run();
+	return id;
+}
+
+function throughDate(accountId: string, date: Day) {
+	return and(
+		eq(transaction.accountId, accountId),
+		eq(transaction.cleared, true),
+		lte(transaction.date, date),
+	);
+}
+
+function summarizeCleared(
+	db: DbExecutor,
+	{ accountId, date, statementBalance }: ReconcileInput,
+): ReconcilePreview {
+	const row = db
+		.select({
+			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+			unreconciledCount: sql<number>`count(*) filter (where ${transaction.reconciled} = 0)`,
+		})
+		.from(transaction)
+		.where(throughDate(accountId, date))
+		.get();
+	const clearedBalance = row?.clearedBalance ?? 0;
+	const difference = statementBalance - clearedBalance;
+	if (!isValidMinor(clearedBalance) || !isValidMinor(difference))
+		throw new ServiceError(
+			400,
+			"Reconciliation balance exceeds safe integer range",
+		);
+	return {
+		accountId,
+		statementBalance,
+		clearedBalance,
+		difference,
+		unreconciledCount: row?.unreconciledCount ?? 0,
+	};
+}
+
+export class AccountService {
+	constructor(private readonly db: LedgerDb) {}
+
+	list(budgetId: string): AccountSummary[] {
+		return accountSummaries(this.db, budgetId)
+			.all()
+			.map(validateAccountSummary);
+	}
+
+	getById(budgetId: string, accountId: string): AccountSummary {
+		return getAccountSummary(this.db, budgetId, accountId);
+	}
+
+	create(budgetId: string, draft: CreateAccountInput): AccountSummary {
+		const {
+			name,
+			type,
+			onBudget = type !== "tracking",
+			openingBalance,
+			openingDate,
+		} = ledgerInput(createInput, draft);
+		return this.db.transaction((tx) => {
+			requireBudget(tx, budgetId);
+			const id = generateId();
+			const last = tx
+				.select({ order: max(financialAccount.sortOrder) })
+				.from(financialAccount)
+				.where(eq(financialAccount.budgetId, budgetId))
+				.get();
+			tx.insert(financialAccount)
+				.values({
+					id,
+					budgetId,
+					name,
+					type,
+					onBudget,
+					sortOrder: (last?.order ?? -1) + 1,
+				})
+				.run();
+			if (type === "credit_card" && onBudget)
+				createPaymentCategory(tx, budgetId, id, name);
+			if (openingBalance !== 0) {
+				postAccountBalance(tx, budgetId, {
+					accountId: id,
+					date: openingDate,
+					amount: openingBalance,
+					entryKind: "opening",
+				});
+			}
+			return getAccountSummary(tx, budgetId, id);
+		});
+	}
+
+	update(
+		budgetId: string,
+		accountId: string,
+		draft: UpdateAccountInput,
+	): AccountSummary {
+		const input = ledgerInput(updateInput, draft);
+		return this.db.transaction(
+			(tx) => {
+				const current = requireAccount(tx, budgetId, accountId);
+				const { type = current.type, onBudget = current.onBudget } = input;
+				const classificationChanged =
+					type !== current.type || onBudget !== current.onBudget;
+				if (classificationChanged && hasTransactions(tx, accountId))
+					throw new ServiceError(
+						409,
+						"Cannot change account type or on-budget status with transaction history",
+					);
+				tx.update(financialAccount)
+					.set({ ...input, updatedAt: new Date() })
+					.where(eq(financialAccount.id, accountId))
+					.run();
+				if (classificationChanged) {
+					const link = eq(category.linkedAccountId, accountId);
+					if (type === "credit_card" && onBudget) {
+						const linked = tx
+							.select({ id: category.id })
+							.from(category)
+							.where(link)
+							.get();
+						if (!linked)
+							createPaymentCategory(
+								tx,
+								budgetId,
+								accountId,
+								input.name ?? current.name,
+							);
+					} else {
+						tx.update(category)
+							.set({ linkedAccountId: null })
+							.where(link)
+							.run();
+					}
+				}
+				return getAccountSummary(tx, budgetId, accountId);
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	delete(budgetId: string, accountId: string): void {
+		this.db.transaction((tx) => {
+			requireAccount(tx, budgetId, accountId);
+			if (hasTransactions(tx, accountId)) {
+				throw new ServiceError(
+					409,
+					"Close accounts with transaction history instead of deleting",
+				);
+			}
+			tx.delete(financialAccount)
+				.where(eq(financialAccount.id, accountId))
+				.run();
+		});
+	}
+	reconcilePreview(
+		budgetId: string,
+		accountId: string,
+		asOfDate: Day,
+		statementBalance: Minor,
+	): ReconcilePreview {
+		const input = ledgerInput(reconcileInput, {
+			accountId,
+			date: asOfDate,
+			statementBalance,
+		});
+		requireAccount(this.db, budgetId, accountId);
+		return summarizeCleared(this.db, input);
+	}
+
+	reconcile(budgetId: string, draft: ReconcileInput): ReconcileResult {
+		const input = ledgerInput(reconcileInput, draft);
+		return this.db.transaction(
+			(db) => {
+				const { accountId, date, statementBalance, createAdjustment } = input;
+				const account = requireAccount(db, budgetId, accountId);
+				const { difference, unreconciledCount } = summarizeCleared(db, input);
+				let adjustmentTransactionId: string | null = null;
+				if (difference !== 0) {
+					if (!createAdjustment)
+						throw new ServiceError(
+							400,
+							"Statement balance differs; enable createAdjustment to reconcile",
+						);
+					requireOpenAccount(account);
+					adjustmentTransactionId = postAccountBalance(db, budgetId, {
+						accountId,
+						date,
+						amount: difference,
+						entryKind: "adjustment",
+					});
+				}
+				db.update(transaction)
+					.set({ reconciled: true })
+					.where(
+						and(
+							throughDate(accountId, date),
+							eq(transaction.reconciled, false),
+						),
+					)
+					.run();
+				return {
+					reconciledCount: unreconciledCount,
+					adjustmentTransactionId,
+					clearedBalance: statementBalance,
+				};
+			},
+			{ behavior: "immediate" },
+		);
+	}
+}

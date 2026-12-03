@@ -1,0 +1,549 @@
+import {
+	and,
+	desc,
+	eq,
+	getTableColumns,
+	gte,
+	inArray,
+	lte,
+	or,
+	type SQL,
+	type SQLWrapper,
+	sql,
+} from "drizzle-orm";
+import { z } from "zod";
+import {
+	category,
+	financialAccount,
+	payee,
+	transaction,
+	transactionSplit,
+} from "@/db/schema";
+import { isValidDay, isValidMinor } from "@/lib/contracts/common";
+import type * as Ledger from "@/lib/contracts/ledger";
+import { generateId } from "@/lib/id";
+import { AccountService, requireOpenAccounts } from "./account-service";
+import {
+	type DbExecutor,
+	type LedgerDb,
+	ledgerInput,
+	PayeeService,
+	requireCategories,
+	ServiceError,
+} from "./payee-service";
+
+const id = z.string().min(1);
+const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
+const minor = z.number().refine(isValidMinor, "Expected integer minor units");
+const flag = z.enum(["red", "orange", "yellow", "green", "blue", "purple"]);
+const nullableId = id.nullable();
+const memo = z.string().nullable().optional();
+const split = z.object({ categoryId: nullableId, amount: minor, memo });
+const createInput = z.object({
+	accountId: id,
+	date: day,
+	amount: minor,
+	payeeId: nullableId.optional(),
+	payeeName: z.string().optional(),
+	categoryId: nullableId.optional(),
+	memo,
+	cleared: z.boolean().optional(),
+	approved: z.boolean().optional(),
+	flagColor: flag.nullable().optional(),
+	transferAccountId: nullableId.optional(),
+	splits: z.array(split).optional(),
+});
+const updateInput = createInput.partial();
+const filterInput = z
+	.object({
+		accountId: id,
+		categoryId: id,
+		payeeId: id,
+		startDate: day,
+		endDate: day,
+		cleared: z.boolean(),
+		reconciled: z.boolean(),
+		approved: z.boolean(),
+		search: z.string(),
+		cursor: id,
+		limit: z.number().int().positive(),
+	})
+	.partial();
+const MAX_BULK_TRANSACTION_IDS = 400;
+const selection = z.object({
+	transactionIds: z.array(id).min(1).max(MAX_BULK_TRANSACTION_IDS),
+});
+const bulkInput = z.discriminatedUnion("action", [
+	selection.extend({ action: z.literal("delete") }),
+	selection.extend({ action: z.literal("set_cleared"), cleared: z.boolean() }),
+	selection.extend({
+		action: z.literal("set_approved"),
+		approved: z.boolean(),
+	}),
+	selection.extend({
+		action: z.literal("set_category"),
+		categoryId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_flag"),
+		flagColor: flag.nullable(),
+	}),
+]);
+const cursorInput = z.tuple([day, z.number().int(), id]);
+const immediate = { behavior: "immediate" } as const;
+
+function decodeCursor(cursor: string) {
+	try {
+		return cursorInput.parse(
+			JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
+		);
+	} catch {
+		throw new ServiceError(400, "Invalid pagination cursor");
+	}
+}
+
+function entries(db: DbExecutor, budgetId: string, where?: SQL) {
+	return db
+		.select({
+			...getTableColumns(transaction),
+			accountName: financialAccount.name,
+			payeeName: payee.name,
+			categoryName: category.name,
+		})
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.leftJoin(payee, eq(payee.id, transaction.payeeId))
+		.leftJoin(category, eq(category.id, transaction.categoryId))
+		.where(and(eq(financialAccount.budgetId, budgetId), where));
+}
+
+type Entry = ReturnType<ReturnType<typeof entries>["all"]>[number];
+
+function requireEntry(db: DbExecutor, budgetId: string, entryId: string) {
+	const entry = entries(db, budgetId, eq(transaction.id, entryId)).get();
+	if (!entry) throw new ServiceError(404, "Transaction not found");
+	return entry;
+}
+
+function requireReciprocalCounterpart(entry: Entry, other?: Entry) {
+	if (!other) throw new ServiceError(404, "Transaction not found");
+	if (other.transferTransactionId !== entry.id || other.id === entry.id) {
+		throw new ServiceError(409, "Invalid reciprocal transfer link");
+	}
+	return other;
+}
+
+function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
+	const rows = entries(db, budgetId, inArray(transaction.id, ids)).all();
+	if (rows.length !== ids.length)
+		throw new ServiceError(404, "Transaction not found");
+	const byId = new Map(rows.map((row) => [row.id, row]));
+	const missingIds = new Set<string>();
+	for (const { transferTransactionId } of rows) {
+		if (transferTransactionId && !byId.has(transferTransactionId))
+			missingIds.add(transferTransactionId);
+	}
+	if (missingIds.size) {
+		for (const other of entries(
+			db,
+			budgetId,
+			inArray(transaction.id, [...missingIds]),
+		).all())
+			byId.set(other.id, other);
+	}
+	const counterparts = new Map<string, Entry>();
+	for (const row of rows) {
+		if (!row.transferTransactionId || counterparts.has(row.id)) continue;
+		const other = requireReciprocalCounterpart(
+			row,
+			byId.get(row.transferTransactionId),
+		);
+		counterparts.set(row.id, other);
+		counterparts.set(other.id, row);
+	}
+	return { rows, affected: [...byId.values()], counterparts };
+}
+
+const {
+	createdAt: _createdAt,
+	updatedAt: _updatedAt,
+	...splitColumns
+} = getTableColumns(transactionSplit);
+
+function splitRows(
+	db: DbExecutor,
+	ids: string[],
+): Ledger.TransactionSplitDto[] {
+	if (!ids.length) return [];
+	return db
+		.select({ ...splitColumns, categoryName: category.name })
+		.from(transactionSplit)
+		.leftJoin(category, eq(category.id, transactionSplit.categoryId))
+		.where(inArray(transactionSplit.transactionId, ids))
+		.orderBy(transactionSplit.createdAt, transactionSplit.id)
+		.all();
+}
+
+function splitsByEntry(db: DbExecutor, ids: string[]) {
+	const splitMap = new Map<string, Ledger.TransactionSplitDto[]>();
+	for (const split of splitRows(db, ids)) {
+		const found = splitMap.get(split.transactionId);
+		if (found) found.push(split);
+		else splitMap.set(split.transactionId, [split]);
+	}
+	return splitMap;
+}
+
+function toDtos(db: DbExecutor, rows: Entry[]): Ledger.TransactionDto[] {
+	const splitMap = splitsByEntry(
+		db,
+		rows.map((row) => row.id),
+	);
+	return rows.map(
+		({ createdAt: _created, updatedAt: _updated, flagColor, ...row }) => ({
+			...row,
+			flagColor: flag.safeParse(flagColor).data ?? null,
+			splits: splitMap.get(row.id) ?? [],
+		}),
+	);
+}
+
+function writeEntry(
+	db: DbExecutor,
+	values: typeof transaction.$inferInsert,
+	previous?: Entry,
+) {
+	if (!previous) return db.insert(transaction).values(values).run();
+	const { id, ...changes } = values;
+	const where = eq(transaction.id, id);
+	return db.update(transaction).set(changes).where(where).run();
+}
+
+function validateSplits(
+	splits: { amount: number }[],
+	categoryId: string | null,
+	isTransfer: boolean,
+	amount: number,
+) {
+	if (!splits.length) return;
+	if (isTransfer)
+		throw new ServiceError(400, "Cannot combine transfers and splits");
+	if (categoryId !== null)
+		throw new ServiceError(400, "Parent categoryId must be null for splits");
+	const sum = splits.reduce((total, split) => total + BigInt(split.amount), 0n);
+	if (sum !== BigInt(amount))
+		throw new ServiceError(400, "Split amounts must equal amount");
+}
+
+function transferCategoryAccountId(
+	account: { id: string; onBudget: boolean },
+	destination: { id: string; onBudget: boolean },
+) {
+	if (account.id === destination.id)
+		throw new ServiceError(400, "Transfer accounts must be distinct");
+	if (account.onBudget !== destination.onBudget)
+		return account.onBudget ? account.id : destination.id;
+}
+
+function saveEntry(
+	db: DbExecutor,
+	budgetId: string,
+	input: Ledger.UpdateTransactionInput,
+	current?: Entry,
+	other?: Entry,
+) {
+	const accountId = input.accountId ?? current?.accountId;
+	const date = input.date ?? current?.date;
+	const amount = input.amount ?? current?.amount;
+	if (!accountId || !date || amount === undefined)
+		throw new ServiceError(400, "Incomplete transaction");
+	const oldDestination = other?.accountId ?? null;
+	const { transferAccountId = oldDestination } = input;
+	const accounts = requireOpenAccounts(db, budgetId, [
+		current?.accountId,
+		oldDestination,
+		accountId,
+		transferAccountId,
+	]);
+	const destination = transferAccountId
+		? accounts[transferAccountId]
+		: undefined;
+	const categoryAccountId = destination
+		? transferCategoryAccountId(accounts[accountId], destination)
+		: accountId;
+	const structuralEdit =
+		!current ||
+		current.accountId !== accountId ||
+		current.amount !== amount ||
+		current.date !== date ||
+		transferAccountId !== oldDestination;
+	const changesClearingOrSplits =
+		input.cleared === false || input.splits !== undefined;
+	if (
+		(current?.reconciled && changesClearingOrSplits) ||
+		(structuralEdit && (current?.reconciled || other?.reconciled))
+	) {
+		throw new ServiceError(409, "Cannot change reconciled transaction facts");
+	}
+	const splits = input.splits ?? (current ? splitRows(db, [current.id]) : []);
+	let previousCategory = current?.categoryId;
+	if (destination) previousCategory ??= other?.categoryId;
+	else if (splits.length) previousCategory = null;
+	const { categoryId = previousCategory ?? null } = input;
+	const splitCategories = splits.map((split) => split.categoryId);
+	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
+	validateSplits(splits, categoryId, Boolean(destination), amount);
+
+	const payees = new PayeeService(db);
+	const payeeId = payees.resolveTransactionPayee(budgetId, input);
+	const entryId = current?.id ?? generateId();
+	const otherId = destination ? (other?.id ?? generateId()) : null;
+	const {
+		memo = current?.memo,
+		cleared,
+		approved = current?.approved,
+		flagColor,
+	} = input;
+	const posting = { id: entryId, accountId, date, amount };
+	const metadata = { payeeId, memo, cleared, approved, flagColor };
+	const link = {
+		categoryId: categoryAccountId === accountId ? categoryId : null,
+		transferTransactionId: otherId,
+	};
+	writeEntry(db, { ...posting, ...metadata, ...link }, current);
+	if (destination && otherId) {
+		const reciprocal = {
+			id: otherId,
+			accountId: destination.id,
+			date,
+			amount: -amount,
+		};
+		const paired = {
+			...reciprocal,
+			categoryId: categoryAccountId === destination.id ? categoryId : null,
+			transferTransactionId: entryId,
+		};
+		writeEntry(db, other ? paired : { ...paired, approved, memo }, other);
+	} else if (other)
+		db.delete(transaction).where(eq(transaction.id, other.id)).run();
+
+	if (input.splits !== undefined) {
+		if (current)
+			db.delete(transactionSplit)
+				.where(eq(transactionSplit.transactionId, entryId))
+				.run();
+		const replacements = input.splits.map((split) => ({
+			...split,
+			id: generateId(),
+			transactionId: entryId,
+		}));
+		if (replacements.length)
+			db.insert(transactionSplit).values(replacements).run();
+	}
+	const regularCreate = !current && !destination && !splits.length;
+	if (regularCreate && categoryId && payeeId)
+		payees.learnCategory(budgetId, payeeId, categoryId);
+	return entryId;
+}
+
+function setBulkCategory(
+	db: DbExecutor,
+	budgetId: string,
+	categoryId: string | null,
+	{ affected, counterparts }: ReturnType<typeof loadAffectedEntries>,
+	accounts: ReturnType<typeof requireOpenAccounts>,
+	splits: ReturnType<typeof splitsByEntry>,
+) {
+	const splitCategories = [...splits.values()].flatMap((rows) =>
+		rows.map((split) => split.categoryId),
+	);
+	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
+	const updates = new Map<string | null, string[]>();
+	for (const row of affected) {
+		const other = counterparts.get(row.id);
+		validateSplits(
+			splits.get(row.id) ?? [],
+			categoryId,
+			Boolean(other),
+			row.amount,
+		);
+		const categoryAccountId = other
+			? transferCategoryAccountId(
+					accounts[row.accountId],
+					accounts[other.accountId],
+				)
+			: row.accountId;
+		const target = categoryAccountId === row.accountId ? categoryId : null;
+		const ids = updates.get(target);
+		if (ids) ids.push(row.id);
+		else updates.set(target, [row.id]);
+	}
+	for (const [target, ids] of updates)
+		db.update(transaction)
+			.set({ categoryId: target })
+			.where(inArray(transaction.id, ids))
+			.run();
+}
+
+export class TransactionService {
+	constructor(private readonly db: LedgerDb) {}
+
+	getById(budgetId: string, transactionId: string): Ledger.TransactionDto {
+		return toDtos(this.db, [requireEntry(this.db, budgetId, transactionId)])[0];
+	}
+
+	list(
+		budgetId: string,
+		draft: Ledger.TransactionListFilter = {},
+	): Ledger.TransactionListResponse {
+		const f = ledgerInput(filterInput, draft);
+		const { accountId, categoryId, payeeId, startDate, endDate } = f;
+		if (startDate && endDate && startDate > endDate)
+			throw new ServiceError(400, "startDate cannot be after endDate");
+		const cursor = f.cursor ? decodeCursor(f.cursor) : undefined;
+		const limit = Math.min(f.limit ?? 50, 200);
+		const term = f.search?.trim();
+		const splitMatch = (condition: SQL) => sql`exists (
+			select 1 from ${transactionSplit} left join ${category} on ${category.id} = ${transactionSplit.categoryId}
+			where ${transactionSplit.transactionId} = ${transaction.id} and ${condition}
+		)`;
+		const contains = (column: SQLWrapper) =>
+			sql`instr(lower(${column}), lower(${term})) > 0`;
+		const categoryMatch =
+			categoryId &&
+			or(
+				eq(transaction.categoryId, categoryId),
+				splitMatch(eq(transactionSplit.categoryId, categoryId)),
+			);
+		const splitSearch = or(
+			contains(category.name),
+			contains(transactionSplit.memo),
+		);
+		const accountName = financialAccount.name;
+		const { memo, date, createdAt, id: entryId } = transaction;
+		const searchable = [payee.name, memo, accountName, category.name];
+		const search = term
+			? or(...searchable.map(contains), splitMatch(sql`(${splitSearch})`))
+			: undefined;
+		const cursorMatch =
+			cursor &&
+			sql`(${date}, ${createdAt}, ${entryId}) < (${cursor[0]}, ${cursor[1]}, ${cursor[2]})`;
+		const { cleared, approved, reconciled } = f;
+		const where = and(
+			accountId ? eq(transaction.accountId, accountId) : undefined,
+			payeeId ? eq(transaction.payeeId, payeeId) : undefined,
+			startDate ? gte(date, startDate) : undefined,
+			endDate ? lte(date, endDate) : undefined,
+			cleared === undefined ? undefined : eq(transaction.cleared, cleared),
+			approved === undefined ? undefined : eq(transaction.approved, approved),
+			reconciled === undefined
+				? undefined
+				: eq(transaction.reconciled, reconciled),
+			categoryMatch || undefined,
+			search || undefined,
+			cursorMatch,
+		);
+		const rows = entries(this.db, budgetId, where)
+			.orderBy(desc(date), desc(createdAt), desc(entryId))
+			.limit(limit + 1)
+			.all();
+		const page = rows.slice(0, limit);
+		const last = page[page.length - 1];
+		const key = last && [last.date, last.createdAt.getTime(), last.id];
+		const nextCursor =
+			rows.length > limit
+				? Buffer.from(JSON.stringify(key)).toString("base64url")
+				: null;
+		return { transactions: toDtos(this.db, page), nextCursor };
+	}
+
+	create(
+		budgetId: string,
+		draft: Ledger.CreateTransactionInput,
+	): Ledger.TransactionDto {
+		const input = ledgerInput(createInput, draft);
+		return this.db.transaction((db) => {
+			const entryId = saveEntry(db, budgetId, input);
+			return toDtos(db, [requireEntry(db, budgetId, entryId)])[0];
+		}, immediate);
+	}
+
+	update(
+		budgetId: string,
+		transactionId: string,
+		draft: Ledger.UpdateTransactionInput,
+	): Ledger.TransactionDto {
+		const input = ledgerInput(updateInput, draft);
+		return this.db.transaction((db) => {
+			const {
+				rows: [current],
+				counterparts,
+			} = loadAffectedEntries(db, budgetId, [transactionId]);
+			saveEntry(db, budgetId, input, current, counterparts.get(transactionId));
+			return toDtos(db, [requireEntry(db, budgetId, transactionId)])[0];
+		}, immediate);
+	}
+
+	delete(budgetId: string, transactionId: string): void {
+		this.bulkAction(budgetId, {
+			action: "delete",
+			transactionIds: [transactionId],
+		});
+	}
+
+	bulkAction(budgetId: string, draft: Ledger.BulkTransactionInput) {
+		const input = ledgerInput(bulkInput, draft);
+		const ids = [...new Set(input.transactionIds)];
+		return this.db.transaction((db) => {
+			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
+			const { rows, affected } = affectedEntries;
+			const accounts = requireOpenAccounts(
+				db,
+				budgetId,
+				affected.map((row) => row.accountId),
+			);
+			const affectedIds = affected.map((row) => row.id);
+			const splits = splitsByEntry(db, affectedIds);
+			if (input.action === "delete") {
+				if (affected.some((row) => row.reconciled))
+					throw new ServiceError(409, "Cannot delete a reconciled transaction");
+				db.delete(transaction)
+					.where(inArray(transaction.id, affectedIds))
+					.run();
+			} else if (input.action === "set_category") {
+				setBulkCategory(
+					db,
+					budgetId,
+					input.categoryId,
+					affectedEntries,
+					accounts,
+					splits,
+				);
+			} else {
+				const unclearing = input.action === "set_cleared" && !input.cleared;
+				if (unclearing && rows.some((row) => row.reconciled)) {
+					throw new ServiceError(409, "Cannot unclear reconciled transactions");
+				}
+				const change =
+					input.action === "set_cleared"
+						? { cleared: input.cleared }
+						: input.action === "set_approved"
+							? { approved: input.approved }
+							: { flagColor: input.flagColor };
+				db.update(transaction)
+					.set(change)
+					.where(inArray(transaction.id, ids))
+					.run();
+			}
+			return { ok: true as const, count: ids.length };
+		}, immediate);
+	}
+
+	reconcilePreview(...args: Parameters<AccountService["reconcilePreview"]>) {
+		return new AccountService(this.db).reconcilePreview(...args);
+	}
+
+	reconcile(budgetId: string, input: Ledger.ReconcileInput) {
+		return new AccountService(this.db).reconcile(budgetId, input);
+	}
+}

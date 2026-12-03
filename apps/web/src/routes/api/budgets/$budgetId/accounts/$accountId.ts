@@ -1,0 +1,37 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { db } from "@/db";
+import { requireBudgetAccess } from "@/lib/auth-middleware";
+import type { UpdateAccountInput } from "@/lib/contracts/ledger";
+import { AccountService } from "@/lib/services/account-service";
+import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
+
+const service = new AccountService(db);
+
+export const Route = createFileRoute(
+	"/api/budgets/$budgetId/accounts/$accountId",
+)({
+	server: {
+		handlers: {
+			GET: ({ request, params }) =>
+				ledgerResponse(async () => {
+					await requireBudgetAccess(request, params.budgetId, "viewer");
+					return service.getById(params.budgetId, params.accountId);
+				}),
+			PATCH: ({ request, params }) =>
+				ledgerResponse(async () => {
+					await requireBudgetAccess(request, params.budgetId, "editor");
+					return service.update(
+						params.budgetId,
+						params.accountId,
+						(await readLedgerJson(request)) as UpdateAccountInput,
+					);
+				}),
+			DELETE: ({ request, params }) =>
+				ledgerResponse(async () => {
+					await requireBudgetAccess(request, params.budgetId, "editor");
+					service.delete(params.budgetId, params.accountId);
+					return { ok: true };
+				}),
+		},
+	},
+});

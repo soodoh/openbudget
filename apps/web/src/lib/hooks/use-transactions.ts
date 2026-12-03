@@ -1,0 +1,74 @@
+import { useQuery } from "@tanstack/react-query";
+import type {
+	BulkTransactionInput,
+	CreateTransactionInput,
+	TransactionDto,
+	TransactionListFilter,
+	TransactionListResponse,
+	UpdateTransactionInput,
+} from "@/lib/contracts/ledger";
+import { queryKeys } from "@/lib/contracts/query-keys";
+import { ledgerRequest, useLedgerMutation } from "./use-accounts";
+
+const transactionsUrl = (budgetId: string) =>
+	`/api/budgets/${encodeURIComponent(budgetId)}/transactions`;
+const transactionUrl = (budgetId: string, transactionId: string) =>
+	`${transactionsUrl(budgetId)}/${encodeURIComponent(transactionId)}`;
+
+export function useTransactions(
+	budgetId: string,
+	filter: TransactionListFilter = {},
+) {
+	const query = new URLSearchParams();
+	for (const [name, value] of Object.entries(filter)) {
+		if (value !== undefined) query.set(name, String(value));
+	}
+	return useQuery({
+		queryKey: queryKeys.transactionList(budgetId, filter),
+		queryFn: () =>
+			ledgerRequest<TransactionListResponse>(
+				`${transactionsUrl(budgetId)}?${query}`,
+			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+export function useCreateTransaction(budgetId: string) {
+	return useLedgerMutation(budgetId, (input: CreateTransactionInput) =>
+		ledgerRequest<TransactionDto>(transactionsUrl(budgetId), "POST", input),
+	);
+}
+
+export function useUpdateTransaction(budgetId: string) {
+	return useLedgerMutation(
+		budgetId,
+		({
+			transactionId,
+			...input
+		}: UpdateTransactionInput & { transactionId: string }) =>
+			ledgerRequest<TransactionDto>(
+				transactionUrl(budgetId, transactionId),
+				"PATCH",
+				input,
+			),
+	);
+}
+
+export function useDeleteTransaction(budgetId: string) {
+	return useLedgerMutation(budgetId, (transactionId: string) =>
+		ledgerRequest<{ ok: true }>(
+			transactionUrl(budgetId, transactionId),
+			"DELETE",
+		),
+	);
+}
+
+export function useBulkTransactionAction(budgetId: string) {
+	return useLedgerMutation(budgetId, (input: BulkTransactionInput) =>
+		ledgerRequest<{ ok: true; count: number }>(
+			`${transactionsUrl(budgetId)}/bulk`,
+			"POST",
+			input,
+		),
+	);
+}

@@ -1,0 +1,354 @@
+import { eq, sql } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+	budget,
+	category,
+	categoryGroup,
+	financialAccount,
+	payee,
+	transaction,
+	user,
+} from "@/db/schema";
+import { AccountService } from "@/lib/services/account-service";
+import { createTestDb } from "../test-utils";
+
+describe("AccountService", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let service: AccountService;
+
+	beforeEach(() => {
+		db = createTestDb();
+		service = new AccountService(db);
+		db.insert(user)
+			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
+			.run();
+		db.insert(budget)
+			.values(
+				["budget", "other"].map((id) => ({ id, name: id, createdBy: "owner" })),
+			)
+			.run();
+	});
+
+	it("aggregates cleared and uncleared balances per account, including empty accounts", () => {
+		const checking = service.create("budget", {
+			name: " Checking ",
+			type: "checking",
+			openingBalance: 2000,
+			openingDate: "2025-01-01",
+		});
+		const saving = service.create("budget", {
+			name: "Saving",
+			type: "savings",
+		});
+		const other = service.create("other", {
+			name: "Cash",
+			type: "cash",
+			openingBalance: 500,
+		});
+		db.insert(transaction)
+			.values({
+				id: "expense",
+				accountId: checking.id,
+				amount: -250,
+				date: "2025-01-02",
+			})
+			.run();
+		expect(service.list("budget")).toEqual([
+			{
+				...checking,
+				name: "Checking",
+				workingBalance: 1750,
+				clearedBalance: 2000,
+				unclearedBalance: -250,
+			},
+			{ ...saving, workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
+		]);
+		expect(service.list("other")).toEqual([other]);
+	});
+
+	it.each([
+		["working", [true, false], [Number.MAX_SAFE_INTEGER, 1]],
+		["cleared", [true, true, false], [Number.MAX_SAFE_INTEGER, 1, -1]],
+		["uncleared", [false, false, true], [-Number.MAX_SAFE_INTEGER, -1, 1]],
+	] as const)(
+		"rejects unsafe %s balances in both list and detail summaries",
+		(_, cleared, amounts) => {
+			const { id: accountId } = service.create("budget", {
+				name: "Cash",
+				type: "cash",
+			});
+			for (const [index, amount] of amounts.entries()) {
+				db.insert(transaction)
+					.values({
+						id: `entry-${index}`,
+						accountId,
+						amount,
+						cleared: cleared[index],
+						date: "2025-01-01",
+					})
+					.run();
+				if (index === 0)
+					expect(service.getById("budget", accountId).workingBalance).toBe(
+						amount,
+					);
+			}
+			const unsafe = expect.objectContaining({
+				status: 400,
+				message: "Account balance exceeds safe integer range",
+			});
+			expect(() => service.list("budget")).toThrow(unsafe);
+			expect(() => service.getById("budget", accountId)).toThrow(unsafe);
+		},
+	);
+
+	it("creates one payment group per budget and links on-budget credit cards", () => {
+		const a = service.create("budget", {
+			name: "Visa",
+			type: "credit_card",
+			openingBalance: -400,
+		});
+		const b = service.create("budget", {
+			name: "Mastercard",
+			type: "credit_card",
+		});
+		const off = service.create("budget", {
+			name: "Off budget",
+			type: "credit_card",
+			onBudget: false,
+		});
+		const tracking = service.create("budget", {
+			name: "Tracking",
+			type: "tracking",
+		});
+		const groups = db.select().from(categoryGroup).all();
+		expect(groups).toMatchObject([
+			{ name: "Credit Card Payments", budgetId: "budget" },
+		]);
+		expect(db.select().from(category).all()).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: a.linkedCategoryId,
+					name: "Visa",
+					linkedAccountId: a.id,
+					groupId: groups[0].id,
+				}),
+				expect.objectContaining({
+					id: b.linkedCategoryId,
+					name: "Mastercard",
+					linkedAccountId: b.id,
+					groupId: groups[0].id,
+				}),
+			]),
+		);
+		expect(a).toMatchObject({ onBudget: true, workingBalance: -400 });
+		expect(off.linkedCategoryId).toBeNull();
+		expect(tracking).toMatchObject({ onBudget: false, linkedCategoryId: null });
+	});
+
+	it("creates or unlinks payment categories when empty accounts change classification", () => {
+		const { id } = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+		});
+		const card = service.update("budget", id, {
+			type: "credit_card",
+			name: "Visa",
+		});
+		const groups = db.select().from(categoryGroup).all();
+		expect(groups).toMatchObject([
+			{ budgetId: "budget", name: "Credit Card Payments" },
+		]);
+		expect(db.select().from(category).all()).toMatchObject([
+			{
+				id: card.linkedCategoryId,
+				groupId: groups[0].id,
+				linkedAccountId: id,
+				name: "Visa",
+			},
+		]);
+		expect(
+			service.update("budget", id, { type: "credit_card", onBudget: true })
+				.linkedCategoryId,
+		).toBe(card.linkedCategoryId);
+		expect(
+			service.update("budget", id, { onBudget: false }).linkedCategoryId,
+		).toBeNull();
+		expect(db.select().from(category).all()).toMatchObject([
+			{ id: card.linkedCategoryId, linkedAccountId: null },
+		]);
+		const backOnBudget = service.update("budget", id, { onBudget: true });
+		expect(backOnBudget.linkedCategoryId).toEqual(expect.any(String));
+		expect(db.select().from(categoryGroup).all()).toEqual(groups);
+		expect(
+			service.update("budget", id, { type: "checking" }).linkedCategoryId,
+		).toBeNull();
+		expect(db.select().from(category).all()).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: backOnBudget.linkedCategoryId,
+					linkedAccountId: null,
+				}),
+			]),
+		);
+	});
+
+	it("rolls back classification and payment group changes when linking or unlinking fails", () => {
+		const account = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+		});
+		db.run(sql`create trigger reject_link before insert on category
+			begin select raise(abort, 'rejected link'); end`);
+		expect(() =>
+			service.update("budget", account.id, { type: "credit_card" }),
+		).toThrow("rejected link");
+		expect(service.getById("budget", account.id)).toEqual(account);
+		expect(db.select().from(categoryGroup).all()).toEqual([]);
+		db.run(sql`drop trigger reject_link`);
+		const card = service.update("budget", account.id, { type: "credit_card" });
+		db.run(sql`create trigger reject_unlink before update of linked_account_id on category
+			begin select raise(abort, 'rejected unlink'); end`);
+		expect(() =>
+			service.update("budget", account.id, { onBudget: false }),
+		).toThrow("rejected unlink");
+		expect(service.getById("budget", account.id)).toEqual(card);
+	});
+
+	it("rejects type and on-budget changes for accounts with transaction history", () => {
+		const card = service.create("budget", {
+			name: "Visa",
+			type: "credit_card",
+			openingBalance: -100,
+		});
+		for (const patch of [{ type: "cash" }, { onBudget: false }] as const) {
+			expect(() =>
+				service.update("budget", card.id, { ...patch, name: "Changed" }),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(service.getById("budget", card.id)).toEqual(card);
+		}
+		expect(
+			service.update("budget", card.id, {
+				name: "Renamed",
+				type: "credit_card",
+				onBudget: true,
+			}),
+		).toMatchObject({
+			name: "Renamed",
+			linkedCategoryId: card.linkedCategoryId,
+		});
+	});
+
+	it("records only nonzero openings with the budget's shared Starting Balance payee", () => {
+		const first = service.create("budget", {
+			name: "Cash",
+			type: "cash",
+			openingBalance: 100,
+			openingDate: "2024-02-29",
+		});
+		const today = new Date().toISOString().slice(0, 10);
+		const second = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+			openingBalance: -25,
+		});
+		service.create("budget", {
+			name: "Empty",
+			type: "cash",
+			openingBalance: 0,
+		});
+		const payees = db.select().from(payee).all();
+		expect(payees).toMatchObject([
+			{ budgetId: "budget", name: "Starting Balance" },
+		]);
+		const opening = {
+			payeeId: payees[0].id,
+			cleared: true,
+			approved: true,
+			categoryId: null,
+			entryKind: "opening",
+		};
+		expect(db.select().from(transaction).all()).toMatchObject([
+			{ ...opening, accountId: first.id, amount: 100, date: "2024-02-29" },
+			{ ...opening, accountId: second.id, amount: -25, date: today },
+		]);
+	});
+
+	it("validates account input and rolls back an unsuccessful opening", () => {
+		const input = {
+			name: "Card",
+			type: "credit_card",
+			openingBalance: 100,
+		} as const;
+		for (const invalid of [
+			{ name: " " },
+			{ type: "invalid" },
+			{ openingBalance: 1.2 },
+			{ openingDate: "2025-02-29" },
+		]) {
+			expect(() =>
+				service.create("budget", { ...input, ...invalid } as typeof input),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		}
+		db.run(
+			sql`create trigger reject_opening before insert on "transaction" begin select raise(abort, 'rejected opening'); end`,
+		);
+		expect(() => service.create("budget", input)).toThrow();
+		expect(service.list("budget")).toEqual([]);
+		expect(db.select().from(categoryGroup).all()).toEqual([]);
+		expect(db.select().from(payee).all()).toEqual([]);
+	});
+
+	it("scopes writes, updates allowed fields, and requires closing accounts with any history", () => {
+		const existing = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+		});
+		const empty = service.create("budget", {
+			name: "Empty card",
+			type: "credit_card",
+		});
+		expect(() =>
+			service.update("other", existing.id, { name: "Wrong" }),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() => service.delete("other", empty.id)).toThrow(
+			expect.objectContaining({ status: 404 }),
+		);
+		db.insert(transaction)
+			.values({
+				id: "zero",
+				accountId: existing.id,
+				amount: 0,
+				date: "2025-01-01",
+				approved: false,
+			})
+			.run();
+		expect(
+			service.update("budget", existing.id, {
+				name: " Closed ",
+				closed: true,
+				sortOrder: 9,
+			}),
+		).toMatchObject({ name: "Closed", closed: true, sortOrder: 9 });
+		expect(() => service.delete("budget", existing.id)).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Close accounts with transaction history instead of deleting",
+			}),
+		);
+		service.delete("budget", empty.id);
+		expect(
+			db
+				.select()
+				.from(financialAccount)
+				.where(eq(financialAccount.id, empty.id))
+				.get(),
+		).toBeUndefined();
+		expect(
+			db
+				.select()
+				.from(category)
+				.where(eq(category.linkedAccountId, empty.id))
+				.get(),
+		).toBeUndefined();
+	});
+});
