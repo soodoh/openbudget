@@ -147,3 +147,25 @@ _Avoid_: Forecast table, multi-year planner
 **Rollover**:
 The month-to-month carry of a budget balance: mandatory and positive-only per **Category** in **Zero-Based Mode**, and opt-in and signed (with an optional starting balance) per **Category**, `By Group` **Category Group**, or **Flex Budget** in **Forecast Mode**.
 _Avoid_: Carryover, carry-forward
+
+### Transactions & Automation
+
+**Payee**:
+A named counterparty on a transaction or scheduled transaction (such as a merchant, employer, or person) managed within a **Budget** and reusable across accounts.
+_Avoid_: Merchant, vendor
+
+**Original Statement**:
+The immutable raw counterparty or description text received from a bank sync or file import, preserved separately from the cleaned **Payee** name.
+_Avoid_: Raw payee, bank memo, import description
+
+**Tag**:
+A user-defined, colored label attached in any quantity to transactions, splits, or scheduled transactions for cross-category grouping, filtering, and reporting.
+_Avoid_: Flag, label, hashtag
+
+**Transaction Rule**:
+An ordered, budget-scoped IF/THEN automation that matches ingested transactions by criteria (such as **Original Statement**, **Payee**, amount, or account) and applies actions including renaming, categorizing, tagging, splitting, hiding, or converting to a transfer.
+_Avoid_: Payee renaming rule, auto-rule, filter
+
+**Attachment**:
+An image or PDF file (such as a receipt, invoice, or warranty) linked to a transaction as supporting documentation.
+_Avoid_: Receipt, document, photo

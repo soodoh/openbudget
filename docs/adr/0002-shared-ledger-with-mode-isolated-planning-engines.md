@@ -1,6 +1,6 @@
 # Shared Ledger with Mode-Isolated Planning Engines
 
-OpenBudget shares a single domain core across both **Budget Modes** — **Budget** workspace and member RBAC, **Budget Accounts** and **Tracking Accounts**, transaction ledger (splits, paired transfers, reconciliation, flags, tags, attachments), payees and transaction rules, scheduled transactions, core **Category Group** / **Category** hierarchy, and core reports — while strictly isolating planning math and mode-specific category mechanics behind the **Budget Mode** boundary.
+OpenBudget shares a single domain core across both **Budget Modes** — **Budget** workspace and member RBAC, **Budget Accounts** and **Tracking Accounts**, transaction ledger (splits, paired transfers, reconciliation, tags, attachments), payees and transaction rules, scheduled transactions, core **Category Group** / **Category** hierarchy, and core reports — while strictly isolating planning math and mode-specific category mechanics behind the **Budget Mode** boundary.
 
 ## Considered Options
 
