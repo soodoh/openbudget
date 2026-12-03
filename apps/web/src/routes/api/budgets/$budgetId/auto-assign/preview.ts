@@ -4,8 +4,12 @@ import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
 import type { Month } from "../../../../../lib/contracts/common";
 import type { AutoAssignStrategy } from "../../../../../lib/contracts/planning";
 import { AutoAssignService } from "../../../../../lib/services/auto-assign-service";
+import { BudgetGridService } from "../../../../../lib/services/budget-grid-service";
 
-const service = new AutoAssignService(db);
+const gridService = new BudgetGridService(db);
+const service = new AutoAssignService(db, (budgetId, month) =>
+	gridService.getGridData(budgetId, month),
+);
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/auto-assign/preview",
