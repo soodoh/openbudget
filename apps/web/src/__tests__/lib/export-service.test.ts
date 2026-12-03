@@ -1,0 +1,518 @@
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import { generateId } from "@/lib/id";
+import {
+	ExportService,
+	ExportServiceError,
+	formatCsvTextCell,
+	formatMinorUnitsForCsv,
+	neutralizeFormulaInjection,
+} from "@/lib/services/export-service";
+import { parseCsv } from "@/lib/services/import-service";
+import { createTestDb } from "../test-utils";
+
+describe("ExportService", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let service: ExportService;
+	let userId: string;
+	let budgetId: string;
+	let otherBudgetId: string;
+	let accountId: string;
+	let groupId: string;
+	let categoryId: string;
+	let payeeId: string;
+
+	beforeEach(() => {
+		db = createTestDb();
+		service = new ExportService(db);
+
+		userId = generateId();
+		budgetId = generateId();
+		otherBudgetId = generateId();
+		accountId = generateId();
+		groupId = generateId();
+		categoryId = generateId();
+		payeeId = generateId();
+		const now = new Date();
+
+		db.insert(schema.user)
+			.values({
+				id: userId,
+				name: "Export User",
+				email: "export@example.com",
+				emailVerified: false,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+
+		db.insert(schema.budget)
+			.values([
+				{
+					id: budgetId,
+					name: "Main Budget",
+					currency: "USD",
+					createdBy: userId,
+					createdAt: now,
+					updatedAt: now,
+				},
+				{
+					id: otherBudgetId,
+					name: "Other Budget",
+					currency: "JPY",
+					createdBy: userId,
+					createdAt: now,
+					updatedAt: now,
+				},
+			])
+			.run();
+
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: accountId,
+					budgetId,
+					name: "Main Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+					createdAt: now,
+					updatedAt: now,
+				},
+				{
+					id: generateId(),
+					budgetId: otherBudgetId,
+					name: "Other Account",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+					createdAt: now,
+					updatedAt: now,
+				},
+			])
+			.run();
+
+		db.insert(schema.categoryGroup)
+			.values({
+				id: groupId,
+				budgetId,
+				name: "Living, Expenses",
+				sortOrder: 0,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+
+		db.insert(schema.category)
+			.values({
+				id: categoryId,
+				groupId,
+				name: 'Food & "Dining"',
+				sortOrder: 0,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+
+		db.insert(schema.payee)
+			.values({
+				id: payeeId,
+				budgetId,
+				name: "Cafe, Inc.",
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+	});
+
+	describe("CSV formula neutralization and RFC 4180 escaping", () => {
+		it("prefixes dangerous leading characters with a single quote", () => {
+			expect(neutralizeFormulaInjection("=SUM(A1:A2)")).toBe("'=SUM(A1:A2)");
+			expect(neutralizeFormulaInjection("+1+1")).toBe("'+1+1");
+			expect(neutralizeFormulaInjection("-2+3")).toBe("'-2+3");
+			expect(neutralizeFormulaInjection("@SUM(1,2)")).toBe("'@SUM(1,2)");
+			expect(neutralizeFormulaInjection("\t=cmd")).toBe("'\t=cmd");
+			expect(neutralizeFormulaInjection("\r=cmd")).toBe("'\r=cmd");
+			expect(neutralizeFormulaInjection("\n=cmd")).toBe("'\n=cmd");
+			expect(neutralizeFormulaInjection("Normal text")).toBe("Normal text");
+		});
+
+		it("quotes cells with commas, double quotes, and newlines", () => {
+			expect(formatCsvTextCell('Hello, "World"')).toBe('"Hello, ""World"""');
+			expect(formatCsvTextCell("=HYPERLINK(1,2)")).toBe('"\'=HYPERLINK(1,2)"');
+			expect(formatCsvTextCell("Line 1\nLine 2")).toBe('"Line 1\nLine 2"');
+			expect(formatCsvTextCell("\n=SUM(A1:A2)")).toBe('"\'\n=SUM(A1:A2)"');
+		});
+
+		it("formats large safe integers accurately without floating-point drift", () => {
+			expect(formatMinorUnitsForCsv(9007199254740990, "USD")).toBe(
+				"90071992547409.90",
+			);
+			expect(formatMinorUnitsForCsv(-9007199254740990, "USD")).toBe(
+				"-90071992547409.90",
+			);
+			expect(formatMinorUnitsForCsv(9007199254740991, "KWD")).toBe(
+				"9007199254740.991",
+			);
+			expect(formatMinorUnitsForCsv(9007199254740990, "JPY")).toBe(
+				"9007199254740990",
+			);
+			expect(formatMinorUnitsForCsv(5, "USD")).toBe("0.05");
+			expect(formatMinorUnitsForCsv(-5, "USD")).toBe("-0.05");
+			expect(formatMinorUnitsForCsv(0, "USD")).toBe("0.00");
+			expect(formatMinorUnitsForCsv(-0, "USD")).toBe("0.00");
+		});
+	});
+
+	describe("exportTransactionsCsv", () => {
+		it("exports RFC 4180 CSV with escaped text, neutralized formulas, and currency-formatted amounts", () => {
+			const evilPayeeId = generateId();
+			const now = new Date();
+			db.insert(schema.payee)
+				.values({
+					id: evilPayeeId,
+					budgetId,
+					name: "=CMD|' /C calc'!A0",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.transaction)
+				.values([
+					{
+						id: generateId(),
+						accountId,
+						date: "2026-03-01",
+						amount: 250000,
+						payeeId,
+						categoryId: null,
+						memo: "+bonus\nQ1",
+						cleared: true,
+						reconciled: true,
+						flagColor: "green",
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						accountId,
+						date: "2026-03-05",
+						amount: -1250,
+						payeeId: evilPayeeId,
+						categoryId,
+						memo: "@mention, lunch",
+						cleared: false,
+						reconciled: false,
+						flagColor: "red",
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			const csv = service.exportTransactionsCsv(budgetId);
+			expect(csv).toContain("\r\n");
+			expect(
+				csv.startsWith(
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag\r\n",
+				),
+			).toBe(true);
+			const parsed = parseCsv(csv);
+
+			expect(parsed[0]).toEqual([
+				"Date",
+				"Account",
+				"Payee",
+				"Category",
+				"Memo",
+				"Outflow",
+				"Inflow",
+				"Cleared",
+				"Reconciled",
+				"Flag",
+			]);
+			expect(parsed).toHaveLength(3);
+
+			// Row 1: inflow
+			expect(parsed[1]).toEqual([
+				"2026-03-01",
+				"Main Checking",
+				"Cafe, Inc.",
+				"",
+				"'+bonus\nQ1",
+				"",
+				"2500.00",
+				"true",
+				"true",
+				"green",
+			]);
+
+			// Row 2: outflow with formula neutralization and escaped category name
+			expect(parsed[2]).toEqual([
+				"2026-03-05",
+				"Main Checking",
+				"'=CMD|' /C calc'!A0",
+				'Food & "Dining"',
+				"'@mention, lunch",
+				"12.50",
+				"",
+				"false",
+				"false",
+				"red",
+			]);
+		});
+
+		it("formats zero-decimal currency (JPY) without decimal places", () => {
+			const otherAccounts = db
+				.select()
+				.from(schema.financialAccount)
+				.all()
+				.filter((a) => a.budgetId === otherBudgetId);
+			db.insert(schema.transaction)
+				.values({
+					id: generateId(),
+					accountId: otherAccounts[0].id,
+					date: "2026-03-10",
+					amount: -1500,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				})
+				.run();
+
+			const csv = service.exportTransactionsCsv(otherBudgetId);
+			const parsed = parseCsv(csv);
+			expect(parsed[1][5]).toBe("1500");
+			expect(parsed[1][6]).toBe("");
+		});
+
+		it("uses RFC 4180 CRLF line endings, leading LF formula guard, and exact large integer formatting", () => {
+			const now = new Date();
+			db.insert(schema.transaction)
+				.values([
+					{
+						id: generateId(),
+						accountId,
+						date: "2026-03-01",
+						amount: 9007199254740990,
+						memo: "\n=CMD()",
+						cleared: false,
+						reconciled: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						accountId,
+						date: "2026-03-02",
+						amount: -500,
+						memo: "Normal",
+						cleared: true,
+						reconciled: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			const csv = service.exportTransactionsCsv(budgetId);
+			expect(csv).toBe(
+				[
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag",
+					'2026-03-01,Main Checking,,,"\'\n=CMD()",,90071992547409.90,false,false,',
+					"2026-03-02,Main Checking,,,Normal,5.00,,true,false,",
+				].join("\r\n"),
+			);
+		});
+	});
+
+	describe("exportAssignmentsCsv", () => {
+		it("exports assignments for all months or a filtered month without corrupting negative numbers", () => {
+			const now = new Date();
+			db.insert(schema.monthlyBudget)
+				.values([
+					{
+						id: generateId(),
+						categoryId,
+						month: "2026-02",
+						assigned: 50000,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						categoryId,
+						month: "2026-03",
+						assigned: -2500,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			const allCsv = service.exportAssignmentsCsv(budgetId);
+			expect(allCsv).toBe(
+				[
+					"Group,Category,Month,Assigned",
+					'"Living, Expenses","Food & ""Dining""",2026-02,500.00',
+					'"Living, Expenses","Food & ""Dining""",2026-03,-25.00',
+				].join("\r\n"),
+			);
+			const allRows = parseCsv(allCsv);
+			expect(allRows).toEqual([
+				["Group", "Category", "Month", "Assigned"],
+				["Living, Expenses", 'Food & "Dining"', "2026-02", "500.00"],
+				["Living, Expenses", 'Food & "Dining"', "2026-03", "-25.00"],
+			]);
+
+			const marchCsv = service.exportAssignmentsCsv(budgetId, "2026-03");
+			const marchRows = parseCsv(marchCsv);
+			expect(marchRows).toEqual([
+				["Group", "Category", "Month", "Assigned"],
+				["Living, Expenses", 'Food & "Dining"', "2026-03", "-25.00"],
+			]);
+
+			try {
+				service.exportAssignmentsCsv(budgetId, "2026-13");
+				expect.unreachable("Should have thrown 400");
+			} catch (err) {
+				expect(err).toBeInstanceOf(ExportServiceError);
+				expect((err as ExportServiceError).status).toBe(400);
+			}
+		});
+	});
+
+	describe("exportJson", () => {
+		it("returns complete budget snapshot isolated to the requested budget", () => {
+			const now = new Date();
+			const txId = generateId();
+
+			db.insert(schema.target)
+				.values({
+					id: generateId(),
+					categoryId,
+					type: "monthly_funding",
+					amount: 60000,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.monthlyBudget)
+				.values({
+					id: generateId(),
+					categoryId,
+					month: "2026-03",
+					assigned: 60000,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.transaction)
+				.values({
+					id: txId,
+					accountId,
+					date: "2026-03-15",
+					amount: -10000,
+					payeeId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.transactionSplit)
+				.values({
+					id: generateId(),
+					transactionId: txId,
+					categoryId,
+					amount: -10000,
+					memo: "Split line",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.scheduledTransaction)
+				.values({
+					id: generateId(),
+					accountId,
+					frequency: "monthly",
+					nextDate: "2026-04-01",
+					amount: -100000,
+					payeeId,
+					categoryId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			const snapshot = service.exportJson(budgetId);
+
+			expect(snapshot.budget.id).toBe(budgetId);
+			expect(snapshot.accounts).toHaveLength(1);
+			expect(snapshot.accounts[0].id).toBe(accountId);
+			expect(snapshot.groups).toHaveLength(1);
+			expect(snapshot.categories).toHaveLength(1);
+			expect(snapshot.targets).toHaveLength(1);
+			expect(snapshot.payees).toHaveLength(1);
+			expect(snapshot.transactions).toHaveLength(1);
+			expect(snapshot.splits).toHaveLength(1);
+			expect(snapshot.scheduledTransactions).toHaveLength(1);
+			expect(snapshot.monthlyBudgets).toHaveLength(1);
+		});
+
+		it("exports large multi-chunk transaction and split tables without spread stack overflow", () => {
+			const now = new Date();
+			const totalRows = 1200;
+			const txValues: Array<typeof schema.transaction.$inferInsert> = [];
+			const splitValues: Array<typeof schema.transactionSplit.$inferInsert> =
+				[];
+			for (let i = 0; i < totalRows; i++) {
+				const txId = `tx_${String(i).padStart(5, "0")}`;
+				txValues.push({
+					id: txId,
+					accountId,
+					date: "2026-03-15",
+					amount: -100,
+					createdAt: now,
+					updatedAt: now,
+				});
+				splitValues.push({
+					id: `sp_${String(i).padStart(5, "0")}`,
+					transactionId: txId,
+					categoryId,
+					amount: -100,
+					createdAt: now,
+					updatedAt: now,
+				});
+			}
+
+			db.transaction((tx) => {
+				for (let i = 0; i < txValues.length; i += 200) {
+					tx.insert(schema.transaction)
+						.values(txValues.slice(i, i + 200))
+						.run();
+					tx.insert(schema.transactionSplit)
+						.values(splitValues.slice(i, i + 200))
+						.run();
+				}
+			});
+
+			const snapshot = service.exportJson(budgetId);
+			expect(snapshot.transactions).toHaveLength(totalRows);
+			expect(snapshot.splits).toHaveLength(totalRows);
+		});
+
+		it("throws 404 when budget does not exist", () => {
+			try {
+				service.exportJson("non-existent-id");
+				expect.unreachable("Should have thrown 404");
+			} catch (err) {
+				expect(err).toBeInstanceOf(ExportServiceError);
+				expect((err as ExportServiceError).status).toBe(404);
+			}
+		});
+	});
+});
