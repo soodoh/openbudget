@@ -1,0 +1,142 @@
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { Month } from "@/lib/contracts/common";
+
+export type ReportProps = {
+	budgetId: string;
+	currency: string;
+	startMonth: Month;
+	endMonth: Month;
+};
+
+const monthFormatter = new Intl.DateTimeFormat("en-US", {
+	month: "short",
+	year: "numeric",
+	timeZone: "UTC",
+});
+const percentFormatter = new Intl.NumberFormat("en-US", {
+	style: "percent",
+	maximumFractionDigits: 1,
+});
+
+export function formatReportMonth(month: Month) {
+	return monthFormatter.format(new Date(`${month}-01T00:00:00Z`));
+}
+
+export function formatReportPercent(ratio: number) {
+	return percentFormatter.format(ratio);
+}
+
+export function ReportLoading() {
+	return (
+		<Card role="status">
+			<CardContent>
+				<span className="sr-only">Loading report</span>
+				<Skeleton className="mb-4 h-8 w-32" />
+				<Skeleton className="h-36" />
+			</CardContent>
+		</Card>
+	);
+}
+
+export function ReportError({ error }: { error: Error }) {
+	return (
+		<p role="alert" className="rounded-xl border p-4 text-destructive">
+			{error.message}
+		</p>
+	);
+}
+
+export function ReportEmpty({ children }: { children: React.ReactNode }) {
+	return (
+		<Card>
+			<CardContent className="py-5 text-center text-muted-foreground">
+				{children}
+			</CardContent>
+		</Card>
+	);
+}
+
+export function ReportStats({
+	stats,
+}: {
+	stats: { label: string; value: string }[];
+}) {
+	return (
+		<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
+			{stats.map(({ label, value }) => (
+				<div key={label} className="min-w-0 rounded-xl border bg-card p-4">
+					<dt className="text-sm text-muted-foreground">{label}</dt>
+					<dd className="mt-1 break-words text-2xl font-semibold tabular-nums">
+						{value}
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+export function ReportChart({
+	title,
+	children,
+}: {
+	title: string;
+	children: React.ReactNode;
+}) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>{title}</CardTitle>
+			</CardHeader>
+			<CardContent>{children}</CardContent>
+		</Card>
+	);
+}
+
+export function ReportTable({
+	title,
+	columns,
+	rows,
+}: {
+	title: string;
+	columns: string[];
+	rows: { key: string | null; cells: React.ReactNode[] }[];
+}) {
+	return (
+		<div className="overflow-x-auto rounded-xl border bg-card">
+			<table className="w-full text-sm tabular-nums">
+				<caption className="sr-only">{title}</caption>
+				<thead className="bg-muted/60 text-muted-foreground">
+					<tr>
+						{columns.map((column, index) => (
+							<th
+								key={column}
+								scope="col"
+								className={`px-4 py-2 font-medium whitespace-nowrap ${index === 0 ? "text-left" : "text-right"}`}
+							>
+								{column}
+							</th>
+						))}
+					</tr>
+				</thead>
+				<tbody>
+					{rows.map(({ key, cells }) => (
+						<tr key={key ?? ""} className="border-t">
+							<th scope="row" className="px-4 py-2 text-left font-medium">
+								{cells[0]}
+							</th>
+							{columns.slice(1).map((column, index) => (
+								<td
+									key={column}
+									className="px-4 py-2 text-right whitespace-nowrap"
+								>
+									{cells[index + 1]}
+								</td>
+							))}
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
