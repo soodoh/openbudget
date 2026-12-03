@@ -1,32 +1,99 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+	BudgetSummary,
+	BudgetTemplateId,
+	FreshStartInput,
+} from "../contracts/budget";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "../contracts/query-keys";
+
+type BudgetDetails = Omit<BudgetSummary, "role">;
 
 export function useBudgets() {
 	return useQuery({
-		queryKey: ["budgets"],
+		queryKey: queryKeys.budgets(),
 		queryFn: async () => {
 			const res = await fetch("/api/budgets");
 			if (!res.ok) throw new Error("Failed to fetch budgets");
-			return res.json() as Promise<
-				Array<{ id: string; name: string; currency: string; role: string }>
-			>;
+			return res.json() as Promise<BudgetSummary[]>;
 		},
 	});
+}
+
+async function mutateBudget<T>(
+	path: string,
+	method: "POST" | "PATCH" | "DELETE",
+	input?: object,
+): Promise<T> {
+	const res = await fetch(`/api/budgets${path}`, {
+		method,
+		...(input === undefined
+			? {}
+			: {
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				}),
+	});
+	if (!res.ok) {
+		const body = (await res.json().catch(() => null)) as {
+			error?: string;
+		} | null;
+		throw new Error(body?.error ?? "Budget request failed");
+	}
+	return res.json() as Promise<T>;
 }
 
 export function useCreateBudget() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { name: string; currency: string }) => {
-			const res = await fetch("/api/budgets", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(input),
-			});
-			if (!res.ok) throw new Error("Failed to create budget");
-			return res.json();
+		mutationFn: (input: {
+			name: string;
+			currency?: string;
+			template?: BudgetTemplateId;
+		}) => mutateBudget<BudgetDetails>("", "POST", input),
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+	});
+}
+
+export function useUpdateBudget(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (input: { name?: string; currency?: string }) =>
+			mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+				invalidateBudgetFinancialQueries(queryClient, budgetId),
+			]);
 		},
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ["budgets"] });
+	});
+}
+
+export function useDeleteBudget(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: () => mutateBudget<{ ok: true }>(`/${budgetId}`, "DELETE"),
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+				invalidateBudgetFinancialQueries(queryClient, budgetId),
+			]);
 		},
+	});
+}
+
+export function useFreshStartBudget(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (input: FreshStartInput) =>
+			mutateBudget<BudgetDetails>(`/${budgetId}/fresh-start`, "POST", input),
+		onSuccess: (created) =>
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+				invalidateBudgetFinancialQueries(queryClient, created.id),
+			]),
 	});
 }

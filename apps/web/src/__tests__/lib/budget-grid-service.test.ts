@@ -1,8 +1,11 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
-import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import {
+	AssignmentConflictError,
+	BudgetGridService,
+} from "@/lib/services/budget-grid-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { createTestDb } from "../test-utils";
 
@@ -70,9 +73,9 @@ describe("BudgetGridService", () => {
 	it("returns groups with nested categories ordered by sortOrder", () => {
 		const g1 = categoryService.createGroup(budgetId, { name: "Housing" });
 		const g2 = categoryService.createGroup(budgetId, { name: "Food" });
-		categoryService.createCategory(g1.id, { name: "Rent" });
-		categoryService.createCategory(g1.id, { name: "Utilities" });
-		categoryService.createCategory(g2.id, { name: "Groceries" });
+		categoryService.createCategory(budgetId, g1.id, { name: "Rent" });
+		categoryService.createCategory(budgetId, g1.id, { name: "Utilities" });
+		categoryService.createCategory(budgetId, g2.id, { name: "Groceries" });
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.groups).toHaveLength(2);
 		expect(grid.groups[0].name).toBe("Housing");
@@ -84,15 +87,19 @@ describe("BudgetGridService", () => {
 
 	it("returns correct assigned amounts from monthlyBudget", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
-		gridService.assignMoney(cat.id, "2026-03", 180000);
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 180000);
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.groups[0].categories[0].assigned).toBe(180000);
 	});
 
 	it("computes activity from transactions", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
 		db.insert(schema.transaction)
 			.values({
 				id: generateId(),
@@ -110,9 +117,11 @@ describe("BudgetGridService", () => {
 
 	it("computes available as cumulative assigned + cumulative activity", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
-		gridService.assignMoney(cat.id, "2026-02", 180000);
-		gridService.assignMoney(cat.id, "2026-03", 180000);
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		gridService.assignMoney(budgetId, cat.id, "2026-02", 180000);
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 180000);
 		db.insert(schema.transaction)
 			.values({
 				id: generateId(),
@@ -130,7 +139,9 @@ describe("BudgetGridService", () => {
 
 	it("computes Ready to Assign correctly (income - total assigned)", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
 		db.insert(schema.transaction)
 			.values({
 				id: generateId(),
@@ -143,14 +154,16 @@ describe("BudgetGridService", () => {
 				updatedAt: new Date(),
 			})
 			.run();
-		gridService.assignMoney(cat.id, "2026-03", 180000);
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 180000);
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.readyToAssign).toBe(320000);
 	});
 
 	it("Ready to Assign goes negative when over-assigned", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
 		db.insert(schema.transaction)
 			.values({
 				id: generateId(),
@@ -163,15 +176,17 @@ describe("BudgetGridService", () => {
 				updatedAt: new Date(),
 			})
 			.run();
-		gridService.assignMoney(cat.id, "2026-03", 200000);
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 200000);
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.readyToAssign).toBe(-100000);
 	});
 
 	it("assignMoney creates new monthlyBudget row when none exists", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
-		gridService.assignMoney(cat.id, "2026-03", 180000);
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 180000);
 		const rows = db.select().from(schema.monthlyBudget).all();
 		expect(rows).toHaveLength(1);
 		expect(rows[0].assigned).toBe(180000);
@@ -181,20 +196,31 @@ describe("BudgetGridService", () => {
 
 	it("assignMoney updates existing monthlyBudget row (upsert)", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Housing" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
-		gridService.assignMoney(cat.id, "2026-03", 180000);
-		gridService.assignMoney(cat.id, "2026-03", 200000);
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 180000);
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 200000);
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.groups[0].categories[0].assigned).toBe(200000);
 	});
 
 	it("moveMoney adjusts both categories atomically", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
-		const cat1 = categoryService.createCategory(group.id, { name: "Rent" });
-		const cat2 = categoryService.createCategory(group.id, { name: "Food" });
-		gridService.assignMoney(cat1.id, "2026-03", 180000);
-		gridService.assignMoney(cat2.id, "2026-03", 40000);
-		gridService.moveMoney(cat1.id, cat2.id, "2026-03", 50000);
+		const cat1 = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const cat2 = categoryService.createCategory(budgetId, group.id, {
+			name: "Food",
+		});
+		gridService.assignMoney(budgetId, cat1.id, "2026-03", 180000);
+		gridService.assignMoney(budgetId, cat2.id, "2026-03", 40000);
+		gridService.moveMoney(budgetId, {
+			fromCategoryId: cat1.id,
+			toCategoryId: cat2.id,
+			month: "2026-03",
+			amount: 50000,
+		});
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		// biome-ignore lint/style/noNonNullAssertion: test data is known to exist
 		const rent = grid.groups[0].categories.find((c) => c.name === "Rent")!;
@@ -204,12 +230,23 @@ describe("BudgetGridService", () => {
 		expect(food.assigned).toBe(90000);
 	});
 
-	it("moveMoney with zero amount is a no-op", () => {
+	it("rejects zero-amount moves without changing assignments", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
-		const cat1 = categoryService.createCategory(group.id, { name: "Rent" });
-		const cat2 = categoryService.createCategory(group.id, { name: "Food" });
-		gridService.assignMoney(cat1.id, "2026-03", 180000);
-		gridService.moveMoney(cat1.id, cat2.id, "2026-03", 0);
+		const cat1 = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const cat2 = categoryService.createCategory(budgetId, group.id, {
+			name: "Food",
+		});
+		gridService.assignMoney(budgetId, cat1.id, "2026-03", 180000);
+		expect(() =>
+			gridService.moveMoney(budgetId, {
+				fromCategoryId: cat1.id,
+				toCategoryId: cat2.id,
+				month: "2026-03",
+				amount: 0,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		// biome-ignore lint/style/noNonNullAssertion: test data is known to exist
 		const rent = grid.groups[0].categories.find((c) => c.name === "Rent")!;
@@ -218,10 +255,10 @@ describe("BudgetGridService", () => {
 
 	it("correctly handles split transactions (activity attributed to split categories)", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
-		const cat1 = categoryService.createCategory(group.id, {
+		const cat1 = categoryService.createCategory(budgetId, group.id, {
 			name: "Groceries",
 		});
-		const cat2 = categoryService.createCategory(group.id, {
+		const cat2 = categoryService.createCategory(budgetId, group.id, {
 			name: "Household",
 		});
 		const txId = generateId();
@@ -271,7 +308,9 @@ describe("BudgetGridService", () => {
 
 	it("excludes off-budget account transactions from activity", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
-		const cat = categoryService.createCategory(group.id, { name: "Rent" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
 		const offBudgetAccountId = generateId();
 		db.insert(schema.financialAccount)
 			.values({
@@ -327,5 +366,638 @@ describe("BudgetGridService", () => {
 			.run();
 		const grid = gridService.getGridData(budgetId, "2026-03");
 		expect(grid.readyToAssign).toBe(500000);
+	});
+
+	function addTransaction(
+		values: Omit<typeof schema.transaction.$inferInsert, "id" | "accountId"> & {
+			id?: string;
+			accountId?: string;
+		},
+	) {
+		return db
+			.insert(schema.transaction)
+			.values({ id: generateId(), accountId, ...values })
+			.returning()
+			.get();
+	}
+
+	function addAccount(name: string, type: string, onBudget = true) {
+		return db
+			.insert(schema.financialAccount)
+			.values({ id: generateId(), budgetId, name, type, onBudget })
+			.returning()
+			.get();
+	}
+
+	function addPaymentCategory(groupId: string, cardId: string, name: string) {
+		return db
+			.insert(schema.category)
+			.values({ id: generateId(), groupId, name, linkedAccountId: cardId })
+			.returning()
+			.get();
+	}
+
+	function categoryBalances(month: string) {
+		return Object.fromEntries(
+			gridService
+				.getGridData(budgetId, month)
+				.groups.flatMap((group) => group.categories)
+				.map((cat) => [cat.id, cat]),
+		);
+	}
+
+	it("funds cash first, then chronological card charges after netting each card's monthly refunds", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const cardA = addAccount("Card A", "credit_card");
+		const cardB = addAccount("Card B", "credit_card");
+		const paymentA = addPaymentCategory(group.id, cardA.id, "Payment A");
+		const paymentB = addPaymentCategory(group.id, cardB.id, "Payment B");
+		addTransaction({ date: "2026-03-01", amount: 20000 });
+		gridService.assignMoney(budgetId, groceries.id, "2026-03", 14000);
+		addTransaction({
+			id: "a-first",
+			accountId: cardA.id,
+			date: "2026-03-02",
+			amount: -4000,
+			categoryId: groceries.id,
+		});
+		addTransaction({
+			id: "b-second",
+			accountId: cardB.id,
+			date: "2026-03-02",
+			amount: -6000,
+			categoryId: groceries.id,
+		});
+		addTransaction({
+			accountId: cardA.id,
+			date: "2026-03-04",
+			amount: -4000,
+			categoryId: groceries.id,
+		});
+		addTransaction({
+			accountId: cardA.id,
+			date: "2026-03-05",
+			amount: 2000,
+			categoryId: groceries.id,
+		});
+		addTransaction({
+			date: "2026-03-31",
+			amount: -6500,
+			categoryId: groceries.id,
+		});
+
+		const march = categoryBalances("2026-03");
+		expect(march[groceries.id]).toMatchObject({
+			activity: -18500,
+			available: -4500,
+			cashOverspent: 0,
+			creditOverspent: 4500,
+		});
+		expect(march[paymentA.id]).toMatchObject({
+			activity: 4000,
+			available: 4000,
+		});
+		expect(march[paymentB.id]).toMatchObject({
+			activity: 3500,
+			available: 3500,
+		});
+		const april = categoryBalances("2026-04");
+		expect(april[groceries.id]).toMatchObject({
+			available: 0,
+			creditOverspent: 0,
+		});
+		expect(april[paymentA.id].available).toBe(4000);
+		expect(april[paymentB.id].available).toBe(3500);
+		expect(gridService.getGridData(budgetId, "2026-04").readyToAssign).toBe(
+			6000,
+		);
+	});
+
+	it("reverses historical card funding on a net refund without freeing unfunded debt as cash", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const shopping = categoryService.createCategory(budgetId, group.id, {
+			name: "Shopping",
+		});
+		const card = addAccount("Card", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Payment");
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		gridService.assignMoney(budgetId, shopping.id, "2026-03", 5000);
+		addTransaction({
+			accountId: card.id,
+			date: "2026-03-02",
+			amount: -8000,
+			categoryId: shopping.id,
+		});
+		addTransaction({
+			accountId: card.id,
+			date: "2026-04-02",
+			amount: 8000,
+			categoryId: shopping.id,
+		});
+
+		const april = categoryBalances("2026-04");
+		expect(april[shopping.id]).toMatchObject({
+			activity: 8000,
+			available: 5000,
+		});
+		expect(april[payment.id]).toMatchObject({ activity: -5000, available: 0 });
+		expect(gridService.getGridData(budgetId, "2026-04").readyToAssign).toBe(
+			5000,
+		);
+	});
+
+	it("ignores starting card debt in RTA and applies payments and reverse transfers only to the linked category", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const card = addAccount("Card", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Payment");
+		const offBudget = addAccount("Off Budget", "checking", false);
+		addTransaction({
+			accountId: card.id,
+			date: "2026-03-01",
+			amount: -50000,
+			entryKind: "opening",
+		});
+		addTransaction({ date: "2026-03-01", amount: 20000 });
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 5000);
+		addTransaction({
+			id: "cash-pay",
+			date: "2026-03-02",
+			amount: -7500,
+			categoryId: payment.id,
+			transferTransactionId: "card-pay",
+		});
+		addTransaction({
+			id: "card-pay",
+			accountId: card.id,
+			date: "2026-03-02",
+			amount: 7500,
+			transferTransactionId: "cash-pay",
+		});
+		addTransaction({
+			id: "off-pay",
+			accountId: offBudget.id,
+			date: "2026-03-03",
+			amount: -300,
+			transferTransactionId: "card-off-pay",
+		});
+		addTransaction({
+			id: "card-off-pay",
+			accountId: card.id,
+			date: "2026-03-03",
+			amount: 300,
+			transferTransactionId: "off-pay",
+		});
+		addTransaction({
+			id: "advance-card",
+			accountId: card.id,
+			date: "2026-04-02",
+			amount: -500,
+			transferTransactionId: "advance-cash",
+		});
+		addTransaction({
+			id: "advance-cash",
+			date: "2026-04-02",
+			amount: 500,
+			transferTransactionId: "advance-card",
+		});
+
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			activity: -7500,
+			available: -2500,
+			cashOverspent: 0,
+		});
+		expect(categoryBalances("2026-04")[payment.id]).toMatchObject({
+			activity: 500,
+			available: -2000,
+		});
+		const april = gridService.getGridData(budgetId, "2026-04");
+		expect(april.readyToAssign).toBe(15000);
+		expect(april.readyToAssignBreakdown.priorCashOverspent).toBe(0);
+		expect(april.summary.leftoverFromLastMonth).toBe(-2500);
+	});
+
+	it("does not drain Ready to Assign for uncategorized card split outflows", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Card", "credit_card");
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		const charge = addTransaction({
+			accountId: card.id,
+			date: "2026-03-05",
+			amount: -6000,
+		});
+		db.insert(schema.transactionSplit)
+			.values([
+				{ id: "charge-uncategorized", transactionId: charge.id, amount: -2500 },
+				{
+					id: "charge-groceries",
+					transactionId: charge.id,
+					categoryId: groceries.id,
+					amount: -3500,
+				},
+			])
+			.run();
+
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssign).toBe(10000);
+		expect(march.groups[0].categories[0].activity).toBe(-3500);
+	});
+
+	it("adds a full uncategorized card inflow to Ready to Assign despite same-month opening debt", () => {
+		const card = addAccount("Card", "credit_card");
+		addTransaction({
+			accountId: card.id,
+			date: "2026-03-01",
+			amount: -50000,
+			entryKind: "opening",
+		});
+		addTransaction({
+			accountId: card.id,
+			date: "2026-03-05",
+			amount: 12000,
+		});
+
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssignBreakdown.inflows).toBe(12000);
+		expect(march.readyToAssign).toBe(12000);
+	});
+
+	it("uses only split lines for split income and activity, including uncategorized lines", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const gifts = categoryService.createCategory(budgetId, group.id, {
+			name: "Gifts",
+		});
+		const income = addTransaction({ date: "2026-03-01", amount: 6000 });
+		const spending = addTransaction({
+			date: "2026-03-05",
+			amount: -500,
+			categoryId: gifts.id,
+		});
+		db.insert(schema.transactionSplit)
+			.values([
+				{ id: "income-rta", transactionId: income.id, amount: 5000 },
+				{
+					id: "income-gifts",
+					transactionId: income.id,
+					categoryId: gifts.id,
+					amount: 1000,
+				},
+				{
+					id: "spend-gifts",
+					transactionId: spending.id,
+					categoryId: gifts.id,
+					amount: -500,
+				},
+			])
+			.run();
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssignBreakdown.inflows).toBe(5000);
+		expect(march.readyToAssign).toBe(5000);
+		expect(march.groups[0].categories[0].activity).toBe(500);
+	});
+
+	it("carries positive balances, resets cash and credit shortfalls, and charges only the cash shortfall once", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const savings = categoryService.createCategory(budgetId, group.id, {
+			name: "Savings",
+		});
+		const card = addAccount("Card", "credit_card");
+		addPaymentCategory(group.id, card.id, "Payment");
+		addTransaction({ date: "2026-01-01", amount: 10000 });
+		gridService.assignMoney(budgetId, savings.id, "2026-01", 800);
+		gridService.assignMoney(budgetId, groceries.id, "2026-01", 500);
+		addTransaction({
+			date: "2026-01-10",
+			amount: -700,
+			categoryId: groceries.id,
+		});
+		addTransaction({
+			accountId: card.id,
+			date: "2026-01-11",
+			amount: -300,
+			categoryId: groceries.id,
+		});
+		expect(categoryBalances("2026-01")[groceries.id]).toMatchObject({
+			available: -500,
+			cashOverspent: 200,
+			creditOverspent: 300,
+		});
+		const february = gridService.getGridData(budgetId, "2026-02");
+		expect(february.readyToAssign).toBe(8500);
+		expect(february.readyToAssignBreakdown).toMatchObject({
+			leftoverFromPriorMonth: 8700,
+			priorCashOverspent: 200,
+		});
+		expect(february.summary.leftoverFromLastMonth).toBe(800);
+		expect(categoryBalances("2026-02")[groceries.id].available).toBe(0);
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssignBreakdown).toMatchObject({
+			leftoverFromPriorMonth: 8500,
+			priorCashOverspent: 0,
+		});
+		expect(march.readyToAssign).toBe(8500);
+	});
+
+	it("reserves current dollars for future assignments and reports the lowest future deficit separately", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const rent = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		addTransaction({ date: "2026-04-01", amount: 1000 });
+		addTransaction({ date: "2026-05-01", amount: 6000 });
+		gridService.assignMoney(budgetId, rent.id, "2026-04", 7000);
+		gridService.assignMoney(budgetId, rent.id, "2026-05", 1000);
+		const before = gridService.getGridData(budgetId, "2026-03");
+		expect(before.readyToAssign).toBe(4000);
+		expect(before.readyToAssignBreakdown).toMatchObject({
+			assignedInFuture: 6000,
+			stealingFromFuture: 0,
+		});
+		gridService.assignMoney(budgetId, rent.id, "2026-03", 4500);
+		const after = gridService.getGridData(budgetId, "2026-03");
+		expect(after.readyToAssign).toBe(-500);
+		expect(after.readyToAssignBreakdown).toEqual({
+			inflows: 10000,
+			leftoverFromPriorMonth: 0,
+			assignedThisMonth: 4500,
+			assignedInFuture: 5500,
+			priorCashOverspent: 0,
+			stealingFromFuture: 500,
+		});
+	});
+
+	it("restores current Ready to Assign after zeroing next month's assignment despite current cash overspending", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		addTransaction({
+			date: "2026-03-05",
+			amount: -700,
+			categoryId: groceries.id,
+		});
+		const before = gridService.getGridData(budgetId, "2026-03");
+		expect(before.readyToAssign).toBe(10000);
+		expect(before.readyToAssignBreakdown.assignedInFuture).toBe(0);
+
+		gridService.assignMoney(budgetId, groceries.id, "2026-04", 2000);
+		gridService.assignMoney(budgetId, groceries.id, "2026-04", 0);
+
+		const after = gridService.getGridData(budgetId, "2026-03");
+		expect(after.readyToAssign).toBe(before.readyToAssign);
+		expect(after.readyToAssignBreakdown.assignedInFuture).toBe(
+			before.readyToAssignBreakdown.assignedInFuture,
+		);
+	});
+
+	it("counts only categorized scheduled outflows in the plan", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const utilities = categoryService.createCategory(budgetId, group.id, {
+			name: "Utilities",
+		});
+		const schedule = {
+			accountId,
+			categoryId: utilities.id,
+			frequency: "once",
+			nextDate: "2026-03-05",
+		};
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{ ...schedule, id: "outflow", amount: -500 },
+				{ ...schedule, id: "inflow", amount: 200 },
+				{ ...schedule, id: "zero-amount", amount: 0 },
+			])
+			.run();
+
+		expect(categoryBalances("2026-03")[utilities.id].plan).toMatchObject({
+			scheduledOutflow: 500,
+			scheduledCount: 1,
+		});
+	});
+
+	it("includes hidden categories, targets, and only on-budget occurrences in plans and totals", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Utilities",
+		});
+		categoryService.updateCategory(budgetId, cat.id, {
+			isHidden: true,
+			notes: "Review monthly",
+		});
+		categoryService.toggleGroupHidden(budgetId, group.id);
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 1000);
+		addTransaction({ date: "2026-03-03", amount: -200, categoryId: cat.id });
+		db.insert(schema.target)
+			.values({
+				id: "target",
+				categoryId: cat.id,
+				type: "monthly_funding",
+				amount: 1250,
+			})
+			.run();
+		const offBudget = addAccount("Off Budget", "tracking", false);
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "weekly",
+					accountId,
+					categoryId: cat.id,
+					frequency: "weekly",
+					nextDate: "2026-03-01",
+					amount: -300,
+				},
+				{
+					id: "outside",
+					accountId: offBudget.id,
+					categoryId: cat.id,
+					frequency: "once",
+					nextDate: "2026-03-01",
+					amount: -400,
+				},
+			])
+			.run();
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.groups[0]).toMatchObject({
+			isHidden: true,
+			assigned: 1000,
+			activity: -200,
+			available: 800,
+		});
+		expect(march.groups[0].categories[0]).toMatchObject({
+			isHidden: true,
+			notes: "Review monthly",
+			plan: {
+				target: { type: "monthly_funding", amount: 1250 },
+				scheduledOutflow: 1500,
+				scheduledCount: 5,
+				funded: 1000,
+				needed: 700,
+				status: "upcoming_shortfall",
+			},
+		});
+		expect(march.summary).toEqual({
+			leftoverFromLastMonth: 0,
+			totalAssigned: 1000,
+			totalActivity: -200,
+			totalAvailable: 800,
+			totalUnderfunded: 700,
+		});
+	});
+
+	it("moves money to and from Ready to Assign and rejects identical endpoints", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Savings",
+		});
+		const month = "2026-03";
+		addTransaction({ date: "2026-03-01", amount: 5000 });
+		gridService.moveMoney(budgetId, {
+			month,
+			amount: 2000,
+			fromCategoryId: null,
+			toCategoryId: cat.id,
+		});
+		expect(categoryBalances(month)[cat.id].assigned).toBe(2000);
+		expect(gridService.getGridData(budgetId, month).readyToAssign).toBe(3000);
+		gridService.moveMoney(budgetId, {
+			month,
+			amount: 800,
+			fromCategoryId: cat.id,
+			toCategoryId: null,
+		});
+		expect(categoryBalances(month)[cat.id].assigned).toBe(1200);
+		expect(gridService.getGridData(budgetId, month).readyToAssign).toBe(3800);
+		expect(() =>
+			gridService.moveMoney(budgetId, {
+				month,
+				amount: 800,
+				fromCategoryId: null,
+				toCategoryId: null,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
+	});
+
+	it("rejects foreign category assignments and rolls back batches and moves involving a foreign category", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const local = categoryService.createCategory(budgetId, group.id, {
+			name: "Local",
+		});
+		db.insert(schema.budget)
+			.values({ id: "other", name: "Other budget", createdBy: userId })
+			.run();
+		const otherGroup = categoryService.createGroup("other", { name: "Other" });
+		const foreign = categoryService.createCategory("other", otherGroup.id, {
+			name: "Foreign",
+		});
+		const notFound = expect.objectContaining({ status: 404 });
+		const month = "2026-03";
+		expect(() =>
+			gridService.assignMoney(budgetId, foreign.id, month, 99),
+		).toThrow(notFound);
+		expect(() =>
+			gridService.moveMoney(budgetId, {
+				month,
+				amount: 99,
+				fromCategoryId: local.id,
+				toCategoryId: foreign.id,
+			}),
+		).toThrow(notFound);
+		expect(() =>
+			gridService.applyAssignmentBatch(budgetId, {
+				month,
+				changes: [
+					{ categoryId: local.id, before: 0, after: 99 },
+					{ categoryId: foreign.id, before: 0, after: 99 },
+				],
+			}),
+		).toThrow(notFound);
+		expect(db.select().from(schema.monthlyBudget).all()).toHaveLength(0);
+	});
+
+	it("reports AssignmentConflictError with 409 and makes no partial writes", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const first = categoryService.createCategory(budgetId, group.id, {
+			name: "First",
+		});
+		const second = categoryService.createCategory(budgetId, group.id, {
+			name: "Second",
+		});
+		const month = "2026-03";
+		gridService.assignMoney(budgetId, second.id, month, 25);
+		const changes = [
+			{ categoryId: first.id, before: 0, after: 10 },
+			{ categoryId: second.id, before: 0, after: 20 },
+		];
+		const apply = () =>
+			gridService.applyAssignmentBatch(budgetId, { month, changes });
+		expect(apply).toThrow(AssignmentConflictError);
+		expect(apply).toThrow(
+			expect.objectContaining({ status: 409, categoryId: second.id }),
+		);
+		expect(categoryBalances(month)[first.id].assigned).toBe(0);
+		expect(categoryBalances(month)[second.id].assigned).toBe(25);
+		changes[1].before = 25;
+		apply();
+		expect(categoryBalances(month)[first.id].assigned).toBe(10);
+		expect(categoryBalances(month)[second.id].assigned).toBe(20);
+	});
+
+	it("returns HTTP 409 from the batch-assign endpoint for stale assignments", async () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const cat = categoryService.createCategory(budgetId, group.id, {
+			name: "Savings",
+		});
+		gridService.assignMoney(budgetId, cat.id, "2026-03", 100);
+		const requireBudgetAccess = vi.fn();
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
+		try {
+			const { Route } = await import(
+				"@/routes/api/budgets/$budgetId/grid.batch-assign"
+			);
+			const handlers = Route.options.server?.handlers;
+			const post =
+				handlers && typeof handlers !== "function" ? handlers.POST : undefined;
+			if (typeof post !== "function")
+				throw new Error("Missing batch assignment POST handler");
+			const request = new Request(
+				`http://localhost/api/budgets/${budgetId}/grid/batch-assign`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						month: "2026-03",
+						changes: [{ categoryId: cat.id, before: 0, after: 200 }],
+					}),
+				},
+			);
+			const response = await post({
+				request,
+				params: { budgetId },
+			} as Parameters<typeof post>[0]);
+			expect(requireBudgetAccess).toHaveBeenCalledWith(
+				request,
+				budgetId,
+				"editor",
+			);
+			if (!(response instanceof Response))
+				throw new Error("Expected an HTTP response");
+			expect(response.status).toBe(409);
+			expect(await response.json()).toEqual({
+				error: `Assignment changed for category ${cat.id}`,
+			});
+		} finally {
+			vi.doUnmock("@/db");
+			vi.doUnmock("@/lib/auth-middleware");
+		}
 	});
 });

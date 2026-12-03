@@ -1,50 +1,90 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
-import { budget, budgetMember } from "../../db/schema";
+import {
+	budget,
+	budgetMember,
+	category,
+	categoryGroup,
+	financialAccount,
+	target,
+	transaction,
+} from "../../db/schema";
+import { BUDGET_TEMPLATES } from "../budget-templates";
+import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
+import { isValidMonth } from "../contracts/common";
+import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class BudgetService {
-	private db: Db;
-	constructor(db: Db) {
-		this.db = db;
+export class BudgetServiceError extends Error {
+	constructor(
+		message: string,
+		readonly status: 400 | 403,
+	) {
+		super(message);
 	}
+}
+
+function insertBudget(
+	db: Pick<Db, "insert">,
+	userId: string,
+	name: string,
+	currency: string,
+) {
+	const created = db
+		.insert(budget)
+		.values({ id: generateId(), name, currency, createdBy: userId })
+		.returning()
+		.get();
+	db.insert(budgetMember)
+		.values({ id: generateId(), budgetId: created.id, userId, role: "owner" })
+		.run();
+	return created;
+}
+
+export class BudgetService {
+	constructor(private db: Db) {}
 
 	create(
 		userId: string,
-		input: { name: string; currency?: string },
+		input: { name: string; currency?: string; template?: BudgetTemplateId },
 	): typeof budget.$inferSelect {
-		const id = generateId();
-		const now = new Date();
-
-		this.db.transaction((tx) => {
-			tx.insert(budget)
-				.values({
-					id,
-					name: input.name,
-					currency: input.currency ?? "USD",
-					createdBy: userId,
-					createdAt: now,
-					updatedAt: now,
-				})
-				.run();
-
-			tx.insert(budgetMember)
-				.values({
-					id: generateId(),
-					budgetId: id,
-					userId,
-					role: "owner",
-					createdAt: now,
-					updatedAt: now,
-				})
-				.run();
+		const currency = input.currency === undefined ? "USD" : input.currency;
+		if (!isSupportedCurrency(currency))
+			throw new BudgetServiceError("Unsupported currency", 400);
+		const template = input.template === undefined ? "blank" : input.template;
+		if (template !== "blank" && template !== "standard") {
+			throw new BudgetServiceError("Unknown budget template", 400);
+		}
+		return this.db.transaction((tx) => {
+			const created = insertBudget(tx, userId, input.name, currency);
+			BUDGET_TEMPLATES[template].forEach((group, sortOrder) => {
+				const groupId = generateId();
+				tx.insert(categoryGroup)
+					.values({
+						id: groupId,
+						budgetId: created.id,
+						name: group.name,
+						sortOrder,
+					})
+					.run();
+				if (group.categories.length > 0) {
+					tx.insert(category)
+						.values(
+							group.categories.map((name, sortOrder) => ({
+								id: generateId(),
+								groupId,
+								name,
+								sortOrder,
+							})),
+						)
+						.run();
+				}
+			});
+			return created;
 		});
-
-		// biome-ignore lint/style/noNonNullAssertion: record was just inserted
-		return this.getById(id)!;
 	}
 
 	listForUser(
@@ -75,11 +115,146 @@ export class BudgetService {
 		return this.db.select().from(budget).where(eq(budget.id, budgetId)).get();
 	}
 
-	update(budgetId: string, input: { name?: string }): void {
-		this.db.update(budget).set(input).where(eq(budget.id, budgetId)).run();
+	update(budgetId: string, input: { name?: string; currency?: string }): void {
+		if (input.currency !== undefined && !isSupportedCurrency(input.currency)) {
+			throw new BudgetServiceError("Unsupported currency", 400);
+		}
+		this.db
+			.update(budget)
+			.set({ name: input.name, currency: input.currency })
+			.where(eq(budget.id, budgetId))
+			.run();
 	}
 
 	delete(budgetId: string): void {
 		this.db.delete(budget).where(eq(budget.id, budgetId)).run();
+	}
+
+	freshStart(
+		userId: string,
+		sourceBudgetId: string,
+		{ name, month }: FreshStartInput,
+	): typeof budget.$inferSelect {
+		if (!isValidMonth(month))
+			throw new BudgetServiceError("Invalid start month", 400);
+		return this.db.transaction((tx) => {
+			const source = tx
+				.select({ currency: budget.currency })
+				.from(budget)
+				.innerJoin(
+					budgetMember,
+					and(
+						eq(budget.id, budgetMember.budgetId),
+						eq(budgetMember.userId, userId),
+						eq(budgetMember.role, "owner"),
+					),
+				)
+				.where(eq(budget.id, sourceBudgetId))
+				.get();
+			if (!source) throw new BudgetServiceError("Forbidden", 403);
+
+			const created = insertBudget(tx, userId, name, source.currency);
+			const accountIds = new Map<string, string>();
+			const accounts = tx
+				.select({
+					account: financialAccount,
+					balance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+				})
+				.from(financialAccount)
+				.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
+				.where(
+					and(
+						eq(financialAccount.budgetId, sourceBudgetId),
+						eq(financialAccount.closed, false),
+					),
+				)
+				.groupBy(financialAccount.id)
+				.all();
+			for (const { account, balance } of accounts) {
+				const id = generateId();
+				accountIds.set(account.id, id);
+				tx.insert(financialAccount)
+					.values({
+						id,
+						budgetId: created.id,
+						name: account.name,
+						type: account.type,
+						onBudget: account.onBudget,
+						sortOrder: account.sortOrder,
+					})
+					.run();
+				if (balance !== 0) {
+					tx.insert(transaction)
+						.values({
+							id: generateId(),
+							accountId: id,
+							amount: balance,
+							date: `${month}-01`,
+							entryKind: "opening",
+							cleared: true,
+						})
+						.run();
+				}
+			}
+
+			const groupIds = new Map<string, string>();
+			const groups = tx
+				.select()
+				.from(categoryGroup)
+				.where(eq(categoryGroup.budgetId, sourceBudgetId))
+				.all();
+			for (const group of groups) {
+				const id = generateId();
+				groupIds.set(group.id, id);
+				tx.insert(categoryGroup)
+					.values({
+						id,
+						budgetId: created.id,
+						name: group.name,
+						sortOrder: group.sortOrder,
+						isHidden: group.isHidden,
+					})
+					.run();
+			}
+
+			const categories = tx
+				.select({ category, target })
+				.from(category)
+				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+				.leftJoin(target, eq(target.categoryId, category.id))
+				.where(eq(categoryGroup.budgetId, sourceBudgetId))
+				.all();
+			for (const { category: cat, target: goal } of categories) {
+				const id = generateId();
+				// biome-ignore lint/style/noNonNullAssertion: every source group was copied above
+				const groupId = groupIds.get(cat.groupId)!;
+				tx.insert(category)
+					.values({
+						id,
+						groupId,
+						name: cat.name,
+						sortOrder: cat.sortOrder,
+						isHidden: cat.isHidden,
+						notes: cat.notes,
+						linkedAccountId: cat.linkedAccountId
+							? (accountIds.get(cat.linkedAccountId) ?? null)
+							: null,
+					})
+					.run();
+				if (goal) {
+					tx.insert(target)
+						.values({
+							id: generateId(),
+							categoryId: id,
+							type: goal.type,
+							amount: goal.amount,
+							targetDate: goal.targetDate,
+							monthlyContribution: goal.monthlyContribution,
+						})
+						.run();
+				}
+			}
+			return created;
+		});
 	}
 }

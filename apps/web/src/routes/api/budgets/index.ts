@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { db } from "../../../db";
 import { requireSession } from "../../../lib/auth-middleware";
-import { BudgetService } from "../../../lib/services/budget-service";
+import {
+	BudgetService,
+	BudgetServiceError,
+} from "../../../lib/services/budget-service";
 
 const budgetService = new BudgetService(db);
 
@@ -15,18 +19,30 @@ export const Route = createFileRoute("/api/budgets/")({
 			},
 			POST: async ({ request }) => {
 				const session = await requireSession(request);
-				const body = (await request.json()) as {
-					name: string;
-					currency?: string;
-				};
-				if (!body.name || typeof body.name !== "string") {
-					return Response.json({ error: "Name is required" }, { status: 400 });
+				const input = z
+					.object({
+						name: z.string().trim().min(1),
+						currency: z.string().optional(),
+						template: z.enum(["blank", "standard"]).optional(),
+					})
+					.safeParse(await request.json().catch(() => null));
+				if (!input.success)
+					return Response.json(
+						{ error: "Invalid budget name, currency, or template" },
+						{ status: 400 },
+					);
+				try {
+					return Response.json(
+						budgetService.create(session.user.id, input.data),
+						{ status: 201 },
+					);
+				} catch (error) {
+					if (!(error instanceof BudgetServiceError)) throw error;
+					return Response.json(
+						{ error: error.message },
+						{ status: error.status },
+					);
 				}
-				const budget = budgetService.create(session.user.id, {
-					name: body.name,
-					currency: body.currency,
-				});
-				return Response.json(budget, { status: 201 });
 			},
 		},
 	},

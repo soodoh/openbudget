@@ -9,10 +9,40 @@ vi.mock("@/lib/hooks/use-budget-grid", () => ({
 	useMoveMoney: () => ({ mutate, isPending: false }),
 }));
 
+const categoryDetails = {
+	notes: null,
+	linkedAccountId: null,
+	cashOverspent: 0,
+	creditOverspent: 0,
+	plan: {
+		target: null,
+		scheduledOutflow: 0,
+		scheduledCount: 0,
+		funded: 0,
+		needed: 0,
+		status: "none",
+	},
+} as const;
+
 const gridData: GridData = {
 	currency: "USD",
 	month: "2026-11",
 	readyToAssign: 0,
+	readyToAssignBreakdown: {
+		inflows: 10000,
+		leftoverFromPriorMonth: 0,
+		assignedThisMonth: 10000,
+		assignedInFuture: 0,
+		priorCashOverspent: 0,
+		stealingFromFuture: 0,
+	},
+	summary: {
+		leftoverFromLastMonth: 0,
+		totalAssigned: 10000,
+		totalActivity: 0,
+		totalAvailable: 10000,
+		totalUnderfunded: 0,
+	},
 	groups: [
 		{
 			id: "group",
@@ -24,6 +54,7 @@ const gridData: GridData = {
 			available: 10000,
 			categories: [
 				{
+					...categoryDetails,
 					id: "groceries",
 					name: "Groceries",
 					sortOrder: 0,
@@ -33,6 +64,7 @@ const gridData: GridData = {
 					available: 10000,
 				},
 				{
+					...categoryDetails,
 					id: "rent",
 					name: "Rent",
 					sortOrder: 1,

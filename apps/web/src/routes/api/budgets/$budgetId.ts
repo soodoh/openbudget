@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { db } from "../../../db";
 import { requireBudgetAccess } from "../../../lib/auth-middleware";
-import { BudgetService } from "../../../lib/services/budget-service";
+import {
+	BudgetService,
+	BudgetServiceError,
+} from "../../../lib/services/budget-service";
 
 const budgetService = new BudgetService(db);
 
@@ -18,10 +22,31 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 			},
 			PATCH: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "editor");
-				const body = (await request.json()) as { name?: string };
-				budgetService.update(params.budgetId, body);
-				const updated = budgetService.getById(params.budgetId);
-				return Response.json(updated);
+				const input = z
+					.object({
+						name: z.string().trim().min(1).optional(),
+						currency: z.string().optional(),
+					})
+					.safeParse(await request.json().catch(() => null));
+				if (
+					!input.success ||
+					(input.data.name === undefined && input.data.currency === undefined)
+				) {
+					return Response.json(
+						{ error: "A valid name or currency is required" },
+						{ status: 400 },
+					);
+				}
+				try {
+					budgetService.update(params.budgetId, input.data);
+					return Response.json(budgetService.getById(params.budgetId));
+				} catch (error) {
+					if (!(error instanceof BudgetServiceError)) throw error;
+					return Response.json(
+						{ error: error.message },
+						{ status: error.status },
+					);
+				}
 			},
 			DELETE: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "owner");

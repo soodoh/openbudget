@@ -1,9 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { db } from "../../../../../../db";
 import { requireBudgetAccess } from "../../../../../../lib/auth-middleware";
-import { CategoryService } from "../../../../../../lib/services/category-service";
+import {
+	CategoryService,
+	CategoryServiceError,
+} from "../../../../../../lib/services/category-service";
 
 const categoryService = new CategoryService(db);
+const inputSchema = z.object({ name: z.string().trim().min(1) });
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/categories/groups/",
@@ -12,14 +17,26 @@ export const Route = createFileRoute(
 		handlers: {
 			POST: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "editor");
-				const body = (await request.json()) as { name?: string };
-				if (!body.name || typeof body.name !== "string") {
-					return Response.json({ error: "name is required" }, { status: 400 });
+				const input = inputSchema.safeParse(
+					await request.json().catch(() => null),
+				);
+				if (!input.success)
+					return Response.json(
+						{ error: "Invalid category input" },
+						{ status: 400 },
+					);
+				try {
+					return Response.json(
+						categoryService.createGroup(params.budgetId, input.data),
+						{ status: 201 },
+					);
+				} catch (error) {
+					if (!(error instanceof CategoryServiceError)) throw error;
+					return Response.json(
+						{ error: error.message },
+						{ status: error.status },
+					);
 				}
-				const group = categoryService.createGroup(params.budgetId, {
-					name: body.name,
-				});
-				return Response.json(group, { status: 201 });
 			},
 		},
 	},

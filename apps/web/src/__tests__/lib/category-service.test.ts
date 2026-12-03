@@ -66,8 +66,10 @@ describe("CategoryService", () => {
 
 	it("creates a category within a group with auto-incrementing sortOrder", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const c1 = service.createCategory(group.id, { name: "Rent" });
-		const c2 = service.createCategory(group.id, { name: "Utilities" });
+		const c1 = service.createCategory(budgetId, group.id, { name: "Rent" });
+		const c2 = service.createCategory(budgetId, group.id, {
+			name: "Utilities",
+		});
 		expect(c1.sortOrder).toBe(0);
 		expect(c2.sortOrder).toBe(1);
 		expect(c1.groupId).toBe(group.id);
@@ -75,7 +77,7 @@ describe("CategoryService", () => {
 
 	it("renames a group", () => {
 		const group = service.createGroup(budgetId, { name: "Old Name" });
-		service.renameGroup(group.id, "New Name");
+		service.renameGroup(budgetId, group.id, "New Name");
 		const updated = db
 			.select()
 			.from(schema.categoryGroup)
@@ -86,8 +88,8 @@ describe("CategoryService", () => {
 
 	it("renames a category", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const cat = service.createCategory(group.id, { name: "Old" });
-		service.renameCategory(cat.id, "New");
+		const cat = service.createCategory(budgetId, group.id, { name: "Old" });
+		service.renameCategory(budgetId, cat.id, "New");
 		const updated = db
 			.select()
 			.from(schema.category)
@@ -98,7 +100,7 @@ describe("CategoryService", () => {
 
 	it("deletes a group and cascades to categories, monthly budgets, and SET NULLs transactions", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const cat = service.createCategory(group.id, { name: "Rent" });
+		const cat = service.createCategory(budgetId, group.id, { name: "Rent" });
 
 		db.insert(schema.monthlyBudget)
 			.values({
@@ -149,7 +151,7 @@ describe("CategoryService", () => {
 			})
 			.run();
 
-		service.deleteGroup(group.id);
+		service.deleteGroup(budgetId, group.id);
 
 		const groups = db
 			.select()
@@ -191,7 +193,7 @@ describe("CategoryService", () => {
 
 	it("deletes a category and cascades to monthly budgets, SET NULLs transactions", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const cat = service.createCategory(group.id, { name: "Rent" });
+		const cat = service.createCategory(budgetId, group.id, { name: "Rent" });
 
 		db.insert(schema.monthlyBudget)
 			.values({
@@ -217,7 +219,7 @@ describe("CategoryService", () => {
 			})
 			.run();
 
-		service.deleteCategory(cat.id);
+		service.deleteCategory(budgetId, cat.id);
 
 		const categories = db
 			.select()
@@ -253,10 +255,14 @@ describe("CategoryService", () => {
 
 	it("reorders categories within a group", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const c1 = service.createCategory(group.id, { name: "Rent" });
-		const c2 = service.createCategory(group.id, { name: "Utilities" });
-		const c3 = service.createCategory(group.id, { name: "Insurance" });
-		service.reorderCategories(group.id, [c3.id, c1.id, c2.id]);
+		const c1 = service.createCategory(budgetId, group.id, { name: "Rent" });
+		const c2 = service.createCategory(budgetId, group.id, {
+			name: "Utilities",
+		});
+		const c3 = service.createCategory(budgetId, group.id, {
+			name: "Insurance",
+		});
+		service.reorderCategories(budgetId, group.id, [c3.id, c1.id, c2.id]);
 		const result = service.listGroupsWithCategories(budgetId);
 		expect(result[0].categories.map((c) => c.name)).toEqual([
 			"Insurance",
@@ -268,8 +274,8 @@ describe("CategoryService", () => {
 	it("moves a category to a different group", () => {
 		const g1 = service.createGroup(budgetId, { name: "Housing" });
 		const g2 = service.createGroup(budgetId, { name: "Food" });
-		const cat = service.createCategory(g1.id, { name: "Rent" });
-		service.moveCategory(cat.id, g2.id, 0);
+		const cat = service.createCategory(budgetId, g1.id, { name: "Rent" });
+		service.moveCategory(budgetId, cat.id, g2.id, 0);
 		const updated = db
 			.select()
 			.from(schema.category)
@@ -282,14 +288,14 @@ describe("CategoryService", () => {
 	it("toggles group hidden", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
 		expect(group.isHidden).toBe(false);
-		service.toggleGroupHidden(group.id);
+		service.toggleGroupHidden(budgetId, group.id);
 		const toggled = db
 			.select()
 			.from(schema.categoryGroup)
 			.where(eq(schema.categoryGroup.id, group.id))
 			.get();
 		expect(toggled?.isHidden).toBe(true);
-		service.toggleGroupHidden(group.id);
+		service.toggleGroupHidden(budgetId, group.id);
 		const unToggled = db
 			.select()
 			.from(schema.categoryGroup)
@@ -300,9 +306,9 @@ describe("CategoryService", () => {
 
 	it("toggles category hidden", () => {
 		const group = service.createGroup(budgetId, { name: "Housing" });
-		const cat = service.createCategory(group.id, { name: "Rent" });
+		const cat = service.createCategory(budgetId, group.id, { name: "Rent" });
 		expect(cat.isHidden).toBe(false);
-		service.toggleCategoryHidden(cat.id);
+		service.toggleCategoryHidden(budgetId, cat.id);
 		const toggled = db
 			.select()
 			.from(schema.category)
@@ -314,9 +320,9 @@ describe("CategoryService", () => {
 	it("lists groups with categories in correct nesting and order", () => {
 		const g1 = service.createGroup(budgetId, { name: "Housing" });
 		const g2 = service.createGroup(budgetId, { name: "Food" });
-		service.createCategory(g1.id, { name: "Rent" });
-		service.createCategory(g1.id, { name: "Utilities" });
-		service.createCategory(g2.id, { name: "Groceries" });
+		service.createCategory(budgetId, g1.id, { name: "Rent" });
+		service.createCategory(budgetId, g1.id, { name: "Utilities" });
+		service.createCategory(budgetId, g2.id, { name: "Groceries" });
 		const result = service.listGroupsWithCategories(budgetId);
 		expect(result).toHaveLength(2);
 		expect(result[0].name).toBe("Housing");
@@ -324,5 +330,192 @@ describe("CategoryService", () => {
 		expect(result[0].categories[0].name).toBe("Rent");
 		expect(result[1].name).toBe("Food");
 		expect(result[1].categories).toHaveLength(1);
+	});
+
+	it("renormalizes both groups after a move, and supports moves within the same group", () => {
+		const source = service.createGroup(budgetId, { name: "Source" });
+		const target = service.createGroup(budgetId, { name: "Target" });
+		const first = service.createCategory(budgetId, source.id, { name: "A" });
+		const moved = service.createCategory(budgetId, source.id, {
+			name: "Moved",
+		});
+		const third = service.createCategory(budgetId, source.id, { name: "B" });
+		const other = service.createCategory(budgetId, target.id, { name: "C" });
+		db.update(schema.category)
+			.set({ sortOrder: 10 })
+			.where(eq(schema.category.id, third.id))
+			.run();
+		db.update(schema.category)
+			.set({ sortOrder: 8 })
+			.where(eq(schema.category.id, other.id))
+			.run();
+		const orders = () =>
+			service
+				.listGroupsWithCategories(budgetId)
+				.map(({ categories }) =>
+					categories.map(({ id, sortOrder }) => [id, sortOrder]),
+				);
+		service.moveCategory(budgetId, moved.id, target.id, 0);
+		expect(orders()).toEqual([
+			[
+				[first.id, 0],
+				[third.id, 1],
+			],
+			[
+				[moved.id, 0],
+				[other.id, 1],
+			],
+		]);
+		service.moveCategory(budgetId, moved.id, target.id, 1);
+		expect(orders()).toEqual([
+			[
+				[first.id, 0],
+				[third.id, 1],
+			],
+			[
+				[other.id, 0],
+				[moved.id, 1],
+			],
+		]);
+	});
+
+	it("rejects cross-budget changes to groups, categories, reorder lists, and move destinations", () => {
+		const creator = db
+			.select({ createdBy: schema.budget.createdBy })
+			.from(schema.budget)
+			.get();
+		if (!creator) throw new Error("Missing test budget");
+		const otherBudget = "other-budget";
+		db.insert(schema.budget)
+			.values({ id: otherBudget, name: "Other", createdBy: creator.createdBy })
+			.run();
+		const localGroup = service.createGroup(budgetId, { name: "Local" });
+		const local = service.createCategory(budgetId, localGroup.id, {
+			name: "Local category",
+		});
+		const group = service.createGroup(otherBudget, { name: "Other" });
+		const foreign = service.createCategory(otherBudget, group.id, {
+			name: "Foreign category",
+		});
+		const before = service.listGroupsWithCategories(otherBudget);
+		const notFound = expect.objectContaining({ status: 404 });
+		expect(() =>
+			service.createCategory(budgetId, group.id, { name: "Injected" }),
+		).toThrow(notFound);
+		expect(() => service.renameGroup(budgetId, group.id, "Changed")).toThrow(
+			notFound,
+		);
+		expect(() => service.toggleGroupHidden(budgetId, group.id)).toThrow(
+			notFound,
+		);
+		expect(() => service.deleteGroup(budgetId, group.id)).toThrow(notFound);
+		expect(() =>
+			service.renameCategory(budgetId, foreign.id, "Changed"),
+		).toThrow(notFound);
+		expect(() =>
+			service.updateCategoryNotes(budgetId, foreign.id, "Changed"),
+		).toThrow(notFound);
+		expect(() => service.toggleCategoryHidden(budgetId, foreign.id)).toThrow(
+			notFound,
+		);
+		expect(() => service.deleteCategory(budgetId, foreign.id)).toThrow(
+			notFound,
+		);
+		expect(() =>
+			service.deleteCategory(budgetId, local.id, foreign.id),
+		).toThrow(notFound);
+		expect(() =>
+			service.moveCategory(budgetId, foreign.id, localGroup.id, 0),
+		).toThrow(notFound);
+		expect(() => service.moveCategory(budgetId, local.id, group.id, 0)).toThrow(
+			notFound,
+		);
+		expect(() =>
+			service.reorderCategories(budgetId, group.id, [foreign.id]),
+		).toThrow(notFound);
+		expect(() =>
+			service.reorderGroups(budgetId, [localGroup.id, group.id]),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.reorderCategories(budgetId, localGroup.id, [
+				local.id,
+				foreign.id,
+			]),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(service.listGroupsWithCategories(otherBudget)).toEqual(before);
+		expect(service.listGroupsWithCategories(budgetId)[0].categories).toEqual([
+			local,
+		]);
+	});
+
+	it("sets and clears category notes and accepts explicit hidden values", () => {
+		const group = service.createGroup(budgetId, { name: "Housing" });
+		const cat = service.createCategory(budgetId, group.id, { name: "Rent" });
+		service.updateCategoryNotes(budgetId, cat.id, "Due on the first");
+		expect(
+			service.listGroupsWithCategories(budgetId)[0].categories[0].notes,
+		).toBe("Due on the first");
+		service.updateGroup(budgetId, group.id, { name: "Bills", isHidden: true });
+		service.updateCategory(budgetId, cat.id, {
+			name: "Mortgage",
+			notes: null,
+			isHidden: true,
+		});
+		expect(service.listGroupsWithCategories(budgetId)[0]).toMatchObject({
+			name: "Bills",
+			isHidden: true,
+			categories: [{ name: "Mortgage", notes: null, isHidden: true }],
+		});
+	});
+
+	it("reassigns transactions, splits, and schedules before deleting a category", () => {
+		const group = service.createGroup(budgetId, { name: "Budget" });
+		const from = service.createCategory(budgetId, group.id, { name: "From" });
+		const to = service.createCategory(budgetId, group.id, { name: "To" });
+		db.insert(schema.transaction)
+			.values({
+				id: "txn",
+				accountId,
+				date: "2026-03-01",
+				amount: -1000,
+				categoryId: from.id,
+			})
+			.run();
+		db.insert(schema.transactionSplit)
+			.values({
+				id: "split",
+				transactionId: "txn",
+				categoryId: from.id,
+				amount: -1000,
+			})
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values({
+				id: "schedule",
+				accountId,
+				categoryId: from.id,
+				amount: -1000,
+				frequency: "monthly",
+				nextDate: "2026-04-01",
+			})
+			.run();
+		expect(() => service.deleteCategory(budgetId, from.id, from.id)).toThrow(
+			expect.objectContaining({ status: 400 }),
+		);
+		service.deleteCategory(budgetId, from.id, to.id);
+		expect(
+			db
+				.select()
+				.from(schema.category)
+				.all()
+				.map(({ id }) => id),
+		).toEqual([to.id]);
+		expect(db.select().from(schema.transaction).get()?.categoryId).toBe(to.id);
+		expect(db.select().from(schema.transactionSplit).get()?.categoryId).toBe(
+			to.id,
+		);
+		expect(
+			db.select().from(schema.scheduledTransaction).get()?.categoryId,
+		).toBe(to.id);
 	});
 });

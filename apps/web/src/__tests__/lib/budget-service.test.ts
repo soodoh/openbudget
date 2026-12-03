@@ -3,7 +3,9 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
 import { createTestDb } from "../test-utils";
 
 describe("BudgetService", () => {
@@ -112,5 +114,322 @@ describe("BudgetService", () => {
 			.where(eq(schema.budgetMember.budgetId, created.id))
 			.all();
 		expect(members).toHaveLength(0);
+	});
+
+	it("returns an empty blank budget and builds the standard template in display order", () => {
+		const categories = new CategoryService(db);
+		const blank = service.create(userId, { name: "Blank", template: "blank" });
+		const standard = service.create(userId, {
+			name: "Standard",
+			template: "standard",
+		});
+		expect(categories.listGroupsWithCategories(blank.id)).toEqual([]);
+		expect(
+			categories.listGroupsWithCategories(standard.id).map((group) => ({
+				name: group.name,
+				sortOrder: group.sortOrder,
+				categories: group.categories.map(({ name, sortOrder }) => [
+					name,
+					sortOrder,
+				]),
+			})),
+		).toEqual([
+			{
+				name: "Bills",
+				sortOrder: 0,
+				categories: [
+					["Rent/Mortgage", 0],
+					["Utilities", 1],
+					["Internet", 2],
+					["Phone", 3],
+				],
+			},
+			{
+				name: "Everyday",
+				sortOrder: 1,
+				categories: [
+					["Groceries", 0],
+					["Dining Out", 1],
+					["Transportation", 2],
+					["Household", 3],
+				],
+			},
+			{
+				name: "Savings",
+				sortOrder: 2,
+				categories: [
+					["Emergency Fund", 0],
+					["Vacation", 1],
+					["Tech/Home", 2],
+				],
+			},
+		]);
+	});
+
+	it("validates currency on create and update", () => {
+		expect(() =>
+			service.create(userId, { name: "Invalid", currency: "XYZ" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(service.listForUser(userId)).toHaveLength(0);
+		const created = service.create(userId, { name: "Valid" });
+		service.update(created.id, { name: "Updated", currency: "KWD" });
+		expect(() =>
+			service.update(created.id, { name: "Invalid", currency: "usd" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(service.getById(created.id)).toMatchObject({
+			name: "Updated",
+			currency: "KWD",
+		});
+	});
+
+	it("freshStart clones structure and open working balances without copying history or changing the source", () => {
+		const original = service.create(userId, {
+			name: "Original",
+			currency: "CAD",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					sortOrder: 2,
+				},
+				{
+					id: "card",
+					budgetId: original.id,
+					name: "Card",
+					type: "credit_card",
+					sortOrder: 5,
+				},
+				{
+					id: "tracking",
+					budgetId: original.id,
+					name: "Tracking",
+					type: "tracking",
+					onBudget: false,
+				},
+				{ id: "zero", budgetId: original.id, name: "Zero", type: "cash" },
+				{
+					id: "closed",
+					budgetId: original.id,
+					name: "Closed",
+					type: "credit_card",
+					closed: true,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values({
+				id: "group",
+				budgetId: original.id,
+				name: "Cards",
+				sortOrder: 3,
+				isHidden: true,
+			})
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "payment",
+					groupId: "group",
+					name: "Card",
+					linkedAccountId: "card",
+					sortOrder: 4,
+					isHidden: true,
+					notes: "Pay in full",
+				},
+				{
+					id: "closed-payment",
+					groupId: "group",
+					name: "Closed card",
+					linkedAccountId: "closed",
+					sortOrder: 7,
+				},
+			])
+			.run();
+		db.insert(schema.target)
+			.values({
+				id: "target",
+				categoryId: "payment",
+				type: "debt_payoff",
+				amount: 5000,
+				targetDate: "2026-12-01",
+				monthlyContribution: 900,
+			})
+			.run();
+		db.insert(schema.monthlyBudget)
+			.values({
+				id: "old-assignment",
+				categoryId: "payment",
+				month: "2026-03",
+				assigned: 800,
+			})
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "deposit",
+					accountId: "checking",
+					date: "2026-03-01",
+					amount: 25000,
+					cleared: true,
+				},
+				{
+					id: "withdrawal",
+					accountId: "checking",
+					date: "2026-03-02",
+					amount: -10000,
+					cleared: false,
+				},
+				{ id: "debt", accountId: "card", date: "2026-03-02", amount: -5000 },
+				{
+					id: "assets",
+					accountId: "tracking",
+					date: "2026-03-03",
+					amount: 7700,
+				},
+				{
+					id: "closed-entry",
+					accountId: "closed",
+					date: "2026-03-03",
+					amount: -999,
+				},
+			])
+			.run();
+
+		const copy = service.freshStart(userId, original.id, {
+			name: "New Budget",
+			month: "2026-04",
+		});
+		expect(copy).toMatchObject({
+			name: "New Budget",
+			currency: "CAD",
+			createdBy: userId,
+		});
+		expect(copy.id).not.toBe(original.id);
+		expect(service.listForUser(userId)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: copy.id, role: "owner" }),
+			]),
+		);
+		const accounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all();
+		expect(accounts.map(({ name }) => name).sort()).toEqual([
+			"Card",
+			"Checking",
+			"Tracking",
+			"Zero",
+		]);
+		const accountsByName = Object.fromEntries(
+			accounts.map((account) => [account.name, account]),
+		);
+		expect(accountsByName.Checking.sortOrder).toBe(2);
+		expect(accountsByName.Tracking.onBudget).toBe(false);
+		const groups = new CategoryService(db).listGroupsWithCategories(copy.id);
+		expect(groups[0]).toMatchObject({
+			sortOrder: 3,
+			isHidden: true,
+			name: "Cards",
+		});
+		const [payment, closedPayment] = groups[0].categories;
+		expect(payment).toMatchObject({
+			name: "Card",
+			linkedAccountId: accountsByName.Card.id,
+			sortOrder: 4,
+			isHidden: true,
+			notes: "Pay in full",
+		});
+		expect(payment.id).not.toBe("payment");
+		expect(closedPayment.linkedAccountId).toBeNull();
+		expect(
+			db
+				.select()
+				.from(schema.target)
+				.where(eq(schema.target.categoryId, payment.id))
+				.get(),
+		).toMatchObject({
+			type: "debt_payoff",
+			amount: 5000,
+			targetDate: "2026-12-01",
+			monthlyContribution: 900,
+		});
+		const openings = db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.entryKind, "opening"))
+			.all();
+		expect(openings).toHaveLength(3);
+		expect(openings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					accountId: accountsByName.Checking.id,
+					amount: 15000,
+					date: "2026-04-01",
+					cleared: true,
+				}),
+				expect.objectContaining({
+					accountId: accountsByName.Card.id,
+					amount: -5000,
+					date: "2026-04-01",
+				}),
+				expect.objectContaining({
+					accountId: accountsByName.Tracking.id,
+					amount: 7700,
+					date: "2026-04-01",
+				}),
+			]),
+		);
+		expect(
+			new BudgetGridService(db).getGridData(copy.id, "2026-04").readyToAssign,
+		).toBe(15000);
+		expect(service.getById(original.id)).toEqual(original);
+		expect(db.select().from(schema.monthlyBudget).all()).toHaveLength(1);
+		expect(
+			db
+				.select()
+				.from(schema.transaction)
+				.where(eq(schema.transaction.entryKind, "normal"))
+				.all(),
+		).toHaveLength(5);
+	});
+
+	it("rejects a fresh start by an editor and rejects invalid months atomically", () => {
+		const original = service.create(userId, { name: "Original" });
+		db.insert(schema.user)
+			.values({
+				id: "editor",
+				name: "Editor",
+				email: "editor@example.com",
+				emailVerified: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			})
+			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: "editor-membership",
+				budgetId: original.id,
+				userId: "editor",
+				role: "editor",
+			})
+			.run();
+		expect(() =>
+			service.freshStart("editor", original.id, {
+				name: "Copy",
+				month: "2026-04",
+			}),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			service.freshStart(userId, original.id, {
+				name: "Copy",
+				month: "2026-13",
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(db.select().from(schema.budget).all()).toEqual([original]);
 	});
 });

@@ -1,9 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
-import { CategoryService } from "../../../../../lib/services/category-service";
+import {
+	CategoryService,
+	CategoryServiceError,
+} from "../../../../../lib/services/category-service";
 
 const categoryService = new CategoryService(db);
+const inputSchema = z
+	.object({
+		name: z.string().trim().min(1).optional(),
+		notes: z.string().nullable().optional(),
+		isHidden: z.boolean().optional(),
+	})
+	.refine((input) => Object.keys(input).length > 0);
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/categories/$categoryId",
@@ -12,17 +23,48 @@ export const Route = createFileRoute(
 		handlers: {
 			PATCH: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "editor");
-				const body = (await request.json()) as { name?: string };
-				if (!body.name || typeof body.name !== "string") {
-					return Response.json({ error: "name is required" }, { status: 400 });
+				const input = inputSchema.safeParse(
+					await request.json().catch(() => null),
+				);
+				if (!input.success)
+					return Response.json(
+						{ error: "Invalid category input" },
+						{ status: 400 },
+					);
+				try {
+					categoryService.updateCategory(
+						params.budgetId,
+						params.categoryId,
+						input.data,
+					);
+					return Response.json({ ok: true });
+				} catch (error) {
+					if (!(error instanceof CategoryServiceError)) throw error;
+					return Response.json(
+						{ error: error.message },
+						{ status: error.status },
+					);
 				}
-				categoryService.renameCategory(params.categoryId, body.name);
-				return Response.json({ ok: true });
 			},
 			DELETE: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "editor");
-				categoryService.deleteCategory(params.categoryId);
-				return Response.json({ ok: true });
+				const reassignToCategoryId = new URL(request.url).searchParams.get(
+					"reassignToCategoryId",
+				);
+				try {
+					categoryService.deleteCategory(
+						params.budgetId,
+						params.categoryId,
+						reassignToCategoryId ?? undefined,
+					);
+					return Response.json({ ok: true });
+				} catch (error) {
+					if (!(error instanceof CategoryServiceError)) throw error;
+					return Response.json(
+						{ error: error.message },
+						{ status: error.status },
+					);
+				}
 			},
 		},
 	},
