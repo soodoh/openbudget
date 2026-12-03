@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { TransactionFormRow } from "@/components/register/transaction-form-row";
+import type { GridGroup } from "@/lib/contracts/budget";
+import type { AccountSummary } from "@/lib/contracts/ledger";
+
+const { createMutate, updateMutate } = vi.hoisted(() => ({
+	createMutate: vi.fn(),
+	updateMutate: vi.fn(),
+}));
+
+vi.mock("@/lib/hooks/use-payees", () => ({
+	usePayees: () => ({ data: [] }),
+}));
+
+vi.mock("@/lib/hooks/use-transactions", () => ({
+	useCreateTransaction: () => ({ mutate: createMutate, isPending: false }),
+	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
+}));
+
+const accounts: AccountSummary[] = [
+	{
+		id: "acc-checking",
+		budgetId: "budget-1",
+		name: "Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		sortOrder: 0,
+		workingBalance: 100000,
+		clearedBalance: 100000,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+];
+
+const categoryDefaults = {
+	sortOrder: 0,
+	isHidden: false,
+	assigned: 0,
+	activity: 0,
+	available: 0,
+	notes: null,
+	linkedAccountId: null,
+	cashOverspent: 0,
+	creditOverspent: 0,
+	plan: {
+		target: null,
+		scheduledOutflow: 0,
+		scheduledCount: 0,
+		funded: 0,
+		needed: 0,
+		status: "none" as const,
+	},
+};
+
+const groups: GridGroup[] = [
+	{
+		id: "grp-1",
+		name: "Everyday",
+		sortOrder: 0,
+		isHidden: false,
+		assigned: 0,
+		activity: 0,
+		available: 0,
+		categories: [
+			{ ...categoryDefaults, id: "cat-groceries", name: "Groceries" },
+			{
+				...categoryDefaults,
+				id: "cat-household",
+				name: "Household",
+				sortOrder: 1,
+			},
+		],
+	},
+];
+
+beforeEach(() => {
+	createMutate.mockReset();
+	updateMutate.mockReset();
+});
+
+describe("SplitEditor validation inside TransactionFormRow", () => {
+	it("blocks submit when split sum mismatches parent amount and submits cleanly once balanced", async () => {
+		const onSaved = vi.fn();
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+				onSaved={onSaved}
+			/>,
+		);
+
+		// Enter $50.00 outflow on parent transaction
+		await page.getByLabelText("Outflow (USD)").fill("50.00");
+
+		// Switch to Split mode
+		await page.getByRole("button", { name: "Split", exact: true }).click();
+		await expect.element(page.getByTestId("split-editor")).toBeVisible();
+
+		// Enter mismatched splits: $30.00 + $10.00 = $40.00 (remaining -$10.00)
+		await page.getByLabelText("Split 1 outflow").fill("30.00");
+		await page.getByLabelText("Split 2 outflow").fill("10.00");
+
+		// Choose categories for splits
+		await page.getByLabelText("Split 1 category").click();
+		await page.getByRole("option", { name: "Groceries", exact: true }).click();
+		await page.getByLabelText("Split 2 category").click();
+		await page.getByRole("option", { name: "Household", exact: true }).click();
+
+		await expect
+			.element(page.getByTestId("split-remaining"))
+			.toHaveTextContent("Remaining to assign: -$10.00");
+		await expect
+			.element(page.getByTestId("split-validation-error"))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("button", { name: "Save Transaction" }))
+			.toBeDisabled();
+		expect(createMutate).not.toHaveBeenCalled();
+
+		// Balance Split 2 to $20.00 so total equals -$50.00
+		await page.getByLabelText("Split 2 outflow").fill("20.00");
+		await expect
+			.element(page.getByTestId("split-remaining"))
+			.toHaveTextContent("Remaining to assign: $0.00");
+		await expect
+			.element(page.getByTestId("split-validation-error"))
+			.not.toBeInTheDocument();
+
+		const saveBtn = page.getByRole("button", { name: "Save Transaction" });
+		await expect.element(saveBtn).toBeEnabled();
+		await saveBtn.click();
+
+		expect(createMutate).toHaveBeenCalledTimes(1);
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: "acc-checking",
+				amount: -5000,
+				categoryId: null,
+				splits: [
+					{ categoryId: "cat-groceries", amount: -3000, memo: null },
+					{ categoryId: "cat-household", amount: -2000, memo: null },
+				],
+			}),
+			expect.objectContaining({ onSuccess: expect.any(Function) }),
+		);
+
+		createMutate.mock.calls[0][1].onSuccess();
+		expect(onSaved).toHaveBeenCalledTimes(1);
+	});
+});

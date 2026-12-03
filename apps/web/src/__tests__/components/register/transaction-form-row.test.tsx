@@ -1,0 +1,332 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { TransactionFormRow } from "@/components/register/transaction-form-row";
+import type { GridGroup } from "@/lib/contracts/budget";
+import type {
+	AccountSummary,
+	PayeeSummary,
+	TransactionDto,
+} from "@/lib/contracts/ledger";
+
+const { createMutate, updateMutate } = vi.hoisted(() => ({
+	createMutate: vi.fn(),
+	updateMutate: vi.fn(),
+}));
+
+const mockPayees: PayeeSummary[] = [
+	{
+		id: "payee-tj",
+		budgetId: "budget-1",
+		name: "Trader Joe's",
+		autoCategoryId: "cat-groceries",
+	},
+	{
+		id: "payee-coffee",
+		budgetId: "budget-1",
+		name: "Blue Bottle",
+		autoCategoryId: "cat-dining",
+	},
+];
+
+vi.mock("@/lib/hooks/use-payees", () => ({
+	usePayees: () => ({ data: mockPayees }),
+}));
+
+vi.mock("@/lib/hooks/use-transactions", () => ({
+	useCreateTransaction: () => ({ mutate: createMutate, isPending: false }),
+	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
+}));
+
+const accounts: AccountSummary[] = [
+	{
+		id: "acc-checking",
+		budgetId: "budget-1",
+		name: "Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		sortOrder: 0,
+		workingBalance: 200000,
+		clearedBalance: 200000,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+	{
+		id: "acc-savings",
+		budgetId: "budget-1",
+		name: "Savings",
+		type: "savings",
+		onBudget: true,
+		closed: false,
+		sortOrder: 1,
+		workingBalance: 500000,
+		clearedBalance: 500000,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+	{
+		id: "acc-brokerage",
+		budgetId: "budget-1",
+		name: "Brokerage",
+		type: "tracking",
+		onBudget: false,
+		closed: false,
+		sortOrder: 2,
+		workingBalance: 1000000,
+		clearedBalance: 1000000,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+];
+
+const categoryDefaults = {
+	sortOrder: 0,
+	isHidden: false,
+	assigned: 0,
+	activity: 0,
+	available: 0,
+	notes: null,
+	linkedAccountId: null,
+	cashOverspent: 0,
+	creditOverspent: 0,
+	plan: {
+		target: null,
+		scheduledOutflow: 0,
+		scheduledCount: 0,
+		funded: 0,
+		needed: 0,
+		status: "none" as const,
+	},
+};
+
+const groups: GridGroup[] = [
+	{
+		id: "grp-1",
+		name: "Everyday",
+		sortOrder: 0,
+		isHidden: false,
+		assigned: 0,
+		activity: 0,
+		available: 0,
+		categories: [
+			{ ...categoryDefaults, id: "cat-groceries", name: "Groceries" },
+			{
+				...categoryDefaults,
+				id: "cat-dining",
+				name: "Dining Out",
+				sortOrder: 1,
+			},
+			{
+				...categoryDefaults,
+				id: "cat-investing",
+				name: "Investing",
+				sortOrder: 2,
+			},
+		],
+	},
+];
+
+beforeEach(() => {
+	createMutate.mockReset();
+	updateMutate.mockReset();
+});
+
+describe("TransactionFormRow transfers and payee auto-categorization", () => {
+	it("auto-fills category from payee.autoCategoryId when category is empty", async () => {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		const payeeInput = page.getByLabelText("Payee");
+		await payeeInput.click();
+		await payeeInput.fill("Trader");
+		await page.getByRole("option", { name: /Trader Joe's/ }).click();
+
+		await expect
+			.element(page.getByLabelText("Category"))
+			.toMatchTextContent("Groceries");
+
+		// Supports math expressions in outflow input
+		await page.getByLabelText("Outflow (USD)").fill("25 + 10.50");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: "acc-checking",
+				payeeId: "payee-tj",
+				categoryId: "cat-groceries",
+				amount: -3550,
+			}),
+			expect.any(Object),
+		);
+	});
+
+	it("submits transferAccountId with disabled category for on-budget transfers and allows category for tracking transfers", async () => {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		// Toggle Transfer mode -> defaults to Savings (on-budget)
+		await page.getByLabelText("Transfer").click();
+		await expect.element(page.getByLabelText("Category")).toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Split", exact: true }))
+			.not.toBeInTheDocument();
+
+		await page.getByLabelText("Outflow (USD)").fill("250.00");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: "acc-checking",
+				transferAccountId: "acc-savings",
+				categoryId: null,
+				amount: -25000,
+			}),
+			expect.any(Object),
+		);
+
+		// Switch transfer destination to Tracking account -> Category becomes enabled
+		createMutate.mockReset();
+		await page.getByLabelText("Transfer account").click();
+		await page.getByRole("option", { name: /Transfer : Brokerage/ }).click();
+
+		await expect.element(page.getByLabelText("Category")).toBeEnabled();
+		await page.getByLabelText("Category").click();
+		await page.getByRole("option", { name: "Investing", exact: true }).click();
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: "acc-checking",
+				transferAccountId: "acc-brokerage",
+				categoryId: "cat-investing",
+				amount: -25000,
+			}),
+			expect.any(Object),
+		);
+	});
+
+	it("preserves transfer category by omitting categoryId and transferAccountId on a memo-only edit", async () => {
+		const categorizedTransfer: TransactionDto = {
+			id: "tx-transfer-1",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-10",
+			amount: -50000,
+			payeeId: null,
+			payeeName: "Transfer : Brokerage",
+			categoryId: "cat-investing",
+			categoryName: "Investing",
+			memo: "Initial memo",
+			cleared: false,
+			reconciled: false,
+			approved: true,
+			flagColor: null,
+			transferTransactionId: "tx-transfer-2",
+			importId: null,
+			entryKind: "normal",
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={categorizedTransfer}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		// Category remains enabled and displays existing category even when counterpart isn't loaded
+		await expect.element(page.getByLabelText("Category")).toBeEnabled();
+		await expect
+			.element(page.getByLabelText("Category"))
+			.toMatchTextContent("Investing");
+
+		await page.getByLabelText("Memo").fill("Updated transfer memo");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			transactionId: "tx-transfer-1",
+			memo: "Updated transfer memo",
+		});
+		expect("categoryId" in payload).toBe(false);
+		expect("transferAccountId" in payload).toBe(false);
+	});
+
+	it("resolves initialTransferAccountId when counterpart is loaded and sends categoryId only if user changes it", async () => {
+		const categorizedTransfer: TransactionDto = {
+			id: "tx-transfer-3",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-10",
+			amount: -50000,
+			payeeId: null,
+			payeeName: "Transfer : Brokerage",
+			categoryId: "cat-investing",
+			categoryName: "Investing",
+			memo: "Monthly contribution",
+			cleared: false,
+			reconciled: false,
+			approved: true,
+			flagColor: null,
+			transferTransactionId: "tx-transfer-4",
+			importId: null,
+			entryKind: "normal",
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				initialTransferAccountId="acc-brokerage"
+				mode="edit"
+				transaction={categorizedTransfer}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByLabelText("Transfer account"))
+			.toMatchTextContent("Transfer : Brokerage");
+		await expect.element(page.getByLabelText("Category")).toBeEnabled();
+
+		// Explicitly change category
+		await page.getByLabelText("Category").click();
+		await page.getByRole("option", { name: "Groceries", exact: true }).click();
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload.categoryId).toBe("cat-groceries");
+		expect("transferAccountId" in payload).toBe(false);
+	});
+});

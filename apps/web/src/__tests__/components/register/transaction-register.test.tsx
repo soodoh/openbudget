@@ -1,0 +1,573 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type * as React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { TransactionRegister } from "@/components/register/transaction-register";
+import type { GridData } from "@/lib/contracts/budget";
+import type {
+	AccountSummary,
+	TransactionDto,
+	TransactionListResponse,
+} from "@/lib/contracts/ledger";
+import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
+import { queryKeys } from "@/lib/contracts/query-keys";
+
+const {
+	bulkMutate,
+	deleteMutate,
+	updateMutate,
+	ledgerRequestMock,
+	useAccountsMock,
+	useBudgetGridMock,
+	useScheduledMock,
+} = vi.hoisted(() => ({
+	bulkMutate: vi.fn(),
+	deleteMutate: vi.fn(),
+	updateMutate: vi.fn(),
+	ledgerRequestMock: vi.fn(),
+	useAccountsMock: vi.fn(),
+	useBudgetGridMock: vi.fn(),
+	useScheduledMock: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({
+		children,
+		className,
+	}: {
+		children: React.ReactNode;
+		className?: string;
+	}) => (
+		<a href="#mock" className={className}>
+			{children}
+		</a>
+	),
+}));
+
+const mockAccounts: AccountSummary[] = [
+	{
+		id: "acc-checking",
+		budgetId: "budget-1",
+		name: "Main Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		sortOrder: 0,
+		workingBalance: 95000,
+		clearedBalance: 100000,
+		unclearedBalance: -5000,
+		linkedCategoryId: null,
+	},
+];
+
+const mockTransactions: TransactionDto[] = [
+	{
+		id: "tx-reconciled",
+		accountId: "acc-checking",
+		accountName: "Main Checking",
+		date: "2026-03-01",
+		amount: -12000,
+		payeeId: "p-1",
+		payeeName: "Electric Co",
+		categoryId: "cat-util",
+		categoryName: "Utilities",
+		memo: "March bill",
+		cleared: true,
+		reconciled: true,
+		approved: true,
+		flagColor: "blue",
+		transferTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		splits: [],
+	},
+	{
+		id: "tx-open",
+		accountId: "acc-checking",
+		accountName: "Main Checking",
+		date: "2026-03-05",
+		amount: -5000,
+		payeeId: "p-2",
+		payeeName: "Coffee Shop",
+		categoryId: "cat-util",
+		categoryName: "Utilities",
+		memo: "Latte",
+		cleared: false,
+		reconciled: false,
+		approved: false,
+		flagColor: null,
+		transferTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		splits: [],
+	},
+];
+
+const mockGridData: GridData = {
+	currency: "USD",
+	month: "2026-03",
+	readyToAssign: 0,
+	readyToAssignBreakdown: {
+		inflows: 0,
+		leftoverFromPriorMonth: 0,
+		assignedThisMonth: 0,
+		assignedInFuture: 0,
+		priorCashOverspent: 0,
+		stealingFromFuture: 0,
+	},
+	summary: {
+		leftoverFromLastMonth: 0,
+		totalAssigned: 0,
+		totalActivity: 0,
+		totalAvailable: 0,
+		totalUnderfunded: 0,
+	},
+	groups: [
+		{
+			id: "grp-1",
+			name: "Bills",
+			sortOrder: 0,
+			isHidden: false,
+			assigned: 0,
+			activity: 0,
+			available: 0,
+			categories: [
+				{
+					id: "cat-util",
+					name: "Utilities",
+					sortOrder: 0,
+					isHidden: false,
+					assigned: 0,
+					activity: 0,
+					available: 0,
+					notes: null,
+					linkedAccountId: null,
+					cashOverspent: 0,
+					creditOverspent: 0,
+					plan: {
+						target: null,
+						scheduledOutflow: 0,
+						scheduledCount: 0,
+						funded: 0,
+						needed: 0,
+						status: "none",
+					},
+				},
+			],
+		},
+	],
+};
+
+vi.mock("@/lib/hooks/use-accounts", () => ({
+	useAccounts: () => useAccountsMock(),
+	useUpdateAccount: () => ({ mutate: vi.fn(), isPending: false }),
+	useReconcilePreview: () => ({ data: undefined, isLoading: false }),
+	useReconcileAccount: () => ({ mutate: vi.fn(), isPending: false }),
+	ledgerRequest: (...args: unknown[]) => ledgerRequestMock(...args),
+}));
+
+vi.mock("@/lib/hooks/use-budget-grid", () => ({
+	useBudgetGrid: () => useBudgetGridMock(),
+}));
+
+vi.mock("@/lib/hooks/use-payees", () => ({
+	usePayees: () => ({ data: [] }),
+}));
+
+vi.mock("@/lib/hooks/use-scheduled-transactions", () => ({
+	useScheduledTransactions: () => useScheduledMock(),
+	useCreateScheduledTransaction: () => ({ mutate: vi.fn(), isPending: false }),
+	useUpdateScheduledTransaction: () => ({ mutate: vi.fn(), isPending: false }),
+	useDeleteScheduledTransaction: () => ({ mutate: vi.fn(), isPending: false }),
+	usePostScheduledOccurrence: () => ({ mutate: vi.fn(), isPending: false }),
+	useSkipScheduledOccurrence: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("@/lib/hooks/use-imports", () => ({
+	useImportMappings: () => ({ data: [] }),
+	useCreateImportMapping: () => ({ mutate: vi.fn(), isPending: false }),
+	usePreviewImport: () => ({ mutate: vi.fn(), isPending: false }),
+	useCommitImport: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("@/lib/hooks/use-transactions", () => ({
+	useCreateTransaction: () => ({ mutate: vi.fn(), isPending: false }),
+	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
+	useDeleteTransaction: () => ({ mutate: deleteMutate, isPending: false }),
+	useBulkTransactionAction: () => ({ mutate: bulkMutate, isPending: false }),
+}));
+
+function renderRegister(
+	props: { budgetId: string; accountId?: string },
+	queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	}),
+) {
+	return {
+		queryClient,
+		renderResult: render(
+			<QueryClientProvider client={queryClient}>
+				<TransactionRegister {...props} />
+			</QueryClientProvider>,
+		),
+	};
+}
+
+beforeEach(() => {
+	bulkMutate.mockReset();
+	deleteMutate.mockReset();
+	updateMutate.mockReset();
+	ledgerRequestMock.mockReset();
+	useAccountsMock.mockReturnValue({ data: mockAccounts, isLoading: false });
+	useBudgetGridMock.mockReturnValue({
+		data: mockGridData,
+		isLoading: false,
+		isError: false,
+		error: null,
+	});
+	useScheduledMock.mockReturnValue({ data: [] });
+	ledgerRequestMock.mockResolvedValue({
+		transactions: mockTransactions,
+		nextCursor: null,
+	} satisfies TransactionListResponse);
+});
+
+describe("TransactionRegister reconciled row protection, currency gating, pagination, closed-account guards, and approval toggles", () => {
+	it("shows lock indicator and disables unclear & delete on reconciled rows while locking structural fields in edit mode", async () => {
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		await expect
+			.element(page.getByTestId("cleared-balance"))
+			.toHaveTextContent("$1,000.00");
+		await expect
+			.element(page.getByTestId("uncleared-balance"))
+			.toHaveTextContent("-$50.00");
+		await expect
+			.element(page.getByTestId("working-balance"))
+			.toHaveTextContent("$950.00");
+
+		const lockBtn = page.getByTestId("reconciled-lock-tx-reconciled");
+		await expect.element(lockBtn).toBeVisible();
+		await expect.element(lockBtn).toBeDisabled();
+
+		await expect
+			.element(page.getByLabelText("Delete transaction Electric Co"))
+			.toBeDisabled();
+
+		await expect
+			.element(page.getByLabelText("Delete transaction Coffee Shop"))
+			.toBeEnabled();
+
+		await page.getByLabelText("Edit transaction Electric Co").click();
+		await expect
+			.element(page.getByTestId("edit-transaction-form"))
+			.toBeVisible();
+		await expect.element(page.getByLabelText("Date")).toBeDisabled();
+		await expect.element(page.getByLabelText("Outflow (USD)")).toBeDisabled();
+		await expect.element(page.getByLabelText("Memo")).toBeEnabled();
+
+		await page.getByLabelText("Memo").fill("Updated memo");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				transactionId: "tx-reconciled",
+				memo: "Updated memo",
+			}),
+			expect.any(Object),
+		);
+		const submittedPayload = updateMutate.mock.calls[0][0];
+		expect(submittedPayload.amount).toBeUndefined();
+		expect(submittedPayload.cleared).toBeUndefined();
+		expect(submittedPayload.date).toBeUndefined();
+	});
+
+	it("displays server 409 error banner when bulk action is rejected", async () => {
+		bulkMutate.mockImplementation((_input, opts) => {
+			opts?.onError?.(new Error("Cannot delete a reconciled transaction"));
+		});
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		await page.getByLabelText("Select transaction Electric Co").click();
+		await expect.element(page.getByTestId("bulk-action-bar")).toBeVisible();
+
+		await page.getByRole("button", { name: "Delete", exact: true }).click();
+		await page
+			.getByRole("button", { name: "Confirm Delete", exact: true })
+			.click();
+
+		await expect.element(page.getByTestId("bulk-action-error")).toBeVisible();
+		await expect
+			.element(page.getByTestId("bulk-action-error"))
+			.toMatchTextContent("Cannot delete a reconciled transaction");
+	});
+
+	it("shows loading skeleton while grid currency is loading and error alert if currency fails instead of falling back to USD", async () => {
+		useBudgetGridMock.mockReturnValue({
+			data: undefined,
+			isLoading: true,
+			isError: false,
+			error: null,
+		});
+
+		const loadingRender = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		const loadingScreen = await loadingRender.renderResult;
+
+		await expect.element(page.getByTestId("register-loading")).toBeVisible();
+		await expect
+			.element(page.getByTestId("transaction-register"))
+			.not.toBeInTheDocument();
+
+		await loadingScreen.unmount();
+
+		useBudgetGridMock.mockReturnValue({
+			data: undefined,
+			isLoading: false,
+			isError: true,
+			error: new Error("Grid service down"),
+		});
+
+		const errorRender = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await errorRender.renderResult;
+
+		await expect
+			.element(page.getByTestId("register-currency-error"))
+			.toMatchTextContent("Grid service down");
+		await expect
+			.element(page.getByTestId("transaction-register"))
+			.not.toBeInTheDocument();
+	});
+
+	it("refetches page 2 transactions via useInfiniteQuery when transaction queries invalidate", async () => {
+		let page2Memo = "Stale memo";
+		ledgerRequestMock.mockImplementation((url: string) => {
+			if (url.includes("cursor=cursor-2")) {
+				return Promise.resolve({
+					transactions: [
+						{
+							...mockTransactions[1],
+							id: "tx-page-2",
+							payeeName: "Page Two Store",
+							memo: page2Memo,
+						},
+					],
+					nextCursor: null,
+				} satisfies TransactionListResponse);
+			}
+			return Promise.resolve({
+				transactions: [mockTransactions[0]],
+				nextCursor: "cursor-2",
+			} satisfies TransactionListResponse);
+		});
+
+		const { queryClient, renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		await page.getByRole("button", { name: "Load More" }).click();
+		await expect.element(page.getByText("Page Two Store")).toBeVisible();
+		await expect.element(page.getByText("Stale memo")).toBeVisible();
+
+		// Simulate write updating page 2 row and invalidating transactions
+		page2Memo = "Fresh memo after write";
+		await queryClient.invalidateQueries({
+			queryKey: queryKeys.transactions("budget-1"),
+		});
+
+		await expect
+			.element(page.getByText("Fresh memo after write"))
+			.toBeVisible();
+	});
+
+	it("toggles approval both ways per row and via bulk Approve / Unapprove actions", async () => {
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Approve unapproved row
+		await page.getByLabelText("Approve transaction Coffee Shop").click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{ transactionId: "tx-open", approved: true },
+			expect.any(Object),
+		);
+
+		// Unapprove approved row
+		await page.getByLabelText("Unapprove transaction Electric Co").click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{ transactionId: "tx-reconciled", approved: false },
+			expect.any(Object),
+		);
+
+		// Bulk Unapprove and Bulk Approve
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page.getByRole("button", { name: "Unapprove", exact: true }).click();
+		expect(bulkMutate).toHaveBeenCalledWith(
+			{
+				transactionIds: ["tx-open"],
+				action: "set_approved",
+				approved: false,
+			},
+			expect.any(Object),
+		);
+
+		bulkMutate.mockReset();
+		await page
+			.getByTestId("bulk-action-bar")
+			.getByRole("button", { name: "Approve", exact: true })
+			.click();
+		expect(bulkMutate).toHaveBeenCalledWith(
+			{
+				transactionIds: ["tx-open"],
+				action: "set_approved",
+				approved: true,
+			},
+			expect.any(Object),
+		);
+	});
+
+	it("enforces closed-account guards on schedules and bulk selection", async () => {
+		const closedAccount: AccountSummary = {
+			id: "acc-closed",
+			budgetId: "budget-1",
+			name: "Old Closed Card",
+			type: "credit_card",
+			onBudget: true,
+			closed: true,
+			sortOrder: 1,
+			workingBalance: 0,
+			clearedBalance: 0,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+
+		const closedTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-closed-acc",
+			accountId: "acc-closed",
+			accountName: "Old Closed Card",
+			payeeName: "Closed Merchant",
+		};
+
+		const schedules: ScheduledTransactionDto[] = [
+			{
+				id: "sched-open",
+				accountId: "acc-checking",
+				accountName: "Main Checking",
+				frequency: "monthly",
+				intervalDays: null,
+				nextDate: "2026-04-01",
+				endDate: null,
+				amount: -10000,
+				payeeId: null,
+				payeeName: "Rent",
+				categoryId: "cat-util",
+				categoryName: "Utilities",
+				memo: null,
+			},
+			{
+				id: "sched-closed",
+				accountId: "acc-closed",
+				accountName: "Old Closed Card",
+				frequency: "monthly",
+				intervalDays: null,
+				nextDate: "2026-04-01",
+				endDate: null,
+				amount: -2500,
+				payeeId: null,
+				payeeName: "Old Gym",
+				categoryId: "cat-util",
+				categoryName: "Utilities",
+				memo: null,
+			},
+		];
+
+		useAccountsMock.mockReturnValue({
+			data: [mockAccounts[0], closedAccount],
+			isLoading: false,
+		});
+		useScheduledMock.mockReturnValue({ data: schedules });
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [mockTransactions[1], closedTx],
+			nextCursor: null,
+		} satisfies TransactionListResponse);
+
+		// 1) All Accounts view: closed-account row checkbox disabled & skipped by Select All; closed schedule Enter Now disabled & closed account excluded from dropdown
+		const allView = renderRegister({ budgetId: "budget-1" });
+		const allViewScreen = await allView.renderResult;
+
+		await expect
+			.element(page.getByLabelText("Select transaction Closed Merchant"))
+			.toBeDisabled();
+		await page.getByLabelText("Select all visible transactions").click();
+		await expect
+			.element(page.getByTestId("bulk-action-bar"))
+			.toMatchTextContent("1 selected");
+
+		// Open Scheduled Transactions drawer
+		await page
+			.getByRole("button", { name: /Scheduled Transactions \(2\)/ })
+			.click();
+		await expect
+			.element(
+				page
+					.getByTestId("scheduled-row-sched-closed")
+					.getByRole("button", { name: "Enter Now" }),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				page
+					.getByTestId("scheduled-row-sched-open")
+					.getByRole("button", { name: "Enter Now" }),
+			)
+			.toBeEnabled();
+
+		// Open Add Scheduled dialog and confirm closed account is excluded from dropdown
+		await page.getByRole("button", { name: "Add Scheduled" }).click();
+		await page.getByLabelText("Scheduled account").click();
+		await expect
+			.element(page.getByRole("option", { name: "Main Checking" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("option", { name: "Old Closed Card" }))
+			.not.toBeInTheDocument();
+		await page.getByRole("button", { name: "Cancel" }).click();
+
+		await allViewScreen.unmount();
+
+		// 2) Closed account register view: "Add Scheduled" button is disabled
+		const closedView = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-closed",
+		});
+		await closedView.renderResult;
+
+		await expect
+			.element(
+				page
+					.getByTestId("scheduled-transactions-section")
+					.getByRole("button", { name: "Add Scheduled" }),
+			)
+			.toBeDisabled();
+	});
+});

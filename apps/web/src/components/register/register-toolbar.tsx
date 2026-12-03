@@ -1,0 +1,517 @@
+import {
+	AlertCircle,
+	Check,
+	CheckCircle2,
+	Circle,
+	Flag,
+	Search,
+	Tag,
+	Trash2,
+	X,
+} from "lucide-react";
+import { useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuGroup,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import type { GridGroup } from "@/lib/contracts/budget";
+import type { Day, FlagColor } from "@/lib/contracts/common";
+import type {
+	AccountSummary,
+	BulkTransactionInput,
+	TransactionDto,
+} from "@/lib/contracts/ledger";
+import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
+import { cn } from "@/lib/utils";
+import { FLAG_OPTIONS, findCategoryName } from "./register-constants";
+
+export type QuickFilterPill = "all" | "uncleared" | "unapproved" | "reconciled";
+
+export interface RegisterFilterState {
+	search: string;
+	pill: QuickFilterPill;
+	categoryId: string;
+	accountId: string;
+	startDate: Day | "";
+	endDate: Day | "";
+}
+
+const ALL_VALUE = "__all__";
+
+interface RegisterToolbarProps {
+	budgetId: string;
+	filters: RegisterFilterState;
+	onFiltersChange: (next: RegisterFilterState) => void;
+	accounts: AccountSummary[];
+	groups: GridGroup[];
+	showAccountFilter: boolean;
+	selectedTransactions: TransactionDto[];
+	onClearSelection: () => void;
+}
+
+const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
+	{ id: "all", label: "All" },
+	{ id: "uncleared", label: "Uncleared" },
+	{ id: "unapproved", label: "Unapproved" },
+	{ id: "reconciled", label: "Reconciled" },
+];
+
+export function RegisterToolbar({
+	budgetId,
+	filters,
+	onFiltersChange,
+	accounts,
+	groups,
+	showAccountFilter,
+	selectedTransactions,
+	onClearSelection,
+}: RegisterToolbarProps) {
+	const [bulkError, setBulkError] = useState<string | null>(null);
+	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+	const bulkAction = useBulkTransactionAction(budgetId);
+
+	const selectedIds = selectedTransactions.map((t) => t.id);
+	const hasReconciledSelected = selectedTransactions.some((t) => t.reconciled);
+
+	const hasActiveFilters =
+		filters.search.trim().length > 0 ||
+		filters.pill !== "all" ||
+		Boolean(filters.categoryId) ||
+		(showAccountFilter && Boolean(filters.accountId)) ||
+		Boolean(filters.startDate) ||
+		Boolean(filters.endDate);
+
+	function patchFilters(patch: Partial<RegisterFilterState>) {
+		onFiltersChange({ ...filters, ...patch });
+	}
+
+	function resetFilters() {
+		onFiltersChange({
+			search: "",
+			pill: "all",
+			categoryId: "",
+			accountId: "",
+			startDate: "",
+			endDate: "",
+		});
+	}
+
+	function runBulk(input: BulkTransactionInput) {
+		setBulkError(null);
+		bulkAction.mutate(input, {
+			onSuccess: () => {
+				setDeleteDialogOpen(false);
+				onClearSelection();
+			},
+			onError: (err) => {
+				setDeleteDialogOpen(false);
+				setBulkError(err instanceof Error ? err.message : "Bulk action failed");
+			},
+		});
+	}
+
+	const selectedCategoryLabel = filters.categoryId
+		? (findCategoryName(groups, filters.categoryId) ?? "All Categories")
+		: "All Categories";
+
+	const selectedAccountLabel = filters.accountId
+		? (accounts.find((a) => a.id === filters.accountId)?.name ?? "All Accounts")
+		: "All Accounts";
+
+	return (
+		<div className="space-y-2.5">
+			<div className="flex flex-wrap items-center gap-2">
+				<div className="relative min-w-52 flex-1">
+					<Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+					<Input
+						type="search"
+						aria-label="Search transactions"
+						placeholder="Search payee, memo, category, account..."
+						value={filters.search}
+						onChange={(e) => patchFilters({ search: e.target.value })}
+						className="pl-8"
+					/>
+				</div>
+
+				<fieldset
+					className="flex flex-wrap items-center gap-1 border-0 p-0"
+					aria-label="Quick status filters"
+				>
+					{PILLS.map((pill) => (
+						<Button
+							key={pill.id}
+							type="button"
+							size="sm"
+							variant={filters.pill === pill.id ? "default" : "outline"}
+							aria-pressed={filters.pill === pill.id}
+							onClick={() => patchFilters({ pill: pill.id })}
+						>
+							{pill.label}
+						</Button>
+					))}
+				</fieldset>
+			</div>
+
+			<div className="flex flex-wrap items-center gap-2">
+				{showAccountFilter && (
+					<Select
+						value={filters.accountId || ALL_VALUE}
+						onValueChange={(val) =>
+							patchFilters({ accountId: !val || val === ALL_VALUE ? "" : val })
+						}
+					>
+						<SelectTrigger className="w-44" aria-label="Filter by account">
+							<SelectValue>{selectedAccountLabel}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value={ALL_VALUE}>All Accounts</SelectItem>
+							{accounts.map((acc) => (
+								<SelectItem key={acc.id} value={acc.id}>
+									{acc.name}
+									{acc.closed ? " (Closed)" : ""}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				)}
+
+				<Select
+					value={filters.categoryId || ALL_VALUE}
+					onValueChange={(val) =>
+						patchFilters({ categoryId: !val || val === ALL_VALUE ? "" : val })
+					}
+				>
+					<SelectTrigger className="w-48" aria-label="Filter by category">
+						<SelectValue>{selectedCategoryLabel}</SelectValue>
+					</SelectTrigger>
+					<SelectContent>
+						<SelectItem value={ALL_VALUE}>All Categories</SelectItem>
+						{groups.map((group) => (
+							<SelectGroup key={group.id}>
+								<SelectLabel>{group.name}</SelectLabel>
+								{group.categories.map((cat) => (
+									<SelectItem key={cat.id} value={cat.id}>
+										{cat.name}
+									</SelectItem>
+								))}
+							</SelectGroup>
+						))}
+					</SelectContent>
+				</Select>
+
+				<div className="flex items-center gap-1.5">
+					<Input
+						type="date"
+						aria-label="Filter start date"
+						value={filters.startDate}
+						onChange={(e) => patchFilters({ startDate: e.target.value })}
+						className="w-36"
+					/>
+					<span className="text-xs text-muted-foreground">to</span>
+					<Input
+						type="date"
+						aria-label="Filter end date"
+						value={filters.endDate}
+						onChange={(e) => patchFilters({ endDate: e.target.value })}
+						className="w-36"
+					/>
+				</div>
+
+				{hasActiveFilters && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						onClick={resetFilters}
+					>
+						<X className="size-3.5" />
+						Clear filters
+					</Button>
+				)}
+			</div>
+
+			{bulkError && (
+				<Alert variant="destructive" data-testid="bulk-action-error">
+					<AlertCircle className="size-4" />
+					<AlertTitle>Action could not be completed</AlertTitle>
+					<AlertDescription className="flex items-center justify-between gap-2">
+						<span>{bulkError}</span>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={() => setBulkError(null)}
+						>
+							Dismiss
+						</Button>
+					</AlertDescription>
+				</Alert>
+			)}
+
+			{selectedIds.length > 0 && (
+				<div
+					className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2"
+					data-testid="bulk-action-bar"
+				>
+					<span className="text-sm font-medium">
+						{selectedIds.length} selected
+					</span>
+
+					<div className="mx-1 h-4 w-px bg-border" />
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_approved",
+								approved: true,
+							})
+						}
+					>
+						<Check className="size-3.5" />
+						Approve
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_approved",
+								approved: false,
+							})
+						}
+					>
+						<X className="size-3.5" />
+						Unapprove
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_cleared",
+								cleared: true,
+							})
+						}
+					>
+						<CheckCircle2 className="size-3.5" />
+						Clear
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_cleared",
+								cleared: false,
+							})
+						}
+					>
+						<Circle className="size-3.5" />
+						Unclear
+					</Button>
+
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={bulkAction.isPending}
+								/>
+							}
+						>
+							<Tag className="size-3.5" />
+							Categorize
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="max-h-72 w-56">
+							<DropdownMenuItem
+								onClick={() =>
+									runBulk({
+										transactionIds: selectedIds,
+										action: "set_category",
+										categoryId: null,
+									})
+								}
+							>
+								Ready to Assign
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							{groups
+								.filter((g) => !g.isHidden)
+								.map((group) => (
+									<DropdownMenuGroup key={group.id}>
+										<DropdownMenuLabel>{group.name}</DropdownMenuLabel>
+										{group.categories
+											.filter((c) => !c.isHidden)
+											.map((cat) => (
+												<DropdownMenuItem
+													key={cat.id}
+													onClick={() =>
+														runBulk({
+															transactionIds: selectedIds,
+															action: "set_category",
+															categoryId: cat.id,
+														})
+													}
+												>
+													{cat.name}
+												</DropdownMenuItem>
+											))}
+									</DropdownMenuGroup>
+								))}
+						</DropdownMenuContent>
+					</DropdownMenu>
+
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={bulkAction.isPending}
+								/>
+							}
+						>
+							<Flag className="size-3.5" />
+							Set Flag
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="w-40">
+							<DropdownMenuItem
+								onClick={() =>
+									runBulk({
+										transactionIds: selectedIds,
+										action: "set_flag",
+										flagColor: null,
+									})
+								}
+							>
+								No Flag
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							{FLAG_OPTIONS.map((opt) => (
+								<DropdownMenuItem
+									key={opt.value}
+									onClick={() =>
+										runBulk({
+											transactionIds: selectedIds,
+											action: "set_flag",
+											flagColor: opt.value as FlagColor,
+										})
+									}
+								>
+									<span className={cn("size-2.5 rounded-full", opt.dotClass)} />
+									{opt.label}
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="destructive"
+						disabled={bulkAction.isPending}
+						onClick={() => setDeleteDialogOpen(true)}
+					>
+						<Trash2 className="size-3.5" />
+						Delete
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						className="ml-auto"
+						onClick={onClearSelection}
+					>
+						Deselect
+					</Button>
+				</div>
+			)}
+
+			<Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>
+							Delete {selectedIds.length} transaction
+							{selectedIds.length === 1 ? "" : "s"}?
+						</DialogTitle>
+						<DialogDescription>
+							This action cannot be undone.
+							{hasReconciledSelected
+								? " Note: Your selection includes reconciled transactions which are protected by the server and will be rejected."
+								: ""}
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => setDeleteDialogOpen(false)}
+						>
+							Cancel
+						</Button>
+						<Button
+							type="button"
+							variant="destructive"
+							disabled={bulkAction.isPending}
+							onClick={() =>
+								runBulk({
+									transactionIds: selectedIds,
+									action: "delete",
+								})
+							}
+						>
+							{bulkAction.isPending ? "Deleting..." : "Confirm Delete"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</div>
+	);
+}

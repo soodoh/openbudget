@@ -1,0 +1,747 @@
+import {
+	CalendarClock,
+	ChevronDown,
+	ChevronRight,
+	FastForward,
+	Pencil,
+	Play,
+	Plus,
+	Trash2,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import type { GridGroup } from "@/lib/contracts/budget";
+import type { ScheduleFrequency } from "@/lib/contracts/common";
+import type { AccountSummary } from "@/lib/contracts/ledger";
+import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
+import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { usePayees } from "@/lib/hooks/use-payees";
+import {
+	useCreateScheduledTransaction,
+	useDeleteScheduledTransaction,
+	usePostScheduledOccurrence,
+	useScheduledTransactions,
+	useSkipScheduledOccurrence,
+	useUpdateScheduledTransaction,
+} from "@/lib/hooks/use-scheduled-transactions";
+import { evaluateMinorExpression } from "@/lib/math-expression";
+import { cn } from "@/lib/utils";
+import {
+	FREQUENCY_LABELS,
+	findCategoryName,
+	getTodayDay,
+	SCHEDULE_FREQUENCIES,
+} from "./register-constants";
+
+const NONE_VALUE = "__none__";
+const RTA_VALUE = "__rta__";
+
+interface ScheduledSectionProps {
+	budgetId: string;
+	accounts: AccountSummary[];
+	groups: GridGroup[];
+	currency: string;
+	accountId?: string;
+}
+
+export function ScheduledSection({
+	budgetId,
+	accounts,
+	groups,
+	currency,
+	accountId,
+}: ScheduledSectionProps) {
+	const [open, setOpen] = useState(false);
+	const [dialogOpen, setDialogOpen] = useState(false);
+	const [editingSchedule, setEditingSchedule] =
+		useState<ScheduledTransactionDto | null>(null);
+	const [actionError, setActionError] = useState<string | null>(null);
+
+	const { data: allScheduled = [] } = useScheduledTransactions(budgetId);
+	const postOccurrence = usePostScheduledOccurrence(budgetId);
+	const skipOccurrence = useSkipScheduledOccurrence(budgetId);
+	const deleteSchedule = useDeleteScheduledTransaction(budgetId);
+
+	const accountById = useMemo(
+		() => new Map(accounts.map((a) => [a.id, a])),
+		[accounts],
+	);
+	const openAccounts = useMemo(
+		() => accounts.filter((a) => !a.closed),
+		[accounts],
+	);
+	const scopedAccount = accountId ? accountById.get(accountId) : undefined;
+	const canAddSchedule = accountId
+		? Boolean(scopedAccount && !scopedAccount.closed)
+		: openAccounts.length > 0;
+
+	const schedules = useMemo(
+		() =>
+			accountId
+				? allScheduled.filter((s) => s.accountId === accountId)
+				: allScheduled,
+		[allScheduled, accountId],
+	);
+
+	function openCreateDialog() {
+		if (!canAddSchedule) return;
+		setEditingSchedule(null);
+		setDialogOpen(true);
+	}
+
+	function openEditDialog(schedule: ScheduledTransactionDto) {
+		setEditingSchedule(schedule);
+		setDialogOpen(true);
+	}
+
+	function handleEnterNow(scheduleId: string) {
+		setActionError(null);
+		postOccurrence.mutate(scheduleId, {
+			onError: (err) =>
+				setActionError(
+					err instanceof Error
+						? err.message
+						: "Failed to post scheduled transaction",
+				),
+		});
+	}
+
+	function handleSkip(scheduleId: string) {
+		setActionError(null);
+		skipOccurrence.mutate(scheduleId, {
+			onError: (err) =>
+				setActionError(
+					err instanceof Error
+						? err.message
+						: "Failed to skip scheduled transaction",
+				),
+		});
+	}
+
+	function handleDelete(scheduleId: string) {
+		setActionError(null);
+		deleteSchedule.mutate(scheduleId, {
+			onError: (err) =>
+				setActionError(
+					err instanceof Error
+						? err.message
+						: "Failed to delete scheduled transaction",
+				),
+		});
+	}
+
+	const isBusy =
+		postOccurrence.isPending ||
+		skipOccurrence.isPending ||
+		deleteSchedule.isPending;
+
+	return (
+		<div
+			className="rounded-lg border bg-card"
+			data-testid="scheduled-transactions-section"
+		>
+			<Collapsible open={open} onOpenChange={setOpen}>
+				<div className="flex items-center justify-between gap-2 px-3 py-2">
+					<CollapsibleTrigger
+						render={
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="gap-1.5 font-medium"
+							/>
+						}
+					>
+						{open ? (
+							<ChevronDown className="size-4" />
+						) : (
+							<ChevronRight className="size-4" />
+						)}
+						<CalendarClock className="size-4 text-muted-foreground" />
+						<span>Scheduled Transactions ({schedules.length})</span>
+					</CollapsibleTrigger>
+
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						disabled={!canAddSchedule}
+						onClick={openCreateDialog}
+					>
+						<Plus className="size-3.5" />
+						Add Scheduled
+					</Button>
+				</div>
+
+				<CollapsibleContent>
+					<div className="border-t px-3 py-2">
+						{actionError && (
+							<Alert variant="destructive" className="mb-2">
+								<AlertDescription>{actionError}</AlertDescription>
+							</Alert>
+						)}
+
+						{schedules.length === 0 ? (
+							<p className="py-3 text-center text-sm text-muted-foreground">
+								No scheduled transactions yet. Add recurring bills or paychecks
+								to enter them with one click.
+							</p>
+						) : (
+							<div className="divide-y">
+								{schedules.map((item) => {
+									const itemAccountClosed = Boolean(
+										accountById.get(item.accountId)?.closed,
+									);
+									return (
+										<div
+											key={item.id}
+											className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+											data-testid={`scheduled-row-${item.id}`}
+										>
+											<div className="flex flex-wrap items-center gap-2">
+												<span className="font-mono text-xs text-muted-foreground">
+													{item.nextDate}
+												</span>
+												<Badge variant="secondary">
+													{item.frequency === "custom_days" && item.intervalDays
+														? `Every ${item.intervalDays}d`
+														: FREQUENCY_LABELS[item.frequency]}
+												</Badge>
+												{!accountId && (
+													<Badge variant="outline">
+														{item.accountName}
+														{itemAccountClosed ? " (Closed)" : ""}
+													</Badge>
+												)}
+												<span className="font-medium">
+													{item.payeeName ?? "No Payee"}
+												</span>
+												<span className="text-xs text-muted-foreground">
+													{item.categoryName ?? "Ready to Assign"}
+												</span>
+												{item.memo && (
+													<span className="text-xs text-muted-foreground italic">
+														— {item.memo}
+													</span>
+												)}
+											</div>
+
+											<div className="flex items-center gap-2">
+												<span
+													className={cn(
+														"font-mono text-sm font-medium",
+														item.amount < 0
+															? "text-destructive"
+															: "text-emerald-600 dark:text-emerald-400",
+													)}
+												>
+													{formatCurrency(item.amount, currency)}
+												</span>
+
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													disabled={isBusy || itemAccountClosed}
+													title={
+														itemAccountClosed
+															? "Cannot enter occurrence for a closed account"
+															: undefined
+													}
+													onClick={() => handleEnterNow(item.id)}
+												>
+													<Play className="size-3" />
+													Enter Now
+												</Button>
+												<Button
+													type="button"
+													variant="ghost"
+													size="xs"
+													disabled={isBusy}
+													onClick={() => handleSkip(item.id)}
+												>
+													<FastForward className="size-3" />
+													Skip
+												</Button>
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon-xs"
+													aria-label={`Edit scheduled ${item.payeeName ?? item.id}`}
+													disabled={isBusy}
+													onClick={() => openEditDialog(item)}
+												>
+													<Pencil className="size-3" />
+												</Button>
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon-xs"
+													aria-label={`Delete scheduled ${item.payeeName ?? item.id}`}
+													disabled={isBusy}
+													onClick={() => handleDelete(item.id)}
+												>
+													<Trash2 className="size-3 text-destructive" />
+												</Button>
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</div>
+				</CollapsibleContent>
+			</Collapsible>
+
+			<ScheduledFormDialog
+				budgetId={budgetId}
+				accounts={accounts}
+				groups={groups}
+				currency={currency}
+				defaultAccountId={accountId}
+				schedule={editingSchedule}
+				open={dialogOpen}
+				onOpenChange={setDialogOpen}
+			/>
+		</div>
+	);
+}
+
+interface ScheduledFormDialogProps {
+	budgetId: string;
+	accounts: AccountSummary[];
+	groups: GridGroup[];
+	currency: string;
+	defaultAccountId?: string;
+	schedule: ScheduledTransactionDto | null;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}
+
+function ScheduledFormDialog({
+	budgetId,
+	accounts,
+	groups,
+	currency,
+	defaultAccountId,
+	schedule,
+	open,
+	onOpenChange,
+}: ScheduledFormDialogProps) {
+	const openAccounts = useMemo(
+		() => accounts.filter((a) => !a.closed),
+		[accounts],
+	);
+	const { data: payees = [] } = usePayees(budgetId);
+	const createSchedule = useCreateScheduledTransaction(budgetId);
+	const updateSchedule = useUpdateScheduledTransaction(budgetId);
+
+	const [selectedAccountId, setSelectedAccountId] = useState("");
+	const [frequency, setFrequency] = useState<ScheduleFrequency>("monthly");
+	const [intervalDays, setIntervalDays] = useState("14");
+	const [nextDate, setNextDate] = useState(getTodayDay);
+	const [endDate, setEndDate] = useState("");
+	const [payeeId, setPayeeId] = useState<string | null>(null);
+	const [categoryId, setCategoryId] = useState<string | null>(null);
+	const [memo, setMemo] = useState("");
+	const [outflow, setOutflow] = useState("");
+	const [inflow, setInflow] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const wasOpenRef = useRef(false);
+
+	useEffect(() => {
+		const justOpened = open && !wasOpenRef.current;
+		wasOpenRef.current = open;
+		if (!justOpened) return;
+
+		setError(null);
+		if (schedule) {
+			const scheduleAccOpen = openAccounts.some(
+				(a) => a.id === schedule.accountId,
+			);
+			setSelectedAccountId(scheduleAccOpen ? schedule.accountId : "");
+			setFrequency(schedule.frequency);
+			setIntervalDays(
+				schedule.intervalDays ? String(schedule.intervalDays) : "14",
+			);
+			setNextDate(schedule.nextDate);
+			setEndDate(schedule.endDate ?? "");
+			setPayeeId(schedule.payeeId);
+			setCategoryId(schedule.categoryId);
+			setMemo(schedule.memo ?? "");
+			setOutflow(
+				schedule.amount < 0
+					? formatMinorForInput(Math.abs(schedule.amount), currency)
+					: "",
+			);
+			setInflow(
+				schedule.amount > 0
+					? formatMinorForInput(schedule.amount, currency)
+					: "",
+			);
+		} else {
+			const defaultAccOpen =
+				defaultAccountId && openAccounts.some((a) => a.id === defaultAccountId);
+			setSelectedAccountId(
+				defaultAccOpen ? defaultAccountId : (openAccounts[0]?.id ?? ""),
+			);
+			setFrequency("monthly");
+			setIntervalDays("14");
+			setNextDate(getTodayDay());
+			setEndDate("");
+			setPayeeId(null);
+			setCategoryId(null);
+			setMemo("");
+			setOutflow("");
+			setInflow("");
+		}
+	}, [open, schedule, defaultAccountId, openAccounts, currency]);
+
+	function handleSubmit(e: React.FormEvent) {
+		e.preventDefault();
+		setError(null);
+
+		const selectedAcc = openAccounts.find((a) => a.id === selectedAccountId);
+		if (!selectedAcc) {
+			setError("Select an open account.");
+			return;
+		}
+		if (!nextDate) {
+			setError("Select a next occurrence date.");
+			return;
+		}
+
+		let parsedInterval: number | null = null;
+		if (frequency === "custom_days") {
+			const n = Number.parseInt(intervalDays, 10);
+			if (!Number.isInteger(n) || n <= 0) {
+				setError("Interval days must be a positive whole number.");
+				return;
+			}
+			parsedInterval = n;
+		}
+
+		let amount = 0;
+		if (outflow.trim()) {
+			const parsed = evaluateMinorExpression(outflow, currency);
+			if (parsed === null) {
+				setError("Enter a valid outflow amount.");
+				return;
+			}
+			amount = -Math.abs(parsed);
+		} else if (inflow.trim()) {
+			const parsed = evaluateMinorExpression(inflow, currency);
+			if (parsed === null) {
+				setError("Enter a valid inflow amount.");
+				return;
+			}
+			amount = Math.abs(parsed);
+		}
+
+		const payload = {
+			accountId: selectedAccountId,
+			frequency,
+			intervalDays: parsedInterval,
+			nextDate,
+			endDate: endDate || null,
+			amount,
+			payeeId,
+			categoryId,
+			memo: memo.trim() || null,
+		};
+
+		if (schedule) {
+			updateSchedule.mutate(
+				{ scheduleId: schedule.id, ...payload },
+				{
+					onSuccess: () => onOpenChange(false),
+					onError: (err) =>
+						setError(
+							err instanceof Error
+								? err.message
+								: "Failed to update scheduled transaction",
+						),
+				},
+			);
+		} else {
+			createSchedule.mutate(payload, {
+				onSuccess: () => onOpenChange(false),
+				onError: (err) =>
+					setError(
+						err instanceof Error
+							? err.message
+							: "Failed to create scheduled transaction",
+					),
+			});
+		}
+	}
+
+	const isPending = createSchedule.isPending || updateSchedule.isPending;
+	const selectedAccountLabel =
+		openAccounts.find((a) => a.id === selectedAccountId)?.name ??
+		"Select account";
+	const selectedPayeeLabel = payeeId
+		? (payees.find((p) => p.id === payeeId)?.name ?? "None")
+		: "None";
+	const selectedCategoryLabel = categoryId
+		? (findCategoryName(groups, categoryId) ?? "Ready to Assign")
+		: "Ready to Assign";
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-lg">
+				<DialogHeader>
+					<DialogTitle>
+						{schedule
+							? "Edit Scheduled Transaction"
+							: "Add Scheduled Transaction"}
+					</DialogTitle>
+					<DialogDescription>
+						Schedule recurring bills, subscriptions, or paychecks.
+					</DialogDescription>
+				</DialogHeader>
+
+				{error && (
+					<Alert variant="destructive">
+						<AlertDescription>{error}</AlertDescription>
+					</Alert>
+				)}
+
+				<form onSubmit={handleSubmit} className="space-y-3">
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div className="space-y-1">
+							<Label htmlFor="sched-account">Account</Label>
+							<Select
+								value={selectedAccountId || NONE_VALUE}
+								onValueChange={(val) => {
+									if (val && val !== NONE_VALUE) setSelectedAccountId(val);
+								}}
+							>
+								<SelectTrigger
+									id="sched-account"
+									className="w-full"
+									aria-label="Scheduled account"
+								>
+									<SelectValue>{selectedAccountLabel}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									{openAccounts.map((acc) => (
+										<SelectItem key={acc.id} value={acc.id}>
+											{acc.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="space-y-1">
+							<Label htmlFor="sched-frequency">Frequency</Label>
+							<Select
+								value={frequency}
+								onValueChange={(val) => {
+									if (val) setFrequency(val as ScheduleFrequency);
+								}}
+							>
+								<SelectTrigger id="sched-frequency" className="w-full">
+									<SelectValue>{FREQUENCY_LABELS[frequency]}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									{SCHEDULE_FREQUENCIES.map((freq) => (
+										<SelectItem key={freq} value={freq}>
+											{FREQUENCY_LABELS[freq]}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+					</div>
+
+					{frequency === "custom_days" && (
+						<div className="space-y-1">
+							<Label htmlFor="sched-interval">Repeat every (days)</Label>
+							<Input
+								id="sched-interval"
+								type="number"
+								min="1"
+								step="1"
+								value={intervalDays}
+								onChange={(e) => setIntervalDays(e.target.value)}
+								required
+							/>
+						</div>
+					)}
+
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div className="space-y-1">
+							<Label htmlFor="sched-next-date">Next Date</Label>
+							<Input
+								id="sched-next-date"
+								type="date"
+								value={nextDate}
+								onChange={(e) => setNextDate(e.target.value)}
+								required
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="sched-end-date">End Date (optional)</Label>
+							<Input
+								id="sched-end-date"
+								type="date"
+								value={endDate}
+								onChange={(e) => setEndDate(e.target.value)}
+							/>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div className="space-y-1">
+							<Label htmlFor="sched-payee">Payee</Label>
+							<Select
+								value={payeeId ?? NONE_VALUE}
+								onValueChange={(val) => {
+									const nextPayeeId = !val || val === NONE_VALUE ? null : val;
+									setPayeeId(nextPayeeId);
+									if (nextPayeeId && !categoryId) {
+										const found = payees.find((p) => p.id === nextPayeeId);
+										if (found?.autoCategoryId) {
+											setCategoryId(found.autoCategoryId);
+										}
+									}
+								}}
+							>
+								<SelectTrigger id="sched-payee" className="w-full">
+									<SelectValue>{selectedPayeeLabel}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value={NONE_VALUE}>None</SelectItem>
+									{payees.map((p) => (
+										<SelectItem key={p.id} value={p.id}>
+											{p.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="space-y-1">
+							<Label htmlFor="sched-category">Category</Label>
+							<Select
+								value={categoryId ?? RTA_VALUE}
+								onValueChange={(val) =>
+									setCategoryId(!val || val === RTA_VALUE ? null : val)
+								}
+							>
+								<SelectTrigger id="sched-category" className="w-full">
+									<SelectValue>{selectedCategoryLabel}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
+									{groups
+										.filter((g) => !g.isHidden)
+										.map((group) => (
+											<SelectGroup key={group.id}>
+												<SelectLabel>{group.name}</SelectLabel>
+												{group.categories
+													.filter((c) => !c.isHidden || c.id === categoryId)
+													.map((cat) => (
+														<SelectItem key={cat.id} value={cat.id}>
+															{cat.name}
+														</SelectItem>
+													))}
+											</SelectGroup>
+										))}
+								</SelectContent>
+							</Select>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div className="space-y-1">
+							<Label htmlFor="sched-outflow">Outflow ({currency})</Label>
+							<Input
+								id="sched-outflow"
+								type="text"
+								inputMode="decimal"
+								placeholder="0.00"
+								value={outflow}
+								onChange={(e) => {
+									setOutflow(e.target.value);
+									if (e.target.value) setInflow("");
+								}}
+								className="font-mono text-right"
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="sched-inflow">Inflow ({currency})</Label>
+							<Input
+								id="sched-inflow"
+								type="text"
+								inputMode="decimal"
+								placeholder="0.00"
+								value={inflow}
+								onChange={(e) => {
+									setInflow(e.target.value);
+									if (e.target.value) setOutflow("");
+								}}
+								className="font-mono text-right"
+							/>
+						</div>
+					</div>
+
+					<div className="space-y-1">
+						<Label htmlFor="sched-memo">Memo</Label>
+						<Input
+							id="sched-memo"
+							value={memo}
+							onChange={(e) => setMemo(e.target.value)}
+							placeholder="Optional memo..."
+						/>
+					</div>
+
+					<DialogFooter>
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => onOpenChange(false)}
+						>
+							Cancel
+						</Button>
+						<Button type="submit" disabled={isPending}>
+							{isPending
+								? "Saving..."
+								: schedule
+									? "Save Changes"
+									: "Create Schedule"}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}

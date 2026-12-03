@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { TransactionRegister } from "@/components/register/transaction-register";
 
 export const Route = createFileRoute(
 	"/_authenticated/budgets/$budgetId/accounts/",
@@ -8,10 +9,5 @@ export const Route = createFileRoute(
 
 function AllAccountsPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
-	return (
-		<div className="p-4">
-			<h2 className="text-xl font-semibold">All Accounts</h2>
-			<p className="text-sm text-muted-foreground">Budget: {budgetId}</p>
-		</div>
-	);
+	return <TransactionRegister budgetId={budgetId} />;
 }
