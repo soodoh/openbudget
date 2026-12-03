@@ -26,6 +26,14 @@ _Avoid_: Monarch mode, cash-flow mode
 An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, scheduled transactions, and import mappings, optionally switching to the other **Budget Mode**.
 _Avoid_: Plan reset, hard reset, clone
 
+**Focused View**:
+A built-in or budget-scoped saved subset of **Categories** that filters the budget grid and scopes Inspector totals and Auto-Assign to visible rows.
+_Avoid_: Saved filter, category view
+
+**Hide Amounts**:
+A per-user privacy mode that masks all monetary figures uniformly and locks amount edits across the workspace.
+_Avoid_: Blur mode, stealth mode
+
 ### Accounts & Categories
 
 **Budget Account**:
@@ -67,8 +75,24 @@ The cash remaining in a **Category** in **Zero-Based Mode**, combining positive 
 _Avoid_: Remaining, left, balance
 
 **Reference Monthly Income**:
-An optional static monthly income benchmark in **Zero-Based Mode** compared against total monthly targets; it never affects **Ready to Assign**.
+An optional static monthly income benchmark in **Zero-Based Mode** compared against total monthly **Targets**; it never affects **Ready to Assign**.
 _Avoid_: Expected Income
+
+**Target**:
+A funding rule on a **Category** in **Zero-Based Mode** specifying a cadence (weekly, monthly, yearly, or custom) and rollover behavior (set aside, refill up to, or balance) to guide monthly **Assigned** amounts.
+_Avoid_: Goal, budget target
+
+**Target Snooze**:
+A month-scoped pause on a non-credit-card **Target** that suppresses underfunded alerts and Auto-Assign funding for that month without hiding real overspending.
+_Avoid_: Skip target, mute target
+
+**Targets Summary**:
+An Inspector overview in **Zero-Based Mode** totaling current-month and next-month **Target** requirements alongside **Reference Monthly Income**.
+_Avoid_: Cost to Be Me, plan template
+
+**Recent Moves**:
+A persistent, member-attributed audit log of **Assigned** changes, money moves between **Categories**, and Auto-Assign runs in **Zero-Based Mode**.
+_Avoid_: Move log, assignment history
 
 ### Forecast Planning
 
