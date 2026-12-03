@@ -97,6 +97,11 @@ export const category = sqliteTable(
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		notes: text("notes"),
+		linkedAccountId: text("linked_account_id").references(
+			() => financialAccount.id,
+			{ onDelete: "set null" },
+		),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -105,7 +110,10 @@ export const category = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("category_groupId_idx").on(table.groupId)],
+	(table) => [
+		index("category_groupId_idx").on(table.groupId),
+		uniqueIndex("category_linked_account_id_unique").on(table.linkedAccountId),
+	],
 );
 
 export const monthlyBudget = sqliteTable(
@@ -203,6 +211,10 @@ export const transaction = sqliteTable(
 		flagColor: text("flag_color"),
 		transferTransactionId: text("transfer_transaction_id"),
 		approved: integer("approved", { mode: "boolean" }).notNull().default(true),
+		importId: text("import_id"),
+		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
+			.notNull()
+			.default("normal"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -216,6 +228,10 @@ export const transaction = sqliteTable(
 		index("transaction_date_idx").on(table.date),
 		index("transaction_categoryId_idx").on(table.categoryId),
 		index("transaction_payeeId_idx").on(table.payeeId),
+		uniqueIndex("transaction_account_import_id_unique").on(
+			table.accountId,
+			table.importId,
+		),
 	],
 );
 
@@ -295,7 +311,7 @@ export const target = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("target_categoryId_idx").on(table.categoryId)],
+	(table) => [uniqueIndex("target_categoryId_unique").on(table.categoryId)],
 );
 
 // --- Import ---

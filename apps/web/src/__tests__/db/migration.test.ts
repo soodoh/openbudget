@@ -1,0 +1,222 @@
+import { Database } from "bun:sqlite";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
+import { describe, expect, it } from "vitest";
+import journal from "../../../drizzle/meta/_journal.json";
+
+const migrationsFolder = fileURLToPath(
+	new URL("../../../drizzle", import.meta.url),
+);
+
+function migrate0000(sqlite: Database) {
+	const folder = mkdtempSync(join(tmpdir(), "openbudget-migration-"));
+	const initialEntry = journal.entries[0];
+	try {
+		mkdirSync(join(folder, "meta"));
+		writeFileSync(
+			join(folder, "meta", "_journal.json"),
+			JSON.stringify({ ...journal, entries: [initialEntry] }),
+		);
+		const filename = `${initialEntry.tag}.sql`;
+		copyFileSync(join(migrationsFolder, filename), join(folder, filename));
+		migrate(drizzle(sqlite), { migrationsFolder: folder });
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
+	}
+}
+
+function seedBudget(sqlite: Database) {
+	sqlite.run(`
+		INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+		INSERT INTO budget (id, name, created_by) VALUES ('b1', 'Test Budget', 'u1');
+		INSERT INTO financial_account (id, budget_id, name, type) VALUES
+			('checking', 'b1', 'Checking', 'checking'), ('credit', 'b1', 'Credit', 'credit_card');
+		INSERT INTO category_group (id, budget_id, name) VALUES ('g1', 'b1', 'Housing');
+		INSERT INTO category (id, group_id, name) VALUES ('rent', 'g1', 'Rent');
+		INSERT INTO monthly_budget (id, category_id, month, assigned) VALUES ('mb1', 'rent', '2026-01', 600);
+		INSERT INTO "transaction" (id, account_id, date, amount, category_id)
+			VALUES ('t1', 'checking', '2026-01-12', -500, 'rent');
+		INSERT INTO target (id, category_id, type, amount) VALUES ('goal1', 'rent', 'monthly_funding', 600);
+	`);
+}
+
+function expectBudgetAndDefaults(sqlite: Database) {
+	expect(
+		sqlite
+			.query(`
+		SELECT u.name AS user_name, b.name AS budget_name, a.name AS account_name,
+			g.name AS group_name, c.name AS category_name, c.notes, c.linked_account_id,
+			t.amount AS transaction_amount, t.import_id, t.entry_kind, goal.amount AS target_amount,
+			mb.assigned
+		FROM "transaction" t
+		JOIN financial_account a ON t.account_id = a.id
+		JOIN budget b ON a.budget_id = b.id
+		JOIN user u ON b.created_by = u.id
+		JOIN category c ON t.category_id = c.id
+		JOIN category_group g ON c.group_id = g.id AND g.budget_id = b.id
+		JOIN target goal ON goal.category_id = c.id
+		JOIN monthly_budget mb ON mb.category_id = c.id
+		WHERE t.id = 't1'
+	`)
+			.get(),
+	).toEqual({
+		user_name: "Test User",
+		budget_name: "Test Budget",
+		account_name: "Checking",
+		group_name: "Housing",
+		category_name: "Rent",
+		notes: null,
+		linked_account_id: null,
+		transaction_amount: -500,
+		import_id: null,
+		entry_kind: "normal",
+		target_amount: 600,
+		assigned: 600,
+	});
+}
+
+function expectParityConstraints(sqlite: Database) {
+	sqlite.run(`
+		INSERT INTO category (id, group_id, name) VALUES ('utilities', 'g1', 'Utilities');
+		INSERT INTO category (id, group_id, name, notes, linked_account_id)
+			VALUES ('payment', 'g1', 'Card Payment', 'Pay in full', 'credit');
+		INSERT INTO "transaction" (id, account_id, date, amount, import_id, entry_kind) VALUES
+			('t2', 'checking', '2026-01-13', -200, NULL, 'opening'),
+			('t3', 'checking', '2026-01-14', -600, 'import-1', 'adjustment'),
+			('t4', 'credit', '2026-01-14', -600, 'import-1', 'normal');
+		INSERT INTO target (id, category_id, type, amount) VALUES ('goal2', 'utilities', 'balance', 700);
+	`);
+	expect(
+		sqlite
+			.query(
+				"SELECT id FROM category WHERE linked_account_id IS NULL ORDER BY id",
+			)
+			.all(),
+	).toEqual([{ id: "rent" }, { id: "utilities" }]);
+	expect(
+		sqlite
+			.query(
+				`SELECT id FROM "transaction" WHERE account_id = 'checking' AND import_id IS NULL ORDER BY id`,
+			)
+			.all(),
+	).toEqual([{ id: "t1" }, { id: "t2" }]);
+	expect(
+		sqlite
+			.query(
+				`SELECT id FROM "transaction" WHERE import_id = 'import-1' ORDER BY id`,
+			)
+			.all(),
+	).toEqual([{ id: "t3" }, { id: "t4" }]);
+
+	expect(() =>
+		sqlite.run(
+			"UPDATE category SET linked_account_id = 'missing' WHERE id = 'utilities'",
+		),
+	).toThrow("FOREIGN KEY constraint failed");
+	expect(() =>
+		sqlite.run(
+			"UPDATE category SET linked_account_id = 'credit' WHERE id = 'utilities'",
+		),
+	).toThrow("UNIQUE constraint failed: category.linked_account_id");
+	expect(() =>
+		sqlite.run(
+			`UPDATE "transaction" SET import_id = 'import-1' WHERE id = 't2'`,
+		),
+	).toThrow(
+		"UNIQUE constraint failed: transaction.account_id, transaction.import_id",
+	);
+	expect(() =>
+		sqlite.run(`UPDATE "transaction" SET entry_kind = NULL WHERE id = 't2'`),
+	).toThrow("NOT NULL constraint failed: transaction.entry_kind");
+	expect(() =>
+		sqlite.run("UPDATE target SET category_id = 'rent' WHERE id = 'goal2'"),
+	).toThrow("UNIQUE constraint failed: target.category_id");
+
+	sqlite.run("DELETE FROM financial_account WHERE id = 'credit'");
+	expect(
+		sqlite
+			.query(
+				"SELECT notes, linked_account_id FROM category WHERE id = 'payment'",
+			)
+			.get(),
+	).toEqual({ notes: "Pay in full", linked_account_id: null });
+	expect(
+		sqlite.query(`SELECT id FROM "transaction" WHERE id = 't4'`).get(),
+	).toBeNull();
+
+	sqlite.run("DELETE FROM category WHERE id = 'rent'");
+	expect(
+		sqlite.query(`SELECT category_id FROM "transaction" WHERE id = 't1'`).get(),
+	).toEqual({ category_id: null });
+	expect(
+		sqlite.query("SELECT id FROM target WHERE id = 'goal1'").get(),
+	).toBeNull();
+	expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+}
+
+describe("0001_budget_parity migration", () => {
+	it("migrates a fresh database and enforces defaults and constraints", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const db = drizzle(sqlite);
+		migrate(db, { migrationsFolder });
+		seedBudget(sqlite);
+		migrate(db, { migrationsFolder });
+		expectBudgetAndDefaults(sqlite);
+		expectParityConstraints(sqlite);
+	});
+
+	it("migrates a populated 0000 database without losing rows or foreign keys", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate0000(sqlite);
+		seedBudget(sqlite);
+		migrate(drizzle(sqlite), { migrationsFolder });
+		expectBudgetAndDefaults(sqlite);
+		expectParityConstraints(sqlite);
+	});
+
+	it("rejects duplicate legacy targets without deleting either row", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate0000(sqlite);
+		seedBudget(sqlite);
+		sqlite.run(
+			"INSERT INTO target (id, category_id, type, amount) VALUES ('goal2', 'rent', 'balance', 700)",
+		);
+
+		expect(() => migrate(drizzle(sqlite), { migrationsFolder })).toThrow(
+			expect.objectContaining({
+				cause: expect.objectContaining({
+					message: "UNIQUE constraint failed: target.category_id",
+				}),
+			}),
+		);
+		expect(sqlite.query("SELECT id FROM target ORDER BY id").all()).toEqual([
+			{ id: "goal1" },
+			{ id: "goal2" },
+		]);
+		expect(
+			sqlite.query("SELECT created_at FROM __drizzle_migrations").all(),
+		).toEqual([{ created_at: journal.entries[0].when }]);
+	});
+});
