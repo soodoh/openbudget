@@ -1,11 +1,39 @@
 import { describe, expect, it } from "vitest";
 import {
+	CURATED_CURRENCIES,
+	formatCurrency,
+	formatMinorForInput,
 	fromMinorUnits,
 	getMinorUnitExponent,
+	isSupportedCurrency,
 	toMinorUnits,
 } from "@/lib/currency";
 
 describe("currency", () => {
+	it("supports the curated ISO currency codes and rejects unknown codes", () => {
+		expect(CURATED_CURRENCIES).toContain("JPY");
+		expect(CURATED_CURRENCIES).toContain("KWD");
+		expect(CURATED_CURRENCIES.every(isSupportedCurrency)).toBe(true);
+		expect(isSupportedCurrency("XYZ")).toBe(false);
+		expect(isSupportedCurrency("usd")).toBe(false);
+	});
+
+	it("formats currency with the selected locale and currency exponent", () => {
+		expect(formatCurrency(123456, "USD")).toBe("$1,234.56");
+		expect(formatCurrency(123456, "EUR", "de-DE")).toBe("1.234,56\u00a0€");
+		expect(formatCurrency(1500, "JPY")).toBe("¥1,500");
+		expect(formatCurrency(1234, "KWD")).toBe("KWD\u00a01.234");
+	});
+
+	it("formats unlocalized inputs with exactly the currency exponent", () => {
+		expect(formatMinorForInput(-123456, "USD")).toBe("-1234.56");
+		expect(formatMinorForInput(1234, "JPY")).toBe("1234");
+		expect(formatMinorForInput(1200, "BHD")).toBe("1.200");
+		expect(formatMinorForInput(Number.MAX_SAFE_INTEGER - 1, "USD")).toBe(
+			"90071992547409.90",
+		);
+	});
+
 	describe("getMinorUnitExponent", () => {
 		it("returns 2 for USD", () => {
 			expect(getMinorUnitExponent("USD")).toBe(2);
