@@ -1,0 +1,389 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import type { AutoAssignStrategy } from "@/lib/contracts/planning";
+import {
+	type AutoAssignGridSnapshot,
+	AutoAssignService,
+} from "@/lib/services/auto-assign-service";
+import { createTestDb } from "../test-utils";
+
+const month = "2026-03";
+
+describe("AutoAssignService", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let service: AutoAssignService;
+
+	function assign(categoryId: string, month: string, assigned: number) {
+		db.insert(schema.monthlyBudget)
+			.values({ id: `${categoryId}-${month}`, categoryId, month, assigned })
+			.run();
+	}
+
+	function transact(
+		id: string,
+		date: string,
+		amount: number,
+		categoryId: string | null,
+		accountId = "checking",
+	) {
+		db.insert(schema.transaction)
+			.values({ id, date, amount, categoryId, accountId })
+			.run();
+	}
+
+	beforeEach(() => {
+		db = createTestDb();
+		db.insert(schema.user)
+			.values({
+				id: "u",
+				name: "User",
+				email: "u@example.com",
+				emailVerified: false,
+			})
+			.run();
+		db.insert(schema.budget)
+			.values([
+				{ id: "budget", name: "Budget", createdBy: "u" },
+				{ id: "other", name: "Other", createdBy: "u" },
+			])
+			.run();
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "checking",
+					budgetId: "budget",
+					name: "Checking",
+					type: "checking",
+				},
+				{
+					id: "tracking",
+					budgetId: "budget",
+					name: "Tracking",
+					type: "tracking",
+					onBudget: false,
+				},
+				{
+					id: "other-account",
+					budgetId: "other",
+					name: "Other Checking",
+					type: "checking",
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{ id: "group", budgetId: "budget", name: "Group" },
+				{
+					id: "hidden-group",
+					budgetId: "budget",
+					name: "Hidden group",
+					isHidden: true,
+				},
+				{ id: "other-group", budgetId: "other", name: "Other group" },
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "b", groupId: "group", name: "Second", sortOrder: 2 },
+				{ id: "a", groupId: "group", name: "First", sortOrder: 1 },
+				{ id: "hidden", groupId: "group", name: "Hidden", isHidden: true },
+				{
+					id: "hidden-by-group",
+					groupId: "hidden-group",
+					name: "Hidden by group",
+				},
+				{ id: "foreign", groupId: "other-group", name: "Foreign" },
+			])
+			.run();
+		service = new AutoAssignService(db);
+	});
+
+	it("funds visible categories in sortOrder up to readyToAssign and includes upcoming occurrences", () => {
+		db.insert(schema.target)
+			.values([
+				{
+					id: "a-target",
+					categoryId: "a",
+					type: "monthly_funding",
+					amount: 100,
+				},
+				{
+					id: "hidden-target",
+					categoryId: "hidden",
+					type: "balance",
+					amount: 900,
+				},
+				{
+					id: "hidden-group-target",
+					categoryId: "hidden-by-group",
+					type: "balance",
+					amount: 900,
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values({
+				id: "upcoming",
+				categoryId: "b",
+				accountId: "checking",
+				amount: -40,
+				frequency: "weekly",
+				nextDate: "2026-03-03",
+				endDate: "2026-03-10",
+			})
+			.run();
+		transact("income", "2026-03-01", 150, null);
+		transact("foreign-income", "2026-03-01", 3000, null, "other-account");
+		assign("a", month, 20);
+
+		expect(service.preview("budget", month, "underfunded")).toEqual({
+			month,
+			strategy: "underfunded",
+			totalChange: 130,
+			items: [
+				{ categoryId: "a", categoryName: "First", before: 20, after: 100 },
+				{ categoryId: "b", categoryName: "Second", before: 0, after: 50 },
+			],
+		});
+		expect(
+			service.preview("budget", month, "underfunded", ["b", "hidden"]).items,
+		).toEqual([
+			{ categoryId: "hidden", categoryName: "Hidden", before: 0, after: 900 },
+			{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
+		]);
+	});
+
+	it("funds underfunded categories in group order before category order", () => {
+		function underfundedCategory(id: string, sortOrder: number) {
+			return {
+				id,
+				name: id.toUpperCase(),
+				sortOrder,
+				isHidden: false,
+				assigned: 0,
+				available: 0,
+				plan: { needed: 100 },
+			};
+		}
+		service = new AutoAssignService(db, () => ({
+			readyToAssign: 150,
+			groups: [
+				{
+					isHidden: false,
+					sortOrder: 1,
+					categories: [underfundedCategory("c", 0)],
+				},
+				{
+					isHidden: false,
+					sortOrder: 0,
+					categories: [
+						underfundedCategory("b", 1),
+						underfundedCategory("a", 0),
+					],
+				},
+			],
+		}));
+
+		expect(service.preview("budget", month, "underfunded").items).toEqual([
+			{ categoryId: "a", categoryName: "A", before: 0, after: 100 },
+			{ categoryId: "b", categoryName: "B", before: 0, after: 50 },
+		]);
+	});
+
+	it("accepts an injected grid snapshot and does not budget-wide fund against negative readyToAssign", () => {
+		const snapshot: AutoAssignGridSnapshot = {
+			readyToAssign: -50,
+			groups: [
+				{
+					isHidden: false,
+					sortOrder: 0,
+					categories: [
+						{
+							id: "a",
+							name: "Injected",
+							sortOrder: 0,
+							isHidden: false,
+							assigned: 10,
+							available: 20,
+							plan: { needed: 99 },
+						},
+					],
+				},
+			],
+		};
+		service = new AutoAssignService(db, (id, requestedMonth) => {
+			expect([id, requestedMonth]).toEqual(["budget", month]);
+			return snapshot;
+		});
+		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+			items: [],
+			totalChange: 0,
+		});
+		expect(
+			service.preview("budget", month, "underfunded", ["a"]).items,
+		).toEqual([
+			{ categoryId: "a", categoryName: "Injected", before: 10, after: 109 },
+		]);
+		expect(service.preview("budget", month, "underfunded", []).items).toEqual(
+			[],
+		);
+		expect(() =>
+			service.preview("budget", month, "underfunded", ["foreign"]),
+		).toThrow(expect.objectContaining({ status: 404 }));
+	});
+
+	it("sets assignments from the exact prior month and uses net direct and split on-budget spending", () => {
+		assign("a", "2026-01", 400);
+		assign("a", "2026-02", 120);
+		assign("a", month, 20);
+		transact("purchase", "2026-02-03", -80, "a");
+		transact("refund", "2026-02-10", 10, "a");
+		transact("split-parent", "2026-02-28", -50, null);
+		db.insert(schema.transactionSplit)
+			.values([
+				{
+					id: "split-a",
+					transactionId: "split-parent",
+					categoryId: "a",
+					amount: -30,
+				},
+				{
+					id: "split-b",
+					transactionId: "split-parent",
+					categoryId: "b",
+					amount: -20,
+				},
+			])
+			.run();
+		transact("b-income", "2026-02-20", 30, "b");
+		transact("tracking-outflow", "2026-02-15", -900, "a", "tracking");
+		transact("other-outflow", "2026-02-15", -900, "a", "other-account");
+		transact("current-month", "2026-03-01", -20, "a");
+
+		expect(
+			service.preview("budget", month, "assigned_last_month"),
+		).toMatchObject({
+			totalChange: 100,
+			items: [{ categoryId: "a", before: 20, after: 120 }],
+		});
+		expect(service.preview("budget", month, "spent_last_month")).toMatchObject({
+			totalChange: 80,
+			items: [{ categoryId: "a", before: 20, after: 100 }],
+		});
+	});
+
+	it("rounds averages across the latest twelve prior active budget months, including zeros for the selected category", () => {
+		assign("a", "2024-01", 9000);
+		transact("too-old", "2024-01-02", -9000, "a");
+		assign("a", "2024-02", 37);
+		transact("outflow", "2024-02-02", -300, "a");
+		transact("split-parent", "2024-02-03", -20, null);
+		db.insert(schema.transactionSplit)
+			.values({
+				id: "split-outflow",
+				transactionId: "split-parent",
+				categoryId: "a",
+				amount: -20,
+			})
+			.run();
+		transact("refund", "2024-02-04", 100, "a");
+		for (let monthOfYear = 3; monthOfYear <= 12; monthOfYear++)
+			assign("b", `2024-${String(monthOfYear).padStart(2, "0")}`, 100);
+		assign("foreign", "2025-11", 9000);
+		transact("off-budget", "2025-12-01", -9000, "a", "tracking");
+		transact("budget-income", "2026-02-01", 100, null);
+		assign("a", month, 50);
+		assign("a", "2026-04", 9000);
+
+		expect(
+			service.preview("budget", month, "average_assigned", ["a"]),
+		).toMatchObject({
+			totalChange: -47,
+			items: [{ categoryId: "a", before: 50, after: 3 }],
+		});
+		expect(
+			service.preview("budget", month, "average_spent", ["a"]),
+		).toMatchObject({
+			totalChange: -23,
+			items: [{ categoryId: "a", before: 50, after: 27 }],
+		});
+	});
+
+	it.each([
+		"assigned_last_month",
+		"spent_last_month",
+		"average_assigned",
+		"average_spent",
+	] as const)("uses zero with no prior history for %s", (strategy) => {
+		assign("a", "0001-01", 30);
+		expect(service.preview("budget", "0001-01", strategy).items).toMatchObject([
+			{ categoryId: "a", before: 30, after: 0 },
+		]);
+	});
+
+	it("resets assigned or available and omits unchanged items", () => {
+		assign("a", "2026-02", 100);
+		assign("a", month, 25);
+		transact("expense", "2026-03-02", -10, "a");
+		transact("overspent", "2026-03-02", -50, "b");
+		expect(service.preview("budget", month, "reset_assigned")).toMatchObject({
+			totalChange: -25,
+			items: [{ categoryId: "a", before: 25, after: 0 }],
+		});
+		expect(service.preview("budget", month, "reset_available")).toMatchObject({
+			totalChange: -65,
+			items: [
+				{ categoryId: "a", before: 25, after: -90 },
+				{ categoryId: "b", before: 0, after: 50 },
+			],
+		});
+	});
+
+	it("upserts a batch and rolls back the entire batch if one before amount is stale", () => {
+		assign("a", month, 20);
+		expect(() =>
+			service.apply("budget", month, [
+				{ categoryId: "b", before: 0, after: 50 },
+				{ categoryId: "a", before: 19, after: 25 },
+			]),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
+			{ categoryId: "a", assigned: 20 },
+		]);
+
+		service.apply("budget", month, [
+			{ categoryId: "a", before: 20, after: 25 },
+			{ categoryId: "b", before: 0, after: -5 },
+		]);
+		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
+			{ id: `a-${month}`, categoryId: "a", month, assigned: 25 },
+			{ categoryId: "b", month, assigned: -5 },
+		]);
+	});
+
+	it("rejects invalid months, strategies, duplicate changes and categories outside the budget", () => {
+		const change = { categoryId: "a", before: 0, after: 50 };
+		expect(() => service.preview("budget", "2026-13", "underfunded")).toThrow(
+			expect.objectContaining({ status: 400 }),
+		);
+		expect(() =>
+			service.preview("budget", month, "unknown" as AutoAssignStrategy),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.preview("budget", month, "reset_available", ["missing"]),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() => service.apply("budget", month, [change, change])).toThrow(
+			expect.objectContaining({ status: 400 }),
+		);
+		expect(() =>
+			service.apply("budget", month, [{ ...change, after: 0.5 }]),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.apply("budget", month, [
+				change,
+				{ ...change, categoryId: "foreign" },
+			]),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
+	});
+});
