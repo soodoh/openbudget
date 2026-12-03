@@ -129,13 +129,21 @@ A **Forecast Layout** that regroups expense **Categories** into three **Flex Buc
 _Avoid_: Flex mode
 
 **Flex Bucket**:
-A classification on each expense **Category** in **Forecast Mode** — Fixed, Non-Monthly, or Flex — used to organize spending in **Flex Layout**.
+A classification on an expense **Category** — or on an expense **Category Group** using **Group-Level Budgeting** — in **Forecast Mode** (`Fixed`, `Non-Monthly`, or `Flex`) that organizes spending in **Flex Layout**.
 _Avoid_: Spending tier, bucket group
 
 **Flex Budget**:
 The single lump-sum monthly **Planned** amount shared across all Flex-bucket **Categories** in **Flex Layout**.
 _Avoid_: Discretionary cap, flex number
 
+**Group-Level Budgeting**:
+A per-group option on expense **Category Groups** in **Forecast Mode** (`By Group` instead of `By Category`) that sets a single **Planned** amount, **Flex Bucket**, and optional **Rollover** at the group level while rolling up child **Category** spending underneath.
+_Avoid_: Group cap, rollup budget
+
+**Budget Calendar**:
+The time-horizon view in **Forecast Mode** — either a single-month grid or a 12-month Yearly grid displaying past **Actual** spending alongside editable current and future **Planned** amounts.
+_Avoid_: Forecast table, multi-year planner
+
 **Rollover**:
-The month-to-month carry of a **Category** balance: mandatory and positive-only in **Zero-Based Mode**, and opt-in and signed (with an optional starting balance) per **Category** in **Forecast Mode**.
+The month-to-month carry of a budget balance: mandatory and positive-only per **Category** in **Zero-Based Mode**, and opt-in and signed (with an optional starting balance) per **Category**, `By Group` **Category Group**, or **Flex Budget** in **Forecast Mode**.
 _Avoid_: Carryover, carry-forward
