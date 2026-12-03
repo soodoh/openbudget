@@ -15,10 +15,15 @@
 		"lint:fix": "turbo lint:fix",
 		"test": "turbo test",
 		"test:run": "turbo test:run",
-		"prepare": "test ! -e .git || lefthook install"
+		"test:smoke": "turbo test:smoke",
+		"typecheck": "turbo typecheck",
+		"prepare": "test ! -e .git || lefthook install",
+		"changeset": "changeset",
+		"version": "changeset version"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.7",
+		"@changesets/cli": "^3.1.0",
 		"@commitlint/cli": "^21.2.4",
 		"@commitlint/config-conventional": "^21.2.4",
 		"@commitlint/types": "^21.2.3",

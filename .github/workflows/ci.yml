@@ -1,0 +1,188 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".nvmrc"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "apps/web/**"
+      - "package.json"
+      - "bun.lock"
+      - "turbo.json"
+      - "biome.json"
+      - ".changeset/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/docker-publish.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".nvmrc"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "apps/web/**"
+      - "package.json"
+      - "bun.lock"
+      - "turbo.json"
+      - "biome.json"
+      - ".changeset/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/docker-publish.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run lint
+        run: bunx turbo run lint --filter=web
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run typecheck
+        run: bunx turbo run typecheck --filter=web
+
+  tests:
+    name: Unit and Component Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run unit and component tests
+        run: bunx turbo run test:run --filter=web
+
+      - name: Upload Vitest artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-artifacts
+          path: apps/web/.vitest
+          if-no-files-found: ignore
+          retention-days: 7
+
+  smoke-docker:
+    name: Production Smoke and Docker
+    runs-on: ubuntu-latest
+    env:
+      SMOKE_BASE_URL: http://127.0.0.1:3100
+      BETTER_AUTH_URL: http://127.0.0.1:3100
+      BETTER_AUTH_SECRET: 2c0f9f7d8b6944f4b0d5e7a9c1b3e6d8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run production smoke test
+        run: bunx turbo run test:smoke --filter=web
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: openbudget:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start Docker container
+        run: |
+          docker run --detach \
+            --name openbudget-ci \
+            --publish 3100:3000 \
+            --env BETTER_AUTH_URL \
+            --env BETTER_AUTH_SECRET \
+            openbudget:ci
+
+      - name: Verify Docker container serves application
+        run: |
+          timeout 120 bash -c 'until curl --fail --silent "$SMOKE_BASE_URL/login" | grep -qi "Sign in"; do docker logs --tail 50 openbudget-ci; sleep 2; done'
+          STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "$SMOKE_BASE_URL/api/budgets")
+          if [[ "$STATUS" != "401" ]]; then
+            echo "Expected 401 from /api/budgets without auth, got $STATUS"
+            exit 1
+          fi
+
+      - name: Capture Docker logs
+        if: failure()
+        run: docker logs openbudget-ci > docker-openbudget.log 2>&1 || true
+
+      - name: Upload Docker logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-openbudget-logs
+          path: docker-openbudget.log
+          if-no-files-found: ignore
+
+      - name: Stop Docker container
+        if: always()
+        run: docker rm --force openbudget-ci || true

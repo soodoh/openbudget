@@ -16,6 +16,12 @@
 		"lint": {},
 		"lint:fix": {},
 		"test": {},
-		"test:run": {}
+		"test:run": {},
+		"test:smoke": {
+			"cache": false
+		},
+		"typecheck": {
+			"outputs": []
+		}
 	}
 }

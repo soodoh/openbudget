@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    # Only run if CI passed and it was a push (not a PR)
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Check for pending changesets
+        id: changesets
+        run: |
+          bun run changeset status --output=/tmp/changeset-status.json
+          PENDING=$(bun -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/changeset-status.json', 'utf8')).releases.length > 0)")
+          echo "pending=$PENDING" >> "$GITHUB_OUTPUT"
+          BEFORE_VERSION=$(bun -e "console.log(require('./apps/web/package.json').version)")
+          echo "before_version=$BEFORE_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Version packages
+        if: steps.changesets.outputs.pending == 'true'
+        run: bun run changeset version
+
+      - name: Commit and push changes
+        if: steps.changesets.outputs.pending == 'true'
+        id: commit
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git add .
+            git commit -m "chore: release"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changes to commit"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        if: steps.commit.outputs.changed == 'true'
+        run: |
+          VERSION=$(bun -e "console.log(require('./apps/web/package.json').version)")
+          if [[ "$VERSION" != "${{ steps.changesets.outputs.before_version }}" ]]; then
+            gh release create "v${VERSION}" --generate-notes
+          else
+            echo "Web package version unchanged (${VERSION}); skipping GitHub Release"
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
