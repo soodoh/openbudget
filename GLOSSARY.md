@@ -1,0 +1,117 @@
+# OpenBudget
+
+OpenBudget is a self-hostable personal and household budgeting application supporting both zero-based envelope budgeting and expected-income forecast budgeting over a shared ledger.
+
+## Language
+
+### Workspace & Modes
+
+**Budget**:
+The top-level financial workspace holding a currency, household members, accounts, categories, transactions, and a fixed **Budget Mode**.
+_Avoid_: Plan, workspace, household
+
+**Budget Mode**:
+The immutable budgeting methodology selected when a **Budget** is created — either **Zero-Based Mode** or **Forecast Mode**.
+_Avoid_: Budget type, budget style
+
+**Zero-Based Mode**:
+A **Budget Mode** that budgets only cash currently on hand across **Budget Accounts**, rolling positive **Category** balances forward and reserving funded credit card spending in **Credit Card Payment Categories**.
+_Avoid_: Envelope mode, YNAB mode
+
+**Forecast Mode**:
+A **Budget Mode** that plans monthly spending against **Expected Income** using either a **Category Layout** or a **Flex Layout**, with opt-in per-category **Rollover** and plain credit card transfers.
+_Avoid_: Monarch mode, cash-flow mode
+
+**Fresh Start**:
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, scheduled transactions, and import mappings, optionally switching to the other **Budget Mode**.
+_Avoid_: Plan reset, hard reset, clone
+
+### Accounts & Categories
+
+**Budget Account**:
+A financial account whose transactions participate in the budget engine and spending/cash-flow reports (such as checking, savings, cash, or credit cards).
+_Avoid_: On-budget account, cash-flow account
+
+**Tracking Account**:
+A financial account excluded from the budget engine that participates in Net Worth, loans, investments, and account-backed goals.
+_Avoid_: Off-budget account, net-worth account
+
+**Category Group**:
+A named container of **Categories** classified as either an income group or an expense group (plus the system Credit Card Payments group in **Zero-Based Mode**).
+_Avoid_: Master category, group
+
+**Category**:
+A budget line item inside a **Category Group** used to classify transactions and hold monthly budget amounts.
+_Avoid_: Envelope, subcategory, line item
+
+**Credit Card Payment Category**:
+A system-managed **Category** linked 1:1 to a credit card **Budget Account** in **Zero-Based Mode** that accumulates cash reserved to pay the card balance.
+_Avoid_: Card envelope, CC category
+
+### Zero-Based Planning
+
+**Ready to Assign**:
+The unassigned cash currently on hand across **Budget Accounts** in **Zero-Based Mode**, reduced by prior-month cash overspending and future-month assignments.
+_Avoid_: To be budgeted, unassigned income, left to budget
+
+**Assigned**:
+The amount of cash from **Ready to Assign** allocated to (or moved out of) a **Category** in a given month in **Zero-Based Mode**.
+_Avoid_: Budgeted, planned
+
+**Activity**:
+The net transaction total recorded against a **Category** during a given month in **Zero-Based Mode**.
+_Avoid_: Actual, spent
+
+**Available**:
+The cash remaining in a **Category** in **Zero-Based Mode**, combining positive prior-month **Rollover**, current-month **Assigned**, and current-month **Activity**.
+_Avoid_: Remaining, left, balance
+
+**Reference Monthly Income**:
+An optional static monthly income benchmark in **Zero-Based Mode** compared against total monthly targets; it never affects **Ready to Assign**.
+_Avoid_: Expected Income
+
+### Forecast Planning
+
+**Expected Income**:
+The sum of monthly **Planned** amounts across all income **Categories** for a given month in **Forecast Mode**.
+_Avoid_: Ready to Assign, Reference Monthly Income
+
+**Planned**:
+The forecasted monthly budget target set for a **Category**, **Category Group**, or **Flex Budget** in **Forecast Mode**.
+_Avoid_: Assigned, budgeted
+
+**Actual**:
+The net transaction total recorded against an income or expense **Category** during a given month in **Forecast Mode**, with inflows to expense **Categories** treated as refunds offsetting spending.
+_Avoid_: Activity
+
+**Remaining**:
+The unspent (or overspent) balance of a **Category** or **Flex Bucket** for a given month in **Forecast Mode**, equal to any prior **Rollover** carry plus **Planned** minus **Actual**.
+_Avoid_: Available
+
+**Left to Budget**:
+The unallocated monthly margin in **Forecast Mode**, equal to **Expected Income** minus total **Planned** expenses and goal contributions.
+_Avoid_: Ready to Assign, unassigned cash
+
+**Forecast Layout**:
+A reversible, non-destructive planning view inside **Forecast Mode** — either **Category Layout** or **Flex Layout**.
+_Avoid_: Forecast mode, sub-mode
+
+**Category Layout**:
+A **Forecast Layout** that organizes and caps spending by **Category** or **Category Group**.
+_Avoid_: Category mode
+
+**Flex Layout**:
+A **Forecast Layout** that regroups expense **Categories** into three **Flex Buckets** — Fixed, Non-Monthly, and Flex — capping discretionary spending with a single **Flex Budget**.
+_Avoid_: Flex mode
+
+**Flex Bucket**:
+A classification on each expense **Category** in **Forecast Mode** — Fixed, Non-Monthly, or Flex — used to organize spending in **Flex Layout**.
+_Avoid_: Spending tier, bucket group
+
+**Flex Budget**:
+The single lump-sum monthly **Planned** amount shared across all Flex-bucket **Categories** in **Flex Layout**.
+_Avoid_: Discretionary cap, flex number
+
+**Rollover**:
+The month-to-month carry of a **Category** balance: mandatory and positive-only in **Zero-Based Mode**, and opt-in and signed (with an optional starting balance) per **Category** in **Forecast Mode**.
+_Avoid_: Carryover, carry-forward
