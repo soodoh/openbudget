@@ -6,7 +6,14 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["**", "!**/src/routeTree.gen.ts", "!!.changeset/*.md"]
+		"includes": [
+			"**",
+			"!**/src/routeTree.gen.ts",
+			"!!.changeset/*.md",
+			"!!.agents",
+			"!!.claude",
+			"!!skills-lock.json"
+		]
 	},
 	"assist": {
 		"enabled": true,
