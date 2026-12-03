@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import type {
+	AccountSummary,
+	TransactionDto,
+	TransactionListResponse,
+} from "../src/lib/contracts/ledger";
+import type {
+	AutoAssignPreview,
+	BudgetMemberDto,
+	ImportPreviewResponse,
+	ScheduledTransactionDto,
+	TargetDto,
+} from "../src/lib/contracts/planning";
+import type { BudgetExportSnapshot } from "../src/lib/services/export-service";
+import type { PostOccurrenceResult } from "../src/lib/services/scheduled-transaction-service";
+
+type BudgetDetails = Pick<BudgetSummary, "id" | "name" | "currency">;
+type Session = { user: { email: string } };
+
+const month = "2026-11";
 
 // Exercise the built server against a disposable database, never the user's data.
 const directory = await mkdtemp(join(tmpdir(), "openbudget-smoke-"));
@@ -26,9 +46,15 @@ const server = Bun.spawn(["bun", "run", ".output/server/index.mjs"], {
 
 function client() {
 	let cookie = "";
-	return async (path: string, method = "GET", body?: unknown, status = 200) => {
+	async function request(
+		path: string,
+		method = "GET",
+		body?: unknown,
+		status = 200,
+	) {
 		const response = await fetch(`${baseURL}${path}`, {
 			method,
+			redirect: "manual",
 			headers: {
 				"Content-Type": "application/json",
 				Origin: baseURL,
@@ -39,8 +65,463 @@ function client() {
 		const cookies = response.headers.getSetCookie();
 		if (cookies.length) cookie = cookies.map((c) => c.split(";")[0]).join("; ");
 		assert.equal(response.status, status, `${method} ${path}`);
-		return response.json();
+		return response;
+	}
+
+	async function json<T = unknown>(
+		path: string,
+		method?: string,
+		body?: unknown,
+		status?: number,
+	): Promise<T> {
+		return (await request(path, method, body, status)).json() as Promise<T>;
+	}
+
+	return Object.assign(json, { request });
+}
+
+type SmokeClient = ReturnType<typeof client>;
+
+function gridCategory(grid: GridData, id: string) {
+	const category = grid.groups
+		.flatMap((group) => group.categories)
+		.find((item) => item.id === id);
+	assert.ok(category, `Expected category ${id} in grid for ${grid.month}`);
+	return category;
+}
+
+function categoryStructure(grid: GridData) {
+	return grid.groups.map(({ name, categories }) => ({
+		name,
+		categories: categories.map((category) => category.name),
+	}));
+}
+
+async function checkStandardBudget(
+	owner: SmokeClient,
+	viewer: SmokeClient,
+	viewerEmail: string,
+) {
+	const freshMonth = "2026-12";
+	const budget = await owner<BudgetDetails>(
+		"/api/budgets",
+		"POST",
+		{ name: "Standard Budget", currency: "USD", template: "standard" },
+		201,
+	);
+	const path = `/api/budgets/${budget.id}`;
+	const gridPath = `${path}/grid?month=${month}`;
+	const getGrid = () => owner<GridData>(gridPath);
+	const starterGrid = await getGrid();
+	assert.deepEqual(categoryStructure(starterGrid), [
+		{
+			name: "Bills",
+			categories: ["Rent/Mortgage", "Utilities", "Internet", "Phone"],
+		},
+		{
+			name: "Everyday",
+			categories: ["Groceries", "Dining Out", "Transportation", "Household"],
+		},
+		{
+			name: "Savings",
+			categories: ["Emergency Fund", "Vacation", "Tech/Home"],
+		},
+	]);
+	const groceries = starterGrid.groups
+		.flatMap((group) => group.categories)
+		.find(({ name }) => name === "Groceries");
+	assert.ok(groceries, "Standard budget has a Groceries category");
+	assert.equal(starterGrid.readyToAssign, 0);
+
+	const accountsPath = `${path}/accounts`;
+	const transactionsPath = `${path}/transactions`;
+	const openingBalance = 50000;
+	const checking = await owner<AccountSummary>(
+		accountsPath,
+		"POST",
+		{
+			name: "Smoke Checking",
+			type: "checking",
+			openingBalance,
+			openingDate: `${month}-01`,
+		},
+		201,
+	);
+	assert.equal(checking.workingBalance, openingBalance);
+	assert.equal((await getGrid()).readyToAssign, openingBalance);
+
+	const card = await owner<AccountSummary>(
+		accountsPath,
+		"POST",
+		{
+			name: "Smoke Card",
+			type: "credit_card",
+			onBudget: true,
+		},
+		201,
+	);
+	const paymentId = card.linkedCategoryId;
+	assert.ok(paymentId, "On-budget credit card has a linked payment category");
+	const paymentGroup = (await getGrid()).groups.find(
+		({ name }) => name === "Credit Card Payments",
+	);
+	const paymentCategory = paymentGroup?.categories.find(
+		({ id }) => id === paymentId,
+	);
+	assert.ok(paymentCategory, "Linked category appears in Credit Card Payments");
+	assert.equal(paymentCategory.linkedAccountId, card.id);
+	assert.equal(paymentCategory.name, card.name);
+	assert.equal(paymentCategory.available, 0);
+
+	const assignment = { categoryId: groceries.id, month, amount: 10000 };
+	await owner(`${path}/grid/assign`, "PUT", assignment);
+	const assignedGrid = await getGrid();
+	assert.equal(
+		gridCategory(assignedGrid, groceries.id).available,
+		assignment.amount,
+	);
+	assert.equal(assignedGrid.readyToAssign, openingBalance - assignment.amount);
+
+	const purchase = {
+		accountId: card.id,
+		categoryId: groceries.id,
+		date: `${month}-02`,
+		amount: -2500,
+		payeeName: "Smoke Market",
 	};
+	await owner(transactionsPath, "POST", purchase, 201);
+	const purchaseGrid = await getGrid();
+	assert.equal(
+		gridCategory(purchaseGrid, groceries.id).activity,
+		purchase.amount,
+	);
+	assert.equal(
+		gridCategory(purchaseGrid, groceries.id).available,
+		assignment.amount + purchase.amount,
+	);
+	assert.equal(
+		gridCategory(purchaseGrid, paymentId).available,
+		-purchase.amount,
+	);
+	assert.equal(gridCategory(purchaseGrid, paymentId).assigned, 0);
+
+	const payment = await owner<TransactionDto>(
+		transactionsPath,
+		"POST",
+		{
+			accountId: checking.id,
+			transferAccountId: card.id,
+			date: `${month}-03`,
+			amount: purchase.amount,
+		},
+		201,
+	);
+	assert.ok(
+		payment.transferTransactionId,
+		"Card payment creates a linked transfer",
+	);
+	const cardPayment = await owner<TransactionDto>(
+		`${transactionsPath}/${payment.transferTransactionId}`,
+	);
+	assert.equal(cardPayment.accountId, card.id);
+	assert.equal(cardPayment.amount, -purchase.amount);
+	const paidGrid = await getGrid();
+	assert.equal(gridCategory(paidGrid, paymentId).available, 0);
+	assert.equal(gridCategory(paidGrid, groceries.id).activity, purchase.amount);
+	assert.equal(
+		gridCategory(paidGrid, groceries.id).available,
+		assignment.amount + purchase.amount,
+	);
+	assert.equal(paidGrid.readyToAssign, assignedGrid.readyToAssign);
+
+	const goal = { type: "monthly_funding", amount: 15000 } as const;
+	const savedTarget = await owner<TargetDto>(
+		`${path}/targets/${groceries.id}`,
+		"PUT",
+		goal,
+	);
+	assert.equal(savedTarget.categoryId, groceries.id);
+	assert.equal(savedTarget.type, goal.type);
+	assert.equal(savedTarget.amount, goal.amount);
+	const preview = await owner<AutoAssignPreview>(
+		`${path}/auto-assign/preview`,
+		"POST",
+		{
+			month,
+			strategy: "underfunded",
+			categoryIds: [groceries.id],
+		},
+	);
+	assert.deepEqual(preview.items, [
+		{
+			categoryId: groceries.id,
+			categoryName: groceries.name,
+			before: assignment.amount,
+			after: goal.amount,
+		},
+	]);
+	assert.equal(preview.totalChange, goal.amount - assignment.amount);
+	assert.equal(
+		gridCategory(await getGrid(), groceries.id).assigned,
+		assignment.amount,
+	);
+	await owner(`${path}/auto-assign/apply`, "POST", {
+		month,
+		changes: preview.items,
+	});
+	assert.equal(
+		gridCategory(await getGrid(), groceries.id).assigned,
+		goal.amount,
+	);
+
+	const schedulesPath = `${path}/scheduled-transactions`;
+	const scheduled = {
+		accountId: checking.id,
+		categoryId: groceries.id,
+		frequency: "monthly",
+		nextDate: `${month}-10`,
+		amount: -1800,
+		memo: "Smoke subscription",
+	};
+	const schedule = await owner<ScheduledTransactionDto>(
+		schedulesPath,
+		"POST",
+		scheduled,
+		201,
+	);
+	assert.equal(schedule.nextDate, scheduled.nextDate);
+	const occurrence = await owner<PostOccurrenceResult>(
+		`${schedulesPath}/${schedule.id}/post`,
+		"POST",
+	);
+	assert.equal(occurrence.completed, false);
+	assert.equal(occurrence.nextDate, `${freshMonth}-10`);
+	const posted = await owner<TransactionDto>(
+		`${transactionsPath}/${occurrence.transactionId}`,
+	);
+	assert.equal(posted.accountId, checking.id);
+	assert.equal(posted.categoryId, groceries.id);
+	assert.equal(posted.date, scheduled.nextDate);
+	assert.equal(posted.amount, scheduled.amount);
+
+	const csvImport = {
+		accountId: checking.id,
+		fileType: "csv",
+		contents: [
+			"Date,Payee,Amount",
+			`${month}-15,Smoke Payroll,125.00`,
+			`${month}-16,Smoke Coffee,-4.75`,
+		].join("\n"),
+	};
+	const importPreview = await owner<ImportPreviewResponse>(
+		`${path}/imports/preview`,
+		"POST",
+		csvImport,
+	);
+	assert.deepEqual(
+		importPreview.rows.map(({ status, amount }) => ({ status, amount })),
+		[
+			{ status: "ready", amount: 12500 },
+			{ status: "ready", amount: -475 },
+		],
+	);
+	const commitPath = `${path}/imports/commit`;
+	assert.deepEqual(await owner(commitPath, "POST", csvImport), {
+		importedCount: 2,
+		duplicateCount: 0,
+		invalidCount: 0,
+	});
+	assert.deepEqual(await owner(commitPath, "POST", csvImport), {
+		importedCount: 0,
+		duplicateCount: 2,
+		invalidCount: 0,
+	});
+
+	const reportQuery = `?startMonth=${month}&endMonth=${month}`;
+	const reportPaths = {
+		spending: `${path}/reports/spending-breakdown${reportQuery}`,
+		income: `${path}/reports/income-expense${reportQuery}`,
+		netWorth: `${path}/reports/net-worth${reportQuery}`,
+	};
+	const groceriesSpent = -(purchase.amount + scheduled.amount);
+	const expenses = groceriesSpent + 475;
+	const net = 12500 - expenses;
+	const assets = openingBalance + net;
+	const reportRange = { startMonth: month, endMonth: month };
+	assert.deepEqual(
+		await owner(reportPaths.spending),
+		{
+			...reportRange,
+			total: expenses,
+			items: [
+				{
+					categoryId: groceries.id,
+					categoryName: groceries.name,
+					amount: groceriesSpent,
+				},
+				{ categoryId: null, categoryName: null, amount: 475 },
+			],
+		},
+		"Reflect spending counts the card purchase once, not its payment",
+	);
+	assert.deepEqual(await owner(reportPaths.income), {
+		...reportRange,
+		rows: [{ month, income: 12500, expenses, net }],
+	});
+	assert.deepEqual(await owner(reportPaths.netWorth), {
+		...reportRange,
+		points: [{ month, assets, liabilities: 0, netWorth: assets }],
+	});
+
+	const csvExport = await owner.request(`${path}/exports?format=csv`);
+	assert.match(csvExport.headers.get("content-type") ?? "", /^text\/csv\b/i);
+	assert.equal(
+		csvExport.headers.get("content-disposition"),
+		`attachment; filename="transactions-${budget.id}.csv"`,
+	);
+	const csv = await csvExport.text();
+	assert.match(csv, /^Date,Account,Payee,Category,Memo,Outflow,Inflow,/);
+	assert.match(csv, /Smoke Checking,Smoke Payroll,,,,125\.00,/);
+	const jsonExportPath = `${path}/exports?format=json`;
+	const jsonExport = await owner.request(jsonExportPath);
+	assert.match(
+		jsonExport.headers.get("content-type") ?? "",
+		/^application\/json\b/i,
+	);
+	assert.equal(
+		jsonExport.headers.get("content-disposition"),
+		`attachment; filename="budget-${budget.id}.json"`,
+	);
+	const original = (await jsonExport.json()) as BudgetExportSnapshot;
+	assert.equal(original.budget.id, budget.id);
+	assert.equal(original.accounts.length, 2);
+	assert.equal(
+		original.transactions.filter(({ importId }) => importId !== null).length,
+		2,
+	);
+
+	const membersPath = `${path}/members`;
+	const member = await owner<BudgetMemberDto>(
+		membersPath,
+		"POST",
+		{ email: viewerEmail, role: "viewer" },
+		201,
+	);
+	assert.equal(member.email, viewerEmail);
+	assert.equal(member.role, "viewer");
+	assert.deepEqual(await viewer<GridData>(gridPath), await getGrid());
+	const originalAccounts = await owner<AccountSummary[]>(accountsPath);
+	assert.deepEqual(
+		await viewer<AccountSummary[]>(accountsPath),
+		originalAccounts,
+	);
+	for (const reportPath of Object.values(reportPaths)) {
+		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
+	}
+	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
+	await viewer(transactionsPath, "POST", purchase, 403);
+	await viewer(
+		membersPath,
+		"POST",
+		{ email: viewerEmail, role: "editor" },
+		403,
+	);
+	await viewer(`${membersPath}/${member.id}`, "PATCH", { role: "editor" }, 403);
+	await viewer(`${membersPath}/${member.id}`, "DELETE", undefined, 403);
+	const originalMembers = await owner<BudgetMemberDto[]>(membersPath);
+	assert.deepEqual(
+		originalMembers.find(({ id }) => id === member.id),
+		member,
+	);
+
+	const freshName = "Fresh Start Budget";
+	const fresh = await owner<BudgetDetails>(
+		`${path}/fresh-start`,
+		"POST",
+		{ name: freshName, month: freshMonth },
+		201,
+	);
+	assert.notEqual(fresh.id, budget.id);
+	const budgets = await owner<BudgetSummary[]>("/api/budgets");
+	assert.ok(
+		budgets.some(({ id }) => id === budget.id),
+		"Original budget remains listed",
+	);
+	assert.ok(
+		budgets.some(
+			({ id, name, currency, role }) =>
+				id === fresh.id &&
+				name === freshName &&
+				currency === budget.currency &&
+				role === "owner",
+		),
+		"Fresh Start budget is listed for the owner",
+	);
+	assert.deepEqual(
+		await owner(jsonExportPath),
+		original,
+		"Fresh Start leaves the original budget data untouched",
+	);
+	assert.deepEqual(await owner(membersPath), originalMembers);
+
+	const freshPath = `/api/budgets/${fresh.id}`;
+	const freshGrid = await owner<GridData>(
+		`${freshPath}/grid?month=${freshMonth}`,
+	);
+	assert.deepEqual(
+		categoryStructure(freshGrid),
+		categoryStructure(await getGrid()),
+	);
+	assert.equal(freshGrid.summary.totalAssigned, 0);
+	const freshAccounts = await owner<AccountSummary[]>(`${freshPath}/accounts`);
+	const accountDetails = ({
+		name,
+		type,
+		onBudget,
+		workingBalance,
+	}: AccountSummary) => ({ name, type, onBudget, workingBalance });
+	assert.deepEqual(
+		freshAccounts.map(accountDetails),
+		originalAccounts.map(accountDetails),
+	);
+	const freshCard = freshAccounts.find(({ type }) => type === "credit_card");
+	assert.ok(
+		freshCard?.linkedCategoryId,
+		"Copied card has a linked payment category",
+	);
+	assert.notEqual(freshCard.id, card.id);
+	assert.notEqual(freshCard.linkedCategoryId, paymentId);
+	assert.equal(
+		gridCategory(freshGrid, freshCard.linkedCategoryId).linkedAccountId,
+		freshCard.id,
+	);
+	const { transactions: freshTransactions } =
+		await owner<TransactionListResponse>(`${freshPath}/transactions`);
+	assert.deepEqual(
+		freshTransactions.map(({ entryKind, date, amount }) => ({
+			entryKind,
+			date,
+			amount,
+		})),
+		[{ entryKind: "opening", date: `${freshMonth}-01`, amount: assets }],
+	);
+
+	for (const section of ["", "/accounts", "/reflect", "/settings"]) {
+		const pagePath = `/budgets/${budget.id}${section}`;
+		const page = await owner.request(pagePath);
+		assert.match(
+			page.headers.get("content-type") ?? "",
+			/^text\/html\b/i,
+			pagePath,
+		);
+		const html = await page.text();
+		assert.match(html, /^<!doctype html>/i, pagePath);
+		assert.match(
+			html,
+			/aria-label="Breadcrumb"/,
+			`${pagePath} renders the authenticated shell`,
+		);
+	}
 }
 
 try {
@@ -70,41 +551,41 @@ try {
 		email,
 		password,
 	});
-	const session = await owner("/api/auth/get-session");
+	const session = await owner<Session>("/api/auth/get-session");
 	assert.equal(session.user.email, email);
-	const budget = await owner(
+	const budget = await owner<BudgetDetails>(
 		"/api/budgets",
 		"POST",
 		{ name: "Smoke Budget", currency: "USD" },
 		201,
 	);
 	const path = `/api/budgets/${budget.id}`;
-	assert.equal((await owner("/api/budgets")).length, 1);
-	assert.equal((await owner(path)).name, "Smoke Budget");
+	assert.equal((await owner<BudgetSummary[]>("/api/budgets")).length, 1);
+	assert.equal((await owner<BudgetDetails>(path)).name, "Smoke Budget");
 	assert.equal(
-		(await owner(path, "PATCH", { name: "Updated Budget" })).name,
+		(await owner<BudgetDetails>(path, "PATCH", { name: "Updated Budget" }))
+			.name,
 		"Updated Budget",
 	);
 
-	const group = await owner(
+	const group = await owner<{ id: string }>(
 		`${path}/categories/groups`,
 		"POST",
 		{ name: "Essentials" },
 		201,
 	);
-	const source = await owner(
+	const source = await owner<{ id: string }>(
 		`${path}/categories`,
 		"POST",
 		{ groupId: group.id, name: "Groceries" },
 		201,
 	);
-	const target = await owner(
+	const target = await owner<{ id: string }>(
 		`${path}/categories`,
 		"POST",
 		{ groupId: group.id, name: "Rent" },
 		201,
 	);
-	const month = "2026-11";
 	await owner(`${path}/grid/assign`, "PUT", {
 		categoryId: source.id,
 		month,
@@ -116,37 +597,37 @@ try {
 		month,
 		amount: 2500,
 	});
-	const grid = await owner(`${path}/grid?month=${month}`);
-	const categories = grid.groups.flatMap(
-		(g: { categories: { id: string; assigned: number }[] }) => g.categories,
-	);
-	assert.equal(
-		categories.find((c: { id: string }) => c.id === source.id).assigned,
-		7500,
-	);
-	assert.equal(
-		categories.find((c: { id: string }) => c.id === target.id).assigned,
-		2500,
-	);
+	const grid = await owner<GridData>(`${path}/grid?month=${month}`);
+	assert.equal(gridCategory(grid, source.id).assigned, 7500);
+	assert.equal(gridCategory(grid, target.id).assigned, 2500);
 	await owner("/api/settings/theme", "PUT", { theme: "dark" });
-	assert.equal((await owner("/api/settings/theme")).theme, "dark");
+	assert.equal(
+		(await owner<{ theme: string }>("/api/settings/theme")).theme,
+		"dark",
+	);
 
 	const outsider = client();
+	const outsiderEmail = `smoke-${crypto.randomUUID()}@example.com`;
 	await outsider("/api/auth/sign-up/email", "POST", {
 		name: "Other User",
-		email: `smoke-${crypto.randomUUID()}@example.com`,
+		email: outsiderEmail,
 		password: crypto.randomUUID(),
 	});
 	await outsider(path, "GET", undefined, 403);
 	await outsider(path, "DELETE", undefined, 403);
 	await owner(path, "DELETE");
-	assert.equal((await owner("/api/budgets")).length, 0);
+	assert.equal((await owner<BudgetSummary[]>("/api/budgets")).length, 0);
 	await owner("/api/auth/sign-out", "POST", {});
 	await owner("/api/budgets", "GET", undefined, 401);
 	await owner("/api/auth/sign-in/email", "POST", { email, password });
-	assert.equal((await owner("/api/auth/get-session")).user.email, email);
+	assert.equal(
+		(await owner<Session>("/api/auth/get-session")).user.email,
+		email,
+	);
+
+	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, categories, money movement, settings, access isolation.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, CSV imports, Reflect reports, exports, settings, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();
