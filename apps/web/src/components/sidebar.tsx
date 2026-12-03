@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import {
 	ChevronsUpDown,
 	LayoutDashboard,
@@ -6,6 +6,9 @@ import {
 	Settings,
 } from "lucide-react";
 
+import { BudgetSwitcher } from "@/components/navigation/budget-switcher";
+import { SidebarAccounts } from "@/components/navigation/sidebar-accounts";
+import { workspaceNavigation } from "@/components/navigation/workspace-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
 	DropdownMenu,
@@ -26,19 +29,12 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 	SidebarRail,
+	useSidebar,
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
 
-type NavItem = {
-	title: string;
-	url: "/" | null;
-	icon: React.ComponentType<{ className?: string }>;
-};
-
-const navItems: NavItem[] = [
-	{ title: "Budgets", url: "/", icon: LayoutDashboard },
-	{ title: "Settings", url: null, icon: Settings },
-];
+import type { BudgetSummary } from "@/lib/contracts/budget";
+import type { AccountSummary } from "@/lib/contracts/ledger";
 
 function getInitials(name: string): string {
 	return name
@@ -56,18 +52,28 @@ type AppSidebarProps = {
 		email: string;
 		image?: string | undefined;
 	};
+	budgets: BudgetSummary[];
+	budget?: BudgetSummary;
+	budgetId?: string;
+	accountId?: string;
+	section: string;
+	accounts: AccountSummary[];
+	accountsLoading: boolean;
+	accountsError: boolean;
 };
 
-export function AppSidebar({ user }: AppSidebarProps): React.ReactElement {
-	const routerState = useRouterState();
-	const currentPath = routerState.location.pathname;
-
-	function isActive(url: string): boolean {
-		if (url === "/") {
-			return currentPath === "/";
-		}
-		return currentPath.startsWith(url);
-	}
+export function AppSidebar({
+	user,
+	budgets,
+	budget,
+	budgetId,
+	accountId,
+	section,
+	accounts,
+	accountsLoading,
+	accountsError,
+}: AppSidebarProps): React.ReactElement {
+	const { setOpenMobile } = useSidebar();
 
 	async function handleSignOut(): Promise<void> {
 		await authClient.signOut();
@@ -79,42 +85,83 @@ export function AppSidebar({ user }: AppSidebarProps): React.ReactElement {
 			<SidebarHeader>
 				<SidebarMenu>
 					<SidebarMenuItem>
-						<SidebarMenuButton size="lg" tooltip="OpenBudget">
-							<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-								<span className="text-sm font-bold">OB</span>
-							</div>
-							<div className="grid flex-1 text-left text-sm leading-tight">
-								<span className="truncate font-semibold">OpenBudget</span>
-								<span className="truncate text-xs text-muted-foreground">
-									Envelope Budgeting
-								</span>
-							</div>
-						</SidebarMenuButton>
+						{budget ? (
+							<BudgetSwitcher budget={budget} budgets={budgets} />
+						) : (
+							<SidebarMenuButton
+								size="lg"
+								aria-label="OpenBudget home"
+								render={<Link to="/" />}
+								onClick={() => setOpenMobile(false)}
+							>
+								<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+									<span className="text-sm font-bold">OB</span>
+								</div>
+								<div className="grid flex-1 text-left text-sm leading-tight">
+									<span className="truncate font-semibold">OpenBudget</span>
+									<span className="truncate text-xs text-muted-foreground">
+										Envelope Budgeting
+									</span>
+								</div>
+							</SidebarMenuButton>
+						)}
 					</SidebarMenuItem>
 				</SidebarMenu>
 			</SidebarHeader>
 
 			<SidebarContent>
 				<SidebarGroup>
-					<SidebarGroupLabel>Navigation</SidebarGroupLabel>
+					<SidebarGroupLabel>
+						{budgetId ? "Workspace" : "Navigation"}
+					</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>
-							{navItems.map((item) => (
-								<SidebarMenuItem key={item.title}>
+							{budgetId ? (
+								workspaceNavigation.map((item) => (
+									<SidebarMenuItem key={item.to}>
+										<SidebarMenuButton
+											tooltip={item.label}
+											isActive={section === item.section}
+											render={
+												<Link
+													to={item.to}
+													params={{ budgetId }}
+													activeOptions={{ exact: item.section !== "accounts" }}
+												/>
+											}
+											onClick={() => setOpenMobile(false)}
+										>
+											<item.icon />
+											<span>{item.label}</span>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								))
+							) : (
+								<SidebarMenuItem>
 									<SidebarMenuButton
-										tooltip={item.title}
-										isActive={item.url !== null && isActive(item.url)}
-										disabled={item.url === null}
-										render={item.url ? <Link to={item.url} /> : undefined}
+										tooltip="Budgets"
+										isActive
+										render={<Link to="/" activeOptions={{ exact: true }} />}
+										onClick={() => setOpenMobile(false)}
 									>
-										<item.icon />
-										<span>{item.title}</span>
+										<LayoutDashboard />
+										<span>Budgets</span>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
-							))}
+							)}
 						</SidebarMenu>
 					</SidebarGroupContent>
 				</SidebarGroup>
+				{budget && (
+					<SidebarAccounts
+						key={budget.id}
+						budget={budget}
+						accounts={accounts}
+						accountId={accountId}
+						loading={accountsLoading}
+						error={accountsError}
+					/>
+				)}
 			</SidebarContent>
 
 			<SidebarFooter>

@@ -1,5 +1,8 @@
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Link, useParams, useRouterState } from "@tanstack/react-router";
+import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
+import { workspaceNavigation } from "@/components/navigation/workspace-navigation";
 import { AppSidebar } from "@/components/sidebar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -12,6 +15,8 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useAccounts } from "@/lib/hooks/use-accounts";
+import { useBudgets } from "@/lib/hooks/use-budgets";
 import { useTheme } from "@/lib/theme";
 
 type AppShellProps = {
@@ -44,6 +49,19 @@ export function AppShell({
 	children,
 }: AppShellProps): React.ReactElement {
 	const { theme, setTheme } = useTheme();
+	const { budgetId, accountId } = useParams({ strict: false });
+	const section = useRouterState({
+		select: ({ location }) => location.pathname.split("/")[3] ?? "",
+	});
+	const { data: budgets = [] } = useBudgets();
+	const budget = budgets.find((item) => item.id === budgetId);
+	const { data, isPending, isError } = useAccounts(budget?.id ?? "");
+	const accounts =
+		data?.filter((account) => account.budgetId === budget?.id) ?? [];
+	const currentPage = accountId
+		? (accounts.find((account) => account.id === accountId)?.name ?? "Account")
+		: (workspaceNavigation.find((item) => item.section === section)?.label ??
+			"Plan");
 
 	function cycleTheme(): void {
 		const currentIndex = themeOrder.indexOf(
@@ -57,14 +75,51 @@ export function AppShell({
 
 	return (
 		<SidebarProvider>
-			<AppSidebar user={user} />
-			<SidebarInset>
+			<AppSidebar
+				user={user}
+				budgets={budgets}
+				budget={budget}
+				budgetId={budgetId}
+				accountId={accountId}
+				section={section}
+				accounts={accounts}
+				accountsLoading={isPending}
+				accountsError={isError}
+			/>
+			<SidebarInset className="min-w-0">
 				<header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
 					<SidebarTrigger className="-ml-1" />
 					<Separator orientation="vertical" className="mr-2 !h-4" />
-					<h1 className="text-sm font-medium text-muted-foreground">
-						OpenBudget
-					</h1>
+					<nav
+						aria-label="Breadcrumb"
+						className="flex min-w-0 items-center gap-2 text-sm"
+					>
+						{budgetId && section ? (
+							<Link
+								to="/budgets/$budgetId"
+								params={{ budgetId }}
+								activeOptions={{ exact: true }}
+								className="truncate text-muted-foreground hover:text-foreground"
+							>
+								{budget?.name ?? "Budget"}
+							</Link>
+						) : (
+							<span className="truncate text-muted-foreground">
+								{budgetId ? (budget?.name ?? "Budget") : "OpenBudget"}
+							</span>
+						)}
+						<ChevronRight
+							aria-hidden="true"
+							className="size-4 shrink-0 text-muted-foreground"
+						/>
+						<span
+							aria-current="page"
+							className="min-w-0 shrink-0 truncate max-w-[45vw] font-medium"
+						>
+							{budgetId ? currentPage : "Budgets"}
+						</span>
+					</nav>
+					{budget && <Badge variant="outline">{budget.currency}</Badge>}
 					<div className="ml-auto">
 						<Tooltip>
 							<TooltipTrigger
@@ -88,7 +143,7 @@ export function AppShell({
 						</Tooltip>
 					</div>
 				</header>
-				<main className="flex-1 overflow-auto p-4 md:p-6">{children}</main>
+				<div className="flex-1 overflow-auto p-4 md:p-6">{children}</div>
 			</SidebarInset>
 		</SidebarProvider>
 	);

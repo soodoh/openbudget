@@ -1,0 +1,212 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	Outlet,
+	RouterProvider,
+} from "@tanstack/react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { AppShell } from "@/components/app-shell";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { BudgetSummary } from "@/lib/contracts/budget";
+import type {
+	AccountSummary,
+	CreateAccountInput,
+} from "@/lib/contracts/ledger";
+import { ThemeProvider } from "@/lib/theme";
+
+const budgets: BudgetSummary[] = [
+	{ id: "a", name: "Household", currency: "USD", role: "owner" },
+	{ id: "b", name: "Travel", currency: "JPY", role: "owner" },
+];
+
+function account(
+	budgetId: string,
+	name: string,
+	balance: number,
+	overrides: Partial<AccountSummary> = {},
+): AccountSummary {
+	return {
+		id: name.toLowerCase(),
+		budgetId,
+		name,
+		workingBalance: balance,
+		clearedBalance: balance,
+		unclearedBalance: 0,
+		onBudget: true,
+		closed: false,
+		sortOrder: 0,
+		type: "checking",
+		linkedCategoryId: null,
+		...overrides,
+	};
+}
+
+async function renderShell(width = 1280) {
+	await page.viewport(width, 800);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={client}>
+				<ThemeProvider initialTheme="light">
+					<TooltipProvider>
+						<AppShell user={{ name: "Test User", email: "test@example.com" }}>
+							<Outlet />
+						</AppShell>
+					</TooltipProvider>
+				</ThemeProvider>
+			</QueryClientProvider>
+		),
+	});
+	const budget = createRoute({
+		getParentRoute: () => root,
+		path: "budgets/$budgetId",
+	});
+	const router = createRouter({
+		routeTree: root.addChildren([
+			createRoute({ getParentRoute: () => root, path: "/" }),
+			budget.addChildren([
+				createRoute({ getParentRoute: () => budget, path: "/" }),
+				createRoute({ getParentRoute: () => budget, path: "reflect" }),
+				createRoute({ getParentRoute: () => budget, path: "settings" }),
+				createRoute({ getParentRoute: () => budget, path: "accounts" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "accounts/$accountId",
+				}),
+			]),
+		]),
+		history: createMemoryHistory({ initialEntries: ["/budgets/a"] }),
+	});
+	await render(<RouterProvider router={router} />);
+	return router;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("scopes account names, totals and breadcrumbs to the newly selected budget while its accounts load", async () => {
+	const travelAccounts = Promise.withResolvers<Response>();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn((url: string) => {
+			if (url === "/api/budgets")
+				return Promise.resolve(Response.json(budgets));
+			if (url === "/api/budgets/a/accounts")
+				return Promise.resolve(
+					Response.json([
+						account("a", "Checking", 12500),
+						account("a", "Wallet", 2500),
+						account("a", "Investments", 5000, {
+							onBudget: false,
+							type: "tracking",
+						}),
+						account("a", "Old Bank", -350, { closed: true }),
+					]),
+				);
+			if (url === "/api/budgets/b/accounts") return travelAccounts.promise;
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	const router = await renderShell();
+	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Plan/);
+	await expect
+		.element(page.getByRole("link", { name: "Checking $125.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByText("$150.00", { exact: true }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("link", { name: "Investments $50.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("link", { name: /Old Bank/ }))
+		.not.toBeInTheDocument();
+	await page.getByRole("button", { name: "Closed Accounts -$3.50" }).click();
+	await expect
+		.element(page.getByRole("link", { name: "Old Bank -$3.50" }))
+		.toBeVisible();
+	await page.getByRole("link", { name: "Checking $125.00" }).click();
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Checking/);
+	await page
+		.getByRole("button", { name: "Switch budget: Household (USD)" })
+		.click();
+	await page.getByRole("menuitem", { name: "Travel JPY" }).click();
+	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Plan/);
+	await expect.element(page.getByText("Loading accounts")).toBeInTheDocument();
+	await expect
+		.element(page.getByRole("link", { name: /Checking|Investments|Old Bank/ }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByText("$150.00", { exact: true }))
+		.not.toBeInTheDocument();
+	travelAccounts.resolve(Response.json([account("b", "Trip Cash", 8800)]));
+	await expect
+		.element(page.getByRole("link", { name: "Trip Cash ¥8,800" }))
+		.toBeVisible();
+	await page
+		.getByRole("button", { name: "Switch budget: Travel (JPY)" })
+		.click();
+	await page.getByRole("menuitem", { name: "All Budgets" }).click();
+	await expect.element(breadcrumb).toMatchTextContent(/OpenBudget\s*Budgets/);
+	expect(router.state.location.pathname).toBe("/");
+});
+
+it("submits an off-budget tracking account and refreshes the sidebar balance", async () => {
+	const accounts: AccountSummary[] = [];
+	const created = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/budgets") return Response.json(budgets);
+			if (url !== "/api/budgets/a/accounts")
+				throw new Error(`Unexpected request ${url}`);
+			if (init?.method !== "POST") return Response.json(accounts);
+			const input = JSON.parse(String(init.body)) as CreateAccountInput;
+			created(input);
+			const newAccount = account("a", input.name, input.openingBalance ?? 0, {
+				onBudget: input.onBudget,
+				type: input.type,
+			});
+			accounts.push(newAccount);
+			return Response.json(newAccount, { status: 201 });
+		}),
+	);
+	await renderShell(480);
+	await page.getByRole("button", { name: "Toggle Sidebar" }).click();
+	await page.getByRole("button", { name: "Add Account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	await dialog.getByLabelText("Account Name").fill("Brokerage");
+	await dialog.getByRole("combobox", { name: "Account Type" }).click();
+	await page.getByRole("option", { name: "Tracking" }).click();
+	await expect
+		.element(dialog.getByRole("switch", { name: "On-Budget" }))
+		.not.toBeChecked();
+	await expect
+		.element(dialog.getByRole("switch", { name: "On-Budget" }))
+		.toBeDisabled();
+	await dialog.getByLabelText("Opening Balance (USD)").fill("-120.50 + 20");
+	await dialog.getByLabelText("Opening Date").fill("2026-07-08");
+	await dialog.getByRole("button", { name: "Add Account" }).click();
+	await expect.element(dialog).not.toBeInTheDocument();
+	expect(created).toHaveBeenCalledWith({
+		name: "Brokerage",
+		type: "tracking",
+		onBudget: false,
+		openingBalance: -10050,
+		openingDate: "2026-07-08",
+	});
+	await expect
+		.element(
+			page
+				.getByRole("list", { name: "Tracking Accounts" })
+				.getByRole("link", { name: "Brokerage -$100.50" }),
+		)
+		.toBeVisible();
+});

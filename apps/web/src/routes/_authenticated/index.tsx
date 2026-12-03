@@ -1,134 +1,90 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { ArrowRight, Settings } from "lucide-react";
+import { CreateBudgetDialog } from "@/components/dashboard/create-budget-dialog";
+import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import {
 	Card,
 	CardDescription,
+	CardFooter,
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useBudgets, useCreateBudget } from "@/lib/hooks/use-budgets";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export const Route = createFileRoute("/_authenticated/")({
 	component: DashboardPage,
 });
 
 function DashboardPage(): React.ReactElement {
-	const { data: budgets, isLoading } = useBudgets();
-	const createBudget = useCreateBudget();
-	const [open, setOpen] = useState(false);
-	const [name, setName] = useState("");
-	const [currency, setCurrency] = useState("USD");
-
-	function handleCreate(e: React.SyntheticEvent<HTMLFormElement>): void {
-		e.preventDefault();
-		createBudget.mutate(
-			{ name, currency },
-			{
-				onSuccess: () => {
-					setOpen(false);
-					setName("");
-					setCurrency("USD");
-				},
-			},
-		);
-	}
-
-	if (isLoading) {
-		return (
-			<div className="flex items-center justify-center py-12">
-				<p className="text-muted-foreground">Loading budgets...</p>
-			</div>
-		);
-	}
+	const { data: budgets = [], isPending, isError } = useBudgets();
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between">
-				<h2 className="text-2xl font-bold">Budgets</h2>
-				<Dialog open={open} onOpenChange={setOpen}>
-					<DialogTrigger
-						render={
-							<Button>
-								<Plus className="mr-2 size-4" />
-								New Budget
-							</Button>
-						}
-					/>
-					<DialogContent>
-						<DialogHeader>
-							<DialogTitle>Create Budget</DialogTitle>
-							<DialogDescription>
-								Create a new budget to start tracking your spending.
-							</DialogDescription>
-						</DialogHeader>
-						<form onSubmit={handleCreate} className="space-y-4">
-							<div className="space-y-2">
-								<Label htmlFor="budget-name">Budget Name</Label>
-								<Input
-									id="budget-name"
-									value={name}
-									onChange={(e) => setName(e.target.value)}
-									placeholder="e.g., Personal Budget"
-									required
-								/>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="budget-currency">Currency</Label>
-								<Input
-									id="budget-currency"
-									value={currency}
-									onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-									placeholder="USD"
-									maxLength={3}
-									required
-								/>
-							</div>
-							<DialogFooter>
-								<Button type="submit" disabled={createBudget.isPending}>
-									{createBudget.isPending ? "Creating..." : "Create Budget"}
-								</Button>
-							</DialogFooter>
-						</form>
-					</DialogContent>
-				</Dialog>
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h1 className="text-2xl font-semibold">Budgets</h1>
+					<p className="text-sm text-muted-foreground">
+						Open a budget to plan, track, and review your spending.
+					</p>
+				</div>
+				<CreateBudgetDialog />
 			</div>
-
-			{budgets && budgets.length > 0 ? (
+			{isPending ? (
+				<div role="status" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+					<span className="sr-only">Loading budgets</span>
+					{[1, 2, 3].map((key) => (
+						<Card key={key}>
+							<CardHeader>
+								<Skeleton className="h-5 w-2/3" />
+								<Skeleton className="h-4 w-1/3" />
+							</CardHeader>
+							<CardFooter>
+								<Skeleton className="h-8 w-32" />
+							</CardFooter>
+						</Card>
+					))}
+				</div>
+			) : isError ? (
+				<p role="alert" className="text-destructive">
+					Unable to load budgets.
+				</p>
+			) : budgets.length ? (
 				<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 					{budgets.map((budget) => (
-						<Link
-							key={budget.id}
-							to="/budgets/$budgetId"
-							params={{ budgetId: budget.id }}
-							className="block"
-						>
-							<Card className="transition-colors hover:bg-muted/50">
-								<CardHeader>
-									<CardTitle>{budget.name}</CardTitle>
-									<CardDescription>
-										{budget.currency} · {budget.role}
-									</CardDescription>
-								</CardHeader>
-							</Card>
-						</Link>
+						<Card key={budget.id}>
+							<CardHeader>
+								<CardTitle className="break-words">{budget.name}</CardTitle>
+								<CardDescription className="flex items-center gap-2 capitalize">
+									<Badge variant="secondary">{budget.currency}</Badge>
+									{budget.role}
+								</CardDescription>
+							</CardHeader>
+							<CardFooter className="mt-auto flex-wrap gap-2">
+								<Link
+									to="/budgets/$budgetId"
+									params={{ budgetId: budget.id }}
+									aria-label={`Open Budget: ${budget.name}`}
+									className={buttonVariants()}
+								>
+									Open Budget <ArrowRight />
+								</Link>
+								<Link
+									to="/budgets/$budgetId/settings"
+									params={{ budgetId: budget.id }}
+									aria-label={`Settings: ${budget.name}`}
+									className={buttonVariants({ variant: "ghost" })}
+								>
+									<Settings /> Settings
+								</Link>
+							</CardFooter>
+						</Card>
 					))}
 				</div>
 			) : (
 				<Card>
-					<CardHeader className="text-center">
+					<CardHeader className="py-6 text-center">
 						<CardTitle>No budgets yet</CardTitle>
 						<CardDescription>
 							Create your first budget to get started with envelope budgeting.
