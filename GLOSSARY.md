@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, scheduled transactions, and import mappings, optionally switching to the other **Budget Mode**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, and import mappings, optionally switching to the other **Budget Mode**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -203,6 +203,24 @@ _Avoid_: Payee renaming rule, auto-rule, filter
 **Attachment**:
 An image or PDF file (such as a receipt, invoice, or warranty) linked to a transaction as supporting documentation.
 _Avoid_: Receipt, document, photo
+
+**Scheduled Transaction**:
+A planned future or repeating ledger template (bill, income, or transfer) with a cadence, lifecycle state (`Active`, `Paused`, or `Ended`), and optional automatic posting that powers both the account register and the Recurring calendar.
+_Avoid_: Recurring bill, subscription, reminder
+
+### Reporting & Overview
+
+**Cash Flow Report**:
+A **Budget Account** analytical view summarizing income sources, expense breakdown, net savings or deficit, and savings rate over a date range, including an interactive Sankey flow diagram.
+_Avoid_: Income statement, P&L
+
+**Saved Report**:
+A **Budget**-scoped named report configuration storing report type, grouping, include/exclude filters, and a relative or fixed date range for shared reuse across household members.
+_Avoid_: Report preset, custom report, bookmark
+
+**Dashboard**:
+A customizable **Budget** overview composed of per-user reorderable and toggleable summary widgets that adapt to the workspace's **Budget Mode**.
+_Avoid_: Home screen, spotlight, overview
 
 ### Bank Sync
 
