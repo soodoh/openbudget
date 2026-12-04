@@ -41,7 +41,7 @@ A financial account whose transactions participate in the budget engine and spen
 _Avoid_: On-budget account, cash-flow account
 
 **Tracking Account**:
-A financial account excluded from the budget engine that participates in Net Worth, loans, investments, and account-backed goals.
+An off-budget financial account excluded from the budget engine that tracks manual or synced assets and liabilities (such as real estate, vehicles, valuables, or other assets and liabilities) for Net Worth and account-backed **Goals**.
 _Avoid_: Off-budget account, net-worth account
 
 **Category Group**:
@@ -113,7 +113,7 @@ The unspent (or overspent) balance of a **Category** or **Flex Bucket** for a gi
 _Avoid_: Available
 
 **Left to Budget**:
-The unallocated monthly margin in **Forecast Mode**, equal to **Expected Income** minus total **Planned** expenses and goal contributions.
+The unallocated monthly margin in **Forecast Mode**, equal to **Expected Income** minus total **Planned** expenses and **Goal** contributions.
 _Avoid_: Ready to Assign, unassigned cash
 
 **Forecast Layout**:
@@ -147,6 +147,40 @@ _Avoid_: Forecast table, multi-year planner
 **Rollover**:
 The month-to-month carry of a budget balance: mandatory and positive-only per **Category** in **Zero-Based Mode**, and opt-in and signed (with an optional starting balance) per **Category**, `By Group` **Category Group**, or **Flex Budget** in **Forecast Mode**.
 _Avoid_: Carryover, carry-forward
+
+**Goal**:
+An account-backed savings (**Save Up**) or debt-reduction (**Pay Down**) plan in **Forecast Mode** with a target amount or liability balance, monthly **Planned** contribution, and progress status.
+_Avoid_: Target, savings bucket
+
+**Fund Allocation**:
+The portion of an account's balance assigned to a **Save Up** **Goal** in **Forecast Mode**, supporting many-to-many funding across accounts and goals.
+_Avoid_: Account link, goal split
+
+**Spend from Goal**:
+An outflow linked to a **Save Up** **Goal** in **Forecast Mode** that reduces the goal's funded balance while excluding the purchase from monthly **Actual** budget spending.
+_Avoid_: Goal expense, goal withdrawal
+
+### Debt & Wealth
+
+**Loan Account**:
+An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, and optional escrow/fees for amortization and payoff planning.
+_Avoid_: Debt account, mortgage account
+
+**Loan Planner**:
+A debt amortization and payoff simulator spanning single **Loan Accounts** and multi-debt Avalanche or Snowball payoff strategies across loans and carrying-balance credit cards.
+_Avoid_: Debt calculator, mortgage tool
+
+**Investment Account**:
+An off-budget wealth account (brokerage, retirement, HSA, 529, crypto, or other investment) valued either from its **Holdings** plus cash settlement balance or from a standalone balance.
+_Avoid_: Brokerage account, portfolio account
+
+**Holding**:
+A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
+_Avoid_: Position, ticker, lot
+
+**Account Balance Snapshot**:
+A dated historical balance record for an account used to build accurate Net Worth timelines without fabricating ledger transactions.
+_Avoid_: Balance history row, valuation entry
 
 ### Transactions & Automation
 
