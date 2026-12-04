@@ -169,3 +169,21 @@ _Avoid_: Payee renaming rule, auto-rule, filter
 **Attachment**:
 An image or PDF file (such as a receipt, invoice, or warranty) linked to a transaction as supporting documentation.
 _Avoid_: Receipt, document, photo
+
+### Bank Sync
+
+**Bank Connection**:
+A **Budget**-scoped authenticated link to an external bank-sync provider that polls balances and transactions for one or more financial accounts.
+_Avoid_: Institution link, bridge, bank integration
+
+**Pending Transaction**:
+An unsettled authorization received from a **Bank Connection** that appears in the register without affecting account balances, budget calculations, or reports until it posts or is explicitly promoted into the ledger.
+_Avoid_: Hold, uncleared transaction, authorization
+
+**Sync Mode**:
+A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**).
+_Avoid_: Import mode, sync type
+
+**Transaction Match**:
+An automatic or user-confirmed pairing between an incoming bank-synced transaction and an existing manual or auto-posted scheduled transaction (or between opposite-sign synced transactions forming a transfer) that preserves user categorization while adopting the bank's cleared status and **Original Statement**.
+_Avoid_: Merge, dedup, link
