@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, and import mappings, optionally switching to the other **Budget Mode**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -239,3 +239,21 @@ _Avoid_: Import mode, sync type
 **Transaction Match**:
 An automatic or user-confirmed pairing between an incoming bank-synced transaction and an existing manual or auto-posted scheduled transaction (or between opposite-sign synced transactions forming a transfer) that preserves user categorization while adopting the bank's cleared status and **Original Statement**.
 _Avoid_: Merge, dedup, link
+
+### Collaboration & Review
+
+**Budget Role**:
+The access level granted to a member on a **Budget** — `Owner` (full administration), `Editor` (ledger and planning edits), or `Viewer` (read-only access).
+_Avoid_: Permission level, household role
+
+**Member Attribution**:
+An optional ownership tag (`Shared` or a specific **Budget** member) on an account, transaction, or split line used to slice and filter accounts, register rows, and reports without restricting visibility.
+_Avoid_: Account owner, transaction owner, shared view tag
+
+**Review Queue**:
+The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions**, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
+_Avoid_: Approval queue, unapproved list, inbox
+
+**Reviewer**:
+The optional **Budget** member (`Anyone`, or a specific `Owner` or `Editor`) assigned to inspect, categorize, and mark a `Needs Review` transaction as `Reviewed`.
+_Avoid_: Assignee, approver

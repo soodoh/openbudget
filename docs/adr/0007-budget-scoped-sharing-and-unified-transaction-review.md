@@ -1,0 +1,17 @@
+# Budget-Scoped Sharing and Unified Transaction Review
+
+OpenBudget keeps the **Budget** as the sole tenancy and data-visibility boundary — enforcing write permissions via **Budget Roles** (`Owner`, `Editor`, `Viewer`) with full within-**Budget** visibility and relying on separate private **Budgets** for private finances — while adding non-restrictive **Member Attribution** for Shared Views slicing and unifying YNAB-style transaction approval and Monarch-style `Needs Review` partner assignment into a single **Review Queue**.
+
+## Considered Options
+
+- **First-class Household container above Budgets (YNAB Together model)**: Rejected because YNAB Together's group layer exists primarily to bundle multiple logins under one paid SaaS subscription and give a Group Manager automatic visibility into members' private plans. In a self-hosted app where every user can already create unlimited private and shared **Budgets** at no per-seat cost, adding a second tenancy hierarchy complicates authorization and weakens privacy expectations.
+- **Per-account or per-category visibility ACLs inside a shared Budget**: Rejected because hiding accounts or transactions from another member of the same **Budget** breaks shared accounting invariants (**Ready to Assign**, **Left to Budget**, linked **Credit Card Payment Categories**, paired transfers, and Net Worth would disagree between members viewing the same workspace).
+- **Separate `approved` and `needsReview` flags on transactions**: Rejected because forcing users to confirm bank imports/matches via one flag and run partner review via a second flag creates duplicate work and ambiguous queue counts.
+
+## Consequences
+
+- **Privacy through Budget isolation, slicing through Member Attribution**: Users who want truly private accounts keep them in a private **Budget**, while partners sharing one **Budget** slice Accounts, Register, Reports, and **Transaction Rules** by **Member Attribution** (`Shared` or a specific member) without distorting **Budget**-wide totals. Solo **Budgets** hide attribution chrome by default.
+- **Unambiguous vocabulary**: Separating **Budget Role** (`Owner`/`Editor`/`Viewer`), **Member Attribution** (`Shared` or member), and **Reviewer** (`Anyone` or `Owner`/`Editor`) prevents the `owner` role from colliding with Monarch-style account/transaction ownership.
+- **One Review Queue for solo and household workflows**: Replacing v0.2.0's `approved` boolean with a unified `Needs Review` / `Reviewed` state plus optional **Reviewer** and ephemeral review note lets solo users clear synced imports, **Transaction Matches**, and auto-posted **Scheduled Transactions** in the same queue where households assign and resolve partner questions.
+- **Safe membership lifecycle & Fresh Start**: Removing a member reverts open **Reviewer** assignments to `Anyone` and **Member Attribution** to `Shared` (demoting to `Viewer` reverts only **Reviewer** assignments while preserving **Member Attribution**); **Transaction Rules** targeting removed/demoted members fall back cleanly with a settings warning; and **Fresh Start** carries over members and account attributions by default with an opt-out checkbox.
+- **Zero-SMTP self-hosted onboarding & alerts**: Shareable single-use 14-day invite links (alongside registered-user email lookup) and in-app review badges/inbox work out of the box without requiring SMTP configuration, leaving email digests, webhooks, Web Push, and temporary expiring guest access cleanly extensible for later.
