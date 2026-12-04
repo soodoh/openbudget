@@ -257,3 +257,17 @@ _Avoid_: Approval queue, unapproved list, inbox
 **Reviewer**:
 The optional **Budget** member (`Anyone`, or a specific `Owner` or `Editor`) assigned to inspect, categorize, and mark a `Needs Review` transaction as `Reviewed`.
 _Avoid_: Assignee, approver
+
+### Ecosystem & Migration
+
+**Migration Import**:
+A guided, atomic import from an external budgeting platform (YNAB or Monarch Money) or an OpenBudget backup snapshot that creates a new **Budget** rather than merging into an existing one.
+_Avoid_: Bulk import, onboarding sync, restore merge
+
+**Personal Access Token**:
+A user-owned bearer credential scoped to one or more **Budgets** and a `read` or `read-write` capability, bounded by the user's live **Budget Role** and excluded from workspace administration.
+_Avoid_: API key, developer token, OAuth token
+
+**Budget Revision**:
+A monotonic integer counter on a **Budget** incremented on every syncable ledger or planning change to power incremental delta synchronization.
+_Avoid_: Server knowledge, sync version, sequence number
