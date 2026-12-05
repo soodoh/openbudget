@@ -8,6 +8,12 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export function crossBoundaryTransferRequiresCategory(
+	mode: BudgetMode,
+): boolean {
+	return mode === "zero_based";
+}
+
 export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Hide from reports",
 	forecast: "Hide from budget & reports",

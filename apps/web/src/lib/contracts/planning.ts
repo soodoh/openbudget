@@ -41,6 +41,8 @@ export interface ScheduledTransactionDto {
 	id: string;
 	accountId: string;
 	accountName: string;
+	transferAccountId: string | null;
+	transferAccountName: string | null;
 	frequency: ScheduleFrequency;
 	intervalDays: number | null;
 	nextDate: Day;
@@ -59,6 +61,7 @@ export interface ScheduledTransactionDto {
 
 export interface CreateScheduledInput {
 	accountId: string;
+	transferAccountId?: string | null;
 	frequency: ScheduleFrequency;
 	intervalDays?: number | null;
 	nextDate: Day;

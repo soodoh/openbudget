@@ -24,6 +24,7 @@ import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
+	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
 	isValidMonth,
 	isValidTimezone,
@@ -595,6 +596,9 @@ export class BudgetService {
 					.run();
 			}
 
+			const onBudgetBySourceAccountId = new Map(
+				accounts.map(({ account }) => [account.id, account.onBudget]),
+			);
 			const scheduledTransactionIds = new Map<string, string>();
 			const schedules = tx
 				.select({ schedule: scheduledTransaction })
@@ -613,32 +617,45 @@ export class BudgetService {
 			for (const { schedule } of schedules) {
 				const targetAccountId = accountIds.get(schedule.accountId);
 				if (!targetAccountId) continue;
+				const targetTransferAccountId = schedule.transferAccountId
+					? (accountIds.get(schedule.transferAccountId) ?? null)
+					: null;
+				if (schedule.transferAccountId && !targetTransferAccountId) continue;
 				if (
 					schedule.endDate !== null &&
 					(schedule.endDate < schedule.nextDate || schedule.endDate < startDate)
 				) {
 					continue;
 				}
+				const targetCategoryId = schedule.categoryId
+					? (categoryIds.get(schedule.categoryId) ?? null)
+					: null;
+				const needsCategoryAfterConversion =
+					schedule.transferAccountId !== null &&
+					onBudgetBySourceAccountId.get(schedule.accountId) !==
+						onBudgetBySourceAccountId.get(schedule.transferAccountId) &&
+					source.mode !== targetMode &&
+					crossBoundaryTransferRequiresCategory(targetMode) &&
+					targetCategoryId === null;
 				const targetScheduleId = generateId();
 				scheduledTransactionIds.set(schedule.id, targetScheduleId);
 				tx.insert(scheduledTransaction)
 					.values({
 						id: targetScheduleId,
 						accountId: targetAccountId,
+						transferAccountId: targetTransferAccountId,
 						frequency: schedule.frequency,
 						intervalDays: schedule.intervalDays,
 						nextDate: schedule.nextDate,
 						endDate: schedule.endDate,
 						anchorDay: schedule.anchorDay,
 						autoPost: schedule.autoPost,
-						status: "active",
+						status: needsCategoryAfterConversion ? "paused" : "active",
 						amount: schedule.amount,
 						payeeId: schedule.payeeId
 							? (payeeIds.get(schedule.payeeId) ?? null)
 							: null,
-						categoryId: schedule.categoryId
-							? (categoryIds.get(schedule.categoryId) ?? null)
-							: null,
+						categoryId: targetCategoryId,
 						memo: schedule.memo,
 					})
 					.run();

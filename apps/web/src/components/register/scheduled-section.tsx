@@ -43,6 +43,9 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
+	crossBoundaryTransferRequiresCategory,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_FREQUENCY_LABELS,
 	SCHEDULE_STATUS_LABELS,
@@ -72,6 +75,7 @@ const RTA_VALUE = "__rta__";
 
 interface ScheduledSectionProps {
 	budgetId: string;
+	budgetMode: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags?: TagSummary[];
@@ -83,6 +87,7 @@ interface ScheduledSectionProps {
 
 export function ScheduledSection({
 	budgetId,
+	budgetMode,
 	accounts,
 	groups,
 	tags = [],
@@ -258,6 +263,14 @@ export function ScheduledSection({
 									const itemAccountClosed = Boolean(
 										accountById.get(item.accountId)?.closed,
 									);
+									const destinationClosed = Boolean(
+										item.transferAccountId &&
+											accountById.get(item.transferAccountId)?.closed,
+									);
+									const transferName = item.transferAccountId
+										? (item.transferAccountName ?? "Transfer account")
+										: null;
+									const scheduleName = transferName ?? item.payeeName;
 									const isActive = item.status === "active";
 									return (
 										<div
@@ -296,11 +309,15 @@ export function ScheduledSection({
 													</Badge>
 												)}
 												<span className="font-medium">
-													{item.payeeName ?? "No Payee"}
+													{transferName
+														? `Transfer ${item.amount > 0 ? "from" : "to"} ${transferName}${destinationClosed ? " (Closed)" : ""}`
+														: (item.payeeName ?? "No Payee")}
 												</span>
-												<span className="text-xs text-muted-foreground">
-													{item.categoryName ?? "Ready to Assign"}
-												</span>
+												{(item.categoryName || !transferName) && (
+													<span className="text-xs text-muted-foreground">
+														{item.categoryName ?? "Ready to Assign"}
+													</span>
+												)}
 												{item.memo && (
 													<span className="text-xs text-muted-foreground italic">
 														— {item.memo}
@@ -329,9 +346,13 @@ export function ScheduledSection({
 																	type="button"
 																	variant="outline"
 																	size="xs"
-																	disabled={isBusy || itemAccountClosed}
+																	disabled={
+																		isBusy ||
+																		itemAccountClosed ||
+																		destinationClosed
+																	}
 																	title={
-																		itemAccountClosed
+																		itemAccountClosed || destinationClosed
 																			? "Cannot enter occurrence for a closed account"
 																			: undefined
 																	}
@@ -422,7 +443,7 @@ export function ScheduledSection({
 															type="button"
 															variant="ghost"
 															size="icon-xs"
-															aria-label={`Edit scheduled ${item.payeeName ?? item.id}`}
+															aria-label={`Edit scheduled ${scheduleName ?? item.id}`}
 															disabled={isBusy}
 															onClick={() => openEditDialog(item)}
 														>
@@ -432,7 +453,7 @@ export function ScheduledSection({
 															type="button"
 															variant="ghost"
 															size="icon-xs"
-															aria-label={`Delete scheduled ${item.payeeName ?? item.id}`}
+															aria-label={`Delete scheduled ${scheduleName ?? item.id}`}
 															disabled={isBusy}
 															onClick={() => handleDelete(item.id)}
 														>
@@ -453,6 +474,7 @@ export function ScheduledSection({
 			{!readOnly && (
 				<ScheduledFormDialog
 					budgetId={budgetId}
+					budgetMode={budgetMode}
 					accounts={accounts}
 					groups={groups}
 					tags={tags}
@@ -470,6 +492,7 @@ export function ScheduledSection({
 
 interface ScheduledFormDialogProps {
 	budgetId: string;
+	budgetMode: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags: TagSummary[];
@@ -483,6 +506,7 @@ interface ScheduledFormDialogProps {
 
 function ScheduledFormDialog({
 	budgetId,
+	budgetMode,
 	accounts,
 	groups,
 	tags,
@@ -502,6 +526,9 @@ function ScheduledFormDialog({
 	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 
 	const [selectedAccountId, setSelectedAccountId] = useState("");
+	const [transferAccountId, setTransferAccountId] = useState<string | null>(
+		null,
+	);
 	const [frequency, setFrequency] = useState<ScheduleFrequency>("monthly");
 	const [intervalDays, setIntervalDays] = useState("14");
 	const [nextDate, setNextDate] = useState("");
@@ -528,6 +555,7 @@ function ScheduledFormDialog({
 				(a) => a.id === schedule.accountId,
 			);
 			setSelectedAccountId(scheduleAccOpen ? schedule.accountId : "");
+			setTransferAccountId(schedule.transferAccountId);
 			setFrequency(schedule.frequency);
 			setIntervalDays(
 				schedule.intervalDays ? String(schedule.intervalDays) : "14",
@@ -556,6 +584,7 @@ function ScheduledFormDialog({
 			setSelectedAccountId(
 				defaultAccOpen ? defaultAccountId : (openAccounts[0]?.id ?? ""),
 			);
+			setTransferAccountId(null);
 			setFrequency("monthly");
 			setIntervalDays("14");
 			setNextDate(getTodayInTimezone(timezone));
@@ -571,13 +600,33 @@ function ScheduledFormDialog({
 		}
 	}, [open, schedule, defaultAccountId, openAccounts, currency, timezone]);
 
+	const selectedAccount = openAccounts.find((a) => a.id === selectedAccountId);
+	const destination = accounts.find((a) => a.id === transferAccountId);
+	const crossBoundary = Boolean(
+		selectedAccount &&
+			destination &&
+			selectedAccount.onBudget !== destination.onBudget,
+	);
+	const canCategorize = !transferAccountId || crossBoundary;
+	const categoryRequired =
+		crossBoundary && crossBoundaryTransferRequiresCategory(budgetMode);
+
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
 		setError(null);
 
-		const selectedAcc = openAccounts.find((a) => a.id === selectedAccountId);
-		if (!selectedAcc) {
+		if (!selectedAccount) {
 			setError("Select an open account.");
+			return;
+		}
+		if (transferAccountId && (!destination || destination.closed)) {
+			setError("Select an open transfer account.");
+			return;
+		}
+		if (categoryRequired && !categoryId) {
+			setError(
+				`Select a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`,
+			);
 			return;
 		}
 		if (!nextDate) {
@@ -614,6 +663,7 @@ function ScheduledFormDialog({
 
 		const payload = {
 			accountId: selectedAccountId,
+			transferAccountId,
 			frequency,
 			intervalDays: parsedInterval,
 			nextDate,
@@ -621,8 +671,8 @@ function ScheduledFormDialog({
 			autoPost,
 			status,
 			amount,
-			payeeId,
-			categoryId,
+			payeeId: transferAccountId ? null : payeeId,
+			categoryId: canCategorize ? categoryId : null,
 			memo: memo.trim() || null,
 			tagIds,
 		};
@@ -654,19 +704,25 @@ function ScheduledFormDialog({
 	}
 
 	const isPending = createSchedule.isPending || updateSchedule.isPending;
-	const selectedAccountLabel =
-		openAccounts.find((a) => a.id === selectedAccountId)?.name ??
-		"Select account";
+	const selectedAccountLabel = selectedAccount?.name ?? "Select account";
+	const destinationLabel = destination
+		? `${destination.name}${destination.closed ? " (Closed)" : ""}`
+		: "No transfer";
 	const selectedPayeeLabel = payeeId
 		? (payees.find((p) => p.id === payeeId)?.name ?? "None")
 		: "None";
-	const selectedCategoryLabel = categoryId
-		? (findCategoryName(groups, categoryId) ?? "Ready to Assign")
+	const noCategoryLabel = transferAccountId
+		? categoryRequired
+			? "Select a category"
+			: "Uncategorized"
 		: "Ready to Assign";
+	const selectedCategoryLabel = categoryId
+		? (findCategoryName(groups, categoryId) ?? noCategoryLabel)
+		: noCategoryLabel;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="sm:max-w-lg">
+			<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>
 						{schedule
@@ -674,7 +730,7 @@ function ScheduledFormDialog({
 							: "Add Scheduled Transaction"}
 					</DialogTitle>
 					<DialogDescription>
-						Schedule recurring bills, subscriptions, or paychecks.
+						Schedule bills, paychecks, or transfers between accounts.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -691,7 +747,9 @@ function ScheduledFormDialog({
 							<Select
 								value={selectedAccountId || NONE_VALUE}
 								onValueChange={(val) => {
-									if (val && val !== NONE_VALUE) setSelectedAccountId(val);
+									if (!val || val === NONE_VALUE) return;
+									setSelectedAccountId(val);
+									if (val === transferAccountId) setTransferAccountId(null);
 								}}
 							>
 								<SelectTrigger
@@ -816,64 +874,103 @@ function ScheduledFormDialog({
 
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div className="space-y-1">
-							<Label htmlFor="sched-payee">Payee</Label>
+							<Label htmlFor="sched-transfer-account">Transfer Account</Label>
 							<Select
-								value={payeeId ?? NONE_VALUE}
-								onValueChange={(val) => {
-									const nextPayeeId = !val || val === NONE_VALUE ? null : val;
-									setPayeeId(nextPayeeId);
-									if (nextPayeeId && !categoryId) {
-										const found = payees.find((p) => p.id === nextPayeeId);
-										if (found?.autoCategoryId) {
-											setCategoryId(found.autoCategoryId);
-										}
-									}
-								}}
-							>
-								<SelectTrigger id="sched-payee" className="w-full">
-									<SelectValue>{selectedPayeeLabel}</SelectValue>
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value={NONE_VALUE}>None</SelectItem>
-									{payees.map((p) => (
-										<SelectItem key={p.id} value={p.id}>
-											{p.name}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</div>
-
-						<div className="space-y-1">
-							<Label htmlFor="sched-category">Category</Label>
-							<Select
-								value={categoryId ?? RTA_VALUE}
+								value={transferAccountId ?? NONE_VALUE}
 								onValueChange={(val) =>
-									setCategoryId(!val || val === RTA_VALUE ? null : val)
+									setTransferAccountId(!val || val === NONE_VALUE ? null : val)
 								}
 							>
-								<SelectTrigger id="sched-category" className="w-full">
-									<SelectValue>{selectedCategoryLabel}</SelectValue>
+								<SelectTrigger id="sched-transfer-account" className="w-full">
+									<SelectValue>{destinationLabel}</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
-									{groups
-										.filter((g) => !g.isHidden)
-										.map((group) => (
-											<SelectGroup key={group.id}>
-												<SelectLabel>{group.name}</SelectLabel>
-												{group.categories
-													.filter((c) => !c.isHidden || c.id === categoryId)
-													.map((cat) => (
-														<SelectItem key={cat.id} value={cat.id}>
-															{cat.name}
-														</SelectItem>
-													))}
-											</SelectGroup>
+									<SelectItem value={NONE_VALUE}>No transfer</SelectItem>
+									{destination?.closed && (
+										<SelectItem value={destination.id} disabled>
+											{destinationLabel}
+										</SelectItem>
+									)}
+									{openAccounts
+										.filter((a) => a.id !== selectedAccountId)
+										.map((a) => (
+											<SelectItem key={a.id} value={a.id}>
+												{a.name}
+											</SelectItem>
 										))}
 								</SelectContent>
 							</Select>
 						</div>
+						{!transferAccountId && (
+							<div className="space-y-1">
+								<Label htmlFor="sched-payee">Payee</Label>
+								<Select
+									value={payeeId ?? NONE_VALUE}
+									onValueChange={(val) => {
+										const nextPayeeId = !val || val === NONE_VALUE ? null : val;
+										setPayeeId(nextPayeeId);
+										if (nextPayeeId && !categoryId) {
+											const found = payees.find((p) => p.id === nextPayeeId);
+											if (found?.autoCategoryId) {
+												setCategoryId(found.autoCategoryId);
+											}
+										}
+									}}
+								>
+									<SelectTrigger id="sched-payee" className="w-full">
+										<SelectValue>{selectedPayeeLabel}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value={NONE_VALUE}>None</SelectItem>
+										{payees.map((p) => (
+											<SelectItem key={p.id} value={p.id}>
+												{p.name}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
+						{canCategorize && (
+							<div className="space-y-1">
+								<Label htmlFor="sched-category">Category</Label>
+								<Select
+									value={categoryId ?? RTA_VALUE}
+									onValueChange={(val) =>
+										setCategoryId(!val || val === RTA_VALUE ? null : val)
+									}
+								>
+									<SelectTrigger
+										id="sched-category"
+										className="w-full"
+										aria-required={categoryRequired}
+									>
+										<SelectValue>{selectedCategoryLabel}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										{!categoryRequired && (
+											<SelectItem value={RTA_VALUE}>
+												{noCategoryLabel}
+											</SelectItem>
+										)}
+										{groups
+											.filter((g) => !g.isHidden)
+											.map((group) => (
+												<SelectGroup key={group.id}>
+													<SelectLabel>{group.name}</SelectLabel>
+													{group.categories
+														.filter((c) => !c.isHidden || c.id === categoryId)
+														.map((cat) => (
+															<SelectItem key={cat.id} value={cat.id}>
+																{cat.name}
+															</SelectItem>
+														))}
+												</SelectGroup>
+											))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
 					</div>
 
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

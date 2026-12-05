@@ -38,12 +38,15 @@ import {
 	ledgerInput,
 	normalizeOptionalText,
 	PayeeService,
-	requireBudget,
 	requireCategories,
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
+import {
+	requireCrossBoundaryCategory,
+	transferCategoryAccountId,
+} from "./transfer-validation";
 
 const id = z.string().min(1);
 const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
@@ -310,31 +313,8 @@ function requireReviewer(
 	}
 }
 
-const CROSS_BOUNDARY_CATEGORY_REQUIRED =
-	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
 const SPECIAL_ENTRY_HIDE_FORBIDDEN =
 	"Opening balance and reconciliation adjustment transactions cannot be hidden";
-
-function requireCrossBoundaryCategory(
-	db: DbExecutor,
-	budgetId: string,
-	categoryId: string | null,
-) {
-	if (categoryId !== null) return;
-	if (requireBudget(db, budgetId).mode === "zero_based") {
-		throw new ServiceError(422, CROSS_BOUNDARY_CATEGORY_REQUIRED);
-	}
-}
-
-function transferCategoryAccountId(
-	account: { id: string; onBudget: boolean },
-	destination: { id: string; onBudget: boolean },
-) {
-	if (account.id === destination.id)
-		throw new ServiceError(400, "Transfer accounts must be distinct");
-	if (account.onBudget !== destination.onBudget)
-		return account.onBudget ? account.id : destination.id;
-}
 
 function saveEntry(
 	db: DbExecutor,

@@ -442,6 +442,7 @@ function TransactionRegisterInner({
 			{currentBudget && (
 				<ScheduledSection
 					budgetId={budgetId}
+					budgetMode={budgetMode}
 					accounts={accounts}
 					groups={groups}
 					tags={tags}

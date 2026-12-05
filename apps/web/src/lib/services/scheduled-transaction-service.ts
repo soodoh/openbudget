@@ -1,6 +1,5 @@
 import { and, asc, eq, exists } from "drizzle-orm";
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type * as schema from "../../db/schema";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
 	categoryGroup,
@@ -28,10 +27,20 @@ import type {
 } from "../contracts/planning";
 import { generateId } from "../id";
 import { advanceScheduledDate } from "../planning/occurrences";
-import { requireWriteRole, ServiceError } from "./payee-service";
+import { requireAccount } from "./account-service";
+import {
+	type LedgerDb,
+	requireCategories,
+	requireWriteRole,
+	ServiceError,
+} from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
+import {
+	requireCrossBoundaryCategory,
+	transferCategoryAccountId,
+} from "./transfer-validation";
 
-type Db = BunSQLiteDatabase<typeof schema>;
+type Db = LedgerDb;
 type ScheduleValues = Required<Omit<CreateScheduledInput, "tagIds">> & {
 	anchorDay: number;
 };
@@ -74,6 +83,7 @@ export class ScheduledTransactionService {
 		const tagIds = validateTagIds(input.tagIds);
 		const {
 			accountId,
+			transferAccountId = null,
 			frequency,
 			intervalDays = null,
 			nextDate,
@@ -87,6 +97,7 @@ export class ScheduledTransactionService {
 		} = input;
 		const values: ScheduleValues = {
 			accountId,
+			transferAccountId,
 			frequency,
 			intervalDays,
 			nextDate,
@@ -102,11 +113,11 @@ export class ScheduledTransactionService {
 		validateValues(values);
 		return this.db.transaction(
 			(tx) => {
-				verifyReferences(tx, budgetId, values);
+				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
 				if (tagIds) requireTags(tx, budgetId, tagIds);
 				const id = generateId();
 				tx.insert(scheduledTransaction)
-					.values({ id, ...values })
+					.values({ id, ...writeValues })
 					.run();
 				if (tagIds && tagIds.length > 0) {
 					tx.insert(scheduledTransactionTag)
@@ -140,6 +151,7 @@ export class ScheduledTransactionService {
 				])[0];
 				const {
 					accountId = current.accountId,
+					transferAccountId = current.transferAccountId,
 					frequency = current.frequency,
 					intervalDays = current.intervalDays,
 					nextDate = current.nextDate,
@@ -160,6 +172,7 @@ export class ScheduledTransactionService {
 					: current.anchorDay;
 				const values: ScheduleValues = {
 					accountId,
+					transferAccountId,
 					frequency,
 					intervalDays,
 					nextDate,
@@ -173,10 +186,10 @@ export class ScheduledTransactionService {
 					memo,
 				};
 				validateValues(values);
-				verifyReferences(tx, budgetId, values);
+				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
 				if (tagIds !== undefined) requireTags(tx, budgetId, tagIds);
 				tx.update(scheduledTransaction)
-					.set(values)
+					.set(writeValues)
 					.where(eq(scheduledTransaction.id, scheduleId))
 					.run();
 				if (tagIds !== undefined) {
@@ -233,38 +246,67 @@ export class ScheduledTransactionService {
 				if (schedule.closed) {
 					throw new ServiceError(409, "Account is closed");
 				}
-				verifyReferences(tx, budgetId, schedule);
+				const { account, destination, categoryAccountId } = verifyReferences(
+					tx,
+					budgetId,
+					schedule,
+				);
+				if (destination?.closed) {
+					throw new ServiceError(409, "Destination account is closed");
+				}
+				if (destination && categoryAccountId !== undefined) {
+					requireCrossBoundaryCategory(tx, budgetId, schedule.categoryId);
+				}
 				const attachedTags = tx
 					.select({ tagId: scheduledTransactionTag.tagId })
 					.from(scheduledTransactionTag)
 					.where(eq(scheduledTransactionTag.scheduledTransactionId, scheduleId))
 					.all();
 				const transactionId = generateId();
-				// Manual Enter Now inserts directly into the ledger, intentionally
-				// bypassing automatic Transaction Rules and payee auto-category learning.
-				tx.insert(transaction)
-					.values({
+				const counterpartId = destination ? generateId() : null;
+				const occurrence = {
+					date: schedule.nextDate,
+					memo: schedule.memo,
+					reconciled: false,
+					reviewStatus: "reviewed",
+					scheduledTransactionId: schedule.id,
+					entryKind: "normal",
+				} as const;
+				const entries = [
+					{
+						...occurrence,
 						id: transactionId,
-						accountId: schedule.accountId,
-						date: schedule.nextDate,
+						accountId: account.id,
 						amount: schedule.amount,
-						payeeId: schedule.payeeId,
-						categoryId: schedule.categoryId,
-						memo: schedule.memo,
-						cleared: schedule.accountType === "cash",
-						reconciled: false,
-						reviewStatus: "reviewed",
-						scheduledTransactionId: schedule.id,
-						entryKind: "normal",
-					})
-					.run();
+						payeeId: destination ? null : schedule.payeeId,
+						categoryId:
+							categoryAccountId === account.id ? schedule.categoryId : null,
+						cleared: account.type === "cash",
+						transferTransactionId: counterpartId,
+					},
+				];
+				if (destination && counterpartId) {
+					entries.push({
+						...occurrence,
+						id: counterpartId,
+						accountId: destination.id,
+						amount: -schedule.amount,
+						payeeId: null,
+						categoryId:
+							categoryAccountId === destination.id ? schedule.categoryId : null,
+						cleared: destination.type === "cash",
+						transferTransactionId: transactionId,
+					});
+				}
+				// Enter Now writes directly to the ledger: no automatic Transaction Rules
+				// or payee auto-category learning on either leg.
+				tx.insert(transaction).values(entries).run();
 				if (attachedTags.length > 0) {
 					tx.insert(transactionTag)
 						.values(
-							attachedTags.map(({ tagId }) => ({
-								transactionId,
-								tagId,
-							})),
+							entries.flatMap(({ id }) =>
+								attachedTags.map(({ tagId }) => ({ transactionId: id, tagId })),
+							),
 						)
 						.run();
 				}
@@ -294,13 +336,16 @@ export class ScheduledTransactionService {
 	}
 }
 
+const transferAccount = alias(financialAccount, "transfer_account");
+
 function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 	return db
 		.select({
 			id: scheduledTransaction.id,
 			accountId: scheduledTransaction.accountId,
 			accountName: financialAccount.name,
-			accountType: financialAccount.type,
+			transferAccountId: scheduledTransaction.transferAccountId,
+			transferAccountName: transferAccount.name,
 			closed: financialAccount.closed,
 			frequency: scheduledTransaction.frequency,
 			intervalDays: scheduledTransaction.intervalDays,
@@ -320,6 +365,13 @@ function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 		.innerJoin(
 			financialAccount,
 			eq(scheduledTransaction.accountId, financialAccount.id),
+		)
+		.leftJoin(
+			transferAccount,
+			and(
+				eq(scheduledTransaction.transferAccountId, transferAccount.id),
+				eq(transferAccount.budgetId, budgetId),
+			),
 		)
 		.leftJoin(
 			payee,
@@ -360,7 +412,7 @@ type ScheduleRow = ReturnType<
 >[number];
 
 function toDto(
-	{ closed: _closed, accountType: _accountType, ...row }: ScheduleRow,
+	{ closed: _closed, ...row }: ScheduleRow,
 	tags: TagReference[],
 ): ScheduledTransactionDto {
 	return {
@@ -410,6 +462,7 @@ function validateInput(input: unknown): void {
 function validateValues(values: ScheduleValues): void {
 	const {
 		accountId,
+		transferAccountId,
 		frequency,
 		intervalDays,
 		nextDate,
@@ -423,6 +476,9 @@ function validateValues(values: ScheduleValues): void {
 	} = values;
 	if (
 		typeof accountId !== "string" ||
+		(transferAccountId !== null &&
+			(typeof transferAccountId !== "string" ||
+				transferAccountId.length === 0)) ||
 		!isValidScheduleFrequency(frequency) ||
 		(intervalDays === null
 			? frequency === "custom_days"
@@ -442,24 +498,42 @@ function validateValues(values: ScheduleValues): void {
 
 type ScheduleReferences = Pick<
 	ScheduleValues,
-	"accountId" | "payeeId" | "categoryId"
+	"accountId" | "transferAccountId" | "payeeId" | "categoryId"
 >;
+function normalizeScheduleTransfer(
+	db: Db,
+	budgetId: string,
+	values: ScheduleValues,
+): ScheduleValues {
+	const { destination, categoryAccountId } = verifyReferences(
+		db,
+		budgetId,
+		values,
+	);
+	if (!destination) return values;
+	if (categoryAccountId !== undefined) {
+		requireCrossBoundaryCategory(db, budgetId, values.categoryId);
+	}
+	return {
+		...values,
+		payeeId: null,
+		categoryId: categoryAccountId === undefined ? null : values.categoryId,
+	};
+}
+
 function verifyReferences(
 	db: Db,
 	budgetId: string,
-	{ accountId, payeeId, categoryId }: ScheduleReferences,
-): void {
-	const account = db
-		.select({ id: financialAccount.id })
-		.from(financialAccount)
-		.where(
-			and(
-				eq(financialAccount.id, accountId),
-				eq(financialAccount.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!account) throw new ServiceError(404, "Account not found");
+	{ accountId, transferAccountId, payeeId, categoryId }: ScheduleReferences,
+) {
+	const account = requireAccount(db, budgetId, accountId);
+	const destination =
+		transferAccountId === null
+			? null
+			: requireAccount(db, budgetId, transferAccountId);
+	const categoryAccountId = destination
+		? transferCategoryAccountId(account, destination)
+		: accountId;
 	if (
 		payeeId !== null &&
 		!db
@@ -470,19 +544,8 @@ function verifyReferences(
 	) {
 		throw new ServiceError(404, "Payee not found");
 	}
-	if (
-		categoryId !== null &&
-		!db
-			.select({ id: category.id })
-			.from(category)
-			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-			.where(
-				and(eq(category.id, categoryId), eq(categoryGroup.budgetId, budgetId)),
-			)
-			.get()
-	) {
-		throw new ServiceError(404, "Category not found");
-	}
+	requireCategories(db, budgetId, [categoryId]);
+	return { account, destination, categoryAccountId };
 }
 
 function advanceOccurrence(

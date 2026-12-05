@@ -360,6 +360,10 @@ export const scheduledTransaction = sqliteTable(
 		accountId: text("account_id")
 			.notNull()
 			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		transferAccountId: text("transfer_account_id").references(
+			() => financialAccount.id,
+			{ onDelete: "set null" },
+		),
 		frequency: text("frequency", { enum: SCHEDULE_FREQUENCIES }).notNull(),
 		intervalDays: integer("interval_days"),
 		nextDate: text("next_date").notNull(),

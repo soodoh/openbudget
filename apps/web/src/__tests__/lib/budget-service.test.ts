@@ -3,9 +3,12 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
+import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TagService } from "@/lib/services/tag-service";
 import { createTestDb } from "../test-utils";
 
 describe("BudgetService", () => {
@@ -2442,6 +2445,109 @@ describe("BudgetService", () => {
 				.all(),
 		).toHaveLength(2);
 	});
+
+	it.each(["forecast", "zero_based"] as const)(
+		"Fresh Start into %s remaps Active transfer schedules with open accounts",
+		(mode) => {
+			const original = service.create(userId, {
+				name: "Investments",
+				mode: "forecast",
+			});
+			const accounts = new AccountService(db);
+			const source = accounts.create(original.id, {
+				name: "Checking",
+				type: "checking",
+			});
+			const destination = accounts.create(original.id, {
+				name: "Brokerage",
+				type: "other_asset",
+			});
+			const closed = accounts.create(original.id, {
+				name: "Old brokerage",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const group = categories.createGroup(original.id, { name: "Saving" });
+			const category = categories.createCategory(original.id, group.id, {
+				name: "Investing",
+			});
+			const tag = new TagService(db).create(original.id, {
+				name: "Sweep",
+				color: "teal",
+			});
+			const scheduled = new ScheduledTransactionService(db);
+			const draft = {
+				accountId: source.id,
+				transferAccountId: destination.id,
+				frequency: "monthly",
+				nextDate: "2026-04-07",
+				amount: -500,
+			} as const;
+			const valid = scheduled.create(original.id, {
+				...draft,
+				categoryId: category.id,
+				memo: "Categorized",
+				tagIds: [tag.id],
+			});
+			const uncategorized = scheduled.create(original.id, {
+				...draft,
+				memo: "Uncategorized",
+			});
+			const toClosed = scheduled.create(original.id, {
+				...draft,
+				memo: "To closed account",
+				transferAccountId: closed.id,
+			});
+			const paused = scheduled.create(original.id, {
+				...draft,
+				memo: "Paused",
+				status: "paused",
+			});
+			accounts.update(original.id, closed.id, { closed: true });
+
+			const clone = service.freshStart(userId, original.id, {
+				name: "New Investments",
+				month: "2026-04",
+				mode,
+			});
+			const clonedAccounts = accounts.list(clone.id);
+			const clonedSource = clonedAccounts.find(
+				({ name }) => name === source.name,
+			)?.id;
+			const clonedDestination = clonedAccounts.find(
+				({ name }) => name === destination.name,
+			)?.id;
+			expect(clonedSource).not.toBe(source.id);
+			expect(clonedDestination).not.toBe(destination.id);
+			const clones = scheduled.list(clone.id);
+			expect(clones).toHaveLength(2);
+			expect(clones).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						memo: "Categorized",
+						accountId: clonedSource,
+						transferAccountId: clonedDestination,
+						transferAccountName: "Brokerage",
+						status: "active",
+						categoryName: "Investing",
+						tags: [expect.objectContaining({ name: "Sweep" })],
+					}),
+					expect.objectContaining({
+						memo: "Uncategorized",
+						accountId: clonedSource,
+						transferAccountId: clonedDestination,
+						categoryId: null,
+						status: mode === "zero_based" ? "paused" : "active",
+					}),
+				]),
+			);
+			const originalSchedules = scheduled.list(original.id);
+			expect(originalSchedules).toHaveLength(4);
+			expect(originalSchedules).toEqual(
+				expect.arrayContaining([valid, uncategorized, toClosed, paused]),
+			);
+		},
+	);
 
 	it("Fresh Start carries over open typed Tracking Accounts with their subtypes and notes intact while excluding closed Tracking Accounts", () => {
 		const original = service.create(userId, {

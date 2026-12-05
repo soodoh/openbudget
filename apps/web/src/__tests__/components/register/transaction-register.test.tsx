@@ -702,6 +702,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				id: "sched-open",
 				accountId: "acc-checking",
 				accountName: "Main Checking",
+				transferAccountId: null,
+				transferAccountName: null,
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
@@ -721,6 +723,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				id: "sched-closed",
 				accountId: "acc-closed",
 				accountName: "Old Closed Card",
+				transferAccountId: null,
+				transferAccountName: null,
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
@@ -1582,12 +1586,14 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		}
 	});
 
-	it("renders Scheduled Transactions strictly read-only for Viewer", async () => {
+	it("renders a scheduled transfer strictly read-only for Viewer", async () => {
 		const mockSchedules: ScheduledTransactionDto[] = [
 			{
-				id: "sched-rent",
+				id: "sched-sweep",
 				accountId: "acc-checking",
 				accountName: "Main Checking",
+				transferAccountId: "acc-savings",
+				transferAccountName: "Savings",
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
@@ -1596,11 +1602,11 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				autoPost: true,
 				status: "active",
 				amount: -150000,
-				payeeId: "p-landlord",
-				payeeName: "Landlord",
-				categoryId: "cat-util",
-				categoryName: "Utilities",
-				memo: "Monthly rent",
+				payeeId: null,
+				payeeName: null,
+				categoryId: null,
+				categoryName: null,
+				memo: "Monthly sweep",
 				tags: [
 					{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false },
 				],
@@ -1636,9 +1642,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.getByRole("button", { name: /Scheduled Transactions \(1\)/ })
 			.click();
 
-		const row = scheduledSection.getByTestId("scheduled-row-sched-rent");
+		const row = scheduledSection.getByTestId("scheduled-row-sched-sweep");
 		await expect.element(row).toBeVisible();
-		await expect.element(row).toMatchTextContent("Landlord");
+		await expect.element(row).toMatchTextContent("Transfer to Savings");
 		await expect.element(row).toMatchTextContent("Tax");
 		await expect.element(row).toMatchTextContent("-$1,500.00");
 
@@ -1649,10 +1655,10 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.element(row.getByRole("button", { name: "Skip" }))
 			.not.toBeInTheDocument();
 		await expect
-			.element(row.getByRole("button", { name: "Edit scheduled Landlord" }))
+			.element(row.getByRole("button", { name: "Edit scheduled Savings" }))
 			.not.toBeInTheDocument();
 		await expect
-			.element(row.getByRole("button", { name: "Delete scheduled Landlord" }))
+			.element(row.getByRole("button", { name: "Delete scheduled Savings" }))
 			.not.toBeInTheDocument();
 	});
 });

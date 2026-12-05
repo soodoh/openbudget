@@ -73,6 +73,25 @@ const accounts: AccountSummary[] = [
 	},
 ];
 
+const transferAccounts: AccountSummary[] = [
+	...accounts,
+	{ ...accounts[0], id: "acc-savings", name: "Savings", type: "savings" },
+	{
+		...accounts[0],
+		id: "acc-brokerage",
+		name: "Brokerage",
+		type: "other_asset",
+		onBudget: false,
+	},
+	{
+		...accounts[0],
+		id: "acc-closed",
+		name: "Closed Savings",
+		type: "savings",
+		closed: true,
+	},
+];
+
 const groups: GridGroup[] = [
 	{
 		id: "grp-1",
@@ -113,6 +132,8 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		id: "sched-active",
 		accountId: "acc-checking",
 		accountName: "Main Checking",
+		transferAccountId: null,
+		transferAccountName: null,
 		frequency: "twice_a_month",
 		intervalDays: null,
 		nextDate: "2026-04-01",
@@ -132,6 +153,8 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		id: "sched-reminder",
 		accountId: "acc-checking",
 		accountName: "Main Checking",
+		transferAccountId: null,
+		transferAccountName: null,
 		frequency: "every_3_months",
 		intervalDays: null,
 		nextDate: "2026-04-15",
@@ -151,6 +174,8 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		id: "sched-paused",
 		accountId: "acc-checking",
 		accountName: "Main Checking",
+		transferAccountId: null,
+		transferAccountName: null,
 		frequency: "monthly",
 		intervalDays: null,
 		nextDate: "2026-05-01",
@@ -170,6 +195,8 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		id: "sched-ended",
 		accountId: "acc-checking",
 		accountName: "Main Checking",
+		transferAccountId: null,
+		transferAccountName: null,
 		frequency: "once",
 		intervalDays: null,
 		nextDate: "2026-03-01",
@@ -198,10 +225,140 @@ beforeEach(() => {
 });
 
 describe("ScheduledSection", () => {
+	it.each(["zero_based", "forecast"] as const)(
+		"adapts the transfer selector, Payee and Category in %s",
+		async (budgetMode) => {
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={transferAccounts}
+					groups={groups}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page.getByRole("button", { name: "Add Scheduled" }).click();
+			await expect
+				.element(page.getByLabelText("Payee", { exact: true }))
+				.toBeVisible();
+			const transferAccount = page.getByLabelText("Transfer Account", {
+				exact: true,
+			});
+			await transferAccount.click();
+			await expect
+				.element(page.getByRole("option", { name: "Main Checking" }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByRole("option", { name: "Closed Savings" }))
+				.not.toBeInTheDocument();
+			await page.getByRole("option", { name: "Savings", exact: true }).click();
+			await expect
+				.element(page.getByLabelText("Payee", { exact: true }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByLabelText("Category", { exact: true }))
+				.not.toBeInTheDocument();
+			const submit = page.getByRole("button", { name: "Create Schedule" });
+			await page.getByLabelText("Outflow (USD)").fill("25");
+			await submit.click();
+			expect(createMutate).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					accountId: "acc-checking",
+					transferAccountId: "acc-savings",
+					payeeId: null,
+					categoryId: null,
+				}),
+				expect.anything(),
+			);
+			createMutate.mockClear();
+
+			await transferAccount.click();
+			await page
+				.getByRole("option", { name: "Brokerage", exact: true })
+				.click();
+			const category = page.getByLabelText("Category", { exact: true });
+			await expect.element(category).toBeVisible();
+			await expect
+				.element(page.getByLabelText("Payee", { exact: true }))
+				.not.toBeInTheDocument();
+			await submit.click();
+			if (budgetMode === "zero_based") {
+				expect(createMutate).not.toHaveBeenCalled();
+				await expect
+					.element(page.getByRole("alert"))
+					.toMatchTextContent(/select a category/i);
+				await category.click();
+				await page
+					.getByRole("option", { name: "Utilities", exact: true })
+					.click();
+				await submit.click();
+			}
+			expect(createMutate).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					transferAccountId: "acc-brokerage",
+					payeeId: null,
+					categoryId: budgetMode === "zero_based" ? "cat-util" : null,
+				}),
+				expect.anything(),
+			);
+		},
+	);
+
+	it("shows the destination in upcoming rows and blocks Enter Now for a closed destination", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [
+				{
+					...sampleSchedules[0],
+					id: "sched-transfer",
+					transferAccountId: "acc-closed",
+					transferAccountName: "Closed Savings",
+					payeeId: null,
+					payeeName: null,
+					categoryId: null,
+					categoryName: null,
+				},
+			],
+		});
+		await render(
+			<ScheduledSection
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={transferAccounts}
+				groups={groups}
+				currency="USD"
+				timezone="UTC"
+				accountId="acc-checking"
+			/>,
+		);
+		await page
+			.getByRole("button", { name: "Scheduled Transactions (1)" })
+			.click();
+		const row = page.getByTestId("scheduled-row-sched-transfer");
+		await expect
+			.element(row.getByText("Transfer to Closed Savings (Closed)"))
+			.toBeVisible();
+		await expect
+			.element(row.getByRole("button", { name: "Enter Now" }))
+			.toBeDisabled();
+		await expect
+			.element(row.getByText("Ready to Assign"))
+			.not.toBeInTheDocument();
+		await row
+			.getByRole("button", { name: /Edit scheduled.*Closed Savings/ })
+			.click();
+		await expect
+			.element(page.getByLabelText("Transfer Account", { exact: true }))
+			.toMatchTextContent("Closed Savings (Closed)");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+		expect(updateMutate).not.toHaveBeenCalled();
+	});
+
 	it("exposes all 14 frequencies, custom_days interval, Auto-post toggle with variable-bill helper copy, and status controls in the form", async () => {
 		await render(
 			<ScheduledSection
 				budgetId="budget-1"
+				budgetMode="zero_based"
 				accounts={accounts}
 				groups={groups}
 				currency="USD"
@@ -272,6 +429,7 @@ describe("ScheduledSection", () => {
 		await render(
 			<ScheduledSection
 				budgetId="budget-1"
+				budgetMode="zero_based"
 				accounts={accounts}
 				groups={groups}
 				currency="USD"
@@ -346,6 +504,7 @@ describe("ScheduledSection", () => {
 		await render(
 			<ScheduledSection
 				budgetId="budget-1"
+				budgetMode="zero_based"
 				accounts={accounts}
 				groups={groups}
 				currency="USD"

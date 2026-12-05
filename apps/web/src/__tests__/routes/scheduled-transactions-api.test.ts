@@ -149,6 +149,167 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		};
 	}
 
+	it.each(["zero_based", "forecast"] as const)(
+		"applies %s cross-boundary category rules to create and patch while Viewers may only read",
+		async (mode) => {
+			const targetBudgetId = new BudgetService(db).create(userId, {
+				name: "Transfers",
+				mode,
+			}).id;
+			const accounts = new AccountService(db);
+			const source = accounts.create(targetBudgetId, {
+				name: "Checking",
+				type: "checking",
+			});
+			const destination = accounts.create(targetBudgetId, {
+				name: "Brokerage",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const group = categories.createGroup(targetBudgetId, { name: "Saving" });
+			const category = categories.createCategory(targetBudgetId, group.id, {
+				name: "Investing",
+			});
+			const {
+				createHandler,
+				listHandler,
+				updateHandler,
+				postHandler,
+				setRole,
+			} = await loadHandlers("editor");
+			const params = { budgetId: targetBudgetId };
+			const request = (method: string, body?: unknown) =>
+				new Request("http://localhost/scheduled", {
+					method,
+					body: body === undefined ? undefined : JSON.stringify(body),
+				});
+			const transfer = {
+				accountId: source.id,
+				transferAccountId: destination.id,
+				frequency: "once",
+				nextDate: "2026-06-01",
+				amount: -5000,
+			};
+			const noCategory = await createHandler({
+				request: request("POST", transfer),
+				params,
+			} as never);
+			expect(noCategory.status).toBe(mode === "zero_based" ? 422 : 201);
+
+			const created = await createHandler({
+				request: request("POST", { ...transfer, categoryId: category.id }),
+				params,
+			} as never);
+			expect(created.status).toBe(201);
+			const schedule = (await created.json()) as ScheduledTransactionDto;
+			expect(schedule).toMatchObject({
+				transferAccountId: destination.id,
+				transferAccountName: "Brokerage",
+				categoryId: category.id,
+			});
+			const scheduleParams = { ...params, scheduleId: schedule.id };
+			const cleared = await updateHandler({
+				request: request("PATCH", { categoryId: null }),
+				params: scheduleParams,
+			} as never);
+			expect(cleared.status).toBe(mode === "zero_based" ? 422 : 200);
+
+			setRole("viewer");
+			const listed = await listHandler({
+				request: request("GET"),
+				params,
+			} as never);
+			expect(listed.status).toBe(200);
+			expect(await listed.json()).toContainEqual(
+				expect.objectContaining({
+					id: schedule.id,
+					transferAccountId: destination.id,
+					categoryId: mode === "zero_based" ? category.id : null,
+				}),
+			);
+			expect(
+				(
+					await createHandler({
+						request: request("POST", transfer),
+						params,
+					} as never)
+				).status,
+			).toBe(403);
+			expect(
+				(
+					await updateHandler({
+						request: request("PATCH", { transferAccountId: null }),
+						params: scheduleParams,
+					} as never)
+				).status,
+			).toBe(403);
+			expect(
+				(
+					await postHandler({
+						request: request("POST"),
+						params: scheduleParams,
+					} as never)
+				).status,
+			).toBe(403);
+		},
+	);
+
+	it("Enter Now returns 409 for a closed transfer destination and posts the reciprocal pair after it reopens", async () => {
+		const { createHandler, postHandler } = await loadHandlers("owner");
+		const created = await createHandler({
+			request: new Request("http://localhost/scheduled", {
+				method: "POST",
+				body: JSON.stringify({
+					accountId: checkingId,
+					transferAccountId: cashId,
+					frequency: "once",
+					nextDate: "2026-06-01",
+					amount: -5000,
+					categoryId: rentCategoryId,
+				}),
+			}),
+			params: { budgetId },
+		} as never);
+		expect(created.status).toBe(201);
+		const schedule = (await created.json()) as ScheduledTransactionDto;
+		expect(schedule.categoryId).toBeNull();
+		const enterNow = () =>
+			postHandler({
+				request: new Request("http://localhost/post", { method: "POST" }),
+				params: { budgetId, scheduleId: schedule.id },
+			} as never);
+		const accounts = new AccountService(db);
+		const ledger = new TransactionService(db);
+		accounts.update(budgetId, cashId, { closed: true });
+		expect((await enterNow()).status).toBe(409);
+		expect(ledger.list(budgetId).transactions).toEqual([]);
+
+		accounts.update(budgetId, cashId, { closed: false });
+		const posted = await enterNow();
+		expect(posted.status).toBe(200);
+		const { transactionId } = (await posted.json()) as {
+			transactionId: string;
+		};
+		const source = ledger.getById(budgetId, transactionId);
+		expect(source).toMatchObject({
+			accountId: checkingId,
+			amount: -5000,
+			cleared: false,
+		});
+		expect(
+			ledger.list(budgetId, { accountId: cashId }).transactions,
+		).toMatchObject([
+			{
+				id: source.transferTransactionId,
+				accountId: cashId,
+				amount: 5000,
+				cleared: true,
+				transferTransactionId: source.id,
+				scheduledTransactionId: schedule.id,
+			},
+		]);
+	});
+
 	it("supports expanded frequencies, autoPost, lifecycle states, anchor-day clamping, cash auto-clear, and ended transitions", async () => {
 		const {
 			listHandler,

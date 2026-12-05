@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
+import { AccountService } from "@/lib/services/account-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -47,6 +48,20 @@ describe("ScheduledTransactionService", () => {
 				},
 				{ id: "savings", budgetId: "budget", name: "Savings", type: "savings" },
 				{ id: "cash", budgetId: "budget", name: "Wallet Cash", type: "cash" },
+				{
+					id: "brokerage",
+					budgetId: "budget",
+					name: "Brokerage",
+					type: "other_asset",
+					onBudget: false,
+				},
+				{
+					id: "retirement",
+					budgetId: "budget",
+					name: "Retirement",
+					type: "other_asset",
+					onBudget: false,
+				},
 				{
 					id: "other-account",
 					budgetId: "other",
@@ -142,11 +157,68 @@ describe("ScheduledTransactionService", () => {
 		{ amount: 1.5 },
 		{ amount: Number.MAX_SAFE_INTEGER + 1 },
 		{ amount: "10" },
+		{ transferAccountId: 10 },
+		{ transferAccountId: "" },
 	])("rejects invalid schedule input %o", (patch) => {
 		expect(() =>
 			service.create("budget", { ...base, ...patch } as CreateScheduledInput),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.list("budget")).toEqual([]);
+	});
+
+	it("creates and updates same-side transfers only between distinct accounts in the Budget", () => {
+		const transfer = service.create("budget", {
+			...base,
+			transferAccountId: "savings",
+		});
+		expect(transfer).toMatchObject({
+			transferAccountId: "savings",
+			transferAccountName: "Savings",
+			categoryId: null,
+			payeeId: null,
+		});
+		expect(service.list("budget")).toEqual([transfer]);
+		for (const [transferAccountId, status] of [
+			["checking", 400],
+			["other-account", 404],
+		] as const) {
+			expect(() =>
+				service.create("budget", { ...base, transferAccountId }),
+			).toThrow(expect.objectContaining({ status }));
+			expect(() =>
+				service.update("budget", transfer.id, { transferAccountId }),
+			).toThrow(expect.objectContaining({ status }));
+		}
+		expect(() =>
+			service.update("budget", transfer.id, { accountId: "savings" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(service.list("budget")).toEqual([transfer]);
+		expect(
+			service.update("budget", transfer.id, { categoryId: "rent" }),
+		).toEqual(transfer);
+		expect(
+			service.update("budget", transfer.id, {
+				transferAccountId: null,
+				payeeId: "landlord",
+				categoryId: "rent",
+			}),
+		).toMatchObject({
+			transferAccountId: null,
+			transferAccountName: null,
+			payeeId: "landlord",
+			categoryId: "rent",
+		});
+	});
+
+	it("clears the destination without deleting the schedule when the destination account is deleted", () => {
+		const transfer = service.create("budget", {
+			...base,
+			transferAccountId: "savings",
+		});
+		new AccountService(db).delete("budget", "savings");
+		expect(service.list("budget")).toEqual([
+			{ ...transfer, transferAccountId: null, transferAccountName: null },
+		]);
 	});
 
 	it("validates the merged state when patching a schedule", () => {
@@ -234,6 +306,122 @@ describe("ScheduledTransactionService", () => {
 		});
 		expect(reanchored.anchorDay).toBe(15);
 	});
+
+	it.each([
+		{
+			mode: "zero_based",
+			from: "checking",
+			to: "cash",
+			categoryId: "rent",
+			sourceCategory: null,
+			destinationCategory: null,
+		},
+		{
+			mode: "zero_based",
+			from: "brokerage",
+			to: "retirement",
+			categoryId: "rent",
+			sourceCategory: null,
+			destinationCategory: null,
+		},
+		{
+			mode: "zero_based",
+			from: "brokerage",
+			to: "cash",
+			categoryId: "rent",
+			sourceCategory: null,
+			destinationCategory: "rent",
+		},
+		{
+			mode: "zero_based",
+			from: "cash",
+			to: "brokerage",
+			categoryId: "rent",
+			sourceCategory: "rent",
+			destinationCategory: null,
+		},
+		{
+			mode: "forecast",
+			from: "checking",
+			to: "brokerage",
+			categoryId: null,
+			sourceCategory: null,
+			destinationCategory: null,
+		},
+	] as const)(
+		"posts reciprocal entries for $from → $to in $mode",
+		({ mode, from, to, categoryId, sourceCategory, destinationCategory }) => {
+			db.update(schema.budget)
+				.set({ mode })
+				.where(eq(schema.budget.id, "budget"))
+				.run();
+			const tag = new TagService(db).create("budget", {
+				name: "Planned",
+				color: "teal",
+			});
+			const schedule = service.create("budget", {
+				...base,
+				accountId: from,
+				transferAccountId: to,
+				categoryId,
+				tagIds: [tag.id],
+				memo: "Sweep",
+			});
+			const posted = service.postOccurrence("budget", schedule.id);
+			expect(posted.nextDate).toBe("2024-02-29");
+			const ledger = new TransactionService(db);
+			const source = ledger.getById("budget", posted.transactionId);
+			expect(source).toMatchObject({
+				accountId: from,
+				amount: -1500,
+				cleared: from === "cash",
+				categoryId: sourceCategory,
+				payeeId: null,
+				date: "2024-01-31",
+				memo: "Sweep",
+				scheduledTransactionId: schedule.id,
+				transferTransactionId: expect.any(String),
+				tags: schedule.tags,
+			});
+			const counterpart = ledger.getById(
+				"budget",
+				source.transferTransactionId as string,
+			);
+			expect(counterpart).toMatchObject({
+				accountId: to,
+				amount: 1500,
+				cleared: to === "cash",
+				categoryId: destinationCategory,
+				payeeId: null,
+				date: "2024-01-31",
+				memo: "Sweep",
+				scheduledTransactionId: schedule.id,
+				transferTransactionId: source.id,
+				tags: schedule.tags,
+			});
+		},
+	);
+
+	it.each(["checking", "savings"])(
+		"rejects Enter Now when transfer account %s is closed without posting either leg",
+		(closedId) => {
+			const schedule = service.create("budget", {
+				...base,
+				transferAccountId: "savings",
+			});
+			db.update(schema.financialAccount)
+				.set({ closed: true })
+				.where(eq(schema.financialAccount.id, closedId))
+				.run();
+			expect(() => service.postOccurrence("budget", schedule.id)).toThrow(
+				expect.objectContaining({ status: 409 }),
+			);
+			expect(new TransactionService(db).list("budget").transactions).toEqual(
+				[],
+			);
+			expect(service.list("budget")).toEqual([schedule]);
+		},
+	);
 
 	it("auto-clears posted transactions on cash accounts and leaves non-cash accounts uncleared", () => {
 		const cashSchedule = service.create("budget", {
@@ -435,15 +623,23 @@ describe("ScheduledTransactionService", () => {
 		});
 	});
 
-	it("rolls back the inserted transaction if advancing the schedule fails", () => {
-		const scheduled = service.create("budget", base);
-		db.run(
-			sql`create trigger fail_schedule_update before update on scheduled_transaction begin select raise(abort, 'test failure'); end`,
-		);
-		expect(() => service.postOccurrence("budget", scheduled.id)).toThrow();
-		expect(service.list("budget")).toEqual([scheduled]);
-		expect(db.select().from(schema.transaction).all()).toEqual([]);
-	});
+	it.each([null, "savings"])(
+		"rolls back the ledger posting for destination %s if advancing the schedule fails",
+		(transferAccountId) => {
+			const scheduled = service.create("budget", {
+				...base,
+				transferAccountId,
+			});
+			db.run(
+				sql`create trigger fail_schedule_update before update on scheduled_transaction begin select raise(abort, 'test failure'); end`,
+			);
+			expect(() => service.postOccurrence("budget", scheduled.id)).toThrow();
+			expect(service.list("budget")).toEqual([scheduled]);
+			expect(new TransactionService(db).list("budget").transactions).toEqual(
+				[],
+			);
+		},
+	);
 
 	it("isolates schedule IDs and rejects cross-budget account, payee, and category references", () => {
 		const scheduled = service.create("budget", base);
