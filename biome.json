@@ -9,6 +9,7 @@
 		"includes": [
 			"**",
 			"!**/src/routeTree.gen.ts",
+			"!**/drizzle/meta",
 			"!!.changeset/*.md",
 			"!!.agents",
 			"!!.claude",

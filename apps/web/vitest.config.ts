@@ -51,6 +51,7 @@ export default defineConfig({
 				},
 				test: {
 					name: "browser",
+					api: { port: 0 },
 					include: ["src/__tests__/components/**/*.test.{ts,tsx}"],
 					setupFiles: ["./src/__tests__/browser-setup.ts"],
 					browser: {

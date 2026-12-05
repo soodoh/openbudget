@@ -20,11 +20,12 @@ bun run test:run # All unit and browser component tests
 bun run test     # Watch mode
 ```
 
-From `apps/web`, select a Vitest project:
+From `apps/web`, select a Vitest project or run targeted test files (Turbo at the repo root does not forward positional test file paths to Vitest):
 
 ```sh
 bun run test:run --project unit
 bun run test:run --project browser
+bun --bun vitest run src/__tests__/lib/budget-service.test.ts
 bun run test --project browser --browser.headless=false
 ```
 

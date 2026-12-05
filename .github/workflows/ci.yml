@@ -60,6 +60,9 @@ jobs:
       - name: Run lint
         run: bunx turbo run lint --filter=web
 
+      - name: Check Drizzle migrations
+        run: bunx turbo run db:check --filter=web
+
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest

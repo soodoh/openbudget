@@ -15,6 +15,7 @@
 		},
 		"lint": {},
 		"lint:fix": {},
+		"db:check": {},
 		"test": {},
 		"test:run": {},
 		"test:smoke": {

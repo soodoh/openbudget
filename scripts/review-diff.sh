@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE="${1:-main}"
+git rev-parse --verify "$BASE" >/dev/null
+
+OUT_DIR="$(mktemp -d /tmp/code-review.XXXXXX)"
+
+EXCLUDES=(
+	':(exclude)bun.lock'
+	':(exclude)**/drizzle/meta/**'
+	':(exclude)**/src/routeTree.gen.ts'
+)
+
+git diff --stat "${BASE}...HEAD" > "${OUT_DIR}/stat.txt"
+
+git diff "${BASE}...HEAD" -- . \
+	"${EXCLUDES[@]}" \
+	':(exclude)**/__tests__/**' \
+	':(exclude)**/*.test.ts' \
+	':(exclude)**/*.test.tsx' \
+	> "${OUT_DIR}/prod.diff"
+
+git diff "${BASE}...HEAD" -- \
+	'**/__tests__/**' \
+	'**/*.test.ts' \
+	'**/*.test.tsx' \
+	"${EXCLUDES[@]}" \
+	> "${OUT_DIR}/tests.diff"
+
+echo "OUT_DIR=${OUT_DIR}"
+echo "EXCLUDED=bun.lock, **/drizzle/meta/**, **/src/routeTree.gen.ts"
+echo "PROD_LINES=$(wc -l < "${OUT_DIR}/prod.diff" | tr -d ' ')"
+echo "TEST_LINES=$(wc -l < "${OUT_DIR}/tests.diff" | tr -d ' ')"
