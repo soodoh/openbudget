@@ -21,8 +21,13 @@ export const Route = createFileRoute(
 						{ error: "Invalid apply request" },
 						{ status: 400 },
 					);
-				service.apply(params.budgetId, body.month, body.changes);
-				return Response.json({ ok: true });
+				try {
+					service.apply(params.budgetId, body.month, body.changes);
+					return Response.json({ ok: true });
+				} catch (error) {
+					if (error instanceof Response) return error;
+					throw error;
+				}
 			},
 		},
 	},

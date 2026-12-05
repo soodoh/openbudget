@@ -28,14 +28,19 @@ export const Route = createFileRoute(
 						{ error: "Invalid preview request" },
 						{ status: 400 },
 					);
-				return Response.json(
-					service.preview(
-						params.budgetId,
-						body.month,
-						body.strategy,
-						body.categoryIds,
-					),
-				);
+				try {
+					return Response.json(
+						service.preview(
+							params.budgetId,
+							body.month,
+							body.strategy,
+							body.categoryIds,
+						),
+					);
+				} catch (error) {
+					if (error instanceof Response) return error;
+					throw error;
+				}
 			},
 		},
 	},

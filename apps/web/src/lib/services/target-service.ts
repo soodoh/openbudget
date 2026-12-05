@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
-import { category, categoryGroup, target } from "../../db/schema";
+import { budget, category, categoryGroup, target } from "../../db/schema";
 import { isValidDay, isValidMinor, type TargetType } from "../contracts/common";
 import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
@@ -41,6 +41,7 @@ export class TargetService {
 		categoryId: string,
 		input: UpsertTargetInput,
 	): TargetDto {
+		this.requireZeroBasedMode(budgetId);
 		this.verifyCategory(budgetId, categoryId);
 		if (
 			!input ||
@@ -70,8 +71,26 @@ export class TargetService {
 	}
 
 	delete(budgetId: string, categoryId: string): void {
+		this.requireZeroBasedMode(budgetId);
 		this.verifyCategory(budgetId, categoryId);
 		this.db.delete(target).where(eq(target.categoryId, categoryId)).run();
+	}
+
+	private requireZeroBasedMode(budgetId: string): void {
+		const row = this.db
+			.select({ mode: budget.mode })
+			.from(budget)
+			.where(eq(budget.id, budgetId))
+			.get();
+		if (!row) {
+			throw Response.json({ error: "Budget not found" }, { status: 404 });
+		}
+		if (row.mode !== "zero_based") {
+			throw Response.json(
+				{ error: "Targets are only available in Zero-Based Mode" },
+				{ status: 422 },
+			);
+		}
 	}
 
 	private verifyCategory(budgetId: string, categoryId: string): void {

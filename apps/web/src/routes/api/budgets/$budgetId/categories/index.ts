@@ -11,6 +11,7 @@ const categoryService = new CategoryService(db);
 const inputSchema = z.object({
 	groupId: z.string().min(1),
 	name: z.string().trim().min(1),
+	linkedAccountId: z.string().min(1).nullable().optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId/categories/")({
@@ -31,7 +32,10 @@ export const Route = createFileRoute("/api/budgets/$budgetId/categories/")({
 						categoryService.createCategory(
 							params.budgetId,
 							input.data.groupId,
-							{ name: input.data.name },
+							{
+								name: input.data.name,
+								linkedAccountId: input.data.linkedAccountId,
+							},
 						),
 						{ status: 201 },
 					);

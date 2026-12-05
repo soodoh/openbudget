@@ -351,4 +351,129 @@ describe("AccountService", () => {
 				.get(),
 		).toBeUndefined();
 	});
+
+	it("auto-creates linked Credit Card Payment Categories under a cc_payment group in Zero-Based Mode and reuses renamed cc_payment groups", () => {
+		const first = service.create("budget", {
+			name: "Sapphire",
+			type: "credit_card",
+		});
+		const groups = db
+			.select()
+			.from(categoryGroup)
+			.where(eq(categoryGroup.budgetId, "budget"))
+			.all();
+		expect(groups).toMatchObject([
+			{
+				budgetId: "budget",
+				name: "Credit Card Payments",
+				kind: "cc_payment",
+			},
+		]);
+		expect(first.linkedCategoryId).toEqual(expect.any(String));
+
+		db.update(categoryGroup)
+			.set({ name: "Cards" })
+			.where(eq(categoryGroup.id, groups[0].id))
+			.run();
+
+		const checking = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+		});
+		const reclassified = service.update("budget", checking.id, {
+			name: "Amex",
+			type: "credit_card",
+			onBudget: true,
+		});
+		expect(reclassified.linkedCategoryId).toEqual(expect.any(String));
+		const afterGroups = db
+			.select()
+			.from(categoryGroup)
+			.where(eq(categoryGroup.budgetId, "budget"))
+			.all();
+		expect(afterGroups).toHaveLength(1);
+		expect(afterGroups[0]).toMatchObject({
+			id: groups[0].id,
+			name: "Cards",
+			kind: "cc_payment",
+		});
+		expect(
+			db
+				.select()
+				.from(category)
+				.where(eq(category.groupId, groups[0].id))
+				.all(),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: first.linkedCategoryId,
+					linkedAccountId: first.id,
+				}),
+				expect.objectContaining({
+					id: reclassified.linkedCategoryId,
+					linkedAccountId: reclassified.id,
+				}),
+			]),
+		);
+	});
+
+	it("creates no Credit Card Payment Category or cc_payment group in Forecast Mode on creation or reclassification", () => {
+		db.insert(budget)
+			.values({
+				id: "forecast",
+				name: "Forecast Budget",
+				mode: "forecast",
+				createdBy: "owner",
+			})
+			.run();
+
+		const card = service.create("forecast", {
+			name: "Forecast Visa",
+			type: "credit_card",
+			openingBalance: -25000,
+		});
+		expect(card).toMatchObject({
+			type: "credit_card",
+			onBudget: true,
+			linkedCategoryId: null,
+		});
+
+		const checking = service.create("forecast", {
+			name: "Checking",
+			type: "checking",
+		});
+		const reclassifiedFromChecking = service.update("forecast", checking.id, {
+			name: "Forecast Amex",
+			type: "credit_card",
+			onBudget: true,
+		});
+		expect(reclassifiedFromChecking).toMatchObject({
+			type: "credit_card",
+			onBudget: true,
+			linkedCategoryId: null,
+		});
+
+		const offBudgetCard = service.create("forecast", {
+			name: "Off-Budget Card",
+			type: "credit_card",
+			onBudget: false,
+		});
+		const movedOnBudget = service.update("forecast", offBudgetCard.id, {
+			onBudget: true,
+		});
+		expect(movedOnBudget).toMatchObject({
+			type: "credit_card",
+			onBudget: true,
+			linkedCategoryId: null,
+		});
+
+		expect(
+			db
+				.select()
+				.from(categoryGroup)
+				.where(eq(categoryGroup.budgetId, "forecast"))
+				.all(),
+		).toEqual([]);
+		expect(db.select().from(category).all()).toEqual([]);
+	});
 });
