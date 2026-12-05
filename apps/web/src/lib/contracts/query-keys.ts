@@ -13,6 +13,7 @@ export const queryKeys = {
 		[...budgetGrids(budgetId), month] as const,
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
 	payees: (budgetId: string) => ["payees", budgetId] as const,
+	tags: (budgetId: string) => ["tags", budgetId] as const,
 	transactions,
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
@@ -38,6 +39,7 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.budgetGrids(budgetId),
 		queryKeys.accounts(budgetId),
 		queryKeys.payees(budgetId),
+		queryKeys.tags(budgetId),
 		queryKeys.transactions(budgetId),
 		queryKeys.targets(budgetId),
 		queryKeys.scheduledTransactions(budgetId),

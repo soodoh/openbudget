@@ -28,6 +28,29 @@ export type FlagColor =
 	| "green"
 	| "blue"
 	| "purple";
+export const TAG_COLORS = [
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"teal",
+	"blue",
+	"purple",
+	"pink",
+	"slate",
+] as const;
+export type TagColor = (typeof TAG_COLORS)[number];
+export const TAG_COLOR_LABELS: Record<TagColor, string> = {
+	red: "Red",
+	orange: "Orange",
+	yellow: "Yellow",
+	green: "Green",
+	teal: "Teal",
+	blue: "Blue",
+	purple: "Purple",
+	pink: "Pink",
+	slate: "Slate",
+};
 export type ScheduleFrequency =
 	| "once"
 	| "daily"
@@ -113,6 +136,13 @@ export function isValidCategoryGroupKind(
 	return (
 		typeof value === "string" &&
 		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidTagColor(value: unknown): value is TagColor {
+	return (
+		typeof value === "string" &&
+		(TAG_COLORS as readonly string[]).includes(value)
 	);
 }
 

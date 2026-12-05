@@ -1,5 +1,21 @@
 import type { BudgetTemplateId } from "./contracts/budget";
-import type { BudgetMode, CategoryGroupKind } from "./contracts/common";
+import type {
+	BudgetMode,
+	CategoryGroupKind,
+	TagColor,
+} from "./contracts/common";
+
+export interface StarterTagDefinition {
+	readonly name: string;
+	readonly color: TagColor;
+}
+
+export const STARTER_TAGS: readonly StarterTagDefinition[] = [
+	{ name: "Tax", color: "purple" },
+	{ name: "Reimburse", color: "blue" },
+	{ name: "Business", color: "teal" },
+	{ name: "Needs Follow-Up", color: "orange" },
+];
 
 export interface BudgetTemplateGroup {
 	readonly name: string;
