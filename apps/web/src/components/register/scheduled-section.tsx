@@ -3,9 +3,12 @@ import {
 	ChevronDown,
 	ChevronRight,
 	FastForward,
+	Pause,
 	Pencil,
 	Play,
 	Plus,
+	RotateCcw,
+	Square,
 	Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -39,7 +42,14 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { ScheduleFrequency } from "@/lib/contracts/common";
+import {
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_FREQUENCY_LABELS,
+	SCHEDULE_STATUS_LABELS,
+	SCHEDULE_STATUSES,
+	type ScheduleFrequency,
+	type ScheduleStatus,
+} from "@/lib/contracts/common";
 import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
@@ -53,13 +63,9 @@ import {
 	useUpdateScheduledTransaction,
 } from "@/lib/hooks/use-scheduled-transactions";
 import { evaluateMinorExpression } from "@/lib/math-expression";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { cn } from "@/lib/utils";
-import {
-	FREQUENCY_LABELS,
-	findCategoryName,
-	getTodayDay,
-	SCHEDULE_FREQUENCIES,
-} from "./register-constants";
+import { findCategoryName } from "./register-constants";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
@@ -70,6 +76,7 @@ interface ScheduledSectionProps {
 	groups: GridGroup[];
 	tags?: TagSummary[];
 	currency: string;
+	timezone: string;
 	accountId?: string;
 	readOnly?: boolean;
 }
@@ -80,6 +87,7 @@ export function ScheduledSection({
 	groups,
 	tags = [],
 	currency,
+	timezone,
 	accountId,
 	readOnly = false,
 }: ScheduledSectionProps) {
@@ -92,6 +100,7 @@ export function ScheduledSection({
 	const { data: allScheduled = [] } = useScheduledTransactions(budgetId);
 	const postOccurrence = usePostScheduledOccurrence(budgetId);
 	const skipOccurrence = useSkipScheduledOccurrence(budgetId);
+	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 	const deleteSchedule = useDeleteScheduledTransaction(budgetId);
 
 	const accountById = useMemo(
@@ -155,6 +164,22 @@ export function ScheduledSection({
 		});
 	}
 
+	function handleStatusChange(scheduleId: string, status: ScheduleStatus) {
+		if (readOnly) return;
+		setActionError(null);
+		updateSchedule.mutate(
+			{ scheduleId, status },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to update scheduled transaction status",
+					),
+			},
+		);
+	}
+
 	function handleDelete(scheduleId: string) {
 		if (readOnly) return;
 		setActionError(null);
@@ -171,6 +196,7 @@ export function ScheduledSection({
 	const isBusy =
 		postOccurrence.isPending ||
 		skipOccurrence.isPending ||
+		updateSchedule.isPending ||
 		deleteSchedule.isPending;
 
 	return (
@@ -232,10 +258,14 @@ export function ScheduledSection({
 									const itemAccountClosed = Boolean(
 										accountById.get(item.accountId)?.closed,
 									);
+									const isActive = item.status === "active";
 									return (
 										<div
 											key={item.id}
-											className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+											className={cn(
+												"flex flex-wrap items-center justify-between gap-2 py-2 text-sm",
+												!isActive && "opacity-75",
+											)}
 											data-testid={`scheduled-row-${item.id}`}
 										>
 											<div className="flex flex-wrap items-center gap-2">
@@ -245,8 +275,20 @@ export function ScheduledSection({
 												<Badge variant="secondary">
 													{item.frequency === "custom_days" && item.intervalDays
 														? `Every ${item.intervalDays}d`
-														: FREQUENCY_LABELS[item.frequency]}
+														: SCHEDULE_FREQUENCY_LABELS[item.frequency]}
 												</Badge>
+												<Badge variant={item.autoPost ? "default" : "outline"}>
+													{item.autoPost ? "Auto-post" : "Reminder only"}
+												</Badge>
+												{!isActive && (
+													<Badge
+														variant={
+															item.status === "paused" ? "secondary" : "outline"
+														}
+													>
+														{SCHEDULE_STATUS_LABELS[item.status]}
+													</Badge>
+												)}
 												{!accountId && (
 													<Badge variant="outline">
 														{item.accountName}
@@ -267,7 +309,7 @@ export function ScheduledSection({
 												<TagPillList tags={item.tags} size="xs" />
 											</div>
 
-											<div className="flex items-center gap-2">
+											<div className="flex flex-wrap items-center gap-1.5">
 												<span
 													className={cn(
 														"font-mono text-sm font-medium",
@@ -281,31 +323,101 @@ export function ScheduledSection({
 
 												{!readOnly && (
 													<>
-														<Button
-															type="button"
-															variant="outline"
-															size="xs"
-															disabled={isBusy || itemAccountClosed}
-															title={
-																itemAccountClosed
-																	? "Cannot enter occurrence for a closed account"
-																	: undefined
-															}
-															onClick={() => handleEnterNow(item.id)}
-														>
-															<Play className="size-3" />
-															Enter Now
-														</Button>
-														<Button
-															type="button"
-															variant="ghost"
-															size="xs"
-															disabled={isBusy}
-															onClick={() => handleSkip(item.id)}
-														>
-															<FastForward className="size-3" />
-															Skip
-														</Button>
+														{isActive && (
+															<>
+																<Button
+																	type="button"
+																	variant="outline"
+																	size="xs"
+																	disabled={isBusy || itemAccountClosed}
+																	title={
+																		itemAccountClosed
+																			? "Cannot enter occurrence for a closed account"
+																			: undefined
+																	}
+																	onClick={() => handleEnterNow(item.id)}
+																>
+																	<Play className="size-3" />
+																	Enter Now
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() => handleSkip(item.id)}
+																>
+																	<FastForward className="size-3" />
+																	Skip
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() =>
+																		handleStatusChange(item.id, "paused")
+																	}
+																>
+																	<Pause className="size-3" />
+																	Pause
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() =>
+																		handleStatusChange(item.id, "ended")
+																	}
+																>
+																	<Square className="size-3" />
+																	End
+																</Button>
+															</>
+														)}
+														{item.status === "paused" && (
+															<>
+																<Button
+																	type="button"
+																	variant="outline"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() =>
+																		handleStatusChange(item.id, "active")
+																	}
+																>
+																	<RotateCcw className="size-3" />
+																	Resume
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() =>
+																		handleStatusChange(item.id, "ended")
+																	}
+																>
+																	<Square className="size-3" />
+																	End
+																</Button>
+															</>
+														)}
+														{item.status === "ended" && (
+															<Button
+																type="button"
+																variant="outline"
+																size="xs"
+																disabled={isBusy}
+																onClick={() =>
+																	handleStatusChange(item.id, "active")
+																}
+															>
+																<RotateCcw className="size-3" />
+																Resume
+															</Button>
+														)}
 														<Button
 															type="button"
 															variant="ghost"
@@ -345,6 +457,7 @@ export function ScheduledSection({
 					groups={groups}
 					tags={tags}
 					currency={currency}
+					timezone={timezone}
 					defaultAccountId={accountId}
 					schedule={editingSchedule}
 					open={dialogOpen}
@@ -361,6 +474,7 @@ interface ScheduledFormDialogProps {
 	groups: GridGroup[];
 	tags: TagSummary[];
 	currency: string;
+	timezone: string;
 	defaultAccountId?: string;
 	schedule: ScheduledTransactionDto | null;
 	open: boolean;
@@ -373,6 +487,7 @@ function ScheduledFormDialog({
 	groups,
 	tags,
 	currency,
+	timezone,
 	defaultAccountId,
 	schedule,
 	open,
@@ -389,8 +504,10 @@ function ScheduledFormDialog({
 	const [selectedAccountId, setSelectedAccountId] = useState("");
 	const [frequency, setFrequency] = useState<ScheduleFrequency>("monthly");
 	const [intervalDays, setIntervalDays] = useState("14");
-	const [nextDate, setNextDate] = useState(getTodayDay);
+	const [nextDate, setNextDate] = useState("");
 	const [endDate, setEndDate] = useState("");
+	const [autoPost, setAutoPost] = useState(true);
+	const [status, setStatus] = useState<ScheduleStatus>("active");
 	const [payeeId, setPayeeId] = useState<string | null>(null);
 	const [categoryId, setCategoryId] = useState<string | null>(null);
 	const [memo, setMemo] = useState("");
@@ -417,6 +534,8 @@ function ScheduledFormDialog({
 			);
 			setNextDate(schedule.nextDate);
 			setEndDate(schedule.endDate ?? "");
+			setAutoPost(schedule.autoPost);
+			setStatus(schedule.status);
 			setPayeeId(schedule.payeeId);
 			setCategoryId(schedule.categoryId);
 			setMemo(schedule.memo ?? "");
@@ -439,8 +558,10 @@ function ScheduledFormDialog({
 			);
 			setFrequency("monthly");
 			setIntervalDays("14");
-			setNextDate(getTodayDay());
+			setNextDate(getTodayInTimezone(timezone));
 			setEndDate("");
+			setAutoPost(true);
+			setStatus("active");
 			setPayeeId(null);
 			setCategoryId(null);
 			setMemo("");
@@ -448,7 +569,7 @@ function ScheduledFormDialog({
 			setOutflow("");
 			setInflow("");
 		}
-	}, [open, schedule, defaultAccountId, openAccounts, currency]);
+	}, [open, schedule, defaultAccountId, openAccounts, currency, timezone]);
 
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
@@ -497,6 +618,8 @@ function ScheduledFormDialog({
 			intervalDays: parsedInterval,
 			nextDate,
 			endDate: endDate || null,
+			autoPost,
+			status,
 			amount,
 			payeeId,
 			categoryId,
@@ -597,12 +720,14 @@ function ScheduledFormDialog({
 								}}
 							>
 								<SelectTrigger id="sched-frequency" className="w-full">
-									<SelectValue>{FREQUENCY_LABELS[frequency]}</SelectValue>
+									<SelectValue>
+										{SCHEDULE_FREQUENCY_LABELS[frequency]}
+									</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
 									{SCHEDULE_FREQUENCIES.map((freq) => (
 										<SelectItem key={freq} value={freq}>
-											{FREQUENCY_LABELS[freq]}
+											{SCHEDULE_FREQUENCY_LABELS[freq]}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -644,6 +769,48 @@ function ScheduledFormDialog({
 								value={endDate}
 								onChange={(e) => setEndDate(e.target.value)}
 							/>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div className="space-y-1">
+							<Label htmlFor="sched-status">Status</Label>
+							<Select
+								value={status}
+								onValueChange={(val) => {
+									if (val) setStatus(val as ScheduleStatus);
+								}}
+							>
+								<SelectTrigger id="sched-status" className="w-full">
+									<SelectValue>{SCHEDULE_STATUS_LABELS[status]}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									{SCHEDULE_STATUSES.map((s) => (
+										<SelectItem key={s} value={s}>
+											{SCHEDULE_STATUS_LABELS[s]}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+
+						<div className="flex flex-col justify-center gap-1 rounded-md border px-3 py-2">
+							<div className="flex items-center gap-2">
+								<input
+									id="sched-auto-post"
+									type="checkbox"
+									checked={autoPost}
+									onChange={(e) => setAutoPost(e.target.checked)}
+									className="size-4 rounded border-input accent-primary"
+								/>
+								<Label htmlFor="sched-auto-post" className="cursor-pointer">
+									Auto-post on due date
+								</Label>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Turn off for variable bills (like utilities) to keep this
+								schedule as a reminder only.
+							</p>
 						</div>
 					</div>
 

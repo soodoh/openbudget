@@ -603,7 +603,12 @@ export class BudgetService {
 					financialAccount,
 					eq(scheduledTransaction.accountId, financialAccount.id),
 				)
-				.where(eq(financialAccount.budgetId, sourceBudgetId))
+				.where(
+					and(
+						eq(financialAccount.budgetId, sourceBudgetId),
+						eq(scheduledTransaction.status, "active"),
+					),
+				)
 				.all();
 			for (const { schedule } of schedules) {
 				const targetAccountId = accountIds.get(schedule.accountId);
@@ -624,6 +629,9 @@ export class BudgetService {
 						intervalDays: schedule.intervalDays,
 						nextDate: schedule.nextDate,
 						endDate: schedule.endDate,
+						anchorDay: schedule.anchorDay,
+						autoPost: schedule.autoPost,
+						status: "active",
 						amount: schedule.amount,
 						payeeId: schedule.payeeId
 							? (payeeIds.get(schedule.payeeId) ?? null)

@@ -579,6 +579,9 @@ describe("BudgetService", () => {
 					frequency: "monthly",
 					nextDate: "2026-05-01",
 					endDate: "2026-12-01",
+					anchorDay: 31,
+					autoPost: true,
+					status: "active",
 					amount: -180000,
 					payeeId: "zb-landlord",
 					categoryId: "zb-rent",
@@ -591,10 +594,39 @@ describe("BudgetService", () => {
 					intervalDays: 14,
 					nextDate: "2026-04-15",
 					endDate: null,
+					anchorDay: 15,
+					autoPost: false,
+					status: "active",
 					amount: -2500,
 					payeeId: "zb-coffee",
 					categoryId: null,
 					memo: "Beans",
+				},
+				{
+					id: "zb-sched-paused",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: null,
+					autoPost: true,
+					status: "paused",
+					amount: -4000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Paused schedule",
+				},
+				{
+					id: "zb-sched-status-ended",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: null,
+					autoPost: true,
+					status: "ended",
+					amount: -3000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Explicitly ended schedule",
 				},
 				{
 					id: "zb-sched-ended",
@@ -731,6 +763,9 @@ describe("BudgetService", () => {
 					frequency: "monthly",
 					nextDate: "2026-05-01",
 					endDate: "2026-12-01",
+					anchorDay: 31,
+					autoPost: true,
+					status: "active",
 					amount: -180000,
 					payeeId: payeesByName.Landlord.id,
 					categoryId: rent.id,
@@ -742,6 +777,9 @@ describe("BudgetService", () => {
 					intervalDays: 14,
 					nextDate: "2026-04-15",
 					endDate: null,
+					anchorDay: 15,
+					autoPost: false,
+					status: "active",
 					amount: -2500,
 					payeeId: payeesByName["Coffee Shop"].id,
 					categoryId: null,
@@ -800,7 +838,7 @@ describe("BudgetService", () => {
 				)
 				.where(eq(schema.financialAccount.budgetId, original.id))
 				.all(),
-		).toHaveLength(4);
+		).toHaveLength(6);
 	});
 
 	it("zero_based → zero_based freshStart drops closed credit card payment categories and targets and omits empty cc_payment groups", () => {

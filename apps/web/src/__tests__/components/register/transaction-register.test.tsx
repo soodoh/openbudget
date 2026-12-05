@@ -134,6 +134,7 @@ const mockTransactions: TransactionDto[] = [
 		reviewNote: null,
 		isHidden: false,
 		transferTransactionId: null,
+		scheduledTransactionId: null,
 		importId: null,
 		entryKind: "normal",
 		tags: [
@@ -165,6 +166,7 @@ const mockTransactions: TransactionDto[] = [
 		reviewNote: "Confirm split with partner",
 		isHidden: false,
 		transferTransactionId: null,
+		scheduledTransactionId: null,
 		importId: null,
 		entryKind: "normal",
 		tags: [{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false }],
@@ -704,6 +706,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -10000,
 				payeeId: null,
 				payeeName: "Rent",
@@ -720,6 +725,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -2500,
 				payeeId: null,
 				payeeName: "Old Gym",
@@ -1542,6 +1550,38 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.not.toBeInTheDocument();
 	});
 
+	it("waits for budget settings before defaulting a new schedule to the budget’s calendar day", async () => {
+		useBudgetsMock.mockReturnValue({ isLoading: true });
+		const { queryClient, renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		const screen = await renderResult;
+		await expect
+			.element(page.getByRole("button", { name: "Add Scheduled" }))
+			.not.toBeInTheDocument();
+
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...zeroBasedBudget, timezone: "America/New_York" }],
+			isLoading: false,
+		});
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-03-09T03:59:59Z"));
+		try {
+			await screen.rerender(
+				<QueryClientProvider client={queryClient}>
+					<TransactionRegister budgetId="budget-1" accountId="acc-checking" />
+				</QueryClientProvider>,
+			);
+			await page.getByRole("button", { name: "Add Scheduled" }).click();
+			await expect
+				.element(page.getByLabelText("Next Date"))
+				.toHaveValue("2026-03-08");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("renders Scheduled Transactions strictly read-only for Viewer", async () => {
 		const mockSchedules: ScheduledTransactionDto[] = [
 			{
@@ -1552,6 +1592,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -150000,
 				payeeId: "p-landlord",
 				payeeName: "Landlord",

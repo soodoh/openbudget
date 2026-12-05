@@ -35,7 +35,6 @@ import {
 	isValidMonth,
 	lastDayOfMonth,
 	type Month,
-	type ScheduleFrequency,
 } from "../contracts/common";
 import type {
 	AutoAssignPreview,
@@ -393,6 +392,7 @@ function readGrid(
 				eq(financialAccount.budgetId, budgetId),
 				eq(financialAccount.onBudget, true),
 				eq(financialAccount.closed, false),
+				eq(scheduledTransaction.status, "active"),
 				lte(scheduledTransaction.nextDate, lastDayOfMonth(month)),
 			),
 		)
@@ -400,10 +400,7 @@ function readGrid(
 	const upcoming = new Map<string, { count: number; outflow: number }>();
 	for (const { row } of schedules) {
 		if (row.categoryId === null) continue;
-		const count = expandOccurrencesInMonth(
-			{ ...row, frequency: row.frequency as ScheduleFrequency },
-			month,
-		).length;
+		const count = expandOccurrencesInMonth(row, month).length;
 		const totals = upcoming.get(row.categoryId) ?? { count: 0, outflow: 0 };
 		totals.count += count;
 		totals.outflow += count * Math.max(0, -row.amount);

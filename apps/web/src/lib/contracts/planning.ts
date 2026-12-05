@@ -5,6 +5,7 @@ import type {
 	Minor,
 	Month,
 	ScheduleFrequency,
+	ScheduleStatus,
 } from "./common";
 import type { TagReference } from "./ledger";
 
@@ -44,6 +45,9 @@ export interface ScheduledTransactionDto {
 	intervalDays: number | null;
 	nextDate: Day;
 	endDate: Day | null;
+	anchorDay: number;
+	autoPost: boolean;
+	status: ScheduleStatus;
 	amount: Minor;
 	payeeId: string | null;
 	payeeName: string | null;
@@ -59,6 +63,8 @@ export interface CreateScheduledInput {
 	intervalDays?: number | null;
 	nextDate: Day;
 	endDate?: Day | null;
+	autoPost?: boolean;
+	status?: ScheduleStatus;
 	amount: Minor;
 	payeeId?: string | null;
 	categoryId?: string | null;

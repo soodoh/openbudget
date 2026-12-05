@@ -155,6 +155,7 @@ export interface TransactionDto {
 	reviewNote: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
+	scheduledTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
 	tags: TagReference[];

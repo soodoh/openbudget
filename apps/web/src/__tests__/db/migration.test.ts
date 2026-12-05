@@ -1171,3 +1171,91 @@ describe("0009 transaction tags and flag_color retirement migration", () => {
 		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
 });
+
+describe("0010 scheduled transaction lifecycle migration", () => {
+	it("backfills scheduled_transaction lifecycle defaults and anchor_day and enforces transaction.scheduled_transaction_id on delete set null", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 9);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO scheduled_transaction (id, account_id, frequency, next_date, amount, memo) VALUES
+				('sched_jan31', 'checking', 'monthly', '2026-01-31', -1500, 'Rent'),
+				('sched_feb05', 'checking', 'weekly', '2026-02-05', -250, 'Coffee');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+		// Idempotent re-run
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expect(
+			sqlite
+				.query(
+					"SELECT id, anchor_day, auto_post, status FROM scheduled_transaction ORDER BY id",
+				)
+				.all(),
+		).toEqual([
+			{
+				id: "sched_feb05",
+				anchor_day: 5,
+				auto_post: 1,
+				status: "active",
+			},
+			{
+				id: "sched_jan31",
+				anchor_day: 31,
+				auto_post: 1,
+				status: "active",
+			},
+		]);
+
+		// Existing transactions default scheduled_transaction_id to NULL
+		expect(
+			sqlite
+				.query(
+					`SELECT id, scheduled_transaction_id FROM "transaction" WHERE id = 't1'`,
+				)
+				.get(),
+		).toEqual({ id: "t1", scheduled_transaction_id: null });
+
+		// Valid FK link works, invalid FK link fails
+		sqlite.run(
+			`UPDATE "transaction" SET scheduled_transaction_id = 'sched_jan31' WHERE id = 't1'`,
+		);
+		expect(() =>
+			sqlite.run(
+				`UPDATE "transaction" SET scheduled_transaction_id = 'missing_sched' WHERE id = 't1'`,
+			),
+		).toThrow("FOREIGN KEY constraint failed");
+
+		// NOT NULL constraints on auto_post and status
+		expect(() =>
+			sqlite.run(
+				`UPDATE scheduled_transaction SET auto_post = NULL WHERE id = 'sched_jan31'`,
+			),
+		).toThrow("NOT NULL constraint failed: scheduled_transaction.auto_post");
+		expect(() =>
+			sqlite.run(
+				`UPDATE scheduled_transaction SET status = NULL WHERE id = 'sched_jan31'`,
+			),
+		).toThrow("NOT NULL constraint failed: scheduled_transaction.status");
+
+		// Deleting the schedule sets transaction.scheduled_transaction_id to NULL without deleting the transaction
+		sqlite.run("DELETE FROM scheduled_transaction WHERE id = 'sched_jan31'");
+		expect(
+			sqlite
+				.query(
+					`SELECT id, amount, scheduled_transaction_id FROM "transaction" WHERE id = 't1'`,
+				)
+				.get(),
+		).toEqual({
+			id: "t1",
+			amount: -500,
+			scheduled_transaction_id: null,
+		});
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});

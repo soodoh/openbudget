@@ -29,7 +29,6 @@ import {
 	lastDayOfMonth,
 	type Month,
 	monthRange,
-	type ScheduleFrequency,
 } from "../contracts/common";
 import { generateId } from "../id";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
@@ -221,6 +220,7 @@ function readScheduledPlans(db: Db, budgetId: string, month: Month) {
 			and(
 				eq(financialAccount.budgetId, budgetId),
 				eq(financialAccount.onBudget, true),
+				eq(scheduledTransaction.status, "active"),
 				isNotNull(scheduledTransaction.categoryId),
 				lt(scheduledTransaction.amount, 0),
 				lte(scheduledTransaction.nextDate, lastDayOfMonth(month)),
@@ -233,10 +233,7 @@ function readScheduledPlans(db: Db, budgetId: string, month: Month) {
 	>();
 	for (const { schedule } of schedules) {
 		if (schedule.categoryId === null) continue;
-		const count = expandOccurrencesInMonth(
-			{ ...schedule, frequency: schedule.frequency as ScheduleFrequency },
-			month,
-		).length;
+		const count = expandOccurrencesInMonth(schedule, month).length;
 		if (count === 0) continue;
 		const plan = getOrCreate(plans, schedule.categoryId, () => ({
 			scheduledOutflow: 0,

@@ -14,6 +14,8 @@ import {
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
 	REVIEW_STATUSES,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
@@ -281,6 +283,10 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
+		scheduledTransactionId: text("scheduled_transaction_id").references(
+			() => scheduledTransaction.id,
+			{ onDelete: "set null" },
+		),
 		reviewStatus: text("review_status", {
 			enum: REVIEW_STATUSES,
 		})
@@ -312,6 +318,9 @@ export const transaction = sqliteTable(
 		index("transaction_payeeId_idx").on(table.payeeId),
 		index("transaction_reviewStatus_idx").on(table.reviewStatus),
 		index("transaction_reviewerId_idx").on(table.reviewerId),
+		index("transaction_scheduledTransactionId_idx").on(
+			table.scheduledTransactionId,
+		),
 		uniqueIndex("transaction_account_import_id_unique").on(
 			table.accountId,
 			table.importId,
@@ -351,10 +360,15 @@ export const scheduledTransaction = sqliteTable(
 		accountId: text("account_id")
 			.notNull()
 			.references(() => financialAccount.id, { onDelete: "cascade" }),
-		frequency: text("frequency").notNull(),
+		frequency: text("frequency", { enum: SCHEDULE_FREQUENCIES }).notNull(),
 		intervalDays: integer("interval_days"),
 		nextDate: text("next_date").notNull(),
 		endDate: text("end_date"),
+		anchorDay: integer("anchor_day"),
+		autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(true),
+		status: text("status", { enum: SCHEDULE_STATUSES })
+			.notNull()
+			.default("active"),
 		amount: integer("amount").notNull(),
 		payeeId: text("payee_id").references(() => payee.id, {
 			onDelete: "set null",
@@ -371,7 +385,10 @@ export const scheduledTransaction = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("scheduled_transaction_accountId_idx").on(table.accountId)],
+	(table) => [
+		index("scheduled_transaction_accountId_idx").on(table.accountId),
+		index("scheduled_transaction_status_idx").on(table.status),
+	],
 );
 
 export const transactionTag = sqliteTable(

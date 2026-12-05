@@ -769,7 +769,7 @@ describe("BudgetGridService", () => {
 		const schedule = {
 			accountId,
 			categoryId: utilities.id,
-			frequency: "once",
+			frequency: "once" as const,
 			nextDate: "2026-03-05",
 		};
 		db.insert(schema.scheduledTransaction)
@@ -777,12 +777,55 @@ describe("BudgetGridService", () => {
 				{ ...schedule, id: "outflow", amount: -500 },
 				{ ...schedule, id: "inflow", amount: 200 },
 				{ ...schedule, id: "zero-amount", amount: 0 },
+				{
+					...schedule,
+					id: "paused-outflow",
+					amount: -900,
+					status: "paused",
+				},
+				{
+					...schedule,
+					id: "ended-outflow",
+					amount: -700,
+					status: "ended",
+				},
 			])
 			.run();
 
 		expect(categoryBalances("2026-03")[utilities.id].plan).toMatchObject({
 			scheduledOutflow: 500,
 			scheduledCount: 1,
+		});
+
+		// Twice-a-month and anchor-day clamped monthly schedules project accurately
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "twice-monthly",
+					accountId,
+					categoryId: utilities.id,
+					frequency: "twice_a_month",
+					nextDate: "2026-01-01",
+					anchorDay: 1,
+					amount: -250,
+				},
+				{
+					id: "clamped-monthly",
+					accountId,
+					categoryId: utilities.id,
+					frequency: "monthly",
+					nextDate: "2026-02-28",
+					anchorDay: 31,
+					endDate: "2026-03-30",
+					amount: -1000,
+				},
+			])
+			.run();
+		// clamped-monthly anchors to 31 -> March occurrence is 2026-03-31 which is past endDate 2026-03-30 -> 0 occurrences
+		// twice-monthly adds 2 occurrences of 250 = 500 -> total 1000 across 3 occurrences
+		expect(categoryBalances("2026-03")[utilities.id].plan).toMatchObject({
+			scheduledOutflow: 1000,
+			scheduledCount: 3,
 		});
 	});
 

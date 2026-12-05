@@ -16,7 +16,9 @@ import {
 	type Day,
 	isValidDay,
 	isValidMinor,
-	type ScheduleFrequency,
+	isValidScheduleFrequency,
+	isValidScheduleStatus,
+	type ScheduleStatus,
 } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
@@ -26,24 +28,16 @@ import type {
 } from "../contracts/planning";
 import { generateId } from "../id";
 import { advanceScheduledDate } from "../planning/occurrences";
-import { requireWriteRole } from "./payee-service";
+import { requireWriteRole, ServiceError } from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
-type ScheduleValues = Required<Omit<CreateScheduledInput, "tagIds">>;
+type ScheduleValues = Required<Omit<CreateScheduledInput, "tagIds">> & {
+	anchorDay: number;
+};
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
-
-const frequencies: ScheduleFrequency[] = [
-	"once",
-	"daily",
-	"weekly",
-	"biweekly",
-	"monthly",
-	"yearly",
-	"custom_days",
-];
 
 function validateTagIds(tagIds: unknown): string[] | undefined {
 	if (tagIds === undefined) return undefined;
@@ -51,9 +45,13 @@ function validateTagIds(tagIds: unknown): string[] | undefined {
 		!Array.isArray(tagIds) ||
 		tagIds.some((item) => typeof item !== "string" || item.length === 0)
 	) {
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+		throw new ServiceError(400, "Invalid schedule");
 	}
 	return [...new Set(tagIds)];
+}
+
+function dayOfMonth(day: Day): number {
+	return Number(day.slice(8));
 }
 
 export class ScheduledTransactionService {
@@ -80,17 +78,22 @@ export class ScheduledTransactionService {
 			intervalDays = null,
 			nextDate,
 			endDate = null,
+			autoPost = true,
+			status = "active",
 			amount,
 			payeeId = null,
 			categoryId = null,
 			memo = null,
 		} = input;
-		const values = {
+		const values: ScheduleValues = {
 			accountId,
 			frequency,
 			intervalDays,
 			nextDate,
 			endDate,
+			anchorDay: isValidDay(nextDate) ? dayOfMonth(nextDate) : 0,
+			autoPost,
+			status,
 			amount,
 			payeeId,
 			categoryId,
@@ -141,17 +144,29 @@ export class ScheduledTransactionService {
 					intervalDays = current.intervalDays,
 					nextDate = current.nextDate,
 					endDate = current.endDate,
+					autoPost = current.autoPost,
+					status = current.status,
 					amount = current.amount,
 					payeeId = current.payeeId,
 					categoryId = current.categoryId,
 					memo = current.memo,
 				} = input;
-				const values = {
+				const nextDateChanged =
+					input.nextDate !== undefined && input.nextDate !== current.nextDate;
+				const anchorDay = nextDateChanged
+					? isValidDay(nextDate)
+						? dayOfMonth(nextDate)
+						: 0
+					: current.anchorDay;
+				const values: ScheduleValues = {
 					accountId,
 					frequency,
 					intervalDays,
 					nextDate,
 					endDate,
+					anchorDay,
+					autoPost,
+					status,
 					amount,
 					payeeId,
 					categoryId,
@@ -214,8 +229,10 @@ export class ScheduledTransactionService {
 		return this.db.transaction(
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
-				if (schedule.closed)
-					throw Response.json({ error: "Account is closed" }, { status: 409 });
+				requireActiveSchedule(schedule.status);
+				if (schedule.closed) {
+					throw new ServiceError(409, "Account is closed");
+				}
 				verifyReferences(tx, budgetId, schedule);
 				const attachedTags = tx
 					.select({ tagId: scheduledTransactionTag.tagId })
@@ -223,6 +240,8 @@ export class ScheduledTransactionService {
 					.where(eq(scheduledTransactionTag.scheduledTransactionId, scheduleId))
 					.all();
 				const transactionId = generateId();
+				// Manual Enter Now inserts directly into the ledger, intentionally
+				// bypassing automatic Transaction Rules and payee auto-category learning.
 				tx.insert(transaction)
 					.values({
 						id: transactionId,
@@ -232,9 +251,10 @@ export class ScheduledTransactionService {
 						payeeId: schedule.payeeId,
 						categoryId: schedule.categoryId,
 						memo: schedule.memo,
-						cleared: false,
+						cleared: schedule.accountType === "cash",
 						reconciled: false,
 						reviewStatus: "reviewed",
+						scheduledTransactionId: schedule.id,
 						entryKind: "normal",
 					})
 					.run();
@@ -264,11 +284,11 @@ export class ScheduledTransactionService {
 	): SkipOccurrenceResult {
 		requireWriteRole(actorRole);
 		return this.db.transaction(
-			(tx) =>
-				advanceOccurrence(
-					tx,
-					toDto(requireSchedule(tx, budgetId, scheduleId), []),
-				),
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				return advanceOccurrence(tx, toDto(schedule, []));
+			},
 			{ behavior: "immediate" },
 		);
 	}
@@ -280,11 +300,15 @@ function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 			id: scheduledTransaction.id,
 			accountId: scheduledTransaction.accountId,
 			accountName: financialAccount.name,
+			accountType: financialAccount.type,
 			closed: financialAccount.closed,
 			frequency: scheduledTransaction.frequency,
 			intervalDays: scheduledTransaction.intervalDays,
 			nextDate: scheduledTransaction.nextDate,
 			endDate: scheduledTransaction.endDate,
+			anchorDay: scheduledTransaction.anchorDay,
+			autoPost: scheduledTransaction.autoPost,
+			status: scheduledTransaction.status,
 			amount: scheduledTransaction.amount,
 			payeeId: scheduledTransaction.payeeId,
 			payeeName: payee.name,
@@ -336,10 +360,14 @@ type ScheduleRow = ReturnType<
 >[number];
 
 function toDto(
-	{ closed: _closed, ...row }: ScheduleRow,
+	{ closed: _closed, accountType: _accountType, ...row }: ScheduleRow,
 	tags: TagReference[],
 ): ScheduledTransactionDto {
-	return { ...row, frequency: row.frequency as ScheduleFrequency, tags };
+	return {
+		...row,
+		anchorDay: row.anchorDay ?? dayOfMonth(row.nextDate),
+		tags,
+	};
 }
 
 function toDtos(db: Db, rows: ScheduleRow[]): ScheduledTransactionDto[] {
@@ -357,14 +385,26 @@ function requireSchedule(
 	scheduleId: string,
 ): ScheduleRow {
 	const schedule = selectSchedules(db, budgetId, scheduleId).get();
-	if (!schedule)
-		throw Response.json({ error: "Schedule not found" }, { status: 404 });
+	if (!schedule) throw new ServiceError(404, "Schedule not found");
 	return schedule;
 }
 
+function requireActiveSchedule(status: ScheduleStatus): void {
+	if (status === "paused") {
+		throw new ServiceError(
+			409,
+			"Scheduled transaction is paused; resume it first",
+		);
+	}
+	if (status === "ended") {
+		throw new ServiceError(409, "Scheduled transaction has ended");
+	}
+}
+
 function validateInput(input: unknown): void {
-	if (!input || typeof input !== "object" || Array.isArray(input))
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+	if (!input || typeof input !== "object" || Array.isArray(input)) {
+		throw new ServiceError(400, "Invalid schedule");
+	}
 }
 
 function validateValues(values: ScheduleValues): void {
@@ -374,6 +414,8 @@ function validateValues(values: ScheduleValues): void {
 		intervalDays,
 		nextDate,
 		endDate,
+		autoPost,
+		status,
 		amount,
 		payeeId,
 		categoryId,
@@ -381,18 +423,20 @@ function validateValues(values: ScheduleValues): void {
 	} = values;
 	if (
 		typeof accountId !== "string" ||
-		!frequencies.includes(frequency) ||
+		!isValidScheduleFrequency(frequency) ||
 		(intervalDays === null
 			? frequency === "custom_days"
 			: !Number.isSafeInteger(intervalDays) || intervalDays <= 0) ||
 		!isValidDay(nextDate) ||
 		(endDate !== null && (!isValidDay(endDate) || endDate < nextDate)) ||
+		typeof autoPost !== "boolean" ||
+		!isValidScheduleStatus(status) ||
 		!isValidMinor(amount) ||
 		(payeeId !== null && typeof payeeId !== "string") ||
 		(categoryId !== null && typeof categoryId !== "string") ||
 		(memo !== null && typeof memo !== "string")
 	) {
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+		throw new ServiceError(400, "Invalid schedule");
 	}
 }
 
@@ -415,8 +459,7 @@ function verifyReferences(
 			),
 		)
 		.get();
-	if (!account)
-		throw Response.json({ error: "Account not found" }, { status: 404 });
+	if (!account) throw new ServiceError(404, "Account not found");
 	if (
 		payeeId !== null &&
 		!db
@@ -425,7 +468,7 @@ function verifyReferences(
 			.where(and(eq(payee.id, payeeId), eq(payee.budgetId, budgetId)))
 			.get()
 	) {
-		throw Response.json({ error: "Payee not found" }, { status: 404 });
+		throw new ServiceError(404, "Payee not found");
 	}
 	if (
 		categoryId !== null &&
@@ -438,7 +481,7 @@ function verifyReferences(
 			)
 			.get()
 	) {
-		throw Response.json({ error: "Category not found" }, { status: 404 });
+		throw new ServiceError(404, "Category not found");
 	}
 }
 
@@ -450,12 +493,14 @@ function advanceOccurrence(
 		schedule.nextDate,
 		schedule.frequency,
 		schedule.intervalDays,
+		schedule.anchorDay,
 	);
 	if (
 		nextDate === null ||
 		(schedule.endDate !== null && nextDate > schedule.endDate)
 	) {
-		db.delete(scheduledTransaction)
+		db.update(scheduledTransaction)
+			.set({ status: "ended" })
 			.where(eq(scheduledTransaction.id, schedule.id))
 			.run();
 		return { nextDate: null, completed: true };
