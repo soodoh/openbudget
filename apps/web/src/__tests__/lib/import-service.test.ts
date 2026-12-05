@@ -14,6 +14,8 @@ import {
 	parseImportDate,
 	readBoundedJsonObject,
 } from "@/lib/services/import-service";
+import { PayeeService } from "@/lib/services/payee-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 describe("ImportService", () => {
@@ -721,6 +723,189 @@ Line 2 &amp;#39;literal&amp;#39;</MEMO>
 				cleared: false,
 				reconciled: false,
 				entryKind: "normal",
+			});
+		});
+
+		it("populates immutable originalStatement on CSV and OFX imports independently of resolved Payee name across both budget modes", () => {
+			const existingPayeeId = generateId();
+			db.insert(schema.payee)
+				.values({
+					id: existingPayeeId,
+					budgetId,
+					name: "Trader Joe's",
+					autoCategoryId: groceriesCategoryId,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				})
+				.run();
+
+			// CSV import: case-insensitive match against existing Payee, memo-only fallback, and blank statement
+			const csv = [
+				"Date,Description,Memo,Amount",
+				"2026-03-10,trader joe's,Weekly groceries,-55.00",
+				"2026-03-11,,ATM WITHDRAWAL #04,-40.00",
+				"2026-03-12,,,-10.00",
+			].join("\n");
+
+			const csvPreview = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: csv,
+			});
+			expect(csvPreview.rows[0].originalStatement).toBe("trader joe's");
+			expect(csvPreview.rows[1].originalStatement).toBe("ATM WITHDRAWAL #04");
+			expect(csvPreview.rows[2].originalStatement).toBeNull();
+
+			service.commit(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: csv,
+			});
+
+			// OFX import: raw NAME independent of existing Payee casing, plus MEMO fallback when NAME is omitted
+			const ofx = `
+OFXHEADER:100
+<OFX>
+  <BANKMSGSRSV1>
+    <STMTTRNRS>
+      <STMTRS>
+        <BANKTRANLIST>
+          <STMTTRN>
+            <DTPOSTED>20260315
+            <TRNAMT>-24.75
+            <FITID>OFX-ORIG-1
+            <NAME>TRADER JOE&apos;S
+            <MEMO>DEBIT CARD PURCHASE
+          </STMTTRN>
+          <STMTTRN>
+            <DTPOSTED>20260316
+            <TRNAMT>-100.00
+            <FITID>OFX-ORIG-2
+            <MEMO>CHECK #1042
+          </STMTTRN>
+          <STMTTRN>
+            <DTPOSTED>20260317
+            <TRNAMT>-5.00
+            <FITID>OFX-ORIG-3
+          </STMTTRN>
+        </BANKTRANLIST>
+      </STMTRS>
+    </STMTTRNRS>
+  </BANKMSGSRSV1>
+</OFX>`;
+
+			const ofxPreview = service.preview(budgetId, {
+				accountId,
+				fileType: "ofx",
+				contents: ofx,
+			});
+			expect(ofxPreview.rows[0].originalStatement).toBe("TRADER JOE'S");
+			expect(ofxPreview.rows[1].originalStatement).toBe("CHECK #1042");
+			expect(ofxPreview.rows[2].originalStatement).toBeNull();
+
+			service.commit(budgetId, {
+				accountId,
+				fileType: "ofx",
+				contents: ofx,
+			});
+
+			const txService = new TransactionService(db);
+			const payeeService = new PayeeService(db);
+			const imported = txService.list(budgetId).transactions;
+			const byAmount = new Map(imported.map((t) => [t.amount, t]));
+
+			// CSV matched existing "Trader Joe's" Payee, but preserved raw "trader joe's"
+			const csvTj = byAmount.get(-5500);
+			if (!csvTj) throw new Error("Expected CSV Trader Joe's transaction");
+			expect(csvTj).toMatchObject({
+				payeeId: existingPayeeId,
+				payeeName: "Trader Joe's",
+				originalStatement: "trader joe's",
+			});
+			expect(byAmount.get(-4000)?.originalStatement).toBe("ATM WITHDRAWAL #04");
+			expect(byAmount.get(-1000)?.originalStatement).toBeNull();
+
+			// OFX matched existing "Trader Joe's" Payee, but preserved raw "TRADER JOE'S"
+			const ofxTj = byAmount.get(-2475);
+			if (!ofxTj) throw new Error("Expected OFX Trader Joe's transaction");
+			expect(ofxTj).toMatchObject({
+				payeeId: existingPayeeId,
+				payeeName: "Trader Joe's",
+				originalStatement: "TRADER JOE'S",
+			});
+			expect(byAmount.get(-10000)?.originalStatement).toBe("CHECK #1042");
+			expect(byAmount.get(-500)?.originalStatement).toBeNull();
+
+			// Renaming the Payee entity or changing the transaction's Payee never modifies originalStatement
+			payeeService.update(budgetId, existingPayeeId, {
+				name: "TJ Groceries",
+			});
+			const renamedTx = txService.update(budgetId, csvTj.id, {
+				payeeName: "Neighborhood Market",
+				memo: "Cleaned memo",
+			});
+			expect(renamedTx).toMatchObject({
+				payeeName: "Neighborhood Market",
+				memo: "Cleaned memo",
+				originalStatement: "trader joe's",
+			});
+			expect(txService.getById(budgetId, ofxTj.id)).toMatchObject({
+				payeeName: "TJ Groceries",
+				originalStatement: "TRADER JOE'S",
+			});
+
+			// Register search still finds both via originalStatement
+			expect(
+				txService
+					.list(budgetId, { search: "trader joe's" })
+					.transactions.map((t) => t.id),
+			).toEqual(expect.arrayContaining([csvTj.id, ofxTj.id]));
+
+			// Forecast Mode budget populates originalStatement identically
+			const forecastBudgetId = generateId();
+			const forecastAccountId = generateId();
+			const now = new Date();
+			db.insert(schema.budget)
+				.values({
+					id: forecastBudgetId,
+					name: "Forecast Budget",
+					currency: "USD",
+					mode: "forecast",
+					createdBy: userId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.financialAccount)
+				.values({
+					id: forecastAccountId,
+					budgetId: forecastBudgetId,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					closed: false,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			service.commit(forecastBudgetId, {
+				accountId: forecastAccountId,
+				fileType: "csv",
+				contents: "Date,Description,Amount\n2026-03-18,AMZN MKTP US*991,-19.99",
+			});
+			const forecastImported = txService.list(forecastBudgetId).transactions[0];
+			expect(forecastImported).toMatchObject({
+				payeeName: "AMZN MKTP US*991",
+				originalStatement: "AMZN MKTP US*991",
+			});
+			expect(
+				txService.update(forecastBudgetId, forecastImported.id, {
+					payeeName: "Amazon",
+				}),
+			).toMatchObject({
+				payeeName: "Amazon",
+				originalStatement: "AMZN MKTP US*991",
 			});
 		});
 	});

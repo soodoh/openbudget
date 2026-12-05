@@ -9,10 +9,12 @@ import {
 	isValidMinor,
 	isValidMonth,
 	isValidReviewStatus,
+	isValidTagColor,
 	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
 	monthRange,
+	TAG_COLORS,
 } from "@/lib/contracts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -92,6 +94,13 @@ describe("contract validators", () => {
 		expect(isValidReviewStatus("reviewed")).toBe(true);
 		expect(isValidReviewStatus("approved")).toBe(false);
 		expect(isValidReviewStatus(null)).toBe(false);
+
+		for (const color of TAG_COLORS) {
+			expect(isValidTagColor(color)).toBe(true);
+		}
+		for (const invalid of ["", "Red", "magenta", null, 123]) {
+			expect(isValidTagColor(invalid)).toBe(false);
+		}
 
 		for (const tz of [
 			"UTC",

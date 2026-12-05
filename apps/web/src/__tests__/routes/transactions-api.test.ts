@@ -1,12 +1,16 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type {
+	TransactionDto,
+	TransactionListResponse,
+} from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
-describe("/api/budgets/$budgetId/transactions routes (Review Queue & RBAC)", () => {
+describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review Queue & RBAC)", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
 	let userId: string;
 	let budgetId: string;
@@ -17,14 +21,15 @@ describe("/api/budgets/$budgetId/transactions routes (Review Queue & RBAC)", () 
 		db = createTestDb();
 		userId = generateId();
 		budgetId = generateId();
+		const now = new Date();
 		db.insert(schema.user)
 			.values({
 				id: userId,
 				name: "Member User",
 				email: "member@example.com",
 				emailVerified: false,
-				createdAt: new Date(),
-				updatedAt: new Date(),
+				createdAt: now,
+				updatedAt: now,
 			})
 			.run();
 		db.insert(schema.budget)
@@ -33,6 +38,8 @@ describe("/api/budgets/$budgetId/transactions routes (Review Queue & RBAC)", () 
 				name: "Household",
 				currency: "USD",
 				createdBy: userId,
+				createdAt: now,
+				updatedAt: now,
 			})
 			.run();
 		db.insert(schema.budgetMember)
@@ -134,6 +141,99 @@ describe("/api/budgets/$budgetId/transactions routes (Review Queue & RBAC)", () 
 			},
 		};
 	}
+
+	it("returns originalStatement on POST/GET, matches it in GET search, and rejects PATCH mutations with 422", async () => {
+		const { listHandler, createHandler, getHandler, patchHandler } =
+			await loadHandlers("editor");
+
+		const createRes = await createHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						accountId,
+						date: "2026-03-10",
+						amount: -1450,
+						payeeName: "SQ *COFFEE BAR #7",
+						originalStatement: "SQ *COFFEE BAR #7",
+					}),
+				},
+			),
+			params: { budgetId },
+		} as Parameters<typeof createHandler>[0]);
+		if (!(createRes instanceof Response)) throw new Error("Expected Response");
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as TransactionDto;
+		expect(created.originalStatement).toBe("SQ *COFFEE BAR #7");
+
+		// Renaming Payee via PATCH succeeds and preserves originalStatement
+		const renameRes = await patchHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ payeeName: "Coffee Bar", memo: "Morning" }),
+				},
+			),
+			params: { budgetId, transactionId: created.id },
+		} as Parameters<typeof patchHandler>[0]);
+		if (!(renameRes instanceof Response)) throw new Error("Expected Response");
+		expect(renameRes.status).toBe(200);
+		expect(await renameRes.json()).toMatchObject({
+			id: created.id,
+			payeeName: "Coffee Bar",
+			originalStatement: "SQ *COFFEE BAR #7",
+		});
+
+		// Passing originalStatement in PATCH is rejected with 422
+		for (const payload of [
+			{ originalStatement: "Modified" },
+			{ originalStatement: null },
+			{ payeeName: "Blocked", originalStatement: "Modified" },
+		]) {
+			const rejectRes = await patchHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+					{
+						method: "PATCH",
+						body: JSON.stringify(payload),
+					},
+				),
+				params: { budgetId, transactionId: created.id },
+			} as Parameters<typeof patchHandler>[0]);
+			if (!(rejectRes instanceof Response))
+				throw new Error("Expected Response");
+			expect(rejectRes.status).toBe(422);
+		}
+
+		// GET detail still has untouched originalStatement and previous payeeName
+		const detailRes = await getHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+			),
+			params: { budgetId, transactionId: created.id },
+		} as Parameters<typeof getHandler>[0]);
+		if (!(detailRes instanceof Response)) throw new Error("Expected Response");
+		expect(detailRes.status).toBe(200);
+		expect(await detailRes.json()).toMatchObject({
+			id: created.id,
+			payeeName: "Coffee Bar",
+			originalStatement: "SQ *COFFEE BAR #7",
+		});
+
+		// GET list search matches originalStatement after Payee rename
+		const searchRes = await listHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions?search=${encodeURIComponent("sq *coffee bar")}`,
+			),
+			params: { budgetId },
+		} as Parameters<typeof listHandler>[0]);
+		if (!(searchRes instanceof Response)) throw new Error("Expected Response");
+		expect(searchRes.status).toBe(200);
+		const listBody = (await searchRes.json()) as TransactionListResponse;
+		expect(listBody.transactions.map((t) => t.id)).toEqual([created.id]);
+	});
 
 	it("filters by reviewStatus query param and rejects invalid values with 400", async () => {
 		const txService = new TransactionService(db);
@@ -272,7 +372,7 @@ describe("/api/budgets/$budgetId/transactions routes (Review Queue & RBAC)", () 
 		if (!(openingRes instanceof Response)) throw new Error("Expected Response");
 		expect(openingRes.status).toBe(422);
 
-		// Editor: toggle back to needs_review via bulk + update bulk note + mark reviewed
+		// Editor: toggle back to needs_review via bulk + update bulk note
 		setRole("editor");
 		const editorBulkFlag = await bulkHandler({
 			request: new Request(

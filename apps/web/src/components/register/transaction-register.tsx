@@ -711,12 +711,43 @@ function TransactionRegisterInner({
 																	aria-label="Transfer"
 																/>
 															)}
-															<span className="font-medium">
-																{tx.payeeName ??
-																	(tx.transferTransactionId
-																		? "Transfer"
-																		: "No Payee")}
-															</span>
+															{tx.originalStatement ? (
+																<Tooltip>
+																	<TooltipTrigger
+																		render={
+																			<button
+																				type="button"
+																				data-testid={`original-statement-trigger-${tx.id}`}
+																				className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																			/>
+																		}
+																	>
+																		{tx.payeeName ??
+																			(tx.transferTransactionId
+																				? "Transfer"
+																				: "No Payee")}
+																	</TooltipTrigger>
+																	<TooltipContent
+																		data-testid={`original-statement-tooltip-${tx.id}`}
+																	>
+																		<div className="space-y-0.5">
+																			<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
+																				Original Statement
+																			</div>
+																			<div className="break-all">
+																				{tx.originalStatement}
+																			</div>
+																		</div>
+																	</TooltipContent>
+																</Tooltip>
+															) : (
+																<span className="font-medium">
+																	{tx.payeeName ??
+																		(tx.transferTransactionId
+																			? "Transfer"
+																			: "No Payee")}
+																</span>
+															)}
 															{tx.reviewStatus === "needs_review" && (
 																<Badge
 																	variant="secondary"

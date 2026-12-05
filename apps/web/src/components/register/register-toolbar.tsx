@@ -163,7 +163,7 @@ export function RegisterToolbar({
 					<Input
 						type="search"
 						aria-label="Search transactions"
-						placeholder="Search payee, memo, category, account..."
+						placeholder="Search payee, original statement, memo, category, account..."
 						value={filters.search}
 						onChange={(e) => patchFilters({ search: e.target.value })}
 						className="pl-8"

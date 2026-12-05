@@ -86,6 +86,7 @@ const mockTransactions: TransactionDto[] = [
 		categoryId: "cat-util",
 		categoryName: "Utilities",
 		memo: "March bill",
+		originalStatement: null,
 		cleared: true,
 		reconciled: true,
 		reviewStatus: "reviewed",
@@ -108,6 +109,7 @@ const mockTransactions: TransactionDto[] = [
 		categoryId: "cat-util",
 		categoryName: "Utilities",
 		memo: "Latte",
+		originalStatement: null,
 		cleared: false,
 		reconciled: false,
 		reviewStatus: "needs_review",
@@ -683,5 +685,88 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 					.getByRole("button", { name: "Add Scheduled" }),
 			)
 			.toBeDisabled();
+	});
+
+	it("displays read-only Original Statement on hover and in inline edit detail alongside editable Payee, and forwards register search", async () => {
+		const importedTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-imported",
+			payeeName: "Coffee Shop",
+			originalStatement: "SQ *COFFEE SHOP #42 SAN FRAN",
+			importId: "csv:coffee:1",
+		};
+		const manualTx: TransactionDto = {
+			...mockTransactions[0],
+			id: "tx-manual",
+			payeeName: "Electric Co",
+			originalStatement: null,
+		};
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [importedTx, manualTx],
+			nextCursor: null,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Manual row does not render an Original Statement hover trigger
+		await expect
+			.element(page.getByTestId("original-statement-trigger-tx-manual"))
+			.not.toBeInTheDocument();
+
+		// Hovering over the imported transaction's Payee displays the read-only Original Statement tooltip
+		const trigger = page.getByTestId("original-statement-trigger-tx-imported");
+		await expect.element(trigger).toBeVisible();
+		await trigger.hover();
+		await expect
+			.element(page.getByTestId("original-statement-tooltip-tx-imported"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("original-statement-tooltip-tx-imported"))
+			.toMatchTextContent("Original Statement");
+		await expect
+			.element(page.getByTestId("original-statement-tooltip-tx-imported"))
+			.toMatchTextContent("SQ *COFFEE SHOP #42 SAN FRAN");
+
+		// Searching by Original Statement passes the search term to the transactions API
+		const searchInput = page.getByLabelText("Search transactions");
+		await searchInput.fill("SQ *COFFEE");
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) =>
+						typeof url === "string" && url.includes("search=SQ+*COFFEE"),
+				),
+			)
+			.toBe(true);
+
+		// Opening inline edit shows read-only Original Statement alongside editable Payee
+		await page.getByLabelText("Edit transaction Coffee Shop").click();
+		await expect
+			.element(page.getByTestId("original-statement-readonly"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("original-statement-readonly"))
+			.toMatchTextContent("Original Statement");
+		await expect
+			.element(page.getByTestId("original-statement-readonly"))
+			.toMatchTextContent("SQ *COFFEE SHOP #42 SAN FRAN");
+
+		const payeeInput = page.getByLabelText("Payee");
+		await expect.element(payeeInput).toBeEnabled();
+		await payeeInput.fill("Local Roasters");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				transactionId: "tx-imported",
+				payeeName: "Local Roasters",
+			}),
+			expect.any(Object),
+		);
+		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
 	});
 });

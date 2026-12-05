@@ -189,6 +189,7 @@ describe("ExportService", () => {
 						payeeId,
 						categoryId: null,
 						memo: "+bonus\nQ1",
+						originalStatement: "ACME PAYROLL, INC.",
 						cleared: true,
 						reconciled: true,
 						flagColor: "green",
@@ -203,6 +204,7 @@ describe("ExportService", () => {
 						payeeId: evilPayeeId,
 						categoryId,
 						memo: "@mention, lunch",
+						originalStatement: '=RAW,BANK "STMT"',
 						cleared: false,
 						reconciled: false,
 						flagColor: "red",
@@ -216,7 +218,7 @@ describe("ExportService", () => {
 			expect(csv).toContain("\r\n");
 			expect(
 				csv.startsWith(
-					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag\r\n",
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag,Original Statement\r\n",
 				),
 			).toBe(true);
 			const parsed = parseCsv(csv);
@@ -232,6 +234,7 @@ describe("ExportService", () => {
 				"Cleared",
 				"Reconciled",
 				"Flag",
+				"Original Statement",
 			]);
 			expect(parsed).toHaveLength(3);
 
@@ -247,6 +250,7 @@ describe("ExportService", () => {
 				"true",
 				"true",
 				"green",
+				"ACME PAYROLL, INC.",
 			]);
 
 			// Row 2: outflow with formula neutralization and escaped category name
@@ -261,6 +265,7 @@ describe("ExportService", () => {
 				"false",
 				"false",
 				"red",
+				'\'=RAW,BANK "STMT"',
 			]);
 		});
 
@@ -319,9 +324,9 @@ describe("ExportService", () => {
 			const csv = service.exportTransactionsCsv(budgetId);
 			expect(csv).toBe(
 				[
-					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag",
-					'2026-03-01,Main Checking,,,"\'\n=CMD()",,90071992547409.90,false,false,',
-					"2026-03-02,Main Checking,,,Normal,5.00,,true,false,",
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag,Original Statement",
+					'2026-03-01,Main Checking,,,"\'\n=CMD()",,90071992547409.90,false,false,,',
+					"2026-03-02,Main Checking,,,Normal,5.00,,true,false,,",
 				].join("\r\n"),
 			);
 		});
@@ -417,6 +422,7 @@ describe("ExportService", () => {
 					date: "2026-03-15",
 					amount: -10000,
 					payeeId,
+					originalStatement: "SQ *CAFE INC #12",
 					createdAt: now,
 					updatedAt: now,
 				})
@@ -458,6 +464,9 @@ describe("ExportService", () => {
 			expect(snapshot.targets).toHaveLength(1);
 			expect(snapshot.payees).toHaveLength(1);
 			expect(snapshot.transactions).toHaveLength(1);
+			expect(snapshot.transactions[0].originalStatement).toBe(
+				"SQ *CAFE INC #12",
+			);
 			expect(snapshot.splits).toHaveLength(1);
 			expect(snapshot.scheduledTransactions).toHaveLength(1);
 			expect(snapshot.monthlyBudgets).toHaveLength(1);
