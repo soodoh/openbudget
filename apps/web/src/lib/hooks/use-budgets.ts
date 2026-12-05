@@ -4,6 +4,7 @@ import type {
 	BudgetTemplateId,
 	FreshStartInput,
 } from "../contracts/budget";
+import type { BudgetMode } from "../contracts/common";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -52,6 +53,8 @@ export function useCreateBudget() {
 			name: string;
 			currency?: string;
 			template?: BudgetTemplateId;
+			mode?: BudgetMode;
+			timezone?: string;
 		}) => mutateBudget<BudgetDetails>("", "POST", input),
 		onSuccess: () =>
 			queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),

@@ -20,8 +20,22 @@ import type {
 import { ThemeProvider } from "@/lib/theme";
 
 const budgets: BudgetSummary[] = [
-	{ id: "a", name: "Household", currency: "USD", role: "owner" },
-	{ id: "b", name: "Travel", currency: "JPY", role: "owner" },
+	{
+		id: "a",
+		name: "Household",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		role: "owner",
+	},
+	{
+		id: "b",
+		name: "Travel",
+		currency: "JPY",
+		mode: "zero_based",
+		timezone: "UTC",
+		role: "owner",
+	},
 ];
 
 function account(

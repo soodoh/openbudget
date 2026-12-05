@@ -1,14 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addMonths,
 	compareMonths,
+	detectBrowserTimezone,
+	isValidBudgetMode,
+	isValidCategoryGroupKind,
 	isValidDay,
 	isValidMinor,
 	isValidMonth,
+	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
 	monthRange,
 } from "@/lib/contracts";
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("contract validators", () => {
 	it("accepts only canonical months in the supported calendar", () => {
@@ -68,6 +74,58 @@ describe("contract validators", () => {
 		]) {
 			expect(isValidMinor(value)).toBe(false);
 		}
+	});
+
+	it("validates budget modes, category group kinds, and IANA timezones", () => {
+		expect(isValidBudgetMode("zero_based")).toBe(true);
+		expect(isValidBudgetMode("forecast")).toBe(true);
+		expect(isValidBudgetMode("envelope")).toBe(false);
+		expect(isValidBudgetMode(null)).toBe(false);
+
+		expect(isValidCategoryGroupKind("expense")).toBe(true);
+		expect(isValidCategoryGroupKind("income")).toBe(true);
+		expect(isValidCategoryGroupKind("cc_payment")).toBe(true);
+		expect(isValidCategoryGroupKind("savings")).toBe(false);
+
+		for (const tz of [
+			"UTC",
+			"America/New_York",
+			"Europe/London",
+			"Asia/Tokyo",
+		]) {
+			expect(isValidTimezone(tz)).toBe(true);
+		}
+		for (const tz of [
+			"",
+			null,
+			"Mars/Olympus",
+			"+05:00",
+			"EST",
+			"GMT",
+			"america/new_york",
+			" America/New_York ",
+		]) {
+			expect(isValidTimezone(tz)).toBe(false);
+		}
+	});
+
+	it("detects browser timezone and falls back to UTC when unavailable or invalid", () => {
+		vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({
+			resolvedOptions: () =>
+				({ timeZone: "America/Chicago" }) as Intl.ResolvedDateTimeFormatOptions,
+		} as Intl.DateTimeFormat);
+		expect(detectBrowserTimezone()).toBe("America/Chicago");
+
+		vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({
+			resolvedOptions: () =>
+				({ timeZone: "" }) as Intl.ResolvedDateTimeFormatOptions,
+		} as Intl.DateTimeFormat);
+		expect(detectBrowserTimezone()).toBe("UTC");
+
+		vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+			throw new Error("Intl unavailable");
+		});
+		expect(detectBrowserTimezone()).toBe("UTC");
 	});
 });
 

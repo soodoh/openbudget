@@ -432,4 +432,147 @@ describe("BudgetService", () => {
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(db.select().from(schema.budget).all()).toEqual([original]);
 	});
+
+	it("persists mode and timezone on create and returns them in list and detail queries", () => {
+		const defaultBudget = service.create(userId, { name: "Default Budget" });
+		expect(defaultBudget).toMatchObject({
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+
+		const forecastBudget = service.create(userId, {
+			name: "Forecast Budget",
+			mode: "forecast",
+			timezone: "America/New_York",
+		});
+		expect(forecastBudget).toMatchObject({
+			mode: "forecast",
+			timezone: "America/New_York",
+		});
+		expect(service.getById(forecastBudget.id)).toMatchObject({
+			mode: "forecast",
+			timezone: "America/New_York",
+		});
+		expect(service.listForUser(userId)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: defaultBudget.id,
+					mode: "zero_based",
+					timezone: "UTC",
+				}),
+				expect.objectContaining({
+					id: forecastBudget.id,
+					mode: "forecast",
+					timezone: "America/New_York",
+				}),
+			]),
+		);
+	});
+
+	it("rejects invalid budget mode and invalid IANA timezones with 400", () => {
+		expect(() =>
+			service.create(userId, {
+				name: "Bad Mode",
+				mode: "envelope" as never,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
+
+		for (const timezone of [
+			"",
+			"Mars/Olympus",
+			"+05:00",
+			"EST",
+			" America/New_York ",
+		]) {
+			expect(() =>
+				service.create(userId, { name: "Bad TZ", timezone }),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		}
+
+		expect(service.listForUser(userId)).toHaveLength(0);
+	});
+
+	it("seeds the Forecast Mode starter hierarchy with an income group and only expense groups in Zero-Based Mode", () => {
+		const categories = new CategoryService(db);
+		const zeroBased = service.create(userId, {
+			name: "ZB Standard",
+			mode: "zero_based",
+			template: "standard",
+		});
+		const forecast = service.create(userId, {
+			name: "Forecast Standard",
+			mode: "forecast",
+			template: "standard",
+		});
+		const forecastBlank = service.create(userId, {
+			name: "Forecast Blank",
+			mode: "forecast",
+			template: "blank",
+		});
+
+		expect(categories.listGroupsWithCategories(forecastBlank.id)).toEqual([]);
+		expect(
+			categories
+				.listGroupsWithCategories(zeroBased.id)
+				.map(({ name, kind }) => ({ name, kind })),
+		).toEqual([
+			{ name: "Bills", kind: "expense" },
+			{ name: "Everyday", kind: "expense" },
+			{ name: "Savings", kind: "expense" },
+		]);
+		expect(
+			categories.listGroupsWithCategories(forecast.id).map((group) => ({
+				name: group.name,
+				kind: group.kind,
+				sortOrder: group.sortOrder,
+				categories: group.categories.map(({ name, sortOrder }) => [
+					name,
+					sortOrder,
+				]),
+			})),
+		).toEqual([
+			{
+				name: "Income",
+				kind: "income",
+				sortOrder: 0,
+				categories: [
+					["Paycheck", 0],
+					["Interest & Dividends", 1],
+					["Other Income", 2],
+				],
+			},
+			{
+				name: "Bills & Housing",
+				kind: "expense",
+				sortOrder: 1,
+				categories: [
+					["Rent/Mortgage", 0],
+					["Utilities", 1],
+					["Internet", 2],
+					["Phone", 3],
+				],
+			},
+			{
+				name: "Everyday Spending",
+				kind: "expense",
+				sortOrder: 2,
+				categories: [
+					["Groceries", 0],
+					["Dining Out", 1],
+					["Transportation", 2],
+					["Household", 3],
+				],
+			},
+			{
+				name: "Non-Monthly & Sinking Funds",
+				kind: "expense",
+				sortOrder: 3,
+				categories: [
+					["Emergency Fund", 0],
+					["Vacation", 1],
+					["Tech/Home", 2],
+				],
+			},
+		]);
+	});
 });

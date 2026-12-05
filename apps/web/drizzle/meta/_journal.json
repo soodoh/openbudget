@@ -15,6 +15,13 @@
 			"when": 1796277917745,
 			"tag": "0001_budget_parity",
 			"breakpoints": true
+		},
+		{
+			"idx": 2,
+			"version": "6",
+			"when": 1796447469354,
+			"tag": "0002_dual_mode_foundation",
+			"breakpoints": true
 		}
 	]
 }
