@@ -238,6 +238,7 @@ export const transaction = sqliteTable(
 			onDelete: "set null",
 		}),
 		memo: text("memo"),
+		originalStatement: text("original_statement"),
 		cleared: integer("cleared", { mode: "boolean" }).notNull().default(false),
 		reconciled: integer("reconciled", { mode: "boolean" })
 			.notNull()

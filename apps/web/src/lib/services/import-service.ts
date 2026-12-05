@@ -124,6 +124,7 @@ interface ParsedCandidateRow {
 	date: Day | null;
 	amount: Minor | null;
 	payeeName: string | null;
+	originalStatement: string | null;
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
@@ -775,6 +776,7 @@ export class ImportService {
 					date: null,
 					amount: null,
 					payeeName: null,
+					originalStatement: null,
 					memo: null,
 					explicitImportId: null,
 					error: `Malformed row: expected ${columns.length} columns, found ${row.length}`,
@@ -789,6 +791,8 @@ export class ImportService {
 
 			const rawMemo = getCell(row, columnMap.memo);
 			const memo = rawMemo.length > 0 ? rawMemo : null;
+
+			const originalStatement = payeeName ?? memo;
 
 			const rawImportId = getCell(row, columnMap.importId);
 			const explicitImportId =
@@ -844,6 +848,7 @@ export class ImportService {
 				date,
 				amount,
 				payeeName,
+				originalStatement,
 				memo,
 				explicitImportId,
 				error,
@@ -873,6 +878,7 @@ export class ImportService {
 			const fitid = extractOfxTag(block, "FITID");
 			const payeeName = extractOfxTag(block, "NAME");
 			const memo = extractOfxTag(block, "MEMO");
+			const originalStatement = payeeName ?? memo;
 
 			let error: string | null = null;
 			if (!date) {
@@ -886,6 +892,7 @@ export class ImportService {
 				date,
 				amount,
 				payeeName,
+				originalStatement,
 				memo,
 				explicitImportId: fitid ? `ofx:${fitid}` : null,
 				error,
@@ -910,6 +917,7 @@ export class ImportService {
 					date: row.date,
 					amount: row.amount,
 					payeeName: row.payeeName,
+					originalStatement: row.originalStatement,
 					memo: row.memo,
 					importId: null,
 					status: "invalid" as const,
@@ -941,6 +949,7 @@ export class ImportService {
 				date: row.date,
 				amount: row.amount,
 				payeeName: row.payeeName,
+				originalStatement: row.originalStatement,
 				memo: row.memo,
 				importId,
 				status: isDuplicate ? ("duplicate" as const) : ("ready" as const),
@@ -1165,6 +1174,7 @@ export class ImportService {
 							payeeId,
 							categoryId,
 							memo: row.memo,
+							originalStatement: row.originalStatement,
 							cleared: false,
 							reconciled: false,
 							approved: false,
