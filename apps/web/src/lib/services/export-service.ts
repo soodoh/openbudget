@@ -143,7 +143,7 @@ export class ExportService {
 		const accountIds = accounts.map((a) => a.id);
 
 		const header =
-			"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag";
+			"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag,Original Statement";
 		if (accountIds.length === 0) {
 			return header;
 		}
@@ -172,6 +172,7 @@ export class ExportService {
 				payeeId: transaction.payeeId,
 				categoryId: transaction.categoryId,
 				memo: transaction.memo,
+				originalStatement: transaction.originalStatement,
 				cleared: transaction.cleared,
 				reconciled: transaction.reconciled,
 				flagColor: transaction.flagColor,
@@ -239,6 +240,7 @@ export class ExportService {
 				tx.cleared ? "true" : "false",
 				tx.reconciled ? "true" : "false",
 				formatCsvTextCell(tx.flagColor),
+				formatCsvTextCell(tx.originalStatement),
 			];
 			lines.push(row.join(","));
 		}

@@ -48,6 +48,7 @@ const createInput = z.object({
 	payeeName: z.string().optional(),
 	categoryId: nullableId.optional(),
 	memo,
+	originalStatement: z.string().nullable().optional(),
 	cleared: z.boolean().optional(),
 	approved: z.boolean().optional(),
 	isHidden: z.boolean().optional(),
@@ -55,7 +56,7 @@ const createInput = z.object({
 	transferAccountId: nullableId.optional(),
 	splits: z.array(split).optional(),
 });
-const updateInput = createInput.partial();
+const updateInput = createInput.omit({ originalStatement: true }).partial();
 const filterInput = z
 	.object({
 		accountId: id,
@@ -221,7 +222,11 @@ function writeEntry(
 	previous?: Entry,
 ) {
 	if (!previous) return db.insert(transaction).values(values).run();
-	const { id, ...changes } = values;
+	const {
+		id,
+		originalStatement: _immutableOriginalStatement,
+		...changes
+	} = values;
 	const where = eq(transaction.id, id);
 	return db.update(transaction).set(changes).where(where).run();
 }
@@ -271,7 +276,7 @@ function transferCategoryAccountId(
 function saveEntry(
 	db: DbExecutor,
 	budgetId: string,
-	input: Ledger.UpdateTransactionInput,
+	input: Partial<Ledger.CreateTransactionInput>,
 	current?: Entry,
 	other?: Entry,
 ) {
@@ -333,13 +338,22 @@ function saveEntry(
 	const otherId = destination ? (other?.id ?? generateId()) : null;
 	const {
 		memo = current?.memo,
+		originalStatement,
 		cleared,
 		approved = current?.approved,
 		isHidden = current?.isHidden,
 		flagColor,
 	} = input;
 	const posting = { id: entryId, accountId, date, amount };
-	const metadata = { payeeId, memo, cleared, approved, isHidden, flagColor };
+	const metadata = {
+		payeeId,
+		memo,
+		...(current ? {} : { originalStatement: originalStatement ?? null }),
+		cleared,
+		approved,
+		isHidden,
+		flagColor,
+	};
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
 		transferTransactionId: otherId,
@@ -465,8 +479,20 @@ export class TransactionService {
 			contains(transactionSplit.memo),
 		);
 		const accountName = financialAccount.name;
-		const { memo, date, createdAt, id: entryId } = transaction;
-		const searchable = [payee.name, memo, accountName, category.name];
+		const {
+			memo,
+			originalStatement,
+			date,
+			createdAt,
+			id: entryId,
+		} = transaction;
+		const searchable = [
+			payee.name,
+			originalStatement,
+			memo,
+			accountName,
+			category.name,
+		];
 		const search = term
 			? or(...searchable.map(contains), splitMatch(sql`(${splitSearch})`))
 			: undefined;
@@ -543,6 +569,17 @@ export class TransactionService {
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
 	): Ledger.TransactionDto {
+		if (
+			draft !== null &&
+			typeof draft === "object" &&
+			"originalStatement" in draft &&
+			(draft as { originalStatement?: unknown }).originalStatement !== undefined
+		) {
+			throw new ServiceError(
+				422,
+				"Original Statement cannot be changed after creation",
+			);
+		}
 		const input = ledgerInput(updateInput, draft);
 		return this.db.transaction((db) => {
 			const {

@@ -236,6 +236,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			categoryId: "cat-investing",
 			categoryName: "Investing",
 			memo: "Initial memo",
+			originalStatement: null,
 			cleared: false,
 			reconciled: false,
 			approved: true,
@@ -291,6 +292,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			categoryId: "cat-investing",
 			categoryName: "Investing",
 			memo: "Monthly contribution",
+			originalStatement: null,
 			cleared: false,
 			reconciled: false,
 			approved: true,
@@ -371,6 +373,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			categoryId: null,
 			categoryName: null,
 			memo: null,
+			originalStatement: null,
 			cleared: true,
 			reconciled: false,
 			approved: true,
@@ -404,5 +407,86 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 
 		expect(updateMutate).toHaveBeenCalledTimes(1);
 		expect("isHidden" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("displays Original Statement read-only alongside editable Payee in edit mode without sending it on update", async () => {
+		const importedTx: TransactionDto = {
+			id: "tx-imported-1",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-12",
+			amount: -1999,
+			payeeId: null,
+			payeeName: "AMZN MKTP US*2K4H",
+			categoryId: "cat-groceries",
+			categoryName: "Groceries",
+			memo: null,
+			originalStatement: "AMZN MKTP US*2K4H",
+			cleared: false,
+			reconciled: false,
+			approved: false,
+			isHidden: false,
+			flagColor: null,
+			transferTransactionId: null,
+			importId: "ofx:123",
+			entryKind: "normal",
+			splits: [],
+		};
+
+		const firstRender = await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={importedTx}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		const originalStmt = page.getByTestId("original-statement-readonly");
+		await expect.element(originalStmt).toBeVisible();
+		await expect.element(originalStmt).toMatchTextContent("Original Statement");
+		await expect.element(originalStmt).toMatchTextContent("AMZN MKTP US*2K4H");
+
+		// Payee remains editable and update omits originalStatement
+		const payeeInput = page.getByLabelText("Payee");
+		await expect.element(payeeInput).toBeEnabled();
+		await payeeInput.fill("Amazon");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			transactionId: "tx-imported-1",
+			payeeName: "Amazon",
+		});
+		expect("originalStatement" in payload).toBe(false);
+
+		await firstRender.unmount();
+
+		// When originalStatement is null, read-only display is omitted
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={{
+					...importedTx,
+					id: "tx-manual-1",
+					originalStatement: null,
+				}}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("original-statement-readonly"))
+			.not.toBeInTheDocument();
 	});
 });

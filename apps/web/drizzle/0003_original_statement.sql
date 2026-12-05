@@ -1,0 +1,1 @@
+ALTER TABLE `transaction` ADD `original_statement` text;

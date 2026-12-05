@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3f9fcd16-214d-41b8-bdd0-055b4f41fb86",
+  "id": "c89b9009-cfaf-4d93-834e-0f23db7046ee",
   "prevId": "183152dd-c319-45cf-94aa-440033dfc045",
   "tables": {
     "account": {
@@ -1263,6 +1263,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "original_statement": {
+          "name": "original_statement",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "cleared": {
           "name": "cleared",
           "type": "integer",
@@ -1315,14 +1322,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'normal'"
-        },
-        "is_hidden": {
-          "name": "is_hidden",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "created_at": {
           "name": "created_at",

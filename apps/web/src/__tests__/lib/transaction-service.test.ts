@@ -1152,4 +1152,134 @@ describe("TransactionService", () => {
 		);
 		expect(alphaOnly.hiddenCount).toBe(1);
 	});
+
+	it("preserves immutable originalStatement across edits, rejects update mutations, and matches it in register search", () => {
+		const manual = create({ payeeName: "Cash Coffee" });
+		expect(manual.originalStatement).toBeNull();
+
+		const imported = create({
+			payeeName: "SQ *BLUE BOTTLE #42",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+			memo: "Initial raw memo",
+			categoryId: "cat-budget",
+		});
+		expect(imported.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+
+		// Editing Payee, memo, category, cleared, approved, flagColor, amount, date, splits never alters originalStatement
+		const edited = service.update("budget", imported.id, {
+			payeeName: "Blue Bottle Coffee",
+			memo: null,
+			categoryId: "fuel",
+			cleared: true,
+			approved: false,
+			flagColor: "blue",
+			amount: -450,
+			date: later,
+		});
+		expect(edited).toMatchObject({
+			payeeName: "Blue Bottle Coffee",
+			memo: null,
+			categoryId: "fuel",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+		});
+
+		// Splits and transfer link updates also preserve originalStatement
+		const splitEdited = service.update("budget", imported.id, {
+			categoryId: null,
+			splits: [
+				{ categoryId: "cat-budget", amount: -200 },
+				{ categoryId: "fuel", amount: -250 },
+			],
+		});
+		expect(splitEdited.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+
+		const transferEdited = service.update("budget", imported.id, {
+			splits: [],
+			transferAccountId: savings,
+		});
+		expect(transferEdited.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+		// Newly created counterpart leg does not copy originalStatement
+		expect(
+			service.getById("budget", transferEdited.transferTransactionId as string)
+				.originalStatement,
+		).toBeNull();
+
+		service.update("budget", imported.id, {
+			transferAccountId: null,
+			categoryId: "fuel",
+		});
+
+		// Bulk actions preserve originalStatement
+		service.bulkAction("budget", {
+			action: "set_category",
+			categoryId: "cat-budget",
+			transactionIds: [imported.id],
+		});
+		expect(service.getById("budget", imported.id).originalStatement).toBe(
+			"SQ *BLUE BOTTLE 100% #42",
+		);
+
+		// Attempting to pass originalStatement on update is rejected with 422 and never mutates stored value
+		for (const attempt of [
+			{ originalStatement: "Tampered Statement" },
+			{ originalStatement: "SQ *BLUE BOTTLE 100% #42" },
+			{ originalStatement: "" },
+			{ originalStatement: null },
+			{ payeeName: "Should Not Apply", originalStatement: "Tampered" },
+		]) {
+			expect(() =>
+				service.update(
+					"budget",
+					imported.id,
+					attempt as unknown as Parameters<TransactionService["update"]>[2],
+				),
+			).toThrow(status(422));
+		}
+		expect(service.getById("budget", imported.id)).toMatchObject({
+			payeeName: "Blue Bottle Coffee",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+		});
+
+		// Register search matches originalStatement case-insensitively and literally even after Payee rename & cleared memo
+		const searchIds = (search: string) =>
+			service.list("budget", { search }).transactions.map(({ id }) => id);
+		expect(searchIds("sq *blue")).toEqual([imported.id]);
+		expect(searchIds("100% #42")).toEqual([imported.id]);
+		expect(searchIds("Cash Coffee")).toEqual([manual.id]);
+
+		// Forecast Mode preserves the exact same immutability and search behavior
+		db.insert(budget)
+			.values({
+				id: "forecast-orig",
+				name: "Forecast",
+				mode: "forecast",
+				createdBy: "owner",
+			})
+			.run();
+		const forecastChecking = accounts.create("forecast-orig", {
+			name: "Checking",
+			type: "checking",
+		}).id;
+		const forecastTx = service.create("forecast-orig", {
+			accountId: forecastChecking,
+			date: cutoff,
+			amount: -1200,
+			payeeName: "AMZN MKTP US*2K4H",
+			originalStatement: "AMZN MKTP US*2K4H",
+		});
+		expect(
+			service.update("forecast-orig", forecastTx.id, { payeeName: "Amazon" })
+				.originalStatement,
+		).toBe("AMZN MKTP US*2K4H");
+		expect(() =>
+			service.update("forecast-orig", forecastTx.id, {
+				originalStatement: null,
+			} as unknown as Parameters<TransactionService["update"]>[2]),
+		).toThrow(status(422));
+		expect(
+			service
+				.list("forecast-orig", { search: "MKTP US*2K4H" })
+				.transactions.map(({ id }) => id),
+		).toEqual([forecastTx.id]);
+	});
 });

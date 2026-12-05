@@ -2196,4 +2196,163 @@ describe("BudgetService", () => {
 			timezone: "America/Chicago",
 		});
 	});
+
+	it("seeds starter tags for every new budget regardless of mode or template", () => {
+		const configs = [
+			{
+				name: "ZB Blank",
+				mode: "zero_based" as const,
+				template: "blank" as const,
+			},
+			{
+				name: "ZB Standard",
+				mode: "zero_based" as const,
+				template: "standard" as const,
+			},
+			{
+				name: "Forecast Blank",
+				mode: "forecast" as const,
+				template: "blank" as const,
+			},
+			{
+				name: "Forecast Standard",
+				mode: "forecast" as const,
+				template: "standard" as const,
+			},
+		];
+
+		for (const config of configs) {
+			const created = service.create(userId, config);
+			const seeded = db
+				.select({
+					name: schema.tag.name,
+					color: schema.tag.color,
+					isArchived: schema.tag.isArchived,
+					sortOrder: schema.tag.sortOrder,
+				})
+				.from(schema.tag)
+				.where(eq(schema.tag.budgetId, created.id))
+				.all()
+				.sort((a, b) => a.sortOrder - b.sortOrder);
+
+			expect(seeded).toEqual([
+				{ name: "Tax", color: "purple", isArchived: false, sortOrder: 0 },
+				{ name: "Reimburse", color: "blue", isArchived: false, sortOrder: 1 },
+				{ name: "Business", color: "teal", isArchived: false, sortOrder: 2 },
+				{
+					name: "Needs Follow-Up",
+					color: "orange",
+					isArchived: false,
+					sortOrder: 3,
+				},
+			]);
+		}
+	});
+
+	it("freshStart clones tags preserving color, sortOrder, and isArchived without re-seeding starter tags", () => {
+		const source = service.create(userId, {
+			name: "Tag Source",
+			mode: "zero_based",
+		});
+		// Replace starter tags with a customized set (including an archived tag and non-contiguous sortOrder)
+		db.delete(schema.tag).where(eq(schema.tag.budgetId, source.id)).run();
+		db.insert(schema.tag)
+			.values([
+				{
+					id: "src-tag-b",
+					budgetId: source.id,
+					name: "Vacation",
+					color: "green",
+					isArchived: false,
+					sortOrder: 5,
+				},
+				{
+					id: "src-tag-a",
+					budgetId: source.id,
+					name: "Old Project",
+					color: "red",
+					isArchived: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.financialAccount)
+			.values({
+				id: "tag-src-acct",
+				budgetId: source.id,
+				name: "Checking",
+				type: "checking",
+			})
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values({
+				id: "tag-src-sched",
+				accountId: "tag-src-acct",
+				frequency: "monthly",
+				nextDate: "2026-05-01",
+				amount: -5000,
+			})
+			.run();
+
+		let capturedTagIds: ReadonlyMap<string, string> | undefined;
+		let capturedScheduleIds: ReadonlyMap<string, string> | undefined;
+
+		const copy = service.freshStart(
+			userId,
+			source.id,
+			{
+				name: "Tag Fresh Forecast",
+				month: "2026-04",
+				mode: "forecast",
+			},
+			{
+				afterClone: (ctx) => {
+					capturedTagIds = ctx.tagIds;
+					capturedScheduleIds = ctx.scheduledTransactionIds;
+				},
+			},
+		);
+
+		const clonedTags = db
+			.select()
+			.from(schema.tag)
+			.where(eq(schema.tag.budgetId, copy.id))
+			.all()
+			.sort((a, b) => a.sortOrder - b.sortOrder);
+
+		expect(
+			clonedTags.map(({ name, color, isArchived, sortOrder }) => ({
+				name,
+				color,
+				isArchived,
+				sortOrder,
+			})),
+		).toEqual([
+			{
+				name: "Old Project",
+				color: "red",
+				isArchived: true,
+				sortOrder: 1,
+			},
+			{
+				name: "Vacation",
+				color: "green",
+				isArchived: false,
+				sortOrder: 5,
+			},
+		]);
+		expect(clonedTags.map((t) => t.id)).not.toContain("src-tag-a");
+		expect(clonedTags.map((t) => t.id)).not.toContain("src-tag-b");
+		expect(capturedTagIds?.get("src-tag-a")).toBe(clonedTags[0].id);
+		expect(capturedTagIds?.get("src-tag-b")).toBe(clonedTags[1].id);
+		expect(capturedScheduleIds?.has("tag-src-sched")).toBe(true);
+
+		// Source budget tags remain untouched
+		const sourceTags = db
+			.select()
+			.from(schema.tag)
+			.where(eq(schema.tag.budgetId, source.id))
+			.all();
+		expect(sourceTags).toHaveLength(2);
+	});
 });

@@ -1,4 +1,11 @@
-import type { AccountType, Day, EntryKind, FlagColor, Minor } from "./common";
+import type {
+	AccountType,
+	Day,
+	EntryKind,
+	FlagColor,
+	Minor,
+	TagColor,
+} from "./common";
 
 export interface AccountSummary {
 	id: string;
@@ -37,6 +44,46 @@ export interface PayeeSummary {
 	autoCategoryId: string | null;
 }
 
+export interface TagUsageCounts {
+	transactions: number;
+	splits: number;
+	scheduledTransactions: number;
+	total: number;
+}
+
+export interface TagSummary {
+	id: string;
+	budgetId: string;
+	name: string;
+	color: TagColor;
+	isArchived: boolean;
+	sortOrder: number;
+	usageCount: number;
+	usage: TagUsageCounts;
+}
+
+export interface CreateTagInput {
+	name: string;
+	color?: TagColor;
+}
+
+export interface UpdateTagInput {
+	name?: string;
+	color?: TagColor;
+	isArchived?: boolean;
+	sortOrder?: number;
+}
+
+export interface ReorderTagsInput {
+	orderedIds: string[];
+}
+
+export interface DeleteTagResult {
+	ok: true;
+	deletedTagId: string;
+	removedUsageCount: number;
+}
+
 export interface SplitDraft {
 	categoryId: string | null;
 	amount: Minor;
@@ -63,6 +110,7 @@ export interface TransactionDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	memo: string | null;
+	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
 	approved: boolean;
@@ -82,6 +130,7 @@ export interface CreateTransactionInput {
 	payeeName?: string;
 	categoryId?: string | null;
 	memo?: string | null;
+	originalStatement?: string | null;
 	cleared?: boolean;
 	approved?: boolean;
 	isHidden?: boolean;
@@ -90,7 +139,9 @@ export interface CreateTransactionInput {
 	splits?: SplitDraft[];
 }
 
-export type UpdateTransactionInput = Partial<CreateTransactionInput>;
+export type UpdateTransactionInput = Partial<
+	Omit<CreateTransactionInput, "originalStatement">
+>;
 
 export interface TransactionListFilter {
 	accountId?: string;
