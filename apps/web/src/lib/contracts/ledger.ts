@@ -66,6 +66,7 @@ export interface TransactionDto {
 	cleared: boolean;
 	reconciled: boolean;
 	approved: boolean;
+	isHidden: boolean;
 	flagColor: FlagColor | null;
 	transferTransactionId: string | null;
 	importId: string | null;
@@ -83,6 +84,7 @@ export interface CreateTransactionInput {
 	memo?: string | null;
 	cleared?: boolean;
 	approved?: boolean;
+	isHidden?: boolean;
 	flagColor?: FlagColor | null;
 	transferAccountId?: string | null;
 	splits?: SplitDraft[];
@@ -99,6 +101,7 @@ export interface TransactionListFilter {
 	cleared?: boolean;
 	reconciled?: boolean;
 	approved?: boolean;
+	isHidden?: boolean;
 	search?: string;
 	cursor?: string;
 	limit?: number;
@@ -107,12 +110,14 @@ export interface TransactionListFilter {
 export interface TransactionListResponse {
 	transactions: TransactionDto[];
 	nextCursor: string | null;
+	hiddenCount: number;
 }
 
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "delete" }
 	| { action: "set_cleared"; cleared: boolean }
 	| { action: "set_approved"; approved: boolean }
+	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "set_flag"; flagColor: FlagColor | null }
 );

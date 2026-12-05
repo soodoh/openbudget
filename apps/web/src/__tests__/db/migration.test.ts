@@ -310,3 +310,65 @@ describe("0002 dual-mode foundation migration", () => {
 		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
 });
+
+describe("0003 transaction is_hidden migration", () => {
+	it("upgrades a populated 0002 database with zero data loss and defaults is_hidden to false", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 2);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, entry_kind) VALUES
+				('t_open', 'checking', '2026-01-01', 100000, 'opening'),
+				('t_adj', 'checking', '2026-01-31', 500, 'adjustment');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+		// Re-running migrate must be idempotent.
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+		expect(
+			sqlite
+				.query(
+					`SELECT id, entry_kind, is_hidden FROM "transaction" ORDER BY id`,
+				)
+				.all(),
+		).toEqual([
+			{ id: "t1", entry_kind: "normal", is_hidden: 0 },
+			{ id: "t_adj", entry_kind: "adjustment", is_hidden: 0 },
+			{ id: "t_open", entry_kind: "opening", is_hidden: 0 },
+		]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces NOT NULL and persists boolean is_hidden values on transaction", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, is_hidden)
+				VALUES ('t_hidden', 'checking', '2026-01-15', -2500, 1);
+		`);
+
+		expect(
+			sqlite.query(`SELECT id, is_hidden FROM "transaction" ORDER BY id`).all(),
+		).toEqual([
+			{ id: "t1", is_hidden: 0 },
+			{ id: "t_hidden", is_hidden: 1 },
+		]);
+
+		expect(() =>
+			sqlite.run(`UPDATE "transaction" SET is_hidden = NULL WHERE id = 't1'`),
+		).toThrow("NOT NULL constraint failed: transaction.is_hidden");
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});

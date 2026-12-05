@@ -987,4 +987,169 @@ describe("TransactionService", () => {
 			service.getById("forecast-budget", forecastUncat.id).categoryId,
 		).toBeNull();
 	});
+
+	it("supports toggling isHidden on normal and reconciled transactions while rejecting opening and adjustment entries", () => {
+		const accountWithOpening = accounts.create("budget", {
+			name: "Opening Checking",
+			type: "checking",
+			openingBalance: 10000,
+			openingDate: cutoff,
+		});
+		const opening = service.list("budget", {
+			accountId: accountWithOpening.id,
+		}).transactions[0];
+		expect(opening.entryKind).toBe("opening");
+		expect(opening.isHidden).toBe(false);
+
+		const normal = create({
+			accountId: accountWithOpening.id,
+			amount: -500,
+			cleared: true,
+		});
+		expect(normal.isHidden).toBe(false);
+
+		// Can create directly as hidden
+		const createdHidden = create({
+			accountId: accountWithOpening.id,
+			amount: -200,
+			isHidden: true,
+		});
+		expect(createdHidden.isHidden).toBe(true);
+
+		// Can toggle isHidden on normal transaction
+		expect(
+			service.update("budget", normal.id, { isHidden: true }).isHidden,
+		).toBe(true);
+		expect(
+			service.update("budget", normal.id, { isHidden: false }).isHidden,
+		).toBe(false);
+
+		// Reconcile and generate a reconciliation adjustment entry
+		const reconcileResult = service.reconcile("budget", {
+			accountId: accountWithOpening.id,
+			date: cutoff,
+			statementBalance: 9600,
+			createAdjustment: true,
+		});
+		const adjustmentId = reconcileResult.adjustmentTransactionId as string;
+		const adjustment = service.getById("budget", adjustmentId);
+		expect(adjustment.entryKind).toBe("adjustment");
+		expect(adjustment.isHidden).toBe(false);
+
+		// Reconciled normal transactions CAN still toggle isHidden (visibility metadata, not accounting fact)
+		expect(
+			service.update("budget", normal.id, { isHidden: true }).isHidden,
+		).toBe(true);
+		expect(service.getById("budget", normal.id).reconciled).toBe(true);
+
+		// Hidden transactions remain included in account balances and reconciliation
+		const summary = accounts.getById("budget", accountWithOpening.id);
+		expect(summary.workingBalance).toBe(10000 - 500 - 200 + 100);
+		expect(summary.clearedBalance).toBe(9600);
+
+		// Opening and adjustment entries cannot toggle isHidden via update
+		expect(() =>
+			service.update("budget", opening.id, { isHidden: true }),
+		).toThrow(status(422));
+		expect(() =>
+			service.update("budget", opening.id, { isHidden: false }),
+		).toThrow(status(422));
+		expect(() =>
+			service.update("budget", adjustment.id, { isHidden: true }),
+		).toThrow(status(422));
+
+		// Non-hide edits on opening balance still work cleanly
+		expect(
+			service.update("budget", opening.id, { memo: "Initial deposit" }).memo,
+		).toBe("Initial deposit");
+		expect(service.getById("budget", opening.id).isHidden).toBe(false);
+
+		// Bulk set_hidden works on normal transactions and atomically rejects if opening or adjustment is included
+		const bulkTarget = create({
+			accountId: accountWithOpening.id,
+			amount: -100,
+		});
+		service.bulkAction("budget", {
+			action: "set_hidden",
+			isHidden: true,
+			transactionIds: [bulkTarget.id],
+		});
+		expect(service.getById("budget", bulkTarget.id).isHidden).toBe(true);
+
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "set_hidden",
+				isHidden: false,
+				transactionIds: [bulkTarget.id, opening.id],
+			}),
+		).toThrow(status(422));
+		expect(service.getById("budget", bulkTarget.id).isHidden).toBe(true);
+
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "set_hidden",
+				isHidden: true,
+				transactionIds: [bulkTarget.id, adjustment.id],
+			}),
+		).toThrow(status(422));
+	});
+
+	it("filters list by isHidden and reports accurate hiddenCount across filters and pagination", () => {
+		const visible1 = create({ memo: "alpha visible", date: cutoff });
+		const visible2 = create({ memo: "alpha visible 2", date: later });
+		const hidden1 = create({
+			memo: "alpha hidden",
+			date: cutoff,
+			isHidden: true,
+		});
+		const hidden2 = create({
+			memo: "beta hidden",
+			date: later,
+			isHidden: true,
+		});
+
+		// Default omitted isHidden returns all rows and reports hiddenCount = 2
+		const all = service.list("budget", { accountId: checking });
+		expect(all.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([
+				visible1.id,
+				visible2.id,
+				hidden1.id,
+				hidden2.id,
+			]),
+		);
+		expect(all.hiddenCount).toBe(2);
+
+		// Filtering isHidden: false returns only visible rows while still reporting hiddenCount = 2 even when paginated
+		const visibleOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: false,
+			limit: 1,
+		});
+		expect(visibleOnly.transactions).toHaveLength(1);
+		expect(visibleOnly.transactions[0].isHidden).toBe(false);
+		expect(visibleOnly.nextCursor).not.toBeNull();
+		expect(visibleOnly.hiddenCount).toBe(2);
+
+		// Filtering isHidden: true returns only hidden rows
+		const hiddenOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: true,
+		});
+		expect(hiddenOnly.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([hidden1.id, hidden2.id]),
+		);
+		expect(hiddenOnly.hiddenCount).toBe(2);
+
+		// Search narrows hiddenCount to hidden rows matching the active search filter
+		const alphaOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: false,
+			search: "alpha",
+		});
+		expect(alphaOnly.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([visible1.id, visible2.id]),
+		);
+		expect(alphaOnly.hiddenCount).toBe(1);
+	});
 });

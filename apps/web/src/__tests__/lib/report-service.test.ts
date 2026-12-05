@@ -1342,4 +1342,304 @@ describe("ReportService", () => {
 			]);
 		});
 	});
+
+	describe("per-transaction isHidden semantics (ADR-0002)", () => {
+		it("excludes hidden transactions and their splits from Spending Breakdown and Income vs. Expense while keeping them in Net Worth (Zero-Based Mode)", () => {
+			const now = new Date();
+			const hiddenSplitId = generateId();
+			const hiddenTransferOutId = generateId();
+			const hiddenTransferInId = generateId();
+
+			db.insert(schema.transaction)
+				.values([
+					// Opening balance: 100,000
+					{
+						id: generateId(),
+						accountId: checkingId,
+						date: "2026-03-01",
+						amount: 100000,
+						entryKind: "opening",
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Visible income: +50,000
+					{
+						id: generateId(),
+						accountId: checkingId,
+						date: "2026-03-02",
+						amount: 50000,
+						categoryId: null,
+						entryKind: "normal",
+						isHidden: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Hidden income: +20,000 (excluded from Income vs Expense, included in Net Worth)
+					{
+						id: generateId(),
+						accountId: checkingId,
+						date: "2026-03-03",
+						amount: 20000,
+						categoryId: null,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Visible groceries spending: -12,000
+					{
+						id: generateId(),
+						accountId: checkingId,
+						date: "2026-03-05",
+						amount: -12000,
+						categoryId: groceriesId,
+						entryKind: "normal",
+						isHidden: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Hidden groceries spending: -8,000
+					{
+						id: generateId(),
+						accountId: checkingId,
+						date: "2026-03-06",
+						amount: -8000,
+						categoryId: groceriesId,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Hidden split transaction: -15,000 split across dining & rent
+					{
+						id: hiddenSplitId,
+						accountId: checkingId,
+						date: "2026-03-07",
+						amount: -15000,
+						categoryId: null,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					// Hidden categorized cross-boundary transfer Checking -> Tracking: -10,000
+					{
+						id: hiddenTransferOutId,
+						accountId: checkingId,
+						date: "2026-03-08",
+						amount: -10000,
+						categoryId: rentId,
+						transferTransactionId: hiddenTransferInId,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: hiddenTransferInId,
+						accountId: trackingId,
+						date: "2026-03-08",
+						amount: 10000,
+						categoryId: null,
+						transferTransactionId: hiddenTransferOutId,
+						entryKind: "normal",
+						isHidden: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			db.insert(schema.transactionSplit)
+				.values([
+					{
+						id: generateId(),
+						transactionId: hiddenSplitId,
+						categoryId: diningId,
+						amount: -9000,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						transactionId: hiddenSplitId,
+						categoryId: rentId,
+						amount: -6000,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			const spending = service.getSpendingBreakdown(
+				budgetId,
+				"2026-03",
+				"2026-03",
+			);
+			expect(spending.total).toBe(12000);
+			expect(spending.items).toEqual([
+				{ categoryId: groceriesId, categoryName: "Groceries", amount: 12000 },
+			]);
+
+			const incomeExpense = service.getIncomeExpense(
+				budgetId,
+				"2026-03",
+				"2026-03",
+			);
+			expect(incomeExpense.rows).toEqual([
+				{ month: "2026-03", income: 50000, expenses: 12000, net: 38000 },
+			]);
+
+			// Net Worth MUST include all hidden transactions:
+			// Checking = 100000 + 50000 + 20000 - 12000 - 8000 - 15000 - 10000 = 125000
+			// Tracking = +10000
+			// Total assets = 135000
+			const netWorth = service.getNetWorth(budgetId, "2026-03", "2026-03");
+			expect(netWorth.points).toEqual([
+				{ month: "2026-03", assets: 135000, liabilities: 0, netWorth: 135000 },
+			]);
+		});
+
+		it("excludes hidden income and expense transactions from Forecast Mode reports while keeping them in Net Worth", () => {
+			const now = new Date();
+			const forecastBudgetId = generateId();
+			const forecastCheckingId = generateId();
+			const incomeGroupId = generateId();
+			const expenseGroupId = generateId();
+			const salaryCatId = generateId();
+			const foodCatId = generateId();
+
+			db.insert(schema.budget)
+				.values({
+					id: forecastBudgetId,
+					name: "Forecast Reports",
+					currency: "USD",
+					mode: "forecast",
+					createdBy: userId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.financialAccount)
+				.values({
+					id: forecastCheckingId,
+					budgetId: forecastBudgetId,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.categoryGroup)
+				.values([
+					{
+						id: incomeGroupId,
+						budgetId: forecastBudgetId,
+						name: "Income",
+						kind: "income",
+						sortOrder: 0,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: expenseGroupId,
+						budgetId: forecastBudgetId,
+						name: "Expenses",
+						kind: "expense",
+						sortOrder: 1,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+			db.insert(schema.category)
+				.values([
+					{
+						id: salaryCatId,
+						groupId: incomeGroupId,
+						name: "Salary",
+						sortOrder: 0,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: foodCatId,
+						groupId: expenseGroupId,
+						name: "Food",
+						sortOrder: 0,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			db.insert(schema.transaction)
+				.values([
+					{
+						id: generateId(),
+						accountId: forecastCheckingId,
+						date: "2026-03-01",
+						amount: 300000,
+						categoryId: salaryCatId,
+						entryKind: "normal",
+						isHidden: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						accountId: forecastCheckingId,
+						date: "2026-03-02",
+						amount: 100000,
+						categoryId: salaryCatId,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						accountId: forecastCheckingId,
+						date: "2026-03-05",
+						amount: -40000,
+						categoryId: foodCatId,
+						entryKind: "normal",
+						isHidden: false,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: generateId(),
+						accountId: forecastCheckingId,
+						date: "2026-03-06",
+						amount: -25000,
+						categoryId: foodCatId,
+						entryKind: "normal",
+						isHidden: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
+			expect(
+				service.getSpendingBreakdown(forecastBudgetId, "2026-03", "2026-03"),
+			).toMatchObject({
+				total: 40000,
+				items: [{ categoryId: foodCatId, categoryName: "Food", amount: 40000 }],
+			});
+			expect(
+				service.getIncomeExpense(forecastBudgetId, "2026-03", "2026-03").rows,
+			).toEqual([
+				{ month: "2026-03", income: 300000, expenses: 40000, net: 260000 },
+			]);
+			// Net worth includes hidden +100k and -25k: 300k + 100k - 40k - 25k = 335k
+			expect(
+				service.getNetWorth(forecastBudgetId, "2026-03", "2026-03").points,
+			).toEqual([
+				{ month: "2026-03", assets: 335000, liabilities: 0, netWorth: 335000 },
+			]);
+		});
+	});
 });

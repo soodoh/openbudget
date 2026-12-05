@@ -30,6 +30,7 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		cleared: bool("cleared"),
 		reconciled: bool("reconciled"),
 		approved: bool("approved"),
+		isHidden: bool("isHidden"),
 		search: query.get("search") ?? undefined,
 		cursor: query.get("cursor") ?? undefined,
 		limit: limit === null ? undefined : Number(limit),

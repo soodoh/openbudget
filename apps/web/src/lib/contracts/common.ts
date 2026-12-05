@@ -8,6 +8,29 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hide from reports",
+	forecast: "Hide from budget & reports",
+};
+export const TRANSACTION_UNHIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Show in reports",
+	forecast: "Show in budget & reports",
+};
+export const TRANSACTION_HIDDEN_BADGE_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hidden from reports",
+	forecast: "Hidden from budget & reports",
+};
+export function formatHiddenTransactionsChipLabel(
+	count: number,
+	mode: BudgetMode,
+	showing: boolean,
+): string {
+	const action = showing ? "Hide" : "Show";
+	if (mode === "zero_based") {
+		return `${count} hidden from reports — ${action}`;
+	}
+	return `${count} hidden — ${action}`;
+}
 export const CATEGORY_GROUP_KINDS = [
 	"expense",
 	"income",

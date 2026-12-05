@@ -3,6 +3,8 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
+	Eye,
+	EyeOff,
 	Flag,
 	Search,
 	Tag,
@@ -40,7 +42,13 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { Day, FlagColor } from "@/lib/contracts/common";
+import {
+	type BudgetMode,
+	type Day,
+	type FlagColor,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	BulkTransactionInput,
@@ -65,6 +73,7 @@ const ALL_VALUE = "__all__";
 
 interface RegisterToolbarProps {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	filters: RegisterFilterState;
 	onFiltersChange: (next: RegisterFilterState) => void;
 	accounts: AccountSummary[];
@@ -83,6 +92,7 @@ const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
 
 export function RegisterToolbar({
 	budgetId,
+	budgetMode = "zero_based",
 	filters,
 	onFiltersChange,
 	accounts,
@@ -351,6 +361,40 @@ export function RegisterToolbar({
 					>
 						<Circle className="size-3.5" />
 						Unclear
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: true,
+							})
+						}
+					>
+						<EyeOff className="size-3.5" />
+						{TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: false,
+							})
+						}
+					>
+						<Eye className="size-3.5" />
+						{TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]}
 					</Button>
 
 					<DropdownMenu>
