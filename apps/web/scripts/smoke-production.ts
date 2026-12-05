@@ -295,6 +295,7 @@ async function checkStandardBudget(
 	const occurrence = await owner<PostOccurrenceResult>(
 		`${schedulesPath}/${schedule.id}/post`,
 		"POST",
+		{ occurrenceDate: schedule.nextDate },
 	);
 	assert.equal(occurrence.completed, false);
 	assert.equal(occurrence.nextDate, `${freshMonth}-10`);
