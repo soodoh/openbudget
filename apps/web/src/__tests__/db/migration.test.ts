@@ -310,3 +310,48 @@ describe("0002 dual-mode foundation migration", () => {
 		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
 });
+
+describe("0003 original_statement migration", () => {
+	it("upgrades a post-0002 database without data loss and adds nullable original_statement", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 2);
+		seedBudget(sqlite);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+		// Idempotent on re-run
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+		expect(
+			sqlite
+				.query(
+					`SELECT id, original_statement FROM "transaction" WHERE id = 't1'`,
+				)
+				.get(),
+		).toEqual({
+			id: "t1",
+			original_statement: null,
+		});
+
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, original_statement) VALUES
+				('t_imp', 'checking', '2026-01-15', -1299, 'SQ *BLUE BOTTLE COFFEE #42'),
+				('t_man', 'checking', '2026-01-16', -500, NULL);
+		`);
+		expect(
+			sqlite
+				.query(
+					`SELECT id, original_statement FROM "transaction" WHERE id IN ('t_imp', 't_man') ORDER BY id`,
+				)
+				.all(),
+		).toEqual([
+			{ id: "t_imp", original_statement: "SQ *BLUE BOTTLE COFFEE #42" },
+			{ id: "t_man", original_statement: null },
+		]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});

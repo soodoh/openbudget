@@ -737,6 +737,19 @@ export function TransactionFormRow({
 								)}
 						</div>
 					)}
+					{isEdit && transaction?.originalStatement && (
+						<div
+							className="rounded-md border border-dashed bg-muted/40 px-2.5 py-1.5 text-xs"
+							data-testid="original-statement-readonly"
+						>
+							<span className="font-medium text-muted-foreground">
+								Original Statement:{" "}
+							</span>
+							<span className="break-all text-foreground">
+								{transaction.originalStatement}
+							</span>
+						</div>
+					)}
 				</div>
 
 				<div className="space-y-1 lg:col-span-2">
