@@ -104,19 +104,22 @@ describe("AutoAssignService", () => {
 				{
 					id: "a-target",
 					categoryId: "a",
-					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
 					amount: 100,
 				},
 				{
 					id: "hidden-target",
 					categoryId: "hidden",
-					type: "balance",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
 					amount: 900,
 				},
 				{
 					id: "hidden-group-target",
 					categoryId: "hidden-by-group",
-					type: "balance",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
 					amount: 900,
 				},
 			])

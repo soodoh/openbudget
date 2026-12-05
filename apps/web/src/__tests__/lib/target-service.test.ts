@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { UpsertTargetInput } from "@/lib/contracts/planning";
+import { AutoAssignService } from "@/lib/services/auto-assign-service";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { TargetService } from "@/lib/services/target-service";
 import { createTestDb } from "../test-utils";
 
@@ -80,6 +82,100 @@ describe("TargetService", () => {
 		expect(service.upsert("b", "c", cleared)).toEqual(cleared);
 		expect(service.list("b")).toEqual([cleared]);
 	});
+	it.each([
+		["set_aside", 800],
+		["refill_up_to", 500],
+		["have_balance", 750],
+	] as const)(
+		"shares the %s Monthly requirement between grid and Underfunded Auto-Assign",
+		(rolloverBehavior, shortfall) => {
+			db.insert(schema.financialAccount)
+				.values({
+					id: "bank",
+					budgetId: "b",
+					name: "Checking",
+					type: "checking",
+				})
+				.run();
+			db.insert(schema.transaction)
+				.values([
+					{
+						id: "dec-spend",
+						accountId: "bank",
+						categoryId: "c",
+						date: "2025-12-01",
+						amount: -500,
+					},
+					{
+						id: "jan-spend",
+						accountId: "bank",
+						categoryId: "c",
+						date: "2026-01-01",
+						amount: -400,
+					},
+					{
+						id: "feb-spend",
+						accountId: "bank",
+						categoryId: "c",
+						date: "2026-02-01",
+						amount: -250,
+					},
+				])
+				.run();
+			const grid = new BudgetGridService(db);
+			grid.assignMoney("b", "c", "2026-01", 700);
+			grid.assignMoney("b", "c", "2026-02", 200);
+			service.upsert(
+				"b",
+				"c",
+				{ cadence: "monthly", rolloverBehavior, amount: 1000, dayOfMonth: 31 },
+				"owner",
+			);
+
+			expect(
+				grid.getGridData("b", "2026-02").groups[0].categories[0],
+			).toMatchObject({
+				available: 250,
+				plan: {
+					needed: shortfall,
+					targetProgress: { baseline: 1000, shortfall, dueDate: "2026-02-28" },
+				},
+			});
+			expect(
+				new AutoAssignService(db).preview("b", "2026-02", "underfunded", ["c"]),
+			).toMatchObject({ totalChange: shortfall });
+		},
+	);
+
+	it("denies Viewer writes and keeps the saved Target intact after invalid edits", () => {
+		const input = {
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 1000,
+			dayOfMonth: 12,
+		} as const;
+		expect(() => service.upsert("b", "c", input, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(service.list("b")).toEqual([]);
+		const original = service.upsert("b", "c", input, "editor");
+		expect(() =>
+			service.upsert(
+				"b",
+				"c",
+				{ ...input, dayOfMonth: 32, amount: 2000 },
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() => service.delete("b", "c", "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(service.list("b")).toEqual([original]);
+		expect(
+			service.upsert("b", "c", { ...input, dayOfMonth: null }, "owner"),
+		).toMatchObject({ id: original.id, dayOfMonth: null });
+	});
+
 	it("rejects upsert and delete with 422 on Forecast Mode budgets", () => {
 		db.insert(schema.budget)
 			.values({ id: "f", name: "Forecast", mode: "forecast", createdBy: "u" })

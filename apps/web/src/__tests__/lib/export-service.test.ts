@@ -441,7 +441,9 @@ describe("ExportService", () => {
 				.values({
 					id: generateId(),
 					categoryId,
-					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					dayOfMonth: 31,
 					amount: 60000,
 					createdAt: now,
 					updatedAt: now,
@@ -529,7 +531,14 @@ describe("ExportService", () => {
 			expect(snapshot.accounts[0].id).toBe(accountId);
 			expect(snapshot.groups).toHaveLength(1);
 			expect(snapshot.categories).toHaveLength(1);
-			expect(snapshot.targets).toHaveLength(1);
+			expect(snapshot.targets).toMatchObject([
+				{
+					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					dayOfMonth: 31,
+				},
+			]);
 			expect(snapshot.payees).toHaveLength(1);
 			expect(snapshot.tags).toHaveLength(1);
 			expect(snapshot.transactions).toHaveLength(1);

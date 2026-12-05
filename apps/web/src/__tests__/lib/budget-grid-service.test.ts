@@ -999,7 +999,8 @@ describe("BudgetGridService", () => {
 			.values({
 				id: "target",
 				categoryId: cat.id,
-				type: "monthly_funding",
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
 				amount: 1250,
 			})
 			.run();

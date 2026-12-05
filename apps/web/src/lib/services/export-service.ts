@@ -21,6 +21,8 @@ import {
 } from "@/db/schema";
 import { isValidMonth } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
+import type { TargetType } from "../contracts/common";
+import { toTargetSpec } from "../planning/target-definition";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -34,12 +36,14 @@ export class ExportServiceError extends Error {
 	}
 }
 
+type ExportedTarget = typeof target.$inferSelect & { type: TargetType | null };
+
 export interface BudgetExportSnapshot {
 	budget: typeof budget.$inferSelect;
 	accounts: Array<typeof financialAccount.$inferSelect>;
 	groups: Array<typeof categoryGroup.$inferSelect>;
 	categories: Array<typeof category.$inferSelect>;
-	targets: Array<typeof target.$inferSelect>;
+	targets: ExportedTarget[];
 	payees: Array<typeof payee.$inferSelect>;
 	tags: Array<typeof tag.$inferSelect>;
 	transactions: Array<typeof transaction.$inferSelect>;
@@ -415,7 +419,7 @@ export class ExportService {
 		}
 
 		const categoryIds = categories.map((c) => c.id);
-		const targets: Array<typeof target.$inferSelect> = [];
+		const targets: ExportedTarget[] = [];
 		const monthlyBudgets: Array<typeof monthlyBudget.$inferSelect> = [];
 		for (const chunk of chunkArray(categoryIds)) {
 			appendRows(
@@ -424,7 +428,8 @@ export class ExportService {
 					.select()
 					.from(target)
 					.where(inArray(target.categoryId, chunk))
-					.all(),
+					.all()
+					.map((row) => ({ ...row, type: toTargetSpec(row).type })),
 			);
 			appendRows(
 				monthlyBudgets,

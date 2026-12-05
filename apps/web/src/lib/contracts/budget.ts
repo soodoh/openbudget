@@ -2,20 +2,46 @@ import type {
 	BudgetMode,
 	BudgetRole,
 	Day,
+	LegacyDatedTargetType,
 	Minor,
 	Month,
+	TargetCadence,
+	TargetIntervalUnit,
+	TargetRolloverBehavior,
 	TargetType,
 } from "./common";
 
-export interface TargetSpec {
-	type: TargetType;
+export interface TargetDefinition {
+	cadence: TargetCadence;
+	rolloverBehavior: TargetRolloverBehavior;
 	amount: Minor;
+	dayOfWeek: number | null;
+	dayOfMonth: number | null;
+	intervalCount: number | null;
+	intervalUnit: TargetIntervalUnit | null;
 	targetDate: Day | null;
+	nextResetDate: Day | null;
+	legacyType: LegacyDatedTargetType | null;
 	monthlyContribution: Minor | null;
+}
+
+export interface TargetSpec extends TargetDefinition {
+	/** Compatibility projection for v0.2.0 Target consumers. */
+	type: TargetType | null;
+}
+
+export interface TargetProgress {
+	/** Requirement before this month’s funding, independent of Scheduled Transactions. */
+	baseline: Minor;
+	funded: Minor;
+	/** Amount still needed for the Target alone. */
+	shortfall: Minor;
+	dueDate: Day | null;
 }
 
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	targetProgress: TargetProgress | null;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
 	funded: Minor;

@@ -33,7 +33,13 @@ function getServerDesktop() {
 	return false;
 }
 
-export function BudgetView({ budgetId }: { budgetId: string }) {
+export function BudgetView({
+	budgetId,
+	readOnly,
+}: {
+	budgetId: string;
+	readOnly: boolean;
+}) {
 	const [month, setMonth] = useState(getCurrentMonth);
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -101,6 +107,7 @@ export function BudgetView({ budgetId }: { budgetId: string }) {
 		<CategoryInspector
 			budgetId={budgetId}
 			gridData={data}
+			readOnly={readOnly}
 			assignmentPending={history.pending}
 			selectedCategories={data.groups
 				.flatMap((group) => group.categories)

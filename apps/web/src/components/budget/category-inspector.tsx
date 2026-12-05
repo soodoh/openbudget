@@ -29,6 +29,7 @@ import { TargetEditor } from "./target-editor";
 interface CategoryInspectorProps {
 	budgetId: string;
 	gridData: GridData;
+	readOnly: boolean;
 	selectedCategories: GridCategory[];
 	assignmentPending: boolean;
 	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
@@ -61,6 +62,7 @@ function Total({
 export function CategoryInspector({
 	budgetId,
 	gridData,
+	readOnly,
 	selectedCategories,
 	assignmentPending,
 	onAssign,
@@ -200,6 +202,8 @@ export function CategoryInspector({
 						categoryId={category.id}
 						budgetId={budgetId}
 						target={category.plan.target}
+						progress={category.plan.targetProgress}
+						readOnly={readOnly}
 						currency={currency}
 						onError={onError}
 					/>

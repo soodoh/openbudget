@@ -20,7 +20,6 @@ import type {
 	MonthSummary,
 	MoveMoneyInput,
 	ReadyToAssignBreakdown,
-	TargetSpec,
 } from "../contracts/budget";
 import {
 	isValidMinor,
@@ -30,6 +29,7 @@ import {
 	monthRange,
 } from "../contracts/common";
 import { generateId } from "../id";
+import { toTargetSpec } from "../planning/target-definition";
 import { computeCategoryPlan } from "../planning/target-progress";
 import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
@@ -469,14 +469,7 @@ export class BudgetGridService {
 			const plan = computeCategoryPlan({
 				...balance,
 				month,
-				target: goal
-					? {
-							type: goal.type as TargetSpec["type"],
-							amount: goal.amount,
-							targetDate: goal.targetDate,
-							monthlyContribution: goal.monthlyContribution,
-						}
-					: null,
+				target: goal ? toTargetSpec(goal) : null,
 				...(schedules.get(cat.id) ?? {
 					scheduledOutflow: 0,
 					scheduledCount: 0,

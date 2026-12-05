@@ -13,10 +13,14 @@ import {
 	BUDGET_MODES,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
+	LEGACY_DATED_TARGET_TYPES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	TAG_COLORS,
+	TARGET_CADENCES,
+	TARGET_INTERVAL_UNITS,
+	TARGET_ROLLOVER_BEHAVIORS,
 } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
@@ -527,9 +531,18 @@ export const target = sqliteTable(
 		categoryId: text("category_id")
 			.notNull()
 			.references(() => category.id, { onDelete: "cascade" }),
-		type: text("type").notNull(),
+		cadence: text("cadence", { enum: TARGET_CADENCES }).notNull(),
+		rolloverBehavior: text("rollover_behavior", {
+			enum: TARGET_ROLLOVER_BEHAVIORS,
+		}).notNull(),
 		amount: integer("amount").notNull(),
+		dayOfWeek: integer("day_of_week"),
+		dayOfMonth: integer("day_of_month"),
+		intervalCount: integer("interval_count"),
+		intervalUnit: text("interval_unit", { enum: TARGET_INTERVAL_UNITS }),
 		targetDate: text("target_date"),
+		nextResetDate: text("next_reset_date"),
+		legacyType: text("legacy_type", { enum: LEGACY_DATED_TARGET_TYPES }),
 		monthlyContribution: integer("monthly_contribution"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

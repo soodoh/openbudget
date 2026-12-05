@@ -203,12 +203,52 @@ export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	paused: "Paused",
 	ended: "Ended",
 };
-export type TargetType =
-	| "monthly_funding"
-	| "refill_up_to"
-	| "balance"
-	| "balance_by_date"
-	| "debt_payoff";
+export const LEGACY_DATED_TARGET_TYPES = [
+	"balance_by_date",
+	"debt_payoff",
+] as const;
+export type LegacyDatedTargetType = (typeof LEGACY_DATED_TARGET_TYPES)[number];
+export const TARGET_TYPES = [
+	"monthly_funding",
+	"refill_up_to",
+	"balance",
+	...LEGACY_DATED_TARGET_TYPES,
+] as const;
+export type TargetType = (typeof TARGET_TYPES)[number];
+export const TARGET_CADENCES = [
+	"weekly",
+	"monthly",
+	"yearly",
+	"custom",
+] as const;
+export type TargetCadence = (typeof TARGET_CADENCES)[number];
+export const TARGET_CADENCE_LABELS: Record<TargetCadence, string> = {
+	weekly: "Weekly",
+	monthly: "Monthly",
+	yearly: "Yearly",
+	custom: "Custom",
+};
+export const MONTHLY_TARGET_ROLLOVER_BEHAVIORS = [
+	"set_aside",
+	"refill_up_to",
+	"have_balance",
+] as const;
+export const TARGET_ROLLOVER_BEHAVIORS = [
+	...MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
+	"cc_payoff_by_date",
+] as const;
+export type TargetRolloverBehavior = (typeof TARGET_ROLLOVER_BEHAVIORS)[number];
+export const TARGET_ROLLOVER_BEHAVIOR_LABELS: Record<
+	TargetRolloverBehavior,
+	string
+> = {
+	set_aside: "Set Aside Another",
+	refill_up_to: "Refill Up to",
+	have_balance: "Have a Balance of",
+	cc_payoff_by_date: "Pay Off Balance by Date",
+};
+export const TARGET_INTERVAL_UNITS = ["months", "years"] as const;
+export type TargetIntervalUnit = (typeof TARGET_INTERVAL_UNITS)[number];
 
 export function isValidMonth(value: unknown): value is Month {
 	return (
@@ -217,6 +257,10 @@ export function isValidMonth(value: unknown): value is Month {
 		/^\d{4}-(0[1-9]|1[0-2])$/.test(value) &&
 		!value.startsWith("0000")
 	);
+}
+
+export function isValidDayOfMonth(value: number): boolean {
+	return Number.isInteger(value) && value >= 1 && value <= 31;
 }
 
 export function isValidDay(value: unknown): value is Day {
@@ -410,6 +454,13 @@ export function lastDayOfMonth(month: Month): Day {
 	}
 	const days = ["04", "06", "09", "11"].includes(monthOfYear) ? 30 : 31;
 	return `${month}-${days}`;
+}
+
+export function clampDayToMonth(month: Month, dayOfMonth: number): Day {
+	const lastDay = lastDayOfMonth(month);
+	const maxDay = Number(lastDay.slice(8));
+	const clamped = Math.min(Math.max(1, dayOfMonth), maxDay);
+	return `${month}-${String(clamped).padStart(2, "0")}`;
 }
 
 export function monthRange(startMonth: Month, endMonth: Month): Month[] {

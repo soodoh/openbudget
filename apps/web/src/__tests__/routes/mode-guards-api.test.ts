@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
 
@@ -30,7 +31,7 @@ function getHandler(
 async function callJson(
 	handler: RouteHandler,
 	url: string,
-	method: "POST" | "PUT" | "PATCH" | "DELETE",
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
 	params: Record<string, string>,
 	body?: unknown,
 ): Promise<Response> {
@@ -52,9 +53,11 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 	let userId: string;
 	let zbBudgetId: string;
 	let forecastBudgetId: string;
+	let actorRole: BudgetRole;
 
 	beforeEach(() => {
 		vi.resetModules();
+		actorRole = "owner";
 		db = createTestDb();
 		userId = generateId();
 		zbBudgetId = generateId();
@@ -105,7 +108,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 		const requireSession = vi.fn(async () => ({ user: { id: userId } }));
 		const requireBudgetAccess = vi.fn(async () => ({
 			user: { id: userId },
-			budgetRole: "owner" as const,
+			budgetRole: actorRole,
 		}));
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({
@@ -124,6 +127,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			autoAssignPreviewRoute,
 			autoAssignApplyRoute,
 			targetDetailRoute,
+			targetIndexRoute,
 			accountsRoute,
 			accountDetailRoute,
 		] = await Promise.all([
@@ -137,6 +141,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			import("@/routes/api/budgets/$budgetId/auto-assign/preview"),
 			import("@/routes/api/budgets/$budgetId/auto-assign/apply"),
 			import("@/routes/api/budgets/$budgetId/targets/$categoryId"),
+			import("@/routes/api/budgets/$budgetId/targets/index"),
 			import("@/routes/api/budgets/$budgetId/accounts/index"),
 			import("@/routes/api/budgets/$budgetId/accounts/$accountId"),
 		]);
@@ -151,6 +156,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			moveMoney: getHandler(gridMoveMoneyRoute, "POST"),
 			autoAssignPreview: getHandler(autoAssignPreviewRoute, "POST"),
 			autoAssignApply: getHandler(autoAssignApplyRoute, "POST"),
+			listTargets: getHandler(targetIndexRoute, "GET"),
 			upsertTarget: getHandler(targetDetailRoute, "PUT"),
 			deleteTarget: getHandler(targetDetailRoute, "DELETE"),
 			createAccount: getHandler(accountsRoute, "POST"),
@@ -344,7 +350,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			`http://localhost/api/budgets/${forecastBudgetId}/targets/${rent.id}`,
 			"PUT",
 			{ budgetId: forecastBudgetId, categoryId: rent.id },
-			{ type: "monthly_funding", amount: 150000 },
+			{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 150000 },
 		);
 		expect(upsertTargetRes.status).toBe(422);
 
@@ -355,6 +361,69 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			{ budgetId: forecastBudgetId, categoryId: rent.id },
 		);
 		expect(deleteTargetRes.status).toBe(422);
+	});
+
+	it("allows Editor Monthly Target writes while a Viewer can only read the saved Target", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const categoryId = generateId();
+		const groupId = generateId();
+		db.insert(schema.categoryGroup)
+			.values({ id: groupId, budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId, name: "Rent" })
+			.run();
+		const targetUrl = `http://localhost/api/budgets/${budgetId}/targets`;
+		const params = { budgetId, categoryId };
+		const input = {
+			cadence: "monthly",
+			rolloverBehavior: "refill_up_to",
+			dayOfMonth: 15,
+			amount: 10000,
+		};
+
+		actorRole = "editor";
+		const created = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			input,
+		);
+		expect(created.status).toBe(200);
+		const original = await created.json();
+		expect(original).toMatchObject({ ...input, type: "refill_up_to" });
+		const invalid = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			{ ...input, dayOfMonth: 0 },
+		);
+		expect(invalid.status).toBe(400);
+
+		actorRole = "viewer";
+		const edit = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			{ ...input, amount: 20000 },
+		);
+		expect(edit.status).toBe(403);
+		const remove = await callJson(
+			h.deleteTarget,
+			`${targetUrl}/${categoryId}`,
+			"DELETE",
+			params,
+		);
+		expect(remove.status).toBe(403);
+		const listed = await callJson(h.listTargets, targetUrl, "GET", {
+			budgetId,
+		});
+		expect(listed.status).toBe(200);
+		expect(await listed.json()).toEqual([original]);
 	});
 
 	it("auto-creates linked Credit Card Payment Categories only in Zero-Based Mode on account creation and reclassification", async () => {

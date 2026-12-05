@@ -1,159 +1,224 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { TargetSpec } from "@/lib/contracts/budget";
-import { isValidDay, type TargetType } from "@/lib/contracts/common";
-import { formatMinorForInput } from "@/lib/currency";
+import type { TargetProgress, TargetSpec } from "@/lib/contracts/budget";
+import {
+	isValidDayOfMonth,
+	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
+	TARGET_CADENCE_LABELS,
+	TARGET_ROLLOVER_BEHAVIOR_LABELS,
+} from "@/lib/contracts/common";
+import type { MonthlyTargetInput } from "@/lib/contracts/planning";
+import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { useDeleteTarget, useUpsertTarget } from "@/lib/hooks/use-targets";
 import { evaluateMinorExpression } from "@/lib/math-expression";
-
-const targetTypeLabels = {
-	monthly_funding: "Monthly Funding",
-	refill_up_to: "Refill Up To",
-	balance: "Balance",
-	balance_by_date: "Balance by Date",
-	debt_payoff: "Debt Payoff",
-} satisfies Record<TargetType, string>;
-
-function draftForTarget(target: TargetSpec | null, currency: string) {
-	return {
-		type: target?.type ?? "monthly_funding",
-		amount: target ? formatMinorForInput(target.amount, currency) : "",
-		date: target?.targetDate ?? "",
-		contribution:
-			target?.monthlyContribution == null
-				? ""
-				: formatMinorForInput(target.monthlyContribution, currency),
-	};
-}
 
 export function TargetEditor({
 	budgetId,
 	categoryId,
 	target,
+	progress,
 	currency,
+	readOnly,
 	onError,
 }: {
 	budgetId: string;
 	categoryId: string;
 	target: TargetSpec | null;
+	progress: TargetProgress | null;
 	currency: string;
+	readOnly: boolean;
 	onError: (error: Error) => void;
 }) {
-	const inputId = useId();
-	const [draft, setDraft] = useState(() => draftForTarget(target, currency));
 	const upsertTarget = useUpsertTarget(budgetId);
 	const deleteTarget = useDeleteTarget(budgetId);
 	const pending = upsertTarget.isPending || deleteTarget.isPending;
-	useEffect(() => {
-		setDraft(draftForTarget(target, currency));
-	}, [target, currency]);
+	const removeButton = target && !readOnly && (
+		<Button
+			type="button"
+			size="sm"
+			variant="ghost"
+			disabled={pending}
+			onClick={() => void deleteTarget.mutateAsync(categoryId).catch(onError)}
+		>
+			Delete Target
+		</Button>
+	);
+	const monthly =
+		!target ||
+		(target.cadence === "monthly" &&
+			target.rolloverBehavior !== "cc_payoff_by_date");
+	const behavior = target?.rolloverBehavior;
 
-	const amount = evaluateMinorExpression(draft.amount, currency);
-	const hasDate =
-		draft.type === "balance_by_date" || draft.type === "debt_payoff";
-	const hasContribution = draft.type === "debt_payoff" && !draft.date;
-	const monthlyContribution =
-		hasContribution && draft.contribution
-			? evaluateMinorExpression(draft.contribution, currency)
-			: null;
+	return (
+		<section className="space-y-2">
+			<h4 className="font-medium">Target</h4>
+			{!readOnly && monthly ? (
+				<MonthlyTargetForm
+					key={JSON.stringify([
+						currency,
+						target?.amount,
+						target?.dayOfMonth,
+						behavior,
+					])}
+					initialAmount={target?.amount}
+					initialDayOfMonth={target?.dayOfMonth}
+					initialBehavior={
+						behavior === "cc_payoff_by_date" ? undefined : behavior
+					}
+					currency={currency}
+					pending={pending}
+					onSave={(input) =>
+						void upsertTarget
+							.mutateAsync({ categoryId, ...input })
+							.catch(onError)
+					}
+				>
+					{removeButton}
+				</MonthlyTargetForm>
+			) : target ? (
+				<>
+					<div className="space-y-1 text-xs text-muted-foreground">
+						<p>
+							{target.legacyType === "balance_by_date"
+								? "Balance by Date"
+								: target.legacyType === "debt_payoff"
+									? "Debt Payoff"
+									: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
+						</p>
+						<p>{formatCurrency(target.amount, currency)}</p>
+						{progress?.dueDate && (
+							<p>
+								Due <time dateTime={progress.dueDate}>{progress.dueDate}</time>
+							</p>
+						)}
+						{progress && (
+							<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
+						)}
+					</div>
+					{removeButton}
+				</>
+			) : (
+				<p className="text-xs text-muted-foreground">No Target</p>
+			)}
+		</section>
+	);
+}
+
+function MonthlyTargetForm({
+	initialAmount,
+	initialDayOfMonth,
+	initialBehavior = "set_aside",
+	currency,
+	pending,
+	onSave,
+	children,
+}: {
+	initialAmount: number | undefined;
+	initialDayOfMonth: number | null | undefined;
+	initialBehavior?: MonthlyTargetInput["rolloverBehavior"];
+	currency: string;
+	pending: boolean;
+	onSave: (input: MonthlyTargetInput) => void;
+	children: React.ReactNode;
+}) {
+	const inputId = useId();
+	const [amount, setAmount] = useState(() =>
+		initialAmount === undefined
+			? ""
+			: formatMinorForInput(initialAmount, currency),
+	);
+	const [dayOfMonth, setDayOfMonth] = useState(
+		initialDayOfMonth?.toString() ?? "",
+	);
+	const [rolloverBehavior, setRolloverBehavior] = useState(initialBehavior);
+	const amountMinor = evaluateMinorExpression(amount, currency);
+	const dueDay = dayOfMonth === "" ? null : Number(dayOfMonth);
 	const invalid =
-		amount === null ||
-		amount < 0 ||
-		(hasDate && !!draft.date && !isValidDay(draft.date)) ||
-		(draft.type === "balance_by_date" && !draft.date) ||
-		(hasContribution &&
-			!!draft.contribution &&
-			(monthlyContribution === null || monthlyContribution < 0));
+		amountMinor === null ||
+		amountMinor < 0 ||
+		(dueDay !== null && !isValidDayOfMonth(dueDay));
 
 	return (
 		<form
 			className="space-y-2"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (pending || invalid || amount === null) return;
-				void upsertTarget
-					.mutateAsync({
-						categoryId,
-						type: draft.type,
-						amount,
-						targetDate: hasDate && draft.date ? draft.date : null,
-						monthlyContribution,
-					})
-					.catch(onError);
+				if (!pending && !invalid && amountMinor !== null) {
+					onSave({
+						cadence: "monthly",
+						rolloverBehavior,
+						amount: amountMinor,
+						dayOfMonth: dueDay,
+					});
+				}
 			}}
 		>
-			<h4 className="font-medium">Target</h4>
-			<div className="space-y-1 text-xs text-muted-foreground">
-				<label htmlFor={`${inputId}-type`}>Target type</label>
+			<label
+				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={`${inputId}-cadence`}
+			>
+				<span>Target cadence</span>
 				<select
-					id={`${inputId}-type`}
+					id={`${inputId}-cadence`}
 					className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
-					value={draft.type}
+					disabled={pending}
+				>
+					<option value="monthly">{TARGET_CADENCE_LABELS.monthly}</option>
+				</select>
+			</label>
+			<label
+				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={`${inputId}-rollover-behavior`}
+			>
+				<span>Rollover behavior</span>
+				<select
+					id={`${inputId}-rollover-behavior`}
+					className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+					value={rolloverBehavior}
 					disabled={pending}
 					onChange={(event) =>
-						setDraft({ ...draft, type: event.target.value as TargetType })
+						setRolloverBehavior(
+							event.target.value as MonthlyTargetInput["rolloverBehavior"],
+						)
 					}
 				>
-					{Object.entries(targetTypeLabels).map(([value, label]) => (
+					{MONTHLY_TARGET_ROLLOVER_BEHAVIORS.map((value) => (
 						<option key={value} value={value}>
-							{label}
+							{TARGET_ROLLOVER_BEHAVIOR_LABELS[value]}
 						</option>
 					))}
 				</select>
-			</div>
+			</label>
 			<label
-				htmlFor={`${inputId}-amount`}
 				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={`${inputId}-amount`}
 			>
 				<span>Target amount ({currency})</span>
 				<Input
 					id={`${inputId}-amount`}
 					className="text-foreground"
-					value={draft.amount}
+					value={amount}
 					disabled={pending}
-					onChange={(event) =>
-						setDraft({ ...draft, amount: event.target.value })
-					}
+					onChange={(event) => setAmount(event.target.value)}
 				/>
 			</label>
-			{hasDate && (
-				<label
-					htmlFor={`${inputId}-date`}
-					className="block space-y-1 text-xs text-muted-foreground"
-				>
-					<span>
-						Target date{draft.type === "debt_payoff" ? " (optional)" : ""}
-					</span>
-					<Input
-						id={`${inputId}-date`}
-						type="date"
-						className="text-foreground"
-						value={draft.date}
-						disabled={pending}
-						onChange={(event) =>
-							setDraft({ ...draft, date: event.target.value })
-						}
-					/>
-				</label>
-			)}
-			{hasContribution && (
-				<label
-					htmlFor={`${inputId}-contribution`}
-					className="block space-y-1 text-xs text-muted-foreground"
-				>
-					<span>Monthly contribution (optional)</span>
-					<Input
-						id={`${inputId}-contribution`}
-						className="text-foreground"
-						value={draft.contribution}
-						disabled={pending}
-						onChange={(event) =>
-							setDraft({ ...draft, contribution: event.target.value })
-						}
-					/>
-				</label>
-			)}
+			<label
+				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={`${inputId}-day-of-month`}
+			>
+				<span>Monthly due day (optional)</span>
+				<Input
+					id={`${inputId}-day-of-month`}
+					type="number"
+					min={1}
+					max={31}
+					className="text-foreground"
+					value={dayOfMonth}
+					disabled={pending}
+					onChange={(event) => setDayOfMonth(event.target.value)}
+				/>
+			</label>
 			<div className="flex flex-wrap gap-2">
 				<Button
 					type="submit"
@@ -161,21 +226,9 @@ export function TargetEditor({
 					variant="outline"
 					disabled={invalid || pending}
 				>
-					{target ? "Save Target" : "Create Target"}
+					{initialAmount === undefined ? "Create Target" : "Save Target"}
 				</Button>
-				{target && (
-					<Button
-						type="button"
-						size="sm"
-						variant="ghost"
-						disabled={pending}
-						onClick={() => {
-							void deleteTarget.mutateAsync(categoryId).catch(onError);
-						}}
-					>
-						Delete Target
-					</Button>
-				)}
+				{children}
 			</div>
 		</form>
 	);

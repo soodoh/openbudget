@@ -4,12 +4,15 @@ import {
 	type BudgetRole,
 	type Day,
 	isValidDay,
+	isValidDayOfMonth,
 	type Minor,
+	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
 	type Month,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
 
@@ -18,8 +21,25 @@ export interface TargetDto extends TargetSpec {
 	categoryId: string;
 }
 
-export type UpsertTargetInput = Pick<TargetSpec, "type" | "amount"> &
-	Partial<Pick<TargetSpec, "targetDate" | "monthlyContribution">>;
+export const monthlyTargetInput = z.object({
+	cadence: z.literal("monthly"),
+	rolloverBehavior: z.enum(MONTHLY_TARGET_ROLLOVER_BEHAVIORS),
+	amount: z.int().nonnegative(),
+	dayOfMonth: z.number().refine(isValidDayOfMonth).nullish(),
+});
+export type MonthlyTargetInput = z.infer<typeof monthlyTargetInput>;
+
+const legacyTargetInput = z.object({
+	type: z.enum(TARGET_TYPES),
+	amount: z.int().nonnegative(),
+	targetDate: z.string().refine(isValidDay).nullish(),
+	monthlyContribution: z.int().nonnegative().nullish(),
+});
+export const upsertTargetInput = z.union([
+	monthlyTargetInput,
+	legacyTargetInput,
+]);
+export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
 
 export type AutoAssignStrategy =
 	| "underfunded"

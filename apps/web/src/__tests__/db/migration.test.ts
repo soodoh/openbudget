@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { TargetService } from "@/lib/services/target-service";
 import journal from "../../../drizzle/meta/_journal.json";
 
 const migrationsFolder = fileURLToPath(
@@ -37,7 +40,7 @@ function migrateThrough(sqlite: Database, maxIdx: number) {
 	}
 }
 
-function seedBudget(sqlite: Database) {
+function seedBudget(sqlite: Database, unifiedTargets = false) {
 	sqlite.run(`
 		INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
 		INSERT INTO budget (id, name, created_by) VALUES ('b1', 'Test Budget', 'u1');
@@ -48,8 +51,12 @@ function seedBudget(sqlite: Database) {
 		INSERT INTO monthly_budget (id, category_id, month, assigned) VALUES ('mb1', 'rent', '2026-01', 600);
 		INSERT INTO "transaction" (id, account_id, date, amount, category_id)
 			VALUES ('t1', 'checking', '2026-01-12', -500, 'rent');
-		INSERT INTO target (id, category_id, type, amount) VALUES ('goal1', 'rent', 'monthly_funding', 600);
 	`);
+	sqlite.run(
+		unifiedTargets
+			? "INSERT INTO target (id, category_id, cadence, rollover_behavior, amount) VALUES ('goal1', 'rent', 'monthly', 'set_aside', 600)"
+			: "INSERT INTO target (id, category_id, type, amount) VALUES ('goal1', 'rent', 'monthly_funding', 600)",
+	);
 }
 
 function expectBudgetAndDefaults(sqlite: Database) {
@@ -96,7 +103,7 @@ function expectParityConstraints(sqlite: Database) {
 			('t2', 'checking', '2026-01-13', -200, NULL, 'opening'),
 			('t3', 'checking', '2026-01-14', -600, 'import-1', 'adjustment'),
 			('t4', 'credit', '2026-01-14', -600, 'import-1', 'normal');
-		INSERT INTO target (id, category_id, type, amount) VALUES ('goal2', 'utilities', 'balance', 700);
+		INSERT INTO target (id, category_id, cadence, rollover_behavior, amount) VALUES ('goal2', 'utilities', 'monthly', 'have_balance', 700);
 	`);
 	expect(
 		sqlite
@@ -175,7 +182,7 @@ describe("0001_budget_parity migration", () => {
 		sqlite.run("PRAGMA foreign_keys = ON");
 		const db = drizzle(sqlite);
 		migrate(db, { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 		migrate(db, { migrationsFolder });
 		expectBudgetAndDefaults(sqlite);
 		expectParityConstraints(sqlite);
@@ -276,7 +283,7 @@ describe("0002 dual-mode foundation migration", () => {
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
 		migrate(drizzle(sqlite), { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 
 		sqlite.run(`
 			INSERT INTO budget (id, name, created_by, mode, timezone)
@@ -396,7 +403,7 @@ describe("0004 tag catalog migration", () => {
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
 		migrate(drizzle(sqlite), { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 		sqlite.run(
 			"INSERT INTO budget (id, name, created_by) VALUES ('b2', 'Second Budget', 'u1')",
 		);
@@ -477,7 +484,7 @@ describe("0005 transaction is_hidden migration", () => {
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
 		migrate(drizzle(sqlite), { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 
 		sqlite.run(`
 			INSERT INTO "transaction" (id, account_id, date, amount, is_hidden)
@@ -697,7 +704,7 @@ describe("0007 review queue core migration", () => {
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
 		migrate(drizzle(sqlite), { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 
 		sqlite.run(`
 			INSERT INTO user (id, name, email) VALUES ('u2', 'Partner', 'partner@example.test');
@@ -1102,7 +1109,7 @@ describe("0009 transaction tags and flag_color retirement migration", () => {
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
 		migrate(drizzle(sqlite), { migrationsFolder });
-		seedBudget(sqlite);
+		seedBudget(sqlite, true);
 		sqlite.run(`
 			INSERT INTO tag (id, budget_id, name, color) VALUES
 				('tag_a', 'b1', 'Tax', 'purple'),
@@ -1257,5 +1264,94 @@ describe("0010 scheduled transaction lifecycle migration", () => {
 			scheduled_transaction_id: null,
 		});
 		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});
+
+describe("unified Target migration", () => {
+	it("preserves v0.2.0 Target payloads and funding rules through public reads", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 1);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO category (id, group_id, name) VALUES
+				('refill', 'g1', 'Refill'), ('balance', 'g1', 'Balance'),
+				('dated', 'g1', 'Dated'), ('debt', 'g1', 'Debt');
+			UPDATE target SET amount = 900 WHERE category_id = 'rent';
+			INSERT INTO target (id, category_id, type, amount, target_date, monthly_contribution) VALUES
+				('t-refill', 'refill', 'refill_up_to', 900, NULL, NULL),
+				('t-balance', 'balance', 'balance', 900, NULL, NULL),
+				('t-dated', 'dated', 'balance_by_date', 1200, '2026-03-15', 100),
+				('t-debt', 'debt', 'debt_payoff', 6000, NULL, 700);
+			INSERT INTO monthly_budget (id, category_id, month, assigned) VALUES
+				('mb-refill', 'refill', '2026-01', 600), ('mb-balance', 'balance', '2026-01', 600),
+				('mb-dated', 'dated', '2026-01', 100), ('mb-debt', 'debt', '2026-01', 100);
+			INSERT INTO "transaction" (id, account_id, date, amount, category_id) VALUES
+				('spend-refill', 'checking', '2026-01-12', -500, 'refill'),
+				('spend-balance', 'checking', '2026-01-12', -500, 'balance');
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		const targets = new TargetService(db).list("b1");
+		expect(targets).toHaveLength(5);
+		expect(targets).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: "goal1",
+					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					amount: 900,
+				}),
+				expect.objectContaining({
+					id: "t-refill",
+					type: "refill_up_to",
+					cadence: "monthly",
+					rolloverBehavior: "refill_up_to",
+					amount: 900,
+				}),
+				expect.objectContaining({
+					id: "t-balance",
+					type: "balance",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+					amount: 900,
+				}),
+				expect.objectContaining({
+					id: "t-dated",
+					type: "balance_by_date",
+					cadence: "custom",
+					rolloverBehavior: "have_balance",
+					amount: 1200,
+					targetDate: "2026-03-15",
+					monthlyContribution: 100,
+				}),
+				expect.objectContaining({
+					id: "t-debt",
+					type: "debt_payoff",
+					cadence: "custom",
+					rolloverBehavior: "set_aside",
+					amount: 6000,
+					targetDate: null,
+					monthlyContribution: 700,
+				}),
+			]),
+		);
+		const rows = new BudgetGridService(db)
+			.getGridData("b1", "2026-01")
+			.groups.flatMap((group) => group.categories);
+		expect(
+			Object.fromEntries(rows.map((row) => [row.id, row.plan.needed])),
+		).toEqual({
+			rent: 300,
+			refill: 300,
+			balance: 800,
+			dated: 300,
+			debt: 600,
+		});
 	});
 });

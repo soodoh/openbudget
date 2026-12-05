@@ -475,7 +475,7 @@ export class BudgetService {
 				categoryName: string;
 				groupName: string;
 			}> = [];
-			for (const { category: cat, target: goal } of categories) {
+			for (const { category: cat, target: sourceTarget } of categories) {
 				const groupId = groupIds.get(cat.groupId);
 				const sourceGroup = sourceGroupsById.get(cat.groupId);
 				if (!groupId || !sourceGroup) continue;
@@ -501,15 +501,18 @@ export class BudgetService {
 								: null,
 					})
 					.run();
-				if (targetMode === "zero_based" && goal) {
+				if (
+					sourceMode === "zero_based" &&
+					targetMode === "zero_based" &&
+					sourceTarget
+				) {
 					tx.insert(target)
 						.values({
+							...sourceTarget,
 							id: generateId(),
 							categoryId: id,
-							type: goal.type,
-							amount: goal.amount,
-							targetDate: goal.targetDate,
-							monthlyContribution: goal.monthlyContribution,
+							createdAt: undefined,
+							updatedAt: undefined,
 						})
 						.run();
 				}

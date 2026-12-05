@@ -14,7 +14,14 @@ import type {
 	TargetSpec,
 } from "@/lib/contracts/budget";
 import { addMonths } from "@/lib/contracts/common";
-import type { AutoAssignStrategy } from "@/lib/contracts/planning";
+import {
+	type AutoAssignStrategy,
+	upsertTargetInput,
+} from "@/lib/contracts/planning";
+import {
+	targetDefinitionFromInput,
+	toTargetSpec,
+} from "@/lib/planning/target-definition";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
 
 const month = getCurrentMonth();
@@ -52,6 +59,7 @@ function fixtureCategory(
 		creditOverspent: 0,
 		plan: {
 			target: null,
+			targetProgress: null,
 			scheduledOutflow: 0,
 			scheduledCount: 0,
 			funded: 0,
@@ -62,11 +70,15 @@ function fixtureCategory(
 	};
 }
 
-async function renderBudget(currency = "USD") {
+async function renderBudget(
+	currency = "USD",
+	initialTarget: TargetSpec | null = null,
+) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
 		activity: -2000,
 	});
+	groceries.plan.target = initialTarget;
 	const rent = fixtureCategory("rent", "Rent", {
 		activity: -2500,
 		creditOverspent: 2500,
@@ -247,7 +259,11 @@ async function renderBudget(currency = "USD") {
 			);
 			if (category) {
 				category.plan.target =
-					method === "DELETE" ? null : (body as TargetSpec);
+					method === "DELETE"
+						? null
+						: toTargetSpec(
+								targetDefinitionFromInput(upsertTargetInput.parse(body)),
+							);
 				return category.plan.target
 					? Response.json({
 							id: "target",
@@ -303,16 +319,25 @@ async function renderBudget(currency = "USD") {
 		throw new Error(`Unexpected test request: ${method} ${path}`);
 	});
 
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	async function mountBudget(readOnly = false) {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		});
+		const screen = await render(
+			<QueryClientProvider client={client}>
+				<BudgetView budgetId="budget" readOnly={readOnly} />
+			</QueryClientProvider>,
+		);
+		await expect.element(grid()).toBeVisible();
+		return screen;
+	}
+	let screen = await mountBudget();
+	return Object.assign(server, {
+		async reload(readOnly = false) {
+			await screen.unmount();
+			screen = await mountBudget(readOnly);
+		},
 	});
-	await render(
-		<QueryClientProvider client={client}>
-			<BudgetView budgetId="budget" />
-		</QueryClientProvider>,
-	);
-	await expect.element(grid()).toBeVisible();
-	return server;
 }
 
 async function editAssigned(draft: string, key = "Enter") {
@@ -462,40 +487,140 @@ describe("BudgetView", () => {
 			.toBeVisible();
 	});
 
-	it("creates, edits and deletes targets and shows notes and category activity", async () => {
+	it("creates, edits, reloads and deletes a Monthly Target in the Inspector", async () => {
+		const server = await renderBudget();
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		await groceries.click();
+		await expect
+			.element(inspector().getByRole("combobox", { name: "Target cadence" }))
+			.toHaveDisplayValue("Monthly");
+		await expect
+			.element(inspector().getByRole("combobox", { name: "Rollover behavior" }))
+			.toHaveDisplayValue("Set Aside Another");
+		await inspector().getByLabelText("Target amount (USD)").fill("120 + 45");
+		await inspector().getByLabelText("Monthly due day (optional)").fill("31");
+		await button("Create Target").click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*underfunded/,
+				}),
+			)
+			.toBeVisible();
+		expect(
+			server.requests.find(({ path }) => path === "targets/groceries")?.body,
+		).toEqual({
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 16500,
+			dayOfMonth: 31,
+		});
+		await server.reload();
+		await groceries.click();
+		await expect
+			.element(inspector().getByLabelText("Monthly due day (optional)"))
+			.toHaveValue(31);
+		await expect
+			.element(inspector().getByLabelText("Target amount (USD)"))
+			.toHaveValue("165.00");
+		await inspector()
+			.getByRole("combobox", { name: "Rollover behavior" })
+			.selectOptions("refill_up_to");
+		await inspector().getByLabelText("Monthly due day (optional)").fill("");
+		await inspector().getByLabelText("Target amount (USD)").fill("90");
+		await button("Save Target").click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*available, funded/,
+				}),
+			)
+			.toBeVisible();
+		await inspector()
+			.getByRole("combobox", { name: "Rollover behavior" })
+			.selectOptions("have_balance");
+		await button("Save Target").click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*underfunded/,
+				}),
+			)
+			.toBeVisible();
+		await server.reload();
+		await groceries.click();
+		await expect
+			.element(inspector().getByRole("combobox", { name: "Rollover behavior" }))
+			.toHaveDisplayValue("Have a Balance of");
+		await expect
+			.element(inspector().getByLabelText("Monthly due day (optional)"))
+			.toHaveValue(null);
+		await server.reload(true);
+		await groceries.click();
+		await expect
+			.element(inspector().getByText("Monthly · Have a Balance of"))
+			.toBeVisible();
+		await expect.element(button("Save Target")).not.toBeInTheDocument();
+		await expect.element(button("Delete Target")).not.toBeInTheDocument();
+		await server.reload();
+		await groceries.click();
+		await button("Delete Target").click();
+		await expect.element(button("Create Target")).toBeVisible();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*underfunded/,
+				}),
+			)
+			.not.toBeInTheDocument();
+	});
+
+	it("lets a Viewer read a legacy Target in the mobile Inspector without editing or deleting it", async () => {
+		await page.viewport(390, 844);
+		const legacy = toTargetSpec(
+			targetDefinitionFromInput({
+				type: "debt_payoff",
+				amount: 50000,
+				monthlyContribution: 15000,
+			}),
+		);
+		const server = await renderBudget("USD", legacy);
+		await server.reload(true);
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		await groceries.click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect.element(drawer.getByText("Debt Payoff")).toBeVisible();
+		await expect.element(drawer.getByText("$50.00 still needed")).toBeVisible();
+		await expect
+			.element(drawer.getByRole("button", { name: "Delete Target" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Save Target" }))
+			.not.toBeInTheDocument();
+
+		await server.reload();
+		await groceries.click();
+		await expect.element(drawer.getByText("Debt Payoff")).toBeVisible();
+		await expect
+			.element(drawer.getByRole("button", { name: "Save Target" }))
+			.not.toBeInTheDocument();
+		await drawer.getByRole("button", { name: "Delete Target" }).click();
+		await expect
+			.element(drawer.getByRole("button", { name: "Create Target" }))
+			.toBeVisible();
+	});
+
+	it("edits notes and shows category Activity in the Inspector", async () => {
 		const server = await renderBudget();
 		await grid()
 			.getByRole("button", { name: "Groceries", exact: true })
 			.click();
-		const targetType = inspector().getByLabelText("Target type");
-		await targetType.selectOptions("balance_by_date");
-		await inspector().getByLabelText("Target date").fill(`${month}-28`);
-		await inspector().getByLabelText("Target amount (USD)").fill("120 + 45");
-		await button("Create Target").click();
-		await expect.element(button("Save Target")).toBeEnabled();
-		expect(
-			server.requests.find(({ path }) => path === "targets/groceries")?.body,
-		).toEqual({
-			type: "balance_by_date",
-			targetDate: `${month}-28`,
-			amount: 16500,
-			monthlyContribution: null,
-		});
-		await targetType.selectOptions("debt_payoff");
-		await inspector()
-			.getByLabelText(/Target date/)
-			.fill("");
-		await inspector()
-			.getByLabelText(/Monthly contribution/)
-			.fill("25");
-		await button("Save Target").click();
-		await expect.element(button("Delete Target")).toBeEnabled();
-		expect(
-			server.requests.filter(({ path }) => path === "targets/groceries").at(-1)
-				?.body,
-		).toMatchObject({ type: "debt_payoff", monthlyContribution: 2500 });
-		await button("Delete Target").click();
-		await expect.element(button("Create Target")).toBeVisible();
 		await inspector().getByLabelText("Category Notes").fill("Buy in bulk");
 		await button("Save Notes").click();
 		await expect.element(button("Save Notes")).toBeDisabled();

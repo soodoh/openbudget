@@ -1,6 +1,5 @@
 import {
 	and,
-	asc,
 	eq,
 	inArray,
 	isNotNull,
@@ -18,7 +17,6 @@ import {
 	categoryGroup,
 	financialAccount,
 	monthlyBudget,
-	target,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -26,7 +24,6 @@ import type {
 	AssignmentChange,
 	GridCategory,
 	GridGroup,
-	TargetSpec,
 } from "../contracts/budget";
 import {
 	addMonths,
@@ -40,11 +37,10 @@ import type {
 	AutoAssignStrategy,
 } from "../contracts/planning";
 import { generateId } from "../id";
-import { computeCategoryPlan } from "../planning/target-progress";
+import { BudgetGridService } from "./budget-grid-service";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
-import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 const AUTO_ASSIGN_MODE_ERROR =
 	"Auto-Assign is only available in Zero-Based Mode";
@@ -116,7 +112,7 @@ export class AutoAssignService {
 
 		const snapshot = this.gridReader
 			? this.gridReader(budgetId, month)
-			: readGrid(this.db, budgetId, month);
+			: new BudgetGridService(this.db).getGridData(budgetId, month);
 		const categories = [...snapshot.groups]
 			.sort((a, b) => a.sortOrder - b.sortOrder)
 			.flatMap((group) =>
@@ -370,73 +366,4 @@ function readMonthTotals(db: Db, budgetId: string, through: Month) {
 		values.outflow += row.outflow;
 	}
 	return months;
-}
-
-function readGrid(
-	db: Db,
-	budgetId: string,
-	month: Month,
-): AutoAssignGridSnapshot {
-	const months = readMonthTotals(db, budgetId, month);
-	const accumulated = new Map<string, number>();
-	let readyToAssign = 0;
-	for (const row of months.values()) {
-		for (const [categoryId, { assigned, activity }] of row) {
-			if (categoryId === null) readyToAssign += activity;
-			else {
-				readyToAssign -= assigned;
-				accumulated.set(
-					categoryId,
-					(accumulated.get(categoryId) ?? 0) + assigned + activity,
-				);
-			}
-		}
-	}
-
-	const upcoming = readScheduledOutflowProjections(db, budgetId, month, false);
-
-	const rows = db
-		.select({ group: categoryGroup, cat: category, target })
-		.from(categoryGroup)
-		.innerJoin(category, eq(category.groupId, categoryGroup.id))
-		.leftJoin(target, eq(target.categoryId, category.id))
-		.where(eq(categoryGroup.budgetId, budgetId))
-		.orderBy(asc(categoryGroup.sortOrder), asc(category.sortOrder))
-		.all();
-	const groups = new Map<string, AutoAssignGridSnapshot["groups"][number]>();
-	for (const row of rows) {
-		const { group, cat } = row;
-		let snapshotGroup = groups.get(group.id);
-		if (!snapshotGroup) {
-			snapshotGroup = {
-				sortOrder: group.sortOrder,
-				isHidden: group.isHidden,
-				categories: [],
-			};
-			groups.set(group.id, snapshotGroup);
-		}
-		const { assigned, activity } =
-			months.get(month)?.get(cat.id) ?? emptyTotals;
-		const available = accumulated.get(cat.id) ?? 0;
-		const schedule = upcoming.get(cat.id);
-		const plan = computeCategoryPlan({
-			target: row.target as TargetSpec | null,
-			month,
-			assigned,
-			available,
-			activity,
-			scheduledCount: schedule?.scheduledCount ?? 0,
-			scheduledOutflow: schedule?.scheduledOutflow ?? 0,
-		});
-		snapshotGroup.categories.push({
-			id: cat.id,
-			name: cat.name,
-			sortOrder: cat.sortOrder,
-			isHidden: cat.isHidden,
-			assigned,
-			available,
-			plan,
-		});
-	}
-	return { readyToAssign, groups: [...groups.values()] };
 }
