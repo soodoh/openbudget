@@ -119,7 +119,8 @@ export function isValidAccountBalanceSnapshotSource(
 		(ACCOUNT_BALANCE_SNAPSHOT_SOURCES as readonly string[]).includes(value)
 	);
 }
-export type EntryKind = "normal" | "opening" | "adjustment";
+export const ENTRY_KINDS = ["normal", "opening", "adjustment"] as const;
+export type EntryKind = (typeof ENTRY_KINDS)[number];
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {

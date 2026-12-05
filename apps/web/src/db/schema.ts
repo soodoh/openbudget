@@ -12,6 +12,7 @@ import {
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
 	CATEGORY_GROUP_KINDS,
+	ENTRY_KINDS,
 	REVIEW_STATUSES,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
@@ -290,7 +291,7 @@ export const transaction = sqliteTable(
 		}),
 		reviewNote: text("review_note"),
 		importId: text("import_id"),
-		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
+		entryKind: text("entry_kind", { enum: ENTRY_KINDS })
 			.notNull()
 			.default("normal"),
 		isHidden: integer("is_hidden", { mode: "boolean" })

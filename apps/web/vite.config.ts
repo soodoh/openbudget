@@ -4,7 +4,6 @@ import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
 import type { Rolldown } from "vite";
 import { defineConfig, loadEnv } from "vite";
-import tsconfigPaths from "vite-tsconfig-paths";
 
 const suppressVendorUseClientWarning: Rolldown.WarningHandlerWithDefault = (
 	warning,
@@ -29,6 +28,7 @@ export default defineConfig(({ mode }) => {
 		process.env[key] ??= env[key];
 	}
 	return {
+		resolve: { tsconfigPaths: true },
 		build: {
 			rolldownOptions: {
 				onwarn: suppressVendorUseClientWarning,
@@ -40,7 +40,6 @@ export default defineConfig(({ mode }) => {
 		},
 		plugins: [
 			tailwindcss(),
-			tsconfigPaths(),
 			tanstackStart(),
 			nitro({
 				preset: "bun",

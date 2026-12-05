@@ -28,6 +28,27 @@ git diff "${BASE}...HEAD" -- \
 	"${EXCLUDES[@]}" \
 	> "${OUT_DIR}/tests.diff"
 
+index_diff() {
+	local file="$1"
+	local label="$2"
+	awk -v label="$label" '
+		/^diff --git / {
+			if (path != "") printf "%s:%d-%d %s\n", label, start, NR - 1, path
+			start = NR
+			path = $4
+			sub(/^b\//, "", path)
+		}
+		END {
+			if (path != "") printf "%s:%d-%d %s\n", label, start, NR, path
+		}
+	' "$file"
+}
+
+{
+	index_diff "${OUT_DIR}/prod.diff" "prod.diff"
+	index_diff "${OUT_DIR}/tests.diff" "tests.diff"
+} > "${OUT_DIR}/index.txt"
+
 echo "OUT_DIR=${OUT_DIR}"
 echo "EXCLUDED='bun.lock, **/drizzle/meta/**, **/src/routeTree.gen.ts'"
 echo "PROD_LINES=$(wc -l < "${OUT_DIR}/prod.diff" | tr -d ' ')"

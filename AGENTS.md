@@ -11,3 +11,8 @@ Default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-f
 ### Domain docs
 
 Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
+
+### Workflow scripts
+
+- Reviewing a committed range with read-only subagents: run `scripts/review-diff.sh <base>` to materialize `stat.txt`, `index.txt`, `prod.diff`, and `tests.diff`.
+- Resequencing a Drizzle migration after merging an updated base branch: run `scripts/resequence-drizzle-migration.sh <base-ref> <migration-name>`.

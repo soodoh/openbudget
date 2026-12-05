@@ -31,6 +31,7 @@ import {
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
+import { requireWriteRole } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -242,9 +243,11 @@ export class BudgetService {
 				422,
 			);
 		}
-		if (actorRole === "viewer") {
-			throw new BudgetServiceError("Forbidden", 403);
-		}
+		requireWriteRole(
+			actorRole,
+			"Forbidden",
+			(msg) => new BudgetServiceError(msg, 403),
+		);
 		if (input.timezone !== undefined && actorRole !== "owner") {
 			throw new BudgetServiceError(
 				"Only budget owners can change the budget timezone",
