@@ -41,10 +41,13 @@ export interface TargetProgress {
 
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	/** Progress before applying this month's Target Snooze. */
 	targetProgress: TargetProgress | null;
+	targetSnoozed: boolean;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
 	funded: Minor;
+	/** Funding need after applying Target Snooze; negative Available is tracked separately. */
 	needed: Minor;
 	status:
 		| "none"

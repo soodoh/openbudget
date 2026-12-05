@@ -61,6 +61,7 @@ function fixtureCategory(
 		plan: {
 			target: null,
 			targetProgress: null,
+			targetSnoozed: false,
 			scheduledOutflow: 0,
 			scheduledCount: 0,
 			funded: 0,
@@ -75,10 +76,12 @@ async function renderBudget(
 	currency = "USD",
 	initialTarget: TargetSpec | null = null,
 	recentMoves: BudgetMoveBatch[] = [],
+	linkedAccountId: string | null = null,
 ) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
 		activity: -2000,
+		linkedAccountId,
 	});
 	groceries.plan.target = initialTarget;
 	const rent = fixtureCategory("rent", "Rent", {
@@ -114,6 +117,7 @@ async function renderBudget(
 	const months = new Map([
 		[month, new Map(categories.map((cat) => [cat.id, cat.assigned]))],
 	]);
+	const snoozes = new Map<string, Set<string>>();
 	const requests: {
 		method: string;
 		path: string;
@@ -140,6 +144,7 @@ async function renderBudget(
 					available,
 					plan: computeCategoryPlan({
 						...cat.plan,
+						targetSnoozed: snoozes.get(requestedMonth)?.has(cat.id) ?? false,
 						month: requestedMonth,
 						assigned: amount,
 						activity: cat.activity,
@@ -269,6 +274,16 @@ async function renderBudget(
 				items,
 				totalChange: items.length * 500,
 			});
+		}
+		const snooze = /^targets\/([^/]+)\/snooze\/([^/]+)$/.exec(path);
+		if (snooze) {
+			const [, categoryId, snoozedMonth] = snooze;
+			const categories = snoozes.get(snoozedMonth) ?? new Set<string>();
+			if (method === "PUT") categories.add(categoryId);
+			else if (method === "DELETE") categories.delete(categoryId);
+			else throw new Error(`Unexpected test request: ${method} ${path}`);
+			snoozes.set(snoozedMonth, categories);
+			return ok();
 		}
 		if (path.startsWith("targets/")) {
 			const category = categories.find(
@@ -672,6 +687,91 @@ describe("BudgetView", () => {
 					name: /Move money for Groceries.*underfunded/,
 				}),
 			)
+			.not.toBeInTheDocument();
+	});
+
+	it("snoozes only the viewed month in the grid and reloads the state in the mobile Inspector", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 16500,
+			}),
+		);
+		const server = await renderBudget("USD", target);
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		const badge = grid().getByRole("button", {
+			name: /Move money for Groceries.*underfunded/,
+		});
+		const progress = grid().getByRole("progressbar", { name: /^Groceries:/ });
+		const snooze = `Snooze for ${formatMonth(month, false)}`;
+
+		await groceries.click();
+		await expect.element(badge).toBeVisible();
+		await expect.element(progress).toBeVisible();
+		await button(snooze).click();
+		await expect.element(button("Unsnooze")).toBeVisible();
+		await expect.element(badge).not.toBeInTheDocument();
+		await expect.element(progress).not.toBeInTheDocument();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Rent.*credit overspending/,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Utilities.*upcoming shortfall/,
+				}),
+			)
+			.toBeVisible();
+
+		await button("Next month").click();
+		await expect
+			.element(button(`Snooze for ${formatMonth(addMonths(month, 1), false)}`))
+			.toBeVisible();
+
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await groceries.click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(
+				drawer.getByText(`Target snoozed for ${formatMonth(month, false)}.`),
+			)
+			.toBeVisible();
+		await expect
+			.element(drawer.getByText(/still needed/))
+			.not.toBeInTheDocument();
+		await expect.element(button("Unsnooze")).not.toBeInTheDocument();
+		await expect.element(button(snooze)).not.toBeInTheDocument();
+
+		await server.reload();
+		await groceries.click();
+		await drawer.getByRole("button", { name: "Unsnooze" }).click();
+		await expect
+			.element(drawer.getByRole("button", { name: snooze }))
+			.toBeVisible();
+		await drawer.getByRole("button", { name: "Close", exact: true }).click();
+		await expect.element(badge).toBeVisible();
+	});
+
+	it("does not offer Target Snooze on a Credit Card Payment Category with a Target", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({ type: "debt_payoff", amount: 50000 }),
+		);
+		await renderBudget("USD", target, [], "card-account");
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		await expect.element(inspector().getByText("Debt Payoff")).toBeVisible();
+		await expect
+			.element(inspector().getByRole("button", { name: /snooze/i }))
 			.not.toBeInTheDocument();
 	});
 

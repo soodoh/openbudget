@@ -206,6 +206,9 @@ export function CategoryInspector({
 						budgetId={budgetId}
 						target={category.plan.target}
 						progress={category.plan.targetProgress}
+						month={month}
+						targetSnoozed={category.plan.targetSnoozed}
+						canSnooze={category.linkedAccountId === null}
 						readOnly={readOnly}
 						currency={currency}
 						onError={onError}

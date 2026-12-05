@@ -31,9 +31,13 @@ function CategoryProgress({
 	currency: string;
 }) {
 	const { plan, available } = category;
-	if (!plan.target && plan.scheduledOutflow <= 0) return null;
-	const upcoming = plan.status === "upcoming_shortfall";
 	const overspent = available < 0;
+	if (
+		(!plan.target || (plan.targetSnoozed && !overspent)) &&
+		plan.scheduledOutflow <= 0
+	)
+		return null;
+	const upcoming = plan.status === "upcoming_shortfall";
 	const funded = plan.status === "funded";
 	const label = overspent
 		? `${formatCurrency(-available, currency)} overspent`

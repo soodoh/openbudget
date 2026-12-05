@@ -80,6 +80,7 @@ export function computeTargetProgress({
 
 export function computeCategoryPlan(params: {
 	target: TargetSpec | null;
+	targetSnoozed: boolean;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
@@ -89,6 +90,7 @@ export function computeCategoryPlan(params: {
 }): CategoryPlan {
 	const {
 		target,
+		targetSnoozed,
 		month,
 		assigned,
 		available,
@@ -101,7 +103,7 @@ export function computeCategoryPlan(params: {
 		: null;
 	const hasUpcomingShortfall = available < scheduledOutflow;
 	const needed = Math.max(
-		progress?.shortfall ?? 0,
+		targetSnoozed ? 0 : (progress?.shortfall ?? 0),
 		scheduledOutflow - Math.max(0, available),
 	);
 
@@ -109,11 +111,13 @@ export function computeCategoryPlan(params: {
 	if (available < 0) status = "overspent";
 	else if (hasUpcomingShortfall) status = "upcoming_shortfall";
 	else if (needed > 0) status = "underfunded";
-	else if (progress || scheduledOutflow > 0) status = "funded";
+	else if ((!targetSnoozed && progress) || scheduledOutflow > 0)
+		status = "funded";
 
 	return {
 		target,
 		targetProgress: progress,
+		targetSnoozed,
 		scheduledOutflow,
 		scheduledCount,
 		funded: progress?.funded ?? 0,

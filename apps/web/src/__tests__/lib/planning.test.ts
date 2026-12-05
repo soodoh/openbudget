@@ -460,6 +460,7 @@ function target(
 function plan(params: Partial<Parameters<typeof computeCategoryPlan>[0]> = {}) {
 	return computeCategoryPlan({
 		target: null,
+		targetSnoozed: false,
 		month: "2026-03",
 		assigned: 0,
 		available: 0,
@@ -475,6 +476,7 @@ describe("computeCategoryPlan", () => {
 		expect(plan({ available: 200 })).toEqual({
 			target: null,
 			targetProgress: null,
+			targetSnoozed: false,
 			scheduledOutflow: 0,
 			scheduledCount: 0,
 			funded: 0,

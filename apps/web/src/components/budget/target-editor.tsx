@@ -5,19 +5,28 @@ import type { TargetProgress, TargetSpec } from "@/lib/contracts/budget";
 import {
 	isValidDayOfMonth,
 	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
+	type Month,
 	TARGET_CADENCE_LABELS,
 	TARGET_ROLLOVER_BEHAVIOR_LABELS,
 } from "@/lib/contracts/common";
 import type { MonthlyTargetInput } from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
-import { useDeleteTarget, useUpsertTarget } from "@/lib/hooks/use-targets";
+import {
+	useDeleteTarget,
+	useSetTargetSnooze,
+	useUpsertTarget,
+} from "@/lib/hooks/use-targets";
 import { evaluateMinorExpression } from "@/lib/math-expression";
+import { formatMonth } from "./month-navigator";
 
 export function TargetEditor({
 	budgetId,
 	categoryId,
 	target,
 	progress,
+	month,
+	targetSnoozed,
+	canSnooze,
 	currency,
 	readOnly,
 	onError,
@@ -26,13 +35,19 @@ export function TargetEditor({
 	categoryId: string;
 	target: TargetSpec | null;
 	progress: TargetProgress | null;
+	month: Month;
+	targetSnoozed: boolean;
+	canSnooze: boolean;
 	currency: string;
 	readOnly: boolean;
 	onError: (error: Error) => void;
 }) {
 	const upsertTarget = useUpsertTarget(budgetId);
 	const deleteTarget = useDeleteTarget(budgetId);
-	const pending = upsertTarget.isPending || deleteTarget.isPending;
+	const setSnooze = useSetTargetSnooze(budgetId);
+	const pending =
+		upsertTarget.isPending || deleteTarget.isPending || setSnooze.isPending;
+	const monthLabel = formatMonth(month, false);
 	const removeButton = target && !readOnly && (
 		<Button
 			type="button"
@@ -92,7 +107,7 @@ export function TargetEditor({
 								Due <time dateTime={progress.dueDate}>{progress.dueDate}</time>
 							</p>
 						)}
-						{progress && (
+						{progress && !targetSnoozed && (
 							<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
 						)}
 					</div>
@@ -100,6 +115,26 @@ export function TargetEditor({
 				</>
 			) : (
 				<p className="text-xs text-muted-foreground">No Target</p>
+			)}
+			{targetSnoozed && (
+				<p className="text-xs text-muted-foreground" role="status">
+					Target snoozed for {monthLabel}.
+				</p>
+			)}
+			{target && canSnooze && !readOnly && (
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					disabled={pending}
+					onClick={() =>
+						void setSnooze
+							.mutateAsync({ categoryId, month, snoozed: !targetSnoozed })
+							.catch(onError)
+					}
+				>
+					{targetSnoozed ? "Unsnooze" : `Snooze for ${monthLabel}`}
+				</Button>
 			)}
 		</section>
 	);

@@ -9,6 +9,7 @@ import {
 	financialAccount,
 	monthlyBudget,
 	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -363,10 +364,17 @@ export class BudgetGridService {
 			.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 			.all();
 		const categoryRows = this.db
-			.select({ category, target })
+			.select({ category, target, snoozeId: targetSnooze.id })
 			.from(category)
 			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
 			.leftJoin(target, eq(target.categoryId, category.id))
+			.leftJoin(
+				targetSnooze,
+				and(
+					eq(targetSnooze.categoryId, target.categoryId),
+					eq(targetSnooze.month, month),
+				),
+			)
 			.where(eq(categoryGroup.budgetId, budgetId))
 			.orderBy(asc(category.sortOrder), asc(category.id))
 			.all();
@@ -515,7 +523,7 @@ export class BudgetGridService {
 			month,
 			true,
 		);
-		for (const { category: cat, target: goal } of categoryRows) {
+		for (const { category: cat, target: goal, snoozeId } of categoryRows) {
 			// biome-ignore lint/style/noNonNullAssertion: every category is simulated in the requested month
 			const balance = requestedBalances.get(cat.id)!;
 			// biome-ignore lint/style/noNonNullAssertion: all category groups belong to the same budget
@@ -524,6 +532,7 @@ export class BudgetGridService {
 				...balance,
 				month,
 				target: goal ? toTargetSpec(goal) : null,
+				targetSnoozed: snoozeId !== null,
 				...(schedules.get(cat.id) ?? {
 					scheduledOutflow: 0,
 					scheduledCount: 0,
