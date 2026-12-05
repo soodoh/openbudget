@@ -200,15 +200,46 @@ export function CategoryInspector({
 							Move Money
 						</Button>
 					</div>
+					{category.plan.cardPayment ? (
+						<section aria-label="Credit Card Payment" className="space-y-2">
+							<dl className="space-y-2">
+								<Total
+									label="Card Debt"
+									value={category.plan.cardPayment.debt}
+									currency={currency}
+								/>
+								<Total
+									label="Available for Payment"
+									value={category.available}
+									currency={currency}
+								/>
+							</dl>
+							{category.plan.needed > 0 ? (
+								<p
+									role="status"
+									className="rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-300"
+								>
+									Credit Card Payment Underfunded ·{" "}
+									{formatCurrency(category.plan.needed, currency)} more needed
+								</p>
+							) : null}
+						</section>
+					) : null}
 					<TargetEditor
 						key={`target:${category.id}`}
 						categoryId={category.id}
 						budgetId={budgetId}
 						target={category.plan.target}
 						progress={category.plan.targetProgress}
-						month={month}
 						targetSnoozed={category.plan.targetSnoozed}
 						canSnooze={category.linkedAccountId === null}
+						cardPayment={category.plan.cardPayment !== undefined}
+						funding={{
+							month,
+							assigned: category.assigned,
+							activity: category.activity,
+							available: category.available,
+						}}
 						readOnly={readOnly}
 						currency={currency}
 						onError={onError}

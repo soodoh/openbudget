@@ -31,12 +31,13 @@ export function targetDefinitionFromInput(
 			"type" in input
 				? legacyTargetBehaviors[input.type]
 				: input.rolloverBehavior,
-		amount: input.amount,
-		dayOfWeek: null,
+		// Card payoff Targets read the debt from the linked account each month.
+		amount: "amount" in input ? input.amount : 0,
+		dayOfWeek: "dayOfWeek" in input ? input.dayOfWeek : null,
 		dayOfMonth: "dayOfMonth" in input ? (input.dayOfMonth ?? null) : null,
 		intervalCount: null,
 		intervalUnit: null,
-		targetDate: "type" in input ? (input.targetDate ?? null) : null,
+		targetDate: "targetDate" in input ? (input.targetDate ?? null) : null,
 		nextResetDate: null,
 		legacyType,
 		monthlyContribution:

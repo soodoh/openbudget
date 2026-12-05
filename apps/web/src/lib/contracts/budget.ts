@@ -36,11 +36,20 @@ export interface TargetProgress {
 	funded: Minor;
 	/** Amount still needed for the Target alone. */
 	shortfall: Minor;
+	/** For Weekly Targets, the first unfunded occurrence in the viewed month. */
 	dueDate: Day | null;
+}
+
+export interface CardPaymentPlan {
+	/** Unpaid card balance in the viewed month; a positive card balance is not debt. */
+	debt: Minor;
+	/** Unfunded credit charges on this card, net of refunds, in the viewed month. */
+	creditOverspent: Minor;
 }
 
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
 	/** Progress before applying this month's Target Snooze. */
 	targetProgress: TargetProgress | null;
 	targetSnoozed: boolean;

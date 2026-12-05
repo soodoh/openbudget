@@ -76,12 +76,11 @@ async function renderBudget(
 	currency = "USD",
 	initialTarget: TargetSpec | null = null,
 	recentMoves: BudgetMoveBatch[] = [],
-	linkedAccountId: string | null = null,
+	cards: GridCategory[] = [],
 ) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
 		activity: -2000,
-		linkedAccountId,
 	});
 	groceries.plan.target = initialTarget;
 	const rent = fixtureCategory("rent", "Rent", {
@@ -103,17 +102,11 @@ async function renderBudget(
 			id: "essentials",
 			name: "Essentials",
 			isHidden: false,
-			categories: [groceries, rent, utilities, holiday],
+			categories: [groceries, rent, utilities, holiday, ...cards],
 		},
 		archive,
 	];
-	const categories = [
-		groceries,
-		rent,
-		utilities,
-		holiday,
-		...archive.categories,
-	];
+	const categories = groups.flatMap((group) => group.categories);
 	const months = new Map([
 		[month, new Map(categories.map((cat) => [cat.id, cat.assigned]))],
 	]);
@@ -262,17 +255,30 @@ async function renderBudget(
 						? input.categoryIds.includes(cat.id)
 						: cat.id === "utilities",
 				)
-				.map((cat) => ({
-					categoryId: cat.id,
-					categoryName: cat.name,
-					before: cat.assigned,
-					after: cat.assigned + 500,
-				}));
+				.flatMap((cat) => {
+					const change =
+						cat.plan.cardPayment && input.strategy === "underfunded"
+							? cat.plan.needed
+							: 500;
+					return change > 0
+						? [
+								{
+									categoryId: cat.id,
+									categoryName: cat.name,
+									before: cat.assigned,
+									after: cat.assigned + change,
+								},
+							]
+						: [];
+				});
 			return Response.json({
 				month: input.month,
 				strategy: input.strategy,
 				items,
-				totalChange: items.length * 500,
+				totalChange: items.reduce(
+					(sum, item) => sum + item.after - item.before,
+					0,
+				),
 			});
 		}
 		const snooze = /^targets\/([^/]+)\/snooze\/([^/]+)$/.exec(path);
@@ -762,17 +768,277 @@ describe("BudgetView", () => {
 	});
 
 	it("does not offer Target Snooze on a Credit Card Payment Category with a Target", async () => {
-		const target = toTargetSpec(
-			targetDefinitionFromInput({ type: "debt_payoff", amount: 50000 }),
+		const card = fixtureCategory("visa-payment", "Visa Payment", {
+			linkedAccountId: "visa",
+		});
+		card.plan.cardPayment = { debt: 10000, creditOverspent: 0 };
+		card.plan.target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: `${addMonths(month, 1)}-15`,
+			}),
 		);
-		await renderBudget("USD", target, [], "card-account");
+		await renderBudget("USD", null, [], [card]);
 		await grid()
-			.getByRole("button", { name: "Groceries", exact: true })
+			.getByRole("button", { name: "Visa Payment", exact: true })
 			.click();
-		await expect.element(inspector().getByText("Debt Payoff")).toBeVisible();
+		await expect
+			.element(inspector().getByLabelText("Payoff date"))
+			.toBeVisible();
 		await expect
 			.element(inspector().getByRole("button", { name: /snooze/i }))
 			.not.toBeInTheDocument();
+	});
+
+	it("preserves a snoozed Weekly Target’s baseline without showing a funding shortfall", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "weekly",
+				rolloverBehavior: "set_aside",
+				amount: 4000,
+				dayOfWeek: 1,
+			}),
+		);
+		const server = await renderBudget("USD", target);
+		const select = () =>
+			grid().getByRole("button", { name: "Groceries", exact: true }).click();
+		const preview = page.getByRole("status", {
+			name: "Weekly funding preview",
+		});
+		await select();
+		await expect.element(preview.getByText(/still needed/)).toBeVisible();
+		await button(`Snooze for ${formatMonth(month, false)}`).click();
+		await expect.element(button("Unsnooze")).toBeVisible();
+		await expect
+			.element(preview.getByText(/occurrences.*this month/))
+			.toBeVisible();
+		await expect
+			.element(preview.getByText(/still needed/))
+			.not.toBeInTheDocument();
+
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await select();
+		await expect
+			.element(preview.getByText(/occurrences.*this month/))
+			.toBeVisible();
+		await expect
+			.element(preview.getByText(/still needed/))
+			.not.toBeInTheDocument();
+	});
+
+	it("keeps old card debt quiet until an unmet payoff date is saved in the Inspector", async () => {
+		const visa = fixtureCategory("visa-payment", "Visa Payment", {
+			linkedAccountId: "visa",
+			assigned: 1000,
+		});
+		visa.plan.cardPayment = { debt: 10000, creditOverspent: 0 };
+		const server = await renderBudget("USD", null, [], [visa]);
+		const selectCard = () =>
+			grid().getByRole("button", { name: "Visa Payment", exact: true }).click();
+		const warning = () =>
+			grid().getByRole("button", {
+				name: /Move money for Visa Payment.*underfunded/,
+			});
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await selectCard();
+		await expect
+			.element(inspector().getByText("Card Debt", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByText("$100.00", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByText("Available for Payment", { exact: true }))
+			.toBeVisible();
+		await expect.element(warning()).not.toBeInTheDocument();
+		await autoAssign("Underfunded").click();
+		await expect
+			.element(preview.getByText("There are no changes to apply."))
+			.toBeVisible();
+		await preview.getByRole("button", { name: "Cancel" }).click();
+
+		const payoffDate = `${addMonths(month, 1)}-15`;
+		await inspector().getByLabelText("Payoff date").fill(payoffDate);
+		await button("Create Target").click();
+		await expect.element(warning()).toHaveClass("bg-amber-100");
+		await expect
+			.element(inspector().getByRole("status"))
+			.toMatchTextContent("$40.00 more needed");
+		expect(
+			server.requests.find(({ path }) => path === "targets/visa-payment")?.body,
+		).toEqual({
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: payoffDate,
+		});
+		await autoAssign("Underfunded").click();
+		await expect.element(preview.getByText("$10.00 → $50.00")).toBeVisible();
+		await preview.getByRole("button", { name: "Cancel" }).click();
+
+		const newDate = `${addMonths(month, 3)}-20`;
+		await inspector().getByLabelText("Payoff date").fill(newDate);
+		await button("Save Target").click();
+		await expect
+			.element(inspector().getByRole("status"))
+			.toMatchTextContent("$15.00 more needed");
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await selectCard();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(drawer.getByText("Pay Off Balance by Date"))
+			.toBeVisible();
+		await expect.element(drawer.getByText(newDate)).toBeVisible();
+		await expect
+			.element(drawer.getByText("This month’s payoff requirement: $25.00"))
+			.toBeVisible();
+		await expect
+			.element(drawer.getByLabelText("Payoff date"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Save Target" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Delete Target" }))
+			.not.toBeInTheDocument();
+	});
+
+	it("previews Weekly edits and recalculates the saved Target as the viewed month changes", async () => {
+		const server = await renderBudget();
+		server.months.set("2026-02", new Map([["groceries", 2000]]));
+		server.months.set("2026-03", new Map([["groceries", 2000]]));
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		const cadence = inspector().getByRole("combobox", {
+			name: "Target cadence",
+		});
+		const behavior = inspector().getByRole("combobox", {
+			name: "Rollover behavior",
+		});
+		const weekday = inspector().getByRole("combobox", {
+			name: "Weekly due day",
+		});
+		const amount = inspector().getByLabelText("Target amount (USD)");
+		const preview = inspector().getByRole("status", {
+			name: "Weekly funding preview",
+		});
+
+		async function goToMarch() {
+			await button(formatMonth(month)).click();
+			await page.getByLabelText("Month and year").fill("2026-03");
+			await button("Go to month").click();
+		}
+
+		await goToMarch();
+		await groceries.click();
+		await cadence.selectOptions("weekly");
+		await weekday.selectOptions("3");
+		await amount.fill("4");
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $16.00 this month", { exact: true }),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$0.00 still needed", { exact: true }))
+			.toBeVisible();
+		await amount.fill("25");
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $100.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await weekday.selectOptions("1");
+		await behavior.selectOptions("refill_up_to");
+		await expect
+			.element(
+				preview.getByText("5 occurrences · $125.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$105.00 still needed", { exact: true }))
+			.toBeVisible();
+		await button("Create Target").click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*underfunded/,
+				}),
+			)
+			.toBeVisible();
+
+		await server.reload();
+		await goToMarch();
+		await groceries.click();
+		await expect.element(cadence).toHaveDisplayValue("Weekly");
+		await expect.element(weekday).toHaveDisplayValue("Monday");
+		await expect.element(behavior).toHaveDisplayValue("Refill Up to");
+		await expect.element(amount).toHaveValue("25.00");
+		await button("Previous month").click();
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $100.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$80.00 still needed", { exact: true }))
+			.toBeVisible();
+
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await goToMarch();
+		await groceries.click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(drawer.getByText("Weekly · Refill Up to"))
+			.toBeVisible();
+		await expect.element(drawer.getByText("Monday")).toBeVisible();
+		await expect
+			.element(drawer.getByText("$105.00 still needed"))
+			.toBeVisible();
+		await expect
+			.element(drawer.getByRole("combobox", { name: "Weekly due day" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Delete Target" }))
+			.not.toBeInTheDocument();
+	});
+
+	it("shows new credit overspending as amber until Underfunded covers it", async () => {
+		const card = fixtureCategory("visa-payment", "Visa Payment", {
+			linkedAccountId: "visa",
+		});
+		card.plan.cardPayment = { debt: 10000, creditOverspent: 2500 };
+		await renderBudget("USD", null, [], [card]);
+		const warning = grid().getByRole("button", {
+			name: /Move money for Visa Payment.*underfunded/,
+		});
+		await expect.element(warning).toHaveClass("bg-amber-100");
+		await grid()
+			.getByRole("button", { name: "Visa Payment", exact: true })
+			.click();
+		await expect
+			.element(inspector().getByRole("status"))
+			.toMatchTextContent("$25.00 more needed");
+		await autoAssign("Underfunded").click();
+		await button("Apply Auto-Assign").click();
+		await expect.element(warning).not.toBeInTheDocument();
+		await expect
+			.element(inspector().getByRole("status"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(inspector().getByText("$100.00", { exact: true }))
+			.toBeVisible();
 	});
 
 	it("lets a Viewer read a legacy Target in the mobile Inspector without editing or deleting it", async () => {

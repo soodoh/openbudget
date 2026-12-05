@@ -195,6 +195,50 @@ describe("TargetService", () => {
 		});
 	});
 
+	it("lets an Editor set a card payoff date and an Owner change it without converting existing Targets", () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "card", budgetId: "b", name: "Visa", type: "credit_card" })
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "payment", groupId: "g", name: "Visa", linkedAccountId: "card" },
+				{ id: "loan", groupId: "g", name: "Loan Payment" },
+			])
+			.run();
+		const ordinary = service.upsert("b", "c", { type: "balance", amount: 100 });
+		const loan = service.upsert("b", "loan", {
+			type: "debt_payoff",
+			amount: 2000,
+			monthlyContribution: 100,
+		});
+		const input = {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-06-30",
+		};
+		const payoff = service.upsert("b", "payment", input, "editor");
+		expect(payoff).toMatchObject({ ...input, amount: 0, type: null });
+		expect(() => service.upsert("b", "payment", input, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(() =>
+			service.upsert("b", "payment", { ...input, targetDate: "2026-02-30" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		for (const categoryId of ["c", "loan"]) {
+			expect(() => service.upsert("b", categoryId, input)).toThrow(
+				expect.objectContaining({ status: 422 }),
+			);
+		}
+		expect(service.list("b")).toEqual(
+			expect.arrayContaining([ordinary, loan, payoff]),
+		);
+		const changed = { ...payoff, targetDate: "2026-07-31" };
+		expect(service.upsert("b", "payment", changed, "owner")).toEqual(changed);
+		expect(service.list("b")).toEqual(
+			expect.arrayContaining([ordinary, loan, changed]),
+		);
+	});
+
 	it("upserts and deletes within the budget", () => {
 		const first = service.upsert("b", "c", { type: "balance", amount: 100 });
 		expect(service.upsert("b", "c", { type: "balance", amount: 200 })).toEqual({
@@ -312,6 +356,124 @@ describe("TargetService", () => {
 		},
 	);
 
+	it("uses four or five actual Weekly occurrences for grid and Underfunded Auto-Assign", () => {
+		const input = {
+			cadence: "weekly",
+			rolloverBehavior: "set_aside",
+			amount: 1000,
+			dayOfWeek: 1,
+		} as const;
+		const saved = service.upsert("b", "c", input, "editor");
+		expect(service.list("b")).toEqual([expect.objectContaining(input)]);
+		expect(saved.type).toBeNull();
+
+		const grid = new BudgetGridService(db);
+		const autoAssign = new AutoAssignService(db);
+		for (const [month, baseline, dueDate] of [
+			["2026-02", 4000, "2026-02-02"],
+			["2026-03", 5000, "2026-03-02"],
+		] as const) {
+			expect(
+				grid.getGridData("b", month).groups[0].categories[0].plan,
+			).toMatchObject({
+				targetProgress: { baseline, shortfall: baseline, dueDate },
+				needed: baseline,
+				status: "underfunded",
+			});
+			expect(
+				autoAssign.preview("b", month, "underfunded", ["c"]).totalChange,
+			).toBe(baseline);
+		}
+	});
+
+	it.each([
+		["set_aside", 2900, "2026-02-08"],
+		["refill_up_to", 1900, "2026-02-15"],
+		["have_balance", 2150, "2026-02-08"],
+	] as const)(
+		"applies %s to the Weekly requirement and locates the first unpaid occurrence",
+		(rolloverBehavior, shortfall, dueDate) => {
+			db.insert(schema.budgetMember)
+				.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+				.run();
+			db.insert(schema.financialAccount)
+				.values({
+					id: "bank",
+					budgetId: "b",
+					name: "Checking",
+					type: "checking",
+				})
+				.run();
+			db.insert(schema.transaction)
+				.values({
+					id: "spend",
+					accountId: "bank",
+					categoryId: "c",
+					date: "2026-02-03",
+					amount: -250,
+				})
+				.run();
+			const grid = new BudgetGridService(db);
+			grid.assignMoney("b", "c", "2026-01", 1000, "u");
+			grid.assignMoney("b", "c", "2026-02", 1100, "u");
+			service.upsert(
+				"b",
+				"c",
+				{ cadence: "weekly", rolloverBehavior, amount: 1000, dayOfWeek: 0 },
+				"owner",
+			);
+
+			const februaryPlan = () =>
+				grid.getGridData("b", "2026-02").groups[0].categories[0].plan;
+			expect(februaryPlan()).toMatchObject({
+				targetProgress: { baseline: 4000, shortfall, dueDate },
+				needed: shortfall,
+			});
+			expect(
+				new AutoAssignService(db).preview("b", "2026-02", "underfunded", ["c"])
+					.totalChange,
+			).toBe(shortfall);
+
+			grid.assignMoney("b", "c", "2026-02", 4000, "u");
+			expect(februaryPlan()).toMatchObject({
+				targetProgress: { baseline: 4000, shortfall: 0, dueDate: null },
+				status: "funded",
+			});
+		},
+	);
+
+	it("validates Weekly edits atomically and denies Viewer writes", () => {
+		const input = {
+			cadence: "weekly",
+			rolloverBehavior: "refill_up_to",
+			amount: 750,
+			dayOfWeek: 6,
+		} as const;
+		expect(() => service.upsert("b", "c", input, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(service.list("b")).toEqual([]);
+		const original = service.upsert("b", "c", input, "editor");
+		for (const dayOfWeek of [undefined, null, -1, 7, 1.5, "1"]) {
+			expect(() =>
+				service.upsert("b", "c", { ...input, dayOfWeek, amount: 900 }),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		}
+		expect(() =>
+			service.upsert("b", "c", {
+				...input,
+				type: "monthly_funding",
+				dayOfWeek: 7,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.upsert("b", "c", { ...input, amount: Number.MAX_SAFE_INTEGER }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(service.list("b")).toEqual([
+			expect.objectContaining({ ...input, id: original.id }),
+		]);
+	});
+
 	it("denies Viewer writes and keeps the saved Target intact after invalid edits", () => {
 		const input = {
 			cadence: "monthly",
@@ -353,6 +515,36 @@ describe("TargetService", () => {
 			.run();
 		expect(() =>
 			service.upsert("f", "fc", { type: "monthly_funding", amount: 150000 }),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			service.upsert(
+				"f",
+				"fc",
+				{
+					cadence: "custom",
+					rolloverBehavior: "cc_payoff_by_date",
+					targetDate: "2026-06-30",
+				},
+				"owner",
+			),
+		).toThrow(
+			expect.objectContaining({
+				status: 422,
+				message: "Targets are only available in Zero-Based Mode",
+			}),
+		);
+		expect(() =>
+			service.upsert(
+				"f",
+				"fc",
+				{
+					cadence: "weekly",
+					rolloverBehavior: "set_aside",
+					amount: 1000,
+					dayOfWeek: 5,
+				},
+				"owner",
+			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(() => service.delete("f", "fc")).toThrow(
 			expect.objectContaining({ status: 422 }),
