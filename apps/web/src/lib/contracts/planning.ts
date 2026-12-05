@@ -2,11 +2,12 @@ import { z } from "zod";
 import type { AssignmentChange, TargetSpec } from "./budget";
 import {
 	type BudgetRole,
+	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
 	isValidDay,
 	isValidDayOfMonth,
+	isValidDayOfWeek,
 	type Minor,
-	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
 	type Month,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
@@ -21,22 +22,42 @@ export interface TargetDto extends TargetSpec {
 	categoryId: string;
 }
 
-export const monthlyTargetInput = z.object({
-	cadence: z.literal("monthly"),
-	rolloverBehavior: z.enum(MONTHLY_TARGET_ROLLOVER_BEHAVIORS),
+const categoryTargetInput = z.object({
+	rolloverBehavior: z.enum(CATEGORY_TARGET_ROLLOVER_BEHAVIORS),
 	amount: z.int().nonnegative(),
+});
+export const monthlyTargetInput = categoryTargetInput.extend({
+	cadence: z.literal("monthly"),
 	dayOfMonth: z.number().refine(isValidDayOfMonth).nullish(),
 });
 export type MonthlyTargetInput = z.infer<typeof monthlyTargetInput>;
 
-const legacyTargetInput = z.object({
-	type: z.enum(TARGET_TYPES),
-	amount: z.int().nonnegative(),
-	targetDate: z.string().refine(isValidDay).nullish(),
-	monthlyContribution: z.int().nonnegative().nullish(),
+export const weeklyTargetInput = categoryTargetInput.extend({
+	cadence: z.literal("weekly"),
+	dayOfWeek: z.number().refine(isValidDayOfWeek),
+	// A month can contain up to five occurrences.
+	amount: categoryTargetInput.shape.amount.max(
+		Math.floor(Number.MAX_SAFE_INTEGER / 5),
+	),
 });
+export type WeeklyTargetInput = z.infer<typeof weeklyTargetInput>;
+
+const legacyTargetInput = z
+	.object({
+		// A request for a Weekly Target must not fall back to a legacy type.
+		cadence: z
+			.unknown()
+			.refine((value) => value !== "weekly")
+			.optional(),
+		type: z.enum(TARGET_TYPES),
+		amount: z.int().nonnegative(),
+		targetDate: z.string().refine(isValidDay).nullish(),
+		monthlyContribution: z.int().nonnegative().nullish(),
+	})
+	.transform(({ cadence: _, ...input }) => input);
 export const upsertTargetInput = z.union([
 	monthlyTargetInput,
+	weeklyTargetInput,
 	legacyTargetInput,
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
