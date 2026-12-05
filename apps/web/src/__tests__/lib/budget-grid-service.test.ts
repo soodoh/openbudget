@@ -1000,4 +1000,53 @@ describe("BudgetGridService", () => {
 			vi.doUnmock("@/lib/auth-middleware");
 		}
 	});
+
+	it("rejects assignMoney, applyAssignmentBatch, and moveMoney with 422 on Forecast Mode budgets", () => {
+		const forecastBudgetId = generateId();
+		const creator = db
+			.select({ createdBy: schema.budget.createdBy })
+			.from(schema.budget)
+			.get();
+		if (!creator) throw new Error("Missing test budget");
+		db.insert(schema.budget)
+			.values({
+				id: forecastBudgetId,
+				name: "Forecast Budget",
+				currency: "USD",
+				mode: "forecast",
+				createdBy: creator.createdBy,
+			})
+			.run();
+		const group = categoryService.createGroup(forecastBudgetId, {
+			name: "Expenses",
+			kind: "expense",
+		});
+		const groceries = categoryService.createCategory(
+			forecastBudgetId,
+			group.id,
+			{ name: "Groceries" },
+		);
+		const dining = categoryService.createCategory(forecastBudgetId, group.id, {
+			name: "Dining",
+		});
+
+		expect(() =>
+			gridService.assignMoney(forecastBudgetId, groceries.id, "2026-03", 5000),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			gridService.applyAssignmentBatch(forecastBudgetId, {
+				month: "2026-03",
+				changes: [{ categoryId: groceries.id, before: 0, after: 5000 }],
+			}),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			gridService.moveMoney(forecastBudgetId, {
+				fromCategoryId: groceries.id,
+				toCategoryId: dining.id,
+				month: "2026-03",
+				amount: 1000,
+			}),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
+	});
 });

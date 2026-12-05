@@ -2,13 +2,17 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { db } from "../../../../../../db";
 import { requireBudgetAccess } from "../../../../../../lib/auth-middleware";
+import { CATEGORY_GROUP_KINDS } from "../../../../../../lib/contracts/common";
 import {
 	CategoryService,
 	CategoryServiceError,
 } from "../../../../../../lib/services/category-service";
 
 const categoryService = new CategoryService(db);
-const inputSchema = z.object({ name: z.string().trim().min(1) });
+const inputSchema = z.object({
+	name: z.string().trim().min(1),
+	kind: z.enum(CATEGORY_GROUP_KINDS).optional(),
+});
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/categories/groups/",

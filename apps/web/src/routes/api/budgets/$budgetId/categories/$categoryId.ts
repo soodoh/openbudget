@@ -13,6 +13,7 @@ const inputSchema = z
 		name: z.string().trim().min(1).optional(),
 		notes: z.string().nullable().optional(),
 		isHidden: z.boolean().optional(),
+		linkedAccountId: z.string().min(1).nullable().optional(),
 	})
 	.refine((input) => Object.keys(input).length > 0);
 
