@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import type * as schema from "../../db/schema";
@@ -23,6 +23,8 @@ import type {
 	TargetSpec,
 } from "../contracts/budget";
 import {
+	type AccountType,
+	type BudgetMode,
 	isValidMinor,
 	isValidMonth,
 	lastDayOfMonth,
@@ -96,38 +98,45 @@ function newMonthActivity(): MonthActivity {
 	return { inflows: 0, categories: new Map(), cardPayments: new Map() };
 }
 
+function getCategoryActivity(month: MonthActivity, categoryId: string) {
+	return getOrCreate(
+		month.categories,
+		categoryId,
+		(): CategoryActivity => ({
+			cash: 0,
+			netCreditByAccount: new Map(),
+			creditCharges: [],
+		}),
+	);
+}
+
 function readActivity(
 	db: Db,
 	budgetId: string,
 	throughMonth: Month,
+	mode: BudgetMode,
 ): Map<Month, MonthActivity> {
+	const zeroBased = mode === "zero_based";
 	const month = sql<string>`substr(${transaction.date}, 1, 7)`;
 	// A left join produces either the split lines or a single unsplit row, never both.
 	const categoryId = sql<
 		string | null
 	>`case when ${transactionSplit.id} is null then ${transaction.categoryId} else ${transactionSplit.categoryId} end`;
 	const amount = sql<number>`case when ${transactionSplit.id} is null then ${transaction.amount} else ${transactionSplit.amount} end`;
-	const transferId = sql`case when ${transactionSplit.id} is null then ${transaction.transferTransactionId} else ${transactionSplit.transferTransactionId} end`;
-	const cardId = sql<
+	const transferId = sql<
 		string | null
-	>`case when ${financialAccount.type} = 'credit_card' then ${financialAccount.id} end`;
-	// Preserve chronological order only for credit charges, which may compete for the same dollars.
-	const chargeOrder = sql<
-		string | null
-	>`case when ${cardId} is not null and ${categoryId} is not null and ${amount} < 0 then ${transaction.date} || ':' || ${transaction.id} end`;
+	>`case when ${transactionSplit.id} is null then ${transaction.transferTransactionId} else ${transactionSplit.transferTransactionId} end`;
 	const accountInBudget = and(
 		eq(financialAccount.budgetId, budgetId),
 		eq(financialAccount.onBudget, true),
 	);
 	const through = lte(transaction.date, lastDayOfMonth(throughMonth));
-	const rows = db
-		.select({
-			month,
-			categoryId,
-			cardId,
-			chargeOrder,
-			total: sql<number>`sum(${amount})`,
-		})
+	const categoryTransfer = and(
+		isNotNull(categoryId),
+		linksToTrackingAccount(db, transferId),
+	);
+	const cashRows = db
+		.select({ month, categoryId, total: sql<number>`sum(${amount})` })
 		.from(transaction)
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
 		.leftJoin(
@@ -138,53 +147,34 @@ function readActivity(
 			and(
 				accountInBudget,
 				through,
-				or(
-					isNull(transferId),
-					and(isNotNull(categoryId), linksToTrackingAccount(db, transferId)),
-				),
-				// Uncategorized card outflows don't spend cash or offset inflows.
-				sql`not (${cardId} is not null and ${categoryId} is null and ${amount} < 0)`,
+				ne(financialAccount.type, "credit_card"),
+				or(isNull(transferId), categoryTransfer),
 			),
 		)
-		.groupBy(month, categoryId, cardId, chargeOrder)
-		.orderBy(asc(chargeOrder))
+		.groupBy(month, categoryId)
 		.all();
 
 	const activity = new Map<Month, MonthActivity>();
-	for (const row of rows) {
+	for (const row of cashRows) {
 		if (!isValidMonth(row.month)) continue;
 		const monthActivity = getOrCreate(activity, row.month, newMonthActivity);
-		if (row.categoryId === null) {
-			monthActivity.inflows += row.total;
-			continue;
-		}
-		const catActivity = getOrCreate(
-			monthActivity.categories,
-			row.categoryId,
-			(): CategoryActivity => ({
-				cash: 0,
-				netCreditByAccount: new Map(),
-				creditCharges: [],
-			}),
-		);
-		if (row.cardId === null) catActivity.cash += row.total;
-		else {
-			addAmount(catActivity.netCreditByAccount, row.cardId, row.total);
-			if (row.chargeOrder !== null)
-				catActivity.creditCharges.push({
-					accountId: row.cardId,
-					amount: -row.total,
-				});
-		}
+		if (row.categoryId === null) monthActivity.inflows += row.total;
+		else getCategoryActivity(monthActivity, row.categoryId).cash += row.total;
 	}
 
 	const transfer = alias(transaction, "paired_transfer");
 	const transferAccount = alias(financialAccount, "paired_account");
-	const payments = db
+	const cardRows = db
 		.select({
 			month,
+			categoryId,
 			accountId: financialAccount.id,
-			total: sql<number>`-sum(${amount})`,
+			amount,
+			transactionId: transaction.id,
+			transferId,
+			transferAccountId: transferAccount.id,
+			categoryTransfer: sql<boolean>`(${categoryTransfer})`.mapWith(Boolean),
+			budgetTransferType: sql<AccountType | null>`case when ${transferAccount.budgetId} = ${budgetId} and ${transferAccount.onBudget} then ${transferAccount.type} end`,
 		})
 		.from(transaction)
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
@@ -192,27 +182,85 @@ function readActivity(
 			transactionSplit,
 			eq(transactionSplit.transactionId, transaction.id),
 		)
-		.innerJoin(transfer, eq(transferId, transfer.id))
-		.innerJoin(transferAccount, eq(transfer.accountId, transferAccount.id))
+		.leftJoin(transfer, eq(transferId, transfer.id))
+		.leftJoin(transferAccount, eq(transfer.accountId, transferAccount.id))
 		.where(
-			and(
-				accountInBudget,
-				through,
-				eq(financialAccount.type, "credit_card"),
-				eq(transferAccount.budgetId, budgetId),
-				eq(transferAccount.onBudget, true),
-				sql`${transferAccount.type} in ('checking', 'savings', 'cash')`,
-			),
+			and(accountInBudget, through, eq(financialAccount.type, "credit_card")),
 		)
-		.groupBy(month, financialAccount.id)
+		// Openings precede same-day activity; apply split credits before charges on the same transaction.
+		.orderBy(
+			asc(transaction.date),
+			...(zeroBased
+				? [
+						asc(sql`${transaction.entryKind} <> 'opening'`),
+						asc(transaction.createdAt),
+					]
+				: []),
+			asc(transaction.id),
+			asc(sql`${amount} < 0`),
+			asc(transactionSplit.createdAt),
+			asc(transactionSplit.id),
+		)
 		.all();
-	for (const payment of payments) {
-		if (isValidMonth(payment.month)) {
-			getOrCreate(activity, payment.month, newMonthActivity).cardPayments.set(
-				payment.accountId,
-				payment.total,
-			);
+
+	const cardBalances = new Map<string, number>();
+	const unmatchedCardTransferCash = new Map<string, number>();
+	for (const row of cardRows) {
+		if (!isValidMonth(row.month)) continue;
+		const balance = cardBalances.get(row.accountId) ?? 0;
+		const nextBalance = balance + row.amount;
+		cardBalances.set(row.accountId, nextBalance);
+		// Only the change above zero is cash; the rest changes card debt.
+		const cash = zeroBased
+			? Math.max(0, nextBalance) - Math.max(0, balance)
+			: 0;
+		const credit = row.amount - cash;
+		const monthActivity = getOrCreate(activity, row.month, newMonthActivity);
+		if (
+			row.budgetTransferType === "checking" ||
+			row.budgetTransferType === "savings" ||
+			row.budgetTransferType === "cash"
+		) {
+			addAmount(monthActivity.cardPayments, row.accountId, -credit);
+			continue;
 		}
+		if (row.transferId !== null && !row.categoryTransfer) {
+			if (
+				zeroBased &&
+				row.budgetTransferType === "credit_card" &&
+				row.transferAccountId !== null
+			) {
+				const pair = JSON.stringify([row.transactionId, row.transferId].sort());
+				const otherCash = unmatchedCardTransferCash.get(pair);
+				if (otherCash === undefined) {
+					unmatchedCardTransferCash.set(pair, cash);
+				} else {
+					unmatchedCardTransferCash.delete(pair);
+					// Cash moved between cards cancels out; only newly created cash or cash used to pay debt remains.
+					const netCash = cash + otherCash;
+					if (netCash > 0) monthActivity.inflows += netCash;
+					else if (netCash < 0) {
+						const destination =
+							row.amount > 0 ? row.accountId : row.transferAccountId;
+						addAmount(monthActivity.cardPayments, destination, netCash);
+					}
+				}
+			}
+			continue;
+		}
+		if (row.categoryId === null) {
+			monthActivity.inflows += zeroBased ? cash : Math.max(0, row.amount);
+			continue;
+		}
+		const catActivity = getCategoryActivity(monthActivity, row.categoryId);
+		catActivity.cash += cash;
+		if (credit !== 0)
+			addAmount(catActivity.netCreditByAccount, row.accountId, credit);
+		if (credit < 0)
+			catActivity.creditCharges.push({
+				accountId: row.accountId,
+				amount: -credit,
+			});
 	}
 	return activity;
 }
@@ -302,7 +350,7 @@ export class BudgetGridService {
 	getGridData(budgetId: string, month: Month): GridData {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		const budgetRow = this.db
-			.select({ currency: budget.currency })
+			.select({ currency: budget.currency, mode: budget.mode })
 			.from(budget)
 			.where(eq(budget.id, budgetId))
 			.get();
@@ -346,7 +394,12 @@ export class BudgetGridService {
 				row.amount,
 			);
 		}
-		const activityByMonth = readActivity(this.db, budgetId, lastMonth);
+		const activityByMonth = readActivity(
+			this.db,
+			budgetId,
+			lastMonth,
+			budgetRow.mode,
+		);
 		for (const activeMonth of activityByMonth.keys()) {
 			if (activeMonth < firstMonth) firstMonth = activeMonth;
 		}
