@@ -1,7 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import { isValidReviewStatus, type ReviewStatus } from "@/lib/contracts/common";
+import {
+	isValidReviewStatus,
+	isValidTagFilterMode,
+	type ReviewStatus,
+	type TagFilterMode,
+} from "@/lib/contracts/common";
 import type {
 	CreateTransactionInput,
 	TransactionListFilter,
@@ -32,6 +37,22 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		}
 		reviewStatus = rawReviewStatus;
 	}
+	const rawTagIds = query
+		.getAll("tagIds")
+		.flatMap((entry) => entry.split(","))
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+	const rawTagFilterMode = query.get("tagFilterMode");
+	let tagFilterMode: TagFilterMode | undefined;
+	if (rawTagFilterMode !== null) {
+		if (!isValidTagFilterMode(rawTagFilterMode)) {
+			throw new ServiceError(
+				400,
+				"tagFilterMode must be one of: any, all, exclude",
+			);
+		}
+		tagFilterMode = rawTagFilterMode;
+	}
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
@@ -43,6 +64,8 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		reconciled: bool("reconciled"),
 		reviewStatus,
 		isHidden: bool("isHidden"),
+		tagIds: rawTagIds.length > 0 ? rawTagIds : undefined,
+		tagFilterMode,
 		search: query.get("search") ?? undefined,
 		cursor: query.get("cursor") ?? undefined,
 		limit: limit === null ? undefined : Number(limit),
@@ -64,10 +87,15 @@ export const Route = createFileRoute("/api/budgets/$budgetId/transactions/")({
 				}),
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					return service.create(
 						params.budgetId,
 						(await readLedgerJson(request)) as CreateTransactionInput,
+						access.budgetRole,
 					);
 				}, 201),
 		},

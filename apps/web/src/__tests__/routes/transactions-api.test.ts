@@ -520,4 +520,132 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			reviewNote: "Updated editor note",
 		});
 	});
+
+	it("supports transaction/split tag attachment, ANY/ALL/Exclude query filtering, and bulk add_tags/remove_tags", async () => {
+		const { listHandler, createHandler, bulkHandler } =
+			await loadHandlers("editor");
+
+		const tagA = generateId();
+		const tagB = generateId();
+		db.insert(schema.tag)
+			.values([
+				{ id: tagA, budgetId, name: "Tax", color: "purple", sortOrder: 0 },
+				{ id: tagB, budgetId, name: "Business", color: "teal", sortOrder: 1 },
+			])
+			.run();
+
+		const createTx = async (body: Record<string, unknown>) => {
+			const res = await createHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions`,
+					{
+						method: "POST",
+						body: JSON.stringify(body),
+					},
+				),
+				params: { budgetId },
+			} as Parameters<typeof createHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			expect(res.status).toBe(201);
+			return (await res.json()) as TransactionDto;
+		};
+
+		const txA = await createTx({
+			accountId,
+			date: "2026-03-02",
+			amount: -1000,
+			tagIds: [tagA],
+		});
+		const txSplitBoth = await createTx({
+			accountId,
+			date: "2026-03-03",
+			amount: -2000,
+			splits: [
+				{ categoryId: null, amount: -1000, tagIds: [tagA] },
+				{ categoryId: null, amount: -1000, tagIds: [tagB] },
+			],
+		});
+		const txNone = await createTx({
+			accountId,
+			date: "2026-03-04",
+			amount: -500,
+		});
+
+		const fetchIds = async (qs: string) => {
+			const res = await listHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions?startDate=2026-03-02&${qs}`,
+				),
+				params: { budgetId },
+			} as Parameters<typeof listHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			expect(res.status).toBe(200);
+			return ((await res.json()) as TransactionListResponse).transactions.map(
+				(t) => t.id,
+			);
+		};
+
+		expect(
+			await fetchIds(`tagIds=${tagA}&tagIds=${tagB}&tagFilterMode=any`),
+		).toEqual([txSplitBoth.id, txA.id]);
+		expect(await fetchIds(`tagIds=${tagA},${tagB}&tagFilterMode=all`)).toEqual([
+			txSplitBoth.id,
+		]);
+		expect(
+			await fetchIds(`tagIds=${tagA}&tagIds=${tagB}&tagFilterMode=exclude`),
+		).toEqual([txNone.id]);
+
+		// Invalid tagFilterMode returns 400
+		const badRes = await listHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions?tagIds=${tagA}&tagFilterMode=invalid`,
+			),
+			params: { budgetId },
+		} as Parameters<typeof listHandler>[0]);
+		if (!(badRes instanceof Response)) throw new Error("Expected Response");
+		expect(badRes.status).toBe(400);
+
+		// Bulk add_tags and remove_tags
+		const bulkAddRes = await bulkHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/bulk`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						transactionIds: [txNone.id],
+						action: "add_tags",
+						tagIds: [tagB],
+					}),
+				},
+			),
+			params: { budgetId },
+		} as Parameters<typeof bulkHandler>[0]);
+		if (!(bulkAddRes instanceof Response)) throw new Error("Expected Response");
+		expect(bulkAddRes.status).toBe(200);
+		expect(await fetchIds(`tagIds=${tagB}&tagFilterMode=any`)).toEqual([
+			txNone.id,
+			txSplitBoth.id,
+		]);
+
+		const bulkRemoveRes = await bulkHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/bulk`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						transactionIds: [txNone.id],
+						action: "remove_tags",
+						tagIds: [tagB],
+					}),
+				},
+			),
+			params: { budgetId },
+		} as Parameters<typeof bulkHandler>[0]);
+		if (!(bulkRemoveRes instanceof Response))
+			throw new Error("Expected Response");
+		expect(bulkRemoveRes.status).toBe(200);
+		expect(await fetchIds(`tagIds=${tagB}&tagFilterMode=any`)).toEqual([
+			txSplitBoth.id,
+		]);
+	});
 });

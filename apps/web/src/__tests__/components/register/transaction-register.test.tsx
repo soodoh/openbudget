@@ -8,6 +8,7 @@ import type { BudgetSummary, GridData } from "@/lib/contracts/budget";
 import type {
 	AccountBalanceSnapshotDto,
 	AccountSummary,
+	TagSummary,
 	TransactionDto,
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
@@ -24,6 +25,7 @@ const {
 	useBudgetGridMock,
 	useBudgetsMock,
 	useScheduledMock,
+	useTagsMock,
 } = vi.hoisted(() => ({
 	bulkMutate: vi.fn(),
 	deleteMutate: vi.fn(),
@@ -34,6 +36,7 @@ const {
 	useBudgetGridMock: vi.fn(),
 	useBudgetsMock: vi.fn(),
 	useScheduledMock: vi.fn(),
+	useTagsMock: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -78,6 +81,39 @@ const mockAccounts: AccountSummary[] = [
 	},
 ];
 
+const mockTags: TagSummary[] = [
+	{
+		id: "tag-tax",
+		budgetId: "budget-1",
+		name: "Tax",
+		color: "purple",
+		isArchived: false,
+		sortOrder: 0,
+		usageCount: 2,
+		usage: { transactions: 1, splits: 1, scheduledTransactions: 0, total: 2 },
+	},
+	{
+		id: "tag-business",
+		budgetId: "budget-1",
+		name: "Business",
+		color: "teal",
+		isArchived: false,
+		sortOrder: 1,
+		usageCount: 1,
+		usage: { transactions: 1, splits: 0, scheduledTransactions: 0, total: 1 },
+	},
+	{
+		id: "tag-legacy",
+		budgetId: "budget-1",
+		name: "Legacy Flag",
+		color: "blue",
+		isArchived: true,
+		sortOrder: 2,
+		usageCount: 1,
+		usage: { transactions: 1, splits: 0, scheduledTransactions: 0, total: 1 },
+	},
+];
+
 const mockTransactions: TransactionDto[] = [
 	{
 		id: "tx-reconciled",
@@ -97,10 +133,17 @@ const mockTransactions: TransactionDto[] = [
 		reviewerId: null,
 		reviewNote: null,
 		isHidden: false,
-		flagColor: "blue",
 		transferTransactionId: null,
 		importId: null,
 		entryKind: "normal",
+		tags: [
+			{
+				id: "tag-legacy",
+				name: "Legacy Flag",
+				color: "blue",
+				isArchived: true,
+			},
+		],
 		splits: [],
 	},
 	{
@@ -121,10 +164,10 @@ const mockTransactions: TransactionDto[] = [
 		reviewerId: null,
 		reviewNote: "Confirm split with partner",
 		isHidden: false,
-		flagColor: null,
 		transferTransactionId: null,
 		importId: null,
 		entryKind: "normal",
+		tags: [{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false }],
 		splits: [],
 	},
 ];
@@ -204,6 +247,10 @@ vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({ data: [] }),
 }));
 
+vi.mock("@/lib/hooks/use-tags", () => ({
+	useTags: () => useTagsMock(),
+}));
+
 vi.mock("@/lib/hooks/use-scheduled-transactions", () => ({
 	useScheduledTransactions: () => useScheduledMock(),
 	useCreateScheduledTransaction: () => ({ mutate: vi.fn(), isPending: false }),
@@ -220,12 +267,17 @@ vi.mock("@/lib/hooks/use-imports", () => ({
 	useCommitImport: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-vi.mock("@/lib/hooks/use-transactions", () => ({
-	useCreateTransaction: () => ({ mutate: vi.fn(), isPending: false }),
-	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
-	useDeleteTransaction: () => ({ mutate: deleteMutate, isPending: false }),
-	useBulkTransactionAction: () => ({ mutate: bulkMutate, isPending: false }),
-}));
+vi.mock("@/lib/hooks/use-transactions", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/hooks/use-transactions")>();
+	return {
+		...actual,
+		useCreateTransaction: () => ({ mutate: vi.fn(), isPending: false }),
+		useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
+		useDeleteTransaction: () => ({ mutate: deleteMutate, isPending: false }),
+		useBulkTransactionAction: () => ({ mutate: bulkMutate, isPending: false }),
+	};
+});
 
 const mockBalanceSnapshots: AccountBalanceSnapshotDto[] = [
 	{
@@ -304,6 +356,7 @@ beforeEach(() => {
 	});
 	useBudgetsMock.mockReturnValue({ data: mockBudgets, isLoading: false });
 	useScheduledMock.mockReturnValue({ data: [] });
+	useTagsMock.mockReturnValue({ data: mockTags });
 	ledgerRequestMock.mockResolvedValue({
 		transactions: mockTransactions,
 		nextCursor: null,
@@ -657,6 +710,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryId: "cat-util",
 				categoryName: "Utilities",
 				memo: null,
+				tags: [],
 			},
 			{
 				id: "sched-closed",
@@ -672,6 +726,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryId: "cat-util",
 				categoryName: "Utilities",
 				memo: null,
+				tags: [],
 			},
 		];
 
@@ -1074,6 +1129,181 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			expect.any(Object),
 		);
 		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("supports tag pills, split tags, inline picker, ANY/ALL/Exclude filtering, and bulk tag actions", async () => {
+		const splitTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-split",
+			payeeName: "Department Store",
+			categoryId: null,
+			categoryName: null,
+			tags: [
+				{
+					id: "tag-legacy",
+					name: "Legacy Flag",
+					color: "blue",
+					isArchived: true,
+				},
+			],
+			splits: [
+				{
+					id: "sp-1",
+					transactionId: "tx-split",
+					categoryId: "cat-util",
+					categoryName: "Utilities",
+					amount: -3000,
+					memo: "Office supplies",
+					tags: [
+						{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false },
+					],
+				},
+				{
+					id: "sp-2",
+					transactionId: "tx-split",
+					categoryId: null,
+					categoryName: null,
+					amount: -2000,
+					memo: "Client gift",
+					tags: [
+						{
+							id: "tag-business",
+							name: "Business",
+							color: "teal",
+							isArchived: false,
+						},
+					],
+				},
+			],
+		};
+
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [splitTx, mockTransactions[1]],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Historical archived tag displays on the transaction row
+		const splitRow = page.getByTestId("transaction-row-tx-split");
+		await expect.element(splitRow.getByText("Legacy Flag")).toBeVisible();
+
+		// Expanding splits displays split-level tag pills
+		await splitRow.getByRole("button", { name: /Split \(2\)/ }).click();
+		await expect
+			.element(page.getByTestId("split-row-sp-1").getByText("Tax"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("split-row-sp-2").getByText("Business"))
+			.toBeVisible();
+
+		// Inline multi-tag picker hides archived tags while allowing attaching active tags
+		await page.getByLabelText("Edit tags for Department Store").click();
+		const pickerListbox = page.getByRole("listbox", {
+			name: "Edit tags for Department Store options",
+		});
+		await expect
+			.element(pickerListbox.getByRole("option", { name: "Tax" }))
+			.toBeVisible();
+		await expect
+			.element(pickerListbox.getByRole("option", { name: "Business" }))
+			.toBeVisible();
+		await expect
+			.element(pickerListbox.getByRole("option", { name: /Legacy Flag/ }))
+			.not.toBeInTheDocument();
+
+		await pickerListbox.getByRole("option", { name: "Business" }).click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{
+				transactionId: "tx-split",
+				tagIds: ["tag-legacy", "tag-business"],
+			},
+			expect.any(Object),
+		);
+
+		// Register tag filtering supports ANY, ALL, and Exclude modes
+		await page.getByLabelText("Filter by tags").click();
+		const filterListbox = page.getByRole("listbox", {
+			name: "Filter by tags options",
+		});
+		await filterListbox.getByRole("option", { name: "Tax" }).click();
+		await filterListbox.getByRole("option", { name: "Business" }).click();
+
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) =>
+						typeof url === "string" &&
+						url.includes("tagIds=tag-tax") &&
+						url.includes("tagIds=tag-business") &&
+						url.includes("tagFilterMode=any"),
+				),
+			)
+			.toBe(true);
+
+		// Switch tag filter mode to ALL and then Exclude
+		await page.getByLabelText("Tag filter mode").click();
+		await page.getByRole("option", { name: "All", exact: true }).click();
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) =>
+						typeof url === "string" && url.includes("tagFilterMode=all"),
+				),
+			)
+			.toBe(true);
+
+		await page.getByLabelText("Tag filter mode").click();
+		await page.getByRole("option", { name: "Exclude", exact: true }).click();
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) =>
+						typeof url === "string" && url.includes("tagFilterMode=exclude"),
+				),
+			)
+			.toBe(true);
+
+		// Bulk actions replace Set Flag with Add Tag / Remove Tag
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		const bulkBar = page.getByTestId("bulk-action-bar");
+		await expect
+			.element(bulkBar.getByRole("button", { name: "Set Flag" }))
+			.not.toBeInTheDocument();
+
+		await bulkBar.getByRole("button", { name: "Add Tag" }).click();
+		await page
+			.getByRole("menu", { name: "Add Tag" })
+			.getByRole("menuitem", { name: "Business" })
+			.click();
+		expect(bulkMutate).toHaveBeenCalledWith(
+			{
+				transactionIds: ["tx-open"],
+				action: "add_tags",
+				tagIds: ["tag-business"],
+			},
+			expect.any(Object),
+		);
+
+		bulkMutate.mockReset();
+		await bulkBar.getByRole("button", { name: "Remove Tag" }).click();
+		await page
+			.getByRole("menu", { name: "Remove Tag" })
+			.getByRole("menuitem", { name: "Tax" })
+			.click();
+		expect(bulkMutate).toHaveBeenCalledWith(
+			{
+				transactionIds: ["tx-open"],
+				action: "remove_tags",
+				tagIds: ["tag-tax"],
+			},
+			expect.any(Object),
+		);
 	});
 
 	it("displays subtype badge and inline editable Account Notes in Tracking Account header for Owner/Editor", async () => {

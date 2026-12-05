@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
 	index,
 	integer,
+	primaryKey,
 	sqliteTable,
 	text,
 	uniqueIndex,
@@ -276,7 +277,6 @@ export const transaction = sqliteTable(
 		reconciled: integer("reconciled", { mode: "boolean" })
 			.notNull()
 			.default(false),
-		flagColor: text("flag_color"),
 		transferTransactionId: text("transfer_transaction_id"),
 		reviewStatus: text("review_status", {
 			enum: ["needs_review", "reviewed"],
@@ -369,6 +369,54 @@ export const scheduledTransaction = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("scheduled_transaction_accountId_idx").on(table.accountId)],
+);
+
+export const transactionTag = sqliteTable(
+	"transaction_tag",
+	{
+		transactionId: text("transaction_id")
+			.notNull()
+			.references(() => transaction.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.transactionId, table.tagId] }),
+		index("transaction_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+export const transactionSplitTag = sqliteTable(
+	"transaction_split_tag",
+	{
+		splitId: text("split_id")
+			.notNull()
+			.references(() => transactionSplit.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.splitId, table.tagId] }),
+		index("transaction_split_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+export const scheduledTransactionTag = sqliteTable(
+	"scheduled_transaction_tag",
+	{
+		scheduledTransactionId: text("scheduled_transaction_id")
+			.notNull()
+			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.scheduledTransactionId, table.tagId] }),
+		index("scheduled_transaction_tag_tagId_idx").on(table.tagId),
+	],
 );
 
 // --- Targets ---

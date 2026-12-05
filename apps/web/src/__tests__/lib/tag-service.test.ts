@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { budget, tag, user } from "@/db/schema";
+import {
+	budget,
+	financialAccount,
+	scheduledTransaction,
+	scheduledTransactionTag,
+	tag,
+	transaction,
+	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
+	user,
+} from "@/db/schema";
 import {
 	TagService,
 	type TagUsageCountProvider,
@@ -288,5 +299,104 @@ describe("TagService", () => {
 		service.reorder("budget", [editorTag.id, ownerTag.id], "editor");
 		service.delete("budget", ownerTag.id, "editor");
 		expect(service.list("budget").map((t) => t.id)).toEqual([editorTag.id]);
+	});
+
+	it("computes live usage counts across transactions, splits, and scheduled transactions by default and cascades removal on delete", () => {
+		const tax = service.create("budget", { name: "Tax", color: "purple" });
+		const business = service.create("budget", {
+			name: "Business",
+			color: "teal",
+		});
+
+		db.insert(financialAccount)
+			.values({
+				id: "acc-1",
+				budgetId: "budget",
+				name: "Checking",
+				type: "checking",
+			})
+			.run();
+		db.insert(transaction)
+			.values([
+				{
+					id: "tx-1",
+					accountId: "acc-1",
+					date: "2026-03-01",
+					amount: -5000,
+				},
+				{
+					id: "tx-2",
+					accountId: "acc-1",
+					date: "2026-03-02",
+					amount: -3000,
+				},
+			])
+			.run();
+		db.insert(transactionSplit)
+			.values([
+				{ id: "sp-1", transactionId: "tx-2", amount: -1000 },
+				{ id: "sp-2", transactionId: "tx-2", amount: -2000 },
+			])
+			.run();
+		db.insert(scheduledTransaction)
+			.values({
+				id: "sched-1",
+				accountId: "acc-1",
+				frequency: "monthly",
+				nextDate: "2026-04-01",
+				amount: -5000,
+			})
+			.run();
+
+		db.insert(transactionTag)
+			.values([
+				{ transactionId: "tx-1", tagId: tax.id },
+				{ transactionId: "tx-2", tagId: tax.id },
+				{ transactionId: "tx-1", tagId: business.id },
+			])
+			.run();
+		db.insert(transactionSplitTag)
+			.values([{ splitId: "sp-1", tagId: tax.id }])
+			.run();
+		db.insert(scheduledTransactionTag)
+			.values([
+				{ scheduledTransactionId: "sched-1", tagId: tax.id },
+				{ scheduledTransactionId: "sched-1", tagId: business.id },
+			])
+			.run();
+
+		const listed = service.list("budget");
+		expect(listed.find((t) => t.id === tax.id)).toMatchObject({
+			usageCount: 4,
+			usage: {
+				transactions: 2,
+				splits: 1,
+				scheduledTransactions: 1,
+				total: 4,
+			},
+		});
+		expect(listed.find((t) => t.id === business.id)).toMatchObject({
+			usageCount: 2,
+			usage: {
+				transactions: 1,
+				splits: 0,
+				scheduledTransactions: 1,
+				total: 2,
+			},
+		});
+
+		const deleted = service.delete("budget", tax.id, "owner");
+		expect(deleted).toEqual({
+			deletedTagId: tax.id,
+			removedUsageCount: 4,
+		});
+
+		expect(db.select().from(transactionTag).all()).toEqual([
+			{ transactionId: "tx-1", tagId: business.id },
+		]);
+		expect(db.select().from(transactionSplitTag).all()).toEqual([]);
+		expect(db.select().from(scheduledTransactionTag).all()).toEqual([
+			{ scheduledTransactionId: "sched-1", tagId: business.id },
+		]);
 	});
 });

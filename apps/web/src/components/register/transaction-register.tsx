@@ -10,7 +10,6 @@ import {
 	Circle,
 	Eye,
 	EyeOff,
-	Flag,
 	Lock,
 	MessageSquare,
 	Pencil,
@@ -22,6 +21,8 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { TagPicker } from "@/components/tags/tag-picker";
+import { TagPillList } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,9 @@ import {
 } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
+import { useTags } from "@/lib/hooks/use-tags";
 import {
+	buildTransactionFilterParams,
 	useDeleteTransaction,
 	useUpdateTransaction,
 } from "@/lib/hooks/use-transactions";
@@ -69,7 +72,7 @@ import { AccountBalanceHistory } from "./account-balance-history";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ReconcileDialog } from "./reconcile-dialog";
-import { getCurrentMonth, getFlagOption } from "./register-constants";
+import { getCurrentMonth } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
 import { ScheduledSection } from "./scheduled-section";
 import { TransactionFormRow } from "./transaction-form-row";
@@ -86,6 +89,8 @@ const INITIAL_FILTERS: RegisterFilterState = {
 	accountId: "",
 	startDate: "",
 	endDate: "",
+	tagIds: [],
+	tagFilterMode: "any",
 };
 
 export function TransactionRegister(props: TransactionRegisterProps) {
@@ -134,6 +139,7 @@ function TransactionRegisterInner({
 
 	const { data: accounts = [], isLoading: accountsLoading } =
 		useAccounts(budgetId);
+	const { data: tags = [] } = useTags(budgetId);
 	const {
 		data: gridData,
 		isLoading: gridLoading,
@@ -166,6 +172,10 @@ function TransactionRegisterInner({
 		if (filters.pill === "uncleared") f.cleared = false;
 		else if (filters.pill === "needs_review") f.reviewStatus = "needs_review";
 		else if (filters.pill === "reconciled") f.reconciled = true;
+		if (filters.tagIds.length > 0) {
+			f.tagIds = filters.tagIds;
+			f.tagFilterMode = filters.tagFilterMode;
+		}
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
@@ -183,13 +193,10 @@ function TransactionRegisterInner({
 		queryKey: [...queryKeys.transactionList(budgetId, txFilter), "infinite"],
 		initialPageParam: undefined as string | undefined,
 		queryFn: ({ pageParam }) => {
-			const query = new URLSearchParams();
-			for (const [key, value] of Object.entries({
+			const query = buildTransactionFilterParams({
 				...txFilter,
 				...(pageParam ? { cursor: pageParam } : {}),
-			})) {
-				if (value !== undefined) query.set(key, String(value));
-			}
+			});
 			return ledgerRequest<TransactionListResponse>(
 				`/api/budgets/${encodeURIComponent(budgetId)}/transactions?${query}`,
 			);
@@ -337,6 +344,19 @@ function TransactionRegisterInner({
 							: nextHidden
 								? "Failed to hide transaction"
 								: "Failed to show transaction",
+					),
+			},
+		);
+	}
+
+	function handleUpdateRowTags(tx: TransactionDto, nextTagIds: string[]) {
+		setRowError(null);
+		updateTransaction.mutate(
+			{ transactionId: tx.id, tagIds: nextTagIds },
+			{
+				onError: (err) =>
+					setRowError(
+						err instanceof Error ? err.message : "Failed to update tags",
 					),
 			},
 		);
@@ -610,6 +630,7 @@ function TransactionRegisterInner({
 							budgetId={budgetId}
 							accounts={accounts}
 							groups={groups}
+							tags={tags}
 							currency={currency}
 							accountId={accountId}
 						/>
@@ -622,6 +643,7 @@ function TransactionRegisterInner({
 							onFiltersChange={setFilters}
 							accounts={accounts}
 							groups={groups}
+							tags={tags}
 							showAccountFilter={isAllAccounts}
 							selectedTransactions={selectedTransactions}
 							onClearSelection={() => setSelectedIds(new Set())}
@@ -705,6 +727,7 @@ function TransactionRegisterInner({
 								budgetMode={budgetMode}
 								accounts={accounts}
 								groups={groups}
+								tags={tags}
 								currency={currency}
 								defaultAccountId={accountId}
 								mode="create"
@@ -741,14 +764,12 @@ function TransactionRegisterInner({
 												className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
 											/>
 										</th>
-										<th className="w-8 px-1 py-2.5" aria-label="Flag">
-											<Flag className="size-3.5 text-muted-foreground" />
-										</th>
 										{isAllAccounts && <th className="px-3 py-2.5">Account</th>}
 										<th className="px-3 py-2.5">Date</th>
 										<th className="px-3 py-2.5">Payee</th>
 										<th className="px-3 py-2.5">Category</th>
 										<th className="px-3 py-2.5">Memo</th>
+										<th className="px-3 py-2.5">Tags</th>
 										<th className="px-3 py-2.5 text-right">Outflow</th>
 										<th className="px-3 py-2.5 text-right">Inflow</th>
 										<th className="w-16 px-2 py-2.5 text-center">Cleared</th>
@@ -782,7 +803,6 @@ function TransactionRegisterInner({
 											const isSelected = selectedIds.has(tx.id);
 											const isSplitRow = tx.splits.length > 0;
 											const isSplitsExpanded = expandedSplits.has(tx.id);
-											const flagOpt = getFlagOption(tx.flagColor);
 											const txAccountClosed =
 												accountById.get(tx.accountId)?.closed !== false;
 											const rowReadOnly = txAccountClosed || !canEdit;
@@ -806,6 +826,7 @@ function TransactionRegisterInner({
 																budgetMode={budgetMode}
 																accounts={accounts}
 																groups={groups}
+																tags={tags}
 																currency={currency}
 																defaultAccountId={accountId}
 																initialTransferAccountId={counterpartAccountId}
@@ -841,20 +862,6 @@ function TransactionRegisterInner({
 																}}
 																className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
 															/>
-														</td>
-
-														<td className="px-1 py-2">
-															{flagOpt ? (
-																<span
-																	role="img"
-																	title={`${flagOpt.label} flag`}
-																	aria-label={`${flagOpt.label} flag`}
-																	className={cn(
-																		"inline-block size-2.5 rounded-full",
-																		flagOpt.dotClass,
-																	)}
-																/>
-															) : null}
 														</td>
 
 														{isAllAccounts && (
@@ -1030,6 +1037,24 @@ function TransactionRegisterInner({
 															{tx.memo ?? ""}
 														</td>
 
+														<td className="px-3 py-2">
+															{rowReadOnly ? (
+																<TagPillList tags={tx.tags} size="xs" />
+															) : (
+																<TagPicker
+																	tags={tags}
+																	selectedIds={tx.tags.map((t) => t.id)}
+																	selectedTags={tx.tags}
+																	onChange={(nextTagIds) =>
+																		handleUpdateRowTags(tx, nextTagIds)
+																	}
+																	disabled={updateTransaction.isPending}
+																	ariaLabel={`Edit tags for ${tx.payeeName ?? tx.id}`}
+																	compact
+																/>
+															)}
+														</td>
+
 														<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
 															{tx.amount < 0 ? (
 																<span>
@@ -1202,14 +1227,18 @@ function TransactionRegisterInner({
 														tx.splits.map((split) => (
 															<tr
 																key={split.id}
+																data-testid={`split-row-${split.id}`}
 																className="bg-muted/20 text-xs text-muted-foreground"
 															>
-																<td colSpan={isAllAccounts ? 5 : 4} />
+																<td colSpan={isAllAccounts ? 4 : 3} />
 																<td className="px-3 py-1.5 pl-6">
 																	↳ {split.categoryName ?? "Ready to Assign"}
 																</td>
 																<td className="px-3 py-1.5">
 																	{split.memo ?? ""}
+																</td>
+																<td className="px-3 py-1.5">
+																	<TagPillList tags={split.tags} size="xs" />
 																</td>
 																<td className="px-3 py-1.5 text-right font-mono">
 																	{split.amount < 0

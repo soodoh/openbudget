@@ -55,6 +55,26 @@ function formatUsageCount(count: number): string {
 	return count === 1 ? "1 use" : `${count} uses`;
 }
 
+function formatUsageBreakdown(tag: TagSummary): string {
+	const parts: string[] = [];
+	if (tag.usage.transactions > 0) {
+		parts.push(
+			`${tag.usage.transactions} ${tag.usage.transactions === 1 ? "transaction" : "transactions"}`,
+		);
+	}
+	if (tag.usage.splits > 0) {
+		parts.push(
+			`${tag.usage.splits} ${tag.usage.splits === 1 ? "split" : "splits"}`,
+		);
+	}
+	if (tag.usage.scheduledTransactions > 0) {
+		parts.push(
+			`${tag.usage.scheduledTransactions} ${tag.usage.scheduledTransactions === 1 ? "scheduled transaction" : "scheduled transactions"}`,
+		);
+	}
+	return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
 export function TagsSettings({
 	budgetId,
 	role,
@@ -371,7 +391,7 @@ export function TagsSettings({
 							<DialogTitle>Delete tag "{tagToDelete?.name}"?</DialogTitle>
 							<DialogDescription>
 								{tagToDelete && tagToDelete.usageCount > 0
-									? `This tag is currently used on ${tagToDelete.usageCount} ${tagToDelete.usageCount === 1 ? "item" : "items"}. Deleting it permanently removes the tag from all existing references. Archive it instead if you want to keep history.`
+									? `This tag is currently used on ${tagToDelete.usageCount} ${tagToDelete.usageCount === 1 ? "item" : "items"}${formatUsageBreakdown(tagToDelete)}. Deleting it permanently removes the tag from all existing references. Archive it instead if you want to keep history.`
 									: "This tag is not currently used on any items. Deleting it permanently removes it from this budget."}
 							</DialogDescription>
 						</DialogHeader>

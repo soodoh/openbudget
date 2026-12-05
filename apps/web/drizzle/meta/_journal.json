@@ -64,6 +64,13 @@
       "when": 1796455627431,
       "tag": "0008_account_balance_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796456036814,
+      "tag": "0009_transaction_tags_and_retire_flags",
+      "breakpoints": true
     }
   ]
 }

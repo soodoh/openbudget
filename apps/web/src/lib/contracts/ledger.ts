@@ -3,10 +3,10 @@ import type {
 	AccountType,
 	Day,
 	EntryKind,
-	FlagColor,
 	Minor,
 	ReviewStatus,
 	TagColor,
+	TagFilterMode,
 } from "./common";
 
 export interface AccountSummary {
@@ -83,12 +83,15 @@ export interface TagUsageCounts {
 	total: number;
 }
 
-export interface TagSummary {
+export interface TagReference {
 	id: string;
-	budgetId: string;
 	name: string;
 	color: TagColor;
 	isArchived: boolean;
+}
+
+export interface TagSummary extends TagReference {
+	budgetId: string;
 	sortOrder: number;
 	usageCount: number;
 	usage: TagUsageCounts;
@@ -120,6 +123,7 @@ export interface SplitDraft {
 	categoryId: string | null;
 	amount: Minor;
 	memo?: string | null;
+	tagIds?: string[];
 }
 
 export interface TransactionSplitDto {
@@ -129,6 +133,7 @@ export interface TransactionSplitDto {
 	categoryName: string | null;
 	amount: Minor;
 	memo: string | null;
+	tags: TagReference[];
 }
 
 export interface TransactionDto {
@@ -149,10 +154,10 @@ export interface TransactionDto {
 	reviewerId: string | null;
 	reviewNote: string | null;
 	isHidden: boolean;
-	flagColor: FlagColor | null;
 	transferTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
+	tags: TagReference[];
 	splits: TransactionSplitDto[];
 }
 
@@ -170,8 +175,8 @@ export interface CreateTransactionInput {
 	reviewerId?: string | null;
 	reviewNote?: string | null;
 	isHidden?: boolean;
-	flagColor?: FlagColor | null;
 	transferAccountId?: string | null;
+	tagIds?: string[];
 	splits?: SplitDraft[];
 }
 
@@ -189,6 +194,8 @@ export interface TransactionListFilter {
 	reconciled?: boolean;
 	reviewStatus?: ReviewStatus;
 	isHidden?: boolean;
+	tagIds?: string[];
+	tagFilterMode?: TagFilterMode;
 	search?: string;
 	cursor?: string;
 	limit?: number;
@@ -211,7 +218,8 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "set_review_note"; reviewNote: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
-	| { action: "set_flag"; flagColor: FlagColor | null }
+	| { action: "add_tags"; tagIds: string[] }
+	| { action: "remove_tags"; tagIds: string[] }
 );
 
 export interface ReconcilePreview {

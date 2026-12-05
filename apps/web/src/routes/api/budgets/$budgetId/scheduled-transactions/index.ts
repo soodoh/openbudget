@@ -16,13 +16,20 @@ export const Route = createFileRoute(
 				return Response.json(service.list(params.budgetId));
 			},
 			POST: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "editor");
+				const access = await requireBudgetAccess(
+					request,
+					params.budgetId,
+					"editor",
+				);
 				const body = (await request
 					.json()
 					.catch(() => null)) as CreateScheduledInput;
-				return Response.json(service.create(params.budgetId, body), {
-					status: 201,
-				});
+				return Response.json(
+					service.create(params.budgetId, body, access.budgetRole),
+					{
+						status: 201,
+					},
+				);
 			},
 		},
 	},

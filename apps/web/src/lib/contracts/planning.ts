@@ -6,6 +6,7 @@ import type {
 	Month,
 	ScheduleFrequency,
 } from "./common";
+import type { TagReference } from "./ledger";
 
 export interface TargetDto extends TargetSpec {
 	id: string;
@@ -49,6 +50,7 @@ export interface ScheduledTransactionDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	memo: string | null;
+	tags: TagReference[];
 }
 
 export interface CreateScheduledInput {
@@ -61,6 +63,7 @@ export interface CreateScheduledInput {
 	payeeId?: string | null;
 	categoryId?: string | null;
 	memo?: string | null;
+	tagIds?: string[];
 }
 
 export type UpdateScheduledInput = Partial<CreateScheduledInput>;

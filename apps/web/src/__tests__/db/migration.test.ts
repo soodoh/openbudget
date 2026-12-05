@@ -860,3 +860,314 @@ describe("0008 account_balance_snapshot migration", () => {
 		},
 	);
 });
+
+describe("0009 transaction tags and flag_color retirement migration", () => {
+	it("migrates all 6 v0.2.0 flag_color values into budget-scoped colored tags, preserves budget isolation, and drops flag_color", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 1);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO budget (id, name, created_by) VALUES
+				('b2', 'Second Budget', 'u1'),
+				('b3', 'Unflagged Budget', 'u1');
+			INSERT INTO financial_account (id, budget_id, name, type) VALUES
+				('b2_checking', 'b2', 'B2 Checking', 'checking'),
+				('b3_checking', 'b3', 'B3 Checking', 'checking');
+			UPDATE "transaction" SET flag_color = 'red' WHERE id = 't1';
+			INSERT INTO "transaction" (id, account_id, date, amount, flag_color) VALUES
+				('t_b1_red_2', 'credit', '2026-01-13', -100, 'red'),
+				('t_b1_orange', 'checking', '2026-01-14', -200, 'orange'),
+				('t_b1_yellow', 'checking', '2026-01-15', -300, 'yellow'),
+				('t_b1_green', 'checking', '2026-01-16', -400, 'green'),
+				('t_b1_blue', 'checking', '2026-01-17', -500, 'blue'),
+				('t_b1_purple', 'checking', '2026-01-18', -600, 'purple'),
+				('t_b1_none', 'checking', '2026-01-19', -700, NULL),
+				('t_b2_red', 'b2_checking', '2026-01-20', -800, 'red'),
+				('t_b2_blue', 'b2_checking', '2026-01-21', -900, 'blue'),
+				('t_b3_none', 'b3_checking', '2026-01-22', -1000, NULL);
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+		// Idempotent on re-run
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+
+		// flag_color column is retired from transaction table
+		const txColumns = (
+			sqlite.query(`PRAGMA table_info("transaction")`).all() as Array<{
+				name: string;
+			}>
+		).map((col) => col.name);
+		expect(txColumns).not.toContain("flag_color");
+
+		// Budget b1 got all 6 tags in canonical order
+		expect(
+			sqlite
+				.query(
+					"SELECT name, color, is_archived, sort_order FROM tag WHERE budget_id = 'b1' ORDER BY sort_order",
+				)
+				.all(),
+		).toEqual([
+			{ name: "Red", color: "red", is_archived: 0, sort_order: 0 },
+			{ name: "Orange", color: "orange", is_archived: 0, sort_order: 1 },
+			{ name: "Yellow", color: "yellow", is_archived: 0, sort_order: 2 },
+			{ name: "Green", color: "green", is_archived: 0, sort_order: 3 },
+			{ name: "Blue", color: "blue", is_archived: 0, sort_order: 4 },
+			{ name: "Purple", color: "purple", is_archived: 0, sort_order: 5 },
+		]);
+
+		// Budget b2 got only Red and Blue; b3 got zero tags
+		expect(
+			sqlite
+				.query(
+					"SELECT name, color, sort_order FROM tag WHERE budget_id = 'b2' ORDER BY sort_order",
+				)
+				.all(),
+		).toEqual([
+			{ name: "Red", color: "red", sort_order: 0 },
+			{ name: "Blue", color: "blue", sort_order: 1 },
+		]);
+		expect(
+			sqlite.query("SELECT id FROM tag WHERE budget_id = 'b3'").all(),
+		).toEqual([]);
+
+		// Every flagged transaction is linked to its own budget's matching tag
+		expect(
+			sqlite
+				.query(`
+					SELECT tt.transaction_id, a.budget_id AS tx_budget_id, tg.budget_id AS tag_budget_id, tg.name, tg.color
+					FROM transaction_tag tt
+					JOIN "transaction" t ON t.id = tt.transaction_id
+					JOIN financial_account a ON a.id = t.account_id
+					JOIN tag tg ON tg.id = tt.tag_id
+					ORDER BY tt.transaction_id
+				`)
+				.all(),
+		).toEqual([
+			{
+				transaction_id: "t1",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Red",
+				color: "red",
+			},
+			{
+				transaction_id: "t_b1_blue",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Blue",
+				color: "blue",
+			},
+			{
+				transaction_id: "t_b1_green",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Green",
+				color: "green",
+			},
+			{
+				transaction_id: "t_b1_orange",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Orange",
+				color: "orange",
+			},
+			{
+				transaction_id: "t_b1_purple",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Purple",
+				color: "purple",
+			},
+			{
+				transaction_id: "t_b1_red_2",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Red",
+				color: "red",
+			},
+			{
+				transaction_id: "t_b1_yellow",
+				tx_budget_id: "b1",
+				tag_budget_id: "b1",
+				name: "Yellow",
+				color: "yellow",
+			},
+			{
+				transaction_id: "t_b2_blue",
+				tx_budget_id: "b2",
+				tag_budget_id: "b2",
+				name: "Blue",
+				color: "blue",
+			},
+			{
+				transaction_id: "t_b2_red",
+				tx_budget_id: "b2",
+				tag_budget_id: "b2",
+				name: "Red",
+				color: "red",
+			},
+		]);
+
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("reuses existing matching budget tags (case-insensitively) without collision and appends new flag tags after existing sort_order", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 8);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO tag (id, budget_id, name, color, is_archived, sort_order) VALUES
+				('existing_tax', 'b1', 'Tax', 'purple', 0, 0),
+				('existing_red', 'b1', 'Red', 'pink', 0, 1),
+				('existing_blue', 'b1', 'blue', 'teal', 1, 2);
+			UPDATE "transaction" SET flag_color = 'red' WHERE id = 't1';
+			INSERT INTO "transaction" (id, account_id, date, amount, flag_color) VALUES
+				('t_blue', 'checking', '2026-01-13', -100, 'blue'),
+				('t_green', 'checking', '2026-01-14', -200, 'green');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		const tags = sqlite
+			.query(
+				"SELECT id, name, color, is_archived, sort_order FROM tag WHERE budget_id = 'b1' ORDER BY sort_order",
+			)
+			.all() as Array<{
+			id: string;
+			name: string;
+			color: string;
+			is_archived: number;
+			sort_order: number;
+		}>;
+		expect(tags).toEqual([
+			{
+				id: "existing_tax",
+				name: "Tax",
+				color: "purple",
+				is_archived: 0,
+				sort_order: 0,
+			},
+			{
+				id: "existing_red",
+				name: "Red",
+				color: "pink",
+				is_archived: 0,
+				sort_order: 1,
+			},
+			{
+				id: "existing_blue",
+				name: "blue",
+				color: "teal",
+				is_archived: 1,
+				sort_order: 2,
+			},
+			{
+				id: expect.any(String),
+				name: "Green",
+				color: "green",
+				is_archived: 0,
+				sort_order: 3,
+			},
+		]);
+
+		const greenTagId = tags[3].id;
+		expect(
+			sqlite
+				.query(
+					"SELECT transaction_id, tag_id FROM transaction_tag ORDER BY transaction_id",
+				)
+				.all(),
+		).toEqual([
+			{ transaction_id: "t1", tag_id: "existing_red" },
+			{ transaction_id: "t_blue", tag_id: "existing_blue" },
+			{ transaction_id: "t_green", tag_id: greenTagId },
+		]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces primary keys and cascading deletes across transaction_tag, transaction_split_tag, and scheduled_transaction_tag", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO tag (id, budget_id, name, color) VALUES
+				('tag_a', 'b1', 'Tax', 'purple'),
+				('tag_b', 'b1', 'Business', 'teal');
+			INSERT INTO transaction_split (id, transaction_id, category_id, amount) VALUES
+				('sp1', 't1', 'rent', -500);
+			INSERT INTO scheduled_transaction (id, account_id, frequency, next_date, amount) VALUES
+				('sched1', 'checking', 'monthly', '2026-02-01', -500);
+			INSERT INTO transaction_tag (transaction_id, tag_id) VALUES
+				('t1', 'tag_a'),
+				('t1', 'tag_b');
+			INSERT INTO transaction_split_tag (split_id, tag_id) VALUES
+				('sp1', 'tag_a'),
+				('sp1', 'tag_b');
+			INSERT INTO scheduled_transaction_tag (scheduled_transaction_id, tag_id) VALUES
+				('sched1', 'tag_a'),
+				('sched1', 'tag_b');
+		`);
+
+		// Duplicate PKs fail
+		expect(() =>
+			sqlite.run(
+				"INSERT INTO transaction_tag (transaction_id, tag_id) VALUES ('t1', 'tag_a')",
+			),
+		).toThrow("UNIQUE constraint failed");
+		expect(() =>
+			sqlite.run(
+				"INSERT INTO transaction_split_tag (split_id, tag_id) VALUES ('sp1', 'tag_a')",
+			),
+		).toThrow("UNIQUE constraint failed");
+		expect(() =>
+			sqlite.run(
+				"INSERT INTO scheduled_transaction_tag (scheduled_transaction_id, tag_id) VALUES ('sched1', 'tag_a')",
+			),
+		).toThrow("UNIQUE constraint failed");
+
+		// Deleting a tag cascades across all three join tables
+		sqlite.run("DELETE FROM tag WHERE id = 'tag_a'");
+		expect(
+			sqlite.query("SELECT transaction_id, tag_id FROM transaction_tag").all(),
+		).toEqual([{ transaction_id: "t1", tag_id: "tag_b" }]);
+		expect(
+			sqlite.query("SELECT split_id, tag_id FROM transaction_split_tag").all(),
+		).toEqual([{ split_id: "sp1", tag_id: "tag_b" }]);
+		expect(
+			sqlite
+				.query(
+					"SELECT scheduled_transaction_id, tag_id FROM scheduled_transaction_tag",
+				)
+				.all(),
+		).toEqual([{ scheduled_transaction_id: "sched1", tag_id: "tag_b" }]);
+
+		// Deleting parent rows cascades off join tables while leaving tag intact
+		sqlite.run("DELETE FROM transaction_split WHERE id = 'sp1'");
+		sqlite.run("DELETE FROM scheduled_transaction WHERE id = 'sched1'");
+		sqlite.run(`DELETE FROM "transaction" WHERE id = 't1'`);
+
+		expect(sqlite.query("SELECT * FROM transaction_tag").all()).toEqual([]);
+		expect(sqlite.query("SELECT * FROM transaction_split_tag").all()).toEqual(
+			[],
+		);
+		expect(
+			sqlite.query("SELECT * FROM scheduled_transaction_tag").all(),
+		).toEqual([]);
+		expect(sqlite.query("SELECT id FROM tag").all()).toEqual([{ id: "tag_b" }]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});

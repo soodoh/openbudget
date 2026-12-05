@@ -6,6 +6,7 @@ import type { GridGroup } from "@/lib/contracts/budget";
 import type {
 	AccountSummary,
 	PayeeSummary,
+	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
 
@@ -29,8 +30,45 @@ const mockPayees: PayeeSummary[] = [
 	},
 ];
 
+const mockTags: TagSummary[] = [
+	{
+		id: "tag-tax",
+		budgetId: "budget-1",
+		name: "Tax",
+		color: "purple",
+		isArchived: false,
+		sortOrder: 0,
+		usageCount: 0,
+		usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+	},
+	{
+		id: "tag-biz",
+		budgetId: "budget-1",
+		name: "Business",
+		color: "teal",
+		isArchived: false,
+		sortOrder: 1,
+		usageCount: 0,
+		usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+	},
+	{
+		id: "tag-archived",
+		budgetId: "budget-1",
+		name: "Archived Old",
+		color: "slate",
+		isArchived: true,
+		sortOrder: 2,
+		usageCount: 1,
+		usage: { transactions: 1, splits: 0, scheduledTransactions: 0, total: 1 },
+	},
+];
+
 vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({ data: mockPayees }),
+}));
+
+vi.mock("@/lib/hooks/use-tags", () => ({
+	useTags: () => ({ data: mockTags }),
 }));
 
 vi.mock("@/lib/hooks/use-transactions", () => ({
@@ -246,10 +284,10 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewerId: null,
 			reviewNote: null,
 			isHidden: false,
-			flagColor: null,
 			transferTransactionId: "tx-transfer-2",
 			importId: null,
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -304,10 +342,10 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewerId: null,
 			reviewNote: null,
 			isHidden: false,
-			flagColor: null,
 			transferTransactionId: "tx-transfer-4",
 			importId: null,
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -360,10 +398,10 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewerId: null,
 			reviewNote: "Check receipt",
 			isHidden: false,
-			flagColor: null,
 			transferTransactionId: null,
 			importId: "csv:1",
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -440,10 +478,10 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewerId: null,
 			reviewNote: null,
 			isHidden: false,
-			flagColor: null,
 			transferTransactionId: null,
 			importId: null,
 			entryKind: "opening",
+			tags: [],
 			splits: [],
 		};
 
@@ -490,10 +528,10 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewerId: null,
 			reviewNote: null,
 			isHidden: false,
-			flagColor: null,
 			transferTransactionId: null,
 			importId: "ofx:123",
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -552,5 +590,64 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 		await expect
 			.element(page.getByTestId("original-statement-readonly"))
 			.not.toBeInTheDocument();
+	});
+
+	it("attaches transaction and split-level tags while hiding archived tags in the picker", async () => {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		// Legacy Flag control is gone
+		await expect
+			.element(page.getByLabelText("Flag color"))
+			.not.toBeInTheDocument();
+
+		// Select transaction-level tags (archived tag is hidden from picker)
+		await page.getByLabelText("Transaction tags").click();
+		const txOptions = page.getByRole("listbox", {
+			name: "Transaction tags options",
+		});
+		await expect
+			.element(txOptions.getByRole("option", { name: "Archived Old" }))
+			.not.toBeInTheDocument();
+		await txOptions.getByRole("option", { name: "Tax" }).click();
+
+		// Switch to Split mode and attach a split-level tag
+		await page.getByLabelText("Outflow (USD)").fill("50.00");
+		await page.getByRole("button", { name: "Split", exact: true }).click();
+		await page.getByLabelText("Split 1 outflow").fill("30.00");
+		await page.getByLabelText("Split 1 tags").click();
+		await page
+			.getByRole("listbox", { name: "Split 1 tags options" })
+			.getByRole("option", { name: "Business" })
+			.click();
+		await page.getByLabelText("Split 2 outflow").fill("20.00");
+
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				tagIds: ["tag-tax"],
+				splits: [
+					expect.objectContaining({
+						amount: -3000,
+						tagIds: ["tag-biz"],
+					}),
+					expect.objectContaining({
+						amount: -2000,
+						tagIds: [],
+					}),
+				],
+			}),
+			expect.any(Object),
+		);
 	});
 });

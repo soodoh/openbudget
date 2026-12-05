@@ -126,13 +126,6 @@ export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
 	needs_review: "Needs Review",
 	reviewed: "Reviewed",
 };
-export type FlagColor =
-	| "red"
-	| "orange"
-	| "yellow"
-	| "green"
-	| "blue"
-	| "purple";
 export const TAG_COLORS = [
 	"red",
 	"orange",
@@ -155,6 +148,13 @@ export const TAG_COLOR_LABELS: Record<TagColor, string> = {
 	purple: "Purple",
 	pink: "Pink",
 	slate: "Slate",
+};
+export const TAG_FILTER_MODES = ["any", "all", "exclude"] as const;
+export type TagFilterMode = (typeof TAG_FILTER_MODES)[number];
+export const TAG_FILTER_MODE_LABELS: Record<TagFilterMode, string> = {
+	any: "Any",
+	all: "All",
+	exclude: "Exclude",
 };
 export type ScheduleFrequency =
 	| "once"
@@ -255,6 +255,13 @@ export function isValidTagColor(value: unknown): value is TagColor {
 	return (
 		typeof value === "string" &&
 		(TAG_COLORS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidTagFilterMode(value: unknown): value is TagFilterMode {
+	return (
+		typeof value === "string" &&
+		(TAG_FILTER_MODES as readonly string[]).includes(value)
 	);
 }
 

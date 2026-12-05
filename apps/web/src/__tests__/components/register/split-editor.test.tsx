@@ -14,6 +14,10 @@ vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({ data: [] }),
 }));
 
+vi.mock("@/lib/hooks/use-tags", () => ({
+	useTags: () => ({ data: [] }),
+}));
+
 vi.mock("@/lib/hooks/use-transactions", () => ({
 	useCreateTransaction: () => ({ mutate: createMutate, isPending: false }),
 	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
@@ -146,8 +150,18 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 				amount: -5000,
 				categoryId: null,
 				splits: [
-					{ categoryId: "cat-groceries", amount: -3000, memo: null },
-					{ categoryId: "cat-household", amount: -2000, memo: null },
+					{
+						categoryId: "cat-groceries",
+						amount: -3000,
+						memo: null,
+						tagIds: [],
+					},
+					{
+						categoryId: "cat-household",
+						amount: -2000,
+						memo: null,
+						tagIds: [],
+					},
 				],
 			}),
 			expect.objectContaining({ onSuccess: expect.any(Function) }),

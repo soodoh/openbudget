@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
@@ -10,6 +10,7 @@ import {
 	importMapping,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionTag,
 	tag,
 	target,
 	transaction,
@@ -630,6 +631,39 @@ export class BudgetService {
 						memo: schedule.memo,
 					})
 					.run();
+			}
+
+			const clonedSourceScheduleIds = [...scheduledTransactionIds.keys()];
+			if (clonedSourceScheduleIds.length > 0 && tagIds.size > 0) {
+				const sourceScheduleTags = tx
+					.select()
+					.from(scheduledTransactionTag)
+					.where(
+						inArray(
+							scheduledTransactionTag.scheduledTransactionId,
+							clonedSourceScheduleIds,
+						),
+					)
+					.all();
+				const targetScheduleTags = sourceScheduleTags
+					.map((row) => {
+						const targetScheduleId = scheduledTransactionIds.get(
+							row.scheduledTransactionId,
+						);
+						const targetTagId = tagIds.get(row.tagId);
+						if (!targetScheduleId || !targetTagId) return null;
+						return {
+							scheduledTransactionId: targetScheduleId,
+							tagId: targetTagId,
+						};
+					})
+					.filter(
+						(item): item is { scheduledTransactionId: string; tagId: string } =>
+							item !== null,
+					);
+				if (targetScheduleTags.length > 0) {
+					tx.insert(scheduledTransactionTag).values(targetScheduleTags).run();
+				}
 			}
 
 			const mappings = tx

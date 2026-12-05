@@ -1,60 +1,6 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
-import type {
-	Day,
-	FlagColor,
-	Month,
-	ScheduleFrequency,
-} from "@/lib/contracts/common";
+import type { Day, Month, ScheduleFrequency } from "@/lib/contracts/common";
 import type { ImportColumnMap } from "@/lib/contracts/planning";
-
-export const FLAG_OPTIONS: ReadonlyArray<{
-	value: FlagColor;
-	label: string;
-	dotClass: string;
-	textClass: string;
-}> = [
-	{
-		value: "red",
-		label: "Red",
-		dotClass: "bg-red-500",
-		textClass: "text-red-600 dark:text-red-400",
-	},
-	{
-		value: "orange",
-		label: "Orange",
-		dotClass: "bg-orange-500",
-		textClass: "text-orange-600 dark:text-orange-400",
-	},
-	{
-		value: "yellow",
-		label: "Yellow",
-		dotClass: "bg-yellow-500",
-		textClass: "text-yellow-600 dark:text-yellow-400",
-	},
-	{
-		value: "green",
-		label: "Green",
-		dotClass: "bg-green-500",
-		textClass: "text-green-600 dark:text-green-400",
-	},
-	{
-		value: "blue",
-		label: "Blue",
-		dotClass: "bg-blue-500",
-		textClass: "text-blue-600 dark:text-blue-400",
-	},
-	{
-		value: "purple",
-		label: "Purple",
-		dotClass: "bg-purple-500",
-		textClass: "text-purple-600 dark:text-purple-400",
-	},
-];
-
-export function getFlagOption(color: FlagColor | null) {
-	if (!color) return null;
-	return FLAG_OPTIONS.find((f) => f.value === color) ?? null;
-}
 
 export const FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	once: "Once",
