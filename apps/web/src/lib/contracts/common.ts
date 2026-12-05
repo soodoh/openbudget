@@ -89,6 +89,36 @@ export function isBudgetAccountType(
 		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
 	);
 }
+
+export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
+	"manual",
+	"csv",
+	"sync",
+	"valuation",
+	"migration",
+] as const;
+export type AccountBalanceSnapshotSource =
+	(typeof ACCOUNT_BALANCE_SNAPSHOT_SOURCES)[number];
+
+export const ACCOUNT_BALANCE_SNAPSHOT_SOURCE_LABELS: Record<
+	AccountBalanceSnapshotSource,
+	string
+> = {
+	manual: "Manual",
+	csv: "CSV Import",
+	sync: "Bank Sync",
+	valuation: "Valuation",
+	migration: "Migration",
+};
+
+export function isValidAccountBalanceSnapshotSource(
+	value: unknown,
+): value is AccountBalanceSnapshotSource {
+	return (
+		typeof value === "string" &&
+		(ACCOUNT_BALANCE_SNAPSHOT_SOURCES as readonly string[]).includes(value)
+	);
+}
 export type EntryKind = "normal" | "opening" | "adjustment";
 export type FlagColor =
 	| "red"

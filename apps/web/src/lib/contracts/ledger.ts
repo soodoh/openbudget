@@ -1,4 +1,5 @@
 import type {
+	AccountBalanceSnapshotSource,
 	AccountType,
 	Day,
 	EntryKind,
@@ -38,6 +39,33 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+}
+
+export interface AccountBalanceSnapshotDto {
+	id: string;
+	accountId: string;
+	date: Day;
+	balance: Minor;
+	source: AccountBalanceSnapshotSource;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface UpsertAccountBalanceSnapshotInput {
+	date: Day;
+	balance: Minor;
+	source?: AccountBalanceSnapshotSource;
+}
+
+export interface ImportAccountBalanceSnapshotsCsvInput {
+	contents: string;
+}
+
+export interface ImportAccountBalanceSnapshotsCsvResult {
+	importedCount: number;
+	createdCount: number;
+	updatedCount: number;
+	snapshots: AccountBalanceSnapshotDto[];
 }
 
 export interface PayeeSummary {
