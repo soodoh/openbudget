@@ -44,6 +44,7 @@ import { computeCategoryPlan } from "../planning/target-progress";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
+import { startBudgetMoveBatch } from "./recent-moves-service";
 import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 const AUTO_ASSIGN_MODE_ERROR =
@@ -197,7 +198,12 @@ export class AutoAssignService {
 		return { month, strategy, items, totalChange };
 	}
 
-	apply(budgetId: string, month: Month, changes: AssignmentChange[]): void {
+	apply(
+		budgetId: string,
+		month: Month,
+		changes: AssignmentChange[],
+		actorUserId: string,
+	): void {
 		if (
 			!isValidMonth(month) ||
 			!Array.isArray(changes) ||
@@ -215,6 +221,13 @@ export class AutoAssignService {
 		}
 		this.db.transaction(
 			(tx) => {
+				const batch = startBudgetMoveBatch(
+					tx,
+					budgetId,
+					month,
+					"auto_assign",
+					actorUserId,
+				);
 				requireZeroBasedMode(tx, budgetId, {
 					message: AUTO_ASSIGN_MODE_ERROR,
 				});
@@ -245,6 +258,7 @@ export class AutoAssignService {
 							set: { assigned: after },
 						})
 						.run();
+					batch.recordAssignment(categoryId, before, after);
 				}
 			},
 			{ behavior: "immediate" },

@@ -24,11 +24,13 @@ import { AssignPopover } from "./assign-popover";
 import { AutoAssign } from "./auto-assign";
 import { CategoryActivity } from "./category-activity";
 import { formatMonth } from "./month-navigator";
+import { CategoryMoveHistory } from "./recent-moves";
 import { TargetEditor } from "./target-editor";
 
 interface CategoryInspectorProps {
 	budgetId: string;
 	gridData: GridData;
+	showMoveHistory: boolean;
 	selectedCategories: GridCategory[];
 	assignmentPending: boolean;
 	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
@@ -61,6 +63,7 @@ function Total({
 export function CategoryInspector({
 	budgetId,
 	gridData,
+	showMoveHistory,
 	selectedCategories,
 	assignmentPending,
 	onAssign,
@@ -233,6 +236,16 @@ export function CategoryInspector({
 						onRemoveSelection={onRemoveSelection}
 						onError={onError}
 					/>
+					{showMoveHistory && (
+						<>
+							<Separator />
+							<CategoryMoveHistory
+								budgetId={budgetId}
+								categoryId={category.id}
+								currency={currency}
+							/>
+						</>
+					)}
 				</>
 			)}
 		</section>

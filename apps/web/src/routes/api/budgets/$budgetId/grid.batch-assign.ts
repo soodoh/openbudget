@@ -8,6 +8,7 @@ import {
 	BudgetGridService,
 } from "../../../../lib/services/budget-grid-service";
 import { CategoryServiceError } from "../../../../lib/services/category-service";
+import { ServiceError } from "../../../../lib/services/payee-service";
 
 const gridService = new BudgetGridService(db);
 const inputSchema = z.object({
@@ -27,7 +28,11 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			POST: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "editor");
+				const { user } = await requireBudgetAccess(
+					request,
+					params.budgetId,
+					"editor",
+				);
 				const input = inputSchema.safeParse(
 					await request.json().catch(() => null),
 				);
@@ -37,13 +42,18 @@ export const Route = createFileRoute(
 						{ status: 400 },
 					);
 				try {
-					gridService.applyAssignmentBatch(params.budgetId, input.data);
+					gridService.applyAssignmentBatch(
+						params.budgetId,
+						input.data,
+						user.id,
+					);
 					return Response.json({ ok: true });
 				} catch (error) {
 					if (
 						!(
 							error instanceof BudgetGridError ||
-							error instanceof CategoryServiceError
+							error instanceof CategoryServiceError ||
+							error instanceof ServiceError
 						)
 					)
 						throw error;

@@ -99,6 +99,13 @@
       "when": 1796502278035,
       "tag": "0013_scheduled_transaction_occurrences",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796513036182,
+      "tag": "0014_budget_move_log",
+      "breakpoints": true
     }
   ]
 }

@@ -15,6 +15,7 @@ import type {
 } from "@/lib/contracts/budget";
 import { addMonths } from "@/lib/contracts/common";
 import type { AutoAssignStrategy } from "@/lib/contracts/planning";
+import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
 
 const month = getCurrentMonth();
@@ -62,7 +63,10 @@ function fixtureCategory(
 	};
 }
 
-async function renderBudget(currency = "USD") {
+async function renderBudget(
+	currency = "USD",
+	recentMoves: BudgetMoveBatch[] = [],
+) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
 		activity: -2000,
@@ -187,6 +191,21 @@ async function renderBudget(currency = "USD") {
 		const ok = () => Response.json({ ok: true });
 		if (path === "grid")
 			return Response.json(snapshot(url.searchParams.get("month") ?? month));
+		if (path === "recent-moves") {
+			const categoryId = url.searchParams.get("categoryId");
+			return Response.json(
+				categoryId === null
+					? recentMoves
+					: recentMoves.flatMap((batch) => {
+							const moves = batch.moves.filter(
+								(move) =>
+									move.sourceCategoryId === categoryId ||
+									move.targetCategoryId === categoryId,
+							);
+							return moves.length ? [{ ...batch, moves }] : [];
+						}),
+			);
+		}
 		if (path === "grid/assign") {
 			if (server.assignResponse) return server.assignResponse;
 			const edit = body as {
@@ -308,7 +327,7 @@ async function renderBudget(currency = "USD") {
 	});
 	await render(
 		<QueryClientProvider client={client}>
-			<BudgetView budgetId="budget" />
+			<BudgetView budgetId="budget" mode="zero_based" />
 		</QueryClientProvider>,
 	);
 	await expect.element(grid()).toBeVisible();
@@ -328,6 +347,86 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BudgetView", () => {
+	it("shows member-attributed batches in Recent Moves and either endpoint in the Category Inspector", async () => {
+		const metadata = {
+			budgetId: "budget",
+			month,
+			actorUserId: "editor",
+			actorNameSnapshot: "Sam Editor",
+			actorImage: null,
+			createdAt: "2026-03-17T13:20:00.000Z",
+		};
+		await renderBudget("USD", [
+			{
+				...metadata,
+				batchId: "transfer",
+				kind: "move",
+				moves: [
+					{
+						id: "transfer-row",
+						sourceCategoryId: "groceries",
+						sourceCategoryName: "Groceries",
+						targetCategoryId: "rent",
+						targetCategoryName: "Rent",
+						amount: 1200,
+					},
+				],
+			},
+			{
+				...metadata,
+				batchId: "auto",
+				kind: "auto_assign",
+				moves: [
+					{
+						id: "auto-row-1",
+						sourceCategoryId: null,
+						sourceCategoryName: null,
+						targetCategoryId: "utilities",
+						targetCategoryName: "Utilities",
+						amount: 5300,
+					},
+					{
+						id: "auto-row-2",
+						sourceCategoryId: null,
+						sourceCategoryName: null,
+						targetCategoryId: "rent",
+						targetCategoryName: "Rent",
+						amount: 4200,
+					},
+				],
+			},
+		]);
+
+		await button("Recent Moves").click();
+		const drawer = page.getByRole("dialog", { name: "Recent Moves" });
+		const autoBatch = drawer.getByRole("article", { name: "Auto-Assign" });
+		await expect.element(autoBatch.getByText("Sam Editor")).toBeVisible();
+		await expect
+			.element(autoBatch.getByText("SE", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(autoBatch.getByRole("time"))
+			.toHaveAttribute("datetime", metadata.createdAt);
+		await expect.element(autoBatch.getByText("$53.00")).toBeVisible();
+		await expect.element(autoBatch.getByText("$42.00")).toBeVisible();
+		const move = drawer.getByRole("article", { name: "Move Money" });
+		await expect.element(move.getByText(/Groceries.*Rent/s)).toBeVisible();
+		await expect
+			.element(move.getByText("$12.00", { exact: true }))
+			.toBeVisible();
+
+		await drawer.getByRole("button", { name: "Close" }).click();
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
+		const history = inspector().getByRole("region", { name: "Move History" });
+		await expect.element(history.getByText("$12.00")).toBeVisible();
+		await expect.element(history.getByText("$42.00")).not.toBeInTheDocument();
+		await grid().getByRole("button", { name: "Rent", exact: true }).click();
+		await expect.element(history.getByText("$12.00")).toBeVisible();
+		await expect.element(history.getByText("$42.00")).toBeVisible();
+		await expect.element(history.getByText("$53.00")).not.toBeInTheDocument();
+	});
 	it("edits Assigned with signed expressions, commits on blur and cancels on Escape", async () => {
 		const server = await renderBudget();
 		await editButton().click();

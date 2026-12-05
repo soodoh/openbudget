@@ -11,6 +11,7 @@ import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
+	BUDGET_MOVE_KINDS,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
 	REVIEW_STATUSES,
@@ -71,6 +72,32 @@ export const budgetMember = sqliteTable(
 			table.userId,
 		),
 		index("budget_member_userId_idx").on(table.userId),
+	],
+);
+
+export const budgetMoveLog = sqliteTable(
+	"budget_move_log",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		month: text("month").notNull(),
+		batchId: text("batch_id").notNull(),
+		kind: text("kind", { enum: BUDGET_MOVE_KINDS }).notNull(),
+		// Keep historical endpoint and actor IDs even after a Category or user is deleted.
+		sourceCategoryId: text("source_category_id"),
+		targetCategoryId: text("target_category_id"),
+		amount: integer("amount").notNull(),
+		actorUserId: text("actor_user_id").notNull(),
+		actorNameSnapshot: text("actor_name_snapshot").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("budget_move_log_budget_created_idx").on(
+			table.budgetId,
+			table.createdAt,
+		),
 	],
 );
 

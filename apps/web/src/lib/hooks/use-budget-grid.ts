@@ -137,7 +137,13 @@ function useGridMutation<Input extends { month: string }>(
 			if (isAssignmentConflict(error))
 				return queryClient.invalidateQueries({ queryKey: key });
 		},
-		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
+		onSuccess: () =>
+			Promise.all([
+				invalidateBudgetFinancialQueries(queryClient, budgetId),
+				queryClient.invalidateQueries({
+					queryKey: queryKeys.recentMoves(budgetId),
+				}),
+			]),
 	});
 }
 

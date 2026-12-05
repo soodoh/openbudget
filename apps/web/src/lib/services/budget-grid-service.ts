@@ -35,6 +35,7 @@ import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard
 import { requireCategoryInBudget } from "./category-service";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
+import { startBudgetMoveBatch } from "./recent-moves-service";
 import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
@@ -516,23 +517,41 @@ export class BudgetGridService {
 		categoryId: string,
 		month: Month,
 		amount: number,
+		actorUserId: string,
 	): void {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"assign",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			requireCategoryInBudget(tx, budgetId, categoryId);
+			const before = readAssigned(tx, categoryId, month);
 			writeAssigned(tx, categoryId, month, amount);
+			batch.recordAssignment(categoryId, before, amount);
 		});
 	}
 
 	applyAssignmentBatch(
 		budgetId: string,
 		{ month, changes }: AssignmentBatchInput,
+		actorUserId: string,
 	): void {
 		if (!isValidMonth(month) || !Array.isArray(changes))
 			throw new BudgetGridError("Invalid assignment batch");
 		const seen = new Set<string>();
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"assign",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			for (const { categoryId, before, after } of changes) {
 				if (
@@ -547,6 +566,7 @@ export class BudgetGridService {
 				if (readAssigned(tx, categoryId, month) !== before)
 					throw new AssignmentConflictError(categoryId);
 				writeAssigned(tx, categoryId, month, after);
+				batch.recordAssignment(categoryId, before, after);
 			}
 		});
 	}
@@ -554,6 +574,7 @@ export class BudgetGridService {
 	moveMoney(
 		budgetId: string,
 		{ fromCategoryId, toCategoryId, month, amount }: MoveMoneyInput,
+		actorUserId: string,
 	): void {
 		if (
 			!isValidMonth(month) ||
@@ -566,6 +587,13 @@ export class BudgetGridService {
 			);
 		}
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"move",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			if (fromCategoryId !== null) {
 				requireCategoryInBudget(tx, budgetId, fromCategoryId);
@@ -585,6 +613,7 @@ export class BudgetGridService {
 					readAssigned(tx, toCategoryId, month) + amount,
 				);
 			}
+			batch.recordMove(fromCategoryId, toCategoryId, amount);
 		});
 	}
 }

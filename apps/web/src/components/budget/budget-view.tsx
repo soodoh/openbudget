@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
+import type { BudgetMode } from "@/lib/contracts/common";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
@@ -18,6 +19,7 @@ import { CategoryInspector } from "./category-inspector";
 import { getCurrentMonth, MonthNavigator } from "./month-navigator";
 import { MoveMoneyDialog, type MoveMoneyPreset } from "./move-money-dialog";
 import { ReadyToAssign } from "./ready-to-assign";
+import { RecentMovesDrawer } from "./recent-moves";
 import { useAssignmentHistory } from "./use-assignment-history";
 
 const desktopQuery = "(min-width: 64rem)";
@@ -33,7 +35,14 @@ function getServerDesktop() {
 	return false;
 }
 
-export function BudgetView({ budgetId }: { budgetId: string }) {
+export function BudgetView({
+	budgetId,
+	mode,
+}: {
+	budgetId: string;
+	mode: BudgetMode | undefined;
+}) {
+	const showRecentMoves = mode === "zero_based";
 	const [month, setMonth] = useState(getCurrentMonth);
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -101,6 +110,7 @@ export function BudgetView({ budgetId }: { budgetId: string }) {
 		<CategoryInspector
 			budgetId={budgetId}
 			gridData={data}
+			showMoveHistory={showRecentMoves}
 			assignmentPending={history.pending}
 			selectedCategories={data.groups
 				.flatMap((group) => group.categories)
@@ -163,6 +173,9 @@ export function BudgetView({ budgetId }: { budgetId: string }) {
 							</div>
 						</SheetContent>
 					</Sheet>
+					{showRecentMoves && data && (
+						<RecentMovesDrawer budgetId={budgetId} currency={data.currency} />
+					)}
 				</div>
 				{!sheetOpen && alert}
 				{data ? (

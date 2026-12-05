@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BudgetView } from "@/components/budget/budget-view";
+import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
 	component: BudgetViewPage,
@@ -7,5 +8,7 @@ export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
 
 function BudgetViewPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
-	return <BudgetView key={budgetId} budgetId={budgetId} />;
+	const { data: budgets } = useBudgets();
+	const mode = budgets?.find((budget) => budget.id === budgetId)?.mode;
+	return <BudgetView key={budgetId} budgetId={budgetId} mode={mode} />;
 }
