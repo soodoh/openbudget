@@ -252,7 +252,7 @@ function postAccountBalance(
 			categoryId: null,
 			cleared: true,
 			reconciled,
-			approved: true,
+			reviewStatus: "reviewed",
 		})
 		.run();
 	return id;

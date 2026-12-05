@@ -1167,7 +1167,7 @@ export class ImportService {
 							memo: row.memo,
 							cleared: false,
 							reconciled: false,
-							approved: false,
+							reviewStatus: "needs_review",
 							entryKind: "normal",
 							importId: row.importId,
 							createdAt: now,

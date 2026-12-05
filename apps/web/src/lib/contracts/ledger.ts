@@ -1,4 +1,11 @@
-import type { AccountType, Day, EntryKind, FlagColor, Minor } from "./common";
+import type {
+	AccountType,
+	Day,
+	EntryKind,
+	FlagColor,
+	Minor,
+	ReviewStatus,
+} from "./common";
 
 export interface AccountSummary {
 	id: string;
@@ -65,7 +72,9 @@ export interface TransactionDto {
 	memo: string | null;
 	cleared: boolean;
 	reconciled: boolean;
-	approved: boolean;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+	reviewNote: string | null;
 	flagColor: FlagColor | null;
 	transferTransactionId: string | null;
 	importId: string | null;
@@ -82,7 +91,9 @@ export interface CreateTransactionInput {
 	categoryId?: string | null;
 	memo?: string | null;
 	cleared?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
+	reviewerId?: string | null;
+	reviewNote?: string | null;
 	flagColor?: FlagColor | null;
 	transferAccountId?: string | null;
 	splits?: SplitDraft[];
@@ -98,7 +109,7 @@ export interface TransactionListFilter {
 	endDate?: Day;
 	cleared?: boolean;
 	reconciled?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
 	search?: string;
 	cursor?: string;
 	limit?: number;
@@ -112,7 +123,12 @@ export interface TransactionListResponse {
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "delete" }
 	| { action: "set_cleared"; cleared: boolean }
-	| { action: "set_approved"; approved: boolean }
+	| {
+			action: "set_review_status";
+			reviewStatus: ReviewStatus;
+			reviewNote?: string | null;
+	  }
+	| { action: "set_review_note"; reviewNote: string | null }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "set_flag"; flagColor: FlagColor | null }
 );

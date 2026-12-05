@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { isValidReviewStatus, type ReviewStatus } from "@/lib/contracts/common";
 import type {
 	CreateTransactionInput,
 	TransactionListFilter,
@@ -20,6 +21,17 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		if (value === "false") return false;
 		throw new ServiceError(400, `${name} must be true or false`);
 	};
+	const rawReviewStatus = query.get("reviewStatus");
+	let reviewStatus: ReviewStatus | undefined;
+	if (rawReviewStatus !== null) {
+		if (!isValidReviewStatus(rawReviewStatus)) {
+			throw new ServiceError(
+				400,
+				"reviewStatus must be needs_review or reviewed",
+			);
+		}
+		reviewStatus = rawReviewStatus;
+	}
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
@@ -29,7 +41,7 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		endDate: query.get("endDate") ?? undefined,
 		cleared: bool("cleared"),
 		reconciled: bool("reconciled"),
-		approved: bool("approved"),
+		reviewStatus,
 		search: query.get("search") ?? undefined,
 		cursor: query.get("cursor") ?? undefined,
 		limit: limit === null ? undefined : Number(limit),

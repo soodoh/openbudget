@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
-import type { GridData } from "@/lib/contracts/budget";
+import type { BudgetSummary, GridData } from "@/lib/contracts/budget";
 import type {
 	AccountSummary,
 	TransactionDto,
@@ -20,6 +20,7 @@ const {
 	ledgerRequestMock,
 	useAccountsMock,
 	useBudgetGridMock,
+	useBudgetsMock,
 	useScheduledMock,
 } = vi.hoisted(() => ({
 	bulkMutate: vi.fn(),
@@ -28,6 +29,7 @@ const {
 	ledgerRequestMock: vi.fn(),
 	useAccountsMock: vi.fn(),
 	useBudgetGridMock: vi.fn(),
+	useBudgetsMock: vi.fn(),
 	useScheduledMock: vi.fn(),
 }));
 
@@ -44,6 +46,17 @@ vi.mock("@tanstack/react-router", () => ({
 		</a>
 	),
 }));
+
+const mockBudgets: BudgetSummary[] = [
+	{
+		id: "budget-1",
+		name: "Household",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		role: "owner",
+	},
+];
 
 const mockAccounts: AccountSummary[] = [
 	{
@@ -75,7 +88,9 @@ const mockTransactions: TransactionDto[] = [
 		memo: "March bill",
 		cleared: true,
 		reconciled: true,
-		approved: true,
+		reviewStatus: "reviewed",
+		reviewerId: null,
+		reviewNote: null,
 		flagColor: "blue",
 		transferTransactionId: null,
 		importId: null,
@@ -95,7 +110,9 @@ const mockTransactions: TransactionDto[] = [
 		memo: "Latte",
 		cleared: false,
 		reconciled: false,
-		approved: false,
+		reviewStatus: "needs_review",
+		reviewerId: null,
+		reviewNote: "Confirm split with partner",
 		flagColor: null,
 		transferTransactionId: null,
 		importId: null,
@@ -171,6 +188,10 @@ vi.mock("@/lib/hooks/use-budget-grid", () => ({
 	useBudgetGrid: () => useBudgetGridMock(),
 }));
 
+vi.mock("@/lib/hooks/use-budgets", () => ({
+	useBudgets: () => useBudgetsMock(),
+}));
+
 vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({ data: [] }),
 }));
@@ -226,6 +247,7 @@ beforeEach(() => {
 		isError: false,
 		error: null,
 	});
+	useBudgetsMock.mockReturnValue({ data: mockBudgets, isLoading: false });
 	useScheduledMock.mockReturnValue({ data: [] });
 	ledgerRequestMock.mockResolvedValue({
 		transactions: mockTransactions,
@@ -233,7 +255,7 @@ beforeEach(() => {
 	} satisfies TransactionListResponse);
 });
 
-describe("TransactionRegister reconciled row protection, currency gating, pagination, closed-account guards, and approval toggles", () => {
+describe("TransactionRegister reconciled row protection, currency gating, pagination, closed-account guards, and Review Queue controls", () => {
 	it("shows lock indicator and disables unclear & delete on reconciled rows while locking structural fields in edit mode", async () => {
 		const { renderResult } = renderRegister({
 			budgetId: "budget-1",
@@ -397,35 +419,87 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeVisible();
 	});
 
-	it("toggles approval both ways per row and via bulk Approve / Unapprove actions", async () => {
+	it("displays inline reviewNote, filters by Needs Review, toggles reviewStatus per row and in bulk, and hides toggle on opening/adjustment rows", async () => {
+		const openingTx: TransactionDto = {
+			...mockTransactions[0],
+			id: "tx-opening",
+			payeeName: "Starting Balance",
+			reconciled: false,
+			entryKind: "opening",
+			reviewStatus: "reviewed",
+			reviewNote: null,
+		};
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [...mockTransactions, openingTx],
+			nextCursor: null,
+		} satisfies TransactionListResponse);
+
 		const { renderResult } = renderRegister({
 			budgetId: "budget-1",
 			accountId: "acc-checking",
 		});
 		await renderResult;
 
-		// Approve unapproved row
-		await page.getByLabelText("Approve transaction Coffee Shop").click();
+		// Inline reviewNote is visible when present and absent when null
+		await expect
+			.element(page.getByTestId("review-note-tx-open"))
+			.toMatchTextContent("Confirm split with partner");
+		await expect
+			.element(page.getByTestId("review-note-tx-reconciled"))
+			.not.toBeInTheDocument();
+
+		// Needs Review status badge visible on needs_review row
+		await expect
+			.element(page.getByTestId("review-status-badge-tx-open"))
+			.toHaveTextContent("Needs Review");
+
+		// Opening entry has no review status toggle button
+		await expect
+			.element(page.getByTestId("review-toggle-tx-opening"))
+			.not.toBeInTheDocument();
+
+		// Mark needs_review row as reviewed
+		await page
+			.getByLabelText("Mark transaction Coffee Shop as reviewed")
+			.click();
 		expect(updateMutate).toHaveBeenCalledWith(
-			{ transactionId: "tx-open", approved: true },
+			{ transactionId: "tx-open", reviewStatus: "reviewed" },
 			expect.any(Object),
 		);
 
-		// Unapprove approved row
-		await page.getByLabelText("Unapprove transaction Electric Co").click();
+		// Flag reviewed row as needs_review
+		await page
+			.getByLabelText("Flag transaction Electric Co as needs review")
+			.click();
 		expect(updateMutate).toHaveBeenCalledWith(
-			{ transactionId: "tx-reconciled", approved: false },
+			{ transactionId: "tx-reconciled", reviewStatus: "needs_review" },
 			expect.any(Object),
 		);
 
-		// Bulk Unapprove and Bulk Approve
+		// Quick filter pill: Needs Review replaces Unapproved and queries reviewStatus=needs_review
+		await expect
+			.element(page.getByRole("button", { name: "Unapproved", exact: true }))
+			.not.toBeInTheDocument();
+		ledgerRequestMock.mockClear();
+		await page
+			.getByRole("group", { name: "Quick status filters" })
+			.getByRole("button", { name: "Needs Review", exact: true })
+			.click();
+		expect(ledgerRequestMock).toHaveBeenCalledWith(
+			expect.stringContaining("reviewStatus=needs_review"),
+		);
+
+		// Bulk Needs Review and Bulk Mark Reviewed
 		await page.getByLabelText("Select transaction Coffee Shop").click();
-		await page.getByRole("button", { name: "Unapprove", exact: true }).click();
+		await page
+			.getByTestId("bulk-action-bar")
+			.getByRole("button", { name: "Needs Review", exact: true })
+			.click();
 		expect(bulkMutate).toHaveBeenCalledWith(
 			{
 				transactionIds: ["tx-open"],
-				action: "set_approved",
-				approved: false,
+				action: "set_review_status",
+				reviewStatus: "needs_review",
 			},
 			expect.any(Object),
 		);
@@ -433,16 +507,56 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		bulkMutate.mockReset();
 		await page
 			.getByTestId("bulk-action-bar")
-			.getByRole("button", { name: "Approve", exact: true })
+			.getByRole("button", { name: "Mark Reviewed", exact: true })
 			.click();
 		expect(bulkMutate).toHaveBeenCalledWith(
 			{
 				transactionIds: ["tx-open"],
-				action: "set_approved",
-				approved: true,
+				action: "set_review_status",
+				reviewStatus: "reviewed",
 			},
 			expect.any(Object),
 		);
+	});
+
+	it("keeps Viewer members strictly read-only while preserving Needs Review filter and inline reviewNote visibility", async () => {
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...mockBudgets[0], role: "viewer" }],
+			isLoading: false,
+		});
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Inline note & Needs Review badge & filter still visible
+		await expect
+			.element(page.getByTestId("review-status-badge-tx-open"))
+			.toHaveTextContent("Needs Review");
+		await expect
+			.element(page.getByTestId("review-note-tx-open"))
+			.toMatchTextContent("Confirm split with partner");
+
+		// Review toggles, add/import/reconcile/edit/delete, and selection are disabled for viewers
+		await expect
+			.element(page.getByLabelText("Mark transaction Coffee Shop as reviewed"))
+			.toBeDisabled();
+		await expect
+			.element(
+				page.getByLabelText("Flag transaction Electric Co as needs review"),
+			)
+			.toBeDisabled();
+		await expect
+			.element(page.getByLabelText("Select transaction Coffee Shop"))
+			.toBeDisabled();
+		await expect
+			.element(page.getByLabelText("Edit transaction Coffee Shop"))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Add Transaction" }))
+			.toBeDisabled();
 	});
 
 	it("enforces closed-account guards on schedules and bulk selection", async () => {

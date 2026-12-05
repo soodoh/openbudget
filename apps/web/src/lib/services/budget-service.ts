@@ -337,6 +337,7 @@ export class BudgetService {
 							date: startDate,
 							entryKind: "opening",
 							cleared: true,
+							reviewStatus: "reviewed",
 						})
 						.run();
 				}

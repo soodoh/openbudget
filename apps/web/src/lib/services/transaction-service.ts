@@ -13,13 +13,18 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import {
+	budgetMember,
 	category,
 	financialAccount,
 	payee,
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
-import { isValidDay, isValidMinor } from "@/lib/contracts/common";
+import {
+	isValidDay,
+	isValidMinor,
+	REVIEW_STATUSES,
+} from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService, requireOpenAccounts } from "./account-service";
@@ -37,8 +42,10 @@ const id = z.string().min(1);
 const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
 const minor = z.number().refine(isValidMinor, "Expected integer minor units");
 const flag = z.enum(["red", "orange", "yellow", "green", "blue", "purple"]);
+const reviewStatus = z.enum(REVIEW_STATUSES);
 const nullableId = id.nullable();
 const memo = z.string().nullable().optional();
+const reviewNote = z.string().nullable().optional();
 const split = z.object({ categoryId: nullableId, amount: minor, memo });
 const createInput = z.object({
 	accountId: id,
@@ -49,7 +56,9 @@ const createInput = z.object({
 	categoryId: nullableId.optional(),
 	memo,
 	cleared: z.boolean().optional(),
-	approved: z.boolean().optional(),
+	reviewStatus: reviewStatus.optional(),
+	reviewerId: nullableId.optional(),
+	reviewNote,
 	flagColor: flag.nullable().optional(),
 	transferAccountId: nullableId.optional(),
 	splits: z.array(split).optional(),
@@ -64,7 +73,7 @@ const filterInput = z
 		endDate: day,
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
-		approved: z.boolean(),
+		reviewStatus,
 		search: z.string(),
 		cursor: id,
 		limit: z.number().int().positive(),
@@ -78,8 +87,13 @@ const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({ action: z.literal("delete") }),
 	selection.extend({ action: z.literal("set_cleared"), cleared: z.boolean() }),
 	selection.extend({
-		action: z.literal("set_approved"),
-		approved: z.boolean(),
+		action: z.literal("set_review_status"),
+		reviewStatus,
+		reviewNote,
+	}),
+	selection.extend({
+		action: z.literal("set_review_note"),
+		reviewNote: z.string().nullable(),
 	}),
 	selection.extend({
 		action: z.literal("set_category"),
@@ -236,6 +250,40 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+function normalizeReviewNote(
+	value: string | null | undefined,
+): string | null | undefined {
+	if (value === undefined) return undefined;
+	if (value === null) return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+function requireReviewer(
+	db: DbExecutor,
+	budgetId: string,
+	reviewerId: string | null | undefined,
+) {
+	if (!reviewerId) return;
+	const member = db
+		.select({ role: budgetMember.role })
+		.from(budgetMember)
+		.where(
+			and(
+				eq(budgetMember.budgetId, budgetId),
+				eq(budgetMember.userId, reviewerId),
+			),
+		)
+		.get();
+	if (!member) throw new ServiceError(404, "Reviewer not found");
+	if (member.role === "viewer") {
+		throw new ServiceError(
+			422,
+			"Viewer members cannot be assigned as reviewer",
+		);
+	}
+}
+
 const CROSS_BOUNDARY_CATEGORY_REQUIRED =
 	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
 
@@ -312,18 +360,60 @@ function saveEntry(
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
 	}
 
+	const normalizedReviewNote = normalizeReviewNote(input.reviewNote);
+	const isProtectedEntry = Boolean(current && current.entryKind !== "normal");
+	if (isProtectedEntry) {
+		if (input.reviewStatus === "needs_review") {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot be marked as needs review",
+			);
+		}
+		if (normalizedReviewNote !== undefined && normalizedReviewNote !== null) {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot have a review note",
+			);
+		}
+		if (input.reviewerId !== undefined && input.reviewerId !== null) {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot be assigned a reviewer",
+			);
+		}
+	}
+	if (input.reviewerId !== undefined) {
+		requireReviewer(db, budgetId, input.reviewerId);
+	}
+
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
 	const entryId = current?.id ?? generateId();
 	const otherId = destination ? (other?.id ?? generateId()) : null;
-	const {
-		memo = current?.memo,
-		cleared,
-		approved = current?.approved,
-		flagColor,
-	} = input;
+	const { memo = current?.memo, cleared, flagColor } = input;
+	const nextReviewStatus =
+		input.reviewStatus ?? current?.reviewStatus ?? "reviewed";
+	const nextReviewerId =
+		input.reviewerId !== undefined
+			? input.reviewerId
+			: (current?.reviewerId ?? null);
+	const nextReviewNote =
+		input.reviewStatus === "reviewed" ||
+		(!current && nextReviewStatus === "reviewed")
+			? null
+			: normalizedReviewNote !== undefined
+				? normalizedReviewNote
+				: (current?.reviewNote ?? null);
 	const posting = { id: entryId, accountId, date, amount };
-	const metadata = { payeeId, memo, cleared, approved, flagColor };
+	const metadata = {
+		payeeId,
+		memo,
+		cleared,
+		reviewStatus: nextReviewStatus,
+		reviewerId: nextReviewerId,
+		reviewNote: nextReviewNote,
+		flagColor,
+	};
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
 		transferTransactionId: otherId,
@@ -341,7 +431,19 @@ function saveEntry(
 			categoryId: categoryAccountId === destination.id ? categoryId : null,
 			transferTransactionId: entryId,
 		};
-		writeEntry(db, other ? paired : { ...paired, approved, memo }, other);
+		writeEntry(
+			db,
+			other
+				? paired
+				: {
+						...paired,
+						reviewStatus: nextReviewStatus,
+						reviewerId: nextReviewerId,
+						reviewNote: nextReviewNote,
+						memo,
+					},
+			other,
+		);
 	} else if (other)
 		db.delete(transaction).where(eq(transaction.id, other.id)).run();
 
@@ -446,21 +548,29 @@ export class TransactionService {
 		);
 		const accountName = financialAccount.name;
 		const { memo, date, createdAt, id: entryId } = transaction;
-		const searchable = [payee.name, memo, accountName, category.name];
+		const searchable = [
+			payee.name,
+			memo,
+			accountName,
+			category.name,
+			transaction.reviewNote,
+		];
 		const search = term
 			? or(...searchable.map(contains), splitMatch(sql`(${splitSearch})`))
 			: undefined;
 		const cursorMatch =
 			cursor &&
 			sql`(${date}, ${createdAt}, ${entryId}) < (${cursor[0]}, ${cursor[1]}, ${cursor[2]})`;
-		const { cleared, approved, reconciled } = f;
+		const { cleared, reviewStatus: statusFilter, reconciled } = f;
 		const where = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
 			payeeId ? eq(transaction.payeeId, payeeId) : undefined,
 			startDate ? gte(date, startDate) : undefined,
 			endDate ? lte(date, endDate) : undefined,
 			cleared === undefined ? undefined : eq(transaction.cleared, cleared),
-			approved === undefined ? undefined : eq(transaction.approved, approved),
+			statusFilter === undefined
+				? undefined
+				: eq(transaction.reviewStatus, statusFilter),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
@@ -549,12 +659,46 @@ export class TransactionService {
 				if (unclearing && rows.some((row) => row.reconciled)) {
 					throw new ServiceError(409, "Cannot unclear reconciled transactions");
 				}
-				const change =
-					input.action === "set_cleared"
-						? { cleared: input.cleared }
-						: input.action === "set_approved"
-							? { approved: input.approved }
-							: { flagColor: input.flagColor };
+				let change: Partial<typeof transaction.$inferInsert>;
+				if (input.action === "set_cleared") {
+					change = { cleared: input.cleared };
+				} else if (input.action === "set_review_status") {
+					if (
+						input.reviewStatus === "needs_review" &&
+						rows.some((row) => row.entryKind !== "normal")
+					) {
+						throw new ServiceError(
+							422,
+							"Opening and adjustment transactions cannot be marked as needs review",
+						);
+					}
+					if (input.reviewStatus === "reviewed") {
+						change = { reviewStatus: "reviewed", reviewNote: null };
+					} else {
+						const normalizedNote = normalizeReviewNote(input.reviewNote);
+						change =
+							normalizedNote !== undefined
+								? {
+										reviewStatus: "needs_review",
+										reviewNote: normalizedNote,
+									}
+								: { reviewStatus: "needs_review" };
+					}
+				} else if (input.action === "set_review_note") {
+					const normalizedNote = normalizeReviewNote(input.reviewNote) ?? null;
+					if (
+						normalizedNote !== null &&
+						rows.some((row) => row.entryKind !== "normal")
+					) {
+						throw new ServiceError(
+							422,
+							"Opening and adjustment transactions cannot have a review note",
+						);
+					}
+					change = { reviewNote: normalizedNote };
+				} else {
+					change = { flagColor: input.flagColor };
+				}
 				db.update(transaction)
 					.set(change)
 					.where(inArray(transaction.id, ids))

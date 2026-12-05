@@ -8,8 +8,10 @@ import {
 	ChevronDown,
 	ChevronRight,
 	Circle,
+	Eye,
 	Flag,
 	Lock,
+	MessageSquare,
 	Pencil,
 	Plus,
 	Scale,
@@ -29,6 +31,10 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+	REVIEW_STATUS_LABELS,
+	type ReviewStatus,
+} from "@/lib/contracts/common";
 import type {
 	TransactionDto,
 	TransactionListFilter,
@@ -38,6 +44,7 @@ import { queryKeys } from "@/lib/contracts/query-keys";
 import { formatCurrency } from "@/lib/currency";
 import { ledgerRequest, useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
+import { useBudgets } from "@/lib/hooks/use-budgets";
 import {
 	useDeleteTransaction,
 	useUpdateTransaction,
@@ -100,6 +107,8 @@ function TransactionRegisterInner({
 
 	const { data: accounts = [], isLoading: accountsLoading } =
 		useAccounts(budgetId);
+	const { data: budgets } = useBudgets();
+	const isReadOnly = budgets?.find((b) => b.id === budgetId)?.role === "viewer";
 	const {
 		data: gridData,
 		isLoading: gridLoading,
@@ -130,7 +139,7 @@ function TransactionRegisterInner({
 		if (filters.search.trim()) f.search = filters.search.trim();
 
 		if (filters.pill === "uncleared") f.cleared = false;
-		else if (filters.pill === "unapproved") f.approved = false;
+		else if (filters.pill === "needs_review") f.reviewStatus = "needs_review";
 		else if (filters.pill === "reconciled") f.reconciled = true;
 
 		return f;
@@ -183,10 +192,12 @@ function TransactionRegisterInner({
 
 	const selectableTransactions = useMemo(
 		() =>
-			visibleTransactions.filter(
-				(tx) => accountById.get(tx.accountId)?.closed === false,
-			),
-		[visibleTransactions, accountById],
+			isReadOnly
+				? []
+				: visibleTransactions.filter(
+						(tx) => accountById.get(tx.accountId)?.closed === false,
+					),
+		[visibleTransactions, accountById, isReadOnly],
 	);
 
 	const selectedTransactions = useMemo(
@@ -251,7 +262,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleToggleCleared(tx: TransactionDto) {
-		if (tx.reconciled) return;
+		if (isReadOnly || tx.reconciled) return;
 		setRowError(null);
 		updateTransaction.mutate(
 			{ transactionId: tx.id, cleared: !tx.cleared },
@@ -266,26 +277,26 @@ function TransactionRegisterInner({
 		);
 	}
 
-	function handleToggleApproved(tx: TransactionDto) {
+	function handleSetReviewStatus(tx: TransactionDto, nextStatus: ReviewStatus) {
+		if (isReadOnly || tx.entryKind !== "normal") return;
 		setRowError(null);
-		const nextApproved = !tx.approved;
 		updateTransaction.mutate(
-			{ transactionId: tx.id, approved: nextApproved },
+			{ transactionId: tx.id, reviewStatus: nextStatus },
 			{
 				onError: (err) =>
 					setRowError(
 						err instanceof Error
 							? err.message
-							: nextApproved
-								? "Failed to approve transaction"
-								: "Failed to unapprove transaction",
+							: nextStatus === "reviewed"
+								? "Failed to mark transaction as reviewed"
+								: "Failed to flag transaction as needs review",
 					),
 			},
 		);
 	}
 
 	function handleDeleteRow(tx: TransactionDto) {
-		if (tx.reconciled) return;
+		if (isReadOnly || tx.reconciled) return;
 		setRowError(null);
 		deleteTransaction.mutate(tx.id, {
 			onError: (err) =>
@@ -356,9 +367,8 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
-	const canAddTransaction = isAllAccounts
-		? openAccountCount > 0
-		: !isClosedAccount;
+	const canAddTransaction =
+		!isReadOnly && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
 
 	const tableColCount = isAllAccounts ? 11 : 10;
 
@@ -413,6 +423,7 @@ function TransactionRegisterInner({
 										type="button"
 										variant="outline"
 										size="sm"
+										disabled={isReadOnly}
 										onClick={() => setEditAccountOpen(true)}
 									>
 										<Settings2 className="size-3.5" />
@@ -422,6 +433,7 @@ function TransactionRegisterInner({
 										type="button"
 										variant="outline"
 										size="sm"
+										disabled={isReadOnly}
 										onClick={() => setReconcileOpen(true)}
 									>
 										<Scale className="size-3.5" />
@@ -516,6 +528,7 @@ function TransactionRegisterInner({
 					showAccountFilter={isAllAccounts}
 					selectedTransactions={selectedTransactions}
 					onClearSelection={() => setSelectedIds(new Set())}
+					readOnly={isReadOnly}
 				/>
 
 				{/* Inline Add Transaction Form */}
@@ -647,10 +660,13 @@ function TransactionRegisterInner({
 													<input
 														type="checkbox"
 														aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
-														checked={!txAccountClosed && isSelected}
-														disabled={txAccountClosed}
+														checked={
+															!isReadOnly && !txAccountClosed && isSelected
+														}
+														disabled={isReadOnly || txAccountClosed}
 														onChange={() => {
-															if (!txAccountClosed) toggleSelectOne(tx.id);
+															if (!isReadOnly && !txAccountClosed)
+																toggleSelectOne(tx.id);
 														}}
 														className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
 													/>
@@ -687,48 +703,81 @@ function TransactionRegisterInner({
 												</td>
 
 												<td className="px-3 py-2">
-													<div className="flex items-center gap-1.5">
-														{tx.transferTransactionId && (
-															<ArrowLeftRight
-																className="size-3.5 shrink-0 text-muted-foreground"
-																aria-label="Transfer"
-															/>
-														)}
-														<span className="font-medium">
-															{tx.payeeName ??
-																(tx.transferTransactionId
-																	? "Transfer"
-																	: "No Payee")}
-														</span>
-														<Button
-															type="button"
-															variant={tx.approved ? "ghost" : "secondary"}
-															size="xs"
-															disabled={
-																txAccountClosed || updateTransaction.isPending
-															}
-															aria-label={
-																tx.approved
-																	? `Unapprove transaction ${tx.payeeName ?? tx.id}`
-																	: `Approve transaction ${tx.payeeName ?? tx.id}`
-															}
-															aria-pressed={tx.approved}
-															onClick={() => handleToggleApproved(tx)}
-															className={cn(
-																"h-5 px-1.5 text-[11px]",
-																tx.approved &&
-																	"text-muted-foreground hover:text-foreground",
+													<div className="flex flex-col gap-1">
+														<div className="flex flex-wrap items-center gap-1.5">
+															{tx.transferTransactionId && (
+																<ArrowLeftRight
+																	className="size-3.5 shrink-0 text-muted-foreground"
+																	aria-label="Transfer"
+																/>
 															)}
-														>
-															<Check
-																className={cn(
-																	"size-2.5",
-																	tx.approved &&
-																		"text-emerald-600 dark:text-emerald-400",
-																)}
-															/>
-															{tx.approved ? "Approved" : "Approve"}
-														</Button>
+															<span className="font-medium">
+																{tx.payeeName ??
+																	(tx.transferTransactionId
+																		? "Transfer"
+																		: "No Payee")}
+															</span>
+															{tx.reviewStatus === "needs_review" && (
+																<Badge
+																	variant="secondary"
+																	data-testid={`review-status-badge-${tx.id}`}
+																	className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+																>
+																	{REVIEW_STATUS_LABELS.needs_review}
+																</Badge>
+															)}
+															{tx.entryKind === "normal" &&
+																(tx.reviewStatus === "needs_review" ? (
+																	<Button
+																		type="button"
+																		variant="secondary"
+																		size="xs"
+																		data-testid={`review-toggle-${tx.id}`}
+																		disabled={
+																			isReadOnly ||
+																			txAccountClosed ||
+																			updateTransaction.isPending
+																		}
+																		aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
+																		onClick={() =>
+																			handleSetReviewStatus(tx, "reviewed")
+																		}
+																		className="h-5 px-1.5 text-[11px]"
+																	>
+																		<Check className="size-2.5" />
+																		Mark Reviewed
+																	</Button>
+																) : (
+																	<Button
+																		type="button"
+																		variant="ghost"
+																		size="xs"
+																		data-testid={`review-toggle-${tx.id}`}
+																		disabled={
+																			isReadOnly ||
+																			txAccountClosed ||
+																			updateTransaction.isPending
+																		}
+																		aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
+																		onClick={() =>
+																			handleSetReviewStatus(tx, "needs_review")
+																		}
+																		className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																	>
+																		<Eye className="size-2.5" />
+																		{REVIEW_STATUS_LABELS.needs_review}
+																	</Button>
+																))}
+														</div>
+														{tx.reviewNote && (
+															<p
+																data-testid={`review-note-${tx.id}`}
+																className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
+															>
+																<MessageSquare className="size-3 shrink-0" />
+																<span>{tx.reviewNote}</span>
+															</p>
+														)}
 													</div>
 												</td>
 
@@ -807,7 +856,9 @@ function TransactionRegisterInner({
 																tx.cleared ? "Mark uncleared" : "Mark cleared"
 															}
 															disabled={
-																txAccountClosed || updateTransaction.isPending
+																isReadOnly ||
+																txAccountClosed ||
+																updateTransaction.isPending
 															}
 															onClick={() => handleToggleCleared(tx)}
 														>
@@ -827,7 +878,7 @@ function TransactionRegisterInner({
 															variant="ghost"
 															size="icon-xs"
 															aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
-															disabled={txAccountClosed}
+															disabled={isReadOnly || txAccountClosed}
 															onClick={() => {
 																setShowAddForm(false);
 																setEditingId(tx.id);
@@ -862,7 +913,9 @@ function TransactionRegisterInner({
 																size="icon-xs"
 																aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
 																disabled={
-																	txAccountClosed || deleteTransaction.isPending
+																	isReadOnly ||
+																	txAccountClosed ||
+																	deleteTransaction.isPending
 																}
 																onClick={() => handleDeleteRow(tx)}
 															>

@@ -132,6 +132,7 @@ export function TransactionFormRow({
 		initialSplitsFromTransaction(transaction, currency),
 	);
 	const [memo, setMemo] = useState(transaction?.memo ?? "");
+	const [reviewNote, setReviewNote] = useState(transaction?.reviewNote ?? "");
 	const [outflow, setOutflow] = useState(() =>
 		transaction && transaction.amount < 0
 			? formatMinorForInput(Math.abs(transaction.amount), currency)
@@ -387,6 +388,13 @@ export function TransactionFormRow({
 				flagColor,
 			};
 
+			if (transaction.entryKind === "normal") {
+				const normalizedReviewNote = reviewNote.trim() || null;
+				if (normalizedReviewNote !== (transaction.reviewNote ?? null)) {
+					payload.reviewNote = normalizedReviewNote;
+				}
+			}
+
 			if (!isTransfer) {
 				payload.payeeId = resolvedPayeeId;
 				if (resolvedPayeeName) {
@@ -441,7 +449,7 @@ export function TransactionFormRow({
 			amount: evaluatedAmount.amount,
 			memo: memo.trim() || null,
 			cleared,
-			approved: true,
+			reviewStatus: "reviewed",
 			flagColor,
 		};
 
@@ -904,6 +912,21 @@ export function TransactionFormRow({
 					</Button>
 				</div>
 			</div>
+
+			{isEdit && transaction?.entryKind === "normal" && (
+				<div className="space-y-1">
+					<Label htmlFor={`${formId}-review-note`} className="text-xs">
+						Review Note
+					</Label>
+					<Input
+						id={`${formId}-review-note`}
+						type="text"
+						placeholder="Optional review note..."
+						value={reviewNote}
+						onChange={(e) => setReviewNote(e.target.value)}
+					/>
+				</div>
+			)}
 
 			{evaluatedAmount.isExpression && evaluatedAmount.valid && (
 				<p className="text-xs text-muted-foreground">

@@ -217,7 +217,15 @@ export const transaction = sqliteTable(
 			.default(false),
 		flagColor: text("flag_color"),
 		transferTransactionId: text("transfer_transaction_id"),
-		approved: integer("approved", { mode: "boolean" }).notNull().default(true),
+		reviewStatus: text("review_status", {
+			enum: ["needs_review", "reviewed"],
+		})
+			.notNull()
+			.default("reviewed"),
+		reviewerId: text("reviewer_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewNote: text("review_note"),
 		importId: text("import_id"),
 		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
 			.notNull()
@@ -235,6 +243,8 @@ export const transaction = sqliteTable(
 		index("transaction_date_idx").on(table.date),
 		index("transaction_categoryId_idx").on(table.categoryId),
 		index("transaction_payeeId_idx").on(table.payeeId),
+		index("transaction_reviewStatus_idx").on(table.reviewStatus),
+		index("transaction_reviewerId_idx").on(table.reviewerId),
 		uniqueIndex("transaction_account_import_id_unique").on(
 			table.accountId,
 			table.importId,

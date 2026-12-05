@@ -8,6 +8,7 @@ import {
 	isValidDay,
 	isValidMinor,
 	isValidMonth,
+	isValidReviewStatus,
 	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
@@ -86,6 +87,11 @@ describe("contract validators", () => {
 		expect(isValidCategoryGroupKind("income")).toBe(true);
 		expect(isValidCategoryGroupKind("cc_payment")).toBe(true);
 		expect(isValidCategoryGroupKind("savings")).toBe(false);
+
+		expect(isValidReviewStatus("needs_review")).toBe(true);
+		expect(isValidReviewStatus("reviewed")).toBe(true);
+		expect(isValidReviewStatus("approved")).toBe(false);
+		expect(isValidReviewStatus(null)).toBe(false);
 
 		for (const tz of [
 			"UTC",

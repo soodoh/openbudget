@@ -263,7 +263,9 @@ describe("AccountService", () => {
 		const opening = {
 			payeeId: payees[0].id,
 			cleared: true,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			categoryId: null,
 			entryKind: "opening",
 		};
@@ -319,7 +321,7 @@ describe("AccountService", () => {
 				accountId: existing.id,
 				amount: 0,
 				date: "2025-01-01",
-				approved: false,
+				reviewStatus: "needs_review",
 			})
 			.run();
 		expect(
