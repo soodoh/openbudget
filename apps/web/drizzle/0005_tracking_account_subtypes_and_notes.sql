@@ -1,0 +1,2 @@
+ALTER TABLE `financial_account` ADD `notes` text;--> statement-breakpoint
+UPDATE `financial_account` SET `type` = CASE WHEN coalesce((SELECT sum(`amount`) FROM `transaction` WHERE `transaction`.`account_id` = `financial_account`.`id`), 0) < 0 THEN 'other_liability' ELSE 'other_asset' END, `on_budget` = 0 WHERE `type` = 'tracking';

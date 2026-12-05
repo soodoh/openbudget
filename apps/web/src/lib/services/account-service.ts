@@ -7,8 +7,11 @@ import {
 	transaction,
 } from "@/db/schema";
 import {
+	ACCOUNT_TYPES,
 	type AccountType,
+	type BudgetRole,
 	type Day,
+	isTrackingAccountType,
 	isValidDay,
 	isValidMinor,
 	type Minor,
@@ -31,10 +34,26 @@ import {
 	ServiceError,
 } from "./payee-service";
 
+function normalizeNotes(
+	notes: string | null | undefined,
+): string | null | undefined {
+	if (notes === undefined) return undefined;
+	if (notes === null) return null;
+	const trimmed = notes.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+function requireWriteRole(actorRole: BudgetRole): void {
+	if (actorRole === "viewer") {
+		throw new ServiceError(403, "Forbidden");
+	}
+}
+
 const accountFields = z.object({
 	name: z.string().trim().min(1),
-	type: z.enum(["checking", "savings", "cash", "credit_card", "tracking"]),
+	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
+	notes: z.string().nullable().optional(),
 });
 const createInput = accountFields.extend({
 	openingBalance: z
@@ -90,6 +109,7 @@ function accountSummaries(
 			type: sql<AccountType>`${financialAccount.type}`,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			notes: financialAccount.notes,
 			sortOrder: financialAccount.sortOrder,
 			workingBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
@@ -307,14 +327,20 @@ export class AccountService {
 		return getAccountSummary(this.db, budgetId, accountId);
 	}
 
-	create(budgetId: string, draft: CreateAccountInput): AccountSummary {
-		const {
-			name,
-			type,
-			onBudget = type !== "tracking",
-			openingBalance,
-			openingDate,
-		} = ledgerInput(createInput, draft);
+	create(
+		budgetId: string,
+		draft: CreateAccountInput,
+		actorRole: BudgetRole = "owner",
+	): AccountSummary {
+		requireWriteRole(actorRole);
+		const parsed = ledgerInput(createInput, draft);
+		const { name, type, openingBalance, openingDate } = parsed;
+		const isTracking = isTrackingAccountType(type);
+		if (isTracking && parsed.onBudget === true) {
+			throw new ServiceError(422, "Tracking accounts must be off-budget");
+		}
+		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
+		const notes = normalizeNotes(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
 			const budgetRow = requireBudget(tx, budgetId);
 			const id = generateId();
@@ -330,6 +356,7 @@ export class AccountService {
 					name,
 					type,
 					onBudget,
+					notes,
 					sortOrder: (last?.order ?? -1) + 1,
 				})
 				.run();
@@ -351,30 +378,60 @@ export class AccountService {
 		budgetId: string,
 		accountId: string,
 		draft: UpdateAccountInput,
+		actorRole: BudgetRole = "owner",
 	): AccountSummary {
+		requireWriteRole(actorRole);
 		const input = ledgerInput(updateInput, draft);
+		const normalizedNotes = normalizeNotes(input.notes);
 		return this.db.transaction(
 			(tx) => {
 				const current = requireAccount(tx, budgetId, accountId);
 				const budgetRow = requireBudget(tx, budgetId);
-				const { type = current.type, onBudget = current.onBudget } = input;
+				const nextType = input.type ?? current.type;
+				const nextIsTracking = isTrackingAccountType(nextType);
+				const nextOnBudget =
+					input.onBudget !== undefined
+						? input.onBudget
+						: nextIsTracking
+							? false
+							: current.onBudget;
+				if (nextIsTracking && nextOnBudget) {
+					throw new ServiceError(422, "Tracking accounts must be off-budget");
+				}
 				const classificationChanged =
-					type !== current.type || onBudget !== current.onBudget;
-				if (classificationChanged && hasTransactions(tx, accountId))
+					nextType !== current.type || nextOnBudget !== current.onBudget;
+				const isTrackingSubtypeSwitch =
+					isTrackingAccountType(current.type) &&
+					nextIsTracking &&
+					!current.onBudget &&
+					!nextOnBudget;
+				if (
+					classificationChanged &&
+					!isTrackingSubtypeSwitch &&
+					hasTransactions(tx, accountId)
+				)
 					throw new ServiceError(
 						409,
 						"Cannot change account type or on-budget status with transaction history",
 					);
+				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
+					...input,
+					onBudget: nextOnBudget,
+					updatedAt: new Date(),
+				};
+				if (normalizedNotes !== undefined) {
+					updateValues.notes = normalizedNotes;
+				}
 				tx.update(financialAccount)
-					.set({ ...input, updatedAt: new Date() })
+					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
-				if (classificationChanged) {
+				if (classificationChanged && !isTrackingSubtypeSwitch) {
 					const link = eq(category.linkedAccountId, accountId);
 					if (
 						budgetRow.mode === "zero_based" &&
-						type === "credit_card" &&
-						onBudget
+						nextType === "credit_card" &&
+						nextOnBudget
 					) {
 						const linked = tx
 							.select({ id: category.id })
@@ -401,7 +458,12 @@ export class AccountService {
 		);
 	}
 
-	delete(budgetId: string, accountId: string): void {
+	delete(
+		budgetId: string,
+		accountId: string,
+		actorRole: BudgetRole = "owner",
+	): void {
+		requireWriteRole(actorRole);
 		this.db.transaction((tx) => {
 			requireAccount(tx, budgetId, accountId);
 			if (hasTransactions(tx, accountId)) {

@@ -59,7 +59,7 @@ describe("AutoAssignService", () => {
 					id: "tracking",
 					budgetId: "budget",
 					name: "Tracking",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 				},
 				{

@@ -14,6 +14,7 @@ export interface AccountSummary {
 	type: AccountType;
 	onBudget: boolean;
 	closed: boolean;
+	notes: string | null;
 	sortOrder: number;
 	workingBalance: Minor;
 	clearedBalance: Minor;
@@ -25,6 +26,7 @@ export interface CreateAccountInput {
 	name: string;
 	type: AccountType;
 	onBudget?: boolean;
+	notes?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -34,6 +36,7 @@ export interface UpdateAccountInput {
 	type?: AccountType;
 	onBudget?: boolean;
 	closed?: boolean;
+	notes?: string | null;
 	sortOrder?: number;
 }
 
