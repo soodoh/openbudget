@@ -6,10 +6,11 @@ Review-time architectural and design standards for OpenBudget (`apps/web`). Mech
 
 - Keep API route handlers (`apps/web/src/routes/api/`) focused on transport concerns: authenticate the session/budget membership, validate request shape once with Zod, delegate RBAC and domain invariants to a single service call, and map service errors to HTTP status codes.
 - Enforce role permissions and cross-mode invariants inside services (`apps/web/src/lib/services/`) so API routes, background jobs, and tests share one enforcement path.
+- When a service enforces `Owner`/`Editor` write RBAC, pass `readOnly={isViewer}` through every child component that renders mutation controls and verify the `Viewer` render state in component tests.
 
 ## Single Source of Truth for Shared Domain Rules
 
-- Share cross-service guards (such as `requireBudget` and `requireZeroBasedMode` in `budget-mode-guard.ts`) instead of repeating budget lookup and mode checks across services.
+- Share cross-service guards (such as `requireBudget` and `requireWriteRole` in `payee-service.ts`, and `requireZeroBasedMode` in `budget-mode-guard.ts`) instead of repeating budget lookup, role, and mode checks across services.
 - Keep canonical domain enums, validation helpers, and display labels in `apps/web/src/lib/contracts/common.ts` and consume them across services and UI components instead of hardcoding mode/kind ternaries.
 - Extract a shared UI component when two or more views render the same domain control (such as `BudgetModeSelector`).
 

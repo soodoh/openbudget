@@ -20,6 +20,8 @@ bun run test:run # All unit and browser component tests
 bun run test     # Watch mode
 ```
 
+Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run build` or `bun run typecheck` runs.
+
 From `apps/web`, select a Vitest project or run targeted test files (Turbo at the repo root does not forward positional test file paths to Vitest):
 
 ```sh

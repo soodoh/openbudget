@@ -29,6 +29,6 @@ git diff "${BASE}...HEAD" -- \
 	> "${OUT_DIR}/tests.diff"
 
 echo "OUT_DIR=${OUT_DIR}"
-echo "EXCLUDED=bun.lock, **/drizzle/meta/**, **/src/routeTree.gen.ts"
+echo "EXCLUDED='bun.lock, **/drizzle/meta/**, **/src/routeTree.gen.ts'"
 echo "PROD_LINES=$(wc -l < "${OUT_DIR}/prod.diff" | tr -d ' ')"
 echo "TEST_LINES=$(wc -l < "${OUT_DIR}/tests.diff" | tr -d ' ')"
