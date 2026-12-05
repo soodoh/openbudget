@@ -36,6 +36,13 @@
       "when": 1796453985630,
       "tag": "0004_tag_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796454253941,
+      "tag": "0005_transaction_is_hidden",
+      "breakpoints": true
     }
   ]
 }

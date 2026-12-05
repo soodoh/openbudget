@@ -51,6 +51,7 @@ const createInput = z.object({
 	originalStatement: z.string().nullable().optional(),
 	cleared: z.boolean().optional(),
 	approved: z.boolean().optional(),
+	isHidden: z.boolean().optional(),
 	flagColor: flag.nullable().optional(),
 	transferAccountId: nullableId.optional(),
 	splits: z.array(split).optional(),
@@ -66,6 +67,7 @@ const filterInput = z
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
 		approved: z.boolean(),
+		isHidden: z.boolean(),
 		search: z.string(),
 		cursor: id,
 		limit: z.number().int().positive(),
@@ -81,6 +83,10 @@ const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({
 		action: z.literal("set_approved"),
 		approved: z.boolean(),
+	}),
+	selection.extend({
+		action: z.literal("set_hidden"),
+		isHidden: z.boolean(),
 	}),
 	selection.extend({
 		action: z.literal("set_category"),
@@ -243,6 +249,8 @@ function validateSplits(
 
 const CROSS_BOUNDARY_CATEGORY_REQUIRED =
 	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
+const SPECIAL_ENTRY_HIDE_FORBIDDEN =
+	"Opening balance and reconciliation adjustment transactions cannot be hidden";
 
 function requireCrossBoundaryCategory(
 	db: DbExecutor,
@@ -305,6 +313,13 @@ function saveEntry(
 	) {
 		throw new ServiceError(409, "Cannot change reconciled transaction facts");
 	}
+	if (
+		current &&
+		current.entryKind !== "normal" &&
+		input.isHidden !== undefined
+	) {
+		throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
+	}
 	const splits = input.splits ?? (current ? splitRows(db, [current.id]) : []);
 	let previousCategory = current?.categoryId;
 	if (destination) previousCategory ??= other?.categoryId;
@@ -326,6 +341,7 @@ function saveEntry(
 		originalStatement,
 		cleared,
 		approved = current?.approved,
+		isHidden = current?.isHidden,
 		flagColor,
 	} = input;
 	const posting = { id: entryId, accountId, date, amount };
@@ -335,6 +351,7 @@ function saveEntry(
 		...(current ? {} : { originalStatement: originalStatement ?? null }),
 		cleared,
 		approved,
+		isHidden,
 		flagColor,
 	};
 	const link = {
@@ -354,7 +371,11 @@ function saveEntry(
 			categoryId: categoryAccountId === destination.id ? categoryId : null,
 			transferTransactionId: entryId,
 		};
-		writeEntry(db, other ? paired : { ...paired, approved, memo }, other);
+		writeEntry(
+			db,
+			other ? paired : { ...paired, approved, isHidden, memo },
+			other,
+		);
 	} else if (other)
 		db.delete(transaction).where(eq(transaction.id, other.id)).run();
 
@@ -478,8 +499,8 @@ export class TransactionService {
 		const cursorMatch =
 			cursor &&
 			sql`(${date}, ${createdAt}, ${entryId}) < (${cursor[0]}, ${cursor[1]}, ${cursor[2]})`;
-		const { cleared, approved, reconciled } = f;
-		const where = and(
+		const { cleared, approved, reconciled, isHidden } = f;
+		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
 			payeeId ? eq(transaction.payeeId, payeeId) : undefined,
 			startDate ? gte(date, startDate) : undefined,
@@ -491,8 +512,29 @@ export class TransactionService {
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
 			search || undefined,
+		);
+		const where = and(
+			baseWhere,
+			isHidden === undefined ? undefined : eq(transaction.isHidden, isHidden),
 			cursorMatch,
 		);
+		const hiddenRow = this.db
+			.select({ count: sql<number>`count(*)` })
+			.from(transaction)
+			.innerJoin(
+				financialAccount,
+				eq(financialAccount.id, transaction.accountId),
+			)
+			.leftJoin(payee, eq(payee.id, transaction.payeeId))
+			.leftJoin(category, eq(category.id, transaction.categoryId))
+			.where(
+				and(
+					eq(financialAccount.budgetId, budgetId),
+					baseWhere,
+					eq(transaction.isHidden, true),
+				),
+			)
+			.get();
 		const rows = entries(this.db, budgetId, where)
 			.orderBy(desc(date), desc(createdAt), desc(entryId))
 			.limit(limit + 1)
@@ -504,7 +546,11 @@ export class TransactionService {
 			rows.length > limit
 				? Buffer.from(JSON.stringify(key)).toString("base64url")
 				: null;
-		return { transactions: toDtos(this.db, page), nextCursor };
+		return {
+			transactions: toDtos(this.db, page),
+			nextCursor,
+			hiddenCount: hiddenRow?.count ?? 0,
+		};
 	}
 
 	create(
@@ -585,12 +631,20 @@ export class TransactionService {
 				if (unclearing && rows.some((row) => row.reconciled)) {
 					throw new ServiceError(409, "Cannot unclear reconciled transactions");
 				}
+				if (
+					input.action === "set_hidden" &&
+					rows.some((row) => row.entryKind !== "normal")
+				) {
+					throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
+				}
 				const change =
 					input.action === "set_cleared"
 						? { cleared: input.cleared }
 						: input.action === "set_approved"
 							? { approved: input.approved }
-							: { flagColor: input.flagColor };
+							: input.action === "set_hidden"
+								? { isHidden: input.isHidden }
+								: { flagColor: input.flagColor };
 				db.update(transaction)
 					.set(change)
 					.where(inArray(transaction.id, ids))
