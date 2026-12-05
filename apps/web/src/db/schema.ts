@@ -14,6 +14,8 @@ import {
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
 	REVIEW_STATUSES,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
@@ -281,6 +283,10 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
+		scheduledTransactionId: text("scheduled_transaction_id").references(
+			() => scheduledTransaction.id,
+			{ onDelete: "set null" },
+		),
 		reviewStatus: text("review_status", {
 			enum: REVIEW_STATUSES,
 		})
@@ -312,6 +318,9 @@ export const transaction = sqliteTable(
 		index("transaction_payeeId_idx").on(table.payeeId),
 		index("transaction_reviewStatus_idx").on(table.reviewStatus),
 		index("transaction_reviewerId_idx").on(table.reviewerId),
+		index("transaction_scheduledTransactionId_idx").on(
+			table.scheduledTransactionId,
+		),
 		uniqueIndex("transaction_account_import_id_unique").on(
 			table.accountId,
 			table.importId,
@@ -329,6 +338,13 @@ export const transactionSplit = sqliteTable(
 		categoryId: text("category_id").references(() => category.id, {
 			onDelete: "set null",
 		}),
+		payeeId: text("payee_id").references(() => payee.id, {
+			onDelete: "set null",
+		}),
+		transferTransactionId: text("transfer_transaction_id").references(
+			() => transaction.id,
+			{ onDelete: "set null" },
+		),
 		amount: integer("amount").notNull(),
 		memo: text("memo"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -341,6 +357,9 @@ export const transactionSplit = sqliteTable(
 	},
 	(table) => [
 		index("transaction_split_transactionId_idx").on(table.transactionId),
+		index("transaction_split_transferTransactionId_idx").on(
+			table.transferTransactionId,
+		),
 	],
 );
 
@@ -351,10 +370,19 @@ export const scheduledTransaction = sqliteTable(
 		accountId: text("account_id")
 			.notNull()
 			.references(() => financialAccount.id, { onDelete: "cascade" }),
-		frequency: text("frequency").notNull(),
+		transferAccountId: text("transfer_account_id").references(
+			() => financialAccount.id,
+			{ onDelete: "set null" },
+		),
+		frequency: text("frequency", { enum: SCHEDULE_FREQUENCIES }).notNull(),
 		intervalDays: integer("interval_days"),
 		nextDate: text("next_date").notNull(),
 		endDate: text("end_date"),
+		anchorDay: integer("anchor_day"),
+		autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(true),
+		status: text("status", { enum: SCHEDULE_STATUSES })
+			.notNull()
+			.default("active"),
 		amount: integer("amount").notNull(),
 		payeeId: text("payee_id").references(() => payee.id, {
 			onDelete: "set null",
@@ -371,7 +399,59 @@ export const scheduledTransaction = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("scheduled_transaction_accountId_idx").on(table.accountId)],
+	(table) => [
+		index("scheduled_transaction_accountId_idx").on(table.accountId),
+		index("scheduled_transaction_status_idx").on(table.status),
+	],
+);
+
+export const scheduledTransactionOccurrence = sqliteTable(
+	"scheduled_transaction_occurrence",
+	{
+		scheduledTransactionId: text("scheduled_transaction_id")
+			.notNull()
+			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
+		occurrenceDate: text("occurrence_date").notNull(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.scheduledTransactionId, table.occurrenceDate],
+		}),
+	],
+);
+
+export const scheduledTransactionSplit = sqliteTable(
+	"scheduled_transaction_split",
+	{
+		id: text("id").primaryKey(),
+		scheduledTransactionId: text("scheduled_transaction_id")
+			.notNull()
+			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
+		categoryId: text("category_id").references(() => category.id, {
+			onDelete: "set null",
+		}),
+		payeeId: text("payee_id").references(() => payee.id, {
+			onDelete: "set null",
+		}),
+		transferAccountId: text("transfer_account_id").references(
+			() => financialAccount.id,
+			{ onDelete: "set null" },
+		),
+		amount: integer("amount").notNull(),
+		memo: text("memo"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("scheduled_transaction_split_scheduledTransactionId_idx").on(
+			table.scheduledTransactionId,
+		),
+	],
 );
 
 export const transactionTag = sqliteTable(
@@ -419,6 +499,22 @@ export const scheduledTransactionTag = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.scheduledTransactionId, table.tagId] }),
 		index("scheduled_transaction_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+export const scheduledTransactionSplitTag = sqliteTable(
+	"scheduled_transaction_split_tag",
+	{
+		splitId: text("split_id")
+			.notNull()
+			.references(() => scheduledTransactionSplit.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.splitId, table.tagId] }),
+		index("scheduled_transaction_split_tag_tagId_idx").on(table.tagId),
 	],
 );
 

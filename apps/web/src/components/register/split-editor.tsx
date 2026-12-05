@@ -2,15 +2,6 @@ import { Plus, Trash2 } from "lucide-react";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-	Select,
-	SelectContent,
-	SelectGroup,
-	SelectItem,
-	SelectLabel,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import type { Minor } from "@/lib/contracts/common";
 import type {
@@ -21,7 +12,7 @@ import type {
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
-import { findCategoryName } from "./register-constants";
+import { SplitCategorySelect } from "./split-category-select";
 
 export interface SplitLineState {
 	id: string;
@@ -33,10 +24,8 @@ export interface SplitLineState {
 	selectedTags?: TagReference[];
 }
 
-const RTA_VALUE = "__rta__";
-
 export function evaluateSplitLineAmount(
-	line: SplitLineState,
+	line: Pick<SplitLineState, "outflow" | "inflow">,
 	currency: string,
 ): { valid: boolean; amount: Minor } {
 	const outflowText = line.outflow.trim();
@@ -223,10 +212,6 @@ export function SplitEditor({
 
 			<div className="space-y-2">
 				{lines.map((line, index) => {
-					const selectedCatLabel = line.categoryId
-						? (findCategoryName(groups, line.categoryId) ?? "Unknown Category")
-						: "Ready to Assign";
-
 					return (
 						<div
 							key={line.id}
@@ -234,41 +219,14 @@ export function SplitEditor({
 							data-testid={`split-line-${index}`}
 						>
 							<div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_1fr_0.8fr_0.8fr_auto]">
-								<Select
-									value={line.categoryId ?? RTA_VALUE}
-									onValueChange={(val) =>
-										updateLine(line.id, {
-											categoryId: val === RTA_VALUE || !val ? null : val,
-										})
-									}
+								<SplitCategorySelect
+									groups={groups}
+									categoryId={line.categoryId}
+									onChange={(categoryId) => updateLine(line.id, { categoryId })}
+									ariaLabel={`Split ${index + 1} category`}
+									nullLabel="Ready to Assign"
 									disabled={disabled}
-								>
-									<SelectTrigger
-										className="w-full"
-										aria-label={`Split ${index + 1} category`}
-									>
-										<SelectValue>{selectedCatLabel}</SelectValue>
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
-										{groups
-											.filter((g) => !g.isHidden)
-											.map((group) => (
-												<SelectGroup key={group.id}>
-													<SelectLabel>{group.name}</SelectLabel>
-													{group.categories
-														.filter(
-															(c) => !c.isHidden || c.id === line.categoryId,
-														)
-														.map((cat) => (
-															<SelectItem key={cat.id} value={cat.id}>
-																{cat.name}
-															</SelectItem>
-														))}
-												</SelectGroup>
-											))}
-									</SelectContent>
-								</Select>
+								/>
 
 								<Input
 									aria-label={`Split ${index + 1} memo`}

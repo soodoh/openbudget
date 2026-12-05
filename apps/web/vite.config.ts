@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => {
 			tanstackStart(),
 			nitro({
 				preset: "bun",
+				plugins: ["./src/server/scheduled-transaction-tick.ts"],
 				rolldownConfig: {
 					onwarn: suppressVendorUseClientWarning,
 				},

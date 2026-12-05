@@ -1,8 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
-import type { UpdateScheduledInput } from "../../../../../lib/contracts/planning";
-import { ledgerResponse } from "../../../../../lib/services/payee-service";
+import { updateScheduledInput } from "../../../../../lib/contracts/planning";
+import {
+	ledgerInput,
+	ledgerResponse,
+	readLedgerJson,
+} from "../../../../../lib/services/payee-service";
 import { ScheduledTransactionService } from "../../../../../lib/services/scheduled-transaction-service";
 
 const service = new ScheduledTransactionService(db);
@@ -19,9 +23,10 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					const body = (await request
-						.json()
-						.catch(() => null)) as UpdateScheduledInput;
+					const body = ledgerInput(
+						updateScheduledInput,
+						await readLedgerJson(request),
+					);
 					return service.update(
 						params.budgetId,
 						params.scheduleId,

@@ -1,59 +1,65 @@
-import { and, asc, eq, exists } from "drizzle-orm";
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type * as schema from "../../db/schema";
+import { and, asc, eq, exists, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
 	categoryGroup,
 	financialAccount,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionOccurrence,
+	scheduledTransactionSplit,
+	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	transaction,
+	transactionSplit,
+	transactionSplitTag,
 	transactionTag,
 } from "../../db/schema";
-import {
-	type BudgetRole,
-	type Day,
-	isValidDay,
-	isValidMinor,
-	type ScheduleFrequency,
+import type {
+	BudgetRole,
+	Day,
+	ReviewStatus,
+	ScheduleStatus,
 } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
+	ScheduledSplitDraft,
+	ScheduledSplitDto,
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "../contracts/planning";
 import { generateId } from "../id";
-import { advanceScheduledDate } from "../planning/occurrences";
-import { requireWriteRole } from "./payee-service";
+import {
+	advanceScheduledDate,
+	getTodayInTimezone,
+} from "../planning/occurrences";
+import { requireAccount } from "./account-service";
+import {
+	type LedgerDb,
+	requireBudget,
+	requireCategories,
+	requireWriteRole,
+	ServiceError,
+} from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
+import {
+	requireCrossBoundaryCategory,
+	transferCategoryAccountId,
+} from "./transfer-validation";
 
-type Db = BunSQLiteDatabase<typeof schema>;
-type ScheduleValues = Required<Omit<CreateScheduledInput, "tagIds">>;
+type Db = LedgerDb;
+type ScheduleValues = Required<
+	Omit<CreateScheduledInput, "tagIds" | "splits">
+> & {
+	anchorDay: number;
+};
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
 
-const frequencies: ScheduleFrequency[] = [
-	"once",
-	"daily",
-	"weekly",
-	"biweekly",
-	"monthly",
-	"yearly",
-	"custom_days",
-];
-
-function validateTagIds(tagIds: unknown): string[] | undefined {
-	if (tagIds === undefined) return undefined;
-	if (
-		!Array.isArray(tagIds) ||
-		tagIds.some((item) => typeof item !== "string" || item.length === 0)
-	) {
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
-	}
-	return [...new Set(tagIds)];
+function dayOfMonth(day: Day): number {
+	return Number(day.slice(8));
 }
 
 export class ScheduledTransactionService {
@@ -66,44 +72,89 @@ export class ScheduledTransactionService {
 		return toDtos(this.db, rows);
 	}
 
+	catchUp(budgetId: string, now = new Date()): void {
+		this.db.transaction(
+			(tx) => {
+				const { timezone } = requireBudget(tx, budgetId);
+				const today = getTodayInTimezone(timezone, now);
+				const due = selectSchedules(
+					tx,
+					budgetId,
+					and(
+						eq(scheduledTransaction.status, "active"),
+						eq(scheduledTransaction.autoPost, true),
+						lte(scheduledTransaction.nextDate, today),
+					),
+				).all();
+				for (const schedule of due) {
+					let posting: ReturnType<typeof prepareOccurrence>;
+					try {
+						posting = prepareOccurrence(tx, budgetId, schedule);
+					} catch (error) {
+						// A closed account or invalidated template stays due until it is usable again.
+						if (error instanceof ServiceError) continue;
+						throw error;
+					}
+					let nextDate: Day | null = schedule.nextDate;
+					while (nextDate !== null && nextDate <= today) {
+						const occurrence: ScheduleRow = { ...schedule, nextDate };
+						if (recordOccurrence(tx, occurrence)) {
+							writeOccurrence(tx, occurrence, posting, "needs_review");
+						}
+						nextDate = advanceOccurrence(tx, occurrence).nextDate;
+					}
+				}
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
 	create(
 		budgetId: string,
 		input: CreateScheduledInput,
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
-		validateInput(input);
-		const tagIds = validateTagIds(input.tagIds);
+		const tagIds = input.tagIds && [...new Set(input.tagIds)];
+		const splits = input.splits?.map(normalizeSplit);
 		const {
 			accountId,
+			transferAccountId = null,
 			frequency,
 			intervalDays = null,
 			nextDate,
 			endDate = null,
+			autoPost = true,
+			status = "active",
 			amount,
 			payeeId = null,
 			categoryId = null,
 			memo = null,
 		} = input;
-		const values = {
+		const values: ScheduleValues = {
 			accountId,
+			transferAccountId,
 			frequency,
 			intervalDays,
 			nextDate,
 			endDate,
+			anchorDay: dayOfMonth(nextDate),
+			autoPost,
+			status,
 			amount,
 			payeeId,
 			categoryId,
 			memo,
 		};
-		validateValues(values);
+		validateScheduleDates(values);
 		return this.db.transaction(
 			(tx) => {
-				verifyReferences(tx, budgetId, values);
+				validateSplits(tx, budgetId, values, splits ?? []);
+				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
 				if (tagIds) requireTags(tx, budgetId, tagIds);
 				const id = generateId();
 				tx.insert(scheduledTransaction)
-					.values({ id, ...values })
+					.values({ id, ...writeValues })
 					.run();
 				if (tagIds && tagIds.length > 0) {
 					tx.insert(scheduledTransactionTag)
@@ -115,6 +166,7 @@ export class ScheduledTransactionService {
 						)
 						.run();
 				}
+				if (splits) insertSplits(tx, id, splits);
 				return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
 			},
 			{ behavior: "immediate" },
@@ -128,40 +180,64 @@ export class ScheduledTransactionService {
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
-		validateInput(input);
-		const tagIds = validateTagIds(input.tagIds);
+		const tagIds = input.tagIds && [...new Set(input.tagIds)];
+		const splits = input.splits?.map(normalizeSplit);
 		return this.db.transaction(
 			(tx) => {
 				const current = toDtos(tx, [
 					requireSchedule(tx, budgetId, scheduleId),
 				])[0];
+				if (input.nextDate !== undefined) {
+					requireOccurrenceDate(current, input.expectedNextDate);
+				}
 				const {
 					accountId = current.accountId,
+					transferAccountId = current.transferAccountId,
 					frequency = current.frequency,
 					intervalDays = current.intervalDays,
 					nextDate = current.nextDate,
 					endDate = current.endDate,
+					autoPost = current.autoPost,
+					status = current.status,
 					amount = current.amount,
 					payeeId = current.payeeId,
 					categoryId = current.categoryId,
 					memo = current.memo,
 				} = input;
-				const values = {
+				const anchorDay =
+					nextDate === current.nextDate
+						? current.anchorDay
+						: dayOfMonth(nextDate);
+				const values: ScheduleValues = {
 					accountId,
+					transferAccountId,
 					frequency,
 					intervalDays,
 					nextDate,
 					endDate,
+					anchorDay,
+					autoPost,
+					status,
 					amount,
 					payeeId,
 					categoryId,
 					memo,
 				};
-				validateValues(values);
-				verifyReferences(tx, budgetId, values);
+				validateScheduleDates(values);
+				validateSplits(
+					tx,
+					budgetId,
+					values,
+					splits ??
+						current.splits.map((split) => ({
+							...split,
+							tagIds: split.tags.map(({ id }) => id),
+						})),
+				);
+				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
 				if (tagIds !== undefined) requireTags(tx, budgetId, tagIds);
 				tx.update(scheduledTransaction)
-					.set(values)
+					.set(writeValues)
 					.where(eq(scheduledTransaction.id, scheduleId))
 					.run();
 				if (tagIds !== undefined) {
@@ -180,6 +256,14 @@ export class ScheduledTransactionService {
 							)
 							.run();
 					}
+				}
+				if (splits) {
+					tx.delete(scheduledTransactionSplit)
+						.where(
+							eq(scheduledTransactionSplit.scheduledTransactionId, scheduleId),
+						)
+						.run();
+					insertSplits(tx, scheduleId, splits);
 				}
 				return toDtos(tx, [requireSchedule(tx, budgetId, scheduleId)])[0];
 			},
@@ -208,49 +292,31 @@ export class ScheduledTransactionService {
 	postOccurrence(
 		budgetId: string,
 		scheduleId: string,
+		occurrenceDate: Day,
 		actorRole: BudgetRole = "editor",
 	): PostOccurrenceResult {
 		requireWriteRole(actorRole);
 		return this.db.transaction(
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
-				if (schedule.closed)
-					throw Response.json({ error: "Account is closed" }, { status: 409 });
-				verifyReferences(tx, budgetId, schedule);
-				const attachedTags = tx
-					.select({ tagId: scheduledTransactionTag.tagId })
-					.from(scheduledTransactionTag)
-					.where(eq(scheduledTransactionTag.scheduledTransactionId, scheduleId))
-					.all();
-				const transactionId = generateId();
-				tx.insert(transaction)
-					.values({
-						id: transactionId,
-						accountId: schedule.accountId,
-						date: schedule.nextDate,
-						amount: schedule.amount,
-						payeeId: schedule.payeeId,
-						categoryId: schedule.categoryId,
-						memo: schedule.memo,
-						cleared: false,
-						reconciled: false,
-						reviewStatus: "reviewed",
-						entryKind: "normal",
-					})
-					.run();
-				if (attachedTags.length > 0) {
-					tx.insert(transactionTag)
-						.values(
-							attachedTags.map(({ tagId }) => ({
-								transactionId,
-								tagId,
-							})),
-						)
-						.run();
+				requireActiveSchedule(schedule.status);
+				requireOccurrenceDate(schedule, occurrenceDate);
+				const posting = prepareOccurrence(tx, budgetId, schedule);
+				if (!recordOccurrence(tx, schedule)) {
+					throw new ServiceError(
+						409,
+						"Scheduled occurrence has already been posted",
+					);
 				}
+				const transactionId = writeOccurrence(
+					tx,
+					schedule,
+					posting,
+					"reviewed",
+				);
 				return {
 					transactionId,
-					...advanceOccurrence(tx, toDto(schedule, [])),
+					...advanceOccurrence(tx, schedule),
 				};
 			},
 			{ behavior: "immediate" },
@@ -260,31 +326,40 @@ export class ScheduledTransactionService {
 	skipOccurrence(
 		budgetId: string,
 		scheduleId: string,
+		occurrenceDate: Day,
 		actorRole: BudgetRole = "editor",
 	): SkipOccurrenceResult {
 		requireWriteRole(actorRole);
 		return this.db.transaction(
-			(tx) =>
-				advanceOccurrence(
-					tx,
-					toDto(requireSchedule(tx, budgetId, scheduleId), []),
-				),
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				requireOccurrenceDate(schedule, occurrenceDate);
+				return advanceOccurrence(tx, schedule);
+			},
 			{ behavior: "immediate" },
 		);
 	}
 }
 
-function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
+const transferAccount = alias(financialAccount, "transfer_account");
+
+function selectSchedules(db: Db, budgetId: string, filter?: SQL) {
 	return db
 		.select({
 			id: scheduledTransaction.id,
 			accountId: scheduledTransaction.accountId,
 			accountName: financialAccount.name,
+			transferAccountId: scheduledTransaction.transferAccountId,
+			transferAccountName: transferAccount.name,
 			closed: financialAccount.closed,
 			frequency: scheduledTransaction.frequency,
 			intervalDays: scheduledTransaction.intervalDays,
 			nextDate: scheduledTransaction.nextDate,
 			endDate: scheduledTransaction.endDate,
+			anchorDay: scheduledTransaction.anchorDay,
+			autoPost: scheduledTransaction.autoPost,
+			status: scheduledTransaction.status,
 			amount: scheduledTransaction.amount,
 			payeeId: scheduledTransaction.payeeId,
 			payeeName: payee.name,
@@ -296,6 +371,13 @@ function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 		.innerJoin(
 			financialAccount,
 			eq(scheduledTransaction.accountId, financialAccount.id),
+		)
+		.leftJoin(
+			transferAccount,
+			and(
+				eq(scheduledTransaction.transferAccountId, transferAccount.id),
+				eq(transferAccount.budgetId, budgetId),
+			),
 		)
 		.leftJoin(
 			payee,
@@ -321,14 +403,7 @@ function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 				),
 			),
 		)
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				scheduleId === undefined
-					? undefined
-					: eq(scheduledTransaction.id, scheduleId),
-			),
-		);
+		.where(and(eq(financialAccount.budgetId, budgetId), filter));
 }
 
 type ScheduleRow = ReturnType<
@@ -338,17 +413,117 @@ type ScheduleRow = ReturnType<
 function toDto(
 	{ closed: _closed, ...row }: ScheduleRow,
 	tags: TagReference[],
+	splits: ScheduledSplitDto[],
 ): ScheduledTransactionDto {
-	return { ...row, frequency: row.frequency as ScheduleFrequency, tags };
+	return {
+		...row,
+		anchorDay: row.anchorDay ?? dayOfMonth(row.nextDate),
+		tags,
+		splits,
+	};
 }
 
 function toDtos(db: Db, rows: ScheduleRow[]): ScheduledTransactionDto[] {
-	const tagsMap = loadTagsByOwnerId(
-		db,
-		"scheduledTransaction",
-		rows.map((row) => row.id),
+	const ids = rows.map(({ id }) => id);
+	const tagsMap = loadTagsByOwnerId(db, "scheduledTransaction", ids);
+	const splitMap = loadSplits(db, ids);
+	return rows.map((row) =>
+		toDto(row, tagsMap.get(row.id) ?? [], splitMap.get(row.id) ?? []),
 	);
-	return rows.map((row) => toDto(row, tagsMap.get(row.id) ?? []));
+}
+
+function loadSplits(db: Db, ids: string[]): Map<string, ScheduledSplitDto[]> {
+	const splits = new Map<string, ScheduledSplitDto[]>();
+	if (ids.length === 0) return splits;
+	const rows = db
+		.select()
+		.from(scheduledTransactionSplit)
+		.where(inArray(scheduledTransactionSplit.scheduledTransactionId, ids))
+		.orderBy(sql`${scheduledTransactionSplit}.rowid`)
+		.all();
+	const tags = loadTagsByOwnerId(
+		db,
+		"scheduledTransactionSplit",
+		rows.map(({ id }) => id),
+	);
+	for (const {
+		scheduledTransactionId,
+		createdAt: _createdAt,
+		updatedAt: _updatedAt,
+		...row
+	} of rows) {
+		const split = { ...row, tags: tags.get(row.id) ?? [] };
+		const parent = splits.get(scheduledTransactionId);
+		if (parent) parent.push(split);
+		else splits.set(scheduledTransactionId, [split]);
+	}
+	return splits;
+}
+
+type SplitValues = Required<ScheduledSplitDraft>;
+
+function normalizeSplit({
+	amount,
+	categoryId = null,
+	payeeId = null,
+	transferAccountId = null,
+	memo = null,
+	tagIds = [],
+}: ScheduledSplitDraft): SplitValues {
+	return { amount, categoryId, payeeId, transferAccountId, memo, tagIds };
+}
+
+function validateSplits(
+	db: Db,
+	budgetId: string,
+	schedule: ScheduleValues,
+	splits: SplitValues[],
+) {
+	if (splits.length === 0) return;
+	if (schedule.categoryId !== null)
+		throw new ServiceError(
+			400,
+			"A split schedule cannot have a parent category",
+		);
+	if (schedule.transferAccountId !== null)
+		throw new ServiceError(
+			400,
+			"A split schedule cannot have a top-level transfer",
+		);
+	const total = splits.reduce((sum, split) => sum + BigInt(split.amount), 0n);
+	if (total !== BigInt(schedule.amount))
+		throw new ServiceError(
+			400,
+			"Split amounts must sum to the scheduled amount",
+		);
+	for (const split of splits) {
+		const { destination, categoryAccountId } = verifyReferences(db, budgetId, {
+			...split,
+			accountId: schedule.accountId,
+		});
+		if (destination && categoryAccountId !== undefined)
+			requireCrossBoundaryCategory(db, budgetId, split.categoryId);
+		requireTags(db, budgetId, split.tagIds);
+	}
+}
+
+function insertSplits(
+	db: Db,
+	scheduledTransactionId: string,
+	splits: SplitValues[],
+) {
+	for (const { tagIds, ...split } of splits) {
+		const id = generateId();
+		db.insert(scheduledTransactionSplit)
+			.values({ id, scheduledTransactionId, ...split })
+			.run();
+		const distinctTagIds = [...new Set(tagIds)];
+		if (distinctTagIds.length > 0) {
+			db.insert(scheduledTransactionSplitTag)
+				.values(distinctTagIds.map((tagId) => ({ splitId: id, tagId })))
+				.run();
+		}
+	}
 }
 
 function requireSchedule(
@@ -356,67 +531,94 @@ function requireSchedule(
 	budgetId: string,
 	scheduleId: string,
 ): ScheduleRow {
-	const schedule = selectSchedules(db, budgetId, scheduleId).get();
-	if (!schedule)
-		throw Response.json({ error: "Schedule not found" }, { status: 404 });
+	const schedule = selectSchedules(
+		db,
+		budgetId,
+		eq(scheduledTransaction.id, scheduleId),
+	).get();
+	if (!schedule) throw new ServiceError(404, "Schedule not found");
 	return schedule;
 }
 
-function validateInput(input: unknown): void {
-	if (!input || typeof input !== "object" || Array.isArray(input))
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+function requireActiveSchedule(status: ScheduleStatus): void {
+	if (status === "paused") {
+		throw new ServiceError(
+			409,
+			"Scheduled transaction is paused; resume it first",
+		);
+	}
+	if (status === "ended") {
+		throw new ServiceError(409, "Scheduled transaction has ended");
+	}
 }
 
-function validateValues(values: ScheduleValues): void {
-	const {
-		accountId,
-		frequency,
-		intervalDays,
-		nextDate,
-		endDate,
-		amount,
-		payeeId,
-		categoryId,
-		memo,
-	} = values;
-	if (
-		typeof accountId !== "string" ||
-		!frequencies.includes(frequency) ||
-		(intervalDays === null
-			? frequency === "custom_days"
-			: !Number.isSafeInteger(intervalDays) || intervalDays <= 0) ||
-		!isValidDay(nextDate) ||
-		(endDate !== null && (!isValidDay(endDate) || endDate < nextDate)) ||
-		!isValidMinor(amount) ||
-		(payeeId !== null && typeof payeeId !== "string") ||
-		(categoryId !== null && typeof categoryId !== "string") ||
-		(memo !== null && typeof memo !== "string")
-	) {
-		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+function requireOccurrenceDate(
+	schedule: { nextDate: Day },
+	expected: Day | undefined,
+): void {
+	if (schedule.nextDate !== expected) {
+		throw new ServiceError(
+			409,
+			"The next occurrence has changed. Refresh and try again.",
+		);
+	}
+}
+
+function validateScheduleDates({
+	frequency,
+	intervalDays,
+	endDate,
+	nextDate,
+}: ScheduleValues): void {
+	if (frequency === "custom_days" && intervalDays === null) {
+		throw new ServiceError(400, "Custom schedules require interval days");
+	}
+	if (endDate !== null && endDate < nextDate) {
+		throw new ServiceError(
+			400,
+			"End date must be on or after the next occurrence",
+		);
 	}
 }
 
 type ScheduleReferences = Pick<
 	ScheduleValues,
-	"accountId" | "payeeId" | "categoryId"
+	"accountId" | "transferAccountId" | "payeeId" | "categoryId"
 >;
+function normalizeScheduleTransfer(
+	db: Db,
+	budgetId: string,
+	values: ScheduleValues,
+): ScheduleValues {
+	const { destination, categoryAccountId } = verifyReferences(
+		db,
+		budgetId,
+		values,
+	);
+	if (!destination) return values;
+	if (categoryAccountId !== undefined) {
+		requireCrossBoundaryCategory(db, budgetId, values.categoryId);
+	}
+	return {
+		...values,
+		payeeId: null,
+		categoryId: categoryAccountId === undefined ? null : values.categoryId,
+	};
+}
+
 function verifyReferences(
 	db: Db,
 	budgetId: string,
-	{ accountId, payeeId, categoryId }: ScheduleReferences,
-): void {
-	const account = db
-		.select({ id: financialAccount.id })
-		.from(financialAccount)
-		.where(
-			and(
-				eq(financialAccount.id, accountId),
-				eq(financialAccount.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!account)
-		throw Response.json({ error: "Account not found" }, { status: 404 });
+	{ accountId, transferAccountId, payeeId, categoryId }: ScheduleReferences,
+) {
+	const account = requireAccount(db, budgetId, accountId);
+	const destination =
+		transferAccountId === null
+			? null
+			: requireAccount(db, budgetId, transferAccountId);
+	const categoryAccountId = destination
+		? transferCategoryAccountId(account, destination)
+		: accountId;
 	if (
 		payeeId !== null &&
 		!db
@@ -425,37 +627,189 @@ function verifyReferences(
 			.where(and(eq(payee.id, payeeId), eq(payee.budgetId, budgetId)))
 			.get()
 	) {
-		throw Response.json({ error: "Payee not found" }, { status: 404 });
+		throw new ServiceError(404, "Payee not found");
 	}
-	if (
-		categoryId !== null &&
-		!db
-			.select({ id: category.id })
-			.from(category)
-			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-			.where(
-				and(eq(category.id, categoryId), eq(categoryGroup.budgetId, budgetId)),
+	requireCategories(db, budgetId, [categoryId]);
+	return { account, destination, categoryAccountId };
+}
+
+function prepareOccurrence(tx: Db, budgetId: string, schedule: ScheduleRow) {
+	if (schedule.closed) throw new ServiceError(409, "Account is closed");
+	const { account, destination, categoryAccountId } = verifyReferences(
+		tx,
+		budgetId,
+		schedule,
+	);
+	if (destination?.closed)
+		throw new ServiceError(409, "Destination account is closed");
+	if (destination && categoryAccountId !== undefined) {
+		requireCrossBoundaryCategory(tx, budgetId, schedule.categoryId);
+	}
+	const splits = [];
+	for (const template of loadSplits(tx, [schedule.id]).get(schedule.id) ?? []) {
+		const splitDestination =
+			template.transferAccountId === null
+				? null
+				: requireAccount(tx, budgetId, template.transferAccountId);
+		if (splitDestination?.closed)
+			throw new ServiceError(409, "Destination account is closed");
+		const splitCategoryAccountId = splitDestination
+			? transferCategoryAccountId(account, splitDestination)
+			: undefined;
+		if (splitCategoryAccountId !== undefined) {
+			requireCrossBoundaryCategory(tx, budgetId, template.categoryId);
+		}
+		splits.push({
+			template,
+			destination: splitDestination,
+			categoryAccountId: splitCategoryAccountId,
+		});
+	}
+	const attachedTags = tx
+		.select({ tagId: scheduledTransactionTag.tagId })
+		.from(scheduledTransactionTag)
+		.where(eq(scheduledTransactionTag.scheduledTransactionId, schedule.id))
+		.all();
+	return { account, destination, categoryAccountId, splits, attachedTags };
+}
+
+// Store the original occurrence date independently of editable ledger entries.
+function recordOccurrence(db: Db, { id, nextDate }: ScheduleRow): boolean {
+	return (
+		db
+			.insert(scheduledTransactionOccurrence)
+			.values({ scheduledTransactionId: id, occurrenceDate: nextDate })
+			.onConflictDoNothing()
+			.returning({
+				occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
+			})
+			.get() !== undefined
+	);
+}
+
+function writeOccurrence(
+	tx: Db,
+	schedule: ScheduleRow,
+	posting: ReturnType<typeof prepareOccurrence>,
+	reviewStatus: ReviewStatus,
+): string {
+	const { account, destination, categoryAccountId, splits, attachedTags } =
+		posting;
+	const transactionId = generateId();
+	const counterpartId = destination ? generateId() : null;
+	const occurrence = {
+		date: schedule.nextDate,
+		memo: schedule.memo,
+		reconciled: false,
+		reviewStatus,
+		scheduledTransactionId: schedule.id,
+		entryKind: "normal",
+	} as const;
+	const entries = [
+		{
+			...occurrence,
+			id: transactionId,
+			accountId: account.id,
+			amount: schedule.amount,
+			payeeId: destination ? null : schedule.payeeId,
+			categoryId: categoryAccountId === account.id ? schedule.categoryId : null,
+			cleared: account.type === "cash",
+			transferTransactionId: counterpartId,
+		},
+	];
+	if (destination && counterpartId) {
+		entries.push({
+			...occurrence,
+			id: counterpartId,
+			accountId: destination.id,
+			amount: -schedule.amount,
+			payeeId: null,
+			categoryId:
+				categoryAccountId === destination.id ? schedule.categoryId : null,
+			cleared: destination.type === "cash",
+			transferTransactionId: transactionId,
+		});
+	}
+	const postedSplits = splits.map(
+		({ template, destination, categoryAccountId }) => {
+			const {
+				id: _templateId,
+				tags,
+				transferAccountId: _transferAccountId,
+				...split
+			} = template;
+			let transferTransactionId: string | null = null;
+			if (destination) {
+				transferTransactionId = generateId();
+				entries.push({
+					...occurrence,
+					id: transferTransactionId,
+					accountId: destination.id,
+					amount: -split.amount,
+					memo: split.memo,
+					payeeId: null,
+					categoryId:
+						categoryAccountId === destination.id ? split.categoryId : null,
+					cleared: destination.type === "cash",
+					transferTransactionId: transactionId,
+				});
+			}
+			return {
+				...split,
+				id: generateId(),
+				transactionId,
+				transferTransactionId,
+				tags,
+			};
+		},
+	);
+	// Scheduled occurrences write directly to the ledger: no automatic Transaction Rules
+	// or payee auto-category learning on either leg.
+	tx.insert(transaction).values(entries).run();
+	if (postedSplits.length) {
+		tx.insert(transactionSplit)
+			.values(postedSplits.map(({ tags: _tags, ...split }) => split))
+			.run();
+		const splitTagRows = postedSplits.flatMap(({ id, tags }) =>
+			tags.map(({ id: tagId }) => ({ splitId: id, tagId })),
+		);
+		if (splitTagRows.length)
+			tx.insert(transactionSplitTag).values(splitTagRows).run();
+	}
+	if (attachedTags.length > 0) {
+		const taggedEntryIds = counterpartId
+			? [transactionId, counterpartId]
+			: [transactionId];
+		tx.insert(transactionTag)
+			.values(
+				taggedEntryIds.flatMap((id) =>
+					attachedTags.map(({ tagId }) => ({ transactionId: id, tagId })),
+				),
 			)
-			.get()
-	) {
-		throw Response.json({ error: "Category not found" }, { status: 404 });
+			.run();
 	}
+	return transactionId;
 }
 
 function advanceOccurrence(
 	db: Db,
-	schedule: ScheduledTransactionDto,
+	schedule: Pick<
+		ScheduleRow,
+		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
+	>,
 ): OccurrenceResult {
 	const nextDate = advanceScheduledDate(
 		schedule.nextDate,
 		schedule.frequency,
 		schedule.intervalDays,
+		schedule.anchorDay ?? dayOfMonth(schedule.nextDate),
 	);
 	if (
 		nextDate === null ||
 		(schedule.endDate !== null && nextDate > schedule.endDate)
 	) {
-		db.delete(scheduledTransaction)
+		db.update(scheduledTransaction)
+			.set({ status: "ended" })
 			.where(eq(scheduledTransaction.id, schedule.id))
 			.run();
 		return { nextDate: null, completed: true };

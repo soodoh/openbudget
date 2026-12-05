@@ -1,4 +1,14 @@
-import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
+import {
+	and,
+	asc,
+	eq,
+	exists,
+	gte,
+	isNull,
+	lte,
+	type SQLWrapper,
+	sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import type * as schema from "@/db/schema";
@@ -88,6 +98,27 @@ export function loadBudgetLedgerContext(
 	return { mode, categories, categoryById };
 }
 
+export function linksToTrackingAccount(
+	db: LedgerQueryDb,
+	transferId: SQLWrapper,
+) {
+	const linked = alias(transaction, "linked_transaction");
+	const account = alias(financialAccount, "linked_account");
+	return exists(
+		db
+			.select({ id: linked.id })
+			.from(linked)
+			.innerJoin(account, eq(linked.accountId, account.id))
+			.where(
+				and(
+					eq(linked.id, transferId),
+					eq(account.budgetId, financialAccount.budgetId),
+					eq(account.onBudget, false),
+				),
+			),
+	);
+}
+
 /**
  * Loads effective on-budget, visible (`isHidden = false`), normal line items within
  * [startMonth, endMonth], excluding Budget <-> Budget transfers (and orphaned
@@ -156,6 +187,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 			date: transaction.date,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
+			transferTransactionId: transactionSplit.transferTransactionId,
+			effective:
+				sql`(${transactionSplit.transferTransactionId} is null or ${linksToTrackingAccount(db, transactionSplit.transferTransactionId)})`.mapWith(
+					Boolean,
+				),
 		})
 		.from(transactionSplit)
 		.innerJoin(transaction, eq(transactionSplit.transactionId, transaction.id))
@@ -180,11 +216,12 @@ export function loadOnBudgetVisibleNormalLineItems(
 		}
 	}
 	for (const split of splitRows) {
+		if (!split.effective) continue;
 		lines.push({
 			date: split.date,
 			categoryId: split.categoryId,
 			amount: split.amount,
-			isCrossBoundaryTransfer: false,
+			isCrossBoundaryTransfer: split.transferTransactionId !== null,
 		});
 	}
 

@@ -3,9 +3,12 @@ import {
 	ChevronDown,
 	ChevronRight,
 	FastForward,
+	Pause,
 	Pencil,
 	Play,
 	Plus,
+	RotateCcw,
+	Square,
 	Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -39,9 +42,22 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { ScheduleFrequency } from "@/lib/contracts/common";
+import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
+	crossBoundaryTransferRequiresCategory,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_FREQUENCY_LABELS,
+	SCHEDULE_STATUS_LABELS,
+	SCHEDULE_STATUSES,
+	type ScheduleFrequency,
+	type ScheduleStatus,
+} from "@/lib/contracts/common";
 import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
-import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
+import type {
+	ScheduledTransactionDto,
+	UpdateScheduledInput,
+} from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { usePayees } from "@/lib/hooks/use-payees";
 import {
@@ -52,34 +68,43 @@ import {
 	useSkipScheduledOccurrence,
 	useUpdateScheduledTransaction,
 } from "@/lib/hooks/use-scheduled-transactions";
-import { evaluateMinorExpression } from "@/lib/math-expression";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { cn } from "@/lib/utils";
+import { findCategoryName } from "./register-constants";
 import {
-	FREQUENCY_LABELS,
-	findCategoryName,
-	getTodayDay,
-	SCHEDULE_FREQUENCIES,
-} from "./register-constants";
+	ScheduledSplitEditor,
+	type ScheduledSplitLine,
+	splitTransferRequiresCategory,
+} from "./scheduled-split-editor";
+import { evaluateSplitLineAmount } from "./split-editor";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
 
+function uncategorizedScheduleLabel(mode: BudgetMode): string {
+	return mode === "forecast" ? "Uncategorized" : "Ready to Assign";
+}
+
 interface ScheduledSectionProps {
 	budgetId: string;
+	budgetMode: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags?: TagSummary[];
 	currency: string;
+	timezone: string;
 	accountId?: string;
 	readOnly?: boolean;
 }
 
 export function ScheduledSection({
 	budgetId,
+	budgetMode,
 	accounts,
 	groups,
 	tags = [],
 	currency,
+	timezone,
 	accountId,
 	readOnly = false,
 }: ScheduledSectionProps) {
@@ -92,6 +117,7 @@ export function ScheduledSection({
 	const { data: allScheduled = [] } = useScheduledTransactions(budgetId);
 	const postOccurrence = usePostScheduledOccurrence(budgetId);
 	const skipOccurrence = useSkipScheduledOccurrence(budgetId);
+	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 	const deleteSchedule = useDeleteScheduledTransaction(budgetId);
 
 	const accountById = useMemo(
@@ -129,30 +155,58 @@ export function ScheduledSection({
 		setDialogOpen(true);
 	}
 
-	function handleEnterNow(scheduleId: string) {
+	function handleEnterNow({
+		id: scheduleId,
+		nextDate: occurrenceDate,
+	}: ScheduledTransactionDto) {
 		if (readOnly) return;
 		setActionError(null);
-		postOccurrence.mutate(scheduleId, {
-			onError: (err) =>
-				setActionError(
-					err instanceof Error
-						? err.message
-						: "Failed to post scheduled transaction",
-				),
-		});
+		postOccurrence.mutate(
+			{ scheduleId, occurrenceDate },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to post scheduled transaction",
+					),
+			},
+		);
 	}
 
-	function handleSkip(scheduleId: string) {
+	function handleSkip({
+		id: scheduleId,
+		nextDate: occurrenceDate,
+	}: ScheduledTransactionDto) {
 		if (readOnly) return;
 		setActionError(null);
-		skipOccurrence.mutate(scheduleId, {
-			onError: (err) =>
-				setActionError(
-					err instanceof Error
-						? err.message
-						: "Failed to skip scheduled transaction",
-				),
-		});
+		skipOccurrence.mutate(
+			{ scheduleId, occurrenceDate },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to skip scheduled transaction",
+					),
+			},
+		);
+	}
+
+	function handleStatusChange(scheduleId: string, status: ScheduleStatus) {
+		if (readOnly) return;
+		setActionError(null);
+		updateSchedule.mutate(
+			{ scheduleId, status },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to update scheduled transaction status",
+					),
+			},
+		);
 	}
 
 	function handleDelete(scheduleId: string) {
@@ -171,6 +225,7 @@ export function ScheduledSection({
 	const isBusy =
 		postOccurrence.isPending ||
 		skipOccurrence.isPending ||
+		updateSchedule.isPending ||
 		deleteSchedule.isPending;
 
 	return (
@@ -232,10 +287,32 @@ export function ScheduledSection({
 									const itemAccountClosed = Boolean(
 										accountById.get(item.accountId)?.closed,
 									);
+									const destinationClosed = Boolean(
+										item.transferAccountId &&
+											accountById.get(item.transferAccountId)?.closed,
+									);
+									const splitCount = item.splits.length;
+									const splitDestinationUnavailable = item.splits.some(
+										({ transferAccountId }) =>
+											transferAccountId !== null &&
+											accountById.get(transferAccountId)?.closed !== false,
+									);
+									const cannotPost =
+										itemAccountClosed ||
+										destinationClosed ||
+										splitDestinationUnavailable;
+									const transferName = item.transferAccountId
+										? (item.transferAccountName ?? "Transfer account")
+										: null;
+									const scheduleName = transferName ?? item.payeeName;
+									const isActive = item.status === "active";
 									return (
 										<div
 											key={item.id}
-											className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+											className={cn(
+												"flex flex-wrap items-center justify-between gap-2 py-2 text-sm",
+												!isActive && "opacity-75",
+											)}
 											data-testid={`scheduled-row-${item.id}`}
 										>
 											<div className="flex flex-wrap items-center gap-2">
@@ -245,8 +322,20 @@ export function ScheduledSection({
 												<Badge variant="secondary">
 													{item.frequency === "custom_days" && item.intervalDays
 														? `Every ${item.intervalDays}d`
-														: FREQUENCY_LABELS[item.frequency]}
+														: SCHEDULE_FREQUENCY_LABELS[item.frequency]}
 												</Badge>
+												<Badge variant={item.autoPost ? "default" : "outline"}>
+													{item.autoPost ? "Auto-post" : "Reminder only"}
+												</Badge>
+												{!isActive && (
+													<Badge
+														variant={
+															item.status === "paused" ? "secondary" : "outline"
+														}
+													>
+														{SCHEDULE_STATUS_LABELS[item.status]}
+													</Badge>
+												)}
 												{!accountId && (
 													<Badge variant="outline">
 														{item.accountName}
@@ -254,11 +343,20 @@ export function ScheduledSection({
 													</Badge>
 												)}
 												<span className="font-medium">
-													{item.payeeName ?? "No Payee"}
+													{transferName
+														? `Transfer ${item.amount > 0 ? "from" : "to"} ${transferName}${destinationClosed ? " (Closed)" : ""}`
+														: (item.payeeName ?? "No Payee")}
 												</span>
-												<span className="text-xs text-muted-foreground">
-													{item.categoryName ?? "Ready to Assign"}
-												</span>
+												{splitCount > 0 && (
+													<Badge variant="outline">Split ({splitCount})</Badge>
+												)}
+												{splitCount === 0 &&
+													(item.categoryName || !transferName) && (
+														<span className="text-xs text-muted-foreground">
+															{item.categoryName ??
+																uncategorizedScheduleLabel(budgetMode)}
+														</span>
+													)}
 												{item.memo && (
 													<span className="text-xs text-muted-foreground italic">
 														— {item.memo}
@@ -267,7 +365,7 @@ export function ScheduledSection({
 												<TagPillList tags={item.tags} size="xs" />
 											</div>
 
-											<div className="flex items-center gap-2">
+											<div className="flex flex-wrap items-center gap-1.5">
 												<span
 													className={cn(
 														"font-mono text-sm font-medium",
@@ -281,36 +379,80 @@ export function ScheduledSection({
 
 												{!readOnly && (
 													<>
-														<Button
-															type="button"
-															variant="outline"
-															size="xs"
-															disabled={isBusy || itemAccountClosed}
-															title={
-																itemAccountClosed
-																	? "Cannot enter occurrence for a closed account"
-																	: undefined
-															}
-															onClick={() => handleEnterNow(item.id)}
-														>
-															<Play className="size-3" />
-															Enter Now
-														</Button>
-														<Button
-															type="button"
-															variant="ghost"
-															size="xs"
-															disabled={isBusy}
-															onClick={() => handleSkip(item.id)}
-														>
-															<FastForward className="size-3" />
-															Skip
-														</Button>
+														{isActive && (
+															<>
+																<Button
+																	type="button"
+																	variant="outline"
+																	size="xs"
+																	disabled={isBusy || cannotPost}
+																	title={
+																		cannotPost
+																			? "Cannot enter occurrence for a closed or unavailable account"
+																			: undefined
+																	}
+																	onClick={() => handleEnterNow(item)}
+																>
+																	<Play className="size-3" />
+																	Enter Now
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() => handleSkip(item)}
+																>
+																	<FastForward className="size-3" />
+																	Skip
+																</Button>
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="xs"
+																	disabled={isBusy}
+																	onClick={() =>
+																		handleStatusChange(item.id, "paused")
+																	}
+																>
+																	<Pause className="size-3" />
+																	Pause
+																</Button>
+															</>
+														)}
+														{!isActive && (
+															<Button
+																type="button"
+																variant="outline"
+																size="xs"
+																disabled={isBusy}
+																onClick={() =>
+																	handleStatusChange(item.id, "active")
+																}
+															>
+																<RotateCcw className="size-3" />
+																Resume
+															</Button>
+														)}
+														{item.status !== "ended" && (
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																disabled={isBusy}
+																onClick={() =>
+																	handleStatusChange(item.id, "ended")
+																}
+															>
+																<Square className="size-3" />
+																End
+															</Button>
+														)}
 														<Button
 															type="button"
 															variant="ghost"
 															size="icon-xs"
-															aria-label={`Edit scheduled ${item.payeeName ?? item.id}`}
+															aria-label={`Edit scheduled ${scheduleName ?? item.id}`}
 															disabled={isBusy}
 															onClick={() => openEditDialog(item)}
 														>
@@ -320,7 +462,7 @@ export function ScheduledSection({
 															type="button"
 															variant="ghost"
 															size="icon-xs"
-															aria-label={`Delete scheduled ${item.payeeName ?? item.id}`}
+															aria-label={`Delete scheduled ${scheduleName ?? item.id}`}
 															disabled={isBusy}
 															onClick={() => handleDelete(item.id)}
 														>
@@ -341,10 +483,12 @@ export function ScheduledSection({
 			{!readOnly && (
 				<ScheduledFormDialog
 					budgetId={budgetId}
+					budgetMode={budgetMode}
 					accounts={accounts}
 					groups={groups}
 					tags={tags}
 					currency={currency}
+					timezone={timezone}
 					defaultAccountId={accountId}
 					schedule={editingSchedule}
 					open={dialogOpen}
@@ -357,10 +501,12 @@ export function ScheduledSection({
 
 interface ScheduledFormDialogProps {
 	budgetId: string;
+	budgetMode: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags: TagSummary[];
 	currency: string;
+	timezone: string;
 	defaultAccountId?: string;
 	schedule: ScheduledTransactionDto | null;
 	open: boolean;
@@ -369,10 +515,12 @@ interface ScheduledFormDialogProps {
 
 function ScheduledFormDialog({
 	budgetId,
+	budgetMode,
 	accounts,
 	groups,
 	tags,
 	currency,
+	timezone,
 	defaultAccountId,
 	schedule,
 	open,
@@ -387,14 +535,20 @@ function ScheduledFormDialog({
 	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 
 	const [selectedAccountId, setSelectedAccountId] = useState("");
+	const [transferAccountId, setTransferAccountId] = useState<string | null>(
+		null,
+	);
 	const [frequency, setFrequency] = useState<ScheduleFrequency>("monthly");
 	const [intervalDays, setIntervalDays] = useState("14");
-	const [nextDate, setNextDate] = useState(getTodayDay);
+	const [nextDate, setNextDate] = useState("");
 	const [endDate, setEndDate] = useState("");
+	const [autoPost, setAutoPost] = useState(true);
+	const [status, setStatus] = useState<ScheduleStatus>("active");
 	const [payeeId, setPayeeId] = useState<string | null>(null);
 	const [categoryId, setCategoryId] = useState<string | null>(null);
 	const [memo, setMemo] = useState("");
 	const [tagIds, setTagIds] = useState<string[]>([]);
+	const [splitLines, setSplitLines] = useState<ScheduledSplitLine[]>([]);
 	const [outflow, setOutflow] = useState("");
 	const [inflow, setInflow] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -411,16 +565,36 @@ function ScheduledFormDialog({
 				(a) => a.id === schedule.accountId,
 			);
 			setSelectedAccountId(scheduleAccOpen ? schedule.accountId : "");
+			setTransferAccountId(schedule.transferAccountId);
 			setFrequency(schedule.frequency);
 			setIntervalDays(
 				schedule.intervalDays ? String(schedule.intervalDays) : "14",
 			);
 			setNextDate(schedule.nextDate);
 			setEndDate(schedule.endDate ?? "");
+			setAutoPost(schedule.autoPost);
+			setStatus(schedule.status);
 			setPayeeId(schedule.payeeId);
 			setCategoryId(schedule.categoryId);
 			setMemo(schedule.memo ?? "");
 			setTagIds(schedule.tags.map((t) => t.id));
+			setSplitLines(
+				schedule.splits.map((split) => ({
+					id: split.id,
+					categoryId: split.categoryId,
+					payeeId: split.payeeId,
+					transferAccountId: split.transferAccountId,
+					memo: split.memo ?? "",
+					outflow:
+						split.amount < 0
+							? formatMinorForInput(-split.amount, currency)
+							: "",
+					inflow:
+						split.amount > 0 ? formatMinorForInput(split.amount, currency) : "",
+					tagIds: split.tags.map(({ id }) => id),
+					selectedTags: split.tags,
+				})),
+			);
 			setOutflow(
 				schedule.amount < 0
 					? formatMinorForInput(Math.abs(schedule.amount), currency)
@@ -437,26 +611,67 @@ function ScheduledFormDialog({
 			setSelectedAccountId(
 				defaultAccOpen ? defaultAccountId : (openAccounts[0]?.id ?? ""),
 			);
+			setTransferAccountId(null);
 			setFrequency("monthly");
 			setIntervalDays("14");
-			setNextDate(getTodayDay());
+			setNextDate(getTodayInTimezone(timezone));
 			setEndDate("");
+			setAutoPost(true);
+			setStatus("active");
 			setPayeeId(null);
 			setCategoryId(null);
 			setMemo("");
 			setTagIds([]);
+			setSplitLines([]);
 			setOutflow("");
 			setInflow("");
 		}
-	}, [open, schedule, defaultAccountId, openAccounts, currency]);
+	}, [open, schedule, defaultAccountId, openAccounts, currency, timezone]);
+
+	const selectedAccount = openAccounts.find((a) => a.id === selectedAccountId);
+	const destination = accounts.find((a) => a.id === transferAccountId);
+	const crossBoundary = Boolean(
+		selectedAccount &&
+			destination &&
+			selectedAccount.onBudget !== destination.onBudget,
+	);
+	const hasSplits = splitLines.length > 0;
+	const canCategorize = !hasSplits && (!transferAccountId || crossBoundary);
+	const categoryRequired =
+		crossBoundary && crossBoundaryTransferRequiresCategory(budgetMode);
+
+	const { valid: validAmount, amount } = evaluateSplitLineAmount(
+		{ outflow, inflow },
+		currency,
+	);
+	const evaluatedSplits = splitLines.map((line) => ({
+		line,
+		...evaluateSplitLineAmount(line, currency),
+	}));
+	const remaining =
+		validAmount && evaluatedSplits.every(({ valid }) => valid)
+			? evaluatedSplits.reduce(
+					(total, split) => total - BigInt(split.amount),
+					BigInt(amount),
+				)
+			: null;
 
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
 		setError(null);
 
-		const selectedAcc = openAccounts.find((a) => a.id === selectedAccountId);
-		if (!selectedAcc) {
+		if (!selectedAccount) {
 			setError("Select an open account.");
+			return;
+		}
+		if (transferAccountId && (!destination || destination.closed)) {
+			setError("Select an open transfer account.");
+			return;
+		}
+		if (categoryRequired && !categoryId) {
+			setError(
+				`Select a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`,
+			);
 			return;
 		}
 		if (!nextDate) {
@@ -474,39 +689,120 @@ function ScheduledFormDialog({
 			parsedInterval = n;
 		}
 
-		let amount = 0;
-		if (outflow.trim()) {
-			const parsed = evaluateMinorExpression(outflow, currency);
-			if (parsed === null) {
-				setError("Enter a valid outflow amount.");
+		if (!validAmount) {
+			setError(
+				outflow.trim()
+					? "Enter a valid outflow amount."
+					: "Enter a valid inflow amount.",
+			);
+			return;
+		}
+		if (hasSplits && remaining !== 0n) {
+			setError("Split amounts must sum to the scheduled amount.");
+			return;
+		}
+		for (const [index, line] of splitLines.entries()) {
+			if (!line.transferAccountId) continue;
+			const splitDestination = accounts.find(
+				(a) => a.id === line.transferAccountId,
+			);
+			if (
+				!splitDestination ||
+				splitDestination.closed ||
+				splitDestination.id === selectedAccountId
+			) {
+				setError(
+					`Select a different open transfer account for split ${index + 1}.`,
+				);
 				return;
 			}
-			amount = -Math.abs(parsed);
-		} else if (inflow.trim()) {
-			const parsed = evaluateMinorExpression(inflow, currency);
-			if (parsed === null) {
-				setError("Enter a valid inflow amount.");
+			if (
+				!line.categoryId &&
+				splitTransferRequiresCategory(
+					budgetMode,
+					selectedAccount,
+					splitDestination,
+				)
+			) {
+				setError(
+					`Select a category for split ${index + 1} in ${BUDGET_MODE_LABELS[budgetMode]}.`,
+				);
 				return;
 			}
-			amount = Math.abs(parsed);
 		}
 
 		const payload = {
 			accountId: selectedAccountId,
+			transferAccountId,
 			frequency,
 			intervalDays: parsedInterval,
 			nextDate,
 			endDate: endDate || null,
+			autoPost,
+			status,
 			amount,
-			payeeId,
-			categoryId,
+			payeeId: transferAccountId ? null : payeeId,
+			categoryId: canCategorize ? categoryId : null,
 			memo: memo.trim() || null,
 			tagIds,
+			splits: evaluatedSplits.map(({ line, amount }) => ({
+				amount,
+				categoryId: line.categoryId,
+				payeeId: line.payeeId,
+				transferAccountId: line.transferAccountId,
+				memo: line.memo.trim() || null,
+				tagIds: line.tagIds,
+			})),
 		};
 
 		if (schedule) {
+			const originalInterval =
+				schedule.frequency === "custom_days" ? schedule.intervalDays : null;
+			const originalSplits = schedule.splits.map((split) => ({
+				amount: split.amount,
+				categoryId: split.categoryId,
+				payeeId: split.payeeId,
+				transferAccountId: split.transferAccountId,
+				memo: split.memo?.trim() || null,
+				tagIds: split.tags.map(({ id }) => id),
+			}));
+			const patch: UpdateScheduledInput = {
+				...(payload.accountId !== schedule.accountId && {
+					accountId: payload.accountId,
+				}),
+				...(payload.transferAccountId !== schedule.transferAccountId && {
+					transferAccountId: payload.transferAccountId,
+				}),
+				...(frequency !== schedule.frequency && { frequency }),
+				...(payload.intervalDays !== originalInterval && {
+					intervalDays: payload.intervalDays,
+				}),
+				...(nextDate !== schedule.nextDate && {
+					nextDate,
+					expectedNextDate: schedule.nextDate,
+				}),
+				...(payload.endDate !== schedule.endDate && {
+					endDate: payload.endDate,
+				}),
+				...(autoPost !== schedule.autoPost && { autoPost }),
+				...(status !== schedule.status && { status }),
+				...(amount !== schedule.amount && { amount }),
+				...(payload.payeeId !== schedule.payeeId && {
+					payeeId: payload.payeeId,
+				}),
+				...(payload.categoryId !== schedule.categoryId && {
+					categoryId: payload.categoryId,
+				}),
+				...(payload.memo !== (schedule.memo?.trim() || null) && {
+					memo: payload.memo,
+				}),
+				...(JSON.stringify(tagIds) !==
+					JSON.stringify(schedule.tags.map(({ id }) => id)) && { tagIds }),
+				...(JSON.stringify(payload.splits) !==
+					JSON.stringify(originalSplits) && { splits: payload.splits }),
+			};
 			updateSchedule.mutate(
-				{ scheduleId: schedule.id, ...payload },
+				{ scheduleId: schedule.id, ...patch },
 				{
 					onSuccess: () => onOpenChange(false),
 					onError: (err) =>
@@ -531,19 +827,25 @@ function ScheduledFormDialog({
 	}
 
 	const isPending = createSchedule.isPending || updateSchedule.isPending;
-	const selectedAccountLabel =
-		openAccounts.find((a) => a.id === selectedAccountId)?.name ??
-		"Select account";
+	const selectedAccountLabel = selectedAccount?.name ?? "Select account";
+	const destinationLabel = destination
+		? `${destination.name}${destination.closed ? " (Closed)" : ""}`
+		: "No transfer";
 	const selectedPayeeLabel = payeeId
 		? (payees.find((p) => p.id === payeeId)?.name ?? "None")
 		: "None";
+	const noCategoryLabel = transferAccountId
+		? categoryRequired
+			? "Select a category"
+			: "Uncategorized"
+		: uncategorizedScheduleLabel(budgetMode);
 	const selectedCategoryLabel = categoryId
-		? (findCategoryName(groups, categoryId) ?? "Ready to Assign")
-		: "Ready to Assign";
+		? (findCategoryName(groups, categoryId) ?? noCategoryLabel)
+		: noCategoryLabel;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="sm:max-w-lg">
+			<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>
 						{schedule
@@ -551,7 +853,7 @@ function ScheduledFormDialog({
 							: "Add Scheduled Transaction"}
 					</DialogTitle>
 					<DialogDescription>
-						Schedule recurring bills, subscriptions, or paychecks.
+						Schedule bills, paychecks, or transfers between accounts.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -568,7 +870,9 @@ function ScheduledFormDialog({
 							<Select
 								value={selectedAccountId || NONE_VALUE}
 								onValueChange={(val) => {
-									if (val && val !== NONE_VALUE) setSelectedAccountId(val);
+									if (!val || val === NONE_VALUE) return;
+									setSelectedAccountId(val);
+									if (val === transferAccountId) setTransferAccountId(null);
 								}}
 							>
 								<SelectTrigger
@@ -597,12 +901,14 @@ function ScheduledFormDialog({
 								}}
 							>
 								<SelectTrigger id="sched-frequency" className="w-full">
-									<SelectValue>{FREQUENCY_LABELS[frequency]}</SelectValue>
+									<SelectValue>
+										{SCHEDULE_FREQUENCY_LABELS[frequency]}
+									</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
 									{SCHEDULE_FREQUENCIES.map((freq) => (
 										<SelectItem key={freq} value={freq}>
-											{FREQUENCY_LABELS[freq]}
+											{SCHEDULE_FREQUENCY_LABELS[freq]}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -649,64 +955,146 @@ function ScheduledFormDialog({
 
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div className="space-y-1">
-							<Label htmlFor="sched-payee">Payee</Label>
+							<Label htmlFor="sched-status">Status</Label>
 							<Select
-								value={payeeId ?? NONE_VALUE}
+								value={status}
 								onValueChange={(val) => {
-									const nextPayeeId = !val || val === NONE_VALUE ? null : val;
-									setPayeeId(nextPayeeId);
-									if (nextPayeeId && !categoryId) {
-										const found = payees.find((p) => p.id === nextPayeeId);
-										if (found?.autoCategoryId) {
-											setCategoryId(found.autoCategoryId);
-										}
-									}
+									if (val) setStatus(val as ScheduleStatus);
 								}}
 							>
-								<SelectTrigger id="sched-payee" className="w-full">
-									<SelectValue>{selectedPayeeLabel}</SelectValue>
+								<SelectTrigger id="sched-status" className="w-full">
+									<SelectValue>{SCHEDULE_STATUS_LABELS[status]}</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value={NONE_VALUE}>None</SelectItem>
-									{payees.map((p) => (
-										<SelectItem key={p.id} value={p.id}>
-											{p.name}
+									{SCHEDULE_STATUSES.map((s) => (
+										<SelectItem key={s} value={s}>
+											{SCHEDULE_STATUS_LABELS[s]}
 										</SelectItem>
 									))}
 								</SelectContent>
 							</Select>
 						</div>
 
+						<div className="flex flex-col justify-center gap-1 rounded-md border px-3 py-2">
+							<div className="flex items-center gap-2">
+								<input
+									id="sched-auto-post"
+									type="checkbox"
+									checked={autoPost}
+									onChange={(e) => setAutoPost(e.target.checked)}
+									className="size-4 rounded border-input accent-primary"
+								/>
+								<Label htmlFor="sched-auto-post" className="cursor-pointer">
+									Auto-post on due date
+								</Label>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Turn off for variable bills (like utilities) to keep this
+								schedule as a reminder only.
+							</p>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div className="space-y-1">
-							<Label htmlFor="sched-category">Category</Label>
+							<Label htmlFor="sched-transfer-account">Transfer Account</Label>
 							<Select
-								value={categoryId ?? RTA_VALUE}
+								value={transferAccountId ?? NONE_VALUE}
+								disabled={hasSplits}
 								onValueChange={(val) =>
-									setCategoryId(!val || val === RTA_VALUE ? null : val)
+									setTransferAccountId(!val || val === NONE_VALUE ? null : val)
 								}
 							>
-								<SelectTrigger id="sched-category" className="w-full">
-									<SelectValue>{selectedCategoryLabel}</SelectValue>
+								<SelectTrigger id="sched-transfer-account" className="w-full">
+									<SelectValue>{destinationLabel}</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
-									{groups
-										.filter((g) => !g.isHidden)
-										.map((group) => (
-											<SelectGroup key={group.id}>
-												<SelectLabel>{group.name}</SelectLabel>
-												{group.categories
-													.filter((c) => !c.isHidden || c.id === categoryId)
-													.map((cat) => (
-														<SelectItem key={cat.id} value={cat.id}>
-															{cat.name}
-														</SelectItem>
-													))}
-											</SelectGroup>
+									<SelectItem value={NONE_VALUE}>No transfer</SelectItem>
+									{destination?.closed && (
+										<SelectItem value={destination.id} disabled>
+											{destinationLabel}
+										</SelectItem>
+									)}
+									{openAccounts
+										.filter((a) => a.id !== selectedAccountId)
+										.map((a) => (
+											<SelectItem key={a.id} value={a.id}>
+												{a.name}
+											</SelectItem>
 										))}
 								</SelectContent>
 							</Select>
 						</div>
+						{!transferAccountId && (
+							<div className="space-y-1">
+								<Label htmlFor="sched-payee">Payee</Label>
+								<Select
+									value={payeeId ?? NONE_VALUE}
+									onValueChange={(val) => {
+										const nextPayeeId = !val || val === NONE_VALUE ? null : val;
+										setPayeeId(nextPayeeId);
+										if (nextPayeeId && !categoryId) {
+											const found = payees.find((p) => p.id === nextPayeeId);
+											if (found?.autoCategoryId) {
+												setCategoryId(found.autoCategoryId);
+											}
+										}
+									}}
+								>
+									<SelectTrigger id="sched-payee" className="w-full">
+										<SelectValue>{selectedPayeeLabel}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value={NONE_VALUE}>None</SelectItem>
+										{payees.map((p) => (
+											<SelectItem key={p.id} value={p.id}>
+												{p.name}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
+						{canCategorize && (
+							<div className="space-y-1">
+								<Label htmlFor="sched-category">Category</Label>
+								<Select
+									value={categoryId ?? RTA_VALUE}
+									onValueChange={(val) =>
+										setCategoryId(!val || val === RTA_VALUE ? null : val)
+									}
+								>
+									<SelectTrigger
+										id="sched-category"
+										className="w-full"
+										aria-required={categoryRequired}
+									>
+										<SelectValue>{selectedCategoryLabel}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										{!categoryRequired && (
+											<SelectItem value={RTA_VALUE}>
+												{noCategoryLabel}
+											</SelectItem>
+										)}
+										{groups
+											.filter((g) => !g.isHidden)
+											.map((group) => (
+												<SelectGroup key={group.id}>
+													<SelectLabel>{group.name}</SelectLabel>
+													{group.categories
+														.filter((c) => !c.isHidden || c.id === categoryId)
+														.map((cat) => (
+															<SelectItem key={cat.id} value={cat.id}>
+																{cat.name}
+															</SelectItem>
+														))}
+												</SelectGroup>
+											))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
 					</div>
 
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -765,6 +1153,20 @@ function ScheduledFormDialog({
 						/>
 					</div>
 
+					<ScheduledSplitEditor
+						lines={splitLines}
+						onChange={setSplitLines}
+						accounts={accounts}
+						source={selectedAccount}
+						budgetMode={budgetMode}
+						groups={groups}
+						payees={payees}
+						tags={tags}
+						currency={currency}
+						remaining={remaining}
+						disabled={transferAccountId !== null}
+					/>
+
 					<DialogFooter>
 						<Button
 							type="button"
@@ -773,7 +1175,10 @@ function ScheduledFormDialog({
 						>
 							Cancel
 						</Button>
-						<Button type="submit" disabled={isPending}>
+						<Button
+							type="submit"
+							disabled={isPending || (hasSplits && remaining !== 0n)}
+						>
 							{isPending
 								? "Saving..."
 								: schedule

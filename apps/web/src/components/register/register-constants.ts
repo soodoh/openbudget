@@ -1,26 +1,6 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
-import type { Day, Month, ScheduleFrequency } from "@/lib/contracts/common";
+import type { Day, Month } from "@/lib/contracts/common";
 import type { ImportColumnMap } from "@/lib/contracts/planning";
-
-export const FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
-	once: "Once",
-	daily: "Daily",
-	weekly: "Weekly",
-	biweekly: "Every 2 Weeks",
-	monthly: "Monthly",
-	yearly: "Yearly",
-	custom_days: "Custom Days",
-};
-
-export const SCHEDULE_FREQUENCIES: ReadonlyArray<ScheduleFrequency> = [
-	"once",
-	"daily",
-	"weekly",
-	"biweekly",
-	"monthly",
-	"yearly",
-	"custom_days",
-];
 
 export function getTodayDay(): Day {
 	const now = new Date();

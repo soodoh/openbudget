@@ -8,6 +8,12 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export function crossBoundaryTransferRequiresCategory(
+	mode: BudgetMode,
+): boolean {
+	return mode === "zero_based";
+}
+
 export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Hide from reports",
 	forecast: "Hide from budget & reports",
@@ -157,14 +163,46 @@ export const TAG_FILTER_MODE_LABELS: Record<TagFilterMode, string> = {
 	all: "All",
 	exclude: "Exclude",
 };
-export type ScheduleFrequency =
-	| "once"
-	| "daily"
-	| "weekly"
-	| "biweekly"
-	| "monthly"
-	| "yearly"
-	| "custom_days";
+export const SCHEDULE_FREQUENCIES = [
+	"once",
+	"daily",
+	"weekly",
+	"biweekly",
+	"twice_a_month",
+	"every_4_weeks",
+	"monthly",
+	"every_other_month",
+	"every_3_months",
+	"every_4_months",
+	"twice_a_year",
+	"yearly",
+	"every_other_year",
+	"custom_days",
+] as const;
+export type ScheduleFrequency = (typeof SCHEDULE_FREQUENCIES)[number];
+export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
+	once: "Once",
+	daily: "Daily",
+	weekly: "Weekly",
+	biweekly: "Every 2 Weeks",
+	twice_a_month: "Twice a Month",
+	every_4_weeks: "Every 4 Weeks",
+	monthly: "Monthly",
+	every_other_month: "Every Other Month",
+	every_3_months: "Every 3 Months",
+	every_4_months: "Every 4 Months",
+	twice_a_year: "Twice a Year",
+	yearly: "Yearly",
+	every_other_year: "Every Other Year",
+	custom_days: "Custom Days",
+};
+export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
+export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
+	active: "Active",
+	paused: "Paused",
+	ended: "Ended",
+};
 export type TargetType =
 	| "monthly_funding"
 	| "refill_up_to"
@@ -263,6 +301,22 @@ export function isValidTagFilterMode(value: unknown): value is TagFilterMode {
 	return (
 		typeof value === "string" &&
 		(TAG_FILTER_MODES as readonly string[]).includes(value)
+	);
+}
+
+export function isValidScheduleFrequency(
+	value: unknown,
+): value is ScheduleFrequency {
+	return (
+		typeof value === "string" &&
+		(SCHEDULE_FREQUENCIES as readonly string[]).includes(value)
+	);
+}
+
+export function isValidScheduleStatus(value: unknown): value is ScheduleStatus {
+	return (
+		typeof value === "string" &&
+		(SCHEDULE_STATUSES as readonly string[]).includes(value)
 	);
 }
 

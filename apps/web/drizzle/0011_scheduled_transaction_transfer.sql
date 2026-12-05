@@ -1,0 +1,1 @@
+ALTER TABLE `scheduled_transaction` ADD `transfer_account_id` text REFERENCES financial_account(id) ON DELETE SET NULL;

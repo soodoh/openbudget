@@ -122,15 +122,36 @@ describe("AutoAssignService", () => {
 			])
 			.run();
 		db.insert(schema.scheduledTransaction)
-			.values({
-				id: "upcoming",
-				categoryId: "b",
-				accountId: "checking",
-				amount: -40,
-				frequency: "weekly",
-				nextDate: "2026-03-03",
-				endDate: "2026-03-10",
-			})
+			.values([
+				{
+					id: "upcoming",
+					categoryId: "b",
+					accountId: "checking",
+					amount: -40,
+					frequency: "weekly",
+					nextDate: "2026-03-03",
+					endDate: "2026-03-10",
+					status: "active",
+				},
+				{
+					id: "paused-upcoming",
+					categoryId: "b",
+					accountId: "checking",
+					amount: -500,
+					frequency: "monthly",
+					nextDate: "2026-03-05",
+					status: "paused",
+				},
+				{
+					id: "ended-upcoming",
+					categoryId: "b",
+					accountId: "checking",
+					amount: -600,
+					frequency: "monthly",
+					nextDate: "2026-03-05",
+					status: "ended",
+				},
+			])
 			.run();
 		transact("income", "2026-03-01", 150, null);
 		transact("foreign-income", "2026-03-01", 3000, null, "other-account");

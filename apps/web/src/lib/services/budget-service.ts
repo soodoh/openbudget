@@ -10,6 +10,8 @@ import {
 	importMapping,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionSplit,
+	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	tag,
 	target,
@@ -24,6 +26,7 @@ import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
+	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
 	isValidMonth,
 	isValidTimezone,
@@ -303,7 +306,8 @@ export class BudgetService {
 				.get();
 			if (!source) throw new BudgetServiceError("Forbidden", 403);
 
-			const targetMode: BudgetMode = mode ?? source.mode;
+			const sourceMode = source.mode;
+			const targetMode: BudgetMode = mode ?? sourceMode;
 			const created = insertBudget(tx, userId, {
 				name,
 				currency: source.currency,
@@ -595,6 +599,9 @@ export class BudgetService {
 					.run();
 			}
 
+			const onBudgetBySourceAccountId = new Map(
+				accounts.map(({ account }) => [account.id, account.onBudget]),
+			);
 			const scheduledTransactionIds = new Map<string, string>();
 			const schedules = tx
 				.select({ schedule: scheduledTransaction })
@@ -603,37 +610,131 @@ export class BudgetService {
 					financialAccount,
 					eq(scheduledTransaction.accountId, financialAccount.id),
 				)
-				.where(eq(financialAccount.budgetId, sourceBudgetId))
+				.where(
+					and(
+						eq(financialAccount.budgetId, sourceBudgetId),
+						eq(scheduledTransaction.status, "active"),
+					),
+				)
 				.all();
+			const sourceSplitsBySchedule = new Map<
+				string,
+				(typeof scheduledTransactionSplit.$inferSelect)[]
+			>();
+			const sourceScheduleIds = schedules.map(({ schedule }) => schedule.id);
+			if (sourceScheduleIds.length > 0) {
+				const sourceSplits = tx
+					.select()
+					.from(scheduledTransactionSplit)
+					.where(
+						inArray(
+							scheduledTransactionSplit.scheduledTransactionId,
+							sourceScheduleIds,
+						),
+					)
+					.orderBy(sql`${scheduledTransactionSplit}.rowid`)
+					.all();
+				for (const split of sourceSplits) {
+					const splits = sourceSplitsBySchedule.get(
+						split.scheduledTransactionId,
+					);
+					if (splits) splits.push(split);
+					else
+						sourceSplitsBySchedule.set(split.scheduledTransactionId, [split]);
+				}
+			}
+			const scheduledSplitIds = new Map<string, string>();
+			function needsCategoryAfterConversion(
+				sourceAccountId: string,
+				destinationAccountId: string | null,
+				categoryId: string | null,
+			) {
+				return (
+					destinationAccountId !== null &&
+					categoryId === null &&
+					sourceMode !== targetMode &&
+					crossBoundaryTransferRequiresCategory(targetMode) &&
+					onBudgetBySourceAccountId.get(sourceAccountId) !==
+						onBudgetBySourceAccountId.get(destinationAccountId)
+				);
+			}
 			for (const { schedule } of schedules) {
 				const targetAccountId = accountIds.get(schedule.accountId);
 				if (!targetAccountId) continue;
+				const targetTransferAccountId = schedule.transferAccountId
+					? (accountIds.get(schedule.transferAccountId) ?? null)
+					: null;
+				if (schedule.transferAccountId && !targetTransferAccountId) continue;
+				const sourceSplits = sourceSplitsBySchedule.get(schedule.id) ?? [];
+				if (
+					sourceSplits.some(
+						({ transferAccountId }) =>
+							transferAccountId !== null && !accountIds.has(transferAccountId),
+					)
+				)
+					continue;
 				if (
 					schedule.endDate !== null &&
 					(schedule.endDate < schedule.nextDate || schedule.endDate < startDate)
 				) {
 					continue;
 				}
+				const targetCategoryId = schedule.categoryId
+					? (categoryIds.get(schedule.categoryId) ?? null)
+					: null;
+				const targetSplits = sourceSplits.map((split) => ({
+					id: generateId(),
+					categoryId: split.categoryId
+						? (categoryIds.get(split.categoryId) ?? null)
+						: null,
+					payeeId: split.payeeId ? (payeeIds.get(split.payeeId) ?? null) : null,
+					transferAccountId: split.transferAccountId
+						? (accountIds.get(split.transferAccountId) ?? null)
+						: null,
+					amount: split.amount,
+					memo: split.memo,
+				}));
+				const pauseForCategory =
+					needsCategoryAfterConversion(
+						schedule.accountId,
+						schedule.transferAccountId,
+						targetCategoryId,
+					) ||
+					sourceSplits.some((split, index) =>
+						needsCategoryAfterConversion(
+							schedule.accountId,
+							split.transferAccountId,
+							targetSplits[index].categoryId,
+						),
+					);
 				const targetScheduleId = generateId();
 				scheduledTransactionIds.set(schedule.id, targetScheduleId);
 				tx.insert(scheduledTransaction)
 					.values({
 						id: targetScheduleId,
 						accountId: targetAccountId,
+						transferAccountId: targetTransferAccountId,
 						frequency: schedule.frequency,
 						intervalDays: schedule.intervalDays,
 						nextDate: schedule.nextDate,
 						endDate: schedule.endDate,
+						anchorDay: schedule.anchorDay,
+						autoPost: schedule.autoPost,
+						status: pauseForCategory ? "paused" : "active",
 						amount: schedule.amount,
 						payeeId: schedule.payeeId
 							? (payeeIds.get(schedule.payeeId) ?? null)
 							: null,
-						categoryId: schedule.categoryId
-							? (categoryIds.get(schedule.categoryId) ?? null)
-							: null,
+						categoryId: targetCategoryId,
 						memo: schedule.memo,
 					})
 					.run();
+				for (const [index, split] of targetSplits.entries()) {
+					scheduledSplitIds.set(sourceSplits[index].id, split.id);
+					tx.insert(scheduledTransactionSplit)
+						.values({ ...split, scheduledTransactionId: targetScheduleId })
+						.run();
+				}
 			}
 
 			const clonedSourceScheduleIds = [...scheduledTransactionIds.keys()];
@@ -667,6 +768,25 @@ export class BudgetService {
 				if (targetScheduleTags.length > 0) {
 					tx.insert(scheduledTransactionTag).values(targetScheduleTags).run();
 				}
+			}
+
+			if (scheduledSplitIds.size > 0 && tagIds.size > 0) {
+				const targetSplitTags = tx
+					.select()
+					.from(scheduledTransactionSplitTag)
+					.where(
+						inArray(scheduledTransactionSplitTag.splitId, [
+							...scheduledSplitIds.keys(),
+						]),
+					)
+					.all()
+					.flatMap((row) => {
+						const splitId = scheduledSplitIds.get(row.splitId);
+						const tagId = tagIds.get(row.tagId);
+						return splitId && tagId ? [{ splitId, tagId }] : [];
+					});
+				if (targetSplitTags.length > 0)
+					tx.insert(scheduledTransactionSplitTag).values(targetSplitTags).run();
 			}
 
 			const mappings = tx

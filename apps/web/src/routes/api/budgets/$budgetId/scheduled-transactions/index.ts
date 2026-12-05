@@ -1,11 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
-import type { CreateScheduledInput } from "../../../../../lib/contracts/planning";
-import { ledgerResponse } from "../../../../../lib/services/payee-service";
+import { createScheduledInput } from "../../../../../lib/contracts/planning";
+import { BudgetLoadService } from "../../../../../lib/services/budget-load-service";
+import {
+	ledgerInput,
+	ledgerResponse,
+	readLedgerJson,
+} from "../../../../../lib/services/payee-service";
 import { ScheduledTransactionService } from "../../../../../lib/services/scheduled-transaction-service";
 
 const service = new ScheduledTransactionService(db);
+const loadService = new BudgetLoadService(db);
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/scheduled-transactions/",
@@ -15,7 +21,7 @@ export const Route = createFileRoute(
 			GET: ({ request, params }) =>
 				ledgerResponse(async () => {
 					await requireBudgetAccess(request, params.budgetId, "viewer");
-					return service.list(params.budgetId);
+					return loadService.loadSchedules(params.budgetId);
 				}),
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {
@@ -24,9 +30,10 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					const body = (await request
-						.json()
-						.catch(() => null)) as CreateScheduledInput;
+					const body = ledgerInput(
+						createScheduledInput,
+						await readLedgerJson(request),
+					);
 					return service.create(params.budgetId, body, access.budgetRole);
 				}, 201),
 		},

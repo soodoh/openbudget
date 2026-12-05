@@ -3,9 +3,13 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
+import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { PayeeService } from "@/lib/services/payee-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TagService } from "@/lib/services/tag-service";
 import { createTestDb } from "../test-utils";
 
 describe("BudgetService", () => {
@@ -579,6 +583,9 @@ describe("BudgetService", () => {
 					frequency: "monthly",
 					nextDate: "2026-05-01",
 					endDate: "2026-12-01",
+					anchorDay: 31,
+					autoPost: true,
+					status: "active",
 					amount: -180000,
 					payeeId: "zb-landlord",
 					categoryId: "zb-rent",
@@ -591,10 +598,39 @@ describe("BudgetService", () => {
 					intervalDays: 14,
 					nextDate: "2026-04-15",
 					endDate: null,
+					anchorDay: 15,
+					autoPost: false,
+					status: "active",
 					amount: -2500,
 					payeeId: "zb-coffee",
 					categoryId: null,
 					memo: "Beans",
+				},
+				{
+					id: "zb-sched-paused",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: null,
+					autoPost: true,
+					status: "paused",
+					amount: -4000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Paused schedule",
+				},
+				{
+					id: "zb-sched-status-ended",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: null,
+					autoPost: true,
+					status: "ended",
+					amount: -3000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Explicitly ended schedule",
 				},
 				{
 					id: "zb-sched-ended",
@@ -731,6 +767,9 @@ describe("BudgetService", () => {
 					frequency: "monthly",
 					nextDate: "2026-05-01",
 					endDate: "2026-12-01",
+					anchorDay: 31,
+					autoPost: true,
+					status: "active",
 					amount: -180000,
 					payeeId: payeesByName.Landlord.id,
 					categoryId: rent.id,
@@ -742,6 +781,9 @@ describe("BudgetService", () => {
 					intervalDays: 14,
 					nextDate: "2026-04-15",
 					endDate: null,
+					anchorDay: 15,
+					autoPost: false,
+					status: "active",
 					amount: -2500,
 					payeeId: payeesByName["Coffee Shop"].id,
 					categoryId: null,
@@ -800,7 +842,7 @@ describe("BudgetService", () => {
 				)
 				.where(eq(schema.financialAccount.budgetId, original.id))
 				.all(),
-		).toHaveLength(4);
+		).toHaveLength(6);
 	});
 
 	it("zero_based → zero_based freshStart drops closed credit card payment categories and targets and omits empty cc_payment groups", () => {
@@ -2404,6 +2446,243 @@ describe("BudgetService", () => {
 				.all(),
 		).toHaveLength(2);
 	});
+
+	it.each(["forecast", "zero_based"] as const)(
+		"Fresh Start into %s remaps Active transfer schedules with open accounts",
+		(mode) => {
+			const original = service.create(userId, {
+				name: "Investments",
+				mode: "forecast",
+			});
+			const accounts = new AccountService(db);
+			const source = accounts.create(original.id, {
+				name: "Checking",
+				type: "checking",
+			});
+			const destination = accounts.create(original.id, {
+				name: "Brokerage",
+				type: "other_asset",
+			});
+			const closed = accounts.create(original.id, {
+				name: "Old brokerage",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const group = categories.createGroup(original.id, { name: "Saving" });
+			const category = categories.createCategory(original.id, group.id, {
+				name: "Investing",
+			});
+			const tag = new TagService(db).create(original.id, {
+				name: "Sweep",
+				color: "teal",
+			});
+			const scheduled = new ScheduledTransactionService(db);
+			const draft = {
+				accountId: source.id,
+				transferAccountId: destination.id,
+				frequency: "monthly",
+				nextDate: "2026-04-07",
+				amount: -500,
+			} as const;
+			const valid = scheduled.create(original.id, {
+				...draft,
+				categoryId: category.id,
+				memo: "Categorized",
+				tagIds: [tag.id],
+			});
+			const uncategorized = scheduled.create(original.id, {
+				...draft,
+				memo: "Uncategorized",
+			});
+			const toClosed = scheduled.create(original.id, {
+				...draft,
+				memo: "To closed account",
+				transferAccountId: closed.id,
+			});
+			const paused = scheduled.create(original.id, {
+				...draft,
+				memo: "Paused",
+				status: "paused",
+			});
+			accounts.update(original.id, closed.id, { closed: true });
+
+			const clone = service.freshStart(userId, original.id, {
+				name: "New Investments",
+				month: "2026-04",
+				mode,
+			});
+			const clonedAccounts = accounts.list(clone.id);
+			const clonedSource = clonedAccounts.find(
+				({ name }) => name === source.name,
+			)?.id;
+			const clonedDestination = clonedAccounts.find(
+				({ name }) => name === destination.name,
+			)?.id;
+			expect(clonedSource).not.toBe(source.id);
+			expect(clonedDestination).not.toBe(destination.id);
+			const clones = scheduled.list(clone.id);
+			expect(clones).toHaveLength(2);
+			expect(clones).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						memo: "Categorized",
+						accountId: clonedSource,
+						transferAccountId: clonedDestination,
+						transferAccountName: "Brokerage",
+						status: "active",
+						categoryName: "Investing",
+						tags: [expect.objectContaining({ name: "Sweep" })],
+					}),
+					expect.objectContaining({
+						memo: "Uncategorized",
+						accountId: clonedSource,
+						transferAccountId: clonedDestination,
+						categoryId: null,
+						status: mode === "zero_based" ? "paused" : "active",
+					}),
+				]),
+			);
+			const originalSchedules = scheduled.list(original.id);
+			expect(originalSchedules).toHaveLength(4);
+			expect(originalSchedules).toEqual(
+				expect.arrayContaining([valid, uncategorized, toClosed, paused]),
+			);
+		},
+	);
+
+	it.each(["forecast", "zero_based"] as const)(
+		"Fresh Start into %s remaps Active split templates and preserves transfer requirements",
+		(mode) => {
+			const original = service.create(userId, {
+				name: "Paychecks",
+				mode: "forecast",
+			});
+			const accounts = new AccountService(db);
+			const source = accounts.create(original.id, {
+				name: "Checking",
+				type: "checking",
+			});
+			const target = accounts.create(original.id, {
+				name: "Retirement",
+				type: "other_asset",
+			});
+			const closed = accounts.create(original.id, {
+				name: "Old Retirement",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const categoryGroup = categories.createGroup(original.id, {
+				name: "Payroll",
+			});
+			const category = categories.createCategory(
+				original.id,
+				categoryGroup.id,
+				{ name: "Taxes" },
+			);
+			const payees = new PayeeService(db);
+			const payee = payees.create(original.id, { name: "Tax Service" });
+			const tags = new TagService(db);
+			const tag = tags.create(original.id, { name: "Payroll" });
+			const schedules = new ScheduledTransactionService(db);
+			const draft = {
+				accountId: source.id,
+				amount: 5000,
+				frequency: "monthly",
+				nextDate: "2026-04-07",
+			} as const;
+			const active = schedules.create(original.id, {
+				...draft,
+				memo: "Active",
+				splits: [
+					{ amount: 8000, memo: "Gross pay" },
+					{
+						amount: -1000,
+						categoryId: category.id,
+						payeeId: payee.id,
+						tagIds: [tag.id],
+					},
+					{
+						amount: -2000,
+						categoryId: category.id,
+						transferAccountId: target.id,
+						tagIds: [tag.id],
+					},
+				],
+			});
+			schedules.create(original.id, {
+				...draft,
+				memo: "Needs category",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				status: "paused",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				status: "ended",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				memo: "Closed",
+				splits: [{ amount: 5000, transferAccountId: closed.id }],
+			});
+			accounts.update(original.id, closed.id, { closed: true });
+			const fresh = service.freshStart(userId, original.id, {
+				name: "Fresh Paychecks",
+				month: "2026-04",
+				mode,
+			});
+			const clonedDestination = accounts
+				.list(fresh.id)
+				.find(({ name }) => name === target.name)?.id;
+			const clonedCategory = categories
+				.listGroupsWithCategories(fresh.id)
+				.flatMap(({ categories }) => categories)
+				.find(({ name }) => name === category.name)?.id;
+			const clonedPayee = payees
+				.list(fresh.id)
+				.find(({ name }) => name === payee.name)?.id;
+			const clonedTag = tags
+				.list(fresh.id)
+				.find(({ name }) => name === tag.name)?.id;
+			expect([
+				clonedDestination,
+				clonedCategory,
+				clonedPayee,
+				clonedTag,
+			]).toEqual(Array(4).fill(expect.any(String)));
+			const cloned = schedules.list(fresh.id);
+			expect(cloned).toHaveLength(2);
+			expect(cloned.find(({ memo }) => memo === "Active")).toMatchObject({
+				status: "active",
+				splits: [
+					{ amount: 8000, memo: "Gross pay" },
+					{
+						amount: -1000,
+						categoryId: clonedCategory,
+						payeeId: clonedPayee,
+						tags: [{ id: clonedTag }],
+					},
+					{
+						amount: -2000,
+						categoryId: clonedCategory,
+						transferAccountId: clonedDestination,
+						tags: [{ id: clonedTag }],
+					},
+				],
+			});
+			expect(
+				cloned.find(({ memo }) => memo === "Needs category"),
+			).toMatchObject({
+				status: mode === "zero_based" ? "paused" : "active",
+				splits: [{ transferAccountId: clonedDestination, categoryId: null }],
+			});
+			expect(schedules.list(original.id)).toContainEqual(active);
+		},
+	);
 
 	it("Fresh Start carries over open typed Tracking Accounts with their subtypes and notes intact while excluding closed Tracking Accounts", () => {
 		const original = service.create(userId, {

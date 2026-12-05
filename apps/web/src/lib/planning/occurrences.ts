@@ -3,10 +3,12 @@ import {
 	type Day,
 	isValidDay,
 	isValidMonth,
+	isValidTimezone,
 	lastDayOfMonth,
 	type Month,
 	monthFromDay,
 	type ScheduleFrequency,
+	type ScheduleStatus,
 } from "../contracts/common";
 
 const MS_PER_DAY = 86_400_000;
@@ -22,6 +24,8 @@ function dayInterval(
 			return 7;
 		case "biweekly":
 			return 14;
+		case "every_4_weeks":
+			return 28;
 		case "custom_days":
 			return intervalDays != null &&
 				Number.isSafeInteger(intervalDays) &&
@@ -33,6 +37,52 @@ function dayInterval(
 	}
 }
 
+function monthInterval(frequency: ScheduleFrequency): number | null {
+	switch (frequency) {
+		case "monthly":
+			return 1;
+		case "every_other_month":
+			return 2;
+		case "every_3_months":
+			return 3;
+		case "every_4_months":
+			return 4;
+		case "twice_a_year":
+			return 6;
+		case "yearly":
+			return 12;
+		case "every_other_year":
+			return 24;
+		default:
+			return null;
+	}
+}
+
+function resolveAnchorDay(date: Day, anchorDay?: number | null): number {
+	if (
+		anchorDay != null &&
+		Number.isSafeInteger(anchorDay) &&
+		anchorDay >= 1 &&
+		anchorDay <= 31
+	) {
+		return anchorDay;
+	}
+	return Number(date.slice(8));
+}
+
+function clampDayToMonth(month: Month, dayOfMonth: number): Day {
+	const lastDay = lastDayOfMonth(month);
+	const maxDay = Number(lastDay.slice(8));
+	const clamped = Math.min(Math.max(1, dayOfMonth), maxDay);
+	return `${month}-${String(clamped).padStart(2, "0")}`;
+}
+
+function twiceAMonthDays(anchorDay: number): [number, number] {
+	if (anchorDay === 1) return [1, 15];
+	if (anchorDay + 15 <= 31) return [anchorDay, anchorDay + 15];
+	return [anchorDay - 15, anchorDay];
+}
+
 function addDays(day: Day, days: number): Day | null {
 	const date = new Date(Date.parse(day) + days * MS_PER_DAY);
 	if (Number.isNaN(date.getTime())) return null;
@@ -40,29 +90,74 @@ function addDays(day: Day, days: number): Day | null {
 	return isValidDay(nextDay) ? nextDay : null;
 }
 
+function tryAddMonths(month: Month, delta: number): Month | null {
+	try {
+		return addMonths(month, delta);
+	} catch {
+		return null;
+	}
+}
+
+function monthIndex(month: Month): number {
+	return Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
+}
+
+export function getTodayInTimezone(
+	timezone: string = "UTC",
+	now: Date = new Date(),
+): Day {
+	if (!isValidTimezone(timezone)) {
+		throw new RangeError(`Invalid IANA timezone: ${timezone}`);
+	}
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: timezone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(now);
+	const year = parts.find((p) => p.type === "year")?.value;
+	const month = parts.find((p) => p.type === "month")?.value;
+	const day = parts.find((p) => p.type === "day")?.value;
+	const formatted = `${year}-${month}-${day}`;
+	if (!isValidDay(formatted)) {
+		throw new RangeError(
+			`Failed to format calendar day in timezone ${timezone}`,
+		);
+	}
+	return formatted;
+}
+
 export function advanceScheduledDate(
 	date: Day,
 	frequency: ScheduleFrequency,
 	intervalDays?: number | null,
+	anchorDay?: number | null,
 ): Day | null {
 	if (!isValidDay(date)) return null;
+
 	const days = dayInterval(frequency, intervalDays);
 	if (days !== null) return addDays(date, days);
 
+	const resolvedAnchor = resolveAnchorDay(date, anchorDay);
 	const month = monthFromDay(date);
-	if (frequency === "monthly" && month !== "9999-12") {
-		return clampDayOfMonth(date, addMonths(month, 1));
-	}
-	if (frequency === "yearly" && !month.startsWith("9999")) {
-		return clampDayOfMonth(date, addMonths(month, 12));
-	}
-	return null;
-}
 
-function clampDayOfMonth(date: Day, month: Month): Day {
-	const candidate = `${month}-${date.slice(8)}`;
-	const lastDay = lastDayOfMonth(month);
-	return candidate <= lastDay ? candidate : lastDay;
+	if (frequency === "twice_a_month") {
+		const [firstTarget, secondTarget] = twiceAMonthDays(resolvedAnchor);
+		const firstOcc = clampDayToMonth(month, firstTarget);
+		const secondOcc = clampDayToMonth(month, secondTarget);
+		if (date < firstOcc) return firstOcc;
+		if (date < secondOcc) return secondOcc;
+		const nextMonth = tryAddMonths(month, 1);
+		return nextMonth ? clampDayToMonth(nextMonth, firstTarget) : null;
+	}
+
+	const months = monthInterval(frequency);
+	if (months !== null) {
+		const targetMonth = tryAddMonths(month, months);
+		return targetMonth ? clampDayToMonth(targetMonth, resolvedAnchor) : null;
+	}
+
+	return null;
 }
 
 export function expandOccurrencesInMonth(
@@ -71,10 +166,16 @@ export function expandOccurrencesInMonth(
 		intervalDays?: number | null;
 		nextDate: Day;
 		endDate?: Day | null;
+		anchorDay?: number | null;
+		status?: ScheduleStatus;
 	},
 	month: Month,
 ): Day[] {
-	const { frequency, intervalDays, nextDate, endDate } = schedule;
+	const { frequency, intervalDays, nextDate, endDate, anchorDay, status } =
+		schedule;
+	if (status === "paused" || status === "ended") {
+		return [];
+	}
 	if (
 		!isValidMonth(month) ||
 		!isValidDay(nextDate) ||
@@ -88,6 +189,51 @@ export function expandOccurrencesInMonth(
 	const through = endDate != null && endDate < lastDay ? endDate : lastDay;
 	if (through < firstDay || nextDate > through) return [];
 
+	const resolvedAnchor = resolveAnchorDay(nextDate, anchorDay);
+
+	if (frequency === "once") {
+		return nextDate >= firstDay && nextDate <= through ? [nextDate] : [];
+	}
+
+	const months = monthInterval(frequency);
+	if (months !== null) {
+		const startMonth = monthFromDay(nextDate);
+		const delta = monthIndex(month) - monthIndex(startMonth);
+		if (delta < 0 || delta % months !== 0) return [];
+		const occurrence =
+			delta === 0 ? nextDate : clampDayToMonth(month, resolvedAnchor);
+		return occurrence >= firstDay &&
+			occurrence >= nextDate &&
+			occurrence <= through
+			? [occurrence]
+			: [];
+	}
+
+	if (frequency === "twice_a_month") {
+		const [firstTarget, secondTarget] = twiceAMonthDays(resolvedAnchor);
+		const occ1 = clampDayToMonth(month, firstTarget);
+		const occ2 = clampDayToMonth(month, secondTarget);
+		const occurrences: Day[] = [];
+		if (monthFromDay(nextDate) === month) {
+			let current: Day | null = nextDate;
+			while (current !== null && current <= through) {
+				if (current >= firstDay) occurrences.push(current);
+				const next = advanceScheduledDate(
+					current,
+					frequency,
+					intervalDays,
+					resolvedAnchor,
+				);
+				if (next === null || next <= current) break;
+				current = next;
+			}
+			return occurrences;
+		}
+		if (occ1 >= firstDay && occ1 <= through) occurrences.push(occ1);
+		if (occ2 >= firstDay && occ2 <= through) occurrences.push(occ2);
+		return occurrences;
+	}
+
 	let date: Day | null = nextDate;
 	const days = dayInterval(frequency, intervalDays);
 	if (days !== null && date < firstDay) {
@@ -98,7 +244,12 @@ export function expandOccurrencesInMonth(
 	const occurrences: Day[] = [];
 	while (date !== null && date <= through) {
 		if (date >= firstDay) occurrences.push(date);
-		const next = advanceScheduledDate(date, frequency, intervalDays);
+		const next = advanceScheduledDate(
+			date,
+			frequency,
+			intervalDays,
+			resolvedAnchor,
+		);
 		if (next === null || next <= date) break;
 		date = next;
 	}

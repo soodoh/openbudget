@@ -134,6 +134,7 @@ const mockTransactions: TransactionDto[] = [
 		reviewNote: null,
 		isHidden: false,
 		transferTransactionId: null,
+		scheduledTransactionId: null,
 		importId: null,
 		entryKind: "normal",
 		tags: [
@@ -165,6 +166,7 @@ const mockTransactions: TransactionDto[] = [
 		reviewNote: "Confirm split with partner",
 		isHidden: false,
 		transferTransactionId: null,
+		scheduledTransactionId: null,
 		importId: null,
 		entryKind: "normal",
 		tags: [{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false }],
@@ -700,10 +702,15 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				id: "sched-open",
 				accountId: "acc-checking",
 				accountName: "Main Checking",
+				transferAccountId: null,
+				transferAccountName: null,
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -10000,
 				payeeId: null,
 				payeeName: "Rent",
@@ -711,15 +718,21 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryName: "Utilities",
 				memo: null,
 				tags: [],
+				splits: [],
 			},
 			{
 				id: "sched-closed",
 				accountId: "acc-closed",
 				accountName: "Old Closed Card",
+				transferAccountId: null,
+				transferAccountName: null,
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -2500,
 				payeeId: null,
 				payeeName: "Old Gym",
@@ -727,6 +740,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryName: "Utilities",
 				memo: null,
 				tags: [],
+				splits: [],
 			},
 		];
 
@@ -1150,6 +1164,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				{
 					id: "sp-1",
 					transactionId: "tx-split",
+					payeeId: null,
+					transferTransactionId: null,
 					categoryId: "cat-util",
 					categoryName: "Utilities",
 					amount: -3000,
@@ -1161,6 +1177,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				{
 					id: "sp-2",
 					transactionId: "tx-split",
+					payeeId: null,
+					transferTransactionId: null,
 					categoryId: null,
 					categoryName: null,
 					amount: -2000,
@@ -1542,25 +1560,63 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.not.toBeInTheDocument();
 	});
 
-	it("renders Scheduled Transactions strictly read-only for Viewer", async () => {
+	it("waits for budget settings before defaulting a new schedule to the budget’s calendar day", async () => {
+		useBudgetsMock.mockReturnValue({ isLoading: true });
+		const { queryClient, renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		const screen = await renderResult;
+		await expect
+			.element(page.getByRole("button", { name: "Add Scheduled" }))
+			.not.toBeInTheDocument();
+
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...zeroBasedBudget, timezone: "America/New_York" }],
+			isLoading: false,
+		});
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-03-09T03:59:59Z"));
+		try {
+			await screen.rerender(
+				<QueryClientProvider client={queryClient}>
+					<TransactionRegister budgetId="budget-1" accountId="acc-checking" />
+				</QueryClientProvider>,
+			);
+			await page.getByRole("button", { name: "Add Scheduled" }).click();
+			await expect
+				.element(page.getByLabelText("Next Date"))
+				.toHaveValue("2026-03-08");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("renders a scheduled transfer strictly read-only for Viewer", async () => {
 		const mockSchedules: ScheduledTransactionDto[] = [
 			{
-				id: "sched-rent",
+				id: "sched-sweep",
 				accountId: "acc-checking",
 				accountName: "Main Checking",
+				transferAccountId: "acc-savings",
+				transferAccountName: "Savings",
 				frequency: "monthly",
 				intervalDays: null,
 				nextDate: "2026-04-01",
 				endDate: null,
+				anchorDay: 1,
+				autoPost: true,
+				status: "active",
 				amount: -150000,
-				payeeId: "p-landlord",
-				payeeName: "Landlord",
-				categoryId: "cat-util",
-				categoryName: "Utilities",
-				memo: "Monthly rent",
+				payeeId: null,
+				payeeName: null,
+				categoryId: null,
+				categoryName: null,
+				memo: "Monthly sweep",
 				tags: [
 					{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false },
 				],
+				splits: [],
 			},
 		];
 		useBudgetsMock.mockReturnValue({
@@ -1593,9 +1649,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.getByRole("button", { name: /Scheduled Transactions \(1\)/ })
 			.click();
 
-		const row = scheduledSection.getByTestId("scheduled-row-sched-rent");
+		const row = scheduledSection.getByTestId("scheduled-row-sched-sweep");
 		await expect.element(row).toBeVisible();
-		await expect.element(row).toMatchTextContent("Landlord");
+		await expect.element(row).toMatchTextContent("Transfer to Savings");
 		await expect.element(row).toMatchTextContent("Tax");
 		await expect.element(row).toMatchTextContent("-$1,500.00");
 
@@ -1606,10 +1662,10 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.element(row.getByRole("button", { name: "Skip" }))
 			.not.toBeInTheDocument();
 		await expect
-			.element(row.getByRole("button", { name: "Edit scheduled Landlord" }))
+			.element(row.getByRole("button", { name: "Edit scheduled Savings" }))
 			.not.toBeInTheDocument();
 		await expect
-			.element(row.getByRole("button", { name: "Delete scheduled Landlord" }))
+			.element(row.getByRole("button", { name: "Delete scheduled Savings" }))
 			.not.toBeInTheDocument();
 	});
 });

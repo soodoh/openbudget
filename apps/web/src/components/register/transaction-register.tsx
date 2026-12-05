@@ -439,16 +439,19 @@ function TransactionRegisterInner({
 
 	const transactionsSection = (
 		<div className="flex flex-col gap-4">
-			{/* Scheduled Transactions Drawer */}
-			<ScheduledSection
-				budgetId={budgetId}
-				accounts={accounts}
-				groups={groups}
-				tags={tags}
-				currency={currency}
-				accountId={accountId}
-				readOnly={isViewer}
-			/>
+			{currentBudget && (
+				<ScheduledSection
+					budgetId={budgetId}
+					budgetMode={budgetMode}
+					accounts={accounts}
+					groups={groups}
+					tags={tags}
+					currency={currency}
+					timezone={currentBudget.timezone}
+					accountId={accountId}
+					readOnly={isViewer}
+				/>
+			)}
 
 			{/* Search, Filters & Bulk Actions */}
 			<RegisterToolbar

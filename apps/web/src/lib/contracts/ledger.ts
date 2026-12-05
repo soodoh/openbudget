@@ -79,6 +79,7 @@ export interface PayeeSummary {
 export interface TagUsageCounts {
 	transactions: number;
 	splits: number;
+	/** Tag placements on scheduled transactions and their split lines. */
 	scheduledTransactions: number;
 	total: number;
 }
@@ -129,6 +130,8 @@ export interface SplitDraft {
 export interface TransactionSplitDto {
 	id: string;
 	transactionId: string;
+	payeeId: string | null;
+	transferTransactionId: string | null;
 	categoryId: string | null;
 	categoryName: string | null;
 	amount: Minor;
@@ -155,6 +158,7 @@ export interface TransactionDto {
 	reviewNote: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
+	scheduledTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
 	tags: TagReference[];

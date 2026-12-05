@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	tag,
 	transactionSplitTag,
@@ -121,6 +122,25 @@ function getTagUsageCounts(
 		entry.scheduledTransactions = Number(row.count);
 	}
 
+	const scheduleSplitRows = db
+		.select({
+			tagId: scheduledTransactionSplitTag.tagId,
+			count: sql<number>`count(*)`,
+		})
+		.from(scheduledTransactionSplitTag)
+		.innerJoin(tag, eq(tag.id, scheduledTransactionSplitTag.tagId))
+		.where(
+			and(
+				eq(tag.budgetId, budgetId),
+				inArray(scheduledTransactionSplitTag.tagId, distinct),
+			),
+		)
+		.groupBy(scheduledTransactionSplitTag.tagId)
+		.all();
+	for (const row of scheduleSplitRows) {
+		getEntry(row.tagId).scheduledTransactions += Number(row.count);
+	}
+
 	for (const entry of counts.values()) {
 		entry.total =
 			entry.transactions + entry.splits + entry.scheduledTransactions;
@@ -161,6 +181,11 @@ const TAG_ATTACHMENT_TABLES = {
 		table: scheduledTransactionTag,
 		ownerId: scheduledTransactionTag.scheduledTransactionId,
 		tagId: scheduledTransactionTag.tagId,
+	},
+	scheduledTransactionSplit: {
+		table: scheduledTransactionSplitTag,
+		ownerId: scheduledTransactionSplitTag.splitId,
+		tagId: scheduledTransactionSplitTag.tagId,
 	},
 } as const;
 

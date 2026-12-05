@@ -3,28 +3,71 @@ import type { ScheduleFrequency, TargetSpec } from "@/lib/contracts";
 import {
 	advanceScheduledDate,
 	expandOccurrencesInMonth,
+	getTodayInTimezone,
 } from "@/lib/planning/occurrences";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
 
 const advanceCases = [
-	["2026-03-08", "daily", null, "2026-03-09"],
-	["2026-12-29", "weekly", null, "2027-01-05"],
-	["2024-02-18", "biweekly", null, "2024-03-03"],
-	["2026-04-29", "custom_days", 3, "2026-05-02"],
-	["2026-01-31", "monthly", null, "2026-02-28"],
-	["2024-01-31", "monthly", null, "2024-02-29"],
-	["2026-03-31", "monthly", null, "2026-04-30"],
-	["2026-12-31", "monthly", null, "2027-01-31"],
-	["2024-02-29", "yearly", null, "2025-02-28"],
-	["2026-10-31", "yearly", null, "2027-10-31"],
-	["2026-03-01", "once", null, null],
-] satisfies [string, ScheduleFrequency, number | null, string | null][];
+	["2026-03-08", "daily", null, undefined, "2026-03-09"],
+	["2026-11-01", "daily", null, undefined, "2026-11-02"],
+	["2026-12-29", "weekly", null, undefined, "2027-01-05"],
+	["2024-02-18", "biweekly", null, undefined, "2024-03-03"],
+	["2026-01-01", "every_4_weeks", null, undefined, "2026-01-29"],
+	["2026-01-29", "every_4_weeks", null, undefined, "2026-02-26"],
+	["2026-04-29", "custom_days", 3, undefined, "2026-05-02"],
+	["2026-01-01", "twice_a_month", null, 1, "2026-01-15"],
+	["2026-01-15", "twice_a_month", null, 1, "2026-02-01"],
+	["2026-01-05", "twice_a_month", null, 5, "2026-01-20"],
+	["2026-01-20", "twice_a_month", null, 5, "2026-02-05"],
+	["2026-01-15", "twice_a_month", null, 15, "2026-01-30"],
+	["2026-02-15", "twice_a_month", null, 15, "2026-02-28"],
+	["2024-02-15", "twice_a_month", null, 15, "2024-02-29"],
+	["2026-02-28", "twice_a_month", null, 15, "2026-03-15"],
+	["2026-03-15", "twice_a_month", null, 15, "2026-03-30"],
+	["2026-01-31", "twice_a_month", null, 31, "2026-02-16"],
+	["2026-02-16", "twice_a_month", null, 31, "2026-02-28"],
+	["2026-02-28", "twice_a_month", null, 31, "2026-03-16"],
+	["2026-03-16", "twice_a_month", null, 31, "2026-03-31"],
+	["2026-01-31", "monthly", null, 31, "2026-02-28"],
+	["2026-02-28", "monthly", null, 31, "2026-03-31"],
+	["2024-01-31", "monthly", null, 31, "2024-02-29"],
+	["2024-02-29", "monthly", null, 31, "2024-03-31"],
+	["2026-03-31", "monthly", null, 31, "2026-04-30"],
+	["2026-04-30", "monthly", null, 31, "2026-05-31"],
+	["2026-12-31", "monthly", null, 31, "2027-01-31"],
+	["2026-01-31", "every_other_month", null, 31, "2026-03-31"],
+	["2026-07-31", "every_other_month", null, 31, "2026-09-30"],
+	["2026-09-30", "every_other_month", null, 31, "2026-11-30"],
+	["2026-11-30", "every_other_month", null, 31, "2027-01-31"],
+	["2026-01-31", "every_3_months", null, 31, "2026-04-30"],
+	["2026-04-30", "every_3_months", null, 31, "2026-07-31"],
+	["2025-10-31", "every_4_months", null, 31, "2026-02-28"],
+	["2026-02-28", "every_4_months", null, 31, "2026-06-30"],
+	["2026-06-30", "every_4_months", null, 31, "2026-10-31"],
+	["2025-08-31", "twice_a_year", null, 31, "2026-02-28"],
+	["2026-02-28", "twice_a_year", null, 31, "2026-08-31"],
+	["2023-08-31", "twice_a_year", null, 31, "2024-02-29"],
+	["2024-02-29", "yearly", null, 29, "2025-02-28"],
+	["2027-02-28", "yearly", null, 29, "2028-02-29"],
+	["2026-10-31", "yearly", null, 31, "2027-10-31"],
+	["2024-02-29", "every_other_year", null, 29, "2026-02-28"],
+	["2026-02-28", "every_other_year", null, 29, "2028-02-29"],
+	["2026-03-01", "once", null, undefined, null],
+] satisfies [
+	string,
+	ScheduleFrequency,
+	number | null,
+	number | undefined,
+	string | null,
+][];
 
 describe("advanceScheduledDate", () => {
 	it.each(advanceCases)(
-		"advances %s with %s (interval %s) to %s",
-		(date, frequency, interval, next) => {
-			expect(advanceScheduledDate(date, frequency, interval)).toBe(next);
+		"advances %s with %s (interval %s, anchor %s) to %s",
+		(date, frequency, interval, anchorDay, next) => {
+			expect(advanceScheduledDate(date, frequency, interval, anchorDay)).toBe(
+				next,
+			);
 		},
 	);
 
@@ -45,9 +88,21 @@ describe("advanceScheduledDate", () => {
 
 	it("stops on invalid dates and on overflow at the end of the supported calendar", () => {
 		expect(advanceScheduledDate("2026-02-30", "daily")).toBeNull();
-		for (const frequency of ["daily", "monthly", "yearly"] as const) {
+		for (const frequency of [
+			"daily",
+			"every_4_weeks",
+			"twice_a_month",
+			"monthly",
+			"every_other_month",
+			"every_3_months",
+			"every_4_months",
+			"twice_a_year",
+			"yearly",
+			"every_other_year",
+		] as const) {
 			expect(advanceScheduledDate("9999-12-31", frequency)).toBeNull();
 		}
+		expect(advanceScheduledDate("9998-06-15", "every_other_year")).toBeNull();
 	});
 });
 
@@ -82,17 +137,193 @@ describe("expandOccurrencesInMonth", () => {
 		).toEqual(["2026-03-06", "2026-03-16", "2026-03-26"]);
 	});
 
-	it("handles monthly and yearly schedules with the same clamping as advanceScheduledDate", () => {
-		const monthly = { frequency: "monthly", nextDate: "2026-01-31" } as const;
-		const yearly = { frequency: "yearly", nextDate: "2024-02-29" } as const;
+	it("preserves month-end anchor days across short months and leap years without drifting", () => {
+		const monthly = {
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+			anchorDay: 31,
+		} as const;
+		const monthlyClamped = {
+			frequency: "monthly",
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		} as const;
+		const yearly = {
+			frequency: "yearly",
+			nextDate: "2024-02-29",
+			anchorDay: 29,
+		} as const;
 		expect(expandOccurrencesInMonth(monthly, "2026-02")).toEqual([
 			"2026-02-28",
 		]);
 		expect(expandOccurrencesInMonth(monthly, "2026-03")).toEqual([
-			"2026-03-28",
+			"2026-03-31",
 		]);
-		expect(expandOccurrencesInMonth(yearly, "2028-02")).toEqual(["2028-02-28"]);
+		expect(expandOccurrencesInMonth(monthly, "2026-04")).toEqual([
+			"2026-04-30",
+		]);
+		expect(expandOccurrencesInMonth(monthlyClamped, "2026-03")).toEqual([
+			"2026-03-31",
+		]);
+		expect(expandOccurrencesInMonth(yearly, "2025-02")).toEqual(["2025-02-28"]);
+		expect(expandOccurrencesInMonth(yearly, "2028-02")).toEqual(["2028-02-29"]);
 		expect(expandOccurrencesInMonth(yearly, "2028-03")).toEqual([]);
+	});
+
+	it("expands multi-month, multi-year, every_4_weeks, and twice_a_month frequencies accurately", () => {
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_4_weeks", nextDate: "2026-01-01" },
+				"2026-01",
+			),
+		).toEqual(["2026-01-01", "2026-01-29"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_4_weeks", nextDate: "2026-01-01" },
+				"2026-02",
+			),
+		).toEqual(["2026-02-26"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_other_month", nextDate: "2026-01-31" },
+				"2026-02",
+			),
+		).toEqual([]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_other_month", nextDate: "2026-01-31" },
+				"2026-09",
+			),
+		).toEqual(["2026-09-30"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_3_months", nextDate: "2026-01-31" },
+				"2026-04",
+			),
+		).toEqual(["2026-04-30"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_3_months", nextDate: "2026-01-31" },
+				"2026-07",
+			),
+		).toEqual(["2026-07-31"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_4_months", nextDate: "2025-10-31" },
+				"2026-02",
+			),
+		).toEqual(["2026-02-28"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_year", nextDate: "2025-08-31" },
+				"2026-02",
+			),
+		).toEqual(["2026-02-28"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_year", nextDate: "2025-08-31" },
+				"2026-08",
+			),
+		).toEqual(["2026-08-31"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_other_year", nextDate: "2024-02-29" },
+				"2025-02",
+			),
+		).toEqual([]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_other_year", nextDate: "2024-02-29" },
+				"2026-02",
+			),
+		).toEqual(["2026-02-28"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "every_other_year", nextDate: "2024-02-29" },
+				"2028-02",
+			),
+		).toEqual(["2028-02-29"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_month", nextDate: "2026-01-01" },
+				"2026-03",
+			),
+		).toEqual(["2026-03-01", "2026-03-15"]);
+		expect(
+			expandOccurrencesInMonth(
+				{
+					frequency: "twice_a_month",
+					nextDate: "2026-01-15",
+					anchorDay: 15,
+					endDate: "2026-02-20",
+				},
+				"2026-02",
+			),
+		).toEqual(["2026-02-15"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_month", nextDate: "2026-01-15", anchorDay: 15 },
+				"2026-02",
+			),
+		).toEqual(["2026-02-15", "2026-02-28"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_month", nextDate: "2024-01-15", anchorDay: 15 },
+				"2024-02",
+			),
+		).toEqual(["2024-02-15", "2024-02-29"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_month", nextDate: "2026-01-15", anchorDay: 15 },
+				"2026-03",
+			),
+		).toEqual(["2026-03-15", "2026-03-30"]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "twice_a_month", nextDate: "2026-03-15", anchorDay: 1 },
+				"2026-03",
+			),
+		).toEqual(["2026-03-15"]);
+	});
+
+	it("uses the 16th and month end for a twice-a-month schedule anchored on the 16th", () => {
+		const schedule = {
+			frequency: "twice_a_month",
+			nextDate: "2026-01-16",
+			anchorDay: 16,
+		} as const;
+		expect(expandOccurrencesInMonth(schedule, "2026-02")).toEqual([
+			"2026-02-16",
+			"2026-02-28",
+		]);
+		expect(expandOccurrencesInMonth(schedule, "2026-03")).toEqual([
+			"2026-03-16",
+			"2026-03-31",
+		]);
+		expect(advanceScheduledDate("2026-02-28", "twice_a_month", null, 16)).toBe(
+			"2026-03-16",
+		);
+	});
+
+	it("generates zero occurrences for paused and ended schedules", () => {
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "weekly", nextDate: "2026-03-01", status: "paused" },
+				"2026-03",
+			),
+		).toEqual([]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "weekly", nextDate: "2026-03-01", status: "ended" },
+				"2026-03",
+			),
+		).toEqual([]);
+		expect(
+			expandOccurrencesInMonth(
+				{ frequency: "weekly", nextDate: "2026-03-01", status: "active" },
+				"2026-03",
+			),
+		).toHaveLength(5);
 	});
 
 	it("includes a one-time schedule only in its own month", () => {
@@ -151,6 +382,63 @@ describe("expandOccurrencesInMonth", () => {
 				"2026-03",
 			),
 		).toEqual(["2026-03-04"]);
+	});
+});
+
+describe("getTodayInTimezone", () => {
+	it("computes the calendar day strictly in the target IANA timezone across offsets", () => {
+		const instant = new Date("2026-03-15T03:30:00Z");
+		expect(getTodayInTimezone("UTC", instant)).toBe("2026-03-15");
+		expect(getTodayInTimezone("America/New_York", instant)).toBe("2026-03-14");
+		expect(getTodayInTimezone("Pacific/Honolulu", instant)).toBe("2026-03-14");
+		expect(getTodayInTimezone("Asia/Tokyo", instant)).toBe("2026-03-15");
+
+		const lateUtc = new Date("2026-03-15T22:30:00Z");
+		expect(getTodayInTimezone("UTC", lateUtc)).toBe("2026-03-15");
+		expect(getTodayInTimezone("Pacific/Auckland", lateUtc)).toBe("2026-03-16");
+		expect(getTodayInTimezone("America/Los_Angeles", lateUtc)).toBe(
+			"2026-03-15",
+		);
+	});
+
+	it("handles DST spring-forward and fall-back boundaries cleanly", () => {
+		// America/New_York springs forward on 2026-03-08 (UTC-5 -> UTC-4 at 07:00Z)
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-03-08T04:59:59Z")),
+		).toBe("2026-03-07");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-03-08T05:00:00Z")),
+		).toBe("2026-03-08");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-03-08T07:30:00Z")),
+		).toBe("2026-03-08");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-03-09T03:59:59Z")),
+		).toBe("2026-03-08");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-03-09T04:00:00Z")),
+		).toBe("2026-03-09");
+
+		// America/New_York falls back on 2026-11-01 (UTC-4 -> UTC-5 at 06:00Z)
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-11-01T03:59:59Z")),
+		).toBe("2026-10-31");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-11-01T04:00:00Z")),
+		).toBe("2026-11-01");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-11-01T06:30:00Z")),
+		).toBe("2026-11-01");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-11-02T04:59:59Z")),
+		).toBe("2026-11-01");
+		expect(
+			getTodayInTimezone("America/New_York", new Date("2026-11-02T05:00:00Z")),
+		).toBe("2026-11-02");
+	});
+
+	it("rejects invalid timezones", () => {
+		expect(() => getTodayInTimezone("Not/A_Timezone")).toThrow(RangeError);
 	});
 });
 

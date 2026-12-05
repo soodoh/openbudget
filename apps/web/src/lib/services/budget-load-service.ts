@@ -1,0 +1,35 @@
+import type { Month } from "../contracts/common";
+import type { TransactionListFilter } from "../contracts/ledger";
+import { AccountService } from "./account-service";
+import { BudgetGridService } from "./budget-grid-service";
+import type { LedgerDb } from "./payee-service";
+import { ScheduledTransactionService } from "./scheduled-transaction-service";
+import { TransactionService } from "./transaction-service";
+
+export class BudgetLoadService {
+	private readonly schedules: ScheduledTransactionService;
+
+	constructor(private readonly db: LedgerDb) {
+		this.schedules = new ScheduledTransactionService(db);
+	}
+
+	loadGrid(budgetId: string, month: Month) {
+		this.schedules.catchUp(budgetId);
+		return new BudgetGridService(this.db).getGridData(budgetId, month);
+	}
+
+	loadTransactions(budgetId: string, filter: TransactionListFilter) {
+		this.schedules.catchUp(budgetId);
+		return new TransactionService(this.db).list(budgetId, filter);
+	}
+
+	loadSchedules(budgetId: string) {
+		this.schedules.catchUp(budgetId);
+		return this.schedules.list(budgetId);
+	}
+
+	loadAccounts(budgetId: string) {
+		this.schedules.catchUp(budgetId);
+		return new AccountService(this.db).list(budgetId);
+	}
+}
