@@ -1,7 +1,9 @@
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { alias } from "drizzle-orm/sqlite-core";
 import type * as schema from "@/db/schema";
 import {
+	budget,
 	category,
 	categoryGroup,
 	financialAccount,
@@ -9,6 +11,8 @@ import {
 	transactionSplit,
 } from "@/db/schema";
 import {
+	type BudgetMode,
+	type CategoryGroupKind,
 	isValidMonth,
 	lastDayOfMonth,
 	type Month,
@@ -40,6 +44,38 @@ interface EffectiveLineItem {
 	date: string;
 	categoryId: string | null;
 	amount: number;
+	isCrossBoundaryTransfer: boolean;
+}
+
+interface CategoryMeta {
+	name: string;
+	groupKind: CategoryGroupKind;
+}
+
+type LineRole = "income" | "expense" | "excluded";
+
+function classifyReportLine(
+	line: EffectiveLineItem,
+	mode: BudgetMode,
+	categoryById: Map<string, CategoryMeta>,
+): LineRole {
+	// Uncategorized cross-boundary transfers (Budget <-> Tracking) are excluded by default
+	if (line.isCrossBoundaryTransfer && line.categoryId === null) {
+		return "excluded";
+	}
+	if (line.categoryId === null) {
+		if (line.amount > 0) return "income";
+		if (line.amount < 0) return "expense";
+		return "excluded";
+	}
+	const groupKind = categoryById.get(line.categoryId)?.groupKind ?? "expense";
+	if (groupKind === "cc_payment") {
+		return "excluded";
+	}
+	if (groupKind === "income") {
+		return mode === "forecast" ? "income" : "excluded";
+	}
+	return "expense";
 }
 
 export class ReportService {
@@ -67,10 +103,41 @@ export class ReportService {
 		}
 	}
 
+	private loadBudgetContext(budgetId: string): {
+		mode: BudgetMode;
+		categoryById: Map<string, CategoryMeta>;
+	} {
+		const budgetRow = this.db
+			.select({ mode: budget.mode })
+			.from(budget)
+			.where(eq(budget.id, budgetId))
+			.get();
+		const mode: BudgetMode = budgetRow?.mode ?? "zero_based";
+
+		const categories = this.db
+			.select({
+				id: category.id,
+				name: category.name,
+				groupKind: categoryGroup.kind,
+			})
+			.from(category)
+			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+			.where(eq(categoryGroup.budgetId, budgetId))
+			.all();
+
+		const categoryById = new Map<string, CategoryMeta>(
+			categories.map((c) => [c.id, { name: c.name, groupKind: c.groupKind }]),
+		);
+
+		return { mode, categoryById };
+	}
+
 	/**
-	 * Loads effective on-budget, normal, non-transfer line items within
-	 * [startMonth, endMonth], replacing split parent transactions with their
-	 * constituent split lines so amounts are never double-counted.
+	 * Loads effective on-budget, normal line items within [startMonth, endMonth],
+	 * excluding Budget <-> Budget transfers (and orphaned transfer links),
+	 * including Budget <-> Tracking cross-boundary transfers (on-budget leg only),
+	 * and replacing split parent transactions with their constituent split lines
+	 * so amounts are never double-counted.
 	 */
 	private loadOnBudgetNormalLineItems(
 		budgetId: string,
@@ -84,25 +151,42 @@ export class ReportService {
 			eq(financialAccount.budgetId, budgetId),
 			eq(financialAccount.onBudget, true),
 			eq(transaction.entryKind, "normal"),
-			isNull(transaction.transferTransactionId),
 			gte(transaction.date, startDay),
 			lte(transaction.date, endDay),
 		);
 
-		const parentRows = this.db
+		const counterpartTx = alias(transaction, "counterpart_tx");
+		const counterpartAccount = alias(financialAccount, "counterpart_account");
+
+		const rawParents = this.db
 			.select({
 				id: transaction.id,
 				date: transaction.date,
 				categoryId: transaction.categoryId,
 				amount: transaction.amount,
+				transferTransactionId: transaction.transferTransactionId,
+				counterpartOnBudget: counterpartAccount.onBudget,
 			})
 			.from(transaction)
 			.innerJoin(
 				financialAccount,
 				eq(transaction.accountId, financialAccount.id),
 			)
+			.leftJoin(
+				counterpartTx,
+				eq(transaction.transferTransactionId, counterpartTx.id),
+			)
+			.leftJoin(
+				counterpartAccount,
+				eq(counterpartTx.accountId, counterpartAccount.id),
+			)
 			.where(baseConditions)
 			.all();
+
+		const parentRows = rawParents.filter(
+			(tx) =>
+				tx.transferTransactionId === null || tx.counterpartOnBudget === false,
+		);
 
 		if (parentRows.length === 0) {
 			return [];
@@ -124,7 +208,7 @@ export class ReportService {
 				financialAccount,
 				eq(transaction.accountId, financialAccount.id),
 			)
-			.where(baseConditions)
+			.where(and(baseConditions, isNull(transaction.transferTransactionId)))
 			.all();
 
 		const splitParentIds = new Set<string>();
@@ -139,6 +223,7 @@ export class ReportService {
 					date: tx.date,
 					categoryId: tx.categoryId,
 					amount: tx.amount,
+					isCrossBoundaryTransfer: tx.transferTransactionId !== null,
 				});
 			}
 		}
@@ -147,6 +232,7 @@ export class ReportService {
 				date: split.date,
 				categoryId: split.categoryId,
 				amount: split.amount,
+				isCrossBoundaryTransfer: false,
 			});
 		}
 
@@ -160,6 +246,7 @@ export class ReportService {
 	): SpendingBreakdownReport {
 		this.validateMonthRange(startMonth, endMonth);
 
+		const { mode, categoryById } = this.loadBudgetContext(budgetId);
 		const lines = this.loadOnBudgetNormalLineItems(
 			budgetId,
 			startMonth,
@@ -169,8 +256,7 @@ export class ReportService {
 		// Map categoryId (or null for uncategorized) -> net signed sum (negative = net spending)
 		const netByCategory = new Map<string | null, number>();
 		for (const line of lines) {
-			// Uncategorized inflows are income (Ready to Assign), not category refunds
-			if (line.categoryId === null && line.amount > 0) {
+			if (classifyReportLine(line, mode, categoryById) !== "expense") {
 				continue;
 			}
 			netByCategory.set(
@@ -178,14 +264,6 @@ export class ReportService {
 				(netByCategory.get(line.categoryId) ?? 0) + line.amount,
 			);
 		}
-
-		const categories = this.db
-			.select({ id: category.id, name: category.name })
-			.from(category)
-			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-			.where(eq(categoryGroup.budgetId, budgetId))
-			.all();
-		const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
 		const items: SpendingBreakdownItem[] = [];
 		for (const [categoryId, netSigned] of netByCategory.entries()) {
@@ -195,7 +273,7 @@ export class ReportService {
 					categoryId,
 					categoryName:
 						categoryId !== null
-							? (categoryNameById.get(categoryId) ?? null)
+							? (categoryById.get(categoryId)?.name ?? null)
 							: null,
 					amount: netSpending,
 				});
@@ -224,13 +302,14 @@ export class ReportService {
 	): IncomeExpenseReport {
 		this.validateMonthRange(startMonth, endMonth);
 
+		const { mode, categoryById } = this.loadBudgetContext(budgetId);
 		const months = monthRange(startMonth, endMonth);
 		const totalsByMonth = new Map<
 			Month,
-			{ income: number; expenses: number }
+			{ income: number; expenseNet: number }
 		>();
 		for (const m of months) {
-			totalsByMonth.set(m, { income: 0, expenses: 0 });
+			totalsByMonth.set(m, { income: 0, expenseNet: 0 });
 		}
 
 		const lines = this.loadOnBudgetNormalLineItems(
@@ -243,20 +322,23 @@ export class ReportService {
 			const month = monthFromDay(line.date);
 			const bucket = totalsByMonth.get(month);
 			if (!bucket) continue;
-			if (line.amount > 0) {
+			const role = classifyReportLine(line, mode, categoryById);
+			if (role === "income") {
 				bucket.income += line.amount;
-			} else if (line.amount < 0) {
-				bucket.expenses += -line.amount;
+			} else if (role === "expense") {
+				bucket.expenseNet += line.amount;
 			}
 		}
 
 		const rows: IncomeExpenseMonthRow[] = months.map((month) => {
-			const bucket = totalsByMonth.get(month) ?? { income: 0, expenses: 0 };
+			const bucket = totalsByMonth.get(month) ?? { income: 0, expenseNet: 0 };
+			const income = bucket.income;
+			const expenses = bucket.expenseNet === 0 ? 0 : -bucket.expenseNet;
 			return {
 				month,
-				income: bucket.income,
-				expenses: bucket.expenses,
-				net: bucket.income - bucket.expenses,
+				income,
+				expenses,
+				net: income - expenses,
 			};
 		});
 

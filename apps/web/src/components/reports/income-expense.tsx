@@ -22,17 +22,27 @@ export function IncomeExpense({
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 
+	const hasActivity = data.rows.some(
+		(row) => row.income !== 0 || row.expenses !== 0,
+	);
+	if (!hasActivity)
+		return <ReportEmpty>No income or expenses in this date range.</ReportEmpty>;
+
 	const totals = data.rows.reduce(
 		(sum, row) => ({
 			income: sum.income + row.income,
 			expenses: sum.expenses + row.expenses,
 			net: sum.net + row.net,
-			max: Math.max(sum.max, row.income, row.expenses),
+			maxBar: Math.max(
+				sum.maxBar,
+				Math.max(0, row.income),
+				Math.max(0, row.expenses),
+			),
 		}),
-		{ income: 0, expenses: 0, net: 0, max: 0 },
+		{ income: 0, expenses: 0, net: 0, maxBar: 0 },
 	);
-	if (!totals.max)
-		return <ReportEmpty>No income or expenses in this date range.</ReportEmpty>;
+	const barHeight = (value: number) =>
+		totals.maxBar > 0 ? `${(Math.max(0, value) / totals.maxBar) * 100}%` : "0%";
 	const money = (value: number) => formatCurrency(value, currency);
 
 	return (
@@ -73,12 +83,12 @@ export function IncomeExpense({
 									<div className="flex h-36 items-end justify-center gap-1 border-b">
 										<div
 											className="w-1/3 max-w-12 rounded-t-sm bg-primary"
-											style={{ height: `${(row.income / totals.max) * 100}%` }}
+											style={{ height: barHeight(row.income) }}
 										/>
 										<div
 											className="w-1/3 max-w-12 rounded-t-sm bg-chart-3"
 											style={{
-												height: `${(row.expenses / totals.max) * 100}%`,
+												height: barHeight(row.expenses),
 											}}
 										/>
 									</div>

@@ -16,7 +16,7 @@ export type DbExecutor =
 
 export class ServiceError extends Error {
 	constructor(
-		readonly status: 400 | 404 | 409,
+		readonly status: 400 | 404 | 409 | 422,
 		message: string,
 	) {
 		super(message);
@@ -35,15 +35,15 @@ export function ledgerInput<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export function requireBudget(db: DbExecutor, budgetId: string) {
-	if (
-		!db
-			.select({ id: budget.id })
-			.from(budget)
-			.where(eq(budget.id, budgetId))
-			.get()
-	) {
+	const row = db
+		.select({ id: budget.id, mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (!row) {
 		throw new ServiceError(404, "Budget not found");
 	}
+	return row;
 }
 
 export function requireCategories(

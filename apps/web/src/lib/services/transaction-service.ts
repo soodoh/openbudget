@@ -28,6 +28,7 @@ import {
 	type LedgerDb,
 	ledgerInput,
 	PayeeService,
+	requireBudget,
 	requireCategories,
 	ServiceError,
 } from "./payee-service";
@@ -235,6 +236,20 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+const CROSS_BOUNDARY_CATEGORY_REQUIRED =
+	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
+
+function requireCrossBoundaryCategory(
+	db: DbExecutor,
+	budgetId: string,
+	categoryId: string | null,
+) {
+	if (categoryId !== null) return;
+	if (requireBudget(db, budgetId).mode === "zero_based") {
+		throw new ServiceError(422, CROSS_BOUNDARY_CATEGORY_REQUIRED);
+	}
+}
+
 function transferCategoryAccountId(
 	account: { id: string; onBudget: boolean },
 	destination: { id: string; onBudget: boolean },
@@ -293,6 +308,9 @@ function saveEntry(
 	const splitCategories = splits.map((split) => split.categoryId);
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
 	validateSplits(splits, categoryId, Boolean(destination), amount);
+	if (destination && categoryAccountId !== undefined) {
+		requireCrossBoundaryCategory(db, budgetId, categoryId);
+	}
 
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
@@ -359,6 +377,7 @@ function setBulkCategory(
 	);
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
 	const updates = new Map<string | null, string[]>();
+	let hasCrossBoundaryTransfer = false;
 	for (const row of affected) {
 		const other = counterparts.get(row.id);
 		validateSplits(
@@ -373,10 +392,16 @@ function setBulkCategory(
 					accounts[other.accountId],
 				)
 			: row.accountId;
+		if (other && categoryAccountId !== undefined) {
+			hasCrossBoundaryTransfer = true;
+		}
 		const target = categoryAccountId === row.accountId ? categoryId : null;
 		const ids = updates.get(target);
 		if (ids) ids.push(row.id);
 		else updates.set(target, [row.id]);
+	}
+	if (hasCrossBoundaryTransfer) {
+		requireCrossBoundaryCategory(db, budgetId, categoryId);
 	}
 	for (const [target, ids] of updates)
 		db.update(transaction)
