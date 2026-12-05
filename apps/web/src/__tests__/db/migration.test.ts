@@ -355,3 +355,83 @@ describe("0003 original_statement migration", () => {
 		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
 });
+
+describe("0004 tag catalog migration", () => {
+	it("upgrades a populated 0003 database without losing existing rows and creates the tag table", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 3);
+		seedBudget(sqlite);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+		sqlite.run(
+			"INSERT INTO tag (id, budget_id, name) VALUES ('tag1', 'b1', 'Tax')",
+		);
+		expect(
+			sqlite
+				.query(
+					"SELECT id, budget_id, name, color, is_archived, sort_order FROM tag WHERE id = 'tag1'",
+				)
+				.get(),
+		).toEqual({
+			id: "tag1",
+			budget_id: "b1",
+			name: "Tax",
+			color: "slate",
+			is_archived: 0,
+			sort_order: 0,
+		});
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces tag defaults, uniqueness per budget, NOT NULL constraints, and budget cascade delete", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+		sqlite.run(
+			"INSERT INTO budget (id, name, created_by) VALUES ('b2', 'Second Budget', 'u1')",
+		);
+
+		sqlite.run(`
+			INSERT INTO tag (id, budget_id, name, color, is_archived, sort_order) VALUES
+				('t_b1_tax', 'b1', 'Tax', 'purple', 0, 0),
+				('t_b1_arch', 'b1', 'Archived', 'orange', 1, 1),
+				('t_b2_tax', 'b2', 'Tax', 'blue', 0, 0);
+		`);
+
+		expect(() =>
+			sqlite.run(
+				"INSERT INTO tag (id, budget_id, name) VALUES ('dup', 'b1', 'Tax')",
+			),
+		).toThrow("UNIQUE constraint failed: tag.budget_id, tag.name");
+		expect(() =>
+			sqlite.run(
+				"INSERT INTO tag (id, budget_id, name) VALUES ('orphan', 'missing', 'Orphan')",
+			),
+		).toThrow("FOREIGN KEY constraint failed");
+		expect(() =>
+			sqlite.run("UPDATE tag SET color = NULL WHERE id = 't_b1_tax'"),
+		).toThrow("NOT NULL constraint failed: tag.color");
+		expect(() =>
+			sqlite.run("UPDATE tag SET is_archived = NULL WHERE id = 't_b1_tax'"),
+		).toThrow("NOT NULL constraint failed: tag.is_archived");
+		expect(() =>
+			sqlite.run("UPDATE tag SET sort_order = NULL WHERE id = 't_b1_tax'"),
+		).toThrow("NOT NULL constraint failed: tag.sort_order");
+
+		sqlite.run("DELETE FROM budget WHERE id = 'b1'");
+		expect(sqlite.query("SELECT id FROM tag ORDER BY id").all()).toEqual([
+			{ id: "t_b2_tax" },
+		]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});

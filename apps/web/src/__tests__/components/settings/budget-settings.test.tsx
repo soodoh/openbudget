@@ -34,6 +34,7 @@ const owner: BudgetMemberDto = {
 	role: "owner",
 };
 const memberUrl = "/api/budgets/original/members";
+const tagsUrl = "/api/budgets/original/tags";
 
 async function renderSettings() {
 	const client = new QueryClient({
@@ -113,6 +114,8 @@ it("requests a fresh copy without changing the original and opens the new budget
 			if (!init?.method && url === "/api/budgets")
 				return Response.json(budgets);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
 			mutations(url, init?.method, JSON.parse(String(init?.body)));
 			if (
 				url !== "/api/budgets/original/fresh-start" ||
@@ -161,6 +164,8 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 			if (!init?.method && url === "/api/budgets")
 				return Response.json(budgets);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
 			if (
 				url === "/api/budgets/original/fresh-start" &&
 				init?.method === "POST"
@@ -249,6 +254,8 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 			if (!init?.method && url === "/api/budgets")
 				return Response.json(budgets);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
 			if (
 				url === "/api/budgets/original/fresh-start" &&
 				init?.method === "POST"
@@ -332,6 +339,8 @@ it("lets owners add, change and remove members and preserves server feedback", a
 		if (!init?.method && url === "/api/budgets")
 			return Response.json([original]);
 		if (!init?.method && url === memberUrl) return Response.json(members);
+		if (url === tagsUrl && (!init?.method || init.method === "GET"))
+			return Response.json([]);
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 		memberMutations(url, init?.method, body);
 		if (url === memberUrl && init?.method === "POST") {
@@ -431,6 +440,7 @@ it("returns to all budgets when one of two owners removes themselves", async () 
 					: Response.json([owner, coOwner]),
 			);
 		}
+		if (url === tagsUrl) return Promise.resolve(Response.json([]));
 		if (url === `${memberUrl}/${owner.id}` && init?.method === "DELETE") {
 			removed = true;
 			return Promise.resolve(Response.json({ ok: true }));
@@ -463,6 +473,7 @@ it.each(["viewer", "editor"] as const)(
 			vi.fn(async (url: string, init?: RequestInit) => {
 				if (url === "/api/budgets") return Response.json([budget]);
 				if (url === memberUrl) return Response.json([owner]);
+				if (url === tagsUrl) return Response.json([]);
 				if (url === "/api/budgets/original" && init?.method === "PATCH") {
 					const input = JSON.parse(String(init.body));
 					changes(input);
@@ -535,6 +546,7 @@ it("requires the exact budget name before deleting and returns to the dashboard"
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (url === "/api/budgets") return Response.json(budgets);
 			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
 			if (url === "/api/budgets/original" && init?.method === "DELETE") {
 				deleted();
 				budgets = [];
@@ -576,6 +588,7 @@ it("downloads each export format with its server-provided filename", async () =>
 		vi.fn(async (url: string) => {
 			if (url === "/api/budgets") return Response.json([budget]);
 			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
 			if (url.startsWith("/api/budgets/original/exports?format=")) {
 				const format = url.split("=")[1];
 				exports(format);
@@ -626,6 +639,7 @@ it.each([
 			vi.fn(async (url: string) => {
 				if (url === "/api/budgets") return Response.json([budget]);
 				if (url === memberUrl) return Response.json([owner]);
+				if (url === tagsUrl) return Response.json([]);
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -653,6 +667,8 @@ it("lets owners update the budget timezone and reflects the saved value", async 
 			if (!init?.method && url === "/api/budgets")
 				return Response.json([budget]);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
 			if (url === "/api/budgets/original" && init?.method === "PATCH") {
 				const input = JSON.parse(String(init.body));
 				changes(input);

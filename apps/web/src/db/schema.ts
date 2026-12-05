@@ -195,6 +195,33 @@ export const payee = sqliteTable(
 	(table) => [index("payee_budgetId_idx").on(table.budgetId)],
 );
 
+export const tag = sqliteTable(
+	"tag",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		color: text("color").notNull().default("slate"),
+		isArchived: integer("is_archived", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		sortOrder: integer("sort_order").notNull().default(0),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("tag_budgetId_idx").on(table.budgetId),
+		uniqueIndex("tag_budget_name_unique").on(table.budgetId, table.name),
+	],
+);
+
 export const transaction = sqliteTable(
 	"transaction",
 	{

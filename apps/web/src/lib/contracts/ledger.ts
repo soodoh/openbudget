@@ -1,4 +1,11 @@
-import type { AccountType, Day, EntryKind, FlagColor, Minor } from "./common";
+import type {
+	AccountType,
+	Day,
+	EntryKind,
+	FlagColor,
+	Minor,
+	TagColor,
+} from "./common";
 
 export interface AccountSummary {
 	id: string;
@@ -35,6 +42,46 @@ export interface PayeeSummary {
 	budgetId: string;
 	name: string;
 	autoCategoryId: string | null;
+}
+
+export interface TagUsageCounts {
+	transactions: number;
+	splits: number;
+	scheduledTransactions: number;
+	total: number;
+}
+
+export interface TagSummary {
+	id: string;
+	budgetId: string;
+	name: string;
+	color: TagColor;
+	isArchived: boolean;
+	sortOrder: number;
+	usageCount: number;
+	usage: TagUsageCounts;
+}
+
+export interface CreateTagInput {
+	name: string;
+	color?: TagColor;
+}
+
+export interface UpdateTagInput {
+	name?: string;
+	color?: TagColor;
+	isArchived?: boolean;
+	sortOrder?: number;
+}
+
+export interface ReorderTagsInput {
+	orderedIds: string[];
+}
+
+export interface DeleteTagResult {
+	ok: true;
+	deletedTagId: string;
+	removedUsageCount: number;
 }
 
 export interface SplitDraft {
