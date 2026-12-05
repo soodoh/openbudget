@@ -20,10 +20,11 @@ import {
 	Trash2,
 	Upload,
 } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
 	Tooltip,
@@ -32,20 +33,27 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+	ACCOUNT_TYPE_LABELS,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
+	isTrackingAccountType,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
+	AccountSummary,
 	TransactionDto,
 	TransactionListFilter,
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import { formatCurrency } from "@/lib/currency";
-import { ledgerRequest, useAccounts } from "@/lib/hooks/use-accounts";
+import {
+	ledgerRequest,
+	useAccounts,
+	useUpdateAccount,
+} from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 import {
@@ -56,11 +64,7 @@ import { cn } from "@/lib/utils";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ReconcileDialog } from "./reconcile-dialog";
-import {
-	ACCOUNT_TYPE_LABELS,
-	getCurrentMonth,
-	getFlagOption,
-} from "./register-constants";
+import { getCurrentMonth, getFlagOption } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
 import { ScheduledSection } from "./scheduled-section";
 import { TransactionFormRow } from "./transaction-form-row";
@@ -116,7 +120,8 @@ function TransactionRegisterInner({
 		[budgets, budgetId],
 	);
 	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
-	const canEdit = currentBudget ? currentBudget.role !== "viewer" : true;
+	const isViewer = currentBudget?.role === "viewer";
+	const canEdit = !isViewer;
 	const effectiveShowHidden = showHidden || isReconciling || reconcileOpen;
 
 	const { data: accounts = [], isLoading: accountsLoading } =
@@ -426,7 +431,10 @@ function TransactionRegisterInner({
 								</h1>
 								{currentAccount ? (
 									<>
-										<Badge variant="secondary">
+										<Badge
+											variant="secondary"
+											data-testid="account-subtype-badge"
+										>
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
@@ -454,16 +462,17 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										disabled={!canEdit}
-										onClick={() => setEditAccountOpen(true)}
-									>
-										<Settings2 className="size-3.5" />
-										Edit Account
-									</Button>
+									{!isViewer && (
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => setEditAccountOpen(true)}
+										>
+											<Settings2 className="size-3.5" />
+											Edit Account
+										</Button>
+									)}
 									<Button
 										type="button"
 										variant={isReconciling ? "secondary" : "outline"}
@@ -548,6 +557,15 @@ function TransactionRegisterInner({
 							</p>
 						</div>
 					</div>
+
+					{currentAccount && isTrackingAccountType(currentAccount.type) && (
+						<TrackingAccountNotes
+							key={currentAccount.id}
+							budgetId={budgetId}
+							account={currentAccount}
+							readOnly={isViewer}
+						/>
+					)}
 				</div>
 
 				{/* Scheduled Transactions Drawer */}
@@ -1149,12 +1167,14 @@ function TransactionRegisterInner({
 				{/* Modals */}
 				{currentAccount && (
 					<>
-						<EditAccountDialog
-							budgetId={budgetId}
-							account={currentAccount}
-							open={editAccountOpen}
-							onOpenChange={setEditAccountOpen}
-						/>
+						{!isViewer && (
+							<EditAccountDialog
+								budgetId={budgetId}
+								account={currentAccount}
+								open={editAccountOpen}
+								onOpenChange={setEditAccountOpen}
+							/>
+						)}
 						<ReconcileDialog
 							budgetId={budgetId}
 							account={currentAccount}
@@ -1176,5 +1196,102 @@ function TransactionRegisterInner({
 				/>
 			</div>
 		</TooltipProvider>
+	);
+}
+
+function TrackingAccountNotes({
+	budgetId,
+	account,
+	readOnly,
+}: {
+	budgetId: string;
+	account: AccountSummary;
+	readOnly: boolean;
+}) {
+	const savedNotes = account.notes ?? "";
+	const [draft, setDraft] = useState(savedNotes);
+	const [error, setError] = useState<string | null>(null);
+	const updateAccount = useUpdateAccount(budgetId);
+
+	useEffect(() => {
+		setDraft(savedNotes);
+	}, [savedNotes]);
+
+	const nextNotes = draft.trim();
+
+	if (readOnly) {
+		return (
+			<div
+				className="space-y-1 border-t pt-3"
+				data-testid="account-notes-section"
+			>
+				<p className="text-xs font-medium text-muted-foreground">
+					Account Notes
+				</p>
+				<p className="whitespace-pre-wrap text-sm text-muted-foreground">
+					{account.notes ?? "No notes."}
+				</p>
+			</div>
+		);
+	}
+
+	function handleSave(event: React.FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (nextNotes === savedNotes || updateAccount.isPending) return;
+		setError(null);
+		updateAccount.mutate(
+			{
+				accountId: account.id,
+				notes: nextNotes || null,
+			},
+			{
+				onError: (err) =>
+					setError(
+						err instanceof Error ? err.message : "Failed to save account notes",
+					),
+			},
+		);
+	}
+
+	return (
+		<form
+			onSubmit={handleSave}
+			className="space-y-2 border-t pt-3"
+			data-testid="account-notes-section"
+		>
+			<div className="flex items-center justify-between gap-2">
+				<Label
+					htmlFor="tracking-account-notes"
+					className="text-xs font-medium text-muted-foreground"
+				>
+					Account Notes
+				</Label>
+				<Button
+					type="submit"
+					variant="outline"
+					size="xs"
+					disabled={nextNotes === savedNotes || updateAccount.isPending}
+				>
+					{updateAccount.isPending ? "Saving..." : "Save Notes"}
+				</Button>
+			</div>
+			<textarea
+				id="tracking-account-notes"
+				value={draft}
+				onChange={(event) => {
+					setDraft(event.target.value);
+					setError(null);
+				}}
+				disabled={updateAccount.isPending}
+				rows={2}
+				placeholder="Add notes (e.g., property address, VIN, valuation details)"
+				className="w-full resize-y rounded-lg border border-input bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+			/>
+			{error && (
+				<p role="alert" className="text-xs text-destructive">
+					{error}
+				</p>
+			)}
+		</form>
 	);
 }

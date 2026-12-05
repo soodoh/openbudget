@@ -17,10 +17,15 @@ export const Route = createFileRoute("/api/budgets/$budgetId/accounts/")({
 				}),
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					return service.create(
 						params.budgetId,
 						(await readLedgerJson(request)) as CreateAccountInput,
+						access.budgetRole,
 					);
 				}, 201),
 		},

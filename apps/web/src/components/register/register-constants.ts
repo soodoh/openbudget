@@ -1,6 +1,5 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
 import type {
-	AccountType,
 	Day,
 	FlagColor,
 	Month,
@@ -56,14 +55,6 @@ export function getFlagOption(color: FlagColor | null) {
 	if (!color) return null;
 	return FLAG_OPTIONS.find((f) => f.value === color) ?? null;
 }
-
-export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
-	checking: "Checking",
-	savings: "Savings",
-	cash: "Cash",
-	credit_card: "Credit Card",
-	tracking: "Tracking",
-};
 
 export const FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	once: "Once",

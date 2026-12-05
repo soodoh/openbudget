@@ -35,3 +35,48 @@ it("scrolls to and submits Add Account in a short landscape viewport", async () 
 		expect.objectContaining({ method: "POST" }),
 	);
 });
+
+it("allows selecting a typed Tracking Account subtype, locks On-Budget off, and submits Account Notes", async () => {
+	await page.viewport(960, 720);
+	let submittedBody: unknown = null;
+	const createAccount = vi.fn(async (url: string, init?: RequestInit) => {
+		if (url !== accountsUrl || init?.method !== "POST")
+			throw new Error(`Unexpected request ${url}`);
+		submittedBody = JSON.parse(String(init.body));
+		return Response.json({ id: "new-home" }, { status: 201 });
+	});
+	vi.stubGlobal("fetch", createAccount);
+	const client = new QueryClient();
+	await render(
+		<QueryClientProvider client={client}>
+			<AddAccountDialog budgetId="household" currency="USD" />
+		</QueryClientProvider>,
+	);
+	await page.getByRole("button", { name: "Add Account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	await dialog.getByLabelText("Account Name").fill("Primary Home");
+	await dialog.getByRole("combobox", { name: "Account Type" }).click();
+	await page.getByRole("option", { name: "Real Estate" }).click();
+
+	await expect
+		.element(dialog.getByRole("switch", { name: "On-Budget" }))
+		.not.toBeChecked();
+	await expect
+		.element(dialog.getByRole("switch", { name: "On-Budget" }))
+		.toBeDisabled();
+
+	await dialog.getByLabelText("Opening Balance (USD)").fill("450000");
+	await dialog.getByLabelText("Opening Date").fill("2026-04-01");
+	await dialog.getByLabelText("Account Notes").fill("123 Oak St appraisal");
+
+	await dialog.getByRole("button", { name: "Add Account" }).click();
+	await expect.element(dialog).not.toBeInTheDocument();
+	expect(submittedBody).toEqual({
+		name: "Primary Home",
+		type: "real_estate",
+		onBudget: false,
+		notes: "123 Oak St appraisal",
+		openingBalance: 45000000,
+		openingDate: "2026-04-01",
+	});
+});

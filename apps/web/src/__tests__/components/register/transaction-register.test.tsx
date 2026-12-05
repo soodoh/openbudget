@@ -17,6 +17,7 @@ const {
 	bulkMutate,
 	deleteMutate,
 	updateMutate,
+	updateAccountMutate,
 	ledgerRequestMock,
 	useAccountsMock,
 	useBudgetGridMock,
@@ -26,6 +27,7 @@ const {
 	bulkMutate: vi.fn(),
 	deleteMutate: vi.fn(),
 	updateMutate: vi.fn(),
+	updateAccountMutate: vi.fn(),
 	ledgerRequestMock: vi.fn(),
 	useAccountsMock: vi.fn(),
 	useBudgetGridMock: vi.fn(),
@@ -55,6 +57,7 @@ const mockAccounts: AccountSummary[] = [
 		type: "checking",
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 0,
 		workingBalance: 95000,
 		clearedBalance: 100000,
@@ -167,7 +170,7 @@ const mockGridData: GridData = {
 
 vi.mock("@/lib/hooks/use-accounts", () => ({
 	useAccounts: () => useAccountsMock(),
-	useUpdateAccount: () => ({ mutate: vi.fn(), isPending: false }),
+	useUpdateAccount: () => ({ mutate: updateAccountMutate, isPending: false }),
 	useReconcilePreview: () => ({ data: undefined, isLoading: false }),
 	useReconcileAccount: () => ({ mutate: vi.fn(), isPending: false }),
 	ledgerRequest: (...args: unknown[]) => ledgerRequestMock(...args),
@@ -237,6 +240,7 @@ beforeEach(() => {
 	bulkMutate.mockReset();
 	deleteMutate.mockReset();
 	updateMutate.mockReset();
+	updateAccountMutate.mockReset();
 	ledgerRequestMock.mockReset();
 	useAccountsMock.mockReturnValue({ data: mockAccounts, isLoading: false });
 	useBudgetsMock.mockReturnValue({
@@ -479,6 +483,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			type: "credit_card",
 			onBudget: true,
 			closed: true,
+			notes: null,
 			sortOrder: 1,
 			workingBalance: 0,
 			clearedBalance: 0,
@@ -926,5 +931,137 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			expect.any(Object),
 		);
 		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("displays subtype badge and inline editable Account Notes in Tracking Account header for Owner/Editor", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "budget-1",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [trackingAccount],
+			isLoading: false,
+		});
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "editor",
+				},
+			],
+		});
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-home",
+		});
+		await renderResult;
+
+		const header = page.getByTestId("register-header");
+		await expect
+			.element(header.getByTestId("account-subtype-badge"))
+			.toHaveTextContent("Real Estate");
+		await expect
+			.element(header.getByText("Tracking", { exact: true }))
+			.toBeVisible();
+
+		const notesInput = header.getByLabelText("Account Notes");
+		await expect.element(notesInput).toHaveValue("123 Oak St");
+		await expect
+			.element(header.getByRole("button", { name: "Save Notes" }))
+			.toBeDisabled();
+
+		await notesInput.fill("Updated 2026 appraisal");
+		await header.getByRole("button", { name: "Save Notes" }).click();
+		expect(updateAccountMutate).toHaveBeenCalledWith(
+			{ accountId: "acc-home", notes: "Updated 2026 appraisal" },
+			expect.any(Object),
+		);
+
+		updateAccountMutate.mockReset();
+		await notesInput.fill("   ");
+		await header.getByRole("button", { name: "Save Notes" }).click();
+		expect(updateAccountMutate).toHaveBeenCalledWith(
+			{ accountId: "acc-home", notes: null },
+			expect.any(Object),
+		);
+	});
+
+	it("renders Tracking Account header subtype badge and read-only Account Notes for Viewer", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "budget-1",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [trackingAccount],
+			isLoading: false,
+		});
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "viewer",
+				},
+			],
+		});
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-home",
+		});
+		await renderResult;
+
+		const header = page.getByTestId("register-header");
+		await expect
+			.element(header.getByTestId("account-subtype-badge"))
+			.toHaveTextContent("Real Estate");
+		await expect.element(header.getByText("123 Oak St")).toBeVisible();
+		await expect
+			.element(header.getByRole("button", { name: "Edit Account" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(header.getByRole("textbox", { name: "Account Notes" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(header.getByRole("button", { name: "Save Notes" }))
+			.not.toBeInTheDocument();
 	});
 });
