@@ -21,6 +21,8 @@ const original: BudgetSummary = {
 	id: "original",
 	name: "Household",
 	currency: "USD",
+	mode: "zero_based",
+	timezone: "UTC",
 	role: "owner",
 };
 const owner: BudgetMemberDto = {
@@ -99,6 +101,8 @@ it("requests a fresh copy without changing the original and opens the new budget
 		id: "fresh",
 		name: "A Fresh Budget",
 		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
 		role: "owner",
 	};
 	const budgets = [original];
@@ -134,10 +138,183 @@ it("requests a fresh copy without changing the original and opens the new budget
 	expect(mutations).toHaveBeenCalledExactlyOnceWith(
 		"/api/budgets/original/fresh-start",
 		"POST",
-		{ name: fresh.name, month: "2026-06" },
+		{ name: fresh.name, month: "2026-06", mode: "zero_based" },
 	);
 	expect(router.state.location.pathname).toBe("/budgets/fresh");
 	expect(client.getQueryData(["budgets"])).toEqual([original, fresh]);
+});
+
+it("previews same-mode and cross-mode conversions when converting from Zero-Based Mode to Forecast Mode", async () => {
+	const converted: BudgetSummary = {
+		id: "fresh-forecast",
+		name: "Household Forecast",
+		currency: "USD",
+		mode: "forecast",
+		timezone: "UTC",
+		role: "owner",
+	};
+	const budgets = [original];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(converted);
+				return Response.json(converted, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+
+	const zeroBasedRadio = dialog.getByRole("radio", {
+		name: /Zero-Based Mode/,
+	});
+	const forecastRadio = dialog.getByRole("radio", {
+		name: /Forecast Mode/,
+	});
+	await expect.element(zeroBasedRadio).toBeChecked();
+	await expect.element(forecastRadio).not.toBeChecked();
+
+	const preview = dialog.getByRole("region", { name: "Conversion preview" });
+
+	// Same-mode Zero-Based preview
+	await expect
+		.element(preview.getByText(/Credit Card Payment Categories.*Targets/i))
+		.toBeVisible();
+	await expect
+		.element(
+			preview.getByText(/positive cash opening balances feed Ready to Assign/i),
+		)
+		.toBeVisible();
+
+	// Switch to Forecast Mode -> cross-mode preview
+	await forecastRadio.click();
+	await expect.element(forecastRadio).toBeChecked();
+	await expect
+		.element(
+			preview.getByText(/Drops Credit Card Payment Categories.*Targets/i),
+		)
+		.toBeVisible();
+	await expect
+		.element(preview.getByText(/Paycheck, Interest & Dividends, Other Income/i))
+		.toBeVisible();
+	await expect
+		.element(preview.getByText(/stay archived in Household/i))
+		.toBeVisible();
+
+	await dialog.getByLabelText("New Budget Name").fill(converted.name);
+	await dialog.getByLabelText("Start Month").fill("2026-07");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: converted.name,
+		month: "2026-07",
+		mode: "forecast",
+	});
+	expect(router.state.location.pathname).toBe("/budgets/fresh-forecast");
+});
+
+it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conversion to Zero-Based Mode", async () => {
+	const forecastOriginal: BudgetSummary = {
+		...original,
+		mode: "forecast",
+	};
+	const converted: BudgetSummary = {
+		id: "fresh-zb",
+		name: "Household Zero-Based",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		role: "owner",
+	};
+	const budgets = [forecastOriginal];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(converted);
+				return Response.json(converted, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+
+	const zeroBasedRadio = dialog.getByRole("radio", {
+		name: /Zero-Based Mode/,
+	});
+	const forecastRadio = dialog.getByRole("radio", {
+		name: /Forecast Mode/,
+	});
+	await expect.element(forecastRadio).toBeChecked();
+	await expect.element(zeroBasedRadio).not.toBeChecked();
+
+	const preview = dialog.getByRole("region", { name: "Conversion preview" });
+
+	// Same-mode Forecast preview
+	await expect
+		.element(preview.getByText(/Income Category Groups and Categories/i))
+		.toBeVisible();
+
+	// Switch to Zero-Based Mode -> cross-mode preview
+	await zeroBasedRadio.click();
+	await expect.element(zeroBasedRadio).toBeChecked();
+	await expect
+		.element(preview.getByText(/Drops Income Category Groups/i))
+		.toBeVisible();
+	await expect
+		.element(
+			preview.getByText(
+				/Credit Card Payment Categories for open credit card Budget Accounts/i,
+			),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			preview.getByText(
+				/Positive cash opening balances route to Ready to Assign/i,
+			),
+		)
+		.toBeVisible();
+
+	await dialog.getByLabelText("New Budget Name").fill(converted.name);
+	await dialog.getByLabelText("Start Month").fill("2026-08");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: converted.name,
+		month: "2026-08",
+		mode: "zero_based",
+	});
+	expect(router.state.location.pathname).toBe("/budgets/fresh-zb");
 });
 
 it("lets owners add, change and remove members and preserves server feedback", async () => {
@@ -317,7 +494,20 @@ it.each(["viewer", "editor"] as const)(
 			.toBeEnabled();
 		const name = page.getByLabelText("Budget Name");
 		const currency = page.getByRole("combobox", { name: "Currency" });
+		const timezone = page.getByRole("combobox", { name: "Timezone" });
 		const save = page.getByRole("button", { name: "Save Changes" });
+		await expect
+			.element(page.getByText("Zero-Based Mode", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(
+				page.getByRole("link", {
+					name: "Want to switch modes? Use Fresh Start",
+				}),
+			)
+			.not.toBeInTheDocument();
+		await expect.element(timezone).toBeDisabled();
+		await expect.element(timezone).toMatchTextContent(/UTC/);
 		if (role === "viewer") {
 			await expect.element(name).toBeDisabled();
 			await expect.element(currency).toBeDisabled();
@@ -422,4 +612,68 @@ it("downloads each export format with its server-provided filename", async () =>
 	} finally {
 		anchorClick.mockRestore();
 	}
+});
+
+it.each([
+	{ mode: "zero_based" as const, label: "Zero-Based Mode" },
+	{ mode: "forecast" as const, label: "Forecast Mode" },
+])(
+	"displays $label as a read-only badge and directs owners to Fresh Start via the helper link",
+	async ({ mode, label }) => {
+		const budget: BudgetSummary = { ...original, mode };
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets") return Response.json([budget]);
+				if (url === memberUrl) return Response.json([owner]);
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+		await renderSettings();
+		await expect.element(page.getByText("Budget Mode")).toBeVisible();
+		await expect.element(page.getByText(label, { exact: true })).toBeVisible();
+		const helperLink = page.getByRole("link", {
+			name: "Want to switch modes? Use Fresh Start",
+		});
+		await expect.element(helperLink).toBeVisible();
+		await expect.element(helperLink).toHaveAttribute("href", "#fresh-start");
+		expect(document.getElementById("fresh-start")).not.toBeNull();
+		await expect
+			.element(page.getByRole("button", { name: "Fresh Start" }))
+			.toBeVisible();
+	},
+);
+
+it("lets owners update the budget timezone and reflects the saved value", async () => {
+	let budget: BudgetSummary = { ...original, timezone: "UTC" };
+	const changes = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json([budget]);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === "/api/budgets/original" && init?.method === "PATCH") {
+				const input = JSON.parse(String(init.body));
+				changes(input);
+				budget = { ...budget, ...input };
+				return Response.json(budget);
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	await renderSettings();
+	const timezone = page.getByRole("combobox", { name: "Timezone" });
+	await expect.element(timezone).toBeEnabled();
+	await expect.element(timezone).toMatchTextContent(/UTC/);
+	await timezone.click();
+	await page
+		.getByRole("option", { name: "America/New_York", exact: true })
+		.click();
+	await page.getByRole("button", { name: "Save Changes" }).click();
+	await expect.element(page.getByText("Settings saved.")).toBeVisible();
+	await expect.element(timezone).toMatchTextContent(/America\/New_York/);
+	expect(changes).toHaveBeenCalledExactlyOnceWith({
+		timezone: "America/New_York",
+	});
 });

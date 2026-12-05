@@ -17,6 +17,10 @@ export const budget = sqliteTable("budget", {
 	id: text("id").primaryKey(),
 	name: text("name").notNull(),
 	currency: text("currency").notNull().default("USD"),
+	mode: text("mode", { enum: ["zero_based", "forecast"] })
+		.notNull()
+		.default("zero_based"),
+	timezone: text("timezone").notNull().default("UTC"),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -70,6 +74,9 @@ export const categoryGroup = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
+		kind: text("kind", { enum: ["expense", "income", "cc_payment"] })
+			.notNull()
+			.default("expense"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()

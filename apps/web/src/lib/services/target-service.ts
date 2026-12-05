@@ -5,6 +5,9 @@ import { category, categoryGroup, target } from "../../db/schema";
 import { isValidDay, isValidMinor, type TargetType } from "../contracts/common";
 import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
+import { requireZeroBasedMode } from "./budget-mode-guard";
+
+const TARGETS_MODE_ERROR = "Targets are only available in Zero-Based Mode";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 const types: TargetType[] = [
@@ -41,6 +44,7 @@ export class TargetService {
 		categoryId: string,
 		input: UpsertTargetInput,
 	): TargetDto {
+		requireZeroBasedMode(this.db, budgetId, { message: TARGETS_MODE_ERROR });
 		this.verifyCategory(budgetId, categoryId);
 		if (
 			!input ||
@@ -70,6 +74,7 @@ export class TargetService {
 	}
 
 	delete(budgetId: string, categoryId: string): void {
+		requireZeroBasedMode(this.db, budgetId, { message: TARGETS_MODE_ERROR });
 		this.verifyCategory(budgetId, categoryId);
 		this.db.delete(target).where(eq(target.categoryId, categoryId)).run();
 	}

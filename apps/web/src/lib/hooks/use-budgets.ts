@@ -4,6 +4,7 @@ import type {
 	BudgetTemplateId,
 	FreshStartInput,
 } from "../contracts/budget";
+import type { BudgetMode } from "../contracts/common";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -52,6 +53,8 @@ export function useCreateBudget() {
 			name: string;
 			currency?: string;
 			template?: BudgetTemplateId;
+			mode?: BudgetMode;
+			timezone?: string;
 		}) => mutateBudget<BudgetDetails>("", "POST", input),
 		onSuccess: () =>
 			queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
@@ -61,8 +64,11 @@ export function useCreateBudget() {
 export function useUpdateBudget(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (input: { name?: string; currency?: string }) =>
-			mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
+		mutationFn: (input: {
+			name?: string;
+			currency?: string;
+			timezone?: string;
+		}) => mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
 		onSuccess: async () => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),

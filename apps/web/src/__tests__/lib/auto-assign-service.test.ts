@@ -386,4 +386,40 @@ describe("AutoAssignService", () => {
 		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
 	});
+
+	it("rejects preview and apply with 422 on Forecast Mode budgets", () => {
+		db.insert(schema.budget)
+			.values({
+				id: "forecast",
+				name: "Forecast",
+				mode: "forecast",
+				createdBy: "u",
+			})
+			.run();
+		db.insert(schema.categoryGroup)
+			.values({
+				id: "forecast-group",
+				budgetId: "forecast",
+				name: "Bills",
+				kind: "expense",
+			})
+			.run();
+		db.insert(schema.category)
+			.values({
+				id: "forecast-cat",
+				groupId: "forecast-group",
+				name: "Rent",
+			})
+			.run();
+
+		expect(() => service.preview("forecast", month, "underfunded")).toThrow(
+			expect.objectContaining({ status: 422 }),
+		);
+		expect(() =>
+			service.apply("forecast", month, [
+				{ categoryId: "forecast-cat", before: 0, after: 1000 },
+			]),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
+	});
 });

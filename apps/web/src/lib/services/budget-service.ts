@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
@@ -7,21 +7,73 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	importMapping,
+	payee,
+	scheduledTransaction,
 	target,
 	transaction,
 } from "../../db/schema";
-import { BUDGET_TEMPLATES } from "../budget-templates";
+import {
+	DEFAULT_FORECAST_INCOME_GROUP,
+	getBudgetTemplate,
+} from "../budget-templates";
 import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
-import { isValidMonth } from "../contracts/common";
+import {
+	type BudgetMode,
+	type BudgetRole,
+	isValidBudgetMode,
+	isValidMonth,
+	isValidTimezone,
+	type Month,
+} from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
+export type FreshStartTransaction = Parameters<
+	Parameters<Db["transaction"]>[0]
+>[0];
+
+export interface FreshStartHookContext {
+	tx: FreshStartTransaction;
+	sourceBudgetId: string;
+	targetBudgetId: string;
+	sourceMode: BudgetMode;
+	targetMode: BudgetMode;
+	startMonth: Month;
+	accountIds: ReadonlyMap<string, string>;
+	groupIds: ReadonlyMap<string, string>;
+	categoryIds: ReadonlyMap<string, string>;
+	payeeIds: ReadonlyMap<string, string>;
+}
+
+export interface FreshStartExpenseCategoryContext
+	extends FreshStartHookContext {
+	sourceCategoryId: string;
+	targetCategoryId: string;
+	targetGroupId: string;
+	categoryName: string;
+	groupName: string;
+}
+
+export interface FreshStartHooks {
+	onForecastExpenseCategory?: (
+		context: FreshStartExpenseCategoryContext,
+	) => void;
+	afterClone?: (context: FreshStartHookContext) => void;
+}
+
+export interface BudgetServiceOptions {
+	freshStartHooks?: readonly FreshStartHooks[];
+}
+
+const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
+
 export class BudgetServiceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 403,
+		readonly status: 400 | 403 | 422,
 	) {
 		super(message);
 	}
@@ -30,12 +82,23 @@ export class BudgetServiceError extends Error {
 function insertBudget(
 	db: Pick<Db, "insert">,
 	userId: string,
-	name: string,
-	currency: string,
+	input: {
+		name: string;
+		currency: string;
+		mode: BudgetMode;
+		timezone: string;
+	},
 ) {
 	const created = db
 		.insert(budget)
-		.values({ id: generateId(), name, currency, createdBy: userId })
+		.values({
+			id: generateId(),
+			name: input.name,
+			currency: input.currency,
+			mode: input.mode,
+			timezone: input.timezone,
+			createdBy: userId,
+		})
 		.returning()
 		.get();
 	db.insert(budgetMember)
@@ -45,11 +108,24 @@ function insertBudget(
 }
 
 export class BudgetService {
-	constructor(private db: Db) {}
+	private readonly freshStartHooks: readonly FreshStartHooks[];
+
+	constructor(
+		private db: Db,
+		options?: BudgetServiceOptions,
+	) {
+		this.freshStartHooks = options?.freshStartHooks ?? [];
+	}
 
 	create(
 		userId: string,
-		input: { name: string; currency?: string; template?: BudgetTemplateId },
+		input: {
+			name: string;
+			currency?: string;
+			template?: BudgetTemplateId;
+			mode?: BudgetMode;
+			timezone?: string;
+		},
 	): typeof budget.$inferSelect {
 		const currency = input.currency === undefined ? "USD" : input.currency;
 		if (!isSupportedCurrency(currency))
@@ -58,15 +134,29 @@ export class BudgetService {
 		if (template !== "blank" && template !== "standard") {
 			throw new BudgetServiceError("Unknown budget template", 400);
 		}
+		const mode = input.mode === undefined ? "zero_based" : input.mode;
+		if (!isValidBudgetMode(mode)) {
+			throw new BudgetServiceError("Invalid budget mode", 400);
+		}
+		const timezone = input.timezone === undefined ? "UTC" : input.timezone;
+		if (!isValidTimezone(timezone)) {
+			throw new BudgetServiceError("Invalid timezone", 400);
+		}
 		return this.db.transaction((tx) => {
-			const created = insertBudget(tx, userId, input.name, currency);
-			BUDGET_TEMPLATES[template].forEach((group, sortOrder) => {
+			const created = insertBudget(tx, userId, {
+				name: input.name,
+				currency,
+				mode,
+				timezone,
+			});
+			getBudgetTemplate(mode, template).forEach((group, sortOrder) => {
 				const groupId = generateId();
 				tx.insert(categoryGroup)
 					.values({
 						id: groupId,
 						budgetId: created.id,
 						name: group.name,
+						kind: group.kind,
 						sortOrder,
 					})
 					.run();
@@ -95,6 +185,8 @@ export class BudgetService {
 				id: budget.id,
 				name: budget.name,
 				currency: budget.currency,
+				mode: budget.mode,
+				timezone: budget.timezone,
 				createdBy: budget.createdBy,
 				createdAt: budget.createdAt,
 				updatedAt: budget.updatedAt,
@@ -115,15 +207,43 @@ export class BudgetService {
 		return this.db.select().from(budget).where(eq(budget.id, budgetId)).get();
 	}
 
-	update(budgetId: string, input: { name?: string; currency?: string }): void {
+	update(
+		budgetId: string,
+		input: {
+			name?: string;
+			currency?: string;
+			timezone?: unknown;
+			mode?: unknown;
+		},
+		actorRole: BudgetRole = "owner",
+	): void {
+		if (input.mode !== undefined) {
+			throw new BudgetServiceError(
+				"Budget mode cannot be changed after creation. Use Fresh Start to switch modes.",
+				422,
+			);
+		}
+		if (actorRole === "viewer") {
+			throw new BudgetServiceError("Forbidden", 403);
+		}
+		if (input.timezone !== undefined && actorRole !== "owner") {
+			throw new BudgetServiceError(
+				"Only budget owners can change the budget timezone",
+				403,
+			);
+		}
 		if (input.currency !== undefined && !isSupportedCurrency(input.currency)) {
 			throw new BudgetServiceError("Unsupported currency", 400);
 		}
-		this.db
-			.update(budget)
-			.set({ name: input.name, currency: input.currency })
-			.where(eq(budget.id, budgetId))
-			.run();
+		if (input.timezone !== undefined && !isValidTimezone(input.timezone)) {
+			throw new BudgetServiceError("Invalid timezone", 400);
+		}
+		const changes: Partial<typeof budget.$inferInsert> = {};
+		if (input.name !== undefined) changes.name = input.name;
+		if (input.currency !== undefined) changes.currency = input.currency;
+		if (input.timezone !== undefined) changes.timezone = input.timezone;
+		if (Object.keys(changes).length === 0) return;
+		this.db.update(budget).set(changes).where(eq(budget.id, budgetId)).run();
 	}
 
 	delete(budgetId: string): void {
@@ -133,13 +253,21 @@ export class BudgetService {
 	freshStart(
 		userId: string,
 		sourceBudgetId: string,
-		{ name, month }: FreshStartInput,
+		{ name, month, mode }: FreshStartInput,
+		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
 		if (!isValidMonth(month))
 			throw new BudgetServiceError("Invalid start month", 400);
+		if (mode !== undefined && !isValidBudgetMode(mode))
+			throw new BudgetServiceError("Invalid budget mode", 400);
+		const startDate = `${month}-01`;
 		return this.db.transaction((tx) => {
 			const source = tx
-				.select({ currency: budget.currency })
+				.select({
+					currency: budget.currency,
+					mode: budget.mode,
+					timezone: budget.timezone,
+				})
 				.from(budget)
 				.innerJoin(
 					budgetMember,
@@ -153,8 +281,18 @@ export class BudgetService {
 				.get();
 			if (!source) throw new BudgetServiceError("Forbidden", 403);
 
-			const created = insertBudget(tx, userId, name, source.currency);
+			const targetMode: BudgetMode = mode ?? source.mode;
+			const created = insertBudget(tx, userId, {
+				name,
+				currency: source.currency,
+				mode: targetMode,
+				timezone: source.timezone,
+			});
 			const accountIds = new Map<string, string>();
+			const clonedOpenCreditCards: Array<{
+				targetAccountId: string;
+				name: string;
+			}> = [];
 			const accounts = tx
 				.select({
 					account: financialAccount,
@@ -169,10 +307,17 @@ export class BudgetService {
 					),
 				)
 				.groupBy(financialAccount.id)
+				.orderBy(asc(financialAccount.sortOrder), asc(financialAccount.id))
 				.all();
 			for (const { account, balance } of accounts) {
 				const id = generateId();
 				accountIds.set(account.id, id);
+				if (account.type === "credit_card" && account.onBudget) {
+					clonedOpenCreditCards.push({
+						targetAccountId: id,
+						name: account.name,
+					});
+				}
 				tx.insert(financialAccount)
 					.values({
 						id,
@@ -189,7 +334,7 @@ export class BudgetService {
 							id: generateId(),
 							accountId: id,
 							amount: balance,
-							date: `${month}-01`,
+							date: startDate,
 							entryKind: "opening",
 							cleared: true,
 						})
@@ -198,24 +343,16 @@ export class BudgetService {
 			}
 
 			const groupIds = new Map<string, string>();
+			const sourceGroupsById = new Map<
+				string,
+				typeof categoryGroup.$inferSelect
+			>();
 			const groups = tx
 				.select()
 				.from(categoryGroup)
 				.where(eq(categoryGroup.budgetId, sourceBudgetId))
+				.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 				.all();
-			for (const group of groups) {
-				const id = generateId();
-				groupIds.set(group.id, id);
-				tx.insert(categoryGroup)
-					.values({
-						id,
-						budgetId: created.id,
-						name: group.name,
-						sortOrder: group.sortOrder,
-						isHidden: group.isHidden,
-					})
-					.run();
-			}
 
 			const categories = tx
 				.select({ category, target })
@@ -223,11 +360,105 @@ export class BudgetService {
 				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
 				.leftJoin(target, eq(target.categoryId, category.id))
 				.where(eq(categoryGroup.budgetId, sourceBudgetId))
+				.orderBy(asc(category.sortOrder), asc(category.id))
 				.all();
-			for (const { category: cat, target: goal } of categories) {
+
+			const survivingCcPaymentGroupIds = new Set<string>();
+			if (targetMode === "zero_based") {
+				for (const { category: cat } of categories) {
+					if (
+						cat.linkedAccountId !== null &&
+						!accountIds.has(cat.linkedAccountId)
+					) {
+						continue;
+					}
+					survivingCcPaymentGroupIds.add(cat.groupId);
+				}
+			}
+
+			const keptGroups = groups.filter((group) => {
+				if (targetMode === "forecast") {
+					return group.kind !== "cc_payment";
+				}
+				if (group.kind === "income") {
+					return false;
+				}
+				if (group.kind === "cc_payment") {
+					return survivingCcPaymentGroupIds.has(group.id);
+				}
+				return true;
+			});
+
+			const seedDefaultIncomeGroup =
+				source.mode === "zero_based" && targetMode === "forecast";
+			let sortOrderOffset = 0;
+			if (seedDefaultIncomeGroup) {
+				const incomeGroupId = generateId();
+				tx.insert(categoryGroup)
+					.values({
+						id: incomeGroupId,
+						budgetId: created.id,
+						name: DEFAULT_FORECAST_INCOME_GROUP.name,
+						kind: DEFAULT_FORECAST_INCOME_GROUP.kind,
+						sortOrder: 0,
+					})
+					.run();
+				tx.insert(category)
+					.values(
+						DEFAULT_FORECAST_INCOME_GROUP.categories.map(
+							(catName, sortOrder) => ({
+								id: generateId(),
+								groupId: incomeGroupId,
+								name: catName,
+								sortOrder,
+							}),
+						),
+					)
+					.run();
+				if (keptGroups.length > 0) {
+					const minSortOrder = Math.min(...keptGroups.map((g) => g.sortOrder));
+					if (minSortOrder <= 0) {
+						sortOrderOffset = 1 - minSortOrder;
+					}
+				}
+			}
+
+			for (const group of keptGroups) {
 				const id = generateId();
-				// biome-ignore lint/style/noNonNullAssertion: every source group was copied above
-				const groupId = groupIds.get(cat.groupId)!;
+				groupIds.set(group.id, id);
+				sourceGroupsById.set(group.id, group);
+				tx.insert(categoryGroup)
+					.values({
+						id,
+						budgetId: created.id,
+						name: group.name,
+						kind: group.kind,
+						sortOrder: group.sortOrder + sortOrderOffset,
+						isHidden: group.isHidden,
+					})
+					.run();
+			}
+
+			const categoryIds = new Map<string, string>();
+			const clonedForecastExpenseCategories: Array<{
+				sourceCategoryId: string;
+				targetCategoryId: string;
+				targetGroupId: string;
+				categoryName: string;
+				groupName: string;
+			}> = [];
+			for (const { category: cat, target: goal } of categories) {
+				const groupId = groupIds.get(cat.groupId);
+				const sourceGroup = sourceGroupsById.get(cat.groupId);
+				if (!groupId || !sourceGroup) continue;
+				if (
+					cat.linkedAccountId !== null &&
+					(targetMode === "forecast" || !accountIds.has(cat.linkedAccountId))
+				) {
+					continue;
+				}
+				const id = generateId();
+				categoryIds.set(cat.id, id);
 				tx.insert(category)
 					.values({
 						id,
@@ -236,12 +467,13 @@ export class BudgetService {
 						sortOrder: cat.sortOrder,
 						isHidden: cat.isHidden,
 						notes: cat.notes,
-						linkedAccountId: cat.linkedAccountId
-							? (accountIds.get(cat.linkedAccountId) ?? null)
-							: null,
+						linkedAccountId:
+							targetMode === "zero_based" && cat.linkedAccountId !== null
+								? (accountIds.get(cat.linkedAccountId) ?? null)
+								: null,
 					})
 					.run();
-				if (goal) {
+				if (targetMode === "zero_based" && goal) {
 					tx.insert(target)
 						.values({
 							id: generateId(),
@@ -253,7 +485,151 @@ export class BudgetService {
 						})
 						.run();
 				}
+				if (targetMode === "forecast" && sourceGroup.kind === "expense") {
+					clonedForecastExpenseCategories.push({
+						sourceCategoryId: cat.id,
+						targetCategoryId: id,
+						targetGroupId: groupId,
+						categoryName: cat.name,
+						groupName: sourceGroup.name,
+					});
+				}
 			}
+
+			if (
+				source.mode === "forecast" &&
+				targetMode === "zero_based" &&
+				clonedOpenCreditCards.length > 0
+			) {
+				const maxGroupSortOrder =
+					keptGroups.length > 0
+						? Math.max(...keptGroups.map((g) => g.sortOrder + sortOrderOffset))
+						: -1;
+				const ccGroupId = generateId();
+				tx.insert(categoryGroup)
+					.values({
+						id: ccGroupId,
+						budgetId: created.id,
+						name: CREDIT_CARD_PAYMENTS_GROUP,
+						kind: "cc_payment",
+						sortOrder: maxGroupSortOrder + 1,
+					})
+					.run();
+				tx.insert(category)
+					.values(
+						clonedOpenCreditCards.map((card, sortOrder) => ({
+							id: generateId(),
+							groupId: ccGroupId,
+							name: card.name,
+							linkedAccountId: card.targetAccountId,
+							sortOrder,
+						})),
+					)
+					.run();
+			}
+
+			const payeeIds = new Map<string, string>();
+			const payees = tx
+				.select()
+				.from(payee)
+				.where(eq(payee.budgetId, sourceBudgetId))
+				.all();
+			for (const sourcePayee of payees) {
+				const id = generateId();
+				payeeIds.set(sourcePayee.id, id);
+				tx.insert(payee)
+					.values({
+						id,
+						budgetId: created.id,
+						name: sourcePayee.name,
+						autoCategoryId: sourcePayee.autoCategoryId
+							? (categoryIds.get(sourcePayee.autoCategoryId) ?? null)
+							: null,
+					})
+					.run();
+			}
+
+			const schedules = tx
+				.select({ schedule: scheduledTransaction })
+				.from(scheduledTransaction)
+				.innerJoin(
+					financialAccount,
+					eq(scheduledTransaction.accountId, financialAccount.id),
+				)
+				.where(eq(financialAccount.budgetId, sourceBudgetId))
+				.all();
+			for (const { schedule } of schedules) {
+				const targetAccountId = accountIds.get(schedule.accountId);
+				if (!targetAccountId) continue;
+				if (
+					schedule.endDate !== null &&
+					(schedule.endDate < schedule.nextDate || schedule.endDate < startDate)
+				) {
+					continue;
+				}
+				tx.insert(scheduledTransaction)
+					.values({
+						id: generateId(),
+						accountId: targetAccountId,
+						frequency: schedule.frequency,
+						intervalDays: schedule.intervalDays,
+						nextDate: schedule.nextDate,
+						endDate: schedule.endDate,
+						amount: schedule.amount,
+						payeeId: schedule.payeeId
+							? (payeeIds.get(schedule.payeeId) ?? null)
+							: null,
+						categoryId: schedule.categoryId
+							? (categoryIds.get(schedule.categoryId) ?? null)
+							: null,
+						memo: schedule.memo,
+					})
+					.run();
+			}
+
+			const mappings = tx
+				.select()
+				.from(importMapping)
+				.where(eq(importMapping.budgetId, sourceBudgetId))
+				.all();
+			for (const mapping of mappings) {
+				tx.insert(importMapping)
+					.values({
+						id: generateId(),
+						budgetId: created.id,
+						name: mapping.name,
+						fileType: mapping.fileType,
+						columnMap: { ...mapping.columnMap },
+					})
+					.run();
+			}
+
+			const allHooks = hooks
+				? [...this.freshStartHooks, hooks]
+				: this.freshStartHooks;
+			if (allHooks.length > 0) {
+				const hookContext: FreshStartHookContext = {
+					tx,
+					sourceBudgetId,
+					targetBudgetId: created.id,
+					sourceMode: source.mode,
+					targetMode,
+					startMonth: month,
+					accountIds,
+					groupIds,
+					categoryIds,
+					payeeIds,
+				};
+				for (const hook of allHooks) {
+					if (targetMode === "forecast" && hook.onForecastExpenseCategory) {
+						for (const item of clonedForecastExpenseCategories) {
+							hook.onForecastExpenseCategory({ ...hookContext, ...item });
+						}
+					}
+					hook.afterClone?.(hookContext);
+				}
+			}
+
 			return created;
 		});
 	}

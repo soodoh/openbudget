@@ -10,6 +10,11 @@ import {
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
+import {
+	type BudgetMode,
+	type CategoryGroupKind,
+	isValidCategoryGroupKind,
+} from "../contracts/common";
 import { generateId } from "../id";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -18,21 +23,74 @@ type Reader = Pick<Db, "select">;
 export class CategoryServiceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 404,
+		readonly status: 400 | 404 | 422,
 	) {
 		super(message);
 	}
 }
 
 function requireBudget(db: Reader, budgetId: string) {
-	if (
-		!db
-			.select({ id: budget.id })
-			.from(budget)
-			.where(eq(budget.id, budgetId))
-			.get()
-	) {
+	const row = db
+		.select({ id: budget.id, mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (!row) {
 		throw new CategoryServiceError("Budget not found", 404);
+	}
+	return row;
+}
+
+function assertGroupKindAllowedForMode(
+	mode: BudgetMode,
+	kind: CategoryGroupKind,
+): void {
+	if (mode === "zero_based" && kind === "income") {
+		throw new CategoryServiceError(
+			"Income category groups are not allowed in Zero-Based Mode",
+			422,
+		);
+	}
+	if (mode === "forecast" && kind === "cc_payment") {
+		throw new CategoryServiceError(
+			"Credit Card Payment category groups are not allowed in Forecast Mode",
+			422,
+		);
+	}
+}
+
+function assertLinkedAccountAllowed(
+	db: Reader,
+	budgetId: string,
+	mode: BudgetMode,
+	groupKind: CategoryGroupKind,
+	linkedAccountId: string | null | undefined,
+): void {
+	if (linkedAccountId === undefined || linkedAccountId === null) return;
+	if (mode === "forecast") {
+		throw new CategoryServiceError(
+			"Linked Credit Card Payment categories are not allowed in Forecast Mode",
+			422,
+		);
+	}
+	if (groupKind !== "cc_payment") {
+		throw new CategoryServiceError(
+			"Account-linked categories must belong to a Credit Card Payment category group",
+			422,
+		);
+	}
+	const account = db
+		.select({ id: financialAccount.id })
+		.from(financialAccount)
+		.where(
+			and(
+				eq(financialAccount.id, linkedAccountId),
+				eq(financialAccount.budgetId, budgetId),
+			),
+		)
+		.get();
+	if (!account) {
+		throw new CategoryServiceError("Account not found", 404);
 	}
 }
 
@@ -111,10 +169,15 @@ export class CategoryService {
 
 	createGroup(
 		budgetId: string,
-		input: { name: string },
+		input: { name: string; kind?: CategoryGroupKind },
 	): typeof categoryGroup.$inferSelect {
+		const kind = input.kind ?? "expense";
+		if (!isValidCategoryGroupKind(kind)) {
+			throw new CategoryServiceError("Invalid category group kind", 400);
+		}
 		return this.db.transaction((tx) => {
-			requireBudget(tx, budgetId);
+			const { mode } = requireBudget(tx, budgetId);
+			assertGroupKindAllowedForMode(mode, kind);
 			const maxOrder = tx
 				.select({ value: max(categoryGroup.sortOrder) })
 				.from(categoryGroup)
@@ -126,6 +189,7 @@ export class CategoryService {
 					id: generateId(),
 					budgetId,
 					name: input.name,
+					kind,
 					sortOrder: (maxOrder?.value ?? -1) + 1,
 				})
 				.returning()
@@ -136,10 +200,19 @@ export class CategoryService {
 	createCategory(
 		budgetId: string,
 		groupId: string,
-		input: { name: string },
+		input: { name: string; linkedAccountId?: string | null },
 	): typeof category.$inferSelect {
 		return this.db.transaction((tx) => {
-			requireGroup(tx, budgetId, groupId);
+			const { mode } = requireBudget(tx, budgetId);
+			const group = requireGroup(tx, budgetId, groupId);
+			assertGroupKindAllowedForMode(mode, group.kind);
+			assertLinkedAccountAllowed(
+				tx,
+				budgetId,
+				mode,
+				group.kind,
+				input.linkedAccountId,
+			);
 			const maxOrder = tx
 				.select({ value: max(category.sortOrder) })
 				.from(category)
@@ -151,6 +224,7 @@ export class CategoryService {
 					id: generateId(),
 					groupId,
 					name: input.name,
+					linkedAccountId: input.linkedAccountId ?? null,
 					sortOrder: (maxOrder?.value ?? -1) + 1,
 				})
 				.returning()
@@ -175,12 +249,36 @@ export class CategoryService {
 	updateCategory(
 		budgetId: string,
 		categoryId: string,
-		input: { name?: string; notes?: string | null; isHidden?: boolean },
+		input: {
+			name?: string;
+			notes?: string | null;
+			isHidden?: boolean;
+			linkedAccountId?: string | null;
+		},
 	): void {
 		this.db.transaction((tx) => {
-			requireCategoryInBudget(tx, budgetId, categoryId);
+			const { mode } = requireBudget(tx, budgetId);
+			const current = requireCategoryInBudget(tx, budgetId, categoryId);
+			if (
+				input.linkedAccountId !== undefined &&
+				input.linkedAccountId !== null
+			) {
+				const group = requireGroup(tx, budgetId, current.groupId);
+				assertLinkedAccountAllowed(
+					tx,
+					budgetId,
+					mode,
+					group.kind,
+					input.linkedAccountId,
+				);
+			}
 			tx.update(category)
-				.set({ name: input.name, notes: input.notes, isHidden: input.isHidden })
+				.set({
+					name: input.name,
+					notes: input.notes,
+					isHidden: input.isHidden,
+					linkedAccountId: input.linkedAccountId,
+				})
 				.where(eq(category.id, categoryId))
 				.run();
 		});
@@ -310,12 +408,19 @@ export class CategoryService {
 			);
 		}
 		this.db.transaction((tx) => {
-			const { groupId: sourceGroupId } = requireCategoryInBudget(
-				tx,
-				budgetId,
-				categoryId,
-			);
-			requireGroup(tx, budgetId, targetGroupId);
+			const current = requireCategoryInBudget(tx, budgetId, categoryId);
+			const sourceGroupId = current.groupId;
+			const sourceGroup = requireGroup(tx, budgetId, sourceGroupId);
+			const targetGroup = requireGroup(tx, budgetId, targetGroupId);
+			if (
+				sourceGroup.kind !== targetGroup.kind ||
+				(current.linkedAccountId !== null && targetGroup.kind !== "cc_payment")
+			) {
+				throw new CategoryServiceError(
+					"Cannot move category across incompatible category group kinds",
+					422,
+				);
+			}
 			const idsWithoutMoved = (groupId: string) =>
 				categoriesInGroup(tx, groupId)
 					.map(({ id }) => id)

@@ -1,4 +1,11 @@
-import type { BudgetRole, Day, Minor, Month, TargetType } from "./common";
+import type {
+	BudgetMode,
+	BudgetRole,
+	Day,
+	Minor,
+	Month,
+	TargetType,
+} from "./common";
 
 export interface TargetSpec {
 	type: TargetType;
@@ -98,10 +105,13 @@ export interface BudgetSummary {
 	id: string;
 	name: string;
 	currency: string;
+	mode: BudgetMode;
+	timezone: string;
 	role: BudgetRole;
 }
 
 export interface FreshStartInput {
 	name: string;
 	month: Month;
+	mode?: BudgetMode;
 }

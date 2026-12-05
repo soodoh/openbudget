@@ -16,14 +16,24 @@ export const Route = createFileRoute(
 				const body = (await request
 					.json()
 					.catch(() => null)) as UpsertTargetInput;
-				return Response.json(
-					service.upsert(params.budgetId, params.categoryId, body),
-				);
+				try {
+					return Response.json(
+						service.upsert(params.budgetId, params.categoryId, body),
+					);
+				} catch (error) {
+					if (error instanceof Response) return error;
+					throw error;
+				}
 			},
 			DELETE: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "editor");
-				service.delete(params.budgetId, params.categoryId);
-				return Response.json({ ok: true });
+				try {
+					service.delete(params.budgetId, params.categoryId);
+					return Response.json({ ok: true });
+				} catch (error) {
+					if (error instanceof Response) return error;
+					throw error;
+				}
 			},
 		},
 	},

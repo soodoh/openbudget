@@ -44,6 +44,10 @@ import type {
 import { generateId } from "../id";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import { computeCategoryPlan } from "../planning/target-progress";
+import { requireZeroBasedMode } from "./budget-mode-guard";
+
+const AUTO_ASSIGN_MODE_ERROR =
+	"Auto-Assign is only available in Zero-Based Mode";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type SnapshotCategory = Pick<
@@ -103,6 +107,9 @@ export class AutoAssignService {
 				{ status: 400 },
 			);
 		}
+		requireZeroBasedMode(this.db, budgetId, {
+			message: AUTO_ASSIGN_MODE_ERROR,
+		});
 		const selected =
 			categoryIds === undefined ? undefined : new Set(categoryIds);
 		if (selected) verifyCategories(this.db, budgetId, selected);
@@ -208,6 +215,9 @@ export class AutoAssignService {
 		}
 		this.db.transaction(
 			(tx) => {
+				requireZeroBasedMode(tx, budgetId, {
+					message: AUTO_ASSIGN_MODE_ERROR,
+				});
 				const ids = new Set(changes.map((change) => change.categoryId));
 				if (ids.size !== changes.length)
 					throw Response.json({ error: "Duplicate category" }, { status: 400 });

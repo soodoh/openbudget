@@ -2,6 +2,18 @@ export type Minor = number;
 export type Month = string;
 export type Day = string;
 export type BudgetRole = "owner" | "editor" | "viewer";
+export const BUDGET_MODES = ["zero_based", "forecast"] as const;
+export type BudgetMode = (typeof BUDGET_MODES)[number];
+export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Zero-Based Mode",
+	forecast: "Forecast Mode",
+};
+export const CATEGORY_GROUP_KINDS = [
+	"expense",
+	"income",
+	"cc_payment",
+] as const;
+export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
 export type AccountType =
 	| "checking"
 	| "savings"
@@ -58,6 +70,108 @@ export function isValidDay(value: unknown): value is Day {
 
 export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+const FALLBACK_TIMEZONES = [
+	"UTC",
+	"America/New_York",
+	"America/Chicago",
+	"America/Denver",
+	"America/Los_Angeles",
+	"America/Toronto",
+	"Europe/London",
+	"Europe/Paris",
+	"Europe/Berlin",
+	"Asia/Tokyo",
+	"Asia/Singapore",
+	"Australia/Sydney",
+	"Pacific/Auckland",
+] as const;
+
+const SUPPORTED_TIMEZONES: ReadonlySet<string> | null =
+	typeof Intl.supportedValuesOf === "function"
+		? new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])
+		: null;
+
+export function getSupportedTimezones(): string[] {
+	if (SUPPORTED_TIMEZONES) {
+		return Array.from(SUPPORTED_TIMEZONES);
+	}
+	return [...FALLBACK_TIMEZONES];
+}
+
+export function isValidBudgetMode(value: unknown): value is BudgetMode {
+	return (
+		typeof value === "string" &&
+		(BUDGET_MODES as readonly string[]).includes(value)
+	);
+}
+
+export function isValidCategoryGroupKind(
+	value: unknown,
+): value is CategoryGroupKind {
+	return (
+		typeof value === "string" &&
+		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+const IANA_SEGMENT_RE = /^[A-Z][A-Za-z0-9_+-]*$/;
+const IANA_UPPERCASE_LOCATION_RE = /^(?:[A-Z]{2,3}|GMT(?:0|[+-]\d{1,2})?)$/;
+
+function hasValidIanaTimezoneShape(value: string): boolean {
+	const segments = value.split("/");
+	if (segments.length < 2 || segments.length > 3) return false;
+	const [area, ...rest] = segments;
+	if (!IANA_SEGMENT_RE.test(area)) return false;
+	if (area !== "US" && !/[a-z]/.test(area)) return false;
+	for (const segment of rest) {
+		if (!IANA_SEGMENT_RE.test(segment)) return false;
+		if (!/[a-z]/.test(segment) && !IANA_UPPERCASE_LOCATION_RE.test(segment)) {
+			return false;
+		}
+	}
+	if (area === "Etc" && rest.length === 1) {
+		const location = rest[0];
+		if (/^(?:utc|uct|gmt(?:0|[+-]\d{1,2})?)$/i.test(location)) {
+			return IANA_UPPERCASE_LOCATION_RE.test(location);
+		}
+	}
+	return true;
+}
+
+export function isValidTimezone(value: unknown): value is string {
+	if (
+		typeof value !== "string" ||
+		value.length === 0 ||
+		value.trim() !== value
+	) {
+		return false;
+	}
+	if (value === "UTC") return true;
+	if (!hasValidIanaTimezoneShape(value)) return false;
+	if (SUPPORTED_TIMEZONES?.has(value)) return true;
+	try {
+		const resolved = new Intl.DateTimeFormat("en-US", {
+			timeZone: value,
+		}).resolvedOptions().timeZone;
+		if (typeof resolved !== "string" || resolved.length === 0) return false;
+		if (resolved.toLowerCase() === value.toLowerCase()) {
+			return resolved === value;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export function detectBrowserTimezone(): string {
+	try {
+		const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return isValidTimezone(detected) ? detected : "UTC";
+	} catch {
+		return "UTC";
+	}
 }
 
 export function addMonths(month: Month, delta: number): Month {

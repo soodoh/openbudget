@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { BudgetModeSelector } from "@/components/budget-mode-selector";
 import { CurrencySelect } from "@/components/dashboard/currency-select";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,8 +21,9 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { BUDGET_TEMPLATES } from "@/lib/budget-templates";
+import { getBudgetTemplate } from "@/lib/budget-templates";
 import type { BudgetTemplateId } from "@/lib/contracts/budget";
+import { type BudgetMode, detectBrowserTimezone } from "@/lib/contracts/common";
 import { useCreateBudget } from "@/lib/hooks/use-budgets";
 
 const templateLabels: Record<BudgetTemplateId, string> = {
@@ -36,7 +38,7 @@ export function CreateBudgetDialog() {
 			<DialogTrigger render={<Button />}>
 				<Plus /> New Budget
 			</DialogTrigger>
-			<DialogContent>
+			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>Create Budget</DialogTitle>
 					<DialogDescription>
@@ -53,14 +55,16 @@ function CreateBudgetForm({ onCreated }: { onCreated: () => void }) {
 	const createBudget = useCreateBudget();
 	const [name, setName] = useState("");
 	const [currency, setCurrency] = useState("USD");
+	const [mode, setMode] = useState<BudgetMode>("zero_based");
+	const [timezone] = useState(() => detectBrowserTimezone());
 	const [template, setTemplate] = useState<BudgetTemplateId>("standard");
-	const groups = BUDGET_TEMPLATES[template];
+	const groups = getBudgetTemplate(mode, template);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (name.trim())
 			createBudget.mutate(
-				{ name: name.trim(), currency, template },
+				{ name: name.trim(), currency, mode, timezone, template },
 				{ onSuccess: onCreated },
 			);
 	}
@@ -77,6 +81,12 @@ function CreateBudgetForm({ onCreated }: { onCreated: () => void }) {
 					required
 				/>
 			</div>
+			<BudgetModeSelector
+				value={mode}
+				onChange={setMode}
+				name="budget-mode"
+				legend="Budget Mode"
+			/>
 			<div className="space-y-2">
 				<Label htmlFor="budget-currency">Currency</Label>
 				<CurrencySelect
@@ -110,6 +120,7 @@ function CreateBudgetForm({ onCreated }: { onCreated: () => void }) {
 						: "Start without any categories and add your own."}
 				</p>
 			</div>
+			<p className="text-xs text-muted-foreground">Timezone: {timezone}</p>
 			{createBudget.error && (
 				<p role="alert" className="text-destructive">
 					{createBudget.error.message}

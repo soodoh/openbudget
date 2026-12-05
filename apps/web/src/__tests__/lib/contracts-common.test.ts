@@ -1,14 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addMonths,
 	compareMonths,
+	detectBrowserTimezone,
+	isValidBudgetMode,
+	isValidCategoryGroupKind,
 	isValidDay,
 	isValidMinor,
 	isValidMonth,
+	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
 	monthRange,
 } from "@/lib/contracts";
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("contract validators", () => {
 	it("accepts only canonical months in the supported calendar", () => {
@@ -68,6 +74,120 @@ describe("contract validators", () => {
 		]) {
 			expect(isValidMinor(value)).toBe(false);
 		}
+	});
+
+	it("validates budget modes, category group kinds, and IANA timezones", () => {
+		expect(isValidBudgetMode("zero_based")).toBe(true);
+		expect(isValidBudgetMode("forecast")).toBe(true);
+		expect(isValidBudgetMode("envelope")).toBe(false);
+		expect(isValidBudgetMode(null)).toBe(false);
+
+		expect(isValidCategoryGroupKind("expense")).toBe(true);
+		expect(isValidCategoryGroupKind("income")).toBe(true);
+		expect(isValidCategoryGroupKind("cc_payment")).toBe(true);
+		expect(isValidCategoryGroupKind("savings")).toBe(false);
+
+		for (const tz of [
+			"UTC",
+			"Etc/UTC",
+			"Etc/GMT+5",
+			"America/New_York",
+			"Europe/London",
+			"Asia/Tokyo",
+			"Asia/Calcutta",
+			"Asia/Kolkata",
+			"Europe/Kiev",
+			"Europe/Kyiv",
+			"US/Eastern",
+			"America/Indiana/Indianapolis",
+		]) {
+			expect(isValidTimezone(tz)).toBe(true);
+		}
+		for (const tz of [
+			"",
+			"   ",
+			null,
+			"Mars/Olympus",
+			"+05:00",
+			"UTC+2",
+			"GMT-5",
+			"EST",
+			"PST",
+			"CST",
+			"MST",
+			"CET",
+			"GMT",
+			"america/new_york",
+			"AMERICA/NEW_YORK",
+			"etc/utc",
+			"Etc/Utc",
+			"US/EASTERN",
+			" America/New_York ",
+		]) {
+			expect(isValidTimezone(tz)).toBe(false);
+		}
+	});
+
+	it("accepts IANA link/alias timezones even when ICU canonicalizes resolvedOptions().timeZone", () => {
+		const canonicalMap: Record<string, string> = {
+			"etc/utc": "UTC",
+			"asia/kolkata": "Asia/Calcutta",
+			"europe/kyiv": "Europe/Kiev",
+			"us/eastern": "America/New_York",
+			"america/new_york": "America/New_York",
+			"etc/gmt+5": "Etc/GMT+5",
+		};
+		function MockDateTimeFormat(
+			_locale?: Intl.LocalesArgument,
+			options?: Intl.DateTimeFormatOptions,
+		) {
+			const tz = options?.timeZone;
+			const canonical = tz ? canonicalMap[tz.toLowerCase()] : undefined;
+			if (!canonical) throw new RangeError(`Invalid time zone: ${tz}`);
+			return {
+				resolvedOptions: () =>
+					({ timeZone: canonical }) as Intl.ResolvedDateTimeFormatOptions,
+			} as Intl.DateTimeFormat;
+		}
+		vi.spyOn(Intl, "DateTimeFormat").mockImplementation(
+			MockDateTimeFormat as unknown as typeof Intl.DateTimeFormat,
+		);
+
+		for (const tz of ["Etc/UTC", "Asia/Kolkata", "Europe/Kyiv", "US/Eastern"]) {
+			expect(isValidTimezone(tz)).toBe(true);
+		}
+		for (const tz of [
+			"etc/utc",
+			"Etc/Utc",
+			"ETC/UTC",
+			"US/EASTERN",
+			"us/eastern",
+			"ASIA/KOLKATA",
+			"America/New_york",
+			"Etc/gmt+5",
+			"Mars/Olympus",
+		]) {
+			expect(isValidTimezone(tz)).toBe(false);
+		}
+	});
+
+	it("detects browser timezone and falls back to UTC when unavailable or invalid", () => {
+		vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({
+			resolvedOptions: () =>
+				({ timeZone: "America/Chicago" }) as Intl.ResolvedDateTimeFormatOptions,
+		} as Intl.DateTimeFormat);
+		expect(detectBrowserTimezone()).toBe("America/Chicago");
+
+		vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({
+			resolvedOptions: () =>
+				({ timeZone: "" }) as Intl.ResolvedDateTimeFormatOptions,
+		} as Intl.DateTimeFormat);
+		expect(detectBrowserTimezone()).toBe("UTC");
+
+		vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+			throw new Error("Intl unavailable");
+		});
+		expect(detectBrowserTimezone()).toBe("UTC");
 	});
 });
 
