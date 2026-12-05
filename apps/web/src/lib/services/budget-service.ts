@@ -20,6 +20,7 @@ import {
 import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
 import {
 	type BudgetMode,
+	type BudgetRole,
 	isValidBudgetMode,
 	isValidMonth,
 	isValidTimezone,
@@ -72,7 +73,7 @@ const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 export class BudgetServiceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 403,
+		readonly status: 400 | 403 | 422,
 	) {
 		super(message);
 	}
@@ -206,15 +207,43 @@ export class BudgetService {
 		return this.db.select().from(budget).where(eq(budget.id, budgetId)).get();
 	}
 
-	update(budgetId: string, input: { name?: string; currency?: string }): void {
+	update(
+		budgetId: string,
+		input: {
+			name?: string;
+			currency?: string;
+			timezone?: string;
+			mode?: unknown;
+		},
+		actorRole: BudgetRole = "owner",
+	): void {
+		if (input.mode !== undefined) {
+			throw new BudgetServiceError(
+				"Budget mode cannot be changed after creation. Use Fresh Start to switch modes.",
+				422,
+			);
+		}
+		if (actorRole === "viewer") {
+			throw new BudgetServiceError("Forbidden", 403);
+		}
+		if (input.timezone !== undefined && actorRole !== "owner") {
+			throw new BudgetServiceError(
+				"Only budget owners can change the budget timezone",
+				403,
+			);
+		}
 		if (input.currency !== undefined && !isSupportedCurrency(input.currency)) {
 			throw new BudgetServiceError("Unsupported currency", 400);
 		}
-		this.db
-			.update(budget)
-			.set({ name: input.name, currency: input.currency })
-			.where(eq(budget.id, budgetId))
-			.run();
+		if (input.timezone !== undefined && !isValidTimezone(input.timezone)) {
+			throw new BudgetServiceError("Invalid timezone", 400);
+		}
+		const changes: Partial<typeof budget.$inferInsert> = {};
+		if (input.name !== undefined) changes.name = input.name;
+		if (input.currency !== undefined) changes.currency = input.currency;
+		if (input.timezone !== undefined) changes.timezone = input.timezone;
+		if (Object.keys(changes).length === 0) return;
+		this.db.update(budget).set(changes).where(eq(budget.id, budgetId)).run();
 	}
 
 	delete(budgetId: string): void {

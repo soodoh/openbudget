@@ -4,6 +4,10 @@ export type Day = string;
 export type BudgetRole = "owner" | "editor" | "viewer";
 export const BUDGET_MODES = ["zero_based", "forecast"] as const;
 export type BudgetMode = (typeof BUDGET_MODES)[number];
+export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Zero-Based Mode",
+	forecast: "Forecast Mode",
+};
 export const CATEGORY_GROUP_KINDS = [
 	"expense",
 	"income",
@@ -68,10 +72,33 @@ export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+const FALLBACK_TIMEZONES = [
+	"UTC",
+	"America/New_York",
+	"America/Chicago",
+	"America/Denver",
+	"America/Los_Angeles",
+	"America/Toronto",
+	"Europe/London",
+	"Europe/Paris",
+	"Europe/Berlin",
+	"Asia/Tokyo",
+	"Asia/Singapore",
+	"Australia/Sydney",
+	"Pacific/Auckland",
+] as const;
+
 const SUPPORTED_TIMEZONES: ReadonlySet<string> | null =
 	typeof Intl.supportedValuesOf === "function"
 		? new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])
 		: null;
+
+export function getSupportedTimezones(): string[] {
+	if (SUPPORTED_TIMEZONES) {
+		return Array.from(SUPPORTED_TIMEZONES);
+	}
+	return [...FALLBACK_TIMEZONES];
+}
 
 export function isValidBudgetMode(value: unknown): value is BudgetMode {
 	return (

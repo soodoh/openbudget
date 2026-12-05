@@ -105,7 +105,7 @@ function getConversionPreview(
 export function FreshStartSettings({ budget }: { budget: BudgetSummary }) {
 	const [open, setOpen] = useState(false);
 	return (
-		<Card>
+		<Card id="fresh-start">
 			<CardHeader>
 				<CardTitle>
 					<h2>Fresh Start</h2>

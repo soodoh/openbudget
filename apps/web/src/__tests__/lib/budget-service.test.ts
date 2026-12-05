@@ -1884,4 +1884,82 @@ describe("BudgetService", () => {
 			},
 		]);
 	});
+
+	it("rejects mutating mode on an existing budget with 422 for every role without modifying stored state", () => {
+		const created = service.create(userId, {
+			name: "Locked Mode",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+
+		for (const role of ["owner", "editor", "viewer"] as const) {
+			for (const attemptedMode of ["forecast", "zero_based", "invalid"]) {
+				expect(() =>
+					service.update(
+						created.id,
+						{ name: "Renamed", mode: attemptedMode },
+						role,
+					),
+				).toThrow(expect.objectContaining({ status: 422 }));
+			}
+		}
+
+		expect(service.getById(created.id)).toMatchObject({
+			name: "Locked Mode",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+	});
+
+	it("allows only owners to update timezone with IANA validation while preserving editor name and currency updates", () => {
+		const created = service.create(userId, {
+			name: "Household",
+			currency: "USD",
+			timezone: "UTC",
+		});
+
+		service.update(created.id, { timezone: "America/Chicago" }, "owner");
+		expect(service.getById(created.id)?.timezone).toBe("America/Chicago");
+
+		for (const invalidTimezone of [
+			"",
+			"Mars/Olympus",
+			"+02:00",
+			"EST",
+			" America/Chicago ",
+		]) {
+			expect(() =>
+				service.update(created.id, { timezone: invalidTimezone }, "owner"),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		}
+		expect(service.getById(created.id)?.timezone).toBe("America/Chicago");
+
+		for (const role of ["editor", "viewer"] as const) {
+			expect(() =>
+				service.update(
+					created.id,
+					{ name: "Blocked", timezone: "Europe/London" },
+					role,
+				),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(() =>
+				service.update(created.id, { timezone: "Mars/Olympus" }, role),
+			).toThrow(expect.objectContaining({ status: 403 }));
+		}
+
+		expect(() =>
+			service.update(created.id, { name: "Viewer Edit" }, "viewer"),
+		).toThrow(expect.objectContaining({ status: 403 }));
+
+		service.update(
+			created.id,
+			{ name: "Editor Renamed", currency: "EUR" },
+			"editor",
+		);
+		expect(service.getById(created.id)).toMatchObject({
+			name: "Editor Renamed",
+			currency: "EUR",
+			timezone: "America/Chicago",
+		});
+	});
 });
