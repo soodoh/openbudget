@@ -15,6 +15,7 @@ import type {
 	ScheduledTransactionDto,
 	TargetDto,
 } from "../src/lib/contracts/planning";
+import type { BudgetMoveBatch } from "../src/lib/contracts/recent-moves";
 import type { BudgetExportSnapshot } from "../src/lib/services/export-service";
 import type { PostOccurrenceResult } from "../src/lib/services/scheduled-transaction-service";
 
@@ -603,6 +604,21 @@ try {
 	const grid = await owner<GridData>(`${path}/grid?month=${month}`);
 	assert.equal(gridCategory(grid, source.id).assigned, 7500);
 	assert.equal(gridCategory(grid, target.id).assigned, 2500);
+	const [transfer, assignment] = await owner<BudgetMoveBatch[]>(
+		`${path}/recent-moves`,
+	);
+	assert.equal(transfer.kind, "move");
+	assert.equal(transfer.month, month);
+	assert.equal(transfer.actorNameSnapshot, "Smoke Test");
+	assert.equal(transfer.moves.length, 1);
+	assert.equal(transfer.moves[0].sourceCategoryId, source.id);
+	assert.equal(transfer.moves[0].targetCategoryId, target.id);
+	assert.equal(transfer.moves[0].amount, 2500);
+	assert.equal(assignment.kind, "assign");
+	assert.deepEqual(
+		await owner(`${path}/recent-moves?categoryId=${target.id}`),
+		[transfer],
+	);
 	await owner("/api/settings/theme", "PUT", { theme: "dark" });
 	assert.equal(
 		(await owner<{ theme: string }>("/api/settings/theme")).theme,
@@ -617,6 +633,7 @@ try {
 		password: crypto.randomUUID(),
 	});
 	await outsider(path, "GET", undefined, 403);
+	await outsider(`${path}/recent-moves`, "GET", undefined, 403);
 	await outsider(path, "DELETE", undefined, 403);
 
 	const account = await owner<AccountSummary>(

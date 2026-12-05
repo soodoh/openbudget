@@ -47,6 +47,9 @@ describe("AutoAssignService", () => {
 				{ id: "other", name: "Other", createdBy: "u" },
 			])
 			.run();
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "budget", userId: "u", role: "owner" })
+			.run();
 		db.insert(schema.financialAccount)
 			.values([
 				{
@@ -366,19 +369,29 @@ describe("AutoAssignService", () => {
 	it("upserts a batch and rolls back the entire batch if one before amount is stale", () => {
 		assign("a", month, 20);
 		expect(() =>
-			service.apply("budget", month, [
-				{ categoryId: "b", before: 0, after: 50 },
-				{ categoryId: "a", before: 19, after: 25 },
-			]),
+			service.apply(
+				"budget",
+				month,
+				[
+					{ categoryId: "b", before: 0, after: 50 },
+					{ categoryId: "a", before: 19, after: 25 },
+				],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 409 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
 			{ categoryId: "a", assigned: 20 },
 		]);
 
-		service.apply("budget", month, [
-			{ categoryId: "a", before: 20, after: 25 },
-			{ categoryId: "b", before: 0, after: -5 },
-		]);
+		service.apply(
+			"budget",
+			month,
+			[
+				{ categoryId: "a", before: 20, after: 25 },
+				{ categoryId: "b", before: 0, after: -5 },
+			],
+			"u",
+		);
 		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
 			{ id: `a-${month}`, categoryId: "a", month, assigned: 25 },
 			{ categoryId: "b", month, assigned: -5 },
@@ -396,17 +409,19 @@ describe("AutoAssignService", () => {
 		expect(() =>
 			service.preview("budget", month, "reset_available", ["missing"]),
 		).toThrow(expect.objectContaining({ status: 404 }));
-		expect(() => service.apply("budget", month, [change, change])).toThrow(
+		expect(() => service.apply("budget", month, [change, change], "u")).toThrow(
 			expect.objectContaining({ status: 400 }),
 		);
 		expect(() =>
-			service.apply("budget", month, [{ ...change, after: 0.5 }]),
+			service.apply("budget", month, [{ ...change, after: 0.5 }], "u"),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(() =>
-			service.apply("budget", month, [
-				change,
-				{ ...change, categoryId: "foreign" },
-			]),
+			service.apply(
+				"budget",
+				month,
+				[change, { ...change, categoryId: "foreign" }],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
 	});
@@ -418,6 +433,14 @@ describe("AutoAssignService", () => {
 				name: "Forecast",
 				mode: "forecast",
 				createdBy: "u",
+			})
+			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: "forecast-member",
+				budgetId: "forecast",
+				userId: "u",
+				role: "owner",
 			})
 			.run();
 		db.insert(schema.categoryGroup)
@@ -440,9 +463,12 @@ describe("AutoAssignService", () => {
 			expect.objectContaining({ status: 422 }),
 		);
 		expect(() =>
-			service.apply("forecast", month, [
-				{ categoryId: "forecast-cat", before: 0, after: 1000 },
-			]),
+			service.apply(
+				"forecast",
+				month,
+				[{ categoryId: "forecast-cat", before: 0, after: 1000 }],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
 	});

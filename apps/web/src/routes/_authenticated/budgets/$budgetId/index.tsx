@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BudgetView } from "@/components/budget/budget-view";
-
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
@@ -9,13 +8,14 @@ export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
 
 function BudgetViewPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
-	const { data } = useBudgets();
-	const role = data?.find((budget) => budget.id === budgetId)?.role;
+	const { data: budgets } = useBudgets();
+	const budget = budgets?.find((budget) => budget.id === budgetId);
 	return (
 		<BudgetView
 			key={budgetId}
 			budgetId={budgetId}
-			readOnly={role !== "owner" && role !== "editor"}
+			readOnly={budget?.role !== "owner" && budget?.role !== "editor"}
+			mode={budget?.mode}
 		/>
 	);
 }

@@ -1,0 +1,419 @@
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import type { AssignmentChange, MoveMoneyInput } from "@/lib/contracts/budget";
+import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { createTestDb } from "../test-utils";
+
+const month = "2026-03";
+
+let db: ReturnType<typeof createTestDb>;
+let actorId: string;
+let budgetId: string;
+let rentId: string;
+let foodId: string;
+
+beforeEach(() => {
+	vi.resetModules();
+	db = createTestDb();
+	actorId = "editor";
+	db.insert(schema.user)
+		.values([
+			{ id: "owner", name: "Budget Owner", email: "owner@example.com" },
+			{
+				id: "editor",
+				name: "Sam Editor",
+				email: "editor@example.com",
+				image: "/sam.png",
+			},
+			{ id: "viewer", name: "Budget Viewer", email: "viewer@example.com" },
+		])
+		.run();
+	budgetId = new BudgetService(db).create("owner", { name: "Household" }).id;
+	db.insert(schema.budgetMember)
+		.values([
+			{ id: "editor-member", budgetId, userId: "editor", role: "editor" },
+			{ id: "viewer-member", budgetId, userId: "viewer", role: "viewer" },
+		])
+		.run();
+	const categories = new CategoryService(db);
+	const group = categories.createGroup(budgetId, { name: "Essentials" });
+	rentId = categories.createCategory(budgetId, group.id, { name: "Rent" }).id;
+	foodId = categories.createCategory(budgetId, group.id, { name: "Food" }).id;
+	vi.doMock("@/db", () => ({ db }));
+	vi.doMock("@/lib/auth", () => ({
+		auth: { api: { getSession: async () => ({ user: { id: actorId } }) } },
+	}));
+});
+
+afterEach(() => {
+	vi.doUnmock("@/db");
+	vi.doUnmock("@/lib/auth");
+});
+
+function apiRequest(id: string, path: string, method: string, body?: unknown) {
+	return new Request(`http://localhost/api/budgets/${id}/${path}`, {
+		method,
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+}
+
+async function assign(categoryId: string, amount: number, id = budgetId) {
+	const { Route } = await import("@/routes/api/budgets/$budgetId/grid.assign");
+	const handlers = Route.options.server?.handlers;
+	if (
+		!handlers ||
+		typeof handlers === "function" ||
+		typeof handlers.PUT !== "function"
+	)
+		throw new Error("Missing assign handler");
+	const put = handlers.PUT;
+	return invoke(put, id, "grid/assign", "PUT", { categoryId, month, amount });
+}
+
+async function moveMoney(input: Omit<MoveMoneyInput, "month">, id = budgetId) {
+	const { Route } = await import(
+		"@/routes/api/budgets/$budgetId/grid.move-money"
+	);
+	const handlers = Route.options.server?.handlers;
+	if (
+		!handlers ||
+		typeof handlers === "function" ||
+		typeof handlers.POST !== "function"
+	)
+		throw new Error("Missing Move Money handler");
+	return invoke(handlers.POST, id, "grid/move-money", "POST", {
+		...input,
+		month,
+	});
+}
+
+async function applyBatch(
+	path: "auto-assign/apply" | "grid/batch-assign",
+	changes: AssignmentChange[],
+	id = budgetId,
+) {
+	const { Route } =
+		path === "auto-assign/apply"
+			? await import("@/routes/api/budgets/$budgetId/auto-assign/apply")
+			: await import("@/routes/api/budgets/$budgetId/grid.batch-assign");
+	const handlers = Route.options.server?.handlers;
+	if (
+		!handlers ||
+		typeof handlers === "function" ||
+		typeof handlers.POST !== "function"
+	)
+		throw new Error("Missing assignment batch handler");
+	return invoke(handlers.POST, id, path, "POST", { month, changes });
+}
+
+async function recentMoves(id = budgetId, categoryId?: string) {
+	const { Route } = await import("@/routes/api/budgets/$budgetId/recent-moves");
+	const handlers = Route.options.server?.handlers;
+	if (
+		!handlers ||
+		typeof handlers === "function" ||
+		typeof handlers.GET !== "function"
+	)
+		throw new Error("Missing Recent Moves handler");
+	return invoke(
+		handlers.GET,
+		id,
+		`recent-moves${categoryId ? `?${new URLSearchParams({ categoryId })}` : ""}`,
+		"GET",
+	);
+}
+
+async function history(id = budgetId, categoryId?: string) {
+	const response = await recentMoves(id, categoryId);
+	expect(response.status).toBe(200);
+	return response.json() as Promise<BudgetMoveBatch[]>;
+}
+
+async function invoke(
+	handler: unknown,
+	id: string,
+	path: string,
+	method: string,
+	body?: unknown,
+): Promise<Response> {
+	if (typeof handler !== "function")
+		throw new Error(`Missing ${method} ${path}`);
+	try {
+		const result: unknown = await handler({
+			request: apiRequest(id, path, method, body),
+			params: { budgetId: id },
+		});
+		if (!(result instanceof Response)) throw new Error("Expected a Response");
+		return result;
+	} catch (error) {
+		if (error instanceof Response) return error;
+		throw error;
+	}
+}
+
+describe("Recent Moves API", () => {
+	it("persists Assigned changes with the member's name at the time of the edit", async () => {
+		expect((await assign(rentId, 12500)).status).toBe(200);
+		db.update(schema.user)
+			.set({ name: "Sam Renamed" })
+			.where(eq(schema.user.id, actorId))
+			.run();
+		actorId = "viewer";
+
+		expect(await history()).toMatchObject([
+			{
+				budgetId,
+				month,
+				kind: "assign",
+				batchId: expect.any(String),
+				actorUserId: "editor",
+				actorNameSnapshot: "Sam Editor",
+				actorImage: "/sam.png",
+				createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+				moves: [
+					{
+						sourceCategoryId: null,
+						targetCategoryId: rentId,
+						targetCategoryName: "Rent",
+						amount: 12500,
+					},
+				],
+			},
+		]);
+	});
+
+	it("records a transfer once and finds it from either endpoint, including across months", async () => {
+		const transfer = {
+			fromCategoryId: rentId,
+			toCategoryId: foodId,
+			amount: 2300,
+		};
+		const grid = new BudgetGridService(db);
+		grid.assignMoney(budgetId, rentId, "2026-02", 12000, actorId);
+		expect((await moveMoney(transfer)).status).toBe(200);
+		expect(
+			(
+				await moveMoney({
+					fromCategoryId: null,
+					toCategoryId: foodId,
+					amount: 5400,
+				})
+			).status,
+		).toBe(200);
+
+		const [fromReadyToAssign, betweenCategories, priorMonth] = await history();
+		expect(betweenCategories).toMatchObject({
+			kind: "move",
+			month,
+			moves: [
+				{
+					sourceCategoryId: rentId,
+					sourceCategoryName: "Rent",
+					targetCategoryId: foodId,
+					targetCategoryName: "Food",
+					amount: 2300,
+				},
+			],
+		});
+		expect(fromReadyToAssign).toMatchObject({
+			kind: "move",
+			moves: [
+				{ sourceCategoryId: null, targetCategoryId: foodId, amount: 5400 },
+			],
+		});
+		expect(priorMonth.month).toBe("2026-02");
+		expect(await history(budgetId, rentId)).toEqual([
+			betweenCategories,
+			priorMonth,
+		]);
+		expect(await history(budgetId, foodId)).toEqual([
+			fromReadyToAssign,
+			betweenCategories,
+		]);
+		expect(
+			grid.getGridData(budgetId, month).groups[0].categories,
+		).toMatchObject([
+			{ id: rentId, assigned: -2300 },
+			{ id: foodId, assigned: 7700 },
+		]);
+	});
+
+	it("groups committed Auto-Assign deltas and leaves no changes or history for a stale batch", async () => {
+		expect((await assign(rentId, 6000)).status).toBe(200);
+		const prior = await history();
+		const increase = { categoryId: foodId, before: 0, after: 3700 };
+		expect(
+			(
+				await applyBatch("auto-assign/apply", [
+					increase,
+					{ categoryId: rentId, before: 5999, after: 4500 },
+				])
+			).status,
+		).toBe(409);
+		expect(await history()).toEqual(prior);
+		const grid = new BudgetGridService(db);
+		expect(
+			grid.getGridData(budgetId, month).groups[0].categories,
+		).toMatchObject([
+			{ id: rentId, assigned: 6000 },
+			{ id: foodId, assigned: 0 },
+		]);
+
+		expect(
+			(
+				await applyBatch("auto-assign/apply", [
+					increase,
+					{ categoryId: rentId, before: 6000, after: 4500 },
+				])
+			).status,
+		).toBe(200);
+		const batches = await history();
+		expect(batches).toHaveLength(2);
+		expect(batches[1]).toEqual(prior[0]);
+		expect(batches[0]).toMatchObject({
+			kind: "auto_assign",
+			month,
+			actorUserId: actorId,
+		});
+		expect(batches[0].moves).toHaveLength(2);
+		expect(batches[0].moves).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					sourceCategoryId: null,
+					targetCategoryId: foodId,
+					amount: 3700,
+				}),
+				expect.objectContaining({
+					sourceCategoryId: rentId,
+					targetCategoryId: null,
+					amount: 1500,
+				}),
+			]),
+		);
+		expect(await history(budgetId, rentId)).toMatchObject([
+			{ batchId: batches[0].batchId, moves: [{ sourceCategoryId: rentId }] },
+			prior[0],
+		]);
+		expect(
+			grid.getGridData(budgetId, month).groups[0].categories,
+		).toMatchObject([
+			{ id: rentId, assigned: 4500 },
+			{ id: foodId, assigned: 3700 },
+		]);
+	});
+
+	it("rolls back both sides of a transfer if its history cannot be persisted", async () => {
+		db.run(sql`CREATE TEMP TRIGGER reject_audit BEFORE INSERT ON budget_move_log
+			BEGIN SELECT RAISE(ABORT, 'audit write rejected'); END`);
+		await expect(
+			moveMoney({ fromCategoryId: rentId, toCategoryId: foodId, amount: 2300 }),
+		).rejects.toThrow();
+		expect(await history()).toEqual([]);
+		expect(
+			new BudgetGridService(db).getGridData(budgetId, month).groups[0]
+				.categories,
+		).toMatchObject([
+			{ id: rentId, assigned: 0 },
+			{ id: foodId, assigned: 0 },
+		]);
+	});
+
+	it("appends Undo and Redo assignment changes without rewriting the original batch", async () => {
+		expect((await assign(rentId, 7200)).status).toBe(200);
+		const [original] = await history();
+		const undo = { categoryId: rentId, before: 7200, after: 0 };
+		const redo = { categoryId: rentId, before: 0, after: 7200 };
+		expect((await applyBatch("grid/batch-assign", [undo])).status).toBe(200);
+		const [reversal] = await history();
+		expect(reversal).toMatchObject({
+			kind: "assign",
+			moves: [
+				{ sourceCategoryId: rentId, targetCategoryId: null, amount: 7200 },
+			],
+		});
+		expect((await applyBatch("grid/batch-assign", [redo])).status).toBe(200);
+		const [reapplication, ...previous] = await history();
+		expect(previous).toEqual([reversal, original]);
+		expect(reapplication.batchId).not.toBe(original.batchId);
+		expect(reapplication).toMatchObject({
+			kind: "assign",
+			moves: [
+				{ sourceCategoryId: null, targetCategoryId: rentId, amount: 7200 },
+			],
+		});
+	});
+
+	it("isolates history by Budget and keeps it in the original Budget after Fresh Start", async () => {
+		expect((await assign(rentId, 12500)).status).toBe(200);
+		const original = await history();
+		const budgets = new BudgetService(db);
+		const other = budgets.create("owner", { name: "Private" });
+		expect((await recentMoves(other.id)).status).toBe(403);
+		actorId = "owner";
+		expect(await history(other.id, rentId)).toEqual([]);
+		const fresh = budgets.freshStart(actorId, budgetId, {
+			name: "Fresh Budget",
+			month,
+		});
+		const converted = budgets.freshStart(actorId, budgetId, {
+			name: "Forecast Budget",
+			month,
+			mode: "forecast",
+		});
+		expect(await history(fresh.id)).toEqual([]);
+		expect(await history(converted.id)).toEqual([]);
+		expect(await history()).toEqual(original);
+	});
+
+	it("rejects all audited write paths for Viewers, nonmembers, and Forecast Mode", async () => {
+		const forecast = new BudgetService(db).create("owner", {
+			name: "Forecast",
+			mode: "forecast",
+		});
+		const categories = new CategoryService(db);
+		const group = categories.createGroup(forecast.id, { name: "Essentials" });
+		const categoryId = categories.createCategory(forecast.id, group.id, {
+			name: "Rent",
+		}).id;
+		const attempts = (id: string, categoryId: string) => [
+			assign(categoryId, 1000, id),
+			moveMoney(
+				{ fromCategoryId: null, toCategoryId: categoryId, amount: 1000 },
+				id,
+			),
+			applyBatch(
+				"auto-assign/apply",
+				[{ categoryId, before: 0, after: 1000 }],
+				id,
+			),
+			applyBatch(
+				"grid/batch-assign",
+				[{ categoryId, before: 0, after: 1000 }],
+				id,
+			),
+		];
+		actorId = "viewer";
+		expect(
+			(await Promise.all(attempts(budgetId, rentId))).map(
+				({ status }) => status,
+			),
+		).toEqual([403, 403, 403, 403]);
+		expect(
+			(await Promise.all(attempts(forecast.id, categoryId))).map(
+				({ status }) => status,
+			),
+		).toEqual([403, 403, 403, 403]);
+		actorId = "owner";
+		expect(
+			(await Promise.all(attempts(forecast.id, categoryId))).map(
+				({ status }) => status,
+			),
+		).toEqual([422, 422, 422, 422]);
+		expect(await history()).toEqual([]);
+		expect(await history(forecast.id)).toEqual([]);
+	});
+});

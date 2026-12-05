@@ -2,6 +2,9 @@ export type Minor = number;
 export type Month = string;
 export type Day = string;
 export type BudgetRole = "owner" | "editor" | "viewer";
+
+export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
+export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
 export const BUDGET_MODES = ["zero_based", "forecast"] as const;
 export type BudgetMode = (typeof BUDGET_MODES)[number];
 export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {

@@ -11,6 +11,10 @@ export const queryKeys = {
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,
+	recentMoves: (budgetId: string, categoryId?: string) =>
+		categoryId === undefined
+			? (["recent-moves", budgetId] as const)
+			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
 		accountId === undefined

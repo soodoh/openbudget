@@ -5,7 +5,10 @@ import type {
 	AutoAssignPreview,
 	AutoAssignStrategy,
 } from "../contracts/planning";
-import { invalidateBudgetFinancialQueries } from "../contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "../contracts/query-keys";
 
 export function useAutoAssignPreview(budgetId: string) {
 	return useMutation({
@@ -38,6 +41,12 @@ export function useApplyAutoAssign(budgetId: string) {
 				throw new Error("Assigned amounts changed; preview again");
 			if (!res.ok) throw new Error("Failed to apply auto-assign");
 		},
-		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
+		onSuccess: () =>
+			Promise.all([
+				invalidateBudgetFinancialQueries(queryClient, budgetId),
+				queryClient.invalidateQueries({
+					queryKey: queryKeys.recentMoves(budgetId),
+				}),
+			]),
 	});
 }

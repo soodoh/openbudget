@@ -1,7 +1,11 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import type { AccountType } from "@/lib/contracts/common";
+import type {
+	AssignmentBatchInput,
+	MoveMoneyInput,
+} from "@/lib/contracts/budget";
+import type { AccountType, Month } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
@@ -16,9 +20,30 @@ import { ScheduledTransactionService } from "@/lib/services/scheduled-transactio
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
+function budgetGridForMember(
+	db: BunSQLiteDatabase<typeof schema>,
+	userId: string,
+) {
+	const service = new BudgetGridService(db);
+	return {
+		getGridData: (budgetId: string, month: Month) =>
+			service.getGridData(budgetId, month),
+		assignMoney: (
+			budgetId: string,
+			categoryId: string,
+			month: Month,
+			amount: number,
+		) => service.assignMoney(budgetId, categoryId, month, amount, userId),
+		applyAssignmentBatch: (budgetId: string, input: AssignmentBatchInput) =>
+			service.applyAssignmentBatch(budgetId, input, userId),
+		moveMoney: (budgetId: string, input: MoveMoneyInput) =>
+			service.moveMoney(budgetId, input, userId),
+	};
+}
+
 describe("BudgetGridService", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
-	let gridService: BudgetGridService;
+	let gridService: ReturnType<typeof budgetGridForMember>;
 	let categoryService: CategoryService;
 	let budgetId: string;
 	let userId: string;
@@ -26,10 +51,10 @@ describe("BudgetGridService", () => {
 
 	beforeEach(() => {
 		db = createTestDb();
-		gridService = new BudgetGridService(db);
 		categoryService = new CategoryService(db);
 
 		userId = generateId();
+		gridService = budgetGridForMember(db, userId);
 		budgetId = generateId();
 		accountId = generateId();
 		const now = new Date();
@@ -54,6 +79,10 @@ describe("BudgetGridService", () => {
 				createdAt: now,
 				updatedAt: now,
 			})
+			.run();
+
+		db.insert(schema.budgetMember)
+			.values({ id: generateId(), budgetId, userId, role: "owner" })
 			.run();
 
 		db.insert(schema.financialAccount)
@@ -1395,7 +1424,7 @@ describe("BudgetGridService", () => {
 			name: "Savings",
 		});
 		gridService.assignMoney(budgetId, cat.id, "2026-03", 100);
-		const requireBudgetAccess = vi.fn();
+		const requireBudgetAccess = vi.fn(async () => ({ user: { id: userId } }));
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 		try {
@@ -1452,6 +1481,14 @@ describe("BudgetGridService", () => {
 				currency: "USD",
 				mode: "forecast",
 				createdBy: creator.createdBy,
+			})
+			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId: forecastBudgetId,
+				userId,
+				role: "owner",
 			})
 			.run();
 		const group = categoryService.createGroup(forecastBudgetId, {

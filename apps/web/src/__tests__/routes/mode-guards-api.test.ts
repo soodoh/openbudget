@@ -97,6 +97,16 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 				},
 			])
 			.run();
+		db.insert(schema.budgetMember)
+			.values(
+				[zbBudgetId, forecastBudgetId].map((budgetId) => ({
+					id: generateId(),
+					budgetId,
+					userId,
+					role: "owner",
+				})),
+			)
+			.run();
 	});
 
 	afterEach(() => {

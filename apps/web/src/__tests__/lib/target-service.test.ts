@@ -89,6 +89,9 @@ describe("TargetService", () => {
 	] as const)(
 		"shares the %s Monthly requirement between grid and Underfunded Auto-Assign",
 		(rolloverBehavior, shortfall) => {
+			db.insert(schema.budgetMember)
+				.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+				.run();
 			db.insert(schema.financialAccount)
 				.values({
 					id: "bank",
@@ -123,8 +126,8 @@ describe("TargetService", () => {
 				])
 				.run();
 			const grid = new BudgetGridService(db);
-			grid.assignMoney("b", "c", "2026-01", 700);
-			grid.assignMoney("b", "c", "2026-02", 200);
+			grid.assignMoney("b", "c", "2026-01", 700, "u");
+			grid.assignMoney("b", "c", "2026-02", 200, "u");
 			service.upsert(
 				"b",
 				"c",
