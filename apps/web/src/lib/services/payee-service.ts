@@ -16,7 +16,7 @@ export type DbExecutor =
 
 export class ServiceError extends Error {
 	constructor(
-		readonly status: 400 | 404 | 409,
+		readonly status: 400 | 404 | 409 | 422,
 		message: string,
 	) {
 		super(message);

@@ -529,7 +529,10 @@ describe("TransactionService", () => {
 			flagColor: "green",
 			transactionIds: ids,
 		});
-		const transfer = create({ transferAccountId: tracking });
+		const transfer = create({
+			transferAccountId: tracking,
+			categoryId: "cat-budget",
+		});
 		const otherLeg = transfer.transferTransactionId as string;
 		service.bulkAction("budget", {
 			action: "set_category",
@@ -564,7 +567,7 @@ describe("TransactionService", () => {
 
 	it("uses a fixed number of grouped reads and writes for bulk categorization and deletion of transfers", () => {
 		const transfers = Array.from({ length: 7 }, () =>
-			create({ transferAccountId: tracking }),
+			create({ transferAccountId: tracking, categoryId: "cat-budget" }),
 		);
 		const single = [transfers[0].transferTransactionId as string];
 		const many = transfers
@@ -762,5 +765,226 @@ describe("TransactionService", () => {
 			].map(({ id }) => id),
 		).toEqual([d.id, c.id, ...[a.id, b.id].sort().reverse()]);
 		expect(third.nextCursor).toBeNull();
+	});
+
+	it("enforces mode-aware transfer boundaries across create, update, and bulk-categorize", () => {
+		// Set up a Forecast Mode budget alongside the default Zero-Based Mode budget
+		db.insert(budget)
+			.values({
+				id: "forecast-budget",
+				name: "Forecast",
+				mode: "forecast",
+				createdBy: "owner",
+			})
+			.run();
+		db.insert(categoryGroup)
+			.values({
+				id: "group-forecast",
+				budgetId: "forecast-budget",
+				name: "Everyday",
+				kind: "expense",
+			})
+			.run();
+		db.insert(category)
+			.values({
+				id: "cat-forecast",
+				groupId: "group-forecast",
+				name: "Investing",
+			})
+			.run();
+		const forecastChecking = accounts.create("forecast-budget", {
+			name: "Checking",
+			type: "checking",
+		}).id;
+		const forecastSavings = accounts.create("forecast-budget", {
+			name: "Savings",
+			type: "savings",
+		}).id;
+		const forecastTracking = accounts.create("forecast-budget", {
+			name: "Brokerage",
+			type: "tracking",
+		}).id;
+
+		// 1. Budget <-> Budget transfers stay budget-neutral and uncategorized in both modes
+		const zbInternal = create({
+			transferAccountId: savings,
+			categoryId: "cat-budget",
+		});
+		expect(zbInternal.categoryId).toBeNull();
+		expect(
+			service.getById("budget", zbInternal.transferTransactionId as string)
+				.categoryId,
+		).toBeNull();
+		service.bulkAction("budget", {
+			action: "set_category",
+			categoryId: "fuel",
+			transactionIds: [zbInternal.id],
+		});
+		expect(service.getById("budget", zbInternal.id).categoryId).toBeNull();
+		expect(
+			service.getById("budget", zbInternal.transferTransactionId as string)
+				.categoryId,
+		).toBeNull();
+
+		const forecastInternal = service.create("forecast-budget", {
+			accountId: forecastChecking,
+			transferAccountId: forecastSavings,
+			date: cutoff,
+			amount: -500,
+			categoryId: "cat-forecast",
+		});
+		expect(forecastInternal.categoryId).toBeNull();
+		expect(
+			service.getById(
+				"forecast-budget",
+				forecastInternal.transferTransactionId as string,
+			).categoryId,
+		).toBeNull();
+		service.update("forecast-budget", forecastInternal.id, {
+			categoryId: "cat-forecast",
+		});
+		expect(
+			service.getById("forecast-budget", forecastInternal.id).categoryId,
+		).toBeNull();
+		service.bulkAction("forecast-budget", {
+			action: "set_category",
+			categoryId: "cat-forecast",
+			transactionIds: [forecastInternal.id],
+		});
+		expect(
+			service.getById("forecast-budget", forecastInternal.id).categoryId,
+		).toBeNull();
+
+		// 2. Zero-Based Mode rejects uncategorized cross-boundary transfers on create, update, and bulk-categorize
+		expect(() => create({ transferAccountId: tracking })).toThrow(status(422));
+		expect(() =>
+			create({ transferAccountId: tracking, categoryId: null }),
+		).toThrow(status(422));
+		expect(() =>
+			create({ accountId: tracking, transferAccountId: checking }),
+		).toThrow(status(422));
+
+		const zbCross = create({
+			transferAccountId: tracking,
+			categoryId: "cat-budget",
+		});
+		const zbCrossTrackingId = zbCross.transferTransactionId as string;
+		expect(zbCross.categoryId).toBe("cat-budget");
+		expect(service.getById("budget", zbCrossTrackingId).categoryId).toBeNull();
+
+		// Updating metadata from either leg preserves category and succeeds
+		expect(
+			service.update("budget", zbCrossTrackingId, { memo: "Monthly contrib" })
+				.memo,
+		).toBe("Monthly contrib");
+		expect(service.getById("budget", zbCross.id).categoryId).toBe("cat-budget");
+
+		// Clearing category on update from either leg fails with 422
+		expect(() =>
+			service.update("budget", zbCross.id, { categoryId: null }),
+		).toThrow(status(422));
+		expect(() =>
+			service.update("budget", zbCrossTrackingId, { categoryId: null }),
+		).toThrow(status(422));
+		expect(service.getById("budget", zbCross.id).categoryId).toBe("cat-budget");
+
+		// Converting Budget <-> Budget or uncategorized regular entry to cross-boundary without category fails with 422
+		expect(() =>
+			service.update("budget", zbInternal.id, { transferAccountId: tracking }),
+		).toThrow(status(422));
+		const uncategorizedRegular = create({ categoryId: null });
+		expect(() =>
+			service.update("budget", uncategorizedRegular.id, {
+				transferAccountId: tracking,
+			}),
+		).toThrow(status(422));
+		expect(
+			service.update("budget", uncategorizedRegular.id, {
+				transferAccountId: tracking,
+				categoryId: "fuel",
+			}).categoryId,
+		).toBe("fuel");
+
+		// Bulk-clearing category when selection includes a cross-boundary transfer (either leg) fails atomically with 422
+		const categorizedRegular = create({ categoryId: "fuel" });
+		for (const legId of [zbCross.id, zbCrossTrackingId]) {
+			expect(() =>
+				service.bulkAction("budget", {
+					action: "set_category",
+					categoryId: null,
+					transactionIds: [categorizedRegular.id, legId],
+				}),
+			).toThrow(status(422));
+			expect(service.getById("budget", categorizedRegular.id).categoryId).toBe(
+				"fuel",
+			);
+			expect(service.getById("budget", zbCross.id).categoryId).toBe(
+				"cat-budget",
+			);
+		}
+
+		// 3. Forecast Mode allows optional categorization on create, update, and bulk-categorize
+		const forecastUncat = service.create("forecast-budget", {
+			accountId: forecastChecking,
+			transferAccountId: forecastTracking,
+			date: cutoff,
+			amount: -1000,
+		});
+		const forecastUncatTrackingId =
+			forecastUncat.transferTransactionId as string;
+		expect(forecastUncat.categoryId).toBeNull();
+		expect(
+			service.getById("forecast-budget", forecastUncatTrackingId).categoryId,
+		).toBeNull();
+
+		const forecastFromTracking = service.create("forecast-budget", {
+			accountId: forecastTracking,
+			transferAccountId: forecastChecking,
+			date: cutoff,
+			amount: -400,
+		});
+		expect(forecastFromTracking.categoryId).toBeNull();
+		expect(
+			service.getById(
+				"forecast-budget",
+				forecastFromTracking.transferTransactionId as string,
+			).categoryId,
+		).toBeNull();
+
+		// Can categorize and then clear category via update and bulk-categorize in Forecast Mode
+		service.update("forecast-budget", forecastUncat.id, {
+			categoryId: "cat-forecast",
+		});
+		expect(
+			service.getById("forecast-budget", forecastUncat.id).categoryId,
+		).toBe("cat-forecast");
+		expect(
+			service.getById("forecast-budget", forecastUncatTrackingId).categoryId,
+		).toBeNull();
+
+		service.update("forecast-budget", forecastUncatTrackingId, {
+			categoryId: null,
+		});
+		expect(
+			service.getById("forecast-budget", forecastUncat.id).categoryId,
+		).toBeNull();
+
+		service.bulkAction("forecast-budget", {
+			action: "set_category",
+			categoryId: "cat-forecast",
+			transactionIds: [forecastUncatTrackingId],
+		});
+		expect(
+			service.getById("forecast-budget", forecastUncat.id).categoryId,
+		).toBe("cat-forecast");
+
+		service.bulkAction("forecast-budget", {
+			action: "set_category",
+			categoryId: null,
+			transactionIds: [forecastUncatTrackingId],
+		});
+		expect(
+			service.getById("forecast-budget", forecastUncat.id).categoryId,
+		).toBeNull();
 	});
 });

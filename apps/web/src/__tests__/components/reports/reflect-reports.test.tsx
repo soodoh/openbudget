@@ -183,3 +183,38 @@ it("shows empty states for no spending and all-zero monthly income and expenses"
 		.toBeVisible();
 	await expect.element(page.getByRole("table")).not.toBeInTheDocument();
 });
+
+it("renders refund-only negative monthly expenses without triggering empty state or negative bar heights", async () => {
+	const month = currentReportMonth();
+	const range = { startMonth: month, endMonth: month };
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			const [path] = url.split("?");
+			if (path.endsWith("/spending-breakdown"))
+				return Response.json({ ...range, total: 0, items: [] });
+			if (path.endsWith("/income-expense"))
+				return Response.json({
+					...range,
+					rows: [{ month, income: 0, expenses: -5000, net: 5000 }],
+				});
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	await renderReports();
+	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
+	await expect
+		.element(page.getByText("No income or expenses in this date range."))
+		.not.toBeInTheDocument();
+	await expect
+		.element(
+			page.getByRole("table", { name: "Monthly income and expense details" }),
+		)
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("cell", { name: "-$50.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("cell", { name: "$50.00" }))
+		.toBeVisible();
+});
