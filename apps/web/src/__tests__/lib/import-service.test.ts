@@ -622,7 +622,7 @@ Line 2 &amp;#39;literal&amp;#39;</MEMO>
 	});
 
 	describe("commit semantics: payees, autoCategoryId, flags", () => {
-		it("reuses payees case-insensitively, applies autoCategoryId, and sets unapproved/uncleared/normal", () => {
+		it("reuses payees case-insensitively, applies autoCategoryId, and sets needs_review/uncleared/normal for CSV imports", () => {
 			const existingPayeeId = generateId();
 			db.insert(schema.payee)
 				.values({
@@ -665,7 +665,9 @@ Line 2 &amp;#39;literal&amp;#39;</MEMO>
 			expect(tjTx).toBeDefined();
 			expect(tjTx?.payeeId).toBe(existingPayeeId);
 			expect(tjTx?.categoryId).toBe(groceriesCategoryId);
-			expect(tjTx?.approved).toBe(false);
+			expect(tjTx?.reviewStatus).toBe("needs_review");
+			expect(tjTx?.reviewerId).toBeNull();
+			expect(tjTx?.reviewNote).toBeNull();
 			expect(tjTx?.cleared).toBe(false);
 			expect(tjTx?.entryKind).toBe("normal");
 			expect(tjTx?.importId).toBeTruthy();
@@ -674,6 +676,54 @@ Line 2 &amp;#39;literal&amp;#39;</MEMO>
 			expect(bakeryTxs).toHaveLength(2);
 			expect(bakeryTxs[0].payeeId).toBe(bakeryTxs[1].payeeId);
 			expect(bakeryTxs[0].categoryId).toBeNull();
+			expect(bakeryTxs[0].reviewStatus).toBe("needs_review");
+			expect(bakeryTxs[1].reviewStatus).toBe("needs_review");
+		});
+
+		it("creates OFX imported transactions with reviewStatus needs_review", () => {
+			const ofx = `
+<OFX>
+	<BANKMSGSRSV1>
+		<STMTTRNRS>
+			<STMTRS>
+				<BANKTRANLIST>
+					<STMTTRN>
+						<DTPOSTED>20260320120000</DTPOSTED>
+						<TRNAMT>-42.50</TRNAMT>
+						<FITID>OFX-REVIEW-1</FITID>
+						<NAME>Corner Cafe</NAME>
+						<MEMO>Lunch</MEMO>
+					</STMTTRN>
+				</BANKTRANLIST>
+			</STMTRS>
+		</STMTTRNRS>
+	</BANKMSGSRSV1>
+</OFX>`;
+
+			const result = service.commit(budgetId, {
+				accountId,
+				fileType: "ofx",
+				contents: ofx,
+			});
+
+			expect(result).toEqual({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+
+			const txs = db.select().from(schema.transaction).all();
+			expect(txs).toHaveLength(1);
+			expect(txs[0]).toMatchObject({
+				amount: -4250,
+				date: "2026-03-20",
+				reviewStatus: "needs_review",
+				reviewerId: null,
+				reviewNote: null,
+				cleared: false,
+				reconciled: false,
+				entryKind: "normal",
+			});
 		});
 
 		it("populates immutable originalStatement on CSV and OFX imports independently of resolved Payee name across both budget modes", () => {

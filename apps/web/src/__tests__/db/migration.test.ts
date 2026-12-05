@@ -436,7 +436,329 @@ describe("0004 tag catalog migration", () => {
 	});
 });
 
-describe("0005 transaction tags and flag_color retirement migration", () => {
+describe("0005 transaction is_hidden migration", () => {
+	it("upgrades a populated 0004 database with zero data loss and defaults is_hidden to false", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 4);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, entry_kind) VALUES
+				('t_open', 'checking', '2026-01-01', 100000, 'opening'),
+				('t_adj', 'checking', '2026-01-31', 500, 'adjustment');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+		// Re-running migrate must be idempotent.
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+		expect(
+			sqlite
+				.query(
+					`SELECT id, entry_kind, is_hidden FROM "transaction" ORDER BY id`,
+				)
+				.all(),
+		).toEqual([
+			{ id: "t1", entry_kind: "normal", is_hidden: 0 },
+			{ id: "t_adj", entry_kind: "adjustment", is_hidden: 0 },
+			{ id: "t_open", entry_kind: "opening", is_hidden: 0 },
+		]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces NOT NULL and persists boolean is_hidden values on transaction", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, is_hidden)
+				VALUES ('t_hidden', 'checking', '2026-01-15', -2500, 1);
+		`);
+
+		expect(
+			sqlite.query(`SELECT id, is_hidden FROM "transaction" ORDER BY id`).all(),
+		).toEqual([
+			{ id: "t1", is_hidden: 0 },
+			{ id: "t_hidden", is_hidden: 1 },
+		]);
+
+		expect(() =>
+			sqlite.run(`UPDATE "transaction" SET is_hidden = NULL WHERE id = 't1'`),
+		).toThrow("NOT NULL constraint failed: transaction.is_hidden");
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});
+
+describe("0006 tracking account subtypes and notes migration", () => {
+	it.each([
+		["v0.2.0 (0001)", 1],
+		["post-0005", 5],
+	] as const)(
+		"migrates legacy tracking accounts by working balance sign from %s and adds nullable notes",
+		(_label, startIdx) => {
+			const sqlite = new Database(":memory:");
+			try {
+				sqlite.run("PRAGMA foreign_keys = ON");
+				migrateThrough(sqlite, startIdx);
+				seedBudget(sqlite);
+				sqlite.run(`
+				INSERT INTO financial_account (id, budget_id, name, type, on_budget, closed) VALUES
+					('tr_pos', 'b1', 'Home Equity', 'tracking', 0, 0),
+					('tr_zero_empty', 'b1', 'Empty Asset', 'tracking', 0, 0),
+					('tr_zero_net', 'b1', 'Balanced Asset', 'tracking', 0, 0),
+					('tr_neg', 'b1', 'Car Loan', 'tracking', 0, 0),
+					('tr_closed_neg', 'b1', 'Old Debt', 'tracking', 0, 1);
+				INSERT INTO "transaction" (id, account_id, date, amount) VALUES
+					('tx_pos_1', 'tr_pos', '2026-01-01', 25000000),
+					('tx_pos_2', 'tr_pos', '2026-01-10', -500000),
+					('tx_zero_1', 'tr_zero_net', '2026-01-01', 10000),
+					('tx_zero_2', 'tr_zero_net', '2026-01-02', -10000),
+					('tx_neg_1', 'tr_neg', '2026-01-01', -1500000),
+					('tx_neg_2', 'tr_neg', '2026-01-15', 50000),
+					('tx_closed_1', 'tr_closed_neg', '2025-12-01', -20000);
+			`);
+
+				migrate(drizzle(sqlite), { migrationsFolder });
+
+				expectBudgetAndDefaults(sqlite);
+				expect(
+					sqlite
+						.query(
+							"SELECT id, type, on_budget, closed, notes FROM financial_account ORDER BY id",
+						)
+						.all(),
+				).toEqual([
+					{
+						id: "checking",
+						type: "checking",
+						on_budget: 1,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "credit",
+						type: "credit_card",
+						on_budget: 1,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_closed_neg",
+						type: "other_liability",
+						on_budget: 0,
+						closed: 1,
+						notes: null,
+					},
+					{
+						id: "tr_neg",
+						type: "other_liability",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_pos",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_zero_empty",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_zero_net",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+				]);
+				expect(
+					sqlite
+						.query(
+							`SELECT count(*) AS count FROM "transaction" WHERE account_id LIKE 'tr_%'`,
+						)
+						.get(),
+				).toEqual({ count: 7 });
+
+				sqlite.run(
+					"UPDATE financial_account SET notes = '123 Main St' WHERE id = 'tr_pos'",
+				);
+				expect(
+					sqlite
+						.query("SELECT notes FROM financial_account WHERE id = 'tr_pos'")
+						.get(),
+				).toEqual({ notes: "123 Main St" });
+				expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+			} finally {
+				sqlite.close();
+			}
+		},
+	);
+});
+
+describe("0007 review queue core migration", () => {
+	it("migrates v0.2.0 approved booleans to review_status, drops approved, and preserves rows and foreign keys", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 6);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, approved, entry_kind) VALUES
+				('t_unapproved', 'checking', '2026-01-13', -1200, 0, 'normal'),
+				('t_approved', 'checking', '2026-01-14', -2500, 1, 'normal'),
+				('t_opening', 'checking', '2026-01-01', 10000, 0, 'opening'),
+				('t_adjustment', 'checking', '2026-01-15', 50, 0, 'adjustment');
+			INSERT INTO transaction_split (id, transaction_id, category_id, amount, memo) VALUES
+				('sp1', 't_unapproved', 'rent', -1200, 'Split preserved');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+
+		const columns = (
+			sqlite.query(`PRAGMA table_info("transaction")`).all() as Array<{
+				name: string;
+			}>
+		).map((col) => col.name);
+		expect(columns).not.toContain("approved");
+		expect(columns).toContain("review_status");
+		expect(columns).toContain("reviewer_id");
+		expect(columns).toContain("review_note");
+
+		expect(
+			sqlite
+				.query(
+					`SELECT id, review_status, reviewer_id, review_note FROM "transaction" ORDER BY id`,
+				)
+				.all(),
+		).toEqual([
+			{
+				id: "t1",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_adjustment",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_approved",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_opening",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_unapproved",
+				review_status: "needs_review",
+				reviewer_id: null,
+				review_note: null,
+			},
+		]);
+		expect(
+			sqlite
+				.query("SELECT id, transaction_id, amount FROM transaction_split")
+				.all(),
+		).toEqual([{ id: "sp1", transaction_id: "t_unapproved", amount: -1200 }]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces review_status default/NOT NULL and reviewer_id FK with ON DELETE SET NULL", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u2', 'Partner', 'partner@example.test');
+			INSERT INTO "transaction" (id, account_id, date, amount, review_status, reviewer_id, review_note)
+				VALUES ('t_review', 'checking', '2026-01-16', -4200, 'needs_review', 'u2', 'Check receipt');
+		`);
+
+		expect(
+			sqlite
+				.query(
+					`SELECT review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't1'`,
+				)
+				.get(),
+		).toEqual({
+			review_status: "reviewed",
+			reviewer_id: null,
+			review_note: null,
+		});
+
+		expect(
+			sqlite
+				.query(
+					`SELECT review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't_review'`,
+				)
+				.get(),
+		).toEqual({
+			review_status: "needs_review",
+			reviewer_id: "u2",
+			review_note: "Check receipt",
+		});
+
+		expect(() =>
+			sqlite.run(
+				`UPDATE "transaction" SET review_status = NULL WHERE id = 't1'`,
+			),
+		).toThrow("NOT NULL constraint failed: transaction.review_status");
+
+		expect(() =>
+			sqlite.run(
+				`UPDATE "transaction" SET reviewer_id = 'missing-user' WHERE id = 't_review'`,
+			),
+		).toThrow("FOREIGN KEY constraint failed");
+
+		sqlite.run("DELETE FROM user WHERE id = 'u2'");
+		expect(
+			sqlite
+				.query(
+					`SELECT id, review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't_review'`,
+				)
+				.get(),
+		).toEqual({
+			id: "t_review",
+			review_status: "needs_review",
+			reviewer_id: null,
+			review_note: "Check receipt",
+		});
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});
+
+describe("0008 transaction tags and flag_color retirement migration", () => {
 	it("migrates all 6 v0.2.0 flag_color values into budget-scoped colored tags, preserves budget isolation, and drops flag_color", ({
 		onTestFinished,
 	}) => {
@@ -598,7 +920,7 @@ describe("0005 transaction tags and flag_color retirement migration", () => {
 		const sqlite = new Database(":memory:");
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
-		migrateThrough(sqlite, 4);
+		migrateThrough(sqlite, 7);
 		seedBudget(sqlite);
 		sqlite.run(`
 			INSERT INTO tag (id, budget_id, name, color, is_archived, sort_order) VALUES

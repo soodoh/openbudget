@@ -2,7 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import {
+	isValidReviewStatus,
 	isValidTagFilterMode,
+	type ReviewStatus,
 	type TagFilterMode,
 } from "@/lib/contracts/common";
 import type {
@@ -24,6 +26,17 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		if (value === "false") return false;
 		throw new ServiceError(400, `${name} must be true or false`);
 	};
+	const rawReviewStatus = query.get("reviewStatus");
+	let reviewStatus: ReviewStatus | undefined;
+	if (rawReviewStatus !== null) {
+		if (!isValidReviewStatus(rawReviewStatus)) {
+			throw new ServiceError(
+				400,
+				"reviewStatus must be needs_review or reviewed",
+			);
+		}
+		reviewStatus = rawReviewStatus;
+	}
 	const rawTagIds = query
 		.getAll("tagIds")
 		.flatMap((entry) => entry.split(","))
@@ -49,7 +62,8 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		endDate: query.get("endDate") ?? undefined,
 		cleared: bool("cleared"),
 		reconciled: bool("reconciled"),
-		approved: bool("approved"),
+		reviewStatus,
+		isHidden: bool("isHidden"),
 		tagIds: rawTagIds.length > 0 ? rawTagIds : undefined,
 		tagFilterMode,
 		search: query.get("search") ?? undefined,

@@ -185,7 +185,9 @@ describe("ScheduledTransactionService", () => {
 				memo: "Rent payment",
 				cleared: false,
 				reconciled: false,
-				approved: true,
+				reviewStatus: "reviewed",
+				reviewerId: null,
+				reviewNote: null,
 				entryKind: "normal",
 			},
 		]);

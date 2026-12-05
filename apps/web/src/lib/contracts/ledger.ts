@@ -3,6 +3,7 @@ import type {
 	Day,
 	EntryKind,
 	Minor,
+	ReviewStatus,
 	TagColor,
 	TagFilterMode,
 } from "./common";
@@ -14,6 +15,7 @@ export interface AccountSummary {
 	type: AccountType;
 	onBudget: boolean;
 	closed: boolean;
+	notes: string | null;
 	sortOrder: number;
 	workingBalance: Minor;
 	clearedBalance: Minor;
@@ -25,6 +27,7 @@ export interface CreateAccountInput {
 	name: string;
 	type: AccountType;
 	onBudget?: boolean;
+	notes?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -34,6 +37,7 @@ export interface UpdateAccountInput {
 	type?: AccountType;
 	onBudget?: boolean;
 	closed?: boolean;
+	notes?: string | null;
 	sortOrder?: number;
 }
 
@@ -118,7 +122,10 @@ export interface TransactionDto {
 	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
-	approved: boolean;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+	reviewNote: string | null;
+	isHidden: boolean;
 	transferTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
@@ -136,7 +143,10 @@ export interface CreateTransactionInput {
 	memo?: string | null;
 	originalStatement?: string | null;
 	cleared?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
+	reviewerId?: string | null;
+	reviewNote?: string | null;
+	isHidden?: boolean;
 	transferAccountId?: string | null;
 	tagIds?: string[];
 	splits?: SplitDraft[];
@@ -154,7 +164,8 @@ export interface TransactionListFilter {
 	endDate?: Day;
 	cleared?: boolean;
 	reconciled?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
+	isHidden?: boolean;
 	tagIds?: string[];
 	tagFilterMode?: TagFilterMode;
 	search?: string;
@@ -165,12 +176,19 @@ export interface TransactionListFilter {
 export interface TransactionListResponse {
 	transactions: TransactionDto[];
 	nextCursor: string | null;
+	hiddenCount: number;
 }
 
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "delete" }
 	| { action: "set_cleared"; cleared: boolean }
-	| { action: "set_approved"; approved: boolean }
+	| {
+			action: "set_review_status";
+			reviewStatus: ReviewStatus;
+			reviewNote?: string | null;
+	  }
+	| { action: "set_review_note"; reviewNote: string | null }
+	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "add_tags"; tagIds: string[] }
 	| { action: "remove_tags"; tagIds: string[] }

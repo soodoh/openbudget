@@ -31,6 +31,7 @@ const accounts: AccountSummary[] = [
 		type: "checking",
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 0,
 		workingBalance: 100000,
 		clearedBalance: 100000,

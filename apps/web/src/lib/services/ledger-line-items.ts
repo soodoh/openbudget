@@ -1,0 +1,175 @@
+import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { alias } from "drizzle-orm/sqlite-core";
+import type * as schema from "@/db/schema";
+import {
+	budget,
+	category,
+	categoryGroup,
+	financialAccount,
+	transaction,
+	transactionSplit,
+} from "@/db/schema";
+import {
+	type BudgetMode,
+	type CategoryGroupKind,
+	lastDayOfMonth,
+	type Month,
+} from "@/lib/contracts/common";
+
+export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
+
+export interface EffectiveLedgerLineItem {
+	date: string;
+	categoryId: string | null;
+	amount: number;
+	isCrossBoundaryTransfer: boolean;
+}
+
+export interface LedgerCategoryMeta {
+	id: string;
+	name: string;
+	groupKind: CategoryGroupKind;
+}
+
+export function loadBudgetLedgerContext(
+	db: LedgerQueryDb,
+	budgetId: string,
+): {
+	mode: BudgetMode;
+	categories: LedgerCategoryMeta[];
+	categoryById: Map<string, LedgerCategoryMeta>;
+} {
+	const budgetRow = db
+		.select({ mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	const mode: BudgetMode = budgetRow?.mode ?? "zero_based";
+
+	const categories = db
+		.select({
+			id: category.id,
+			name: category.name,
+			groupKind: categoryGroup.kind,
+		})
+		.from(category)
+		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+		.where(eq(categoryGroup.budgetId, budgetId))
+		.orderBy(
+			asc(categoryGroup.sortOrder),
+			asc(categoryGroup.id),
+			asc(category.sortOrder),
+			asc(category.id),
+		)
+		.all();
+
+	const categoryById = new Map<string, LedgerCategoryMeta>(
+		categories.map((c) => [c.id, c]),
+	);
+
+	return { mode, categories, categoryById };
+}
+
+/**
+ * Loads effective on-budget, visible (`isHidden = false`), normal line items within
+ * [startMonth, endMonth], excluding Budget <-> Budget transfers (and orphaned
+ * transfer links), including Budget <-> Tracking cross-boundary transfers
+ * (on-budget leg only), and replacing split parent transactions with their
+ * constituent split lines so amounts are never double-counted.
+ *
+ * Shared by Reports (both Budget Modes) and Forecast Mode budget Actual queries
+ * per ADR-0002.
+ */
+export function loadOnBudgetVisibleNormalLineItems(
+	db: LedgerQueryDb,
+	budgetId: string,
+	startMonth: Month,
+	endMonth: Month,
+): EffectiveLedgerLineItem[] {
+	const startDay = `${startMonth}-01`;
+	const endDay = lastDayOfMonth(endMonth);
+
+	const baseConditions = and(
+		eq(financialAccount.budgetId, budgetId),
+		eq(financialAccount.onBudget, true),
+		eq(transaction.entryKind, "normal"),
+		eq(transaction.isHidden, false),
+		gte(transaction.date, startDay),
+		lte(transaction.date, endDay),
+	);
+
+	const counterpartTx = alias(transaction, "counterpart_tx");
+	const counterpartAccount = alias(financialAccount, "counterpart_account");
+
+	const rawParents = db
+		.select({
+			id: transaction.id,
+			date: transaction.date,
+			categoryId: transaction.categoryId,
+			amount: transaction.amount,
+			transferTransactionId: transaction.transferTransactionId,
+			counterpartOnBudget: counterpartAccount.onBudget,
+		})
+		.from(transaction)
+		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
+		.leftJoin(
+			counterpartTx,
+			eq(transaction.transferTransactionId, counterpartTx.id),
+		)
+		.leftJoin(
+			counterpartAccount,
+			eq(counterpartTx.accountId, counterpartAccount.id),
+		)
+		.where(baseConditions)
+		.all();
+
+	const parentRows = rawParents.filter(
+		(tx) =>
+			tx.transferTransactionId === null || tx.counterpartOnBudget === false,
+	);
+
+	if (parentRows.length === 0) {
+		return [];
+	}
+
+	const splitRows = db
+		.select({
+			transactionId: transactionSplit.transactionId,
+			date: transaction.date,
+			categoryId: transactionSplit.categoryId,
+			amount: transactionSplit.amount,
+		})
+		.from(transactionSplit)
+		.innerJoin(transaction, eq(transactionSplit.transactionId, transaction.id))
+		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
+		.where(and(baseConditions, isNull(transaction.transferTransactionId)))
+		.all();
+
+	const splitParentIds = new Set<string>();
+	for (const split of splitRows) {
+		splitParentIds.add(split.transactionId);
+	}
+
+	const lines: EffectiveLedgerLineItem[] = [];
+	for (const tx of parentRows) {
+		if (!splitParentIds.has(tx.id)) {
+			lines.push({
+				date: tx.date,
+				categoryId: tx.categoryId,
+				amount: tx.amount,
+				isCrossBoundaryTransfer: tx.transferTransactionId !== null,
+			});
+		}
+	}
+	for (const split of splitRows) {
+		lines.push({
+			date: split.date,
+			categoryId: split.categoryId,
+			amount: split.amount,
+			isCrossBoundaryTransfer: false,
+		});
+	}
+
+	return lines;
+}

@@ -3,6 +3,8 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
+	Eye,
+	EyeOff,
 	Folder,
 	Search,
 	Tag,
@@ -43,10 +45,14 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
+	type BudgetMode,
 	type Day,
+	REVIEW_STATUS_LABELS,
 	TAG_FILTER_MODE_LABELS,
 	TAG_FILTER_MODES,
 	type TagFilterMode,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -58,7 +64,11 @@ import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { findCategoryName } from "./register-constants";
 
-export type QuickFilterPill = "all" | "uncleared" | "unapproved" | "reconciled";
+export type QuickFilterPill =
+	| "all"
+	| "uncleared"
+	| "needs_review"
+	| "reconciled";
 
 export interface RegisterFilterState {
 	search: string;
@@ -75,6 +85,7 @@ const ALL_VALUE = "__all__";
 
 interface RegisterToolbarProps {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	filters: RegisterFilterState;
 	onFiltersChange: (next: RegisterFilterState) => void;
 	accounts: AccountSummary[];
@@ -83,17 +94,19 @@ interface RegisterToolbarProps {
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
+	readOnly?: boolean;
 }
 
 const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
 	{ id: "all", label: "All" },
 	{ id: "uncleared", label: "Uncleared" },
-	{ id: "unapproved", label: "Unapproved" },
+	{ id: "needs_review", label: REVIEW_STATUS_LABELS.needs_review },
 	{ id: "reconciled", label: "Reconciled" },
 ];
 
 export function RegisterToolbar({
 	budgetId,
+	budgetMode = "zero_based",
 	filters,
 	onFiltersChange,
 	accounts,
@@ -102,6 +115,7 @@ export function RegisterToolbar({
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
+	readOnly = false,
 }: RegisterToolbarProps) {
 	const [bulkError, setBulkError] = useState<string | null>(null);
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -336,7 +350,7 @@ export function RegisterToolbar({
 				</Alert>
 			)}
 
-			{selectedIds.length > 0 && (
+			{!readOnly && selectedIds.length > 0 && (
 				<div
 					className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2"
 					data-testid="bulk-action-bar"
@@ -355,13 +369,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: true,
+								action: "set_review_status",
+								reviewStatus: "reviewed",
 							})
 						}
 					>
 						<Check className="size-3.5" />
-						Approve
+						Mark Reviewed
 					</Button>
 
 					<Button
@@ -372,13 +386,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: false,
+								action: "set_review_status",
+								reviewStatus: "needs_review",
 							})
 						}
 					>
-						<X className="size-3.5" />
-						Unapprove
+						<Eye className="size-3.5" />
+						{REVIEW_STATUS_LABELS.needs_review}
 					</Button>
 
 					<Button
@@ -413,6 +427,40 @@ export function RegisterToolbar({
 					>
 						<Circle className="size-3.5" />
 						Unclear
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: true,
+							})
+						}
+					>
+						<EyeOff className="size-3.5" />
+						{TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: false,
+							})
+						}
+					>
+						<Eye className="size-3.5" />
+						{TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]}
 					</Button>
 
 					<DropdownMenu>

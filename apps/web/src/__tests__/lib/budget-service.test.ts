@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -207,7 +207,7 @@ describe("BudgetService", () => {
 					id: "tracking",
 					budgetId: original.id,
 					name: "Tracking",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 				},
 				{ id: "zero", budgetId: original.id, name: "Zero", type: "cash" },
@@ -493,7 +493,7 @@ describe("BudgetService", () => {
 					id: "zb-tracking",
 					budgetId: original.id,
 					name: "Brokerage",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1066,7 +1066,7 @@ describe("BudgetService", () => {
 					id: "fc-tracking",
 					budgetId: original.id,
 					name: "ISA",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1315,7 +1315,7 @@ describe("BudgetService", () => {
 					id: "z2f-tracking",
 					budgetId: original.id,
 					name: "401k",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1703,7 +1703,7 @@ describe("BudgetService", () => {
 					id: "f2z-tracking",
 					budgetId: original.id,
 					name: "House",
-					type: "tracking",
+					type: "real_estate",
 					onBudget: false,
 					sortOrder: 5,
 				},
@@ -2403,5 +2403,125 @@ describe("BudgetService", () => {
 				)
 				.all(),
 		).toHaveLength(2);
+	});
+
+	it("Fresh Start carries over open typed Tracking Accounts with their subtypes and notes intact while excluding closed Tracking Accounts", () => {
+		const original = service.create(userId, {
+			name: "Wealth Plan",
+			currency: "USD",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "fs-home",
+					budgetId: original.id,
+					name: "Primary Home",
+					type: "real_estate",
+					onBudget: false,
+					notes: "123 Oak St, appraised 2026",
+					sortOrder: 0,
+				},
+				{
+					id: "fs-car",
+					budgetId: original.id,
+					name: "SUV",
+					type: "vehicle",
+					onBudget: false,
+					notes: "2024 Outback",
+					sortOrder: 1,
+				},
+				{
+					id: "fs-art",
+					budgetId: original.id,
+					name: "Collectibles",
+					type: "valuable",
+					onBudget: false,
+					notes: null,
+					sortOrder: 2,
+				},
+				{
+					id: "fs-loan",
+					budgetId: original.id,
+					name: "Family Loan",
+					type: "other_liability",
+					onBudget: false,
+					notes: "0% interest",
+					sortOrder: 3,
+				},
+				{
+					id: "fs-closed-tracking",
+					budgetId: original.id,
+					name: "Sold Boat",
+					type: "vehicle",
+					onBudget: false,
+					closed: true,
+					notes: "Sold in 2025",
+					sortOrder: 4,
+				},
+			])
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "tx-fs-home",
+					accountId: "fs-home",
+					date: "2026-01-01",
+					amount: 50000000,
+				},
+				{
+					id: "tx-fs-loan",
+					accountId: "fs-loan",
+					date: "2026-01-01",
+					amount: -1000000,
+				},
+			])
+			.run();
+
+		const fresh = service.freshStart(userId, original.id, {
+			name: "Wealth Plan 2026",
+			month: "2026-05",
+			mode: "forecast",
+		});
+
+		const carriedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.orderBy(asc(schema.financialAccount.sortOrder))
+			.all();
+		expect(
+			carriedAccounts.map((acc) => ({
+				name: acc.name,
+				type: acc.type,
+				onBudget: acc.onBudget,
+				notes: acc.notes,
+			})),
+		).toEqual([
+			{
+				name: "Primary Home",
+				type: "real_estate",
+				onBudget: false,
+				notes: "123 Oak St, appraised 2026",
+			},
+			{
+				name: "SUV",
+				type: "vehicle",
+				onBudget: false,
+				notes: "2024 Outback",
+			},
+			{
+				name: "Collectibles",
+				type: "valuable",
+				onBudget: false,
+				notes: null,
+			},
+			{
+				name: "Family Loan",
+				type: "other_liability",
+				onBudget: false,
+				notes: "0% interest",
+			},
+		]);
 	});
 });

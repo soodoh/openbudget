@@ -8,19 +8,94 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hide from reports",
+	forecast: "Hide from budget & reports",
+};
+export const TRANSACTION_UNHIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Show in reports",
+	forecast: "Show in budget & reports",
+};
+export const TRANSACTION_HIDDEN_BADGE_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hidden from reports",
+	forecast: "Hidden from budget & reports",
+};
+export function formatHiddenTransactionsChipLabel(
+	count: number,
+	mode: BudgetMode,
+	showing: boolean,
+): string {
+	const action = showing ? "Hide" : "Show";
+	if (mode === "zero_based") {
+		return `${count} hidden from reports — ${action}`;
+	}
+	return `${count} hidden — ${action}`;
+}
 export const CATEGORY_GROUP_KINDS = [
 	"expense",
 	"income",
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
-export type AccountType =
-	| "checking"
-	| "savings"
-	| "cash"
-	| "credit_card"
-	| "tracking";
+export const BUDGET_ACCOUNT_TYPES = [
+	"checking",
+	"savings",
+	"cash",
+	"credit_card",
+] as const;
+export type BudgetAccountType = (typeof BUDGET_ACCOUNT_TYPES)[number];
+
+export const TRACKING_ACCOUNT_TYPES = [
+	"real_estate",
+	"vehicle",
+	"valuable",
+	"other_asset",
+	"other_liability",
+] as const;
+export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPES = [
+	...BUDGET_ACCOUNT_TYPES,
+	...TRACKING_ACCOUNT_TYPES,
+] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+	checking: "Checking",
+	savings: "Savings",
+	cash: "Cash",
+	credit_card: "Credit Card",
+	real_estate: "Real Estate",
+	vehicle: "Vehicle",
+	valuable: "Valuable",
+	other_asset: "Other Asset",
+	other_liability: "Other Liability",
+};
+
+export function isTrackingAccountType(
+	value: unknown,
+): value is TrackingAccountType {
+	return (
+		typeof value === "string" &&
+		(TRACKING_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isBudgetAccountType(
+	value: unknown,
+): value is BudgetAccountType {
+	return (
+		typeof value === "string" &&
+		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
 export type EntryKind = "normal" | "opening" | "adjustment";
+export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
+	needs_review: "Needs Review",
+	reviewed: "Reviewed",
+};
 export const TAG_COLORS = [
 	"red",
 	"orange",
@@ -136,6 +211,13 @@ export function isValidCategoryGroupKind(
 	return (
 		typeof value === "string" &&
 		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidReviewStatus(value: unknown): value is ReviewStatus {
+	return (
+		typeof value === "string" &&
+		(REVIEW_STATUSES as readonly string[]).includes(value)
 	);
 }
 

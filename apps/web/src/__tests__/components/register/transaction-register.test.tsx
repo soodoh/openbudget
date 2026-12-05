@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
-import type { GridData } from "@/lib/contracts/budget";
+import type { BudgetSummary, GridData } from "@/lib/contracts/budget";
 import type {
 	AccountSummary,
 	TagSummary,
@@ -18,18 +18,22 @@ const {
 	bulkMutate,
 	deleteMutate,
 	updateMutate,
+	updateAccountMutate,
 	ledgerRequestMock,
 	useAccountsMock,
 	useBudgetGridMock,
+	useBudgetsMock,
 	useScheduledMock,
 	useTagsMock,
 } = vi.hoisted(() => ({
 	bulkMutate: vi.fn(),
 	deleteMutate: vi.fn(),
 	updateMutate: vi.fn(),
+	updateAccountMutate: vi.fn(),
 	ledgerRequestMock: vi.fn(),
 	useAccountsMock: vi.fn(),
 	useBudgetGridMock: vi.fn(),
+	useBudgetsMock: vi.fn(),
 	useScheduledMock: vi.fn(),
 	useTagsMock: vi.fn(),
 }));
@@ -48,6 +52,17 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
+const mockBudgets: BudgetSummary[] = [
+	{
+		id: "budget-1",
+		name: "Household",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		role: "owner",
+	},
+];
+
 const mockAccounts: AccountSummary[] = [
 	{
 		id: "acc-checking",
@@ -56,6 +71,7 @@ const mockAccounts: AccountSummary[] = [
 		type: "checking",
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 0,
 		workingBalance: 95000,
 		clearedBalance: 100000,
@@ -112,7 +128,10 @@ const mockTransactions: TransactionDto[] = [
 		originalStatement: null,
 		cleared: true,
 		reconciled: true,
-		approved: true,
+		reviewStatus: "reviewed",
+		reviewerId: null,
+		reviewNote: null,
+		isHidden: false,
 		transferTransactionId: null,
 		importId: null,
 		entryKind: "normal",
@@ -140,7 +159,10 @@ const mockTransactions: TransactionDto[] = [
 		originalStatement: null,
 		cleared: false,
 		reconciled: false,
-		approved: false,
+		reviewStatus: "needs_review",
+		reviewerId: null,
+		reviewNote: "Confirm split with partner",
+		isHidden: false,
 		transferTransactionId: null,
 		importId: null,
 		entryKind: "normal",
@@ -206,7 +228,7 @@ const mockGridData: GridData = {
 
 vi.mock("@/lib/hooks/use-accounts", () => ({
 	useAccounts: () => useAccountsMock(),
-	useUpdateAccount: () => ({ mutate: vi.fn(), isPending: false }),
+	useUpdateAccount: () => ({ mutate: updateAccountMutate, isPending: false }),
 	useReconcilePreview: () => ({ data: undefined, isLoading: false }),
 	useReconcileAccount: () => ({ mutate: vi.fn(), isPending: false }),
 	ledgerRequest: (...args: unknown[]) => ledgerRequestMock(...args),
@@ -214,6 +236,10 @@ vi.mock("@/lib/hooks/use-accounts", () => ({
 
 vi.mock("@/lib/hooks/use-budget-grid", () => ({
 	useBudgetGrid: () => useBudgetGridMock(),
+}));
+
+vi.mock("@/lib/hooks/use-budgets", () => ({
+	useBudgets: () => useBudgetsMock(),
 }));
 
 vi.mock("@/lib/hooks/use-payees", () => ({
@@ -268,27 +294,43 @@ function renderRegister(
 	};
 }
 
+const zeroBasedBudget: BudgetSummary = {
+	id: "budget-1",
+	name: "Household Zero-Based",
+	currency: "USD",
+	mode: "zero_based",
+	timezone: "UTC",
+	role: "owner",
+};
+
 beforeEach(() => {
 	bulkMutate.mockReset();
 	deleteMutate.mockReset();
 	updateMutate.mockReset();
+	updateAccountMutate.mockReset();
 	ledgerRequestMock.mockReset();
 	useAccountsMock.mockReturnValue({ data: mockAccounts, isLoading: false });
+	useBudgetsMock.mockReturnValue({
+		data: [zeroBasedBudget],
+		isLoading: false,
+	});
 	useBudgetGridMock.mockReturnValue({
 		data: mockGridData,
 		isLoading: false,
 		isError: false,
 		error: null,
 	});
+	useBudgetsMock.mockReturnValue({ data: mockBudgets, isLoading: false });
 	useScheduledMock.mockReturnValue({ data: [] });
 	useTagsMock.mockReturnValue({ data: mockTags });
 	ledgerRequestMock.mockResolvedValue({
 		transactions: mockTransactions,
 		nextCursor: null,
+		hiddenCount: 0,
 	} satisfies TransactionListResponse);
 });
 
-describe("TransactionRegister reconciled row protection, currency gating, pagination, closed-account guards, and approval toggles", () => {
+describe("TransactionRegister reconciled row protection, currency gating, pagination, closed-account guards, and Review Queue controls", () => {
 	it("shows lock indicator and disables unclear & delete on reconciled rows while locking structural fields in edit mode", async () => {
 		const { renderResult } = renderRegister({
 			budgetId: "budget-1",
@@ -423,11 +465,13 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 						},
 					],
 					nextCursor: null,
+					hiddenCount: 0,
 				} satisfies TransactionListResponse);
 			}
 			return Promise.resolve({
 				transactions: [mockTransactions[0]],
 				nextCursor: "cursor-2",
+				hiddenCount: 0,
 			} satisfies TransactionListResponse);
 		});
 
@@ -452,35 +496,88 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeVisible();
 	});
 
-	it("toggles approval both ways per row and via bulk Approve / Unapprove actions", async () => {
+	it("displays inline reviewNote, filters by Needs Review, toggles reviewStatus per row and in bulk, and hides toggle on opening/adjustment rows", async () => {
+		const openingTx: TransactionDto = {
+			...mockTransactions[0],
+			id: "tx-opening",
+			payeeName: "Starting Balance",
+			reconciled: false,
+			entryKind: "opening",
+			reviewStatus: "reviewed",
+			reviewNote: null,
+		};
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [...mockTransactions, openingTx],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
 		const { renderResult } = renderRegister({
 			budgetId: "budget-1",
 			accountId: "acc-checking",
 		});
 		await renderResult;
 
-		// Approve unapproved row
-		await page.getByLabelText("Approve transaction Coffee Shop").click();
+		// Inline reviewNote is visible when present and absent when null
+		await expect
+			.element(page.getByTestId("review-note-tx-open"))
+			.toMatchTextContent("Confirm split with partner");
+		await expect
+			.element(page.getByTestId("review-note-tx-reconciled"))
+			.not.toBeInTheDocument();
+
+		// Needs Review status badge visible on needs_review row
+		await expect
+			.element(page.getByTestId("review-status-badge-tx-open"))
+			.toHaveTextContent("Needs Review");
+
+		// Opening entry has no review status toggle button
+		await expect
+			.element(page.getByTestId("review-toggle-tx-opening"))
+			.not.toBeInTheDocument();
+
+		// Mark needs_review row as reviewed
+		await page
+			.getByLabelText("Mark transaction Coffee Shop as reviewed")
+			.click();
 		expect(updateMutate).toHaveBeenCalledWith(
-			{ transactionId: "tx-open", approved: true },
+			{ transactionId: "tx-open", reviewStatus: "reviewed" },
 			expect.any(Object),
 		);
 
-		// Unapprove approved row
-		await page.getByLabelText("Unapprove transaction Electric Co").click();
+		// Flag reviewed row as needs_review
+		await page
+			.getByLabelText("Flag transaction Electric Co as needs review")
+			.click();
 		expect(updateMutate).toHaveBeenCalledWith(
-			{ transactionId: "tx-reconciled", approved: false },
+			{ transactionId: "tx-reconciled", reviewStatus: "needs_review" },
 			expect.any(Object),
 		);
 
-		// Bulk Unapprove and Bulk Approve
+		// Quick filter pill: Needs Review replaces Unapproved and queries reviewStatus=needs_review
+		await expect
+			.element(page.getByRole("button", { name: "Unapproved", exact: true }))
+			.not.toBeInTheDocument();
+		ledgerRequestMock.mockClear();
+		await page
+			.getByRole("group", { name: "Quick status filters" })
+			.getByRole("button", { name: "Needs Review", exact: true })
+			.click();
+		expect(ledgerRequestMock).toHaveBeenCalledWith(
+			expect.stringContaining("reviewStatus=needs_review"),
+		);
+
+		// Bulk Needs Review and Bulk Mark Reviewed
 		await page.getByLabelText("Select transaction Coffee Shop").click();
-		await page.getByRole("button", { name: "Unapprove", exact: true }).click();
+		await page
+			.getByTestId("bulk-action-bar")
+			.getByRole("button", { name: "Needs Review", exact: true })
+			.click();
 		expect(bulkMutate).toHaveBeenCalledWith(
 			{
 				transactionIds: ["tx-open"],
-				action: "set_approved",
-				approved: false,
+				action: "set_review_status",
+				reviewStatus: "needs_review",
 			},
 			expect.any(Object),
 		);
@@ -488,16 +585,56 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		bulkMutate.mockReset();
 		await page
 			.getByTestId("bulk-action-bar")
-			.getByRole("button", { name: "Approve", exact: true })
+			.getByRole("button", { name: "Mark Reviewed", exact: true })
 			.click();
 		expect(bulkMutate).toHaveBeenCalledWith(
 			{
 				transactionIds: ["tx-open"],
-				action: "set_approved",
-				approved: true,
+				action: "set_review_status",
+				reviewStatus: "reviewed",
 			},
 			expect.any(Object),
 		);
+	});
+
+	it("keeps Viewer members strictly read-only while preserving Needs Review filter and inline reviewNote visibility", async () => {
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...mockBudgets[0], role: "viewer" }],
+			isLoading: false,
+		});
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Inline note & Needs Review badge & filter still visible
+		await expect
+			.element(page.getByTestId("review-status-badge-tx-open"))
+			.toHaveTextContent("Needs Review");
+		await expect
+			.element(page.getByTestId("review-note-tx-open"))
+			.toMatchTextContent("Confirm split with partner");
+
+		// Review toggles, add/import/reconcile/edit/delete, and selection are disabled for viewers
+		await expect
+			.element(page.getByLabelText("Mark transaction Coffee Shop as reviewed"))
+			.toBeDisabled();
+		await expect
+			.element(
+				page.getByLabelText("Flag transaction Electric Co as needs review"),
+			)
+			.toBeDisabled();
+		await expect
+			.element(page.getByLabelText("Select transaction Coffee Shop"))
+			.toBeDisabled();
+		await expect
+			.element(page.getByLabelText("Edit transaction Coffee Shop"))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Add Transaction" }))
+			.toBeDisabled();
 	});
 
 	it("enforces closed-account guards on schedules and bulk selection", async () => {
@@ -508,6 +645,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			type: "credit_card",
 			onBudget: true,
 			closed: true,
+			notes: null,
 			sortOrder: 1,
 			workingBalance: 0,
 			clearedBalance: 0,
@@ -566,6 +704,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		ledgerRequestMock.mockResolvedValue({
 			transactions: [mockTransactions[1], closedTx],
 			nextCursor: null,
+			hiddenCount: 0,
 		} satisfies TransactionListResponse);
 
 		// 1) All Accounts view: closed-account row checkbox disabled & skipped by Select All; closed schedule Enter Now disabled & closed account excluded from dropdown
@@ -628,6 +767,252 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeDisabled();
 	});
 
+	it("tucks hidden rows behind mode-specific chip, toggles visibility, and enforces Zero-Based vs Forecast copy", async () => {
+		const hiddenTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-hidden-1",
+			payeeName: "Internal Reimbursement",
+			amount: -7500,
+			isHidden: true,
+		};
+		const hiddenTx2: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-hidden-2",
+			payeeName: "Pass-through Expense",
+			amount: -3500,
+			isHidden: true,
+		};
+
+		ledgerRequestMock.mockImplementation((url: string) => {
+			const query = new URL(url, "http://localhost").searchParams;
+			const isHiddenParam = query.get("isHidden");
+			if (isHiddenParam === "false") {
+				return Promise.resolve({
+					transactions: [mockTransactions[1]],
+					nextCursor: null,
+					hiddenCount: 2,
+				} satisfies TransactionListResponse);
+			}
+			return Promise.resolve({
+				transactions: [mockTransactions[1], hiddenTx, hiddenTx2],
+				nextCursor: null,
+				hiddenCount: 2,
+			} satisfies TransactionListResponse);
+		});
+
+		// 1) Zero-Based Mode: "2 hidden from reports — Show" and "Hide from reports" copy
+		const zbView = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		const zbScreen = await zbView.renderResult;
+
+		const zbChip = page.getByTestId("hidden-transactions-chip");
+		await expect.element(zbChip).toBeVisible();
+		await expect
+			.element(zbChip)
+			.toMatchTextContent("2 hidden from reports — Show");
+		await expect
+			.element(page.getByText("Internal Reimbursement"))
+			.not.toBeInTheDocument();
+
+		// Row action uses Zero-Based copy "Hide from reports"
+		await page.getByLabelText("Hide from reports: Coffee Shop").click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{ transactionId: "tx-open", isHidden: true },
+			expect.any(Object),
+		);
+
+		// Toggle chip to reveal hidden rows with Zero-Based hidden badge
+		await zbChip.click();
+		await expect
+			.element(zbChip)
+			.toMatchTextContent("2 hidden from reports — Hide");
+		await expect
+			.element(page.getByText("Internal Reimbursement"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("hidden-badge-tx-hidden-1"))
+			.toMatchTextContent("Hidden from reports");
+
+		// Clicking chip again tucks hidden rows away
+		await zbChip.click();
+		await expect
+			.element(page.getByText("Internal Reimbursement"))
+			.not.toBeInTheDocument();
+
+		await zbScreen.unmount();
+
+		// 2) Forecast Mode: "2 hidden — Show" and "Hide from budget & reports" copy + bulk hide
+		updateMutate.mockReset();
+		bulkMutate.mockReset();
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...zeroBasedBudget, mode: "forecast" }],
+			isLoading: false,
+		});
+
+		const forecastView = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await forecastView.renderResult;
+
+		const forecastChip = page.getByTestId("hidden-transactions-chip");
+		await expect.element(forecastChip).toMatchTextContent("2 hidden — Show");
+		await expect
+			.element(page.getByLabelText("Hide from budget & reports: Coffee Shop"))
+			.toBeEnabled();
+
+		// Bulk action uses Forecast Mode copy
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page
+			.getByTestId("bulk-action-bar")
+			.getByRole("button", { name: "Hide from budget & reports" })
+			.click();
+		expect(bulkMutate).toHaveBeenCalledWith(
+			{
+				transactionIds: ["tx-open"],
+				action: "set_hidden",
+				isHidden: true,
+			},
+			expect.any(Object),
+		);
+
+		// Reveal hidden rows in Forecast Mode and verify badge copy
+		await forecastChip.click();
+		await expect
+			.element(page.getByTestId("hidden-badge-tx-hidden-1"))
+			.toMatchTextContent("Hidden from budget & reports");
+	});
+
+	it("always displays hidden rows with a clear badge upon entering Reconciliation regardless of default toggle", async () => {
+		const hiddenTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-hidden-rec",
+			payeeName: "Hidden Bank Fee",
+			amount: -2500,
+			cleared: true,
+			isHidden: true,
+		};
+
+		ledgerRequestMock.mockImplementation((url: string) => {
+			const query = new URL(url, "http://localhost").searchParams;
+			if (query.get("isHidden") === "false") {
+				return Promise.resolve({
+					transactions: [mockTransactions[1]],
+					nextCursor: null,
+					hiddenCount: 1,
+				} satisfies TransactionListResponse);
+			}
+			return Promise.resolve({
+				transactions: [mockTransactions[1], hiddenTx],
+				nextCursor: null,
+				hiddenCount: 1,
+			} satisfies TransactionListResponse);
+		});
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		// Default register hides hidden row behind chip
+		await expect
+			.element(page.getByText("Hidden Bank Fee"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId("hidden-transactions-chip"))
+			.toMatchTextContent("1 hidden from reports — Show");
+
+		// Enter Reconciliation -> hidden row immediately becomes visible with clear hidden badge
+		await page.getByRole("button", { name: "Reconcile", exact: true }).click();
+		await expect
+			.element(page.getByTestId("reconciliation-banner"))
+			.toBeVisible();
+		await expect.element(page.getByText("Hidden Bank Fee")).toBeVisible();
+		await expect
+			.element(page.getByTestId("hidden-badge-tx-hidden-rec"))
+			.toMatchTextContent("Hidden from reports");
+
+		// Exit Reconciliation -> restores default tucked state
+		await page
+			.getByRole("button", { name: "Exit Reconciliation", exact: true })
+			.click();
+		await expect
+			.element(page.getByTestId("reconciliation-banner"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByText("Hidden Bank Fee"))
+			.not.toBeInTheDocument();
+	});
+
+	it("disables hide toggles on opening/adjustment rows and for Viewer role", async () => {
+		const openingTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-opening",
+			payeeName: "Starting Balance",
+			entryKind: "opening",
+			isHidden: false,
+		};
+		const adjustmentTx: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-adjustment",
+			payeeName: "Reconciliation Balance Adjustment",
+			entryKind: "adjustment",
+			reconciled: true,
+			isHidden: false,
+		};
+
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [mockTransactions[1], openingTx, adjustmentTx],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const ownerView = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		const ownerScreen = await ownerView.renderResult;
+
+		await expect
+			.element(
+				page.getByLabelText(
+					"Hide from reports unavailable for Starting Balance",
+				),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				page.getByLabelText(
+					"Hide from reports unavailable for Reconciliation Balance Adjustment",
+				),
+			)
+			.toBeDisabled();
+		await expect
+			.element(page.getByLabelText("Hide from reports: Coffee Shop"))
+			.toBeEnabled();
+
+		await ownerScreen.unmount();
+
+		// Viewer cannot toggle hide on normal transactions
+		useBudgetsMock.mockReturnValue({
+			data: [{ ...zeroBasedBudget, role: "viewer" }],
+			isLoading: false,
+		});
+
+		const viewerView = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await viewerView.renderResult;
+
+		await expect
+			.element(page.getByLabelText("Hide from reports: Coffee Shop"))
+			.toBeDisabled();
+	});
+
 	it("displays read-only Original Statement on hover and in inline edit detail alongside editable Payee, and forwards register search", async () => {
 		const importedTx: TransactionDto = {
 			...mockTransactions[1],
@@ -645,6 +1030,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		ledgerRequestMock.mockResolvedValue({
 			transactions: [importedTx, manualTx],
 			nextCursor: null,
+			hiddenCount: 0,
 		} satisfies TransactionListResponse);
 
 		const { renderResult } = renderRegister({
@@ -760,6 +1146,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		ledgerRequestMock.mockResolvedValue({
 			transactions: [splitTx, mockTransactions[1]],
 			nextCursor: null,
+			hiddenCount: 0,
 		} satisfies TransactionListResponse);
 
 		const { renderResult } = renderRegister({
@@ -883,5 +1270,137 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			},
 			expect.any(Object),
 		);
+	});
+
+	it("displays subtype badge and inline editable Account Notes in Tracking Account header for Owner/Editor", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "budget-1",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [trackingAccount],
+			isLoading: false,
+		});
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "editor",
+				},
+			],
+		});
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-home",
+		});
+		await renderResult;
+
+		const header = page.getByTestId("register-header");
+		await expect
+			.element(header.getByTestId("account-subtype-badge"))
+			.toHaveTextContent("Real Estate");
+		await expect
+			.element(header.getByText("Tracking", { exact: true }))
+			.toBeVisible();
+
+		const notesInput = header.getByLabelText("Account Notes");
+		await expect.element(notesInput).toHaveValue("123 Oak St");
+		await expect
+			.element(header.getByRole("button", { name: "Save Notes" }))
+			.toBeDisabled();
+
+		await notesInput.fill("Updated 2026 appraisal");
+		await header.getByRole("button", { name: "Save Notes" }).click();
+		expect(updateAccountMutate).toHaveBeenCalledWith(
+			{ accountId: "acc-home", notes: "Updated 2026 appraisal" },
+			expect.any(Object),
+		);
+
+		updateAccountMutate.mockReset();
+		await notesInput.fill("   ");
+		await header.getByRole("button", { name: "Save Notes" }).click();
+		expect(updateAccountMutate).toHaveBeenCalledWith(
+			{ accountId: "acc-home", notes: null },
+			expect.any(Object),
+		);
+	});
+
+	it("renders Tracking Account header subtype badge and read-only Account Notes for Viewer", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "budget-1",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [trackingAccount],
+			isLoading: false,
+		});
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "viewer",
+				},
+			],
+		});
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-home",
+		});
+		await renderResult;
+
+		const header = page.getByTestId("register-header");
+		await expect
+			.element(header.getByTestId("account-subtype-badge"))
+			.toHaveTextContent("Real Estate");
+		await expect.element(header.getByText("123 Oak St")).toBeVisible();
+		await expect
+			.element(header.getByRole("button", { name: "Edit Account" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(header.getByRole("textbox", { name: "Account Notes" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(header.getByRole("button", { name: "Save Notes" }))
+			.not.toBeInTheDocument();
 	});
 });

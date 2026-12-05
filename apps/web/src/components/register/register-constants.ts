@@ -1,19 +1,6 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
-import type {
-	AccountType,
-	Day,
-	Month,
-	ScheduleFrequency,
-} from "@/lib/contracts/common";
+import type { Day, Month, ScheduleFrequency } from "@/lib/contracts/common";
 import type { ImportColumnMap } from "@/lib/contracts/planning";
-
-export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
-	checking: "Checking",
-	savings: "Savings",
-	cash: "Cash",
-	credit_card: "Credit Card",
-	tracking: "Tracking",
-};
 
 export const FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	once: "Once",

@@ -1,4 +1,10 @@
-import { ArrowLeftRight, CheckCircle2, Lock, Split } from "lucide-react";
+import {
+	ArrowLeftRight,
+	CheckCircle2,
+	EyeOff,
+	Lock,
+	Split,
+} from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -15,7 +21,11 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { Minor } from "@/lib/contracts/common";
+import {
+	type BudgetMode,
+	type Minor,
+	TRANSACTION_HIDE_ACTION_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	CreateTransactionInput,
@@ -47,6 +57,7 @@ const NO_ACCOUNT_VALUE = "__none__";
 
 interface TransactionFormRowProps {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags?: TagSummary[];
@@ -80,6 +91,7 @@ function initialSplitsFromTransaction(
 
 export function TransactionFormRow({
 	budgetId,
+	budgetMode = "zero_based",
 	accounts,
 	groups,
 	tags: tagsProp,
@@ -97,6 +109,7 @@ export function TransactionFormRow({
 		isEdit && transaction?.transferTransactionId,
 	);
 	const isReconciled = Boolean(isEdit && transaction?.reconciled);
+	const canToggleHide = !isEdit || transaction?.entryKind === "normal";
 	const resolvedInitialTransferAccountId = isEditingTransfer
 		? (initialTransferAccountId ?? "")
 		: "";
@@ -133,6 +146,8 @@ export function TransactionFormRow({
 		initialSplitsFromTransaction(transaction, currency),
 	);
 	const [memo, setMemo] = useState(transaction?.memo ?? "");
+	const [reviewNote, setReviewNote] = useState(transaction?.reviewNote ?? "");
+	const [isHidden, setIsHidden] = useState(transaction?.isHidden ?? false);
 	const [outflow, setOutflow] = useState(() =>
 		transaction && transaction.amount < 0
 			? formatMinorForInput(Math.abs(transaction.amount), currency)
@@ -390,6 +405,17 @@ export function TransactionFormRow({
 				tagIds,
 			};
 
+			if (transaction.entryKind === "normal") {
+				const normalizedReviewNote = reviewNote.trim() || null;
+				if (normalizedReviewNote !== (transaction.reviewNote ?? null)) {
+					payload.reviewNote = normalizedReviewNote;
+				}
+			}
+
+			if (canToggleHide && isHidden !== transaction.isHidden) {
+				payload.isHidden = isHidden;
+			}
+
 			if (!isTransfer) {
 				payload.payeeId = resolvedPayeeId;
 				if (resolvedPayeeName) {
@@ -444,8 +470,9 @@ export function TransactionFormRow({
 			amount: evaluatedAmount.amount,
 			memo: memo.trim() || null,
 			cleared,
-			approved: true,
+			reviewStatus: "reviewed",
 			tagIds,
+			...(isHidden ? { isHidden: true } : {}),
 		};
 
 		if (isTransfer) {
@@ -522,6 +549,19 @@ export function TransactionFormRow({
 				</div>
 
 				<div className="flex items-center gap-2">
+					{canToggleHide && (
+						<label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+							<input
+								type="checkbox"
+								checked={isHidden}
+								onChange={(e) => setIsHidden(e.target.checked)}
+								aria-label={TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+								className="size-3.5 rounded border-input accent-primary"
+							/>
+							<EyeOff className="size-3.5 text-muted-foreground" />
+							{TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+						</label>
+					)}
 					<label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium">
 						<input
 							type="checkbox"
@@ -889,6 +929,21 @@ export function TransactionFormRow({
 					</Button>
 				</div>
 			</div>
+
+			{isEdit && transaction?.entryKind === "normal" && (
+				<div className="space-y-1">
+					<Label htmlFor={`${formId}-review-note`} className="text-xs">
+						Review Note
+					</Label>
+					<Input
+						id={`${formId}-review-note`}
+						type="text"
+						placeholder="Optional review note..."
+						value={reviewNote}
+						onChange={(e) => setReviewNote(e.target.value)}
+					/>
+				</div>
+			)}
 
 			{evaluatedAmount.isExpression && evaluatedAmount.valid && (
 				<p className="text-xs text-muted-foreground">

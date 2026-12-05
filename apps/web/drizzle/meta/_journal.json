@@ -40,8 +40,29 @@
     {
       "idx": 5,
       "version": "6",
-      "when": 1796454369602,
-      "tag": "0005_transaction_tags_and_retire_flags",
+      "when": 1796454253941,
+      "tag": "0005_transaction_is_hidden",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796454491373,
+      "tag": "0006_tracking_account_subtypes_and_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796454782387,
+      "tag": "0007_review_queue_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796455439254,
+      "tag": "0008_transaction_tags_and_retire_flags",
       "breakpoints": true
     }
   ]

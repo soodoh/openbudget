@@ -157,6 +157,28 @@ export interface NetWorthReport {
 	points: NetWorthPoint[];
 }
 
+export interface ForecastCategoryActual {
+	categoryId: string;
+	categoryName: string;
+	groupKind: "income" | "expense";
+	actual: Minor;
+}
+
+export interface ForecastMonthActuals {
+	month: Month;
+	categories: ForecastCategoryActual[];
+	uncategorizedIncome: Minor;
+	uncategorizedExpenses: Minor;
+	totalIncomeActual: Minor;
+	totalExpenseActual: Minor;
+}
+
+export interface ForecastActualsQueryResult {
+	startMonth: Month;
+	endMonth: Month;
+	months: ForecastMonthActuals[];
+}
+
 export interface BudgetMemberDto {
 	id: string;
 	budgetId: string;

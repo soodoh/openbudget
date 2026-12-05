@@ -7,6 +7,7 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
 // Re-export auth tables so drizzle can see everything
@@ -159,9 +160,10 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		type: text("type").notNull(),
+		type: text("type", { enum: ACCOUNT_TYPES }).notNull(),
 		onBudget: integer("on_budget", { mode: "boolean" }).notNull().default(true),
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+		notes: text("notes"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -245,11 +247,22 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
-		approved: integer("approved", { mode: "boolean" }).notNull().default(true),
+		reviewStatus: text("review_status", {
+			enum: ["needs_review", "reviewed"],
+		})
+			.notNull()
+			.default("reviewed"),
+		reviewerId: text("reviewer_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewNote: text("review_note"),
 		importId: text("import_id"),
 		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
 			.notNull()
 			.default("normal"),
+		isHidden: integer("is_hidden", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -263,6 +276,8 @@ export const transaction = sqliteTable(
 		index("transaction_date_idx").on(table.date),
 		index("transaction_categoryId_idx").on(table.categoryId),
 		index("transaction_payeeId_idx").on(table.payeeId),
+		index("transaction_reviewStatus_idx").on(table.reviewStatus),
+		index("transaction_reviewerId_idx").on(table.reviewerId),
 		uniqueIndex("transaction_account_import_id_unique").on(
 			table.accountId,
 			table.importId,
