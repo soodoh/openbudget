@@ -165,7 +165,7 @@ export class ScheduledTransactionService {
 						memo: schedule.memo,
 						cleared: false,
 						reconciled: false,
-						approved: true,
+						reviewStatus: "reviewed",
 						entryKind: "normal",
 					})
 					.run();

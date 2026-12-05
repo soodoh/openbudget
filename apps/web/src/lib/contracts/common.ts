@@ -90,6 +90,12 @@ export function isBudgetAccountType(
 	);
 }
 export type EntryKind = "normal" | "opening" | "adjustment";
+export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
+	needs_review: "Needs Review",
+	reviewed: "Reviewed",
+};
 export type FlagColor =
 	| "red"
 	| "orange"
@@ -205,6 +211,13 @@ export function isValidCategoryGroupKind(
 	return (
 		typeof value === "string" &&
 		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidReviewStatus(value: unknown): value is ReviewStatus {
+	return (
+		typeof value === "string" &&
+		(REVIEW_STATUSES as readonly string[]).includes(value)
 	);
 }
 
