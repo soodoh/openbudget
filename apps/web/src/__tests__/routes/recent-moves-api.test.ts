@@ -2,10 +2,15 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { AssignmentChange, MoveMoneyInput } from "@/lib/contracts/budget";
+import type {
+	AutoAssignApplyInput,
+	AutoAssignPreview,
+} from "@/lib/contracts/planning";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { TargetService } from "@/lib/services/target-service";
 import { createTestDb } from "../test-utils";
 
 const month = "2026-03";
@@ -95,6 +100,7 @@ async function applyBatch(
 	path: "auto-assign/apply" | "grid/batch-assign",
 	changes: AssignmentChange[],
 	id = budgetId,
+	strategy?: AutoAssignApplyInput["strategy"],
 ) {
 	const { Route } =
 		path === "auto-assign/apply"
@@ -107,7 +113,24 @@ async function applyBatch(
 		typeof handlers.POST !== "function"
 	)
 		throw new Error("Missing assignment batch handler");
-	return invoke(handlers.POST, id, path, "POST", { month, changes });
+	return invoke(handlers.POST, id, path, "POST", { month, changes, strategy });
+}
+
+async function previewReduceOverfunding(id = budgetId) {
+	const { Route } = await import(
+		"@/routes/api/budgets/$budgetId/auto-assign/preview"
+	);
+	const handlers = Route.options.server?.handlers;
+	if (
+		!handlers ||
+		typeof handlers === "function" ||
+		typeof handlers.POST !== "function"
+	)
+		throw new Error("Missing Auto-Assign preview handler");
+	return invoke(handlers.POST, id, "auto-assign/preview", "POST", {
+		month,
+		strategy: "reduce_overfunding",
+	});
 }
 
 async function recentMoves(id = budgetId, categoryId?: string) {
@@ -304,6 +327,81 @@ describe("Recent Moves API", () => {
 			{ id: rentId, assigned: 4500 },
 			{ id: foodId, assigned: 3700 },
 		]);
+	});
+
+	it("allows Viewers to preview Reduce Overfunding and Editors to apply only a current preview atomically", async () => {
+		const targets = new TargetService(db);
+		const target = {
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 100,
+		};
+		for (const categoryId of [rentId, foodId]) {
+			targets.upsert(budgetId, categoryId, target);
+			expect((await assign(categoryId, 200)).status).toBe(200);
+		}
+		actorId = "viewer";
+		const response = await previewReduceOverfunding();
+		expect(response.status).toBe(200);
+		const preview = (await response.json()) as AutoAssignPreview;
+		expect(preview.items).toHaveLength(2);
+		const applyPreview = () =>
+			applyBatch(
+				"auto-assign/apply",
+				preview.items,
+				budgetId,
+				"reduce_overfunding",
+			);
+		expect((await applyPreview()).status).toBe(403);
+		const prior = await history();
+
+		actorId = "editor";
+		targets.upsert(budgetId, foodId, { ...target, amount: 125 });
+		const grid = new BudgetGridService(db);
+		const before = grid.getGridData(budgetId, month);
+		const stale = await applyPreview();
+		expect(stale.status).toBe(409);
+		expect(await stale.json()).toEqual({
+			error: "Overfunding changed; preview again",
+		});
+		expect(grid.getGridData(budgetId, month)).toEqual(before);
+		expect(await history()).toEqual(prior);
+
+		const refreshed = (await (
+			await previewReduceOverfunding()
+		).json()) as AutoAssignPreview;
+		expect(
+			(
+				await applyBatch(
+					"auto-assign/apply",
+					refreshed.items,
+					budgetId,
+					"reduce_overfunding",
+				)
+			).status,
+		).toBe(200);
+		expect(
+			grid.getGridData(budgetId, month).readyToAssign - before.readyToAssign,
+		).toBe(175);
+	});
+
+	it("does not preview or apply Reduce Overfunding in Forecast Mode", async () => {
+		const forecast = new BudgetService(db).create("owner", {
+			name: "Forecast",
+			mode: "forecast",
+		});
+		actorId = "owner";
+		expect((await previewReduceOverfunding(forecast.id)).status).toBe(422);
+		expect(
+			(
+				await applyBatch(
+					"auto-assign/apply",
+					[],
+					forecast.id,
+					"reduce_overfunding",
+				)
+			).status,
+		).toBe(422);
 	});
 
 	it("rolls back both sides of a transfer if its history cannot be persisted", async () => {

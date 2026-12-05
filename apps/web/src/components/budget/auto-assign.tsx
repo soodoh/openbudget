@@ -8,8 +8,8 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import type { AssignmentChange } from "@/lib/contracts/budget";
 import type {
+	AutoAssignApplyInput,
 	AutoAssignPreview,
 	AutoAssignStrategy,
 } from "@/lib/contracts/planning";
@@ -18,6 +18,7 @@ import { useAutoAssignPreview } from "@/lib/hooks/use-auto-assign";
 
 const strategyLabels = {
 	underfunded: "Underfunded",
+	reduce_overfunding: "Reduce Overfunding",
 	assigned_last_month: "Assigned Last Month",
 	spent_last_month: "Spent Last Month",
 	average_assigned: "Average Assigned",
@@ -31,6 +32,7 @@ export function AutoAssign({
 	month,
 	categoryIds,
 	currency,
+	readOnly,
 	pending,
 	onApply,
 	onError,
@@ -39,12 +41,18 @@ export function AutoAssign({
 	month: string;
 	categoryIds?: string[];
 	currency: string;
+	readOnly: boolean;
 	pending: boolean;
-	onApply: (changes: AssignmentChange[]) => Promise<boolean>;
+	onApply: (input: AutoAssignApplyInput) => Promise<boolean>;
 	onError: (error: Error) => void;
 }) {
 	const previewMutation = useAutoAssignPreview(budgetId);
 	const [preview, setPreview] = useState<AutoAssignPreview | null>(null);
+	const changeLabel =
+		preview?.strategy === "reduce_overfunding"
+			? `Return to Ready to Assign: ${formatCurrency(Math.abs(preview.totalChange), currency)}`
+			: preview &&
+				`Net assignment change: ${formatCurrency(preview.totalChange, currency)}`;
 	return (
 		<section aria-label="Auto-Assign" className="space-y-2">
 			<h4 className="font-medium">Auto-Assign</h4>
@@ -79,7 +87,7 @@ export function AutoAssign({
 						<DialogTitle>Review Auto-Assign</DialogTitle>
 						<DialogDescription>
 							{preview
-								? `${strategyLabels[preview.strategy]} · Net assignment change: ${formatCurrency(preview.totalChange, currency)}`
+								? `${strategyLabels[preview.strategy]} · ${changeLabel}`
 								: "Review changes before applying."}
 						</DialogDescription>
 					</DialogHeader>
@@ -112,22 +120,30 @@ export function AutoAssign({
 						>
 							Cancel
 						</Button>
-						<Button
-							disabled={pending || !preview?.items.length}
-							onClick={async () => {
-								if (!preview) return;
-								await onApply(
-									preview.items.map(({ categoryId, before, after }) => ({
-										categoryId,
-										before,
-										after,
-									})),
-								);
-								setPreview(null);
-							}}
-						>
-							{pending ? "Applying…" : "Apply Auto-Assign"}
-						</Button>
+						{!readOnly && (
+							<Button
+								disabled={pending || !preview?.items.length}
+								onClick={async () => {
+									if (!preview) return;
+									await onApply({
+										month: preview.month,
+										changes: preview.items.map(
+											({ categoryId, before, after }) => ({
+												categoryId,
+												before,
+												after,
+											}),
+										),
+										...(preview.strategy === "reduce_overfunding"
+											? { strategy: preview.strategy }
+											: {}),
+									});
+									setPreview(null);
+								}}
+							>
+								{pending ? "Applying…" : "Apply Auto-Assign"}
+							</Button>
+						)}
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

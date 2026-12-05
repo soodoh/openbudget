@@ -250,6 +250,24 @@ async function renderBudget(
 				strategy: AutoAssignStrategy;
 				categoryIds?: string[];
 			};
+			if (input.strategy === "reduce_overfunding") {
+				const hasExcess = months.get(input.month)?.get("groceries") === 10000;
+				return Response.json({
+					month: input.month,
+					strategy: input.strategy,
+					items: hasExcess
+						? [
+								{
+									categoryId: "groceries",
+									categoryName: "Groceries",
+									before: 10000,
+									after: 6000,
+								},
+							]
+						: [],
+					totalChange: hasExcess ? -4000 : 0,
+				});
+			}
 			const items = snapshot(input.month)
 				.groups.flatMap((group) => group.categories)
 				.filter((cat) =>
@@ -582,6 +600,64 @@ describe("BudgetView", () => {
 		await expect
 			.element(dock.getByRole("heading", { name: "3 Categories Selected" }))
 			.toBeVisible();
+	});
+
+	it("previews Reduce Overfunding and returns the reviewed Assigned amount to Ready to Assign", async () => {
+		const server = await renderBudget(
+			"USD",
+			toTargetSpec(
+				targetDefinitionFromInput({
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					amount: 6000,
+				}),
+			),
+		);
+		await expect.element(editButton()).toHaveTextContent("$100.00");
+		await autoAssign("Reduce Overfunding").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect
+			.element(
+				preview.getByText("Return to Ready to Assign: $40.00", {
+					exact: false,
+				}),
+			)
+			.toBeVisible();
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
+		await button("Apply Auto-Assign").click();
+		await expect.element(preview).not.toBeInTheDocument();
+		await expect.element(editButton()).toHaveTextContent("$60.00");
+		await expect
+			.element(
+				page
+					.getByText("Ready to Assign", { exact: true })
+					.element()
+					.closest("summary"),
+			)
+			.toMatchTextContent("$40.00");
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/apply")?.body,
+		).toEqual({
+			month,
+			strategy: "reduce_overfunding",
+			changes: [{ categoryId: "groceries", before: 10000, after: 6000 }],
+		});
+
+		await autoAssign("Reduce Overfunding").click();
+		await expect
+			.element(preview.getByText("There are no changes to apply."))
+			.toBeVisible();
+		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
+	});
+
+	it("lets a Viewer preview Reduce Overfunding without applying it", async () => {
+		const server = await renderBudget();
+		await server.reload(true);
+		await autoAssign("Reduce Overfunding").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
 	});
 
 	it("creates, edits, reloads and deletes a Monthly Target in the Inspector", async () => {

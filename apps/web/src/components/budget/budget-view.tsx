@@ -113,7 +113,7 @@ export function BudgetView({
 			budgetId={budgetId}
 			gridData={data}
 			readOnly={readOnly}
-			showMoveHistory={showRecentMoves}
+			mode={mode}
 			assignmentPending={history.pending}
 			selectedCategories={data.groups
 				.flatMap((group) => group.categories)

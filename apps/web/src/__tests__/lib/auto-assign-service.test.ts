@@ -5,6 +5,8 @@ import {
 	type AutoAssignGridSnapshot,
 	AutoAssignService,
 } from "@/lib/services/auto-assign-service";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { RecentMovesService } from "@/lib/services/recent-moves-service";
 import { createTestDb } from "../test-utils";
 
 const month = "2026-03";
@@ -346,6 +348,139 @@ describe("AutoAssignService", () => {
 		expect(service.preview("budget", "0001-01", strategy).items).toMatchObject([
 			{ categoryId: "a", before: 30, after: 0 },
 		]);
+	});
+
+	it("returns only excess current-month Assigned to Ready to Assign and records the previewed moves", () => {
+		db.insert(schema.target)
+			.values([
+				{
+					id: "set-aside",
+					categoryId: "a",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+				},
+				{
+					id: "refill",
+					categoryId: "b",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "refill_up_to",
+				},
+				{
+					id: "overspent",
+					categoryId: "hidden-by-group",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+				},
+			])
+			.run();
+		transact("income", "2026-02-01", 1000, null);
+		assign("a", month, 200);
+		transact("a-spending", "2026-03-01", -180, "a");
+		assign("b", "2026-02", 70);
+		assign("b", month, 80);
+		transact("b-spending", "2026-03-01", -20, "b");
+		assign("hidden", month, 60); // Untargeted, even when explicitly in scope.
+		assign("hidden-by-group", month, 130);
+		transact("overspending", "2026-03-01", -150, "hidden-by-group");
+		const categoryIds = ["a", "b", "hidden", "hidden-by-group"];
+		const grid = new BudgetGridService(db);
+		const before = grid.getGridData("budget", month);
+		const preview = service.preview(
+			"budget",
+			month,
+			"reduce_overfunding",
+			categoryIds,
+		);
+		expect(preview).toEqual({
+			month,
+			strategy: "reduce_overfunding",
+			totalChange: -70,
+			items: [
+				{ categoryId: "a", categoryName: "First", before: 200, after: 180 },
+				{ categoryId: "b", categoryName: "Second", before: 80, after: 30 },
+			],
+		});
+		expect(grid.getGridData("budget", month)).toEqual(before);
+		service.apply("budget", month, preview.items, "u", "reduce_overfunding");
+		const after = grid.getGridData("budget", month);
+		expect(after.readyToAssign - before.readyToAssign).toBe(70);
+		expect(
+			after.groups
+				.flatMap(({ categories }) => categories)
+				.map(({ id, assigned, available }) => [id, assigned, available]),
+		).toEqual(
+			expect.arrayContaining([
+				["a", 180, 0],
+				["b", 30, 80],
+				["hidden", 60, 60],
+				["hidden-by-group", 130, -20],
+			]),
+		);
+		expect(
+			service.preview("budget", month, "reduce_overfunding", categoryIds),
+		).toMatchObject({ items: [], totalChange: 0 });
+		expect(new RecentMovesService(db).list("budget", "u")).toMatchObject([
+			{
+				kind: "auto_assign",
+				actorUserId: "u",
+				moves: expect.arrayContaining([
+					{
+						id: expect.any(String),
+						sourceCategoryId: "a",
+						sourceCategoryName: "First",
+						targetCategoryId: null,
+						targetCategoryName: null,
+						amount: 20,
+					},
+					{
+						id: expect.any(String),
+						sourceCategoryId: "b",
+						sourceCategoryName: "Second",
+						targetCategoryId: null,
+						targetCategoryName: null,
+						amount: 50,
+					},
+				]),
+			},
+		]);
+	});
+
+	it("does not sweep Rollover even when a Target is already funded by it", () => {
+		db.insert(schema.target)
+			.values([
+				{
+					id: "a-balance",
+					categoryId: "a",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+				},
+				{
+					id: "b-balance",
+					categoryId: "b",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+				},
+			])
+			.run();
+		assign("a", "2026-02", 175);
+		assign("b", "2026-02", 175);
+		assign("a", month, 25);
+		assign("b", month, -25);
+
+		expect(
+			service.preview("budget", month, "reduce_overfunding"),
+		).toMatchObject({
+			items: [{ categoryId: "a", before: 25, after: 0 }],
+			totalChange: -25,
+		});
+		expect(
+			service.preview("budget", month, "reduce_overfunding", ["b"]),
+		).toMatchObject({ items: [], totalChange: 0 });
 	});
 
 	it("resets assigned or available and omits unchanged items", () => {

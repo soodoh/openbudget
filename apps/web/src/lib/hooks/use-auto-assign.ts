@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { AssignmentBatchInput } from "../contracts/budget";
 import type { Month } from "../contracts/common";
 import type {
+	AutoAssignApplyInput,
 	AutoAssignPreview,
 	AutoAssignStrategy,
 } from "../contracts/planning";
@@ -31,14 +31,18 @@ export function useAutoAssignPreview(budgetId: string) {
 export function useApplyAutoAssign(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: AssignmentBatchInput) => {
+		mutationFn: async (input: AutoAssignApplyInput) => {
 			const res = await fetch(`/api/budgets/${budgetId}/auto-assign/apply`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(input),
 			});
 			if (res.status === 409)
-				throw new Error("Assigned amounts changed; preview again");
+				throw new Error(
+					input.strategy === "reduce_overfunding"
+						? "Overfunding changed; preview again"
+						: "Assigned amounts changed; preview again",
+				);
 			if (!res.ok) throw new Error("Failed to apply auto-assign");
 		},
 		onSuccess: () =>

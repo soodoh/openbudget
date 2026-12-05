@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { AssignmentChange, TargetSpec } from "./budget";
+import type {
+	AssignmentBatchInput,
+	AssignmentChange,
+	TargetSpec,
+} from "./budget";
 import {
 	type BudgetRole,
 	type Day,
@@ -42,6 +46,7 @@ export const upsertTargetInput = z.union([
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
 
 export type AutoAssignStrategy =
+	| "reduce_overfunding"
 	| "underfunded"
 	| "assigned_last_month"
 	| "spent_last_month"
@@ -49,6 +54,11 @@ export type AutoAssignStrategy =
 	| "average_spent"
 	| "reset_assigned"
 	| "reset_available";
+
+export interface AutoAssignApplyInput extends AssignmentBatchInput {
+	/** Recheck the current Target and Available before committing the preview. */
+	strategy?: Extract<AutoAssignStrategy, "reduce_overfunding">;
+}
 
 export interface AutoAssignPreviewItem extends AssignmentChange {
 	categoryName: string;
