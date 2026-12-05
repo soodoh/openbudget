@@ -64,8 +64,11 @@ export function useCreateBudget() {
 export function useUpdateBudget(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (input: { name?: string; currency?: string }) =>
-			mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
+		mutationFn: (input: {
+			name?: string;
+			currency?: string;
+			timezone?: string;
+		}) => mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
 		onSuccess: async () => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
