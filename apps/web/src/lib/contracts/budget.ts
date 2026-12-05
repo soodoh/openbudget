@@ -113,4 +113,5 @@ export interface BudgetSummary {
 export interface FreshStartInput {
 	name: string;
 	month: Month;
+	mode?: BudgetMode;
 }
