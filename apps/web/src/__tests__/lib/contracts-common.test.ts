@@ -9,11 +9,13 @@ import {
 	isValidMinor,
 	isValidMonth,
 	isValidTagColor,
+	isValidTagFilterMode,
 	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
 	monthRange,
 	TAG_COLORS,
+	TAG_FILTER_MODES,
 } from "@/lib/contracts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -94,6 +96,12 @@ describe("contract validators", () => {
 		}
 		for (const invalid of ["", "Red", "magenta", null, 123]) {
 			expect(isValidTagColor(invalid)).toBe(false);
+		}
+		for (const mode of TAG_FILTER_MODES) {
+			expect(isValidTagFilterMode(mode)).toBe(true);
+		}
+		for (const invalid of ["", "ANY", "none", null, 42]) {
+			expect(isValidTagFilterMode(invalid)).toBe(false);
 		}
 
 		for (const tz of [

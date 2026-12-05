@@ -1,6 +1,11 @@
-import { and, asc, eq, max, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { z } from "zod";
-import { tag } from "@/db/schema";
+import {
+	scheduledTransactionTag,
+	tag,
+	transactionSplitTag,
+	transactionTag,
+} from "@/db/schema";
 import {
 	type BudgetRole,
 	isValidTagColor,
@@ -9,6 +14,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	CreateTagInput,
+	TagReference,
 	TagSummary,
 	TagUsageCounts,
 	UpdateTagInput,
@@ -29,9 +35,8 @@ export const EMPTY_TAG_USAGE: TagUsageCounts = {
 };
 
 /**
- * Extension seam for downstream tag attachment tables (#70: transaction_tag,
- * transaction_split_tag, scheduled_transaction_tag) to provide live usage counts
- * without coupling TagService's catalog contract to attachment tables yet.
+ * Extension seam for custom or live tag usage counting across attachment tables
+ * (`transaction_tag`, `transaction_split_tag`, `scheduled_transaction_tag`).
  */
 export interface TagUsageCountProvider {
 	getUsageCounts(
@@ -41,12 +46,132 @@ export interface TagUsageCountProvider {
 	): Map<string, TagUsageCounts>;
 }
 
-const defaultTagUsageCountProvider: TagUsageCountProvider = {
-	getUsageCounts: () => new Map(),
+export const ledgerTagUsageCountProvider: TagUsageCountProvider = {
+	getUsageCounts(db, budgetId, tagIds) {
+		const distinct = [...new Set(tagIds)];
+		const counts = new Map<string, TagUsageCounts>();
+		if (distinct.length === 0) return counts;
+
+		const getEntry = (tagId: string): TagUsageCounts => {
+			let entry = counts.get(tagId);
+			if (!entry) {
+				entry = {
+					transactions: 0,
+					splits: 0,
+					scheduledTransactions: 0,
+					total: 0,
+				};
+				counts.set(tagId, entry);
+			}
+			return entry;
+		};
+
+		const txRows = db
+			.select({
+				tagId: transactionTag.tagId,
+				count: sql<number>`count(*)`,
+			})
+			.from(transactionTag)
+			.innerJoin(tag, eq(tag.id, transactionTag.tagId))
+			.where(
+				and(
+					eq(tag.budgetId, budgetId),
+					inArray(transactionTag.tagId, distinct),
+				),
+			)
+			.groupBy(transactionTag.tagId)
+			.all();
+		for (const row of txRows) {
+			const entry = getEntry(row.tagId);
+			entry.transactions = Number(row.count);
+		}
+
+		const splitRows = db
+			.select({
+				tagId: transactionSplitTag.tagId,
+				count: sql<number>`count(*)`,
+			})
+			.from(transactionSplitTag)
+			.innerJoin(tag, eq(tag.id, transactionSplitTag.tagId))
+			.where(
+				and(
+					eq(tag.budgetId, budgetId),
+					inArray(transactionSplitTag.tagId, distinct),
+				),
+			)
+			.groupBy(transactionSplitTag.tagId)
+			.all();
+		for (const row of splitRows) {
+			const entry = getEntry(row.tagId);
+			entry.splits = Number(row.count);
+		}
+
+		const scheduleRows = db
+			.select({
+				tagId: scheduledTransactionTag.tagId,
+				count: sql<number>`count(*)`,
+			})
+			.from(scheduledTransactionTag)
+			.innerJoin(tag, eq(tag.id, scheduledTransactionTag.tagId))
+			.where(
+				and(
+					eq(tag.budgetId, budgetId),
+					inArray(scheduledTransactionTag.tagId, distinct),
+				),
+			)
+			.groupBy(scheduledTransactionTag.tagId)
+			.all();
+		for (const row of scheduleRows) {
+			const entry = getEntry(row.tagId);
+			entry.scheduledTransactions = Number(row.count);
+		}
+
+		for (const entry of counts.values()) {
+			entry.total =
+				entry.transactions + entry.splits + entry.scheduledTransactions;
+		}
+		return counts;
+	},
 };
 
 export interface TagServiceOptions {
 	usageCountProvider?: TagUsageCountProvider;
+}
+
+export function normalizeTagColor(color: string): TagColor {
+	return isValidTagColor(color) ? color : "slate";
+}
+
+export function toTagReference(row: {
+	id: string;
+	name: string;
+	color: string;
+	isArchived: boolean;
+}): TagReference {
+	return {
+		id: row.id,
+		name: row.name,
+		color: normalizeTagColor(row.color),
+		isArchived: row.isArchived,
+	};
+}
+
+export function requireTags(
+	db: DbExecutor,
+	budgetId: string,
+	ids: readonly string[],
+): string[] {
+	const distinct = [...new Set(ids)];
+	if (distinct.length === 0) return [];
+	const found = db
+		.select({ id: tag.id })
+		.from(tag)
+		.where(and(eq(tag.budgetId, budgetId), inArray(tag.id, distinct)))
+		.all();
+	if (found.length !== distinct.length) {
+		throw new ServiceError(404, "Tag not found");
+	}
+	return distinct;
 }
 
 const tagColorSchema = z.enum(TAG_COLORS);
@@ -70,10 +195,6 @@ const reorderTagsSchema = z.object({
 
 function foldTagName(name: string): string {
 	return name.trim().toLocaleLowerCase();
-}
-
-function normalizeTagColor(color: string): TagColor {
-	return isValidTagColor(color) ? color : "slate";
 }
 
 function requireTagWriteRole(actorRole: BudgetRole): void {
@@ -106,7 +227,7 @@ export class TagService {
 		options?: TagServiceOptions,
 	) {
 		this.usageCountProvider =
-			options?.usageCountProvider ?? defaultTagUsageCountProvider;
+			options?.usageCountProvider ?? ledgerTagUsageCountProvider;
 	}
 
 	list(

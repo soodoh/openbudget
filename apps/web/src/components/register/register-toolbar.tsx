@@ -3,13 +3,15 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
-	Flag,
+	Folder,
 	Search,
 	Tag,
 	Trash2,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { TagPicker } from "@/components/tags/tag-picker";
+import { getTagColorStyle } from "@/components/tags/tag-styles";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,15 +42,21 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { Day, FlagColor } from "@/lib/contracts/common";
+import {
+	type Day,
+	TAG_FILTER_MODE_LABELS,
+	TAG_FILTER_MODES,
+	type TagFilterMode,
+} from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	BulkTransactionInput,
+	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
-import { FLAG_OPTIONS, findCategoryName } from "./register-constants";
+import { findCategoryName } from "./register-constants";
 
 export type QuickFilterPill = "all" | "uncleared" | "unapproved" | "reconciled";
 
@@ -59,6 +67,8 @@ export interface RegisterFilterState {
 	accountId: string;
 	startDate: Day | "";
 	endDate: Day | "";
+	tagIds: string[];
+	tagFilterMode: TagFilterMode;
 }
 
 const ALL_VALUE = "__all__";
@@ -69,6 +79,7 @@ interface RegisterToolbarProps {
 	onFiltersChange: (next: RegisterFilterState) => void;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
+	tags: TagSummary[];
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
@@ -87,6 +98,7 @@ export function RegisterToolbar({
 	onFiltersChange,
 	accounts,
 	groups,
+	tags,
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
@@ -99,13 +111,28 @@ export function RegisterToolbar({
 	const selectedIds = selectedTransactions.map((t) => t.id);
 	const hasReconciledSelected = selectedTransactions.some((t) => t.reconciled);
 
+	const activeTags = useMemo(() => tags.filter((t) => !t.isArchived), [tags]);
+
+	const removableTags = useMemo(() => {
+		const presentIds = new Set<string>();
+		for (const tx of selectedTransactions) {
+			for (const t of tx.tags) presentIds.add(t.id);
+			for (const s of tx.splits) {
+				for (const t of s.tags) presentIds.add(t.id);
+			}
+		}
+		if (presentIds.size === 0) return activeTags;
+		return tags.filter((t) => presentIds.has(t.id));
+	}, [selectedTransactions, tags, activeTags]);
+
 	const hasActiveFilters =
 		filters.search.trim().length > 0 ||
 		filters.pill !== "all" ||
 		Boolean(filters.categoryId) ||
 		(showAccountFilter && Boolean(filters.accountId)) ||
 		Boolean(filters.startDate) ||
-		Boolean(filters.endDate);
+		Boolean(filters.endDate) ||
+		filters.tagIds.length > 0;
 
 	function patchFilters(patch: Partial<RegisterFilterState>) {
 		onFiltersChange({ ...filters, ...patch });
@@ -119,6 +146,8 @@ export function RegisterToolbar({
 			accountId: "",
 			startDate: "",
 			endDate: "",
+			tagIds: [],
+			tagFilterMode: "any",
 		});
 	}
 
@@ -243,6 +272,39 @@ export function RegisterToolbar({
 					/>
 				</div>
 
+				<div className="flex flex-wrap items-center gap-1.5">
+					<TagPicker
+						tags={tags}
+						selectedIds={filters.tagIds}
+						onChange={(nextTagIds) => patchFilters({ tagIds: nextTagIds })}
+						ariaLabel="Filter by tags"
+						placeholder="Filter by tags"
+						includeArchivedInMenu
+					/>
+
+					{filters.tagIds.length > 0 && (
+						<Select
+							value={filters.tagFilterMode}
+							onValueChange={(val) => {
+								if (val) patchFilters({ tagFilterMode: val as TagFilterMode });
+							}}
+						>
+							<SelectTrigger className="w-28" aria-label="Tag filter mode">
+								<SelectValue>
+									{TAG_FILTER_MODE_LABELS[filters.tagFilterMode]}
+								</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								{TAG_FILTER_MODES.map((mode) => (
+									<SelectItem key={mode} value={mode}>
+										{TAG_FILTER_MODE_LABELS[mode]}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					)}
+				</div>
+
 				{hasActiveFilters && (
 					<Button
 						type="button"
@@ -364,7 +426,7 @@ export function RegisterToolbar({
 								/>
 							}
 						>
-							<Tag className="size-3.5" />
+							<Folder className="size-3.5" />
 							Categorize
 						</DropdownMenuTrigger>
 						<DropdownMenuContent className="max-h-72 w-56">
@@ -413,41 +475,72 @@ export function RegisterToolbar({
 									type="button"
 									size="sm"
 									variant="outline"
-									disabled={bulkAction.isPending}
+									disabled={bulkAction.isPending || activeTags.length === 0}
 								/>
 							}
 						>
-							<Flag className="size-3.5" />
-							Set Flag
+							<Tag className="size-3.5" />
+							Add Tag
 						</DropdownMenuTrigger>
-						<DropdownMenuContent className="w-40">
-							<DropdownMenuItem
-								onClick={() =>
-									runBulk({
-										transactionIds: selectedIds,
-										action: "set_flag",
-										flagColor: null,
-									})
-								}
-							>
-								No Flag
-							</DropdownMenuItem>
-							<DropdownMenuSeparator />
-							{FLAG_OPTIONS.map((opt) => (
-								<DropdownMenuItem
-									key={opt.value}
-									onClick={() =>
-										runBulk({
-											transactionIds: selectedIds,
-											action: "set_flag",
-											flagColor: opt.value as FlagColor,
-										})
-									}
-								>
-									<span className={cn("size-2.5 rounded-full", opt.dotClass)} />
-									{opt.label}
-								</DropdownMenuItem>
-							))}
+						<DropdownMenuContent className="max-h-72 w-48">
+							{activeTags.map((tag) => {
+								const style = getTagColorStyle(tag.color);
+								return (
+									<DropdownMenuItem
+										key={tag.id}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "add_tags",
+												tagIds: [tag.id],
+											})
+										}
+									>
+										<span
+											className={cn("size-2.5 rounded-full", style.dotClass)}
+										/>
+										{tag.name}
+									</DropdownMenuItem>
+								);
+							})}
+						</DropdownMenuContent>
+					</DropdownMenu>
+
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={bulkAction.isPending || removableTags.length === 0}
+								/>
+							}
+						>
+							<X className="size-3.5" />
+							Remove Tag
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="max-h-72 w-48">
+							{removableTags.map((tag) => {
+								const style = getTagColorStyle(tag.color);
+								return (
+									<DropdownMenuItem
+										key={tag.id}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "remove_tags",
+												tagIds: [tag.id],
+											})
+										}
+									>
+										<span
+											className={cn("size-2.5 rounded-full", style.dotClass)}
+										/>
+										{tag.name}
+									</DropdownMenuItem>
+								);
+							})}
 						</DropdownMenuContent>
 					</DropdownMenu>
 

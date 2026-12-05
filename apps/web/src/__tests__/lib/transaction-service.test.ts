@@ -14,6 +14,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import { AccountService } from "@/lib/services/account-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -158,13 +159,27 @@ describe("TransactionService", () => {
 			}
 			for (const id of [transfer.id, counterpartId])
 				expect(() => service.delete("budget", id)).toThrow(status(409));
-			for (const action of [
+			const tagService = new TagService(db);
+			const testTag = tagService.create("budget", {
+				name: `ClosedTest-${accountId}`,
+				color: "red",
+			});
+			const actions: Array<
+				| { action: "delete" }
+				| { action: "set_cleared"; cleared: boolean }
+				| { action: "set_approved"; approved: boolean }
+				| { action: "set_category"; categoryId: string | null }
+				| { action: "add_tags"; tagIds: string[] }
+				| { action: "remove_tags"; tagIds: string[] }
+			> = [
 				{ action: "delete" },
 				{ action: "set_cleared", cleared: true },
 				{ action: "set_approved", approved: false },
 				{ action: "set_category", categoryId: "fuel" },
-				{ action: "set_flag", flagColor: "red" },
-			] as const) {
+				{ action: "add_tags", tagIds: [testTag.id] },
+				{ action: "remove_tags", tagIds: [testTag.id] },
+			];
+			for (const action of actions) {
 				expect(() =>
 					service.bulkAction("budget", {
 						...action,
@@ -472,15 +487,26 @@ describe("TransactionService", () => {
 		}
 		for (const id of [source.id, otherId])
 			expect(() => service.delete("budget", id)).toThrow(status(409));
+		const redTag = new TagService(db).create("budget", {
+			name: "Red",
+			color: "red",
+		});
 		expect(
 			service.update("budget", source.id, {
 				memo: "Updated",
-				flagColor: "red",
+				tagIds: [redTag.id],
 			}),
-		).toMatchObject({ memo: "Updated", flagColor: "red", reconciled: true });
+		).toMatchObject({
+			memo: "Updated",
+			reconciled: true,
+			tags: [{ id: redTag.id, name: "Red", color: "red", isArchived: false }],
+		});
 	});
 
 	it("applies all bulk actions atomically and deduplicates selected transfer pairs", () => {
+		const tags = new TagService(db);
+		const greenTag = tags.create("budget", { name: "Green", color: "green" });
+		const redTag = tags.create("budget", { name: "Red", color: "red" });
 		const open = create({ cleared: true });
 		const settled = create({ accountId: savings, cleared: true });
 		const other = service.create("other", {
@@ -496,8 +522,8 @@ describe("TransactionService", () => {
 		const ids = [open.id, settled.id];
 		expect(() =>
 			service.bulkAction("budget", {
-				action: "set_flag",
-				flagColor: "red",
+				action: "add_tags",
+				tagIds: [redTag.id],
 				transactionIds: [open.id, other.id],
 			}),
 		).toThrow(status(404));
@@ -525,9 +551,14 @@ describe("TransactionService", () => {
 			transactionIds: [open.id],
 		});
 		service.bulkAction("budget", {
-			action: "set_flag",
-			flagColor: "green",
+			action: "add_tags",
+			tagIds: [greenTag.id, redTag.id],
 			transactionIds: ids,
+		});
+		service.bulkAction("budget", {
+			action: "remove_tags",
+			tagIds: [redTag.id],
+			transactionIds: [open.id],
 		});
 		const transfer = create({
 			transferAccountId: tracking,
@@ -542,9 +573,12 @@ describe("TransactionService", () => {
 		expect(service.getById("budget", open.id)).toMatchObject({
 			approved: false,
 			cleared: false,
-			flagColor: "green",
+			tags: [{ id: greenTag.id, name: "Green", color: "green" }],
 			categoryId: "fuel",
 		});
+		expect(service.getById("budget", settled.id).tags.map((t) => t.id)).toEqual(
+			[greenTag.id, redTag.id],
+		);
 		expect(service.getById("budget", transfer.id).categoryId).toBe("fuel");
 		expect(service.getById("budget", otherLeg).categoryId).toBeNull();
 		const split = create({ splits: [{ categoryId: "fuel", amount: -300 }] });
@@ -1000,14 +1034,18 @@ describe("TransactionService", () => {
 		});
 		expect(imported.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
 
-		// Editing Payee, memo, category, cleared, approved, flagColor, amount, date, splits never alters originalStatement
+		// Editing Payee, memo, category, cleared, approved, tags, amount, date, splits never alters originalStatement
+		const blueTag = new TagService(db).create("budget", {
+			name: "Blue",
+			color: "blue",
+		});
 		const edited = service.update("budget", imported.id, {
 			payeeName: "Blue Bottle Coffee",
 			memo: null,
 			categoryId: "fuel",
 			cleared: true,
 			approved: false,
-			flagColor: "blue",
+			tagIds: [blueTag.id],
 			amount: -450,
 			date: later,
 		});
@@ -1116,5 +1154,176 @@ describe("TransactionService", () => {
 				.list("forecast-orig", { search: "MKTP US*2K4H" })
 				.transactions.map(({ id }) => id),
 		).toEqual([forecastTx.id]);
+	});
+
+	it("attaches multiple tags to transactions and split lines, validates budget ownership and RBAC, and supports ANY/ALL/Exclude filtering", () => {
+		const tags = new TagService(db);
+		const tax = tags.create("budget", { name: "Tax", color: "purple" });
+		const business = tags.create("budget", {
+			name: "Business",
+			color: "teal",
+		});
+		const travel = tags.create("budget", { name: "Travel", color: "orange" });
+		const legacy = tags.create("budget", { name: "Legacy", color: "slate" });
+		const foreignTag = tags.create("other", { name: "Foreign", color: "red" });
+
+		// Reject foreign-budget tags on transaction, split, and bulk writes
+		expect(() => create({ tagIds: [foreignTag.id] })).toThrow(status(404));
+		expect(() =>
+			create({
+				splits: [
+					{ categoryId: "cat-budget", amount: -150, tagIds: [foreignTag.id] },
+					{ categoryId: "fuel", amount: -150 },
+				],
+			}),
+		).toThrow(status(404));
+
+		// Viewer role is blocked from mutations (403); Owner & Editor succeed
+		expect(() =>
+			service.create(
+				"budget",
+				{ accountId: checking, date: cutoff, amount: -100, tagIds: [tax.id] },
+				"viewer",
+			),
+		).toThrow(status(403));
+
+		const txBoth = service.create(
+			"budget",
+			{
+				accountId: checking,
+				date: "2026-03-01",
+				amount: -500,
+				categoryId: "cat-budget",
+				tagIds: [business.id, tax.id, tax.id],
+			},
+			"owner",
+		);
+		expect(txBoth.tags).toEqual([
+			{ id: tax.id, name: "Tax", color: "purple", isArchived: false },
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+		]);
+
+		const txSplit = create({
+			date: "2026-03-02",
+			amount: -400,
+			tagIds: [travel.id],
+			splits: [
+				{ categoryId: "cat-budget", amount: -250, tagIds: [tax.id] },
+				{ categoryId: "fuel", amount: -150, tagIds: [business.id, legacy.id] },
+			],
+		});
+		expect(txSplit.tags.map((t) => t.id)).toEqual([travel.id]);
+		const splitByCat = (
+			tx: ReturnType<TransactionService["getById"]>,
+			catId: string,
+		) => tx.splits.find((s) => s.categoryId === catId);
+		expect(splitByCat(txSplit, "cat-budget")?.tags.map((t) => t.id)).toEqual([
+			tax.id,
+		]);
+		expect(splitByCat(txSplit, "fuel")?.tags.map((t) => t.id)).toEqual([
+			business.id,
+			legacy.id,
+		]);
+
+		const txOnlyTax = create({
+			date: "2026-03-03",
+			amount: -200,
+			categoryId: "fuel",
+			tagIds: [tax.id],
+		});
+		const txUntagged = create({
+			date: "2026-03-04",
+			amount: -100,
+			categoryId: "fuel",
+		});
+
+		// Viewer blocked on update, bulkAction, delete
+		expect(() =>
+			service.update("budget", txUntagged.id, { tagIds: [tax.id] }, "viewer"),
+		).toThrow(status(403));
+		expect(() =>
+			service.bulkAction(
+				"budget",
+				{
+					action: "add_tags",
+					tagIds: [tax.id],
+					transactionIds: [txUntagged.id],
+				},
+				"viewer",
+			),
+		).toThrow(status(403));
+		expect(() => service.delete("budget", txUntagged.id, "viewer")).toThrow(
+			status(403),
+		);
+
+		// Archiving a tag preserves it on historical rows and splits
+		tags.update("budget", legacy.id, { isArchived: true });
+		const refreshedSplit = service.getById("budget", txSplit.id);
+		expect(splitByCat(refreshedSplit, "fuel")?.tags).toEqual([
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+			{ id: legacy.id, name: "Legacy", color: "slate", isArchived: true },
+		]);
+
+		// ANY filter matches transactions and splits carrying any selected tag
+		const listIds = (filter: Parameters<TransactionService["list"]>[1]) =>
+			service.list("budget", filter).transactions.map((t) => t.id);
+
+		expect(
+			listIds({ tagIds: [business.id, travel.id], tagFilterMode: "any" }),
+		).toEqual([txSplit.id, txBoth.id]);
+		expect(listIds({ tagIds: [legacy.id] })).toEqual([txSplit.id]);
+
+		// ALL filter requires every requested tag across transaction + its splits
+		expect(
+			listIds({ tagIds: [tax.id, business.id], tagFilterMode: "all" }),
+		).toEqual([txSplit.id, txBoth.id]);
+		expect(
+			listIds({
+				tagIds: [tax.id, business.id, travel.id],
+				tagFilterMode: "all",
+			}),
+		).toEqual([txSplit.id]);
+
+		// Exclude filter omits transactions where the row or any split carries a selected tag
+		expect(
+			listIds({ tagIds: [business.id], tagFilterMode: "exclude" }),
+		).toEqual([txUntagged.id, txOnlyTax.id]);
+		expect(
+			listIds({ tagIds: [tax.id, travel.id], tagFilterMode: "exclude" }),
+		).toEqual([txUntagged.id]);
+
+		// Bulk remove_tags also strips matching tags from split lines
+		service.bulkAction("budget", {
+			action: "remove_tags",
+			tagIds: [business.id],
+			transactionIds: [txSplit.id],
+		});
+		const afterBulkRemove = service.getById("budget", txSplit.id);
+		expect(
+			splitByCat(afterBulkRemove, "cat-budget")?.tags.map((t) => t.id),
+		).toEqual([tax.id]);
+		expect(splitByCat(afterBulkRemove, "fuel")?.tags.map((t) => t.id)).toEqual([
+			legacy.id,
+		]);
+
+		// Foreign tag rejected in bulk actions
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "add_tags",
+				tagIds: [foreignTag.id],
+				transactionIds: [txUntagged.id],
+			}),
+		).toThrow(status(404));
+
+		// Deleting a tag cascades cleanly off transactions and split lines
+		const deleteResult = tags.delete("budget", tax.id, "owner");
+		expect(deleteResult.removedUsageCount).toBe(3);
+		expect(service.getById("budget", txBoth.id).tags.map((t) => t.id)).toEqual([
+			business.id,
+		]);
+		expect(
+			splitByCat(service.getById("budget", txSplit.id), "cat-budget")?.tags,
+		).toEqual([]);
+		expect(service.getById("budget", txOnlyTax.id).tags).toEqual([]);
 	});
 });

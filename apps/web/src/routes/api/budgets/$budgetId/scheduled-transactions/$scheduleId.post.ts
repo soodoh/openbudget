@@ -11,9 +11,17 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			POST: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "editor");
+				const access = await requireBudgetAccess(
+					request,
+					params.budgetId,
+					"editor",
+				);
 				return Response.json(
-					service.postOccurrence(params.budgetId, params.scheduleId),
+					service.postOccurrence(
+						params.budgetId,
+						params.scheduleId,
+						access.budgetRole,
+					),
 				);
 			},
 		},

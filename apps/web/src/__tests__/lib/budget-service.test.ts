@@ -2285,13 +2285,30 @@ describe("BudgetService", () => {
 			})
 			.run();
 		db.insert(schema.scheduledTransaction)
-			.values({
-				id: "tag-src-sched",
-				accountId: "tag-src-acct",
-				frequency: "monthly",
-				nextDate: "2026-05-01",
-				amount: -5000,
-			})
+			.values([
+				{
+					id: "tag-src-sched",
+					accountId: "tag-src-acct",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					amount: -5000,
+				},
+				{
+					id: "tag-src-sched-ended",
+					accountId: "tag-src-acct",
+					frequency: "monthly",
+					nextDate: "2026-03-01",
+					endDate: "2026-03-31",
+					amount: -1000,
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransactionTag)
+			.values([
+				{ scheduledTransactionId: "tag-src-sched", tagId: "src-tag-a" },
+				{ scheduledTransactionId: "tag-src-sched", tagId: "src-tag-b" },
+				{ scheduledTransactionId: "tag-src-sched-ended", tagId: "src-tag-b" },
+			])
 			.run();
 
 		let capturedTagIds: ReadonlyMap<string, string> | undefined;
@@ -2346,13 +2363,45 @@ describe("BudgetService", () => {
 		expect(capturedTagIds?.get("src-tag-a")).toBe(clonedTags[0].id);
 		expect(capturedTagIds?.get("src-tag-b")).toBe(clonedTags[1].id);
 		expect(capturedScheduleIds?.has("tag-src-sched")).toBe(true);
+		expect(capturedScheduleIds?.has("tag-src-sched-ended")).toBe(false);
 
-		// Source budget tags remain untouched
+		const clonedScheduleId = capturedScheduleIds?.get(
+			"tag-src-sched",
+		) as string;
+		const clonedScheduleTags = db
+			.select()
+			.from(schema.scheduledTransactionTag)
+			.where(
+				eq(
+					schema.scheduledTransactionTag.scheduledTransactionId,
+					clonedScheduleId,
+				),
+			)
+			.all()
+			.map((row) => row.tagId)
+			.sort();
+		expect(clonedScheduleTags).toEqual(
+			[clonedTags[0].id, clonedTags[1].id].sort(),
+		);
+
+		// Source budget tags and scheduled transaction tags remain untouched
 		const sourceTags = db
 			.select()
 			.from(schema.tag)
 			.where(eq(schema.tag.budgetId, source.id))
 			.all();
 		expect(sourceTags).toHaveLength(2);
+		expect(
+			db
+				.select()
+				.from(schema.scheduledTransactionTag)
+				.where(
+					eq(
+						schema.scheduledTransactionTag.scheduledTransactionId,
+						"tag-src-sched",
+					),
+				)
+				.all(),
+		).toHaveLength(2);
 	});
 });

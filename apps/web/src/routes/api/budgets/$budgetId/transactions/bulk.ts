@@ -14,10 +14,15 @@ export const Route = createFileRoute(
 		handlers: {
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					return service.bulkAction(
 						params.budgetId,
 						(await readLedgerJson(request)) as BulkTransactionInput,
+						access.budgetRole,
 					);
 				}),
 		},

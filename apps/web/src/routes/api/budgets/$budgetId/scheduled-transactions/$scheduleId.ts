@@ -12,17 +12,30 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			PATCH: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "editor");
+				const access = await requireBudgetAccess(
+					request,
+					params.budgetId,
+					"editor",
+				);
 				const body = (await request
 					.json()
 					.catch(() => null)) as UpdateScheduledInput;
 				return Response.json(
-					service.update(params.budgetId, params.scheduleId, body),
+					service.update(
+						params.budgetId,
+						params.scheduleId,
+						body,
+						access.budgetRole,
+					),
 				);
 			},
 			DELETE: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "editor");
-				service.delete(params.budgetId, params.scheduleId);
+				const access = await requireBudgetAccess(
+					request,
+					params.budgetId,
+					"editor",
+				);
+				service.delete(params.budgetId, params.scheduleId, access.budgetRole);
 				return Response.json({ ok: true });
 			},
 		},

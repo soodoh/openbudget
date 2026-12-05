@@ -1,5 +1,6 @@
 import {
 	and,
+	asc,
 	desc,
 	eq,
 	getTableColumns,
@@ -16,10 +17,18 @@ import {
 	category,
 	financialAccount,
 	payee,
+	tag,
 	transaction,
 	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
 } from "@/db/schema";
-import { isValidDay, isValidMinor } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	isValidDay,
+	isValidMinor,
+	TAG_FILTER_MODES,
+} from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService, requireOpenAccounts } from "./account-service";
@@ -32,14 +41,20 @@ import {
 	requireCategories,
 	ServiceError,
 } from "./payee-service";
+import { requireTags, toTagReference } from "./tag-service";
 
 const id = z.string().min(1);
 const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
 const minor = z.number().refine(isValidMinor, "Expected integer minor units");
-const flag = z.enum(["red", "orange", "yellow", "green", "blue", "purple"]);
 const nullableId = id.nullable();
 const memo = z.string().nullable().optional();
-const split = z.object({ categoryId: nullableId, amount: minor, memo });
+const tagIdList = z.array(id);
+const split = z.object({
+	categoryId: nullableId,
+	amount: minor,
+	memo,
+	tagIds: tagIdList.optional(),
+});
 const createInput = z.object({
 	accountId: id,
 	date: day,
@@ -51,8 +66,8 @@ const createInput = z.object({
 	originalStatement: z.string().nullable().optional(),
 	cleared: z.boolean().optional(),
 	approved: z.boolean().optional(),
-	flagColor: flag.nullable().optional(),
 	transferAccountId: nullableId.optional(),
+	tagIds: tagIdList.optional(),
 	splits: z.array(split).optional(),
 });
 const updateInput = createInput.omit({ originalStatement: true }).partial();
@@ -66,6 +81,8 @@ const filterInput = z
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
 		approved: z.boolean(),
+		tagIds: tagIdList,
+		tagFilterMode: z.enum(TAG_FILTER_MODES),
 		search: z.string(),
 		cursor: id,
 		limit: z.number().int().positive(),
@@ -87,12 +104,22 @@ const bulkInput = z.discriminatedUnion("action", [
 		categoryId: nullableId,
 	}),
 	selection.extend({
-		action: z.literal("set_flag"),
-		flagColor: flag.nullable(),
+		action: z.literal("add_tags"),
+		tagIds: tagIdList.min(1),
+	}),
+	selection.extend({
+		action: z.literal("remove_tags"),
+		tagIds: tagIdList.min(1),
 	}),
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
 const immediate = { behavior: "immediate" } as const;
+
+function requireTransactionWriteRole(actorRole: BudgetRole): void {
+	if (actorRole === "viewer") {
+		throw new ServiceError(403, "Forbidden");
+	}
+}
 
 function decodeCursor(cursor: string) {
 	try {
@@ -172,18 +199,82 @@ const {
 	...splitColumns
 } = getTableColumns(transactionSplit);
 
+function splitTagsBySplitId(
+	db: DbExecutor,
+	splitIds: string[],
+): Map<string, Ledger.TagReference[]> {
+	const map = new Map<string, Ledger.TagReference[]>();
+	if (!splitIds.length) return map;
+	const rows = db
+		.select({
+			splitId: transactionSplitTag.splitId,
+			id: tag.id,
+			name: tag.name,
+			color: tag.color,
+			isArchived: tag.isArchived,
+		})
+		.from(transactionSplitTag)
+		.innerJoin(tag, eq(tag.id, transactionSplitTag.tagId))
+		.where(inArray(transactionSplitTag.splitId, splitIds))
+		.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
+		.all();
+	for (const row of rows) {
+		const ref = toTagReference(row);
+		const existing = map.get(row.splitId);
+		if (existing) existing.push(ref);
+		else map.set(row.splitId, [ref]);
+	}
+	return map;
+}
+
+function transactionTagsByEntryId(
+	db: DbExecutor,
+	transactionIds: string[],
+): Map<string, Ledger.TagReference[]> {
+	const map = new Map<string, Ledger.TagReference[]>();
+	if (!transactionIds.length) return map;
+	const rows = db
+		.select({
+			transactionId: transactionTag.transactionId,
+			id: tag.id,
+			name: tag.name,
+			color: tag.color,
+			isArchived: tag.isArchived,
+		})
+		.from(transactionTag)
+		.innerJoin(tag, eq(tag.id, transactionTag.tagId))
+		.where(inArray(transactionTag.transactionId, transactionIds))
+		.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
+		.all();
+	for (const row of rows) {
+		const ref = toTagReference(row);
+		const existing = map.get(row.transactionId);
+		if (existing) existing.push(ref);
+		else map.set(row.transactionId, [ref]);
+	}
+	return map;
+}
+
 function splitRows(
 	db: DbExecutor,
 	ids: string[],
 ): Ledger.TransactionSplitDto[] {
 	if (!ids.length) return [];
-	return db
+	const rows = db
 		.select({ ...splitColumns, categoryName: category.name })
 		.from(transactionSplit)
 		.leftJoin(category, eq(category.id, transactionSplit.categoryId))
 		.where(inArray(transactionSplit.transactionId, ids))
 		.orderBy(transactionSplit.createdAt, transactionSplit.id)
 		.all();
+	const tagsBySplit = splitTagsBySplitId(
+		db,
+		rows.map((row) => row.id),
+	);
+	return rows.map((row) => ({
+		...row,
+		tags: tagsBySplit.get(row.id) ?? [],
+	}));
 }
 
 function splitsByEntry(db: DbExecutor, ids: string[]) {
@@ -197,17 +288,14 @@ function splitsByEntry(db: DbExecutor, ids: string[]) {
 }
 
 function toDtos(db: DbExecutor, rows: Entry[]): Ledger.TransactionDto[] {
-	const splitMap = splitsByEntry(
-		db,
-		rows.map((row) => row.id),
-	);
-	return rows.map(
-		({ createdAt: _created, updatedAt: _updated, flagColor, ...row }) => ({
-			...row,
-			flagColor: flag.safeParse(flagColor).data ?? null,
-			splits: splitMap.get(row.id) ?? [],
-		}),
-	);
+	const ids = rows.map((row) => row.id);
+	const splitMap = splitsByEntry(db, ids);
+	const tagMap = transactionTagsByEntryId(db, ids);
+	return rows.map(({ createdAt: _created, updatedAt: _updated, ...row }) => ({
+		...row,
+		tags: tagMap.get(row.id) ?? [],
+		splits: splitMap.get(row.id) ?? [],
+	}));
 }
 
 function writeEntry(
@@ -312,6 +400,11 @@ function saveEntry(
 	const { categoryId = previousCategory ?? null } = input;
 	const splitCategories = splits.map((split) => split.categoryId);
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
+	const allRequestedTagIds = [
+		...(input.tagIds ?? []),
+		...(input.splits?.flatMap((s) => s.tagIds ?? []) ?? []),
+	];
+	requireTags(db, budgetId, allRequestedTagIds);
 	validateSplits(splits, categoryId, Boolean(destination), amount);
 	if (destination && categoryAccountId !== undefined) {
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
@@ -326,7 +419,6 @@ function saveEntry(
 		originalStatement,
 		cleared,
 		approved = current?.approved,
-		flagColor,
 	} = input;
 	const posting = { id: entryId, accountId, date, amount };
 	const metadata = {
@@ -335,7 +427,6 @@ function saveEntry(
 		...(current ? {} : { originalStatement: originalStatement ?? null }),
 		cleared,
 		approved,
-		flagColor,
 	};
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
@@ -358,18 +449,53 @@ function saveEntry(
 	} else if (other)
 		db.delete(transaction).where(eq(transaction.id, other.id)).run();
 
+	if (input.tagIds !== undefined) {
+		if (current) {
+			db.delete(transactionTag)
+				.where(eq(transactionTag.transactionId, entryId))
+				.run();
+		}
+		const distinctTags = [...new Set(input.tagIds)];
+		if (distinctTags.length > 0) {
+			db.insert(transactionTag)
+				.values(
+					distinctTags.map((tagId) => ({ transactionId: entryId, tagId })),
+				)
+				.run();
+		}
+	}
+
 	if (input.splits !== undefined) {
 		if (current)
 			db.delete(transactionSplit)
 				.where(eq(transactionSplit.transactionId, entryId))
 				.run();
 		const replacements = input.splits.map((split) => ({
-			...split,
 			id: generateId(),
 			transactionId: entryId,
+			categoryId: split.categoryId,
+			amount: split.amount,
+			memo: split.memo,
+			tagIds: [...new Set(split.tagIds ?? [])],
 		}));
-		if (replacements.length)
-			db.insert(transactionSplit).values(replacements).run();
+		if (replacements.length) {
+			db.insert(transactionSplit)
+				.values(
+					replacements.map(
+						({ tagIds: _tagIds, ...splitValues }) => splitValues,
+					),
+				)
+				.run();
+			const splitTagRows = replacements.flatMap((replacement) =>
+				replacement.tagIds.map((tagId) => ({
+					splitId: replacement.id,
+					tagId,
+				})),
+			);
+			if (splitTagRows.length > 0) {
+				db.insert(transactionSplitTag).values(splitTagRows).run();
+			}
+		}
 	}
 	const regularCreate = !current && !destination && !splits.length;
 	if (regularCreate && categoryId && payeeId)
@@ -478,6 +604,38 @@ export class TransactionService {
 		const cursorMatch =
 			cursor &&
 			sql`(${date}, ${createdAt}, ${entryId}) < (${cursor[0]}, ${cursor[1]}, ${cursor[2]})`;
+		const filterTagIds = f.tagIds ? [...new Set(f.tagIds)] : [];
+		const hasTag = (tagId: string) =>
+			sql`(exists (
+				select 1 from ${transactionTag}
+				where ${transactionTag.transactionId} = ${transaction.id}
+					and ${transactionTag.tagId} = ${tagId}
+			) or exists (
+				select 1 from ${transactionSplit}
+				inner join ${transactionSplitTag} on ${transactionSplitTag.splitId} = ${transactionSplit.id}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${transactionSplitTag.tagId} = ${tagId}
+			))`;
+		const hasAnyTag = (tagIds: string[]) =>
+			sql`(exists (
+				select 1 from ${transactionTag}
+				where ${transactionTag.transactionId} = ${transaction.id}
+					and ${inArray(transactionTag.tagId, tagIds)}
+			) or exists (
+				select 1 from ${transactionSplit}
+				inner join ${transactionSplitTag} on ${transactionSplitTag.splitId} = ${transactionSplit.id}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${inArray(transactionSplitTag.tagId, tagIds)}
+			))`;
+		const tagFilterMode = f.tagFilterMode ?? "any";
+		const tagMatch =
+			filterTagIds.length === 0
+				? undefined
+				: tagFilterMode === "all"
+					? and(...filterTagIds.map((tagId) => hasTag(tagId)))
+					: tagFilterMode === "exclude"
+						? sql`not ${hasAnyTag(filterTagIds)}`
+						: hasAnyTag(filterTagIds);
 		const { cleared, approved, reconciled } = f;
 		const where = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
@@ -490,6 +648,7 @@ export class TransactionService {
 				? undefined
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
+			tagMatch || undefined,
 			search || undefined,
 			cursorMatch,
 		);
@@ -510,7 +669,9 @@ export class TransactionService {
 	create(
 		budgetId: string,
 		draft: Ledger.CreateTransactionInput,
+		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
+		requireTransactionWriteRole(actorRole);
 		const input = ledgerInput(createInput, draft);
 		return this.db.transaction((db) => {
 			const entryId = saveEntry(db, budgetId, input);
@@ -522,7 +683,9 @@ export class TransactionService {
 		budgetId: string,
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
+		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
+		requireTransactionWriteRole(actorRole);
 		if (
 			draft !== null &&
 			typeof draft === "object" &&
@@ -545,14 +708,27 @@ export class TransactionService {
 		}, immediate);
 	}
 
-	delete(budgetId: string, transactionId: string): void {
-		this.bulkAction(budgetId, {
-			action: "delete",
-			transactionIds: [transactionId],
-		});
+	delete(
+		budgetId: string,
+		transactionId: string,
+		actorRole: BudgetRole = "editor",
+	): void {
+		this.bulkAction(
+			budgetId,
+			{
+				action: "delete",
+				transactionIds: [transactionId],
+			},
+			actorRole,
+		);
 	}
 
-	bulkAction(budgetId: string, draft: Ledger.BulkTransactionInput) {
+	bulkAction(
+		budgetId: string,
+		draft: Ledger.BulkTransactionInput,
+		actorRole: BudgetRole = "editor",
+	) {
+		requireTransactionWriteRole(actorRole);
 		const input = ledgerInput(bulkInput, draft);
 		const ids = [...new Set(input.transactionIds)];
 		return this.db.transaction((db) => {
@@ -580,6 +756,37 @@ export class TransactionService {
 					accounts,
 					splits,
 				);
+			} else if (input.action === "add_tags") {
+				const tagIds = requireTags(db, budgetId, input.tagIds);
+				const pairs = ids.flatMap((transactionId) =>
+					tagIds.map((tagId) => ({ transactionId, tagId })),
+				);
+				if (pairs.length > 0) {
+					db.insert(transactionTag).values(pairs).onConflictDoNothing().run();
+				}
+			} else if (input.action === "remove_tags") {
+				const tagIds = requireTags(db, budgetId, input.tagIds);
+				db.delete(transactionTag)
+					.where(
+						and(
+							inArray(transactionTag.transactionId, ids),
+							inArray(transactionTag.tagId, tagIds),
+						),
+					)
+					.run();
+				const splitIds = ids.flatMap(
+					(txId) => splits.get(txId)?.map((s) => s.id) ?? [],
+				);
+				if (splitIds.length > 0) {
+					db.delete(transactionSplitTag)
+						.where(
+							and(
+								inArray(transactionSplitTag.splitId, splitIds),
+								inArray(transactionSplitTag.tagId, tagIds),
+							),
+						)
+						.run();
+				}
 			} else {
 				const unclearing = input.action === "set_cleared" && !input.cleared;
 				if (unclearing && rows.some((row) => row.reconciled)) {
@@ -588,9 +795,7 @@ export class TransactionService {
 				const change =
 					input.action === "set_cleared"
 						? { cleared: input.cleared }
-						: input.action === "set_approved"
-							? { approved: input.approved }
-							: { flagColor: input.flagColor };
+						: { approved: input.approved };
 				db.update(transaction)
 					.set(change)
 					.where(inArray(transaction.id, ids))

@@ -9,6 +9,8 @@ import {
 	Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TagPicker } from "@/components/tags/tag-picker";
+import { TagPillList } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +40,7 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import type { ScheduleFrequency } from "@/lib/contracts/common";
-import type { AccountSummary } from "@/lib/contracts/ledger";
+import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { usePayees } from "@/lib/hooks/use-payees";
@@ -66,6 +68,7 @@ interface ScheduledSectionProps {
 	budgetId: string;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
+	tags?: TagSummary[];
 	currency: string;
 	accountId?: string;
 }
@@ -74,6 +77,7 @@ export function ScheduledSection({
 	budgetId,
 	accounts,
 	groups,
+	tags = [],
 	currency,
 	accountId,
 }: ScheduledSectionProps) {
@@ -250,6 +254,7 @@ export function ScheduledSection({
 														— {item.memo}
 													</span>
 												)}
+												<TagPillList tags={item.tags} size="xs" />
 											</div>
 
 											<div className="flex items-center gap-2">
@@ -323,6 +328,7 @@ export function ScheduledSection({
 				budgetId={budgetId}
 				accounts={accounts}
 				groups={groups}
+				tags={tags}
 				currency={currency}
 				defaultAccountId={accountId}
 				schedule={editingSchedule}
@@ -337,6 +343,7 @@ interface ScheduledFormDialogProps {
 	budgetId: string;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
+	tags: TagSummary[];
 	currency: string;
 	defaultAccountId?: string;
 	schedule: ScheduledTransactionDto | null;
@@ -348,6 +355,7 @@ function ScheduledFormDialog({
 	budgetId,
 	accounts,
 	groups,
+	tags,
 	currency,
 	defaultAccountId,
 	schedule,
@@ -370,6 +378,7 @@ function ScheduledFormDialog({
 	const [payeeId, setPayeeId] = useState<string | null>(null);
 	const [categoryId, setCategoryId] = useState<string | null>(null);
 	const [memo, setMemo] = useState("");
+	const [tagIds, setTagIds] = useState<string[]>([]);
 	const [outflow, setOutflow] = useState("");
 	const [inflow, setInflow] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -395,6 +404,7 @@ function ScheduledFormDialog({
 			setPayeeId(schedule.payeeId);
 			setCategoryId(schedule.categoryId);
 			setMemo(schedule.memo ?? "");
+			setTagIds(schedule.tags.map((t) => t.id));
 			setOutflow(
 				schedule.amount < 0
 					? formatMinorForInput(Math.abs(schedule.amount), currency)
@@ -418,6 +428,7 @@ function ScheduledFormDialog({
 			setPayeeId(null);
 			setCategoryId(null);
 			setMemo("");
+			setTagIds([]);
 			setOutflow("");
 			setInflow("");
 		}
@@ -474,6 +485,7 @@ function ScheduledFormDialog({
 			payeeId,
 			categoryId,
 			memo: memo.trim() || null,
+			tagIds,
 		};
 
 		if (schedule) {
@@ -721,6 +733,19 @@ function ScheduledFormDialog({
 							value={memo}
 							onChange={(e) => setMemo(e.target.value)}
 							placeholder="Optional memo..."
+						/>
+					</div>
+
+					<div className="space-y-1">
+						<Label htmlFor="sched-tags">Tags</Label>
+						<TagPicker
+							id="sched-tags"
+							tags={tags}
+							selectedIds={tagIds}
+							selectedTags={schedule?.tags}
+							onChange={setTagIds}
+							ariaLabel="Scheduled transaction tags"
+							placeholder="Add tags"
 						/>
 					</div>
 
