@@ -5,9 +5,7 @@ import { Input } from "@/components/ui/input";
 import {
 	Select,
 	SelectContent,
-	SelectGroup,
 	SelectItem,
-	SelectLabel,
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
@@ -22,7 +20,7 @@ import type {
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency } from "@/lib/currency";
-import { findCategoryName } from "./register-constants";
+import { SplitCategorySelect } from "./split-category-select";
 import { createEmptySplitLine, type SplitLineState } from "./split-editor";
 
 const NONE = "__none__";
@@ -110,55 +108,15 @@ export function ScheduledSplitEditor({
 					<fieldset key={line.id} className="space-y-2 rounded-md border p-2">
 						<legend className="px-1 text-sm font-medium">{label}</legend>
 						<div className="grid grid-cols-2 gap-2">
-							<Select
-								value={line.categoryId ?? NONE}
-								onValueChange={(val) => {
-									if (val !== null)
-										updateLine(line.id, {
-											categoryId: val === NONE ? null : val,
-										});
-								}}
-							>
-								<SelectTrigger
-									aria-label={`${label} category`}
-									aria-required={requiredCategory}
-									className="w-full"
-								>
-									<SelectValue>
-										{line.categoryId
-											? (findCategoryName(groups, line.categoryId) ??
-												"Unknown Category")
-											: "Uncategorized"}
-									</SelectValue>
-								</SelectTrigger>
-								<SelectContent>
-									{!requiredCategory && (
-										<SelectItem value={NONE}>Uncategorized</SelectItem>
-									)}
-									{groups
-										.filter(
-											(g) =>
-												!g.isHidden ||
-												g.categories.some((cat) => cat.id === line.categoryId),
-										)
-										.map((group) => (
-											<SelectGroup key={group.id}>
-												<SelectLabel>{group.name}</SelectLabel>
-												{group.categories
-													.filter(
-														(cat) =>
-															(!group.isHidden && !cat.isHidden) ||
-															cat.id === line.categoryId,
-													)
-													.map((cat) => (
-														<SelectItem key={cat.id} value={cat.id}>
-															{cat.name}
-														</SelectItem>
-													))}
-											</SelectGroup>
-										))}
-								</SelectContent>
-							</Select>
+							<SplitCategorySelect
+								groups={groups}
+								categoryId={line.categoryId}
+								onChange={(categoryId) => updateLine(line.id, { categoryId })}
+								ariaLabel={`${label} category`}
+								nullLabel="Uncategorized"
+								required={requiredCategory}
+								includeSelectedHiddenGroup
+							/>
 							<Select
 								value={line.payeeId ?? NONE}
 								onValueChange={(val) => {

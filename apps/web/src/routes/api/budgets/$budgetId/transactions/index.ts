@@ -6,12 +6,12 @@ import type {
 	CreateTransactionInput,
 	TransactionListFilter,
 } from "@/lib/contracts/ledger";
+import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import {
 	ledgerResponse,
 	readLedgerJson,
 	ServiceError,
 } from "@/lib/services/payee-service";
-import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 
 function listFilter(query: URLSearchParams): TransactionListFilter {
@@ -51,7 +51,7 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 }
 
 const service = new TransactionService(db);
-const scheduledService = new ScheduledTransactionService(db);
+const loadService = new BudgetLoadService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/transactions/")({
 	server: {
@@ -60,8 +60,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/transactions/")({
 				ledgerResponse(async () => {
 					await requireBudgetAccess(request, params.budgetId, "viewer");
 					const filter = listFilter(new URL(request.url).searchParams);
-					scheduledService.catchUp(params.budgetId);
-					return service.list(params.budgetId, filter);
+					return loadService.loadTransactions(params.budgetId, filter);
 				}),
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {

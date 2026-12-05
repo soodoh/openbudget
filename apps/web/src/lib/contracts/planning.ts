@@ -1,11 +1,15 @@
+import { z } from "zod";
 import type { AssignmentChange, TargetSpec } from "./budget";
-import type {
-	BudgetRole,
-	Day,
-	Minor,
-	Month,
-	ScheduleFrequency,
-	ScheduleStatus,
+import {
+	type BudgetRole,
+	type Day,
+	isValidDay,
+	type Minor,
+	type Month,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
+	type ScheduleFrequency,
+	type ScheduleStatus,
 } from "./common";
 import type { TagReference } from "./ledger";
 
@@ -37,14 +41,25 @@ export interface AutoAssignPreview {
 	totalChange: Minor;
 }
 
-export interface ScheduledSplitDraft {
-	categoryId?: string | null;
-	payeeId?: string | null;
-	transferAccountId?: string | null;
-	amount: Minor;
-	memo?: string | null;
-	tagIds?: string[];
-}
+const scheduleDay = z
+	.string()
+	.refine(isValidDay, "Expected a valid YYYY-MM-DD date");
+
+export const scheduledOccurrenceInput = z.object({
+	occurrenceDate: scheduleDay,
+});
+export type ScheduledOccurrenceInput = z.infer<typeof scheduledOccurrenceInput>;
+
+const scheduleTagIds = z.array(z.string().min(1));
+const scheduledSplitInput = z.object({
+	amount: z.int(),
+	categoryId: z.string().min(1).nullable().optional(),
+	payeeId: z.string().min(1).nullable().optional(),
+	transferAccountId: z.string().min(1).nullable().optional(),
+	memo: z.string().nullable().optional(),
+	tagIds: scheduleTagIds.optional(),
+});
+export type ScheduledSplitDraft = z.infer<typeof scheduledSplitInput>;
 
 export interface ScheduledSplitDto {
 	id: string;
@@ -79,24 +94,33 @@ export interface ScheduledTransactionDto {
 	splits: ScheduledSplitDto[];
 }
 
-export interface CreateScheduledInput {
-	accountId: string;
-	transferAccountId?: string | null;
-	frequency: ScheduleFrequency;
-	intervalDays?: number | null;
-	nextDate: Day;
-	endDate?: Day | null;
-	autoPost?: boolean;
-	status?: ScheduleStatus;
-	amount: Minor;
-	payeeId?: string | null;
-	categoryId?: string | null;
-	memo?: string | null;
-	tagIds?: string[];
-	splits?: ScheduledSplitDraft[];
-}
+export const createScheduledInput = z.object({
+	accountId: z.string(),
+	transferAccountId: z.string().min(1).nullable().optional(),
+	frequency: z.enum(SCHEDULE_FREQUENCIES),
+	intervalDays: z.int().positive().nullable().optional(),
+	nextDate: scheduleDay,
+	endDate: scheduleDay.nullable().optional(),
+	autoPost: z.boolean().optional(),
+	status: z.enum(SCHEDULE_STATUSES).optional(),
+	amount: z.int(),
+	payeeId: z.string().nullable().optional(),
+	categoryId: z.string().nullable().optional(),
+	memo: z.string().nullable().optional(),
+	tagIds: scheduleTagIds.optional(),
+	splits: z.array(scheduledSplitInput).optional(),
+});
+export type CreateScheduledInput = z.infer<typeof createScheduledInput>;
 
-export type UpdateScheduledInput = Partial<CreateScheduledInput>;
+export const updateScheduledInput = createScheduledInput
+	.partial()
+	.extend({ expectedNextDate: scheduleDay.optional() })
+	.refine(
+		({ nextDate, expectedNextDate }) =>
+			(nextDate === undefined) === (expectedNextDate === undefined),
+		"Provide both nextDate and expectedNextDate when changing the next occurrence",
+	);
+export type UpdateScheduledInput = z.infer<typeof updateScheduledInput>;
 
 export type ImportFileType = "csv" | "ofx";
 

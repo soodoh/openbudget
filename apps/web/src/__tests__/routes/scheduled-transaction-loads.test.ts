@@ -177,6 +177,42 @@ describe("Scheduled Transaction catch-up on authorized loads", () => {
 		expect(entries[1]).toEqual(entries[0]);
 	});
 
+	it("returns balances after catch-up when the register accounts request arrives first", async () => {
+		const { Route } = await import(
+			"@/routes/api/budgets/$budgetId/accounts/index"
+		);
+		const handlers = Route.options.server?.handlers;
+		if (
+			!handlers ||
+			typeof handlers === "function" ||
+			typeof handlers.GET !== "function"
+		) {
+			throw new Error("Missing accounts GET");
+		}
+		const get = handlers.GET;
+		await expect(
+			get(request("accounts", "outsider") as Parameters<typeof get>[0]),
+		).resolves.toMatchObject({ status: 403 });
+		expect(
+			new TransactionService(db).list(params.budgetId).transactions,
+		).toEqual([]);
+
+		const response = await get(
+			request("accounts") as Parameters<typeof get>[0],
+		);
+		if (!(response instanceof Response))
+			throw new Error("Expected accounts response");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject([
+			{
+				id: "checking",
+				workingBalance: -1500,
+				clearedBalance: 0,
+				unclearedBalance: -1500,
+			},
+		]);
+	});
+
 	it("returns the advanced Upcoming date even when that register request arrives first", async () => {
 		const { Route } = await import(
 			"@/routes/api/budgets/$budgetId/scheduled-transactions/index"

@@ -184,11 +184,15 @@ function readActivity(
 		.select({
 			month,
 			accountId: financialAccount.id,
-			total: sql<number>`-sum(${transaction.amount})`,
+			total: sql<number>`-sum(${amount})`,
 		})
 		.from(transaction)
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
-		.innerJoin(transfer, eq(transaction.transferTransactionId, transfer.id))
+		.leftJoin(
+			transactionSplit,
+			eq(transactionSplit.transactionId, transaction.id),
+		)
+		.innerJoin(transfer, eq(transferId, transfer.id))
 		.innerJoin(transferAccount, eq(transfer.accountId, transferAccount.id))
 		.where(
 			and(

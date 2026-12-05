@@ -1,6 +1,5 @@
 import { and, asc, eq, exists, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { z } from "zod";
 import {
 	category,
 	categoryGroup,
@@ -16,19 +15,16 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "../../db/schema";
-import {
-	type BudgetRole,
-	type Day,
-	isValidDay,
-	isValidMinor,
-	isValidScheduleFrequency,
-	isValidScheduleStatus,
-	type ReviewStatus,
-	type ScheduleStatus,
+import type {
+	BudgetRole,
+	Day,
+	ReviewStatus,
+	ScheduleStatus,
 } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
+	ScheduledSplitDraft,
 	ScheduledSplitDto,
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
@@ -41,7 +37,6 @@ import {
 import { requireAccount } from "./account-service";
 import {
 	type LedgerDb,
-	ledgerInput,
 	requireBudget,
 	requireCategories,
 	requireWriteRole,
@@ -62,17 +57,6 @@ type ScheduleValues = Required<
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
-
-function validateTagIds(tagIds: unknown): string[] | undefined {
-	if (tagIds === undefined) return undefined;
-	if (
-		!Array.isArray(tagIds) ||
-		tagIds.some((item) => typeof item !== "string" || item.length === 0)
-	) {
-		throw new ServiceError(400, "Invalid schedule");
-	}
-	return [...new Set(tagIds)];
-}
 
 function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
@@ -131,9 +115,8 @@ export class ScheduledTransactionService {
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
-		validateInput(input);
-		const tagIds = validateTagIds(input.tagIds);
-		const splits = ledgerInput(scheduledSplitsInput, input.splits);
+		const tagIds = input.tagIds && [...new Set(input.tagIds)];
+		const splits = input.splits?.map(normalizeSplit);
 		const {
 			accountId,
 			transferAccountId = null,
@@ -155,7 +138,7 @@ export class ScheduledTransactionService {
 			intervalDays,
 			nextDate,
 			endDate,
-			anchorDay: isValidDay(nextDate) ? dayOfMonth(nextDate) : 0,
+			anchorDay: dayOfMonth(nextDate),
 			autoPost,
 			status,
 			amount,
@@ -163,7 +146,7 @@ export class ScheduledTransactionService {
 			categoryId,
 			memo,
 		};
-		validateValues(values);
+		validateScheduleDates(values);
 		return this.db.transaction(
 			(tx) => {
 				validateSplits(tx, budgetId, values, splits ?? []);
@@ -197,14 +180,16 @@ export class ScheduledTransactionService {
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
-		validateInput(input);
-		const tagIds = validateTagIds(input.tagIds);
-		const splits = ledgerInput(scheduledSplitsInput, input.splits);
+		const tagIds = input.tagIds && [...new Set(input.tagIds)];
+		const splits = input.splits?.map(normalizeSplit);
 		return this.db.transaction(
 			(tx) => {
 				const current = toDtos(tx, [
 					requireSchedule(tx, budgetId, scheduleId),
 				])[0];
+				if (input.nextDate !== undefined) {
+					requireOccurrenceDate(current, input.expectedNextDate);
+				}
 				const {
 					accountId = current.accountId,
 					transferAccountId = current.transferAccountId,
@@ -219,13 +204,10 @@ export class ScheduledTransactionService {
 					categoryId = current.categoryId,
 					memo = current.memo,
 				} = input;
-				const nextDateChanged =
-					input.nextDate !== undefined && input.nextDate !== current.nextDate;
-				const anchorDay = nextDateChanged
-					? isValidDay(nextDate)
-						? dayOfMonth(nextDate)
-						: 0
-					: current.anchorDay;
+				const anchorDay =
+					nextDate === current.nextDate
+						? current.anchorDay
+						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
 					accountId,
 					transferAccountId,
@@ -241,7 +223,7 @@ export class ScheduledTransactionService {
 					categoryId,
 					memo,
 				};
-				validateValues(values);
+				validateScheduleDates(values);
 				validateSplits(
 					tx,
 					budgetId,
@@ -310,6 +292,7 @@ export class ScheduledTransactionService {
 	postOccurrence(
 		budgetId: string,
 		scheduleId: string,
+		occurrenceDate: Day,
 		actorRole: BudgetRole = "editor",
 	): PostOccurrenceResult {
 		requireWriteRole(actorRole);
@@ -317,6 +300,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
+				requireOccurrenceDate(schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
 				if (!recordOccurrence(tx, schedule)) {
 					throw new ServiceError(
@@ -342,6 +326,7 @@ export class ScheduledTransactionService {
 	skipOccurrence(
 		budgetId: string,
 		scheduleId: string,
+		occurrenceDate: Day,
 		actorRole: BudgetRole = "editor",
 	): SkipOccurrenceResult {
 		requireWriteRole(actorRole);
@@ -349,6 +334,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
+				requireOccurrenceDate(schedule, occurrenceDate);
 				return advanceOccurrence(tx, schedule);
 			},
 			{ behavior: "immediate" },
@@ -474,19 +460,18 @@ function loadSplits(db: Db, ids: string[]): Map<string, ScheduledSplitDto[]> {
 	return splits;
 }
 
-const scheduledSplitsInput = z
-	.array(
-		z.object({
-			amount: z.int(),
-			categoryId: z.string().min(1).nullable().default(null),
-			payeeId: z.string().min(1).nullable().default(null),
-			transferAccountId: z.string().min(1).nullable().default(null),
-			memo: z.string().nullable().default(null),
-			tagIds: z.array(z.string().min(1)).default([]),
-		}),
-	)
-	.optional();
-type SplitValues = NonNullable<z.infer<typeof scheduledSplitsInput>>[number];
+type SplitValues = Required<ScheduledSplitDraft>;
+
+function normalizeSplit({
+	amount,
+	categoryId = null,
+	payeeId = null,
+	transferAccountId = null,
+	memo = null,
+	tagIds = [],
+}: ScheduledSplitDraft): SplitValues {
+	return { amount, categoryId, payeeId, transferAccountId, memo, tagIds };
+}
 
 function validateSplits(
 	db: Db,
@@ -567,46 +552,32 @@ function requireActiveSchedule(status: ScheduleStatus): void {
 	}
 }
 
-function validateInput(input: unknown): void {
-	if (!input || typeof input !== "object" || Array.isArray(input)) {
-		throw new ServiceError(400, "Invalid schedule");
+function requireOccurrenceDate(
+	schedule: { nextDate: Day },
+	expected: Day | undefined,
+): void {
+	if (schedule.nextDate !== expected) {
+		throw new ServiceError(
+			409,
+			"The next occurrence has changed. Refresh and try again.",
+		);
 	}
 }
 
-function validateValues(values: ScheduleValues): void {
-	const {
-		accountId,
-		transferAccountId,
-		frequency,
-		intervalDays,
-		nextDate,
-		endDate,
-		autoPost,
-		status,
-		amount,
-		payeeId,
-		categoryId,
-		memo,
-	} = values;
-	if (
-		typeof accountId !== "string" ||
-		(transferAccountId !== null &&
-			(typeof transferAccountId !== "string" ||
-				transferAccountId.length === 0)) ||
-		!isValidScheduleFrequency(frequency) ||
-		(intervalDays === null
-			? frequency === "custom_days"
-			: !Number.isSafeInteger(intervalDays) || intervalDays <= 0) ||
-		!isValidDay(nextDate) ||
-		(endDate !== null && (!isValidDay(endDate) || endDate < nextDate)) ||
-		typeof autoPost !== "boolean" ||
-		!isValidScheduleStatus(status) ||
-		!isValidMinor(amount) ||
-		(payeeId !== null && typeof payeeId !== "string") ||
-		(categoryId !== null && typeof categoryId !== "string") ||
-		(memo !== null && typeof memo !== "string")
-	) {
-		throw new ServiceError(400, "Invalid schedule");
+function validateScheduleDates({
+	frequency,
+	intervalDays,
+	endDate,
+	nextDate,
+}: ScheduleValues): void {
+	if (frequency === "custom_days" && intervalDays === null) {
+		throw new ServiceError(400, "Custom schedules require interval days");
+	}
+	if (endDate !== null && endDate < nextDate) {
+		throw new ServiceError(
+			400,
+			"End date must be on or after the next occurrence",
+		);
 	}
 }
 

@@ -7,9 +7,17 @@ import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
+
+function occurrenceRequest(occurrenceDate: string) {
+	return new Request("http://localhost/occurrence", {
+		method: "POST",
+		body: JSON.stringify({ occurrenceDate }),
+	});
+}
 
 describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
@@ -239,7 +247,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 			expect(
 				(
 					await postHandler({
-						request: request("POST"),
+						request: occurrenceRequest(schedule.nextDate),
 						params: detail,
 					} as never)
 				).status,
@@ -249,7 +257,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 			expect(
 				(
 					await postHandler({
-						request: request("POST"),
+						request: occurrenceRequest(schedule.nextDate),
 						params: detail,
 					} as never)
 				).status,
@@ -258,7 +266,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 			expect(ledger.list(target).transactions).toEqual([]);
 			accounts.update(target, tracking.id, { closed: false });
 			const posted = await postHandler({
-				request: request("POST"),
+				request: occurrenceRequest(schedule.nextDate),
 				params: detail,
 			} as never);
 			expect(posted.status).toBe(200);
@@ -407,6 +415,139 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		},
 	);
 
+	it.each([
+		{ frequency: "fortnightly" },
+		{ frequency: "custom_days", intervalDays: 0 },
+		{ intervalDays: -1 },
+		{ intervalDays: 1.25 },
+		{ nextDate: "2023-02-29", expectedNextDate: "2024-01-31" },
+		{ endDate: "2024-02-30" },
+		{ autoPost: "yes" },
+		{ status: "archived" },
+		{ amount: 1.5 },
+		{ amount: Number.MAX_SAFE_INTEGER + 1 },
+		{ amount: "10" },
+		{ transferAccountId: 10 },
+		{ transferAccountId: "" },
+		{ tagIds: [42] },
+		{ splits: [{ amount: "10" }] },
+	])(
+		"rejects malformed create and patch schedule fields %o",
+		async (invalid) => {
+			const { createHandler, updateHandler } = await loadHandlers();
+			const draft = {
+				accountId: checkingId,
+				frequency: "monthly" as const,
+				nextDate: "2024-01-31",
+				amount: -1000,
+			};
+			const request = (method: string, body: unknown) =>
+				new Request("http://localhost/scheduled", {
+					method,
+					body: JSON.stringify(body),
+				});
+			const { expectedNextDate: _, ...invalidCreate } = invalid;
+			const created = await createHandler({
+				request: request("POST", { ...draft, ...invalidCreate }),
+				params: { budgetId },
+			} as never);
+			expect(created.status).toBe(400);
+			const schedules = new ScheduledTransactionService(db);
+			expect(schedules.list(budgetId)).toEqual([]);
+
+			const schedule = schedules.create(budgetId, draft);
+			const updated = await updateHandler({
+				request: request("PATCH", invalid),
+				params: { budgetId, scheduleId: schedule.id },
+			} as never);
+			expect(updated.status).toBe(400);
+			expect(schedules.list(budgetId)).toEqual([schedule]);
+		},
+	);
+
+	it.each(["Enter Now", "Skip"])(
+		"rejects %s for the date catch-up already posted",
+		async (action) => {
+			const { postHandler, skipHandler } = await loadHandlers("editor");
+			const schedules = new ScheduledTransactionService(db);
+			const schedule = schedules.create(budgetId, {
+				accountId: checkingId,
+				frequency: "monthly",
+				nextDate: "2026-04-30",
+				amount: -5000,
+			});
+			schedules.catchUp(budgetId, new Date("2026-05-01T12:00:00Z"));
+			const handler = action === "Enter Now" ? postHandler : skipHandler;
+			const params = { budgetId, scheduleId: schedule.id };
+			const missingDate = await handler({
+				request: new Request("http://localhost/occurrence", {
+					method: "POST",
+					body: "{}",
+				}),
+				params,
+			} as never);
+			expect(missingDate.status).toBe(400);
+			const stale = await handler({
+				request: occurrenceRequest(schedule.nextDate),
+				params,
+			} as never);
+			expect(stale.status).toBe(409);
+			expect(schedules.list(budgetId)).toMatchObject([
+				{ nextDate: "2026-05-30" },
+			]);
+			expect(
+				new TransactionService(db).list(budgetId).transactions,
+			).toMatchObject([{ date: "2026-04-30", reviewStatus: "needs_review" }]);
+		},
+	);
+
+	it("allows a memo edit after month-end catch-up but rejects a stale next-date edit", async () => {
+		const { updateHandler } = await loadHandlers("editor");
+		const schedules = new ScheduledTransactionService(db);
+		const schedule = schedules.create(budgetId, {
+			accountId: checkingId,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+			amount: -5000,
+		});
+		schedules.catchUp(budgetId, new Date("2026-02-01T12:00:00Z"));
+		const displayedDate = "2026-02-28";
+		schedules.catchUp(budgetId, new Date("2026-03-01T12:00:00Z"));
+		const patch = (body: unknown) =>
+			updateHandler({
+				request: new Request("http://localhost/scheduled", {
+					method: "PATCH",
+					body: JSON.stringify(body),
+				}),
+				params: { budgetId, scheduleId: schedule.id },
+			} as never);
+
+		const memoOnly = await patch({ memo: "Updated rent" });
+		expect(memoOnly.status).toBe(200);
+		expect(await memoOnly.json()).toMatchObject({
+			nextDate: "2026-03-31",
+			anchorDay: 31,
+			memo: "Updated rent",
+		});
+		expect((await patch({ nextDate: "2026-04-15" })).status).toBe(400);
+		expect(
+			(await patch({ nextDate: "2026-04-15", expectedNextDate: displayedDate }))
+				.status,
+		).toBe(409);
+		expect(schedules.list(budgetId)).toMatchObject([
+			{ nextDate: "2026-03-31", anchorDay: 31 },
+		]);
+		const dateEdit = await patch({
+			nextDate: "2026-04-15",
+			expectedNextDate: "2026-03-31",
+		});
+		expect(dateEdit.status).toBe(200);
+		expect(await dateEdit.json()).toMatchObject({
+			nextDate: "2026-04-15",
+			anchorDay: 15,
+		});
+	});
+
 	it("Enter Now returns 409 for a closed transfer destination and posts the reciprocal pair after it reopens", async () => {
 		const { createHandler, postHandler } = await loadHandlers("owner");
 		const created = await createHandler({
@@ -428,7 +569,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		expect(schedule.categoryId).toBeNull();
 		const enterNow = () =>
 			postHandler({
-				request: new Request("http://localhost/post", { method: "POST" }),
+				request: occurrenceRequest(schedule.nextDate),
 				params: { budgetId, scheduleId: schedule.id },
 			} as never);
 		const accounts = new AccountService(db);
@@ -502,7 +643,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 
 		// Post Jan 31 -> advances to Feb 28; post Feb 28 -> advances back to Mar 31
 		const post1Res = await postHandler({
-			request: new Request("http://localhost/post", { method: "POST" }),
+			request: occurrenceRequest(rentSchedule.nextDate),
 			params: { budgetId, scheduleId: rentSchedule.id },
 		} as never);
 		expect(post1Res.status).toBe(200);
@@ -525,7 +666,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		});
 
 		const skipRes = await skipHandler({
-			request: new Request("http://localhost/skip", { method: "POST" }),
+			request: occurrenceRequest("2026-02-28"),
 			params: { budgetId, scheduleId: rentSchedule.id },
 		} as never);
 		expect(skipRes.status).toBe(200);
@@ -551,13 +692,13 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		});
 
 		const blockedPostRes = await postHandler({
-			request: new Request("http://localhost/post", { method: "POST" }),
+			request: occurrenceRequest("2026-03-31"),
 			params: { budgetId, scheduleId: rentSchedule.id },
 		} as never);
 		expect(blockedPostRes.status).toBe(409);
 
 		const blockedSkipRes = await skipHandler({
-			request: new Request("http://localhost/skip", { method: "POST" }),
+			request: occurrenceRequest("2026-03-31"),
 			params: { budgetId, scheduleId: rentSchedule.id },
 		} as never);
 		expect(blockedSkipRes.status).toBe(409);
@@ -582,7 +723,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		const cashSchedule = (await cashRes.json()) as ScheduledTransactionDto;
 
 		const cashPostRes = await postHandler({
-			request: new Request("http://localhost/post", { method: "POST" }),
+			request: occurrenceRequest(cashSchedule.nextDate),
 			params: { budgetId, scheduleId: cashSchedule.id },
 		} as never);
 		expect(cashPostRes.status).toBe(200);

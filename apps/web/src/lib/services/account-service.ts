@@ -4,6 +4,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
 } from "@/db/schema";
@@ -452,28 +453,41 @@ export class AccountService {
 		actorRole: BudgetRole = "editor",
 	): void {
 		requireWriteRole(actorRole);
-		this.db.transaction((tx) => {
-			requireAccount(tx, budgetId, accountId);
-			if (hasTransactions(tx, accountId)) {
-				throw new ServiceError(
-					409,
-					"Close accounts with transaction history instead of deleting",
-				);
-			}
-			const scheduledSplit = tx
-				.select({ id: scheduledTransactionSplit.id })
-				.from(scheduledTransactionSplit)
-				.where(eq(scheduledTransactionSplit.transferAccountId, accountId))
-				.get();
-			if (scheduledSplit)
-				throw new ServiceError(
-					409,
-					"Remove this account from scheduled split transfers before deleting it",
-				);
-			tx.delete(financialAccount)
-				.where(eq(financialAccount.id, accountId))
-				.run();
-		});
+		this.db.transaction(
+			(tx) => {
+				requireAccount(tx, budgetId, accountId);
+				if (hasTransactions(tx, accountId)) {
+					throw new ServiceError(
+						409,
+						"Close accounts with transaction history instead of deleting",
+					);
+				}
+				const scheduledTransfer = tx
+					.select({ id: scheduledTransaction.id })
+					.from(scheduledTransaction)
+					.where(eq(scheduledTransaction.transferAccountId, accountId))
+					.get();
+				if (scheduledTransfer)
+					throw new ServiceError(
+						409,
+						"Remove this account from scheduled transfers before deleting it",
+					);
+				const scheduledSplit = tx
+					.select({ id: scheduledTransactionSplit.id })
+					.from(scheduledTransactionSplit)
+					.where(eq(scheduledTransactionSplit.transferAccountId, accountId))
+					.get();
+				if (scheduledSplit)
+					throw new ServiceError(
+						409,
+						"Remove this account from scheduled split transfers before deleting it",
+					);
+				tx.delete(financialAccount)
+					.where(eq(financialAccount.id, accountId))
+					.run();
+			},
+			{ behavior: "immediate" },
+		);
 	}
 	reconcilePreview(
 		budgetId: string,

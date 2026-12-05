@@ -322,6 +322,7 @@ describe("ScheduledTransactionService", () => {
 
 		service.update("budget", schedule.id, {
 			nextDate: "2024-02-29",
+			expectedNextDate: "2024-03-31",
 			amount: -2100,
 		});
 		service.catchUp("budget", new Date("2024-03-31T12:00:00Z"));
@@ -481,7 +482,11 @@ describe("ScheduledTransactionService", () => {
 				{ amount: -100, categoryId: "rent" },
 			],
 		});
-		const { transactionId } = service.postOccurrence("budget", prepared.id);
+		const { transactionId } = service.postOccurrence(
+			"budget",
+			prepared.id,
+			prepared.nextDate,
+		);
 		const ledger = new TransactionService(db);
 		const parent = ledger.getById("budget", transactionId);
 		const [other] = ledger.list("budget", {
@@ -573,29 +578,6 @@ describe("ScheduledTransactionService", () => {
 		expect(service.list("budget")).toEqual([earlier]);
 	});
 
-	it.each([
-		{ frequency: "fortnightly" },
-		{ frequency: "custom_days" },
-		{ frequency: "custom_days", intervalDays: 0 },
-		{ intervalDays: -1 },
-		{ intervalDays: 1.25 },
-		{ nextDate: "2023-02-29" },
-		{ endDate: "2024-02-30" },
-		{ endDate: "2024-01-30" },
-		{ autoPost: "yes" },
-		{ status: "archived" },
-		{ amount: 1.5 },
-		{ amount: Number.MAX_SAFE_INTEGER + 1 },
-		{ amount: "10" },
-		{ transferAccountId: 10 },
-		{ transferAccountId: "" },
-	])("rejects invalid schedule input %o", (patch) => {
-		expect(() =>
-			service.create("budget", { ...base, ...patch } as CreateScheduledInput),
-		).toThrow(expect.objectContaining({ status: 400 }));
-		expect(service.list("budget")).toEqual([]);
-	});
-
 	it("creates and updates same-side transfers only between distinct accounts in the Budget", () => {
 		const transfer = service.create("budget", {
 			...base,
@@ -640,24 +622,36 @@ describe("ScheduledTransactionService", () => {
 		});
 	});
 
-	it("clears the destination without deleting the schedule when the destination account is deleted", () => {
+	it("prevents deleting a scheduled transfer destination until the schedule is changed or removed", () => {
 		const transfer = service.create("budget", {
 			...base,
 			transferAccountId: "savings",
 		});
-		new AccountService(db).delete("budget", "savings");
-		expect(service.list("budget")).toEqual([
-			{ ...transfer, transferAccountId: null, transferAccountName: null },
-		]);
+		const accounts = new AccountService(db);
+		expect(() => accounts.delete("budget", "savings")).toThrow(
+			expect.objectContaining({ status: 409 }),
+		);
+		expect(service.list("budget")).toEqual([transfer]);
+		service.delete("budget", transfer.id);
+		expect(() => accounts.delete("budget", "savings")).not.toThrow();
 	});
 
-	it("validates the merged state when patching a schedule", () => {
+	it("validates recurrence invariants on creates and merged patches", () => {
+		expect(() =>
+			service.create("budget", { ...base, frequency: "custom_days" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.create("budget", { ...base, endDate: "2024-01-30" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
 		const created = service.create("budget", {
 			...base,
 			endDate: "2024-02-29",
 		});
 		expect(() =>
-			service.update("budget", created.id, { nextDate: "2024-03-01" }),
+			service.update("budget", created.id, {
+				nextDate: "2024-03-01",
+				expectedNextDate: created.nextDate,
+			}),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(() =>
 			service.update("budget", created.id, { frequency: "custom_days" }),
@@ -681,7 +675,11 @@ describe("ScheduledTransactionService", () => {
 			status: "active",
 			anchorDay: 31,
 		});
-		const first = service.postOccurrence("budget", scheduled.id);
+		const first = service.postOccurrence(
+			"budget",
+			scheduled.id,
+			scheduled.nextDate,
+		);
 		expect(first).toEqual({
 			transactionId: expect.any(String),
 			nextDate: "2026-02-28",
@@ -712,9 +710,10 @@ describe("ScheduledTransactionService", () => {
 		// Updating memo while keeping the clamped date preserves anchorDay 31
 		service.update("budget", scheduled.id, {
 			nextDate: "2026-02-28",
+			expectedNextDate: "2026-02-28",
 			memo: "Updated rent",
 		});
-		const second = service.postOccurrence("budget", scheduled.id);
+		const second = service.postOccurrence("budget", scheduled.id, "2026-02-28");
 		expect(second).toEqual({
 			transactionId: expect.any(String),
 			nextDate: "2026-03-31",
@@ -733,6 +732,7 @@ describe("ScheduledTransactionService", () => {
 		// Explicitly changing nextDate resets anchorDay
 		const reanchored = service.update("budget", scheduled.id, {
 			nextDate: "2026-04-15",
+			expectedNextDate: "2026-03-31",
 		});
 		expect(reanchored.anchorDay).toBe(15);
 	});
@@ -797,7 +797,11 @@ describe("ScheduledTransactionService", () => {
 				tagIds: [tag.id],
 				memo: "Sweep",
 			});
-			const posted = service.postOccurrence("budget", schedule.id);
+			const posted = service.postOccurrence(
+				"budget",
+				schedule.id,
+				schedule.nextDate,
+			);
 			expect(posted.nextDate).toBe("2024-02-29");
 			const ledger = new TransactionService(db);
 			const source = ledger.getById("budget", posted.transactionId);
@@ -843,9 +847,9 @@ describe("ScheduledTransactionService", () => {
 				.set({ closed: true })
 				.where(eq(schema.financialAccount.id, closedId))
 				.run();
-			expect(() => service.postOccurrence("budget", schedule.id)).toThrow(
-				expect.objectContaining({ status: 409 }),
-			);
+			expect(() =>
+				service.postOccurrence("budget", schedule.id, schedule.nextDate),
+			).toThrow(expect.objectContaining({ status: 409 }));
 			expect(new TransactionService(db).list("budget").transactions).toEqual(
 				[],
 			);
@@ -865,7 +869,11 @@ describe("ScheduledTransactionService", () => {
 		});
 		expect(cashSchedule.autoPost).toBe(false);
 
-		const posted = service.postOccurrence("budget", cashSchedule.id);
+		const posted = service.postOccurrence(
+			"budget",
+			cashSchedule.id,
+			cashSchedule.nextDate,
+		);
 		const tx = new TransactionService(db).getById(
 			"budget",
 			posted.transactionId,
@@ -913,18 +921,18 @@ describe("ScheduledTransactionService", () => {
 			nextDate: "2024-02-29",
 			amount: -100,
 		});
-		expect(service.skipOccurrence("budget", leap.id).nextDate).toBe(
-			"2025-02-28",
-		);
-		expect(service.skipOccurrence("budget", leap.id).nextDate).toBe(
-			"2026-02-28",
-		);
-		expect(service.skipOccurrence("budget", leap.id).nextDate).toBe(
-			"2027-02-28",
-		);
-		expect(service.skipOccurrence("budget", leap.id).nextDate).toBe(
-			"2028-02-29",
-		);
+		expect(
+			service.skipOccurrence("budget", leap.id, leap.nextDate).nextDate,
+		).toBe("2025-02-28");
+		expect(
+			service.skipOccurrence("budget", leap.id, "2025-02-28").nextDate,
+		).toBe("2026-02-28");
+		expect(
+			service.skipOccurrence("budget", leap.id, "2026-02-28").nextDate,
+		).toBe("2027-02-28");
+		expect(
+			service.skipOccurrence("budget", leap.id, "2027-02-28").nextDate,
+		).toBe("2028-02-29");
 	});
 
 	it("posts a yearly leap-day occurrence, allows the inclusive end date, then transitions to ended instead of deleting", () => {
@@ -934,11 +942,15 @@ describe("ScheduledTransactionService", () => {
 			nextDate: "2024-02-29",
 			endDate: "2025-02-28",
 		});
-		expect(service.postOccurrence("budget", scheduled.id)).toMatchObject({
+		expect(
+			service.postOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toMatchObject({
 			nextDate: "2025-02-28",
 			completed: false,
 		});
-		expect(service.postOccurrence("budget", scheduled.id)).toMatchObject({
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2025-02-28"),
+		).toMatchObject({
 			nextDate: null,
 			completed: true,
 		});
@@ -961,7 +973,11 @@ describe("ScheduledTransactionService", () => {
 
 	it("transitions a one-time schedule to ended after posting and retains historical transaction link", () => {
 		const scheduled = service.create("budget", { ...base, frequency: "once" });
-		const posted = service.postOccurrence("budget", scheduled.id);
+		const posted = service.postOccurrence(
+			"budget",
+			scheduled.id,
+			scheduled.nextDate,
+		);
 		expect(posted).toEqual({
 			transactionId: expect.any(String),
 			nextDate: null,
@@ -989,14 +1005,18 @@ describe("ScheduledTransactionService", () => {
 			intervalDays: 5,
 			endDate: "2024-02-05",
 		});
-		expect(service.skipOccurrence("budget", scheduled.id)).toEqual({
+		expect(
+			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toEqual({
 			nextDate: "2024-02-05",
 			completed: false,
 		});
 		expect(service.list("budget")).toEqual([
 			{ ...scheduled, nextDate: "2024-02-05" },
 		]);
-		expect(service.skipOccurrence("budget", scheduled.id)).toEqual({
+		expect(
+			service.skipOccurrence("budget", scheduled.id, "2024-02-05"),
+		).toEqual({
 			nextDate: null,
 			completed: true,
 		});
@@ -1010,27 +1030,29 @@ describe("ScheduledTransactionService", () => {
 		const scheduled = service.create("budget", base);
 		const paused = service.update("budget", scheduled.id, { status: "paused" });
 		expect(paused.status).toBe("paused");
-		expect(() => service.postOccurrence("budget", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 409 }),
-		);
-		expect(() => service.skipOccurrence("budget", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 409 }),
-		);
+		expect(() =>
+			service.postOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 409 }));
 
 		const ended = service.update("budget", scheduled.id, { status: "ended" });
 		expect(ended.status).toBe("ended");
-		expect(() => service.postOccurrence("budget", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 409 }),
-		);
-		expect(() => service.skipOccurrence("budget", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 409 }),
-		);
+		expect(() =>
+			service.postOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 409 }));
 
 		const resumed = service.update("budget", scheduled.id, {
 			status: "active",
 		});
 		expect(resumed.status).toBe("active");
-		expect(service.skipOccurrence("budget", scheduled.id)).toEqual({
+		expect(
+			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toEqual({
 			nextDate: "2024-02-29",
 			completed: false,
 		});
@@ -1042,12 +1064,14 @@ describe("ScheduledTransactionService", () => {
 			.set({ closed: true })
 			.where(eq(schema.financialAccount.id, "checking"))
 			.run();
-		expect(() => service.postOccurrence("budget", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 409 }),
-		);
+		expect(() =>
+			service.postOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 409 }));
 		expect(service.list("budget")).toEqual([scheduled]);
 		expect(db.select().from(schema.transaction).all()).toEqual([]);
-		expect(service.skipOccurrence("budget", scheduled.id)).toMatchObject({
+		expect(
+			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
+		).toMatchObject({
 			nextDate: "2024-02-29",
 			completed: false,
 		});
@@ -1063,7 +1087,9 @@ describe("ScheduledTransactionService", () => {
 			db.run(
 				sql`create trigger fail_schedule_update before update on scheduled_transaction begin select raise(abort, 'test failure'); end`,
 			);
-			expect(() => service.postOccurrence("budget", scheduled.id)).toThrow();
+			expect(() =>
+				service.postOccurrence("budget", scheduled.id, scheduled.nextDate),
+			).toThrow();
 			expect(service.list("budget")).toEqual([scheduled]);
 			expect(new TransactionService(db).list("budget").transactions).toEqual(
 				[],
@@ -1097,12 +1123,12 @@ describe("ScheduledTransactionService", () => {
 		expect(() => service.delete("other", scheduled.id)).toThrow(
 			expect.objectContaining({ status: 404 }),
 		);
-		expect(() => service.postOccurrence("other", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
-		expect(() => service.skipOccurrence("other", scheduled.id)).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
+		expect(() =>
+			service.postOccurrence("other", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() =>
+			service.skipOccurrence("other", scheduled.id, scheduled.nextDate),
+		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(service.list("budget")).toEqual([scheduled]);
 		expect(service.list("other")).toEqual([other]);
 		expect(db.select().from(schema.transaction).all()).toEqual([]);
@@ -1140,10 +1166,10 @@ describe("ScheduledTransactionService", () => {
 			service.update("budget", created.id, { tagIds: [tax.id] }, "viewer"),
 		).toThrow(expect.objectContaining({ status: 403 }));
 		expect(() =>
-			service.postOccurrence("budget", created.id, "viewer"),
+			service.postOccurrence("budget", created.id, created.nextDate, "viewer"),
 		).toThrow(expect.objectContaining({ status: 403 }));
 		expect(() =>
-			service.skipOccurrence("budget", created.id, "viewer"),
+			service.skipOccurrence("budget", created.id, created.nextDate, "viewer"),
 		).toThrow(expect.objectContaining({ status: 403 }));
 		expect(() => service.delete("budget", created.id, "viewer")).toThrow(
 			expect.objectContaining({ status: 403 }),
@@ -1155,7 +1181,12 @@ describe("ScheduledTransactionService", () => {
 		).toThrow(expect.objectContaining({ status: 404 }));
 
 		// Posting a one-time schedule copies tags onto the created transaction before completing
-		const posted = service.postOccurrence("budget", created.id, "editor");
+		const posted = service.postOccurrence(
+			"budget",
+			created.id,
+			created.nextDate,
+			"editor",
+		);
 		expect(posted.completed).toBe(true);
 		const tx = new TransactionService(db).getById(
 			"budget",

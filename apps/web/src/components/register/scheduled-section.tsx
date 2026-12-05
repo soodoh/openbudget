@@ -54,7 +54,10 @@ import {
 	type ScheduleStatus,
 } from "@/lib/contracts/common";
 import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
-import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
+import type {
+	ScheduledTransactionDto,
+	UpdateScheduledInput,
+} from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { usePayees } from "@/lib/hooks/use-payees";
 import {
@@ -77,6 +80,10 @@ import { evaluateSplitLineAmount } from "./split-editor";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
+
+function uncategorizedScheduleLabel(mode: BudgetMode): string {
+	return mode === "forecast" ? "Uncategorized" : "Ready to Assign";
+}
 
 interface ScheduledSectionProps {
 	budgetId: string;
@@ -148,30 +155,42 @@ export function ScheduledSection({
 		setDialogOpen(true);
 	}
 
-	function handleEnterNow(scheduleId: string) {
+	function handleEnterNow({
+		id: scheduleId,
+		nextDate: occurrenceDate,
+	}: ScheduledTransactionDto) {
 		if (readOnly) return;
 		setActionError(null);
-		postOccurrence.mutate(scheduleId, {
-			onError: (err) =>
-				setActionError(
-					err instanceof Error
-						? err.message
-						: "Failed to post scheduled transaction",
-				),
-		});
+		postOccurrence.mutate(
+			{ scheduleId, occurrenceDate },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to post scheduled transaction",
+					),
+			},
+		);
 	}
 
-	function handleSkip(scheduleId: string) {
+	function handleSkip({
+		id: scheduleId,
+		nextDate: occurrenceDate,
+	}: ScheduledTransactionDto) {
 		if (readOnly) return;
 		setActionError(null);
-		skipOccurrence.mutate(scheduleId, {
-			onError: (err) =>
-				setActionError(
-					err instanceof Error
-						? err.message
-						: "Failed to skip scheduled transaction",
-				),
-		});
+		skipOccurrence.mutate(
+			{ scheduleId, occurrenceDate },
+			{
+				onError: (err) =>
+					setActionError(
+						err instanceof Error
+							? err.message
+							: "Failed to skip scheduled transaction",
+					),
+			},
+		);
 	}
 
 	function handleStatusChange(scheduleId: string, status: ScheduleStatus) {
@@ -334,7 +353,8 @@ export function ScheduledSection({
 												{splitCount === 0 &&
 													(item.categoryName || !transferName) && (
 														<span className="text-xs text-muted-foreground">
-															{item.categoryName ?? "Ready to Assign"}
+															{item.categoryName ??
+																uncategorizedScheduleLabel(budgetMode)}
 														</span>
 													)}
 												{item.memo && (
@@ -371,7 +391,7 @@ export function ScheduledSection({
 																			? "Cannot enter occurrence for a closed or unavailable account"
 																			: undefined
 																	}
-																	onClick={() => handleEnterNow(item.id)}
+																	onClick={() => handleEnterNow(item)}
 																>
 																	<Play className="size-3" />
 																	Enter Now
@@ -381,7 +401,7 @@ export function ScheduledSection({
 																	variant="ghost"
 																	size="xs"
 																	disabled={isBusy}
-																	onClick={() => handleSkip(item.id)}
+																	onClick={() => handleSkip(item)}
 																>
 																	<FastForward className="size-3" />
 																	Skip
@@ -398,49 +418,9 @@ export function ScheduledSection({
 																	<Pause className="size-3" />
 																	Pause
 																</Button>
-																<Button
-																	type="button"
-																	variant="ghost"
-																	size="xs"
-																	disabled={isBusy}
-																	onClick={() =>
-																		handleStatusChange(item.id, "ended")
-																	}
-																>
-																	<Square className="size-3" />
-																	End
-																</Button>
 															</>
 														)}
-														{item.status === "paused" && (
-															<>
-																<Button
-																	type="button"
-																	variant="outline"
-																	size="xs"
-																	disabled={isBusy}
-																	onClick={() =>
-																		handleStatusChange(item.id, "active")
-																	}
-																>
-																	<RotateCcw className="size-3" />
-																	Resume
-																</Button>
-																<Button
-																	type="button"
-																	variant="ghost"
-																	size="xs"
-																	disabled={isBusy}
-																	onClick={() =>
-																		handleStatusChange(item.id, "ended")
-																	}
-																>
-																	<Square className="size-3" />
-																	End
-																</Button>
-															</>
-														)}
-														{item.status === "ended" && (
+														{!isActive && (
 															<Button
 																type="button"
 																variant="outline"
@@ -452,6 +432,20 @@ export function ScheduledSection({
 															>
 																<RotateCcw className="size-3" />
 																Resume
+															</Button>
+														)}
+														{item.status !== "ended" && (
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																disabled={isBusy}
+																onClick={() =>
+																	handleStatusChange(item.id, "ended")
+																}
+															>
+																<Square className="size-3" />
+																End
 															</Button>
 														)}
 														<Button
@@ -762,8 +756,53 @@ function ScheduledFormDialog({
 		};
 
 		if (schedule) {
+			const originalInterval =
+				schedule.frequency === "custom_days" ? schedule.intervalDays : null;
+			const originalSplits = schedule.splits.map((split) => ({
+				amount: split.amount,
+				categoryId: split.categoryId,
+				payeeId: split.payeeId,
+				transferAccountId: split.transferAccountId,
+				memo: split.memo?.trim() || null,
+				tagIds: split.tags.map(({ id }) => id),
+			}));
+			const patch: UpdateScheduledInput = {
+				...(payload.accountId !== schedule.accountId && {
+					accountId: payload.accountId,
+				}),
+				...(payload.transferAccountId !== schedule.transferAccountId && {
+					transferAccountId: payload.transferAccountId,
+				}),
+				...(frequency !== schedule.frequency && { frequency }),
+				...(payload.intervalDays !== originalInterval && {
+					intervalDays: payload.intervalDays,
+				}),
+				...(nextDate !== schedule.nextDate && {
+					nextDate,
+					expectedNextDate: schedule.nextDate,
+				}),
+				...(payload.endDate !== schedule.endDate && {
+					endDate: payload.endDate,
+				}),
+				...(autoPost !== schedule.autoPost && { autoPost }),
+				...(status !== schedule.status && { status }),
+				...(amount !== schedule.amount && { amount }),
+				...(payload.payeeId !== schedule.payeeId && {
+					payeeId: payload.payeeId,
+				}),
+				...(payload.categoryId !== schedule.categoryId && {
+					categoryId: payload.categoryId,
+				}),
+				...(payload.memo !== (schedule.memo?.trim() || null) && {
+					memo: payload.memo,
+				}),
+				...(JSON.stringify(tagIds) !==
+					JSON.stringify(schedule.tags.map(({ id }) => id)) && { tagIds }),
+				...(JSON.stringify(payload.splits) !==
+					JSON.stringify(originalSplits) && { splits: payload.splits }),
+			};
 			updateSchedule.mutate(
-				{ scheduleId: schedule.id, ...payload },
+				{ scheduleId: schedule.id, ...patch },
 				{
 					onSuccess: () => onOpenChange(false),
 					onError: (err) =>
@@ -799,7 +838,7 @@ function ScheduledFormDialog({
 		? categoryRequired
 			? "Select a category"
 			: "Uncategorized"
-		: "Ready to Assign";
+		: uncategorizedScheduleLabel(budgetMode);
 	const selectedCategoryLabel = categoryId
 		? (findCategoryName(groups, categoryId) ?? noCategoryLabel)
 		: noCategoryLabel;

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { AccountType } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
+import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import {
 	AssignmentConflictError,
@@ -583,6 +584,77 @@ describe("BudgetGridService", () => {
 		expect(april.summary.leftoverFromLastMonth).toBe(-2500);
 	});
 
+	it.each([
+		{
+			parent: "checking",
+			movement: "payment",
+			transferAmount: -3000,
+			activity: -3000,
+			available: 2000,
+			cash: 6500,
+		},
+		{
+			parent: "card",
+			movement: "payment",
+			transferAmount: 3000,
+			activity: -3000,
+			available: 2000,
+			cash: 7000,
+		},
+		{
+			parent: "checking",
+			movement: "reversal",
+			transferAmount: 3000,
+			activity: 3000,
+			available: 8000,
+			cash: 12500,
+		},
+		{
+			parent: "card",
+			movement: "reversal",
+			transferAmount: -3000,
+			activity: 3000,
+			available: 8000,
+			cash: 13000,
+		},
+	])(
+		"counts only the linked $movement line when the scheduled split is on $parent",
+		({ parent, transferAmount, activity, available, cash }) => {
+			const group = categoryService.createGroup(budgetId, { name: "Budget" });
+			const card = addAccount("Card", "credit_card");
+			const payment = addPaymentCategory(group.id, card.id, "Payment");
+			const schedules = new ScheduledTransactionService(db);
+			addTransaction({ date: "2026-03-01", amount: 10000 });
+			gridService.assignMoney(budgetId, payment.id, "2026-03", 5000);
+			schedules.create(budgetId, {
+				accountId: parent === "card" ? card.id : accountId,
+				frequency: "once",
+				nextDate: "2026-03-05",
+				amount: transferAmount - 500,
+				splits: [
+					{
+						amount: transferAmount,
+						transferAccountId: parent === "card" ? accountId : card.id,
+					},
+					{ amount: -500 },
+				],
+			});
+			schedules.catchUp(budgetId, new Date("2026-03-06T12:00:00Z"));
+			expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+				activity,
+				available,
+			});
+			const { workingBalance } = new AccountService(db).getById(
+				budgetId,
+				accountId,
+			);
+			expect(workingBalance).toBe(cash);
+			expect(
+				gridService.getGridData(budgetId, "2026-03").readyToAssign + available,
+			).toBe(cash);
+		},
+	);
+
 	it("does not drain Ready to Assign for uncategorized card split outflows", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
 		const groceries = categoryService.createCategory(budgetId, group.id, {
@@ -825,8 +897,8 @@ describe("BudgetGridService", () => {
 		expect(
 			autoAssign.preview(budgetId, "2026-03", "underfunded").items,
 		).toMatchObject([{ categoryId, after: 950 }]);
-		for (const { id } of [budgetSource, trackingSource, ordinary])
-			schedules.postOccurrence(budgetId, id);
+		for (const { id, nextDate } of [budgetSource, trackingSource, ordinary])
+			schedules.postOccurrence(budgetId, id, nextDate);
 		expect(categoryBalances("2026-03")[categoryId]).toMatchObject({
 			activity: -950,
 			plan: { scheduledOutflow: 0 },

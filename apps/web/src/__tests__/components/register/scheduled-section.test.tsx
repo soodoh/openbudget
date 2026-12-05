@@ -488,6 +488,69 @@ describe("ScheduledSection", () => {
 		);
 	});
 
+	it("keeps the selected historical category available without offering other categories in a hidden group", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [
+				{
+					...sampleSchedules[0],
+					categoryId: null,
+					categoryName: null,
+					splits: [
+						{
+							id: "original-bill",
+							amount: -150000,
+							categoryId: "cat-util",
+							payeeId: null,
+							memo: null,
+							transferAccountId: null,
+							tags: [],
+						},
+					],
+				},
+			],
+		});
+		const hiddenGroups = [
+			{
+				...groups[0],
+				isHidden: true,
+				categories: [
+					{ ...groups[0].categories[0], isHidden: true },
+					{
+						...groups[0].categories[0],
+						id: "cat-other",
+						name: "Other Utilities",
+					},
+				],
+			},
+		];
+		await render(
+			<ScheduledSection
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={accounts}
+				groups={hiddenGroups}
+				currency="USD"
+				timezone="UTC"
+			/>,
+		);
+		await page
+			.getByRole("button", { name: "Scheduled Transactions (1)" })
+			.click();
+		await page.getByRole("button", { name: "Edit scheduled Landlord" }).click();
+		await page.getByLabelText("Split 1 category").click();
+		await expect
+			.element(page.getByRole("option", { name: "Utilities", exact: true }))
+			.toBeVisible();
+		await expect
+			.element(
+				page.getByRole("option", { name: "Other Utilities", exact: true }),
+			)
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("option", { name: "Uncategorized", exact: true }))
+			.toBeVisible();
+	});
+
 	it("shows the destination in upcoming rows and blocks Enter Now for a closed destination", async () => {
 		useScheduledMock.mockReturnValue({
 			data: [
@@ -631,9 +694,15 @@ describe("ScheduledSection", () => {
 		await expect.element(activeRow).toMatchTextContent("Twice a Month");
 		await expect.element(activeRow).toMatchTextContent("Auto-post");
 		await activeRow.getByRole("button", { name: "Enter Now" }).click();
-		expect(postMutate).toHaveBeenCalledWith("sched-active", expect.anything());
+		expect(postMutate).toHaveBeenCalledWith(
+			{ scheduleId: "sched-active", occurrenceDate: "2026-04-01" },
+			expect.anything(),
+		);
 		await activeRow.getByRole("button", { name: "Skip" }).click();
-		expect(skipMutate).toHaveBeenCalledWith("sched-active", expect.anything());
+		expect(skipMutate).toHaveBeenCalledWith(
+			{ scheduleId: "sched-active", occurrenceDate: "2026-04-01" },
+			expect.anything(),
+		);
 		await activeRow.getByRole("button", { name: "Pause" }).click();
 		expect(updateMutate).toHaveBeenCalledWith(
 			{ scheduleId: "sched-active", status: "paused" },
@@ -655,6 +724,12 @@ describe("ScheduledSection", () => {
 			expect.anything(),
 		);
 
+		await pausedRow.getByRole("button", { name: "End", exact: true }).click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{ scheduleId: "sched-paused", status: "ended" },
+			expect.anything(),
+		);
+
 		const endedRow = page.getByTestId("scheduled-row-sched-ended");
 		await expect.element(endedRow).toMatchTextContent("Ended");
 		await expect
@@ -663,6 +738,12 @@ describe("ScheduledSection", () => {
 		await expect
 			.element(endedRow.getByRole("button", { name: "Skip" }))
 			.not.toBeInTheDocument();
+
+		await endedRow.getByRole("button", { name: "Resume" }).click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			{ scheduleId: "sched-ended", status: "active" },
+			expect.anything(),
+		);
 
 		await reminderRow.getByRole("button", { name: "End", exact: true }).click();
 		expect(updateMutate).toHaveBeenCalledWith(
@@ -681,6 +762,72 @@ describe("ScheduledSection", () => {
 		await expect
 			.element(dialog.getByLabelText("Auto-post on due date"))
 			.not.toBeChecked();
+	});
+
+	it.each([false, true])(
+		"PATCHes only edited schedule fields (Next Date changed: %s)",
+		async (editDate) => {
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode="zero_based"
+					accounts={accounts}
+					groups={groups}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page
+				.getByRole("button", { name: "Scheduled Transactions (4)" })
+				.click();
+			await page
+				.getByRole("button", { name: "Edit scheduled Landlord" })
+				.click();
+			const dialog = page.getByRole("dialog", {
+				name: "Edit Scheduled Transaction",
+			});
+			await dialog.getByLabelText("Memo").fill("Adjusted rent");
+			if (editDate) await dialog.getByLabelText("Next Date").fill("2026-04-07");
+			await dialog.getByRole("button", { name: "Save Changes" }).click();
+			expect(updateMutate).toHaveBeenCalledWith(
+				{
+					scheduleId: "sched-active",
+					memo: "Adjusted rent",
+					...(editDate
+						? { nextDate: "2026-04-07", expectedNextDate: "2026-04-01" }
+						: {}),
+				},
+				expect.anything(),
+			);
+		},
+	);
+
+	it("shows Uncategorized rather than Ready to Assign for Forecast Mode schedules", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [{ ...sampleSchedules[0], categoryId: null, categoryName: null }],
+		});
+		await render(
+			<ScheduledSection
+				budgetId="budget-1"
+				budgetMode="forecast"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				timezone="UTC"
+			/>,
+		);
+		await page
+			.getByRole("button", { name: "Scheduled Transactions (1)" })
+			.click();
+		const row = page.getByTestId("scheduled-row-sched-active");
+		await expect.element(row.getByText("Uncategorized")).toBeVisible();
+		await row.getByRole("button", { name: "Edit scheduled Landlord" }).click();
+		const category = page.getByLabelText("Category", { exact: true });
+		await expect.element(category).toMatchTextContent("Uncategorized");
+		await category.click();
+		await expect
+			.element(page.getByRole("option", { name: "Uncategorized", exact: true }))
+			.toBeVisible();
 	});
 
 	it("keeps Viewer members strictly read-only while displaying frequency and Auto-post/Reminder cues", async () => {

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
 	CreateScheduledInput,
+	ScheduledOccurrenceInput,
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "../contracts/planning";
@@ -106,9 +107,14 @@ export function useDeleteScheduledTransaction(budgetId: string) {
 export function usePostScheduledOccurrence(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (scheduleId: string) => {
+		mutationFn: async ({
+			scheduleId,
+			occurrenceDate,
+		}: ScheduledOccurrenceInput & { scheduleId: string }) => {
 			const res = await fetch(`${schedulesPath(budgetId)}/${scheduleId}/post`, {
 				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ occurrenceDate }),
 			});
 			if (!res.ok) {
 				throw new Error(
@@ -124,9 +130,14 @@ export function usePostScheduledOccurrence(budgetId: string) {
 export function useSkipScheduledOccurrence(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (scheduleId: string) => {
+		mutationFn: async ({
+			scheduleId,
+			occurrenceDate,
+		}: ScheduledOccurrenceInput & { scheduleId: string }) => {
 			const res = await fetch(`${schedulesPath(budgetId)}/${scheduleId}/skip`, {
 				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ occurrenceDate }),
 			});
 			if (!res.ok) {
 				throw new Error(
