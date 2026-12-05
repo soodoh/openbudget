@@ -3,39 +3,64 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { TargetProgress, TargetSpec } from "@/lib/contracts/budget";
 import {
-	isValidDayOfMonth,
-	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
-	type Month,
+	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
+	DAY_OF_WEEK_LABELS,
+	isValidDay,
 	TARGET_CADENCE_LABELS,
 	TARGET_ROLLOVER_BEHAVIOR_LABELS,
 } from "@/lib/contracts/common";
-import type {
-	DatedTargetInput,
-	MonthlyTargetInput,
+import {
+	type DatedTargetInput,
+	type MonthlyTargetInput,
+	upsertTargetInput,
+	type WeeklyTargetInput,
 } from "@/lib/contracts/planning";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
-import { useDeleteTarget, useUpsertTarget } from "@/lib/hooks/use-targets";
+import {
+	useDeleteTarget,
+	useSetTargetSnooze,
+	useUpsertTarget,
+} from "@/lib/hooks/use-targets";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { isNativeDatedTarget } from "@/lib/planning/dated-target-cycle";
+import { targetDefinitionFromInput } from "@/lib/planning/target-definition";
+import { computeTargetProgress } from "@/lib/planning/target-progress";
 import {
 	type DatedTargetDraft,
 	DatedTargetFields,
 	parseDatedTargetDraft,
 } from "./dated-target-fields";
+import { formatMonth } from "./month-navigator";
+import {
+	WeeklyTargetPreview,
+	WeeklyTargetWeekdayField,
+} from "./weekly-target-fields";
 
-type EditableTargetInput = MonthlyTargetInput | DatedTargetInput;
+type EditableTargetInput =
+	| MonthlyTargetInput
+	| WeeklyTargetInput
+	| DatedTargetInput;
 const editableCadences = [
 	"monthly",
+	"weekly",
 	"yearly",
 	"custom",
 ] as const satisfies readonly EditableTargetInput["cadence"][];
+
+type TargetFunding = Omit<
+	Parameters<typeof computeTargetProgress>[0],
+	"target"
+>;
 
 export function TargetEditor({
 	budgetId,
 	categoryId,
 	target,
 	progress,
-	month,
+	targetSnoozed,
+	canSnooze,
+	cardPayment,
+	funding,
 	currency,
 	readOnly,
 	onError,
@@ -44,14 +69,21 @@ export function TargetEditor({
 	categoryId: string;
 	target: TargetSpec | null;
 	progress: TargetProgress | null;
-	month: Month;
+	targetSnoozed: boolean;
+	canSnooze: boolean;
+	cardPayment: boolean;
+	funding: TargetFunding;
 	currency: string;
 	readOnly: boolean;
 	onError: (error: Error) => void;
 }) {
 	const upsertTarget = useUpsertTarget(budgetId);
 	const deleteTarget = useDeleteTarget(budgetId);
-	const pending = upsertTarget.isPending || deleteTarget.isPending;
+	const setSnooze = useSetTargetSnooze(budgetId);
+	const pending =
+		upsertTarget.isPending || deleteTarget.isPending || setSnooze.isPending;
+	const { month } = funding;
+	const monthLabel = formatMonth(month, false);
 	const removeButton = target && !readOnly && (
 		<Button
 			type="button"
@@ -64,21 +96,51 @@ export function TargetEditor({
 		</Button>
 	);
 	const dated = target !== null && isNativeDatedTarget(target);
-	const editableCadence = !target || target.cadence === "monthly" || dated;
-	const behavior = target?.rolloverBehavior;
 	const editable =
-		!readOnly && editableCadence && behavior !== "cc_payoff_by_date";
+		!target ||
+		target.cadence === "monthly" ||
+		target.cadence === "weekly" ||
+		dated;
+	const behavior = target?.rolloverBehavior;
+	const payoffDate =
+		behavior === "cc_payoff_by_date" ? target?.targetDate : null;
 
 	return (
 		<section className="space-y-2">
 			<h4 className="font-medium">Target</h4>
-			{editable ? (
+			{payoffDate && progress ? (
+				<p className="text-xs text-muted-foreground">
+					This month’s payoff requirement:{" "}
+					{formatCurrency(progress.baseline, currency)}
+				</p>
+			) : null}
+			{cardPayment && !readOnly ? (
+				<CardPayoffForm
+					key={payoffDate ?? "new-payoff"}
+					initialDate={payoffDate ?? ""}
+					replaceTarget={target !== null && behavior !== "cc_payoff_by_date"}
+					pending={pending}
+					onSave={(targetDate) =>
+						void upsertTarget
+							.mutateAsync({
+								categoryId,
+								cadence: "custom",
+								rolloverBehavior: "cc_payoff_by_date",
+								targetDate,
+							})
+							.catch(onError)
+					}
+				>
+					{removeButton}
+				</CardPayoffForm>
+			) : !readOnly && editable && behavior !== "cc_payoff_by_date" ? (
 				<TargetForm
 					key={JSON.stringify([
 						currency,
 						target?.cadence,
 						target?.amount,
 						target?.dayOfMonth,
+						target?.dayOfWeek,
 						target?.targetDate,
 						target?.startMonth,
 						target?.intervalCount,
@@ -86,7 +148,8 @@ export function TargetEditor({
 						behavior,
 					])}
 					target={target}
-					month={month}
+					funding={funding}
+					targetSnoozed={targetSnoozed}
 					currency={currency}
 					pending={pending}
 					onSave={(input) =>
@@ -105,9 +168,13 @@ export function TargetEditor({
 								? "Balance by Date"
 								: target.legacyType === "debt_payoff"
 									? "Debt Payoff"
-									: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
+									: behavior === "cc_payoff_by_date"
+										? TARGET_ROLLOVER_BEHAVIOR_LABELS.cc_payoff_by_date
+										: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
 						</p>
-						<p>{formatCurrency(target.amount, currency)}</p>
+						{behavior === "cc_payoff_by_date" ? null : (
+							<p>{formatCurrency(target.amount, currency)}</p>
+						)}
 						{dated && target.cadence === "custom" && (
 							<p>
 								{target.intervalCount === null
@@ -115,13 +182,26 @@ export function TargetEditor({
 									: `Repeats every ${target.intervalCount} ${target.intervalCount === 1 ? target.intervalUnit?.slice(0, -1) : target.intervalUnit}`}
 							</p>
 						)}
-						{!dated && (
+						{target.cadence === "weekly" &&
+						target.dayOfWeek !== null &&
+						progress ? (
+							<>
+								<p>{DAY_OF_WEEK_LABELS[target.dayOfWeek]}</p>
+								<WeeklyTargetPreview
+									month={funding.month}
+									dayOfWeek={target.dayOfWeek}
+									progress={progress}
+									targetSnoozed={targetSnoozed}
+									currency={currency}
+								/>
+							</>
+						) : !dated ? (
 							<TargetFundingDetails
 								dueDate={progress?.dueDate}
-								progress={progress}
+								progress={targetSnoozed ? null : progress}
 								currency={currency}
 							/>
-						)}
+						) : null}
 					</div>
 					{removeButton}
 				</>
@@ -133,10 +213,30 @@ export function TargetEditor({
 					<TargetFundingDetails
 						dueDate={progress?.dueDate ?? target.targetDate}
 						nextResetDate={target.nextResetDate}
-						progress={progress}
+						progress={targetSnoozed ? null : progress}
 						currency={currency}
 					/>
 				</div>
+			)}
+			{targetSnoozed && (
+				<p className="text-xs text-muted-foreground" role="status">
+					Target snoozed for {monthLabel}.
+				</p>
+			)}
+			{target && canSnooze && !readOnly && (
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					disabled={pending}
+					onClick={() =>
+						void setSnooze
+							.mutateAsync({ categoryId, month, snoozed: !targetSnoozed })
+							.catch(onError)
+					}
+				>
+					{targetSnoozed ? "Unsnooze" : `Snooze for ${monthLabel}`}
+				</Button>
 			)}
 		</section>
 	);
@@ -172,16 +272,73 @@ function TargetFundingDetails({
 	);
 }
 
+function CardPayoffForm({
+	initialDate,
+	replaceTarget,
+	pending,
+	onSave,
+	children,
+}: {
+	initialDate: string;
+	replaceTarget: boolean;
+	pending: boolean;
+	onSave: (targetDate: string) => void;
+	children: React.ReactNode;
+}) {
+	const inputId = useId();
+	const [date, setDate] = useState(initialDate);
+	const canSave = !pending && date !== initialDate && isValidDay(date);
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (canSave) onSave(date);
+			}}
+		>
+			<p className="text-xs text-muted-foreground">
+				{TARGET_ROLLOVER_BEHAVIOR_LABELS.cc_payoff_by_date}
+			</p>
+			<label
+				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={inputId}
+			>
+				<span>Payoff date</span>
+				<Input
+					id={inputId}
+					type="date"
+					value={date}
+					className="text-foreground"
+					disabled={pending}
+					onChange={(event) => setDate(event.target.value)}
+				/>
+			</label>
+			<div className="flex flex-wrap gap-2">
+				<Button type="submit" size="sm" variant="outline" disabled={!canSave}>
+					{replaceTarget
+						? "Replace Target"
+						: initialDate
+							? "Save Target"
+							: "Create Target"}
+				</Button>
+				{children}
+			</div>
+		</form>
+	);
+}
+
 function TargetForm({
 	target,
-	month,
+	funding,
+	targetSnoozed,
 	currency,
 	pending,
 	onSave,
 	children,
 }: {
 	target: TargetSpec | null;
-	month: Month;
+	funding: TargetFunding;
+	targetSnoozed: boolean;
 	currency: string;
 	pending: boolean;
 	onSave: (input: EditableTargetInput) => void;
@@ -189,9 +346,7 @@ function TargetForm({
 }) {
 	const inputId = useId();
 	const [cadence, setCadence] = useState<EditableTargetInput["cadence"]>(
-		target?.cadence === "yearly" || target?.cadence === "custom"
-			? target.cadence
-			: "monthly",
+		target?.cadence ?? "monthly",
 	);
 	const [amount, setAmount] = useState(() =>
 		target ? formatMinorForInput(target.amount, currency) : "",
@@ -199,6 +354,7 @@ function TargetForm({
 	const [dayOfMonth, setDayOfMonth] = useState(
 		target?.dayOfMonth?.toString() ?? "",
 	);
+	const [dayOfWeek, setDayOfWeek] = useState(target?.dayOfWeek ?? 1);
 	const [rolloverBehavior, setRolloverBehavior] = useState<
 		EditableTargetInput["rolloverBehavior"]
 	>(
@@ -212,31 +368,39 @@ function TargetForm({
 		intervalCount: target?.intervalCount?.toString() ?? "1",
 		intervalUnit: target?.intervalUnit ?? "months",
 	}));
-	const startMonth = target?.startMonth ?? month;
-	const amountMinor = evaluateMinorExpression(amount, currency);
-	const dueDay = dayOfMonth === "" ? null : Number(dayOfMonth);
-	const datedSchedule =
-		cadence === "monthly"
-			? null
-			: parseDatedTargetDraft(cadence, datedDraft, startMonth);
-	const invalid =
-		amountMinor === null ||
-		amountMinor < 0 ||
-		(cadence === "monthly"
-			? dueDay !== null && !isValidDayOfMonth(dueDay)
-			: !datedSchedule);
+	const startMonth = target?.startMonth ?? funding.month;
+	const schedule =
+		cadence === "weekly"
+			? { dayOfWeek }
+			: cadence === "monthly"
+				? { dayOfMonth: dayOfMonth === "" ? null : Number(dayOfMonth) }
+				: parseDatedTargetDraft(cadence, datedDraft, startMonth);
+	const parsed = upsertTargetInput.safeParse({
+		cadence,
+		rolloverBehavior,
+		amount: evaluateMinorExpression(amount, currency),
+		...schedule,
+	});
+	const input =
+		parsed.success &&
+		"cadence" in parsed.data &&
+		parsed.data.rolloverBehavior !== "cc_payoff_by_date"
+			? parsed.data
+			: null;
+	const weeklyProgress =
+		input?.cadence === "weekly"
+			? computeTargetProgress({
+					...funding,
+					target: targetDefinitionFromInput(input),
+				})
+			: null;
 
 	return (
 		<form
 			className="space-y-2"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (pending || invalid || amountMinor === null) return;
-				const funding = { rolloverBehavior, amount: amountMinor };
-				if (cadence === "monthly")
-					onSave({ cadence, ...funding, dayOfMonth: dueDay });
-				else if (datedSchedule)
-					onSave({ cadence, ...funding, ...datedSchedule });
+				if (!pending && input) onSave(input);
 			}}
 		>
 			<label
@@ -272,11 +436,11 @@ function TargetForm({
 					disabled={pending}
 					onChange={(event) =>
 						setRolloverBehavior(
-							event.target.value as MonthlyTargetInput["rolloverBehavior"],
+							event.target.value as EditableTargetInput["rolloverBehavior"],
 						)
 					}
 				>
-					{MONTHLY_TARGET_ROLLOVER_BEHAVIORS.map((value) => (
+					{CATEGORY_TARGET_ROLLOVER_BEHAVIORS.map((value) => (
 						<option key={value} value={value}>
 							{TARGET_ROLLOVER_BEHAVIOR_LABELS[value]}
 						</option>
@@ -296,7 +460,14 @@ function TargetForm({
 					onChange={(event) => setAmount(event.target.value)}
 				/>
 			</label>
-			{cadence === "monthly" ? (
+			{cadence === "weekly" ? (
+				<WeeklyTargetWeekdayField
+					id={`${inputId}-day-of-week`}
+					dayOfWeek={dayOfWeek}
+					disabled={pending}
+					onChange={setDayOfWeek}
+				/>
+			) : cadence === "monthly" ? (
 				<label
 					className="block space-y-1 text-xs text-muted-foreground"
 					htmlFor={`${inputId}-day-of-month`}
@@ -322,12 +493,21 @@ function TargetForm({
 					pending={pending}
 				/>
 			)}
+			{weeklyProgress && (
+				<WeeklyTargetPreview
+					month={funding.month}
+					dayOfWeek={dayOfWeek}
+					progress={weeklyProgress}
+					targetSnoozed={targetSnoozed}
+					currency={currency}
+				/>
+			)}
 			<div className="flex flex-wrap gap-2">
 				<Button
 					type="submit"
 					size="sm"
 					variant="outline"
-					disabled={invalid || pending}
+					disabled={!input || pending}
 				>
 					{target ? "Save Target" : "Create Target"}
 				</Button>

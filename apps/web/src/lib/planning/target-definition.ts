@@ -35,8 +35,9 @@ export function targetDefinitionFromInput(
 			"type" in input
 				? legacyTargetBehaviors[input.type]
 				: input.rolloverBehavior,
-		amount: input.amount,
-		dayOfWeek: null,
+		// Card payoff Targets read the debt from the linked account each month.
+		amount: "amount" in input ? input.amount : 0,
+		dayOfWeek: "dayOfWeek" in input ? input.dayOfWeek : null,
 		dayOfMonth: "dayOfMonth" in input ? (input.dayOfMonth ?? null) : null,
 		intervalCount:
 			"intervalCount" in input ? (input.intervalCount ?? null) : null,
@@ -46,7 +47,7 @@ export function targetDefinitionFromInput(
 		nextResetDate:
 			"cadence" in input &&
 			(input.cadence === "yearly" ||
-				(input.cadence === "custom" && input.intervalCount != null))
+				("intervalCount" in input && input.intervalCount != null))
 				? resetAfterDueMonth(monthFromDay(input.targetDate))
 				: null,
 		legacyType,

@@ -583,6 +583,29 @@ export const target = sqliteTable(
 	(table) => [uniqueIndex("target_categoryId_unique").on(table.categoryId)],
 );
 
+export const targetSnooze = sqliteTable(
+	"target_snooze",
+	{
+		id: text("id").primaryKey(),
+		categoryId: text("category_id")
+			.notNull()
+			.references(() => target.categoryId, { onDelete: "cascade" }),
+		month: text("month").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("target_snooze_categoryId_month_unique").on(
+			table.categoryId,
+			table.month,
+		),
+	],
+);
+
 // --- Import ---
 
 export const importMapping = sqliteTable(

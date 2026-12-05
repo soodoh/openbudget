@@ -31,9 +31,15 @@ function CategoryProgress({
 	currency: string;
 }) {
 	const { plan, available } = category;
-	if (!plan.target && plan.scheduledOutflow <= 0) return null;
-	const upcoming = plan.status === "upcoming_shortfall";
 	const overspent = available < 0;
+	if (
+		plan.cardPayment
+			? plan.target?.rolloverBehavior !== "cc_payoff_by_date"
+			: (!plan.target || (plan.targetSnoozed && !overspent)) &&
+				plan.scheduledOutflow <= 0
+	)
+		return null;
+	const upcoming = plan.status === "upcoming_shortfall";
 	const funded = plan.status === "funded";
 	const label = overspent
 		? `${formatCurrency(-available, currency)} overspent`
@@ -147,8 +153,10 @@ export function CategoryRow({
 	const underfunded =
 		category.plan.status === "underfunded" ||
 		category.plan.status === "upcoming_shortfall";
+	const paymentUnderfunded =
+		category.plan.cardPayment !== undefined && underfunded;
 	const availableTone =
-		category.available < 0 && !creditOnly
+		category.available < 0 && !creditOnly && !paymentUnderfunded
 			? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
 			: creditOnly || underfunded
 				? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300"
@@ -157,7 +165,7 @@ export function CategoryRow({
 					: "bg-muted text-muted-foreground";
 	const availableStatus = creditOnly
 		? "credit overspending"
-		: category.available < 0
+		: category.available < 0 && !paymentUnderfunded
 			? "overspent"
 			: underfunded
 				? category.plan.status === "upcoming_shortfall"

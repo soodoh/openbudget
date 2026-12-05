@@ -1,8 +1,20 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
-import { budget, category, categoryGroup, target } from "../../db/schema";
-import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
+import {
+	budget,
+	category,
+	categoryGroup,
+	financialAccount,
+	target,
+	targetSnooze,
+} from "../../db/schema";
+import {
+	type BudgetRole,
+	isValidMonth,
+	type Month,
+	monthFromDay,
+} from "../contracts/common";
 import { type TargetDto, upsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
 import { getTodayInTimezone } from "../planning/occurrences";
@@ -48,7 +60,11 @@ export class TargetService {
 				message: TARGETS_MODE_ERROR,
 				createError: (message, status) => new ServiceError(status, message),
 			});
-			requireCategoryInBudget(tx, budgetId, categoryId);
+			const { linkedAccountId } = requireCategoryInBudget(
+				tx,
+				budgetId,
+				categoryId,
+			);
 			const parsed = upsertTargetInput.safeParse(rawInput);
 			if (!parsed.success) throw new ServiceError(400, "Invalid target");
 
@@ -56,7 +72,9 @@ export class TargetService {
 			let startMonth: Month | undefined;
 			if (
 				"cadence" in input &&
-				(input.cadence === "yearly" || input.cadence === "custom")
+				(input.cadence === "yearly" ||
+					(input.cadence === "custom" &&
+						input.rolloverBehavior !== "cc_payoff_by_date"))
 			) {
 				const existing = tx
 					.select({ startMonth: target.startMonth })
@@ -77,6 +95,27 @@ export class TargetService {
 				}
 			}
 			const values = targetDefinitionFromInput(input, startMonth);
+			if (values.rolloverBehavior === "cc_payoff_by_date") {
+				const card =
+					linkedAccountId !== null &&
+					tx
+						.select({ id: financialAccount.id })
+						.from(financialAccount)
+						.where(
+							and(
+								eq(financialAccount.id, linkedAccountId),
+								eq(financialAccount.budgetId, budgetId),
+								eq(financialAccount.onBudget, true),
+								eq(financialAccount.type, "credit_card"),
+							),
+						)
+						.get();
+				if (!card)
+					throw new ServiceError(
+						422,
+						"Payoff Targets require a Credit Card Payment Category",
+					);
+			}
 			const row = tx
 				.insert(target)
 				.values({ id: generateId(), categoryId, ...values })
@@ -84,6 +123,53 @@ export class TargetService {
 				.returning()
 				.get();
 			return { id: row.id, categoryId: row.categoryId, ...toTargetSpec(row) };
+		});
+	}
+
+	setSnoozed(
+		budgetId: string,
+		categoryId: string,
+		month: Month,
+		snoozed: boolean,
+		actorRole: BudgetRole,
+	): void {
+		requireWriteRole(actorRole);
+		if (!isValidMonth(month))
+			throw new ServiceError(400, "Invalid budget month");
+		this.db.transaction((tx) => {
+			requireZeroBasedMode(tx, budgetId, {
+				message: TARGETS_MODE_ERROR,
+				createError: (message, status) => new ServiceError(status, message),
+			});
+			const category = requireCategoryInBudget(tx, budgetId, categoryId);
+			if (category.linkedAccountId !== null)
+				throw new ServiceError(
+					422,
+					"Credit Card Payment Categories cannot snooze Targets",
+				);
+			if (snoozed) {
+				const existing = tx
+					.select({ id: target.id })
+					.from(target)
+					.where(eq(target.categoryId, categoryId))
+					.get();
+				if (!existing) throw new ServiceError(404, "Target not found");
+				tx.insert(targetSnooze)
+					.values({ id: generateId(), categoryId, month })
+					.onConflictDoNothing({
+						target: [targetSnooze.categoryId, targetSnooze.month],
+					})
+					.run();
+			} else {
+				tx.delete(targetSnooze)
+					.where(
+						and(
+							eq(targetSnooze.categoryId, categoryId),
+							eq(targetSnooze.month, month),
+						),
+					)
+					.run();
+			}
 		});
 	}
 

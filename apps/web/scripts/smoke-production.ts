@@ -245,6 +245,23 @@ async function checkStandardBudget(
 	assert.equal(savedTarget.categoryId, groceries.id);
 	assert.equal(savedTarget.type, goal.type);
 	assert.equal(savedTarget.amount, goal.amount);
+	const snoozePath = `${path}/targets/${groceries.id}/snooze/${month}`;
+	await owner(snoozePath, "PUT");
+	const snoozedPlan = gridCategory(await getGrid(), groceries.id).plan;
+	assert.equal(snoozedPlan.targetSnoozed, true);
+	assert.equal(snoozedPlan.targetProgress?.baseline, goal.amount);
+	assert.equal(snoozedPlan.needed, 0);
+	await owner(
+		`${path}/targets/${paymentId}/snooze/${month}`,
+		"PUT",
+		undefined,
+		422,
+	);
+	await owner(snoozePath, "DELETE");
+	assert.equal(
+		gridCategory(await getGrid(), groceries.id).plan.targetSnoozed,
+		false,
+	);
 	const preview = await owner<AutoAssignPreview>(
 		`${path}/auto-assign/preview`,
 		"POST",
@@ -423,6 +440,7 @@ async function checkStandardBudget(
 		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
 	}
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
+	await viewer(snoozePath, "PUT", undefined, 403);
 	await viewer(transactionsPath, "POST", purchase, 403);
 	await viewer(
 		membersPath,

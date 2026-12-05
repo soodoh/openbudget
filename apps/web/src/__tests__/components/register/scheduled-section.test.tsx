@@ -117,6 +117,7 @@ const groups: GridGroup[] = [
 				plan: {
 					target: null,
 					targetProgress: null,
+					targetSnoozed: false,
 					scheduledOutflow: 0,
 					scheduledCount: 0,
 					funded: 0,

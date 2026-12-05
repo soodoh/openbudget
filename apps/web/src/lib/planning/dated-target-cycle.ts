@@ -29,6 +29,7 @@ export function resetAfterDueMonth(dueMonth: Month): Day | null {
 export function isNativeDatedTarget(target: TargetDefinition): boolean {
 	return (
 		target.legacyType === null &&
+		target.rolloverBehavior !== "cc_payoff_by_date" &&
 		(target.cadence === "yearly" || target.cadence === "custom")
 	);
 }

@@ -9,6 +9,7 @@ import {
 	financialAccount,
 	monthlyBudget,
 	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -118,9 +119,10 @@ function getCategoryActivity(month: MonthActivity, categoryId: string) {
 function readActivity(
 	db: Db,
 	budgetId: string,
+	requestedMonth: Month,
 	throughMonth: Month,
 	mode: BudgetMode,
-): Map<Month, MonthActivity> {
+) {
 	const zeroBased = mode === "zero_based";
 	const month = sql<string>`substr(${transaction.date}, 1, 7)`;
 	// A left join produces either the split lines or a single unsplit row, never both.
@@ -209,12 +211,15 @@ function readActivity(
 		.all();
 
 	const cardBalances = new Map<string, number>();
+	const requestedCardBalances = new Map<string, number>();
 	const unmatchedCardTransferCash = new Map<string, number>();
 	for (const row of cardRows) {
 		if (!isValidMonth(row.month)) continue;
 		const balance = cardBalances.get(row.accountId) ?? 0;
 		const nextBalance = balance + row.amount;
 		cardBalances.set(row.accountId, nextBalance);
+		if (zeroBased && row.month <= requestedMonth)
+			requestedCardBalances.set(row.accountId, nextBalance);
 		// Only the change above zero is cash; the rest changes card debt.
 		const cash = zeroBased
 			? Math.max(0, nextBalance) - Math.max(0, balance)
@@ -267,7 +272,7 @@ function readActivity(
 				amount: -credit,
 			});
 	}
-	return activity;
+	return { activityByMonth: activity, requestedCardBalances };
 }
 
 function regularCategoryBalance(
@@ -276,6 +281,7 @@ function regularCategoryBalance(
 	activity: CategoryActivity | undefined,
 	historicalFunding: Map<string, number>,
 	paymentActivity: Map<string, number>,
+	creditOverspentByCard?: Map<string, number>,
 ): CategoryBalance {
 	let available = carryover + assigned + (activity?.cash ?? 0);
 	let totalActivity = activity?.cash ?? 0;
@@ -298,7 +304,10 @@ function regularCategoryBalance(
 		const remaining = remainingCharges.get(charge.accountId) ?? 0;
 		const amount = Math.min(remaining, charge.amount);
 		const funded = Math.min(Math.max(0, available), amount);
-		creditOverspent += amount - funded;
+		const unfunded = amount - funded;
+		creditOverspent += unfunded;
+		if (creditOverspentByCard && unfunded > 0)
+			addAmount(creditOverspentByCard, charge.accountId, unfunded);
 		available -= amount;
 		remainingCharges.set(charge.accountId, remaining - amount);
 		addAmount(historicalFunding, charge.accountId, funded);
@@ -367,10 +376,31 @@ export class BudgetGridService {
 			.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 			.all();
 		const categoryRows = this.db
-			.select({ category, target })
+			.select({
+				category,
+				target,
+				snoozeId: targetSnooze.id,
+				cardAccountId: financialAccount.id,
+			})
 			.from(category)
 			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
 			.leftJoin(target, eq(target.categoryId, category.id))
+			.leftJoin(
+				targetSnooze,
+				and(
+					eq(targetSnooze.categoryId, target.categoryId),
+					eq(targetSnooze.month, month),
+				),
+			)
+			.leftJoin(
+				financialAccount,
+				and(
+					eq(category.linkedAccountId, financialAccount.id),
+					eq(financialAccount.budgetId, budgetId),
+					eq(financialAccount.onBudget, true),
+					eq(financialAccount.type, "credit_card"),
+				),
+			)
 			.where(eq(categoryGroup.budgetId, budgetId))
 			.orderBy(asc(category.sortOrder), asc(category.id))
 			.all();
@@ -399,9 +429,10 @@ export class BudgetGridService {
 				row.amount,
 			);
 		}
-		const activityByMonth = readActivity(
+		const { activityByMonth, requestedCardBalances } = readActivity(
 			this.db,
 			budgetId,
+			month,
 			lastMonth,
 			budgetRow.mode,
 		);
@@ -435,6 +466,7 @@ export class BudgetGridService {
 		const carryover = new Map<string, number>();
 		const historicalFunding = new Map<string, Map<string, number>>();
 		const requestedBalances = new Map<string, CategoryBalance>();
+		const requestedCreditOverspentByCard = new Map<string, number>();
 		const readyToAssignBreakdown: ReadyToAssignBreakdown = {
 			inflows: 0,
 			leftoverFromPriorMonth: 0,
@@ -501,6 +533,7 @@ export class BudgetGridService {
 					monthlyActivity.categories.get(cat.id),
 					getOrCreate(historicalFunding, cat.id, () => new Map()),
 					paymentActivity,
+					currentMonth === month ? requestedCreditOverspentByCard : undefined,
 				);
 				priorCashOverspent += balance.cashOverspent;
 				carryover.set(cat.id, Math.max(0, balance.available));
@@ -563,7 +596,12 @@ export class BudgetGridService {
 			month,
 			true,
 		);
-		for (const { category: cat, target: goal } of categoryRows) {
+		for (const {
+			category: cat,
+			target: goal,
+			snoozeId,
+			cardAccountId,
+		} of categoryRows) {
 			// biome-ignore lint/style/noNonNullAssertion: every category is simulated in the requested month
 			const balance = requestedBalances.get(cat.id)!;
 			// biome-ignore lint/style/noNonNullAssertion: all category groups belong to the same budget
@@ -573,6 +611,18 @@ export class BudgetGridService {
 				month,
 				target: goal ? toTargetSpec(goal) : null,
 				datedFunding: datedFundingByCategory.get(cat.id),
+				targetSnoozed: snoozeId !== null,
+				cardPayment:
+					budgetRow.mode === "zero_based" && cardAccountId !== null
+						? {
+								debt: Math.max(
+									0,
+									-(requestedCardBalances.get(cardAccountId) ?? 0),
+								),
+								creditOverspent:
+									requestedCreditOverspentByCard.get(cardAccountId) ?? 0,
+							}
+						: undefined,
 				...(schedules.get(cat.id) ?? {
 					scheduledOutflow: 0,
 					scheduledCount: 0,
