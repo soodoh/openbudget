@@ -28,6 +28,7 @@ interface ReconcileDialogProps {
 	currency: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
+	onReconciled?: () => void;
 }
 
 export function ReconcileDialog({
@@ -36,6 +37,7 @@ export function ReconcileDialog({
 	currency,
 	open,
 	onOpenChange,
+	onReconciled,
 }: ReconcileDialogProps) {
 	const [statementDate, setStatementDate] = useState(getTodayDay);
 	const [statementInput, setStatementInput] = useState("");
@@ -123,6 +125,7 @@ export function ReconcileDialog({
 			},
 			{
 				onSuccess: () => {
+					onReconciled?.();
 					onOpenChange(false);
 				},
 				onError: (err) => {

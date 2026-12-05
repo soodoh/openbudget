@@ -117,6 +117,7 @@ export interface TransactionDto {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	isHidden: boolean;
 	flagColor: FlagColor | null;
 	transferTransactionId: string | null;
 	importId: string | null;
@@ -137,6 +138,7 @@ export interface CreateTransactionInput {
 	reviewStatus?: ReviewStatus;
 	reviewerId?: string | null;
 	reviewNote?: string | null;
+	isHidden?: boolean;
 	flagColor?: FlagColor | null;
 	transferAccountId?: string | null;
 	splits?: SplitDraft[];
@@ -155,6 +157,7 @@ export interface TransactionListFilter {
 	cleared?: boolean;
 	reconciled?: boolean;
 	reviewStatus?: ReviewStatus;
+	isHidden?: boolean;
 	search?: string;
 	cursor?: string;
 	limit?: number;
@@ -163,6 +166,7 @@ export interface TransactionListFilter {
 export interface TransactionListResponse {
 	transactions: TransactionDto[];
 	nextCursor: string | null;
+	hiddenCount: number;
 }
 
 export type BulkTransactionInput = { transactionIds: string[] } & (
@@ -174,6 +178,7 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 			reviewNote?: string | null;
 	  }
 	| { action: "set_review_note"; reviewNote: string | null }
+	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "set_flag"; flagColor: FlagColor | null }
 );

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6491d955-8f36-466a-b7e2-44683e596a62",
+  "id": "afbb4160-05b3-4b51-b340-1f25793e9a68",
   "prevId": "4b7773bc-2884-4a36-857c-642831260b2c",
   "tables": {
     "account": {
@@ -1401,27 +1401,13 @@
           "notNull": false,
           "autoincrement": false
         },
-        "review_status": {
-          "name": "review_status",
-          "type": "text",
+        "approved": {
+          "name": "approved",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "'reviewed'"
-        },
-        "reviewer_id": {
-          "name": "reviewer_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "review_note": {
-          "name": "review_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
+          "default": true
         },
         "import_id": {
           "name": "import_id",
@@ -1437,6 +1423,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'normal'"
+        },
+        "is_hidden": {
+          "name": "is_hidden",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -1484,20 +1478,6 @@
           ],
           "isUnique": false
         },
-        "transaction_reviewStatus_idx": {
-          "name": "transaction_reviewStatus_idx",
-          "columns": [
-            "review_status"
-          ],
-          "isUnique": false
-        },
-        "transaction_reviewerId_idx": {
-          "name": "transaction_reviewerId_idx",
-          "columns": [
-            "reviewer_id"
-          ],
-          "isUnique": false
-        },
         "transaction_account_import_id_unique": {
           "name": "transaction_account_import_id_unique",
           "columns": [
@@ -1540,19 +1520,6 @@
           "tableTo": "category",
           "columnsFrom": [
             "category_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "transaction_reviewer_id_user_id_fk": {
-          "name": "transaction_reviewer_id_user_id_fk",
-          "tableFrom": "transaction",
-          "tableTo": "user",
-          "columnsFrom": [
-            "reviewer_id"
           ],
           "columnsTo": [
             "id"

@@ -9,6 +9,7 @@ import {
 	ChevronRight,
 	Circle,
 	Eye,
+	EyeOff,
 	Flag,
 	Lock,
 	MessageSquare,
@@ -32,8 +33,13 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+	type BudgetMode,
+	formatHiddenTransactionsChipLabel,
 	REVIEW_STATUS_LABELS,
 	type ReviewStatus,
+	TRANSACTION_HIDDEN_BADGE_LABELS,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	TransactionDto,
@@ -102,13 +108,22 @@ function TransactionRegisterInner({
 	const [rowError, setRowError] = useState<string | null>(null);
 
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
+	const [isReconciling, setIsReconciling] = useState(false);
 	const [reconcileOpen, setReconcileOpen] = useState(false);
 	const [importOpen, setImportOpen] = useState(false);
+	const [showHidden, setShowHidden] = useState(false);
+
+	const { data: budgets = [] } = useBudgets();
+	const currentBudget = useMemo(
+		() => budgets.find((b) => b.id === budgetId),
+		[budgets, budgetId],
+	);
+	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
+	const canEdit = currentBudget ? currentBudget.role !== "viewer" : true;
+	const effectiveShowHidden = showHidden || isReconciling || reconcileOpen;
 
 	const { data: accounts = [], isLoading: accountsLoading } =
 		useAccounts(budgetId);
-	const { data: budgets } = useBudgets();
-	const isReadOnly = budgets?.find((b) => b.id === budgetId)?.role === "viewer";
 	const {
 		data: gridData,
 		isLoading: gridLoading,
@@ -141,9 +156,10 @@ function TransactionRegisterInner({
 		if (filters.pill === "uncleared") f.cleared = false;
 		else if (filters.pill === "needs_review") f.reviewStatus = "needs_review";
 		else if (filters.pill === "reconciled") f.reconciled = true;
+		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
-	}, [accountId, filters]);
+	}, [accountId, filters, effectiveShowHidden]);
 
 	const {
 		data: txPages,
@@ -190,14 +206,16 @@ function TransactionRegisterInner({
 		return merged;
 	}, [txPages]);
 
+	const hiddenCount = txPages?.pages[0]?.hiddenCount ?? 0;
+
 	const selectableTransactions = useMemo(
 		() =>
-			isReadOnly
-				? []
-				: visibleTransactions.filter(
+			canEdit
+				? visibleTransactions.filter(
 						(tx) => accountById.get(tx.accountId)?.closed === false,
-					),
-		[visibleTransactions, accountById, isReadOnly],
+					)
+				: [],
+		[visibleTransactions, accountById, canEdit],
 	);
 
 	const selectedTransactions = useMemo(
@@ -262,7 +280,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleToggleCleared(tx: TransactionDto) {
-		if (isReadOnly || tx.reconciled) return;
+		if (!canEdit || tx.reconciled) return;
 		setRowError(null);
 		updateTransaction.mutate(
 			{ transactionId: tx.id, cleared: !tx.cleared },
@@ -278,7 +296,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleSetReviewStatus(tx: TransactionDto, nextStatus: ReviewStatus) {
-		if (isReadOnly || tx.entryKind !== "normal") return;
+		if (!canEdit || tx.entryKind !== "normal") return;
 		setRowError(null);
 		updateTransaction.mutate(
 			{ transactionId: tx.id, reviewStatus: nextStatus },
@@ -295,8 +313,27 @@ function TransactionRegisterInner({
 		);
 	}
 
+	function handleToggleHidden(tx: TransactionDto) {
+		if (!canEdit || tx.entryKind !== "normal") return;
+		setRowError(null);
+		const nextHidden = !tx.isHidden;
+		updateTransaction.mutate(
+			{ transactionId: tx.id, isHidden: nextHidden },
+			{
+				onError: (err) =>
+					setRowError(
+						err instanceof Error
+							? err.message
+							: nextHidden
+								? "Failed to hide transaction"
+								: "Failed to show transaction",
+					),
+			},
+		);
+	}
+
 	function handleDeleteRow(tx: TransactionDto) {
-		if (isReadOnly || tx.reconciled) return;
+		if (!canEdit || tx.reconciled) return;
 		setRowError(null);
 		deleteTransaction.mutate(tx.id, {
 			onError: (err) =>
@@ -368,7 +405,7 @@ function TransactionRegisterInner({
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
 	const canAddTransaction =
-		!isReadOnly && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
+		canEdit && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
 
 	const tableColCount = isAllAccounts ? 11 : 10;
 
@@ -423,7 +460,7 @@ function TransactionRegisterInner({
 										type="button"
 										variant="outline"
 										size="sm"
-										disabled={isReadOnly}
+										disabled={!canEdit}
 										onClick={() => setEditAccountOpen(true)}
 									>
 										<Settings2 className="size-3.5" />
@@ -431,13 +468,19 @@ function TransactionRegisterInner({
 									</Button>
 									<Button
 										type="button"
-										variant="outline"
+										variant={isReconciling ? "secondary" : "outline"}
 										size="sm"
-										disabled={isReadOnly}
-										onClick={() => setReconcileOpen(true)}
+										disabled={!canEdit}
+										onClick={() => {
+											if (isReconciling) {
+												setReconcileOpen(true);
+											} else {
+												setIsReconciling(true);
+											}
+										}}
 									>
 										<Scale className="size-3.5" />
-										Reconcile
+										{isReconciling ? "Finish Reconciliation" : "Reconcile"}
 									</Button>
 								</>
 							)}
@@ -521,6 +564,7 @@ function TransactionRegisterInner({
 				{/* Search, Filters & Bulk Actions */}
 				<RegisterToolbar
 					budgetId={budgetId}
+					budgetMode={budgetMode}
 					filters={filters}
 					onFiltersChange={setFilters}
 					accounts={accounts}
@@ -528,14 +572,84 @@ function TransactionRegisterInner({
 					showAccountFilter={isAllAccounts}
 					selectedTransactions={selectedTransactions}
 					onClearSelection={() => setSelectedIds(new Set())}
-					readOnly={isReadOnly}
+					readOnly={!canEdit}
 				/>
+
+				{/* Reconciliation Mode Banner */}
+				{isReconciling && currentAccount && (
+					<div
+						className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
+						data-testid="reconciliation-banner"
+					>
+						<div className="space-y-0.5">
+							<p className="font-semibold text-foreground">
+								Reconciliation mode — {currentAccount.name}
+							</p>
+							<p className="text-xs text-muted-foreground">
+								Verify cleared entries against your statement. Hidden
+								transactions are always shown during reconciliation
+								{hiddenCount > 0
+									? ` (${hiddenCount} hidden currently visible)`
+									: ""}
+								.
+							</p>
+						</div>
+						<div className="flex items-center gap-2">
+							<Button
+								type="button"
+								size="sm"
+								onClick={() => setReconcileOpen(true)}
+							>
+								<Lock className="size-3.5" />
+								Finish Reconciliation
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={() => {
+									setReconcileOpen(false);
+									setIsReconciling(false);
+								}}
+							>
+								Exit Reconciliation
+							</Button>
+						</div>
+					</div>
+				)}
+
+				{/* Persistent Hidden Transactions Chip */}
+				{hiddenCount > 0 && !isReconciling && (
+					<div className="flex items-center">
+						<Button
+							type="button"
+							variant={showHidden ? "secondary" : "outline"}
+							size="sm"
+							aria-pressed={showHidden}
+							data-testid="hidden-transactions-chip"
+							onClick={() => setShowHidden((prev) => !prev)}
+							className="h-7 rounded-full px-3 text-xs"
+						>
+							{showHidden ? (
+								<Eye className="size-3.5" />
+							) : (
+								<EyeOff className="size-3.5" />
+							)}
+							{formatHiddenTransactionsChipLabel(
+								hiddenCount,
+								budgetMode,
+								showHidden,
+							)}
+						</Button>
+					</div>
+				)}
 
 				{/* Inline Add Transaction Form */}
 				{showAddForm && (
 					<TransactionFormRow
 						key={`create:${currency}`}
 						budgetId={budgetId}
+						budgetMode={budgetMode}
 						accounts={accounts}
 						groups={groups}
 						currency={currency}
@@ -585,7 +699,7 @@ function TransactionRegisterInner({
 								<th className="px-3 py-2.5 text-right">Outflow</th>
 								<th className="px-3 py-2.5 text-right">Inflow</th>
 								<th className="w-16 px-2 py-2.5 text-center">Cleared</th>
-								<th className="w-20 px-3 py-2.5 text-right">Actions</th>
+								<th className="w-24 px-3 py-2.5 text-right">Actions</th>
 							</tr>
 						</thead>
 
@@ -618,6 +732,11 @@ function TransactionRegisterInner({
 									const flagOpt = getFlagOption(tx.flagColor);
 									const txAccountClosed =
 										accountById.get(tx.accountId)?.closed !== false;
+									const rowReadOnly = txAccountClosed || !canEdit;
+									const canHideRow = tx.entryKind === "normal";
+									const hideActionLabel = tx.isHidden
+										? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
+										: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
 
 									if (isEditing) {
 										const counterpartAccountId = tx.transferTransactionId
@@ -631,6 +750,7 @@ function TransactionRegisterInner({
 													<TransactionFormRow
 														key={`${tx.id}:${currency}`}
 														budgetId={budgetId}
+														budgetMode={budgetMode}
 														accounts={accounts}
 														groups={groups}
 														currency={currency}
@@ -652,21 +772,19 @@ function TransactionRegisterInner({
 												data-testid={`transaction-row-${tx.id}`}
 												className={cn(
 													"transition-colors hover:bg-muted/30",
-													!txAccountClosed && isSelected && "bg-primary/5",
+													!rowReadOnly && isSelected && "bg-primary/5",
 													tx.reconciled && "bg-muted/15",
+													tx.isHidden && "bg-muted/25 opacity-80",
 												)}
 											>
 												<td className="px-3 py-2">
 													<input
 														type="checkbox"
 														aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
-														checked={
-															!isReadOnly && !txAccountClosed && isSelected
-														}
-														disabled={isReadOnly || txAccountClosed}
+														checked={!rowReadOnly && isSelected}
+														disabled={rowReadOnly}
 														onChange={() => {
-															if (!isReadOnly && !txAccountClosed)
-																toggleSelectOne(tx.id);
+															if (!rowReadOnly) toggleSelectOne(tx.id);
 														}}
 														className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
 													/>
@@ -765,9 +883,7 @@ function TransactionRegisterInner({
 																		size="xs"
 																		data-testid={`review-toggle-${tx.id}`}
 																		disabled={
-																			isReadOnly ||
-																			txAccountClosed ||
-																			updateTransaction.isPending
+																			rowReadOnly || updateTransaction.isPending
 																		}
 																		aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
 																		onClick={() =>
@@ -785,9 +901,7 @@ function TransactionRegisterInner({
 																		size="xs"
 																		data-testid={`review-toggle-${tx.id}`}
 																		disabled={
-																			isReadOnly ||
-																			txAccountClosed ||
-																			updateTransaction.isPending
+																			rowReadOnly || updateTransaction.isPending
 																		}
 																		aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
 																		onClick={() =>
@@ -799,6 +913,16 @@ function TransactionRegisterInner({
 																		{REVIEW_STATUS_LABELS.needs_review}
 																	</Button>
 																))}
+															{tx.isHidden && (
+																<Badge
+																	variant="outline"
+																	data-testid={`hidden-badge-${tx.id}`}
+																	className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+																>
+																	<EyeOff className="size-2.5" />
+																	{TRANSACTION_HIDDEN_BADGE_LABELS[budgetMode]}
+																</Badge>
+															)}
 														</div>
 														{tx.reviewNote && (
 															<p
@@ -887,9 +1011,7 @@ function TransactionRegisterInner({
 																tx.cleared ? "Mark uncleared" : "Mark cleared"
 															}
 															disabled={
-																isReadOnly ||
-																txAccountClosed ||
-																updateTransaction.isPending
+																rowReadOnly || updateTransaction.isPending
 															}
 															onClick={() => handleToggleCleared(tx)}
 														>
@@ -904,12 +1026,62 @@ function TransactionRegisterInner({
 
 												<td className="px-3 py-2 text-right whitespace-nowrap">
 													<div className="inline-flex items-center gap-1">
+														{canHideRow ? (
+															<Tooltip>
+																<TooltipTrigger
+																	render={
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="icon-xs"
+																			aria-label={`${hideActionLabel}: ${tx.payeeName ?? tx.id}`}
+																			aria-pressed={tx.isHidden}
+																			disabled={
+																				rowReadOnly ||
+																				updateTransaction.isPending
+																			}
+																			onClick={() => handleToggleHidden(tx)}
+																		/>
+																	}
+																>
+																	{tx.isHidden ? (
+																		<Eye className="size-3.5 text-amber-600 dark:text-amber-400" />
+																	) : (
+																		<EyeOff className="size-3.5 text-muted-foreground" />
+																	)}
+																</TooltipTrigger>
+																<TooltipContent>
+																	{hideActionLabel}
+																</TooltipContent>
+															</Tooltip>
+														) : (
+															<Tooltip>
+																<TooltipTrigger
+																	render={
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="icon-xs"
+																			aria-label={`${TRANSACTION_HIDE_ACTION_LABELS[budgetMode]} unavailable for ${tx.payeeName ?? tx.id}`}
+																			disabled
+																		/>
+																	}
+																>
+																	<EyeOff className="size-3.5 text-muted-foreground/50" />
+																</TooltipTrigger>
+																<TooltipContent>
+																	Opening balance and reconciliation adjustment
+																	entries cannot be hidden
+																</TooltipContent>
+															</Tooltip>
+														)}
+
 														<Button
 															type="button"
 															variant="ghost"
 															size="icon-xs"
 															aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
-															disabled={isReadOnly || txAccountClosed}
+															disabled={rowReadOnly}
 															onClick={() => {
 																setShowAddForm(false);
 																setEditingId(tx.id);
@@ -944,9 +1116,7 @@ function TransactionRegisterInner({
 																size="icon-xs"
 																aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
 																disabled={
-																	isReadOnly ||
-																	txAccountClosed ||
-																	deleteTransaction.isPending
+																	rowReadOnly || deleteTransaction.isPending
 																}
 																onClick={() => handleDeleteRow(tx)}
 															>
@@ -1023,6 +1193,7 @@ function TransactionRegisterInner({
 							currency={currency}
 							open={reconcileOpen}
 							onOpenChange={setReconcileOpen}
+							onReconciled={() => setIsReconciling(false)}
 						/>
 					</>
 				)}

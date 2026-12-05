@@ -258,6 +258,9 @@ export const transaction = sqliteTable(
 		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
 			.notNull()
 			.default("normal"),
+		isHidden: integer("is_hidden", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

@@ -40,8 +40,15 @@
     {
       "idx": 5,
       "version": "6",
-      "when": 1796454163746,
-      "tag": "0005_review_queue_core",
+      "when": 1796454253941,
+      "tag": "0005_transaction_is_hidden",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796454492091,
+      "tag": "0006_review_queue_core",
       "breakpoints": true
     }
   ]

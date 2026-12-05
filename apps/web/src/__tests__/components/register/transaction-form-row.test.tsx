@@ -242,6 +242,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewStatus: "reviewed",
 			reviewerId: null,
 			reviewNote: null,
+			isHidden: false,
 			flagColor: null,
 			transferTransactionId: "tx-transfer-2",
 			importId: null,
@@ -299,6 +300,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewStatus: "reviewed",
 			reviewerId: null,
 			reviewNote: null,
+			isHidden: false,
 			flagColor: null,
 			transferTransactionId: "tx-transfer-4",
 			importId: null,
@@ -354,6 +356,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewStatus: "needs_review",
 			reviewerId: null,
 			reviewNote: "Check receipt",
+			isHidden: false,
 			flagColor: null,
 			transferTransactionId: null,
 			importId: "csv:1",
@@ -388,6 +391,83 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 		expect("reviewStatus" in payload).toBe(false);
 	});
 
+	it("renders mode-specific hide checkbox on normal entries and omits it on opening entries", async () => {
+		const forecastCreate = await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				budgetMode="forecast"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await page.getByLabelText("Hide from budget & reports").click();
+		await page.getByLabelText("Outflow (USD)").fill("42.00");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				amount: -4200,
+				isHidden: true,
+			}),
+			expect.any(Object),
+		);
+		await forecastCreate.unmount();
+
+		// Opening balance entry in edit mode omits hide toggle and never submits isHidden
+		const openingEntry: TransactionDto = {
+			id: "tx-opening",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-01",
+			amount: 100000,
+			payeeId: null,
+			payeeName: "Starting Balance",
+			categoryId: null,
+			categoryName: null,
+			memo: null,
+			originalStatement: null,
+			cleared: true,
+			reconciled: false,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
+			flagColor: null,
+			transferTransactionId: null,
+			importId: null,
+			entryKind: "opening",
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={openingEntry}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByLabelText("Hide from reports"))
+			.not.toBeInTheDocument();
+		await page.getByLabelText("Memo").fill("Opening note");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		expect("isHidden" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
 	it("displays Original Statement read-only alongside editable Payee in edit mode without sending it on update", async () => {
 		const importedTx: TransactionDto = {
 			id: "tx-imported-1",
@@ -406,6 +486,7 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			reviewStatus: "needs_review",
 			reviewerId: null,
 			reviewNote: null,
+			isHidden: false,
 			flagColor: null,
 			transferTransactionId: null,
 			importId: "ofx:123",
