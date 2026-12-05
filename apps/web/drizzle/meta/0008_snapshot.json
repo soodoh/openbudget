@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a84fc546-8001-4aa4-91ae-de499011f874",
+  "id": "3e5b2eb8-d39f-429a-ad99-a26db0eebcbb",
   "prevId": "c71a01ab-8047-49a3-9717-e275dd11f28d",
   "tables": {
     "account": {
@@ -116,6 +116,91 @@
           "tableTo": "user",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "account_balance_snapshot": {
+      "name": "account_balance_snapshot",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "date": {
+          "name": "date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "balance": {
+          "name": "balance",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'manual'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "account_balance_snapshot_account_date_unique": {
+          "name": "account_balance_snapshot_account_date_unique",
+          "columns": [
+            "account_id",
+            "date"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "account_balance_snapshot_account_id_financial_account_id_fk": {
+          "name": "account_balance_snapshot_account_id_financial_account_id_fk",
+          "tableFrom": "account_balance_snapshot",
+          "tableTo": "financial_account",
+          "columnsFrom": [
+            "account_id"
           ],
           "columnsTo": [
             "id"
@@ -1032,73 +1117,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "scheduled_transaction_tag": {
-      "name": "scheduled_transaction_tag",
-      "columns": {
-        "scheduled_transaction_id": {
-          "name": "scheduled_transaction_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "scheduled_transaction_tag_tagId_idx": {
-          "name": "scheduled_transaction_tag_tagId_idx",
-          "columns": [
-            "tag_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "scheduled_transaction_tag_scheduled_transaction_id_scheduled_transaction_id_fk": {
-          "name": "scheduled_transaction_tag_scheduled_transaction_id_scheduled_transaction_id_fk",
-          "tableFrom": "scheduled_transaction_tag",
-          "tableTo": "scheduled_transaction",
-          "columnsFrom": [
-            "scheduled_transaction_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "scheduled_transaction_tag_tag_id_tag_id_fk": {
-          "name": "scheduled_transaction_tag_tag_id_tag_id_fk",
-          "tableFrom": "scheduled_transaction_tag",
-          "tableTo": "tag",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "scheduled_transaction_tag_scheduled_transaction_id_tag_id_pk": {
-          "columns": [
-            "scheduled_transaction_id",
-            "tag_id"
-          ],
-          "name": "scheduled_transaction_tag_scheduled_transaction_id_tag_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "session": {
       "name": "session",
       "columns": {
@@ -1461,6 +1479,13 @@
           "autoincrement": false,
           "default": false
         },
+        "flag_color": {
+          "name": "flag_color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "transfer_transaction_id": {
           "name": "transfer_transaction_id",
           "type": "text",
@@ -1733,140 +1758,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "transaction_split_tag": {
-      "name": "transaction_split_tag",
-      "columns": {
-        "split_id": {
-          "name": "split_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "transaction_split_tag_tagId_idx": {
-          "name": "transaction_split_tag_tagId_idx",
-          "columns": [
-            "tag_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "transaction_split_tag_split_id_transaction_split_id_fk": {
-          "name": "transaction_split_tag_split_id_transaction_split_id_fk",
-          "tableFrom": "transaction_split_tag",
-          "tableTo": "transaction_split",
-          "columnsFrom": [
-            "split_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "transaction_split_tag_tag_id_tag_id_fk": {
-          "name": "transaction_split_tag_tag_id_tag_id_fk",
-          "tableFrom": "transaction_split_tag",
-          "tableTo": "tag",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "transaction_split_tag_split_id_tag_id_pk": {
-          "columns": [
-            "split_id",
-            "tag_id"
-          ],
-          "name": "transaction_split_tag_split_id_tag_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "transaction_tag": {
-      "name": "transaction_tag",
-      "columns": {
-        "transaction_id": {
-          "name": "transaction_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "transaction_tag_tagId_idx": {
-          "name": "transaction_tag_tagId_idx",
-          "columns": [
-            "tag_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "transaction_tag_transaction_id_transaction_id_fk": {
-          "name": "transaction_tag_transaction_id_transaction_id_fk",
-          "tableFrom": "transaction_tag",
-          "tableTo": "transaction",
-          "columnsFrom": [
-            "transaction_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "transaction_tag_tag_id_tag_id_fk": {
-          "name": "transaction_tag_tag_id_tag_id_fk",
-          "tableFrom": "transaction_tag",
-          "tableTo": "tag",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "transaction_tag_transaction_id_tag_id_pk": {
-          "columns": [
-            "transaction_id",
-            "tag_id"
-          ],
-          "name": "transaction_tag_transaction_id_tag_id_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

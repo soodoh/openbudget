@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	Tooltip,
 	TooltipContent,
@@ -67,6 +68,7 @@ import {
 	useUpdateTransaction,
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
+import { AccountBalanceHistory } from "./account-balance-history";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ReconcileDialog } from "./reconcile-dialog";
@@ -121,6 +123,9 @@ function TransactionRegisterInner({
 	const [reconcileOpen, setReconcileOpen] = useState(false);
 	const [importOpen, setImportOpen] = useState(false);
 	const [showHidden, setShowHidden] = useState(false);
+	const [activeTab, setActiveTab] = useState<
+		"transactions" | "balance-history"
+	>("transactions");
 
 	const { data: budgets = [] } = useBudgets();
 	const currentBudget = useMemo(
@@ -429,6 +434,9 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
+	const isTrackingAccount = Boolean(
+		currentAccount && isTrackingAccountType(currentAccount.type),
+	);
 	const canAddTransaction =
 		canEdit && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
 
@@ -501,6 +509,7 @@ function TransactionRegisterInner({
 										size="sm"
 										disabled={!canEdit}
 										onClick={() => {
+											setActiveTab("transactions");
 											if (isReconciling) {
 												setReconcileOpen(true);
 											} else {
@@ -528,6 +537,7 @@ function TransactionRegisterInner({
 								size="sm"
 								disabled={!canAddTransaction}
 								onClick={() => {
+									setActiveTab("transactions");
 									setEditingId(null);
 									setShowAddForm((prev) => !prev);
 								}}
@@ -580,7 +590,7 @@ function TransactionRegisterInner({
 						</div>
 					</div>
 
-					{currentAccount && isTrackingAccountType(currentAccount.type) && (
+					{isTrackingAccount && currentAccount && (
 						<TrackingAccountNotes
 							key={currentAccount.id}
 							budgetId={budgetId}
@@ -590,639 +600,685 @@ function TransactionRegisterInner({
 					)}
 				</div>
 
-				{/* Scheduled Transactions Drawer */}
-				<ScheduledSection
-					budgetId={budgetId}
-					accounts={accounts}
-					groups={groups}
-					tags={tags}
-					currency={currency}
-					accountId={accountId}
-				/>
-
-				{/* Search, Filters & Bulk Actions */}
-				<RegisterToolbar
-					budgetId={budgetId}
-					budgetMode={budgetMode}
-					filters={filters}
-					onFiltersChange={setFilters}
-					accounts={accounts}
-					groups={groups}
-					tags={tags}
-					showAccountFilter={isAllAccounts}
-					selectedTransactions={selectedTransactions}
-					onClearSelection={() => setSelectedIds(new Set())}
-					readOnly={!canEdit}
-				/>
-
-				{/* Reconciliation Mode Banner */}
-				{isReconciling && currentAccount && (
-					<div
-						className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
-						data-testid="reconciliation-banner"
+				{isTrackingAccount && currentAccount ? (
+					<Tabs
+						value={activeTab}
+						onValueChange={(value) =>
+							setActiveTab(value as "transactions" | "balance-history")
+						}
 					>
-						<div className="space-y-0.5">
-							<p className="font-semibold text-foreground">
-								Reconciliation mode — {currentAccount.name}
-							</p>
-							<p className="text-xs text-muted-foreground">
-								Verify cleared entries against your statement. Hidden
-								transactions are always shown during reconciliation
-								{hiddenCount > 0
-									? ` (${hiddenCount} hidden currently visible)`
-									: ""}
-								.
-							</p>
-						</div>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								size="sm"
-								onClick={() => setReconcileOpen(true)}
+						<TabsList data-testid="tracking-account-tabs">
+							<TabsTrigger value="transactions">Transactions</TabsTrigger>
+							<TabsTrigger value="balance-history">Balance History</TabsTrigger>
+						</TabsList>
+
+						<TabsContent value="balance-history">
+							<AccountBalanceHistory
+								budgetId={budgetId}
+								account={currentAccount}
+								currency={currency}
+								readOnly={isViewer}
+							/>
+						</TabsContent>
+					</Tabs>
+				) : null}
+
+				{(!isTrackingAccount || activeTab === "transactions") && (
+					<>
+						{/* Scheduled Transactions Drawer */}
+						<ScheduledSection
+							budgetId={budgetId}
+							accounts={accounts}
+							groups={groups}
+							tags={tags}
+							currency={currency}
+							accountId={accountId}
+						/>
+
+						{/* Search, Filters & Bulk Actions */}
+						<RegisterToolbar
+							budgetId={budgetId}
+							budgetMode={budgetMode}
+							filters={filters}
+							onFiltersChange={setFilters}
+							accounts={accounts}
+							groups={groups}
+							tags={tags}
+							showAccountFilter={isAllAccounts}
+							selectedTransactions={selectedTransactions}
+							onClearSelection={() => setSelectedIds(new Set())}
+							readOnly={!canEdit}
+						/>
+
+						{/* Reconciliation Mode Banner */}
+						{isReconciling && currentAccount && (
+							<div
+								className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
+								data-testid="reconciliation-banner"
 							>
-								<Lock className="size-3.5" />
-								Finish Reconciliation
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								onClick={() => {
-									setReconcileOpen(false);
-									setIsReconciling(false);
-								}}
-							>
-								Exit Reconciliation
-							</Button>
-						</div>
-					</div>
-				)}
-
-				{/* Persistent Hidden Transactions Chip */}
-				{hiddenCount > 0 && !isReconciling && (
-					<div className="flex items-center">
-						<Button
-							type="button"
-							variant={showHidden ? "secondary" : "outline"}
-							size="sm"
-							aria-pressed={showHidden}
-							data-testid="hidden-transactions-chip"
-							onClick={() => setShowHidden((prev) => !prev)}
-							className="h-7 rounded-full px-3 text-xs"
-						>
-							{showHidden ? (
-								<Eye className="size-3.5" />
-							) : (
-								<EyeOff className="size-3.5" />
-							)}
-							{formatHiddenTransactionsChipLabel(
-								hiddenCount,
-								budgetMode,
-								showHidden,
-							)}
-						</Button>
-					</div>
-				)}
-
-				{/* Inline Add Transaction Form */}
-				{showAddForm && (
-					<TransactionFormRow
-						key={`create:${currency}`}
-						budgetId={budgetId}
-						budgetMode={budgetMode}
-						accounts={accounts}
-						groups={groups}
-						tags={tags}
-						currency={currency}
-						defaultAccountId={accountId}
-						mode="create"
-						onCancel={() => setShowAddForm(false)}
-						onSaved={() => setShowAddForm(false)}
-					/>
-				)}
-
-				{/* Row / Fetch Error Banner */}
-				{(rowError || txError) && (
-					<Alert variant="destructive" data-testid="register-error">
-						<AlertCircle className="size-4" />
-						<AlertDescription>
-							{rowError ??
-								(txErrorObj instanceof Error
-									? txErrorObj.message
-									: "Failed to load transactions")}
-						</AlertDescription>
-					</Alert>
-				)}
-
-				{/* Transactions Table */}
-				<div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
-					<table className="w-full text-left text-sm">
-						<thead className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
-							<tr>
-								<th className="w-9 px-3 py-2.5">
-									<input
-										type="checkbox"
-										aria-label="Select all visible transactions"
-										checked={allVisibleSelected}
-										disabled={selectableTransactions.length === 0}
-										onChange={toggleSelectAll}
-										className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-									/>
-								</th>
-								{isAllAccounts && <th className="px-3 py-2.5">Account</th>}
-								<th className="px-3 py-2.5">Date</th>
-								<th className="px-3 py-2.5">Payee</th>
-								<th className="px-3 py-2.5">Category</th>
-								<th className="px-3 py-2.5">Memo</th>
-								<th className="px-3 py-2.5">Tags</th>
-								<th className="px-3 py-2.5 text-right">Outflow</th>
-								<th className="px-3 py-2.5 text-right">Inflow</th>
-								<th className="w-16 px-2 py-2.5 text-center">Cleared</th>
-								<th className="w-24 px-3 py-2.5 text-right">Actions</th>
-							</tr>
-						</thead>
-
-						<tbody className="divide-y">
-							{txLoading && visibleTransactions.length === 0 ? (
-								<tr>
-									<td colSpan={tableColCount} className="p-4">
-										<div className="space-y-2">
-											<Skeleton className="h-8 w-full" />
-											<Skeleton className="h-8 w-full" />
-											<Skeleton className="h-8 w-full" />
-										</div>
-									</td>
-								</tr>
-							) : visibleTransactions.length === 0 ? (
-								<tr>
-									<td
-										colSpan={tableColCount}
-										className="px-4 py-10 text-center text-sm text-muted-foreground"
+								<div className="space-y-0.5">
+									<p className="font-semibold text-foreground">
+										Reconciliation mode — {currentAccount.name}
+									</p>
+									<p className="text-xs text-muted-foreground">
+										Verify cleared entries against your statement. Hidden
+										transactions are always shown during reconciliation
+										{hiddenCount > 0
+											? ` (${hiddenCount} hidden currently visible)`
+											: ""}
+										.
+									</p>
+								</div>
+								<div className="flex items-center gap-2">
+									<Button
+										type="button"
+										size="sm"
+										onClick={() => setReconcileOpen(true)}
 									>
-										No transactions match your current view.
-									</td>
-								</tr>
-							) : (
-								visibleTransactions.map((tx) => {
-									const isEditing = editingId === tx.id;
-									const isSelected = selectedIds.has(tx.id);
-									const isSplitRow = tx.splits.length > 0;
-									const isSplitsExpanded = expandedSplits.has(tx.id);
-									const txAccountClosed =
-										accountById.get(tx.accountId)?.closed !== false;
-									const rowReadOnly = txAccountClosed || !canEdit;
-									const canHideRow = tx.entryKind === "normal";
-									const hideActionLabel = tx.isHidden
-										? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
-										: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
+										<Lock className="size-3.5" />
+										Finish Reconciliation
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={() => {
+											setReconcileOpen(false);
+											setIsReconciling(false);
+										}}
+									>
+										Exit Reconciliation
+									</Button>
+								</div>
+							</div>
+						)}
 
-									if (isEditing) {
-										const counterpartAccountId = tx.transferTransactionId
-											? visibleTransactions.find(
-													(other) => other.id === tx.transferTransactionId,
-												)?.accountId
-											: undefined;
-										return (
-											<tr key={tx.id} className="bg-muted/20">
-												<td colSpan={tableColCount} className="p-2">
-													<TransactionFormRow
-														key={`${tx.id}:${currency}`}
-														budgetId={budgetId}
-														budgetMode={budgetMode}
-														accounts={accounts}
-														groups={groups}
-														tags={tags}
-														currency={currency}
-														defaultAccountId={accountId}
-														initialTransferAccountId={counterpartAccountId}
-														mode="edit"
-														transaction={tx}
-														onCancel={() => setEditingId(null)}
-														onSaved={() => setEditingId(null)}
-													/>
-												</td>
-											</tr>
-										);
-									}
+						{/* Persistent Hidden Transactions Chip */}
+						{hiddenCount > 0 && !isReconciling && (
+							<div className="flex items-center">
+								<Button
+									type="button"
+									variant={showHidden ? "secondary" : "outline"}
+									size="sm"
+									aria-pressed={showHidden}
+									data-testid="hidden-transactions-chip"
+									onClick={() => setShowHidden((prev) => !prev)}
+									className="h-7 rounded-full px-3 text-xs"
+								>
+									{showHidden ? (
+										<Eye className="size-3.5" />
+									) : (
+										<EyeOff className="size-3.5" />
+									)}
+									{formatHiddenTransactionsChipLabel(
+										hiddenCount,
+										budgetMode,
+										showHidden,
+									)}
+								</Button>
+							</div>
+						)}
 
-									return (
-										<Fragment key={tx.id}>
-											<tr
-												data-testid={`transaction-row-${tx.id}`}
-												className={cn(
-													"transition-colors hover:bg-muted/30",
-													!rowReadOnly && isSelected && "bg-primary/5",
-													tx.reconciled && "bg-muted/15",
-													tx.isHidden && "bg-muted/25 opacity-80",
-												)}
+						{/* Inline Add Transaction Form */}
+						{showAddForm && (
+							<TransactionFormRow
+								key={`create:${currency}`}
+								budgetId={budgetId}
+								budgetMode={budgetMode}
+								accounts={accounts}
+								groups={groups}
+								tags={tags}
+								currency={currency}
+								defaultAccountId={accountId}
+								mode="create"
+								onCancel={() => setShowAddForm(false)}
+								onSaved={() => setShowAddForm(false)}
+							/>
+						)}
+
+						{/* Row / Fetch Error Banner */}
+						{(rowError || txError) && (
+							<Alert variant="destructive" data-testid="register-error">
+								<AlertCircle className="size-4" />
+								<AlertDescription>
+									{rowError ??
+										(txErrorObj instanceof Error
+											? txErrorObj.message
+											: "Failed to load transactions")}
+								</AlertDescription>
+							</Alert>
+						)}
+
+						{/* Transactions Table */}
+						<div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
+							<table className="w-full text-left text-sm">
+								<thead className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
+									<tr>
+										<th className="w-9 px-3 py-2.5">
+											<input
+												type="checkbox"
+												aria-label="Select all visible transactions"
+												checked={allVisibleSelected}
+												disabled={selectableTransactions.length === 0}
+												onChange={toggleSelectAll}
+												className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+											/>
+										</th>
+										{isAllAccounts && <th className="px-3 py-2.5">Account</th>}
+										<th className="px-3 py-2.5">Date</th>
+										<th className="px-3 py-2.5">Payee</th>
+										<th className="px-3 py-2.5">Category</th>
+										<th className="px-3 py-2.5">Memo</th>
+										<th className="px-3 py-2.5">Tags</th>
+										<th className="px-3 py-2.5 text-right">Outflow</th>
+										<th className="px-3 py-2.5 text-right">Inflow</th>
+										<th className="w-16 px-2 py-2.5 text-center">Cleared</th>
+										<th className="w-24 px-3 py-2.5 text-right">Actions</th>
+									</tr>
+								</thead>
+
+								<tbody className="divide-y">
+									{txLoading && visibleTransactions.length === 0 ? (
+										<tr>
+											<td colSpan={tableColCount} className="p-4">
+												<div className="space-y-2">
+													<Skeleton className="h-8 w-full" />
+													<Skeleton className="h-8 w-full" />
+													<Skeleton className="h-8 w-full" />
+												</div>
+											</td>
+										</tr>
+									) : visibleTransactions.length === 0 ? (
+										<tr>
+											<td
+												colSpan={tableColCount}
+												className="px-4 py-10 text-center text-sm text-muted-foreground"
 											>
-												<td className="px-3 py-2">
-													<input
-														type="checkbox"
-														aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
-														checked={!rowReadOnly && isSelected}
-														disabled={rowReadOnly}
-														onChange={() => {
-															if (!rowReadOnly) toggleSelectOne(tx.id);
-														}}
-														className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-													/>
-												</td>
+												No transactions match your current view.
+											</td>
+										</tr>
+									) : (
+										visibleTransactions.map((tx) => {
+											const isEditing = editingId === tx.id;
+											const isSelected = selectedIds.has(tx.id);
+											const isSplitRow = tx.splits.length > 0;
+											const isSplitsExpanded = expandedSplits.has(tx.id);
+											const txAccountClosed =
+												accountById.get(tx.accountId)?.closed !== false;
+											const rowReadOnly = txAccountClosed || !canEdit;
+											const canHideRow = tx.entryKind === "normal";
+											const hideActionLabel = tx.isHidden
+												? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
+												: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
 
-												{isAllAccounts && (
-													<td className="px-3 py-2 text-xs font-medium whitespace-nowrap">
-														<Link
-															to="/budgets/$budgetId/accounts/$accountId"
-															params={{ budgetId, accountId: tx.accountId }}
-															className="hover:underline"
-														>
-															{tx.accountName}
-														</Link>
-													</td>
-												)}
+											if (isEditing) {
+												const counterpartAccountId = tx.transferTransactionId
+													? visibleTransactions.find(
+															(other) => other.id === tx.transferTransactionId,
+														)?.accountId
+													: undefined;
+												return (
+													<tr key={tx.id} className="bg-muted/20">
+														<td colSpan={tableColCount} className="p-2">
+															<TransactionFormRow
+																key={`${tx.id}:${currency}`}
+																budgetId={budgetId}
+																budgetMode={budgetMode}
+																accounts={accounts}
+																groups={groups}
+																tags={tags}
+																currency={currency}
+																defaultAccountId={accountId}
+																initialTransferAccountId={counterpartAccountId}
+																mode="edit"
+																transaction={tx}
+																onCancel={() => setEditingId(null)}
+																onSaved={() => setEditingId(null)}
+															/>
+														</td>
+													</tr>
+												);
+											}
 
-												<td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
-													{tx.date}
-												</td>
+											return (
+												<Fragment key={tx.id}>
+													<tr
+														data-testid={`transaction-row-${tx.id}`}
+														className={cn(
+															"transition-colors hover:bg-muted/30",
+															!rowReadOnly && isSelected && "bg-primary/5",
+															tx.reconciled && "bg-muted/15",
+															tx.isHidden && "bg-muted/25 opacity-80",
+														)}
+													>
+														<td className="px-3 py-2">
+															<input
+																type="checkbox"
+																aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
+																checked={!rowReadOnly && isSelected}
+																disabled={rowReadOnly}
+																onChange={() => {
+																	if (!rowReadOnly) toggleSelectOne(tx.id);
+																}}
+																className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+															/>
+														</td>
 
-												<td className="px-3 py-2">
-													<div className="flex flex-col gap-1">
-														<div className="flex flex-wrap items-center gap-1.5">
-															{tx.transferTransactionId && (
-																<ArrowLeftRight
-																	className="size-3.5 shrink-0 text-muted-foreground"
-																	aria-label="Transfer"
+														{isAllAccounts && (
+															<td className="px-3 py-2 text-xs font-medium whitespace-nowrap">
+																<Link
+																	to="/budgets/$budgetId/accounts/$accountId"
+																	params={{ budgetId, accountId: tx.accountId }}
+																	className="hover:underline"
+																>
+																	{tx.accountName}
+																</Link>
+															</td>
+														)}
+
+														<td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+															{tx.date}
+														</td>
+
+														<td className="px-3 py-2">
+															<div className="flex flex-col gap-1">
+																<div className="flex flex-wrap items-center gap-1.5">
+																	{tx.transferTransactionId && (
+																		<ArrowLeftRight
+																			className="size-3.5 shrink-0 text-muted-foreground"
+																			aria-label="Transfer"
+																		/>
+																	)}
+																	{tx.originalStatement ? (
+																		<Tooltip>
+																			<TooltipTrigger
+																				render={
+																					<button
+																						type="button"
+																						data-testid={`original-statement-trigger-${tx.id}`}
+																						className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																					/>
+																				}
+																			>
+																				{tx.payeeName ??
+																					(tx.transferTransactionId
+																						? "Transfer"
+																						: "No Payee")}
+																			</TooltipTrigger>
+																			<TooltipContent
+																				data-testid={`original-statement-tooltip-${tx.id}`}
+																			>
+																				<div className="space-y-0.5">
+																					<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
+																						Original Statement
+																					</div>
+																					<div className="break-all">
+																						{tx.originalStatement}
+																					</div>
+																				</div>
+																			</TooltipContent>
+																		</Tooltip>
+																	) : (
+																		<span className="font-medium">
+																			{tx.payeeName ??
+																				(tx.transferTransactionId
+																					? "Transfer"
+																					: "No Payee")}
+																		</span>
+																	)}
+																	{tx.reviewStatus === "needs_review" && (
+																		<Badge
+																			variant="secondary"
+																			data-testid={`review-status-badge-${tx.id}`}
+																			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+																		>
+																			{REVIEW_STATUS_LABELS.needs_review}
+																		</Badge>
+																	)}
+																	{tx.entryKind === "normal" &&
+																		(tx.reviewStatus === "needs_review" ? (
+																			<Button
+																				type="button"
+																				variant="secondary"
+																				size="xs"
+																				data-testid={`review-toggle-${tx.id}`}
+																				disabled={
+																					rowReadOnly ||
+																					updateTransaction.isPending
+																				}
+																				aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
+																				onClick={() =>
+																					handleSetReviewStatus(tx, "reviewed")
+																				}
+																				className="h-5 px-1.5 text-[11px]"
+																			>
+																				<Check className="size-2.5" />
+																				Mark Reviewed
+																			</Button>
+																		) : (
+																			<Button
+																				type="button"
+																				variant="ghost"
+																				size="xs"
+																				data-testid={`review-toggle-${tx.id}`}
+																				disabled={
+																					rowReadOnly ||
+																					updateTransaction.isPending
+																				}
+																				aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
+																				onClick={() =>
+																					handleSetReviewStatus(
+																						tx,
+																						"needs_review",
+																					)
+																				}
+																				className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																			>
+																				<Eye className="size-2.5" />
+																				{REVIEW_STATUS_LABELS.needs_review}
+																			</Button>
+																		))}
+																	{tx.isHidden && (
+																		<Badge
+																			variant="outline"
+																			data-testid={`hidden-badge-${tx.id}`}
+																			className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+																		>
+																			<EyeOff className="size-2.5" />
+																			{
+																				TRANSACTION_HIDDEN_BADGE_LABELS[
+																					budgetMode
+																				]
+																			}
+																		</Badge>
+																	)}
+																</div>
+																{tx.reviewNote && (
+																	<p
+																		data-testid={`review-note-${tx.id}`}
+																		className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
+																	>
+																		<MessageSquare className="size-3 shrink-0" />
+																		<span>{tx.reviewNote}</span>
+																	</p>
+																)}
+															</div>
+														</td>
+
+														<td className="px-3 py-2 text-xs">
+															{isSplitRow ? (
+																<button
+																	type="button"
+																	onClick={() => toggleExpandSplits(tx.id)}
+																	className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+																>
+																	{isSplitsExpanded ? (
+																		<ChevronDown className="size-3.5" />
+																	) : (
+																		<ChevronRight className="size-3.5" />
+																	)}
+																	<Split className="size-3" />
+																	Split ({tx.splits.length})
+																</button>
+															) : tx.categoryName ? (
+																<span>{tx.categoryName}</span>
+															) : tx.transferTransactionId ? (
+																<span className="text-muted-foreground">
+																	Category not needed
+																</span>
+															) : (
+																<span className="text-muted-foreground">
+																	Ready to Assign
+																</span>
+															)}
+														</td>
+
+														<td className="max-w-48 truncate px-3 py-2 text-xs text-muted-foreground">
+															{tx.memo ?? ""}
+														</td>
+
+														<td className="px-3 py-2">
+															{rowReadOnly ? (
+																<TagPillList tags={tx.tags} size="xs" />
+															) : (
+																<TagPicker
+																	tags={tags}
+																	selectedIds={tx.tags.map((t) => t.id)}
+																	selectedTags={tx.tags}
+																	onChange={(nextTagIds) =>
+																		handleUpdateRowTags(tx, nextTagIds)
+																	}
+																	disabled={updateTransaction.isPending}
+																	ariaLabel={`Edit tags for ${tx.payeeName ?? tx.id}`}
+																	compact
 																/>
 															)}
-															{tx.originalStatement ? (
+														</td>
+
+														<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+															{tx.amount < 0 ? (
+																<span>
+																	{formatCurrency(
+																		Math.abs(tx.amount),
+																		currency,
+																	)}
+																</span>
+															) : null}
+														</td>
+
+														<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap text-emerald-600 dark:text-emerald-400">
+															{tx.amount > 0 ? (
+																<span>
+																	{formatCurrency(tx.amount, currency)}
+																</span>
+															) : null}
+														</td>
+
+														<td className="px-2 py-2 text-center">
+															{tx.reconciled ? (
 																<Tooltip>
 																	<TooltipTrigger
 																		render={
 																			<button
 																				type="button"
-																				data-testid={`original-statement-trigger-${tx.id}`}
-																				className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																				disabled
+																				aria-label="Reconciled (locked)"
+																				data-testid={`reconciled-lock-${tx.id}`}
+																				className="inline-flex size-7 items-center justify-center rounded-md text-emerald-600 opacity-90 dark:text-emerald-400"
 																			/>
 																		}
 																	>
-																		{tx.payeeName ??
-																			(tx.transferTransactionId
-																				? "Transfer"
-																				: "No Payee")}
+																		<Lock className="size-3.5" />
 																	</TooltipTrigger>
-																	<TooltipContent
-																		data-testid={`original-statement-tooltip-${tx.id}`}
-																	>
-																		<div className="space-y-0.5">
-																			<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
-																				Original Statement
-																			</div>
-																			<div className="break-all">
-																				{tx.originalStatement}
-																			</div>
-																		</div>
+																	<TooltipContent>
+																		Reconciled — locked from un-clearing or
+																		deletion
 																	</TooltipContent>
 																</Tooltip>
 															) : (
-																<span className="font-medium">
-																	{tx.payeeName ??
-																		(tx.transferTransactionId
-																			? "Transfer"
-																			: "No Payee")}
-																</span>
-															)}
-															{tx.reviewStatus === "needs_review" && (
-																<Badge
-																	variant="secondary"
-																	data-testid={`review-status-badge-${tx.id}`}
-																	className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="icon-xs"
+																	aria-label={
+																		tx.cleared
+																			? "Mark uncleared"
+																			: "Mark cleared"
+																	}
+																	disabled={
+																		rowReadOnly || updateTransaction.isPending
+																	}
+																	onClick={() => handleToggleCleared(tx)}
 																>
-																	{REVIEW_STATUS_LABELS.needs_review}
-																</Badge>
+																	{tx.cleared ? (
+																		<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+																	) : (
+																		<Circle className="size-4 text-muted-foreground" />
+																	)}
+																</Button>
 															)}
-															{tx.entryKind === "normal" &&
-																(tx.reviewStatus === "needs_review" ? (
-																	<Button
-																		type="button"
-																		variant="secondary"
-																		size="xs"
-																		data-testid={`review-toggle-${tx.id}`}
-																		disabled={
-																			rowReadOnly || updateTransaction.isPending
-																		}
-																		aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
-																		onClick={() =>
-																			handleSetReviewStatus(tx, "reviewed")
-																		}
-																		className="h-5 px-1.5 text-[11px]"
-																	>
-																		<Check className="size-2.5" />
-																		Mark Reviewed
-																	</Button>
+														</td>
+
+														<td className="px-3 py-2 text-right whitespace-nowrap">
+															<div className="inline-flex items-center gap-1">
+																{canHideRow ? (
+																	<Tooltip>
+																		<TooltipTrigger
+																			render={
+																				<Button
+																					type="button"
+																					variant="ghost"
+																					size="icon-xs"
+																					aria-label={`${hideActionLabel}: ${tx.payeeName ?? tx.id}`}
+																					aria-pressed={tx.isHidden}
+																					disabled={
+																						rowReadOnly ||
+																						updateTransaction.isPending
+																					}
+																					onClick={() => handleToggleHidden(tx)}
+																				/>
+																			}
+																		>
+																			{tx.isHidden ? (
+																				<Eye className="size-3.5 text-amber-600 dark:text-amber-400" />
+																			) : (
+																				<EyeOff className="size-3.5 text-muted-foreground" />
+																			)}
+																		</TooltipTrigger>
+																		<TooltipContent>
+																			{hideActionLabel}
+																		</TooltipContent>
+																	</Tooltip>
+																) : (
+																	<Tooltip>
+																		<TooltipTrigger
+																			render={
+																				<Button
+																					type="button"
+																					variant="ghost"
+																					size="icon-xs"
+																					aria-label={`${TRANSACTION_HIDE_ACTION_LABELS[budgetMode]} unavailable for ${tx.payeeName ?? tx.id}`}
+																					disabled
+																				/>
+																			}
+																		>
+																			<EyeOff className="size-3.5 text-muted-foreground/50" />
+																		</TooltipTrigger>
+																		<TooltipContent>
+																			Opening balance and reconciliation
+																			adjustment entries cannot be hidden
+																		</TooltipContent>
+																	</Tooltip>
+																)}
+
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="icon-xs"
+																	aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
+																	disabled={rowReadOnly}
+																	onClick={() => {
+																		setShowAddForm(false);
+																		setEditingId(tx.id);
+																	}}
+																>
+																	<Pencil className="size-3.5" />
+																</Button>
+
+																{tx.reconciled ? (
+																	<Tooltip>
+																		<TooltipTrigger
+																			render={
+																				<Button
+																					type="button"
+																					variant="ghost"
+																					size="icon-xs"
+																					aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
+																					disabled
+																				/>
+																			}
+																		>
+																			<Trash2 className="size-3.5 text-muted-foreground" />
+																		</TooltipTrigger>
+																		<TooltipContent>
+																			Cannot delete a reconciled transaction
+																		</TooltipContent>
+																	</Tooltip>
 																) : (
 																	<Button
 																		type="button"
 																		variant="ghost"
-																		size="xs"
-																		data-testid={`review-toggle-${tx.id}`}
+																		size="icon-xs"
+																		aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
 																		disabled={
-																			rowReadOnly || updateTransaction.isPending
+																			rowReadOnly || deleteTransaction.isPending
 																		}
-																		aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
-																		onClick={() =>
-																			handleSetReviewStatus(tx, "needs_review")
-																		}
-																		className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																		onClick={() => handleDeleteRow(tx)}
 																	>
-																		<Eye className="size-2.5" />
-																		{REVIEW_STATUS_LABELS.needs_review}
+																		<Trash2 className="size-3.5 text-destructive" />
 																	</Button>
-																))}
-															{tx.isHidden && (
-																<Badge
-																	variant="outline"
-																	data-testid={`hidden-badge-${tx.id}`}
-																	className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
-																>
-																	<EyeOff className="size-2.5" />
-																	{TRANSACTION_HIDDEN_BADGE_LABELS[budgetMode]}
-																</Badge>
-															)}
-														</div>
-														{tx.reviewNote && (
-															<p
-																data-testid={`review-note-${tx.id}`}
-																className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
-															>
-																<MessageSquare className="size-3 shrink-0" />
-																<span>{tx.reviewNote}</span>
-															</p>
-														)}
-													</div>
-												</td>
-
-												<td className="px-3 py-2 text-xs">
-													{isSplitRow ? (
-														<button
-															type="button"
-															onClick={() => toggleExpandSplits(tx.id)}
-															className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-														>
-															{isSplitsExpanded ? (
-																<ChevronDown className="size-3.5" />
-															) : (
-																<ChevronRight className="size-3.5" />
-															)}
-															<Split className="size-3" />
-															Split ({tx.splits.length})
-														</button>
-													) : tx.categoryName ? (
-														<span>{tx.categoryName}</span>
-													) : tx.transferTransactionId ? (
-														<span className="text-muted-foreground">
-															Category not needed
-														</span>
-													) : (
-														<span className="text-muted-foreground">
-															Ready to Assign
-														</span>
-													)}
-												</td>
-
-												<td className="max-w-48 truncate px-3 py-2 text-xs text-muted-foreground">
-													{tx.memo ?? ""}
-												</td>
-
-												<td className="px-3 py-2">
-													{rowReadOnly ? (
-														<TagPillList tags={tx.tags} size="xs" />
-													) : (
-														<TagPicker
-															tags={tags}
-															selectedIds={tx.tags.map((t) => t.id)}
-															selectedTags={tx.tags}
-															onChange={(nextTagIds) =>
-																handleUpdateRowTags(tx, nextTagIds)
-															}
-															disabled={updateTransaction.isPending}
-															ariaLabel={`Edit tags for ${tx.payeeName ?? tx.id}`}
-															compact
-														/>
-													)}
-												</td>
-
-												<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
-													{tx.amount < 0 ? (
-														<span>
-															{formatCurrency(Math.abs(tx.amount), currency)}
-														</span>
-													) : null}
-												</td>
-
-												<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap text-emerald-600 dark:text-emerald-400">
-													{tx.amount > 0 ? (
-														<span>{formatCurrency(tx.amount, currency)}</span>
-													) : null}
-												</td>
-
-												<td className="px-2 py-2 text-center">
-													{tx.reconciled ? (
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<button
-																		type="button"
-																		disabled
-																		aria-label="Reconciled (locked)"
-																		data-testid={`reconciled-lock-${tx.id}`}
-																		className="inline-flex size-7 items-center justify-center rounded-md text-emerald-600 opacity-90 dark:text-emerald-400"
-																	/>
-																}
-															>
-																<Lock className="size-3.5" />
-															</TooltipTrigger>
-															<TooltipContent>
-																Reconciled — locked from un-clearing or deletion
-															</TooltipContent>
-														</Tooltip>
-													) : (
-														<Button
-															type="button"
-															variant="ghost"
-															size="icon-xs"
-															aria-label={
-																tx.cleared ? "Mark uncleared" : "Mark cleared"
-															}
-															disabled={
-																rowReadOnly || updateTransaction.isPending
-															}
-															onClick={() => handleToggleCleared(tx)}
-														>
-															{tx.cleared ? (
-																<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-															) : (
-																<Circle className="size-4 text-muted-foreground" />
-															)}
-														</Button>
-													)}
-												</td>
-
-												<td className="px-3 py-2 text-right whitespace-nowrap">
-													<div className="inline-flex items-center gap-1">
-														{canHideRow ? (
-															<Tooltip>
-																<TooltipTrigger
-																	render={
-																		<Button
-																			type="button"
-																			variant="ghost"
-																			size="icon-xs"
-																			aria-label={`${hideActionLabel}: ${tx.payeeName ?? tx.id}`}
-																			aria-pressed={tx.isHidden}
-																			disabled={
-																				rowReadOnly ||
-																				updateTransaction.isPending
-																			}
-																			onClick={() => handleToggleHidden(tx)}
-																		/>
-																	}
-																>
-																	{tx.isHidden ? (
-																		<Eye className="size-3.5 text-amber-600 dark:text-amber-400" />
-																	) : (
-																		<EyeOff className="size-3.5 text-muted-foreground" />
-																	)}
-																</TooltipTrigger>
-																<TooltipContent>
-																	{hideActionLabel}
-																</TooltipContent>
-															</Tooltip>
-														) : (
-															<Tooltip>
-																<TooltipTrigger
-																	render={
-																		<Button
-																			type="button"
-																			variant="ghost"
-																			size="icon-xs"
-																			aria-label={`${TRANSACTION_HIDE_ACTION_LABELS[budgetMode]} unavailable for ${tx.payeeName ?? tx.id}`}
-																			disabled
-																		/>
-																	}
-																>
-																	<EyeOff className="size-3.5 text-muted-foreground/50" />
-																</TooltipTrigger>
-																<TooltipContent>
-																	Opening balance and reconciliation adjustment
-																	entries cannot be hidden
-																</TooltipContent>
-															</Tooltip>
-														)}
-
-														<Button
-															type="button"
-															variant="ghost"
-															size="icon-xs"
-															aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
-															disabled={rowReadOnly}
-															onClick={() => {
-																setShowAddForm(false);
-																setEditingId(tx.id);
-															}}
-														>
-															<Pencil className="size-3.5" />
-														</Button>
-
-														{tx.reconciled ? (
-															<Tooltip>
-																<TooltipTrigger
-																	render={
-																		<Button
-																			type="button"
-																			variant="ghost"
-																			size="icon-xs"
-																			aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
-																			disabled
-																		/>
-																	}
-																>
-																	<Trash2 className="size-3.5 text-muted-foreground" />
-																</TooltipTrigger>
-																<TooltipContent>
-																	Cannot delete a reconciled transaction
-																</TooltipContent>
-															</Tooltip>
-														) : (
-															<Button
-																type="button"
-																variant="ghost"
-																size="icon-xs"
-																aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
-																disabled={
-																	rowReadOnly || deleteTransaction.isPending
-																}
-																onClick={() => handleDeleteRow(tx)}
-															>
-																<Trash2 className="size-3.5 text-destructive" />
-															</Button>
-														)}
-													</div>
-												</td>
-											</tr>
-
-											{isSplitRow &&
-												isSplitsExpanded &&
-												tx.splits.map((split) => (
-													<tr
-														key={split.id}
-														data-testid={`split-row-${split.id}`}
-														className="bg-muted/20 text-xs text-muted-foreground"
-													>
-														<td colSpan={isAllAccounts ? 4 : 3} />
-														<td className="px-3 py-1.5 pl-6">
-															↳ {split.categoryName ?? "Ready to Assign"}
+																)}
+															</div>
 														</td>
-														<td className="px-3 py-1.5">{split.memo ?? ""}</td>
-														<td className="px-3 py-1.5">
-															<TagPillList tags={split.tags} size="xs" />
-														</td>
-														<td className="px-3 py-1.5 text-right font-mono">
-															{split.amount < 0
-																? formatCurrency(
-																		Math.abs(split.amount),
-																		currency,
-																	)
-																: ""}
-														</td>
-														<td className="px-3 py-1.5 text-right font-mono text-emerald-600 dark:text-emerald-400">
-															{split.amount > 0
-																? formatCurrency(split.amount, currency)
-																: ""}
-														</td>
-														<td colSpan={2} />
 													</tr>
-												))}
-										</Fragment>
-									);
-								})
-							)}
-						</tbody>
-					</table>
-				</div>
 
-				{/* Load More Pagination */}
-				{hasNextPage && (
-					<div className="flex justify-center pt-1">
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={isFetchingNextPage}
-							onClick={() => void handleLoadMore()}
-						>
-							{isFetchingNextPage ? "Loading..." : "Load More"}
-						</Button>
-					</div>
+													{isSplitRow &&
+														isSplitsExpanded &&
+														tx.splits.map((split) => (
+															<tr
+																key={split.id}
+																data-testid={`split-row-${split.id}`}
+																className="bg-muted/20 text-xs text-muted-foreground"
+															>
+																<td colSpan={isAllAccounts ? 4 : 3} />
+																<td className="px-3 py-1.5 pl-6">
+																	↳ {split.categoryName ?? "Ready to Assign"}
+																</td>
+																<td className="px-3 py-1.5">
+																	{split.memo ?? ""}
+																</td>
+																<td className="px-3 py-1.5">
+																	<TagPillList tags={split.tags} size="xs" />
+																</td>
+																<td className="px-3 py-1.5 text-right font-mono">
+																	{split.amount < 0
+																		? formatCurrency(
+																				Math.abs(split.amount),
+																				currency,
+																			)
+																		: ""}
+																</td>
+																<td className="px-3 py-1.5 text-right font-mono text-emerald-600 dark:text-emerald-400">
+																	{split.amount > 0
+																		? formatCurrency(split.amount, currency)
+																		: ""}
+																</td>
+																<td colSpan={2} />
+															</tr>
+														))}
+												</Fragment>
+											);
+										})
+									)}
+								</tbody>
+							</table>
+						</div>
+
+						{/* Load More Pagination */}
+						{hasNextPage && (
+							<div className="flex justify-center pt-1">
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={isFetchingNextPage}
+									onClick={() => void handleLoadMore()}
+								>
+									{isFetchingNextPage ? "Loading..." : "Load More"}
+								</Button>
+							</div>
+						)}
+					</>
 				)}
 
 				{/* Modals */}

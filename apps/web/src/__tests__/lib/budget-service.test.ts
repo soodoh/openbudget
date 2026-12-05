@@ -2524,4 +2524,119 @@ describe("BudgetService", () => {
 			},
 		]);
 	});
+
+	it("Fresh Start does not copy historical Account Balance Snapshots and starts snapshots fresh from the new opening date", () => {
+		const original = service.create(userId, {
+			name: "Historical Wealth",
+			currency: "USD",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "fs-snap-home",
+					budgetId: original.id,
+					name: "Primary Home",
+					type: "real_estate",
+					onBudget: false,
+					sortOrder: 0,
+				},
+				{
+					id: "fs-snap-checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.accountBalanceSnapshot)
+			.values([
+				{
+					id: "hist-snap-1",
+					accountId: "fs-snap-home",
+					date: "2025-12-31",
+					balance: 48000000,
+					source: "csv",
+				},
+				{
+					id: "hist-snap-2",
+					accountId: "fs-snap-home",
+					date: "2026-03-31",
+					balance: 49500000,
+					source: "manual",
+				},
+				{
+					id: "hist-snap-3",
+					accountId: "fs-snap-checking",
+					date: "2026-03-31",
+					balance: 250000,
+					source: "sync",
+				},
+			])
+			.run();
+
+		const fresh = service.freshStart(userId, original.id, {
+			name: "Fresh 2026",
+			month: "2026-06",
+			mode: "forecast",
+		});
+
+		const carriedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.all();
+		expect(carriedAccounts).toHaveLength(2);
+
+		// No historical snapshots copied onto any account in the new Fresh Start budget
+		const copiedSnapshots = db
+			.select({ snapshot: schema.accountBalanceSnapshot })
+			.from(schema.accountBalanceSnapshot)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.all();
+		expect(copiedSnapshots).toEqual([]);
+
+		// Source budget historical snapshots remain untouched
+		const sourceSnapshots = db
+			.select({ snapshot: schema.accountBalanceSnapshot })
+			.from(schema.accountBalanceSnapshot)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, original.id))
+			.all();
+		expect(sourceSnapshots).toHaveLength(3);
+
+		// New snapshots can be recorded cleanly starting fresh from the new opening date
+		const freshHome = carriedAccounts.find((a) => a.name === "Primary Home");
+		expect(freshHome).toBeDefined();
+		if (!freshHome) return;
+		db.insert(schema.accountBalanceSnapshot)
+			.values({
+				id: "fresh-opening-snap",
+				accountId: freshHome.id,
+				date: "2026-06-01",
+				balance: 50000000,
+				source: "manual",
+			})
+			.run();
+		const freshHomeSnapshots = db
+			.select()
+			.from(schema.accountBalanceSnapshot)
+			.where(eq(schema.accountBalanceSnapshot.accountId, freshHome.id))
+			.all();
+		expect(freshHomeSnapshots).toHaveLength(1);
+		expect(freshHomeSnapshots[0]).toMatchObject({
+			date: "2026-06-01",
+			balance: 50000000,
+			source: "manual",
+		});
+	});
 });

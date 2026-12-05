@@ -6,6 +6,7 @@ import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
 import type { BudgetSummary, GridData } from "@/lib/contracts/budget";
 import type {
+	AccountBalanceSnapshotDto,
 	AccountSummary,
 	TagSummary,
 	TransactionDto,
@@ -277,6 +278,39 @@ vi.mock("@/lib/hooks/use-transactions", async (importOriginal) => {
 		useBulkTransactionAction: () => ({ mutate: bulkMutate, isPending: false }),
 	};
 });
+
+const mockBalanceSnapshots: AccountBalanceSnapshotDto[] = [
+	{
+		id: "snap-1",
+		accountId: "acc-home",
+		date: "2026-02-28",
+		balance: 46000000,
+		source: "manual",
+		createdAt: "2026-03-01T00:00:00.000Z",
+		updatedAt: "2026-03-01T00:00:00.000Z",
+	},
+];
+
+vi.mock("@/lib/hooks/use-account-balance-snapshots", () => ({
+	useAccountBalanceSnapshots: () => ({
+		data: mockBalanceSnapshots,
+		isLoading: false,
+		isError: false,
+		error: null,
+	}),
+	useUpsertAccountBalanceSnapshot: () => ({
+		mutate: vi.fn(),
+		isPending: false,
+	}),
+	useDeleteAccountBalanceSnapshot: () => ({
+		mutate: vi.fn(),
+		isPending: false,
+	}),
+	useImportAccountBalanceSnapshotsCsv: () => ({
+		mutate: vi.fn(),
+		isPending: false,
+	}),
+}));
 
 function renderRegister(
 	props: { budgetId: string; accountId?: string },
@@ -1401,6 +1435,102 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.not.toBeInTheDocument();
 		await expect
 			.element(header.getByRole("button", { name: "Save Notes" }))
+			.not.toBeInTheDocument();
+
+		// Viewer can switch to Balance History tab and view snapshots strictly read-only
+		const tabs = page.getByTestId("tracking-account-tabs");
+		await expect.element(tabs).toBeVisible();
+		await tabs.getByRole("tab", { name: "Balance History" }).click();
+		await expect
+			.element(page.getByTestId("account-balance-history"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("snapshot-row-2026-02-28"))
+			.toMatchTextContent("$460,000.00");
+		await expect
+			.element(page.getByRole("button", { name: "Add Snapshot" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Import CSV" }))
+			.not.toBeInTheDocument();
+	});
+
+	it("switches between Transactions and Balance History tabs on Tracking Accounts for Editor and hides tabs on Budget Accounts", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "budget-1",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [trackingAccount, mockAccounts[0]],
+			isLoading: false,
+		});
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "editor",
+				},
+			],
+		});
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [],
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-home",
+		});
+		await renderResult;
+
+		const tabs = page.getByTestId("tracking-account-tabs");
+		await expect.element(tabs).toBeVisible();
+		await tabs.getByRole("tab", { name: "Balance History" }).click();
+
+		await expect
+			.element(page.getByTestId("account-balance-history"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("snapshot-row-2026-02-28"))
+			.toMatchTextContent("$460,000.00");
+		await expect
+			.element(page.getByRole("button", { name: "Add Snapshot" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("button", { name: "Import CSV" }))
+			.toBeVisible();
+
+		// Switching back to Transactions tab hides Balance History
+		await tabs.getByRole("tab", { name: "Transactions" }).click();
+		await expect
+			.element(page.getByTestId("account-balance-history"))
+			.not.toBeInTheDocument();
+	});
+
+	it("does not display Balance History tab for Budget Accounts", async () => {
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		await expect
+			.element(page.getByTestId("tracking-account-tabs"))
 			.not.toBeInTheDocument();
 	});
 });

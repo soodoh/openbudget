@@ -758,7 +758,110 @@ describe("0007 review queue core migration", () => {
 	});
 });
 
-describe("0008 transaction tags and flag_color retirement migration", () => {
+describe("0008 account_balance_snapshot migration", () => {
+	it.each([
+		["v0.2.0 (0001)", 1],
+		["post-0007", 7],
+	] as const)(
+		"adds account_balance_snapshot table cleanly from %s without losing existing data",
+		(_label, startIdx) => {
+			const sqlite = new Database(":memory:");
+			try {
+				sqlite.run("PRAGMA foreign_keys = ON");
+				migrateThrough(sqlite, startIdx);
+				seedBudget(sqlite);
+				sqlite.run(`
+					INSERT INTO financial_account (id, budget_id, name, type, on_budget)
+						VALUES ('home', 'b1', 'Primary Home', 'real_estate', 0);
+				`);
+
+				migrate(drizzle(sqlite), { migrationsFolder });
+				// Re-running migrate must be idempotent.
+				migrate(drizzle(sqlite), { migrationsFolder });
+
+				expectBudgetAndDefaults(sqlite);
+
+				sqlite.run(`
+					INSERT INTO account_balance_snapshot (id, account_id, date, balance)
+						VALUES ('snap_1', 'home', '2026-01-01', 42500000);
+					INSERT INTO account_balance_snapshot (id, account_id, date, balance, source)
+						VALUES
+							('snap_2', 'home', '2026-02-01', 43000000, 'csv'),
+							('snap_3', 'checking', '2026-01-01', 150000, 'sync');
+				`);
+
+				expect(
+					sqlite
+						.query(
+							"SELECT id, account_id, date, balance, source FROM account_balance_snapshot ORDER BY id",
+						)
+						.all(),
+				).toEqual([
+					{
+						id: "snap_1",
+						account_id: "home",
+						date: "2026-01-01",
+						balance: 42500000,
+						source: "manual",
+					},
+					{
+						id: "snap_2",
+						account_id: "home",
+						date: "2026-02-01",
+						balance: 43000000,
+						source: "csv",
+					},
+					{
+						id: "snap_3",
+						account_id: "checking",
+						date: "2026-01-01",
+						balance: 150000,
+						source: "sync",
+					},
+				]);
+
+				// Enforces unique index on (account_id, date)
+				expect(() =>
+					sqlite.run(`
+						INSERT INTO account_balance_snapshot (id, account_id, date, balance, source)
+							VALUES ('snap_dup', 'home', '2026-01-01', 42600000, 'valuation');
+					`),
+				).toThrow(
+					"UNIQUE constraint failed: account_balance_snapshot.account_id, account_balance_snapshot.date",
+				);
+
+				// Enforces NOT NULL and FK constraints
+				expect(() =>
+					sqlite.run(`
+						INSERT INTO account_balance_snapshot (id, account_id, date, balance, source)
+							VALUES ('snap_fk', 'missing_account', '2026-03-01', 1000, 'manual');
+					`),
+				).toThrow("FOREIGN KEY constraint failed");
+				expect(() =>
+					sqlite.run(
+						"UPDATE account_balance_snapshot SET source = NULL WHERE id = 'snap_1'",
+					),
+				).toThrow(
+					"NOT NULL constraint failed: account_balance_snapshot.source",
+				);
+
+				// Cascades delete when parent financial_account is removed
+				sqlite.run("DELETE FROM financial_account WHERE id = 'home'");
+				expect(
+					sqlite
+						.query("SELECT id FROM account_balance_snapshot ORDER BY id")
+						.all(),
+				).toEqual([{ id: "snap_3" }]);
+
+				expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+			} finally {
+				sqlite.close();
+			}
+		},
+	);
+});
+
+describe("0009 transaction tags and flag_color retirement migration", () => {
 	it("migrates all 6 v0.2.0 flag_color values into budget-scoped colored tags, preserves budget isolation, and drops flag_color", ({
 		onTestFinished,
 	}) => {
@@ -920,7 +1023,7 @@ describe("0008 transaction tags and flag_color retirement migration", () => {
 		const sqlite = new Database(":memory:");
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
-		migrateThrough(sqlite, 7);
+		migrateThrough(sqlite, 8);
 		seedBudget(sqlite);
 		sqlite.run(`
 			INSERT INTO tag (id, budget_id, name, color, is_archived, sort_order) VALUES
