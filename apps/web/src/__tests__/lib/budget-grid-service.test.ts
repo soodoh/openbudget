@@ -17,6 +17,7 @@ import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ReportService } from "@/lib/services/report-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -441,6 +442,205 @@ describe("BudgetGridService", () => {
 				.map((cat) => [cat.id, cat]),
 		);
 	}
+
+	it("recalculates a payoff Target from debt in the viewed month and shares the shortfall with Auto-Assign", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
+		const targets = new TargetService(db);
+		targets.upsert(budgetId, payment.id, {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-05-31",
+		});
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 4000);
+		gridService.assignMoney(budgetId, payment.id, "2026-04", 1000);
+		addTransaction({ accountId: card.id, date: "2026-04-01", amount: 6000 });
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			available: 4000,
+			plan: {
+				cardPayment: { debt: 30000, creditOverspent: 0 },
+				status: "underfunded",
+				needed: 6000,
+				targetProgress: {
+					baseline: 10000,
+					shortfall: 6000,
+					dueDate: "2026-05-31",
+				},
+			},
+		});
+		const preview = new AutoAssignService(db).preview(
+			budgetId,
+			"2026-03",
+			"underfunded",
+		);
+		expect(preview.items).toEqual([
+			expect.objectContaining({
+				categoryId: payment.id,
+				before: 4000,
+				after: 10000,
+			}),
+		]);
+		addTransaction({ accountId: card.id, date: "2026-03-31", amount: 9000 });
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 21000 },
+			status: "underfunded",
+			needed: 3000,
+			targetProgress: { baseline: 7000, shortfall: 3000 },
+		});
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 7000);
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			status: "funded",
+			needed: 0,
+			targetProgress: { baseline: 7000, shortfall: 0 },
+		});
+		expect(
+			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded")
+				.items,
+		).toEqual([]);
+	});
+
+	it("offers only the card's new credit overspending, capped by the debt gap, and leaves old debt quiet", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Visa", "credit_card");
+		const otherCard = addAccount("Mastercard", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		const otherPayment = addPaymentCategory(
+			group.id,
+			otherCard.id,
+			"Mastercard Payment",
+		);
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -10000 });
+		addTransaction({
+			accountId: otherCard.id,
+			date: "2026-02-01",
+			amount: -20000,
+		});
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-05",
+			amount: -5000,
+		});
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-06",
+			amount: 500,
+		});
+		gridService.assignMoney(budgetId, groceries.id, "2026-03", 2000);
+		const autoAssign = new AutoAssignService(db);
+		const preview = (month: Month) =>
+			autoAssign.preview(budgetId, month, "underfunded", [
+				payment.id,
+				otherPayment.id,
+			]);
+
+		const march = categoryBalances("2026-03");
+		expect(march[payment.id]).toMatchObject({
+			available: 2000,
+			plan: {
+				cardPayment: { debt: 14500, creditOverspent: 2500 },
+				status: "underfunded",
+				needed: 2500,
+			},
+		});
+		expect(march[otherPayment.id].plan).toMatchObject({
+			cardPayment: { debt: 20000, creditOverspent: 0 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-03").items).toEqual([
+			expect.objectContaining({
+				categoryId: payment.id,
+				before: 0,
+				after: 2500,
+			}),
+		]);
+		expect(categoryBalances("2026-04")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 14500, creditOverspent: 0 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-04").items).toEqual([]);
+
+		const targets = new TargetService(db);
+		targets.upsert(budgetId, payment.id, {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-08-31",
+		});
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			targetProgress: { shortfall: 2084 },
+			needed: 2500,
+		});
+		targets.delete(budgetId, payment.id);
+		autoAssign.apply(budgetId, "2026-03", preview("2026-03").items, userId);
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			available: 4500,
+			plan: {
+				cardPayment: { debt: 14500, creditOverspent: 2500 },
+				status: "none",
+				needed: 0,
+			},
+		});
+		expect(preview("2026-03").items).toEqual([]);
+
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 0);
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 12000);
+		expect(preview("2026-03").totalChange).toBe(500);
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 12500);
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 14500, creditOverspent: 2500 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-03").items).toEqual([]);
+	});
+
+	it("does not turn cash overspending on a positive card balance into a card payment shortfall", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: 10000 });
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-05",
+			amount: -3000,
+		});
+		new TargetService(db).upsert(budgetId, payment.id, {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-03-31",
+		});
+		const march = categoryBalances("2026-03");
+		expect(march[groceries.id]).toMatchObject({
+			cashOverspent: 3000,
+			creditOverspent: 0,
+			plan: { status: "overspent" },
+		});
+		expect(march[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 0, creditOverspent: 0 },
+			status: "funded",
+			needed: 0,
+			targetProgress: { baseline: 0, shortfall: 0 },
+		});
+		expect(
+			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded", [
+				payment.id,
+			]).items,
+		).toEqual([]);
+	});
 
 	it("funds cash first, then chronological card charges after netting each card's monthly refunds", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });

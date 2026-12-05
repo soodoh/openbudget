@@ -35,8 +35,14 @@ const legacyTargetInput = z.object({
 	targetDate: z.string().refine(isValidDay).nullish(),
 	monthlyContribution: z.int().nonnegative().nullish(),
 });
+const cardPayoffTargetInput = z.object({
+	cadence: z.literal("custom"),
+	rolloverBehavior: z.literal("cc_payoff_by_date"),
+	targetDate: z.string().refine(isValidDay),
+});
 export const upsertTargetInput = z.union([
 	monthlyTargetInput,
+	cardPayoffTargetInput,
 	legacyTargetInput,
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;

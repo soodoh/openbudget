@@ -39,8 +39,16 @@ export interface TargetProgress {
 	dueDate: Day | null;
 }
 
+export interface CardPaymentPlan {
+	/** Unpaid card balance in the viewed month; a positive card balance is not debt. */
+	debt: Minor;
+	/** Unfunded credit charges on this card, net of refunds, in the viewed month. */
+	creditOverspent: Minor;
+}
+
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
 	targetProgress: TargetProgress | null;
 	scheduledOutflow: Minor;
 	scheduledCount: number;

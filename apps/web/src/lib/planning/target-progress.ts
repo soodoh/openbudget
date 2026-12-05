@@ -1,4 +1,5 @@
 import type {
+	CardPaymentPlan,
 	CategoryPlan,
 	TargetDefinition,
 	TargetProgress,
@@ -31,19 +32,40 @@ function monthsRemaining(month: Month, targetMonth: Month): number {
 	return Math.max(1, years * 12 + months + 1);
 }
 
+function cardPaymentGap(debt: Minor, available: Minor): Minor {
+	return debt > 0 ? Math.max(0, debt - available) : 0;
+}
+
 export function computeTargetProgress({
 	target,
 	month,
 	assigned,
 	available,
 	activity,
+	cardPayment,
 }: {
 	target: TargetDefinition;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
 	activity: Minor;
+	cardPayment?: CardPaymentPlan;
 }): TargetProgress | null {
+	if (target.rolloverBehavior === "cc_payoff_by_date") {
+		if (!cardPayment || !target.targetDate) return null;
+		const remaining = monthsRemaining(month, monthFromDay(target.targetDate));
+		const beforeAssigned = cardPaymentGap(
+			cardPayment.debt,
+			available - assigned,
+		);
+		const gap = cardPaymentGap(cardPayment.debt, available);
+		const progress = contributionProgress(
+			Math.ceil(beforeAssigned / remaining),
+			assigned,
+			target.targetDate,
+		);
+		return { ...progress, shortfall: Math.min(progress.shortfall, gap) };
+	}
 	if (target.legacyType !== null) {
 		if (target.targetDate !== null) {
 			const priorAvailable = Math.max(0, available - assigned - activity);
@@ -73,13 +95,12 @@ export function computeTargetProgress({
 			);
 		case "have_balance":
 			return contributionProgress(target.amount, available, dueDate);
-		case "cc_payoff_by_date":
-			return null;
 	}
 }
 
 export function computeCategoryPlan(params: {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
@@ -89,6 +110,7 @@ export function computeCategoryPlan(params: {
 }): CategoryPlan {
 	const {
 		target,
+		cardPayment,
 		month,
 		assigned,
 		available,
@@ -97,8 +119,44 @@ export function computeCategoryPlan(params: {
 		scheduledCount,
 	} = params;
 	const progress = target
-		? computeTargetProgress({ target, month, assigned, available, activity })
+		? computeTargetProgress({
+				target,
+				month,
+				assigned,
+				available,
+				activity,
+				cardPayment,
+			})
 		: null;
+	if (cardPayment) {
+		const payoffProgress =
+			target?.rolloverBehavior === "cc_payoff_by_date" ? progress : null;
+		const uncoveredCreditOverspending = Math.max(
+			0,
+			cardPayment.creditOverspent - Math.max(0, assigned),
+		);
+		const needed = Math.min(
+			cardPaymentGap(cardPayment.debt, available),
+			Math.max(payoffProgress?.shortfall ?? 0, uncoveredCreditOverspending),
+		);
+		return {
+			target,
+			targetProgress: progress,
+			cardPayment,
+			scheduledOutflow,
+			scheduledCount,
+			funded: progress?.funded ?? 0,
+			needed,
+			status:
+				needed > 0
+					? "underfunded"
+					: available < 0
+						? "overspent"
+						: payoffProgress
+							? "funded"
+							: "none",
+		};
+	}
 	const hasUpcomingShortfall = available < scheduledOutflow;
 	const needed = Math.max(
 		progress?.shortfall ?? 0,

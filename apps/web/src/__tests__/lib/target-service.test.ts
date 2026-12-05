@@ -33,6 +33,50 @@ describe("TargetService", () => {
 			.run();
 		service = new TargetService(db);
 	});
+	it("lets an Editor set a card payoff date and an Owner change it without converting existing Targets", () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "card", budgetId: "b", name: "Visa", type: "credit_card" })
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "payment", groupId: "g", name: "Visa", linkedAccountId: "card" },
+				{ id: "loan", groupId: "g", name: "Loan Payment" },
+			])
+			.run();
+		const ordinary = service.upsert("b", "c", { type: "balance", amount: 100 });
+		const loan = service.upsert("b", "loan", {
+			type: "debt_payoff",
+			amount: 2000,
+			monthlyContribution: 100,
+		});
+		const input = {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-06-30",
+		};
+		const payoff = service.upsert("b", "payment", input, "editor");
+		expect(payoff).toMatchObject({ ...input, amount: 0, type: null });
+		expect(() => service.upsert("b", "payment", input, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(() =>
+			service.upsert("b", "payment", { ...input, targetDate: "2026-02-30" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		for (const categoryId of ["c", "loan"]) {
+			expect(() => service.upsert("b", categoryId, input)).toThrow(
+				expect.objectContaining({ status: 422 }),
+			);
+		}
+		expect(service.list("b")).toEqual(
+			expect.arrayContaining([ordinary, loan, payoff]),
+		);
+		const changed = { ...payoff, targetDate: "2026-07-31" };
+		expect(service.upsert("b", "payment", changed, "owner")).toEqual(changed);
+		expect(service.list("b")).toEqual(
+			expect.arrayContaining([ordinary, loan, changed]),
+		);
+	});
+
 	it("upserts and deletes within the budget", () => {
 		const first = service.upsert("b", "c", { type: "balance", amount: 100 });
 		expect(service.upsert("b", "c", { type: "balance", amount: 200 })).toEqual({
@@ -192,6 +236,23 @@ describe("TargetService", () => {
 		expect(() =>
 			service.upsert("f", "fc", { type: "monthly_funding", amount: 150000 }),
 		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			service.upsert(
+				"f",
+				"fc",
+				{
+					cadence: "custom",
+					rolloverBehavior: "cc_payoff_by_date",
+					targetDate: "2026-06-30",
+				},
+				"owner",
+			),
+		).toThrow(
+			expect.objectContaining({
+				status: 422,
+				message: "Targets are only available in Zero-Based Mode",
+			}),
+		);
 		expect(() => service.delete("f", "fc")).toThrow(
 			expect.objectContaining({ status: 422 }),
 		);

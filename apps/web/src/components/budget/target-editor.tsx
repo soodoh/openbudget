@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { TargetProgress, TargetSpec } from "@/lib/contracts/budget";
 import {
+	isValidDay,
 	isValidDayOfMonth,
 	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
 	TARGET_CADENCE_LABELS,
@@ -18,6 +19,7 @@ export function TargetEditor({
 	categoryId,
 	target,
 	progress,
+	cardPayment,
 	currency,
 	readOnly,
 	onError,
@@ -26,6 +28,7 @@ export function TargetEditor({
 	categoryId: string;
 	target: TargetSpec | null;
 	progress: TargetProgress | null;
+	cardPayment: boolean;
 	currency: string;
 	readOnly: boolean;
 	onError: (error: Error) => void;
@@ -49,11 +52,38 @@ export function TargetEditor({
 		(target.cadence === "monthly" &&
 			target.rolloverBehavior !== "cc_payoff_by_date");
 	const behavior = target?.rolloverBehavior;
+	const payoffDate =
+		behavior === "cc_payoff_by_date" ? target?.targetDate : null;
 
 	return (
 		<section className="space-y-2">
 			<h4 className="font-medium">Target</h4>
-			{!readOnly && monthly ? (
+			{payoffDate && progress ? (
+				<p className="text-xs text-muted-foreground">
+					This month’s payoff requirement:{" "}
+					{formatCurrency(progress.baseline, currency)}
+				</p>
+			) : null}
+			{cardPayment && !readOnly ? (
+				<CardPayoffForm
+					key={payoffDate ?? "new-payoff"}
+					initialDate={payoffDate ?? ""}
+					replaceTarget={target !== null && behavior !== "cc_payoff_by_date"}
+					pending={pending}
+					onSave={(targetDate) =>
+						void upsertTarget
+							.mutateAsync({
+								categoryId,
+								cadence: "custom",
+								rolloverBehavior: "cc_payoff_by_date",
+								targetDate,
+							})
+							.catch(onError)
+					}
+				>
+					{removeButton}
+				</CardPayoffForm>
+			) : !readOnly && monthly ? (
 				<MonthlyTargetForm
 					key={JSON.stringify([
 						currency,
@@ -84,9 +114,13 @@ export function TargetEditor({
 								? "Balance by Date"
 								: target.legacyType === "debt_payoff"
 									? "Debt Payoff"
-									: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
+									: behavior === "cc_payoff_by_date"
+										? TARGET_ROLLOVER_BEHAVIOR_LABELS.cc_payoff_by_date
+										: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
 						</p>
-						<p>{formatCurrency(target.amount, currency)}</p>
+						{behavior === "cc_payoff_by_date" ? null : (
+							<p>{formatCurrency(target.amount, currency)}</p>
+						)}
 						{progress?.dueDate && (
 							<p>
 								Due <time dateTime={progress.dueDate}>{progress.dueDate}</time>
@@ -102,6 +136,61 @@ export function TargetEditor({
 				<p className="text-xs text-muted-foreground">No Target</p>
 			)}
 		</section>
+	);
+}
+
+function CardPayoffForm({
+	initialDate,
+	replaceTarget,
+	pending,
+	onSave,
+	children,
+}: {
+	initialDate: string;
+	replaceTarget: boolean;
+	pending: boolean;
+	onSave: (targetDate: string) => void;
+	children: React.ReactNode;
+}) {
+	const inputId = useId();
+	const [date, setDate] = useState(initialDate);
+	const canSave = !pending && date !== initialDate && isValidDay(date);
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (canSave) onSave(date);
+			}}
+		>
+			<p className="text-xs text-muted-foreground">
+				{TARGET_ROLLOVER_BEHAVIOR_LABELS.cc_payoff_by_date}
+			</p>
+			<label
+				className="block space-y-1 text-xs text-muted-foreground"
+				htmlFor={inputId}
+			>
+				<span>Payoff date</span>
+				<Input
+					id={inputId}
+					type="date"
+					value={date}
+					className="text-foreground"
+					disabled={pending}
+					onChange={(event) => setDate(event.target.value)}
+				/>
+			</label>
+			<div className="flex flex-wrap gap-2">
+				<Button type="submit" size="sm" variant="outline" disabled={!canSave}>
+					{replaceTarget
+						? "Replace Target"
+						: initialDate
+							? "Save Target"
+							: "Create Target"}
+				</Button>
+				{children}
+			</div>
+		</form>
 	);
 }
 

@@ -1,7 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
-import { category, categoryGroup, target } from "../../db/schema";
+import {
+	category,
+	categoryGroup,
+	financialAccount,
+	target,
+} from "../../db/schema";
 import type { BudgetRole } from "../contracts/common";
 import { type TargetDto, upsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
@@ -47,11 +52,36 @@ export class TargetService {
 				message: TARGETS_MODE_ERROR,
 				createError: (message, status) => new ServiceError(status, message),
 			});
-			requireCategoryInBudget(tx, budgetId, categoryId);
+			const { linkedAccountId } = requireCategoryInBudget(
+				tx,
+				budgetId,
+				categoryId,
+			);
 			const parsed = upsertTargetInput.safeParse(input);
 			if (!parsed.success) throw new ServiceError(400, "Invalid target");
 
 			const values = targetDefinitionFromInput(parsed.data);
+			if (values.rolloverBehavior === "cc_payoff_by_date") {
+				const card =
+					linkedAccountId !== null &&
+					tx
+						.select({ id: financialAccount.id })
+						.from(financialAccount)
+						.where(
+							and(
+								eq(financialAccount.id, linkedAccountId),
+								eq(financialAccount.budgetId, budgetId),
+								eq(financialAccount.onBudget, true),
+								eq(financialAccount.type, "credit_card"),
+							),
+						)
+						.get();
+				if (!card)
+					throw new ServiceError(
+						422,
+						"Payoff Targets require a Credit Card Payment Category",
+					);
+			}
 			const row = tx
 				.insert(target)
 				.values({ id: generateId(), categoryId, ...values })
