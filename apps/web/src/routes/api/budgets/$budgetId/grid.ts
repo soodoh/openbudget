@@ -3,8 +3,10 @@ import { db } from "../../../../db";
 import { requireBudgetAccess } from "../../../../lib/auth-middleware";
 import { isValidMonth } from "../../../../lib/contracts/common";
 import { BudgetGridService } from "../../../../lib/services/budget-grid-service";
+import { ScheduledTransactionService } from "../../../../lib/services/scheduled-transaction-service";
 
 const gridService = new BudgetGridService(db);
+const scheduledService = new ScheduledTransactionService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/grid")({
 	server: {
@@ -19,6 +21,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/grid")({
 						{ status: 400 },
 					);
 				}
+				scheduledService.catchUp(params.budgetId);
 				const grid = gridService.getGridData(params.budgetId, month);
 				return Response.json(grid);
 			},

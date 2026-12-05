@@ -199,6 +199,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 				accountId: cash.id,
 				frequency: "once",
 				nextDate: "2026-06-01",
+				autoPost: false,
 				amount: -1500,
 				splits,
 			};

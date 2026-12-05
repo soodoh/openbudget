@@ -405,6 +405,21 @@ export const scheduledTransaction = sqliteTable(
 	],
 );
 
+export const scheduledTransactionOccurrence = sqliteTable(
+	"scheduled_transaction_occurrence",
+	{
+		scheduledTransactionId: text("scheduled_transaction_id")
+			.notNull()
+			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
+		occurrenceDate: text("occurrence_date").notNull(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.scheduledTransactionId, table.occurrenceDate],
+		}),
+	],
+);
+
 export const scheduledTransactionSplit = sqliteTable(
 	"scheduled_transaction_split",
 	{

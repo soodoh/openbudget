@@ -15,6 +15,7 @@ export const Route = createFileRoute(
 			GET: ({ request, params }) =>
 				ledgerResponse(async () => {
 					await requireBudgetAccess(request, params.budgetId, "viewer");
+					service.catchUp(params.budgetId);
 					return service.list(params.budgetId);
 				}),
 			POST: ({ request, params }) =>

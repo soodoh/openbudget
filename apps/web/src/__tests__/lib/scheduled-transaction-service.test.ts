@@ -5,6 +5,7 @@ import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { AccountService } from "@/lib/services/account-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ExportService } from "@/lib/services/export-service";
+import { PayeeService } from "@/lib/services/payee-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -95,6 +96,244 @@ describe("ScheduledTransactionService", () => {
 			])
 			.run();
 		service = new ScheduledTransactionService(db);
+	});
+
+	it("catches up every due occurrence through today in the Budget timezone", () => {
+		db.update(schema.budget)
+			.set({ timezone: "America/New_York" })
+			.where(eq(schema.budget.id, "budget"))
+			.run();
+		const schedule = service.create("budget", base);
+		const ledger = new TransactionService(db);
+
+		// It is still March 30 in New York, even though UTC is on March 31.
+		service.catchUp("budget", new Date("2024-03-31T03:59:59Z"));
+		expect(ledger.list("budget").transactions.map(({ date }) => date)).toEqual([
+			"2024-02-29",
+			"2024-01-31",
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2024-03-31");
+
+		service.catchUp("budget", new Date("2024-03-31T04:00:00Z"));
+		expect(ledger.list("budget").transactions).toMatchObject([
+			{
+				date: "2024-03-31",
+				amount: -1500,
+				scheduledTransactionId: schedule.id,
+				reviewStatus: "needs_review",
+				cleared: false,
+			},
+			{ date: "2024-02-29" },
+			{ date: "2024-01-31" },
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2024-04-30");
+	});
+
+	it("ends completed schedules and leaves reminders, inactive schedules and closed accounts untouched", () => {
+		const once = service.create("budget", {
+			...base,
+			accountId: "cash",
+			frequency: "once",
+		});
+		const bounded = service.create("budget", {
+			...base,
+			endDate: "2024-02-29",
+		});
+		const closed = [
+			service.create("budget", { ...base, accountId: "savings" }),
+			service.create("budget", { ...base, transferAccountId: "savings" }),
+			service.create("budget", {
+				...base,
+				categoryId: null,
+				splits: [{ amount: -1500, transferAccountId: "savings" }],
+			}),
+		];
+		const inactive = [
+			service.create("budget", { ...base, autoPost: false }),
+			service.create("budget", { ...base, status: "paused" }),
+			service.create("budget", { ...base, status: "ended" }),
+		];
+		new AccountService(db).update("budget", "savings", { closed: true });
+
+		service.catchUp("budget", new Date("2024-04-01T12:00:00Z"));
+
+		const ledger = new TransactionService(db).list("budget", {
+			reviewStatus: "needs_review",
+		}).transactions;
+		expect(
+			ledger
+				.filter((r) => r.scheduledTransactionId === bounded.id)
+				.map((r) => r.date),
+		).toEqual(["2024-02-29", "2024-01-31"]);
+		expect(
+			ledger.filter((r) => r.scheduledTransactionId === once.id),
+		).toMatchObject([{ accountId: "cash", date: "2024-01-31", cleared: true }]);
+		expect(ledger).toHaveLength(3);
+		const schedules = service.list("budget");
+		expect(schedules).toEqual(
+			expect.arrayContaining([
+				{ ...once, status: "ended" },
+				{ ...bounded, nextDate: "2024-02-29", status: "ended" },
+				...closed,
+				...inactive,
+			]),
+		);
+
+		// Reopening the destination catches up the same dates, not the next period.
+		new AccountService(db).update("budget", "savings", { closed: false });
+		service.catchUp("budget", new Date("2024-04-01T12:00:00Z"));
+		expect(
+			service.list("budget").find(({ id }) => id === closed[2].id)?.nextDate,
+		).toBe("2024-04-30");
+	});
+
+	it("leaves a transfer with a deleted required Category due without blocking other schedules", () => {
+		const transfer = service.create("budget", {
+			...base,
+			transferAccountId: "brokerage",
+		});
+		const ordinary = service.create("budget", { ...base, categoryId: null });
+		new CategoryService(db).deleteCategory("budget", "rent");
+
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+
+		expect(
+			new TransactionService(db).list("budget").transactions,
+		).toMatchObject([
+			{ scheduledTransactionId: ordinary.id, reviewStatus: "needs_review" },
+		]);
+		expect(service.list("budget")).toMatchObject([
+			{ id: transfer.id, nextDate: "2024-01-31", status: "active" },
+			{ id: ordinary.id, nextDate: "2024-02-29", status: "active" },
+		]);
+	});
+
+	it("posts tagged transfers and split templates to the Review Queue without payee auto-categorization", () => {
+		const tags = new TagService(db);
+		const top = tags.create("budget", { name: "Monthly" });
+		const line = tags.create("budget", { name: "Tax" });
+		const payee = new PayeeService(db).create("budget", {
+			name: "Tax agency",
+			autoCategoryId: "rent",
+		});
+		const transfer = service.create("budget", {
+			...base,
+			frequency: "once",
+			transferAccountId: "cash",
+			tagIds: [top.id],
+		});
+		const split = service.create("budget", {
+			...base,
+			frequency: "once",
+			categoryId: null,
+			tagIds: [top.id],
+			splits: [
+				{ amount: -1000, payeeId: payee.id, memo: "Tax", tagIds: [line.id] },
+				{
+					amount: -500,
+					transferAccountId: "brokerage",
+					categoryId: "rent",
+					memo: "Savings",
+					tagIds: [line.id],
+				},
+			],
+		});
+		const simple = service.create("budget", {
+			...base,
+			frequency: "once",
+			payeeId: payee.id,
+			categoryId: null,
+		});
+
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+
+		const ledger = new TransactionService(db);
+		const queue = ledger.list("budget", {
+			reviewStatus: "needs_review",
+		}).transactions;
+		expect(queue).toHaveLength(5);
+		const [cash] = queue.filter(({ accountId }) => accountId === "cash");
+		const [brokerage] = queue.filter(
+			({ accountId }) => accountId === "brokerage",
+		);
+		expect(cash).toMatchObject({
+			scheduledTransactionId: transfer.id,
+			amount: 1500,
+			cleared: true,
+			tags: transfer.tags,
+		});
+		expect(
+			ledger.getById("budget", cash.transferTransactionId as string),
+		).toMatchObject({
+			scheduledTransactionId: transfer.id,
+			amount: -1500,
+			cleared: false,
+			tags: transfer.tags,
+			transferTransactionId: cash.id,
+		});
+		expect(brokerage).toMatchObject({
+			scheduledTransactionId: split.id,
+			amount: 500,
+			cleared: false,
+			memo: "Savings",
+		});
+		expect(
+			ledger.getById("budget", brokerage.transferTransactionId as string),
+		).toMatchObject({
+			scheduledTransactionId: split.id,
+			amount: -1500,
+			cleared: false,
+			tags: split.tags,
+			splits: expect.arrayContaining([
+				expect.objectContaining({
+					amount: -1000,
+					memo: "Tax",
+					payeeId: payee.id,
+					categoryId: null,
+					tags: [expect.objectContaining({ id: line.id })],
+				}),
+				expect.objectContaining({
+					amount: -500,
+					memo: "Savings",
+					categoryId: "rent",
+					transferTransactionId: brokerage.id,
+					tags: [expect.objectContaining({ id: line.id })],
+				}),
+			]),
+		});
+		expect(
+			queue.find(
+				({ scheduledTransactionId }) => scheduledTransactionId === simple.id,
+			),
+		).toMatchObject({
+			payeeId: payee.id,
+			categoryId: null,
+		});
+	});
+
+	it("never reposts a recorded occurrence even if its ledger entry is deleted and the schedule is edited", () => {
+		const schedule = service.create("budget", base);
+		const ledger = new TransactionService(db);
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+		const [first] = ledger.list("budget").transactions;
+		service.catchUp("budget", new Date("2024-02-29T12:00:00Z"));
+		const [second] = ledger.list("budget").transactions;
+		ledger.delete("budget", second.id);
+
+		service.update("budget", schedule.id, {
+			nextDate: "2024-02-29",
+			amount: -2100,
+		});
+		service.catchUp("budget", new Date("2024-03-31T12:00:00Z"));
+
+		expect(ledger.list("budget").transactions).toMatchObject([
+			{
+				date: "2024-03-29",
+				amount: -2100,
+				scheduledTransactionId: schedule.id,
+			},
+			{ id: first.id, date: "2024-01-31", amount: -1500 },
+		]);
 	});
 
 	it("validates and round-trips split templates on create and partial update", () => {

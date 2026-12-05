@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 import {
@@ -7,6 +7,7 @@ import {
 	financialAccount,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionOccurrence,
 	scheduledTransactionSplit,
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
@@ -22,6 +23,7 @@ import {
 	isValidMinor,
 	isValidScheduleFrequency,
 	isValidScheduleStatus,
+	type ReviewStatus,
 	type ScheduleStatus,
 } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
@@ -32,11 +34,15 @@ import type {
 	UpdateScheduledInput,
 } from "../contracts/planning";
 import { generateId } from "../id";
-import { advanceScheduledDate } from "../planning/occurrences";
+import {
+	advanceScheduledDate,
+	getTodayInTimezone,
+} from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
 	type LedgerDb,
 	ledgerInput,
+	requireBudget,
 	requireCategories,
 	requireWriteRole,
 	ServiceError,
@@ -80,6 +86,43 @@ export class ScheduledTransactionService {
 			.orderBy(asc(scheduledTransaction.nextDate))
 			.all();
 		return toDtos(this.db, rows);
+	}
+
+	catchUp(budgetId: string, now = new Date()): void {
+		this.db.transaction(
+			(tx) => {
+				const { timezone } = requireBudget(tx, budgetId);
+				const today = getTodayInTimezone(timezone, now);
+				const due = selectSchedules(
+					tx,
+					budgetId,
+					and(
+						eq(scheduledTransaction.status, "active"),
+						eq(scheduledTransaction.autoPost, true),
+						lte(scheduledTransaction.nextDate, today),
+					),
+				).all();
+				for (const schedule of due) {
+					let posting: ReturnType<typeof prepareOccurrence>;
+					try {
+						posting = prepareOccurrence(tx, budgetId, schedule);
+					} catch (error) {
+						// A closed account or invalidated template stays due until it is usable again.
+						if (error instanceof ServiceError) continue;
+						throw error;
+					}
+					let nextDate: Day | null = schedule.nextDate;
+					while (nextDate !== null && nextDate <= today) {
+						const occurrence: ScheduleRow = { ...schedule, nextDate };
+						if (recordOccurrence(tx, occurrence)) {
+							writeOccurrence(tx, occurrence, posting, "needs_review");
+						}
+						nextDate = advanceOccurrence(tx, occurrence).nextDate;
+					}
+				}
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	create(
@@ -274,129 +317,19 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
-				if (schedule.closed) {
-					throw new ServiceError(409, "Account is closed");
-				}
-				const { account, destination, categoryAccountId } = verifyReferences(
-					tx,
-					budgetId,
-					schedule,
-				);
-				if (destination?.closed) {
-					throw new ServiceError(409, "Destination account is closed");
-				}
-				if (destination && categoryAccountId !== undefined) {
-					requireCrossBoundaryCategory(tx, budgetId, schedule.categoryId);
-				}
-				const attachedTags = tx
-					.select({ tagId: scheduledTransactionTag.tagId })
-					.from(scheduledTransactionTag)
-					.where(eq(scheduledTransactionTag.scheduledTransactionId, scheduleId))
-					.all();
-				const transactionId = generateId();
-				const counterpartId = destination ? generateId() : null;
-				const occurrence = {
-					date: schedule.nextDate,
-					memo: schedule.memo,
-					reconciled: false,
-					reviewStatus: "reviewed",
-					scheduledTransactionId: schedule.id,
-					entryKind: "normal",
-				} as const;
-				const entries = [
-					{
-						...occurrence,
-						id: transactionId,
-						accountId: account.id,
-						amount: schedule.amount,
-						payeeId: destination ? null : schedule.payeeId,
-						categoryId:
-							categoryAccountId === account.id ? schedule.categoryId : null,
-						cleared: account.type === "cash",
-						transferTransactionId: counterpartId,
-					},
-				];
-				if (destination && counterpartId) {
-					entries.push({
-						...occurrence,
-						id: counterpartId,
-						accountId: destination.id,
-						amount: -schedule.amount,
-						payeeId: null,
-						categoryId:
-							categoryAccountId === destination.id ? schedule.categoryId : null,
-						cleared: destination.type === "cash",
-						transferTransactionId: transactionId,
-					});
-				}
-				const splits = loadSplits(tx, [scheduleId]).get(scheduleId) ?? [];
-				const postedSplits = splits.map(
-					({ id: _templateId, tags, transferAccountId, ...split }) => {
-						let transferTransactionId: string | null = null;
-						if (transferAccountId !== null) {
-							const destination = requireAccount(
-								tx,
-								budgetId,
-								transferAccountId,
-							);
-							if (destination.closed)
-								throw new ServiceError(409, "Destination account is closed");
-							const categoryAccountId = transferCategoryAccountId(
-								account,
-								destination,
-							);
-							if (categoryAccountId !== undefined)
-								requireCrossBoundaryCategory(tx, budgetId, split.categoryId);
-							transferTransactionId = generateId();
-							entries.push({
-								...occurrence,
-								id: transferTransactionId,
-								accountId: destination.id,
-								amount: -split.amount,
-								memo: split.memo,
-								payeeId: null,
-								categoryId:
-									categoryAccountId === destination.id
-										? split.categoryId
-										: null,
-								cleared: destination.type === "cash",
-								transferTransactionId: transactionId,
-							});
-						}
-						return {
-							...split,
-							id: generateId(),
-							transactionId,
-							transferTransactionId,
-							tags,
-						};
-					},
-				);
-				// Enter Now writes directly to the ledger: no automatic Transaction Rules
-				// or payee auto-category learning on either leg.
-				tx.insert(transaction).values(entries).run();
-				if (postedSplits.length) {
-					tx.insert(transactionSplit)
-						.values(postedSplits.map(({ tags: _tags, ...split }) => split))
-						.run();
-					const splitTagRows = postedSplits.flatMap(({ id, tags }) =>
-						tags.map(({ id: tagId }) => ({ splitId: id, tagId })),
+				const posting = prepareOccurrence(tx, budgetId, schedule);
+				if (!recordOccurrence(tx, schedule)) {
+					throw new ServiceError(
+						409,
+						"Scheduled occurrence has already been posted",
 					);
-					if (splitTagRows.length)
-						tx.insert(transactionSplitTag).values(splitTagRows).run();
 				}
-				if (attachedTags.length > 0) {
-					const taggedEntryIds = counterpartId
-						? [transactionId, counterpartId]
-						: [transactionId];
-					tx.insert(transactionTag)
-						.values(
-							taggedEntryIds.flatMap((id) =>
-								attachedTags.map(({ tagId }) => ({ transactionId: id, tagId })),
-							),
-						)
-						.run();
-				}
+				const transactionId = writeOccurrence(
+					tx,
+					schedule,
+					posting,
+					"reviewed",
+				);
 				return {
 					transactionId,
 					...advanceOccurrence(tx, schedule),
@@ -425,7 +358,7 @@ export class ScheduledTransactionService {
 
 const transferAccount = alias(financialAccount, "transfer_account");
 
-function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
+function selectSchedules(db: Db, budgetId: string, filter?: SQL) {
 	return db
 		.select({
 			id: scheduledTransaction.id,
@@ -484,14 +417,7 @@ function selectSchedules(db: Db, budgetId: string, scheduleId?: string) {
 				),
 			),
 		)
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				scheduleId === undefined
-					? undefined
-					: eq(scheduledTransaction.id, scheduleId),
-			),
-		);
+		.where(and(eq(financialAccount.budgetId, budgetId), filter));
 }
 
 type ScheduleRow = ReturnType<
@@ -620,7 +546,11 @@ function requireSchedule(
 	budgetId: string,
 	scheduleId: string,
 ): ScheduleRow {
-	const schedule = selectSchedules(db, budgetId, scheduleId).get();
+	const schedule = selectSchedules(
+		db,
+		budgetId,
+		eq(scheduledTransaction.id, scheduleId),
+	).get();
 	if (!schedule) throw new ServiceError(404, "Schedule not found");
 	return schedule;
 }
@@ -730,6 +660,164 @@ function verifyReferences(
 	}
 	requireCategories(db, budgetId, [categoryId]);
 	return { account, destination, categoryAccountId };
+}
+
+function prepareOccurrence(tx: Db, budgetId: string, schedule: ScheduleRow) {
+	if (schedule.closed) throw new ServiceError(409, "Account is closed");
+	const { account, destination, categoryAccountId } = verifyReferences(
+		tx,
+		budgetId,
+		schedule,
+	);
+	if (destination?.closed)
+		throw new ServiceError(409, "Destination account is closed");
+	if (destination && categoryAccountId !== undefined) {
+		requireCrossBoundaryCategory(tx, budgetId, schedule.categoryId);
+	}
+	const splits = [];
+	for (const template of loadSplits(tx, [schedule.id]).get(schedule.id) ?? []) {
+		const splitDestination =
+			template.transferAccountId === null
+				? null
+				: requireAccount(tx, budgetId, template.transferAccountId);
+		if (splitDestination?.closed)
+			throw new ServiceError(409, "Destination account is closed");
+		const splitCategoryAccountId = splitDestination
+			? transferCategoryAccountId(account, splitDestination)
+			: undefined;
+		if (splitCategoryAccountId !== undefined) {
+			requireCrossBoundaryCategory(tx, budgetId, template.categoryId);
+		}
+		splits.push({
+			template,
+			destination: splitDestination,
+			categoryAccountId: splitCategoryAccountId,
+		});
+	}
+	const attachedTags = tx
+		.select({ tagId: scheduledTransactionTag.tagId })
+		.from(scheduledTransactionTag)
+		.where(eq(scheduledTransactionTag.scheduledTransactionId, schedule.id))
+		.all();
+	return { account, destination, categoryAccountId, splits, attachedTags };
+}
+
+// Store the original occurrence date independently of editable ledger entries.
+function recordOccurrence(db: Db, { id, nextDate }: ScheduleRow): boolean {
+	return (
+		db
+			.insert(scheduledTransactionOccurrence)
+			.values({ scheduledTransactionId: id, occurrenceDate: nextDate })
+			.onConflictDoNothing()
+			.returning({
+				occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
+			})
+			.get() !== undefined
+	);
+}
+
+function writeOccurrence(
+	tx: Db,
+	schedule: ScheduleRow,
+	posting: ReturnType<typeof prepareOccurrence>,
+	reviewStatus: ReviewStatus,
+): string {
+	const { account, destination, categoryAccountId, splits, attachedTags } =
+		posting;
+	const transactionId = generateId();
+	const counterpartId = destination ? generateId() : null;
+	const occurrence = {
+		date: schedule.nextDate,
+		memo: schedule.memo,
+		reconciled: false,
+		reviewStatus,
+		scheduledTransactionId: schedule.id,
+		entryKind: "normal",
+	} as const;
+	const entries = [
+		{
+			...occurrence,
+			id: transactionId,
+			accountId: account.id,
+			amount: schedule.amount,
+			payeeId: destination ? null : schedule.payeeId,
+			categoryId: categoryAccountId === account.id ? schedule.categoryId : null,
+			cleared: account.type === "cash",
+			transferTransactionId: counterpartId,
+		},
+	];
+	if (destination && counterpartId) {
+		entries.push({
+			...occurrence,
+			id: counterpartId,
+			accountId: destination.id,
+			amount: -schedule.amount,
+			payeeId: null,
+			categoryId:
+				categoryAccountId === destination.id ? schedule.categoryId : null,
+			cleared: destination.type === "cash",
+			transferTransactionId: transactionId,
+		});
+	}
+	const postedSplits = splits.map(
+		({ template, destination, categoryAccountId }) => {
+			const {
+				id: _templateId,
+				tags,
+				transferAccountId: _transferAccountId,
+				...split
+			} = template;
+			let transferTransactionId: string | null = null;
+			if (destination) {
+				transferTransactionId = generateId();
+				entries.push({
+					...occurrence,
+					id: transferTransactionId,
+					accountId: destination.id,
+					amount: -split.amount,
+					memo: split.memo,
+					payeeId: null,
+					categoryId:
+						categoryAccountId === destination.id ? split.categoryId : null,
+					cleared: destination.type === "cash",
+					transferTransactionId: transactionId,
+				});
+			}
+			return {
+				...split,
+				id: generateId(),
+				transactionId,
+				transferTransactionId,
+				tags,
+			};
+		},
+	);
+	// Scheduled occurrences write directly to the ledger: no automatic Transaction Rules
+	// or payee auto-category learning on either leg.
+	tx.insert(transaction).values(entries).run();
+	if (postedSplits.length) {
+		tx.insert(transactionSplit)
+			.values(postedSplits.map(({ tags: _tags, ...split }) => split))
+			.run();
+		const splitTagRows = postedSplits.flatMap(({ id, tags }) =>
+			tags.map(({ id: tagId }) => ({ splitId: id, tagId })),
+		);
+		if (splitTagRows.length)
+			tx.insert(transactionSplitTag).values(splitTagRows).run();
+	}
+	if (attachedTags.length > 0) {
+		const taggedEntryIds = counterpartId
+			? [transactionId, counterpartId]
+			: [transactionId];
+		tx.insert(transactionTag)
+			.values(
+				taggedEntryIds.flatMap((id) =>
+					attachedTags.map(({ tagId }) => ({ transactionId: id, tagId })),
+				),
+			)
+			.run();
+	}
+	return transactionId;
 }
 
 function advanceOccurrence(

@@ -37,6 +37,7 @@ const server = Bun.spawn(["bun", "run", ".output/server/index.mjs"], {
 		HOST: "127.0.0.1",
 		PORT: String(port),
 		DATABASE_URL: join(directory, "sqlite.db"),
+		SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "100",
 		BETTER_AUTH_URL: baseURL,
 		BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
 	},
@@ -280,6 +281,7 @@ async function checkStandardBudget(
 		categoryId: groceries.id,
 		frequency: "monthly",
 		nextDate: `${month}-10`,
+		autoPost: false,
 		amount: -1800,
 		memo: "Smoke subscription",
 	};
@@ -615,6 +617,37 @@ try {
 	});
 	await outsider(path, "GET", undefined, 403);
 	await outsider(path, "DELETE", undefined, 403);
+
+	const account = await owner<AccountSummary>(
+		`${path}/accounts`,
+		"POST",
+		{ name: "Background Tick Account", type: "cash" },
+		201,
+	);
+	await owner(
+		`${path}/scheduled-transactions`,
+		"POST",
+		{
+			accountId: account.id,
+			frequency: "once",
+			nextDate: "2024-01-01",
+			amount: -500,
+		},
+		201,
+	);
+	// Account details do not invoke lazy catch-up; only a background tick can post here.
+	let balance = 0;
+	for (let attempt = 0; attempt < 50 && balance === 0; attempt++) {
+		await Bun.sleep(100);
+		balance = (await owner<AccountSummary>(`${path}/accounts/${account.id}`))
+			.clearedBalance;
+	}
+	assert.equal(
+		balance,
+		-500,
+		"the background tick posts without a Budget or register load",
+	);
+
 	await owner(path, "DELETE");
 	assert.equal((await owner<BudgetSummary[]>("/api/budgets")).length, 0);
 	await owner("/api/auth/sign-out", "POST", {});
@@ -627,7 +660,7 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, CSV imports, Reflect reports, exports, settings, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();
