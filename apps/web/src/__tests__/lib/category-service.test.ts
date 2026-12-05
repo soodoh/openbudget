@@ -518,4 +518,230 @@ describe("CategoryService", () => {
 			db.select().from(schema.scheduledTransaction).get()?.categoryId,
 		).toBe(to.id);
 	});
+
+	describe("Budget Mode cross-mode guards", () => {
+		let forecastBudgetId: string;
+		let forecastCardId: string;
+		let zbCardId: string;
+
+		beforeEach(() => {
+			const creator = db
+				.select({ createdBy: schema.budget.createdBy })
+				.from(schema.budget)
+				.where(eq(schema.budget.id, budgetId))
+				.get();
+			if (!creator) throw new Error("Missing test budget");
+			forecastBudgetId = generateId();
+			forecastCardId = generateId();
+			zbCardId = generateId();
+			const now = new Date();
+
+			db.insert(schema.budget)
+				.values({
+					id: forecastBudgetId,
+					name: "Forecast Budget",
+					currency: "USD",
+					mode: "forecast",
+					createdBy: creator.createdBy,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			db.insert(schema.financialAccount)
+				.values([
+					{
+						id: zbCardId,
+						budgetId,
+						name: "ZB Visa",
+						type: "credit_card",
+						onBudget: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: forecastCardId,
+						budgetId: forecastBudgetId,
+						name: "Forecast Visa",
+						type: "credit_card",
+						onBudget: true,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+		});
+
+		it("rejects income Category Groups in Zero-Based Mode with 422 and persists kind for allowed groups", () => {
+			expect(() =>
+				service.createGroup(budgetId, { name: "Income", kind: "income" }),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const expense = service.createGroup(budgetId, {
+				name: "Bills",
+				kind: "expense",
+			});
+			const ccPayment = service.createGroup(budgetId, {
+				name: "Credit Card Payments",
+				kind: "cc_payment",
+			});
+			expect(expense.kind).toBe("expense");
+			expect(ccPayment.kind).toBe("cc_payment");
+			expect(
+				service
+					.listGroupsWithCategories(budgetId)
+					.map(({ name, kind }) => ({ name, kind })),
+			).toEqual([
+				{ name: "Bills", kind: "expense" },
+				{ name: "Credit Card Payments", kind: "cc_payment" },
+			]);
+		});
+
+		it("allows income and expense Category Groups in Forecast Mode and rejects cc_payment with 422", () => {
+			const income = service.createGroup(forecastBudgetId, {
+				name: "Income",
+				kind: "income",
+			});
+			const expense = service.createGroup(forecastBudgetId, {
+				name: "Bills",
+				kind: "expense",
+			});
+			expect(income.kind).toBe("income");
+			expect(expense.kind).toBe("expense");
+
+			expect(() =>
+				service.createGroup(forecastBudgetId, {
+					name: "Credit Card Payments",
+					kind: "cc_payment",
+				}),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			expect(
+				service
+					.listGroupsWithCategories(forecastBudgetId)
+					.map(({ name, kind }) => ({ name, kind })),
+			).toEqual([
+				{ name: "Income", kind: "income" },
+				{ name: "Bills", kind: "expense" },
+			]);
+		});
+
+		it("rejects linking a Category to an account in Forecast Mode with 422 and enforces cc_payment group for linked categories in Zero-Based Mode", () => {
+			const forecastExpense = service.createGroup(forecastBudgetId, {
+				name: "Bills",
+				kind: "expense",
+			});
+			expect(() =>
+				service.createCategory(forecastBudgetId, forecastExpense.id, {
+					name: "Forecast Visa",
+					linkedAccountId: forecastCardId,
+				}),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const forecastCat = service.createCategory(
+				forecastBudgetId,
+				forecastExpense.id,
+				{ name: "Utilities" },
+			);
+			expect(() =>
+				service.updateCategory(forecastBudgetId, forecastCat.id, {
+					linkedAccountId: forecastCardId,
+				}),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const zbExpense = service.createGroup(budgetId, {
+				name: "Bills",
+				kind: "expense",
+			});
+			const zbCcPayment = service.createGroup(budgetId, {
+				name: "Credit Card Payments",
+				kind: "cc_payment",
+			});
+			expect(() =>
+				service.createCategory(budgetId, zbExpense.id, {
+					name: "ZB Visa",
+					linkedAccountId: zbCardId,
+				}),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const linked = service.createCategory(budgetId, zbCcPayment.id, {
+				name: "ZB Visa",
+				linkedAccountId: zbCardId,
+			});
+			expect(linked.linkedAccountId).toBe(zbCardId);
+		});
+
+		it("rejects moving Categories across incompatible Category Group kinds with 422", () => {
+			const forecastIncomeA = service.createGroup(forecastBudgetId, {
+				name: "Income A",
+				kind: "income",
+			});
+			const forecastIncomeB = service.createGroup(forecastBudgetId, {
+				name: "Income B",
+				kind: "income",
+			});
+			const forecastExpense = service.createGroup(forecastBudgetId, {
+				name: "Expenses",
+				kind: "expense",
+			});
+			const paycheck = service.createCategory(
+				forecastBudgetId,
+				forecastIncomeA.id,
+				{ name: "Paycheck" },
+			);
+			const rent = service.createCategory(
+				forecastBudgetId,
+				forecastExpense.id,
+				{ name: "Rent" },
+			);
+
+			expect(() =>
+				service.moveCategory(
+					forecastBudgetId,
+					paycheck.id,
+					forecastExpense.id,
+					0,
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(() =>
+				service.moveCategory(forecastBudgetId, rent.id, forecastIncomeA.id, 0),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			service.moveCategory(
+				forecastBudgetId,
+				paycheck.id,
+				forecastIncomeB.id,
+				0,
+			);
+			expect(
+				service
+					.listGroupsWithCategories(forecastBudgetId)
+					.find((g) => g.id === forecastIncomeB.id)
+					?.categories.map((c) => c.id),
+			).toEqual([paycheck.id]);
+
+			const zbExpense = service.createGroup(budgetId, {
+				name: "Bills",
+				kind: "expense",
+			});
+			const zbCcPayment = service.createGroup(budgetId, {
+				name: "Credit Card Payments",
+				kind: "cc_payment",
+			});
+			const groceries = service.createCategory(budgetId, zbExpense.id, {
+				name: "Groceries",
+			});
+			const cardPayment = service.createCategory(budgetId, zbCcPayment.id, {
+				name: "ZB Visa",
+				linkedAccountId: zbCardId,
+			});
+
+			expect(() =>
+				service.moveCategory(budgetId, groceries.id, zbCcPayment.id, 0),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(() =>
+				service.moveCategory(budgetId, cardPayment.id, zbExpense.id, 0),
+			).toThrow(expect.objectContaining({ status: 422 }));
+		});
+	});
 });

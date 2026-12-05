@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { CurrencySelect } from "@/components/dashboard/currency-select";
+import { TimezoneSelect } from "@/components/settings/timezone-select";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -11,16 +13,24 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { BudgetSummary } from "@/lib/contracts/budget";
+import { BUDGET_MODE_LABELS } from "@/lib/contracts/common";
 import { useUpdateBudget } from "@/lib/hooks/use-budgets";
 
 export function GeneralSettings({ budget }: { budget: BudgetSummary }) {
 	const updateBudget = useUpdateBudget(budget.id);
 	const [draftName, setDraftName] = useState<string>();
 	const [draftCurrency, setDraftCurrency] = useState<string>();
+	const [draftTimezone, setDraftTimezone] = useState<string>();
 	const name = draftName ?? budget.name;
 	const currency = draftCurrency ?? budget.currency;
+	const timezone = draftTimezone ?? budget.timezone;
+	const isOwner = budget.role === "owner";
 	const readOnly = budget.role === "viewer";
-	const unchanged = name.trim() === budget.name && currency === budget.currency;
+	const timezoneChanged = isOwner && timezone !== budget.timezone;
+	const unchanged =
+		name.trim() === budget.name &&
+		currency === budget.currency &&
+		!timezoneChanged;
 
 	function save(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -29,11 +39,13 @@ export function GeneralSettings({ budget }: { budget: BudgetSummary }) {
 			{
 				...(name.trim() !== budget.name ? { name: name.trim() } : {}),
 				...(currency !== budget.currency ? { currency } : {}),
+				...(timezoneChanged ? { timezone } : {}),
 			},
 			{
 				onSuccess: () => {
 					setDraftName(undefined);
 					setDraftCurrency(undefined);
+					setDraftTimezone(undefined);
 				},
 			},
 		);
@@ -48,7 +60,9 @@ export function GeneralSettings({ budget }: { budget: BudgetSummary }) {
 				<CardDescription>
 					{readOnly
 						? "Viewers cannot change budget settings."
-						: "Update this budget’s name and currency."}
+						: isOwner
+							? "Update this budget’s name, currency, and timezone."
+							: "Update this budget’s name and currency. Only owners can change the timezone."}
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -82,6 +96,46 @@ export function GeneralSettings({ budget }: { budget: BudgetSummary }) {
 								Changing currency does not convert stored amounts at an exchange
 								rate.
 							</p>
+						</div>
+						<div className="space-y-1.5">
+							<Label htmlFor="settings-timezone">Timezone</Label>
+							<TimezoneSelect
+								id="settings-timezone"
+								value={timezone}
+								disabled={!isOwner || updateBudget.isPending}
+								onChange={(value) => {
+									setDraftTimezone(value);
+									updateBudget.reset();
+								}}
+							/>
+							<p className="text-xs text-muted-foreground">
+								{isOwner
+									? "Used for scheduled transaction dates and monthly boundaries."
+									: "Only budget owners can change the timezone."}
+							</p>
+						</div>
+						<div className="space-y-1.5">
+							<p className="text-sm font-medium leading-none">Budget Mode</p>
+							<div className="flex flex-wrap items-center gap-2 pt-1">
+								<Badge variant="secondary">
+									{BUDGET_MODE_LABELS[budget.mode]}
+								</Badge>
+							</div>
+							{isOwner ? (
+								<p className="text-xs text-muted-foreground">
+									<a
+										href="#fresh-start"
+										className="text-primary underline-offset-4 hover:underline"
+									>
+										Want to switch modes? Use Fresh Start
+									</a>
+								</p>
+							) : (
+								<p className="text-xs text-muted-foreground">
+									Budget mode is locked after creation. Only budget owners can
+									switch modes using Fresh Start.
+								</p>
+							)}
 						</div>
 					</div>
 					{updateBudget.error && (
