@@ -80,4 +80,22 @@ describe("TargetService", () => {
 		expect(service.upsert("b", "c", cleared)).toEqual(cleared);
 		expect(service.list("b")).toEqual([cleared]);
 	});
+	it("rejects upsert and delete with 422 on Forecast Mode budgets", () => {
+		db.insert(schema.budget)
+			.values({ id: "f", name: "Forecast", mode: "forecast", createdBy: "u" })
+			.run();
+		db.insert(schema.categoryGroup)
+			.values({ id: "fg", budgetId: "f", name: "Bills", kind: "expense" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: "fc", groupId: "fg", name: "Rent" })
+			.run();
+		expect(() =>
+			service.upsert("f", "fc", { type: "monthly_funding", amount: 150000 }),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() => service.delete("f", "fc")).toThrow(
+			expect.objectContaining({ status: 422 }),
+		);
+		expect(service.list("f")).toEqual([]);
+	});
 });

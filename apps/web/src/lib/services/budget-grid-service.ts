@@ -43,9 +43,24 @@ type Db = BunSQLiteDatabase<typeof schema>;
 export class BudgetGridError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 404 | 409 = 400,
+		readonly status: 400 | 404 | 409 | 422 = 400,
 	) {
 		super(message);
+	}
+}
+
+function requireZeroBasedMode(db: Pick<Db, "select">, budgetId: string): void {
+	const budgetRow = db
+		.select({ mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (!budgetRow) throw new BudgetGridError("Budget not found", 404);
+	if (budgetRow.mode !== "zero_based") {
+		throw new BudgetGridError(
+			"Zero-Based planning mutations are not allowed in Forecast Mode",
+			422,
+		);
 	}
 }
 
@@ -537,6 +552,7 @@ export class BudgetGridService {
 	): void {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		this.db.transaction((tx) => {
+			requireZeroBasedMode(tx, budgetId);
 			requireCategoryInBudget(tx, budgetId, categoryId);
 			writeAssigned(tx, categoryId, month, amount);
 		});
@@ -550,6 +566,7 @@ export class BudgetGridService {
 			throw new BudgetGridError("Invalid assignment batch");
 		const seen = new Set<string>();
 		this.db.transaction((tx) => {
+			requireZeroBasedMode(tx, budgetId);
 			for (const { categoryId, before, after } of changes) {
 				if (
 					!isValidMinor(before) ||
@@ -582,6 +599,7 @@ export class BudgetGridService {
 			);
 		}
 		this.db.transaction((tx) => {
+			requireZeroBasedMode(tx, budgetId);
 			if (fromCategoryId !== null) {
 				requireCategoryInBudget(tx, budgetId, fromCategoryId);
 				writeAssigned(

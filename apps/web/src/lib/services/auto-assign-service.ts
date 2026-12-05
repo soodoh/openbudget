@@ -14,6 +14,7 @@ import {
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
+	budget,
 	category,
 	categoryGroup,
 	financialAccount,
@@ -103,6 +104,7 @@ export class AutoAssignService {
 				{ status: 400 },
 			);
 		}
+		requireZeroBasedMode(this.db, budgetId);
 		const selected =
 			categoryIds === undefined ? undefined : new Set(categoryIds);
 		if (selected) verifyCategories(this.db, budgetId, selected);
@@ -208,6 +210,7 @@ export class AutoAssignService {
 		}
 		this.db.transaction(
 			(tx) => {
+				requireZeroBasedMode(tx, budgetId);
 				const ids = new Set(changes.map((change) => change.categoryId));
 				if (ids.size !== changes.length)
 					throw Response.json({ error: "Duplicate category" }, { status: 400 });
@@ -238,6 +241,23 @@ export class AutoAssignService {
 				}
 			},
 			{ behavior: "immediate" },
+		);
+	}
+}
+
+function requireZeroBasedMode(db: Pick<Db, "select">, budgetId: string): void {
+	const row = db
+		.select({ mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (!row) {
+		throw Response.json({ error: "Budget not found" }, { status: 404 });
+	}
+	if (row.mode !== "zero_based") {
+		throw Response.json(
+			{ error: "Auto-Assign is only available in Zero-Based Mode" },
+			{ status: 422 },
 		);
 	}
 }

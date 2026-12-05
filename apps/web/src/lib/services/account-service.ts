@@ -144,7 +144,7 @@ function createPaymentCategory(
 		.where(
 			and(
 				eq(categoryGroup.budgetId, budgetId),
-				sql`lower(${categoryGroup.name}) = lower(${paymentGroup})`,
+				eq(categoryGroup.kind, "cc_payment"),
 			),
 		)
 		.orderBy(categoryGroup.sortOrder, categoryGroup.id)
@@ -161,6 +161,7 @@ function createPaymentCategory(
 				...group,
 				budgetId,
 				name: paymentGroup,
+				kind: "cc_payment",
 				sortOrder: (last?.order ?? -1) + 1,
 			})
 			.run();
@@ -315,7 +316,7 @@ export class AccountService {
 			openingDate,
 		} = ledgerInput(createInput, draft);
 		return this.db.transaction((tx) => {
-			requireBudget(tx, budgetId);
+			const budgetRow = requireBudget(tx, budgetId);
 			const id = generateId();
 			const last = tx
 				.select({ order: max(financialAccount.sortOrder) })
@@ -332,7 +333,7 @@ export class AccountService {
 					sortOrder: (last?.order ?? -1) + 1,
 				})
 				.run();
-			if (type === "credit_card" && onBudget)
+			if (budgetRow.mode === "zero_based" && type === "credit_card" && onBudget)
 				createPaymentCategory(tx, budgetId, id, name);
 			if (openingBalance !== 0) {
 				postAccountBalance(tx, budgetId, {
@@ -355,6 +356,7 @@ export class AccountService {
 		return this.db.transaction(
 			(tx) => {
 				const current = requireAccount(tx, budgetId, accountId);
+				const budgetRow = requireBudget(tx, budgetId);
 				const { type = current.type, onBudget = current.onBudget } = input;
 				const classificationChanged =
 					type !== current.type || onBudget !== current.onBudget;
@@ -369,7 +371,11 @@ export class AccountService {
 					.run();
 				if (classificationChanged) {
 					const link = eq(category.linkedAccountId, accountId);
-					if (type === "credit_card" && onBudget) {
+					if (
+						budgetRow.mode === "zero_based" &&
+						type === "credit_card" &&
+						onBudget
+					) {
 						const linked = tx
 							.select({ id: category.id })
 							.from(category)
