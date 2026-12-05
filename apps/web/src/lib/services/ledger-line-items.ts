@@ -13,11 +13,28 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	isValidMonth,
 	lastDayOfMonth,
 	type Month,
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
+
+export function validateMonthRange(
+	startMonth: string,
+	endMonth: string,
+	createError: (status: 400, message: string) => Error,
+): void {
+	if (!isValidMonth(startMonth)) {
+		throw createError(400, "Invalid startMonth (expected YYYY-MM)");
+	}
+	if (!isValidMonth(endMonth)) {
+		throw createError(400, "Invalid endMonth (expected YYYY-MM)");
+	}
+	if (startMonth > endMonth) {
+		throw createError(400, "startMonth must be less than or equal to endMonth");
+	}
+}
 
 export interface EffectiveLedgerLineItem {
 	date: string;

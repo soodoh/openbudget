@@ -1,12 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import {
-	isValidReviewStatus,
-	isValidTagFilterMode,
-	type ReviewStatus,
-	type TagFilterMode,
-} from "@/lib/contracts/common";
+import type { ReviewStatus, TagFilterMode } from "@/lib/contracts/common";
 import type {
 	CreateTransactionInput,
 	TransactionListFilter,
@@ -26,33 +21,11 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		if (value === "false") return false;
 		throw new ServiceError(400, `${name} must be true or false`);
 	};
-	const rawReviewStatus = query.get("reviewStatus");
-	let reviewStatus: ReviewStatus | undefined;
-	if (rawReviewStatus !== null) {
-		if (!isValidReviewStatus(rawReviewStatus)) {
-			throw new ServiceError(
-				400,
-				"reviewStatus must be needs_review or reviewed",
-			);
-		}
-		reviewStatus = rawReviewStatus;
-	}
 	const rawTagIds = query
 		.getAll("tagIds")
 		.flatMap((entry) => entry.split(","))
 		.map((entry) => entry.trim())
 		.filter((entry) => entry.length > 0);
-	const rawTagFilterMode = query.get("tagFilterMode");
-	let tagFilterMode: TagFilterMode | undefined;
-	if (rawTagFilterMode !== null) {
-		if (!isValidTagFilterMode(rawTagFilterMode)) {
-			throw new ServiceError(
-				400,
-				"tagFilterMode must be one of: any, all, exclude",
-			);
-		}
-		tagFilterMode = rawTagFilterMode;
-	}
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
@@ -62,10 +35,14 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		endDate: query.get("endDate") ?? undefined,
 		cleared: bool("cleared"),
 		reconciled: bool("reconciled"),
-		reviewStatus,
+		reviewStatus: (query.get("reviewStatus") ?? undefined) as
+			| ReviewStatus
+			| undefined,
 		isHidden: bool("isHidden"),
 		tagIds: rawTagIds.length > 0 ? rawTagIds : undefined,
-		tagFilterMode,
+		tagFilterMode: (query.get("tagFilterMode") ?? undefined) as
+			| TagFilterMode
+			| undefined,
 		search: query.get("search") ?? undefined,
 		cursor: query.get("cursor") ?? undefined,
 		limit: limit === null ? undefined : Number(limit),

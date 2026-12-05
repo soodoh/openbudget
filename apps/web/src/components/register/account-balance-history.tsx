@@ -39,16 +39,13 @@ import {
 } from "@/lib/hooks/use-account-balance-snapshots";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
+import { getTodayDay } from "./register-constants";
 
 interface AccountBalanceHistoryProps {
 	budgetId: string;
 	account: AccountSummary;
 	currency: string;
 	readOnly: boolean;
-}
-
-function getTodayIso(): string {
-	return new Date().toISOString().slice(0, 10);
 }
 
 export function AccountBalanceHistory({
@@ -72,7 +69,7 @@ export function AccountBalanceHistory({
 	const [editingSnapshotId, setEditingSnapshotId] = useState<string | null>(
 		null,
 	);
-	const [dateInput, setDateInput] = useState(getTodayIso);
+	const [dateInput, setDateInput] = useState(getTodayDay);
 	const [balanceInput, setBalanceInput] = useState("");
 	const [formError, setFormError] = useState<string | null>(null);
 	const [rowError, setRowError] = useState<string | null>(null);
@@ -87,7 +84,7 @@ export function AccountBalanceHistory({
 
 	function openAddForm() {
 		setEditingSnapshotId(null);
-		setDateInput(getTodayIso());
+		setDateInput(getTodayDay());
 		setBalanceInput("");
 		setFormError(null);
 		setShowForm(true);
@@ -265,7 +262,9 @@ export function AccountBalanceHistory({
 									setDateInput(event.target.value);
 									setFormError(null);
 								}}
-								disabled={upsertSnapshot.isPending}
+								disabled={
+									upsertSnapshot.isPending || editingSnapshotId !== null
+								}
 								required
 							/>
 						</div>

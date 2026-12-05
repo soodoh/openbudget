@@ -29,25 +29,12 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
+	normalizeOptionalText,
 	PayeeService,
 	requireBudget,
+	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-
-function normalizeNotes(
-	notes: string | null | undefined,
-): string | null | undefined {
-	if (notes === undefined) return undefined;
-	if (notes === null) return null;
-	const trimmed = notes.trim();
-	return trimmed.length > 0 ? trimmed : null;
-}
-
-function requireWriteRole(actorRole: BudgetRole): void {
-	if (actorRole === "viewer") {
-		throw new ServiceError(403, "Forbidden");
-	}
-}
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
@@ -330,7 +317,7 @@ export class AccountService {
 	create(
 		budgetId: string,
 		draft: CreateAccountInput,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): AccountSummary {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createInput, draft);
@@ -340,7 +327,7 @@ export class AccountService {
 			throw new ServiceError(422, "Tracking accounts must be off-budget");
 		}
 		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
-		const notes = normalizeNotes(parsed.notes) ?? null;
+		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
 			const budgetRow = requireBudget(tx, budgetId);
 			const id = generateId();
@@ -378,11 +365,11 @@ export class AccountService {
 		budgetId: string,
 		accountId: string,
 		draft: UpdateAccountInput,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): AccountSummary {
 		requireWriteRole(actorRole);
 		const input = ledgerInput(updateInput, draft);
-		const normalizedNotes = normalizeNotes(input.notes);
+		const normalizedNotes = normalizeOptionalText(input.notes);
 		return this.db.transaction(
 			(tx) => {
 				const current = requireAccount(tx, budgetId, accountId);
@@ -461,7 +448,7 @@ export class AccountService {
 	delete(
 		budgetId: string,
 		accountId: string,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): void {
 		requireWriteRole(actorRole);
 		this.db.transaction((tx) => {

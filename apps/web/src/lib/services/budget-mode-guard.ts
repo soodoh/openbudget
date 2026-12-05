@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import type { BudgetMode } from "@/lib/contracts/common";
 import type * as schema from "../../db/schema";
 import { budget } from "../../db/schema";
 
@@ -8,7 +9,7 @@ type BudgetSelectDb = Pick<BunSQLiteDatabase<typeof schema>, "select">;
 function requireBudgetMode(
 	db: BudgetSelectDb,
 	budgetId: string,
-	expectedMode: "zero_based" | "forecast",
+	expectedMode: BudgetMode,
 	options: {
 		message: string;
 		createError?: (message: string, status: 404 | 422) => unknown;

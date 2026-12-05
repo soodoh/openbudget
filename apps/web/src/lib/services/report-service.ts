@@ -4,7 +4,6 @@ import type * as schema from "@/db/schema";
 import { financialAccount, transaction } from "@/db/schema";
 import {
 	type BudgetMode,
-	isValidMonth,
 	lastDayOfMonth,
 	type Month,
 	monthFromDay,
@@ -23,6 +22,7 @@ import {
 	type LedgerCategoryMeta,
 	loadBudgetLedgerContext,
 	loadOnBudgetVisibleNormalLineItems,
+	validateMonthRange,
 } from "./ledger-line-items";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -70,30 +70,16 @@ export class ReportService {
 		this.db = db;
 	}
 
-	private validateMonthRange(startMonth: string, endMonth: string): void {
-		if (!isValidMonth(startMonth)) {
-			throw new ReportServiceError(
-				400,
-				"Invalid startMonth (expected YYYY-MM)",
-			);
-		}
-		if (!isValidMonth(endMonth)) {
-			throw new ReportServiceError(400, "Invalid endMonth (expected YYYY-MM)");
-		}
-		if (startMonth > endMonth) {
-			throw new ReportServiceError(
-				400,
-				"startMonth must be less than or equal to endMonth",
-			);
-		}
-	}
-
 	getSpendingBreakdown(
 		budgetId: string,
 		startMonth: Month,
 		endMonth: Month,
 	): SpendingBreakdownReport {
-		this.validateMonthRange(startMonth, endMonth);
+		validateMonthRange(
+			startMonth,
+			endMonth,
+			(status, message) => new ReportServiceError(status, message),
+		);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const lines = loadOnBudgetVisibleNormalLineItems(
@@ -150,7 +136,11 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): IncomeExpenseReport {
-		this.validateMonthRange(startMonth, endMonth);
+		validateMonthRange(
+			startMonth,
+			endMonth,
+			(status, message) => new ReportServiceError(status, message),
+		);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const months = monthRange(startMonth, endMonth);
@@ -205,7 +195,11 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): NetWorthReport {
-		this.validateMonthRange(startMonth, endMonth);
+		validateMonthRange(
+			startMonth,
+			endMonth,
+			(status, message) => new ReportServiceError(status, message),
+		);
 
 		const months = monthRange(startMonth, endMonth);
 		const endDay = lastDayOfMonth(endMonth);

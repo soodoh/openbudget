@@ -11,10 +11,7 @@ import {
 	transactionTag,
 	user,
 } from "@/db/schema";
-import {
-	TagService,
-	type TagUsageCountProvider,
-} from "@/lib/services/tag-service";
+import { TagService } from "@/lib/services/tag-service";
 import { createTestDb } from "../test-utils";
 
 describe("TagService", () => {
@@ -189,80 +186,6 @@ describe("TagService", () => {
 		);
 	});
 
-	it("surfaces live usage counts via the usage-count provider seam on list, detail, and delete", () => {
-		const usageByTagId = new Map<
-			string,
-			{ transactions: number; splits: number; scheduledTransactions: number }
-		>();
-		const provider: TagUsageCountProvider = {
-			getUsageCounts: (_db, _budgetId, tagIds) => {
-				const map = new Map();
-				for (const id of tagIds) {
-					const entry = usageByTagId.get(id);
-					if (entry) {
-						map.set(id, {
-							...entry,
-							total:
-								entry.transactions + entry.splits + entry.scheduledTransactions,
-						});
-					}
-				}
-				return map;
-			},
-		};
-		const serviceWithUsage = new TagService(db, {
-			usageCountProvider: provider,
-		});
-
-		const tax = serviceWithUsage.create("budget", { name: "Tax" });
-		const unused = serviceWithUsage.create("budget", { name: "Unused" });
-		usageByTagId.set(tax.id, {
-			transactions: 3,
-			splits: 2,
-			scheduledTransactions: 1,
-		});
-
-		const listed = serviceWithUsage.list("budget");
-		expect(listed.find((t) => t.id === tax.id)).toMatchObject({
-			usageCount: 6,
-			usage: {
-				transactions: 3,
-				splits: 2,
-				scheduledTransactions: 1,
-				total: 6,
-			},
-		});
-		expect(listed.find((t) => t.id === unused.id)).toMatchObject({
-			usageCount: 0,
-			usage: {
-				transactions: 0,
-				splits: 0,
-				scheduledTransactions: 0,
-				total: 0,
-			},
-		});
-		expect(serviceWithUsage.getById("budget", tax.id).usageCount).toBe(6);
-
-		const deleted = serviceWithUsage.delete("budget", tax.id);
-		expect(deleted).toEqual({
-			deletedTagId: tax.id,
-			removedUsageCount: 6,
-		});
-		expect(
-			db
-				.select()
-				.from(tag)
-				.all()
-				.map((row) => row.id),
-		).toEqual([unused.id]);
-		expect(() => serviceWithUsage.delete("budget", tax.id)).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
-		expect(() => serviceWithUsage.delete("other", unused.id)).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
-	});
-
 	it("enforces Owner/Editor write access and blocks Viewer mutations with 403", () => {
 		const ownerTag = service.create(
 			"budget",
@@ -301,12 +224,13 @@ describe("TagService", () => {
 		expect(service.list("budget").map((t) => t.id)).toEqual([editorTag.id]);
 	});
 
-	it("computes live usage counts across transactions, splits, and scheduled transactions by default and cascades removal on delete", () => {
+	it("computes live usage counts across transactions, splits, and scheduled transactions on list, detail, and delete and cascades removal", () => {
 		const tax = service.create("budget", { name: "Tax", color: "purple" });
 		const business = service.create("budget", {
 			name: "Business",
 			color: "teal",
 		});
+		const unused = service.create("budget", { name: "Unused" });
 
 		db.insert(financialAccount)
 			.values({
@@ -384,12 +308,44 @@ describe("TagService", () => {
 				total: 2,
 			},
 		});
+		expect(listed.find((t) => t.id === unused.id)).toMatchObject({
+			usageCount: 0,
+			usage: {
+				transactions: 0,
+				splits: 0,
+				scheduledTransactions: 0,
+				total: 0,
+			},
+		});
+		expect(service.getById("budget", tax.id)).toMatchObject({
+			usageCount: 4,
+			usage: {
+				transactions: 2,
+				splits: 1,
+				scheduledTransactions: 1,
+				total: 4,
+			},
+		});
 
 		const deleted = service.delete("budget", tax.id, "owner");
 		expect(deleted).toEqual({
 			deletedTagId: tax.id,
 			removedUsageCount: 4,
 		});
+
+		expect(
+			db
+				.select()
+				.from(tag)
+				.all()
+				.map((row) => row.id),
+		).toEqual([business.id, unused.id]);
+		expect(() => service.delete("budget", tax.id)).toThrow(
+			expect.objectContaining({ status: 404 }),
+		);
+		expect(() => service.delete("other", unused.id)).toThrow(
+			expect.objectContaining({ status: 404 }),
+		);
 
 		expect(db.select().from(transactionTag).all()).toEqual([
 			{ transactionId: "tx-1", tagId: business.id },

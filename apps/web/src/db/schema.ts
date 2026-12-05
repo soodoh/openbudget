@@ -10,6 +10,10 @@ import {
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	BUDGET_MODES,
+	CATEGORY_GROUP_KINDS,
+	REVIEW_STATUSES,
+	TAG_COLORS,
 } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
@@ -22,9 +26,7 @@ export const budget = sqliteTable("budget", {
 	id: text("id").primaryKey(),
 	name: text("name").notNull(),
 	currency: text("currency").notNull().default("USD"),
-	mode: text("mode", { enum: ["zero_based", "forecast"] })
-		.notNull()
-		.default("zero_based"),
+	mode: text("mode", { enum: BUDGET_MODES }).notNull().default("zero_based"),
 	timezone: text("timezone").notNull().default("UTC"),
 	createdBy: text("created_by")
 		.notNull()
@@ -79,7 +81,7 @@ export const categoryGroup = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		kind: text("kind", { enum: ["expense", "income", "cc_payment"] })
+		kind: text("kind", { enum: CATEGORY_GROUP_KINDS })
 			.notNull()
 			.default("expense"),
 		sortOrder: integer("sort_order").notNull().default(0),
@@ -237,7 +239,7 @@ export const tag = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		color: text("color").notNull().default("slate"),
+		color: text("color", { enum: TAG_COLORS }).notNull().default("slate"),
 		isArchived: integer("is_archived", { mode: "boolean" })
 			.notNull()
 			.default(false),
@@ -279,7 +281,7 @@ export const transaction = sqliteTable(
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
 		reviewStatus: text("review_status", {
-			enum: ["needs_review", "reviewed"],
+			enum: REVIEW_STATUSES,
 		})
 			.notNull()
 			.default("reviewed"),

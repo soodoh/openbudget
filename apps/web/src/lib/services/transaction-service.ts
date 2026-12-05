@@ -1,6 +1,5 @@
 import {
 	and,
-	asc,
 	desc,
 	eq,
 	getTableColumns,
@@ -18,7 +17,6 @@ import {
 	category,
 	financialAccount,
 	payee,
-	tag,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
@@ -38,12 +36,14 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
+	normalizeOptionalText,
 	PayeeService,
 	requireBudget,
 	requireCategories,
+	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { requireTags, toTagReference } from "./tag-service";
+import { loadTagsByOwnerId, requireTags } from "./tag-service";
 
 const id = z.string().min(1);
 const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
@@ -132,12 +132,6 @@ const bulkInput = z.discriminatedUnion("action", [
 const cursorInput = z.tuple([day, z.number().int(), id]);
 const immediate = { behavior: "immediate" } as const;
 
-function requireTransactionWriteRole(actorRole: BudgetRole): void {
-	if (actorRole === "viewer") {
-		throw new ServiceError(403, "Forbidden");
-	}
-}
-
 function decodeCursor(cursor: string) {
 	try {
 		return cursorInput.parse(
@@ -216,62 +210,6 @@ const {
 	...splitColumns
 } = getTableColumns(transactionSplit);
 
-function splitTagsBySplitId(
-	db: DbExecutor,
-	splitIds: string[],
-): Map<string, Ledger.TagReference[]> {
-	const map = new Map<string, Ledger.TagReference[]>();
-	if (!splitIds.length) return map;
-	const rows = db
-		.select({
-			splitId: transactionSplitTag.splitId,
-			id: tag.id,
-			name: tag.name,
-			color: tag.color,
-			isArchived: tag.isArchived,
-		})
-		.from(transactionSplitTag)
-		.innerJoin(tag, eq(tag.id, transactionSplitTag.tagId))
-		.where(inArray(transactionSplitTag.splitId, splitIds))
-		.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
-		.all();
-	for (const row of rows) {
-		const ref = toTagReference(row);
-		const existing = map.get(row.splitId);
-		if (existing) existing.push(ref);
-		else map.set(row.splitId, [ref]);
-	}
-	return map;
-}
-
-function transactionTagsByEntryId(
-	db: DbExecutor,
-	transactionIds: string[],
-): Map<string, Ledger.TagReference[]> {
-	const map = new Map<string, Ledger.TagReference[]>();
-	if (!transactionIds.length) return map;
-	const rows = db
-		.select({
-			transactionId: transactionTag.transactionId,
-			id: tag.id,
-			name: tag.name,
-			color: tag.color,
-			isArchived: tag.isArchived,
-		})
-		.from(transactionTag)
-		.innerJoin(tag, eq(tag.id, transactionTag.tagId))
-		.where(inArray(transactionTag.transactionId, transactionIds))
-		.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
-		.all();
-	for (const row of rows) {
-		const ref = toTagReference(row);
-		const existing = map.get(row.transactionId);
-		if (existing) existing.push(ref);
-		else map.set(row.transactionId, [ref]);
-	}
-	return map;
-}
-
 function splitRows(
 	db: DbExecutor,
 	ids: string[],
@@ -284,8 +222,9 @@ function splitRows(
 		.where(inArray(transactionSplit.transactionId, ids))
 		.orderBy(transactionSplit.createdAt, transactionSplit.id)
 		.all();
-	const tagsBySplit = splitTagsBySplitId(
+	const tagsBySplit = loadTagsByOwnerId(
 		db,
+		"split",
 		rows.map((row) => row.id),
 	);
 	return rows.map((row) => ({
@@ -307,7 +246,7 @@ function splitsByEntry(db: DbExecutor, ids: string[]) {
 function toDtos(db: DbExecutor, rows: Entry[]): Ledger.TransactionDto[] {
 	const ids = rows.map((row) => row.id);
 	const splitMap = splitsByEntry(db, ids);
-	const tagMap = transactionTagsByEntryId(db, ids);
+	const tagMap = loadTagsByOwnerId(db, "transaction", ids);
 	return rows.map(({ createdAt: _created, updatedAt: _updated, ...row }) => ({
 		...row,
 		tags: tagMap.get(row.id) ?? [],
@@ -344,15 +283,6 @@ function validateSplits(
 	const sum = splits.reduce((total, split) => total + BigInt(split.amount), 0n);
 	if (sum !== BigInt(amount))
 		throw new ServiceError(400, "Split amounts must equal amount");
-}
-
-function normalizeReviewNote(
-	value: string | null | undefined,
-): string | null | undefined {
-	if (value === undefined) return undefined;
-	if (value === null) return null;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : null;
 }
 
 function requireReviewer(
@@ -470,7 +400,7 @@ function saveEntry(
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
 	}
 
-	const normalizedReviewNote = normalizeReviewNote(input.reviewNote);
+	const normalizedReviewNote = normalizeOptionalText(input.reviewNote);
 	const isProtectedEntry = Boolean(current && current.entryKind !== "normal");
 	if (isProtectedEntry) {
 		if (input.reviewStatus === "needs_review") {
@@ -814,7 +744,7 @@ export class TransactionService {
 		draft: Ledger.CreateTransactionInput,
 		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
-		requireTransactionWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		const input = ledgerInput(createInput, draft);
 		return this.db.transaction((db) => {
 			const entryId = saveEntry(db, budgetId, input);
@@ -828,7 +758,7 @@ export class TransactionService {
 		draft: Ledger.UpdateTransactionInput,
 		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
-		requireTransactionWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		if (
 			draft !== null &&
 			typeof draft === "object" &&
@@ -871,7 +801,7 @@ export class TransactionService {
 		draft: Ledger.BulkTransactionInput,
 		actorRole: BudgetRole = "editor",
 	) {
-		requireTransactionWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		const input = ledgerInput(bulkInput, draft);
 		const ids = [...new Set(input.transactionIds)];
 		return this.db.transaction((db) => {
@@ -951,7 +881,7 @@ export class TransactionService {
 					if (input.reviewStatus === "reviewed") {
 						change = { reviewStatus: "reviewed", reviewNote: null };
 					} else {
-						const normalizedNote = normalizeReviewNote(input.reviewNote);
+						const normalizedNote = normalizeOptionalText(input.reviewNote);
 						change =
 							normalizedNote !== undefined
 								? {
@@ -961,7 +891,8 @@ export class TransactionService {
 								: { reviewStatus: "needs_review" };
 					}
 				} else if (input.action === "set_review_note") {
-					const normalizedNote = normalizeReviewNote(input.reviewNote) ?? null;
+					const normalizedNote =
+						normalizeOptionalText(input.reviewNote) ?? null;
 					if (
 						normalizedNote !== null &&
 						rows.some((row) => row.entryKind !== "normal")

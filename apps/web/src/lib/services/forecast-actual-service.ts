@@ -1,9 +1,4 @@
-import {
-	isValidMonth,
-	type Month,
-	monthFromDay,
-	monthRange,
-} from "@/lib/contracts/common";
+import { type Month, monthFromDay, monthRange } from "@/lib/contracts/common";
 import type {
 	ForecastActualsQueryResult,
 	ForecastCategoryActual,
@@ -14,6 +9,7 @@ import {
 	type LedgerQueryDb,
 	loadBudgetLedgerContext,
 	loadOnBudgetVisibleNormalLineItems,
+	validateMonthRange,
 } from "./ledger-line-items";
 
 export class ForecastActualServiceError extends Error {
@@ -36,33 +32,16 @@ export class ForecastActualServiceError extends Error {
 export class ForecastActualService {
 	constructor(private readonly db: LedgerQueryDb) {}
 
-	private validateMonthRange(startMonth: string, endMonth: string): void {
-		if (!isValidMonth(startMonth)) {
-			throw new ForecastActualServiceError(
-				400,
-				"Invalid startMonth (expected YYYY-MM)",
-			);
-		}
-		if (!isValidMonth(endMonth)) {
-			throw new ForecastActualServiceError(
-				400,
-				"Invalid endMonth (expected YYYY-MM)",
-			);
-		}
-		if (startMonth > endMonth) {
-			throw new ForecastActualServiceError(
-				400,
-				"startMonth must be less than or equal to endMonth",
-			);
-		}
-	}
-
 	getMonthlyActuals(
 		budgetId: string,
 		startMonth: Month,
 		endMonth: Month,
 	): ForecastActualsQueryResult {
-		this.validateMonthRange(startMonth, endMonth);
+		validateMonthRange(
+			startMonth,
+			endMonth,
+			(status, message) => new ForecastActualServiceError(status, message),
+		);
 		requireForecastMode(this.db, budgetId, {
 			message: "Forecast Actual queries are only available in Forecast Mode",
 			createError: (message, status) =>

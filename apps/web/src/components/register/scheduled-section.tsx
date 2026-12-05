@@ -71,6 +71,7 @@ interface ScheduledSectionProps {
 	tags?: TagSummary[];
 	currency: string;
 	accountId?: string;
+	readOnly?: boolean;
 }
 
 export function ScheduledSection({
@@ -80,6 +81,7 @@ export function ScheduledSection({
 	tags = [],
 	currency,
 	accountId,
+	readOnly = false,
 }: ScheduledSectionProps) {
 	const [open, setOpen] = useState(false);
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -101,9 +103,11 @@ export function ScheduledSection({
 		[accounts],
 	);
 	const scopedAccount = accountId ? accountById.get(accountId) : undefined;
-	const canAddSchedule = accountId
-		? Boolean(scopedAccount && !scopedAccount.closed)
-		: openAccounts.length > 0;
+	const canAddSchedule =
+		!readOnly &&
+		(accountId
+			? Boolean(scopedAccount && !scopedAccount.closed)
+			: openAccounts.length > 0);
 
 	const schedules = useMemo(
 		() =>
@@ -114,17 +118,19 @@ export function ScheduledSection({
 	);
 
 	function openCreateDialog() {
-		if (!canAddSchedule) return;
+		if (readOnly || !canAddSchedule) return;
 		setEditingSchedule(null);
 		setDialogOpen(true);
 	}
 
 	function openEditDialog(schedule: ScheduledTransactionDto) {
+		if (readOnly) return;
 		setEditingSchedule(schedule);
 		setDialogOpen(true);
 	}
 
 	function handleEnterNow(scheduleId: string) {
+		if (readOnly) return;
 		setActionError(null);
 		postOccurrence.mutate(scheduleId, {
 			onError: (err) =>
@@ -137,6 +143,7 @@ export function ScheduledSection({
 	}
 
 	function handleSkip(scheduleId: string) {
+		if (readOnly) return;
 		setActionError(null);
 		skipOccurrence.mutate(scheduleId, {
 			onError: (err) =>
@@ -149,6 +156,7 @@ export function ScheduledSection({
 	}
 
 	function handleDelete(scheduleId: string) {
+		if (readOnly) return;
 		setActionError(null);
 		deleteSchedule.mutate(scheduleId, {
 			onError: (err) =>
@@ -191,16 +199,18 @@ export function ScheduledSection({
 						<span>Scheduled Transactions ({schedules.length})</span>
 					</CollapsibleTrigger>
 
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						disabled={!canAddSchedule}
-						onClick={openCreateDialog}
-					>
-						<Plus className="size-3.5" />
-						Add Scheduled
-					</Button>
+					{!readOnly && (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							disabled={!canAddSchedule}
+							onClick={openCreateDialog}
+						>
+							<Plus className="size-3.5" />
+							Add Scheduled
+						</Button>
+					)}
 				</div>
 
 				<CollapsibleContent>
@@ -269,51 +279,55 @@ export function ScheduledSection({
 													{formatCurrency(item.amount, currency)}
 												</span>
 
-												<Button
-													type="button"
-													variant="outline"
-													size="xs"
-													disabled={isBusy || itemAccountClosed}
-													title={
-														itemAccountClosed
-															? "Cannot enter occurrence for a closed account"
-															: undefined
-													}
-													onClick={() => handleEnterNow(item.id)}
-												>
-													<Play className="size-3" />
-													Enter Now
-												</Button>
-												<Button
-													type="button"
-													variant="ghost"
-													size="xs"
-													disabled={isBusy}
-													onClick={() => handleSkip(item.id)}
-												>
-													<FastForward className="size-3" />
-													Skip
-												</Button>
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-xs"
-													aria-label={`Edit scheduled ${item.payeeName ?? item.id}`}
-													disabled={isBusy}
-													onClick={() => openEditDialog(item)}
-												>
-													<Pencil className="size-3" />
-												</Button>
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-xs"
-													aria-label={`Delete scheduled ${item.payeeName ?? item.id}`}
-													disabled={isBusy}
-													onClick={() => handleDelete(item.id)}
-												>
-													<Trash2 className="size-3 text-destructive" />
-												</Button>
+												{!readOnly && (
+													<>
+														<Button
+															type="button"
+															variant="outline"
+															size="xs"
+															disabled={isBusy || itemAccountClosed}
+															title={
+																itemAccountClosed
+																	? "Cannot enter occurrence for a closed account"
+																	: undefined
+															}
+															onClick={() => handleEnterNow(item.id)}
+														>
+															<Play className="size-3" />
+															Enter Now
+														</Button>
+														<Button
+															type="button"
+															variant="ghost"
+															size="xs"
+															disabled={isBusy}
+															onClick={() => handleSkip(item.id)}
+														>
+															<FastForward className="size-3" />
+															Skip
+														</Button>
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-xs"
+															aria-label={`Edit scheduled ${item.payeeName ?? item.id}`}
+															disabled={isBusy}
+															onClick={() => openEditDialog(item)}
+														>
+															<Pencil className="size-3" />
+														</Button>
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-xs"
+															aria-label={`Delete scheduled ${item.payeeName ?? item.id}`}
+															disabled={isBusy}
+															onClick={() => handleDelete(item.id)}
+														>
+															<Trash2 className="size-3 text-destructive" />
+														</Button>
+													</>
+												)}
 											</div>
 										</div>
 									);
@@ -324,17 +338,19 @@ export function ScheduledSection({
 				</CollapsibleContent>
 			</Collapsible>
 
-			<ScheduledFormDialog
-				budgetId={budgetId}
-				accounts={accounts}
-				groups={groups}
-				tags={tags}
-				currency={currency}
-				defaultAccountId={accountId}
-				schedule={editingSchedule}
-				open={dialogOpen}
-				onOpenChange={setDialogOpen}
-			/>
+			{!readOnly && (
+				<ScheduledFormDialog
+					budgetId={budgetId}
+					accounts={accounts}
+					groups={groups}
+					tags={tags}
+					currency={currency}
+					defaultAccountId={accountId}
+					schedule={editingSchedule}
+					open={dialogOpen}
+					onOpenChange={setDialogOpen}
+				/>
+			)}
 		</div>
 	);
 }

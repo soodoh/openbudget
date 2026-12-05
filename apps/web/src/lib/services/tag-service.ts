@@ -24,6 +24,7 @@ import {
 	type DbExecutor,
 	ledgerInput,
 	requireBudget,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
 
@@ -34,108 +35,97 @@ export const EMPTY_TAG_USAGE: TagUsageCounts = {
 	total: 0,
 };
 
-/**
- * Extension seam for custom or live tag usage counting across attachment tables
- * (`transaction_tag`, `transaction_split_tag`, `scheduled_transaction_tag`).
- */
-export interface TagUsageCountProvider {
-	getUsageCounts(
-		db: DbExecutor,
-		budgetId: string,
-		tagIds: readonly string[],
-	): Map<string, TagUsageCounts>;
-}
+const TAG_ORDER_BY = [
+	asc(tag.sortOrder),
+	asc(sql`lower(${tag.name})`),
+	asc(tag.id),
+] as const;
 
-export const ledgerTagUsageCountProvider: TagUsageCountProvider = {
-	getUsageCounts(db, budgetId, tagIds) {
-		const distinct = [...new Set(tagIds)];
-		const counts = new Map<string, TagUsageCounts>();
-		if (distinct.length === 0) return counts;
+function getTagUsageCounts(
+	db: DbExecutor,
+	budgetId: string,
+	tagIds: readonly string[],
+): Map<string, TagUsageCounts> {
+	const distinct = [...new Set(tagIds)];
+	const counts = new Map<string, TagUsageCounts>();
+	if (distinct.length === 0) return counts;
 
-		const getEntry = (tagId: string): TagUsageCounts => {
-			let entry = counts.get(tagId);
-			if (!entry) {
-				entry = {
-					transactions: 0,
-					splits: 0,
-					scheduledTransactions: 0,
-					total: 0,
-				};
-				counts.set(tagId, entry);
-			}
-			return entry;
-		};
-
-		const txRows = db
-			.select({
-				tagId: transactionTag.tagId,
-				count: sql<number>`count(*)`,
-			})
-			.from(transactionTag)
-			.innerJoin(tag, eq(tag.id, transactionTag.tagId))
-			.where(
-				and(
-					eq(tag.budgetId, budgetId),
-					inArray(transactionTag.tagId, distinct),
-				),
-			)
-			.groupBy(transactionTag.tagId)
-			.all();
-		for (const row of txRows) {
-			const entry = getEntry(row.tagId);
-			entry.transactions = Number(row.count);
+	const getEntry = (tagId: string): TagUsageCounts => {
+		let entry = counts.get(tagId);
+		if (!entry) {
+			entry = {
+				transactions: 0,
+				splits: 0,
+				scheduledTransactions: 0,
+				total: 0,
+			};
+			counts.set(tagId, entry);
 		}
+		return entry;
+	};
 
-		const splitRows = db
-			.select({
-				tagId: transactionSplitTag.tagId,
-				count: sql<number>`count(*)`,
-			})
-			.from(transactionSplitTag)
-			.innerJoin(tag, eq(tag.id, transactionSplitTag.tagId))
-			.where(
-				and(
-					eq(tag.budgetId, budgetId),
-					inArray(transactionSplitTag.tagId, distinct),
-				),
-			)
-			.groupBy(transactionSplitTag.tagId)
-			.all();
-		for (const row of splitRows) {
-			const entry = getEntry(row.tagId);
-			entry.splits = Number(row.count);
-		}
+	const txRows = db
+		.select({
+			tagId: transactionTag.tagId,
+			count: sql<number>`count(*)`,
+		})
+		.from(transactionTag)
+		.innerJoin(tag, eq(tag.id, transactionTag.tagId))
+		.where(
+			and(eq(tag.budgetId, budgetId), inArray(transactionTag.tagId, distinct)),
+		)
+		.groupBy(transactionTag.tagId)
+		.all();
+	for (const row of txRows) {
+		const entry = getEntry(row.tagId);
+		entry.transactions = Number(row.count);
+	}
 
-		const scheduleRows = db
-			.select({
-				tagId: scheduledTransactionTag.tagId,
-				count: sql<number>`count(*)`,
-			})
-			.from(scheduledTransactionTag)
-			.innerJoin(tag, eq(tag.id, scheduledTransactionTag.tagId))
-			.where(
-				and(
-					eq(tag.budgetId, budgetId),
-					inArray(scheduledTransactionTag.tagId, distinct),
-				),
-			)
-			.groupBy(scheduledTransactionTag.tagId)
-			.all();
-		for (const row of scheduleRows) {
-			const entry = getEntry(row.tagId);
-			entry.scheduledTransactions = Number(row.count);
-		}
+	const splitRows = db
+		.select({
+			tagId: transactionSplitTag.tagId,
+			count: sql<number>`count(*)`,
+		})
+		.from(transactionSplitTag)
+		.innerJoin(tag, eq(tag.id, transactionSplitTag.tagId))
+		.where(
+			and(
+				eq(tag.budgetId, budgetId),
+				inArray(transactionSplitTag.tagId, distinct),
+			),
+		)
+		.groupBy(transactionSplitTag.tagId)
+		.all();
+	for (const row of splitRows) {
+		const entry = getEntry(row.tagId);
+		entry.splits = Number(row.count);
+	}
 
-		for (const entry of counts.values()) {
-			entry.total =
-				entry.transactions + entry.splits + entry.scheduledTransactions;
-		}
-		return counts;
-	},
-};
+	const scheduleRows = db
+		.select({
+			tagId: scheduledTransactionTag.tagId,
+			count: sql<number>`count(*)`,
+		})
+		.from(scheduledTransactionTag)
+		.innerJoin(tag, eq(tag.id, scheduledTransactionTag.tagId))
+		.where(
+			and(
+				eq(tag.budgetId, budgetId),
+				inArray(scheduledTransactionTag.tagId, distinct),
+			),
+		)
+		.groupBy(scheduledTransactionTag.tagId)
+		.all();
+	for (const row of scheduleRows) {
+		const entry = getEntry(row.tagId);
+		entry.scheduledTransactions = Number(row.count);
+	}
 
-export interface TagServiceOptions {
-	usageCountProvider?: TagUsageCountProvider;
+	for (const entry of counts.values()) {
+		entry.total =
+			entry.transactions + entry.splits + entry.scheduledTransactions;
+	}
+	return counts;
 }
 
 export function normalizeTagColor(color: string): TagColor {
@@ -154,6 +144,56 @@ export function toTagReference(row: {
 		color: normalizeTagColor(row.color),
 		isArchived: row.isArchived,
 	};
+}
+
+const TAG_ATTACHMENT_TABLES = {
+	transaction: {
+		table: transactionTag,
+		ownerId: transactionTag.transactionId,
+		tagId: transactionTag.tagId,
+	},
+	split: {
+		table: transactionSplitTag,
+		ownerId: transactionSplitTag.splitId,
+		tagId: transactionSplitTag.tagId,
+	},
+	scheduledTransaction: {
+		table: scheduledTransactionTag,
+		ownerId: scheduledTransactionTag.scheduledTransactionId,
+		tagId: scheduledTransactionTag.tagId,
+	},
+} as const;
+
+export type TagAttachmentTarget = keyof typeof TAG_ATTACHMENT_TABLES;
+
+export function loadTagsByOwnerId(
+	db: DbExecutor,
+	target: TagAttachmentTarget,
+	ownerIds: readonly string[],
+): Map<string, TagReference[]> {
+	const map = new Map<string, TagReference[]>();
+	if (ownerIds.length === 0) return map;
+	const { table, ownerId, tagId } = TAG_ATTACHMENT_TABLES[target];
+	const rows = db
+		.select({
+			ownerId: sql<string>`${ownerId}`,
+			id: tag.id,
+			name: tag.name,
+			color: tag.color,
+			isArchived: tag.isArchived,
+		})
+		.from(table)
+		.innerJoin(tag, eq(tag.id, tagId))
+		.where(inArray(ownerId, [...ownerIds]))
+		.orderBy(...TAG_ORDER_BY)
+		.all();
+	for (const row of rows) {
+		const ref = toTagReference(row);
+		const existing = map.get(row.ownerId);
+		if (existing) existing.push(ref);
+		else map.set(row.ownerId, [ref]);
+	}
+	return map;
 }
 
 export function requireTags(
@@ -197,12 +237,6 @@ function foldTagName(name: string): string {
 	return name.trim().toLocaleLowerCase();
 }
 
-function requireTagWriteRole(actorRole: BudgetRole): void {
-	if (actorRole === "viewer") {
-		throw new ServiceError(403, "Forbidden");
-	}
-}
-
 function applyRequestedOrder(
 	orderedIds: string[],
 	existingIds: string[],
@@ -220,15 +254,7 @@ function applyRequestedOrder(
 }
 
 export class TagService {
-	private readonly usageCountProvider: TagUsageCountProvider;
-
-	constructor(
-		private readonly db: DbExecutor,
-		options?: TagServiceOptions,
-	) {
-		this.usageCountProvider =
-			options?.usageCountProvider ?? ledgerTagUsageCountProvider;
-	}
+	constructor(private readonly db: DbExecutor) {}
 
 	list(
 		budgetId: string,
@@ -244,7 +270,7 @@ export class TagService {
 					? eq(tag.budgetId, budgetId)
 					: and(eq(tag.budgetId, budgetId), eq(tag.isArchived, false)),
 			)
-			.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
+			.orderBy(...TAG_ORDER_BY)
 			.all();
 		return this.hydrateUsage(this.db, budgetId, rows);
 	}
@@ -266,7 +292,7 @@ export class TagService {
 		draft: CreateTagInput,
 		actorRole: BudgetRole = "editor",
 	): TagSummary {
-		requireTagWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		const input = ledgerInput(createTagSchema, draft);
 		return this.db.transaction(
 			(tx) => {
@@ -301,7 +327,7 @@ export class TagService {
 		draft: UpdateTagInput,
 		actorRole: BudgetRole = "editor",
 	): TagSummary {
-		requireTagWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		const input = ledgerInput(updateTagSchema, draft);
 		return this.db.transaction(
 			(tx) => {
@@ -346,7 +372,7 @@ export class TagService {
 		orderedIds: string[],
 		actorRole: BudgetRole = "editor",
 	): TagSummary[] {
-		requireTagWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		const input = ledgerInput(reorderTagsSchema, { orderedIds });
 		return this.db.transaction(
 			(tx) => {
@@ -372,11 +398,7 @@ export class TagService {
 					.select()
 					.from(tag)
 					.where(eq(tag.budgetId, budgetId))
-					.orderBy(
-						asc(tag.sortOrder),
-						asc(sql`lower(${tag.name})`),
-						asc(tag.id),
-					)
+					.orderBy(...TAG_ORDER_BY)
 					.all();
 				return this.hydrateUsage(tx, budgetId, updated);
 			},
@@ -389,7 +411,7 @@ export class TagService {
 		tagId: string,
 		actorRole: BudgetRole = "editor",
 	): { deletedTagId: string; removedUsageCount: number } {
-		requireTagWriteRole(actorRole);
+		requireWriteRole(actorRole);
 		return this.db.transaction(
 			(tx) => {
 				const existing = tx
@@ -401,9 +423,8 @@ export class TagService {
 					throw new ServiceError(404, "Tag not found");
 				}
 				const usage =
-					this.usageCountProvider
-						.getUsageCounts(tx, budgetId, [tagId])
-						.get(tagId) ?? EMPTY_TAG_USAGE;
+					getTagUsageCounts(tx, budgetId, [tagId]).get(tagId) ??
+					EMPTY_TAG_USAGE;
 				tx.delete(tag).where(this.scope(budgetId, tagId)).run();
 				return {
 					deletedTagId: tagId,
@@ -440,7 +461,7 @@ export class TagService {
 		rows: Array<typeof tag.$inferSelect>,
 	): TagSummary[] {
 		if (rows.length === 0) return [];
-		const usageMap = this.usageCountProvider.getUsageCounts(
+		const usageMap = getTagUsageCounts(
 			db,
 			budgetId,
 			rows.map((row) => row.id),

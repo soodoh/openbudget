@@ -3,6 +3,7 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import type * as schema from "@/db/schema";
 import { budget, category, categoryGroup, payee } from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
 import type {
 	PayeeSummary,
 	UpdateTransactionInput,
@@ -32,6 +33,24 @@ export function ledgerInput<T>(schema: z.ZodType<T>, value: unknown): T {
 		400,
 		`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`,
 	);
+}
+
+export function requireWriteRole(
+	actorRole: BudgetRole = "editor",
+	message = "Forbidden",
+): void {
+	if (actorRole === "viewer") {
+		throw new ServiceError(403, message);
+	}
+}
+
+export function normalizeOptionalText(
+	value: string | null | undefined,
+): string | null | undefined {
+	if (value === undefined) return undefined;
+	if (value === null) return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
 }
 
 export function requireBudget(db: DbExecutor, budgetId: string) {

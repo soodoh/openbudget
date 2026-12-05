@@ -1500,6 +1500,14 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 
 		const tabs = page.getByTestId("tracking-account-tabs");
 		await expect.element(tabs).toBeVisible();
+		const transactionsTab = tabs.getByRole("tab", { name: "Transactions" });
+		const controlledPanelId = transactionsTab
+			.element()
+			.getAttribute("aria-controls");
+		expect(controlledPanelId).toBeTruthy();
+		expect(
+			controlledPanelId ? document.getElementById(controlledPanelId) : null,
+		).not.toBeNull();
 		await tabs.getByRole("tab", { name: "Balance History" }).click();
 
 		await expect
@@ -1531,6 +1539,77 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 
 		await expect
 			.element(page.getByTestId("tracking-account-tabs"))
+			.not.toBeInTheDocument();
+	});
+
+	it("renders Scheduled Transactions strictly read-only for Viewer", async () => {
+		const mockSchedules: ScheduledTransactionDto[] = [
+			{
+				id: "sched-rent",
+				accountId: "acc-checking",
+				accountName: "Main Checking",
+				frequency: "monthly",
+				intervalDays: null,
+				nextDate: "2026-04-01",
+				endDate: null,
+				amount: -150000,
+				payeeId: "p-landlord",
+				payeeName: "Landlord",
+				categoryId: "cat-util",
+				categoryName: "Utilities",
+				memo: "Monthly rent",
+				tags: [
+					{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false },
+				],
+			},
+		];
+		useBudgetsMock.mockReturnValue({
+			data: [
+				{
+					id: "budget-1",
+					name: "Household",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "UTC",
+					role: "viewer",
+				},
+			],
+		});
+		useScheduledMock.mockReturnValue({ data: mockSchedules });
+
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+
+		const scheduledSection = page.getByTestId("scheduled-transactions-section");
+		await expect.element(scheduledSection).toBeVisible();
+		await expect
+			.element(scheduledSection.getByRole("button", { name: "Add Scheduled" }))
+			.not.toBeInTheDocument();
+
+		await scheduledSection
+			.getByRole("button", { name: /Scheduled Transactions \(1\)/ })
+			.click();
+
+		const row = scheduledSection.getByTestId("scheduled-row-sched-rent");
+		await expect.element(row).toBeVisible();
+		await expect.element(row).toMatchTextContent("Landlord");
+		await expect.element(row).toMatchTextContent("Tax");
+		await expect.element(row).toMatchTextContent("-$1,500.00");
+
+		await expect
+			.element(row.getByRole("button", { name: "Enter Now" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(row.getByRole("button", { name: "Skip" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(row.getByRole("button", { name: "Edit scheduled Landlord" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(row.getByRole("button", { name: "Delete scheduled Landlord" }))
 			.not.toBeInTheDocument();
 	});
 });

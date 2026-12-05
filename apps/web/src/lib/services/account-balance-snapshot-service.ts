@@ -29,14 +29,9 @@ import {
 import {
 	type LedgerDb,
 	ledgerInput,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
-
-function requireWriteRole(actorRole: BudgetRole): void {
-	if (actorRole === "viewer") {
-		throw new ServiceError(403, "Forbidden");
-	}
-}
 
 const upsertSnapshotSchema = z.object({
 	date: z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date"),
@@ -89,7 +84,7 @@ export class AccountBalanceSnapshotService {
 		budgetId: string,
 		accountId: string,
 		draft: UpsertAccountBalanceSnapshotInput,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): AccountBalanceSnapshotDto {
 		requireWriteRole(actorRole);
 		const input = ledgerInput(upsertSnapshotSchema, draft);
@@ -128,7 +123,7 @@ export class AccountBalanceSnapshotService {
 		budgetId: string,
 		accountId: string,
 		snapshotId: string,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): void {
 		requireWriteRole(actorRole);
 		this.db.transaction(
@@ -156,7 +151,7 @@ export class AccountBalanceSnapshotService {
 		budgetId: string,
 		accountId: string,
 		draft: ImportAccountBalanceSnapshotsCsvInput,
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole = "editor",
 	): ImportAccountBalanceSnapshotsCsvResult {
 		requireWriteRole(actorRole);
 		const { contents } = ledgerInput(importCsvSchema, draft);

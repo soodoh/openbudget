@@ -114,6 +114,7 @@ describe("AccountBalanceHistory", () => {
 
 		// Manual add
 		await page.getByRole("button", { name: "Add Snapshot" }).click();
+		await expect.element(page.getByLabelText("Date")).toBeEnabled();
 		await page.getByLabelText("Date").fill("2026-03-31");
 		await page.getByLabelText("Balance (USD)").fill("470000.50");
 		await page.getByRole("button", { name: "Save Snapshot" }).click();
@@ -127,9 +128,10 @@ describe("AccountBalanceHistory", () => {
 			expect.any(Object),
 		);
 
-		// Edit existing snapshot (loads existing date and balance)
+		// Edit existing snapshot (loads existing date and balance, locks date to prevent duplicating)
 		upsertMutate.mockReset();
 		await page.getByLabelText("Edit snapshot 2026-01-31").click();
+		await expect.element(page.getByLabelText("Date")).toBeDisabled();
 		await expect.element(page.getByLabelText("Date")).toHaveValue("2026-01-31");
 		await expect
 			.element(page.getByLabelText("Balance (USD)"))
