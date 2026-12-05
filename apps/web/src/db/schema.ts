@@ -6,7 +6,10 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import { ACCOUNT_TYPES } from "@/lib/contracts/common";
+import {
+	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
+	ACCOUNT_TYPES,
+} from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
 // Re-export auth tables so drizzle can see everything
@@ -173,6 +176,34 @@ export const financialAccount = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
+);
+
+export const accountBalanceSnapshot = sqliteTable(
+	"account_balance_snapshot",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		date: text("date").notNull(),
+		balance: integer("balance").notNull(),
+		source: text("source", { enum: ACCOUNT_BALANCE_SNAPSHOT_SOURCES })
+			.notNull()
+			.default("manual"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("account_balance_snapshot_account_date_unique").on(
+			table.accountId,
+			table.date,
+		),
+	],
 );
 
 export const payee = sqliteTable(
