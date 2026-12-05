@@ -336,7 +336,8 @@ describe("BudgetService", () => {
 			isHidden: true,
 			name: "Cards",
 		});
-		const [payment, closedPayment] = groups[0].categories;
+		expect(groups[0].categories).toHaveLength(1);
+		const [payment] = groups[0].categories;
 		expect(payment).toMatchObject({
 			name: "Card",
 			linkedAccountId: accountsByName.Card.id,
@@ -345,7 +346,6 @@ describe("BudgetService", () => {
 			notes: "Pay in full",
 		});
 		expect(payment.id).not.toBe("payment");
-		expect(closedPayment.linkedAccountId).toBeNull();
 		expect(
 			db
 				.select()
@@ -801,6 +801,240 @@ describe("BudgetService", () => {
 				.where(eq(schema.financialAccount.budgetId, original.id))
 				.all(),
 		).toHaveLength(4);
+	});
+
+	it("zero_based → zero_based freshStart drops closed credit card payment categories and targets and omits empty cc_payment groups", () => {
+		const mixedSource = service.create(userId, {
+			name: "Mixed Cards ZB",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "mc-open-card",
+					budgetId: mixedSource.id,
+					name: "Open Visa",
+					type: "credit_card",
+					onBudget: true,
+					closed: false,
+					sortOrder: 0,
+				},
+				{
+					id: "mc-closed-card",
+					budgetId: mixedSource.id,
+					name: "Closed Mastercard",
+					type: "credit_card",
+					onBudget: true,
+					closed: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "mc-bills",
+					budgetId: mixedSource.id,
+					name: "Bills",
+					kind: "expense",
+					sortOrder: 0,
+				},
+				{
+					id: "mc-cc",
+					budgetId: mixedSource.id,
+					name: "Credit Card Payments",
+					kind: "cc_payment",
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "mc-rent",
+					groupId: "mc-bills",
+					name: "Rent",
+					sortOrder: 0,
+				},
+				{
+					id: "mc-open-pay",
+					groupId: "mc-cc",
+					name: "Open Visa",
+					linkedAccountId: "mc-open-card",
+					sortOrder: 0,
+				},
+				{
+					id: "mc-closed-pay",
+					groupId: "mc-cc",
+					name: "Closed Mastercard",
+					linkedAccountId: "mc-closed-card",
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.target)
+			.values([
+				{
+					id: "mc-open-target",
+					categoryId: "mc-open-pay",
+					type: "debt_payoff",
+					amount: 20000,
+				},
+				{
+					id: "mc-closed-target",
+					categoryId: "mc-closed-pay",
+					type: "debt_payoff",
+					amount: 10000,
+				},
+			])
+			.run();
+		db.insert(schema.payee)
+			.values({
+				id: "mc-closed-payee",
+				budgetId: mixedSource.id,
+				name: "Mastercard Payment",
+				autoCategoryId: "mc-closed-pay",
+			})
+			.run();
+
+		const mixedCopy = service.freshStart(userId, mixedSource.id, {
+			name: "Mixed Cards Fresh",
+			month: "2026-04",
+			mode: "zero_based",
+		});
+		const mixedGroups = new CategoryService(db).listGroupsWithCategories(
+			mixedCopy.id,
+		);
+		expect(mixedGroups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Bills", kind: "expense" },
+			{ name: "Credit Card Payments", kind: "cc_payment" },
+		]);
+		expect(mixedGroups[1].categories.map((c) => c.name)).toEqual(["Open Visa"]);
+		expect(mixedGroups[1].categories[0].linkedAccountId).not.toBeNull();
+
+		const mixedCopyTargets = db
+			.select({ target: schema.target })
+			.from(schema.target)
+			.innerJoin(
+				schema.category,
+				eq(schema.target.categoryId, schema.category.id),
+			)
+			.innerJoin(
+				schema.categoryGroup,
+				eq(schema.category.groupId, schema.categoryGroup.id),
+			)
+			.where(eq(schema.categoryGroup.budgetId, mixedCopy.id))
+			.all();
+		expect(mixedCopyTargets).toHaveLength(1);
+		expect(mixedCopyTargets[0].target).toMatchObject({
+			categoryId: mixedGroups[1].categories[0].id,
+			amount: 20000,
+		});
+
+		const mixedCopyPayee = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, mixedCopy.id))
+			.get();
+		expect(mixedCopyPayee?.autoCategoryId).toBeNull();
+
+		// When ALL credit cards are closed, the empty cc_payment group is omitted entirely
+		const allClosedSource = service.create(userId, {
+			name: "All Closed Cards ZB",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "ac-checking",
+					budgetId: allClosedSource.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					closed: false,
+					sortOrder: 0,
+				},
+				{
+					id: "ac-closed-card",
+					budgetId: allClosedSource.id,
+					name: "Old Amex",
+					type: "credit_card",
+					onBudget: true,
+					closed: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "ac-bills",
+					budgetId: allClosedSource.id,
+					name: "Bills",
+					kind: "expense",
+					sortOrder: 0,
+				},
+				{
+					id: "ac-cc",
+					budgetId: allClosedSource.id,
+					name: "Credit Card Payments",
+					kind: "cc_payment",
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "ac-rent",
+					groupId: "ac-bills",
+					name: "Rent",
+					sortOrder: 0,
+				},
+				{
+					id: "ac-closed-pay",
+					groupId: "ac-cc",
+					name: "Old Amex",
+					linkedAccountId: "ac-closed-card",
+					sortOrder: 0,
+				},
+			])
+			.run();
+		db.insert(schema.target)
+			.values({
+				id: "ac-closed-target",
+				categoryId: "ac-closed-pay",
+				type: "debt_payoff",
+				amount: 5000,
+			})
+			.run();
+
+		const allClosedCopy = service.freshStart(userId, allClosedSource.id, {
+			name: "All Closed Fresh",
+			month: "2026-04",
+			mode: "zero_based",
+		});
+		const allClosedGroups = new CategoryService(db).listGroupsWithCategories(
+			allClosedCopy.id,
+		);
+		expect(
+			allClosedGroups.map((g) => ({ name: g.name, kind: g.kind })),
+		).toEqual([{ name: "Bills", kind: "expense" }]);
+		expect(
+			db
+				.select({ target: schema.target })
+				.from(schema.target)
+				.innerJoin(
+					schema.category,
+					eq(schema.target.categoryId, schema.category.id),
+				)
+				.innerJoin(
+					schema.categoryGroup,
+					eq(schema.category.groupId, schema.categoryGroup.id),
+				)
+				.where(eq(schema.categoryGroup.budgetId, allClosedCopy.id))
+				.all(),
+		).toHaveLength(0);
 	});
 
 	it("forecast → forecast freshStart preserves income and expense groups, payees, schedules, import mappings, and creates no CC payment categories or targets", () => {

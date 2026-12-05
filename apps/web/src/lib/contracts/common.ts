@@ -116,6 +116,30 @@ export function isValidCategoryGroupKind(
 	);
 }
 
+const IANA_SEGMENT_RE = /^[A-Z][A-Za-z0-9_+-]*$/;
+const IANA_UPPERCASE_LOCATION_RE = /^(?:[A-Z]{2,3}|GMT(?:0|[+-]\d{1,2})?)$/;
+
+function hasValidIanaTimezoneShape(value: string): boolean {
+	const segments = value.split("/");
+	if (segments.length < 2 || segments.length > 3) return false;
+	const [area, ...rest] = segments;
+	if (!IANA_SEGMENT_RE.test(area)) return false;
+	if (area !== "US" && !/[a-z]/.test(area)) return false;
+	for (const segment of rest) {
+		if (!IANA_SEGMENT_RE.test(segment)) return false;
+		if (!/[a-z]/.test(segment) && !IANA_UPPERCASE_LOCATION_RE.test(segment)) {
+			return false;
+		}
+	}
+	if (area === "Etc" && rest.length === 1) {
+		const location = rest[0];
+		if (/^(?:utc|uct|gmt(?:0|[+-]\d{1,2})?)$/i.test(location)) {
+			return IANA_UPPERCASE_LOCATION_RE.test(location);
+		}
+	}
+	return true;
+}
+
 export function isValidTimezone(value: unknown): value is string {
 	if (
 		typeof value !== "string" ||
@@ -125,13 +149,17 @@ export function isValidTimezone(value: unknown): value is string {
 		return false;
 	}
 	if (value === "UTC") return true;
-	if (!value.includes("/")) return false;
+	if (!hasValidIanaTimezoneShape(value)) return false;
 	if (SUPPORTED_TIMEZONES?.has(value)) return true;
 	try {
-		return (
-			new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions()
-				.timeZone === value
-		);
+		const resolved = new Intl.DateTimeFormat("en-US", {
+			timeZone: value,
+		}).resolvedOptions().timeZone;
+		if (typeof resolved !== "string" || resolved.length === 0) return false;
+		if (resolved.toLowerCase() === value.toLowerCase()) {
+			return resolved === value;
+		}
+		return true;
 	} catch {
 		return false;
 	}

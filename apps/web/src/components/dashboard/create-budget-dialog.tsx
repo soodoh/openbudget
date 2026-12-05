@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { BudgetModeSelector } from "@/components/budget-mode-selector";
 import { CurrencySelect } from "@/components/dashboard/currency-select";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,31 +25,11 @@ import { getBudgetTemplate } from "@/lib/budget-templates";
 import type { BudgetTemplateId } from "@/lib/contracts/budget";
 import { type BudgetMode, detectBrowserTimezone } from "@/lib/contracts/common";
 import { useCreateBudget } from "@/lib/hooks/use-budgets";
-import { cn } from "@/lib/utils";
 
 const templateLabels: Record<BudgetTemplateId, string> = {
 	standard: "Recommended starter categories",
 	blank: "Empty budget",
 };
-
-const modeOptions: ReadonlyArray<{
-	value: BudgetMode;
-	label: string;
-	description: string;
-}> = [
-	{
-		value: "zero_based",
-		label: "Zero-Based Mode",
-		description:
-			"Budget only the cash you have on hand, rolling category balances forward and reserving credit card payments.",
-	},
-	{
-		value: "forecast",
-		label: "Forecast Mode",
-		description:
-			"Plan monthly spending against Expected Income with income groups, opt-in rollover, and plain credit card transfers.",
-	},
-];
 
 export function CreateBudgetDialog() {
 	const [open, setOpen] = useState(false);
@@ -100,44 +81,12 @@ function CreateBudgetForm({ onCreated }: { onCreated: () => void }) {
 					required
 				/>
 			</div>
-			<fieldset className="space-y-2">
-				<legend className="text-sm font-medium leading-none">
-					Budget Mode
-				</legend>
-				<div className="grid gap-2">
-					{modeOptions.map((option) => {
-						const selected = mode === option.value;
-						return (
-							<label
-								key={option.value}
-								className={cn(
-									"flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
-									selected
-										? "border-primary bg-primary/5"
-										: "border-border hover:bg-muted/50",
-								)}
-							>
-								<input
-									type="radio"
-									name="budget-mode"
-									value={option.value}
-									checked={selected}
-									onChange={() => setMode(option.value)}
-									className="mt-0.5 accent-primary"
-								/>
-								<span className="space-y-1">
-									<span className="block text-sm font-medium leading-none">
-										{option.label}
-									</span>
-									<span className="block text-xs text-muted-foreground">
-										{option.description}
-									</span>
-								</span>
-							</label>
-						);
-					})}
-				</div>
-			</fieldset>
+			<BudgetModeSelector
+				value={mode}
+				onChange={setMode}
+				name="budget-mode"
+				legend="Budget Mode"
+			/>
 			<div className="space-y-2">
 				<Label htmlFor="budget-currency">Currency</Label>
 				<CurrencySelect

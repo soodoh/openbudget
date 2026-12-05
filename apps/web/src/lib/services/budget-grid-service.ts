@@ -34,6 +34,7 @@ import {
 import { generateId } from "../id";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import { computeCategoryPlan } from "../planning/target-progress";
+import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
@@ -50,18 +51,10 @@ export class BudgetGridError extends Error {
 }
 
 function requireZeroBasedMode(db: Pick<Db, "select">, budgetId: string): void {
-	const budgetRow = db
-		.select({ mode: budget.mode })
-		.from(budget)
-		.where(eq(budget.id, budgetId))
-		.get();
-	if (!budgetRow) throw new BudgetGridError("Budget not found", 404);
-	if (budgetRow.mode !== "zero_based") {
-		throw new BudgetGridError(
-			"Zero-Based planning mutations are not allowed in Forecast Mode",
-			422,
-		);
-	}
+	assertZeroBasedMode(db, budgetId, {
+		message: "Zero-Based planning mutations are not allowed in Forecast Mode",
+		createError: (message, status) => new BudgetGridError(message, status),
+	});
 }
 
 export class AssignmentConflictError extends BudgetGridError {

@@ -212,7 +212,7 @@ export class BudgetService {
 		input: {
 			name?: string;
 			currency?: string;
-			timezone?: string;
+			timezone?: unknown;
 			mode?: unknown;
 		},
 		actorRole: BudgetRole = "owner",
@@ -354,11 +354,39 @@ export class BudgetService {
 				.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 				.all();
 
+			const categories = tx
+				.select({ category, target })
+				.from(category)
+				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+				.leftJoin(target, eq(target.categoryId, category.id))
+				.where(eq(categoryGroup.budgetId, sourceBudgetId))
+				.orderBy(asc(category.sortOrder), asc(category.id))
+				.all();
+
+			const survivingCcPaymentGroupIds = new Set<string>();
+			if (targetMode === "zero_based") {
+				for (const { category: cat } of categories) {
+					if (
+						cat.linkedAccountId !== null &&
+						!accountIds.has(cat.linkedAccountId)
+					) {
+						continue;
+					}
+					survivingCcPaymentGroupIds.add(cat.groupId);
+				}
+			}
+
 			const keptGroups = groups.filter((group) => {
 				if (targetMode === "forecast") {
 					return group.kind !== "cc_payment";
 				}
-				return group.kind !== "income";
+				if (group.kind === "income") {
+					return false;
+				}
+				if (group.kind === "cc_payment") {
+					return survivingCcPaymentGroupIds.has(group.id);
+				}
+				return true;
 			});
 
 			const seedDefaultIncomeGroup =
@@ -419,19 +447,14 @@ export class BudgetService {
 				categoryName: string;
 				groupName: string;
 			}> = [];
-			const categories = tx
-				.select({ category, target })
-				.from(category)
-				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-				.leftJoin(target, eq(target.categoryId, category.id))
-				.where(eq(categoryGroup.budgetId, sourceBudgetId))
-				.orderBy(asc(category.sortOrder), asc(category.id))
-				.all();
 			for (const { category: cat, target: goal } of categories) {
 				const groupId = groupIds.get(cat.groupId);
 				const sourceGroup = sourceGroupsById.get(cat.groupId);
 				if (!groupId || !sourceGroup) continue;
-				if (targetMode === "forecast" && cat.linkedAccountId !== null) {
+				if (
+					cat.linkedAccountId !== null &&
+					(targetMode === "forecast" || !accountIds.has(cat.linkedAccountId))
+				) {
 					continue;
 				}
 				const id = generateId();
@@ -445,7 +468,7 @@ export class BudgetService {
 						isHidden: cat.isHidden,
 						notes: cat.notes,
 						linkedAccountId:
-							targetMode === "zero_based" && cat.linkedAccountId
+							targetMode === "zero_based" && cat.linkedAccountId !== null
 								? (accountIds.get(cat.linkedAccountId) ?? null)
 								: null,
 					})

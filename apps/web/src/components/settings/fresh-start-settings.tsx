@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { BudgetModeSelector } from "@/components/budget-mode-selector";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -20,28 +21,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { BudgetSummary } from "@/lib/contracts/budget";
-import { type BudgetMode, isValidMonth } from "@/lib/contracts/common";
+import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
+	isValidMonth,
+} from "@/lib/contracts/common";
 import { useFreshStartBudget } from "@/lib/hooks/use-budgets";
-import { cn } from "@/lib/utils";
-
-const modeOptions: ReadonlyArray<{
-	value: BudgetMode;
-	label: string;
-	description: string;
-}> = [
-	{
-		value: "zero_based",
-		label: "Zero-Based Mode",
-		description:
-			"Budget cash on hand across Budget Accounts with Ready to Assign, Targets, and Credit Card Payment Categories.",
-	},
-	{
-		value: "forecast",
-		label: "Forecast Mode",
-		description:
-			"Plan monthly spending against Expected Income with Income Category Groups and plain credit card transfers.",
-	},
-];
 
 function getConversionPreview(
 	sourceMode: BudgetMode,
@@ -199,46 +184,13 @@ function FreshStartForm({
 					required
 				/>
 			</div>
-			<fieldset className="space-y-2">
-				<legend className="text-sm font-medium leading-none">
-					Target Budget Mode
-				</legend>
-				<div className="grid gap-2">
-					{modeOptions.map((option) => {
-						const selected = targetMode === option.value;
-						const isCurrent = budget.mode === option.value;
-						return (
-							<label
-								key={option.value}
-								className={cn(
-									"flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
-									selected
-										? "border-primary bg-primary/5"
-										: "border-border hover:bg-muted/50",
-								)}
-							>
-								<input
-									type="radio"
-									name="fresh-start-mode"
-									value={option.value}
-									checked={selected}
-									onChange={() => setTargetMode(option.value)}
-									className="mt-0.5 accent-primary"
-								/>
-								<span className="space-y-1">
-									<span className="block text-sm font-medium leading-none">
-										{option.label}
-										{isCurrent ? " (Current)" : ""}
-									</span>
-									<span className="block text-xs text-muted-foreground">
-										{option.description}
-									</span>
-								</span>
-							</label>
-						);
-					})}
-				</div>
-			</fieldset>
+			<BudgetModeSelector
+				value={targetMode}
+				onChange={setTargetMode}
+				name="fresh-start-mode"
+				legend="Target Budget Mode"
+				currentMode={budget.mode}
+			/>
 			<section
 				aria-label="Conversion preview"
 				className="space-y-2.5 rounded-lg border bg-muted/40 p-3 text-xs"
@@ -254,8 +206,7 @@ function FreshStartForm({
 				{isCrossMode && preview.transforms.length > 0 && (
 					<div>
 						<p className="font-medium text-foreground">
-							Transforms for{" "}
-							{targetMode === "forecast" ? "Forecast Mode" : "Zero-Based Mode"}
+							Transforms for {BUDGET_MODE_LABELS[targetMode]}
 						</p>
 						<ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
 							{preview.transforms.map((item) => (
