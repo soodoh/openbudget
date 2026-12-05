@@ -3,6 +3,7 @@ import * as schema from "@/db/schema";
 import type { UpsertTargetInput } from "@/lib/contracts/planning";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { BudgetService } from "@/lib/services/budget-service";
 import { TargetService } from "@/lib/services/target-service";
 import { createTestDb } from "../test-utils";
 
@@ -150,6 +151,260 @@ describe("TargetService", () => {
 		},
 	);
 
+	it("shares the Yearly requirement before, at, and after a leap-day due date", () => {
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+			.run();
+		const grid = new BudgetGridService(db);
+		grid.assignMoney("b", "c", "2028-01", 200, "u");
+		grid.assignMoney("b", "c", "2028-02", 1000, "u");
+		service.upsert("b", "c", {
+			cadence: "yearly",
+			rolloverBehavior: "set_aside",
+			amount: 1200,
+			startMonth: "2028-01",
+			targetDate: "2028-02-29",
+		});
+		expect(new TargetService(db).list("b")[0]).toMatchObject({
+			startMonth: "2028-01",
+			targetDate: "2028-02-29",
+			nextResetDate: "2028-03-01",
+		});
+		const autoAssign = new AutoAssignService(db);
+		for (const [month, baseline, shortfall, dueDate, nextResetDate] of [
+			["2028-01", 600, 400, "2028-02-29", "2028-03-01"],
+			["2028-02", 1000, 0, "2028-02-29", "2028-03-01"],
+			["2028-03", 100, 100, "2029-02-28", "2029-03-01"],
+			["2032-02", 1200, 1200, "2032-02-29", "2032-03-01"],
+		] as const) {
+			expect(
+				grid.getGridData("b", month).groups[0].categories[0].plan,
+			).toMatchObject({
+				target: { nextResetDate },
+				targetProgress: { baseline, shortfall, dueDate },
+				needed: shortfall,
+			});
+			expect(
+				autoAssign.preview("b", month, "underfunded", ["c"]),
+			).toMatchObject({
+				totalChange: shortfall,
+			});
+		}
+		expect(
+			grid.getGridData("b", "2027-12").groups[0].categories[0].plan,
+		).toMatchObject({
+			targetProgress: null,
+			needed: 0,
+		});
+	});
+
+	it("refills a Custom Target every three months from the Available carried into each cycle", () => {
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+			.run();
+		db.insert(schema.financialAccount)
+			.values({ id: "bank", budgetId: "b", name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "spend",
+				accountId: "bank",
+				categoryId: "c",
+				date: "2026-02-10",
+				amount: -400,
+			})
+			.run();
+		const grid = new BudgetGridService(db);
+		grid.assignMoney("b", "c", "2025-12", 300, "u");
+		grid.assignMoney("b", "c", "2026-01", 250, "u");
+		grid.assignMoney("b", "c", "2026-03", 350, "u");
+		service.upsert("b", "c", {
+			cadence: "custom",
+			rolloverBehavior: "refill_up_to",
+			amount: 900,
+			startMonth: "2026-01",
+			targetDate: "2026-03-31",
+			intervalCount: 3,
+			intervalUnit: "months",
+		});
+		const autoAssign = new AutoAssignService(db);
+		for (const [month, baseline, shortfall, dueDate, nextResetDate] of [
+			["2026-01", 200, 0, "2026-03-31", "2026-04-01"],
+			["2026-02", 175, 175, "2026-03-31", "2026-04-01"],
+			["2026-03", 350, 0, "2026-03-31", "2026-04-01"],
+			["2026-04", 134, 134, "2026-06-30", "2026-07-01"],
+			["2026-11", 200, 200, "2026-12-31", "2027-01-01"],
+		] as const) {
+			expect(
+				grid.getGridData("b", month).groups[0].categories[0].plan,
+			).toMatchObject({
+				target: { nextResetDate },
+				targetProgress: { baseline, shortfall, dueDate },
+				needed: shortfall,
+			});
+			expect(
+				autoAssign.preview("b", month, "underfunded", ["c"]).totalChange,
+			).toBe(shortfall);
+		}
+	});
+
+	it("uses live Available for a Have a Balance one-time Custom Target but stops after the due month", () => {
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+			.run();
+		db.insert(schema.financialAccount)
+			.values({ id: "bank", budgetId: "b", name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "spend",
+				accountId: "bank",
+				categoryId: "c",
+				date: "2026-02-10",
+				amount: -100,
+			})
+			.run();
+		const grid = new BudgetGridService(db);
+		grid.assignMoney("b", "c", "2026-01", 350, "u");
+		grid.assignMoney("b", "c", "2026-02", 550, "u");
+		service.upsert("b", "c", {
+			cadence: "custom",
+			rolloverBehavior: "have_balance",
+			amount: 900,
+			startMonth: "2026-01",
+			targetDate: "2026-02-10",
+		});
+		expect(service.list("b")[0]).toMatchObject({
+			intervalCount: null,
+			intervalUnit: null,
+			nextResetDate: null,
+		});
+		expect(
+			grid.getGridData("b", "2026-02").groups[0].categories[0].plan,
+		).toMatchObject({
+			targetProgress: { baseline: 550, shortfall: 100, dueDate: "2026-02-10" },
+		});
+		const autoAssign = new AutoAssignService(db);
+		expect(
+			autoAssign.preview("b", "2026-02", "underfunded", ["c"]).totalChange,
+		).toBe(100);
+		for (const month of ["2026-03", "2027-02"]) {
+			expect(
+				grid.getGridData("b", month).groups[0].categories[0].plan,
+			).toMatchObject({
+				targetProgress: null,
+				needed: 0,
+			});
+			expect(
+				autoAssign.preview("b", month, "underfunded", ["c"]).items,
+			).toEqual([]);
+		}
+	});
+
+	it("preserves Yearly and every-two-years Custom Targets in a same-mode Fresh Start", () => {
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: "annual", groupId: "g", name: "Annual" })
+			.run();
+		const yearly = service.upsert("b", "annual", {
+			cadence: "yearly",
+			rolloverBehavior: "set_aside",
+			amount: 1200,
+			startMonth: "2028-01",
+			targetDate: "2028-02-29",
+		});
+		const custom = service.upsert("b", "c", {
+			cadence: "custom",
+			rolloverBehavior: "refill_up_to",
+			amount: 2400,
+			startMonth: "2028-01",
+			targetDate: "2028-02-29",
+			intervalCount: 2,
+			intervalUnit: "years",
+		});
+		const fresh = new BudgetService(db).freshStart("u", "b", {
+			name: "Fresh",
+			month: "2028-03",
+		});
+		const [clonedCustom, clonedYearly] = service
+			.list(fresh.id)
+			.sort((a, b) => a.cadence.localeCompare(b.cadence));
+		for (const [original, clone] of [
+			[yearly, clonedYearly],
+			[custom, clonedCustom],
+		]) {
+			expect(clone).toEqual({
+				...original,
+				id: clone.id,
+				categoryId: clone.categoryId,
+			});
+			expect(clone.id).not.toBe(original.id);
+			expect(clone.categoryId).not.toBe(original.categoryId);
+		}
+		const grid = new BudgetGridService(db);
+		for (const [month, dueDate, nextResetDate, baseline] of [
+			["2028-03", "2030-02-28", "2030-03-01", 100],
+			["2030-02", "2030-02-28", "2030-03-01", 2400],
+			["2030-03", "2032-02-29", "2032-03-01", 100],
+		] as const) {
+			const plan = grid
+				.getGridData(fresh.id, month)
+				.groups.flatMap((group) => group.categories)
+				.find((category) => category.id === clonedCustom.categoryId)?.plan;
+			expect(plan).toMatchObject({
+				target: { nextResetDate },
+				targetProgress: { baseline, dueDate },
+			});
+		}
+	});
+
+	it("keeps a Custom Target's funding start across edits and rejects invalid changes atomically", () => {
+		const input = {
+			cadence: "custom",
+			rolloverBehavior: "set_aside",
+			amount: 2400,
+			startMonth: "2028-01",
+			targetDate: "2028-02-29",
+			intervalCount: 2,
+			intervalUnit: "years",
+		} as const;
+		expect(() => service.upsert("b", "c", input, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		const original = service.upsert("b", "c", input, "editor");
+		for (const patch of [
+			{ targetDate: "2027-02-29" },
+			{ targetDate: "2027-12-31" },
+			{ startMonth: "2028-13" },
+			{ intervalCount: 0 },
+			{ intervalCount: -1 },
+			{ intervalCount: 1.5 },
+			{ intervalUnit: "weeks" },
+			{ intervalUnit: null },
+			{ intervalCount: null },
+		]) {
+			expect(() =>
+				service.upsert(
+					"b",
+					"c",
+					{ ...input, amount: 3000, ...patch },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		}
+		expect(service.list("b")).toEqual([original]);
+		expect(
+			service.upsert(
+				"b",
+				"c",
+				{ ...input, amount: 3000, startMonth: "2028-03" },
+				"owner",
+			),
+		).toEqual({ ...original, amount: 3000 });
+	});
+
 	it("denies Viewer writes and keeps the saved Target intact after invalid edits", () => {
 		const input = {
 			cadence: "monthly",
@@ -191,6 +446,15 @@ describe("TargetService", () => {
 			.run();
 		expect(() =>
 			service.upsert("f", "fc", { type: "monthly_funding", amount: 150000 }),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			service.upsert("f", "fc", {
+				cadence: "custom",
+				rolloverBehavior: "refill_up_to",
+				amount: 100,
+				targetDate: "2028-02-29",
+				startMonth: "2028-01",
+			}),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(() => service.delete("f", "fc")).toThrow(
 			expect.objectContaining({ status: 422 }),

@@ -1328,6 +1328,8 @@ describe("unified Target migration", () => {
 					rolloverBehavior: "have_balance",
 					amount: 1200,
 					targetDate: "2026-03-15",
+					startMonth: null,
+					nextResetDate: null,
 					monthlyContribution: 100,
 				}),
 				expect.objectContaining({

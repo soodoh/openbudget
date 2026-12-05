@@ -31,8 +31,12 @@ import {
 	monthRange,
 } from "../contracts/common";
 import { generateId } from "../id";
+import { resolveDatedTargetCycle } from "../planning/dated-target-cycle";
 import { toTargetSpec } from "../planning/target-definition";
-import { computeCategoryPlan } from "../planning/target-progress";
+import {
+	computeCategoryPlan,
+	type DatedTargetFunding,
+} from "../planning/target-progress";
 import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
 
@@ -405,6 +409,29 @@ export class BudgetGridService {
 			if (activeMonth < firstMonth) firstMonth = activeMonth;
 		}
 
+		const datedFundingByCategory = new Map<string, DatedTargetFunding>();
+		const refillTargetsByStartMonth = new Map<
+			Month,
+			Map<string, DatedTargetFunding>
+		>();
+		for (const { category: cat, target: savedTarget } of categoryRows) {
+			const cycle = savedTarget && resolveDatedTargetCycle(savedTarget, month);
+			if (!cycle) continue;
+			const funding: DatedTargetFunding = {
+				cycle,
+				assignedBeforeMonth: 0,
+				availableAtCycleStart: 0,
+				availableAtMonthStart: 0,
+			};
+			datedFundingByCategory.set(cat.id, funding);
+			if (savedTarget?.rolloverBehavior === "refill_up_to") {
+				getOrCreate(
+					refillTargetsByStartMonth,
+					cycle.startMonth,
+					() => new Map(),
+				).set(cat.id, funding);
+			}
+		}
 		const carryover = new Map<string, number>();
 		const historicalFunding = new Map<string, Map<string, number>>();
 		const requestedBalances = new Map<string, CategoryBalance>();
@@ -425,13 +452,34 @@ export class BudgetGridService {
 			const monthlyActivity =
 				activityByMonth.get(currentMonth) ?? newMonthActivity();
 			const monthlyAssignments = assignmentsByMonth.get(currentMonth);
+			for (const [categoryId, funding] of refillTargetsByStartMonth.get(
+				currentMonth,
+			) ?? []) {
+				funding.availableAtCycleStart = Math.max(
+					0,
+					carryover.get(categoryId) ?? 0,
+				);
+			}
 			let assignedThisMonth = 0;
-			for (const assigned of monthlyAssignments?.values() ?? [])
+			for (const [categoryId, assigned] of monthlyAssignments ?? []) {
 				assignedThisMonth += assigned;
+				const funding =
+					currentMonth < month
+						? datedFundingByCategory.get(categoryId)
+						: undefined;
+				if (funding && currentMonth >= funding.cycle.startMonth)
+					funding.assignedBeforeMonth += assigned;
+			}
 			const leftoverFromPriorMonth = unassigned;
 			unassigned +=
 				monthlyActivity.inflows - assignedThisMonth - priorCashOverspent;
 			if (currentMonth === month) {
+				for (const [categoryId, funding] of datedFundingByCategory) {
+					funding.availableAtMonthStart = Math.max(
+						0,
+						carryover.get(categoryId) ?? 0,
+					);
+				}
 				Object.assign(readyToAssignBreakdown, {
 					inflows: monthlyActivity.inflows,
 					leftoverFromPriorMonth,
@@ -524,6 +572,7 @@ export class BudgetGridService {
 				...balance,
 				month,
 				target: goal ? toTargetSpec(goal) : null,
+				datedFunding: datedFundingByCategory.get(cat.id),
 				...(schedules.get(cat.id) ?? {
 					scheduledOutflow: 0,
 					scheduledCount: 0,

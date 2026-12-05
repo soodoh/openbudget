@@ -19,6 +19,7 @@ import {
 	upsertTargetInput,
 } from "@/lib/contracts/planning";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
+import { resolveDatedTargetCycle } from "@/lib/planning/dated-target-cycle";
 import {
 	targetDefinitionFromInput,
 	toTargetSpec,
@@ -133,6 +134,9 @@ async function renderBudget(
 			const items = group.categories.map((cat, order) => {
 				const amount = assigned?.get(cat.id) ?? 0;
 				const available = amount + cat.activity;
+				const cycle =
+					cat.plan.target &&
+					resolveDatedTargetCycle(cat.plan.target, requestedMonth);
 				return {
 					...cat,
 					sortOrder: order,
@@ -144,6 +148,14 @@ async function renderBudget(
 						assigned: amount,
 						activity: cat.activity,
 						available,
+						datedFunding: cycle
+							? {
+									cycle,
+									assignedBeforeMonth: 0,
+									availableAtCycleStart: 0,
+									availableAtMonthStart: 0,
+								}
+							: undefined,
 					}),
 				};
 			});
@@ -711,6 +723,88 @@ describe("BudgetView", () => {
 		await expect
 			.element(drawer.getByRole("button", { name: "Create Target" }))
 			.toBeVisible();
+	});
+
+	it("round-trips Yearly and repeating or one-time Custom Targets in the Inspector", async () => {
+		const server = await renderBudget();
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		const dueDate = `${month}-15`;
+		const resetMonth = addMonths(month, 1);
+		await groceries.click();
+		const cadence = inspector().getByRole("combobox", {
+			name: "Target cadence",
+		});
+		const behavior = inspector().getByRole("combobox", {
+			name: "Rollover behavior",
+		});
+		const repeatUnit = inspector().getByRole("combobox", {
+			name: "Repeat unit",
+		});
+		await cadence.selectOptions("yearly");
+		await inspector().getByLabelText("Target amount (USD)").fill("1200");
+		await inspector().getByLabelText("Target date").fill(dueDate);
+		await button("Create Target").click();
+		await expect
+			.element(inspector().getByText(`Next reset ${resetMonth}-01`))
+			.toBeVisible();
+		await server.reload();
+		await groceries.click();
+		await expect.element(cadence).toHaveDisplayValue("Yearly");
+		await expect
+			.element(inspector().getByLabelText("Target date"))
+			.toHaveValue(dueDate);
+		await cadence.selectOptions("custom");
+		await behavior.selectOptions("refill_up_to");
+		await inspector().getByRole("checkbox", { name: "Repeat Target" }).click();
+		await inspector().getByLabelText("Repeat interval").fill("0");
+		await expect.element(button("Save Target")).toBeDisabled();
+		await inspector().getByLabelText("Repeat interval").fill("2");
+		await repeatUnit.selectOptions("years");
+		await button("Save Target").click();
+		await expect.element(button("Save Target")).toBeEnabled();
+		await server.reload();
+		await groceries.click();
+		await expect.element(cadence).toHaveDisplayValue("Custom");
+		await expect.element(behavior).toHaveDisplayValue("Refill Up to");
+		await expect
+			.element(inspector().getByLabelText("Repeat interval"))
+			.toHaveValue(2);
+		await expect.element(repeatUnit).toHaveDisplayValue("Years");
+		await button("Next month").click();
+		await expect
+			.element(inspector().getByText(`Due ${addMonths(month, 24)}-15`))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByText(`Next reset ${addMonths(month, 25)}-01`))
+			.toBeVisible();
+		await button("Previous month").click();
+		await expect
+			.element(inspector().getByText(`Next reset ${resetMonth}-01`))
+			.toBeVisible();
+		await inspector().getByRole("checkbox", { name: "Repeat Target" }).click();
+		await button("Save Target").click();
+		await expect
+			.element(inspector().getByText(`Next reset ${resetMonth}-01`))
+			.not.toBeInTheDocument();
+
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await groceries.click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(drawer.getByText("Custom · Refill Up to"))
+			.toBeVisible();
+		await expect.element(drawer.getByText(`Due ${dueDate}`)).toBeVisible();
+		await expect.element(drawer.getByText("One-time")).toBeVisible();
+		await expect
+			.element(drawer.getByRole("combobox", { name: "Target cadence" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Delete Target" }))
+			.not.toBeInTheDocument();
 	});
 
 	it("edits notes and shows category Activity in the Inspector", async () => {

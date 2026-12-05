@@ -5,6 +5,7 @@ import {
 	type Day,
 	isValidDay,
 	isValidDayOfMonth,
+	isValidMonth,
 	type Minor,
 	MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
 	type Month,
@@ -12,6 +13,7 @@ import {
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	TARGET_INTERVAL_UNITS,
 	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
@@ -29,6 +31,31 @@ export const monthlyTargetInput = z.object({
 });
 export type MonthlyTargetInput = z.infer<typeof monthlyTargetInput>;
 
+const datedTargetInput = monthlyTargetInput
+	.omit({ cadence: true, dayOfMonth: true })
+	.extend({
+		targetDate: z.string().refine(isValidDay),
+		startMonth: z.string().refine(isValidMonth).optional(),
+	});
+
+const yearlyTargetInput = datedTargetInput.extend({
+	cadence: z.literal("yearly"),
+});
+const customTargetInput = datedTargetInput
+	.extend({
+		cadence: z.literal("custom"),
+		intervalCount: z.int().positive().nullish(),
+		intervalUnit: z.enum(TARGET_INTERVAL_UNITS).nullish(),
+	})
+	.refine(
+		({ intervalCount, intervalUnit }) =>
+			(intervalCount == null) === (intervalUnit == null),
+		"Provide both the repeat count and repeat unit, or neither",
+	);
+export type DatedTargetInput = z.infer<
+	typeof yearlyTargetInput | typeof customTargetInput
+>;
+
 const legacyTargetInput = z.object({
 	type: z.enum(TARGET_TYPES),
 	amount: z.int().nonnegative(),
@@ -37,6 +64,8 @@ const legacyTargetInput = z.object({
 });
 export const upsertTargetInput = z.union([
 	monthlyTargetInput,
+	yearlyTargetInput,
+	customTargetInput,
 	legacyTargetInput,
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;

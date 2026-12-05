@@ -1,0 +1,1 @@
+ALTER TABLE `target` ADD `start_month` text;

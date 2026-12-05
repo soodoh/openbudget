@@ -11,6 +11,17 @@ import {
 	type Month,
 	monthFromDay,
 } from "../contracts/common";
+import {
+	type DatedTargetCycle,
+	isNativeDatedTarget,
+} from "./dated-target-cycle";
+
+export interface DatedTargetFunding {
+	cycle: DatedTargetCycle;
+	assignedBeforeMonth: Minor;
+	availableAtCycleStart: Minor;
+	availableAtMonthStart: Minor;
+}
 
 function contributionProgress(
 	baseline: Minor,
@@ -37,12 +48,14 @@ export function computeTargetProgress({
 	assigned,
 	available,
 	activity,
+	datedFunding,
 }: {
 	target: TargetDefinition;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
 	activity: Minor;
+	datedFunding?: DatedTargetFunding;
 }): TargetProgress | null {
 	if (target.legacyType !== null) {
 		if (target.targetDate !== null) {
@@ -56,6 +69,33 @@ export function computeTargetProgress({
 		return target.monthlyContribution !== null
 			? contributionProgress(target.monthlyContribution, assigned)
 			: contributionProgress(target.amount, available);
+	}
+	if (isNativeDatedTarget(target)) {
+		if (!datedFunding || target.rolloverBehavior === "cc_payoff_by_date")
+			return null;
+		const {
+			cycle,
+			assignedBeforeMonth,
+			availableAtCycleStart,
+			availableAtMonthStart,
+		} = datedFunding;
+		const existingFunding =
+			target.rolloverBehavior === "have_balance"
+				? availableAtMonthStart
+				: assignedBeforeMonth +
+					(target.rolloverBehavior === "refill_up_to"
+						? availableAtCycleStart
+						: 0);
+		const outstanding = target.amount - existingFunding;
+		return contributionProgress(
+			outstanding > 0
+				? Math.ceil(outstanding / cycle.monthsRemaining)
+				: outstanding,
+			target.rolloverBehavior === "have_balance"
+				? available - availableAtMonthStart
+				: assigned,
+			cycle.dueDate,
+		);
 	}
 	if (target.cadence !== "monthly") return null;
 	const dueDate =
@@ -86,6 +126,7 @@ export function computeCategoryPlan(params: {
 	activity: Minor;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
+	datedFunding?: DatedTargetFunding;
 }): CategoryPlan {
 	const {
 		target,
@@ -95,9 +136,17 @@ export function computeCategoryPlan(params: {
 		activity,
 		scheduledOutflow,
 		scheduledCount,
+		datedFunding,
 	} = params;
 	const progress = target
-		? computeTargetProgress({ target, month, assigned, available, activity })
+		? computeTargetProgress({
+				target,
+				month,
+				assigned,
+				available,
+				activity,
+				datedFunding,
+			})
 		: null;
 	const hasUpcomingShortfall = available < scheduledOutflow;
 	const needed = Math.max(
@@ -112,7 +161,13 @@ export function computeCategoryPlan(params: {
 	else if (progress || scheduledOutflow > 0) status = "funded";
 
 	return {
-		target,
+		target:
+			target && isNativeDatedTarget(target)
+				? {
+						...target,
+						nextResetDate: datedFunding?.cycle.nextResetDate ?? null,
+					}
+				: target,
 		targetProgress: progress,
 		scheduledOutflow,
 		scheduledCount,

@@ -20,6 +20,8 @@ export interface TargetDefinition {
 	intervalCount: number | null;
 	intervalUnit: TargetIntervalUnit | null;
 	targetDate: Day | null;
+	startMonth: Month | null;
+	/** First reset on a saved definition, or the viewed cycle’s reset on a grid projection. */
 	nextResetDate: Day | null;
 	legacyType: LegacyDatedTargetType | null;
 	monthlyContribution: Minor | null;

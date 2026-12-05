@@ -568,6 +568,7 @@ export const target = sqliteTable(
 		intervalCount: integer("interval_count"),
 		intervalUnit: text("interval_unit", { enum: TARGET_INTERVAL_UNITS }),
 		targetDate: text("target_date"),
+		startMonth: text("start_month"),
 		nextResetDate: text("next_reset_date"),
 		legacyType: text("legacy_type", { enum: LEGACY_DATED_TARGET_TYPES }),
 		monthlyContribution: integer("monthly_contribution"),

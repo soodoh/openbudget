@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
-import { category, categoryGroup, target } from "../../db/schema";
-import type { BudgetRole } from "../contracts/common";
+import { budget, category, categoryGroup, target } from "../../db/schema";
+import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
 import { type TargetDto, upsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
+import { getTodayInTimezone } from "../planning/occurrences";
 import {
 	targetDefinitionFromInput,
 	toTargetSpec,
@@ -38,7 +39,7 @@ export class TargetService {
 	upsert(
 		budgetId: string,
 		categoryId: string,
-		input: unknown,
+		rawInput: unknown,
 		actorRole: BudgetRole = "editor",
 	): TargetDto {
 		requireWriteRole(actorRole);
@@ -48,10 +49,34 @@ export class TargetService {
 				createError: (message, status) => new ServiceError(status, message),
 			});
 			requireCategoryInBudget(tx, budgetId, categoryId);
-			const parsed = upsertTargetInput.safeParse(input);
+			const parsed = upsertTargetInput.safeParse(rawInput);
 			if (!parsed.success) throw new ServiceError(400, "Invalid target");
 
-			const values = targetDefinitionFromInput(parsed.data);
+			const input = parsed.data;
+			let startMonth: Month | undefined;
+			if (
+				"cadence" in input &&
+				(input.cadence === "yearly" || input.cadence === "custom")
+			) {
+				const existing = tx
+					.select({ startMonth: target.startMonth })
+					.from(target)
+					.where(eq(target.categoryId, categoryId))
+					.get();
+				startMonth = existing?.startMonth ?? input.startMonth;
+				if (!startMonth) {
+					const row = tx
+						.select({ timezone: budget.timezone })
+						.from(budget)
+						.where(eq(budget.id, budgetId))
+						.get();
+					startMonth = monthFromDay(getTodayInTimezone(row?.timezone));
+				}
+				if (startMonth > monthFromDay(input.targetDate)) {
+					throw new ServiceError(400, "Invalid target");
+				}
+			}
+			const values = targetDefinitionFromInput(input, startMonth);
 			const row = tx
 				.insert(target)
 				.values({ id: generateId(), categoryId, ...values })
