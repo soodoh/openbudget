@@ -7,7 +7,7 @@ import {
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_FREQUENCY_LABELS,
 } from "@/lib/contracts/common";
-import type { AccountSummary } from "@/lib/contracts/ledger";
+import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 
 const {
@@ -148,6 +148,7 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		categoryName: "Utilities",
 		memo: "Rent",
 		tags: [],
+		splits: [],
 	},
 	{
 		id: "sched-reminder",
@@ -169,6 +170,7 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		categoryName: "Utilities",
 		memo: null,
 		tags: [],
+		splits: [],
 	},
 	{
 		id: "sched-paused",
@@ -190,6 +192,7 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		categoryName: "Utilities",
 		memo: null,
 		tags: [],
+		splits: [],
 	},
 	{
 		id: "sched-ended",
@@ -211,6 +214,7 @@ const sampleSchedules: ScheduledTransactionDto[] = [
 		categoryName: "Utilities",
 		memo: null,
 		tags: [],
+		splits: [],
 	},
 ];
 
@@ -224,7 +228,101 @@ beforeEach(() => {
 	useScheduledMock.mockReturnValue({ data: sampleSchedules });
 });
 
+const tax: TagSummary = {
+	id: "tag-tax",
+	budgetId: "budget-1",
+	name: "Tax",
+	color: "purple",
+	isArchived: false,
+	sortOrder: 0,
+	usageCount: 0,
+	usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+};
+
 describe("ScheduledSection", () => {
+	it.each(["zero_based", "forecast"] as const)(
+		"edits scheduled split lines with live balance and %s transfer validation",
+		async (budgetMode) => {
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={transferAccounts}
+					groups={groups}
+					tags={[tax]}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page.getByRole("button", { name: "Add Scheduled" }).click();
+			await page.getByLabelText("Outflow (USD)").fill("50");
+			await page.getByRole("button", { name: "Add Split" }).click();
+			await expect
+				.element(page.getByLabelText("Category", { exact: true }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByLabelText("Transfer Account", { exact: true }))
+				.toBeDisabled();
+			await page.getByLabelText("Split 1 outflow").fill("20");
+			const submit = page.getByRole("button", { name: "Create Schedule" });
+			await expect
+				.element(page.getByText(/remaining to assign/i))
+				.toMatchTextContent("-$30.00");
+			await expect.element(submit).toBeDisabled();
+			await page.getByLabelText("Split 1 payee").click();
+			await page.getByRole("option", { name: "Electric Co" }).click();
+			await page.getByLabelText("Split 1 category").click();
+			await page.getByRole("option", { name: "Utilities" }).click();
+			await page.getByLabelText("Split 1 memo").fill("Utility bill");
+			await page.getByRole("button", { name: "Split 1 tags" }).click();
+			await page.getByRole("option", { name: "Tax" }).click();
+			await page.getByRole("button", { name: "Split 1 tags" }).click();
+			await page.getByRole("button", { name: "Add Split" }).click();
+			await page.getByLabelText("Split 2 outflow").fill("30");
+			await page.getByLabelText("Split 2 transfer account").click();
+			await page.getByRole("option", { name: "Brokerage" }).click();
+			await expect
+				.element(page.getByText(/remaining to assign/i))
+				.toMatchTextContent("$0.00");
+			await submit.click();
+			if (budgetMode === "zero_based") {
+				expect(createMutate).not.toHaveBeenCalled();
+				await expect
+					.element(page.getByRole("alert"))
+					.toMatchTextContent(/select a category for split 2/i);
+				await page.getByLabelText("Split 2 category").click();
+				await page.getByRole("option", { name: "Utilities" }).click();
+				await submit.click();
+			}
+			expect(createMutate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					amount: -5000,
+					categoryId: null,
+					transferAccountId: null,
+					splits: [
+						{
+							amount: -2000,
+							categoryId: "cat-util",
+							payeeId: "p-1",
+							transferAccountId: null,
+							memo: "Utility bill",
+							tagIds: ["tag-tax"],
+						},
+						{
+							amount: -3000,
+							categoryId: budgetMode === "zero_based" ? "cat-util" : null,
+							payeeId: null,
+							transferAccountId: "acc-brokerage",
+							memo: null,
+							tagIds: [],
+						},
+					],
+				}),
+				expect.anything(),
+			);
+		},
+	);
+
 	it.each(["zero_based", "forecast"] as const)(
 		"adapts the transfer selector, Payee and Category in %s",
 		async (budgetMode) => {
@@ -304,6 +402,91 @@ describe("ScheduledSection", () => {
 			);
 		},
 	);
+
+	it("loads a split template for editing and prevents Enter Now when a split destination is closed", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [
+				{
+					...sampleSchedules[0],
+					amount: -5000,
+					categoryId: null,
+					categoryName: null,
+					splits: [
+						{
+							id: "original-bill",
+							amount: -2000,
+							categoryId: "cat-util",
+							payeeId: "p-1",
+							memo: "Monthly utility bill",
+							transferAccountId: null,
+							tags: [tax],
+						},
+						{
+							id: "original-transfer",
+							amount: -3000,
+							categoryId: null,
+							payeeId: null,
+							memo: null,
+							transferAccountId: "acc-closed",
+							tags: [],
+						},
+					],
+				},
+			],
+		});
+		await render(
+			<ScheduledSection
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={transferAccounts}
+				groups={groups}
+				tags={[tax]}
+				currency="USD"
+				timezone="UTC"
+			/>,
+		);
+		await page
+			.getByRole("button", { name: "Scheduled Transactions (1)" })
+			.click();
+		const row = page.getByTestId("scheduled-row-sched-active");
+		await expect.element(row.getByText("Split (2)")).toBeVisible();
+		await expect
+			.element(row.getByRole("button", { name: "Enter Now" }))
+			.toBeDisabled();
+		await row.getByRole("button", { name: "Edit scheduled Landlord" }).click();
+		await expect
+			.element(page.getByLabelText("Split 1 memo"))
+			.toHaveValue("Monthly utility bill");
+		await expect
+			.element(page.getByLabelText("Split 1 payee"))
+			.toMatchTextContent("Electric Co");
+		await expect
+			.element(page.getByLabelText("Split 1 category"))
+			.toMatchTextContent("Utilities");
+		await expect
+			.element(page.getByLabelText("Split 2 transfer account"))
+			.toMatchTextContent("Closed Savings (Closed)");
+		await page.getByLabelText("Split 2 transfer account").click();
+		await page.getByRole("option", { name: "Savings", exact: true }).click();
+		await page.getByRole("button", { name: "Save Changes" }).click();
+		expect(updateMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				scheduleId: "sched-active",
+				splits: [
+					expect.objectContaining({
+						amount: -2000,
+						tagIds: ["tag-tax"],
+						payeeId: "p-1",
+					}),
+					expect.objectContaining({
+						amount: -3000,
+						transferAccountId: "acc-savings",
+					}),
+				],
+			}),
+			expect.anything(),
+		);
+	});
 
 	it("shows the destination in upcoming rows and blocks Enter Now for a closed destination", async () => {
 		useScheduledMock.mockReturnValue({
@@ -501,6 +684,36 @@ describe("ScheduledSection", () => {
 	});
 
 	it("keeps Viewer members strictly read-only while displaying frequency and Auto-post/Reminder cues", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [
+				{
+					...sampleSchedules[0],
+					categoryId: null,
+					categoryName: null,
+					splits: [
+						{
+							id: "split-a",
+							amount: -50000,
+							categoryId: "cat-util",
+							payeeId: null,
+							transferAccountId: null,
+							memo: null,
+							tags: [],
+						},
+						{
+							id: "split-b",
+							amount: -100000,
+							categoryId: "cat-util",
+							payeeId: null,
+							transferAccountId: null,
+							memo: null,
+							tags: [],
+						},
+					],
+				},
+				...sampleSchedules.slice(1),
+			],
+		});
 		await render(
 			<ScheduledSection
 				budgetId="budget-1"
@@ -524,6 +737,10 @@ describe("ScheduledSection", () => {
 		const activeRow = page.getByTestId("scheduled-row-sched-active");
 		await expect.element(activeRow).toMatchTextContent("Twice a Month");
 		await expect.element(activeRow).toMatchTextContent("Auto-post");
+		await expect.element(activeRow).toMatchTextContent("Split (2)");
+		await expect
+			.element(activeRow.getByRole("button", { name: /Edit scheduled/ }))
+			.not.toBeInTheDocument();
 		await expect
 			.element(activeRow.getByRole("button", { name: "Enter Now" }))
 			.not.toBeInTheDocument();

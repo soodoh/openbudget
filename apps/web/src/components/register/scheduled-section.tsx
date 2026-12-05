@@ -65,10 +65,15 @@ import {
 	useSkipScheduledOccurrence,
 	useUpdateScheduledTransaction,
 } from "@/lib/hooks/use-scheduled-transactions";
-import { evaluateMinorExpression } from "@/lib/math-expression";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { cn } from "@/lib/utils";
 import { findCategoryName } from "./register-constants";
+import {
+	ScheduledSplitEditor,
+	type ScheduledSplitLine,
+	splitTransferRequiresCategory,
+} from "./scheduled-split-editor";
+import { evaluateSplitLineAmount } from "./split-editor";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
@@ -267,6 +272,16 @@ export function ScheduledSection({
 										item.transferAccountId &&
 											accountById.get(item.transferAccountId)?.closed,
 									);
+									const splitCount = item.splits.length;
+									const splitDestinationUnavailable = item.splits.some(
+										({ transferAccountId }) =>
+											transferAccountId !== null &&
+											accountById.get(transferAccountId)?.closed !== false,
+									);
+									const cannotPost =
+										itemAccountClosed ||
+										destinationClosed ||
+										splitDestinationUnavailable;
 									const transferName = item.transferAccountId
 										? (item.transferAccountName ?? "Transfer account")
 										: null;
@@ -313,11 +328,15 @@ export function ScheduledSection({
 														? `Transfer ${item.amount > 0 ? "from" : "to"} ${transferName}${destinationClosed ? " (Closed)" : ""}`
 														: (item.payeeName ?? "No Payee")}
 												</span>
-												{(item.categoryName || !transferName) && (
-													<span className="text-xs text-muted-foreground">
-														{item.categoryName ?? "Ready to Assign"}
-													</span>
+												{splitCount > 0 && (
+													<Badge variant="outline">Split ({splitCount})</Badge>
 												)}
+												{splitCount === 0 &&
+													(item.categoryName || !transferName) && (
+														<span className="text-xs text-muted-foreground">
+															{item.categoryName ?? "Ready to Assign"}
+														</span>
+													)}
 												{item.memo && (
 													<span className="text-xs text-muted-foreground italic">
 														— {item.memo}
@@ -346,14 +365,10 @@ export function ScheduledSection({
 																	type="button"
 																	variant="outline"
 																	size="xs"
-																	disabled={
-																		isBusy ||
-																		itemAccountClosed ||
-																		destinationClosed
-																	}
+																	disabled={isBusy || cannotPost}
 																	title={
-																		itemAccountClosed || destinationClosed
-																			? "Cannot enter occurrence for a closed account"
+																		cannotPost
+																			? "Cannot enter occurrence for a closed or unavailable account"
 																			: undefined
 																	}
 																	onClick={() => handleEnterNow(item.id)}
@@ -539,6 +554,7 @@ function ScheduledFormDialog({
 	const [categoryId, setCategoryId] = useState<string | null>(null);
 	const [memo, setMemo] = useState("");
 	const [tagIds, setTagIds] = useState<string[]>([]);
+	const [splitLines, setSplitLines] = useState<ScheduledSplitLine[]>([]);
 	const [outflow, setOutflow] = useState("");
 	const [inflow, setInflow] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -568,6 +584,23 @@ function ScheduledFormDialog({
 			setCategoryId(schedule.categoryId);
 			setMemo(schedule.memo ?? "");
 			setTagIds(schedule.tags.map((t) => t.id));
+			setSplitLines(
+				schedule.splits.map((split) => ({
+					id: split.id,
+					categoryId: split.categoryId,
+					payeeId: split.payeeId,
+					transferAccountId: split.transferAccountId,
+					memo: split.memo ?? "",
+					outflow:
+						split.amount < 0
+							? formatMinorForInput(-split.amount, currency)
+							: "",
+					inflow:
+						split.amount > 0 ? formatMinorForInput(split.amount, currency) : "",
+					tagIds: split.tags.map(({ id }) => id),
+					selectedTags: split.tags,
+				})),
+			);
 			setOutflow(
 				schedule.amount < 0
 					? formatMinorForInput(Math.abs(schedule.amount), currency)
@@ -595,6 +628,7 @@ function ScheduledFormDialog({
 			setCategoryId(null);
 			setMemo("");
 			setTagIds([]);
+			setSplitLines([]);
 			setOutflow("");
 			setInflow("");
 		}
@@ -607,9 +641,26 @@ function ScheduledFormDialog({
 			destination &&
 			selectedAccount.onBudget !== destination.onBudget,
 	);
-	const canCategorize = !transferAccountId || crossBoundary;
+	const hasSplits = splitLines.length > 0;
+	const canCategorize = !hasSplits && (!transferAccountId || crossBoundary);
 	const categoryRequired =
 		crossBoundary && crossBoundaryTransferRequiresCategory(budgetMode);
+
+	const { valid: validAmount, amount } = evaluateSplitLineAmount(
+		{ outflow, inflow },
+		currency,
+	);
+	const evaluatedSplits = splitLines.map((line) => ({
+		line,
+		...evaluateSplitLineAmount(line, currency),
+	}));
+	const remaining =
+		validAmount && evaluatedSplits.every(({ valid }) => valid)
+			? evaluatedSplits.reduce(
+					(total, split) => total - BigInt(split.amount),
+					BigInt(amount),
+				)
+			: null;
 
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
@@ -644,21 +695,46 @@ function ScheduledFormDialog({
 			parsedInterval = n;
 		}
 
-		let amount = 0;
-		if (outflow.trim()) {
-			const parsed = evaluateMinorExpression(outflow, currency);
-			if (parsed === null) {
-				setError("Enter a valid outflow amount.");
+		if (!validAmount) {
+			setError(
+				outflow.trim()
+					? "Enter a valid outflow amount."
+					: "Enter a valid inflow amount.",
+			);
+			return;
+		}
+		if (hasSplits && remaining !== 0n) {
+			setError("Split amounts must sum to the scheduled amount.");
+			return;
+		}
+		for (const [index, line] of splitLines.entries()) {
+			if (!line.transferAccountId) continue;
+			const splitDestination = accounts.find(
+				(a) => a.id === line.transferAccountId,
+			);
+			if (
+				!splitDestination ||
+				splitDestination.closed ||
+				splitDestination.id === selectedAccountId
+			) {
+				setError(
+					`Select a different open transfer account for split ${index + 1}.`,
+				);
 				return;
 			}
-			amount = -Math.abs(parsed);
-		} else if (inflow.trim()) {
-			const parsed = evaluateMinorExpression(inflow, currency);
-			if (parsed === null) {
-				setError("Enter a valid inflow amount.");
+			if (
+				!line.categoryId &&
+				splitTransferRequiresCategory(
+					budgetMode,
+					selectedAccount,
+					splitDestination,
+				)
+			) {
+				setError(
+					`Select a category for split ${index + 1} in ${BUDGET_MODE_LABELS[budgetMode]}.`,
+				);
 				return;
 			}
-			amount = Math.abs(parsed);
 		}
 
 		const payload = {
@@ -675,6 +751,14 @@ function ScheduledFormDialog({
 			categoryId: canCategorize ? categoryId : null,
 			memo: memo.trim() || null,
 			tagIds,
+			splits: evaluatedSplits.map(({ line, amount }) => ({
+				amount,
+				categoryId: line.categoryId,
+				payeeId: line.payeeId,
+				transferAccountId: line.transferAccountId,
+				memo: line.memo.trim() || null,
+				tagIds: line.tagIds,
+			})),
 		};
 
 		if (schedule) {
@@ -877,6 +961,7 @@ function ScheduledFormDialog({
 							<Label htmlFor="sched-transfer-account">Transfer Account</Label>
 							<Select
 								value={transferAccountId ?? NONE_VALUE}
+								disabled={hasSplits}
 								onValueChange={(val) =>
 									setTransferAccountId(!val || val === NONE_VALUE ? null : val)
 								}
@@ -1029,6 +1114,20 @@ function ScheduledFormDialog({
 						/>
 					</div>
 
+					<ScheduledSplitEditor
+						lines={splitLines}
+						onChange={setSplitLines}
+						accounts={accounts}
+						source={selectedAccount}
+						budgetMode={budgetMode}
+						groups={groups}
+						payees={payees}
+						tags={tags}
+						currency={currency}
+						remaining={remaining}
+						disabled={transferAccountId !== null}
+					/>
+
 					<DialogFooter>
 						<Button
 							type="button"
@@ -1037,7 +1136,10 @@ function ScheduledFormDialog({
 						>
 							Cancel
 						</Button>
-						<Button type="submit" disabled={isPending}>
+						<Button
+							type="submit"
+							disabled={isPending || (hasSplits && remaining !== 0n)}
+						>
 							{isPending
 								? "Saving..."
 								: schedule

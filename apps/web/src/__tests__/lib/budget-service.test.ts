@@ -7,6 +7,7 @@ import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { PayeeService } from "@/lib/services/payee-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { createTestDb } from "../test-utils";
@@ -2546,6 +2547,140 @@ describe("BudgetService", () => {
 			expect(originalSchedules).toEqual(
 				expect.arrayContaining([valid, uncategorized, toClosed, paused]),
 			);
+		},
+	);
+
+	it.each(["forecast", "zero_based"] as const)(
+		"Fresh Start into %s remaps Active split templates and preserves transfer requirements",
+		(mode) => {
+			const original = service.create(userId, {
+				name: "Paychecks",
+				mode: "forecast",
+			});
+			const accounts = new AccountService(db);
+			const source = accounts.create(original.id, {
+				name: "Checking",
+				type: "checking",
+			});
+			const target = accounts.create(original.id, {
+				name: "Retirement",
+				type: "other_asset",
+			});
+			const closed = accounts.create(original.id, {
+				name: "Old Retirement",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const categoryGroup = categories.createGroup(original.id, {
+				name: "Payroll",
+			});
+			const category = categories.createCategory(
+				original.id,
+				categoryGroup.id,
+				{ name: "Taxes" },
+			);
+			const payees = new PayeeService(db);
+			const payee = payees.create(original.id, { name: "Tax Service" });
+			const tags = new TagService(db);
+			const tag = tags.create(original.id, { name: "Payroll" });
+			const schedules = new ScheduledTransactionService(db);
+			const draft = {
+				accountId: source.id,
+				amount: 5000,
+				frequency: "monthly",
+				nextDate: "2026-04-07",
+			} as const;
+			const active = schedules.create(original.id, {
+				...draft,
+				memo: "Active",
+				splits: [
+					{ amount: 8000, memo: "Gross pay" },
+					{
+						amount: -1000,
+						categoryId: category.id,
+						payeeId: payee.id,
+						tagIds: [tag.id],
+					},
+					{
+						amount: -2000,
+						categoryId: category.id,
+						transferAccountId: target.id,
+						tagIds: [tag.id],
+					},
+				],
+			});
+			schedules.create(original.id, {
+				...draft,
+				memo: "Needs category",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				status: "paused",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				status: "ended",
+				splits: [{ amount: 5000, transferAccountId: target.id }],
+			});
+			schedules.create(original.id, {
+				...draft,
+				memo: "Closed",
+				splits: [{ amount: 5000, transferAccountId: closed.id }],
+			});
+			accounts.update(original.id, closed.id, { closed: true });
+			const fresh = service.freshStart(userId, original.id, {
+				name: "Fresh Paychecks",
+				month: "2026-04",
+				mode,
+			});
+			const clonedDestination = accounts
+				.list(fresh.id)
+				.find(({ name }) => name === target.name)?.id;
+			const clonedCategory = categories
+				.listGroupsWithCategories(fresh.id)
+				.flatMap(({ categories }) => categories)
+				.find(({ name }) => name === category.name)?.id;
+			const clonedPayee = payees
+				.list(fresh.id)
+				.find(({ name }) => name === payee.name)?.id;
+			const clonedTag = tags
+				.list(fresh.id)
+				.find(({ name }) => name === tag.name)?.id;
+			expect([
+				clonedDestination,
+				clonedCategory,
+				clonedPayee,
+				clonedTag,
+			]).toEqual(Array(4).fill(expect.any(String)));
+			const cloned = schedules.list(fresh.id);
+			expect(cloned).toHaveLength(2);
+			expect(cloned.find(({ memo }) => memo === "Active")).toMatchObject({
+				status: "active",
+				splits: [
+					{ amount: 8000, memo: "Gross pay" },
+					{
+						amount: -1000,
+						categoryId: clonedCategory,
+						payeeId: clonedPayee,
+						tags: [{ id: clonedTag }],
+					},
+					{
+						amount: -2000,
+						categoryId: clonedCategory,
+						transferAccountId: clonedDestination,
+						tags: [{ id: clonedTag }],
+					},
+				],
+			});
+			expect(
+				cloned.find(({ memo }) => memo === "Needs category"),
+			).toMatchObject({
+				status: mode === "zero_based" ? "paused" : "active",
+				splits: [{ transferAccountId: clonedDestination, categoryId: null }],
+			});
+			expect(schedules.list(original.id)).toContainEqual(active);
 		},
 	);
 

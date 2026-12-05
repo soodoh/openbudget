@@ -69,7 +69,7 @@ function formatUsageBreakdown(tag: TagSummary): string {
 	}
 	if (tag.usage.scheduledTransactions > 0) {
 		parts.push(
-			`${tag.usage.scheduledTransactions} ${tag.usage.scheduledTransactions === 1 ? "scheduled transaction" : "scheduled transactions"}`,
+			`${tag.usage.scheduledTransactions} ${tag.usage.scheduledTransactions === 1 ? "scheduled use" : "scheduled uses"}`,
 		);
 	}
 	return parts.length > 0 ? ` (${parts.join(", ")})` : "";

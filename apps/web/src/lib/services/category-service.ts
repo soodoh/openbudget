@@ -7,6 +7,7 @@ import {
 	categoryGroup,
 	financialAccount,
 	scheduledTransaction,
+	scheduledTransactionSplit,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -354,6 +355,22 @@ export class CategoryService {
 						and(
 							eq(scheduledTransaction.categoryId, categoryId),
 							inArray(scheduledTransaction.accountId, accountIds),
+						),
+					)
+					.run();
+				const scheduleIds = tx
+					.select({ id: scheduledTransaction.id })
+					.from(scheduledTransaction)
+					.where(inArray(scheduledTransaction.accountId, accountIds));
+				tx.update(scheduledTransactionSplit)
+					.set({ categoryId: reassignToCategoryId })
+					.where(
+						and(
+							eq(scheduledTransactionSplit.categoryId, categoryId),
+							inArray(
+								scheduledTransactionSplit.scheduledTransactionId,
+								scheduleIds,
+							),
 						),
 					)
 					.run();

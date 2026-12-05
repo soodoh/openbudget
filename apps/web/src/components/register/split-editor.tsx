@@ -36,7 +36,7 @@ export interface SplitLineState {
 const RTA_VALUE = "__rta__";
 
 export function evaluateSplitLineAmount(
-	line: SplitLineState,
+	line: Pick<SplitLineState, "outflow" | "inflow">,
 	currency: string,
 ): { valid: boolean; amount: Minor } {
 	const outflowText = line.outflow.trim();

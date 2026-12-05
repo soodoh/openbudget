@@ -1,0 +1,98 @@
+import { and, eq, lte, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import {
+	financialAccount,
+	scheduledTransaction,
+	scheduledTransactionSplit,
+} from "@/db/schema";
+import { lastDayOfMonth, type Month } from "../contracts/common";
+import { expandOccurrencesInMonth } from "../planning/occurrences";
+import type { DbExecutor } from "./payee-service";
+
+export function readScheduledOutflowProjections(
+	db: DbExecutor,
+	budgetId: string,
+	month: Month,
+	includeClosedAccounts: boolean,
+) {
+	const destination = alias(financialAccount, "schedule_destination");
+	const rows = db
+		.select({
+			schedule: scheduledTransaction,
+			sourceOnBudget: financialAccount.onBudget,
+			destinationOnBudget: destination.onBudget,
+			split: scheduledTransactionSplit,
+		})
+		.from(scheduledTransaction)
+		.innerJoin(
+			financialAccount,
+			eq(financialAccount.id, scheduledTransaction.accountId),
+		)
+		.leftJoin(
+			scheduledTransactionSplit,
+			eq(
+				scheduledTransactionSplit.scheduledTransactionId,
+				scheduledTransaction.id,
+			),
+		)
+		.leftJoin(
+			destination,
+			and(
+				eq(destination.budgetId, budgetId),
+				eq(
+					destination.id,
+					sql`case when ${scheduledTransactionSplit.id} is null then ${scheduledTransaction.transferAccountId} else ${scheduledTransactionSplit.transferAccountId} end`,
+				),
+			),
+		)
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				includeClosedAccounts ? undefined : eq(financialAccount.closed, false),
+				eq(scheduledTransaction.status, "active"),
+				lte(scheduledTransaction.nextDate, lastDayOfMonth(month)),
+			),
+		)
+		.all();
+	const occurrences = new Map<
+		string,
+		{ count: number; categories: Set<string> }
+	>();
+	const plans = new Map<
+		string,
+		{ scheduledOutflow: number; scheduledCount: number }
+	>();
+	for (const { schedule, split, sourceOnBudget, destinationOnBudget } of rows) {
+		const line = split ?? schedule;
+		if (line.categoryId === null) continue;
+		const isTransfer = line.transferAccountId !== null;
+		if (
+			isTransfer
+				? destinationOnBudget === null || destinationOnBudget === sourceOnBudget
+				: !sourceOnBudget
+		)
+			continue;
+		const amount = sourceOnBudget ? line.amount : -line.amount;
+		if (amount >= 0) continue;
+		let occurrence = occurrences.get(schedule.id);
+		if (!occurrence) {
+			occurrence = {
+				count: expandOccurrencesInMonth(schedule, month).length,
+				categories: new Set(),
+			};
+			occurrences.set(schedule.id, occurrence);
+		}
+		if (occurrence.count === 0) continue;
+		const plan = plans.get(line.categoryId) ?? {
+			scheduledOutflow: 0,
+			scheduledCount: 0,
+		};
+		plan.scheduledOutflow += -amount * occurrence.count;
+		if (!occurrence.categories.has(line.categoryId)) {
+			plan.scheduledCount += occurrence.count;
+			occurrence.categories.add(line.categoryId);
+		}
+		plans.set(line.categoryId, plan);
+	}
+	return plans;
+}

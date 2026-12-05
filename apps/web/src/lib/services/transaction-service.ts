@@ -5,6 +5,7 @@ import {
 	getTableColumns,
 	gte,
 	inArray,
+	isNotNull,
 	lte,
 	or,
 	type SQL,
@@ -180,10 +181,39 @@ function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
 	const rows = entries(db, budgetId, inArray(transaction.id, ids)).all();
 	if (rows.length !== ids.length)
 		throw new ServiceError(404, "Transaction not found");
+	const splitLinks = db
+		.select({
+			parentId: transactionSplit.transactionId,
+			counterpartId: transactionSplit.transferTransactionId,
+		})
+		.from(transactionSplit)
+		.where(
+			and(
+				isNotNull(transactionSplit.transferTransactionId),
+				or(
+					inArray(transactionSplit.transactionId, ids),
+					inArray(transactionSplit.transferTransactionId, ids),
+				),
+			),
+		)
+		.all();
+	const splitTransferParentByCounterpart = new Map(
+		splitLinks.flatMap(({ parentId, counterpartId }) =>
+			counterpartId === null ? [] : [[counterpartId, parentId] as const],
+		),
+	);
+	const splitTransferIds = new Set([
+		...splitTransferParentByCounterpart.keys(),
+		...splitTransferParentByCounterpart.values(),
+	]);
 	const byId = new Map(rows.map((row) => [row.id, row]));
 	const missingIds = new Set<string>();
-	for (const { transferTransactionId } of rows) {
-		if (transferTransactionId && !byId.has(transferTransactionId))
+	for (const { id, transferTransactionId } of rows) {
+		if (
+			!splitTransferParentByCounterpart.has(id) &&
+			transferTransactionId &&
+			!byId.has(transferTransactionId)
+		)
 			missingIds.add(transferTransactionId);
 	}
 	if (missingIds.size) {
@@ -196,7 +226,12 @@ function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
 	}
 	const counterparts = new Map<string, Entry>();
 	for (const row of rows) {
-		if (!row.transferTransactionId || counterparts.has(row.id)) continue;
+		if (
+			!row.transferTransactionId ||
+			counterparts.has(row.id) ||
+			splitTransferParentByCounterpart.has(row.id)
+		)
+			continue;
 		const other = requireReciprocalCounterpart(
 			row,
 			byId.get(row.transferTransactionId),
@@ -204,7 +239,13 @@ function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
 		counterparts.set(row.id, other);
 		counterparts.set(other.id, row);
 	}
-	return { rows, affected: [...byId.values()], counterparts };
+	return {
+		rows,
+		affected: [...byId.values()],
+		counterparts,
+		splitTransferIds,
+		splitTransferParentByCounterpart,
+	};
 }
 
 const {
@@ -288,6 +329,26 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+function sameSplitDrafts(
+	existing: Ledger.TransactionSplitDto[],
+	drafts: Ledger.SplitDraft[],
+) {
+	return (
+		existing.length === drafts.length &&
+		existing.every((line, index) => {
+			const draft = drafts[index];
+			const tagIds = new Set(draft.tagIds ?? []);
+			return (
+				draft.categoryId === line.categoryId &&
+				draft.amount === line.amount &&
+				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
+				tagIds.size === line.tags.length &&
+				line.tags.every(({ id }) => tagIds.has(id))
+			);
+		})
+	);
+}
+
 function requireReviewer(
 	db: DbExecutor,
 	budgetId: string,
@@ -322,6 +383,7 @@ function saveEntry(
 	input: Partial<Ledger.CreateTransactionInput>,
 	current?: Entry,
 	other?: Entry,
+	isSplitTransfer = false,
 ) {
 	const accountId = input.accountId ?? current?.accountId;
 	const date = input.date ?? current?.date;
@@ -348,8 +410,38 @@ function saveEntry(
 		current.amount !== amount ||
 		current.date !== date ||
 		transferAccountId !== oldDestination;
+	const previousSplits = current ? splitRows(db, [current.id]) : [];
+	let replacementSplits = input.splits;
+	const hasSplitPayees = previousSplits.some(({ payeeId }) => payeeId !== null);
+	// Register edits submit the entire split draft even when only parent metadata changed.
+	if (
+		(isSplitTransfer || hasSplitPayees) &&
+		replacementSplits &&
+		sameSplitDrafts(previousSplits, replacementSplits)
+	) {
+		replacementSplits = undefined;
+	}
+	if (
+		isSplitTransfer &&
+		current &&
+		(structuralEdit ||
+			replacementSplits !== undefined ||
+			(input.categoryId !== undefined &&
+				input.categoryId !== current.categoryId))
+	) {
+		throw new ServiceError(
+			409,
+			"Cannot change the structure of a posted split transfer",
+		);
+	}
+	if (replacementSplits !== undefined && hasSplitPayees) {
+		throw new ServiceError(
+			409,
+			"Cannot replace posted splits that have individual payees",
+		);
+	}
 	const changesClearingOrSplits =
-		input.cleared === false || input.splits !== undefined;
+		input.cleared === false || replacementSplits !== undefined;
 	if (
 		(current?.reconciled && changesClearingOrSplits) ||
 		(structuralEdit && (current?.reconciled || other?.reconciled))
@@ -363,7 +455,7 @@ function saveEntry(
 	) {
 		throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
 	}
-	const splits = input.splits ?? (current ? splitRows(db, [current.id]) : []);
+	const splits = replacementSplits ?? previousSplits;
 	let previousCategory = current?.categoryId;
 	if (destination) previousCategory ??= other?.categoryId;
 	else if (splits.length) previousCategory = null;
@@ -372,7 +464,7 @@ function saveEntry(
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
 	const allRequestedTagIds = [
 		...(input.tagIds ?? []),
-		...(input.splits?.flatMap((s) => s.tagIds ?? []) ?? []),
+		...(replacementSplits?.flatMap((s) => s.tagIds ?? []) ?? []),
 	];
 	requireTags(db, budgetId, allRequestedTagIds);
 	validateSplits(splits, categoryId, Boolean(destination), amount);
@@ -442,7 +534,9 @@ function saveEntry(
 	};
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
-		transferTransactionId: otherId,
+		transferTransactionId: isSplitTransfer
+			? current?.transferTransactionId
+			: otherId,
 	};
 	writeEntry(db, { ...posting, ...metadata, ...link }, current);
 	if (destination && otherId) {
@@ -490,12 +584,12 @@ function saveEntry(
 		}
 	}
 
-	if (input.splits !== undefined) {
+	if (replacementSplits !== undefined) {
 		if (current)
 			db.delete(transactionSplit)
 				.where(eq(transactionSplit.transactionId, entryId))
 				.run();
-		const replacements = input.splits.map((split) => ({
+		const replacements = replacementSplits.map((split) => ({
 			id: generateId(),
 			transactionId: entryId,
 			categoryId: split.categoryId,
@@ -755,8 +849,16 @@ export class TransactionService {
 			const {
 				rows: [current],
 				counterparts,
+				splitTransferIds,
 			} = loadAffectedEntries(db, budgetId, [transactionId]);
-			saveEntry(db, budgetId, input, current, counterparts.get(transactionId));
+			saveEntry(
+				db,
+				budgetId,
+				input,
+				current,
+				counterparts.get(transactionId),
+				splitTransferIds.has(transactionId),
+			);
 			return toDtos(db, [requireEntry(db, budgetId, transactionId)])[0];
 		}, immediate);
 	}
@@ -787,6 +889,52 @@ export class TransactionService {
 		return this.db.transaction((db) => {
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
 			const { rows, affected } = affectedEntries;
+			if (
+				input.action === "set_category" &&
+				affectedEntries.splitTransferIds.size > 0
+			) {
+				throw new ServiceError(
+					409,
+					"Cannot change the structure of a posted split transfer",
+				);
+			}
+			if (input.action === "delete") {
+				const selected = new Set(ids);
+				const missingCounterparts: string[] = [];
+				for (const [
+					counterpartId,
+					parentId,
+				] of affectedEntries.splitTransferParentByCounterpart) {
+					if (!selected.has(parentId))
+						throw new ServiceError(
+							409,
+							"Delete the parent split transaction to remove its transfer counterparts",
+						);
+					if (!selected.has(counterpartId))
+						missingCounterparts.push(counterpartId);
+				}
+				if (missingCounterparts.length > 0) {
+					const counterparts = entries(
+						db,
+						budgetId,
+						inArray(transaction.id, missingCounterparts),
+					).all();
+					if (
+						counterparts.length !== missingCounterparts.length ||
+						counterparts.some(
+							(row) =>
+								row.transferTransactionId !==
+								affectedEntries.splitTransferParentByCounterpart.get(row.id),
+						)
+					) {
+						throw new ServiceError(
+							409,
+							"Invalid reciprocal split transfer link",
+						);
+					}
+					affected.push(...counterparts);
+				}
+			}
 			const accounts = requireOpenAccounts(
 				db,
 				budgetId,

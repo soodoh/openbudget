@@ -9,6 +9,8 @@ import {
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionSplit,
+	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	tag,
 	target,
@@ -46,6 +48,12 @@ export interface BudgetExportSnapshot {
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<typeof scheduledTransaction.$inferSelect>;
 	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
+	scheduledTransactionSplits: Array<
+		typeof scheduledTransactionSplit.$inferSelect
+	>;
+	scheduledTransactionSplitTags: Array<
+		typeof scheduledTransactionSplitTag.$inferSelect
+	>;
 	monthlyBudgets: Array<typeof monthlyBudget.$inferSelect>;
 }
 
@@ -509,6 +517,9 @@ export class ExportService {
 		const scheduledTransactionTags: Array<
 			typeof scheduledTransactionTag.$inferSelect
 		> = [];
+		const scheduledTransactionSplits: Array<
+			typeof scheduledTransactionSplit.$inferSelect
+		> = [];
 		for (const chunk of chunkArray(scheduleIds)) {
 			appendRows(
 				scheduledTransactionTags,
@@ -516,6 +527,32 @@ export class ExportService {
 					.select()
 					.from(scheduledTransactionTag)
 					.where(inArray(scheduledTransactionTag.scheduledTransactionId, chunk))
+					.all(),
+			);
+			appendRows(
+				scheduledTransactionSplits,
+				this.db
+					.select()
+					.from(scheduledTransactionSplit)
+					.where(
+						inArray(scheduledTransactionSplit.scheduledTransactionId, chunk),
+					)
+					.all(),
+			);
+		}
+
+		const scheduledTransactionSplitTags: Array<
+			typeof scheduledTransactionSplitTag.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(
+			scheduledTransactionSplits.map(({ id }) => id),
+		)) {
+			appendRows(
+				scheduledTransactionSplitTags,
+				this.db
+					.select()
+					.from(scheduledTransactionSplitTag)
+					.where(inArray(scheduledTransactionSplitTag.splitId, chunk))
 					.all(),
 			);
 		}
@@ -534,6 +571,8 @@ export class ExportService {
 			transactionSplitTags,
 			scheduledTransactions,
 			scheduledTransactionTags,
+			scheduledTransactionSplits,
+			scheduledTransactionSplitTags,
 			monthlyBudgets,
 		};
 	}

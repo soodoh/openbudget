@@ -7,6 +7,7 @@ import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -148,6 +149,157 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 			},
 		};
 	}
+
+	it.each(["zero_based", "forecast"] as const)(
+		"posts split transfers with split metadata in %s mode",
+		async (mode) => {
+			const target = new BudgetService(db).create(userId, {
+				name: "Split budget",
+				mode,
+			}).id;
+			const accounts = new AccountService(db);
+			const cash = accounts.create(target, { name: "Cash", type: "cash" });
+			const tracking = accounts.create(target, {
+				name: "Tracking",
+				type: "other_asset",
+			});
+			const categories = new CategoryService(db);
+			const group = categories.createGroup(target, { name: "Expenses" });
+			const category = categories.createCategory(target, group.id, {
+				name: "Tax",
+			});
+			const payee = new PayeeService(db).create(target, {
+				name: "Revenue service",
+			});
+			const tag = new TagService(db).create(target, { name: "Payroll" });
+			const {
+				createHandler,
+				updateHandler,
+				listHandler,
+				postHandler,
+				setRole,
+			} = await loadHandlers("editor");
+			const params = { budgetId: target };
+			const request = (method: string, body?: unknown) =>
+				new Request("http://localhost/scheduled", {
+					method,
+					body: body === undefined ? undefined : JSON.stringify(body),
+				});
+			const splits = [
+				{
+					amount: -1000,
+					categoryId: category.id,
+					payeeId: payee.id,
+					memo: "Tax",
+					tagIds: [tag.id],
+				},
+				{ amount: -500, transferAccountId: tracking.id, tagIds: [tag.id] },
+			];
+			const draft = {
+				accountId: cash.id,
+				frequency: "once",
+				nextDate: "2026-06-01",
+				amount: -1500,
+				splits,
+			};
+			const invalid = await createHandler({
+				request: request("POST", draft),
+				params,
+			} as never);
+			expect(invalid.status).toBe(mode === "zero_based" ? 422 : 201);
+			const appliedSplits = [
+				splits[0],
+				{
+					...splits[1],
+					categoryId: mode === "zero_based" ? category.id : null,
+				},
+			];
+			const created = await createHandler({
+				request: request("POST", { ...draft, splits: appliedSplits }),
+				params,
+			} as never);
+			expect(created.status).toBe(201);
+			const schedule = (await created.json()) as ScheduledTransactionDto;
+			const detail = { ...params, scheduleId: schedule.id };
+			setRole("viewer");
+			const list = await listHandler({
+				request: request("GET"),
+				params,
+			} as never);
+			expect(await list.json()).toContainEqual(schedule);
+			expect(
+				(
+					await updateHandler({
+						request: request("PATCH", { splits: [] }),
+						params: detail,
+					} as never)
+				).status,
+			).toBe(403);
+			expect(
+				(
+					await postHandler({
+						request: request("POST"),
+						params: detail,
+					} as never)
+				).status,
+			).toBe(403);
+			setRole("editor");
+			accounts.update(target, tracking.id, { closed: true });
+			expect(
+				(
+					await postHandler({
+						request: request("POST"),
+						params: detail,
+					} as never)
+				).status,
+			).toBe(409);
+			const ledger = new TransactionService(db);
+			expect(ledger.list(target).transactions).toEqual([]);
+			accounts.update(target, tracking.id, { closed: false });
+			const posted = await postHandler({
+				request: request("POST"),
+				params: detail,
+			} as never);
+			expect(posted.status).toBe(200);
+			const { transactionId } = await posted.json();
+			const parent = ledger.getById(target, transactionId);
+			const [counterpart] = ledger.list(target, {
+				accountId: tracking.id,
+			}).transactions;
+			expect(parent).toMatchObject({
+				amount: -1500,
+				cleared: true,
+				scheduledTransactionId: schedule.id,
+				categoryId: null,
+			});
+			expect(parent.splits).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						amount: -1000,
+						categoryId: category.id,
+						payeeId: payee.id,
+						memo: "Tax",
+						tags: [expect.objectContaining({ id: tag.id })],
+					}),
+					expect.objectContaining({
+						amount: -500,
+						transferTransactionId: counterpart.id,
+						tags: [expect.objectContaining({ id: tag.id })],
+					}),
+				]),
+			);
+			expect(counterpart).toMatchObject({
+				amount: 500,
+				cleared: false,
+				transferTransactionId: parent.id,
+				scheduledTransactionId: schedule.id,
+			});
+			expect(
+				new PayeeService(db).list(target).find(({ id }) => id === payee.id)
+					?.autoCategoryId,
+			).toBeNull();
+		},
+	);
 
 	it.each(["zero_based", "forecast"] as const)(
 		"applies %s cross-boundary category rules to create and patch while Viewers may only read",

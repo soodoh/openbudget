@@ -18,7 +18,6 @@ import {
 	categoryGroup,
 	financialAccount,
 	monthlyBudget,
-	scheduledTransaction,
 	target,
 	transaction,
 	transactionSplit,
@@ -41,9 +40,11 @@ import type {
 	AutoAssignStrategy,
 } from "../contracts/planning";
 import { generateId } from "../id";
-import { expandOccurrencesInMonth } from "../planning/occurrences";
 import { computeCategoryPlan } from "../planning/target-progress";
 import { requireZeroBasedMode } from "./budget-mode-guard";
+
+import { linksToTrackingAccount } from "./ledger-line-items";
+import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 const AUTO_ASSIGN_MODE_ERROR =
 	"Auto-Assign is only available in Zero-Based Mode";
@@ -348,7 +349,19 @@ function readMonthTotals(db: Db, budgetId: string, through: Month) {
 		.from(transactionSplit)
 		.innerJoin(transaction, eq(transactionSplit.transactionId, transaction.id))
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
-		.where(and(accountScope, ne(transactionSplit.amount, 0)))
+		.where(
+			and(
+				accountScope,
+				ne(transactionSplit.amount, 0),
+				or(
+					isNull(transactionSplit.transferTransactionId),
+					and(
+						isNotNull(transactionSplit.categoryId),
+						linksToTrackingAccount(db, transactionSplit.transferTransactionId),
+					),
+				),
+			),
+		)
 		.groupBy(activityMonth, transactionSplit.categoryId)
 		.all();
 	for (const row of [...direct, ...splits]) {
@@ -380,32 +393,7 @@ function readGrid(
 		}
 	}
 
-	const schedules = db
-		.select({ row: scheduledTransaction })
-		.from(scheduledTransaction)
-		.innerJoin(
-			financialAccount,
-			eq(scheduledTransaction.accountId, financialAccount.id),
-		)
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				eq(financialAccount.onBudget, true),
-				eq(financialAccount.closed, false),
-				eq(scheduledTransaction.status, "active"),
-				lte(scheduledTransaction.nextDate, lastDayOfMonth(month)),
-			),
-		)
-		.all();
-	const upcoming = new Map<string, { count: number; outflow: number }>();
-	for (const { row } of schedules) {
-		if (row.categoryId === null) continue;
-		const count = expandOccurrencesInMonth(row, month).length;
-		const totals = upcoming.get(row.categoryId) ?? { count: 0, outflow: 0 };
-		totals.count += count;
-		totals.outflow += count * Math.max(0, -row.amount);
-		upcoming.set(row.categoryId, totals);
-	}
+	const upcoming = readScheduledOutflowProjections(db, budgetId, month, false);
 
 	const rows = db
 		.select({ group: categoryGroup, cat: category, target })
@@ -437,8 +425,8 @@ function readGrid(
 			assigned,
 			available,
 			activity,
-			scheduledCount: schedule?.count ?? 0,
-			scheduledOutflow: schedule?.outflow ?? 0,
+			scheduledCount: schedule?.scheduledCount ?? 0,
+			scheduledOutflow: schedule?.scheduledOutflow ?? 0,
 		});
 		snapshotGroup.categories.push({
 			id: cat.id,

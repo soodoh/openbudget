@@ -4,6 +4,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	scheduledTransactionSplit,
 	transaction,
 } from "@/db/schema";
 import {
@@ -459,6 +460,16 @@ export class AccountService {
 					"Close accounts with transaction history instead of deleting",
 				);
 			}
+			const scheduledSplit = tx
+				.select({ id: scheduledTransactionSplit.id })
+				.from(scheduledTransactionSplit)
+				.where(eq(scheduledTransactionSplit.transferAccountId, accountId))
+				.get();
+			if (scheduledSplit)
+				throw new ServiceError(
+					409,
+					"Remove this account from scheduled split transfers before deleting it",
+				);
 			tx.delete(financialAccount)
 				.where(eq(financialAccount.id, accountId))
 				.run();

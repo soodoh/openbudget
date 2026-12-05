@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { AccountType } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
+import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import {
 	AssignmentConflictError,
 	BudgetGridService,
 } from "@/lib/services/budget-grid-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { ReportService } from "@/lib/services/report-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { createTestDb } from "../test-utils";
 
 describe("BudgetGridService", () => {
@@ -759,6 +762,85 @@ describe("BudgetGridService", () => {
 		expect(after.readyToAssignBreakdown.assignedInFuture).toBe(
 			before.readyToAssignBreakdown.assignedInFuture,
 		);
+	});
+
+	it("projects active split outflows and posts only their Budget Account activity in both transfer directions", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const { id: categoryId } = categoryService.createCategory(
+			budgetId,
+			group.id,
+			{ name: "Investing" },
+		);
+		const savings = addAccount("Savings", "savings");
+		const tracking = addAccount("Brokerage", "other_asset", false);
+		const schedules = new ScheduledTransactionService(db);
+		const dates = { frequency: "once" as const, nextDate: "2026-03-05" };
+		addTransaction({ date: "2026-03-01", amount: 5000 });
+		const budgetSource = schedules.create(budgetId, {
+			...dates,
+			accountId,
+			amount: 400,
+			splits: [
+				{ amount: -100, categoryId },
+				{ amount: -350, categoryId, transferAccountId: tracking.id },
+				{ amount: -550, categoryId, transferAccountId: savings.id },
+				{ amount: 1400 },
+			],
+		});
+		const trackingSource = schedules.create(budgetId, {
+			...dates,
+			accountId: tracking.id,
+			amount: 250,
+			splits: [
+				{ amount: 200, categoryId, transferAccountId: accountId },
+				{ amount: 50, categoryId },
+			],
+		});
+		const ordinary = schedules.create(budgetId, {
+			...dates,
+			accountId: tracking.id,
+			amount: 300,
+			categoryId,
+			transferAccountId: accountId,
+		});
+		schedules.create(budgetId, {
+			...dates,
+			accountId,
+			status: "paused",
+			amount: -4000,
+			splits: [{ amount: -4000, categoryId }],
+		});
+		schedules.create(budgetId, {
+			...dates,
+			accountId,
+			status: "ended",
+			amount: -1000,
+			splits: [{ amount: -1000, categoryId }],
+		});
+		const autoAssign = new AutoAssignService(db);
+		expect(categoryBalances("2026-03")[categoryId].plan).toMatchObject({
+			scheduledOutflow: 950,
+			scheduledCount: 3,
+		});
+		expect(
+			autoAssign.preview(budgetId, "2026-03", "underfunded").items,
+		).toMatchObject([{ categoryId, after: 950 }]);
+		for (const { id } of [budgetSource, trackingSource, ordinary])
+			schedules.postOccurrence(budgetId, id);
+		expect(categoryBalances("2026-03")[categoryId]).toMatchObject({
+			activity: -950,
+			plan: { scheduledOutflow: 0 },
+		});
+		expect(
+			autoAssign.preview(budgetId, "2026-04", "spent_last_month").items,
+		).toMatchObject([{ categoryId, after: 950 }]);
+		expect(
+			new ReportService(db).getSpendingBreakdown(
+				budgetId,
+				"2026-03",
+				"2026-03",
+			),
+		).toMatchObject({ total: 950, items: [{ categoryId, amount: 950 }] });
 	});
 
 	it("counts only categorized scheduled outflows in the plan", () => {

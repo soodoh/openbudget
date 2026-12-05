@@ -718,6 +718,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryName: "Utilities",
 				memo: null,
 				tags: [],
+				splits: [],
 			},
 			{
 				id: "sched-closed",
@@ -739,6 +740,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				categoryName: "Utilities",
 				memo: null,
 				tags: [],
+				splits: [],
 			},
 		];
 
@@ -1162,6 +1164,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				{
 					id: "sp-1",
 					transactionId: "tx-split",
+					payeeId: null,
+					transferTransactionId: null,
 					categoryId: "cat-util",
 					categoryName: "Utilities",
 					amount: -3000,
@@ -1173,6 +1177,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				{
 					id: "sp-2",
 					transactionId: "tx-split",
+					payeeId: null,
+					transferTransactionId: null,
 					categoryId: null,
 					categoryName: null,
 					amount: -2000,
@@ -1610,6 +1616,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 				tags: [
 					{ id: "tag-tax", name: "Tax", color: "purple", isArchived: false },
 				],
+				splits: [],
 			},
 		];
 		useBudgetsMock.mockReturnValue({

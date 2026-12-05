@@ -37,6 +37,25 @@ export interface AutoAssignPreview {
 	totalChange: Minor;
 }
 
+export interface ScheduledSplitDraft {
+	categoryId?: string | null;
+	payeeId?: string | null;
+	transferAccountId?: string | null;
+	amount: Minor;
+	memo?: string | null;
+	tagIds?: string[];
+}
+
+export interface ScheduledSplitDto {
+	id: string;
+	categoryId: string | null;
+	payeeId: string | null;
+	transferAccountId: string | null;
+	amount: Minor;
+	memo: string | null;
+	tags: TagReference[];
+}
+
 export interface ScheduledTransactionDto {
 	id: string;
 	accountId: string;
@@ -57,6 +76,7 @@ export interface ScheduledTransactionDto {
 	categoryName: string | null;
 	memo: string | null;
 	tags: TagReference[];
+	splits: ScheduledSplitDto[];
 }
 
 export interface CreateScheduledInput {
@@ -73,6 +93,7 @@ export interface CreateScheduledInput {
 	categoryId?: string | null;
 	memo?: string | null;
 	tagIds?: string[];
+	splits?: ScheduledSplitDraft[];
 }
 
 export type UpdateScheduledInput = Partial<CreateScheduledInput>;

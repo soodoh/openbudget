@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { AccountService } from "@/lib/services/account-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { ExportService } from "@/lib/services/export-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -93,6 +95,195 @@ describe("ScheduledTransactionService", () => {
 			])
 			.run();
 		service = new ScheduledTransactionService(db);
+	});
+
+	it("validates and round-trips split templates on create and partial update", () => {
+		const tag = new TagService(db).create("budget", { name: "Bills" });
+		const splits = [
+			{
+				amount: -1000,
+				categoryId: "rent",
+				payeeId: "landlord",
+				memo: "Rent",
+				tagIds: [tag.id, tag.id],
+			},
+			{ amount: -500, categoryId: "rent", transferAccountId: "brokerage" },
+		];
+		const draft = { ...base, categoryId: null, splits };
+		expect(() => service.create("budget", { ...draft, amount: -1 })).toThrow(
+			/sum/,
+		);
+		expect(() =>
+			service.create("budget", { ...draft, categoryId: "rent" }),
+		).toThrow(/parent/i);
+		expect(() =>
+			service.create("budget", { ...draft, transferAccountId: "savings" }),
+		).toThrow(/top-level transfer/);
+		expect(() =>
+			service.create("budget", {
+				...draft,
+				splits: [{ amount: -1500, transferAccountId: "checking" }],
+			}),
+		).toThrow(/distinct/);
+		expect(() =>
+			service.create("budget", {
+				...draft,
+				splits: [{ amount: -1500, transferAccountId: "other-account" }],
+			}),
+		).toThrow(/Account not found/);
+		expect(() =>
+			service.create("budget", {
+				...draft,
+				splits: [{ amount: -1500, tagIds: ["missing"] }],
+			}),
+		).toThrow(/Tag not found/);
+		const schedule = service.create("budget", draft);
+		expect(schedule.splits).toMatchObject([
+			{
+				amount: -1000,
+				categoryId: "rent",
+				payeeId: "landlord",
+				memo: "Rent",
+				tags: [{ id: tag.id }],
+			},
+			{
+				amount: -500,
+				categoryId: "rent",
+				transferAccountId: "brokerage",
+				tags: [],
+			},
+		]);
+		expect(() =>
+			service.update("budget", schedule.id, { amount: -1600 }),
+		).toThrow(/sum/);
+		expect(
+			service.update("budget", schedule.id, { memo: "New memo" }).splits,
+		).toEqual(schedule.splits);
+		expect(() =>
+			service.update("budget", schedule.id, {
+				splits: [{ amount: -1500, transferAccountId: "brokerage" }],
+			}),
+		).toThrow(/require a category/);
+		expect(service.list("budget")).toHaveLength(1);
+		expect(
+			service.update("budget", schedule.id, { splits: [], categoryId: "rent" }),
+		).toMatchObject({ categoryId: "rent", splits: [] });
+	});
+
+	it("keeps split templates available to Tag usage, Category reassignment, and JSON export", () => {
+		const tags = new TagService(db);
+		const tag = tags.create("budget", { name: "Bills" });
+		const categories = new CategoryService(db);
+		const replacement = categories.createCategory("budget", "group", {
+			name: "Housing",
+		});
+		const schedule = service.create("budget", {
+			...base,
+			categoryId: null,
+			tagIds: [tag.id],
+			splits: [
+				{
+					amount: -1000,
+					categoryId: "rent",
+					payeeId: "landlord",
+					tagIds: [tag.id],
+				},
+				{
+					amount: -500,
+					categoryId: "rent",
+					transferAccountId: "brokerage",
+					tagIds: [tag.id],
+				},
+			],
+		});
+		expect(tags.getById("budget", tag.id).usage).toMatchObject({
+			scheduledTransactions: 3,
+			total: 3,
+		});
+		expect(() => new AccountService(db).delete("budget", "brokerage")).toThrow(
+			/schedule/i,
+		);
+		categories.deleteCategory("budget", "rent", replacement.id);
+		expect(
+			service.list("budget")[0].splits.map(({ categoryId }) => categoryId),
+		).toEqual([replacement.id, replacement.id]);
+		expect(new ExportService(db).exportJson("budget")).toMatchObject({
+			scheduledTransactionSplits: expect.arrayContaining([
+				expect.objectContaining({
+					id: schedule.splits[0].id,
+					scheduledTransactionId: schedule.id,
+					categoryId: replacement.id,
+					payeeId: "landlord",
+				}),
+				expect.objectContaining({
+					id: schedule.splits[1].id,
+					scheduledTransactionId: schedule.id,
+					categoryId: replacement.id,
+					transferAccountId: "brokerage",
+				}),
+			]),
+			scheduledTransactionSplitTags: expect.arrayContaining(
+				schedule.splits.map(({ id }) => ({ splitId: id, tagId: tag.id })),
+			),
+		});
+		expect(tags.delete("budget", tag.id).removedUsageCount).toBe(3);
+		expect(
+			service.list("budget")[0].splits.flatMap(({ tags }) => tags),
+		).toEqual([]);
+	});
+
+	it("preserves split transfer links on clearing and metadata edits and deletes the complete occurrence only from its parent", () => {
+		const prepared = service.create("budget", {
+			...base,
+			categoryId: null,
+			splits: [
+				{ amount: -1000, categoryId: "rent", transferAccountId: "brokerage" },
+				{ amount: -400, transferAccountId: "cash" },
+				{ amount: -100, categoryId: "rent" },
+			],
+		});
+		const { transactionId } = service.postOccurrence("budget", prepared.id);
+		const ledger = new TransactionService(db);
+		const parent = ledger.getById("budget", transactionId);
+		const [other] = ledger.list("budget", {
+			accountId: "brokerage",
+		}).transactions;
+		const [cash] = ledger.list("budget", { accountId: "cash" }).transactions;
+		expect(cash).toMatchObject({
+			amount: 400,
+			cleared: true,
+			transferTransactionId: parent.id,
+		});
+		expect(
+			ledger.update("budget", other.id, { cleared: true, memo: "settled" }),
+		).toMatchObject({
+			cleared: true,
+			memo: "settled",
+			transferTransactionId: parent.id,
+		});
+		expect(
+			ledger.update("budget", parent.id, {
+				memo: "updated",
+				splits: parent.splits.map(({ categoryId, amount, memo, tags }) => ({
+					categoryId,
+					amount,
+					memo,
+					tagIds: tags.map(({ id }) => id),
+				})),
+			}),
+		).toMatchObject({ memo: "updated", splits: parent.splits });
+		expect(() => ledger.update("budget", parent.id, { splits: [] })).toThrow(
+			/split transfer/i,
+		);
+		expect(() =>
+			ledger.update("budget", other.id, { date: "2024-02-01" }),
+		).toThrow(/split transfer/i);
+		expect(() => ledger.delete("budget", other.id)).toThrow(
+			/delete the parent/i,
+		);
+		expect(ledger.list("budget").transactions).toHaveLength(3);
+		ledger.delete("budget", parent.id);
+		expect(ledger.list("budget").transactions).toEqual([]);
 	});
 
 	it("lists joined DTOs by nextDate and supports partial update, explicit nulls, and deletion", () => {

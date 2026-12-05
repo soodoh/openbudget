@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import type * as schema from "../../db/schema";
@@ -8,7 +8,6 @@ import {
 	categoryGroup,
 	financialAccount,
 	monthlyBudget,
-	scheduledTransaction,
 	target,
 	transaction,
 	transactionSplit,
@@ -31,10 +30,12 @@ import {
 	monthRange,
 } from "../contracts/common";
 import { generateId } from "../id";
-import { expandOccurrencesInMonth } from "../planning/occurrences";
 import { computeCategoryPlan } from "../planning/target-progress";
 import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
+
+import { linksToTrackingAccount } from "./ledger-line-items";
+import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
 
@@ -106,6 +107,7 @@ function readActivity(
 		string | null
 	>`case when ${transactionSplit.id} is null then ${transaction.categoryId} else ${transactionSplit.categoryId} end`;
 	const amount = sql<number>`case when ${transactionSplit.id} is null then ${transaction.amount} else ${transactionSplit.amount} end`;
+	const transferId = sql`case when ${transactionSplit.id} is null then ${transaction.transferTransactionId} else ${transactionSplit.transferTransactionId} end`;
 	const cardId = sql<
 		string | null
 	>`case when ${financialAccount.type} = 'credit_card' then ${financialAccount.id} end`;
@@ -136,7 +138,10 @@ function readActivity(
 			and(
 				accountInBudget,
 				through,
-				isNull(transaction.transferTransactionId),
+				or(
+					isNull(transferId),
+					and(isNotNull(categoryId), linksToTrackingAccount(db, transferId)),
+				),
 				// Uncategorized card outflows don't spend cash or offset inflows.
 				sql`not (${cardId} is not null and ${categoryId} is null and ${amount} < 0)`,
 			),
@@ -206,43 +211,6 @@ function readActivity(
 		}
 	}
 	return activity;
-}
-
-function readScheduledPlans(db: Db, budgetId: string, month: Month) {
-	const schedules = db
-		.select({ schedule: scheduledTransaction })
-		.from(scheduledTransaction)
-		.innerJoin(
-			financialAccount,
-			eq(financialAccount.id, scheduledTransaction.accountId),
-		)
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				eq(financialAccount.onBudget, true),
-				eq(scheduledTransaction.status, "active"),
-				isNotNull(scheduledTransaction.categoryId),
-				lt(scheduledTransaction.amount, 0),
-				lte(scheduledTransaction.nextDate, lastDayOfMonth(month)),
-			),
-		)
-		.all();
-	const plans = new Map<
-		string,
-		{ scheduledOutflow: number; scheduledCount: number }
-	>();
-	for (const { schedule } of schedules) {
-		if (schedule.categoryId === null) continue;
-		const count = expandOccurrencesInMonth(schedule, month).length;
-		if (count === 0) continue;
-		const plan = getOrCreate(plans, schedule.categoryId, () => ({
-			scheduledOutflow: 0,
-			scheduledCount: 0,
-		}));
-		plan.scheduledOutflow += -schedule.amount * count;
-		plan.scheduledCount += count;
-	}
-	return plans;
 }
 
 function regularCategoryBalance(
@@ -483,7 +451,12 @@ export class BudgetGridService {
 			}),
 		);
 		const groupsById = new Map(groups.map((group) => [group.id, group]));
-		const schedules = readScheduledPlans(this.db, budgetId, month);
+		const schedules = readScheduledOutflowProjections(
+			this.db,
+			budgetId,
+			month,
+			true,
+		);
 		for (const { category: cat, target: goal } of categoryRows) {
 			// biome-ignore lint/style/noNonNullAssertion: every category is simulated in the requested month
 			const balance = requestedBalances.get(cat.id)!;
