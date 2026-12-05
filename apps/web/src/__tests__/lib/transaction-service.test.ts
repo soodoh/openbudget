@@ -71,7 +71,7 @@ describe("TransactionService", () => {
 		}).id;
 		tracking = accounts.create("budget", {
 			name: "Tracking",
-			type: "tracking",
+			type: "other_asset",
 		}).id;
 		foreign = accounts.create("other", { name: "Foreign", type: "cash" }).id;
 	});
@@ -275,6 +275,9 @@ describe("TransactionService", () => {
 		).toThrow(status(409));
 		expect(() =>
 			accounts.update("budget", tracking, { onBudget: true }),
+		).toThrow(status(422));
+		expect(() =>
+			accounts.update("budget", tracking, { type: "checking", onBudget: true }),
 		).toThrow(status(409));
 		expect(service.list("budget").transactions).toEqual(before);
 		expect(service.getById("budget", source.id).categoryId).toBe("fuel");
@@ -806,7 +809,7 @@ describe("TransactionService", () => {
 		}).id;
 		const forecastTracking = accounts.create("forecast-budget", {
 			name: "Brokerage",
-			type: "tracking",
+			type: "other_asset",
 		}).id;
 
 		// 1. Budget <-> Budget transfers stay budget-neutral and uncategorized in both modes

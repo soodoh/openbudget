@@ -6,6 +6,7 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
 // Re-export auth tables so drizzle can see everything
@@ -158,9 +159,10 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		type: text("type").notNull(),
+		type: text("type", { enum: ACCOUNT_TYPES }).notNull(),
 		onBudget: integer("on_budget", { mode: "boolean" }).notNull().default(true),
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+		notes: text("notes"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

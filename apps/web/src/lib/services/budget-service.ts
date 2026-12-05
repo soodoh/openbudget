@@ -343,6 +343,7 @@ export class BudgetService {
 						name: account.name,
 						type: account.type,
 						onBudget: account.onBudget,
+						notes: account.notes,
 						sortOrder: account.sortOrder,
 					})
 					.run();

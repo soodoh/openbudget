@@ -37,12 +37,58 @@ export const CATEGORY_GROUP_KINDS = [
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
-export type AccountType =
-	| "checking"
-	| "savings"
-	| "cash"
-	| "credit_card"
-	| "tracking";
+export const BUDGET_ACCOUNT_TYPES = [
+	"checking",
+	"savings",
+	"cash",
+	"credit_card",
+] as const;
+export type BudgetAccountType = (typeof BUDGET_ACCOUNT_TYPES)[number];
+
+export const TRACKING_ACCOUNT_TYPES = [
+	"real_estate",
+	"vehicle",
+	"valuable",
+	"other_asset",
+	"other_liability",
+] as const;
+export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPES = [
+	...BUDGET_ACCOUNT_TYPES,
+	...TRACKING_ACCOUNT_TYPES,
+] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+	checking: "Checking",
+	savings: "Savings",
+	cash: "Cash",
+	credit_card: "Credit Card",
+	real_estate: "Real Estate",
+	vehicle: "Vehicle",
+	valuable: "Valuable",
+	other_asset: "Other Asset",
+	other_liability: "Other Liability",
+};
+
+export function isTrackingAccountType(
+	value: unknown,
+): value is TrackingAccountType {
+	return (
+		typeof value === "string" &&
+		(TRACKING_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isBudgetAccountType(
+	value: unknown,
+): value is BudgetAccountType {
+	return (
+		typeof value === "string" &&
+		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
 export type EntryKind = "normal" | "opening" | "adjustment";
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];

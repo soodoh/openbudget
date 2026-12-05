@@ -53,6 +53,7 @@ function account(
 		unclearedBalance: 0,
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 0,
 		type: "checking",
 		linkedCategoryId: null,
@@ -118,7 +119,7 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 						account("a", "Wallet", 2500),
 						account("a", "Investments", 5000, {
 							onBudget: false,
-							type: "tracking",
+							type: "other_asset",
 						}),
 						account("a", "Old Bank", -350, { closed: true }),
 					]),
@@ -198,7 +199,7 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 	const dialog = page.getByRole("dialog", { name: "Add Account" });
 	await dialog.getByLabelText("Account Name").fill("Brokerage");
 	await dialog.getByRole("combobox", { name: "Account Type" }).click();
-	await page.getByRole("option", { name: "Tracking" }).click();
+	await page.getByRole("option", { name: "Other Liability" }).click();
 	await expect
 		.element(dialog.getByRole("switch", { name: "On-Budget" }))
 		.not.toBeChecked();
@@ -211,7 +212,7 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 	await expect.element(dialog).not.toBeInTheDocument();
 	expect(created).toHaveBeenCalledWith({
 		name: "Brokerage",
-		type: "tracking",
+		type: "other_liability",
 		onBudget: false,
 		openingBalance: -10050,
 		openingDate: "2026-07-08",

@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { AccountType } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import {
 	AssignmentConflictError,
@@ -317,7 +318,7 @@ describe("BudgetGridService", () => {
 				id: offBudgetAccountId,
 				budgetId,
 				name: "Investment",
-				type: "tracking",
+				type: "other_asset",
 				onBudget: false,
 				createdAt: new Date(),
 				updatedAt: new Date(),
@@ -381,7 +382,7 @@ describe("BudgetGridService", () => {
 			.get();
 	}
 
-	function addAccount(name: string, type: string, onBudget = true) {
+	function addAccount(name: string, type: AccountType, onBudget = true) {
 		return db
 			.insert(schema.financialAccount)
 			.values({ id: generateId(), budgetId, name, type, onBudget })
@@ -805,7 +806,7 @@ describe("BudgetGridService", () => {
 				amount: 1250,
 			})
 			.run();
-		const offBudget = addAccount("Off Budget", "tracking", false);
+		const offBudget = addAccount("Off Budget", "other_asset", false);
 		db.insert(schema.scheduledTransaction)
 			.values([
 				{

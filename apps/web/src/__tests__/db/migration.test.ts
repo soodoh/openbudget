@@ -498,14 +498,127 @@ describe("0005 transaction is_hidden migration", () => {
 	});
 });
 
-describe("0006 review queue core migration", () => {
+describe("0006 tracking account subtypes and notes migration", () => {
+	it.each([
+		["v0.2.0 (0001)", 1],
+		["post-0005", 5],
+	] as const)(
+		"migrates legacy tracking accounts by working balance sign from %s and adds nullable notes",
+		(_label, startIdx) => {
+			const sqlite = new Database(":memory:");
+			try {
+				sqlite.run("PRAGMA foreign_keys = ON");
+				migrateThrough(sqlite, startIdx);
+				seedBudget(sqlite);
+				sqlite.run(`
+				INSERT INTO financial_account (id, budget_id, name, type, on_budget, closed) VALUES
+					('tr_pos', 'b1', 'Home Equity', 'tracking', 0, 0),
+					('tr_zero_empty', 'b1', 'Empty Asset', 'tracking', 0, 0),
+					('tr_zero_net', 'b1', 'Balanced Asset', 'tracking', 0, 0),
+					('tr_neg', 'b1', 'Car Loan', 'tracking', 0, 0),
+					('tr_closed_neg', 'b1', 'Old Debt', 'tracking', 0, 1);
+				INSERT INTO "transaction" (id, account_id, date, amount) VALUES
+					('tx_pos_1', 'tr_pos', '2026-01-01', 25000000),
+					('tx_pos_2', 'tr_pos', '2026-01-10', -500000),
+					('tx_zero_1', 'tr_zero_net', '2026-01-01', 10000),
+					('tx_zero_2', 'tr_zero_net', '2026-01-02', -10000),
+					('tx_neg_1', 'tr_neg', '2026-01-01', -1500000),
+					('tx_neg_2', 'tr_neg', '2026-01-15', 50000),
+					('tx_closed_1', 'tr_closed_neg', '2025-12-01', -20000);
+			`);
+
+				migrate(drizzle(sqlite), { migrationsFolder });
+
+				expectBudgetAndDefaults(sqlite);
+				expect(
+					sqlite
+						.query(
+							"SELECT id, type, on_budget, closed, notes FROM financial_account ORDER BY id",
+						)
+						.all(),
+				).toEqual([
+					{
+						id: "checking",
+						type: "checking",
+						on_budget: 1,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "credit",
+						type: "credit_card",
+						on_budget: 1,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_closed_neg",
+						type: "other_liability",
+						on_budget: 0,
+						closed: 1,
+						notes: null,
+					},
+					{
+						id: "tr_neg",
+						type: "other_liability",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_pos",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_zero_empty",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+					{
+						id: "tr_zero_net",
+						type: "other_asset",
+						on_budget: 0,
+						closed: 0,
+						notes: null,
+					},
+				]);
+				expect(
+					sqlite
+						.query(
+							`SELECT count(*) AS count FROM "transaction" WHERE account_id LIKE 'tr_%'`,
+						)
+						.get(),
+				).toEqual({ count: 7 });
+
+				sqlite.run(
+					"UPDATE financial_account SET notes = '123 Main St' WHERE id = 'tr_pos'",
+				);
+				expect(
+					sqlite
+						.query("SELECT notes FROM financial_account WHERE id = 'tr_pos'")
+						.get(),
+				).toEqual({ notes: "123 Main St" });
+				expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+			} finally {
+				sqlite.close();
+			}
+		},
+	);
+});
+
+describe("0007 review queue core migration", () => {
 	it("migrates v0.2.0 approved booleans to review_status, drops approved, and preserves rows and foreign keys", ({
 		onTestFinished,
 	}) => {
 		const sqlite = new Database(":memory:");
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
-		migrateThrough(sqlite, 5);
+		migrateThrough(sqlite, 6);
 		seedBudget(sqlite);
 		sqlite.run(`
 			INSERT INTO "transaction" (id, account_id, date, amount, approved, entry_kind) VALUES
