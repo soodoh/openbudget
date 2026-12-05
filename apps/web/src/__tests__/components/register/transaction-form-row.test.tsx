@@ -242,7 +242,9 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			originalStatement: null,
 			cleared: false,
 			reconciled: false,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			isHidden: false,
 			flagColor: null,
 			transferTransactionId: "tx-transfer-2",
@@ -298,7 +300,9 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			originalStatement: null,
 			cleared: false,
 			reconciled: false,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			isHidden: false,
 			flagColor: null,
 			transferTransactionId: "tx-transfer-4",
@@ -335,6 +339,59 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 		const payload = updateMutate.mock.calls[0][0];
 		expect(payload.categoryId).toBe("cat-groceries");
 		expect("transferAccountId" in payload).toBe(false);
+	});
+
+	it("preserves needs_review when editing fields and sends reviewNote when edited", async () => {
+		const needsReviewTx: TransactionDto = {
+			id: "tx-review-1",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-12",
+			amount: -4500,
+			payeeId: "payee-coffee",
+			payeeName: "Blue Bottle",
+			categoryId: "cat-dining",
+			categoryName: "Dining Out",
+			memo: "Original memo",
+			originalStatement: null,
+			cleared: false,
+			reconciled: false,
+			reviewStatus: "needs_review",
+			reviewerId: null,
+			reviewNote: "Check receipt",
+			isHidden: false,
+			flagColor: null,
+			transferTransactionId: null,
+			importId: "csv:1",
+			entryKind: "normal",
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={needsReviewTx}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await page.getByLabelText("Memo").fill("Updated coffee memo");
+		await page.getByLabelText("Review Note").fill("Split with work?");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			transactionId: "tx-review-1",
+			memo: "Updated coffee memo",
+			reviewNote: "Split with work?",
+		});
+		expect("reviewStatus" in payload).toBe(false);
 	});
 
 	it("renders mode-specific hide checkbox on normal entries and omits it on opening entries", async () => {
@@ -379,7 +436,9 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			originalStatement: null,
 			cleared: true,
 			reconciled: false,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			isHidden: false,
 			flagColor: null,
 			transferTransactionId: null,
@@ -427,7 +486,9 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			originalStatement: "AMZN MKTP US*2K4H",
 			cleared: false,
 			reconciled: false,
-			approved: false,
+			reviewStatus: "needs_review",
+			reviewerId: null,
+			reviewNote: null,
 			isHidden: false,
 			flagColor: null,
 			transferTransactionId: null,

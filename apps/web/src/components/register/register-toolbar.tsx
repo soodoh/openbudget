@@ -46,6 +46,7 @@ import {
 	type BudgetMode,
 	type Day,
 	type FlagColor,
+	REVIEW_STATUS_LABELS,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
@@ -58,7 +59,11 @@ import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { FLAG_OPTIONS, findCategoryName } from "./register-constants";
 
-export type QuickFilterPill = "all" | "uncleared" | "unapproved" | "reconciled";
+export type QuickFilterPill =
+	| "all"
+	| "uncleared"
+	| "needs_review"
+	| "reconciled";
 
 export interface RegisterFilterState {
 	search: string;
@@ -81,12 +86,13 @@ interface RegisterToolbarProps {
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
+	readOnly?: boolean;
 }
 
 const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
 	{ id: "all", label: "All" },
 	{ id: "uncleared", label: "Uncleared" },
-	{ id: "unapproved", label: "Unapproved" },
+	{ id: "needs_review", label: REVIEW_STATUS_LABELS.needs_review },
 	{ id: "reconciled", label: "Reconciled" },
 ];
 
@@ -100,6 +106,7 @@ export function RegisterToolbar({
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
+	readOnly = false,
 }: RegisterToolbarProps) {
 	const [bulkError, setBulkError] = useState<string | null>(null);
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -284,7 +291,7 @@ export function RegisterToolbar({
 				</Alert>
 			)}
 
-			{selectedIds.length > 0 && (
+			{!readOnly && selectedIds.length > 0 && (
 				<div
 					className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2"
 					data-testid="bulk-action-bar"
@@ -303,13 +310,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: true,
+								action: "set_review_status",
+								reviewStatus: "reviewed",
 							})
 						}
 					>
 						<Check className="size-3.5" />
-						Approve
+						Mark Reviewed
 					</Button>
 
 					<Button
@@ -320,13 +327,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: false,
+								action: "set_review_status",
+								reviewStatus: "needs_review",
 							})
 						}
 					>
-						<X className="size-3.5" />
-						Unapprove
+						<Eye className="size-3.5" />
+						{REVIEW_STATUS_LABELS.needs_review}
 					</Button>
 
 					<Button

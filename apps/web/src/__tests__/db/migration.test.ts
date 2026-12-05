@@ -611,10 +611,157 @@ describe("0006 tracking account subtypes and notes migration", () => {
 	);
 });
 
-describe("0007 account_balance_snapshot migration", () => {
+describe("0007 review queue core migration", () => {
+	it("migrates v0.2.0 approved booleans to review_status, drops approved, and preserves rows and foreign keys", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 6);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO "transaction" (id, account_id, date, amount, approved, entry_kind) VALUES
+				('t_unapproved', 'checking', '2026-01-13', -1200, 0, 'normal'),
+				('t_approved', 'checking', '2026-01-14', -2500, 1, 'normal'),
+				('t_opening', 'checking', '2026-01-01', 10000, 0, 'opening'),
+				('t_adjustment', 'checking', '2026-01-15', 50, 0, 'adjustment');
+			INSERT INTO transaction_split (id, transaction_id, category_id, amount, memo) VALUES
+				('sp1', 't_unapproved', 'rent', -1200, 'Split preserved');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+
+		const columns = (
+			sqlite.query(`PRAGMA table_info("transaction")`).all() as Array<{
+				name: string;
+			}>
+		).map((col) => col.name);
+		expect(columns).not.toContain("approved");
+		expect(columns).toContain("review_status");
+		expect(columns).toContain("reviewer_id");
+		expect(columns).toContain("review_note");
+
+		expect(
+			sqlite
+				.query(
+					`SELECT id, review_status, reviewer_id, review_note FROM "transaction" ORDER BY id`,
+				)
+				.all(),
+		).toEqual([
+			{
+				id: "t1",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_adjustment",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_approved",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_opening",
+				review_status: "reviewed",
+				reviewer_id: null,
+				review_note: null,
+			},
+			{
+				id: "t_unapproved",
+				review_status: "needs_review",
+				reviewer_id: null,
+				review_note: null,
+			},
+		]);
+		expect(
+			sqlite
+				.query("SELECT id, transaction_id, amount FROM transaction_split")
+				.all(),
+		).toEqual([{ id: "sp1", transaction_id: "t_unapproved", amount: -1200 }]);
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces review_status default/NOT NULL and reviewer_id FK with ON DELETE SET NULL", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u2', 'Partner', 'partner@example.test');
+			INSERT INTO "transaction" (id, account_id, date, amount, review_status, reviewer_id, review_note)
+				VALUES ('t_review', 'checking', '2026-01-16', -4200, 'needs_review', 'u2', 'Check receipt');
+		`);
+
+		expect(
+			sqlite
+				.query(
+					`SELECT review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't1'`,
+				)
+				.get(),
+		).toEqual({
+			review_status: "reviewed",
+			reviewer_id: null,
+			review_note: null,
+		});
+
+		expect(
+			sqlite
+				.query(
+					`SELECT review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't_review'`,
+				)
+				.get(),
+		).toEqual({
+			review_status: "needs_review",
+			reviewer_id: "u2",
+			review_note: "Check receipt",
+		});
+
+		expect(() =>
+			sqlite.run(
+				`UPDATE "transaction" SET review_status = NULL WHERE id = 't1'`,
+			),
+		).toThrow("NOT NULL constraint failed: transaction.review_status");
+
+		expect(() =>
+			sqlite.run(
+				`UPDATE "transaction" SET reviewer_id = 'missing-user' WHERE id = 't_review'`,
+			),
+		).toThrow("FOREIGN KEY constraint failed");
+
+		sqlite.run("DELETE FROM user WHERE id = 'u2'");
+		expect(
+			sqlite
+				.query(
+					`SELECT id, review_status, reviewer_id, review_note FROM "transaction" WHERE id = 't_review'`,
+				)
+				.get(),
+		).toEqual({
+			id: "t_review",
+			review_status: "needs_review",
+			reviewer_id: null,
+			review_note: "Check receipt",
+		});
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+});
+
+describe("0008 account_balance_snapshot migration", () => {
 	it.each([
 		["v0.2.0 (0001)", 1],
-		["post-0006", 6],
+		["post-0007", 7],
 	] as const)(
 		"adds account_balance_snapshot table cleanly from %s without losing existing data",
 		(_label, startIdx) => {

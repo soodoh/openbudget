@@ -5,6 +5,7 @@ import type {
 	EntryKind,
 	FlagColor,
 	Minor,
+	ReviewStatus,
 	TagColor,
 } from "./common";
 
@@ -144,7 +145,9 @@ export interface TransactionDto {
 	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
-	approved: boolean;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+	reviewNote: string | null;
 	isHidden: boolean;
 	flagColor: FlagColor | null;
 	transferTransactionId: string | null;
@@ -163,7 +166,9 @@ export interface CreateTransactionInput {
 	memo?: string | null;
 	originalStatement?: string | null;
 	cleared?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
+	reviewerId?: string | null;
+	reviewNote?: string | null;
 	isHidden?: boolean;
 	flagColor?: FlagColor | null;
 	transferAccountId?: string | null;
@@ -182,7 +187,7 @@ export interface TransactionListFilter {
 	endDate?: Day;
 	cleared?: boolean;
 	reconciled?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
 	isHidden?: boolean;
 	search?: string;
 	cursor?: string;
@@ -198,7 +203,12 @@ export interface TransactionListResponse {
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "delete" }
 	| { action: "set_cleared"; cleared: boolean }
-	| { action: "set_approved"; approved: boolean }
+	| {
+			action: "set_review_status";
+			reviewStatus: ReviewStatus;
+			reviewNote?: string | null;
+	  }
+	| { action: "set_review_note"; reviewNote: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "set_flag"; flagColor: FlagColor | null }

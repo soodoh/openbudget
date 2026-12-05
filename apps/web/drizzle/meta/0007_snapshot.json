@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9ee21392-795f-494b-9488-d93c987e456e",
+  "id": "c71a01ab-8047-49a3-9717-e275dd11f28d",
   "prevId": "c2961f21-2831-4a96-80c9-5033d1001861",
   "tables": {
     "account": {
@@ -116,91 +116,6 @@
           "tableTo": "user",
           "columnsFrom": [
             "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "account_balance_snapshot": {
-      "name": "account_balance_snapshot",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "date": {
-          "name": "date",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "balance": {
-          "name": "balance",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'manual'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "account_balance_snapshot_account_date_unique": {
-          "name": "account_balance_snapshot_account_date_unique",
-          "columns": [
-            "account_id",
-            "date"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "account_balance_snapshot_account_id_financial_account_id_fk": {
-          "name": "account_balance_snapshot_account_id_financial_account_id_fk",
-          "tableFrom": "account_balance_snapshot",
-          "tableTo": "financial_account",
-          "columnsFrom": [
-            "account_id"
           ],
           "columnsTo": [
             "id"
@@ -1493,13 +1408,27 @@
           "notNull": false,
           "autoincrement": false
         },
-        "approved": {
-          "name": "approved",
-          "type": "integer",
+        "review_status": {
+          "name": "review_status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": true
+          "default": "'reviewed'"
+        },
+        "reviewer_id": {
+          "name": "reviewer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "review_note": {
+          "name": "review_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "import_id": {
           "name": "import_id",
@@ -1570,6 +1499,20 @@
           ],
           "isUnique": false
         },
+        "transaction_reviewStatus_idx": {
+          "name": "transaction_reviewStatus_idx",
+          "columns": [
+            "review_status"
+          ],
+          "isUnique": false
+        },
+        "transaction_reviewerId_idx": {
+          "name": "transaction_reviewerId_idx",
+          "columns": [
+            "reviewer_id"
+          ],
+          "isUnique": false
+        },
         "transaction_account_import_id_unique": {
           "name": "transaction_account_import_id_unique",
           "columns": [
@@ -1612,6 +1555,19 @@
           "tableTo": "category",
           "columnsFrom": [
             "category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "transaction_reviewer_id_user_id_fk": {
+          "name": "transaction_reviewer_id_user_id_fk",
+          "tableFrom": "transaction",
+          "tableTo": "user",
+          "columnsFrom": [
+            "reviewer_id"
           ],
           "columnsTo": [
             "id"

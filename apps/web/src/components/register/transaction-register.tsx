@@ -12,6 +12,7 @@ import {
 	EyeOff,
 	Flag,
 	Lock,
+	MessageSquare,
 	Pencil,
 	Plus,
 	Scale,
@@ -38,6 +39,8 @@ import {
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isTrackingAccountType,
+	REVIEW_STATUS_LABELS,
+	type ReviewStatus,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
@@ -161,7 +164,7 @@ function TransactionRegisterInner({
 		if (filters.search.trim()) f.search = filters.search.trim();
 
 		if (filters.pill === "uncleared") f.cleared = false;
-		else if (filters.pill === "unapproved") f.approved = false;
+		else if (filters.pill === "needs_review") f.reviewStatus = "needs_review";
 		else if (filters.pill === "reconciled") f.reconciled = true;
 		if (!effectiveShowHidden) f.isHidden = false;
 
@@ -287,7 +290,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleToggleCleared(tx: TransactionDto) {
-		if (tx.reconciled) return;
+		if (!canEdit || tx.reconciled) return;
 		setRowError(null);
 		updateTransaction.mutate(
 			{ transactionId: tx.id, cleared: !tx.cleared },
@@ -302,20 +305,19 @@ function TransactionRegisterInner({
 		);
 	}
 
-	function handleToggleApproved(tx: TransactionDto) {
-		if (!canEdit) return;
+	function handleSetReviewStatus(tx: TransactionDto, nextStatus: ReviewStatus) {
+		if (!canEdit || tx.entryKind !== "normal") return;
 		setRowError(null);
-		const nextApproved = !tx.approved;
 		updateTransaction.mutate(
-			{ transactionId: tx.id, approved: nextApproved },
+			{ transactionId: tx.id, reviewStatus: nextStatus },
 			{
 				onError: (err) =>
 					setRowError(
 						err instanceof Error
 							? err.message
-							: nextApproved
-								? "Failed to approve transaction"
-								: "Failed to unapprove transaction",
+							: nextStatus === "reviewed"
+								? "Failed to mark transaction as reviewed"
+								: "Failed to flag transaction as needs review",
 					),
 			},
 		);
@@ -341,7 +343,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleDeleteRow(tx: TransactionDto) {
-		if (tx.reconciled) return;
+		if (!canEdit || tx.reconciled) return;
 		setRowError(null);
 		deleteTransaction.mutate(tx.id, {
 			onError: (err) =>
@@ -623,6 +625,7 @@ function TransactionRegisterInner({
 							showAccountFilter={isAllAccounts}
 							selectedTransactions={selectedTransactions}
 							onClearSelection={() => setSelectedIds(new Set())}
+							readOnly={!canEdit}
 						/>
 
 						{/* Reconciliation Mode Banner */}
@@ -871,92 +874,126 @@ function TransactionRegisterInner({
 														</td>
 
 														<td className="px-3 py-2">
-															<div className="flex items-center gap-1.5">
-																{tx.transferTransactionId && (
-																	<ArrowLeftRight
-																		className="size-3.5 shrink-0 text-muted-foreground"
-																		aria-label="Transfer"
-																	/>
-																)}
-																{tx.originalStatement ? (
-																	<Tooltip>
-																		<TooltipTrigger
-																			render={
-																				<button
-																					type="button"
-																					data-testid={`original-statement-trigger-${tx.id}`}
-																					className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
-																				/>
-																			}
-																		>
+															<div className="flex flex-col gap-1">
+																<div className="flex flex-wrap items-center gap-1.5">
+																	{tx.transferTransactionId && (
+																		<ArrowLeftRight
+																			className="size-3.5 shrink-0 text-muted-foreground"
+																			aria-label="Transfer"
+																		/>
+																	)}
+																	{tx.originalStatement ? (
+																		<Tooltip>
+																			<TooltipTrigger
+																				render={
+																					<button
+																						type="button"
+																						data-testid={`original-statement-trigger-${tx.id}`}
+																						className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																					/>
+																				}
+																			>
+																				{tx.payeeName ??
+																					(tx.transferTransactionId
+																						? "Transfer"
+																						: "No Payee")}
+																			</TooltipTrigger>
+																			<TooltipContent
+																				data-testid={`original-statement-tooltip-${tx.id}`}
+																			>
+																				<div className="space-y-0.5">
+																					<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
+																						Original Statement
+																					</div>
+																					<div className="break-all">
+																						{tx.originalStatement}
+																					</div>
+																				</div>
+																			</TooltipContent>
+																		</Tooltip>
+																	) : (
+																		<span className="font-medium">
 																			{tx.payeeName ??
 																				(tx.transferTransactionId
 																					? "Transfer"
 																					: "No Payee")}
-																		</TooltipTrigger>
-																		<TooltipContent
-																			data-testid={`original-statement-tooltip-${tx.id}`}
-																		>
-																			<div className="space-y-0.5">
-																				<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
-																					Original Statement
-																				</div>
-																				<div className="break-all">
-																					{tx.originalStatement}
-																				</div>
-																			</div>
-																		</TooltipContent>
-																	</Tooltip>
-																) : (
-																	<span className="font-medium">
-																		{tx.payeeName ??
-																			(tx.transferTransactionId
-																				? "Transfer"
-																				: "No Payee")}
-																	</span>
-																)}
-																<Button
-																	type="button"
-																	variant={tx.approved ? "ghost" : "secondary"}
-																	size="xs"
-																	disabled={
-																		rowReadOnly || updateTransaction.isPending
-																	}
-																	aria-label={
-																		tx.approved
-																			? `Unapprove transaction ${tx.payeeName ?? tx.id}`
-																			: `Approve transaction ${tx.payeeName ?? tx.id}`
-																	}
-																	aria-pressed={tx.approved}
-																	onClick={() => handleToggleApproved(tx)}
-																	className={cn(
-																		"h-5 px-1.5 text-[11px]",
-																		tx.approved &&
-																			"text-muted-foreground hover:text-foreground",
+																		</span>
 																	)}
-																>
-																	<Check
-																		className={cn(
-																			"size-2.5",
-																			tx.approved &&
-																				"text-emerald-600 dark:text-emerald-400",
-																		)}
-																	/>
-																	{tx.approved ? "Approved" : "Approve"}
-																</Button>
-																{tx.isHidden && (
-																	<Badge
-																		variant="outline"
-																		data-testid={`hidden-badge-${tx.id}`}
-																		className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+																	{tx.reviewStatus === "needs_review" && (
+																		<Badge
+																			variant="secondary"
+																			data-testid={`review-status-badge-${tx.id}`}
+																			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+																		>
+																			{REVIEW_STATUS_LABELS.needs_review}
+																		</Badge>
+																	)}
+																	{tx.entryKind === "normal" &&
+																		(tx.reviewStatus === "needs_review" ? (
+																			<Button
+																				type="button"
+																				variant="secondary"
+																				size="xs"
+																				data-testid={`review-toggle-${tx.id}`}
+																				disabled={
+																					rowReadOnly ||
+																					updateTransaction.isPending
+																				}
+																				aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
+																				onClick={() =>
+																					handleSetReviewStatus(tx, "reviewed")
+																				}
+																				className="h-5 px-1.5 text-[11px]"
+																			>
+																				<Check className="size-2.5" />
+																				Mark Reviewed
+																			</Button>
+																		) : (
+																			<Button
+																				type="button"
+																				variant="ghost"
+																				size="xs"
+																				data-testid={`review-toggle-${tx.id}`}
+																				disabled={
+																					rowReadOnly ||
+																					updateTransaction.isPending
+																				}
+																				aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
+																				onClick={() =>
+																					handleSetReviewStatus(
+																						tx,
+																						"needs_review",
+																					)
+																				}
+																				className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																			>
+																				<Eye className="size-2.5" />
+																				{REVIEW_STATUS_LABELS.needs_review}
+																			</Button>
+																		))}
+																	{tx.isHidden && (
+																		<Badge
+																			variant="outline"
+																			data-testid={`hidden-badge-${tx.id}`}
+																			className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+																		>
+																			<EyeOff className="size-2.5" />
+																			{
+																				TRANSACTION_HIDDEN_BADGE_LABELS[
+																					budgetMode
+																				]
+																			}
+																		</Badge>
+																	)}
+																</div>
+																{tx.reviewNote && (
+																	<p
+																		data-testid={`review-note-${tx.id}`}
+																		className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
 																	>
-																		<EyeOff className="size-2.5" />
-																		{
-																			TRANSACTION_HIDDEN_BADGE_LABELS[
-																				budgetMode
-																			]
-																		}
-																	</Badge>
+																		<MessageSquare className="size-3 shrink-0" />
+																		<span>{tx.reviewNote}</span>
+																	</p>
 																)}
 															</div>
 														</td>

@@ -54,8 +54,15 @@
     {
       "idx": 7,
       "version": "6",
-      "when": 1796455069978,
-      "tag": "0007_account_balance_snapshots",
+      "when": 1796454782387,
+      "tag": "0007_review_queue_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796455627431,
+      "tag": "0008_account_balance_snapshots",
       "breakpoints": true
     }
   ]
