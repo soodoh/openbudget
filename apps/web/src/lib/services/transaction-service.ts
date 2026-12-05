@@ -13,13 +13,22 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import {
+	budgetMember,
 	category,
 	financialAccount,
 	payee,
 	transaction,
 	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
 } from "@/db/schema";
-import { isValidDay, isValidMinor } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	isValidDay,
+	isValidMinor,
+	REVIEW_STATUSES,
+	TAG_FILTER_MODES,
+} from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService, requireOpenAccounts } from "./account-service";
@@ -27,19 +36,29 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
+	normalizeOptionalText,
 	PayeeService,
 	requireBudget,
 	requireCategories,
+	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { loadTagsByOwnerId, requireTags } from "./tag-service";
 
 const id = z.string().min(1);
 const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
 const minor = z.number().refine(isValidMinor, "Expected integer minor units");
-const flag = z.enum(["red", "orange", "yellow", "green", "blue", "purple"]);
+const reviewStatus = z.enum(REVIEW_STATUSES);
 const nullableId = id.nullable();
 const memo = z.string().nullable().optional();
-const split = z.object({ categoryId: nullableId, amount: minor, memo });
+const reviewNote = z.string().nullable().optional();
+const tagIdList = z.array(id);
+const split = z.object({
+	categoryId: nullableId,
+	amount: minor,
+	memo,
+	tagIds: tagIdList.optional(),
+});
 const createInput = z.object({
 	accountId: id,
 	date: day,
@@ -48,13 +67,17 @@ const createInput = z.object({
 	payeeName: z.string().optional(),
 	categoryId: nullableId.optional(),
 	memo,
+	originalStatement: z.string().nullable().optional(),
 	cleared: z.boolean().optional(),
-	approved: z.boolean().optional(),
-	flagColor: flag.nullable().optional(),
+	reviewStatus: reviewStatus.optional(),
+	reviewerId: nullableId.optional(),
+	reviewNote,
+	isHidden: z.boolean().optional(),
 	transferAccountId: nullableId.optional(),
+	tagIds: tagIdList.optional(),
 	splits: z.array(split).optional(),
 });
-const updateInput = createInput.partial();
+const updateInput = createInput.omit({ originalStatement: true }).partial();
 const filterInput = z
 	.object({
 		accountId: id,
@@ -64,7 +87,10 @@ const filterInput = z
 		endDate: day,
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
-		approved: z.boolean(),
+		reviewStatus,
+		isHidden: z.boolean(),
+		tagIds: tagIdList,
+		tagFilterMode: z.enum(TAG_FILTER_MODES),
 		search: z.string(),
 		cursor: id,
 		limit: z.number().int().positive(),
@@ -78,16 +104,29 @@ const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({ action: z.literal("delete") }),
 	selection.extend({ action: z.literal("set_cleared"), cleared: z.boolean() }),
 	selection.extend({
-		action: z.literal("set_approved"),
-		approved: z.boolean(),
+		action: z.literal("set_review_status"),
+		reviewStatus,
+		reviewNote,
+	}),
+	selection.extend({
+		action: z.literal("set_review_note"),
+		reviewNote: z.string().nullable(),
+	}),
+	selection.extend({
+		action: z.literal("set_hidden"),
+		isHidden: z.boolean(),
 	}),
 	selection.extend({
 		action: z.literal("set_category"),
 		categoryId: nullableId,
 	}),
 	selection.extend({
-		action: z.literal("set_flag"),
-		flagColor: flag.nullable(),
+		action: z.literal("add_tags"),
+		tagIds: tagIdList.min(1),
+	}),
+	selection.extend({
+		action: z.literal("remove_tags"),
+		tagIds: tagIdList.min(1),
 	}),
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
@@ -176,13 +215,22 @@ function splitRows(
 	ids: string[],
 ): Ledger.TransactionSplitDto[] {
 	if (!ids.length) return [];
-	return db
+	const rows = db
 		.select({ ...splitColumns, categoryName: category.name })
 		.from(transactionSplit)
 		.leftJoin(category, eq(category.id, transactionSplit.categoryId))
 		.where(inArray(transactionSplit.transactionId, ids))
 		.orderBy(transactionSplit.createdAt, transactionSplit.id)
 		.all();
+	const tagsBySplit = loadTagsByOwnerId(
+		db,
+		"split",
+		rows.map((row) => row.id),
+	);
+	return rows.map((row) => ({
+		...row,
+		tags: tagsBySplit.get(row.id) ?? [],
+	}));
 }
 
 function splitsByEntry(db: DbExecutor, ids: string[]) {
@@ -196,17 +244,14 @@ function splitsByEntry(db: DbExecutor, ids: string[]) {
 }
 
 function toDtos(db: DbExecutor, rows: Entry[]): Ledger.TransactionDto[] {
-	const splitMap = splitsByEntry(
-		db,
-		rows.map((row) => row.id),
-	);
-	return rows.map(
-		({ createdAt: _created, updatedAt: _updated, flagColor, ...row }) => ({
-			...row,
-			flagColor: flag.safeParse(flagColor).data ?? null,
-			splits: splitMap.get(row.id) ?? [],
-		}),
-	);
+	const ids = rows.map((row) => row.id);
+	const splitMap = splitsByEntry(db, ids);
+	const tagMap = loadTagsByOwnerId(db, "transaction", ids);
+	return rows.map(({ createdAt: _created, updatedAt: _updated, ...row }) => ({
+		...row,
+		tags: tagMap.get(row.id) ?? [],
+		splits: splitMap.get(row.id) ?? [],
+	}));
 }
 
 function writeEntry(
@@ -215,7 +260,11 @@ function writeEntry(
 	previous?: Entry,
 ) {
 	if (!previous) return db.insert(transaction).values(values).run();
-	const { id, ...changes } = values;
+	const {
+		id,
+		originalStatement: _immutableOriginalStatement,
+		...changes
+	} = values;
 	const where = eq(transaction.id, id);
 	return db.update(transaction).set(changes).where(where).run();
 }
@@ -236,8 +285,35 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+function requireReviewer(
+	db: DbExecutor,
+	budgetId: string,
+	reviewerId: string | null | undefined,
+) {
+	if (!reviewerId) return;
+	const member = db
+		.select({ role: budgetMember.role })
+		.from(budgetMember)
+		.where(
+			and(
+				eq(budgetMember.budgetId, budgetId),
+				eq(budgetMember.userId, reviewerId),
+			),
+		)
+		.get();
+	if (!member) throw new ServiceError(404, "Reviewer not found");
+	if (member.role === "viewer") {
+		throw new ServiceError(
+			422,
+			"Viewer members cannot be assigned as reviewer",
+		);
+	}
+}
+
 const CROSS_BOUNDARY_CATEGORY_REQUIRED =
 	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
+const SPECIAL_ENTRY_HIDE_FORBIDDEN =
+	"Opening balance and reconciliation adjustment transactions cannot be hidden";
 
 function requireCrossBoundaryCategory(
 	db: DbExecutor,
@@ -263,7 +339,7 @@ function transferCategoryAccountId(
 function saveEntry(
 	db: DbExecutor,
 	budgetId: string,
-	input: Ledger.UpdateTransactionInput,
+	input: Partial<Ledger.CreateTransactionInput>,
 	current?: Entry,
 	other?: Entry,
 ) {
@@ -300,6 +376,13 @@ function saveEntry(
 	) {
 		throw new ServiceError(409, "Cannot change reconciled transaction facts");
 	}
+	if (
+		current &&
+		current.entryKind !== "normal" &&
+		input.isHidden !== undefined
+	) {
+		throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
+	}
 	const splits = input.splits ?? (current ? splitRows(db, [current.id]) : []);
 	let previousCategory = current?.categoryId;
 	if (destination) previousCategory ??= other?.categoryId;
@@ -307,9 +390,40 @@ function saveEntry(
 	const { categoryId = previousCategory ?? null } = input;
 	const splitCategories = splits.map((split) => split.categoryId);
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
+	const allRequestedTagIds = [
+		...(input.tagIds ?? []),
+		...(input.splits?.flatMap((s) => s.tagIds ?? []) ?? []),
+	];
+	requireTags(db, budgetId, allRequestedTagIds);
 	validateSplits(splits, categoryId, Boolean(destination), amount);
 	if (destination && categoryAccountId !== undefined) {
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
+	}
+
+	const normalizedReviewNote = normalizeOptionalText(input.reviewNote);
+	const isProtectedEntry = Boolean(current && current.entryKind !== "normal");
+	if (isProtectedEntry) {
+		if (input.reviewStatus === "needs_review") {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot be marked as needs review",
+			);
+		}
+		if (normalizedReviewNote !== undefined && normalizedReviewNote !== null) {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot have a review note",
+			);
+		}
+		if (input.reviewerId !== undefined && input.reviewerId !== null) {
+			throw new ServiceError(
+				422,
+				"Opening and adjustment transactions cannot be assigned a reviewer",
+			);
+		}
+	}
+	if (input.reviewerId !== undefined) {
+		requireReviewer(db, budgetId, input.reviewerId);
 	}
 
 	const payees = new PayeeService(db);
@@ -318,12 +432,34 @@ function saveEntry(
 	const otherId = destination ? (other?.id ?? generateId()) : null;
 	const {
 		memo = current?.memo,
+		originalStatement,
 		cleared,
-		approved = current?.approved,
-		flagColor,
+		isHidden = current?.isHidden,
 	} = input;
+	const nextReviewStatus =
+		input.reviewStatus ?? current?.reviewStatus ?? "reviewed";
+	const nextReviewerId =
+		input.reviewerId !== undefined
+			? input.reviewerId
+			: (current?.reviewerId ?? null);
+	const nextReviewNote =
+		input.reviewStatus === "reviewed" ||
+		(!current && nextReviewStatus === "reviewed")
+			? null
+			: normalizedReviewNote !== undefined
+				? normalizedReviewNote
+				: (current?.reviewNote ?? null);
 	const posting = { id: entryId, accountId, date, amount };
-	const metadata = { payeeId, memo, cleared, approved, flagColor };
+	const metadata = {
+		payeeId,
+		memo,
+		...(current ? {} : { originalStatement: originalStatement ?? null }),
+		cleared,
+		reviewStatus: nextReviewStatus,
+		reviewerId: nextReviewerId,
+		reviewNote: nextReviewNote,
+		isHidden,
+	};
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
 		transferTransactionId: otherId,
@@ -341,9 +477,38 @@ function saveEntry(
 			categoryId: categoryAccountId === destination.id ? categoryId : null,
 			transferTransactionId: entryId,
 		};
-		writeEntry(db, other ? paired : { ...paired, approved, memo }, other);
+		writeEntry(
+			db,
+			other
+				? paired
+				: {
+						...paired,
+						reviewStatus: nextReviewStatus,
+						reviewerId: nextReviewerId,
+						reviewNote: nextReviewNote,
+						isHidden,
+						memo,
+					},
+			other,
+		);
 	} else if (other)
 		db.delete(transaction).where(eq(transaction.id, other.id)).run();
+
+	if (input.tagIds !== undefined) {
+		if (current) {
+			db.delete(transactionTag)
+				.where(eq(transactionTag.transactionId, entryId))
+				.run();
+		}
+		const distinctTags = [...new Set(input.tagIds)];
+		if (distinctTags.length > 0) {
+			db.insert(transactionTag)
+				.values(
+					distinctTags.map((tagId) => ({ transactionId: entryId, tagId })),
+				)
+				.run();
+		}
+	}
 
 	if (input.splits !== undefined) {
 		if (current)
@@ -351,12 +516,31 @@ function saveEntry(
 				.where(eq(transactionSplit.transactionId, entryId))
 				.run();
 		const replacements = input.splits.map((split) => ({
-			...split,
 			id: generateId(),
 			transactionId: entryId,
+			categoryId: split.categoryId,
+			amount: split.amount,
+			memo: split.memo,
+			tagIds: [...new Set(split.tagIds ?? [])],
 		}));
-		if (replacements.length)
-			db.insert(transactionSplit).values(replacements).run();
+		if (replacements.length) {
+			db.insert(transactionSplit)
+				.values(
+					replacements.map(
+						({ tagIds: _tagIds, ...splitValues }) => splitValues,
+					),
+				)
+				.run();
+			const splitTagRows = replacements.flatMap((replacement) =>
+				replacement.tagIds.map((tagId) => ({
+					splitId: replacement.id,
+					tagId,
+				})),
+			);
+			if (splitTagRows.length > 0) {
+				db.insert(transactionSplitTag).values(splitTagRows).run();
+			}
+		}
 	}
 	const regularCreate = !current && !destination && !splits.length;
 	if (regularCreate && categoryId && payeeId)
@@ -445,29 +629,98 @@ export class TransactionService {
 			contains(transactionSplit.memo),
 		);
 		const accountName = financialAccount.name;
-		const { memo, date, createdAt, id: entryId } = transaction;
-		const searchable = [payee.name, memo, accountName, category.name];
+		const {
+			memo,
+			originalStatement,
+			date,
+			createdAt,
+			id: entryId,
+		} = transaction;
+		const searchable = [
+			payee.name,
+			originalStatement,
+			memo,
+			accountName,
+			category.name,
+			transaction.reviewNote,
+		];
 		const search = term
 			? or(...searchable.map(contains), splitMatch(sql`(${splitSearch})`))
 			: undefined;
 		const cursorMatch =
 			cursor &&
 			sql`(${date}, ${createdAt}, ${entryId}) < (${cursor[0]}, ${cursor[1]}, ${cursor[2]})`;
-		const { cleared, approved, reconciled } = f;
-		const where = and(
+		const filterTagIds = f.tagIds ? [...new Set(f.tagIds)] : [];
+		const hasTag = (tagId: string) =>
+			sql`(exists (
+				select 1 from ${transactionTag}
+				where ${transactionTag.transactionId} = ${transaction.id}
+					and ${transactionTag.tagId} = ${tagId}
+			) or exists (
+				select 1 from ${transactionSplit}
+				inner join ${transactionSplitTag} on ${transactionSplitTag.splitId} = ${transactionSplit.id}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${transactionSplitTag.tagId} = ${tagId}
+			))`;
+		const hasAnyTag = (tagIds: string[]) =>
+			sql`(exists (
+				select 1 from ${transactionTag}
+				where ${transactionTag.transactionId} = ${transaction.id}
+					and ${inArray(transactionTag.tagId, tagIds)}
+			) or exists (
+				select 1 from ${transactionSplit}
+				inner join ${transactionSplitTag} on ${transactionSplitTag.splitId} = ${transactionSplit.id}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${inArray(transactionSplitTag.tagId, tagIds)}
+			))`;
+		const tagFilterMode = f.tagFilterMode ?? "any";
+		const tagMatch =
+			filterTagIds.length === 0
+				? undefined
+				: tagFilterMode === "all"
+					? and(...filterTagIds.map((tagId) => hasTag(tagId)))
+					: tagFilterMode === "exclude"
+						? sql`not ${hasAnyTag(filterTagIds)}`
+						: hasAnyTag(filterTagIds);
+		const { cleared, reviewStatus: statusFilter, reconciled, isHidden } = f;
+		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
 			payeeId ? eq(transaction.payeeId, payeeId) : undefined,
 			startDate ? gte(date, startDate) : undefined,
 			endDate ? lte(date, endDate) : undefined,
 			cleared === undefined ? undefined : eq(transaction.cleared, cleared),
-			approved === undefined ? undefined : eq(transaction.approved, approved),
+			statusFilter === undefined
+				? undefined
+				: eq(transaction.reviewStatus, statusFilter),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
+			tagMatch || undefined,
 			search || undefined,
+		);
+		const where = and(
+			baseWhere,
+			isHidden === undefined ? undefined : eq(transaction.isHidden, isHidden),
 			cursorMatch,
 		);
+		const hiddenRow = this.db
+			.select({ count: sql<number>`count(*)` })
+			.from(transaction)
+			.innerJoin(
+				financialAccount,
+				eq(financialAccount.id, transaction.accountId),
+			)
+			.leftJoin(payee, eq(payee.id, transaction.payeeId))
+			.leftJoin(category, eq(category.id, transaction.categoryId))
+			.where(
+				and(
+					eq(financialAccount.budgetId, budgetId),
+					baseWhere,
+					eq(transaction.isHidden, true),
+				),
+			)
+			.get();
 		const rows = entries(this.db, budgetId, where)
 			.orderBy(desc(date), desc(createdAt), desc(entryId))
 			.limit(limit + 1)
@@ -479,13 +732,19 @@ export class TransactionService {
 			rows.length > limit
 				? Buffer.from(JSON.stringify(key)).toString("base64url")
 				: null;
-		return { transactions: toDtos(this.db, page), nextCursor };
+		return {
+			transactions: toDtos(this.db, page),
+			nextCursor,
+			hiddenCount: hiddenRow?.count ?? 0,
+		};
 	}
 
 	create(
 		budgetId: string,
 		draft: Ledger.CreateTransactionInput,
+		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
+		requireWriteRole(actorRole);
 		const input = ledgerInput(createInput, draft);
 		return this.db.transaction((db) => {
 			const entryId = saveEntry(db, budgetId, input);
@@ -497,7 +756,20 @@ export class TransactionService {
 		budgetId: string,
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
+		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
+		requireWriteRole(actorRole);
+		if (
+			draft !== null &&
+			typeof draft === "object" &&
+			"originalStatement" in draft &&
+			(draft as { originalStatement?: unknown }).originalStatement !== undefined
+		) {
+			throw new ServiceError(
+				422,
+				"Original Statement cannot be changed after creation",
+			);
+		}
 		const input = ledgerInput(updateInput, draft);
 		return this.db.transaction((db) => {
 			const {
@@ -509,14 +781,27 @@ export class TransactionService {
 		}, immediate);
 	}
 
-	delete(budgetId: string, transactionId: string): void {
-		this.bulkAction(budgetId, {
-			action: "delete",
-			transactionIds: [transactionId],
-		});
+	delete(
+		budgetId: string,
+		transactionId: string,
+		actorRole: BudgetRole = "editor",
+	): void {
+		this.bulkAction(
+			budgetId,
+			{
+				action: "delete",
+				transactionIds: [transactionId],
+			},
+			actorRole,
+		);
 	}
 
-	bulkAction(budgetId: string, draft: Ledger.BulkTransactionInput) {
+	bulkAction(
+		budgetId: string,
+		draft: Ledger.BulkTransactionInput,
+		actorRole: BudgetRole = "editor",
+	) {
+		requireWriteRole(actorRole);
 		const input = ledgerInput(bulkInput, draft);
 		const ids = [...new Set(input.transactionIds)];
 		return this.db.transaction((db) => {
@@ -544,17 +829,86 @@ export class TransactionService {
 					accounts,
 					splits,
 				);
+			} else if (input.action === "add_tags") {
+				const tagIds = requireTags(db, budgetId, input.tagIds);
+				const pairs = ids.flatMap((transactionId) =>
+					tagIds.map((tagId) => ({ transactionId, tagId })),
+				);
+				if (pairs.length > 0) {
+					db.insert(transactionTag).values(pairs).onConflictDoNothing().run();
+				}
+			} else if (input.action === "remove_tags") {
+				const tagIds = requireTags(db, budgetId, input.tagIds);
+				db.delete(transactionTag)
+					.where(
+						and(
+							inArray(transactionTag.transactionId, ids),
+							inArray(transactionTag.tagId, tagIds),
+						),
+					)
+					.run();
+				const splitIds = ids.flatMap(
+					(txId) => splits.get(txId)?.map((s) => s.id) ?? [],
+				);
+				if (splitIds.length > 0) {
+					db.delete(transactionSplitTag)
+						.where(
+							and(
+								inArray(transactionSplitTag.splitId, splitIds),
+								inArray(transactionSplitTag.tagId, tagIds),
+							),
+						)
+						.run();
+				}
 			} else {
 				const unclearing = input.action === "set_cleared" && !input.cleared;
 				if (unclearing && rows.some((row) => row.reconciled)) {
 					throw new ServiceError(409, "Cannot unclear reconciled transactions");
 				}
-				const change =
-					input.action === "set_cleared"
-						? { cleared: input.cleared }
-						: input.action === "set_approved"
-							? { approved: input.approved }
-							: { flagColor: input.flagColor };
+				let change: Partial<typeof transaction.$inferInsert>;
+				if (input.action === "set_cleared") {
+					change = { cleared: input.cleared };
+				} else if (input.action === "set_review_status") {
+					if (
+						input.reviewStatus === "needs_review" &&
+						rows.some((row) => row.entryKind !== "normal")
+					) {
+						throw new ServiceError(
+							422,
+							"Opening and adjustment transactions cannot be marked as needs review",
+						);
+					}
+					if (input.reviewStatus === "reviewed") {
+						change = { reviewStatus: "reviewed", reviewNote: null };
+					} else {
+						const normalizedNote = normalizeOptionalText(input.reviewNote);
+						change =
+							normalizedNote !== undefined
+								? {
+										reviewStatus: "needs_review",
+										reviewNote: normalizedNote,
+									}
+								: { reviewStatus: "needs_review" };
+					}
+				} else if (input.action === "set_review_note") {
+					const normalizedNote =
+						normalizeOptionalText(input.reviewNote) ?? null;
+					if (
+						normalizedNote !== null &&
+						rows.some((row) => row.entryKind !== "normal")
+					) {
+						throw new ServiceError(
+							422,
+							"Opening and adjustment transactions cannot have a review note",
+						);
+					}
+					change = { reviewNote: normalizedNote };
+				} else {
+					if (rows.some((row) => row.entryKind !== "normal")) {
+						throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
+					}
+					change = { isHidden: input.isHidden };
+				}
 				db.update(transaction)
 					.set(change)
 					.where(inArray(transaction.id, ids))

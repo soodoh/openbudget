@@ -6,6 +6,7 @@ import type { GridGroup } from "@/lib/contracts/budget";
 import type {
 	AccountSummary,
 	PayeeSummary,
+	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
 
@@ -29,8 +30,45 @@ const mockPayees: PayeeSummary[] = [
 	},
 ];
 
+const mockTags: TagSummary[] = [
+	{
+		id: "tag-tax",
+		budgetId: "budget-1",
+		name: "Tax",
+		color: "purple",
+		isArchived: false,
+		sortOrder: 0,
+		usageCount: 0,
+		usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+	},
+	{
+		id: "tag-biz",
+		budgetId: "budget-1",
+		name: "Business",
+		color: "teal",
+		isArchived: false,
+		sortOrder: 1,
+		usageCount: 0,
+		usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+	},
+	{
+		id: "tag-archived",
+		budgetId: "budget-1",
+		name: "Archived Old",
+		color: "slate",
+		isArchived: true,
+		sortOrder: 2,
+		usageCount: 1,
+		usage: { transactions: 1, splits: 0, scheduledTransactions: 0, total: 1 },
+	},
+];
+
 vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({ data: mockPayees }),
+}));
+
+vi.mock("@/lib/hooks/use-tags", () => ({
+	useTags: () => ({ data: mockTags }),
 }));
 
 vi.mock("@/lib/hooks/use-transactions", () => ({
@@ -46,6 +84,7 @@ const accounts: AccountSummary[] = [
 		type: "checking",
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 0,
 		workingBalance: 200000,
 		clearedBalance: 200000,
@@ -59,6 +98,7 @@ const accounts: AccountSummary[] = [
 		type: "savings",
 		onBudget: true,
 		closed: false,
+		notes: null,
 		sortOrder: 1,
 		workingBalance: 500000,
 		clearedBalance: 500000,
@@ -69,9 +109,10 @@ const accounts: AccountSummary[] = [
 		id: "acc-brokerage",
 		budgetId: "budget-1",
 		name: "Brokerage",
-		type: "tracking",
+		type: "other_asset",
 		onBudget: false,
 		closed: false,
+		notes: null,
 		sortOrder: 2,
 		workingBalance: 1000000,
 		clearedBalance: 1000000,
@@ -236,13 +277,17 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			categoryId: "cat-investing",
 			categoryName: "Investing",
 			memo: "Initial memo",
+			originalStatement: null,
 			cleared: false,
 			reconciled: false,
-			approved: true,
-			flagColor: null,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
 			transferTransactionId: "tx-transfer-2",
 			importId: null,
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -290,13 +335,17 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			categoryId: "cat-investing",
 			categoryName: "Investing",
 			memo: "Monthly contribution",
+			originalStatement: null,
 			cleared: false,
 			reconciled: false,
-			approved: true,
-			flagColor: null,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
 			transferTransactionId: "tx-transfer-4",
 			importId: null,
 			entryKind: "normal",
+			tags: [],
 			splits: [],
 		};
 
@@ -328,5 +377,277 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 		const payload = updateMutate.mock.calls[0][0];
 		expect(payload.categoryId).toBe("cat-groceries");
 		expect("transferAccountId" in payload).toBe(false);
+	});
+
+	it("preserves needs_review when editing fields and sends reviewNote when edited", async () => {
+		const needsReviewTx: TransactionDto = {
+			id: "tx-review-1",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-12",
+			amount: -4500,
+			payeeId: "payee-coffee",
+			payeeName: "Blue Bottle",
+			categoryId: "cat-dining",
+			categoryName: "Dining Out",
+			memo: "Original memo",
+			originalStatement: null,
+			cleared: false,
+			reconciled: false,
+			reviewStatus: "needs_review",
+			reviewerId: null,
+			reviewNote: "Check receipt",
+			isHidden: false,
+			transferTransactionId: null,
+			importId: "csv:1",
+			entryKind: "normal",
+			tags: [],
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={needsReviewTx}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await page.getByLabelText("Memo").fill("Updated coffee memo");
+		await page.getByLabelText("Review Note").fill("Split with work?");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			transactionId: "tx-review-1",
+			memo: "Updated coffee memo",
+			reviewNote: "Split with work?",
+		});
+		expect("reviewStatus" in payload).toBe(false);
+	});
+
+	it("renders mode-specific hide checkbox on normal entries and omits it on opening entries", async () => {
+		const forecastCreate = await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				budgetMode="forecast"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await page.getByLabelText("Hide from budget & reports").click();
+		await page.getByLabelText("Outflow (USD)").fill("42.00");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				amount: -4200,
+				isHidden: true,
+			}),
+			expect.any(Object),
+		);
+		await forecastCreate.unmount();
+
+		// Opening balance entry in edit mode omits hide toggle and never submits isHidden
+		const openingEntry: TransactionDto = {
+			id: "tx-opening",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-01",
+			amount: 100000,
+			payeeId: null,
+			payeeName: "Starting Balance",
+			categoryId: null,
+			categoryName: null,
+			memo: null,
+			originalStatement: null,
+			cleared: true,
+			reconciled: false,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
+			transferTransactionId: null,
+			importId: null,
+			entryKind: "opening",
+			tags: [],
+			splits: [],
+		};
+
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={openingEntry}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByLabelText("Hide from reports"))
+			.not.toBeInTheDocument();
+		await page.getByLabelText("Memo").fill("Opening note");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		expect("isHidden" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("displays Original Statement read-only alongside editable Payee in edit mode without sending it on update", async () => {
+		const importedTx: TransactionDto = {
+			id: "tx-imported-1",
+			accountId: "acc-checking",
+			accountName: "Checking",
+			date: "2026-03-12",
+			amount: -1999,
+			payeeId: null,
+			payeeName: "AMZN MKTP US*2K4H",
+			categoryId: "cat-groceries",
+			categoryName: "Groceries",
+			memo: null,
+			originalStatement: "AMZN MKTP US*2K4H",
+			cleared: false,
+			reconciled: false,
+			reviewStatus: "needs_review",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
+			transferTransactionId: null,
+			importId: "ofx:123",
+			entryKind: "normal",
+			tags: [],
+			splits: [],
+		};
+
+		const firstRender = await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={importedTx}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		const originalStmt = page.getByTestId("original-statement-readonly");
+		await expect.element(originalStmt).toBeVisible();
+		await expect.element(originalStmt).toMatchTextContent("Original Statement");
+		await expect.element(originalStmt).toMatchTextContent("AMZN MKTP US*2K4H");
+
+		// Payee remains editable and update omits originalStatement
+		const payeeInput = page.getByLabelText("Payee");
+		await expect.element(payeeInput).toBeEnabled();
+		await payeeInput.fill("Amazon");
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		expect(updateMutate).toHaveBeenCalledTimes(1);
+		const payload = updateMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			transactionId: "tx-imported-1",
+			payeeName: "Amazon",
+		});
+		expect("originalStatement" in payload).toBe(false);
+
+		await firstRender.unmount();
+
+		// When originalStatement is null, read-only display is omitted
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={{
+					...importedTx,
+					id: "tx-manual-1",
+					originalStatement: null,
+				}}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("original-statement-readonly"))
+			.not.toBeInTheDocument();
+	});
+
+	it("attaches transaction and split-level tags while hiding archived tags in the picker", async () => {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		// Legacy Flag control is gone
+		await expect
+			.element(page.getByLabelText("Flag color"))
+			.not.toBeInTheDocument();
+
+		// Select transaction-level tags (archived tag is hidden from picker)
+		await page.getByLabelText("Transaction tags").click();
+		const txOptions = page.getByRole("listbox", {
+			name: "Transaction tags options",
+		});
+		await expect
+			.element(txOptions.getByRole("option", { name: "Archived Old" }))
+			.not.toBeInTheDocument();
+		await txOptions.getByRole("option", { name: "Tax" }).click();
+
+		// Switch to Split mode and attach a split-level tag
+		await page.getByLabelText("Outflow (USD)").fill("50.00");
+		await page.getByRole("button", { name: "Split", exact: true }).click();
+		await page.getByLabelText("Split 1 outflow").fill("30.00");
+		await page.getByLabelText("Split 1 tags").click();
+		await page
+			.getByRole("listbox", { name: "Split 1 tags options" })
+			.getByRole("option", { name: "Business" })
+			.click();
+		await page.getByLabelText("Split 2 outflow").fill("20.00");
+
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				tagIds: ["tag-tax"],
+				splits: [
+					expect.objectContaining({
+						amount: -3000,
+						tagIds: ["tag-biz"],
+					}),
+					expect.objectContaining({
+						amount: -2000,
+						tagIds: [],
+					}),
+				],
+			}),
+			expect.any(Object),
+		);
 	});
 });

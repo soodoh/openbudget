@@ -179,36 +179,82 @@ describe("ExportService", () => {
 				})
 				.run();
 
+			const tx1Id = generateId();
+			const tx2Id = generateId();
+			const greenTagId = generateId();
+			const redTagId = generateId();
+			const bizTagId = generateId();
+
+			db.insert(schema.tag)
+				.values([
+					{
+						id: greenTagId,
+						budgetId,
+						name: "Green",
+						color: "green",
+						sortOrder: 0,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: redTagId,
+						budgetId,
+						name: "Red",
+						color: "red",
+						sortOrder: 1,
+						createdAt: now,
+						updatedAt: now,
+					},
+					{
+						id: bizTagId,
+						budgetId,
+						name: "Business",
+						color: "teal",
+						sortOrder: 2,
+						createdAt: now,
+						updatedAt: now,
+					},
+				])
+				.run();
+
 			db.insert(schema.transaction)
 				.values([
 					{
-						id: generateId(),
+						id: tx1Id,
 						accountId,
 						date: "2026-03-01",
 						amount: 250000,
 						payeeId,
 						categoryId: null,
 						memo: "+bonus\nQ1",
+						originalStatement: "ACME PAYROLL, INC.",
 						cleared: true,
 						reconciled: true,
-						flagColor: "green",
 						createdAt: now,
 						updatedAt: now,
 					},
 					{
-						id: generateId(),
+						id: tx2Id,
 						accountId,
 						date: "2026-03-05",
 						amount: -1250,
 						payeeId: evilPayeeId,
 						categoryId,
 						memo: "@mention, lunch",
+						originalStatement: '=RAW,BANK "STMT"',
 						cleared: false,
 						reconciled: false,
-						flagColor: "red",
 						createdAt: now,
 						updatedAt: now,
 					},
+				])
+				.run();
+
+			db.insert(schema.transactionTag)
+				.values([
+					{ transactionId: tx1Id, tagId: greenTagId },
+					{ transactionId: tx2Id, tagId: redTagId },
+					{ transactionId: tx2Id, tagId: bizTagId },
 				])
 				.run();
 
@@ -216,7 +262,7 @@ describe("ExportService", () => {
 			expect(csv).toContain("\r\n");
 			expect(
 				csv.startsWith(
-					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag\r\n",
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Tags,Original Statement\r\n",
 				),
 			).toBe(true);
 			const parsed = parseCsv(csv);
@@ -231,7 +277,8 @@ describe("ExportService", () => {
 				"Inflow",
 				"Cleared",
 				"Reconciled",
-				"Flag",
+				"Tags",
+				"Original Statement",
 			]);
 			expect(parsed).toHaveLength(3);
 
@@ -246,10 +293,11 @@ describe("ExportService", () => {
 				"2500.00",
 				"true",
 				"true",
-				"green",
+				"Green",
+				"ACME PAYROLL, INC.",
 			]);
 
-			// Row 2: outflow with formula neutralization and escaped category name
+			// Row 2: outflow with formula neutralization, escaped category name, and multiple tags
 			expect(parsed[2]).toEqual([
 				"2026-03-05",
 				"Main Checking",
@@ -260,7 +308,8 @@ describe("ExportService", () => {
 				"",
 				"false",
 				"false",
-				"red",
+				"Red, Business",
+				'\'=RAW,BANK "STMT"',
 			]);
 		});
 
@@ -319,9 +368,9 @@ describe("ExportService", () => {
 			const csv = service.exportTransactionsCsv(budgetId);
 			expect(csv).toBe(
 				[
-					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag",
-					'2026-03-01,Main Checking,,,"\'\n=CMD()",,90071992547409.90,false,false,',
-					"2026-03-02,Main Checking,,,Normal,5.00,,true,false,",
+					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Tags,Original Statement",
+					'2026-03-01,Main Checking,,,"\'\n=CMD()",,90071992547409.90,false,false,,',
+					"2026-03-02,Main Checking,,,Normal,5.00,,true,false,,",
 				].join("\r\n"),
 			);
 		});
@@ -417,6 +466,23 @@ describe("ExportService", () => {
 					date: "2026-03-15",
 					amount: -10000,
 					payeeId,
+					originalStatement: "SQ *CAFE INC #12",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			const splitId = generateId();
+			const scheduleId = generateId();
+			const tagId = generateId();
+
+			db.insert(schema.tag)
+				.values({
+					id: tagId,
+					budgetId,
+					name: "Tax",
+					color: "purple",
+					sortOrder: 0,
 					createdAt: now,
 					updatedAt: now,
 				})
@@ -424,7 +490,7 @@ describe("ExportService", () => {
 
 			db.insert(schema.transactionSplit)
 				.values({
-					id: generateId(),
+					id: splitId,
 					transactionId: txId,
 					categoryId,
 					amount: -10000,
@@ -436,7 +502,7 @@ describe("ExportService", () => {
 
 			db.insert(schema.scheduledTransaction)
 				.values({
-					id: generateId(),
+					id: scheduleId,
 					accountId,
 					frequency: "monthly",
 					nextDate: "2026-04-01",
@@ -448,6 +514,14 @@ describe("ExportService", () => {
 				})
 				.run();
 
+			db.insert(schema.transactionTag)
+				.values({ transactionId: txId, tagId })
+				.run();
+			db.insert(schema.transactionSplitTag).values({ splitId, tagId }).run();
+			db.insert(schema.scheduledTransactionTag)
+				.values({ scheduledTransactionId: scheduleId, tagId })
+				.run();
+
 			const snapshot = service.exportJson(budgetId);
 
 			expect(snapshot.budget.id).toBe(budgetId);
@@ -457,9 +531,20 @@ describe("ExportService", () => {
 			expect(snapshot.categories).toHaveLength(1);
 			expect(snapshot.targets).toHaveLength(1);
 			expect(snapshot.payees).toHaveLength(1);
+			expect(snapshot.tags).toHaveLength(1);
 			expect(snapshot.transactions).toHaveLength(1);
+			expect(snapshot.transactions[0].originalStatement).toBe(
+				"SQ *CAFE INC #12",
+			);
+			expect(snapshot.transactionTags).toEqual([
+				{ transactionId: txId, tagId },
+			]);
 			expect(snapshot.splits).toHaveLength(1);
+			expect(snapshot.transactionSplitTags).toEqual([{ splitId, tagId }]);
 			expect(snapshot.scheduledTransactions).toHaveLength(1);
+			expect(snapshot.scheduledTransactionTags).toEqual([
+				{ scheduledTransactionId: scheduleId, tagId },
+			]);
 			expect(snapshot.monthlyBudgets).toHaveLength(1);
 		});
 

@@ -7,14 +7,18 @@ import {
 	financialAccount,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionTag,
 	transaction,
+	transactionTag,
 } from "../../db/schema";
 import {
+	type BudgetRole,
 	type Day,
 	isValidDay,
 	isValidMinor,
 	type ScheduleFrequency,
 } from "../contracts/common";
+import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
 	ScheduledTransactionDto,
@@ -22,9 +26,11 @@ import type {
 } from "../contracts/planning";
 import { generateId } from "../id";
 import { advanceScheduledDate } from "../planning/occurrences";
+import { requireWriteRole } from "./payee-service";
+import { loadTagsByOwnerId, requireTags } from "./tag-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
-type ScheduleValues = Required<CreateScheduledInput>;
+type ScheduleValues = Required<Omit<CreateScheduledInput, "tagIds">>;
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
@@ -39,21 +45,35 @@ const frequencies: ScheduleFrequency[] = [
 	"custom_days",
 ];
 
+function validateTagIds(tagIds: unknown): string[] | undefined {
+	if (tagIds === undefined) return undefined;
+	if (
+		!Array.isArray(tagIds) ||
+		tagIds.some((item) => typeof item !== "string" || item.length === 0)
+	) {
+		throw Response.json({ error: "Invalid schedule" }, { status: 400 });
+	}
+	return [...new Set(tagIds)];
+}
+
 export class ScheduledTransactionService {
 	constructor(private db: Db) {}
 
 	list(budgetId: string): ScheduledTransactionDto[] {
-		return selectSchedules(this.db, budgetId)
+		const rows = selectSchedules(this.db, budgetId)
 			.orderBy(asc(scheduledTransaction.nextDate))
-			.all()
-			.map(toDto);
+			.all();
+		return toDtos(this.db, rows);
 	}
 
 	create(
 		budgetId: string,
 		input: CreateScheduledInput,
+		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
+		requireWriteRole(actorRole);
 		validateInput(input);
+		const tagIds = validateTagIds(input.tagIds);
 		const {
 			accountId,
 			frequency,
@@ -80,11 +100,22 @@ export class ScheduledTransactionService {
 		return this.db.transaction(
 			(tx) => {
 				verifyReferences(tx, budgetId, values);
+				if (tagIds) requireTags(tx, budgetId, tagIds);
 				const id = generateId();
 				tx.insert(scheduledTransaction)
 					.values({ id, ...values })
 					.run();
-				return toDto(requireSchedule(tx, budgetId, id));
+				if (tagIds && tagIds.length > 0) {
+					tx.insert(scheduledTransactionTag)
+						.values(
+							tagIds.map((tagId) => ({
+								scheduledTransactionId: id,
+								tagId,
+							})),
+						)
+						.run();
+				}
+				return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
 			},
 			{ behavior: "immediate" },
 		);
@@ -94,11 +125,16 @@ export class ScheduledTransactionService {
 		budgetId: string,
 		scheduleId: string,
 		input: UpdateScheduledInput,
+		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
+		requireWriteRole(actorRole);
 		validateInput(input);
+		const tagIds = validateTagIds(input.tagIds);
 		return this.db.transaction(
 			(tx) => {
-				const current = toDto(requireSchedule(tx, budgetId, scheduleId));
+				const current = toDtos(tx, [
+					requireSchedule(tx, budgetId, scheduleId),
+				])[0];
 				const {
 					accountId = current.accountId,
 					frequency = current.frequency,
@@ -123,17 +159,40 @@ export class ScheduledTransactionService {
 				};
 				validateValues(values);
 				verifyReferences(tx, budgetId, values);
+				if (tagIds !== undefined) requireTags(tx, budgetId, tagIds);
 				tx.update(scheduledTransaction)
 					.set(values)
 					.where(eq(scheduledTransaction.id, scheduleId))
 					.run();
-				return toDto(requireSchedule(tx, budgetId, scheduleId));
+				if (tagIds !== undefined) {
+					tx.delete(scheduledTransactionTag)
+						.where(
+							eq(scheduledTransactionTag.scheduledTransactionId, scheduleId),
+						)
+						.run();
+					if (tagIds.length > 0) {
+						tx.insert(scheduledTransactionTag)
+							.values(
+								tagIds.map((tagId) => ({
+									scheduledTransactionId: scheduleId,
+									tagId,
+								})),
+							)
+							.run();
+					}
+				}
+				return toDtos(tx, [requireSchedule(tx, budgetId, scheduleId)])[0];
 			},
 			{ behavior: "immediate" },
 		);
 	}
 
-	delete(budgetId: string, scheduleId: string): void {
+	delete(
+		budgetId: string,
+		scheduleId: string,
+		actorRole: BudgetRole = "editor",
+	): void {
+		requireWriteRole(actorRole);
 		this.db.transaction(
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
@@ -146,13 +205,23 @@ export class ScheduledTransactionService {
 		);
 	}
 
-	postOccurrence(budgetId: string, scheduleId: string): PostOccurrenceResult {
+	postOccurrence(
+		budgetId: string,
+		scheduleId: string,
+		actorRole: BudgetRole = "editor",
+	): PostOccurrenceResult {
+		requireWriteRole(actorRole);
 		return this.db.transaction(
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				if (schedule.closed)
 					throw Response.json({ error: "Account is closed" }, { status: 409 });
 				verifyReferences(tx, budgetId, schedule);
+				const attachedTags = tx
+					.select({ tagId: scheduledTransactionTag.tagId })
+					.from(scheduledTransactionTag)
+					.where(eq(scheduledTransactionTag.scheduledTransactionId, scheduleId))
+					.all();
 				const transactionId = generateId();
 				tx.insert(transaction)
 					.values({
@@ -165,20 +234,41 @@ export class ScheduledTransactionService {
 						memo: schedule.memo,
 						cleared: false,
 						reconciled: false,
-						approved: true,
+						reviewStatus: "reviewed",
 						entryKind: "normal",
 					})
 					.run();
-				return { transactionId, ...advanceOccurrence(tx, toDto(schedule)) };
+				if (attachedTags.length > 0) {
+					tx.insert(transactionTag)
+						.values(
+							attachedTags.map(({ tagId }) => ({
+								transactionId,
+								tagId,
+							})),
+						)
+						.run();
+				}
+				return {
+					transactionId,
+					...advanceOccurrence(tx, toDto(schedule, [])),
+				};
 			},
 			{ behavior: "immediate" },
 		);
 	}
 
-	skipOccurrence(budgetId: string, scheduleId: string): SkipOccurrenceResult {
+	skipOccurrence(
+		budgetId: string,
+		scheduleId: string,
+		actorRole: BudgetRole = "editor",
+	): SkipOccurrenceResult {
+		requireWriteRole(actorRole);
 		return this.db.transaction(
 			(tx) =>
-				advanceOccurrence(tx, toDto(requireSchedule(tx, budgetId, scheduleId))),
+				advanceOccurrence(
+					tx,
+					toDto(requireSchedule(tx, budgetId, scheduleId), []),
+				),
 			{ behavior: "immediate" },
 		);
 	}
@@ -245,11 +335,20 @@ type ScheduleRow = ReturnType<
 	ReturnType<typeof selectSchedules>["all"]
 >[number];
 
-function toDto({
-	closed: _closed,
-	...row
-}: ScheduleRow): ScheduledTransactionDto {
-	return { ...row, frequency: row.frequency as ScheduleFrequency };
+function toDto(
+	{ closed: _closed, ...row }: ScheduleRow,
+	tags: TagReference[],
+): ScheduledTransactionDto {
+	return { ...row, frequency: row.frequency as ScheduleFrequency, tags };
+}
+
+function toDtos(db: Db, rows: ScheduleRow[]): ScheduledTransactionDto[] {
+	const tagsMap = loadTagsByOwnerId(
+		db,
+		"scheduledTransaction",
+		rows.map((row) => row.id),
+	);
+	return rows.map((row) => toDto(row, tagsMap.get(row.id) ?? []));
 }
 
 function requireSchedule(

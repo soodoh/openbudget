@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TagService } from "@/lib/services/tag-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 const base: CreateScheduledInput = {
@@ -183,7 +185,9 @@ describe("ScheduledTransactionService", () => {
 				memo: "Rent payment",
 				cleared: false,
 				reconciled: false,
-				approved: true,
+				reviewStatus: "reviewed",
+				reviewerId: null,
+				reviewNote: null,
 				entryKind: "normal",
 			},
 		]);
@@ -310,5 +314,84 @@ describe("ScheduledTransactionService", () => {
 		expect(service.list("budget")).toEqual([scheduled]);
 		expect(service.list("other")).toEqual([other]);
 		expect(db.select().from(schema.transaction).all()).toEqual([]);
+	});
+
+	it("attaches multiple tags, validates budget ownership and RBAC, and carries tags onto posted occurrences", () => {
+		const tags = new TagService(db);
+		const tax = tags.create("budget", { name: "Tax", color: "purple" });
+		const business = tags.create("budget", {
+			name: "Business",
+			color: "teal",
+		});
+		const foreignTag = tags.create("other", { name: "Foreign", color: "red" });
+
+		// Reject foreign-budget tags and Viewer writes
+		expect(() =>
+			service.create("budget", { ...base, tagIds: [foreignTag.id] }),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() =>
+			service.create("budget", { ...base, tagIds: [tax.id] }, "viewer"),
+		).toThrow(expect.objectContaining({ status: 403 }));
+
+		const created = service.create(
+			"budget",
+			{ ...base, frequency: "once", tagIds: [business.id, tax.id, tax.id] },
+			"owner",
+		);
+		expect(created.tags).toEqual([
+			{ id: tax.id, name: "Tax", color: "purple", isArchived: false },
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+		]);
+
+		// Viewer blocked on update, post, skip, delete
+		expect(() =>
+			service.update("budget", created.id, { tagIds: [tax.id] }, "viewer"),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			service.postOccurrence("budget", created.id, "viewer"),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			service.skipOccurrence("budget", created.id, "viewer"),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() => service.delete("budget", created.id, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+
+		// Reject foreign tag on update
+		expect(() =>
+			service.update("budget", created.id, { tagIds: [foreignTag.id] }),
+		).toThrow(expect.objectContaining({ status: 404 }));
+
+		// Posting a one-time schedule copies tags onto the created transaction before completing
+		const posted = service.postOccurrence("budget", created.id, "editor");
+		expect(posted.completed).toBe(true);
+		const tx = new TransactionService(db).getById(
+			"budget",
+			posted.transactionId,
+		);
+		expect(tx.tags).toEqual([
+			{ id: tax.id, name: "Tax", color: "purple", isArchived: false },
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+		]);
+
+		// Deleting a tag cascades cleanly off remaining schedules
+		const recurring = service.create("budget", {
+			...base,
+			tagIds: [tax.id, business.id],
+		});
+		tags.delete("budget", tax.id, "owner");
+		expect(service.list("budget")).toEqual([
+			{
+				...recurring,
+				tags: [
+					{
+						id: business.id,
+						name: "Business",
+						color: "teal",
+						isArchived: false,
+					},
+				],
+			},
+		]);
 	});
 });

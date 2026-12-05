@@ -6,6 +6,7 @@ import type {
 	Month,
 	ScheduleFrequency,
 } from "./common";
+import type { TagReference } from "./ledger";
 
 export interface TargetDto extends TargetSpec {
 	id: string;
@@ -49,6 +50,7 @@ export interface ScheduledTransactionDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	memo: string | null;
+	tags: TagReference[];
 }
 
 export interface CreateScheduledInput {
@@ -61,6 +63,7 @@ export interface CreateScheduledInput {
 	payeeId?: string | null;
 	categoryId?: string | null;
 	memo?: string | null;
+	tagIds?: string[];
 }
 
 export type UpdateScheduledInput = Partial<CreateScheduledInput>;
@@ -90,6 +93,7 @@ export interface ImportRowPreview {
 	date: Day | null;
 	amount: Minor | null;
 	payeeName: string | null;
+	originalStatement: string | null;
 	memo: string | null;
 	importId: string | null;
 	status: "ready" | "duplicate" | "invalid";
@@ -151,6 +155,28 @@ export interface NetWorthReport {
 	startMonth: Month;
 	endMonth: Month;
 	points: NetWorthPoint[];
+}
+
+export interface ForecastCategoryActual {
+	categoryId: string;
+	categoryName: string;
+	groupKind: "income" | "expense";
+	actual: Minor;
+}
+
+export interface ForecastMonthActuals {
+	month: Month;
+	categories: ForecastCategoryActual[];
+	uncategorizedIncome: Minor;
+	uncategorizedExpenses: Minor;
+	totalIncomeActual: Minor;
+	totalExpenseActual: Minor;
+}
+
+export interface ForecastActualsQueryResult {
+	startMonth: Month;
+	endMonth: Month;
+	months: ForecastMonthActuals[];
 }
 
 export interface BudgetMemberDto {

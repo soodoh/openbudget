@@ -15,14 +15,28 @@ const transactionsUrl = (budgetId: string) =>
 const transactionUrl = (budgetId: string, transactionId: string) =>
 	`${transactionsUrl(budgetId)}/${encodeURIComponent(transactionId)}`;
 
+export function buildTransactionFilterParams(
+	filter: TransactionListFilter,
+): URLSearchParams {
+	const query = new URLSearchParams();
+	for (const [name, value] of Object.entries(filter)) {
+		if (value === undefined) continue;
+		if (Array.isArray(value)) {
+			for (const item of value) {
+				query.append(name, String(item));
+			}
+		} else {
+			query.set(name, String(value));
+		}
+	}
+	return query;
+}
+
 export function useTransactions(
 	budgetId: string,
 	filter: TransactionListFilter = {},
 ) {
-	const query = new URLSearchParams();
-	for (const [name, value] of Object.entries(filter)) {
-		if (value !== undefined) query.set(name, String(value));
-	}
+	const query = buildTransactionFilterParams(filter);
 	return useQuery({
 		queryKey: queryKeys.transactionList(budgetId, filter),
 		queryFn: () =>

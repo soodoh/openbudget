@@ -3,6 +3,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
+	budgetMember,
 	category,
 	categoryGroup,
 	transaction,
@@ -14,6 +15,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import { AccountService } from "@/lib/services/account-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { TagService } from "@/lib/services/tag-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -70,7 +72,7 @@ describe("TransactionService", () => {
 		}).id;
 		tracking = accounts.create("budget", {
 			name: "Tracking",
-			type: "tracking",
+			type: "other_asset",
 		}).id;
 		foreign = accounts.create("other", { name: "Foreign", type: "cash" }).id;
 	});
@@ -158,13 +160,32 @@ describe("TransactionService", () => {
 			}
 			for (const id of [transfer.id, counterpartId])
 				expect(() => service.delete("budget", id)).toThrow(status(409));
-			for (const action of [
+			const tagService = new TagService(db);
+			const testTag = tagService.create("budget", {
+				name: `ClosedTest-${accountId}`,
+				color: "red",
+			});
+			const actions: Array<
+				| { action: "delete" }
+				| { action: "set_cleared"; cleared: boolean }
+				| {
+						action: "set_review_status";
+						reviewStatus: "needs_review" | "reviewed";
+				  }
+				| { action: "set_review_note"; reviewNote: string | null }
+				| { action: "set_category"; categoryId: string | null }
+				| { action: "add_tags"; tagIds: string[] }
+				| { action: "remove_tags"; tagIds: string[] }
+			> = [
 				{ action: "delete" },
 				{ action: "set_cleared", cleared: true },
-				{ action: "set_approved", approved: false },
+				{ action: "set_review_status", reviewStatus: "needs_review" },
+				{ action: "set_review_note", reviewNote: "Check" },
 				{ action: "set_category", categoryId: "fuel" },
-				{ action: "set_flag", flagColor: "red" },
-			] as const) {
+				{ action: "add_tags", tagIds: [testTag.id] },
+				{ action: "remove_tags", tagIds: [testTag.id] },
+			];
+			for (const action of actions) {
 				expect(() =>
 					service.bulkAction("budget", {
 						...action,
@@ -273,6 +294,9 @@ describe("TransactionService", () => {
 		).toThrow(status(409));
 		expect(() =>
 			accounts.update("budget", tracking, { onBudget: true }),
+		).toThrow(status(422));
+		expect(() =>
+			accounts.update("budget", tracking, { type: "checking", onBudget: true }),
 		).toThrow(status(409));
 		expect(service.list("budget").transactions).toEqual(before);
 		expect(service.getById("budget", source.id).categoryId).toBe("fuel");
@@ -410,7 +434,9 @@ describe("TransactionService", () => {
 			entryKind: "adjustment",
 			cleared: true,
 			reconciled: true,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			payeeName: "Reconciliation Balance Adjustment",
 			amount: -50,
 			date: cutoff,
@@ -472,15 +498,26 @@ describe("TransactionService", () => {
 		}
 		for (const id of [source.id, otherId])
 			expect(() => service.delete("budget", id)).toThrow(status(409));
+		const redTag = new TagService(db).create("budget", {
+			name: "Red",
+			color: "red",
+		});
 		expect(
 			service.update("budget", source.id, {
 				memo: "Updated",
-				flagColor: "red",
+				tagIds: [redTag.id],
 			}),
-		).toMatchObject({ memo: "Updated", flagColor: "red", reconciled: true });
+		).toMatchObject({
+			memo: "Updated",
+			reconciled: true,
+			tags: [{ id: redTag.id, name: "Red", color: "red", isArchived: false }],
+		});
 	});
 
 	it("applies all bulk actions atomically and deduplicates selected transfer pairs", () => {
+		const tags = new TagService(db);
+		const greenTag = tags.create("budget", { name: "Green", color: "green" });
+		const redTag = tags.create("budget", { name: "Red", color: "red" });
 		const open = create({ cleared: true });
 		const settled = create({ accountId: savings, cleared: true });
 		const other = service.create("other", {
@@ -496,8 +533,8 @@ describe("TransactionService", () => {
 		const ids = [open.id, settled.id];
 		expect(() =>
 			service.bulkAction("budget", {
-				action: "set_flag",
-				flagColor: "red",
+				action: "add_tags",
+				tagIds: [redTag.id],
 				transactionIds: [open.id, other.id],
 			}),
 		).toThrow(status(404));
@@ -514,8 +551,8 @@ describe("TransactionService", () => {
 		expect(service.getById("budget", open.id)).toEqual(open);
 		expect(
 			service.bulkAction("budget", {
-				action: "set_approved",
-				approved: false,
+				action: "set_review_status",
+				reviewStatus: "needs_review",
 				transactionIds: [...ids, open.id],
 			}),
 		).toEqual({ ok: true, count: 2 });
@@ -525,9 +562,14 @@ describe("TransactionService", () => {
 			transactionIds: [open.id],
 		});
 		service.bulkAction("budget", {
-			action: "set_flag",
-			flagColor: "green",
+			action: "add_tags",
+			tagIds: [greenTag.id, redTag.id],
 			transactionIds: ids,
+		});
+		service.bulkAction("budget", {
+			action: "remove_tags",
+			tagIds: [redTag.id],
+			transactionIds: [open.id],
 		});
 		const transfer = create({
 			transferAccountId: tracking,
@@ -540,11 +582,14 @@ describe("TransactionService", () => {
 			transactionIds: [open.id, otherLeg],
 		});
 		expect(service.getById("budget", open.id)).toMatchObject({
-			approved: false,
+			reviewStatus: "needs_review",
 			cleared: false,
-			flagColor: "green",
+			tags: [{ id: greenTag.id, name: "Green", color: "green" }],
 			categoryId: "fuel",
 		});
+		expect(service.getById("budget", settled.id).tags.map((t) => t.id)).toEqual(
+			[greenTag.id, redTag.id],
+		);
 		expect(service.getById("budget", transfer.id).categoryId).toBe("fuel");
 		expect(service.getById("budget", otherLeg).categoryId).toBeNull();
 		const split = create({ splits: [{ categoryId: "fuel", amount: -300 }] });
@@ -656,8 +701,8 @@ describe("TransactionService", () => {
 			.run();
 		expect(() =>
 			service.bulkAction("budget", {
-				action: "set_approved",
-				approved: false,
+				action: "set_review_status",
+				reviewStatus: "needs_review",
 				transactionIds: [open.id, counterpartId],
 			}),
 		).toThrow(status(404));
@@ -691,7 +736,7 @@ describe("TransactionService", () => {
 		const child = create({
 			accountId: savings,
 			splits: [{ categoryId: "cat-budget", amount: -300, memo: "100% split" }],
-			approved: false,
+			reviewStatus: "needs_review",
 		});
 		const newest = create({ date: later, categoryId: "fuel" });
 		service.reconcile("budget", {
@@ -715,7 +760,7 @@ describe("TransactionService", () => {
 				payeeId: first.payeeId as string,
 				startDate: cutoff,
 				endDate: cutoff,
-				approved: true,
+				reviewStatus: "reviewed",
 				cleared: true,
 				reconciled: true,
 			}),
@@ -723,7 +768,7 @@ describe("TransactionService", () => {
 		expect(
 			list({
 				endDate: cutoff,
-				approved: false,
+				reviewStatus: "needs_review",
 				cleared: false,
 				reconciled: false,
 			}),
@@ -802,7 +847,7 @@ describe("TransactionService", () => {
 		}).id;
 		const forecastTracking = accounts.create("forecast-budget", {
 			name: "Brokerage",
-			type: "tracking",
+			type: "other_asset",
 		}).id;
 
 		// 1. Budget <-> Budget transfers stay budget-neutral and uncategorized in both modes
@@ -986,5 +1031,716 @@ describe("TransactionService", () => {
 		expect(
 			service.getById("forecast-budget", forecastUncat.id).categoryId,
 		).toBeNull();
+	});
+
+	it("enforces Review Queue invariants: never auto-clears needs_review on edits, clears reviewNote when marked reviewed, protects opening/adjustment entries, and validates reviewerId", () => {
+		db.insert(user)
+			.values([
+				{ id: "editor-u", name: "Editor", email: "editor@example.com" },
+				{ id: "viewer-u", name: "Viewer", email: "viewer@example.com" },
+				{ id: "outsider-u", name: "Outsider", email: "outsider@example.com" },
+			])
+			.run();
+		db.insert(budgetMember)
+			.values([
+				{ id: "bm-owner", budgetId: "budget", userId: "owner", role: "owner" },
+				{
+					id: "bm-editor",
+					budgetId: "budget",
+					userId: "editor-u",
+					role: "editor",
+				},
+				{
+					id: "bm-viewer",
+					budgetId: "budget",
+					userId: "viewer-u",
+					role: "viewer",
+				},
+			])
+			.run();
+
+		// Default create is reviewed with null reviewerId and null reviewNote
+		const normal = create();
+		expect(normal).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+		});
+
+		// Creating with needs_review + reviewNote + valid editor reviewer persists them
+		const flagged = create({
+			payeeName: "Corner Market",
+			categoryId: "cat-budget",
+			reviewStatus: "needs_review",
+			reviewerId: "editor-u",
+			reviewNote: "  Split groceries & household?  ",
+		});
+		expect(flagged).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewerId: "editor-u",
+			reviewNote: "Split groceries & household?",
+		});
+
+		// Editing payee, category, memo, amount, date, cleared, tags, and splits NEVER silently clears needs_review or reviewNote
+		const tagService = new TagService(db);
+		const reviewBlueTag = tagService.create("budget", {
+			name: "Review Blue",
+			color: "blue",
+		});
+		const reviewGreenTag = tagService.create("budget", {
+			name: "Review Green",
+			color: "green",
+		});
+		const afterFieldEdits = service.update("budget", flagged.id, {
+			payeeName: "Whole Foods",
+			categoryId: "fuel",
+			memo: "Receipt confirmed",
+			amount: -450,
+			date: later,
+			cleared: true,
+			tagIds: [reviewBlueTag.id],
+		});
+		expect(afterFieldEdits).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewerId: "editor-u",
+			reviewNote: "Split groceries & household?",
+		});
+
+		const afterSplitEdit = service.update("budget", flagged.id, {
+			categoryId: null,
+			splits: [
+				{ categoryId: "cat-budget", amount: -300 },
+				{ categoryId: "fuel", amount: -150 },
+			],
+		});
+		expect(afterSplitEdit).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewNote: "Split groceries & household?",
+		});
+
+		// Bulk categorize / bulk clear / bulk tag actions also never silently clear needs_review
+		service.bulkAction("budget", {
+			action: "add_tags",
+			tagIds: [reviewGreenTag.id],
+			transactionIds: [flagged.id],
+		});
+		service.bulkAction("budget", {
+			action: "remove_tags",
+			tagIds: [reviewBlueTag.id],
+			transactionIds: [flagged.id],
+		});
+		expect(service.getById("budget", flagged.id)).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewNote: "Split groceries & household?",
+		});
+
+		// Explicitly marking reviewed clears reviewNote (even if reviewNote is also passed)
+		const reviewed = service.update("budget", flagged.id, {
+			reviewStatus: "reviewed",
+			reviewNote: "Should be cleared",
+		});
+		expect(reviewed).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewNote: null,
+		});
+
+		// Bulk set_review_status to needs_review + set_review_note + bulk set_review_status to reviewed clears reviewNote
+		service.bulkAction("budget", {
+			action: "set_review_status",
+			reviewStatus: "needs_review",
+			reviewNote: "Check both receipts",
+			transactionIds: [normal.id, flagged.id],
+		});
+		expect(service.getById("budget", normal.id)).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewNote: "Check both receipts",
+		});
+		expect(service.getById("budget", flagged.id)).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewNote: "Check both receipts",
+		});
+
+		service.bulkAction("budget", {
+			action: "set_review_note",
+			reviewNote: "Updated bulk note",
+			transactionIds: [normal.id, flagged.id],
+		});
+		expect(service.getById("budget", normal.id).reviewNote).toBe(
+			"Updated bulk note",
+		);
+		expect(service.getById("budget", flagged.id).reviewNote).toBe(
+			"Updated bulk note",
+		);
+
+		service.bulkAction("budget", {
+			action: "set_review_status",
+			reviewStatus: "reviewed",
+			transactionIds: [normal.id, flagged.id],
+		});
+		expect(service.getById("budget", normal.id)).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewNote: null,
+		});
+		expect(service.getById("budget", flagged.id)).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewNote: null,
+		});
+
+		// Opening and adjustment entries are always reviewed and cannot enter needs_review or take a reviewNote
+		const openedAccount = accounts.create("budget", {
+			name: "Opening Test",
+			type: "checking",
+			openingBalance: 1000,
+			openingDate: cutoff,
+		});
+		const openingTx = service.list("budget", {
+			accountId: openedAccount.id,
+		}).transactions[0];
+		expect(openingTx).toMatchObject({
+			entryKind: "opening",
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+		});
+
+		const reconciledResult = service.reconcile("budget", {
+			accountId: openedAccount.id,
+			date: cutoff,
+			statementBalance: 1200,
+			createAdjustment: true,
+		});
+		const adjustmentTx = service.getById(
+			"budget",
+			reconciledResult.adjustmentTransactionId as string,
+		);
+		expect(adjustmentTx).toMatchObject({
+			entryKind: "adjustment",
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+		});
+
+		for (const protectedTx of [openingTx, adjustmentTx]) {
+			expect(() =>
+				service.update("budget", protectedTx.id, {
+					reviewStatus: "needs_review",
+				}),
+			).toThrow(status(422));
+			expect(() =>
+				service.update("budget", protectedTx.id, {
+					reviewNote: "Cannot note opening/adjustment",
+				}),
+			).toThrow(status(422));
+			expect(() =>
+				service.update("budget", protectedTx.id, {
+					reviewerId: "editor-u",
+				}),
+			).toThrow(status(422));
+			expect(() =>
+				service.bulkAction("budget", {
+					action: "set_review_status",
+					reviewStatus: "needs_review",
+					transactionIds: [normal.id, protectedTx.id],
+				}),
+			).toThrow(status(422));
+			expect(() =>
+				service.bulkAction("budget", {
+					action: "set_review_note",
+					reviewNote: "Bulk note",
+					transactionIds: [normal.id, protectedTx.id],
+				}),
+			).toThrow(status(422));
+			expect(service.getById("budget", normal.id).reviewStatus).toBe(
+				"reviewed",
+			);
+			expect(service.getById("budget", protectedTx.id).reviewStatus).toBe(
+				"reviewed",
+			);
+		}
+
+		// Reviewer validation: unknown/non-member user rejected with 404, viewer rejected with 422, deleting reviewer sets null
+		expect(() => create({ reviewerId: "missing-user" })).toThrow(status(404));
+		expect(() => create({ reviewerId: "outsider-u" })).toThrow(status(404));
+		expect(() => create({ reviewerId: "viewer-u" })).toThrow(status(422));
+		expect(() =>
+			service.update("budget", normal.id, { reviewerId: "viewer-u" }),
+		).toThrow(status(422));
+		expect(
+			service.update("budget", normal.id, { reviewerId: "editor-u" })
+				.reviewerId,
+		).toBe("editor-u");
+
+		db.delete(user).where(eq(user.id, "editor-u")).run();
+		expect(service.getById("budget", normal.id).reviewerId).toBeNull();
+	});
+
+	it("supports toggling isHidden on normal and reconciled transactions while rejecting opening and adjustment entries", () => {
+		const accountWithOpening = accounts.create("budget", {
+			name: "Opening Checking",
+			type: "checking",
+			openingBalance: 10000,
+			openingDate: cutoff,
+		});
+		const opening = service.list("budget", {
+			accountId: accountWithOpening.id,
+		}).transactions[0];
+		expect(opening.entryKind).toBe("opening");
+		expect(opening.isHidden).toBe(false);
+
+		const normal = create({
+			accountId: accountWithOpening.id,
+			amount: -500,
+			cleared: true,
+		});
+		expect(normal.isHidden).toBe(false);
+
+		// Can create directly as hidden
+		const createdHidden = create({
+			accountId: accountWithOpening.id,
+			amount: -200,
+			isHidden: true,
+		});
+		expect(createdHidden.isHidden).toBe(true);
+
+		// Can toggle isHidden on normal transaction
+		expect(
+			service.update("budget", normal.id, { isHidden: true }).isHidden,
+		).toBe(true);
+		expect(
+			service.update("budget", normal.id, { isHidden: false }).isHidden,
+		).toBe(false);
+
+		// Reconcile and generate a reconciliation adjustment entry
+		const reconcileResult = service.reconcile("budget", {
+			accountId: accountWithOpening.id,
+			date: cutoff,
+			statementBalance: 9600,
+			createAdjustment: true,
+		});
+		const adjustmentId = reconcileResult.adjustmentTransactionId as string;
+		const adjustment = service.getById("budget", adjustmentId);
+		expect(adjustment.entryKind).toBe("adjustment");
+		expect(adjustment.isHidden).toBe(false);
+
+		// Reconciled normal transactions CAN still toggle isHidden (visibility metadata, not accounting fact)
+		expect(
+			service.update("budget", normal.id, { isHidden: true }).isHidden,
+		).toBe(true);
+		expect(service.getById("budget", normal.id).reconciled).toBe(true);
+
+		// Hidden transactions remain included in account balances and reconciliation
+		const summary = accounts.getById("budget", accountWithOpening.id);
+		expect(summary.workingBalance).toBe(10000 - 500 - 200 + 100);
+		expect(summary.clearedBalance).toBe(9600);
+
+		// Opening and adjustment entries cannot toggle isHidden via update
+		expect(() =>
+			service.update("budget", opening.id, { isHidden: true }),
+		).toThrow(status(422));
+		expect(() =>
+			service.update("budget", opening.id, { isHidden: false }),
+		).toThrow(status(422));
+		expect(() =>
+			service.update("budget", adjustment.id, { isHidden: true }),
+		).toThrow(status(422));
+
+		// Non-hide edits on opening balance still work cleanly
+		expect(
+			service.update("budget", opening.id, { memo: "Initial deposit" }).memo,
+		).toBe("Initial deposit");
+		expect(service.getById("budget", opening.id).isHidden).toBe(false);
+
+		// Bulk set_hidden works on normal transactions and atomically rejects if opening or adjustment is included
+		const bulkTarget = create({
+			accountId: accountWithOpening.id,
+			amount: -100,
+		});
+		service.bulkAction("budget", {
+			action: "set_hidden",
+			isHidden: true,
+			transactionIds: [bulkTarget.id],
+		});
+		expect(service.getById("budget", bulkTarget.id).isHidden).toBe(true);
+
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "set_hidden",
+				isHidden: false,
+				transactionIds: [bulkTarget.id, opening.id],
+			}),
+		).toThrow(status(422));
+		expect(service.getById("budget", bulkTarget.id).isHidden).toBe(true);
+
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "set_hidden",
+				isHidden: true,
+				transactionIds: [bulkTarget.id, adjustment.id],
+			}),
+		).toThrow(status(422));
+	});
+
+	it("filters list by isHidden and reports accurate hiddenCount across filters and pagination", () => {
+		const visible1 = create({ memo: "alpha visible", date: cutoff });
+		const visible2 = create({ memo: "alpha visible 2", date: later });
+		const hidden1 = create({
+			memo: "alpha hidden",
+			date: cutoff,
+			isHidden: true,
+		});
+		const hidden2 = create({
+			memo: "beta hidden",
+			date: later,
+			isHidden: true,
+		});
+
+		// Default omitted isHidden returns all rows and reports hiddenCount = 2
+		const all = service.list("budget", { accountId: checking });
+		expect(all.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([
+				visible1.id,
+				visible2.id,
+				hidden1.id,
+				hidden2.id,
+			]),
+		);
+		expect(all.hiddenCount).toBe(2);
+
+		// Filtering isHidden: false returns only visible rows while still reporting hiddenCount = 2 even when paginated
+		const visibleOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: false,
+			limit: 1,
+		});
+		expect(visibleOnly.transactions).toHaveLength(1);
+		expect(visibleOnly.transactions[0].isHidden).toBe(false);
+		expect(visibleOnly.nextCursor).not.toBeNull();
+		expect(visibleOnly.hiddenCount).toBe(2);
+
+		// Filtering isHidden: true returns only hidden rows
+		const hiddenOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: true,
+		});
+		expect(hiddenOnly.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([hidden1.id, hidden2.id]),
+		);
+		expect(hiddenOnly.hiddenCount).toBe(2);
+
+		// Search narrows hiddenCount to hidden rows matching the active search filter
+		const alphaOnly = service.list("budget", {
+			accountId: checking,
+			isHidden: false,
+			search: "alpha",
+		});
+		expect(alphaOnly.transactions.map((t) => t.id)).toEqual(
+			expect.arrayContaining([visible1.id, visible2.id]),
+		);
+		expect(alphaOnly.hiddenCount).toBe(1);
+	});
+
+	it("preserves immutable originalStatement across edits, rejects update mutations, and matches it in register search", () => {
+		const manual = create({ payeeName: "Cash Coffee" });
+		expect(manual.originalStatement).toBeNull();
+
+		const imported = create({
+			payeeName: "SQ *BLUE BOTTLE #42",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+			memo: "Initial raw memo",
+			categoryId: "cat-budget",
+		});
+		expect(imported.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+
+		// Editing Payee, memo, category, cleared, reviewStatus, tags, amount, date, splits never alters originalStatement
+		const blueTag = new TagService(db).create("budget", {
+			name: "Blue",
+			color: "blue",
+		});
+		const edited = service.update("budget", imported.id, {
+			payeeName: "Blue Bottle Coffee",
+			memo: null,
+			categoryId: "fuel",
+			cleared: true,
+			reviewStatus: "needs_review",
+			tagIds: [blueTag.id],
+			amount: -450,
+			date: later,
+		});
+		expect(edited).toMatchObject({
+			payeeName: "Blue Bottle Coffee",
+			memo: null,
+			categoryId: "fuel",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+		});
+
+		// Splits and transfer link updates also preserve originalStatement
+		const splitEdited = service.update("budget", imported.id, {
+			categoryId: null,
+			splits: [
+				{ categoryId: "cat-budget", amount: -200 },
+				{ categoryId: "fuel", amount: -250 },
+			],
+		});
+		expect(splitEdited.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+
+		const transferEdited = service.update("budget", imported.id, {
+			splits: [],
+			transferAccountId: savings,
+		});
+		expect(transferEdited.originalStatement).toBe("SQ *BLUE BOTTLE 100% #42");
+		// Newly created counterpart leg does not copy originalStatement
+		expect(
+			service.getById("budget", transferEdited.transferTransactionId as string)
+				.originalStatement,
+		).toBeNull();
+
+		service.update("budget", imported.id, {
+			transferAccountId: null,
+			categoryId: "fuel",
+		});
+
+		// Bulk actions preserve originalStatement
+		service.bulkAction("budget", {
+			action: "set_category",
+			categoryId: "cat-budget",
+			transactionIds: [imported.id],
+		});
+		expect(service.getById("budget", imported.id).originalStatement).toBe(
+			"SQ *BLUE BOTTLE 100% #42",
+		);
+
+		// Attempting to pass originalStatement on update is rejected with 422 and never mutates stored value
+		for (const attempt of [
+			{ originalStatement: "Tampered Statement" },
+			{ originalStatement: "SQ *BLUE BOTTLE 100% #42" },
+			{ originalStatement: "" },
+			{ originalStatement: null },
+			{ payeeName: "Should Not Apply", originalStatement: "Tampered" },
+		]) {
+			expect(() =>
+				service.update(
+					"budget",
+					imported.id,
+					attempt as unknown as Parameters<TransactionService["update"]>[2],
+				),
+			).toThrow(status(422));
+		}
+		expect(service.getById("budget", imported.id)).toMatchObject({
+			payeeName: "Blue Bottle Coffee",
+			originalStatement: "SQ *BLUE BOTTLE 100% #42",
+		});
+
+		// Register search matches originalStatement case-insensitively and literally even after Payee rename & cleared memo
+		const searchIds = (search: string) =>
+			service.list("budget", { search }).transactions.map(({ id }) => id);
+		expect(searchIds("sq *blue")).toEqual([imported.id]);
+		expect(searchIds("100% #42")).toEqual([imported.id]);
+		expect(searchIds("Cash Coffee")).toEqual([manual.id]);
+
+		// Forecast Mode preserves the exact same immutability and search behavior
+		db.insert(budget)
+			.values({
+				id: "forecast-orig",
+				name: "Forecast",
+				mode: "forecast",
+				createdBy: "owner",
+			})
+			.run();
+		const forecastChecking = accounts.create("forecast-orig", {
+			name: "Checking",
+			type: "checking",
+		}).id;
+		const forecastTx = service.create("forecast-orig", {
+			accountId: forecastChecking,
+			date: cutoff,
+			amount: -1200,
+			payeeName: "AMZN MKTP US*2K4H",
+			originalStatement: "AMZN MKTP US*2K4H",
+		});
+		expect(
+			service.update("forecast-orig", forecastTx.id, { payeeName: "Amazon" })
+				.originalStatement,
+		).toBe("AMZN MKTP US*2K4H");
+		expect(() =>
+			service.update("forecast-orig", forecastTx.id, {
+				originalStatement: null,
+			} as unknown as Parameters<TransactionService["update"]>[2]),
+		).toThrow(status(422));
+		expect(
+			service
+				.list("forecast-orig", { search: "MKTP US*2K4H" })
+				.transactions.map(({ id }) => id),
+		).toEqual([forecastTx.id]);
+	});
+
+	it("attaches multiple tags to transactions and split lines, validates budget ownership and RBAC, and supports ANY/ALL/Exclude filtering", () => {
+		const tags = new TagService(db);
+		const tax = tags.create("budget", { name: "Tax", color: "purple" });
+		const business = tags.create("budget", {
+			name: "Business",
+			color: "teal",
+		});
+		const travel = tags.create("budget", { name: "Travel", color: "orange" });
+		const legacy = tags.create("budget", { name: "Legacy", color: "slate" });
+		const foreignTag = tags.create("other", { name: "Foreign", color: "red" });
+
+		// Reject foreign-budget tags on transaction, split, and bulk writes
+		expect(() => create({ tagIds: [foreignTag.id] })).toThrow(status(404));
+		expect(() =>
+			create({
+				splits: [
+					{ categoryId: "cat-budget", amount: -150, tagIds: [foreignTag.id] },
+					{ categoryId: "fuel", amount: -150 },
+				],
+			}),
+		).toThrow(status(404));
+
+		// Viewer role is blocked from mutations (403); Owner & Editor succeed
+		expect(() =>
+			service.create(
+				"budget",
+				{ accountId: checking, date: cutoff, amount: -100, tagIds: [tax.id] },
+				"viewer",
+			),
+		).toThrow(status(403));
+
+		const txBoth = service.create(
+			"budget",
+			{
+				accountId: checking,
+				date: "2026-03-01",
+				amount: -500,
+				categoryId: "cat-budget",
+				tagIds: [business.id, tax.id, tax.id],
+			},
+			"owner",
+		);
+		expect(txBoth.tags).toEqual([
+			{ id: tax.id, name: "Tax", color: "purple", isArchived: false },
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+		]);
+
+		const txSplit = create({
+			date: "2026-03-02",
+			amount: -400,
+			tagIds: [travel.id],
+			splits: [
+				{ categoryId: "cat-budget", amount: -250, tagIds: [tax.id] },
+				{ categoryId: "fuel", amount: -150, tagIds: [business.id, legacy.id] },
+			],
+		});
+		expect(txSplit.tags.map((t) => t.id)).toEqual([travel.id]);
+		const splitByCat = (
+			tx: ReturnType<TransactionService["getById"]>,
+			catId: string,
+		) => tx.splits.find((s) => s.categoryId === catId);
+		expect(splitByCat(txSplit, "cat-budget")?.tags.map((t) => t.id)).toEqual([
+			tax.id,
+		]);
+		expect(splitByCat(txSplit, "fuel")?.tags.map((t) => t.id)).toEqual([
+			business.id,
+			legacy.id,
+		]);
+
+		const txOnlyTax = create({
+			date: "2026-03-03",
+			amount: -200,
+			categoryId: "fuel",
+			tagIds: [tax.id],
+		});
+		const txUntagged = create({
+			date: "2026-03-04",
+			amount: -100,
+			categoryId: "fuel",
+		});
+
+		// Viewer blocked on update, bulkAction, delete
+		expect(() =>
+			service.update("budget", txUntagged.id, { tagIds: [tax.id] }, "viewer"),
+		).toThrow(status(403));
+		expect(() =>
+			service.bulkAction(
+				"budget",
+				{
+					action: "add_tags",
+					tagIds: [tax.id],
+					transactionIds: [txUntagged.id],
+				},
+				"viewer",
+			),
+		).toThrow(status(403));
+		expect(() => service.delete("budget", txUntagged.id, "viewer")).toThrow(
+			status(403),
+		);
+
+		// Archiving a tag preserves it on historical rows and splits
+		tags.update("budget", legacy.id, { isArchived: true });
+		const refreshedSplit = service.getById("budget", txSplit.id);
+		expect(splitByCat(refreshedSplit, "fuel")?.tags).toEqual([
+			{ id: business.id, name: "Business", color: "teal", isArchived: false },
+			{ id: legacy.id, name: "Legacy", color: "slate", isArchived: true },
+		]);
+
+		// ANY filter matches transactions and splits carrying any selected tag
+		const listIds = (filter: Parameters<TransactionService["list"]>[1]) =>
+			service.list("budget", filter).transactions.map((t) => t.id);
+
+		expect(
+			listIds({ tagIds: [business.id, travel.id], tagFilterMode: "any" }),
+		).toEqual([txSplit.id, txBoth.id]);
+		expect(listIds({ tagIds: [legacy.id] })).toEqual([txSplit.id]);
+
+		// ALL filter requires every requested tag across transaction + its splits
+		expect(
+			listIds({ tagIds: [tax.id, business.id], tagFilterMode: "all" }),
+		).toEqual([txSplit.id, txBoth.id]);
+		expect(
+			listIds({
+				tagIds: [tax.id, business.id, travel.id],
+				tagFilterMode: "all",
+			}),
+		).toEqual([txSplit.id]);
+
+		// Exclude filter omits transactions where the row or any split carries a selected tag
+		expect(
+			listIds({ tagIds: [business.id], tagFilterMode: "exclude" }),
+		).toEqual([txUntagged.id, txOnlyTax.id]);
+		expect(
+			listIds({ tagIds: [tax.id, travel.id], tagFilterMode: "exclude" }),
+		).toEqual([txUntagged.id]);
+
+		// Bulk remove_tags also strips matching tags from split lines
+		service.bulkAction("budget", {
+			action: "remove_tags",
+			tagIds: [business.id],
+			transactionIds: [txSplit.id],
+		});
+		const afterBulkRemove = service.getById("budget", txSplit.id);
+		expect(
+			splitByCat(afterBulkRemove, "cat-budget")?.tags.map((t) => t.id),
+		).toEqual([tax.id]);
+		expect(splitByCat(afterBulkRemove, "fuel")?.tags.map((t) => t.id)).toEqual([
+			legacy.id,
+		]);
+
+		// Foreign tag rejected in bulk actions
+		expect(() =>
+			service.bulkAction("budget", {
+				action: "add_tags",
+				tagIds: [foreignTag.id],
+				transactionIds: [txUntagged.id],
+			}),
+		).toThrow(status(404));
+
+		// Deleting a tag cascades cleanly off transactions and split lines
+		const deleteResult = tags.delete("budget", tax.id, "owner");
+		expect(deleteResult.removedUsageCount).toBe(3);
+		expect(service.getById("budget", txBoth.id).tags.map((t) => t.id)).toEqual([
+			business.id,
+		]);
+		expect(
+			splitByCat(service.getById("budget", txSplit.id), "cat-budget")?.tags,
+		).toEqual([]);
+		expect(service.getById("budget", txOnlyTax.id).tags).toEqual([]);
 	});
 });

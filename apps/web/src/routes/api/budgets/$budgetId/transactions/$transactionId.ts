@@ -19,17 +19,30 @@ export const Route = createFileRoute(
 				}),
 			PATCH: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					return service.update(
 						params.budgetId,
 						params.transactionId,
 						(await readLedgerJson(request)) as UpdateTransactionInput,
+						access.budgetRole,
 					);
 				}),
 			DELETE: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
-					service.delete(params.budgetId, params.transactionId);
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
+					service.delete(
+						params.budgetId,
+						params.transactionId,
+						access.budgetRole,
+					);
 					return { ok: true };
 				}),
 		},

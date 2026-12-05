@@ -1,4 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
+import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -12,7 +13,11 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import type { Minor } from "@/lib/contracts/common";
-import type { SplitDraft } from "@/lib/contracts/ledger";
+import type {
+	SplitDraft,
+	TagReference,
+	TagSummary,
+} from "@/lib/contracts/ledger";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
@@ -24,6 +29,8 @@ export interface SplitLineState {
 	memo: string;
 	outflow: string;
 	inflow: string;
+	tagIds: string[];
+	selectedTags?: TagReference[];
 }
 
 const RTA_VALUE = "__rta__";
@@ -89,6 +96,7 @@ export function validateSplitLines(
 			categoryId: line.categoryId,
 			amount: evaluated.amount,
 			memo: line.memo.trim() || null,
+			tagIds: line.tagIds,
 		});
 	}
 
@@ -119,6 +127,7 @@ export function createEmptySplitLine(index: number): SplitLineState {
 		memo: "",
 		outflow: "",
 		inflow: "",
+		tagIds: [],
 	};
 }
 
@@ -126,6 +135,7 @@ interface SplitEditorProps {
 	parentAmount: Minor;
 	currency: string;
 	groups: GridGroup[];
+	tags?: readonly TagSummary[];
 	lines: SplitLineState[];
 	onChange: (lines: SplitLineState[]) => void;
 	disabled?: boolean;
@@ -135,6 +145,7 @@ export function SplitEditor({
 	parentAmount,
 	currency,
 	groups,
+	tags = [],
 	lines,
 	onChange,
 	disabled = false,
@@ -219,104 +230,120 @@ export function SplitEditor({
 					return (
 						<div
 							key={line.id}
-							className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_1fr_0.8fr_0.8fr_auto]"
+							className="space-y-1.5 rounded-md border border-border/60 bg-background/60 p-2"
 							data-testid={`split-line-${index}`}
 						>
-							<Select
-								value={line.categoryId ?? RTA_VALUE}
-								onValueChange={(val) =>
-									updateLine(line.id, {
-										categoryId: val === RTA_VALUE || !val ? null : val,
-									})
-								}
-								disabled={disabled}
-							>
-								<SelectTrigger
-									className="w-full"
-									aria-label={`Split ${index + 1} category`}
+							<div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_1fr_0.8fr_0.8fr_auto]">
+								<Select
+									value={line.categoryId ?? RTA_VALUE}
+									onValueChange={(val) =>
+										updateLine(line.id, {
+											categoryId: val === RTA_VALUE || !val ? null : val,
+										})
+									}
+									disabled={disabled}
 								>
-									<SelectValue>{selectedCatLabel}</SelectValue>
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
-									{groups
-										.filter((g) => !g.isHidden)
-										.map((group) => (
-											<SelectGroup key={group.id}>
-												<SelectLabel>{group.name}</SelectLabel>
-												{group.categories
-													.filter(
-														(c) => !c.isHidden || c.id === line.categoryId,
-													)
-													.map((cat) => (
-														<SelectItem key={cat.id} value={cat.id}>
-															{cat.name}
-														</SelectItem>
-													))}
-											</SelectGroup>
-										))}
-								</SelectContent>
-							</Select>
+									<SelectTrigger
+										className="w-full"
+										aria-label={`Split ${index + 1} category`}
+									>
+										<SelectValue>{selectedCatLabel}</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
+										{groups
+											.filter((g) => !g.isHidden)
+											.map((group) => (
+												<SelectGroup key={group.id}>
+													<SelectLabel>{group.name}</SelectLabel>
+													{group.categories
+														.filter(
+															(c) => !c.isHidden || c.id === line.categoryId,
+														)
+														.map((cat) => (
+															<SelectItem key={cat.id} value={cat.id}>
+																{cat.name}
+															</SelectItem>
+														))}
+												</SelectGroup>
+											))}
+									</SelectContent>
+								</Select>
 
-							<Input
-								aria-label={`Split ${index + 1} memo`}
-								placeholder="Split memo"
-								value={line.memo}
-								onChange={(e) => updateLine(line.id, { memo: e.target.value })}
-								disabled={disabled}
-							/>
+								<Input
+									aria-label={`Split ${index + 1} memo`}
+									placeholder="Split memo"
+									value={line.memo}
+									onChange={(e) =>
+										updateLine(line.id, { memo: e.target.value })
+									}
+									disabled={disabled}
+								/>
 
-							<Input
-								aria-label={`Split ${index + 1} outflow`}
-								placeholder="Outflow"
-								value={line.outflow}
-								onChange={(e) =>
-									updateLine(line.id, {
-										outflow: e.target.value,
-										inflow: e.target.value ? "" : line.inflow,
-									})
-								}
-								disabled={disabled}
-								className="font-mono text-right"
-							/>
+								<Input
+									aria-label={`Split ${index + 1} outflow`}
+									placeholder="Outflow"
+									value={line.outflow}
+									onChange={(e) =>
+										updateLine(line.id, {
+											outflow: e.target.value,
+											inflow: e.target.value ? "" : line.inflow,
+										})
+									}
+									disabled={disabled}
+									className="font-mono text-right"
+								/>
 
-							<Input
-								aria-label={`Split ${index + 1} inflow`}
-								placeholder="Inflow"
-								value={line.inflow}
-								onChange={(e) =>
-									updateLine(line.id, {
-										inflow: e.target.value,
-										outflow: e.target.value ? "" : line.outflow,
-									})
-								}
-								disabled={disabled}
-								className="font-mono text-right"
-							/>
+								<Input
+									aria-label={`Split ${index + 1} inflow`}
+									placeholder="Inflow"
+									value={line.inflow}
+									onChange={(e) =>
+										updateLine(line.id, {
+											inflow: e.target.value,
+											outflow: e.target.value ? "" : line.outflow,
+										})
+									}
+									disabled={disabled}
+									className="font-mono text-right"
+								/>
 
-							<div className="flex items-center gap-1">
-								{validation.remaining !== 0 && !disabled && (
+								<div className="flex items-center gap-1">
+									{validation.remaining !== 0 && !disabled && (
+										<Button
+											type="button"
+											variant="ghost"
+											size="xs"
+											onClick={() => assignRemaining(line.id)}
+											title="Assign remaining amount to this split"
+										>
+											Fill
+										</Button>
+									)}
 									<Button
 										type="button"
 										variant="ghost"
-										size="xs"
-										onClick={() => assignRemaining(line.id)}
-										title="Assign remaining amount to this split"
+										size="icon-sm"
+										aria-label={`Remove split ${index + 1}`}
+										onClick={() => removeLine(line.id)}
+										disabled={disabled || lines.length <= 1}
 									>
-										Fill
+										<Trash2 className="size-3.5 text-muted-foreground" />
 									</Button>
-								)}
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon-sm"
-									aria-label={`Remove split ${index + 1}`}
-									onClick={() => removeLine(line.id)}
-									disabled={disabled || lines.length <= 1}
-								>
-									<Trash2 className="size-3.5 text-muted-foreground" />
-								</Button>
+								</div>
 							</div>
+
+							<TagPicker
+								tags={tags}
+								selectedIds={line.tagIds}
+								selectedTags={line.selectedTags}
+								onChange={(nextTagIds) =>
+									updateLine(line.id, { tagIds: nextTagIds })
+								}
+								disabled={disabled}
+								ariaLabel={`Split ${index + 1} tags`}
+								placeholder="Add split tags"
+							/>
 						</div>
 					);
 				})}

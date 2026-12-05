@@ -3,13 +3,17 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
-	Flag,
+	Eye,
+	EyeOff,
+	Folder,
 	Search,
 	Tag,
 	Trash2,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { TagPicker } from "@/components/tags/tag-picker";
+import { getTagColorStyle } from "@/components/tags/tag-styles";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,17 +44,31 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { Day, FlagColor } from "@/lib/contracts/common";
+import {
+	type BudgetMode,
+	type Day,
+	REVIEW_STATUS_LABELS,
+	TAG_FILTER_MODE_LABELS,
+	TAG_FILTER_MODES,
+	type TagFilterMode,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	BulkTransactionInput,
+	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
-import { FLAG_OPTIONS, findCategoryName } from "./register-constants";
+import { findCategoryName } from "./register-constants";
 
-export type QuickFilterPill = "all" | "uncleared" | "unapproved" | "reconciled";
+export type QuickFilterPill =
+	| "all"
+	| "uncleared"
+	| "needs_review"
+	| "reconciled";
 
 export interface RegisterFilterState {
 	search: string;
@@ -59,37 +77,45 @@ export interface RegisterFilterState {
 	accountId: string;
 	startDate: Day | "";
 	endDate: Day | "";
+	tagIds: string[];
+	tagFilterMode: TagFilterMode;
 }
 
 const ALL_VALUE = "__all__";
 
 interface RegisterToolbarProps {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	filters: RegisterFilterState;
 	onFiltersChange: (next: RegisterFilterState) => void;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
+	tags: TagSummary[];
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
+	readOnly?: boolean;
 }
 
 const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
 	{ id: "all", label: "All" },
 	{ id: "uncleared", label: "Uncleared" },
-	{ id: "unapproved", label: "Unapproved" },
+	{ id: "needs_review", label: REVIEW_STATUS_LABELS.needs_review },
 	{ id: "reconciled", label: "Reconciled" },
 ];
 
 export function RegisterToolbar({
 	budgetId,
+	budgetMode = "zero_based",
 	filters,
 	onFiltersChange,
 	accounts,
 	groups,
+	tags,
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
+	readOnly = false,
 }: RegisterToolbarProps) {
 	const [bulkError, setBulkError] = useState<string | null>(null);
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -99,13 +125,28 @@ export function RegisterToolbar({
 	const selectedIds = selectedTransactions.map((t) => t.id);
 	const hasReconciledSelected = selectedTransactions.some((t) => t.reconciled);
 
+	const activeTags = useMemo(() => tags.filter((t) => !t.isArchived), [tags]);
+
+	const removableTags = useMemo(() => {
+		const presentIds = new Set<string>();
+		for (const tx of selectedTransactions) {
+			for (const t of tx.tags) presentIds.add(t.id);
+			for (const s of tx.splits) {
+				for (const t of s.tags) presentIds.add(t.id);
+			}
+		}
+		if (presentIds.size === 0) return activeTags;
+		return tags.filter((t) => presentIds.has(t.id));
+	}, [selectedTransactions, tags, activeTags]);
+
 	const hasActiveFilters =
 		filters.search.trim().length > 0 ||
 		filters.pill !== "all" ||
 		Boolean(filters.categoryId) ||
 		(showAccountFilter && Boolean(filters.accountId)) ||
 		Boolean(filters.startDate) ||
-		Boolean(filters.endDate);
+		Boolean(filters.endDate) ||
+		filters.tagIds.length > 0;
 
 	function patchFilters(patch: Partial<RegisterFilterState>) {
 		onFiltersChange({ ...filters, ...patch });
@@ -119,6 +160,8 @@ export function RegisterToolbar({
 			accountId: "",
 			startDate: "",
 			endDate: "",
+			tagIds: [],
+			tagFilterMode: "any",
 		});
 	}
 
@@ -152,7 +195,7 @@ export function RegisterToolbar({
 					<Input
 						type="search"
 						aria-label="Search transactions"
-						placeholder="Search payee, memo, category, account..."
+						placeholder="Search payee, original statement, memo, category, account..."
 						value={filters.search}
 						onChange={(e) => patchFilters({ search: e.target.value })}
 						className="pl-8"
@@ -243,6 +286,39 @@ export function RegisterToolbar({
 					/>
 				</div>
 
+				<div className="flex flex-wrap items-center gap-1.5">
+					<TagPicker
+						tags={tags}
+						selectedIds={filters.tagIds}
+						onChange={(nextTagIds) => patchFilters({ tagIds: nextTagIds })}
+						ariaLabel="Filter by tags"
+						placeholder="Filter by tags"
+						includeArchivedInMenu
+					/>
+
+					{filters.tagIds.length > 0 && (
+						<Select
+							value={filters.tagFilterMode}
+							onValueChange={(val) => {
+								if (val) patchFilters({ tagFilterMode: val as TagFilterMode });
+							}}
+						>
+							<SelectTrigger className="w-28" aria-label="Tag filter mode">
+								<SelectValue>
+									{TAG_FILTER_MODE_LABELS[filters.tagFilterMode]}
+								</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								{TAG_FILTER_MODES.map((mode) => (
+									<SelectItem key={mode} value={mode}>
+										{TAG_FILTER_MODE_LABELS[mode]}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					)}
+				</div>
+
 				{hasActiveFilters && (
 					<Button
 						type="button"
@@ -274,7 +350,7 @@ export function RegisterToolbar({
 				</Alert>
 			)}
 
-			{selectedIds.length > 0 && (
+			{!readOnly && selectedIds.length > 0 && (
 				<div
 					className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2"
 					data-testid="bulk-action-bar"
@@ -293,13 +369,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: true,
+								action: "set_review_status",
+								reviewStatus: "reviewed",
 							})
 						}
 					>
 						<Check className="size-3.5" />
-						Approve
+						Mark Reviewed
 					</Button>
 
 					<Button
@@ -310,13 +386,13 @@ export function RegisterToolbar({
 						onClick={() =>
 							runBulk({
 								transactionIds: selectedIds,
-								action: "set_approved",
-								approved: false,
+								action: "set_review_status",
+								reviewStatus: "needs_review",
 							})
 						}
 					>
-						<X className="size-3.5" />
-						Unapprove
+						<Eye className="size-3.5" />
+						{REVIEW_STATUS_LABELS.needs_review}
 					</Button>
 
 					<Button
@@ -353,6 +429,40 @@ export function RegisterToolbar({
 						Unclear
 					</Button>
 
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: true,
+							})
+						}
+					>
+						<EyeOff className="size-3.5" />
+						{TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() =>
+							runBulk({
+								transactionIds: selectedIds,
+								action: "set_hidden",
+								isHidden: false,
+							})
+						}
+					>
+						<Eye className="size-3.5" />
+						{TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]}
+					</Button>
+
 					<DropdownMenu>
 						<DropdownMenuTrigger
 							render={
@@ -364,7 +474,7 @@ export function RegisterToolbar({
 								/>
 							}
 						>
-							<Tag className="size-3.5" />
+							<Folder className="size-3.5" />
 							Categorize
 						</DropdownMenuTrigger>
 						<DropdownMenuContent className="max-h-72 w-56">
@@ -413,41 +523,72 @@ export function RegisterToolbar({
 									type="button"
 									size="sm"
 									variant="outline"
-									disabled={bulkAction.isPending}
+									disabled={bulkAction.isPending || activeTags.length === 0}
 								/>
 							}
 						>
-							<Flag className="size-3.5" />
-							Set Flag
+							<Tag className="size-3.5" />
+							Add Tag
 						</DropdownMenuTrigger>
-						<DropdownMenuContent className="w-40">
-							<DropdownMenuItem
-								onClick={() =>
-									runBulk({
-										transactionIds: selectedIds,
-										action: "set_flag",
-										flagColor: null,
-									})
-								}
-							>
-								No Flag
-							</DropdownMenuItem>
-							<DropdownMenuSeparator />
-							{FLAG_OPTIONS.map((opt) => (
-								<DropdownMenuItem
-									key={opt.value}
-									onClick={() =>
-										runBulk({
-											transactionIds: selectedIds,
-											action: "set_flag",
-											flagColor: opt.value as FlagColor,
-										})
-									}
-								>
-									<span className={cn("size-2.5 rounded-full", opt.dotClass)} />
-									{opt.label}
-								</DropdownMenuItem>
-							))}
+						<DropdownMenuContent className="max-h-72 w-48">
+							{activeTags.map((tag) => {
+								const style = getTagColorStyle(tag.color);
+								return (
+									<DropdownMenuItem
+										key={tag.id}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "add_tags",
+												tagIds: [tag.id],
+											})
+										}
+									>
+										<span
+											className={cn("size-2.5 rounded-full", style.dotClass)}
+										/>
+										{tag.name}
+									</DropdownMenuItem>
+								);
+							})}
+						</DropdownMenuContent>
+					</DropdownMenu>
+
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={bulkAction.isPending || removableTags.length === 0}
+								/>
+							}
+						>
+							<X className="size-3.5" />
+							Remove Tag
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="max-h-72 w-48">
+							{removableTags.map((tag) => {
+								const style = getTagColorStyle(tag.color);
+								return (
+									<DropdownMenuItem
+										key={tag.id}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "remove_tags",
+												tagIds: [tag.id],
+											})
+										}
+									>
+										<span
+											className={cn("size-2.5 rounded-full", style.dotClass)}
+										/>
+										{tag.name}
+									</DropdownMenuItem>
+								);
+							})}
 						</DropdownMenuContent>
 					</DropdownMenu>
 

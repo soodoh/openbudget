@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import {
@@ -9,9 +9,13 @@ import {
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionTag,
+	tag,
 	target,
 	transaction,
 	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
 } from "@/db/schema";
 import { isValidMonth } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
@@ -35,9 +39,13 @@ export interface BudgetExportSnapshot {
 	categories: Array<typeof category.$inferSelect>;
 	targets: Array<typeof target.$inferSelect>;
 	payees: Array<typeof payee.$inferSelect>;
+	tags: Array<typeof tag.$inferSelect>;
 	transactions: Array<typeof transaction.$inferSelect>;
+	transactionTags: Array<typeof transactionTag.$inferSelect>;
 	splits: Array<typeof transactionSplit.$inferSelect>;
+	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<typeof scheduledTransaction.$inferSelect>;
+	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
 	monthlyBudgets: Array<typeof monthlyBudget.$inferSelect>;
 }
 
@@ -143,7 +151,7 @@ export class ExportService {
 		const accountIds = accounts.map((a) => a.id);
 
 		const header =
-			"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Flag";
+			"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Tags,Original Statement";
 		if (accountIds.length === 0) {
 			return header;
 		}
@@ -172,9 +180,9 @@ export class ExportService {
 				payeeId: transaction.payeeId,
 				categoryId: transaction.categoryId,
 				memo: transaction.memo,
+				originalStatement: transaction.originalStatement,
 				cleared: transaction.cleared,
 				reconciled: transaction.reconciled,
-				flagColor: transaction.flagColor,
 				createdAt: transaction.createdAt,
 			})
 			.from(transaction)
@@ -191,9 +199,13 @@ export class ExportService {
 			.all();
 
 		const splitTxIds = new Set<string>();
+		const txTagsMap = new Map<string, string[]>();
 		if (txRows.length > 0) {
 			const splitRows = this.db
-				.select({ transactionId: transactionSplit.transactionId })
+				.select({
+					id: transactionSplit.id,
+					transactionId: transactionSplit.transactionId,
+				})
 				.from(transactionSplit)
 				.innerJoin(
 					transaction,
@@ -207,6 +219,75 @@ export class ExportService {
 				.all();
 			for (const s of splitRows) {
 				splitTxIds.add(s.transactionId);
+			}
+
+			const budgetTags = this.db
+				.select({
+					id: tag.id,
+					name: tag.name,
+					sortOrder: tag.sortOrder,
+				})
+				.from(tag)
+				.where(eq(tag.budgetId, budgetId))
+				.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
+				.all();
+			const tagOrder = new Map(budgetTags.map((t, index) => [t.id, index]));
+			const tagNameById = new Map(budgetTags.map((t) => [t.id, t.name]));
+
+			const txTagIdSets = new Map<string, Set<string>>();
+			const addTagToTx = (txId: string, tagId: string) => {
+				let set = txTagIdSets.get(txId);
+				if (!set) {
+					set = new Set<string>();
+					txTagIdSets.set(txId, set);
+				}
+				set.add(tagId);
+			};
+
+			const txIds = txRows.map((t) => t.id);
+			for (const chunk of chunkArray(txIds)) {
+				const rows = this.db
+					.select({
+						transactionId: transactionTag.transactionId,
+						tagId: transactionTag.tagId,
+					})
+					.from(transactionTag)
+					.where(inArray(transactionTag.transactionId, chunk))
+					.all();
+				for (const row of rows) {
+					addTagToTx(row.transactionId, row.tagId);
+				}
+			}
+
+			const splitIdToTxId = new Map(
+				splitRows.map((s) => [s.id, s.transactionId]),
+			);
+			const splitIds = splitRows.map((s) => s.id);
+			for (const chunk of chunkArray(splitIds)) {
+				const rows = this.db
+					.select({
+						splitId: transactionSplitTag.splitId,
+						tagId: transactionSplitTag.tagId,
+					})
+					.from(transactionSplitTag)
+					.where(inArray(transactionSplitTag.splitId, chunk))
+					.all();
+				for (const row of rows) {
+					const parentTxId = splitIdToTxId.get(row.splitId);
+					if (parentTxId) addTagToTx(parentTxId, row.tagId);
+				}
+			}
+
+			for (const [txId, tagSet] of txTagIdSets) {
+				const sortedNames = [...tagSet]
+					.sort(
+						(a, b) =>
+							(tagOrder.get(a) ?? Number.MAX_SAFE_INTEGER) -
+							(tagOrder.get(b) ?? Number.MAX_SAFE_INTEGER),
+					)
+					.map((id) => tagNameById.get(id))
+					.filter((name): name is string => name !== undefined);
+				txTagsMap.set(txId, sortedNames);
 			}
 		}
 
@@ -227,6 +308,7 @@ export class ExportService {
 				tx.amount >= 0
 					? formatMinorUnitsForCsv(tx.amount, budgetRow.currency)
 					: "";
+			const tagsCell = (txTagsMap.get(tx.id) ?? []).join(", ");
 
 			const row = [
 				formatCsvTextCell(tx.date),
@@ -238,7 +320,8 @@ export class ExportService {
 				formatCsvNumericCell(inflow),
 				tx.cleared ? "true" : "false",
 				tx.reconciled ? "true" : "false",
-				formatCsvTextCell(tx.flagColor),
+				formatCsvTextCell(tagsCell),
+				formatCsvTextCell(tx.originalStatement),
 			];
 			lines.push(row.join(","));
 		}
@@ -353,6 +436,13 @@ export class ExportService {
 			.orderBy(asc(payee.name))
 			.all();
 
+		const tags = this.db
+			.select()
+			.from(tag)
+			.where(eq(tag.budgetId, budgetId))
+			.orderBy(asc(tag.sortOrder), asc(sql`lower(${tag.name})`), asc(tag.id))
+			.all();
+
 		const accountIds = accounts.map((a) => a.id);
 		const transactions: Array<typeof transaction.$inferSelect> = [];
 		const scheduledTransactions: Array<
@@ -381,6 +471,7 @@ export class ExportService {
 
 		const txIds = transactions.map((t) => t.id);
 		const splits: Array<typeof transactionSplit.$inferSelect> = [];
+		const transactionTags: Array<typeof transactionTag.$inferSelect> = [];
 		for (const chunk of chunkArray(txIds)) {
 			appendRows(
 				splits,
@@ -388,6 +479,43 @@ export class ExportService {
 					.select()
 					.from(transactionSplit)
 					.where(inArray(transactionSplit.transactionId, chunk))
+					.all(),
+			);
+			appendRows(
+				transactionTags,
+				this.db
+					.select()
+					.from(transactionTag)
+					.where(inArray(transactionTag.transactionId, chunk))
+					.all(),
+			);
+		}
+
+		const splitIds = splits.map((s) => s.id);
+		const transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect> =
+			[];
+		for (const chunk of chunkArray(splitIds)) {
+			appendRows(
+				transactionSplitTags,
+				this.db
+					.select()
+					.from(transactionSplitTag)
+					.where(inArray(transactionSplitTag.splitId, chunk))
+					.all(),
+			);
+		}
+
+		const scheduleIds = scheduledTransactions.map((s) => s.id);
+		const scheduledTransactionTags: Array<
+			typeof scheduledTransactionTag.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(scheduleIds)) {
+			appendRows(
+				scheduledTransactionTags,
+				this.db
+					.select()
+					.from(scheduledTransactionTag)
+					.where(inArray(scheduledTransactionTag.scheduledTransactionId, chunk))
 					.all(),
 			);
 		}
@@ -399,9 +527,13 @@ export class ExportService {
 			categories,
 			targets,
 			payees,
+			tags,
 			transactions,
+			transactionTags,
 			splits,
+			transactionSplitTags,
 			scheduledTransactions,
+			scheduledTransactionTags,
 			monthlyBudgets,
 		};
 	}

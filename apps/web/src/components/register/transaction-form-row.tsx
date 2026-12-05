@@ -1,5 +1,12 @@
-import { ArrowLeftRight, CheckCircle2, Flag, Lock, Split } from "lucide-react";
+import {
+	ArrowLeftRight,
+	CheckCircle2,
+	EyeOff,
+	Lock,
+	Split,
+} from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,28 +21,29 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { FlagColor, Minor } from "@/lib/contracts/common";
+import {
+	type BudgetMode,
+	type Minor,
+	TRANSACTION_HIDE_ACTION_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	CreateTransactionInput,
 	PayeeSummary,
+	TagSummary,
 	TransactionDto,
 	UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { usePayees } from "@/lib/hooks/use-payees";
+import { useTags } from "@/lib/hooks/use-tags";
 import {
 	useCreateTransaction,
 	useUpdateTransaction,
 } from "@/lib/hooks/use-transactions";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
-import {
-	FLAG_OPTIONS,
-	findCategoryName,
-	getFlagOption,
-	getTodayDay,
-} from "./register-constants";
+import { findCategoryName, getTodayDay } from "./register-constants";
 import {
 	createEmptySplitLine,
 	SplitEditor,
@@ -45,13 +53,14 @@ import {
 
 const RTA_VALUE = "__rta__";
 const SPLIT_VALUE = "__split__";
-const FLAG_NONE_VALUE = "__none__";
 const NO_ACCOUNT_VALUE = "__none__";
 
 interface TransactionFormRowProps {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	accounts: AccountSummary[];
 	groups: GridGroup[];
+	tags?: TagSummary[];
 	currency: string;
 	defaultAccountId?: string;
 	initialTransferAccountId?: string;
@@ -75,13 +84,17 @@ function initialSplitsFromTransaction(
 		outflow:
 			s.amount < 0 ? formatMinorForInput(Math.abs(s.amount), currency) : "",
 		inflow: s.amount > 0 ? formatMinorForInput(s.amount, currency) : "",
+		tagIds: s.tags.map((t) => t.id),
+		selectedTags: s.tags,
 	}));
 }
 
 export function TransactionFormRow({
 	budgetId,
+	budgetMode = "zero_based",
 	accounts,
 	groups,
+	tags: tagsProp,
 	currency,
 	defaultAccountId,
 	initialTransferAccountId,
@@ -96,6 +109,7 @@ export function TransactionFormRow({
 		isEdit && transaction?.transferTransactionId,
 	);
 	const isReconciled = Boolean(isEdit && transaction?.reconciled);
+	const canToggleHide = !isEdit || transaction?.entryKind === "normal";
 	const resolvedInitialTransferAccountId = isEditingTransfer
 		? (initialTransferAccountId ?? "")
 		: "";
@@ -132,6 +146,8 @@ export function TransactionFormRow({
 		initialSplitsFromTransaction(transaction, currency),
 	);
 	const [memo, setMemo] = useState(transaction?.memo ?? "");
+	const [reviewNote, setReviewNote] = useState(transaction?.reviewNote ?? "");
+	const [isHidden, setIsHidden] = useState(transaction?.isHidden ?? false);
 	const [outflow, setOutflow] = useState(() =>
 		transaction && transaction.amount < 0
 			? formatMinorForInput(Math.abs(transaction.amount), currency)
@@ -143,14 +159,16 @@ export function TransactionFormRow({
 			: "",
 	);
 	const [cleared, setCleared] = useState(transaction?.cleared ?? false);
-	const [flagColor, setFlagColor] = useState<FlagColor | null>(
-		transaction?.flagColor ?? null,
+	const [tagIds, setTagIds] = useState<string[]>(
+		() => transaction?.tags.map((t) => t.id) ?? [],
 	);
 	const [validationError, setValidationError] = useState<string | null>(null);
 
 	const payeeContainerRef = useRef<HTMLDivElement>(null);
 
 	const { data: payees = [] } = usePayees(budgetId);
+	const { data: queriedTags = [] } = useTags(tagsProp ? "" : budgetId);
+	const budgetTags = tagsProp ?? queriedTags;
 	const createTransaction = useCreateTransaction(budgetId);
 	const updateTransaction = useUpdateTransaction(budgetId);
 
@@ -384,8 +402,19 @@ export function TransactionFormRow({
 			const payload: UpdateTransactionInput & { transactionId: string } = {
 				transactionId: transaction.id,
 				memo: memo.trim() || null,
-				flagColor,
+				tagIds,
 			};
+
+			if (transaction.entryKind === "normal") {
+				const normalizedReviewNote = reviewNote.trim() || null;
+				if (normalizedReviewNote !== (transaction.reviewNote ?? null)) {
+					payload.reviewNote = normalizedReviewNote;
+				}
+			}
+
+			if (canToggleHide && isHidden !== transaction.isHidden) {
+				payload.isHidden = isHidden;
+			}
 
 			if (!isTransfer) {
 				payload.payeeId = resolvedPayeeId;
@@ -441,8 +470,9 @@ export function TransactionFormRow({
 			amount: evaluatedAmount.amount,
 			memo: memo.trim() || null,
 			cleared,
-			approved: true,
-			flagColor,
+			reviewStatus: "reviewed",
+			tagIds,
+			...(isHidden ? { isHidden: true } : {}),
 		};
 
 		if (isTransfer) {
@@ -492,7 +522,6 @@ export function TransactionFormRow({
 		: isEditingTransfer
 			? (transaction?.payeeName ?? "Existing transfer (unchanged)")
 			: "Select transfer account";
-	const selectedFlag = getFlagOption(flagColor);
 
 	const showAccountSelect = !defaultAccountId || isEdit;
 	const splitHasError = Boolean(
@@ -520,6 +549,19 @@ export function TransactionFormRow({
 				</div>
 
 				<div className="flex items-center gap-2">
+					{canToggleHide && (
+						<label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+							<input
+								type="checkbox"
+								checked={isHidden}
+								onChange={(e) => setIsHidden(e.target.checked)}
+								aria-label={TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+								className="size-3.5 rounded border-input accent-primary"
+							/>
+							<EyeOff className="size-3.5 text-muted-foreground" />
+							{TRANSACTION_HIDE_ACTION_LABELS[budgetMode]}
+						</label>
+					)}
 					<label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium">
 						<input
 							type="checkbox"
@@ -737,6 +779,19 @@ export function TransactionFormRow({
 								)}
 						</div>
 					)}
+					{isEdit && transaction?.originalStatement && (
+						<div
+							className="rounded-md border border-dashed bg-muted/40 px-2.5 py-1.5 text-xs"
+							data-testid="original-statement-readonly"
+						>
+							<span className="font-medium text-muted-foreground">
+								Original Statement:{" "}
+							</span>
+							<span className="break-all text-foreground">
+								{transaction.originalStatement}
+							</span>
+						</div>
+					)}
 				</div>
 
 				<div className="space-y-1 lg:col-span-2">
@@ -838,48 +893,18 @@ export function TransactionFormRow({
 				</div>
 
 				<div className="space-y-1">
-					<Label htmlFor={`${formId}-flag`} className="text-xs">
-						Flag
+					<Label htmlFor={`${formId}-tags`} className="text-xs">
+						Tags
 					</Label>
-					<Select
-						value={flagColor ?? FLAG_NONE_VALUE}
-						onValueChange={(val) =>
-							setFlagColor(
-								!val || val === FLAG_NONE_VALUE ? null : (val as FlagColor),
-							)
-						}
-					>
-						<SelectTrigger
-							id={`${formId}-flag`}
-							className="w-full"
-							aria-label="Flag color"
-						>
-							<SelectValue>
-								{selectedFlag ? (
-									<span className="inline-flex items-center gap-1.5">
-										<span
-											className={cn(
-												"size-2.5 rounded-full",
-												selectedFlag.dotClass,
-											)}
-										/>
-										{selectedFlag.label}
-									</span>
-								) : (
-									"No Flag"
-								)}
-							</SelectValue>
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value={FLAG_NONE_VALUE}>No Flag</SelectItem>
-							{FLAG_OPTIONS.map((opt) => (
-								<SelectItem key={opt.value} value={opt.value}>
-									<Flag className={cn("size-3.5", opt.textClass)} />
-									{opt.label}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
+					<TagPicker
+						id={`${formId}-tags`}
+						tags={budgetTags}
+						selectedIds={tagIds}
+						selectedTags={transaction?.tags}
+						onChange={setTagIds}
+						ariaLabel="Transaction tags"
+						placeholder="Add tags"
+					/>
 				</div>
 
 				<div className="flex flex-col justify-end space-y-1">
@@ -905,6 +930,21 @@ export function TransactionFormRow({
 				</div>
 			</div>
 
+			{isEdit && transaction?.entryKind === "normal" && (
+				<div className="space-y-1">
+					<Label htmlFor={`${formId}-review-note`} className="text-xs">
+						Review Note
+					</Label>
+					<Input
+						id={`${formId}-review-note`}
+						type="text"
+						placeholder="Optional review note..."
+						value={reviewNote}
+						onChange={(e) => setReviewNote(e.target.value)}
+					/>
+				</div>
+			)}
+
 			{evaluatedAmount.isExpression && evaluatedAmount.valid && (
 				<p className="text-xs text-muted-foreground">
 					Evaluated amount:{" "}
@@ -919,6 +959,7 @@ export function TransactionFormRow({
 					parentAmount={evaluatedAmount.amount}
 					currency={currency}
 					groups={groups}
+					tags={budgetTags}
 					lines={splitLines}
 					onChange={setSplitLines}
 					disabled={isReconciled}

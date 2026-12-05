@@ -8,10 +8,15 @@ import {
 	isValidDay,
 	isValidMinor,
 	isValidMonth,
+	isValidReviewStatus,
+	isValidTagColor,
+	isValidTagFilterMode,
 	isValidTimezone,
 	lastDayOfMonth,
 	monthFromDay,
 	monthRange,
+	TAG_COLORS,
+	TAG_FILTER_MODES,
 } from "@/lib/contracts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -86,6 +91,24 @@ describe("contract validators", () => {
 		expect(isValidCategoryGroupKind("income")).toBe(true);
 		expect(isValidCategoryGroupKind("cc_payment")).toBe(true);
 		expect(isValidCategoryGroupKind("savings")).toBe(false);
+
+		expect(isValidReviewStatus("needs_review")).toBe(true);
+		expect(isValidReviewStatus("reviewed")).toBe(true);
+		expect(isValidReviewStatus("approved")).toBe(false);
+		expect(isValidReviewStatus(null)).toBe(false);
+
+		for (const color of TAG_COLORS) {
+			expect(isValidTagColor(color)).toBe(true);
+		}
+		for (const invalid of ["", "Red", "magenta", null, 123]) {
+			expect(isValidTagColor(invalid)).toBe(false);
+		}
+		for (const mode of TAG_FILTER_MODES) {
+			expect(isValidTagFilterMode(mode)).toBe(true);
+		}
+		for (const invalid of ["", "ANY", "none", null, 42]) {
+			expect(isValidTagFilterMode(invalid)).toBe(false);
+		}
 
 		for (const tz of [
 			"UTC",

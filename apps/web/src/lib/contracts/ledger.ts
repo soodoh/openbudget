@@ -1,4 +1,13 @@
-import type { AccountType, Day, EntryKind, FlagColor, Minor } from "./common";
+import type {
+	AccountBalanceSnapshotSource,
+	AccountType,
+	Day,
+	EntryKind,
+	Minor,
+	ReviewStatus,
+	TagColor,
+	TagFilterMode,
+} from "./common";
 
 export interface AccountSummary {
 	id: string;
@@ -7,6 +16,7 @@ export interface AccountSummary {
 	type: AccountType;
 	onBudget: boolean;
 	closed: boolean;
+	notes: string | null;
 	sortOrder: number;
 	workingBalance: Minor;
 	clearedBalance: Minor;
@@ -18,6 +28,7 @@ export interface CreateAccountInput {
 	name: string;
 	type: AccountType;
 	onBudget?: boolean;
+	notes?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -27,7 +38,35 @@ export interface UpdateAccountInput {
 	type?: AccountType;
 	onBudget?: boolean;
 	closed?: boolean;
+	notes?: string | null;
 	sortOrder?: number;
+}
+
+export interface AccountBalanceSnapshotDto {
+	id: string;
+	accountId: string;
+	date: Day;
+	balance: Minor;
+	source: AccountBalanceSnapshotSource;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface UpsertAccountBalanceSnapshotInput {
+	date: Day;
+	balance: Minor;
+	source?: AccountBalanceSnapshotSource;
+}
+
+export interface ImportAccountBalanceSnapshotsCsvInput {
+	contents: string;
+}
+
+export interface ImportAccountBalanceSnapshotsCsvResult {
+	importedCount: number;
+	createdCount: number;
+	updatedCount: number;
+	snapshots: AccountBalanceSnapshotDto[];
 }
 
 export interface PayeeSummary {
@@ -37,10 +76,54 @@ export interface PayeeSummary {
 	autoCategoryId: string | null;
 }
 
+export interface TagUsageCounts {
+	transactions: number;
+	splits: number;
+	scheduledTransactions: number;
+	total: number;
+}
+
+export interface TagReference {
+	id: string;
+	name: string;
+	color: TagColor;
+	isArchived: boolean;
+}
+
+export interface TagSummary extends TagReference {
+	budgetId: string;
+	sortOrder: number;
+	usageCount: number;
+	usage: TagUsageCounts;
+}
+
+export interface CreateTagInput {
+	name: string;
+	color?: TagColor;
+}
+
+export interface UpdateTagInput {
+	name?: string;
+	color?: TagColor;
+	isArchived?: boolean;
+	sortOrder?: number;
+}
+
+export interface ReorderTagsInput {
+	orderedIds: string[];
+}
+
+export interface DeleteTagResult {
+	ok: true;
+	deletedTagId: string;
+	removedUsageCount: number;
+}
+
 export interface SplitDraft {
 	categoryId: string | null;
 	amount: Minor;
 	memo?: string | null;
+	tagIds?: string[];
 }
 
 export interface TransactionSplitDto {
@@ -50,6 +133,7 @@ export interface TransactionSplitDto {
 	categoryName: string | null;
 	amount: Minor;
 	memo: string | null;
+	tags: TagReference[];
 }
 
 export interface TransactionDto {
@@ -63,13 +147,17 @@ export interface TransactionDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	memo: string | null;
+	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
-	approved: boolean;
-	flagColor: FlagColor | null;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+	reviewNote: string | null;
+	isHidden: boolean;
 	transferTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
+	tags: TagReference[];
 	splits: TransactionSplitDto[];
 }
 
@@ -81,14 +169,20 @@ export interface CreateTransactionInput {
 	payeeName?: string;
 	categoryId?: string | null;
 	memo?: string | null;
+	originalStatement?: string | null;
 	cleared?: boolean;
-	approved?: boolean;
-	flagColor?: FlagColor | null;
+	reviewStatus?: ReviewStatus;
+	reviewerId?: string | null;
+	reviewNote?: string | null;
+	isHidden?: boolean;
 	transferAccountId?: string | null;
+	tagIds?: string[];
 	splits?: SplitDraft[];
 }
 
-export type UpdateTransactionInput = Partial<CreateTransactionInput>;
+export type UpdateTransactionInput = Partial<
+	Omit<CreateTransactionInput, "originalStatement">
+>;
 
 export interface TransactionListFilter {
 	accountId?: string;
@@ -98,7 +192,10 @@ export interface TransactionListFilter {
 	endDate?: Day;
 	cleared?: boolean;
 	reconciled?: boolean;
-	approved?: boolean;
+	reviewStatus?: ReviewStatus;
+	isHidden?: boolean;
+	tagIds?: string[];
+	tagFilterMode?: TagFilterMode;
 	search?: string;
 	cursor?: string;
 	limit?: number;
@@ -107,14 +204,22 @@ export interface TransactionListFilter {
 export interface TransactionListResponse {
 	transactions: TransactionDto[];
 	nextCursor: string | null;
+	hiddenCount: number;
 }
 
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| { action: "delete" }
 	| { action: "set_cleared"; cleared: boolean }
-	| { action: "set_approved"; approved: boolean }
+	| {
+			action: "set_review_status";
+			reviewStatus: ReviewStatus;
+			reviewNote?: string | null;
+	  }
+	| { action: "set_review_note"; reviewNote: string | null }
+	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
-	| { action: "set_flag"; flagColor: FlagColor | null }
+	| { action: "add_tags"; tagIds: string[] }
+	| { action: "remove_tags"; tagIds: string[] }
 );
 
 export interface ReconcilePreview {

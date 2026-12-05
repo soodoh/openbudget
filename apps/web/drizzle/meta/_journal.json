@@ -1,27 +1,76 @@
 {
-	"version": "7",
-	"dialect": "sqlite",
-	"entries": [
-		{
-			"idx": 0,
-			"version": "6",
-			"when": 1773386609992,
-			"tag": "0000_perfect_northstar",
-			"breakpoints": true
-		},
-		{
-			"idx": 1,
-			"version": "6",
-			"when": 1796277917745,
-			"tag": "0001_budget_parity",
-			"breakpoints": true
-		},
-		{
-			"idx": 2,
-			"version": "6",
-			"when": 1796447469354,
-			"tag": "0002_dual_mode_foundation",
-			"breakpoints": true
-		}
-	]
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1773386609992,
+      "tag": "0000_perfect_northstar",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796277917745,
+      "tag": "0001_budget_parity",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796447469354,
+      "tag": "0002_dual_mode_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796453485892,
+      "tag": "0003_original_statement",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796453985630,
+      "tag": "0004_tag_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796454253941,
+      "tag": "0005_transaction_is_hidden",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796454491373,
+      "tag": "0006_tracking_account_subtypes_and_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796454782387,
+      "tag": "0007_review_queue_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796455627431,
+      "tag": "0008_account_balance_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796456036814,
+      "tag": "0009_transaction_tags_and_retire_flags",
+      "breakpoints": true
+    }
+  ]
 }

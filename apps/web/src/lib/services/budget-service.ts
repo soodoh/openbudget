@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
@@ -10,12 +10,15 @@ import {
 	importMapping,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionTag,
+	tag,
 	target,
 	transaction,
 } from "../../db/schema";
 import {
 	DEFAULT_FORECAST_INCOME_GROUP,
 	getBudgetTemplate,
+	STARTER_TAGS,
 } from "../budget-templates";
 import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
 import {
@@ -46,6 +49,8 @@ export interface FreshStartHookContext {
 	groupIds: ReadonlyMap<string, string>;
 	categoryIds: ReadonlyMap<string, string>;
 	payeeIds: ReadonlyMap<string, string>;
+	tagIds: ReadonlyMap<string, string>;
+	scheduledTransactionIds: ReadonlyMap<string, string>;
 }
 
 export interface FreshStartExpenseCategoryContext
@@ -173,6 +178,20 @@ export class BudgetService {
 						.run();
 				}
 			});
+			if (STARTER_TAGS.length > 0) {
+				tx.insert(tag)
+					.values(
+						STARTER_TAGS.map((starter, sortOrder) => ({
+							id: generateId(),
+							budgetId: created.id,
+							name: starter.name,
+							color: starter.color,
+							isArchived: false,
+							sortOrder,
+						})),
+					)
+					.run();
+			}
 			return created;
 		});
 	}
@@ -325,6 +344,7 @@ export class BudgetService {
 						name: account.name,
 						type: account.type,
 						onBudget: account.onBudget,
+						notes: account.notes,
 						sortOrder: account.sortOrder,
 					})
 					.run();
@@ -337,6 +357,7 @@ export class BudgetService {
 							date: startDate,
 							entryKind: "opening",
 							cleared: true,
+							reviewStatus: "reviewed",
 						})
 						.run();
 				}
@@ -549,6 +570,29 @@ export class BudgetService {
 					.run();
 			}
 
+			const tagIds = new Map<string, string>();
+			const sourceTags = tx
+				.select()
+				.from(tag)
+				.where(eq(tag.budgetId, sourceBudgetId))
+				.orderBy(asc(tag.sortOrder), asc(tag.id))
+				.all();
+			for (const sourceTag of sourceTags) {
+				const id = generateId();
+				tagIds.set(sourceTag.id, id);
+				tx.insert(tag)
+					.values({
+						id,
+						budgetId: created.id,
+						name: sourceTag.name,
+						color: sourceTag.color,
+						isArchived: sourceTag.isArchived,
+						sortOrder: sourceTag.sortOrder,
+					})
+					.run();
+			}
+
+			const scheduledTransactionIds = new Map<string, string>();
 			const schedules = tx
 				.select({ schedule: scheduledTransaction })
 				.from(scheduledTransaction)
@@ -567,9 +611,11 @@ export class BudgetService {
 				) {
 					continue;
 				}
+				const targetScheduleId = generateId();
+				scheduledTransactionIds.set(schedule.id, targetScheduleId);
 				tx.insert(scheduledTransaction)
 					.values({
-						id: generateId(),
+						id: targetScheduleId,
 						accountId: targetAccountId,
 						frequency: schedule.frequency,
 						intervalDays: schedule.intervalDays,
@@ -585,6 +631,39 @@ export class BudgetService {
 						memo: schedule.memo,
 					})
 					.run();
+			}
+
+			const clonedSourceScheduleIds = [...scheduledTransactionIds.keys()];
+			if (clonedSourceScheduleIds.length > 0 && tagIds.size > 0) {
+				const sourceScheduleTags = tx
+					.select()
+					.from(scheduledTransactionTag)
+					.where(
+						inArray(
+							scheduledTransactionTag.scheduledTransactionId,
+							clonedSourceScheduleIds,
+						),
+					)
+					.all();
+				const targetScheduleTags = sourceScheduleTags
+					.map((row) => {
+						const targetScheduleId = scheduledTransactionIds.get(
+							row.scheduledTransactionId,
+						);
+						const targetTagId = tagIds.get(row.tagId);
+						if (!targetScheduleId || !targetTagId) return null;
+						return {
+							scheduledTransactionId: targetScheduleId,
+							tagId: targetTagId,
+						};
+					})
+					.filter(
+						(item): item is { scheduledTransactionId: string; tagId: string } =>
+							item !== null,
+					);
+				if (targetScheduleTags.length > 0) {
+					tx.insert(scheduledTransactionTag).values(targetScheduleTags).run();
+				}
 			}
 
 			const mappings = tx
@@ -619,6 +698,8 @@ export class BudgetService {
 					groupIds,
 					categoryIds,
 					payeeIds,
+					tagIds,
+					scheduledTransactionIds,
 				};
 				for (const hook of allHooks) {
 					if (targetMode === "forecast" && hook.onForecastExpenseCategory) {

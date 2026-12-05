@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { AccountType } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import {
 	AssignmentConflictError,
@@ -317,7 +318,7 @@ describe("BudgetGridService", () => {
 				id: offBudgetAccountId,
 				budgetId,
 				name: "Investment",
-				type: "tracking",
+				type: "other_asset",
 				onBudget: false,
 				createdAt: new Date(),
 				updatedAt: new Date(),
@@ -381,7 +382,7 @@ describe("BudgetGridService", () => {
 			.get();
 	}
 
-	function addAccount(name: string, type: string, onBudget = true) {
+	function addAccount(name: string, type: AccountType, onBudget = true) {
 		return db
 			.insert(schema.financialAccount)
 			.values({ id: generateId(), budgetId, name, type, onBudget })
@@ -805,7 +806,7 @@ describe("BudgetGridService", () => {
 				amount: 1250,
 			})
 			.run();
-		const offBudget = addAccount("Off Budget", "tracking", false);
+		const offBudget = addAccount("Off Budget", "other_asset", false);
 		db.insert(schema.scheduledTransaction)
 			.values([
 				{
@@ -1048,5 +1049,43 @@ describe("BudgetGridService", () => {
 			}),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
+	});
+
+	it("keeps hidden transactions included in Activity, Available, and Ready to Assign in Zero-Based Mode (ADR-0002)", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Everyday" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+
+		// Visible + hidden income feed Ready to Assign
+		addTransaction({ date: "2026-03-01", amount: 50000, isHidden: false });
+		addTransaction({ date: "2026-03-02", amount: 25000, isHidden: true });
+
+		gridService.assignMoney(budgetId, groceries.id, "2026-03", 30000);
+
+		// Visible + hidden spending both affect Category Activity and Available
+		addTransaction({
+			date: "2026-03-05",
+			amount: -10000,
+			categoryId: groceries.id,
+			isHidden: false,
+		});
+		addTransaction({
+			date: "2026-03-06",
+			amount: -7500,
+			categoryId: groceries.id,
+			isHidden: true,
+		});
+
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssignBreakdown.inflows).toBe(75000);
+		expect(march.readyToAssign).toBe(45000);
+		expect(march.groups[0].categories[0]).toMatchObject({
+			assigned: 30000,
+			activity: -17500,
+			available: 12500,
+		});
+		// Cash truthfulness: RTA (45,000) + Available (12,500) === Account balance (57,500)
+		expect(march.readyToAssign + march.summary.totalAvailable).toBe(57500);
 	});
 });

@@ -3,6 +3,7 @@ import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { SharingSettings } from "@/components/settings/sharing-settings";
+import { TagsSettings } from "@/components/settings/tags-settings";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export function BudgetSettings({
@@ -32,6 +33,7 @@ export function BudgetSettings({
 				</p>
 			</div>
 			<GeneralSettings budget={budget} />
+			<TagsSettings budgetId={budget.id} role={budget.role} />
 			{isOwner && <FreshStartSettings budget={budget} />}
 			<ExportSettings budgetId={budget.id} />
 			<SharingSettings

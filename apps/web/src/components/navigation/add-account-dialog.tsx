@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { AccountNotesField } from "@/components/register/account-notes-field";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -15,21 +16,23 @@ import { Label } from "@/components/ui/label";
 import {
 	Select,
 	SelectContent,
+	SelectGroup,
 	SelectItem,
+	SelectLabel,
+	SelectSeparator,
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { type AccountType, isValidDay } from "@/lib/contracts/common";
+import {
+	ACCOUNT_TYPE_LABELS,
+	type AccountType,
+	BUDGET_ACCOUNT_TYPES,
+	isTrackingAccountType,
+	isValidDay,
+	TRACKING_ACCOUNT_TYPES,
+} from "@/lib/contracts/common";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
-
-const accountTypes: Record<AccountType, string> = {
-	checking: "Checking",
-	savings: "Savings",
-	cash: "Cash",
-	credit_card: "Credit Card",
-	tracking: "Tracking",
-};
 
 export function AddAccountDialog({
 	budgetId,
@@ -79,12 +82,14 @@ function AddAccountForm({
 	const [name, setName] = useState("");
 	const [type, setType] = useState<AccountType>("checking");
 	const [onBudget, setOnBudget] = useState(true);
+	const [notes, setNotes] = useState("");
 	const [balance, setBalance] = useState("0");
 	const [date, setDate] = useState(() => {
 		const today = new Date();
 		return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 	});
 	const [validationError, setValidationError] = useState<string>();
+	const isTracking = isTrackingAccountType(type);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -97,11 +102,13 @@ function AddAccountForm({
 			return;
 		}
 		setValidationError(undefined);
+		const trimmedNotes = notes.trim();
 		createAccount.mutate(
 			{
 				name: name.trim(),
 				type,
-				onBudget: type !== "tracking" && onBudget,
+				onBudget: isTracking ? false : onBudget,
+				...(trimmedNotes ? { notes: trimmedNotes } : {}),
 				openingBalance,
 				openingDate: date,
 			},
@@ -125,17 +132,29 @@ function AddAccountForm({
 				<Select
 					value={type}
 					onValueChange={(value) => value && setType(value)}
-					items={accountTypes}
+					items={ACCOUNT_TYPE_LABELS}
 				>
 					<SelectTrigger id="new-account-type" className="w-full">
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						{Object.entries(accountTypes).map(([value, label]) => (
-							<SelectItem key={value} value={value}>
-								{label}
-							</SelectItem>
-						))}
+						<SelectGroup>
+							<SelectLabel>Budget Accounts</SelectLabel>
+							{BUDGET_ACCOUNT_TYPES.map((value) => (
+								<SelectItem key={value} value={value}>
+									{ACCOUNT_TYPE_LABELS[value]}
+								</SelectItem>
+							))}
+						</SelectGroup>
+						<SelectSeparator />
+						<SelectGroup>
+							<SelectLabel>Tracking Accounts</SelectLabel>
+							{TRACKING_ACCOUNT_TYPES.map((value) => (
+								<SelectItem key={value} value={value}>
+									{ACCOUNT_TYPE_LABELS[value]}
+								</SelectItem>
+							))}
+						</SelectGroup>
 					</SelectContent>
 				</Select>
 			</div>
@@ -144,9 +163,9 @@ function AddAccountForm({
 					type="checkbox"
 					role="switch"
 					className="size-4 accent-primary"
-					checked={type !== "tracking" && onBudget}
-					aria-checked={type !== "tracking" && onBudget}
-					disabled={type === "tracking"}
+					checked={!isTracking && onBudget}
+					aria-checked={!isTracking && onBudget}
+					disabled={isTracking}
 					onChange={(event) => setOnBudget(event.target.checked)}
 				/>
 				On-Budget
@@ -176,6 +195,13 @@ function AddAccountForm({
 					required
 				/>
 			</div>
+			<AccountNotesField
+				id="new-account-notes"
+				value={notes}
+				onChange={setNotes}
+				rows={2}
+				className="space-y-2"
+			/>
 			{(validationError || createAccount.error) && (
 				<p role="alert" className="text-sm text-destructive">
 					{validationError ?? createAccount.error?.message}

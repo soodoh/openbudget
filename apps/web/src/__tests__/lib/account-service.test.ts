@@ -118,7 +118,7 @@ describe("AccountService", () => {
 		});
 		const tracking = service.create("budget", {
 			name: "Tracking",
-			type: "tracking",
+			type: "other_asset",
 		});
 		const groups = db.select().from(categoryGroup).all();
 		expect(groups).toMatchObject([
@@ -263,7 +263,9 @@ describe("AccountService", () => {
 		const opening = {
 			payeeId: payees[0].id,
 			cleared: true,
-			approved: true,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
 			categoryId: null,
 			entryKind: "opening",
 		};
@@ -319,7 +321,7 @@ describe("AccountService", () => {
 				accountId: existing.id,
 				amount: 0,
 				date: "2025-01-01",
-				approved: false,
+				reviewStatus: "needs_review",
 			})
 			.run();
 		expect(
@@ -475,5 +477,171 @@ describe("AccountService", () => {
 				.all(),
 		).toEqual([]);
 		expect(db.select().from(category).all()).toEqual([]);
+	});
+
+	it("supports all typed Tracking Account subtypes, forces them off-budget, and stores normalized notes", () => {
+		const subtypes = [
+			"real_estate",
+			"vehicle",
+			"valuable",
+			"other_asset",
+			"other_liability",
+		] as const;
+
+		for (const subtype of subtypes) {
+			const created = service.create("budget", {
+				name: `Account ${subtype}`,
+				type: subtype,
+				notes: `  Notes for ${subtype}  `,
+			});
+			expect(created).toMatchObject({
+				type: subtype,
+				onBudget: false,
+				notes: `Notes for ${subtype}`,
+				linkedCategoryId: null,
+			});
+			expect(() =>
+				service.create("budget", {
+					name: `Invalid ${subtype}`,
+					type: subtype,
+					onBudget: true,
+				}),
+			).toThrow(
+				expect.objectContaining({
+					status: 422,
+					message: "Tracking accounts must be off-budget",
+				}),
+			);
+		}
+
+		expect(() =>
+			service.create("budget", {
+				name: "Legacy Tracking",
+				type: "tracking" as never,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
+
+		const blankNotes = service.create("budget", {
+			name: "Checking Notes",
+			type: "checking",
+			notes: "   ",
+		});
+		expect(blankNotes.notes).toBeNull();
+	});
+
+	it("allows switching between Tracking Account subtypes and editing notes anytime, even with transaction history, while blocking onBudget: true or budget-account conversion", () => {
+		const home = service.create("budget", {
+			name: "Primary Residence",
+			type: "real_estate",
+			openingBalance: 45000000,
+			notes: "123 Maple Ave",
+		});
+
+		const switched = service.update("budget", home.id, {
+			type: "other_asset",
+			notes: "Updated appraisal 2026",
+		});
+		expect(switched).toMatchObject({
+			id: home.id,
+			type: "other_asset",
+			onBudget: false,
+			notes: "Updated appraisal 2026",
+			workingBalance: 45000000,
+		});
+
+		const liability = service.update("budget", home.id, {
+			type: "other_liability",
+			notes: "   ",
+		});
+		expect(liability).toMatchObject({
+			type: "other_liability",
+			onBudget: false,
+			notes: null,
+		});
+
+		expect(() => service.update("budget", home.id, { onBudget: true })).toThrow(
+			expect.objectContaining({ status: 422 }),
+		);
+		expect(() =>
+			service.update("budget", home.id, { type: "vehicle", onBudget: true }),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			service.update("budget", home.id, { type: "checking" }),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			service.update("budget", home.id, { type: "checking", onBudget: true }),
+		).toThrow(expect.objectContaining({ status: 409 }));
+
+		// Closed Tracking Accounts can still change subtype and notes
+		const closed = service.update("budget", home.id, { closed: true });
+		expect(closed.closed).toBe(true);
+		const closedUpdated = service.update("budget", home.id, {
+			type: "valuable",
+			notes: "Sold in 2026",
+		});
+		expect(closedUpdated).toMatchObject({
+			type: "valuable",
+			closed: true,
+			notes: "Sold in 2026",
+		});
+	});
+
+	it("enforces Owner/Editor write permissions and keeps Viewer strictly read-only", () => {
+		const editorCreated = service.create(
+			"budget",
+			{
+				name: "Family Car",
+				type: "vehicle",
+				openingBalance: 1800000,
+				notes: "2023 Civic",
+			},
+			"editor",
+		);
+		expect(editorCreated).toMatchObject({
+			type: "vehicle",
+			onBudget: false,
+			notes: "2023 Civic",
+		});
+
+		const editorUpdated = service.update(
+			"budget",
+			editorCreated.id,
+			{ type: "other_asset", notes: "Blue Book updated" },
+			"editor",
+		);
+		expect(editorUpdated).toMatchObject({
+			type: "other_asset",
+			notes: "Blue Book updated",
+		});
+
+		expect(() =>
+			service.create(
+				"budget",
+				{ name: "Viewer Asset", type: "valuable" },
+				"viewer",
+			),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			service.update(
+				"budget",
+				editorCreated.id,
+				{ type: "vehicle", notes: "Viewer edit" },
+				"viewer",
+			),
+		).toThrow(expect.objectContaining({ status: 403 }));
+
+		const emptyAccount = service.create(
+			"budget",
+			{ name: "Empty Valuable", type: "valuable" },
+			"owner",
+		);
+		expect(() => service.delete("budget", emptyAccount.id, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+
+		service.delete("budget", emptyAccount.id, "editor");
+		expect(
+			service.list("budget").some((acc) => acc.id === emptyAccount.id),
+		).toBe(false);
 	});
 });

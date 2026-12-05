@@ -39,7 +39,7 @@ function getConversionPreview(
 } {
 	const sharedCarryOver = [
 		"Currency, timezone, and open Budget Accounts & Tracking Accounts (non-zero net balances become opening balances on the start month).",
-		"Expense Category Groups and Categories (including notes and hidden state), Payees, active Scheduled Transactions, and Import Mappings.",
+		"Expense Category Groups and Categories (including notes and hidden state), Tags, Payees, active Scheduled Transactions, and Import Mappings.",
 	];
 
 	if (sourceMode === "zero_based" && targetMode === "zero_based") {
@@ -97,9 +97,9 @@ export function FreshStartSettings({ budget }: { budget: BudgetSummary }) {
 				</CardTitle>
 				<CardDescription>
 					Create a new budget in the same Budget Mode or convert to the other
-					mode with your open accounts, categories, payees, active scheduled
-					transactions, and import mappings. Current account balances become
-					opening balances in the new budget. Your original budget stays
+					mode with your open accounts, categories, tags, payees, active
+					scheduled transactions, and import mappings. Current account balances
+					become opening balances in the new budget. Your original budget stays
 					untouched.
 				</CardDescription>
 			</CardHeader>

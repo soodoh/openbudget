@@ -2,10 +2,19 @@ import { sql } from "drizzle-orm";
 import {
 	index,
 	integer,
+	primaryKey,
 	sqliteTable,
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import {
+	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
+	ACCOUNT_TYPES,
+	BUDGET_MODES,
+	CATEGORY_GROUP_KINDS,
+	REVIEW_STATUSES,
+	TAG_COLORS,
+} from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
 // Re-export auth tables so drizzle can see everything
@@ -17,9 +26,7 @@ export const budget = sqliteTable("budget", {
 	id: text("id").primaryKey(),
 	name: text("name").notNull(),
 	currency: text("currency").notNull().default("USD"),
-	mode: text("mode", { enum: ["zero_based", "forecast"] })
-		.notNull()
-		.default("zero_based"),
+	mode: text("mode", { enum: BUDGET_MODES }).notNull().default("zero_based"),
 	timezone: text("timezone").notNull().default("UTC"),
 	createdBy: text("created_by")
 		.notNull()
@@ -74,7 +81,7 @@ export const categoryGroup = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		kind: text("kind", { enum: ["expense", "income", "cc_payment"] })
+		kind: text("kind", { enum: CATEGORY_GROUP_KINDS })
 			.notNull()
 			.default("expense"),
 		sortOrder: integer("sort_order").notNull().default(0),
@@ -158,9 +165,10 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		type: text("type").notNull(),
+		type: text("type", { enum: ACCOUNT_TYPES }).notNull(),
 		onBudget: integer("on_budget", { mode: "boolean" }).notNull().default(true),
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+		notes: text("notes"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -171,6 +179,34 @@ export const financialAccount = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
+);
+
+export const accountBalanceSnapshot = sqliteTable(
+	"account_balance_snapshot",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		date: text("date").notNull(),
+		balance: integer("balance").notNull(),
+		source: text("source", { enum: ACCOUNT_BALANCE_SNAPSHOT_SOURCES })
+			.notNull()
+			.default("manual"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("account_balance_snapshot_account_date_unique").on(
+			table.accountId,
+			table.date,
+		),
+	],
 );
 
 export const payee = sqliteTable(
@@ -195,6 +231,33 @@ export const payee = sqliteTable(
 	(table) => [index("payee_budgetId_idx").on(table.budgetId)],
 );
 
+export const tag = sqliteTable(
+	"tag",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		color: text("color", { enum: TAG_COLORS }).notNull().default("slate"),
+		isArchived: integer("is_archived", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		sortOrder: integer("sort_order").notNull().default(0),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("tag_budgetId_idx").on(table.budgetId),
+		uniqueIndex("tag_budget_name_unique").on(table.budgetId, table.name),
+	],
+);
+
 export const transaction = sqliteTable(
 	"transaction",
 	{
@@ -211,17 +274,28 @@ export const transaction = sqliteTable(
 			onDelete: "set null",
 		}),
 		memo: text("memo"),
+		originalStatement: text("original_statement"),
 		cleared: integer("cleared", { mode: "boolean" }).notNull().default(false),
 		reconciled: integer("reconciled", { mode: "boolean" })
 			.notNull()
 			.default(false),
-		flagColor: text("flag_color"),
 		transferTransactionId: text("transfer_transaction_id"),
-		approved: integer("approved", { mode: "boolean" }).notNull().default(true),
+		reviewStatus: text("review_status", {
+			enum: REVIEW_STATUSES,
+		})
+			.notNull()
+			.default("reviewed"),
+		reviewerId: text("reviewer_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewNote: text("review_note"),
 		importId: text("import_id"),
 		entryKind: text("entry_kind", { enum: ["normal", "opening", "adjustment"] })
 			.notNull()
 			.default("normal"),
+		isHidden: integer("is_hidden", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -235,6 +309,8 @@ export const transaction = sqliteTable(
 		index("transaction_date_idx").on(table.date),
 		index("transaction_categoryId_idx").on(table.categoryId),
 		index("transaction_payeeId_idx").on(table.payeeId),
+		index("transaction_reviewStatus_idx").on(table.reviewStatus),
+		index("transaction_reviewerId_idx").on(table.reviewerId),
 		uniqueIndex("transaction_account_import_id_unique").on(
 			table.accountId,
 			table.importId,
@@ -295,6 +371,54 @@ export const scheduledTransaction = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("scheduled_transaction_accountId_idx").on(table.accountId)],
+);
+
+export const transactionTag = sqliteTable(
+	"transaction_tag",
+	{
+		transactionId: text("transaction_id")
+			.notNull()
+			.references(() => transaction.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.transactionId, table.tagId] }),
+		index("transaction_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+export const transactionSplitTag = sqliteTable(
+	"transaction_split_tag",
+	{
+		splitId: text("split_id")
+			.notNull()
+			.references(() => transactionSplit.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.splitId, table.tagId] }),
+		index("transaction_split_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+export const scheduledTransactionTag = sqliteTable(
+	"scheduled_transaction_tag",
+	{
+		scheduledTransactionId: text("scheduled_transaction_id")
+			.notNull()
+			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
+		tagId: text("tag_id")
+			.notNull()
+			.references(() => tag.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.scheduledTransactionId, table.tagId] }),
+		index("scheduled_transaction_tag_tagId_idx").on(table.tagId),
+	],
 );
 
 // --- Targets ---

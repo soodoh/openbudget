@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -207,7 +207,7 @@ describe("BudgetService", () => {
 					id: "tracking",
 					budgetId: original.id,
 					name: "Tracking",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 				},
 				{ id: "zero", budgetId: original.id, name: "Zero", type: "cash" },
@@ -493,7 +493,7 @@ describe("BudgetService", () => {
 					id: "zb-tracking",
 					budgetId: original.id,
 					name: "Brokerage",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1066,7 +1066,7 @@ describe("BudgetService", () => {
 					id: "fc-tracking",
 					budgetId: original.id,
 					name: "ISA",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1315,7 +1315,7 @@ describe("BudgetService", () => {
 					id: "z2f-tracking",
 					budgetId: original.id,
 					name: "401k",
-					type: "tracking",
+					type: "other_asset",
 					onBudget: false,
 					sortOrder: 2,
 				},
@@ -1703,7 +1703,7 @@ describe("BudgetService", () => {
 					id: "f2z-tracking",
 					budgetId: original.id,
 					name: "House",
-					type: "tracking",
+					type: "real_estate",
 					onBudget: false,
 					sortOrder: 5,
 				},
@@ -2194,6 +2194,449 @@ describe("BudgetService", () => {
 			name: "Editor Renamed",
 			currency: "EUR",
 			timezone: "America/Chicago",
+		});
+	});
+
+	it("seeds starter tags for every new budget regardless of mode or template", () => {
+		const configs = [
+			{
+				name: "ZB Blank",
+				mode: "zero_based" as const,
+				template: "blank" as const,
+			},
+			{
+				name: "ZB Standard",
+				mode: "zero_based" as const,
+				template: "standard" as const,
+			},
+			{
+				name: "Forecast Blank",
+				mode: "forecast" as const,
+				template: "blank" as const,
+			},
+			{
+				name: "Forecast Standard",
+				mode: "forecast" as const,
+				template: "standard" as const,
+			},
+		];
+
+		for (const config of configs) {
+			const created = service.create(userId, config);
+			const seeded = db
+				.select({
+					name: schema.tag.name,
+					color: schema.tag.color,
+					isArchived: schema.tag.isArchived,
+					sortOrder: schema.tag.sortOrder,
+				})
+				.from(schema.tag)
+				.where(eq(schema.tag.budgetId, created.id))
+				.all()
+				.sort((a, b) => a.sortOrder - b.sortOrder);
+
+			expect(seeded).toEqual([
+				{ name: "Tax", color: "purple", isArchived: false, sortOrder: 0 },
+				{ name: "Reimburse", color: "blue", isArchived: false, sortOrder: 1 },
+				{ name: "Business", color: "teal", isArchived: false, sortOrder: 2 },
+				{
+					name: "Needs Follow-Up",
+					color: "orange",
+					isArchived: false,
+					sortOrder: 3,
+				},
+			]);
+		}
+	});
+
+	it("freshStart clones tags preserving color, sortOrder, and isArchived without re-seeding starter tags", () => {
+		const source = service.create(userId, {
+			name: "Tag Source",
+			mode: "zero_based",
+		});
+		// Replace starter tags with a customized set (including an archived tag and non-contiguous sortOrder)
+		db.delete(schema.tag).where(eq(schema.tag.budgetId, source.id)).run();
+		db.insert(schema.tag)
+			.values([
+				{
+					id: "src-tag-b",
+					budgetId: source.id,
+					name: "Vacation",
+					color: "green",
+					isArchived: false,
+					sortOrder: 5,
+				},
+				{
+					id: "src-tag-a",
+					budgetId: source.id,
+					name: "Old Project",
+					color: "red",
+					isArchived: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.financialAccount)
+			.values({
+				id: "tag-src-acct",
+				budgetId: source.id,
+				name: "Checking",
+				type: "checking",
+			})
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "tag-src-sched",
+					accountId: "tag-src-acct",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					amount: -5000,
+				},
+				{
+					id: "tag-src-sched-ended",
+					accountId: "tag-src-acct",
+					frequency: "monthly",
+					nextDate: "2026-03-01",
+					endDate: "2026-03-31",
+					amount: -1000,
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransactionTag)
+			.values([
+				{ scheduledTransactionId: "tag-src-sched", tagId: "src-tag-a" },
+				{ scheduledTransactionId: "tag-src-sched", tagId: "src-tag-b" },
+				{ scheduledTransactionId: "tag-src-sched-ended", tagId: "src-tag-b" },
+			])
+			.run();
+
+		let capturedTagIds: ReadonlyMap<string, string> | undefined;
+		let capturedScheduleIds: ReadonlyMap<string, string> | undefined;
+
+		const copy = service.freshStart(
+			userId,
+			source.id,
+			{
+				name: "Tag Fresh Forecast",
+				month: "2026-04",
+				mode: "forecast",
+			},
+			{
+				afterClone: (ctx) => {
+					capturedTagIds = ctx.tagIds;
+					capturedScheduleIds = ctx.scheduledTransactionIds;
+				},
+			},
+		);
+
+		const clonedTags = db
+			.select()
+			.from(schema.tag)
+			.where(eq(schema.tag.budgetId, copy.id))
+			.all()
+			.sort((a, b) => a.sortOrder - b.sortOrder);
+
+		expect(
+			clonedTags.map(({ name, color, isArchived, sortOrder }) => ({
+				name,
+				color,
+				isArchived,
+				sortOrder,
+			})),
+		).toEqual([
+			{
+				name: "Old Project",
+				color: "red",
+				isArchived: true,
+				sortOrder: 1,
+			},
+			{
+				name: "Vacation",
+				color: "green",
+				isArchived: false,
+				sortOrder: 5,
+			},
+		]);
+		expect(clonedTags.map((t) => t.id)).not.toContain("src-tag-a");
+		expect(clonedTags.map((t) => t.id)).not.toContain("src-tag-b");
+		expect(capturedTagIds?.get("src-tag-a")).toBe(clonedTags[0].id);
+		expect(capturedTagIds?.get("src-tag-b")).toBe(clonedTags[1].id);
+		expect(capturedScheduleIds?.has("tag-src-sched")).toBe(true);
+		expect(capturedScheduleIds?.has("tag-src-sched-ended")).toBe(false);
+
+		const clonedScheduleId = capturedScheduleIds?.get(
+			"tag-src-sched",
+		) as string;
+		const clonedScheduleTags = db
+			.select()
+			.from(schema.scheduledTransactionTag)
+			.where(
+				eq(
+					schema.scheduledTransactionTag.scheduledTransactionId,
+					clonedScheduleId,
+				),
+			)
+			.all()
+			.map((row) => row.tagId)
+			.sort();
+		expect(clonedScheduleTags).toEqual(
+			[clonedTags[0].id, clonedTags[1].id].sort(),
+		);
+
+		// Source budget tags and scheduled transaction tags remain untouched
+		const sourceTags = db
+			.select()
+			.from(schema.tag)
+			.where(eq(schema.tag.budgetId, source.id))
+			.all();
+		expect(sourceTags).toHaveLength(2);
+		expect(
+			db
+				.select()
+				.from(schema.scheduledTransactionTag)
+				.where(
+					eq(
+						schema.scheduledTransactionTag.scheduledTransactionId,
+						"tag-src-sched",
+					),
+				)
+				.all(),
+		).toHaveLength(2);
+	});
+
+	it("Fresh Start carries over open typed Tracking Accounts with their subtypes and notes intact while excluding closed Tracking Accounts", () => {
+		const original = service.create(userId, {
+			name: "Wealth Plan",
+			currency: "USD",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "fs-home",
+					budgetId: original.id,
+					name: "Primary Home",
+					type: "real_estate",
+					onBudget: false,
+					notes: "123 Oak St, appraised 2026",
+					sortOrder: 0,
+				},
+				{
+					id: "fs-car",
+					budgetId: original.id,
+					name: "SUV",
+					type: "vehicle",
+					onBudget: false,
+					notes: "2024 Outback",
+					sortOrder: 1,
+				},
+				{
+					id: "fs-art",
+					budgetId: original.id,
+					name: "Collectibles",
+					type: "valuable",
+					onBudget: false,
+					notes: null,
+					sortOrder: 2,
+				},
+				{
+					id: "fs-loan",
+					budgetId: original.id,
+					name: "Family Loan",
+					type: "other_liability",
+					onBudget: false,
+					notes: "0% interest",
+					sortOrder: 3,
+				},
+				{
+					id: "fs-closed-tracking",
+					budgetId: original.id,
+					name: "Sold Boat",
+					type: "vehicle",
+					onBudget: false,
+					closed: true,
+					notes: "Sold in 2025",
+					sortOrder: 4,
+				},
+			])
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "tx-fs-home",
+					accountId: "fs-home",
+					date: "2026-01-01",
+					amount: 50000000,
+				},
+				{
+					id: "tx-fs-loan",
+					accountId: "fs-loan",
+					date: "2026-01-01",
+					amount: -1000000,
+				},
+			])
+			.run();
+
+		const fresh = service.freshStart(userId, original.id, {
+			name: "Wealth Plan 2026",
+			month: "2026-05",
+			mode: "forecast",
+		});
+
+		const carriedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.orderBy(asc(schema.financialAccount.sortOrder))
+			.all();
+		expect(
+			carriedAccounts.map((acc) => ({
+				name: acc.name,
+				type: acc.type,
+				onBudget: acc.onBudget,
+				notes: acc.notes,
+			})),
+		).toEqual([
+			{
+				name: "Primary Home",
+				type: "real_estate",
+				onBudget: false,
+				notes: "123 Oak St, appraised 2026",
+			},
+			{
+				name: "SUV",
+				type: "vehicle",
+				onBudget: false,
+				notes: "2024 Outback",
+			},
+			{
+				name: "Collectibles",
+				type: "valuable",
+				onBudget: false,
+				notes: null,
+			},
+			{
+				name: "Family Loan",
+				type: "other_liability",
+				onBudget: false,
+				notes: "0% interest",
+			},
+		]);
+	});
+
+	it("Fresh Start does not copy historical Account Balance Snapshots and starts snapshots fresh from the new opening date", () => {
+		const original = service.create(userId, {
+			name: "Historical Wealth",
+			currency: "USD",
+			mode: "zero_based",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "fs-snap-home",
+					budgetId: original.id,
+					name: "Primary Home",
+					type: "real_estate",
+					onBudget: false,
+					sortOrder: 0,
+				},
+				{
+					id: "fs-snap-checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.accountBalanceSnapshot)
+			.values([
+				{
+					id: "hist-snap-1",
+					accountId: "fs-snap-home",
+					date: "2025-12-31",
+					balance: 48000000,
+					source: "csv",
+				},
+				{
+					id: "hist-snap-2",
+					accountId: "fs-snap-home",
+					date: "2026-03-31",
+					balance: 49500000,
+					source: "manual",
+				},
+				{
+					id: "hist-snap-3",
+					accountId: "fs-snap-checking",
+					date: "2026-03-31",
+					balance: 250000,
+					source: "sync",
+				},
+			])
+			.run();
+
+		const fresh = service.freshStart(userId, original.id, {
+			name: "Fresh 2026",
+			month: "2026-06",
+			mode: "forecast",
+		});
+
+		const carriedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.all();
+		expect(carriedAccounts).toHaveLength(2);
+
+		// No historical snapshots copied onto any account in the new Fresh Start budget
+		const copiedSnapshots = db
+			.select({ snapshot: schema.accountBalanceSnapshot })
+			.from(schema.accountBalanceSnapshot)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, fresh.id))
+			.all();
+		expect(copiedSnapshots).toEqual([]);
+
+		// Source budget historical snapshots remain untouched
+		const sourceSnapshots = db
+			.select({ snapshot: schema.accountBalanceSnapshot })
+			.from(schema.accountBalanceSnapshot)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, original.id))
+			.all();
+		expect(sourceSnapshots).toHaveLength(3);
+
+		// New snapshots can be recorded cleanly starting fresh from the new opening date
+		const freshHome = carriedAccounts.find((a) => a.name === "Primary Home");
+		expect(freshHome).toBeDefined();
+		if (!freshHome) return;
+		db.insert(schema.accountBalanceSnapshot)
+			.values({
+				id: "fresh-opening-snap",
+				accountId: freshHome.id,
+				date: "2026-06-01",
+				balance: 50000000,
+				source: "manual",
+			})
+			.run();
+		const freshHomeSnapshots = db
+			.select()
+			.from(schema.accountBalanceSnapshot)
+			.where(eq(schema.accountBalanceSnapshot.accountId, freshHome.id))
+			.all();
+		expect(freshHomeSnapshots).toHaveLength(1);
+		expect(freshHomeSnapshots[0]).toMatchObject({
+			date: "2026-06-01",
+			balance: 50000000,
+			source: "manual",
 		});
 	});
 });

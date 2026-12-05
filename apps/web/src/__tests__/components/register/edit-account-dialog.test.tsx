@@ -1,0 +1,137 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { EditAccountDialog } from "@/components/register/edit-account-dialog";
+import type { AccountSummary } from "@/lib/contracts/ledger";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function renderDialog(account: AccountSummary, onOpenChange = vi.fn()) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>
+			<EditAccountDialog
+				budgetId="household"
+				account={account}
+				open
+				onOpenChange={onOpenChange}
+			/>
+		</QueryClientProvider>,
+	);
+}
+
+describe("EditAccountDialog", () => {
+	it("lets Owner/Editor change a Tracking Account subtype and edit Account Notes", async () => {
+		const trackingAccount: AccountSummary = {
+			id: "acc-home",
+			budgetId: "household",
+			name: "Primary Home",
+			type: "real_estate",
+			onBudget: false,
+			closed: false,
+			notes: "123 Oak St",
+			sortOrder: 0,
+			workingBalance: 45000000,
+			clearedBalance: 45000000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		let patchPayload: unknown = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (
+					url !== "/api/budgets/household/accounts/acc-home" ||
+					init?.method !== "PATCH"
+				) {
+					throw new Error(`Unexpected request ${url}`);
+				}
+				patchPayload = JSON.parse(String(init.body));
+				return Response.json({
+					...trackingAccount,
+					...(patchPayload as object),
+				});
+			}),
+		);
+
+		const onOpenChange = vi.fn();
+		await renderDialog(trackingAccount, onOpenChange);
+
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		await expect
+			.element(dialog.getByLabelText("Account Notes"))
+			.toHaveValue("123 Oak St");
+
+		await dialog
+			.getByRole("combobox", { name: "Tracking Account Subtype" })
+			.click();
+		await page.getByRole("option", { name: "Vehicle" }).click();
+
+		await dialog.getByLabelText("Account Name").fill("Family SUV");
+		await dialog.getByLabelText("Account Notes").fill("2024 Outback");
+		await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+		await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+		expect(patchPayload).toEqual({
+			name: "Family SUV",
+			type: "vehicle",
+			notes: "2024 Outback",
+		});
+	});
+
+	it("lets users edit or clear Account Notes on Budget Accounts without showing Tracking Account Subtype", async () => {
+		const checkingAccount: AccountSummary = {
+			id: "acc-checking",
+			budgetId: "household",
+			name: "Checking",
+			type: "checking",
+			onBudget: true,
+			closed: false,
+			notes: "Routing 011000015",
+			sortOrder: 0,
+			workingBalance: 10000,
+			clearedBalance: 10000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		let patchPayload: unknown = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (
+					url !== "/api/budgets/household/accounts/acc-checking" ||
+					init?.method !== "PATCH"
+				) {
+					throw new Error(`Unexpected request ${url}`);
+				}
+				patchPayload = JSON.parse(String(init.body));
+				return Response.json({
+					...checkingAccount,
+					...(patchPayload as object),
+				});
+			}),
+		);
+
+		const onOpenChange = vi.fn();
+		await renderDialog(checkingAccount, onOpenChange);
+
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		await expect
+			.element(
+				dialog.getByRole("combobox", { name: "Tracking Account Subtype" }),
+			)
+			.not.toBeInTheDocument();
+		await dialog.getByLabelText("Account Notes").fill("   ");
+		await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+		await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+		expect(patchPayload).toEqual({
+			name: "Checking",
+			notes: null,
+		});
+	});
+});

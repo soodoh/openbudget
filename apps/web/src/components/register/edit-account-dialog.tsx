@@ -11,8 +11,22 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import {
+	ACCOUNT_TYPE_LABELS,
+	isTrackingAccountType,
+	TRACKING_ACCOUNT_TYPES,
+	type TrackingAccountType,
+} from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { useUpdateAccount } from "@/lib/hooks/use-accounts";
+import { AccountNotesField } from "./account-notes-field";
 
 interface EditAccountDialogProps {
 	budgetId: string;
@@ -27,18 +41,27 @@ export function EditAccountDialog({
 	open,
 	onOpenChange,
 }: EditAccountDialogProps) {
+	const isTracking = isTrackingAccountType(account.type);
 	const [name, setName] = useState(account.name);
+	const [subtype, setSubtype] = useState<TrackingAccountType>(
+		isTrackingAccountType(account.type) ? account.type : "other_asset",
+	);
+	const [notes, setNotes] = useState(account.notes ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const updateAccount = useUpdateAccount(budgetId);
 
 	useEffect(() => {
 		if (open) {
 			setName(account.name);
+			if (isTrackingAccountType(account.type)) {
+				setSubtype(account.type);
+			}
+			setNotes(account.notes ?? "");
 			setError(null);
 		}
-	}, [open, account.name]);
+	}, [open, account.name, account.type, account.notes]);
 
-	function handleSaveName(e: React.FormEvent) {
+	function handleSave(e: React.FormEvent) {
 		e.preventDefault();
 		const trimmed = name.trim();
 		if (!trimmed) {
@@ -46,8 +69,14 @@ export function EditAccountDialog({
 			return;
 		}
 		setError(null);
+		const normalizedNotes = notes.trim() || null;
 		updateAccount.mutate(
-			{ accountId: account.id, name: trimmed },
+			{
+				accountId: account.id,
+				name: trimmed,
+				...(isTracking && subtype !== account.type ? { type: subtype } : {}),
+				notes: normalizedNotes,
+			},
 			{
 				onSuccess: () => onOpenChange(false),
 				onError: (err) =>
@@ -76,11 +105,11 @@ export function EditAccountDialog({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="sm:max-w-md">
+			<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>Edit Account</DialogTitle>
 					<DialogDescription>
-						Rename this account or change its open/closed status.
+						Update account details, notes, or open/closed status.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -90,7 +119,7 @@ export function EditAccountDialog({
 					</Alert>
 				)}
 
-				<form onSubmit={handleSaveName} className="space-y-4">
+				<form onSubmit={handleSave} className="space-y-4">
 					<div className="space-y-1.5">
 						<Label htmlFor="edit-account-name">Account Name</Label>
 						<Input
@@ -101,6 +130,37 @@ export function EditAccountDialog({
 							required
 						/>
 					</div>
+
+					{isTracking && (
+						<div className="space-y-1.5">
+							<Label htmlFor="edit-account-subtype">
+								Tracking Account Subtype
+							</Label>
+							<Select
+								value={subtype}
+								onValueChange={(value) => value && setSubtype(value)}
+								items={ACCOUNT_TYPE_LABELS}
+							>
+								<SelectTrigger id="edit-account-subtype" className="w-full">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{TRACKING_ACCOUNT_TYPES.map((value) => (
+										<SelectItem key={value} value={value}>
+											{ACCOUNT_TYPE_LABELS[value]}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+					)}
+
+					<AccountNotesField
+						id="edit-account-notes"
+						value={notes}
+						onChange={setNotes}
+						rows={3}
+					/>
 
 					<div className="flex items-center justify-between rounded-lg border p-3">
 						<div className="space-y-0.5">

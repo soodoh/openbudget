@@ -8,26 +8,154 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hide from reports",
+	forecast: "Hide from budget & reports",
+};
+export const TRANSACTION_UNHIDE_ACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Show in reports",
+	forecast: "Show in budget & reports",
+};
+export const TRANSACTION_HIDDEN_BADGE_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Hidden from reports",
+	forecast: "Hidden from budget & reports",
+};
+export function formatHiddenTransactionsChipLabel(
+	count: number,
+	mode: BudgetMode,
+	showing: boolean,
+): string {
+	const action = showing ? "Hide" : "Show";
+	if (mode === "zero_based") {
+		return `${count} hidden from reports — ${action}`;
+	}
+	return `${count} hidden — ${action}`;
+}
 export const CATEGORY_GROUP_KINDS = [
 	"expense",
 	"income",
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
-export type AccountType =
-	| "checking"
-	| "savings"
-	| "cash"
-	| "credit_card"
-	| "tracking";
+export const BUDGET_ACCOUNT_TYPES = [
+	"checking",
+	"savings",
+	"cash",
+	"credit_card",
+] as const;
+export type BudgetAccountType = (typeof BUDGET_ACCOUNT_TYPES)[number];
+
+export const TRACKING_ACCOUNT_TYPES = [
+	"real_estate",
+	"vehicle",
+	"valuable",
+	"other_asset",
+	"other_liability",
+] as const;
+export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPES = [
+	...BUDGET_ACCOUNT_TYPES,
+	...TRACKING_ACCOUNT_TYPES,
+] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+	checking: "Checking",
+	savings: "Savings",
+	cash: "Cash",
+	credit_card: "Credit Card",
+	real_estate: "Real Estate",
+	vehicle: "Vehicle",
+	valuable: "Valuable",
+	other_asset: "Other Asset",
+	other_liability: "Other Liability",
+};
+
+export function isTrackingAccountType(
+	value: unknown,
+): value is TrackingAccountType {
+	return (
+		typeof value === "string" &&
+		(TRACKING_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isBudgetAccountType(
+	value: unknown,
+): value is BudgetAccountType {
+	return (
+		typeof value === "string" &&
+		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
+	"manual",
+	"csv",
+	"sync",
+	"valuation",
+	"migration",
+] as const;
+export type AccountBalanceSnapshotSource =
+	(typeof ACCOUNT_BALANCE_SNAPSHOT_SOURCES)[number];
+
+export const ACCOUNT_BALANCE_SNAPSHOT_SOURCE_LABELS: Record<
+	AccountBalanceSnapshotSource,
+	string
+> = {
+	manual: "Manual",
+	csv: "CSV Import",
+	sync: "Bank Sync",
+	valuation: "Valuation",
+	migration: "Migration",
+};
+
+export function isValidAccountBalanceSnapshotSource(
+	value: unknown,
+): value is AccountBalanceSnapshotSource {
+	return (
+		typeof value === "string" &&
+		(ACCOUNT_BALANCE_SNAPSHOT_SOURCES as readonly string[]).includes(value)
+	);
+}
 export type EntryKind = "normal" | "opening" | "adjustment";
-export type FlagColor =
-	| "red"
-	| "orange"
-	| "yellow"
-	| "green"
-	| "blue"
-	| "purple";
+export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
+	needs_review: "Needs Review",
+	reviewed: "Reviewed",
+};
+export const TAG_COLORS = [
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"teal",
+	"blue",
+	"purple",
+	"pink",
+	"slate",
+] as const;
+export type TagColor = (typeof TAG_COLORS)[number];
+export const TAG_COLOR_LABELS: Record<TagColor, string> = {
+	red: "Red",
+	orange: "Orange",
+	yellow: "Yellow",
+	green: "Green",
+	teal: "Teal",
+	blue: "Blue",
+	purple: "Purple",
+	pink: "Pink",
+	slate: "Slate",
+};
+export const TAG_FILTER_MODES = ["any", "all", "exclude"] as const;
+export type TagFilterMode = (typeof TAG_FILTER_MODES)[number];
+export const TAG_FILTER_MODE_LABELS: Record<TagFilterMode, string> = {
+	any: "Any",
+	all: "All",
+	exclude: "Exclude",
+};
 export type ScheduleFrequency =
 	| "once"
 	| "daily"
@@ -113,6 +241,27 @@ export function isValidCategoryGroupKind(
 	return (
 		typeof value === "string" &&
 		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidReviewStatus(value: unknown): value is ReviewStatus {
+	return (
+		typeof value === "string" &&
+		(REVIEW_STATUSES as readonly string[]).includes(value)
+	);
+}
+
+export function isValidTagColor(value: unknown): value is TagColor {
+	return (
+		typeof value === "string" &&
+		(TAG_COLORS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidTagFilterMode(value: unknown): value is TagFilterMode {
+	return (
+		typeof value === "string" &&
+		(TAG_FILTER_MODES as readonly string[]).includes(value)
 	);
 }
 
