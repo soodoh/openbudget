@@ -1,0 +1,194 @@
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import type {
+	TransactionDto,
+	TransactionListResponse,
+} from "@/lib/contracts/ledger";
+import { generateId } from "@/lib/id";
+import { createTestDb } from "../test-utils";
+
+describe("/api/budgets/$budgetId/transactions routes (originalStatement)", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let userId: string;
+	let budgetId: string;
+	let accountId: string;
+
+	beforeEach(() => {
+		vi.resetModules();
+		db = createTestDb();
+		userId = generateId();
+		budgetId = generateId();
+		accountId = generateId();
+		const now = new Date();
+		db.insert(schema.user)
+			.values({
+				id: userId,
+				name: "API User",
+				email: "tx-api@example.com",
+				emailVerified: false,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+		db.insert(schema.budget)
+			.values({
+				id: budgetId,
+				name: "Main Budget",
+				currency: "USD",
+				createdBy: userId,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+		db.insert(schema.financialAccount)
+			.values({
+				id: accountId,
+				budgetId,
+				name: "Checking",
+				type: "checking",
+				onBudget: true,
+				closed: false,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+	});
+
+	afterEach(() => {
+		vi.doUnmock("@/db");
+		vi.doUnmock("@/lib/auth-middleware");
+	});
+
+	async function loadHandlers() {
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({
+			requireBudgetAccess: vi.fn(async () => ({
+				user: { id: userId },
+				budgetRole: "editor",
+			})),
+		}));
+
+		const listRoute = await import(
+			"@/routes/api/budgets/$budgetId/transactions/index"
+		);
+		const detailRoute = await import(
+			"@/routes/api/budgets/$budgetId/transactions/$transactionId"
+		);
+		const listHandlers = listRoute.Route.options.server?.handlers;
+		const detailHandlers = detailRoute.Route.options.server?.handlers;
+		if (
+			!listHandlers ||
+			typeof listHandlers === "function" ||
+			!detailHandlers ||
+			typeof detailHandlers === "function"
+		) {
+			throw new Error("Missing transaction route handlers");
+		}
+		const getList = listHandlers.GET;
+		const postTx = listHandlers.POST;
+		const getDetail = detailHandlers.GET;
+		const patchTx = detailHandlers.PATCH;
+		if (
+			typeof getList !== "function" ||
+			typeof postTx !== "function" ||
+			typeof getDetail !== "function" ||
+			typeof patchTx !== "function"
+		) {
+			throw new Error("Missing GET/POST/PATCH transaction handlers");
+		}
+		return { getList, postTx, getDetail, patchTx };
+	}
+
+	it("returns originalStatement on POST/GET, matches it in GET search, and rejects PATCH mutations with 422", async () => {
+		const { getList, postTx, getDetail, patchTx } = await loadHandlers();
+
+		const createRes = await postTx({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						accountId,
+						date: "2026-03-10",
+						amount: -1450,
+						payeeName: "SQ *COFFEE BAR #7",
+						originalStatement: "SQ *COFFEE BAR #7",
+					}),
+				},
+			),
+			params: { budgetId },
+		} as Parameters<typeof postTx>[0]);
+		if (!(createRes instanceof Response)) throw new Error("Expected Response");
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as TransactionDto;
+		expect(created.originalStatement).toBe("SQ *COFFEE BAR #7");
+
+		// Renaming Payee via PATCH succeeds and preserves originalStatement
+		const renameRes = await patchTx({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ payeeName: "Coffee Bar", memo: "Morning" }),
+				},
+			),
+			params: { budgetId, transactionId: created.id },
+		} as Parameters<typeof patchTx>[0]);
+		if (!(renameRes instanceof Response)) throw new Error("Expected Response");
+		expect(renameRes.status).toBe(200);
+		expect(await renameRes.json()).toMatchObject({
+			id: created.id,
+			payeeName: "Coffee Bar",
+			originalStatement: "SQ *COFFEE BAR #7",
+		});
+
+		// Passing originalStatement in PATCH is rejected with 422
+		for (const payload of [
+			{ originalStatement: "Modified" },
+			{ originalStatement: null },
+			{ payeeName: "Blocked", originalStatement: "Modified" },
+		]) {
+			const rejectRes = await patchTx({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+					{
+						method: "PATCH",
+						body: JSON.stringify(payload),
+					},
+				),
+				params: { budgetId, transactionId: created.id },
+			} as Parameters<typeof patchTx>[0]);
+			if (!(rejectRes instanceof Response))
+				throw new Error("Expected Response");
+			expect(rejectRes.status).toBe(422);
+		}
+
+		// GET detail still has untouched originalStatement and previous payeeName
+		const detailRes = await getDetail({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions/${created.id}`,
+			),
+			params: { budgetId, transactionId: created.id },
+		} as Parameters<typeof getDetail>[0]);
+		if (!(detailRes instanceof Response)) throw new Error("Expected Response");
+		expect(detailRes.status).toBe(200);
+		expect(await detailRes.json()).toMatchObject({
+			id: created.id,
+			payeeName: "Coffee Bar",
+			originalStatement: "SQ *COFFEE BAR #7",
+		});
+
+		// GET list search matches originalStatement after Payee rename
+		const searchRes = await getList({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions?search=${encodeURIComponent("sq *coffee bar")}`,
+			),
+			params: { budgetId },
+		} as Parameters<typeof getList>[0]);
+		if (!(searchRes instanceof Response)) throw new Error("Expected Response");
+		expect(searchRes.status).toBe(200);
+		const listBody = (await searchRes.json()) as TransactionListResponse;
+		expect(listBody.transactions.map((t) => t.id)).toEqual([created.id]);
+	});
+});

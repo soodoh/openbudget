@@ -63,6 +63,7 @@ export interface TransactionDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	memo: string | null;
+	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
 	approved: boolean;
@@ -81,6 +82,7 @@ export interface CreateTransactionInput {
 	payeeName?: string;
 	categoryId?: string | null;
 	memo?: string | null;
+	originalStatement?: string | null;
 	cleared?: boolean;
 	approved?: boolean;
 	flagColor?: FlagColor | null;
@@ -88,7 +90,9 @@ export interface CreateTransactionInput {
 	splits?: SplitDraft[];
 }
 
-export type UpdateTransactionInput = Partial<CreateTransactionInput>;
+export type UpdateTransactionInput = Partial<
+	Omit<CreateTransactionInput, "originalStatement">
+>;
 
 export interface TransactionListFilter {
 	accountId?: string;

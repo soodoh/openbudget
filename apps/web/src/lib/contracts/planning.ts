@@ -90,6 +90,7 @@ export interface ImportRowPreview {
 	date: Day | null;
 	amount: Minor | null;
 	payeeName: string | null;
+	originalStatement: string | null;
 	memo: string | null;
 	importId: string | null;
 	status: "ready" | "duplicate" | "invalid";
