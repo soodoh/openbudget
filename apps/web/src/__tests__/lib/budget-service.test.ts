@@ -398,28 +398,52 @@ describe("BudgetService", () => {
 		).toHaveLength(5);
 	});
 
-	it("rejects a fresh start by an editor and rejects invalid months atomically", () => {
+	it("rejects a fresh start by an editor or viewer and rejects invalid months or modes atomically", () => {
 		const original = service.create(userId, { name: "Original" });
 		db.insert(schema.user)
-			.values({
-				id: "editor",
-				name: "Editor",
-				email: "editor@example.com",
-				emailVerified: false,
-				createdAt: new Date(),
-				updatedAt: new Date(),
-			})
+			.values([
+				{
+					id: "editor",
+					name: "Editor",
+					email: "editor@example.com",
+					emailVerified: false,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				},
+				{
+					id: "viewer",
+					name: "Viewer",
+					email: "viewer@example.com",
+					emailVerified: false,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				},
+			])
 			.run();
 		db.insert(schema.budgetMember)
-			.values({
-				id: "editor-membership",
-				budgetId: original.id,
-				userId: "editor",
-				role: "editor",
-			})
+			.values([
+				{
+					id: "editor-membership",
+					budgetId: original.id,
+					userId: "editor",
+					role: "editor",
+				},
+				{
+					id: "viewer-membership",
+					budgetId: original.id,
+					userId: "viewer",
+					role: "viewer",
+				},
+			])
 			.run();
 		expect(() =>
 			service.freshStart("editor", original.id, {
+				name: "Copy",
+				month: "2026-04",
+			}),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			service.freshStart("viewer", original.id, {
 				name: "Copy",
 				month: "2026-04",
 			}),
@@ -430,7 +454,1292 @@ describe("BudgetService", () => {
 				month: "2026-13",
 			}),
 		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.freshStart(userId, original.id, {
+				name: "Copy",
+				month: "2026-04",
+				mode: "hybrid" as never,
+			}),
+		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(db.select().from(schema.budget).all()).toEqual([original]);
+	});
+
+	it("zero_based → zero_based freshStart preserves timezone, payees, active scheduled transactions, import mappings, CC payment categories, and targets while leaving source untouched", () => {
+		const original = service.create(userId, {
+			name: "ZB Source",
+			currency: "EUR",
+			mode: "zero_based",
+			timezone: "Europe/Berlin",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "zb-checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+				},
+				{
+					id: "zb-card",
+					budgetId: original.id,
+					name: "Visa",
+					type: "credit_card",
+					onBudget: true,
+					sortOrder: 1,
+				},
+				{
+					id: "zb-tracking",
+					budgetId: original.id,
+					name: "Brokerage",
+					type: "tracking",
+					onBudget: false,
+					sortOrder: 2,
+				},
+				{
+					id: "zb-closed",
+					budgetId: original.id,
+					name: "Old Bank",
+					type: "checking",
+					onBudget: true,
+					closed: true,
+					sortOrder: 3,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "zb-bills",
+					budgetId: original.id,
+					name: "Bills",
+					kind: "expense",
+					sortOrder: 0,
+					isHidden: false,
+				},
+				{
+					id: "zb-cc-group",
+					budgetId: original.id,
+					name: "Credit Card Payments",
+					kind: "cc_payment",
+					sortOrder: 1,
+					isHidden: false,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "zb-rent",
+					groupId: "zb-bills",
+					name: "Rent",
+					sortOrder: 0,
+					isHidden: true,
+					notes: "Due on the 1st",
+				},
+				{
+					id: "zb-visa-pay",
+					groupId: "zb-cc-group",
+					name: "Visa",
+					sortOrder: 0,
+					linkedAccountId: "zb-card",
+				},
+			])
+			.run();
+		db.insert(schema.target)
+			.values({
+				id: "zb-rent-target",
+				categoryId: "zb-rent",
+				type: "monthly_funding",
+				amount: 180000,
+			})
+			.run();
+		db.insert(schema.payee)
+			.values([
+				{
+					id: "zb-landlord",
+					budgetId: original.id,
+					name: "Landlord",
+					autoCategoryId: "zb-rent",
+				},
+				{
+					id: "zb-coffee",
+					budgetId: original.id,
+					name: "Coffee Shop",
+					autoCategoryId: null,
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "zb-sched-active",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: "2026-12-01",
+					amount: -180000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Monthly rent",
+				},
+				{
+					id: "zb-sched-open-ended",
+					accountId: "zb-card",
+					frequency: "custom_days",
+					intervalDays: 14,
+					nextDate: "2026-04-15",
+					endDate: null,
+					amount: -2500,
+					payeeId: "zb-coffee",
+					categoryId: null,
+					memo: "Beans",
+				},
+				{
+					id: "zb-sched-ended",
+					accountId: "zb-checking",
+					frequency: "monthly",
+					nextDate: "2026-03-01",
+					endDate: "2026-03-31",
+					amount: -5000,
+					payeeId: "zb-landlord",
+					categoryId: "zb-rent",
+					memo: "Ended before start month",
+				},
+				{
+					id: "zb-sched-closed-acct",
+					accountId: "zb-closed",
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: null,
+					amount: -1000,
+					payeeId: null,
+					categoryId: "zb-rent",
+					memo: "On closed account",
+				},
+			])
+			.run();
+		db.insert(schema.importMapping)
+			.values({
+				id: "zb-mapping",
+				budgetId: original.id,
+				name: "Sparkasse CSV",
+				fileType: "csv",
+				columnMap: { date: "Buchungstag", amount: "Betrag", payee: "Name" },
+			})
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "zb-tx-1",
+					accountId: "zb-checking",
+					date: "2026-03-10",
+					amount: 300000,
+					cleared: true,
+				},
+				{
+					id: "zb-tx-2",
+					accountId: "zb-card",
+					date: "2026-03-12",
+					amount: -45000,
+					cleared: true,
+				},
+				{
+					id: "zb-tx-3",
+					accountId: "zb-tracking",
+					date: "2026-03-15",
+					amount: 900000,
+					cleared: true,
+				},
+			])
+			.run();
+
+		const copy = service.freshStart(userId, original.id, {
+			name: "ZB Fresh",
+			month: "2026-04",
+			mode: "zero_based",
+		});
+
+		expect(copy).toMatchObject({
+			name: "ZB Fresh",
+			currency: "EUR",
+			mode: "zero_based",
+			timezone: "Europe/Berlin",
+		});
+
+		const copiedGroups = new CategoryService(db).listGroupsWithCategories(
+			copy.id,
+		);
+		expect(copiedGroups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Bills", kind: "expense" },
+			{ name: "Credit Card Payments", kind: "cc_payment" },
+		]);
+		const rent = copiedGroups[0].categories[0];
+		const visaPay = copiedGroups[1].categories[0];
+		expect(rent).toMatchObject({
+			name: "Rent",
+			isHidden: true,
+			notes: "Due on the 1st",
+		});
+
+		const copiedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all();
+		const accountsByName = Object.fromEntries(
+			copiedAccounts.map((a) => [a.name, a]),
+		);
+		expect(Object.keys(accountsByName).sort()).toEqual([
+			"Brokerage",
+			"Checking",
+			"Visa",
+		]);
+		expect(visaPay.linkedAccountId).toBe(accountsByName.Visa.id);
+
+		const copiedPayees = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, copy.id))
+			.all();
+		const payeesByName = Object.fromEntries(
+			copiedPayees.map((p) => [p.name, p]),
+		);
+		expect(Object.keys(payeesByName).sort()).toEqual([
+			"Coffee Shop",
+			"Landlord",
+		]);
+		expect(payeesByName.Landlord.autoCategoryId).toBe(rent.id);
+		expect(payeesByName["Coffee Shop"].autoCategoryId).toBeNull();
+
+		const copiedSchedules = db
+			.select({ schedule: schema.scheduledTransaction })
+			.from(schema.scheduledTransaction)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all()
+			.map((row) => row.schedule);
+		expect(copiedSchedules).toHaveLength(2);
+		expect(copiedSchedules).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					accountId: accountsByName.Checking.id,
+					frequency: "monthly",
+					nextDate: "2026-05-01",
+					endDate: "2026-12-01",
+					amount: -180000,
+					payeeId: payeesByName.Landlord.id,
+					categoryId: rent.id,
+					memo: "Monthly rent",
+				}),
+				expect.objectContaining({
+					accountId: accountsByName.Visa.id,
+					frequency: "custom_days",
+					intervalDays: 14,
+					nextDate: "2026-04-15",
+					endDate: null,
+					amount: -2500,
+					payeeId: payeesByName["Coffee Shop"].id,
+					categoryId: null,
+					memo: "Beans",
+				}),
+			]),
+		);
+
+		const copiedMappings = db
+			.select()
+			.from(schema.importMapping)
+			.where(eq(schema.importMapping.budgetId, copy.id))
+			.all();
+		expect(copiedMappings).toHaveLength(1);
+		expect(copiedMappings[0]).toMatchObject({
+			name: "Sparkasse CSV",
+			fileType: "csv",
+			columnMap: { date: "Buchungstag", amount: "Betrag", payee: "Name" },
+		});
+		expect(copiedMappings[0].id).not.toBe("zb-mapping");
+
+		expect(
+			db
+				.select()
+				.from(schema.target)
+				.where(eq(schema.target.categoryId, rent.id))
+				.get(),
+		).toMatchObject({ type: "monthly_funding", amount: 180000 });
+
+		expect(
+			new BudgetGridService(db).getGridData(copy.id, "2026-04").readyToAssign,
+		).toBe(300000);
+
+		// Source budget remains completely untouched
+		expect(
+			db
+				.select()
+				.from(schema.payee)
+				.where(eq(schema.payee.budgetId, original.id))
+				.all(),
+		).toHaveLength(2);
+		expect(
+			db
+				.select()
+				.from(schema.importMapping)
+				.where(eq(schema.importMapping.budgetId, original.id))
+				.all(),
+		).toHaveLength(1);
+		expect(
+			db
+				.select({ id: schema.scheduledTransaction.id })
+				.from(schema.scheduledTransaction)
+				.innerJoin(
+					schema.financialAccount,
+					eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+				)
+				.where(eq(schema.financialAccount.budgetId, original.id))
+				.all(),
+		).toHaveLength(4);
+	});
+
+	it("forecast → forecast freshStart preserves income and expense groups, payees, schedules, import mappings, and creates no CC payment categories or targets", () => {
+		const original = service.create(userId, {
+			name: "Forecast Source",
+			currency: "GBP",
+			mode: "forecast",
+			timezone: "Europe/London",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "fc-checking",
+					budgetId: original.id,
+					name: "Current Account",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+				},
+				{
+					id: "fc-card",
+					budgetId: original.id,
+					name: "Amex",
+					type: "credit_card",
+					onBudget: true,
+					sortOrder: 1,
+				},
+				{
+					id: "fc-tracking",
+					budgetId: original.id,
+					name: "ISA",
+					type: "tracking",
+					onBudget: false,
+					sortOrder: 2,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "fc-inc-group",
+					budgetId: original.id,
+					name: "Income Streams",
+					kind: "income",
+					sortOrder: 0,
+					isHidden: false,
+				},
+				{
+					id: "fc-exp-group",
+					budgetId: original.id,
+					name: "Living",
+					kind: "expense",
+					sortOrder: 1,
+					isHidden: false,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "fc-salary",
+					groupId: "fc-inc-group",
+					name: "Salary",
+					sortOrder: 0,
+					notes: "Net pay",
+				},
+				{
+					id: "fc-groceries",
+					groupId: "fc-exp-group",
+					name: "Groceries",
+					sortOrder: 0,
+					isHidden: true,
+					notes: "Weekly shop",
+				},
+			])
+			.run();
+		db.insert(schema.payee)
+			.values([
+				{
+					id: "fc-employer",
+					budgetId: original.id,
+					name: "Acme Corp",
+					autoCategoryId: "fc-salary",
+				},
+				{
+					id: "fc-market",
+					budgetId: original.id,
+					name: "Tesco",
+					autoCategoryId: "fc-groceries",
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values({
+				id: "fc-sched-payday",
+				accountId: "fc-checking",
+				frequency: "monthly",
+				nextDate: "2026-05-01",
+				amount: 450000,
+				payeeId: "fc-employer",
+				categoryId: "fc-salary",
+				memo: "Payday",
+			})
+			.run();
+		db.insert(schema.importMapping)
+			.values({
+				id: "fc-mapping",
+				budgetId: original.id,
+				name: "Monzo CSV",
+				fileType: "csv",
+				columnMap: { date: "Date", amount: "Amount" },
+			})
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "fc-tx-1",
+					accountId: "fc-checking",
+					date: "2026-03-01",
+					amount: 120000,
+					cleared: true,
+				},
+				{
+					id: "fc-tx-2",
+					accountId: "fc-card",
+					date: "2026-03-05",
+					amount: -30000,
+					cleared: true,
+				},
+				{
+					id: "fc-tx-3",
+					accountId: "fc-tracking",
+					date: "2026-03-10",
+					amount: 500000,
+					cleared: true,
+				},
+			])
+			.run();
+
+		// Omit mode to confirm default preserves source mode ("forecast")
+		const copy = service.freshStart(userId, original.id, {
+			name: "Forecast Fresh",
+			month: "2026-04",
+		});
+
+		expect(copy).toMatchObject({
+			name: "Forecast Fresh",
+			currency: "GBP",
+			mode: "forecast",
+			timezone: "Europe/London",
+		});
+
+		const groups = new CategoryService(db).listGroupsWithCategories(copy.id);
+		expect(groups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Income Streams", kind: "income" },
+			{ name: "Living", kind: "expense" },
+		]);
+		const salary = groups[0].categories[0];
+		const groceries = groups[1].categories[0];
+		expect(salary).toMatchObject({
+			name: "Salary",
+			notes: "Net pay",
+			linkedAccountId: null,
+		});
+		expect(groceries).toMatchObject({
+			name: "Groceries",
+			isHidden: true,
+			notes: "Weekly shop",
+			linkedAccountId: null,
+		});
+
+		// No CC payment groups or targets
+		expect(groups.some((g) => g.kind === "cc_payment")).toBe(false);
+		expect(
+			groups
+				.flatMap((g) => g.categories)
+				.some((c) => c.linkedAccountId !== null),
+		).toBe(false);
+		expect(
+			db
+				.select({ target: schema.target })
+				.from(schema.target)
+				.innerJoin(
+					schema.category,
+					eq(schema.target.categoryId, schema.category.id),
+				)
+				.innerJoin(
+					schema.categoryGroup,
+					eq(schema.category.groupId, schema.categoryGroup.id),
+				)
+				.where(eq(schema.categoryGroup.budgetId, copy.id))
+				.all(),
+		).toHaveLength(0);
+
+		const copiedPayees = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, copy.id))
+			.all();
+		const payeesByName = Object.fromEntries(
+			copiedPayees.map((p) => [p.name, p]),
+		);
+		expect(payeesByName["Acme Corp"].autoCategoryId).toBe(salary.id);
+		expect(payeesByName.Tesco.autoCategoryId).toBe(groceries.id);
+
+		const copiedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all();
+		const accountsByName = Object.fromEntries(
+			copiedAccounts.map((a) => [a.name, a]),
+		);
+		const copiedSchedules = db
+			.select({ schedule: schema.scheduledTransaction })
+			.from(schema.scheduledTransaction)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all()
+			.map((row) => row.schedule);
+		expect(copiedSchedules).toHaveLength(1);
+		expect(copiedSchedules[0]).toMatchObject({
+			accountId: accountsByName["Current Account"].id,
+			payeeId: payeesByName["Acme Corp"].id,
+			categoryId: salary.id,
+			amount: 450000,
+			memo: "Payday",
+		});
+
+		const copiedMappings = db
+			.select()
+			.from(schema.importMapping)
+			.where(eq(schema.importMapping.budgetId, copy.id))
+			.all();
+		expect(copiedMappings).toHaveLength(1);
+		expect(copiedMappings[0].name).toBe("Monzo CSV");
+
+		// Source untouched
+		expect(service.getById(original.id)).toEqual(original);
+		expect(
+			db
+				.select()
+				.from(schema.transaction)
+				.where(eq(schema.transaction.entryKind, "normal"))
+				.all(),
+		).toHaveLength(3);
+	});
+
+	it("zero_based → forecast freshStart drops CC payment categories and targets, seeds default Income group, remaps payees/schedules, and invokes Forecast extension hooks atomically", () => {
+		const original = service.create(userId, {
+			name: "ZB To Forecast",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "America/Chicago",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "z2f-checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+				},
+				{
+					id: "z2f-card",
+					budgetId: original.id,
+					name: "Sapphire",
+					type: "credit_card",
+					onBudget: true,
+					sortOrder: 1,
+				},
+				{
+					id: "z2f-tracking",
+					budgetId: original.id,
+					name: "401k",
+					type: "tracking",
+					onBudget: false,
+					sortOrder: 2,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "z2f-bills",
+					budgetId: original.id,
+					name: "Bills",
+					kind: "expense",
+					sortOrder: 0,
+					isHidden: false,
+				},
+				{
+					id: "z2f-cc-group",
+					budgetId: original.id,
+					name: "Credit Card Payments",
+					kind: "cc_payment",
+					sortOrder: 1,
+					isHidden: false,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "z2f-internet",
+					groupId: "z2f-bills",
+					name: "Internet",
+					sortOrder: 0,
+					isHidden: true,
+					notes: "Fiber plan",
+				},
+				{
+					id: "z2f-cc-cat",
+					groupId: "z2f-cc-group",
+					name: "Sapphire",
+					sortOrder: 0,
+					linkedAccountId: "z2f-card",
+				},
+			])
+			.run();
+		db.insert(schema.target)
+			.values([
+				{
+					id: "z2f-target-internet",
+					categoryId: "z2f-internet",
+					type: "monthly_funding",
+					amount: 8000,
+				},
+				{
+					id: "z2f-target-cc",
+					categoryId: "z2f-cc-cat",
+					type: "debt_payoff",
+					amount: 50000,
+				},
+			])
+			.run();
+		db.insert(schema.payee)
+			.values([
+				{
+					id: "z2f-isp",
+					budgetId: original.id,
+					name: "Fiber ISP",
+					autoCategoryId: "z2f-internet",
+				},
+				{
+					id: "z2f-cc-payee",
+					budgetId: original.id,
+					name: "Chase Card Payment",
+					autoCategoryId: "z2f-cc-cat",
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "z2f-sched-isp",
+					accountId: "z2f-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-05",
+					amount: -8000,
+					payeeId: "z2f-isp",
+					categoryId: "z2f-internet",
+					memo: "Fiber",
+				},
+				{
+					id: "z2f-sched-cc",
+					accountId: "z2f-checking",
+					frequency: "monthly",
+					nextDate: "2026-05-15",
+					amount: -50000,
+					payeeId: "z2f-cc-payee",
+					categoryId: "z2f-cc-cat",
+					memo: "Card payment",
+				},
+			])
+			.run();
+		db.insert(schema.importMapping)
+			.values({
+				id: "z2f-mapping",
+				budgetId: original.id,
+				name: "Chase CSV",
+				fileType: "csv",
+				columnMap: { date: "Posting Date", amount: "Amount" },
+			})
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "z2f-tx-1",
+					accountId: "z2f-checking",
+					date: "2026-03-01",
+					amount: 200000,
+					cleared: true,
+				},
+				{
+					id: "z2f-tx-2",
+					accountId: "z2f-card",
+					date: "2026-03-02",
+					amount: -50000,
+					cleared: true,
+				},
+				{
+					id: "z2f-tx-3",
+					accountId: "z2f-tracking",
+					date: "2026-03-03",
+					amount: 1500000,
+					cleared: true,
+				},
+			])
+			.run();
+
+		const hookCategories: Array<{
+			sourceCategoryId: string;
+			categoryName: string;
+			groupName: string;
+			sourceMode: string;
+			targetMode: string;
+		}> = [];
+		let afterCloneSeen = false;
+
+		const copy = service.freshStart(
+			userId,
+			original.id,
+			{
+				name: "Converted Forecast",
+				month: "2026-04",
+				mode: "forecast",
+			},
+			{
+				onForecastExpenseCategory: (ctx) => {
+					hookCategories.push({
+						sourceCategoryId: ctx.sourceCategoryId,
+						categoryName: ctx.categoryName,
+						groupName: ctx.groupName,
+						sourceMode: ctx.sourceMode,
+						targetMode: ctx.targetMode,
+					});
+				},
+				afterClone: (ctx) => {
+					afterCloneSeen =
+						ctx.sourceBudgetId === original.id &&
+						ctx.targetBudgetId.length > 0 &&
+						ctx.sourceMode === "zero_based" &&
+						ctx.targetMode === "forecast" &&
+						ctx.categoryIds.has("z2f-internet") &&
+						!ctx.categoryIds.has("z2f-cc-cat");
+				},
+			},
+		);
+
+		expect(copy).toMatchObject({
+			name: "Converted Forecast",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "America/Chicago",
+		});
+
+		const groups = new CategoryService(db).listGroupsWithCategories(copy.id);
+		expect(
+			groups.map((g) => ({
+				name: g.name,
+				kind: g.kind,
+				categories: g.categories.map((c) => c.name),
+			})),
+		).toEqual([
+			{
+				name: "Income",
+				kind: "income",
+				categories: ["Paycheck", "Interest & Dividends", "Other Income"],
+			},
+			{
+				name: "Bills",
+				kind: "expense",
+				categories: ["Internet"],
+			},
+		]);
+
+		const internet = groups[1].categories[0];
+		expect(internet).toMatchObject({
+			name: "Internet",
+			isHidden: true,
+			notes: "Fiber plan",
+			linkedAccountId: null,
+		});
+
+		// Zero targets in Forecast Mode target budget
+		expect(
+			db
+				.select({ target: schema.target })
+				.from(schema.target)
+				.innerJoin(
+					schema.category,
+					eq(schema.target.categoryId, schema.category.id),
+				)
+				.innerJoin(
+					schema.categoryGroup,
+					eq(schema.category.groupId, schema.categoryGroup.id),
+				)
+				.where(eq(schema.categoryGroup.budgetId, copy.id))
+				.all(),
+		).toHaveLength(0);
+
+		// Payees remapped: preserved expense category kept, dropped CC category cleared to null
+		const copiedPayees = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, copy.id))
+			.all();
+		const payeesByName = Object.fromEntries(
+			copiedPayees.map((p) => [p.name, p]),
+		);
+		expect(payeesByName["Fiber ISP"].autoCategoryId).toBe(internet.id);
+		expect(payeesByName["Chase Card Payment"].autoCategoryId).toBeNull();
+
+		// Schedules remapped: dropped CC category cleared to null
+		const copiedSchedules = db
+			.select({ schedule: schema.scheduledTransaction })
+			.from(schema.scheduledTransaction)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all()
+			.map((r) => r.schedule);
+		expect(copiedSchedules).toHaveLength(2);
+		expect(copiedSchedules).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ memo: "Fiber", categoryId: internet.id }),
+				expect.objectContaining({ memo: "Card payment", categoryId: null }),
+			]),
+		);
+
+		// Open accounts including credit card & tracking cloned with opening balances
+		const copiedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all();
+		expect(copiedAccounts.map((a) => a.name).sort()).toEqual([
+			"401k",
+			"Checking",
+			"Sapphire",
+		]);
+
+		// Import mappings cloned
+		expect(
+			db
+				.select()
+				.from(schema.importMapping)
+				.where(eq(schema.importMapping.budgetId, copy.id))
+				.all(),
+		).toHaveLength(1);
+
+		// Extension hooks invoked for expense categories only
+		expect(hookCategories).toEqual([
+			{
+				sourceCategoryId: "z2f-internet",
+				categoryName: "Internet",
+				groupName: "Bills",
+				sourceMode: "zero_based",
+				targetMode: "forecast",
+			},
+		]);
+		expect(afterCloneSeen).toBe(true);
+
+		// Source budget untouched (still has 2 targets and cc_payment group)
+		expect(
+			db
+				.select({ target: schema.target })
+				.from(schema.target)
+				.innerJoin(
+					schema.category,
+					eq(schema.target.categoryId, schema.category.id),
+				)
+				.innerJoin(
+					schema.categoryGroup,
+					eq(schema.category.groupId, schema.categoryGroup.id),
+				)
+				.where(eq(schema.categoryGroup.budgetId, original.id))
+				.all(),
+		).toHaveLength(2);
+
+		// Failing extension hook rolls back the entire transaction atomically
+		expect(() =>
+			service.freshStart(
+				userId,
+				original.id,
+				{
+					name: "Should Roll Back",
+					month: "2026-04",
+					mode: "forecast",
+				},
+				{
+					afterClone: () => {
+						throw new Error("Hook failure");
+					},
+				},
+			),
+		).toThrow("Hook failure");
+		expect(
+			db
+				.select()
+				.from(schema.budget)
+				.where(eq(schema.budget.name, "Should Roll Back"))
+				.all(),
+		).toHaveLength(0);
+	});
+
+	it("forecast → zero_based freshStart drops income groups, auto-creates 1:1 linked CC payment categories for open credit cards, routes cash opening balances to Ready to Assign, and remaps payees/schedules", () => {
+		const original = service.create(userId, {
+			name: "Forecast To ZB",
+			currency: "CAD",
+			mode: "forecast",
+			timezone: "America/Toronto",
+		});
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "f2z-checking",
+					budgetId: original.id,
+					name: "Checking",
+					type: "checking",
+					onBudget: true,
+					sortOrder: 0,
+				},
+				{
+					id: "f2z-savings",
+					budgetId: original.id,
+					name: "Savings",
+					type: "savings",
+					onBudget: true,
+					sortOrder: 1,
+				},
+				{
+					id: "f2z-sapphire",
+					budgetId: original.id,
+					name: "Sapphire",
+					type: "credit_card",
+					onBudget: true,
+					sortOrder: 2,
+				},
+				{
+					id: "f2z-amex",
+					budgetId: original.id,
+					name: "Amex",
+					type: "credit_card",
+					onBudget: true,
+					sortOrder: 3,
+				},
+				{
+					id: "f2z-closed-card",
+					budgetId: original.id,
+					name: "Closed Card",
+					type: "credit_card",
+					onBudget: true,
+					closed: true,
+					sortOrder: 4,
+				},
+				{
+					id: "f2z-tracking",
+					budgetId: original.id,
+					name: "House",
+					type: "tracking",
+					onBudget: false,
+					sortOrder: 5,
+				},
+			])
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "f2z-income-group",
+					budgetId: original.id,
+					name: "Income",
+					kind: "income",
+					sortOrder: 0,
+				},
+				{
+					id: "f2z-expense-group",
+					budgetId: original.id,
+					name: "Everyday",
+					kind: "expense",
+					sortOrder: 1,
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "f2z-paycheck",
+					groupId: "f2z-income-group",
+					name: "Paycheck",
+					sortOrder: 0,
+				},
+				{
+					id: "f2z-groceries",
+					groupId: "f2z-expense-group",
+					name: "Groceries",
+					sortOrder: 0,
+					isHidden: true,
+					notes: "Organic",
+				},
+			])
+			.run();
+		db.insert(schema.payee)
+			.values([
+				{
+					id: "f2z-employer",
+					budgetId: original.id,
+					name: "Employer",
+					autoCategoryId: "f2z-paycheck",
+				},
+				{
+					id: "f2z-costco",
+					budgetId: original.id,
+					name: "Costco",
+					autoCategoryId: "f2z-groceries",
+				},
+			])
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "f2z-sched-pay",
+					accountId: "f2z-checking",
+					frequency: "biweekly",
+					nextDate: "2026-04-15",
+					amount: 250000,
+					payeeId: "f2z-employer",
+					categoryId: "f2z-paycheck",
+					memo: "Biweekly pay",
+				},
+				{
+					id: "f2z-sched-groc",
+					accountId: "f2z-sapphire",
+					frequency: "weekly",
+					nextDate: "2026-04-07",
+					amount: -15000,
+					payeeId: "f2z-costco",
+					categoryId: "f2z-groceries",
+					memo: "Weekly run",
+				},
+			])
+			.run();
+		db.insert(schema.importMapping)
+			.values({
+				id: "f2z-mapping",
+				budgetId: original.id,
+				name: "TD CSV",
+				fileType: "csv",
+				columnMap: { date: "Date", amount: "Amount" },
+			})
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "f2z-tx-checking",
+					accountId: "f2z-checking",
+					date: "2026-03-01",
+					amount: 400000,
+					cleared: true,
+				},
+				{
+					id: "f2z-tx-savings",
+					accountId: "f2z-savings",
+					date: "2026-03-01",
+					amount: 100000,
+					cleared: true,
+				},
+				{
+					id: "f2z-tx-sapphire",
+					accountId: "f2z-sapphire",
+					date: "2026-03-02",
+					amount: -75000,
+					cleared: true,
+				},
+				{
+					id: "f2z-tx-amex",
+					accountId: "f2z-amex",
+					date: "2026-03-03",
+					amount: -25000,
+					cleared: true,
+				},
+				{
+					id: "f2z-tx-house",
+					accountId: "f2z-tracking",
+					date: "2026-03-04",
+					amount: 30000000,
+					cleared: true,
+				},
+			])
+			.run();
+
+		const copy = service.freshStart(userId, original.id, {
+			name: "Converted ZB",
+			month: "2026-04",
+			mode: "zero_based",
+		});
+
+		expect(copy).toMatchObject({
+			name: "Converted ZB",
+			currency: "CAD",
+			mode: "zero_based",
+			timezone: "America/Toronto",
+		});
+
+		const copiedAccounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all();
+		const accountsByName = Object.fromEntries(
+			copiedAccounts.map((a) => [a.name, a]),
+		);
+		expect(Object.keys(accountsByName).sort()).toEqual([
+			"Amex",
+			"Checking",
+			"House",
+			"Sapphire",
+			"Savings",
+		]);
+
+		const groups = new CategoryService(db).listGroupsWithCategories(copy.id);
+		expect(groups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Everyday", kind: "expense" },
+			{ name: "Credit Card Payments", kind: "cc_payment" },
+		]);
+		expect(groups.some((g) => g.kind === "income")).toBe(false);
+
+		const groceries = groups[0].categories[0];
+		expect(groceries).toMatchObject({
+			name: "Groceries",
+			isHidden: true,
+			notes: "Organic",
+			linkedAccountId: null,
+		});
+
+		// 1:1 linked Credit Card Payment Categories for open credit cards only
+		expect(
+			groups[1].categories.map((c) => ({
+				name: c.name,
+				linkedAccountId: c.linkedAccountId,
+			})),
+		).toEqual([
+			{ name: "Sapphire", linkedAccountId: accountsByName.Sapphire.id },
+			{ name: "Amex", linkedAccountId: accountsByName.Amex.id },
+		]);
+
+		// Positive cash opening balances (Checking 400000 + Savings 100000) route to Ready to Assign
+		expect(
+			new BudgetGridService(db).getGridData(copy.id, "2026-04").readyToAssign,
+		).toBe(500000);
+
+		// Payees remapped (income category cleared, expense category preserved)
+		const copiedPayees = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, copy.id))
+			.all();
+		const payeesByName = Object.fromEntries(
+			copiedPayees.map((p) => [p.name, p]),
+		);
+		expect(payeesByName.Employer.autoCategoryId).toBeNull();
+		expect(payeesByName.Costco.autoCategoryId).toBe(groceries.id);
+
+		// Schedules remapped (income category cleared, expense category preserved)
+		const copiedSchedules = db
+			.select({ schedule: schema.scheduledTransaction })
+			.from(schema.scheduledTransaction)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, copy.id))
+			.all()
+			.map((r) => r.schedule);
+		expect(copiedSchedules).toHaveLength(2);
+		expect(copiedSchedules).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					memo: "Biweekly pay",
+					accountId: accountsByName.Checking.id,
+					payeeId: payeesByName.Employer.id,
+					categoryId: null,
+				}),
+				expect.objectContaining({
+					memo: "Weekly run",
+					accountId: accountsByName.Sapphire.id,
+					payeeId: payeesByName.Costco.id,
+					categoryId: groceries.id,
+				}),
+			]),
+		);
+
+		// Import mappings cloned
+		expect(
+			db
+				.select()
+				.from(schema.importMapping)
+				.where(eq(schema.importMapping.budgetId, copy.id))
+				.all(),
+		).toHaveLength(1);
+
+		// Source Forecast budget untouched
+		const sourceGroups = new CategoryService(db).listGroupsWithCategories(
+			original.id,
+		);
+		expect(sourceGroups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Income", kind: "income" },
+			{ name: "Everyday", kind: "expense" },
+		]);
+
+		// Forecast → Zero-Based with NO open credit cards creates no empty cc_payment group
+		const noCardForecast = service.create(userId, {
+			name: "Cash Only Forecast",
+			mode: "forecast",
+			template: "standard",
+		});
+		const cashOnlyCopy = service.freshStart(userId, noCardForecast.id, {
+			name: "Cash Only ZB",
+			month: "2026-04",
+			mode: "zero_based",
+		});
+		const cashOnlyGroups = new CategoryService(db).listGroupsWithCategories(
+			cashOnlyCopy.id,
+		);
+		expect(cashOnlyGroups.some((g) => g.kind === "cc_payment")).toBe(false);
+		expect(cashOnlyGroups.some((g) => g.kind === "income")).toBe(false);
+		expect(cashOnlyGroups.map((g) => g.name)).toEqual([
+			"Bills & Housing",
+			"Everyday Spending",
+			"Non-Monthly & Sinking Funds",
+		]);
 	});
 
 	it("persists mode and timezone on create and returns them in list and detail queries", () => {
