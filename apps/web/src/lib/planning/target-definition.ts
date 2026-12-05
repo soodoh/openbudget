@@ -33,7 +33,7 @@ export function targetDefinitionFromInput(
 				: input.rolloverBehavior,
 		// Card payoff Targets read the debt from the linked account each month.
 		amount: "amount" in input ? input.amount : 0,
-		dayOfWeek: null,
+		dayOfWeek: "dayOfWeek" in input ? input.dayOfWeek : null,
 		dayOfMonth: "dayOfMonth" in input ? (input.dayOfMonth ?? null) : null,
 		intervalCount: null,
 		intervalUnit: null,

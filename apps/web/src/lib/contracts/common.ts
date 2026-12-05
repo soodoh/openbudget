@@ -231,13 +231,13 @@ export const TARGET_CADENCE_LABELS: Record<TargetCadence, string> = {
 	yearly: "Yearly",
 	custom: "Custom",
 };
-export const MONTHLY_TARGET_ROLLOVER_BEHAVIORS = [
+export const CATEGORY_TARGET_ROLLOVER_BEHAVIORS = [
 	"set_aside",
 	"refill_up_to",
 	"have_balance",
 ] as const;
 export const TARGET_ROLLOVER_BEHAVIORS = [
-	...MONTHLY_TARGET_ROLLOVER_BEHAVIORS,
+	...CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	"cc_payoff_by_date",
 ] as const;
 export type TargetRolloverBehavior = (typeof TARGET_ROLLOVER_BEHAVIORS)[number];
@@ -259,6 +259,23 @@ export function isValidMonth(value: unknown): value is Month {
 		value.length === 7 &&
 		/^\d{4}-(0[1-9]|1[0-2])$/.test(value) &&
 		!value.startsWith("0000")
+	);
+}
+
+// Calendar numbering follows Date.getUTCDay(): Sunday is 0.
+export const DAY_OF_WEEK_LABELS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday",
+] as const;
+
+export function isValidDayOfWeek(value: number): boolean {
+	return (
+		Number.isInteger(value) && value >= 0 && value < DAY_OF_WEEK_LABELS.length
 	);
 }
 

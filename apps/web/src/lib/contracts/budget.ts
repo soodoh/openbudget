@@ -36,6 +36,7 @@ export interface TargetProgress {
 	funded: Minor;
 	/** Amount still needed for the Target alone. */
 	shortfall: Minor;
+	/** For Weekly Targets, the first unfunded occurrence in the viewed month. */
 	dueDate: Day | null;
 }
 

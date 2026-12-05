@@ -232,6 +232,12 @@ export function CategoryInspector({
 						target={category.plan.target}
 						progress={category.plan.targetProgress}
 						cardPayment={category.plan.cardPayment !== undefined}
+						funding={{
+							month,
+							assigned: category.assigned,
+							activity: category.activity,
+							available: category.available,
+						}}
 						readOnly={readOnly}
 						currency={currency}
 						onError={onError}

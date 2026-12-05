@@ -8,10 +8,12 @@ import type {
 import {
 	clampDayToMonth,
 	type Day,
+	isValidDayOfWeek,
 	type Minor,
 	type Month,
 	monthFromDay,
 } from "../contracts/common";
+import { weeklyTargetOccurrences } from "./weekly-target";
 
 function contributionProgress(
 	baseline: Minor,
@@ -79,23 +81,37 @@ export function computeTargetProgress({
 			? contributionProgress(target.monthlyContribution, assigned)
 			: contributionProgress(target.amount, available);
 	}
+	const contribution =
+		target.rolloverBehavior === "set_aside"
+			? assigned
+			: target.rolloverBehavior === "refill_up_to"
+				? available + Math.max(0, -activity)
+				: target.rolloverBehavior === "have_balance"
+					? available
+					: null;
+	if (contribution === null) return null;
+
+	if (target.cadence === "weekly") {
+		const { dayOfWeek, amount } = target;
+		if (dayOfWeek === null || !isValidDayOfWeek(dayOfWeek)) return null;
+		const occurrences = weeklyTargetOccurrences(month, dayOfWeek);
+		const baseline = occurrences.length * amount;
+		const covered =
+			amount > 0
+				? Math.floor(Math.max(0, contribution) / amount)
+				: occurrences.length;
+		return contributionProgress(
+			baseline,
+			contribution,
+			occurrences[covered] ?? null,
+		);
+	}
 	if (target.cadence !== "monthly") return null;
 	const dueDate =
 		target.dayOfMonth === null
 			? null
 			: clampDayToMonth(month, target.dayOfMonth);
-	switch (target.rolloverBehavior) {
-		case "set_aside":
-			return contributionProgress(target.amount, assigned, dueDate);
-		case "refill_up_to":
-			return contributionProgress(
-				target.amount,
-				available + Math.max(0, -activity),
-				dueDate,
-			);
-		case "have_balance":
-			return contributionProgress(target.amount, available, dueDate);
-	}
+	return contributionProgress(target.amount, contribution, dueDate);
 }
 
 export function computeCategoryPlan(params: {
