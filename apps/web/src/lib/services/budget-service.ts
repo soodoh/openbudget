@@ -10,9 +10,14 @@ import {
 	target,
 	transaction,
 } from "../../db/schema";
-import { BUDGET_TEMPLATES } from "../budget-templates";
+import { getBudgetTemplate } from "../budget-templates";
 import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
-import { isValidMonth } from "../contracts/common";
+import {
+	type BudgetMode,
+	isValidBudgetMode,
+	isValidMonth,
+	isValidTimezone,
+} from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 
@@ -30,12 +35,23 @@ export class BudgetServiceError extends Error {
 function insertBudget(
 	db: Pick<Db, "insert">,
 	userId: string,
-	name: string,
-	currency: string,
+	input: {
+		name: string;
+		currency: string;
+		mode: BudgetMode;
+		timezone: string;
+	},
 ) {
 	const created = db
 		.insert(budget)
-		.values({ id: generateId(), name, currency, createdBy: userId })
+		.values({
+			id: generateId(),
+			name: input.name,
+			currency: input.currency,
+			mode: input.mode,
+			timezone: input.timezone,
+			createdBy: userId,
+		})
 		.returning()
 		.get();
 	db.insert(budgetMember)
@@ -49,7 +65,13 @@ export class BudgetService {
 
 	create(
 		userId: string,
-		input: { name: string; currency?: string; template?: BudgetTemplateId },
+		input: {
+			name: string;
+			currency?: string;
+			template?: BudgetTemplateId;
+			mode?: BudgetMode;
+			timezone?: string;
+		},
 	): typeof budget.$inferSelect {
 		const currency = input.currency === undefined ? "USD" : input.currency;
 		if (!isSupportedCurrency(currency))
@@ -58,15 +80,29 @@ export class BudgetService {
 		if (template !== "blank" && template !== "standard") {
 			throw new BudgetServiceError("Unknown budget template", 400);
 		}
+		const mode = input.mode === undefined ? "zero_based" : input.mode;
+		if (!isValidBudgetMode(mode)) {
+			throw new BudgetServiceError("Invalid budget mode", 400);
+		}
+		const timezone = input.timezone === undefined ? "UTC" : input.timezone;
+		if (!isValidTimezone(timezone)) {
+			throw new BudgetServiceError("Invalid timezone", 400);
+		}
 		return this.db.transaction((tx) => {
-			const created = insertBudget(tx, userId, input.name, currency);
-			BUDGET_TEMPLATES[template].forEach((group, sortOrder) => {
+			const created = insertBudget(tx, userId, {
+				name: input.name,
+				currency,
+				mode,
+				timezone,
+			});
+			getBudgetTemplate(mode, template).forEach((group, sortOrder) => {
 				const groupId = generateId();
 				tx.insert(categoryGroup)
 					.values({
 						id: groupId,
 						budgetId: created.id,
 						name: group.name,
+						kind: group.kind,
 						sortOrder,
 					})
 					.run();
@@ -95,6 +131,8 @@ export class BudgetService {
 				id: budget.id,
 				name: budget.name,
 				currency: budget.currency,
+				mode: budget.mode,
+				timezone: budget.timezone,
 				createdBy: budget.createdBy,
 				createdAt: budget.createdAt,
 				updatedAt: budget.updatedAt,
@@ -139,7 +177,11 @@ export class BudgetService {
 			throw new BudgetServiceError("Invalid start month", 400);
 		return this.db.transaction((tx) => {
 			const source = tx
-				.select({ currency: budget.currency })
+				.select({
+					currency: budget.currency,
+					mode: budget.mode,
+					timezone: budget.timezone,
+				})
 				.from(budget)
 				.innerJoin(
 					budgetMember,
@@ -153,7 +195,12 @@ export class BudgetService {
 				.get();
 			if (!source) throw new BudgetServiceError("Forbidden", 403);
 
-			const created = insertBudget(tx, userId, name, source.currency);
+			const created = insertBudget(tx, userId, {
+				name,
+				currency: source.currency,
+				mode: source.mode,
+				timezone: source.timezone,
+			});
 			const accountIds = new Map<string, string>();
 			const accounts = tx
 				.select({
@@ -211,6 +258,7 @@ export class BudgetService {
 						id,
 						budgetId: created.id,
 						name: group.name,
+						kind: group.kind,
 						sortOrder: group.sortOrder,
 						isHidden: group.isHidden,
 					})

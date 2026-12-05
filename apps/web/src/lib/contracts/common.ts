@@ -2,6 +2,14 @@ export type Minor = number;
 export type Month = string;
 export type Day = string;
 export type BudgetRole = "owner" | "editor" | "viewer";
+export const BUDGET_MODES = ["zero_based", "forecast"] as const;
+export type BudgetMode = (typeof BUDGET_MODES)[number];
+export const CATEGORY_GROUP_KINDS = [
+	"expense",
+	"income",
+	"cc_payment",
+] as const;
+export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
 export type AccountType =
 	| "checking"
 	| "savings"
@@ -58,6 +66,57 @@ export function isValidDay(value: unknown): value is Day {
 
 export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+const SUPPORTED_TIMEZONES: ReadonlySet<string> | null =
+	typeof Intl.supportedValuesOf === "function"
+		? new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])
+		: null;
+
+export function isValidBudgetMode(value: unknown): value is BudgetMode {
+	return (
+		typeof value === "string" &&
+		(BUDGET_MODES as readonly string[]).includes(value)
+	);
+}
+
+export function isValidCategoryGroupKind(
+	value: unknown,
+): value is CategoryGroupKind {
+	return (
+		typeof value === "string" &&
+		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
+	);
+}
+
+export function isValidTimezone(value: unknown): value is string {
+	if (
+		typeof value !== "string" ||
+		value.length === 0 ||
+		value.trim() !== value
+	) {
+		return false;
+	}
+	if (value === "UTC") return true;
+	if (!value.includes("/")) return false;
+	if (SUPPORTED_TIMEZONES?.has(value)) return true;
+	try {
+		return (
+			new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions()
+				.timeZone === value
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function detectBrowserTimezone(): string {
+	try {
+		const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return isValidTimezone(detected) ? detected : "UTC";
+	} catch {
+		return "UTC";
+	}
 }
 
 export function addMonths(month: Month, delta: number): Month {

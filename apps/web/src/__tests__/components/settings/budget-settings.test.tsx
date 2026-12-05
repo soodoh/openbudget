@@ -21,6 +21,8 @@ const original: BudgetSummary = {
 	id: "original",
 	name: "Household",
 	currency: "USD",
+	mode: "zero_based",
+	timezone: "UTC",
 	role: "owner",
 };
 const owner: BudgetMemberDto = {
@@ -99,6 +101,8 @@ it("requests a fresh copy without changing the original and opens the new budget
 		id: "fresh",
 		name: "A Fresh Budget",
 		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
 		role: "owner",
 	};
 	const budgets = [original];

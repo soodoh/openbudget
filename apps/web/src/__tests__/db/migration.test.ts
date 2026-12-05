@@ -18,17 +18,19 @@ const migrationsFolder = fileURLToPath(
 	new URL("../../../drizzle", import.meta.url),
 );
 
-function migrate0000(sqlite: Database) {
+function migrateThrough(sqlite: Database, maxIdx: number) {
 	const folder = mkdtempSync(join(tmpdir(), "openbudget-migration-"));
-	const initialEntry = journal.entries[0];
+	const entries = journal.entries.filter((entry) => entry.idx <= maxIdx);
 	try {
 		mkdirSync(join(folder, "meta"));
 		writeFileSync(
 			join(folder, "meta", "_journal.json"),
-			JSON.stringify({ ...journal, entries: [initialEntry] }),
+			JSON.stringify({ ...journal, entries }),
 		);
-		const filename = `${initialEntry.tag}.sql`;
-		copyFileSync(join(migrationsFolder, filename), join(folder, filename));
+		for (const entry of entries) {
+			const filename = `${entry.tag}.sql`;
+			copyFileSync(join(migrationsFolder, filename), join(folder, filename));
+		}
 		migrate(drizzle(sqlite), { migrationsFolder: folder });
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
@@ -185,7 +187,7 @@ describe("0001_budget_parity migration", () => {
 		const sqlite = new Database(":memory:");
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
-		migrate0000(sqlite);
+		migrateThrough(sqlite, 0);
 		seedBudget(sqlite);
 		migrate(drizzle(sqlite), { migrationsFolder });
 		expectBudgetAndDefaults(sqlite);
@@ -198,7 +200,7 @@ describe("0001_budget_parity migration", () => {
 		const sqlite = new Database(":memory:");
 		onTestFinished(() => sqlite.close());
 		sqlite.run("PRAGMA foreign_keys = ON");
-		migrate0000(sqlite);
+		migrateThrough(sqlite, 0);
 		seedBudget(sqlite);
 		sqlite.run(
 			"INSERT INTO target (id, category_id, type, amount) VALUES ('goal2', 'rent', 'balance', 700)",
@@ -218,5 +220,93 @@ describe("0001_budget_parity migration", () => {
 		expect(
 			sqlite.query("SELECT created_at FROM __drizzle_migrations").all(),
 		).toEqual([{ created_at: journal.entries[0].when }]);
+	});
+});
+
+describe("0002 dual-mode foundation migration", () => {
+	it("upgrades a v0.2.0 database with zero data loss and backfills defaults and cc_payment groups", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrateThrough(sqlite, 1);
+		seedBudget(sqlite);
+		sqlite.run(`
+			INSERT INTO category_group (id, budget_id, name, sort_order) VALUES
+				('g_cc_named', 'b1', 'Credit Card Payments', 1),
+				('g_cc_linked', 'b1', 'Cards', 2);
+			INSERT INTO category (id, group_id, name, linked_account_id) VALUES
+				('cat_card', 'g_cc_linked', 'Credit', 'credit');
+		`);
+
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expectBudgetAndDefaults(sqlite);
+		expect(
+			sqlite
+				.query("SELECT id, mode, timezone FROM budget WHERE id = 'b1'")
+				.get(),
+		).toEqual({
+			id: "b1",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+		expect(
+			sqlite.query("SELECT id, kind FROM category_group ORDER BY id").all(),
+		).toEqual([
+			{ id: "g1", kind: "expense" },
+			{ id: "g_cc_linked", kind: "cc_payment" },
+			{ id: "g_cc_named", kind: "cc_payment" },
+		]);
+		expect(
+			sqlite
+				.query(
+					"SELECT id, linked_account_id FROM category WHERE id = 'cat_card'",
+				)
+				.get(),
+		).toEqual({ id: "cat_card", linked_account_id: "credit" });
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+	});
+
+	it("enforces defaults and NOT NULL constraints on mode, timezone, and kind", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		migrate(drizzle(sqlite), { migrationsFolder });
+		seedBudget(sqlite);
+
+		sqlite.run(`
+			INSERT INTO budget (id, name, created_by, mode, timezone)
+				VALUES ('b2', 'Forecast Budget', 'u1', 'forecast', 'America/New_York');
+			INSERT INTO category_group (id, budget_id, name, kind)
+				VALUES ('g_inc', 'b2', 'Income', 'income');
+		`);
+
+		expect(
+			sqlite.query("SELECT id, mode, timezone FROM budget ORDER BY id").all(),
+		).toEqual([
+			{ id: "b1", mode: "zero_based", timezone: "UTC" },
+			{ id: "b2", mode: "forecast", timezone: "America/New_York" },
+		]);
+		expect(
+			sqlite.query("SELECT id, kind FROM category_group ORDER BY id").all(),
+		).toEqual([
+			{ id: "g1", kind: "expense" },
+			{ id: "g_inc", kind: "income" },
+		]);
+
+		expect(() =>
+			sqlite.run("UPDATE budget SET mode = NULL WHERE id = 'b1'"),
+		).toThrow("NOT NULL constraint failed: budget.mode");
+		expect(() =>
+			sqlite.run("UPDATE budget SET timezone = NULL WHERE id = 'b1'"),
+		).toThrow("NOT NULL constraint failed: budget.timezone");
+		expect(() =>
+			sqlite.run("UPDATE category_group SET kind = NULL WHERE id = 'g1'"),
+		).toThrow("NOT NULL constraint failed: category_group.kind");
+		expect(sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
 });
