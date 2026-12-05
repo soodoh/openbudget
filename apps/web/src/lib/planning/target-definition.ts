@@ -32,7 +32,7 @@ export function targetDefinitionFromInput(
 				? legacyTargetBehaviors[input.type]
 				: input.rolloverBehavior,
 		amount: input.amount,
-		dayOfWeek: null,
+		dayOfWeek: "dayOfWeek" in input ? input.dayOfWeek : null,
 		dayOfMonth: "dayOfMonth" in input ? (input.dayOfMonth ?? null) : null,
 		intervalCount: null,
 		intervalUnit: null,

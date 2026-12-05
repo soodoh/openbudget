@@ -751,6 +751,115 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 	});
 
+	it("previews Weekly edits and recalculates the saved Target as the viewed month changes", async () => {
+		const server = await renderBudget();
+		server.months.set("2026-02", new Map([["groceries", 2000]]));
+		server.months.set("2026-03", new Map([["groceries", 2000]]));
+		const groceries = grid().getByRole("button", {
+			name: "Groceries",
+			exact: true,
+		});
+		const cadence = inspector().getByRole("combobox", {
+			name: "Target cadence",
+		});
+		const behavior = inspector().getByRole("combobox", {
+			name: "Rollover behavior",
+		});
+		const weekday = inspector().getByRole("combobox", {
+			name: "Weekly due day",
+		});
+		const amount = inspector().getByLabelText("Target amount (USD)");
+		const preview = inspector().getByRole("status", {
+			name: "Weekly funding preview",
+		});
+
+		async function goToMarch() {
+			await button(formatMonth(month)).click();
+			await page.getByLabelText("Month and year").fill("2026-03");
+			await button("Go to month").click();
+		}
+
+		await goToMarch();
+		await groceries.click();
+		await cadence.selectOptions("weekly");
+		await weekday.selectOptions("3");
+		await amount.fill("4");
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $16.00 this month", { exact: true }),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$0.00 still needed", { exact: true }))
+			.toBeVisible();
+		await amount.fill("25");
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $100.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await weekday.selectOptions("1");
+		await behavior.selectOptions("refill_up_to");
+		await expect
+			.element(
+				preview.getByText("5 occurrences · $125.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$105.00 still needed", { exact: true }))
+			.toBeVisible();
+		await button("Create Target").click();
+		await expect
+			.element(
+				grid().getByRole("button", {
+					name: /Move money for Groceries.*underfunded/,
+				}),
+			)
+			.toBeVisible();
+
+		await server.reload();
+		await goToMarch();
+		await groceries.click();
+		await expect.element(cadence).toHaveDisplayValue("Weekly");
+		await expect.element(weekday).toHaveDisplayValue("Monday");
+		await expect.element(behavior).toHaveDisplayValue("Refill Up to");
+		await expect.element(amount).toHaveValue("25.00");
+		await button("Previous month").click();
+		await expect
+			.element(
+				preview.getByText("4 occurrences · $100.00 this month", {
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("$80.00 still needed", { exact: true }))
+			.toBeVisible();
+
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await goToMarch();
+		await groceries.click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(drawer.getByText("Weekly · Refill Up to"))
+			.toBeVisible();
+		await expect.element(drawer.getByText("Monday")).toBeVisible();
+		await expect
+			.element(drawer.getByText("$105.00 still needed"))
+			.toBeVisible();
+		await expect
+			.element(drawer.getByRole("combobox", { name: "Weekly due day" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Delete Target" }))
+			.not.toBeInTheDocument();
+	});
+
 	it("lets a Viewer read a legacy Target in the mobile Inspector without editing or deleting it", async () => {
 		await page.viewport(390, 844);
 		const legacy = toTargetSpec(
