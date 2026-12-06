@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4cd3b03f-58c4-4633-95db-cd9e334bd014",
+  "id": "1c30b085-cf25-44d0-81fe-6c20053e370c",
   "prevId": "9739b264-bb50-4fe6-a049-a5faf826ce04",
   "tables": {
     "account": {
@@ -870,6 +870,22 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
         }
       },
       "indexes": {
@@ -904,8 +920,8 @@
     "focused_view_category": {
       "name": "focused_view_category",
       "columns": {
-        "view_id": {
-          "name": "view_id",
+        "focused_view_id": {
+          "name": "focused_view_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -929,12 +945,12 @@
         }
       },
       "foreignKeys": {
-        "focused_view_category_view_id_focused_view_id_fk": {
-          "name": "focused_view_category_view_id_focused_view_id_fk",
+        "focused_view_category_focused_view_id_focused_view_id_fk": {
+          "name": "focused_view_category_focused_view_id_focused_view_id_fk",
           "tableFrom": "focused_view_category",
           "tableTo": "focused_view",
           "columnsFrom": [
-            "view_id"
+            "focused_view_id"
           ],
           "columnsTo": [
             "id"
@@ -957,12 +973,12 @@
         }
       },
       "compositePrimaryKeys": {
-        "focused_view_category_view_id_category_id_pk": {
+        "focused_view_category_focused_view_id_category_id_pk": {
           "columns": [
-            "view_id",
+            "focused_view_id",
             "category_id"
           ],
-          "name": "focused_view_category_view_id_category_id_pk"
+          "name": "focused_view_category_focused_view_id_category_id_pk"
         }
       },
       "uniqueConstraints": {},

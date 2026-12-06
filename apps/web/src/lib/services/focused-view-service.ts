@@ -25,7 +25,7 @@ function listViews(db: DbExecutor, budgetId: string): SavedFocusedView[] {
 		.from(focusedView)
 		.leftJoin(
 			focusedViewCategory,
-			eq(focusedViewCategory.viewId, focusedView.id),
+			eq(focusedViewCategory.focusedViewId, focusedView.id),
 		)
 		.where(eq(focusedView.budgetId, budgetId))
 		.orderBy(
@@ -46,10 +46,14 @@ function listViews(db: DbExecutor, budgetId: string): SavedFocusedView[] {
 	return [...views.values()];
 }
 
-function addCategories(db: DbExecutor, viewId: string, categoryIds: string[]) {
+function addCategories(
+	db: DbExecutor,
+	focusedViewId: string,
+	categoryIds: string[],
+) {
 	if (categoryIds.length > 0) {
 		db.insert(focusedViewCategory)
-			.values(categoryIds.map((categoryId) => ({ viewId, categoryId })))
+			.values(categoryIds.map((categoryId) => ({ focusedViewId, categoryId })))
 			.run();
 	}
 }
@@ -71,17 +75,27 @@ function viewInBudget(budgetId: string, viewId: string) {
 	return and(eq(focusedView.budgetId, budgetId), eq(focusedView.id, viewId));
 }
 
+function validatedCategoryIds(
+	db: DbExecutor,
+	budgetId: string,
+	categoryIds: string[],
+) {
+	const unique = [...new Set(categoryIds)];
+	requireCategories(db, budgetId, unique);
+	return unique;
+}
+
 export function cloneFocusedViews(
 	tx: DbExecutor,
 	sourceBudgetId: string,
 	targetBudgetId: string,
-	categoryIds: ReadonlyMap<string, string>,
+	sourceToTargetCategoryIds: ReadonlyMap<string, string>,
 ): void {
 	for (const [sortOrder, view] of listViews(tx, sourceBudgetId).entries()) {
 		insertView(tx, targetBudgetId, sortOrder, {
 			name: view.name,
 			categoryIds: view.categoryIds.flatMap((id) => {
-				const mapped = categoryIds.get(id);
+				const mapped = sourceToTargetCategoryIds.get(id);
 				return mapped === undefined ? [] : [mapped];
 			}),
 		});
@@ -103,8 +117,7 @@ export class FocusedViewService {
 		requireWriteRole(role);
 		return this.db.transaction((tx) => {
 			requireBudget(tx, budgetId);
-			const categoryIds = [...new Set(input.categoryIds)];
-			requireCategories(tx, budgetId, categoryIds);
+			const categoryIds = validatedCategoryIds(tx, budgetId, input.categoryIds);
 			const last = tx
 				.select({ sortOrder: focusedView.sortOrder })
 				.from(focusedView)
@@ -126,8 +139,7 @@ export class FocusedViewService {
 	): void {
 		requireWriteRole(role);
 		this.db.transaction((tx) => {
-			const categoryIds = [...new Set(input.categoryIds)];
-			requireCategories(tx, budgetId, categoryIds);
+			const categoryIds = validatedCategoryIds(tx, budgetId, input.categoryIds);
 			const result = tx
 				.update(focusedView)
 				.set({ name: input.name })
@@ -136,7 +148,7 @@ export class FocusedViewService {
 				.get();
 			if (!result) throw new ServiceError(404, "Focused View not found");
 			tx.delete(focusedViewCategory)
-				.where(eq(focusedViewCategory.viewId, viewId))
+				.where(eq(focusedViewCategory.focusedViewId, viewId))
 				.run();
 			addCategories(tx, viewId, categoryIds);
 		});

@@ -23,11 +23,11 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
-A built-in or budget-scoped saved subset of **Categories** that filters the budget grid and scopes Inspector totals and Auto-Assign to visible rows.
+A built-in or budget-scoped saved subset of **Categories** that filters the budget grid and scopes Inspector totals and Auto-Assign to visible rows. Saved Focused Views are shared by all members of the **Budget**.
 _Avoid_: Saved filter, category view
 
 **Hide Amounts**:

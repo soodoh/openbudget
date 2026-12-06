@@ -23,6 +23,7 @@ import {
 	type AutoAssignStrategy,
 	upsertTargetInput,
 } from "@/lib/contracts/planning";
+import { queryKeys } from "@/lib/contracts/query-keys";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
 import { resolveDatedTargetCycle } from "@/lib/planning/dated-target-cycle";
 import {
@@ -100,14 +101,13 @@ async function renderBudget(
 	> = {},
 	{
 		focusedViews = [],
-		inflows = 10000,
-		rentTarget = null,
+		underfundedCase,
 	}: {
 		focusedViews?: SavedFocusedView[];
-		inflows?: number;
-		rentTarget?: TargetSpec | null;
+		underfundedCase?: { inflows: number; rentTarget: TargetSpec };
 	} = {},
 ) {
+	const inflows = underfundedCase?.inflows ?? 10000;
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
 		activity: -2000,
@@ -117,7 +117,7 @@ async function renderBudget(
 		activity: -2500,
 		creditOverspent: 2500,
 	});
-	rent.plan.target = rentTarget;
+	rent.plan.target = underfundedCase?.rentTarget ?? null;
 	let savedViews = focusedViews;
 	const utilities = fixtureCategory("utilities", "Utilities");
 	utilities.plan.scheduledOutflow = 4000;
@@ -344,6 +344,7 @@ async function renderBudget(
 				month: string;
 				strategy: AutoAssignStrategy;
 				categoryIds?: string[];
+				limitToReadyToAssign?: boolean;
 			};
 			if (input.strategy === "reduce_overfunding") {
 				const hasExcess =
@@ -368,8 +369,7 @@ async function renderBudget(
 				});
 			}
 			const grid = snapshot(input.month);
-			let remaining = (body as { limitToReadyToAssign?: boolean })
-				.limitToReadyToAssign
+			let remaining = input.limitToReadyToAssign
 				? Math.max(0, grid.readyToAssign)
 				: Infinity;
 			const items = grid.groups
@@ -381,7 +381,7 @@ async function renderBudget(
 				)
 				.flatMap((cat) => {
 					const change =
-						input.strategy === "underfunded" && rentTarget
+						input.strategy === "underfunded" && underfundedCase
 							? Math.min(cat.plan.needed, remaining)
 							: cat.plan.cardPayment && input.strategy === "underfunded"
 								? cat.plan.needed
@@ -503,13 +503,19 @@ async function renderBudget(
 			</QueryClientProvider>,
 		);
 		await expect.element(grid()).toBeVisible();
-		return screen;
+		return { screen, client };
 	}
-	let screen = await mountBudget();
+	let mounted = await mountBudget();
 	return Object.assign(server, {
 		async reload(readOnly = false, mode?: BudgetMode) {
-			await screen.unmount();
-			screen = await mountBudget(readOnly, mode);
+			await mounted.screen.unmount();
+			mounted = await mountBudget(readOnly, mode);
+		},
+		async refreshFocusedViews(views: SavedFocusedView[]) {
+			savedViews = views;
+			await mounted.client.refetchQueries({
+				queryKey: queryKeys.focusedViews("budget"),
+			});
 		},
 	});
 }
@@ -1962,7 +1968,7 @@ describe("BudgetView", () => {
 		await expect.element(selectRow("Groceries")).not.toBeChecked();
 	});
 
-	it("scopes Inspector totals and Underfunded preview/apply to the saved Focused View or its checked rows", async () => {
+	function renderWeeklyView() {
 		const target = toTargetSpec(
 			targetDefinitionFromInput({
 				cadence: "monthly",
@@ -1975,21 +1981,27 @@ describe("BudgetView", () => {
 			activity: -1000,
 		});
 		fuel.plan.target = { ...target, amount: 13000 };
-		const server = await renderBudget(
+		return renderBudget(
 			"USD",
 			target,
 			[],
 			[fuel],
 			{},
 			{
-				inflows: 23000,
-				rentTarget: { ...target, amount: 10000 },
+				underfundedCase: {
+					inflows: 23000,
+					rentTarget: { ...target, amount: 10000 },
+				},
 				focusedViews: [
 					{ id: "weekly", name: "Weekly", categoryIds: ["groceries", "fuel"] },
 					{ id: "empty", name: "Empty view", categoryIds: [] },
 				],
 			},
 		);
+	}
+
+	it("funds only Categories in the saved Focused View when no rows are checked", async () => {
+		const server = await renderWeeklyView();
 		await focusedView("Weekly").click();
 		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
 		await expect
@@ -2015,8 +2027,20 @@ describe("BudgetView", () => {
 			categoryIds: ["groceries", "fuel"],
 			limitToReadyToAssign: true,
 		});
-		await button("Cancel").click();
+		await button("Apply Auto-Assign").click();
+		await expect.element(preview).not.toBeInTheDocument();
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/apply")?.body,
+		).toEqual({
+			month,
+			changes: [{ categoryId: "groceries", before: 10000, after: 20000 }],
+		});
+	});
 
+	it("funds only checked Fuel and returns to the saved scope when unchecked", async () => {
+		const server = await renderWeeklyView();
+		await focusedView("Weekly").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
 		await selectRow("Fuel").click();
 		await expect.element(inspector()).toMatchTextContent(/Assigned\s*\$30\.00/);
 		await expect
@@ -2062,6 +2086,21 @@ describe("BudgetView", () => {
 		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
 	});
 
+	it("returns to All when a refreshed list no longer contains the selected Focused View", async () => {
+		const server = await renderWeeklyView();
+		await focusedView("Weekly").click();
+		await selectRow("Fuel").click();
+		await server.refreshFocusedViews([
+			{ id: "empty", name: "Empty view", categoryIds: [] },
+		]);
+		await expect.element(focusedView("Weekly")).not.toBeInTheDocument();
+		await expect
+			.element(focusedView("All"))
+			.toHaveAttribute("aria-pressed", "true");
+		await expect.element(selectRow("Rent")).toBeVisible();
+		await expect.element(selectRow("Fuel")).not.toBeChecked();
+	});
+
 	it("creates, edits, reorders, and deletes saved Focused Views from the pill bar", async () => {
 		const server = await renderBudget(
 			"USD",
@@ -2079,19 +2118,19 @@ describe("BudgetView", () => {
 		const editor = page.getByRole("dialog");
 		await editor.getByRole("textbox", { name: "View name" }).fill("Weekly");
 		await editor.getByRole("checkbox", { name: "Groceries" }).click();
-		await button("Save View").click();
+		await button("Save Focused View").click();
 		await expect.element(editor).not.toBeInTheDocument();
 		await focusedView("Weekly").click();
 		await expect.element(selectRow("Groceries")).toBeVisible();
 		await expect.element(selectRow("Utilities")).not.toBeInTheDocument();
 
-		await button("Manage Views").click();
+		await button("Manage Focused Views").click();
 		await editor.getByRole("button", { name: "Edit Weekly" }).click();
 		await editor
 			.getByRole("textbox", { name: "View name" })
 			.fill("Essentials only");
 		await editor.getByRole("checkbox", { name: "Utilities" }).click();
-		await button("Save View").click();
+		await button("Save Focused View").click();
 		await editor
 			.getByRole("button", { name: "Move Essentials only up" })
 			.click();
@@ -2105,13 +2144,15 @@ describe("BudgetView", () => {
 		await focusedView("Essentials only").click();
 		await expect.element(selectRow("Utilities")).toBeVisible();
 		await expect.element(button("New View")).not.toBeInTheDocument();
-		await expect.element(button("Manage Views")).not.toBeInTheDocument();
+		await expect
+			.element(button("Manage Focused Views"))
+			.not.toBeInTheDocument();
 
 		await server.reload();
-		await button("Manage Views").click();
+		await button("Manage Focused Views").click();
 		await editor.getByRole("button", { name: "Edit Essentials only" }).click();
-		await button("Delete View").click();
 		await button("Delete Focused View").click();
+		await button("Confirm Delete").click();
 		await expect
 			.element(editor.getByRole("button", { name: "Edit Essentials only" }))
 			.not.toBeInTheDocument();

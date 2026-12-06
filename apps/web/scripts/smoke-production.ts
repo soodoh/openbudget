@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import type { SavedFocusedView } from "../src/lib/contracts/focused-views";
 import type {
 	AccountSummary,
 	TransactionDto,
@@ -461,6 +462,18 @@ async function checkStandardBudget(
 	assert.equal(member.email, viewerEmail);
 	assert.equal(member.role, "viewer");
 	assert.deepEqual(await viewer<GridData>(gridPath), await getGrid());
+
+	const viewsPath = `${path}/focused-views`;
+	const weekly = { name: "Weekly", categoryIds: [groceries.id] };
+	const empty = { name: "Empty view", categoryIds: [] };
+	const first = await owner<SavedFocusedView>(viewsPath, "POST", weekly, 201);
+	const second = await owner<SavedFocusedView>(viewsPath, "POST", empty, 201);
+	await owner(viewsPath, "PUT", { viewIds: [second.id, first.id] });
+	await viewer(`${viewsPath}/${first.id}`, "DELETE", undefined, 403);
+	assert.deepEqual(await viewer(viewsPath), [
+		{ id: second.id, ...empty },
+		{ id: first.id, ...weekly },
+	]);
 	const originalAccounts = await owner<AccountSummary[]>(accountsPath);
 	assert.deepEqual(
 		await viewer<AccountSummary[]>(accountsPath),
@@ -772,7 +785,7 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Focused Views, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();

@@ -174,6 +174,13 @@ export const focusedView = sqliteTable(
 			.references(() => budget.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
 		sortOrder: integer("sort_order").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
 	},
 	(table) => [
 		index("focused_view_budget_order_idx").on(table.budgetId, table.sortOrder),
@@ -183,7 +190,7 @@ export const focusedView = sqliteTable(
 export const focusedViewCategory = sqliteTable(
 	"focused_view_category",
 	{
-		viewId: text("view_id")
+		focusedViewId: text("focused_view_id")
 			.notNull()
 			.references(() => focusedView.id, { onDelete: "cascade" }),
 		categoryId: text("category_id")
@@ -191,7 +198,7 @@ export const focusedViewCategory = sqliteTable(
 			.references(() => category.id, { onDelete: "cascade" }),
 	},
 	(table) => [
-		primaryKey({ columns: [table.viewId, table.categoryId] }),
+		primaryKey({ columns: [table.focusedViewId, table.categoryId] }),
 		index("focused_view_category_category_idx").on(table.categoryId),
 	],
 );

@@ -9,8 +9,10 @@ export interface SavedFocusedView {
 	categoryIds: string[];
 }
 
+export const FOCUSED_VIEW_NAME_MAX_LENGTH = 100;
+
 export const saveFocusedViewInput = z.object({
-	name: z.string().trim().min(1).max(100),
+	name: z.string().trim().min(1).max(FOCUSED_VIEW_NAME_MAX_LENGTH),
 	categoryIds: z.array(z.string().min(1)),
 });
 

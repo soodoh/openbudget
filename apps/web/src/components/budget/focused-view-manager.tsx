@@ -12,9 +12,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type {
-	SavedFocusedView,
-	SaveFocusedViewInput,
+import {
+	FOCUSED_VIEW_NAME_MAX_LENGTH,
+	type SavedFocusedView,
+	type SaveFocusedViewInput,
 } from "@/lib/contracts/focused-views";
 import { useChangeFocusedView } from "@/lib/hooks/use-focused-views";
 
@@ -27,18 +28,19 @@ export function FocusedViewManager({
 	budgetId,
 	groups,
 	views,
-	onDelete,
+	readOnly,
 }: {
 	budgetId: string;
 	groups: GridGroup[];
 	views?: SavedFocusedView[];
-	onDelete: (id: string) => void;
+	readOnly: boolean;
 }) {
 	const [panel, setPanel] = useState<Panel | null>(null);
 	const change = useChangeFocusedView(budgetId);
 	const pending = change.isPending;
 	const editing = panel?.kind === "edit" ? panel.view : undefined;
 	const manage: Panel = { kind: "manage" };
+	if (readOnly) return null;
 
 	function navigate(next: Panel | null) {
 		change.reset();
@@ -77,7 +79,7 @@ export function FocusedViewManager({
 				onClick={() => navigate(manage)}
 				render={
 					<Button variant="ghost" size="sm" disabled={!views?.length}>
-						Manage Views
+						Manage Focused Views
 					</Button>
 				}
 			/>
@@ -157,14 +159,12 @@ export function FocusedViewManager({
 						onDelete={
 							editing && (() => navigate({ kind: "delete", view: editing }))
 						}
-						onSave={(input) => {
-							void change
-								.mutateAsync({ kind: "save", id: editing?.id, input })
-								.then(() => navigate(editing ? manage : null))
-								.catch(() => {
-									/* Render the mutation error in the dialog. */
-								});
-						}}
+						onSave={(input) =>
+							change.mutate(
+								{ kind: "save", id: editing?.id, input },
+								{ onSuccess: () => navigate(editing ? manage : null) },
+							)
+						}
 					/>
 				)}
 				{panel?.kind === "delete" && (
@@ -179,20 +179,14 @@ export function FocusedViewManager({
 						<Button
 							variant="destructive"
 							disabled={pending}
-							onClick={() => {
-								const { id } = panel.view;
-								void change
-									.mutateAsync({ kind: "delete", id })
-									.then(() => {
-										onDelete(id);
-										navigate(manage);
-									})
-									.catch(() => {
-										/* Render the mutation error in the dialog. */
-									});
-							}}
+							onClick={() =>
+								change.mutate(
+									{ kind: "delete", id: panel.view.id },
+									{ onSuccess: () => navigate(manage) },
+								)
+							}
 						>
-							Delete Focused View
+							Confirm Delete
 						</Button>
 					</DialogFooter>
 				)}
@@ -241,7 +235,7 @@ function FocusedViewForm({
 					id={nameId}
 					value={name}
 					required
-					maxLength={100}
+					maxLength={FOCUSED_VIEW_NAME_MAX_LENGTH}
 					disabled={pending}
 					onChange={(event) => setName(event.target.value)}
 				/>
@@ -287,7 +281,7 @@ function FocusedViewForm({
 						onClick={onDelete}
 						disabled={pending}
 					>
-						Delete View
+						Delete Focused View
 					</Button>
 				)}
 				<Button
@@ -299,7 +293,7 @@ function FocusedViewForm({
 					Cancel
 				</Button>
 				<Button type="submit" disabled={pending || !name.trim()}>
-					Save View
+					Save Focused View
 				</Button>
 			</DialogFooter>
 		</form>

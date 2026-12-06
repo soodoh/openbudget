@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
-import type { BudgetMode } from "@/lib/contracts/common";
+import type { BudgetMode, BuiltInFocusedView } from "@/lib/contracts/common";
 import type { FocusedViewSelection } from "@/lib/contracts/focused-views";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
@@ -78,12 +78,18 @@ export function BudgetView({
 
 	const focusedViews = useFocusedViews(budgetId, isZeroBased);
 	const savedViews = focusedViews.data;
-	const activeSavedView =
-		typeof view === "string"
-			? undefined
-			: savedViews?.find(({ id }) => id === view.savedViewId);
-	const gridView =
-		typeof view === "string" ? view : new Set(activeSavedView?.categoryIds);
+	let gridView: BuiltInFocusedView | ReadonlySet<string>;
+	if (typeof view === "string") {
+		gridView = view;
+	} else {
+		const saved = savedViews?.find(({ id }) => id === view.savedViewId);
+		// A deleted view is different from a saved view with zero Categories.
+		if (!saved && focusedViews.isSuccess) {
+			setView("all");
+			setSelection(new Set());
+		}
+		gridView = new Set(saved?.categoryIds);
+	}
 	const filteredGrid = data && filterBudgetGrid(data.groups, gridView, search);
 	const scopedCategories =
 		isZeroBased && view !== "all"
@@ -220,7 +226,7 @@ export function BudgetView({
 							onClick={() => void focusedViews.refetch()}
 							disabled={focusedViews.isFetching}
 						>
-							Retry saved views
+							Retry saved Focused Views
 						</Button>
 					</div>
 				)}

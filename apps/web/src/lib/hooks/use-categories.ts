@@ -13,6 +13,7 @@ interface CategoryRequest {
 function useCategoryMutation<Input, Output = { ok: true }>(
 	budgetId: string,
 	request: (input: Input) => CategoryRequest,
+	{ removesCategories = false } = {},
 ) {
 	const queryClient = useQueryClient();
 	return useMutation({
@@ -35,11 +36,11 @@ function useCategoryMutation<Input, Output = { ok: true }>(
 			}
 			return res.json() as Promise<Output>;
 		},
-		onSuccess: (_result, input) =>
+		onSuccess: () =>
 			Promise.all([
 				invalidateBudgetFinancialQueries(queryClient, budgetId),
 				// Deleting a Category or Category Group cascades to saved view membership.
-				request(input).method === "DELETE" &&
+				removesCategories &&
 					queryClient.invalidateQueries({
 						queryKey: queryKeys.focusedViews(budgetId),
 					}),
@@ -77,10 +78,11 @@ export function useSetCategoryGroupHidden(budgetId: string) {
 }
 
 export function useDeleteCategoryGroup(budgetId: string) {
-	return useCategoryMutation<string>(budgetId, (groupId) => ({
-		path: `/groups/${groupId}`,
-		method: "DELETE",
-	}));
+	return useCategoryMutation<string>(
+		budgetId,
+		(groupId) => ({ path: `/groups/${groupId}`, method: "DELETE" }),
+		{ removesCategories: true },
+	);
 }
 
 export function useCreateCategory(budgetId: string) {
@@ -126,13 +128,17 @@ export function useSetCategoryHidden(budgetId: string) {
 export function useDeleteCategory(budgetId: string) {
 	return useCategoryMutation<
 		string | { categoryId: string; reassignToCategoryId: string }
-	>(budgetId, (input) => ({
-		path:
-			typeof input === "string"
-				? `/${input}`
-				: `/${input.categoryId}?${new URLSearchParams({ reassignToCategoryId: input.reassignToCategoryId })}`,
-		method: "DELETE",
-	}));
+	>(
+		budgetId,
+		(input) => ({
+			path:
+				typeof input === "string"
+					? `/${input}`
+					: `/${input.categoryId}?${new URLSearchParams({ reassignToCategoryId: input.reassignToCategoryId })}`,
+			method: "DELETE",
+		}),
+		{ removesCategories: true },
+	);
 }
 
 export function useReorderGroups(budgetId: string) {

@@ -119,7 +119,21 @@ export function BudgetGrid({
 	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
 	const setCategoryHidden = useSetCategoryHidden(budgetId);
 	const deleteGroup = useDeleteCategoryGroup(budgetId);
-	const viewOptions = isZeroBased ? BUILT_IN_FOCUSED_VIEWS : legacyGridFilters;
+	const builtInViews = isZeroBased ? BUILT_IN_FOCUSED_VIEWS : legacyGridFilters;
+	const viewOptions = [
+		...builtInViews.map((id) => ({
+			key: id,
+			label: BUILT_IN_FOCUSED_VIEW_LABELS[id],
+			active: view === id,
+			value: id,
+		})),
+		...(isZeroBased ? (savedViews ?? []) : []).map(({ id, name }) => ({
+			key: id,
+			label: name,
+			active: typeof view !== "string" && view.savedViewId === id,
+			value: { savedViewId: id },
+		})),
+	];
 	const showHiddenCategories = !isZeroBased || view === "all";
 	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
 	const hiddenCategories = gridData.groups
@@ -247,45 +261,24 @@ export function BudgetGrid({
 					className="flex flex-wrap gap-1"
 					aria-label={isZeroBased ? "Focused Views" : "Budget views"}
 				>
-					{viewOptions.map((item) => (
+					{viewOptions.map(({ key, label, value, active }) => (
 						<Button
-							key={item}
-							variant={view === item ? "secondary" : "outline"}
+							key={key}
+							variant={active ? "secondary" : "outline"}
 							size="sm"
 							className="rounded-full"
-							aria-pressed={view === item}
-							onClick={() => onViewChange(item)}
+							aria-pressed={active}
+							onClick={() => onViewChange(value)}
 						>
-							{BUILT_IN_FOCUSED_VIEW_LABELS[item]}
+							{label}
 						</Button>
 					))}
-					{isZeroBased &&
-						savedViews?.map(({ id, name }) => {
-							const active =
-								typeof view !== "string" && view.savedViewId === id;
-							return (
-								<Button
-									key={id}
-									variant={active ? "secondary" : "outline"}
-									size="sm"
-									className="rounded-full"
-									aria-pressed={active}
-									onClick={() => onViewChange({ savedViewId: id })}
-								>
-									{name}
-								</Button>
-							);
-						})}
-					{isZeroBased && !readOnly && (
+					{isZeroBased && (
 						<FocusedViewManager
 							budgetId={budgetId}
 							groups={gridData.groups}
 							views={savedViews}
-							onDelete={(id) => {
-								if (typeof view !== "string" && view.savedViewId === id) {
-									onViewChange("all");
-								}
-							}}
+							readOnly={readOnly}
 						/>
 					)}
 				</fieldset>
