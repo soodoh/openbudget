@@ -7,18 +7,23 @@ if [[ $# -ne 2 ]]; then
 	exit 1
 fi
 
-BASE_REF="$1"
+cd "$(git rev-parse --show-toplevel)"
+BASE_REF=$(git rev-parse --verify --end-of-options "$1^{commit}")
 MIGRATION_NAME="$2"
 
-git rev-parse --verify "$BASE_REF" >/dev/null
+git cat-file -e "$BASE_REF:apps/web/drizzle"
+backup=$(mktemp -d "${TMPDIR:-/tmp}/openbudget-drizzle.XXXXXX")
+git archive --format=tar --output="$backup/committed.tar" HEAD apps/web/drizzle
+git diff --cached --binary HEAD -- apps/web/drizzle/ > "$backup/staged.patch"
+if [[ -d apps/web/drizzle ]]; then
+	cp -R apps/web/drizzle "$backup/worktree"
+fi
+printf 'Original migrations saved to %s (committed.tar, staged.patch, worktree).\n' "$backup"
 
-# Reset Drizzle migration artifacts cleanly to the integration base ref
-# while preserving the merged apps/web/src/db/schema.ts in the working tree.
+# Reset migration artifacts to integration without changing the merged schema.
 rm -rf apps/web/drizzle
-git checkout "$BASE_REF" -- apps/web/drizzle
+git restore --source="$BASE_REF" --staged --worktree -- apps/web/drizzle
 
 (cd apps/web && bunx drizzle-kit generate --name "$MIGRATION_NAME")
 
-LATEST_SQL="$(ls -1 apps/web/drizzle/*.sql | sort | tail -n 1)"
-echo "Generated: ${LATEST_SQL}"
-echo "If the original migration contained custom data backfill SQL, re-apply it with '--> statement-breakpoint' and verify with 'bun run db:check'."
+echo "Reapply any custom backfill SQL from the backup with '--> statement-breakpoint'. Run 'bun run db:check' and the migration tests before removing the backup."

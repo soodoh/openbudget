@@ -17,6 +17,7 @@
 		"test": "turbo test",
 		"test:run": "turbo test:run",
 		"test:smoke": "turbo test:smoke",
+		"test:workflow": "bash scripts/tests/verify-implementation-handoff.test.sh && bash scripts/tests/integrate-implementation-handoff.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh",
 		"typecheck": "turbo typecheck",
 		"check:agent": "bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run",
 		"prepare": "test ! -e .git || lefthook install",
