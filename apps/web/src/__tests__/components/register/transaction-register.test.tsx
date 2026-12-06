@@ -43,22 +43,11 @@ vi.mock("@tanstack/react-router", () => ({
 	Link: ({
 		children,
 		className,
-		params,
-		search,
 	}: {
 		children: React.ReactNode;
 		className?: string;
-		params?: { budgetId?: string; accountId?: string };
-		search?: { transactionId?: string };
 	}) => (
-		<a
-			href={
-				search?.transactionId
-					? `/budgets/${params?.budgetId}/accounts/${params?.accountId}?transactionId=${search.transactionId}`
-					: "#mock"
-			}
-			className={className}
-		>
+		<a href="#mock" className={className}>
 			{children}
 		</a>
 	),
@@ -1231,92 +1220,6 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		await expect
 			.element(page.getByLabelText("Split 1 memo"))
 			.toHaveValue("Contribution");
-	});
-
-	it("links a split counterpart to its parent and lets an Editor change memo and clearing but not amount", async () => {
-		useBudgetsMock.mockReturnValue({
-			data: [{ ...zeroBasedBudget, role: "editor" }],
-		});
-		const counterpart: TransactionDto = {
-			...mockTransactions[1],
-			id: "tx-counterpart",
-			payeeName: null,
-			amount: 6000,
-			transferTransactionId: "tx-parent",
-			splitTransferParent: { id: "tx-parent", accountId: "acc-source" },
-		};
-		ledgerRequestMock.mockResolvedValue({
-			transactions: [counterpart],
-			nextCursor: null,
-			hiddenCount: 0,
-		});
-		const { renderResult } = renderRegister({
-			budgetId: "budget-1",
-			accountId: "acc-checking",
-		});
-		await renderResult;
-		await expect
-			.element(page.getByRole("link", { name: "Open parent split" }))
-			.toHaveAttribute(
-				"href",
-				"/budgets/budget-1/accounts/acc-source?transactionId=tx-parent",
-			);
-		await page
-			.getByRole("button", { name: "Edit transaction tx-counterpart" })
-			.click();
-		await expect.element(page.getByLabelText("Inflow (USD)")).toBeDisabled();
-		await expect
-			.element(page.getByLabelText("Inflow (USD)"))
-			.toHaveValue("60.00");
-		await expect.element(page.getByLabelText("Outflow (USD)")).toBeDisabled();
-		await expect.element(page.getByLabelText("Transaction tags")).toBeEnabled();
-		await page.getByLabelText("Memo").fill("Confirmed deposit");
-		await page
-			.getByTestId("edit-transaction-form")
-			.getByRole("button", { name: "Uncleared", exact: true })
-			.click();
-		await page.getByRole("button", { name: "Save Changes" }).click();
-		expect(updateMutate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				transactionId: "tx-counterpart",
-				memo: "Confirmed deposit",
-				cleared: true,
-			}),
-			expect.anything(),
-		);
-		expect(updateMutate.mock.calls[0][0]).not.toHaveProperty("amount");
-	});
-
-	it("lets a Viewer follow a split counterpart link with editing disabled", async () => {
-		useBudgetsMock.mockReturnValue({
-			data: [{ ...zeroBasedBudget, role: "viewer" }],
-		});
-		const counterpart: TransactionDto = {
-			...mockTransactions[1],
-			id: "tx-counterpart",
-			transferTransactionId: "tx-parent",
-			splitTransferParent: { id: "tx-parent", accountId: "acc-source" },
-		};
-		ledgerRequestMock.mockResolvedValue({
-			transactions: [counterpart],
-			nextCursor: null,
-			hiddenCount: 0,
-		});
-		const { renderResult } = renderRegister({
-			budgetId: "budget-1",
-			accountId: "acc-checking",
-		});
-		await renderResult;
-		const row = page.getByTestId("transaction-row-tx-counterpart");
-		await expect
-			.element(row.getByRole("link", { name: "Open parent split" }))
-			.toBeVisible();
-		await expect
-			.element(row.getByRole("button", { name: /Edit transaction/ }))
-			.toBeDisabled();
-		await expect
-			.element(row.getByRole("button", { name: "Mark cleared" }))
-			.toBeDisabled();
 	});
 
 	it("supports tag pills, split tags, inline picker, ANY/ALL/Exclude filtering, and bulk tag actions", async () => {

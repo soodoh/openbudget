@@ -5,11 +5,15 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
 	crossBoundaryTransferRequiresCategory,
+	isCrossBoundaryTransfer,
+	isOpenTransferDestination,
 } from "@/lib/contracts/common";
 import type { AccountSummary, PayeeSummary } from "@/lib/contracts/ledger";
+import { SplitCategorySelect } from "./split-category-select";
 
 const NONE = "__none__";
 
@@ -21,8 +25,72 @@ export function splitTransferRequiresCategory(
 	return (
 		!!source &&
 		!!destination &&
-		source.onBudget !== destination.onBudget &&
+		isCrossBoundaryTransfer(source, destination) &&
 		crossBoundaryTransferRequiresCategory(mode)
+	);
+}
+
+export interface SplitClassification {
+	categoryId: string | null;
+	payeeId: string | null;
+	transferAccountId: string | null;
+}
+
+export function SplitClassificationFields({
+	line,
+	onChange,
+	accounts,
+	source,
+	budgetMode,
+	groups,
+	payees,
+	label,
+	nullCategoryLabel,
+	disabled,
+}: {
+	line: SplitClassification;
+	onChange: (patch: Partial<SplitClassification>) => void;
+	accounts: AccountSummary[];
+	source: AccountSummary | undefined;
+	budgetMode: BudgetMode;
+	groups: GridGroup[];
+	payees: PayeeSummary[];
+	label: string;
+	nullCategoryLabel: string;
+	disabled: boolean;
+}) {
+	return (
+		<>
+			<SplitPayeeSelect
+				payees={payees}
+				value={line.payeeId}
+				onChange={(payeeId) => onChange({ payeeId })}
+				ariaLabel={`${label} payee`}
+				disabled={disabled}
+			/>
+			<SplitTransferAccountSelect
+				accounts={accounts}
+				source={source}
+				value={line.transferAccountId}
+				onChange={(transferAccountId) => onChange({ transferAccountId })}
+				ariaLabel={`${label} transfer account`}
+				disabled={disabled}
+			/>
+			<SplitCategorySelect
+				groups={groups}
+				categoryId={line.categoryId}
+				onChange={(categoryId) => onChange({ categoryId })}
+				ariaLabel={`${label} category`}
+				nullLabel={nullCategoryLabel}
+				required={splitTransferRequiresCategory(
+					budgetMode,
+					source,
+					accounts.find((account) => account.id === line.transferAccountId),
+				)}
+				includeSelectedHiddenGroup
+				disabled={disabled}
+			/>
+		</>
 	);
 }
 
@@ -33,7 +101,7 @@ interface SplitSelectProps {
 	disabled?: boolean;
 }
 
-export function SplitPayeeSelect({
+function SplitPayeeSelect({
 	value,
 	onChange,
 	ariaLabel,
@@ -66,7 +134,7 @@ export function SplitPayeeSelect({
 	);
 }
 
-export function SplitTransferAccountSelect({
+function SplitTransferAccountSelect({
 	value,
 	onChange,
 	ariaLabel,
@@ -78,8 +146,8 @@ export function SplitTransferAccountSelect({
 	source: AccountSummary | undefined;
 }) {
 	const destination = accounts.find((account) => account.id === value);
-	const targets = accounts.filter(
-		(account) => !account.closed && account.id !== source?.id,
+	const targets = accounts.filter((account) =>
+		isOpenTransferDestination(source?.id, account),
 	);
 	const unavailable = value && !targets.some((account) => account.id === value);
 	const label = destination

@@ -12,7 +12,6 @@ import {
 	scheduledTransactionTag,
 	transaction,
 	transactionSplit,
-	transactionSplitTag,
 	transactionTag,
 } from "../../db/schema";
 import type {
@@ -43,6 +42,10 @@ import {
 	ServiceError,
 } from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
+import {
+	insertSplitTags,
+	newSplitCounterpart,
+} from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -744,14 +747,13 @@ function writeOccurrence(
 				entries.push({
 					...occurrence,
 					id: transferTransactionId,
-					accountId: destination.id,
-					amount: -split.amount,
-					memo: split.memo,
+					...newSplitCounterpart({
+						parent: { id: transactionId, date: occurrence.date },
+						destination,
+						categoryAccountId,
+						line: split,
+					}),
 					payeeId: null,
-					categoryId:
-						categoryAccountId === destination.id ? split.categoryId : null,
-					cleared: destination.type === "cash",
-					transferTransactionId: transactionId,
 				});
 			}
 			return {
@@ -770,11 +772,13 @@ function writeOccurrence(
 		tx.insert(transactionSplit)
 			.values(postedSplits.map(({ tags: _tags, ...split }) => split))
 			.run();
-		const splitTagRows = postedSplits.flatMap(({ id, tags }) =>
-			tags.map(({ id: tagId }) => ({ splitId: id, tagId })),
+		insertSplitTags(
+			tx,
+			postedSplits.map(({ id, tags }) => ({
+				id,
+				tagIds: tags.map((tag) => tag.id),
+			})),
 		);
-		if (splitTagRows.length)
-			tx.insert(transactionSplitTag).values(splitTagRows).run();
 	}
 	if (attachedTags.length > 0) {
 		const taggedEntryIds = counterpartId

@@ -51,6 +51,27 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
+	zero_based: "Ready to Assign",
+	forecast: "Uncategorized",
+};
+
+export function isCrossBoundaryTransfer(
+	source: { onBudget: boolean },
+	destination: { onBudget: boolean },
+): boolean {
+	return source.onBudget !== destination.onBudget;
+}
+
+export function isOpenTransferDestination(
+	sourceId: string | undefined,
+	destination: { id: string; closed: boolean } | undefined,
+): boolean {
+	return Boolean(
+		destination && !destination.closed && destination.id !== sourceId,
+	);
+}
+
 export function crossBoundaryTransferRequiresCategory(
 	mode: BudgetMode,
 ): boolean {

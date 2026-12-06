@@ -109,10 +109,12 @@ function RegisterAmountCells({
 	amount,
 	currency,
 	split = false,
+	showZero = false,
 }: {
 	amount: Minor;
 	currency: string;
 	split?: boolean;
+	showZero?: boolean;
 }) {
 	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
@@ -132,7 +134,9 @@ function RegisterAmountCells({
 				{amount < 0 ? formatAmount(-amount, currency) : null}
 			</td>
 			<td className={cn(cellClass, "text-emerald-600 dark:text-emerald-400")}>
-				{amount > 0 ? formatAmount(amount, currency) : null}
+				{amount > 0 || (showZero && amount === 0)
+					? formatAmount(amount, currency)
+					: null}
 			</td>
 		</>
 	);
@@ -939,6 +943,7 @@ function TransactionRegisterInner({
 											<RegisterAmountCells
 												amount={tx.amount}
 												currency={currency}
+												showZero={Boolean(tx.splitTransferParent)}
 											/>
 
 											<td className="px-2 py-2 text-center">

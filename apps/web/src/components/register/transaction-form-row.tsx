@@ -23,6 +23,7 @@ import {
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
+	isCrossBoundaryTransfer,
 	type Minor,
 	TRANSACTION_HIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
@@ -148,9 +149,10 @@ export function TransactionFormRow({
 		transaction?.categoryId ?? null,
 	);
 	const [categoryDirty, setCategoryDirty] = useState(false);
-	const [splitLines, setSplitLines] = useState<SplitLineState[]>(() =>
+	const [initialSplitLines] = useState(() =>
 		initialSplitsFromTransaction(transaction, currency),
 	);
+	const [splitLines, setSplitLines] = useState(initialSplitLines);
 	const [memo, setMemo] = useState(transaction?.memo ?? "");
 	const [reviewNote, setReviewNote] = useState(transaction?.reviewNote ?? "");
 	const [isHidden, setIsHidden] = useState(transaction?.isHidden ?? false);
@@ -160,7 +162,9 @@ export function TransactionFormRow({
 			: "",
 	);
 	const [inflow, setInflow] = useState(() =>
-		transaction && transaction.amount > 0
+		transaction &&
+		(transaction.amount > 0 ||
+			(splitTransferParent && transaction.amount === 0))
 			? formatMinorForInput(transaction.amount, currency)
 			: "",
 	);
@@ -230,7 +234,7 @@ export function TransactionFormRow({
 		if (!destinationAccount) {
 			return !(isEditingTransfer && transaction?.categoryId !== null);
 		}
-		return sourceAccount.onBudget === destinationAccount.onBudget;
+		return !isCrossBoundaryTransfer(sourceAccount, destinationAccount);
 	}, [
 		isTransfer,
 		sourceAccount,
@@ -265,6 +269,15 @@ export function TransactionFormRow({
 		};
 	}, [outflow, inflow, currency]);
 
+	const splitLinesChanged =
+		!transaction?.splits.length || splitLines !== initialSplitLines;
+	const validateSplitPosting =
+		isSplit &&
+		!isReconciled &&
+		(splitLinesChanged ||
+			accountId !== transaction?.accountId ||
+			date !== transaction?.date ||
+			evaluatedAmount.amount !== transaction?.amount);
 	const splitValidation = useMemo(
 		() =>
 			isSplit
@@ -409,7 +422,7 @@ export function TransactionFormRow({
 			}
 		}
 
-		if (isSplit && !isReconciled && !splitValidation?.valid) {
+		if (validateSplitPosting && !splitValidation?.valid) {
 			setValidationError(
 				splitValidation?.error ?? "Split amounts must match total.",
 			);
@@ -478,7 +491,7 @@ export function TransactionFormRow({
 					payload.transferAccountId = null;
 				}
 
-				if (isSplit && splitValidation?.valid) {
+				if (isSplit && splitLinesChanged && splitValidation?.valid) {
 					payload.categoryId = null;
 					payload.splits = splitValidation.drafts;
 				} else if (!isSplit && transaction.splits.length > 0) {
@@ -560,7 +573,7 @@ export function TransactionFormRow({
 
 	const showAccountSelect = !defaultAccountId || isEdit;
 	const splitHasError = Boolean(
-		isSplit && !isReconciled && !splitValidation?.valid,
+		validateSplitPosting && !splitValidation?.valid,
 	);
 
 	return (
@@ -1016,6 +1029,7 @@ export function TransactionFormRow({
 					{splitEditorExpanded ? (
 						<SplitEditor
 							validation={splitValidation}
+							showValidationError={splitHasError}
 							parentAmount={evaluatedAmount.amount}
 							currency={currency}
 							groups={groups}

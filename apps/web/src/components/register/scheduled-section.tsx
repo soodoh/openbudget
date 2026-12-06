@@ -46,6 +46,8 @@ import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
 	crossBoundaryTransferRequiresCategory,
+	isCrossBoundaryTransfer,
+	isOpenTransferDestination,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_FREQUENCY_LABELS,
 	SCHEDULE_STATUS_LABELS,
@@ -636,7 +638,7 @@ function ScheduledFormDialog({
 	const crossBoundary = Boolean(
 		selectedAccount &&
 			destination &&
-			selectedAccount.onBudget !== destination.onBudget,
+			isCrossBoundaryTransfer(selectedAccount, destination),
 	);
 	const hasSplits = splitLines.length > 0;
 	const canCategorize = !hasSplits && (!transferAccountId || crossBoundary);
@@ -709,11 +711,7 @@ function ScheduledFormDialog({
 			const splitDestination = accounts.find(
 				(a) => a.id === line.transferAccountId,
 			);
-			if (
-				!splitDestination ||
-				splitDestination.closed ||
-				splitDestination.id === selectedAccountId
-			) {
+			if (!isOpenTransferDestination(selectedAccountId, splitDestination)) {
 				setError(
 					`Select a different open transfer account for split ${index + 1}.`,
 				);

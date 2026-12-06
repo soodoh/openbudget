@@ -263,6 +263,20 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		});
 	});
 
+	function reopenSplits(parent: TransactionDto) {
+		return parent.splits.map(
+			({ id, categoryId, payeeId, transferAccountId, memo, tags, amount }) => ({
+				id,
+				categoryId,
+				payeeId,
+				transferAccountId,
+				memo,
+				tagIds: tags.map(({ id }) => id),
+				amount,
+			}),
+		);
+	}
+
 	it.each(["manual", "scheduled"] as const)(
 		"updates the same %s counterpart to 55 dollars without overwriting its metadata",
 		async (origin) => {
@@ -292,13 +306,6 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				amount: 6000,
 				splitTransferParent: { id: parent.id, accountId },
 			});
-			expect(await api.list(accountId, parent.id)).toMatchObject([
-				{ id: parent.id },
-			]);
-			expect(await api.list(tracking.id, parent.id)).toEqual([]);
-			expect((await api.patch(counterpart.id, { amount: 5500 })).status).toBe(
-				409,
-			);
 			expect(
 				(
 					await api.patch(counterpart.id, {
@@ -308,17 +315,10 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 					})
 				).status,
 			).toBe(200);
-			const edited = parent.splits.map(
-				({ id, categoryId, payeeId, transferAccountId, memo, tags }) => ({
-					id,
-					categoryId,
-					payeeId,
-					transferAccountId,
-					memo,
-					tagIds: tags.map(({ id }) => id),
-					amount: transferAccountId ? -5500 : -4500,
-				}),
-			);
+			const edited = reopenSplits(parent).map((line) => ({
+				...line,
+				amount: line.transferAccountId ? -5500 : -4500,
+			}));
 			expect((await api.patch(parent.id, { splits: edited })).status).toBe(200);
 			expect(await api.list(tracking.id)).toMatchObject([
 				{
@@ -340,6 +340,58 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		},
 	);
 
+	it("loads the linked parent by ID only in its own account", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const [counterpart] = await api.list(tracking.id);
+		expect(counterpart.splitTransferParent).toEqual({
+			id: parent.id,
+			accountId,
+		});
+		expect(await api.list(accountId, parent.id)).toMatchObject([
+			{ id: parent.id },
+		]);
+		expect(await api.list(tracking.id, parent.id)).toEqual([]);
+	});
+
+	it("rejects direct changes to a split counterpart amount", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		expect((await api.create(draft)).status).toBe(201);
+		const [counterpart] = await api.list(tracking.id);
+		expect((await api.patch(counterpart.id, { amount: 5500 })).status).toBe(
+			409,
+		);
+		expect(await api.get(counterpart.id)).toEqual(counterpart);
+	});
+
+	it("allows parent memo edits after the destination closes without changing its ledger", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const before = await api.list(tracking.id);
+		new AccountService(db).update(budgetId, tracking.id, { closed: true });
+		const edited = reopenSplits(parent);
+		expect(
+			(
+				await api.patch(parent.id, {
+					memo: "Historical contribution",
+					splits: edited,
+				})
+			).status,
+		).toBe(200);
+		expect(await api.get(parent.id)).toEqual({
+			...parent,
+			memo: "Historical contribution",
+		});
+		expect(await api.list(tracking.id)).toEqual(before);
+	});
+
 	it.each([
 		{ mode: "zero_based", status: 422 },
 		{ mode: "forecast", status: 201 },
@@ -349,9 +401,10 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			db.update(schema.budget).set({ mode }).run();
 			const { draft, tracking } = splitTransferFixture();
 			const api = await splitTransferApi();
+			const { categoryId: _unused, ...uncategorized } = draft.splits[1];
 			const response = await api.create({
 				...draft,
-				splits: [draft.splits[0], { ...draft.splits[1], categoryId: null }],
+				splits: [draft.splits[0], uncategorized],
 			});
 			expect(response.status).toBe(status);
 			if (mode === "forecast") {
@@ -408,11 +461,11 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				400,
 			);
 			expect(response.status).toBeLessThan(500);
+			expect(await api.list(tracking.id)).toEqual([]);
+			expect(
+				(await api.list(accountId)).map(({ entryKind }) => entryKind),
+			).toEqual(["opening"]);
 		}
-		expect(await api.list(tracking.id)).toEqual([]);
-		expect(
-			(await api.list(accountId)).map(({ entryKind }) => entryKind),
-		).toEqual(["opening"]);
 	});
 
 	it("retargets a line and removes its old counterpart without leaving duplicates", async () => {

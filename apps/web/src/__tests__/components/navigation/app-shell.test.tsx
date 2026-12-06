@@ -6,6 +6,8 @@ import {
 	createRouter,
 	Outlet,
 	RouterProvider,
+	useParams,
+	useSearch,
 } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -18,6 +20,7 @@ import type {
 	AccountSummary,
 	CreateAccountInput,
 	TransactionDto,
+	UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { ThemeProvider } from "@/lib/theme";
@@ -64,6 +67,18 @@ function account(
 	};
 }
 
+function TestAccountRegister() {
+	const { budgetId, accountId } = useParams({ strict: false });
+	const { transactionId } = useSearch({ strict: false });
+	return budgetId && accountId ? (
+		<TransactionRegister
+			budgetId={budgetId}
+			accountId={accountId}
+			focusedTransactionId={transactionId}
+		/>
+	) : null;
+}
+
 async function renderShell(width = 1280, withRegister = false) {
 	await page.viewport(width, 800);
 	const client = new QueryClient({
@@ -86,6 +101,14 @@ async function renderShell(width = 1280, withRegister = false) {
 		getParentRoute: () => root,
 		path: "budgets/$budgetId",
 	});
+	const accountRoute = createRoute({
+		getParentRoute: () => budget,
+		path: "accounts/$accountId",
+		validateSearch: ({ transactionId }: { transactionId?: string }) => ({
+			transactionId,
+		}),
+		component: withRegister ? TestAccountRegister : undefined,
+	});
 	const router = createRouter({
 		routeTree: root.addChildren([
 			createRoute({ getParentRoute: () => root, path: "/" }),
@@ -94,13 +117,7 @@ async function renderShell(width = 1280, withRegister = false) {
 				createRoute({ getParentRoute: () => budget, path: "reflect" }),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
-				createRoute({
-					getParentRoute: () => budget,
-					path: "accounts/$accountId",
-					component: withRegister
-						? () => <TransactionRegister budgetId="a" accountId="checking" />
-						: undefined,
-				}),
+				accountRoute,
 			]),
 		]),
 		history: createMemoryHistory({ initialEntries: ["/budgets/a"] }),
@@ -416,6 +433,197 @@ it("locks an open Register editor and masks balances and split amounts without b
 	await expect
 		.element(register.getByTestId("working-balance"))
 		.toHaveTextContent("-$45.67");
+});
+
+function stubSplitTransferRegister(
+	role: BudgetSummary["role"],
+	closed = false,
+) {
+	const patched = vi.fn<(id: string, patch: UpdateTransactionInput) => void>();
+	const parent: TransactionDto = {
+		id: "split-parent",
+		accountId: "checking",
+		accountName: "Checking",
+		date: "2026-04-05",
+		amount: -4000,
+		payeeId: null,
+		payeeName: "Market",
+		categoryId: null,
+		categoryName: null,
+		memo: null,
+		originalStatement: null,
+		cleared: false,
+		reconciled: false,
+		reviewStatus: "reviewed",
+		reviewerId: null,
+		reviewNote: null,
+		isHidden: false,
+		transferTransactionId: null,
+		scheduledTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		tags: [],
+		splits: [
+			{
+				id: "sp-food",
+				transactionId: "split-parent",
+				payeeId: null,
+				transferTransactionId: null,
+				transferAccountId: null,
+				categoryId: "groceries",
+				categoryName: "Groceries",
+				amount: -4000,
+				memo: null,
+				tags: [],
+			},
+			{
+				id: "sp-contribution",
+				transactionId: "split-parent",
+				payeeId: null,
+				transferTransactionId: "split-counterpart",
+				transferAccountId: "brokerage",
+				categoryId: "savings",
+				categoryName: "Savings",
+				amount: 0,
+				memo: null,
+				tags: [],
+			},
+		],
+	};
+	const counterpart: TransactionDto = {
+		...parent,
+		id: "split-counterpart",
+		accountId: "brokerage",
+		accountName: "Brokerage",
+		amount: 0,
+		payeeName: null,
+		splits: [],
+		transferTransactionId: parent.id,
+		splitTransferParent: { id: parent.id, accountId: parent.accountId },
+	};
+	const other = {
+		...parent,
+		id: "unrelated",
+		splits: [],
+		payeeName: "Unrelated purchase",
+	};
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		const base = "/api/budgets/a";
+		const [path, query] = url.split("?");
+		switch (path) {
+			case "/api/budgets":
+				return Response.json([{ ...budgets[0], role }]);
+			case `${base}/accounts`:
+				return Response.json([
+					account("a", "Checking", 10000),
+					account("a", "Brokerage", 0, {
+						onBudget: false,
+						type: "other_asset",
+						closed,
+					}),
+				]);
+			case `${base}/grid`:
+				return Response.json({ currency: "USD", groups: [] });
+			case `${base}/tags`:
+			case `${base}/payees`:
+			case `${base}/imports/mappings`:
+			case `${base}/scheduled-transactions`:
+			case `${base}/accounts/brokerage/snapshots`:
+				return Response.json([]);
+			case `${base}/transactions`: {
+				const params = new URLSearchParams(query);
+				const transactions =
+					params.get("accountId") === "brokerage"
+						? [counterpart]
+						: [other, parent];
+				const id = params.get("transactionId");
+				return Response.json({
+					transactions: id
+						? transactions.filter((tx) => tx.id === id)
+						: transactions,
+					nextCursor: null,
+					hiddenCount: 0,
+				});
+			}
+			case `${base}/transactions/${counterpart.id}`:
+			case `${base}/transactions/${parent.id}`: {
+				if (init?.method !== "PATCH")
+					throw new Error(`Unexpected request ${url}`);
+				const entry = path.endsWith(counterpart.id) ? counterpart : parent;
+				const patch = JSON.parse(String(init.body));
+				patched(entry.id, patch);
+				Object.assign(entry, patch);
+				return Response.json(entry);
+			}
+			default:
+				throw new Error(`Unexpected request ${url}`);
+		}
+	});
+	return patched;
+}
+
+it("lets a Viewer jump from a counterpart to its expanded parent in another Register", async () => {
+	stubSplitTransferRegister("viewer");
+	await renderShell(1280, true);
+	await page.getByRole("link", { name: "Brokerage $0.00" }).click();
+	const counterpart = page.getByTestId("transaction-row-split-counterpart");
+	await expect
+		.element(counterpart.getByRole("button", { name: /Edit transaction/ }))
+		.toBeDisabled();
+	await counterpart.getByRole("link", { name: "Open parent split" }).click();
+	await expect.element(page.getByText("Showing parent split")).toBeVisible();
+	await expect
+		.element(page.getByTestId("split-row-sp-contribution"))
+		.toMatchTextContent("Transfer: Brokerage");
+	await expect
+		.element(page.getByTestId("transaction-row-unrelated"))
+		.not.toBeInTheDocument();
+});
+
+it("shows a read-only zero amount while allowing counterpart memo and clearing edits", async () => {
+	const patched = stubSplitTransferRegister("editor");
+	await renderShell(1280, true);
+	await page.getByRole("link", { name: "Brokerage $0.00" }).click();
+	const counterpart = page.getByTestId("transaction-row-split-counterpart");
+	await expect
+		.element(counterpart.getByRole("cell", { name: "$0.00" }))
+		.toBeVisible();
+	await counterpart.getByRole("button", { name: /Edit transaction/ }).click();
+	const form = page.getByTestId("edit-transaction-form");
+	await expect.element(form.getByLabelText("Inflow (USD)")).toHaveValue("0.00");
+	await expect.element(form.getByLabelText("Inflow (USD)")).toBeDisabled();
+	await expect.element(form.getByLabelText("Outflow (USD)")).toBeDisabled();
+	await expect.element(form.getByLabelText("Transaction tags")).toBeEnabled();
+	await form.getByLabelText("Memo").fill("Confirmed deposit");
+	await form.getByRole("button", { name: "Uncleared", exact: true }).click();
+	await form.getByRole("button", { name: "Save Changes" }).click();
+	await expect
+		.element(counterpart.getByText("Confirmed deposit"))
+		.toBeVisible();
+	expect(patched.mock.calls).toEqual([
+		[
+			"split-counterpart",
+			{ memo: "Confirmed deposit", cleared: true, tagIds: [] },
+		],
+	]);
+});
+
+it("saves a parent memo without resubmitting unchanged lines after the destination closes", async () => {
+	const patched = stubSplitTransferRegister("editor", true);
+	await renderShell(1280, true);
+	await page.getByRole("link", { name: "Checking $100.00" }).click();
+	await page.getByRole("button", { name: "Edit transaction Market" }).click();
+	const form = page.getByTestId("edit-transaction-form");
+	await form.getByLabelText("Memo").fill("Historical contribution");
+	await form.getByRole("button", { name: "Save Changes" }).click();
+	await expect
+		.element(
+			page
+				.getByTestId("transaction-row-split-parent")
+				.getByText("Historical contribution"),
+		)
+		.toBeVisible();
+	expect(patched.mock.calls[0][1]).not.toHaveProperty("splits");
 });
 
 it("submits an off-budget tracking account and refreshes the sidebar balance", async () => {

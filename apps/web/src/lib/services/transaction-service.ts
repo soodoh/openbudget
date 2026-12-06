@@ -46,6 +46,10 @@ import {
 } from "./payee-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
+	insertSplitTags,
+	newSplitCounterpart,
+} from "./transaction-split-persistence";
+import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
 } from "./transfer-validation";
@@ -60,7 +64,7 @@ const reviewNote = z.string().nullable().optional();
 const tagIdList = z.array(id);
 const split = z.object({
 	id: id.optional(),
-	categoryId: nullableId,
+	categoryId: nullableId.default(null),
 	payeeId: nullableId.optional(),
 	transferAccountId: nullableId.optional(),
 	amount: minor,
@@ -366,14 +370,21 @@ function validateSplits(
 function sameSplitDrafts(
 	existing: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[],
+	legacy: boolean,
 ) {
+	const byId = new Map(existing.map((line) => [line.id, line]));
 	return (
 		existing.length === drafts.length &&
-		existing.every((line, index) => {
-			const draft = drafts[index];
+		drafts.every((draft, index) => {
+			const line = legacy ? existing[index] : byId.get(draft.id ?? "");
+			if (!line) return false;
+			byId.delete(line.id);
 			const tagIds = new Set(draft.tagIds ?? []);
 			return (
-				draft.categoryId === line.categoryId &&
+				(draft.categoryId ?? null) === line.categoryId &&
+				(draft.payeeId === undefined || draft.payeeId === line.payeeId) &&
+				(draft.transferAccountId === undefined ||
+					draft.transferAccountId === line.transferAccountId) &&
 				draft.amount === line.amount &&
 				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
 				tagIds.size === line.tags.length &&
@@ -411,6 +422,7 @@ function saveSplits(
 		return {
 			...line,
 			id: line.id ?? generateId(),
+			categoryId: line.categoryId ?? null,
 			payeeId:
 				line.payeeId === undefined ? (old?.payeeId ?? null) : line.payeeId,
 			transferAccountId:
@@ -466,15 +478,13 @@ function saveSplits(
 				: undefined;
 			const retained = prior?.accountId === destination.id ? prior : undefined;
 			counterpartId = retained?.id ?? generateId();
-			const paired = {
-				id: counterpartId,
-				accountId: destination.id,
-				date: parent.date,
-				amount: -line.amount,
-				transferTransactionId: parent.id,
-				categoryId:
-					categoryAccountId === destination.id ? line.categoryId : null,
-			};
+			const { memo, cleared, ...posting } = newSplitCounterpart({
+				parent,
+				destination,
+				categoryAccountId,
+				line,
+			});
+			const paired = { id: counterpartId, ...posting };
 			if (retained) {
 				remaining.delete(retained.id);
 				const changesFacts =
@@ -490,8 +500,8 @@ function saveSplits(
 			} else {
 				writeEntry(db, {
 					...paired,
-					memo: line.memo,
-					cleared: destination.type === "cash",
+					memo,
+					cleared,
 					scheduledTransactionId: parent.scheduledTransactionId,
 				});
 			}
@@ -504,7 +514,7 @@ function saveSplits(
 			transferTransactionId: counterpartId,
 			amount: line.amount,
 			memo: line.memo,
-			tagIds: "tagIds" in line ? [...new Set(line.tagIds)] : [],
+			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
 	if ([...remaining.values()].some((leg) => leg.reconciled)) {
@@ -521,10 +531,7 @@ function saveSplits(
 			db.insert(transactionSplit)
 				.values(replacements.map(({ tagIds: _tagIds, ...line }) => line))
 				.run();
-			const tagRows = replacements.flatMap(({ id, tagIds }) =>
-				tagIds.map((tagId) => ({ splitId: id, tagId })),
-			);
-			if (tagRows.length) db.insert(transactionSplitTag).values(tagRows).run();
+			insertSplitTags(db, replacements);
 		}
 	}
 	if (remaining.size)
@@ -596,21 +603,23 @@ function saveEntry(
 		transferAccountId !== oldDestination;
 	const previousSplits = current ? splitRows(db, [current.id]) : [];
 	let replacementSplits = input.splits;
-	// Older clients can still save metadata with an unchanged, unkeyed split draft.
-	if (
-		replacementSplits?.length &&
-		previousSplits.some((line) => line.transferTransactionId || line.payeeId) &&
-		replacementSplits.every(
-			(line) =>
-				line.id === undefined &&
-				line.transferAccountId === undefined &&
-				line.payeeId === undefined,
-		)
-	) {
-		if (!sameSplitDrafts(previousSplits, replacementSplits)) {
+	if (replacementSplits?.length && previousSplits.length) {
+		// Older clients can still save metadata with an unchanged, unkeyed split draft.
+		const legacy =
+			previousSplits.some(
+				(line) => line.transferTransactionId || line.payeeId,
+			) &&
+			replacementSplits.every(
+				(line) =>
+					line.id === undefined &&
+					line.transferAccountId === undefined &&
+					line.payeeId === undefined,
+			);
+		if (sameSplitDrafts(previousSplits, replacementSplits, legacy)) {
+			replacementSplits = undefined;
+		} else if (legacy) {
 			throw new ServiceError(409, "Reload the split before editing its lines");
 		}
-		replacementSplits = undefined;
 	}
 	if (
 		isSplitCounterpart &&
@@ -645,7 +654,7 @@ function saveEntry(
 	if (destination) previousCategory ??= other?.categoryId;
 	else if (splits.length) previousCategory = null;
 	const { categoryId = previousCategory ?? null } = input;
-	const splitCategories = splits.map((split) => split.categoryId);
+	const splitCategories = splits.map((split) => split.categoryId ?? null);
 	requireCategories(db, budgetId, [categoryId, ...splitCategories]);
 	const allRequestedTagIds = [
 		...(input.tagIds ?? []),

@@ -123,7 +123,7 @@ export interface DeleteTagResult {
 export interface SplitDraft {
 	/** Retain this line (and its counterpart) when replacing a parent's splits. */
 	id?: string;
-	categoryId: string | null;
+	categoryId?: string | null;
 	payeeId?: string | null;
 	transferAccountId?: string | null;
 	amount: Minor;

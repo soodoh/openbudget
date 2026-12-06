@@ -10,13 +10,8 @@ import type {
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency } from "@/lib/currency";
-import { SplitCategorySelect } from "./split-category-select";
 import { createEmptySplitLine, type SplitLineState } from "./split-editor";
-import {
-	SplitPayeeSelect,
-	SplitTransferAccountSelect,
-	splitTransferRequiresCategory,
-} from "./split-line-selects";
+import { SplitClassificationFields } from "./split-line-selects";
 
 interface ScheduledSplitEditorProps {
 	lines: SplitLineState[];
@@ -62,42 +57,20 @@ export function ScheduledSplitEditor({
 			)}
 			{lines.map((line, index) => {
 				const label = `Split ${index + 1}`;
-				const destination = accounts.find(
-					(a) => a.id === line.transferAccountId,
-				);
-				const requiredCategory = splitTransferRequiresCategory(
-					budgetMode,
-					source,
-					destination,
-				);
 				return (
 					<fieldset key={line.id} className="space-y-2 rounded-md border p-2">
 						<legend className="px-1 text-sm font-medium">{label}</legend>
 						<div className="grid grid-cols-2 gap-2">
-							<SplitCategorySelect
-								groups={groups}
-								categoryId={line.categoryId}
-								onChange={(categoryId) => updateLine(line.id, { categoryId })}
-								ariaLabel={`${label} category`}
-								nullLabel="Uncategorized"
-								required={requiredCategory}
-								includeSelectedHiddenGroup
-							/>
-							<SplitPayeeSelect
-								payees={payees}
-								value={line.payeeId}
-								onChange={(payeeId) => updateLine(line.id, { payeeId })}
-								ariaLabel={`${label} payee`}
-								disabled={disabled}
-							/>
-							<SplitTransferAccountSelect
+							<SplitClassificationFields
+								line={line}
+								onChange={(patch) => updateLine(line.id, patch)}
 								accounts={accounts}
 								source={source}
-								value={line.transferAccountId}
-								onChange={(transferAccountId) =>
-									updateLine(line.id, { transferAccountId })
-								}
-								ariaLabel={`${label} transfer account`}
+								budgetMode={budgetMode}
+								groups={groups}
+								payees={payees}
+								label={label}
+								nullCategoryLabel="Uncategorized"
 								disabled={disabled}
 							/>
 							<Input
