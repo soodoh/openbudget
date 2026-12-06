@@ -19,17 +19,21 @@ const matchesFocusedView: Record<
 
 export function filterBudgetGrid(
 	groups: GridGroup[],
-	view: BuiltInFocusedView,
+	view: BuiltInFocusedView | ReadonlySet<string>,
 	search: string,
 ) {
 	const query = search.trim().toLowerCase();
 	const filtered = view !== "all" || query !== "";
+	const matchesView =
+		typeof view === "string"
+			? matchesFocusedView[view]
+			: (category: GridCategory) => view.has(category.id);
 	const visibleGroups = groups.flatMap((group) => {
 		if (group.isHidden) return [];
 		const categories = group.categories.filter(
 			(category) =>
 				!category.isHidden &&
-				matchesFocusedView[view](category) &&
+				matchesView(category) &&
 				category.name.toLowerCase().includes(query),
 		);
 		if (filtered && categories.length === 0) return [];

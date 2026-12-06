@@ -1,5 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { invalidateBudgetFinancialQueries } from "../contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "../contracts/query-keys";
 
 interface CategoryRequest {
 	path: string;
@@ -32,7 +35,15 @@ function useCategoryMutation<Input, Output = { ok: true }>(
 			}
 			return res.json() as Promise<Output>;
 		},
-		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
+		onSuccess: (_result, input) =>
+			Promise.all([
+				invalidateBudgetFinancialQueries(queryClient, budgetId),
+				// Deleting a Category or Category Group cascades to saved view membership.
+				request(input).method === "DELETE" &&
+					queryClient.invalidateQueries({
+						queryKey: queryKeys.focusedViews(budgetId),
+					}),
+			]),
 	});
 }
 

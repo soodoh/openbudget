@@ -11,9 +11,11 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
-import type { BudgetMode, BuiltInFocusedView } from "@/lib/contracts/common";
+import type { BudgetMode } from "@/lib/contracts/common";
+import type { FocusedViewSelection } from "@/lib/contracts/focused-views";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
+import { useFocusedViews } from "@/lib/hooks/use-focused-views";
 import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
 import { CategoryInspector } from "./category-inspector";
@@ -49,7 +51,7 @@ export function BudgetView({
 	const isZeroBased = mode === "zero_based";
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const [month, setMonth] = useState(getCurrentMonth);
-	const [view, setView] = useState<BuiltInFocusedView>("all");
+	const [view, setView] = useState<FocusedViewSelection>("all");
 	const [search, setSearch] = useState("");
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -74,7 +76,15 @@ export function BudgetView({
 		refetch,
 	} = useBudgetGrid(budgetId, month);
 
-	const filteredGrid = data && filterBudgetGrid(data.groups, view, search);
+	const focusedViews = useFocusedViews(budgetId, isZeroBased);
+	const savedViews = focusedViews.data;
+	const activeSavedView =
+		typeof view === "string"
+			? undefined
+			: savedViews?.find(({ id }) => id === view.savedViewId);
+	const gridView =
+		typeof view === "string" ? view : new Set(activeSavedView?.categoryIds);
+	const filteredGrid = data && filterBudgetGrid(data.groups, gridView, search);
 	const scopedCategories =
 		isZeroBased && view !== "all"
 			? filteredGrid?.visibleGroups.flatMap((group) => group.categories)
@@ -201,6 +211,19 @@ export function BudgetView({
 					)}
 				</div>
 				{!sheetOpen && alert}
+				{isZeroBased && focusedViews.isError && (
+					<div className="flex items-center gap-2 text-sm">
+						<p role="alert">Saved Focused Views could not be loaded.</p>
+						<Button
+							size="xs"
+							variant="outline"
+							onClick={() => void focusedViews.refetch()}
+							disabled={focusedViews.isFetching}
+						>
+							Retry saved views
+						</Button>
+					</div>
+				)}
 				{data && filteredGrid ? (
 					<>
 						<ReadyToAssign
@@ -221,6 +244,7 @@ export function BudgetView({
 							{...filteredGrid}
 							isZeroBased={isZeroBased}
 							view={view}
+							savedViews={savedViews}
 							onViewChange={setView}
 							search={search}
 							onSearchChange={setSearch}

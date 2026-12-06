@@ -26,6 +26,7 @@ export const queryKeys = {
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
 	targets: (budgetId: string) => ["targets", budgetId] as const,
+	focusedViews: (budgetId: string) => ["focused-views", budgetId] as const,
 	scheduledTransactions: (budgetId: string) =>
 		["scheduled-transactions", budgetId] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,

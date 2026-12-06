@@ -18,8 +18,11 @@ import type { GridCategory, GridData, GridGroup } from "@/lib/contracts/budget";
 import {
 	BUILT_IN_FOCUSED_VIEW_LABELS,
 	BUILT_IN_FOCUSED_VIEWS,
-	type BuiltInFocusedView,
 } from "@/lib/contracts/common";
+import type {
+	FocusedViewSelection,
+	SavedFocusedView,
+} from "@/lib/contracts/focused-views";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useCreateCategory,
@@ -34,6 +37,7 @@ import {
 	useSetCategoryHidden,
 } from "@/lib/hooks/use-categories";
 import { CategoryGroupRow } from "./category-group-row";
+import { FocusedViewManager } from "./focused-view-manager";
 import { GridHeader } from "./grid-header";
 
 // Leave the existing display filters unchanged outside Zero-Based Mode.
@@ -49,8 +53,9 @@ interface BudgetGridProps {
 	visibleGroups: GridGroup[];
 	filtered: boolean;
 	isZeroBased: boolean;
-	view: BuiltInFocusedView;
-	onViewChange: (view: BuiltInFocusedView) => void;
+	view: FocusedViewSelection;
+	savedViews?: SavedFocusedView[];
+	onViewChange: (view: FocusedViewSelection) => void;
 	search: string;
 	onSearchChange: (search: string) => void;
 	budgetId: string;
@@ -75,6 +80,7 @@ export function BudgetGrid({
 	filtered,
 	isZeroBased,
 	view,
+	savedViews,
 	onViewChange,
 	search,
 	onSearchChange,
@@ -253,6 +259,35 @@ export function BudgetGrid({
 							{BUILT_IN_FOCUSED_VIEW_LABELS[item]}
 						</Button>
 					))}
+					{isZeroBased &&
+						savedViews?.map(({ id, name }) => {
+							const active =
+								typeof view !== "string" && view.savedViewId === id;
+							return (
+								<Button
+									key={id}
+									variant={active ? "secondary" : "outline"}
+									size="sm"
+									className="rounded-full"
+									aria-pressed={active}
+									onClick={() => onViewChange({ savedViewId: id })}
+								>
+									{name}
+								</Button>
+							);
+						})}
+					{isZeroBased && !readOnly && (
+						<FocusedViewManager
+							budgetId={budgetId}
+							groups={gridData.groups}
+							views={savedViews}
+							onDelete={(id) => {
+								if (typeof view !== "string" && view.savedViewId === id) {
+									onViewChange("all");
+								}
+							}}
+						/>
+					)}
 				</fieldset>
 				<Input
 					type="search"

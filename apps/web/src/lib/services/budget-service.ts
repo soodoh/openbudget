@@ -41,6 +41,7 @@ import {
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 import { requireZeroBasedMode } from "./budget-mode-guard";
+import { cloneFocusedViews } from "./focused-view-service";
 import { requireWriteRole } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -840,6 +841,8 @@ export class BudgetService {
 					})
 					.run();
 			}
+
+			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
 
 			const allHooks = hooks
 				? [...this.freshStartHooks, hooks]

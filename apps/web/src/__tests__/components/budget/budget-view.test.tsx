@@ -15,6 +15,10 @@ import type {
 	TargetsSummary,
 } from "@/lib/contracts/budget";
 import { addMonths, type BudgetMode } from "@/lib/contracts/common";
+import type {
+	SavedFocusedView,
+	SaveFocusedViewInput,
+} from "@/lib/contracts/focused-views";
 import {
 	type AutoAssignStrategy,
 	upsertTargetInput,
@@ -94,6 +98,15 @@ async function renderBudget(
 		string,
 		Omit<TargetsSummary, "referenceMonthlyIncome" | "incomeDelta">
 	> = {},
+	{
+		focusedViews = [],
+		inflows = 10000,
+		rentTarget = null,
+	}: {
+		focusedViews?: SavedFocusedView[];
+		inflows?: number;
+		rentTarget?: TargetSpec | null;
+	} = {},
 ) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
@@ -104,6 +117,8 @@ async function renderBudget(
 		activity: -2500,
 		creditOverspent: 2500,
 	});
+	rent.plan.target = rentTarget;
+	let savedViews = focusedViews;
 	const utilities = fixtureCategory("utilities", "Utilities");
 	utilities.plan.scheduledOutflow = 4000;
 	utilities.plan.scheduledCount = 1;
@@ -202,10 +217,10 @@ async function renderBudget(
 					}
 				: null,
 			currency,
-			readyToAssign: 10000 - totalAssigned,
+			readyToAssign: inflows - totalAssigned,
 			groups: groupData,
 			readyToAssignBreakdown: {
-				inflows: 10000,
+				inflows,
 				leftoverFromPriorMonth: 0,
 				assignedThisMonth: totalAssigned,
 				assignedInFuture: 0,
@@ -248,6 +263,39 @@ async function renderBudget(
 		}
 		if (path === "grid")
 			return Response.json(snapshot(url.searchParams.get("month") ?? month));
+		if (path === "focused-views") {
+			if (method === "GET") return Response.json(savedViews);
+			if (method === "POST") {
+				const saved = {
+					id: `view-${savedViews.length}`,
+					...(body as SaveFocusedViewInput),
+				};
+				savedViews = [...savedViews, saved];
+				return Response.json(saved, { status: 201 });
+			}
+			if (method === "PUT") {
+				const { viewIds } = body as { viewIds: string[] };
+				savedViews = viewIds.flatMap((id) =>
+					savedViews.filter((view) => view.id === id),
+				);
+				return ok();
+			}
+		}
+		if (path.startsWith("focused-views/")) {
+			const id = path.split("/").at(-1);
+			if (method === "PUT") {
+				savedViews = savedViews.map((view) =>
+					view.id === id
+						? { ...view, ...(body as SaveFocusedViewInput) }
+						: view,
+				);
+				return ok();
+			}
+			if (method === "DELETE") {
+				savedViews = savedViews.filter((view) => view.id !== id);
+				return ok();
+			}
+		}
 		if (path === "recent-moves") {
 			const categoryId = url.searchParams.get("categoryId");
 			return Response.json(
@@ -319,8 +367,13 @@ async function renderBudget(
 						server.readyToAssignChange ?? (hasExcess ? 4000 : 0),
 				});
 			}
-			const items = snapshot(input.month)
-				.groups.flatMap((group) => group.categories)
+			const grid = snapshot(input.month);
+			let remaining = (body as { limitToReadyToAssign?: boolean })
+				.limitToReadyToAssign
+				? Math.max(0, grid.readyToAssign)
+				: Infinity;
+			const items = grid.groups
+				.flatMap((group) => group.categories)
 				.filter((cat) =>
 					input.categoryIds
 						? input.categoryIds.includes(cat.id)
@@ -328,9 +381,12 @@ async function renderBudget(
 				)
 				.flatMap((cat) => {
 					const change =
-						cat.plan.cardPayment && input.strategy === "underfunded"
-							? cat.plan.needed
-							: 500;
+						input.strategy === "underfunded" && rentTarget
+							? Math.min(cat.plan.needed, remaining)
+							: cat.plan.cardPayment && input.strategy === "underfunded"
+								? cat.plan.needed
+								: 500;
+					remaining -= change;
 					return change > 0
 						? [
 								{
@@ -1904,6 +1960,165 @@ describe("BudgetView", () => {
 			.toBeVisible();
 		await focusedView("All").click();
 		await expect.element(selectRow("Groceries")).not.toBeChecked();
+	});
+
+	it("scopes Inspector totals and Underfunded preview/apply to the saved Focused View or its checked rows", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 20000,
+			}),
+		);
+		const fuel = fixtureCategory("fuel", "Fuel", {
+			assigned: 3000,
+			activity: -1000,
+		});
+		fuel.plan.target = { ...target, amount: 13000 };
+		const server = await renderBudget(
+			"USD",
+			target,
+			[],
+			[fuel],
+			{},
+			{
+				inflows: 23000,
+				rentTarget: { ...target, amount: 10000 },
+				focusedViews: [
+					{ id: "weekly", name: "Weekly", categoryIds: ["groceries", "fuel"] },
+					{ id: "empty", name: "Empty view", categoryIds: [] },
+				],
+			},
+		);
+		await focusedView("Weekly").click();
+		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Assigned in .*?\$130\.00/);
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Activity\s*-\$30\.00/);
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$100\.00/);
+		await autoAssign("Underfunded").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(preview.getByText("Rent")).not.toBeInTheDocument();
+		expect(
+			server.requests
+				.filter(({ path }) => path === "auto-assign/preview")
+				.at(-1)?.body,
+		).toEqual({
+			month,
+			strategy: "underfunded",
+			categoryIds: ["groceries", "fuel"],
+			limitToReadyToAssign: true,
+		});
+		await button("Cancel").click();
+
+		await selectRow("Fuel").click();
+		await expect.element(inspector()).toMatchTextContent(/Assigned\s*\$30\.00/);
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Activity\s*-\$10\.00/);
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Available\s*\$20\.00/);
+		await autoAssign("Underfunded").click();
+		await expect.element(preview.getByText("Fuel")).toBeVisible();
+		await expect
+			.element(preview.getByText("Groceries"))
+			.not.toBeInTheDocument();
+		await button("Apply Auto-Assign").click();
+		await expect.element(preview).not.toBeInTheDocument();
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/apply")?.body,
+		).toEqual({
+			month,
+			changes: [{ categoryId: "fuel", before: 3000, after: 13000 }],
+		});
+		await button("Clear selection").click();
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$200\.00/);
+		await autoAssign("Underfunded").click();
+		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
+		expect(
+			server.requests
+				.filter(({ path }) => path === "auto-assign/preview")
+				.at(-1)?.body,
+		).toMatchObject({
+			categoryIds: ["groceries", "fuel"],
+		});
+		await button("Cancel").click();
+
+		await focusedView("Empty view").click();
+		await expect.element(selectRow("Groceries")).not.toBeInTheDocument();
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$0\.00/);
+		await autoAssign("Underfunded").click();
+		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
+	});
+
+	it("creates, edits, reorders, and deletes saved Focused Views from the pill bar", async () => {
+		const server = await renderBudget(
+			"USD",
+			null,
+			[],
+			[],
+			{},
+			{
+				focusedViews: [
+					{ id: "rent-only", name: "Housing", categoryIds: ["rent"] },
+				],
+			},
+		);
+		await button("New View").click();
+		const editor = page.getByRole("dialog");
+		await editor.getByRole("textbox", { name: "View name" }).fill("Weekly");
+		await editor.getByRole("checkbox", { name: "Groceries" }).click();
+		await button("Save View").click();
+		await expect.element(editor).not.toBeInTheDocument();
+		await focusedView("Weekly").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+		await expect.element(selectRow("Utilities")).not.toBeInTheDocument();
+
+		await button("Manage Views").click();
+		await editor.getByRole("button", { name: "Edit Weekly" }).click();
+		await editor
+			.getByRole("textbox", { name: "View name" })
+			.fill("Essentials only");
+		await editor.getByRole("checkbox", { name: "Utilities" }).click();
+		await button("Save View").click();
+		await editor
+			.getByRole("button", { name: "Move Essentials only up" })
+			.click();
+		await expect
+			.element(editor.getByRole("button", { name: "Move Essentials only up" }))
+			.toBeDisabled();
+		await editor.getByRole("button", { name: "Close" }).click();
+		await server.reload(true);
+		const pills = page.getByRole("group", { name: "Focused Views" });
+		await expect.element(pills).toMatchTextContent(/Essentials only\s*Housing/);
+		await focusedView("Essentials only").click();
+		await expect.element(selectRow("Utilities")).toBeVisible();
+		await expect.element(button("New View")).not.toBeInTheDocument();
+		await expect.element(button("Manage Views")).not.toBeInTheDocument();
+
+		await server.reload();
+		await button("Manage Views").click();
+		await editor.getByRole("button", { name: "Edit Essentials only" }).click();
+		await button("Delete View").click();
+		await button("Delete Focused View").click();
+		await expect
+			.element(editor.getByRole("button", { name: "Edit Essentials only" }))
+			.not.toBeInTheDocument();
+		await editor.getByRole("button", { name: "Close" }).click();
+		await expect
+			.element(focusedView("Essentials only"))
+			.not.toBeInTheDocument();
 	});
 
 	it("keeps an empty Focused View empty for the grid, Inspector, and Auto-Assign", async () => {

@@ -165,6 +165,37 @@ export const category = sqliteTable(
 	],
 );
 
+export const focusedView = sqliteTable(
+	"focused_view",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		sortOrder: integer("sort_order").notNull(),
+	},
+	(table) => [
+		index("focused_view_budget_order_idx").on(table.budgetId, table.sortOrder),
+	],
+);
+
+export const focusedViewCategory = sqliteTable(
+	"focused_view_category",
+	{
+		viewId: text("view_id")
+			.notNull()
+			.references(() => focusedView.id, { onDelete: "cascade" }),
+		categoryId: text("category_id")
+			.notNull()
+			.references(() => category.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.viewId, table.categoryId] }),
+		index("focused_view_category_category_idx").on(table.categoryId),
+	],
+);
+
 export const monthlyBudget = sqliteTable(
 	"monthly_budget",
 	{
