@@ -1,7 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import type { UpdateTransactionInput } from "@/lib/contracts/ledger";
+import type {
+	DeleteTransactionInput,
+	UpdateTransactionInput,
+} from "@/lib/contracts/ledger";
 import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 
@@ -42,6 +45,9 @@ export const Route = createFileRoute(
 						params.budgetId,
 						params.transactionId,
 						access.budgetRole,
+						request.body
+							? ((await readLedgerJson(request)) as DeleteTransactionInput)
+							: undefined,
 					);
 					return { ok: true };
 				}),

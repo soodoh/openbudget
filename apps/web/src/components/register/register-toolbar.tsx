@@ -17,14 +17,6 @@ import { getTagColorStyle } from "@/components/tags/tag-styles";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@/components/ui/dialog";
-import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuGroup,
@@ -63,6 +55,7 @@ import type {
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
+import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { findCategoryName } from "./register-constants";
 
 export type QuickFilterPill =
@@ -86,6 +79,7 @@ const ALL_VALUE = "__all__";
 
 interface RegisterToolbarProps {
 	budgetId: string;
+	currency: string;
 	budgetMode?: BudgetMode;
 	filters: RegisterFilterState;
 	onFiltersChange: (next: RegisterFilterState) => void;
@@ -107,6 +101,7 @@ const PILLS: ReadonlyArray<{ id: QuickFilterPill; label: string }> = [
 
 export function RegisterToolbar({
 	budgetId,
+	currency,
 	budgetMode = "zero_based",
 	filters,
 	onFiltersChange,
@@ -119,14 +114,15 @@ export function RegisterToolbar({
 	readOnly = false,
 }: RegisterToolbarProps) {
 	const [bulkError, setBulkError] = useState<string | null>(null);
-	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+	const [deleteSelection, setDeleteSelection] = useState<
+		TransactionDto[] | null
+	>(null);
 	const deleteLocked = useAmountEditsLocked(readOnly);
-	if (deleteLocked && deleteDialogOpen) setDeleteDialogOpen(false);
+	if (deleteLocked && deleteSelection) setDeleteSelection(null);
 
 	const bulkAction = useBulkTransactionAction(budgetId);
 
 	const selectedIds = selectedTransactions.map((t) => t.id);
-	const hasReconciledSelected = selectedTransactions.some((t) => t.reconciled);
 
 	const activeTags = useMemo(() => tags.filter((t) => !t.isArchived), [tags]);
 
@@ -173,11 +169,11 @@ export function RegisterToolbar({
 		setBulkError(null);
 		bulkAction.mutate(input, {
 			onSuccess: () => {
-				setDeleteDialogOpen(false);
+				setDeleteSelection(null);
 				onClearSelection();
 			},
 			onError: (err) => {
-				setDeleteDialogOpen(false);
+				setDeleteSelection(null);
 				setBulkError(err instanceof Error ? err.message : "Bulk action failed");
 			},
 		});
@@ -601,7 +597,7 @@ export function RegisterToolbar({
 						size="sm"
 						variant="destructive"
 						disabled={deleteLocked || bulkAction.isPending}
-						onClick={() => setDeleteDialogOpen(true)}
+						onClick={() => setDeleteSelection(selectedTransactions)}
 					>
 						<Trash2 className="size-3.5" />
 						Delete
@@ -619,47 +615,23 @@ export function RegisterToolbar({
 				</div>
 			)}
 
-			<Dialog
-				open={!deleteLocked && deleteDialogOpen}
-				onOpenChange={setDeleteDialogOpen}
-			>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>
-							Delete {selectedIds.length} transaction
-							{selectedIds.length === 1 ? "" : "s"}?
-						</DialogTitle>
-						<DialogDescription>
-							This action cannot be undone.
-							{hasReconciledSelected
-								? " Note: Your selection includes reconciled transactions which are protected by the server and will be rejected."
-								: ""}
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button
-							type="button"
-							variant="outline"
-							onClick={() => setDeleteDialogOpen(false)}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="button"
-							variant="destructive"
-							disabled={bulkAction.isPending}
-							onClick={() =>
-								runBulk({
-									transactionIds: selectedIds,
-									action: "delete",
-								})
-							}
-						>
-							{bulkAction.isPending ? "Deleting..." : "Confirm Delete"}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			{!deleteLocked && deleteSelection && (
+				<DeleteTransactionsDialog
+					budgetId={budgetId}
+					currency={currency}
+					transactions={deleteSelection}
+					readOnly={readOnly}
+					pending={bulkAction.isPending}
+					onCancel={() => setDeleteSelection(null)}
+					onConfirm={(confirmedSplitRemovals) =>
+						runBulk({
+							transactionIds: deleteSelection.map(({ id }) => id),
+							action: "delete",
+							confirmedSplitRemovals,
+						})
+					}
+				/>
+			)}
 		</div>
 	);
 }

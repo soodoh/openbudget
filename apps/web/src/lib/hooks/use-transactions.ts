@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type {
 	BulkTransactionInput,
 	CreateTransactionInput,
+	DeleteTransactionInput,
 	TransactionDto,
 	TransactionListFilter,
 	TransactionListResponse,
@@ -69,11 +70,17 @@ export function useUpdateTransaction(budgetId: string) {
 }
 
 export function useDeleteTransaction(budgetId: string) {
-	return useLedgerMutation(budgetId, (transactionId: string) =>
-		ledgerRequest<{ ok: true }>(
-			transactionUrl(budgetId, transactionId),
-			"DELETE",
-		),
+	return useLedgerMutation(
+		budgetId,
+		({
+			transactionId,
+			confirmedSplitRemovals,
+		}: DeleteTransactionInput & { transactionId: string }) =>
+			ledgerRequest<{ ok: true }>(
+				transactionUrl(budgetId, transactionId),
+				"DELETE",
+				confirmedSplitRemovals ? { confirmedSplitRemovals } : undefined,
+			),
 	);
 }
 

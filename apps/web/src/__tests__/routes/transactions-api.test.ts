@@ -144,8 +144,14 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	}
 
 	async function splitTransferApi() {
-		const { createHandler, patchHandler, listHandler, getHandler } =
-			await loadHandlers("editor");
+		const {
+			createHandler,
+			patchHandler,
+			listHandler,
+			getHandler,
+			deleteHandler,
+			bulkHandler,
+		} = await loadHandlers("editor");
 		const url = `http://localhost/api/budgets/${budgetId}/transactions`;
 		return {
 			create: (body: unknown) =>
@@ -164,6 +170,22 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 					}),
 					params: { budgetId, transactionId },
 				} as Parameters<typeof patchHandler>[0]) as Promise<Response>,
+			delete: (transactionId: string, body?: unknown) =>
+				deleteHandler({
+					request: new Request(`${url}/${transactionId}`, {
+						method: "DELETE",
+						body: body === undefined ? undefined : JSON.stringify(body),
+					}),
+					params: { budgetId, transactionId },
+				} as Parameters<typeof deleteHandler>[0]) as Promise<Response>,
+			bulk: (body: unknown) =>
+				bulkHandler({
+					request: new Request(`${url}/bulk`, {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId },
+				} as Parameters<typeof bulkHandler>[0]) as Promise<Response>,
 			get: async (transactionId: string): Promise<TransactionDto> => {
 				const response = (await getHandler({
 					request: new Request(`${url}/${transactionId}`),
@@ -340,6 +362,301 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		},
 	);
 
+	it.each([false, true])(
+		"only removes the posted $60 transfer with confirmation and an unreconciled parent (reconciled: %s)",
+		async (reconciled) => {
+			const api = await splitTransferApi();
+			const { draft } = splitTransferFixture();
+			const savings = new AccountService(db).create(budgetId, {
+				name: "Savings",
+				type: "savings",
+			});
+			const schedules = new ScheduledTransactionService(db);
+			const schedule = schedules.create(budgetId, {
+				...draft,
+				nextDate: draft.date,
+				frequency: "once",
+				splits: [
+					draft.splits[0],
+					{ ...draft.splits[1], transferAccountId: savings.id },
+				],
+			});
+			const { transactionId } = schedules.postOccurrence(
+				budgetId,
+				schedule.id,
+				schedule.nextDate,
+			);
+			if (reconciled) {
+				expect((await api.patch(transactionId, { cleared: true })).status).toBe(
+					200,
+				);
+				new AccountService(db).reconcile(budgetId, {
+					accountId,
+					date: draft.date,
+					statementBalance: 0,
+				});
+			}
+			const parent = await api.get(transactionId);
+			expect(parent.reconciled).toBe(reconciled);
+			const [counterpart] = await api.list(savings.id);
+			const groceries = parent.splits.find(
+				(line) => !line.transferTransactionId,
+			);
+			const transfer = parent.splits.find(
+				(line) => line.transferTransactionId === counterpart.id,
+			);
+			expect(counterpart.splitTransferParent).toMatchObject({
+				id: parent.id,
+				accountName: "Checking",
+				date: draft.date,
+				splitId: transfer?.id,
+				splitMemo: "Savings",
+				splitPosition:
+					parent.splits.findIndex((line) => line.id === transfer?.id) + 1,
+				splitCount: 2,
+			});
+			expect(parent.amount).toBe(-10000);
+			expect(counterpart.amount).toBe(6000);
+			expect((await api.delete(counterpart.id)).status).toBe(409);
+			expect(await api.get(parent.id)).toEqual(parent);
+			expect(await api.list(savings.id)).toEqual([counterpart]);
+
+			const confirmedSplitRemovals = [
+				{
+					splitId: transfer?.id,
+					amount: -6000,
+					deletesParent: false,
+					parentAccountId: parent.accountId,
+					parentDate: parent.date,
+				},
+			];
+			const result = await api.delete(counterpart.id, {
+				confirmedSplitRemovals,
+			});
+			if (reconciled) {
+				expect(result.status).toBe(409);
+				expect(await api.get(parent.id)).toEqual(parent);
+				expect(await api.list(savings.id)).toEqual([counterpart]);
+			} else {
+				expect(result.status).toBe(200);
+				expect(await api.get(parent.id)).toEqual({
+					...parent,
+					amount: -4000,
+					splits: [groceries],
+				});
+				expect(await api.list(savings.id)).toEqual([]);
+			}
+		},
+	);
+
+	it.each(["account", "date"] as const)(
+		"rejects a confirmation after the parent %s changes",
+		async (changedField) => {
+			const api = await splitTransferApi();
+			const { draft, tracking } = splitTransferFixture();
+			const response = await api.create(draft);
+			expect(response.status).toBe(201);
+			const parent: TransactionDto = await response.json();
+			const [counterpart] = await api.list(tracking.id);
+			const confirmation = {
+				confirmedSplitRemovals: [
+					{
+						splitId: counterpart.splitTransferParent?.splitId,
+						amount: -6000,
+						deletesParent: false,
+						parentAccountId: parent.accountId,
+						parentDate: parent.date,
+					},
+				],
+			};
+			const newAccount = new AccountService(db).create(budgetId, {
+				name: "Other Checking",
+				type: "checking",
+			});
+			expect(
+				(
+					await api.patch(
+						parent.id,
+						changedField === "account"
+							? { accountId: newAccount.id }
+							: { date: "2026-03-11" },
+					)
+				).status,
+			).toBe(200);
+			const updated = await api.get(parent.id);
+			const updatedDestination = await api.list(tracking.id);
+			expect(updatedDestination[0].id).toBe(counterpart.id);
+			expect(updatedDestination[0].splitTransferParent?.splitId).toBe(
+				confirmation.confirmedSplitRemovals[0].splitId,
+			);
+			expect((await api.delete(counterpart.id, confirmation)).status).toBe(409);
+			expect(await api.get(parent.id)).toEqual(updated);
+			expect(await api.list(tracking.id)).toEqual(updatedDestination);
+		},
+	);
+
+	it("bulk deletes only the acknowledged split line and preserves the other counterpart", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const savings = new AccountService(db).create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		const response = await api.create({
+			...draft,
+			amount: -12000,
+			splits: [
+				...draft.splits,
+				{ amount: -2000, transferAccountId: savings.id },
+			],
+		});
+		expect(response.status).toBe(201);
+		const parent: TransactionDto = await response.json();
+		const [removed] = await api.list(tracking.id);
+		const [preserved] = await api.list(savings.id);
+		const deletion = { action: "delete", transactionIds: [removed.id] };
+		const splitId = removed.splitTransferParent?.splitId;
+		const confirmation = {
+			splitId,
+			amount: -6000,
+			deletesParent: false,
+			parentAccountId: parent.accountId,
+			parentDate: parent.date,
+		};
+		expect((await api.bulk(deletion)).status).toBe(409);
+		expect(
+			(
+				await api.bulk({
+					...deletion,
+					confirmedSplitRemovals: [{ ...confirmation, amount: -5500 }],
+				})
+			).status,
+		).toBe(409);
+		expect(await api.get(parent.id)).toEqual(parent);
+		expect(await api.list(tracking.id)).toEqual([removed]);
+
+		expect(
+			(
+				await api.bulk({
+					...deletion,
+					confirmedSplitRemovals: [confirmation],
+				})
+			).status,
+		).toBe(200);
+		const remainingSplits = parent.splits.filter((line) => line.id !== splitId);
+		expect(await api.get(parent.id)).toEqual({
+			...parent,
+			amount: -6000,
+			splits: remainingSplits,
+		});
+		expect(await api.list(tracking.id)).toEqual([]);
+		expect(await api.list(savings.id)).toEqual([
+			{
+				...preserved,
+				splitTransferParent: {
+					...preserved.splitTransferParent,
+					splitPosition:
+						remainingSplits.findIndex(
+							(line) => line.transferTransactionId === preserved.id,
+						) + 1,
+					splitCount: 2,
+				},
+			},
+		]);
+	});
+
+	it("requires explicit consent to delete a parent when multiple selected counterparts exhaust its lines", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking, categoryId } = splitTransferFixture();
+		const response = await api.create({
+			...draft,
+			splits: [
+				draft.splits[1],
+				{ amount: -4000, transferAccountId: tracking.id, categoryId },
+			],
+		});
+		expect(response.status).toBe(201);
+		const parent: TransactionDto = await response.json();
+		const counterparts = await api.list(tracking.id);
+		expect(counterparts).toHaveLength(2);
+		const deletion = {
+			action: "delete",
+			transactionIds: counterparts.map((tx) => tx.id),
+		};
+		const confirmedSplitRemovals = parent.splits.map((line) => ({
+			splitId: line.id,
+			amount: line.amount,
+			deletesParent: true,
+			parentAccountId: parent.accountId,
+			parentDate: parent.date,
+		}));
+		expect(
+			(
+				await api.bulk({
+					...deletion,
+					confirmedSplitRemovals: confirmedSplitRemovals.map((line) => ({
+						...line,
+						deletesParent: false,
+					})),
+				})
+			).status,
+		).toBe(409);
+		expect(await api.get(parent.id)).toEqual(parent);
+		expect(await api.list(tracking.id)).toEqual(counterparts);
+
+		expect(
+			(await api.bulk({ ...deletion, confirmedSplitRemovals })).status,
+		).toBe(200);
+		expect(await api.list(accountId, parent.id)).toEqual([]);
+		expect(await api.list(tracking.id)).toEqual([]);
+	});
+
+	it("rejects the entire bulk deletion when a selected counterpart is reconciled", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent: TransactionDto = await response.json();
+		const otherResponse = await api.create({
+			accountId,
+			amount: 500,
+			date: draft.date,
+		});
+		expect(otherResponse.status).toBe(201);
+		const other: TransactionDto = await otherResponse.json();
+		const [counterpart] = await api.list(tracking.id);
+		expect((await api.patch(counterpart.id, { cleared: true })).status).toBe(
+			200,
+		);
+		new AccountService(db).reconcile(budgetId, {
+			accountId: tracking.id,
+			date: draft.date,
+			statementBalance: 6000,
+		});
+		const reconciledCounterpart = await api.get(counterpart.id);
+		expect(reconciledCounterpart.reconciled).toBe(true);
+		expect(
+			(
+				await api.bulk({
+					action: "delete",
+					transactionIds: [other.id, counterpart.id],
+					confirmedSplitRemovals: [
+						{
+							splitId: counterpart.splitTransferParent?.splitId,
+							amount: -6000,
+							deletesParent: false,
+							parentAccountId: parent.accountId,
+							parentDate: parent.date,
+						},
+					],
+				})
+			).status,
+		).toBe(409);
+		expect(await api.get(other.id)).toEqual(other);
+		expect(await api.get(parent.id)).toEqual(parent);
+		expect(await api.get(counterpart.id)).toEqual(reconciledCounterpart);
+	});
+
 	it("loads the linked parent by ID only in its own account", async () => {
 		const api = await splitTransferApi();
 		const { draft, tracking } = splitTransferFixture();
@@ -347,7 +664,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		expect(response.status).toBe(201);
 		const parent = (await response.json()) as TransactionDto;
 		const [counterpart] = await api.list(tracking.id);
-		expect(counterpart.splitTransferParent).toEqual({
+		expect(counterpart.splitTransferParent).toMatchObject({
 			id: parent.id,
 			accountId,
 		});
