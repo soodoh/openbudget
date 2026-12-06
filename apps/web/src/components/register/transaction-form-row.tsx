@@ -49,6 +49,7 @@ import {
 	createEmptySplitLine,
 	SplitEditor,
 	type SplitLineState,
+	splitAmountInputs,
 	validateSplitLines,
 } from "./split-editor";
 import { SplitTransferParentLink } from "./split-transfer-parent-link";
@@ -86,9 +87,7 @@ function initialSplitsFromTransaction(
 		payeeId: s.payeeId,
 		transferAccountId: s.transferAccountId,
 		memo: s.memo ?? "",
-		outflow:
-			s.amount < 0 ? formatMinorForInput(Math.abs(s.amount), currency) : "",
-		inflow: s.amount > 0 ? formatMinorForInput(s.amount, currency) : "",
+		...splitAmountInputs(s.amount, currency),
 		tagIds: s.tags.map((t) => t.id),
 		selectedTags: s.tags,
 	}));
@@ -281,7 +280,7 @@ export function TransactionFormRow({
 	const splitValidation = useMemo(
 		() =>
 			isSplit
-				? validateSplitLines(splitLines, evaluatedAmount.amount, currency, {
+				? validateSplitLines(splitLines, evaluatedAmount, currency, {
 						accounts,
 						source: sourceAccount,
 						budgetMode,
@@ -290,7 +289,7 @@ export function TransactionFormRow({
 		[
 			isSplit,
 			splitLines,
-			evaluatedAmount.amount,
+			evaluatedAmount,
 			currency,
 			accounts,
 			sourceAccount,
@@ -1031,7 +1030,6 @@ export function TransactionFormRow({
 							validation={splitValidation}
 							showValidationError={splitHasError}
 							parentAmount={evaluatedAmount.amount}
-							parentAmountValid={evaluatedAmount.valid}
 							currency={currency}
 							groups={groups}
 							tags={budgetTags}

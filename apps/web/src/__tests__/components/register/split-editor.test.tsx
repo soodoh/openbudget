@@ -39,7 +39,7 @@ const accounts: AccountSummary[] = [
 	},
 ];
 
-const vendor: PayeeSummary = {
+const marketPayee: PayeeSummary = {
 	id: "payee-market",
 	budgetId: "budget-1",
 	name: "Market",
@@ -112,12 +112,27 @@ beforeEach(() => {
 			return Response.json({ id: "created" }, { status: 201 });
 		}
 		if (url === "/api/budgets/budget-1/tags") return Response.json([tax]);
-		if (url === "/api/budgets/budget-1/payees") return Response.json([vendor]);
+		if (url === "/api/budgets/budget-1/payees")
+			return Response.json([marketPayee]);
 		throw new Error(`Unexpected request ${url}`);
 	});
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+function renderCreateForm(registerAccounts = accounts) {
+	return renderForm(
+		<TransactionFormRow
+			budgetId="budget-1"
+			accounts={registerAccounts}
+			groups={groups}
+			currency="USD"
+			defaultAccountId="acc-checking"
+			mode="create"
+			onCancel={vi.fn()}
+		/>,
+	);
+}
 
 describe("SplitEditor validation inside TransactionFormRow", () => {
 	it.each(["zero_based", "forecast"] as const)(
@@ -185,17 +200,7 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 			name: "Savings",
 			type: "savings",
 		};
-		await renderForm(
-			<TransactionFormRow
-				budgetId="budget-1"
-				accounts={[...accounts, savings]}
-				groups={groups}
-				currency="USD"
-				defaultAccountId="acc-checking"
-				mode="create"
-				onCancel={vi.fn()}
-			/>,
-		);
+		await renderCreateForm([...accounts, savings]);
 
 		await page.getByLabelText("Outflow (USD)").fill("1.03");
 		await page.getByRole("button", { name: "Split", exact: true }).click();
@@ -245,7 +250,7 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 				splits: [
 					{
 						amount: -52,
-						payeeId: vendor.id,
+						payeeId: marketPayee.id,
 						categoryId: "cat-groceries",
 						tagIds: [tax.id],
 						memo: "Receipt",
@@ -256,18 +261,24 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 			});
 	});
 
+	it("preserves exact minor units at the upper limit of money inputs", async () => {
+		await renderCreateForm();
+		await page.getByLabelText("Inflow (USD)").fill("0.01");
+		await page.getByRole("button", { name: "Split", exact: true }).click();
+		await page.getByLabelText("Split 1 inflow").fill("90071992547409.86");
+		await page.getByLabelText("Split 2 outflow").fill("90071992547409.86");
+		await page.getByRole("button", { name: "Auto-Distribute" }).click();
+
+		await expect
+			.element(page.getByTestId("split-remaining"))
+			.toHaveTextContent("Remaining to assign: $0.00");
+		await expect
+			.element(page.getByRole("button", { name: "Save Transaction" }))
+			.toBeEnabled();
+	});
+
 	it("offers Auto-Distribute only when parent and split amounts are valid", async () => {
-		await renderForm(
-			<TransactionFormRow
-				budgetId="budget-1"
-				accounts={accounts}
-				groups={groups}
-				currency="USD"
-				defaultAccountId="acc-checking"
-				mode="create"
-				onCancel={vi.fn()}
-			/>,
-		);
+		await renderCreateForm();
 		const parentOutflow = page.getByLabelText("Outflow (USD)");
 		const secondOutflow = page.getByLabelText("Split 2 outflow");
 		const distribute = page.getByRole("button", { name: "Auto-Distribute" });

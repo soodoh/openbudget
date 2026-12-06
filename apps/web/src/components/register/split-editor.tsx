@@ -57,7 +57,7 @@ export function evaluateSplitLineAmount(
 	return { valid: true, amount: Math.abs(parsed) };
 }
 
-function splitAmountInputs(amount: Minor, currency: string) {
+export function splitAmountInputs(amount: Minor, currency: string) {
 	return {
 		outflow: amount < 0 ? formatMinorForInput(-amount, currency) : "",
 		inflow: amount > 0 ? formatMinorForInput(amount, currency) : "",
@@ -72,29 +72,28 @@ interface SplitTransferContext {
 
 export function validateSplitLines(
 	lines: SplitLineState[],
-	parentAmount: Minor,
+	parent: { amount: Minor; valid: boolean },
 	currency: string,
 	{ accounts, source, budgetMode }: SplitTransferContext,
 ): {
 	valid: boolean;
-	sum: Minor;
-	remaining: Minor;
+	remaining: bigint;
 	error: string | null;
 	drafts: SplitDraft[];
 	distributableAmounts: Minor[] | null;
 } {
+	const total = BigInt(parent.amount);
 	if (lines.length === 0) {
 		return {
 			valid: false,
-			sum: 0,
-			remaining: parentAmount,
+			remaining: total,
 			error: "Add at least one split line.",
 			drafts: [],
 			distributableAmounts: null,
 		};
 	}
 
-	let sum = 0;
+	let sum = 0n;
 	let transferError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
@@ -104,14 +103,13 @@ export function validateSplitLines(
 		if (!evaluated.valid) {
 			return {
 				valid: false,
-				sum,
-				remaining: parentAmount - sum,
+				remaining: total - sum,
 				error: `Split line ${i + 1} has an invalid amount expression.`,
 				drafts: [],
 				distributableAmounts: null,
 			};
 		}
-		sum += evaluated.amount;
+		sum += BigInt(evaluated.amount);
 		if (line.transferAccountId && transferError === null) {
 			const destination = accounts.find(
 				(account) => account.id === line.transferAccountId,
@@ -138,16 +136,15 @@ export function validateSplitLines(
 		});
 	}
 
-	const remaining = parentAmount - sum;
-	if (remaining !== 0) {
+	const remaining = total - sum;
+	if (remaining !== 0n) {
 		return {
 			valid: false,
-			sum,
 			remaining,
-			error: `Split amounts must equal the transaction total (${formatCurrency(remaining, currency)} remaining).`,
+			error: `Split amounts must equal the transaction total (${formatCurrency(Number(remaining), currency)} remaining).`,
 			drafts: [],
 			distributableAmounts:
-				transferError === null && Number.isSafeInteger(remaining)
+				parent.valid && transferError === null
 					? drafts.map((draft) => draft.amount)
 					: null,
 		};
@@ -155,8 +152,7 @@ export function validateSplitLines(
 
 	return {
 		valid: transferError === null,
-		sum,
-		remaining: 0,
+		remaining,
 		error: transferError,
 		drafts: transferError === null ? drafts : [],
 		distributableAmounts: null,
@@ -180,7 +176,6 @@ interface SplitEditorProps extends SplitTransferContext {
 	validation: ReturnType<typeof validateSplitLines>;
 	showValidationError: boolean;
 	parentAmount: Minor;
-	parentAmountValid: boolean;
 	payees: PayeeSummary[];
 	currency: string;
 	groups: GridGroup[];
@@ -194,7 +189,6 @@ export function SplitEditor({
 	validation,
 	showValidationError,
 	parentAmount,
-	parentAmountValid,
 	payees,
 	accounts,
 	source,
@@ -228,12 +222,16 @@ export function SplitEditor({
 		const currentAmount = current.valid ? current.amount : 0;
 		updateLine(
 			id,
-			splitAmountInputs(currentAmount + validation.remaining, currency),
+			splitAmountInputs(
+				Number(BigInt(currentAmount) + validation.remaining),
+				currency,
+			),
 		);
 	}
 
-	const distributableAmounts =
-		parentAmountValid && !disabled ? validation.distributableAmounts : null;
+	const distributableAmounts = disabled
+		? null
+		: validation.distributableAmounts;
 
 	function autoDistribute() {
 		if (!distributableAmounts) return;
@@ -270,14 +268,14 @@ export function SplitEditor({
 						data-testid="split-remaining"
 						className={cn(
 							"font-medium",
-							validation.remaining === 0
+							validation.remaining === 0n
 								? "text-emerald-600 dark:text-emerald-400"
 								: "text-destructive",
 						)}
 					>
 						Remaining to assign:{" "}
 						<span className="font-mono">
-							{formatCurrency(validation.remaining, currency)}
+							{formatCurrency(Number(validation.remaining), currency)}
 						</span>
 					</span>
 					{distributableAmounts && (
@@ -361,7 +359,7 @@ export function SplitEditor({
 								/>
 
 								<div className="flex items-center gap-1">
-									{validation.remaining !== 0 && !disabled && (
+									{validation.remaining !== 0n && !disabled && (
 										<Button
 											type="button"
 											variant="ghost"
