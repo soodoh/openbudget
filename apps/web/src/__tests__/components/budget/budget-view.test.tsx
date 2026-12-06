@@ -581,9 +581,18 @@ describe("BudgetView", () => {
 		await expect.element(input).toHaveValue("17000");
 		await button("Hide Amounts").click();
 		await expect.element(input).not.toBeInTheDocument();
+		await expect.element(summary.getByRole("button")).not.toBeInTheDocument();
 		await expect
 			.element(summary.getByText("Income vs. Targets: ••••••"))
 			.toBeVisible();
+		await expect
+			.element(summary.getByText("••••••", { exact: true }))
+			.toHaveLength(3);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/Next Month’s Targets.*••••••/);
+		await expect.element(summary.getByText("1 snoozed Target")).toBeVisible();
+		await expect.element(summary).not.toMatchTextContent(/¥\d/);
 		await button("Hide Amounts").click();
 		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
 		await button("Edit Reference Monthly Income").click();
@@ -637,7 +646,7 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 	});
 
-	it("shows member-attributed batches in Recent Moves and either endpoint in the Category Inspector", async () => {
+	it("preserves member-attributed batches and category Move History when amounts are masked", async () => {
 		const metadata = {
 			budgetId: "budget",
 			month,
@@ -705,11 +714,36 @@ describe("BudgetView", () => {
 			.element(move.getByText("$12.00", { exact: true }))
 			.toBeVisible();
 
+		await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+		await expect.element(autoBatch.getByText("Sam Editor")).toBeVisible();
+		await expect
+			.element(autoBatch.getByRole("time"))
+			.toHaveAttribute("datetime", metadata.createdAt);
+		await expect.element(autoBatch.getByRole("listitem")).toHaveLength(2);
+		await expect
+			.element(autoBatch.getByText("••••••", { exact: true }))
+			.toHaveLength(2);
+		await expect
+			.element(move.getByText("••••••", { exact: true }))
+			.toBeVisible();
+		await expect.element(drawer).not.toMatchTextContent(/\$\d/);
 		await drawer.getByRole("button", { name: "Close" }).click();
+		await button("Recent Moves").click();
+		await expect
+			.element(move.getByText("••••••", { exact: true }))
+			.toBeVisible();
+		await drawer.getByRole("button", { name: "Close" }).click();
+
 		await grid()
 			.getByRole("button", { name: "Groceries", exact: true })
 			.click();
 		const history = inspector().getByRole("region", { name: "Move History" });
+		await expect.element(history.getByText("Sam Editor")).toBeVisible();
+		await expect
+			.element(history.getByText("••••••", { exact: true }))
+			.toBeVisible();
+		await expect.element(history).not.toMatchTextContent(/\$\d/);
+		await button("Hide Amounts").click();
 		await expect.element(history.getByText("$12.00")).toBeVisible();
 		await expect.element(history.getByText("$42.00")).not.toBeInTheDocument();
 		await grid().getByRole("button", { name: "Rent", exact: true }).click();
@@ -932,12 +966,50 @@ describe("BudgetView", () => {
 			.toBeVisible();
 	});
 
+	it("keeps Auto-Assign previews usable while masking amounts and locking Apply", async () => {
+		await renderBudget();
+		const strategy = autoAssign("Reduce Overfunding");
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		const apply = preview.getByRole("button", { name: "Apply Auto-Assign" });
+		const toggle = () => userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+		await strategy.click();
+		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
+		await expect.element(apply).toBeEnabled();
+
+		await toggle();
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
+		await expect
+			.element(preview)
+			.toHaveAccessibleDescription(
+				"Reduce Overfunding · Ready to Assign change: ••••••",
+			);
+		await expect.element(preview).not.toMatchTextContent(/\$\d/);
+		await expect.element(apply).not.toBeInTheDocument();
+		await preview.getByRole("button", { name: "Cancel" }).click();
+		await strategy.click();
+		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
+
+		await toggle();
+		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
+		await expect
+			.element(preview)
+			.toHaveAccessibleDescription(
+				"Reduce Overfunding · Ready to Assign change: $40.00",
+			);
+		await expect.element(apply).toBeEnabled();
+	});
+
 	it("lets a Viewer preview Reduce Overfunding without applying it", async () => {
 		const server = await renderBudget();
 		await server.reload(true);
+		await button("Hide Amounts").click();
 		await autoAssign("Reduce Overfunding").click();
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
-		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
+		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
+		await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
 		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
 	});
 
@@ -1188,9 +1260,45 @@ describe("BudgetView", () => {
 			name: "Weekly funding preview",
 		});
 		await select();
-		await expect.element(preview.getByText(/still needed/)).toBeVisible();
+		const amount = inspector().getByRole("textbox", {
+			name: "Target amount (USD)",
+		});
+		const progress = grid().getByRole("progressbar", { name: /^Groceries:/ });
+		await expect
+			.element(preview.getByText(/\$[\d.]+ still needed/))
+			.toBeVisible();
+		await expect
+			.element(
+				grid().getByRole("progressbar", {
+					name: /Groceries: \$[\d.]+ more needed/,
+				}),
+			)
+			.toBeVisible();
+		await amount.fill("123.45");
+		await button("Hide Amounts").click();
+		await expect.element(amount).not.toBeInTheDocument();
+		await expect.element(button("Save Target")).not.toBeInTheDocument();
+		await expect.element(button("Delete Target")).not.toBeInTheDocument();
+		await expect
+			.element(preview.getByText(/occurrences · •••••• this month/))
+			.toBeVisible();
+		await expect
+			.element(preview.getByText("•••••• still needed"))
+			.toBeVisible();
+		await expect.element(preview.getByRole("time")).toBeVisible();
+		await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
+		await expect
+			.element(progress)
+			.toHaveAccessibleName("Groceries: •••••• more needed");
+		await expect
+			.element(progress)
+			.toHaveAttribute("title", "•••••• more needed");
+		await expect.element(progress).not.toHaveAttribute("value");
+
 		await button(`Snooze for ${formatMonth(month, false)}`).click();
 		await expect.element(button("Unsnooze")).toBeVisible();
+		await button("Hide Amounts").click();
+		await expect.element(amount).toHaveValue("40.00");
 		await expect
 			.element(preview.getByText(/occurrences.*this month/))
 			.toBeVisible();
@@ -1261,9 +1369,37 @@ describe("BudgetView", () => {
 		const newDate = `${addMonths(month, 3)}-20`;
 		await inspector().getByLabelText("Payoff date").fill(newDate);
 		await button("Save Target").click();
+		const payment = inspector().getByRole("region", {
+			name: "Credit Card Payment",
+		});
 		await expect
-			.element(inspector().getByRole("status"))
+			.element(payment.getByRole("status"))
 			.toMatchTextContent("$15.00 more needed");
+		await expect
+			.element(payment.getByText("$10.00", { exact: true }))
+			.toBeVisible();
+		await button("Hide Amounts").click();
+		await expect
+			.element(payment.getByText("••••••", { exact: true }))
+			.toHaveLength(2);
+		await expect
+			.element(payment.getByRole("status"))
+			.toMatchTextContent("•••••• more needed");
+		await expect
+			.element(inspector().getByText("This month’s payoff requirement: ••••••"))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByRole("time"))
+			.toHaveTextContent(newDate);
+		await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
+		await expect
+			.element(inspector().getByLabelText("Payoff date"))
+			.not.toBeInTheDocument();
+		await button("Hide Amounts").click();
+		await expect
+			.element(inspector().getByLabelText("Payoff date"))
+			.toHaveValue(newDate);
+		await expect.element(button("Delete Target")).toBeEnabled();
 		await page.viewport(390, 844);
 		await server.reload(true);
 		await selectCard();

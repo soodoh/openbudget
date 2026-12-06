@@ -22,7 +22,7 @@ import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
 } from "@/lib/contracts/planning";
-import { formatCurrency } from "@/lib/currency";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { useAutoAssignPreview } from "@/lib/hooks/use-auto-assign";
 
 export function AutoAssign({
@@ -44,6 +44,8 @@ export function AutoAssign({
 	onApply: (input: AutoAssignApplyInput) => Promise<boolean>;
 	onError: (error: Error) => void;
 }) {
+	const amountLocked = useAmountEditsLocked(readOnly);
+	const formatAmount = useFormatAmount();
 	const previewMutation = useAutoAssignPreview(budgetId);
 	const [preview, setPreview] = useState<AutoAssignPreview | null>(null);
 	return (
@@ -83,7 +85,7 @@ export function AutoAssign({
 						</div>
 						<DialogDescription>
 							{preview
-								? `${AUTO_ASSIGN_STRATEGY_LABELS[preview.strategy]} · Ready to Assign change: ${formatCurrency(preview.readyToAssignChange, currency)}`
+								? `${AUTO_ASSIGN_STRATEGY_LABELS[preview.strategy]} · Ready to Assign change: ${formatAmount(preview.readyToAssignChange, currency)}`
 								: "Review changes before applying."}
 						</DialogDescription>
 					</DialogHeader>
@@ -97,8 +99,8 @@ export function AutoAssign({
 									>
 										<span>{item.categoryName}</span>
 										<span className="shrink-0 tabular-nums">
-											{formatCurrency(item.before, currency)} →{" "}
-											{formatCurrency(item.after, currency)}
+											{formatAmount(item.before, currency)} →{" "}
+											{formatAmount(item.after, currency)}
 										</span>
 									</li>
 								))}
@@ -116,7 +118,7 @@ export function AutoAssign({
 						>
 							Cancel
 						</Button>
-						{!readOnly && (
+						{!amountLocked && (
 							<Button
 								disabled={pending || !preview?.items.length}
 								onClick={async () => {

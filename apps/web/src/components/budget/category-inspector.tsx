@@ -12,11 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
 import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
-import {
-	useAmountEditsLocked,
-	useFormatAmount,
-	useHideAmounts,
-} from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useDeleteCategory,
 	useSetCategoryHidden,
@@ -79,7 +75,6 @@ export function CategoryInspector({
 	onMove,
 	onError,
 }: CategoryInspectorProps) {
-	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const { currency, month, summary, targetsSummary } = gridData;
@@ -273,7 +268,7 @@ export function CategoryInspector({
 					<Separator />
 				</>
 			)}
-			{mode === "zero_based" && !hideAmounts && (
+			{mode === "zero_based" && (
 				<AutoAssign
 					key={JSON.stringify([month, ...selectedIds])}
 					budgetId={budgetId}
