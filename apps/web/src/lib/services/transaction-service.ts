@@ -60,7 +60,7 @@ const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
 const minor = z.number().refine(isValidMinor, "Expected integer minor units");
 const reviewStatus = z.enum(REVIEW_STATUSES);
 const nullableId = id.nullable();
-const memo = z.string().nullable().optional();
+const memo = z.string().nullable();
 const reviewNote = z.string().nullable().optional();
 const tagIdList = z.array(id);
 const split = z.object({
@@ -69,7 +69,7 @@ const split = z.object({
 	payeeId: nullableId.optional(),
 	transferAccountId: nullableId.optional(),
 	amount: minor,
-	memo,
+	memo: memo.optional(),
 	tagIds: tagIdList.optional(),
 });
 const createInput = z.object({
@@ -79,7 +79,7 @@ const createInput = z.object({
 	payeeId: nullableId.optional(),
 	payeeName: z.string().optional(),
 	categoryId: nullableId.optional(),
-	memo,
+	memo: memo.optional(),
 	originalStatement: z.string().nullable().optional(),
 	cleared: z.boolean().optional(),
 	reviewStatus: reviewStatus.optional(),
@@ -140,6 +140,7 @@ const bulkInput = z.discriminatedUnion("action", [
 		action: z.literal("set_review_note"),
 		reviewNote: z.string().nullable(),
 	}),
+	selection.extend({ action: z.literal("set_memo"), memo }),
 	selection.extend({
 		action: z.literal("set_hidden"),
 		isHidden: z.boolean(),
@@ -201,10 +202,19 @@ function requireReciprocalCounterpart(entry: Entry, other?: Entry) {
 	return other;
 }
 
-function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
+function requireSelectedEntries(
+	db: DbExecutor,
+	budgetId: string,
+	ids: string[],
+) {
 	const rows = entries(db, budgetId, inArray(transaction.id, ids)).all();
 	if (rows.length !== ids.length)
 		throw new ServiceError(404, "Transaction not found");
+	return rows;
+}
+
+function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
+	const rows = requireSelectedEntries(db, budgetId, ids);
 	const splitLinks = db
 		.select({
 			parentId: transactionSplit.transactionId,
@@ -1250,6 +1260,20 @@ export class TransactionService {
 			);
 		}
 		return this.db.transaction((db) => {
+			const result = { ok: true as const, count: ids.length };
+			if (input.action === "set_memo") {
+				const rows = requireSelectedEntries(db, budgetId, ids);
+				requireOpenAccounts(
+					db,
+					budgetId,
+					rows.map((row) => row.accountId),
+				);
+				db.update(transaction)
+					.set({ memo: input.memo })
+					.where(inArray(transaction.id, ids))
+					.run();
+				return result;
+			}
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
 			const { rows, affected } = affectedEntries;
 			if (
@@ -1362,7 +1386,7 @@ export class TransactionService {
 					.where(inArray(transaction.id, ids))
 					.run();
 			}
-			return { ok: true as const, count: ids.length };
+			return result;
 		}, immediate);
 	}
 

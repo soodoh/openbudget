@@ -533,6 +533,101 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		},
 	);
 
+	it("can cancel, set, or explicitly clear memos for the selected Register rows", async () => {
+		bulkMutate.mockImplementation((_input, opts) => opts.onSuccess());
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		const coffee = page.getByLabelText("Select transaction Coffee Shop");
+		const electric = page.getByLabelText("Select transaction Electric Co");
+		const toolbar = page.getByTestId("bulk-action-bar");
+		const editMemo = toolbar.getByRole("button", { name: "Edit Memo" });
+		const dialog = page.getByRole("dialog", { name: "Edit Memo" });
+		const memo = dialog.getByRole("textbox", { name: "Memo" });
+		const save = dialog.getByRole("button", { name: "Save Memo" });
+
+		await coffee.click();
+		await electric.click();
+		await editMemo.click();
+		await expect.element(dialog).toMatchTextContent("2 selected transactions");
+		await expect.element(save).toBeDisabled();
+		await memo.fill("Discard this draft");
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(bulkMutate).not.toHaveBeenCalled();
+		await expect.element(toolbar).toMatchTextContent("2 selected");
+
+		await editMemo.click();
+		await expect.element(memo).toHaveValue("");
+		await memo.fill("Shared memo");
+		await save.click();
+		await expect.element(toolbar).not.toBeInTheDocument();
+		expect(bulkMutate).toHaveBeenNthCalledWith(
+			1,
+			{
+				action: "set_memo",
+				transactionIds: expect.arrayContaining(["tx-open", "tx-reconciled"]),
+				memo: "Shared memo",
+			},
+			expect.any(Object),
+		);
+		expect(bulkMutate.mock.calls[0][0].transactionIds).toHaveLength(2);
+
+		await coffee.click();
+		await editMemo.click();
+		await dialog.getByRole("button", { name: "Clear Memo" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(bulkMutate).toHaveBeenNthCalledWith(
+			2,
+			{ action: "set_memo", transactionIds: ["tx-open"], memo: null },
+			expect.any(Object),
+		);
+	});
+
+	it("dismisses the bulk memo draft if a refresh removes a selected row", async () => {
+		const { queryClient, renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page.getByLabelText("Select transaction Electric Co").click();
+		const toolbar = page.getByTestId("bulk-action-bar");
+		const editMemo = toolbar.getByRole("button", { name: "Edit Memo" });
+		const dialog = page.getByRole("dialog", { name: "Edit Memo" });
+		const memo = dialog.getByRole("textbox", { name: "Memo" });
+		await editMemo.click();
+		await memo.fill("Imminent replacement");
+
+		ledgerRequestMock.mockResolvedValue({
+			transactions: mockTransactions.filter(
+				(row) => row.id !== "tx-reconciled",
+			),
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+		await queryClient.invalidateQueries({
+			queryKey: queryKeys.transactions("budget-1"),
+		});
+		await expect
+			.element(page.getByLabelText("Select transaction Electric Co"))
+			.not.toBeInTheDocument();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(toolbar).toMatchTextContent("1 selected");
+		expect(bulkMutate).not.toHaveBeenCalled();
+
+		await editMemo.click();
+		await expect.element(memo).toHaveValue("");
+		await memo.fill("Coffee only");
+		await dialog.getByRole("button", { name: "Save Memo" }).click();
+		expect(bulkMutate).toHaveBeenCalledExactlyOnceWith(
+			{ action: "set_memo", transactionIds: ["tx-open"], memo: "Coffee only" },
+			expect.any(Object),
+		);
+	});
+
 	it("displays server 409 error banner when bulk action is rejected", async () => {
 		bulkMutate.mockImplementation((_input, opts) => {
 			opts?.onError?.(new Error("Cannot delete a reconciled transaction"));
@@ -778,6 +873,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		await expect
 			.element(page.getByLabelText("Select transaction Coffee Shop"))
 			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Edit Memo" }))
+			.not.toBeInTheDocument();
 		await expect
 			.element(page.getByLabelText("Edit transaction Coffee Shop"))
 			.toBeDisabled();
