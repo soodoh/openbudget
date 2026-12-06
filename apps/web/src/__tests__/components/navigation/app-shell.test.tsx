@@ -221,7 +221,7 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {
 	const stars = new Set<string>();
 	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-		switch (url) {
+		switch (url.split("?")[0]) {
 			case "/api/budgets":
 				return Response.json([{ ...budgets[0], role: "viewer" }]);
 			case "/api/budgets/a/accounts":
@@ -241,11 +241,25 @@ it("lets a Viewer star either account kind, collapse Starred, and open each Regi
 				}
 				return Response.json([...stars]);
 			}
+			case "/api/budgets/a/grid":
+				return Response.json({ currency: "USD", groups: [] });
+			case "/api/budgets/a/transactions":
+				return Response.json({
+					transactions: [],
+					nextCursor: null,
+					hiddenCount: 0,
+				});
+			case "/api/budgets/a/tags":
+			case "/api/budgets/a/payees":
+			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/scheduled-transactions":
+			case "/api/budgets/a/accounts/brokerage/snapshots":
+				return Response.json([]);
 			default:
 				throw new Error(`Unexpected request ${url}`);
 		}
 	});
-	const router = await renderShell();
+	const router = await renderShell(1280, true);
 	const budgetAccounts = page.getByRole("list", { name: "Budget Accounts" });
 	const trackingAccounts = page.getByRole("list", {
 		name: "Tracking Accounts",
@@ -276,8 +290,8 @@ it("lets a Viewer star either account kind, collapse Starred, and open each Regi
 	]) {
 		await starred.getByRole("link", { name: new RegExp(name) }).click();
 		await expect
-			.element(page.getByRole("navigation", { name: "Breadcrumb" }))
-			.toMatchTextContent(name);
+			.element(page.getByRole("heading", { name, exact: true }))
+			.toBeVisible();
 		expect(router.state.location.pathname).toBe(`/budgets/a/accounts/${id}`);
 	}
 	await starred.getByRole("button", { name: "Unstar Checking" }).click();

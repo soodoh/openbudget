@@ -26,7 +26,7 @@ import { useStarredAccounts } from "@/lib/hooks/use-starred-accounts";
 type AccountSection = {
 	title: string;
 	accounts: AccountSummary[];
-	defaultOpen?: boolean;
+	collapse?: { defaultOpen: boolean };
 	showTotal?: boolean;
 };
 
@@ -77,16 +77,18 @@ export function SidebarAccounts({
 		{
 			title: "Closed Accounts",
 			accounts: accounts.filter((account) => account.closed),
-			defaultOpen: accounts.some(
-				(account) => account.closed && account.id === accountId,
-			),
+			collapse: {
+				defaultOpen: accounts.some(
+					(account) => account.closed && account.id === accountId,
+				),
+			},
 		},
 	];
 	if (starred.length) {
 		groups.unshift({
 			title: "Starred",
 			accounts: starred,
-			defaultOpen: true,
+			collapse: { defaultOpen: true },
 			showTotal: false,
 		});
 	}
@@ -135,7 +137,7 @@ function AccountGroup({
 	budget,
 	accounts,
 	accountId,
-	defaultOpen,
+	collapse,
 	showTotal = true,
 	starControls,
 }: AccountSection & {
@@ -217,8 +219,8 @@ function AccountGroup({
 
 	return (
 		<SidebarGroup className="py-1">
-			{defaultOpen !== undefined ? (
-				<Collapsible defaultOpen={defaultOpen}>
+			{collapse ? (
+				<Collapsible defaultOpen={collapse.defaultOpen}>
 					<SidebarGroupLabel
 						render={
 							<CollapsibleTrigger className="group/accounts w-full gap-1.5 hover:bg-sidebar-accent" />
