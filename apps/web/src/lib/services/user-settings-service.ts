@@ -1,15 +1,58 @@
-import { eq } from "drizzle-orm";
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type * as schema from "../../db/schema";
-import { user } from "../../db/schema";
+import { and, eq } from "drizzle-orm";
+import { financialAccount, user, userStarredAccount } from "@/db/schema";
+import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
+import { requireAccount } from "./account-service";
+import type { LedgerDb } from "./payee-service";
 
-type Db = BunSQLiteDatabase<typeof schema>;
 type Theme = "light" | "dark" | "system";
 
 export class UserSettingsService {
-	private db: Db;
-	constructor(db: Db) {
+	private db: LedgerDb;
+	constructor(db: LedgerDb) {
 		this.db = db;
+	}
+
+	listStarredAccountIds(userId: string, budgetId: string): string[] {
+		return this.db
+			.select({ accountId: userStarredAccount.accountId })
+			.from(userStarredAccount)
+			.innerJoin(
+				financialAccount,
+				eq(financialAccount.id, userStarredAccount.accountId),
+			)
+			.where(
+				and(
+					eq(userStarredAccount.userId, userId),
+					eq(financialAccount.budgetId, budgetId),
+				),
+			)
+			.all()
+			.map(({ accountId }) => accountId);
+	}
+
+	setStarredAccount(
+		userId: string,
+		budgetId: string,
+		{ accountId, starred }: SetStarredAccountInput,
+	): void {
+		this.db.transaction((tx) => {
+			requireAccount(tx, budgetId, accountId);
+			if (starred) {
+				tx.insert(userStarredAccount)
+					.values({ userId, accountId })
+					.onConflictDoNothing()
+					.run();
+			} else {
+				tx.delete(userStarredAccount)
+					.where(
+						and(
+							eq(userStarredAccount.userId, userId),
+							eq(userStarredAccount.accountId, accountId),
+						),
+					)
+					.run();
+			}
+		});
 	}
 
 	getHideAmounts(userId: string): boolean {

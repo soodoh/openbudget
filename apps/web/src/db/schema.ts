@@ -254,6 +254,22 @@ export const financialAccount = sqliteTable(
 	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
 );
 
+export const userStarredAccount = sqliteTable(
+	"user_starred_account",
+	{
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.userId, table.accountId] }),
+		index("user_starred_account_account_id_idx").on(table.accountId),
+	],
+);
+
 export const accountBalanceSnapshot = sqliteTable(
 	"account_balance_snapshot",
 	{

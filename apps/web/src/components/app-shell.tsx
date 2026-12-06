@@ -26,6 +26,7 @@ import { useTheme } from "@/lib/theme";
 
 type AppShellProps = {
 	user: {
+		id: string;
 		name: string;
 		email: string;
 		image?: string | undefined;

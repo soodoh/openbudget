@@ -48,6 +48,7 @@ function getInitials(name: string): string {
 
 type AppSidebarProps = {
 	user: {
+		id: string;
 		name: string;
 		email: string;
 		image?: string | undefined;
@@ -155,6 +156,7 @@ export function AppSidebar({
 				{budget && (
 					<SidebarAccounts
 						key={budget.id}
+						userId={user.id}
 						budget={budget}
 						accounts={accounts}
 						accountId={accountId}
