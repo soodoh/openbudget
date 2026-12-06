@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
-import { formatCurrency } from "@/lib/currency";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
 import { CategoryRow } from "./category-row";
 import { gridColumns } from "./grid-header";
@@ -77,10 +77,13 @@ export function CategoryGroupRow({
 	onMove,
 	onError,
 }: CategoryGroupRowProps) {
+	const formatAmount = useFormatAmount();
 	const [nameDraft, setNameDraft] = useState<string | null>(null);
 	const [newCategoryName, setNewCategoryName] = useState<string | null>(null);
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [deleting, setDeleting] = useState(false);
+	const amountLocked = useAmountEditsLocked(readOnly);
+	if (amountLocked && deleteOpen) setDeleteOpen(false);
 	const renaming = useRef(false);
 	const adding = useRef(false);
 	const {
@@ -213,6 +216,7 @@ export function CategoryGroupRow({
 							</DropdownMenuItem>
 							<DropdownMenuItem
 								variant="destructive"
+								disabled={amountLocked}
 								onClick={() => setDeleteOpen(true)}
 							>
 								Delete Group
@@ -229,7 +233,7 @@ export function CategoryGroupRow({
 								index === 1 ? "text-muted-foreground" : "font-medium",
 							)}
 						>
-							{formatCurrency(amount, currency)}
+							{formatAmount(amount, currency)}
 						</span>
 					),
 				)}
@@ -290,7 +294,7 @@ export function CategoryGroupRow({
 				</div>
 			)}
 			<Dialog
-				open={deleteOpen}
+				open={!amountLocked && deleteOpen}
 				onOpenChange={(next) => {
 					if (!deleting) setDeleteOpen(next);
 				}}
@@ -313,7 +317,7 @@ export function CategoryGroupRow({
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={deleting}
+							disabled={amountLocked || deleting}
 							onClick={async () => {
 								setDeleting(true);
 								try {

@@ -39,6 +39,7 @@ import {
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isTrackingAccountType,
+	type Minor,
 	REVIEW_STATUS_LABELS,
 	type ReviewStatus,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
@@ -51,7 +52,12 @@ import type {
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
-import { formatCurrency } from "@/lib/currency";
+import {
+	AMOUNT_MASK,
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import { ledgerRequest, useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
@@ -97,6 +103,39 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 	);
 }
 
+function RegisterAmountCells({
+	amount,
+	currency,
+	split = false,
+}: {
+	amount: Minor;
+	currency: string;
+	split?: boolean;
+}) {
+	const hideAmounts = useHideAmounts();
+	const formatAmount = useFormatAmount();
+	const cellClass = cn(
+		"px-3 text-right font-mono",
+		split ? "py-1.5" : "py-2 text-xs whitespace-nowrap",
+	);
+	if (hideAmounts)
+		return (
+			<td colSpan={2} className={cellClass}>
+				{AMOUNT_MASK}
+			</td>
+		);
+	return (
+		<>
+			<td className={cellClass}>
+				{amount < 0 ? formatAmount(-amount, currency) : null}
+			</td>
+			<td className={cn(cellClass, "text-emerald-600 dark:text-emerald-400")}>
+				{amount > 0 ? formatAmount(amount, currency) : null}
+			</td>
+		</>
+	);
+}
+
 function TransactionRegisterInner({
 	budgetId,
 	accountId,
@@ -128,8 +167,17 @@ function TransactionRegisterInner({
 		[budgets, budgetId],
 	);
 	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
-	const isViewer = currentBudget?.role === "viewer";
-	const canEdit = !isViewer;
+	const canEdit =
+		currentBudget?.role === "owner" || currentBudget?.role === "editor";
+	const formatAmount = useFormatAmount();
+	const canEditAmounts = !useAmountEditsLocked(!canEdit);
+	if (!canEditAmounts) {
+		if (showAddForm) setShowAddForm(false);
+		if (editingId !== null) setEditingId(null);
+		if (isReconciling) setIsReconciling(false);
+		if (reconcileOpen) setReconcileOpen(false);
+		if (importOpen) setImportOpen(false);
+	}
 	const effectiveShowHidden = showHidden || isReconciling || reconcileOpen;
 
 	const { data: accounts = [], isLoading: accountsLoading } =
@@ -358,7 +406,7 @@ function TransactionRegisterInner({
 	}
 
 	function handleDeleteRow(tx: TransactionDto) {
-		if (!canEdit || tx.reconciled) return;
+		if (!canEditAmounts || tx.reconciled) return;
 		setRowError(null);
 		deleteTransaction.mutate(tx.id, {
 			onError: (err) =>
@@ -433,7 +481,7 @@ function TransactionRegisterInner({
 		currentAccount && isTrackingAccountType(currentAccount.type),
 	);
 	const canAddTransaction =
-		canEdit && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
+		canEditAmounts && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
 
 	const tableColCount = isAllAccounts ? 11 : 10;
 
@@ -449,7 +497,7 @@ function TransactionRegisterInner({
 					currency={currency}
 					timezone={currentBudget.timezone}
 					accountId={accountId}
-					readOnly={isViewer}
+					readOnly={!canEditAmounts}
 				/>
 			)}
 
@@ -469,7 +517,7 @@ function TransactionRegisterInner({
 			/>
 
 			{/* Reconciliation Mode Banner */}
-			{isReconciling && currentAccount && (
+			{canEditAmounts && isReconciling && currentAccount && (
 				<div
 					className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
 					data-testid="reconciliation-banner"
@@ -538,7 +586,7 @@ function TransactionRegisterInner({
 			)}
 
 			{/* Inline Add Transaction Form */}
-			{showAddForm && (
+			{canEditAmounts && showAddForm && (
 				<TransactionFormRow
 					key={`create:${currency}`}
 					budgetId={budgetId}
@@ -617,7 +665,7 @@ function TransactionRegisterInner({
 							</tr>
 						) : (
 							visibleTransactions.map((tx) => {
-								const isEditing = editingId === tx.id;
+								const isEditing = canEditAmounts && editingId === tx.id;
 								const isSelected = selectedIds.has(tx.id);
 								const isSplitRow = tx.splits.length > 0;
 								const isSplitsExpanded = expandedSplits.has(tx.id);
@@ -864,19 +912,10 @@ function TransactionRegisterInner({
 												)}
 											</td>
 
-											<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
-												{tx.amount < 0 ? (
-													<span>
-														{formatCurrency(Math.abs(tx.amount), currency)}
-													</span>
-												) : null}
-											</td>
-
-											<td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap text-emerald-600 dark:text-emerald-400">
-												{tx.amount > 0 ? (
-													<span>{formatCurrency(tx.amount, currency)}</span>
-												) : null}
-											</td>
+											<RegisterAmountCells
+												amount={tx.amount}
+												currency={currency}
+											/>
 
 											<td className="px-2 py-2 text-center">
 												{tx.reconciled ? (
@@ -974,7 +1013,7 @@ function TransactionRegisterInner({
 														variant="ghost"
 														size="icon-xs"
 														aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
-														disabled={rowReadOnly}
+														disabled={rowReadOnly || !canEditAmounts}
 														onClick={() => {
 															setShowAddForm(false);
 															setEditingId(tx.id);
@@ -1009,7 +1048,9 @@ function TransactionRegisterInner({
 															size="icon-xs"
 															aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
 															disabled={
-																rowReadOnly || deleteTransaction.isPending
+																rowReadOnly ||
+																!canEditAmounts ||
+																deleteTransaction.isPending
 															}
 															onClick={() => handleDeleteRow(tx)}
 														>
@@ -1036,16 +1077,11 @@ function TransactionRegisterInner({
 													<td className="px-3 py-1.5">
 														<TagPillList tags={split.tags} size="xs" />
 													</td>
-													<td className="px-3 py-1.5 text-right font-mono">
-														{split.amount < 0
-															? formatCurrency(Math.abs(split.amount), currency)
-															: ""}
-													</td>
-													<td className="px-3 py-1.5 text-right font-mono text-emerald-600 dark:text-emerald-400">
-														{split.amount > 0
-															? formatCurrency(split.amount, currency)
-															: ""}
-													</td>
+													<RegisterAmountCells
+														amount={split.amount}
+														currency={currency}
+														split
+													/>
 													<td colSpan={2} />
 												</tr>
 											))}
@@ -1124,7 +1160,7 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
-									{!isViewer && (
+									{canEdit && (
 										<Button
 											type="button"
 											variant="outline"
@@ -1139,7 +1175,7 @@ function TransactionRegisterInner({
 										type="button"
 										variant={isReconciling ? "secondary" : "outline"}
 										size="sm"
-										disabled={!canEdit}
+										disabled={!canEditAmounts}
 										onClick={() => {
 											setActiveTab("transactions");
 											if (isReconciling) {
@@ -1190,7 +1226,7 @@ function TransactionRegisterInner({
 								className="font-mono text-base font-semibold"
 								data-testid="cleared-balance"
 							>
-								{formatCurrency(balances.cleared, currency)}
+								{formatAmount(balances.cleared, currency)}
 							</p>
 						</div>
 						<div className="space-y-0.5">
@@ -1201,7 +1237,7 @@ function TransactionRegisterInner({
 								className="font-mono text-base font-semibold"
 								data-testid="uncleared-balance"
 							>
-								{formatCurrency(balances.uncleared, currency)}
+								{formatAmount(balances.uncleared, currency)}
 							</p>
 						</div>
 						<div className="space-y-0.5">
@@ -1217,7 +1253,7 @@ function TransactionRegisterInner({
 								)}
 								data-testid="working-balance"
 							>
-								{formatCurrency(balances.working, currency)}
+								{formatAmount(balances.working, currency)}
 							</p>
 						</div>
 					</div>
@@ -1227,7 +1263,7 @@ function TransactionRegisterInner({
 							key={currentAccount.id}
 							budgetId={budgetId}
 							account={currentAccount}
-							readOnly={isViewer}
+							readOnly={!canEdit}
 						/>
 					)}
 				</div>
@@ -1253,7 +1289,7 @@ function TransactionRegisterInner({
 								budgetId={budgetId}
 								account={currentAccount}
 								currency={currency}
-								readOnly={isViewer}
+								readOnly={!canEditAmounts}
 							/>
 						</TabsContent>
 					</Tabs>
@@ -1264,7 +1300,7 @@ function TransactionRegisterInner({
 				{/* Modals */}
 				{currentAccount && (
 					<>
-						{!isViewer && (
+						{canEdit && (
 							<EditAccountDialog
 								budgetId={budgetId}
 								account={currentAccount}
@@ -1272,25 +1308,29 @@ function TransactionRegisterInner({
 								onOpenChange={setEditAccountOpen}
 							/>
 						)}
-						<ReconcileDialog
-							budgetId={budgetId}
-							account={currentAccount}
-							currency={currency}
-							open={reconcileOpen}
-							onOpenChange={setReconcileOpen}
-							onReconciled={() => setIsReconciling(false)}
-						/>
+						{canEditAmounts && (
+							<ReconcileDialog
+								budgetId={budgetId}
+								account={currentAccount}
+								currency={currency}
+								open={reconcileOpen}
+								onOpenChange={setReconcileOpen}
+								onReconciled={() => setIsReconciling(false)}
+							/>
+						)}
 					</>
 				)}
 
-				<ImportDialog
-					budgetId={budgetId}
-					accounts={accounts}
-					defaultAccountId={accountId}
-					currency={currency}
-					open={importOpen}
-					onOpenChange={setImportOpen}
-				/>
+				{canEditAmounts && (
+					<ImportDialog
+						budgetId={budgetId}
+						accounts={accounts}
+						defaultAccountId={accountId}
+						currency={currency}
+						open={importOpen}
+						onOpenChange={setImportOpen}
+					/>
+				)}
 			</div>
 		</TooltipProvider>
 	);

@@ -4,7 +4,12 @@ import { CreditCard, GripVertical } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import type { GridCategory } from "@/lib/contracts/budget";
-import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { formatMinorForInput } from "@/lib/currency";
+import {
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
 import { gridColumns } from "./grid-header";
@@ -31,6 +36,8 @@ function CategoryProgress({
 	category: GridCategory;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
+	const hideAmounts = useHideAmounts();
 	const { plan, available } = category;
 	const overspent = available < 0;
 	if (
@@ -43,12 +50,12 @@ function CategoryProgress({
 	const upcoming = plan.status === "upcoming_shortfall";
 	const funded = plan.status === "funded";
 	const label = overspent
-		? `${formatCurrency(-available, currency)} overspent`
+		? `${formatAmount(-available, currency)} overspent`
 		: upcoming
-			? `Upcoming: ${formatCurrency(plan.scheduledOutflow, currency)}`
+			? `Upcoming: ${formatAmount(plan.scheduledOutflow, currency)}`
 			: funded
 				? "Funded"
-				: `${formatCurrency(plan.needed, currency)} more needed`;
+				: `${formatAmount(plan.needed, currency)} more needed`;
 	const coverage = upcoming ? Math.max(0, available) : plan.funded;
 	const goal = upcoming ? plan.scheduledOutflow : coverage + plan.needed;
 	const percent = funded
@@ -61,7 +68,7 @@ function CategoryProgress({
 	return (
 		<progress
 			max={100}
-			value={percent}
+			value={hideAmounts ? undefined : percent}
 			aria-label={`${category.name}: ${label}`}
 			title={label}
 			className={cn(
@@ -94,6 +101,12 @@ export function CategoryRow({
 	const [nameDraft, setNameDraft] = useState<string | null>(null);
 	const [assignmentDraft, setAssignmentDraft] = useState<string | null>(null);
 	const [invalidAmount, setInvalidAmount] = useState(false);
+	const formatAmount = useFormatAmount();
+	const amountLocked = useAmountEditsLocked(readOnly);
+	if (amountLocked && assignmentDraft !== null) {
+		setAssignmentDraft(null);
+		setInvalidAmount(false);
+	}
 	const editingAssignment = useRef(false);
 	const restoreAssignedFocus = useRef(false);
 	const focusAssignedButton = useCallback(
@@ -128,7 +141,7 @@ export function CategoryRow({
 
 	function finishAssignment(action: "commit" | "blur" | "cancel") {
 		if (!editingAssignment.current || assignmentDraft === null) return;
-		if (!readOnly && action !== "cancel") {
+		if (!amountLocked && action !== "cancel") {
 			const amount = evaluateMinorExpression(assignmentDraft, currency);
 			if (amount === null) {
 				if (action === "commit") {
@@ -247,7 +260,7 @@ export function CategoryRow({
 					<CategoryProgress category={category} currency={currency} />
 				</div>
 			</div>
-			{!readOnly && assignmentDraft !== null ? (
+			{!amountLocked && assignmentDraft !== null ? (
 				<Input
 					aria-label={`Assigned for ${category.name}`}
 					value={assignmentDraft}
@@ -274,9 +287,9 @@ export function CategoryRow({
 				<button
 					type="button"
 					ref={focusAssignedButton}
-					disabled={readOnly}
-					aria-disabled={readOnly || assignmentPending}
-					aria-label={`Edit assigned for ${category.name}: ${formatCurrency(category.assigned, currency)}`}
+					disabled={amountLocked}
+					aria-disabled={amountLocked || assignmentPending}
+					aria-label={`Edit assigned for ${category.name}: ${formatAmount(category.assigned, currency)}`}
 					className="rounded-sm text-right text-sm whitespace-nowrap tabular-nums hover:bg-muted"
 					onClick={() => {
 						if (assignmentPending) return;
@@ -286,16 +299,16 @@ export function CategoryRow({
 						);
 					}}
 				>
-					{formatCurrency(category.assigned, currency)}
+					{formatAmount(category.assigned, currency)}
 				</button>
 			)}
 			<span className="text-right text-sm whitespace-nowrap tabular-nums text-muted-foreground">
-				{formatCurrency(category.activity, currency)}
+				{formatAmount(category.activity, currency)}
 			</span>
 			<button
 				type="button"
-				disabled={readOnly || assignmentPending}
-				aria-label={`Move money for ${category.name}: ${formatCurrency(category.available, currency)} available${availableStatus ? `, ${availableStatus}` : ""}`}
+				disabled={amountLocked || assignmentPending}
+				aria-label={`Move money for ${category.name}: ${formatAmount(category.available, currency)} available${availableStatus ? `, ${availableStatus}` : ""}`}
 				className={cn(
 					"inline-flex cursor-pointer items-center gap-1 justify-self-end rounded-full px-2 py-0.5 text-sm font-medium whitespace-nowrap tabular-nums hover:brightness-95",
 					availableTone,
@@ -303,7 +316,7 @@ export function CategoryRow({
 				onClick={() => onMove(category)}
 			>
 				{creditOnly && <CreditCard className="size-3.5" aria-hidden="true" />}
-				{formatCurrency(category.available, currency)}
+				{formatAmount(category.available, currency)}
 			</button>
 		</div>
 	);

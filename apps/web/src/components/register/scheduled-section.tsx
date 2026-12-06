@@ -58,7 +58,8 @@ import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "@/lib/contracts/planning";
-import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { formatMinorForInput } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { usePayees } from "@/lib/hooks/use-payees";
 import {
 	useCreateScheduledTransaction,
@@ -113,6 +114,11 @@ export function ScheduledSection({
 	const [editingSchedule, setEditingSchedule] =
 		useState<ScheduledTransactionDto | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
+	const formatAmount = useFormatAmount();
+	if (readOnly && dialogOpen) {
+		setDialogOpen(false);
+		setEditingSchedule(null);
+	}
 
 	const { data: allScheduled = [] } = useScheduledTransactions(budgetId);
 	const postOccurrence = usePostScheduledOccurrence(budgetId);
@@ -374,7 +380,7 @@ export function ScheduledSection({
 															: "text-emerald-600 dark:text-emerald-400",
 													)}
 												>
-													{formatCurrency(item.amount, currency)}
+													{formatAmount(item.amount, currency)}
 												</span>
 
 												{!readOnly && (

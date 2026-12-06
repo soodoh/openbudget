@@ -9,7 +9,7 @@ import {
 	SheetTrigger,
 } from "@/components/ui/sheet";
 import type { BudgetMoveKind } from "@/lib/contracts/common";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { useRecentMoves } from "@/lib/hooks/use-recent-moves";
 import { formatMonth } from "./month-navigator";
 
@@ -37,6 +37,7 @@ function RecentMovesList({
 	categoryId?: string;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
 	const { data, isPending, error, refetch } = useRecentMoves(
 		budgetId,
 		categoryId,
@@ -111,7 +112,7 @@ function RecentMovesList({
 										)}
 									</span>
 									<span className="font-medium tabular-nums">
-										{formatCurrency(move.amount, currency)}
+										{formatAmount(move.amount, currency)}
 									</span>
 								</li>
 							))}

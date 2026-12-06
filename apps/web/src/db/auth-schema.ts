@@ -10,6 +10,9 @@ export const user = sqliteTable("user", {
 		.notNull(),
 	image: text("image"),
 	theme: text("theme").default("system"),
+	hideAmounts: integer("hide_amounts", { mode: "boolean" })
+		.notNull()
+		.default(false),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),

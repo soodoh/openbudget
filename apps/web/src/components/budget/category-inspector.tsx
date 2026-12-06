@@ -12,7 +12,11 @@ import { Separator } from "@/components/ui/separator";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
 import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
-import { formatCurrency } from "@/lib/currency";
+import {
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import {
 	useDeleteCategory,
 	useSetCategoryHidden,
@@ -50,11 +54,12 @@ function Total({
 	value: number;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
 	return (
 		<div className="flex items-center justify-between gap-2">
 			<dt className="text-muted-foreground">{label}</dt>
 			<dd className="shrink-0 font-medium tabular-nums">
-				{formatCurrency(value, currency)}
+				{formatAmount(value, currency)}
 			</dd>
 		</div>
 	);
@@ -74,6 +79,9 @@ export function CategoryInspector({
 	onMove,
 	onError,
 }: CategoryInspectorProps) {
+	const hideAmounts = useHideAmounts();
+	const formatAmount = useFormatAmount();
+	const amountLocked = useAmountEditsLocked(readOnly);
 	const { currency, month, summary, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
@@ -185,13 +193,13 @@ export function CategoryInspector({
 					budgetId={budgetId}
 					summary={targetsSummary}
 					currency={currency}
-					readOnly={readOnly}
+					readOnly={amountLocked}
 					onError={onError}
 				/>
 			) : null}
 			{category && (
 				<>
-					{!readOnly && (
+					{!amountLocked && (
 						<div className="flex flex-wrap gap-2">
 							<AssignPopover
 								categoryId={category.id}
@@ -230,7 +238,7 @@ export function CategoryInspector({
 									className="rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-300"
 								>
 									Credit Card Payment Underfunded ·{" "}
-									{formatCurrency(category.plan.needed, currency)} more needed
+									{formatAmount(category.plan.needed, currency)} more needed
 								</p>
 							) : null}
 						</section>
@@ -265,7 +273,7 @@ export function CategoryInspector({
 					<Separator />
 				</>
 			)}
-			{mode === "zero_based" && (
+			{mode === "zero_based" && !hideAmounts && (
 				<AutoAssign
 					key={JSON.stringify([month, ...selectedIds])}
 					budgetId={budgetId}
@@ -283,6 +291,7 @@ export function CategoryInspector({
 					<Separator />
 					<CategoryActions
 						key={`actions:${category.id}`}
+						amountLocked={amountLocked}
 						budgetId={budgetId}
 						category={category}
 						categories={gridData.groups.flatMap((group) => group.categories)}
@@ -359,17 +368,20 @@ function CategoryActions({
 	budgetId,
 	category,
 	categories,
+	amountLocked,
 	onRemoveSelection,
 	onError,
 }: {
 	budgetId: string;
 	category: GridCategory;
 	categories: GridCategory[];
+	amountLocked: boolean;
 	onRemoveSelection: (ids: string[]) => void;
 	onError: (error: Error) => void;
 }) {
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [reassignTo, setReassignTo] = useState("");
+	if (amountLocked && deleteOpen) setDeleteOpen(false);
 	const setHidden = useSetCategoryHidden(budgetId);
 	const deleteCategory = useDeleteCategory(budgetId);
 	return (
@@ -395,7 +407,9 @@ function CategoryActions({
 			<Button
 				variant="destructive"
 				size="sm"
-				disabled={setHidden.isPending || deleteCategory.isPending}
+				disabled={
+					amountLocked || setHidden.isPending || deleteCategory.isPending
+				}
 				onClick={() => {
 					setReassignTo("");
 					setDeleteOpen(true);
@@ -404,7 +418,7 @@ function CategoryActions({
 				Delete Category
 			</Button>
 			<Dialog
-				open={deleteOpen}
+				open={!amountLocked && deleteOpen}
 				onOpenChange={(open) => {
 					if (!deleteCategory.isPending) setDeleteOpen(open);
 				}}
@@ -446,7 +460,7 @@ function CategoryActions({
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={deleteCategory.isPending}
+							disabled={amountLocked || deleteCategory.isPending}
 							onClick={async () => {
 								try {
 									await deleteCategory.mutateAsync(

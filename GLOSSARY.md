@@ -31,7 +31,7 @@ A built-in or budget-scoped saved subset of **Categories** that filters the budg
 _Avoid_: Saved filter, category view
 
 **Hide Amounts**:
-A per-user privacy mode that masks all monetary figures uniformly and locks amount edits across the workspace.
+A per-user display preference that masks monetary figures uniformly and locks amount edits on supported surfaces without changing the member’s **Budget Role**.
 _Avoid_: Blur mode, stealth mode
 
 ### Accounts & Categories

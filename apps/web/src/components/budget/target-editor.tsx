@@ -16,7 +16,8 @@ import {
 	upsertTargetInput,
 	type WeeklyTargetInput,
 } from "@/lib/contracts/planning";
-import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { formatMinorForInput } from "@/lib/currency";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useDeleteTarget,
 	useSetTargetSnooze,
@@ -71,6 +72,7 @@ export function TargetEditor({
 	readOnly: boolean;
 	onError: (error: Error) => void;
 }) {
+	const formatAmount = useFormatAmount();
 	const upsertTarget = useUpsertTarget(budgetId);
 	const deleteTarget = useDeleteTarget(budgetId);
 	const setSnooze = useSetTargetSnooze(budgetId);
@@ -78,7 +80,8 @@ export function TargetEditor({
 		upsertTarget.isPending || deleteTarget.isPending || setSnooze.isPending;
 	const { month } = funding;
 	const monthLabel = formatMonth(month, false);
-	const removeButton = target && !readOnly && (
+	const amountLocked = useAmountEditsLocked(readOnly);
+	const removeButton = target && !amountLocked && (
 		<Button
 			type="button"
 			size="sm"
@@ -105,10 +108,10 @@ export function TargetEditor({
 			{payoffDate && progress ? (
 				<p className="text-xs text-muted-foreground">
 					This month’s payoff requirement:{" "}
-					{formatCurrency(progress.baseline, currency)}
+					{formatAmount(progress.baseline, currency)}
 				</p>
 			) : null}
-			{cardPayment && !readOnly ? (
+			{cardPayment && !amountLocked ? (
 				<CardPayoffForm
 					key={payoffDate ?? "new-payoff"}
 					initialDate={payoffDate ?? ""}
@@ -127,7 +130,7 @@ export function TargetEditor({
 				>
 					{removeButton}
 				</CardPayoffForm>
-			) : !readOnly && editable && behavior !== "cc_payoff_by_date" ? (
+			) : !amountLocked && editable && behavior !== "cc_payoff_by_date" ? (
 				<TargetForm
 					key={JSON.stringify([
 						currency,
@@ -167,7 +170,7 @@ export function TargetEditor({
 										: `${TARGET_CADENCE_LABELS[target.cadence]} · ${TARGET_ROLLOVER_BEHAVIOR_LABELS[target.rolloverBehavior]}`}
 						</p>
 						{behavior === "cc_payoff_by_date" ? null : (
-							<p>{formatCurrency(target.amount, currency)}</p>
+							<p>{formatAmount(target.amount, currency)}</p>
 						)}
 						{dated && target.cadence === "custom" && (
 							<p>
@@ -247,6 +250,7 @@ function TargetFundingDetails({
 	progress: TargetProgress | null;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
 	return (
 		<>
 			{dueDate && (
@@ -260,7 +264,7 @@ function TargetFundingDetails({
 				</p>
 			)}
 			{progress && (
-				<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
+				<p>{formatAmount(progress.shortfall, currency)} still needed</p>
 			)}
 		</>
 	);

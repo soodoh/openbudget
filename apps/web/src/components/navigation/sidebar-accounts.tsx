@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
-import { formatCurrency } from "@/lib/currency";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 
 export function SidebarAccounts({
 	budget,
@@ -33,6 +33,7 @@ export function SidebarAccounts({
 	loading: boolean;
 	error: boolean;
 }) {
+	const amountLocked = useAmountEditsLocked(budget.role === "viewer");
 	const groups = [
 		{
 			title: "Budget Accounts",
@@ -75,7 +76,7 @@ export function SidebarAccounts({
 					/>
 				))
 			)}
-			{budget.role !== "viewer" && (
+			{!amountLocked && (
 				<div className="px-2 pb-2">
 					<AddAccountDialog budgetId={budget.id} currency={budget.currency} />
 				</div>
@@ -98,6 +99,7 @@ function AccountGroup({
 	collapsible?: boolean;
 }) {
 	const { setOpenMobile } = useSidebar();
+	const formatAmount = useFormatAmount();
 	const total = accounts.reduce(
 		(sum, account) => sum + account.workingBalance,
 		0,
@@ -106,7 +108,7 @@ function AccountGroup({
 		<>
 			<span>{title}</span>
 			<span className="ml-auto tabular-nums">
-				{formatCurrency(total, budget.currency)}
+				{formatAmount(total, budget.currency)}
 			</span>
 		</>
 	);
@@ -129,7 +131,7 @@ function AccountGroup({
 							>
 								<span className="min-w-0 flex-1 truncate">{account.name}</span>
 								<span className="ml-auto shrink-0 tabular-nums">
-									{formatCurrency(account.workingBalance, budget.currency)}
+									{formatAmount(account.workingBalance, budget.currency)}
 								</span>
 							</SidebarMenuButton>
 						</SidebarMenuItem>
