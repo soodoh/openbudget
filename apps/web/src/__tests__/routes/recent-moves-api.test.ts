@@ -5,7 +5,7 @@ import type { AssignmentChange, MoveMoneyInput } from "@/lib/contracts/budget";
 import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
-	AutoAssignStrategy,
+	AutoAssignPreviewInput,
 } from "@/lib/contracts/planning";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
@@ -117,7 +117,10 @@ async function applyBatch(
 	return invoke(handlers.POST, id, path, "POST", { month, changes, strategy });
 }
 
-async function previewAutoAssign(strategy: AutoAssignStrategy, id = budgetId) {
+async function previewAutoAssign(
+	input: Omit<AutoAssignPreviewInput, "month">,
+	id = budgetId,
+) {
 	const { Route } = await import(
 		"@/routes/api/budgets/$budgetId/auto-assign/preview"
 	);
@@ -129,8 +132,8 @@ async function previewAutoAssign(strategy: AutoAssignStrategy, id = budgetId) {
 	)
 		throw new Error("Missing Auto-Assign preview handler");
 	return invoke(handlers.POST, id, "auto-assign/preview", "POST", {
+		...input,
 		month,
-		strategy,
 	});
 }
 
@@ -406,13 +409,63 @@ describe("Recent Moves API", () => {
 			)
 			.run();
 
-		const response = await previewAutoAssign("underfunded");
+		const response = await previewAutoAssign({ strategy: "underfunded" });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({
 			items: [
 				{ categoryId: rentId, before: 0, after: 1000 },
 				{ categoryId: foodId, before: 0, after: 9000 },
 			],
+		});
+	});
+
+	describe("Focused View Auto-Assign previews", () => {
+		beforeEach(() => {
+			db.insert(schema.financialAccount)
+				.values({ id: "cash", budgetId, name: "Checking", type: "checking" })
+				.run();
+			db.insert(schema.transaction)
+				.values({
+					id: "income",
+					accountId: "cash",
+					date: `${month}-01`,
+					amount: 5000,
+				})
+				.run();
+			const targets = new TargetService(db);
+			const target = {
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 10000,
+			} as const;
+			targets.upsert(budgetId, rentId, { ...target, dayOfMonth: 1 }, "editor");
+			targets.upsert(budgetId, foodId, target, "editor");
+		});
+
+		it("caps funding at Ready to Assign and skips the earlier out-of-scope Target", async () => {
+			const response = await previewAutoAssign({
+				strategy: "underfunded",
+				categoryIds: [foodId],
+				limitToReadyToAssign: true,
+			});
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				items: [{ categoryId: foodId, before: 0, after: 5000 }],
+				readyToAssignChange: -5000,
+			});
+		});
+
+		it("keeps an explicit empty scope empty when the Budget has funding needs", async () => {
+			const response = await previewAutoAssign({
+				strategy: "underfunded",
+				categoryIds: [],
+				limitToReadyToAssign: true,
+			});
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				items: [],
+				readyToAssignChange: 0,
+			});
 		});
 	});
 
@@ -428,7 +481,9 @@ describe("Recent Moves API", () => {
 			expect((await assign(categoryId, 200)).status).toBe(200);
 		}
 		actorId = "viewer";
-		const response = await previewAutoAssign("reduce_overfunding");
+		const response = await previewAutoAssign({
+			strategy: "reduce_overfunding",
+		});
 		expect(response.status).toBe(200);
 		const preview = (await response.json()) as AutoAssignPreview;
 		expect(preview.items).toHaveLength(2);
@@ -455,7 +510,7 @@ describe("Recent Moves API", () => {
 		expect(await history()).toEqual(prior);
 
 		const refreshed = (await (
-			await previewAutoAssign("reduce_overfunding")
+			await previewAutoAssign({ strategy: "reduce_overfunding" })
 		).json()) as AutoAssignPreview;
 		expect(
 			(
@@ -509,7 +564,9 @@ describe("Recent Moves API", () => {
 		const before = grid.getGridData(budgetId, month);
 		expect(before.readyToAssign).toBe(1000);
 
-		const response = await previewAutoAssign("reduce_overfunding");
+		const response = await previewAutoAssign({
+			strategy: "reduce_overfunding",
+		});
 		expect(response.status).toBe(200);
 		const preview: AutoAssignPreview = await response.json();
 		expect(preview).toMatchObject({
@@ -538,7 +595,8 @@ describe("Recent Moves API", () => {
 		});
 		actorId = "owner";
 		expect(
-			(await previewAutoAssign("reduce_overfunding", forecast.id)).status,
+			(await previewAutoAssign({ strategy: "reduce_overfunding" }, forecast.id))
+				.status,
 		).toBe(422);
 		expect(
 			(

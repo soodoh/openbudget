@@ -10,6 +10,10 @@ How the engineering skills should consume this repo's domain documentation when 
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
+## Planning totals
+
+When changing Zero-Based grid filters or Inspector totals, start with [`BudgetGridService`](../../apps/web/src/lib/services/budget-grid-service.ts), which projects the viewed month's balances. Use its per-Category `rollover`: the [card-refund cases](../../apps/web/src/__tests__/lib/budget-grid-service.test.ts) show why Activity and Available can change by different amounts.
+
 ## File structure
 
 Single-context repo (most repos):
