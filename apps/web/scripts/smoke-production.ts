@@ -15,6 +15,7 @@ import type {
 	ScheduledTransactionDto,
 	TargetDto,
 } from "../src/lib/contracts/planning";
+import type { BudgetMoveBatch } from "../src/lib/contracts/recent-moves";
 import type { BudgetExportSnapshot } from "../src/lib/services/export-service";
 import type { PostOccurrenceResult } from "../src/lib/services/scheduled-transaction-service";
 
@@ -244,6 +245,36 @@ async function checkStandardBudget(
 	assert.equal(savedTarget.categoryId, groceries.id);
 	assert.equal(savedTarget.type, goal.type);
 	assert.equal(savedTarget.amount, goal.amount);
+	const snoozePath = `${path}/targets/${groceries.id}/snooze/${month}`;
+	await owner(snoozePath, "PUT");
+	const snoozedGrid = await getGrid();
+	const snoozedPlan = gridCategory(snoozedGrid, groceries.id).plan;
+	assert.equal(snoozedPlan.targetSnoozed, true);
+	assert.equal(snoozedPlan.targetProgress?.baseline, goal.amount);
+	assert.equal(snoozedPlan.needed, 0);
+	const referenceMonthlyIncome = 23000;
+	await owner(path, "PATCH", { referenceMonthlyIncome });
+	const benchmarkGrid = await getGrid();
+	assert.equal(benchmarkGrid.readyToAssign, snoozedGrid.readyToAssign);
+	assert.deepEqual(benchmarkGrid.targetsSummary, {
+		currentMonthTotal: 15000,
+		snoozedCount: 1,
+		snoozedSubtotal: 15000,
+		nextMonthTotal: 15000,
+		referenceMonthlyIncome: 23000,
+		incomeDelta: 8000,
+	});
+	await owner(
+		`${path}/targets/${paymentId}/snooze/${month}`,
+		"PUT",
+		undefined,
+		422,
+	);
+	await owner(snoozePath, "DELETE");
+	assert.equal(
+		gridCategory(await getGrid(), groceries.id).plan.targetSnoozed,
+		false,
+	);
 	const preview = await owner<AutoAssignPreview>(
 		`${path}/auto-assign/preview`,
 		"POST",
@@ -422,6 +453,8 @@ async function checkStandardBudget(
 		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
 	}
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
+	await viewer(snoozePath, "PUT", undefined, 403);
+	await viewer(path, "PATCH", { referenceMonthlyIncome: null }, 403);
 	await viewer(transactionsPath, "POST", purchase, 403);
 	await viewer(
 		membersPath,
@@ -476,6 +509,10 @@ async function checkStandardBudget(
 		categoryStructure(await getGrid()),
 	);
 	assert.equal(freshGrid.summary.totalAssigned, 0);
+	assert.equal(
+		freshGrid.targetsSummary?.referenceMonthlyIncome,
+		referenceMonthlyIncome,
+	);
 	const freshAccounts = await owner<AccountSummary[]>(`${freshPath}/accounts`);
 	const accountDetails = ({
 		name,
@@ -603,6 +640,21 @@ try {
 	const grid = await owner<GridData>(`${path}/grid?month=${month}`);
 	assert.equal(gridCategory(grid, source.id).assigned, 7500);
 	assert.equal(gridCategory(grid, target.id).assigned, 2500);
+	const [transfer, assignment] = await owner<BudgetMoveBatch[]>(
+		`${path}/recent-moves`,
+	);
+	assert.equal(transfer.kind, "move");
+	assert.equal(transfer.month, month);
+	assert.equal(transfer.actorNameSnapshot, "Smoke Test");
+	assert.equal(transfer.moves.length, 1);
+	assert.equal(transfer.moves[0].sourceCategoryId, source.id);
+	assert.equal(transfer.moves[0].targetCategoryId, target.id);
+	assert.equal(transfer.moves[0].amount, 2500);
+	assert.equal(assignment.kind, "assign");
+	assert.deepEqual(
+		await owner(`${path}/recent-moves?categoryId=${target.id}`),
+		[transfer],
+	);
 	await owner("/api/settings/theme", "PUT", { theme: "dark" });
 	assert.equal(
 		(await owner<{ theme: string }>("/api/settings/theme")).theme,
@@ -617,6 +669,7 @@ try {
 		password: crypto.randomUUID(),
 	});
 	await outsider(path, "GET", undefined, 403);
+	await outsider(`${path}/recent-moves`, "GET", undefined, 403);
 	await outsider(path, "DELETE", undefined, 403);
 
 	const account = await owner<AccountSummary>(

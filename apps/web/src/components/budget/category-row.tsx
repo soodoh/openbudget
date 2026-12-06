@@ -14,6 +14,7 @@ interface CategoryRowProps {
 	currency: string;
 	isSelected: boolean;
 	dragDisabled: boolean;
+	readOnly: boolean;
 	assignmentPending: boolean;
 	onSelect: (id: string) => void;
 	onToggleCheckbox: (id: string) => void;
@@ -31,9 +32,15 @@ function CategoryProgress({
 	currency: string;
 }) {
 	const { plan, available } = category;
-	if (!plan.target && plan.scheduledOutflow <= 0) return null;
-	const upcoming = plan.status === "upcoming_shortfall";
 	const overspent = available < 0;
+	if (
+		plan.cardPayment
+			? plan.target?.rolloverBehavior !== "cc_payoff_by_date"
+			: (!plan.target || (plan.targetSnoozed && !overspent)) &&
+				plan.scheduledOutflow <= 0
+	)
+		return null;
+	const upcoming = plan.status === "upcoming_shortfall";
 	const funded = plan.status === "funded";
 	const label = overspent
 		? `${formatCurrency(-available, currency)} overspent`
@@ -75,6 +82,7 @@ export function CategoryRow({
 	currency,
 	isSelected,
 	dragDisabled,
+	readOnly,
 	assignmentPending,
 	onSelect,
 	onToggleCheckbox,
@@ -120,7 +128,7 @@ export function CategoryRow({
 
 	function finishAssignment(action: "commit" | "blur" | "cancel") {
 		if (!editingAssignment.current || assignmentDraft === null) return;
-		if (action !== "cancel") {
+		if (!readOnly && action !== "cancel") {
 			const amount = evaluateMinorExpression(assignmentDraft, currency);
 			if (amount === null) {
 				if (action === "commit") {
@@ -147,8 +155,10 @@ export function CategoryRow({
 	const underfunded =
 		category.plan.status === "underfunded" ||
 		category.plan.status === "upcoming_shortfall";
+	const paymentUnderfunded =
+		category.plan.cardPayment !== undefined && underfunded;
 	const availableTone =
-		category.available < 0 && !creditOnly
+		category.available < 0 && !creditOnly && !paymentUnderfunded
 			? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
 			: creditOnly || underfunded
 				? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300"
@@ -157,7 +167,7 @@ export function CategoryRow({
 					: "bg-muted text-muted-foreground";
 	const availableStatus = creditOnly
 		? "credit overspending"
-		: category.available < 0
+		: category.available < 0 && !paymentUnderfunded
 			? "overspent"
 			: underfunded
 				? category.plan.status === "upcoming_shortfall"
@@ -237,7 +247,7 @@ export function CategoryRow({
 					<CategoryProgress category={category} currency={currency} />
 				</div>
 			</div>
-			{assignmentDraft !== null ? (
+			{!readOnly && assignmentDraft !== null ? (
 				<Input
 					aria-label={`Assigned for ${category.name}`}
 					value={assignmentDraft}
@@ -264,7 +274,8 @@ export function CategoryRow({
 				<button
 					type="button"
 					ref={focusAssignedButton}
-					aria-disabled={assignmentPending}
+					disabled={readOnly}
+					aria-disabled={readOnly || assignmentPending}
 					aria-label={`Edit assigned for ${category.name}: ${formatCurrency(category.assigned, currency)}`}
 					className="rounded-sm text-right text-sm whitespace-nowrap tabular-nums hover:bg-muted"
 					onClick={() => {
@@ -283,7 +294,7 @@ export function CategoryRow({
 			</span>
 			<button
 				type="button"
-				disabled={assignmentPending}
+				disabled={readOnly || assignmentPending}
 				aria-label={`Move money for ${category.name}: ${formatCurrency(category.available, currency)} available${availableStatus ? `, ${availableStatus}` : ""}`}
 				className={cn(
 					"inline-flex cursor-pointer items-center gap-1 justify-self-end rounded-full px-2 py-0.5 text-sm font-medium whitespace-nowrap tabular-nums hover:brightness-95",

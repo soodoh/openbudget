@@ -22,18 +22,25 @@ import {
 	getBudgetTemplate,
 	STARTER_TAGS,
 } from "../budget-templates";
-import type { BudgetTemplateId, FreshStartInput } from "../contracts/budget";
+import type {
+	BudgetTemplateId,
+	FreshStartInput,
+	UpdateBudgetInput,
+} from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
 	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
+	isValidMinor,
 	isValidMonth,
 	isValidTimezone,
+	type Minor,
 	type Month,
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
+import { requireZeroBasedMode } from "./budget-mode-guard";
 import { requireWriteRole } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -82,7 +89,7 @@ const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 export class BudgetServiceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 403 | 422,
+		readonly status: 400 | 403 | 404 | 422,
 	) {
 		super(message);
 	}
@@ -96,6 +103,7 @@ function insertBudget(
 		currency: string;
 		mode: BudgetMode;
 		timezone: string;
+		referenceMonthlyIncome?: Minor | null;
 	},
 ) {
 	const created = db
@@ -106,6 +114,7 @@ function insertBudget(
 			currency: input.currency,
 			mode: input.mode,
 			timezone: input.timezone,
+			referenceMonthlyIncome: input.referenceMonthlyIncome,
 			createdBy: userId,
 		})
 		.returning()
@@ -200,9 +209,11 @@ export class BudgetService {
 		});
 	}
 
-	listForUser(
-		userId: string,
-	): Array<typeof budget.$inferSelect & { role: string }> {
+	listForUser(userId: string): Array<
+		Omit<typeof budget.$inferSelect, "referenceMonthlyIncome"> & {
+			role: string;
+		}
+	> {
 		return this.db
 			.select({
 				id: budget.id,
@@ -232,13 +243,11 @@ export class BudgetService {
 
 	update(
 		budgetId: string,
-		input: {
-			name?: string;
-			currency?: string;
+		input: Omit<UpdateBudgetInput, "timezone"> & {
 			timezone?: unknown;
 			mode?: unknown;
 		},
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole,
 	): void {
 		if (input.mode !== undefined) {
 			throw new BudgetServiceError(
@@ -267,6 +276,24 @@ export class BudgetService {
 		if (input.name !== undefined) changes.name = input.name;
 		if (input.currency !== undefined) changes.currency = input.currency;
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
+		const { referenceMonthlyIncome } = input;
+		if (referenceMonthlyIncome !== undefined) {
+			requireZeroBasedMode(this.db, budgetId, {
+				message:
+					"Reference Monthly Income is only available in Zero-Based Mode",
+				createError: (message, status) =>
+					new BudgetServiceError(message, status),
+			});
+			if (
+				referenceMonthlyIncome !== null &&
+				(!isValidMinor(referenceMonthlyIncome) || referenceMonthlyIncome < 0)
+			)
+				throw new BudgetServiceError(
+					"Reference Monthly Income must be a nonnegative integer amount",
+					400,
+				);
+			changes.referenceMonthlyIncome = referenceMonthlyIncome;
+		}
 		if (Object.keys(changes).length === 0) return;
 		this.db.update(budget).set(changes).where(eq(budget.id, budgetId)).run();
 	}
@@ -292,6 +319,7 @@ export class BudgetService {
 					currency: budget.currency,
 					mode: budget.mode,
 					timezone: budget.timezone,
+					referenceMonthlyIncome: budget.referenceMonthlyIncome,
 				})
 				.from(budget)
 				.innerJoin(
@@ -313,6 +341,10 @@ export class BudgetService {
 				currency: source.currency,
 				mode: targetMode,
 				timezone: source.timezone,
+				referenceMonthlyIncome:
+					sourceMode === "zero_based" && targetMode === "zero_based"
+						? source.referenceMonthlyIncome
+						: null,
 			});
 			const accountIds = new Map<string, string>();
 			const clonedOpenCreditCards: Array<{
@@ -475,7 +507,7 @@ export class BudgetService {
 				categoryName: string;
 				groupName: string;
 			}> = [];
-			for (const { category: cat, target: goal } of categories) {
+			for (const { category: cat, target: sourceTarget } of categories) {
 				const groupId = groupIds.get(cat.groupId);
 				const sourceGroup = sourceGroupsById.get(cat.groupId);
 				if (!groupId || !sourceGroup) continue;
@@ -501,15 +533,18 @@ export class BudgetService {
 								: null,
 					})
 					.run();
-				if (targetMode === "zero_based" && goal) {
+				if (
+					sourceMode === "zero_based" &&
+					targetMode === "zero_based" &&
+					sourceTarget
+				) {
 					tx.insert(target)
 						.values({
+							...sourceTarget,
 							id: generateId(),
 							categoryId: id,
-							type: goal.type,
-							amount: goal.amount,
-							targetDate: goal.targetDate,
-							monthlyContribution: goal.monthlyContribution,
+							createdAt: undefined,
+							updatedAt: undefined,
 						})
 						.run();
 				}

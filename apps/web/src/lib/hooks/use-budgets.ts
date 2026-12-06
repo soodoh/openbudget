@@ -1,16 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+	BudgetDetails,
 	BudgetSummary,
 	BudgetTemplateId,
 	FreshStartInput,
+	UpdateBudgetInput,
 } from "../contracts/budget";
 import type { BudgetMode } from "../contracts/common";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
 } from "../contracts/query-keys";
-
-type BudgetDetails = Omit<BudgetSummary, "role">;
 
 export function useBudgets() {
 	return useQuery({
@@ -64,11 +64,8 @@ export function useCreateBudget() {
 export function useUpdateBudget(budgetId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (input: {
-			name?: string;
-			currency?: string;
-			timezone?: string;
-		}) => mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
+		mutationFn: (input: UpdateBudgetInput) =>
+			mutateBudget<BudgetDetails>(`/${budgetId}`, "PATCH", input),
 		onSuccess: async () => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),

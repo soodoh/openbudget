@@ -39,6 +39,7 @@ interface CategoryGroupRowProps {
 	currency: string;
 	isCollapsed: boolean;
 	dragDisabled: boolean;
+	readOnly: boolean;
 	assignmentPending: boolean;
 	selectedCategoryIds: ReadonlySet<string>;
 	onToggleCollapse: (id: string) => void;
@@ -60,6 +61,7 @@ export function CategoryGroupRow({
 	currency,
 	isCollapsed,
 	dragDisabled,
+	readOnly,
 	assignmentPending,
 	selectedCategoryIds,
 	onToggleCollapse,
@@ -245,6 +247,7 @@ export function CategoryGroupRow({
 								currency={currency}
 								isSelected={selectedCategoryIds.has(category.id)}
 								dragDisabled={dragDisabled}
+								readOnly={readOnly}
 								assignmentPending={assignmentPending}
 								onSelect={onSelectCategory}
 								onToggleCheckbox={onToggleCategorySelection}

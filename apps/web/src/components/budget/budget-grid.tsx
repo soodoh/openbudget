@@ -42,6 +42,7 @@ type GridView = (typeof gridViews)[number];
 interface BudgetGridProps {
 	gridData: GridData;
 	budgetId: string;
+	readOnly: boolean;
 	selectedCategoryIds: ReadonlySet<string>;
 	assignmentPending: boolean;
 	canUndo: boolean;
@@ -72,6 +73,7 @@ function matchesView(category: GridCategory, view: GridView): boolean {
 export function BudgetGrid({
 	gridData,
 	budgetId,
+	readOnly,
 	selectedCategoryIds,
 	assignmentPending,
 	canUndo,
@@ -281,7 +283,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={!canUndo}
+					disabled={readOnly || !canUndo}
 					onClick={() => onReplay("undo")}
 				>
 					Undo
@@ -289,7 +291,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={!canRedo}
+					disabled={readOnly || !canRedo}
 					onClick={() => onReplay("redo")}
 				>
 					Redo
@@ -319,6 +321,7 @@ export function BudgetGrid({
 										currency={gridData.currency}
 										isCollapsed={collapsedGroups.has(group.id)}
 										dragDisabled={filtered}
+										readOnly={readOnly}
 										assignmentPending={assignmentPending}
 										selectedCategoryIds={selectedCategoryIds}
 										onToggleCollapse={toggleCollapse}

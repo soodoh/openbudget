@@ -1,5 +1,6 @@
 import {
 	addMonths,
+	clampDayToMonth,
 	type Day,
 	isValidDay,
 	isValidMonth,
@@ -68,13 +69,6 @@ function resolveAnchorDay(date: Day, anchorDay?: number | null): number {
 		return anchorDay;
 	}
 	return Number(date.slice(8));
-}
-
-function clampDayToMonth(month: Month, dayOfMonth: number): Day {
-	const lastDay = lastDayOfMonth(month);
-	const maxDay = Number(lastDay.slice(8));
-	const clamped = Math.min(Math.max(1, dayOfMonth), maxDay);
-	return `${month}-${String(clamped).padStart(2, "0")}`;
 }
 
 function twiceAMonthDays(anchorDay: number): [number, number] {

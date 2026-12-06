@@ -1,7 +1,11 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import type { AccountType } from "@/lib/contracts/common";
+import type {
+	AssignmentBatchInput,
+	MoveMoneyInput,
+} from "@/lib/contracts/budget";
+import type { AccountType, Month } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
@@ -9,14 +13,38 @@ import {
 	AssignmentConflictError,
 	BudgetGridService,
 } from "@/lib/services/budget-grid-service";
+import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ReportService } from "@/lib/services/report-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TargetService } from "@/lib/services/target-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
+
+function budgetGridForMember(
+	db: BunSQLiteDatabase<typeof schema>,
+	userId: string,
+) {
+	const service = new BudgetGridService(db);
+	return {
+		getGridData: (budgetId: string, month: Month) =>
+			service.getGridData(budgetId, month),
+		assignMoney: (
+			budgetId: string,
+			categoryId: string,
+			month: Month,
+			amount: number,
+		) => service.assignMoney(budgetId, categoryId, month, amount, userId),
+		applyAssignmentBatch: (budgetId: string, input: AssignmentBatchInput) =>
+			service.applyAssignmentBatch(budgetId, input, userId),
+		moveMoney: (budgetId: string, input: MoveMoneyInput) =>
+			service.moveMoney(budgetId, input, userId),
+	};
+}
 
 describe("BudgetGridService", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
-	let gridService: BudgetGridService;
+	let gridService: ReturnType<typeof budgetGridForMember>;
 	let categoryService: CategoryService;
 	let budgetId: string;
 	let userId: string;
@@ -24,10 +52,10 @@ describe("BudgetGridService", () => {
 
 	beforeEach(() => {
 		db = createTestDb();
-		gridService = new BudgetGridService(db);
 		categoryService = new CategoryService(db);
 
 		userId = generateId();
+		gridService = budgetGridForMember(db, userId);
 		budgetId = generateId();
 		accountId = generateId();
 		const now = new Date();
@@ -52,6 +80,10 @@ describe("BudgetGridService", () => {
 				createdAt: now,
 				updatedAt: now,
 			})
+			.run();
+
+		db.insert(schema.budgetMember)
+			.values({ id: generateId(), budgetId, userId, role: "owner" })
 			.run();
 
 		db.insert(schema.financialAccount)
@@ -411,6 +443,392 @@ describe("BudgetGridService", () => {
 		);
 	}
 
+	it("compares monthly Target baselines including snoozed and funded Targets without changing Ready to Assign", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const rent = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const targets = new TargetService(db);
+		targets.upsert(
+			budgetId,
+			rent.id,
+			{
+				cadence: "monthly",
+				rolloverBehavior: "refill_up_to",
+				amount: 10000,
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			groceries.id,
+			{
+				cadence: "weekly",
+				rolloverBehavior: "set_aside",
+				dayOfWeek: 0,
+				amount: 1000,
+			},
+			"editor",
+		);
+		targets.setSnoozed(budgetId, groceries.id, "2026-02", true, "owner");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ date: "2026-03-01", amount: -6000 });
+		gridService.assignMoney(budgetId, rent.id, "2026-02", 8000);
+		const read = () => gridService.getGridData(budgetId, "2026-02");
+		const before = read();
+		expect(before).toMatchObject({
+			readyToAssign: 42000,
+			summary: { totalUnderfunded: 2000 },
+			targetsSummary: {
+				currentMonthTotal: 14000,
+				snoozedCount: 1,
+				snoozedSubtotal: 4000,
+				nextMonthTotal: 15000,
+				referenceMonthlyIncome: null,
+				incomeDelta: null,
+			},
+		});
+		const budgets = new BudgetService(db);
+		budgets.update(budgetId, { referenceMonthlyIncome: 20000 }, "editor");
+		expect(read()).toMatchObject({
+			readyToAssign: 42000,
+			readyToAssignBreakdown: before.readyToAssignBreakdown,
+			targetsSummary: { incomeDelta: 6000 },
+		});
+		budgets.update(budgetId, { referenceMonthlyIncome: 0 }, "editor");
+		expect(read()).toMatchObject({
+			readyToAssign: 42000,
+			readyToAssignBreakdown: before.readyToAssignBreakdown,
+			targetsSummary: { referenceMonthlyIncome: 0, incomeDelta: -14000 },
+		});
+		budgets.update(budgetId, { referenceMonthlyIncome: null }, "editor");
+		expect(read()).toEqual(before);
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: {
+				currentMonthTotal: 15000,
+				snoozedCount: 0,
+				snoozedSubtotal: 0,
+				nextMonthTotal: 14000,
+			},
+		});
+	});
+
+	it("uses the same payoff Target baseline for next month as when viewing that month", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
+		addTransaction({ accountId: card.id, date: "2026-03-01", amount: -2000 });
+		new TargetService(db).upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-04-30",
+			},
+			"editor",
+		);
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 4000);
+		expect(gridService.getGridData(budgetId, "2026-02")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 10000, nextMonthTotal: 14000 },
+		});
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 14000 },
+		});
+	});
+
+	it("compares Yearly and Custom Target funding across resets and one-time completion", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const annual = categoryService.createCategory(budgetId, group.id, {
+			name: "Annual Fee",
+		});
+		const refill = categoryService.createCategory(budgetId, group.id, {
+			name: "Quarterly Bill",
+		});
+		const oneTime = categoryService.createCategory(budgetId, group.id, {
+			name: "One-Time Bill",
+		});
+		const targets = new TargetService(db);
+		targets.upsert(
+			budgetId,
+			annual.id,
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				amount: 1200,
+				startMonth: "2026-02",
+				targetDate: "2026-03-31",
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			refill.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "refill_up_to",
+				amount: 900,
+				startMonth: "2025-12",
+				targetDate: "2026-02-28",
+				intervalCount: 3,
+				intervalUnit: "months",
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			oneTime.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "have_balance",
+				amount: 1000,
+				startMonth: "2026-02",
+				targetDate: "2026-02-28",
+			},
+			"editor",
+		);
+		gridService.assignMoney(budgetId, annual.id, "2026-02", 400);
+		gridService.assignMoney(budgetId, refill.id, "2026-01", 300);
+		gridService.assignMoney(budgetId, refill.id, "2026-02", 600);
+		gridService.assignMoney(budgetId, oneTime.id, "2026-02", 200);
+
+		expect(gridService.getGridData(budgetId, "2026-02")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 2200, nextMonthTotal: 800 },
+		});
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 800, nextMonthTotal: 100 },
+		});
+	});
+
+	it("omits Zero-Based planning totals in Forecast Mode", () => {
+		const forecast = new BudgetService(db).create(userId, {
+			name: "Forecast",
+			mode: "forecast",
+		});
+		expect(gridService.getGridData(forecast.id, "2026-02")).toMatchObject({
+			targetsSummary: null,
+		});
+	});
+
+	it("recalculates a payoff Target from debt in the viewed month and shares the shortfall with Auto-Assign", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
+		const targets = new TargetService(db);
+		targets.upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-05-31",
+			},
+			"editor",
+		);
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 4000);
+		gridService.assignMoney(budgetId, payment.id, "2026-04", 1000);
+		addTransaction({ accountId: card.id, date: "2026-04-01", amount: 6000 });
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			available: 4000,
+			plan: {
+				cardPayment: { debt: 30000, creditOverspent: 0 },
+				status: "underfunded",
+				needed: 6000,
+				targetProgress: {
+					baseline: 10000,
+					shortfall: 6000,
+					dueDate: "2026-05-31",
+				},
+			},
+		});
+		const preview = new AutoAssignService(db).preview(
+			budgetId,
+			"2026-03",
+			"underfunded",
+		);
+		expect(preview.items).toEqual([
+			expect.objectContaining({
+				categoryId: payment.id,
+				before: 4000,
+				after: 10000,
+			}),
+		]);
+		addTransaction({ accountId: card.id, date: "2026-03-31", amount: 9000 });
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 21000 },
+			status: "underfunded",
+			needed: 3000,
+			targetProgress: { baseline: 7000, shortfall: 3000 },
+		});
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 7000);
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			status: "funded",
+			needed: 0,
+			targetProgress: { baseline: 7000, shortfall: 0 },
+		});
+		expect(
+			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded")
+				.items,
+		).toEqual([]);
+	});
+
+	it("offers only the card's new credit overspending, capped by the debt gap, and leaves old debt quiet", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Visa", "credit_card");
+		const otherCard = addAccount("Mastercard", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		const otherPayment = addPaymentCategory(
+			group.id,
+			otherCard.id,
+			"Mastercard Payment",
+		);
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -10000 });
+		addTransaction({
+			accountId: otherCard.id,
+			date: "2026-02-01",
+			amount: -20000,
+		});
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-05",
+			amount: -5000,
+		});
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-06",
+			amount: 500,
+		});
+		gridService.assignMoney(budgetId, groceries.id, "2026-03", 2000);
+		const autoAssign = new AutoAssignService(db);
+		const preview = (month: Month) =>
+			autoAssign.preview(budgetId, month, "underfunded", [
+				payment.id,
+				otherPayment.id,
+			]);
+
+		const march = categoryBalances("2026-03");
+		expect(march[payment.id]).toMatchObject({
+			available: 2000,
+			plan: {
+				cardPayment: { debt: 14500, creditOverspent: 2500 },
+				status: "underfunded",
+				needed: 2500,
+			},
+		});
+		expect(march[otherPayment.id].plan).toMatchObject({
+			cardPayment: { debt: 20000, creditOverspent: 0 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-03").items).toEqual([
+			expect.objectContaining({
+				categoryId: payment.id,
+				before: 0,
+				after: 2500,
+			}),
+		]);
+		expect(categoryBalances("2026-04")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 14500, creditOverspent: 0 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-04").items).toEqual([]);
+
+		const targets = new TargetService(db);
+		targets.upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-08-31",
+			},
+			"editor",
+		);
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			targetProgress: { shortfall: 2084 },
+			needed: 2500,
+		});
+		targets.delete(budgetId, payment.id, "editor");
+		autoAssign.apply(budgetId, "2026-03", preview("2026-03").items, userId);
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			available: 4500,
+			plan: {
+				cardPayment: { debt: 14500, creditOverspent: 2500 },
+				status: "none",
+				needed: 0,
+			},
+		});
+		expect(preview("2026-03").items).toEqual([]);
+
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 0);
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 12000);
+		expect(preview("2026-03").totalChange).toBe(500);
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 12500);
+		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 14500, creditOverspent: 2500 },
+			status: "none",
+			needed: 0,
+		});
+		expect(preview("2026-03").items).toEqual([]);
+	});
+
+	it("does not turn cash overspending on a positive card balance into a card payment shortfall", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: 10000 });
+		addTransaction({
+			accountId: card.id,
+			categoryId: groceries.id,
+			date: "2026-03-05",
+			amount: -3000,
+		});
+		new TargetService(db).upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-03-31",
+			},
+			"editor",
+		);
+		const march = categoryBalances("2026-03");
+		expect(march[groceries.id]).toMatchObject({
+			cashOverspent: 3000,
+			creditOverspent: 0,
+			plan: { status: "overspent" },
+		});
+		expect(march[payment.id].plan).toMatchObject({
+			cardPayment: { debt: 0, creditOverspent: 0 },
+			status: "funded",
+			needed: 0,
+			targetProgress: { baseline: 0, shortfall: 0 },
+		});
+		expect(
+			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded", [
+				payment.id,
+			]).items,
+		).toEqual([]);
+	});
+
 	it("funds cash first, then chronological card charges after netting each card's monthly refunds", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
 		const groceries = categoryService.createCategory(budgetId, group.id, {
@@ -481,38 +899,47 @@ describe("BudgetGridService", () => {
 		);
 	});
 
-	it("reverses historical card funding on a net refund without freeing unfunded debt as cash", () => {
-		const group = categoryService.createGroup(budgetId, { name: "Budget" });
-		const shopping = categoryService.createCategory(budgetId, group.id, {
-			name: "Shopping",
-		});
-		const card = addAccount("Card", "credit_card");
-		const payment = addPaymentCategory(group.id, card.id, "Payment");
-		addTransaction({ date: "2026-03-01", amount: 10000 });
-		gridService.assignMoney(budgetId, shopping.id, "2026-03", 5000);
-		addTransaction({
-			accountId: card.id,
-			date: "2026-03-02",
-			amount: -8000,
-			categoryId: shopping.id,
-		});
-		addTransaction({
-			accountId: card.id,
-			date: "2026-04-02",
-			amount: 8000,
-			categoryId: shopping.id,
-		});
+	it.each([
+		{ refund: 8000, shoppingAvailable: 5000, budgetCash: 10000 },
+		{ refund: 11000, shoppingAvailable: 8000, budgetCash: 13000 },
+	])(
+		"returns reserved funds and any cash surplus to the category on a $refund card refund",
+		({ refund, shoppingAvailable, budgetCash }) => {
+			const group = categoryService.createGroup(budgetId, { name: "Budget" });
+			const shopping = categoryService.createCategory(budgetId, group.id, {
+				name: "Shopping",
+			});
+			const card = addAccount("Card", "credit_card");
+			const payment = addPaymentCategory(group.id, card.id, "Payment");
+			addTransaction({ date: "2026-03-01", amount: 10000 });
+			gridService.assignMoney(budgetId, shopping.id, "2026-03", 5000);
+			addTransaction({
+				accountId: card.id,
+				date: "2026-03-02",
+				amount: -8000,
+				categoryId: shopping.id,
+			});
+			addTransaction({
+				accountId: card.id,
+				date: "2026-04-02",
+				amount: refund,
+				categoryId: shopping.id,
+			});
 
-		const april = categoryBalances("2026-04");
-		expect(april[shopping.id]).toMatchObject({
-			activity: 8000,
-			available: 5000,
-		});
-		expect(april[payment.id]).toMatchObject({ activity: -5000, available: 0 });
-		expect(gridService.getGridData(budgetId, "2026-04").readyToAssign).toBe(
-			5000,
-		);
-	});
+			const april = categoryBalances("2026-04");
+			expect(april[shopping.id]).toMatchObject({
+				activity: refund,
+				available: shoppingAvailable,
+			});
+			expect(april[payment.id]).toMatchObject({
+				activity: -5000,
+				available: 0,
+			});
+			const grid = gridService.getGridData(budgetId, "2026-04");
+			expect(grid.readyToAssign).toBe(5000);
+			expect(grid.readyToAssign + grid.summary.totalAvailable).toBe(budgetCash);
+		},
+	);
 
 	it("ignores starting card debt in RTA and applies payments and reverse transfers only to the linked category", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
@@ -584,22 +1011,147 @@ describe("BudgetGridService", () => {
 		expect(april.summary.leftoverFromLastMonth).toBe(-2500);
 	});
 
+	it("applies only the debt portion of an overpayment to Payment Available", () => {
+		const accounts = new AccountService(db);
+		const card = accounts.create(budgetId, {
+			name: "Card",
+			type: "credit_card",
+			openingBalance: -10000,
+			openingDate: "2026-03-01",
+		});
+		const payment = gridService
+			.getGridData(budgetId, "2026-03")
+			.groups.flatMap((group) => group.categories)
+			.find((cat) => cat.linkedAccountId === card.id);
+		if (!payment) throw new Error("Missing Credit Card Payment Category");
+		addTransaction({ date: "2026-03-01", amount: 20000 });
+		gridService.assignMoney(budgetId, payment.id, "2026-03", 10000);
+		new TransactionService(db).create(budgetId, {
+			accountId,
+			date: "2026-03-31",
+			amount: -12000,
+			transferAccountId: card.id,
+		});
+
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssign).toBe(10000);
+		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
+			activity: -10000,
+			available: 0,
+		});
+		expect(accounts.getById(budgetId, card.id).workingBalance).toBe(2000);
+		expect(accounts.getById(budgetId, accountId).workingBalance).toBe(8000);
+		expect(march.readyToAssign + march.summary.totalAvailable).toBe(10000);
+		const april = gridService.getGridData(budgetId, "2026-04");
+		expect(categoryBalances("2026-04")[payment.id].available).toBe(0);
+		expect(april.readyToAssign + april.summary.totalAvailable).toBe(10000);
+	});
+
+	it.each([
+		{
+			sourceOpening: 12000,
+			destinationOpening: -10000,
+			readyToAssign: 2000,
+			paymentActivity: -10000,
+			budgetCash: 2000,
+		},
+		{
+			sourceOpening: 5000,
+			destinationOpening: -2000,
+			readyToAssign: 10000,
+			paymentActivity: 0,
+			budgetCash: 10000,
+		},
+		{
+			sourceOpening: -5000,
+			destinationOpening: -15000,
+			readyToAssign: 0,
+			paymentActivity: 0,
+			budgetCash: 0,
+		},
+	])(
+		"reconciles a card transfer with source $sourceOpening and destination $destinationOpening",
+		({
+			sourceOpening,
+			destinationOpening,
+			readyToAssign,
+			paymentActivity,
+			budgetCash,
+		}) => {
+			const group = categoryService.createGroup(budgetId, { name: "Budget" });
+			const source = addAccount("Source card", "credit_card");
+			const destination = addAccount("Destination card", "credit_card");
+			const sourcePayment = addPaymentCategory(
+				group.id,
+				source.id,
+				"Source payment",
+			);
+			const destinationPayment = addPaymentCategory(
+				group.id,
+				destination.id,
+				"Destination payment",
+			);
+			addTransaction({
+				accountId: source.id,
+				date: "2026-03-01",
+				amount: sourceOpening,
+				entryKind: "opening",
+			});
+			addTransaction({
+				accountId: destination.id,
+				date: "2026-03-01",
+				amount: destinationOpening,
+				entryKind: "opening",
+			});
+			if (sourceOpening === 12000)
+				gridService.assignMoney(
+					budgetId,
+					destinationPayment.id,
+					"2026-03",
+					10000,
+				);
+			new TransactionService(db).create(budgetId, {
+				accountId: source.id,
+				date: "2026-03-31",
+				amount: -12000,
+				transferAccountId: destination.id,
+			});
+
+			const march = gridService.getGridData(budgetId, "2026-03");
+			const balances = categoryBalances("2026-03");
+			expect(march.readyToAssign).toBe(readyToAssign);
+			expect(balances[sourcePayment.id]).toMatchObject({
+				activity: 0,
+				available: 0,
+			});
+			expect(balances[destinationPayment.id]).toMatchObject({
+				activity: paymentActivity,
+				available: 0,
+			});
+			expect(march.readyToAssign + march.summary.totalAvailable).toBe(
+				budgetCash,
+			);
+		},
+	);
+
 	it.each([
 		{
 			parent: "checking",
 			movement: "payment",
 			transferAmount: -3000,
-			activity: -3000,
-			available: 2000,
-			cash: 6500,
+			activity: 0,
+			available: 5000,
+			checkingCash: 6500,
+			budgetCash: 9500,
 		},
 		{
 			parent: "card",
 			movement: "payment",
 			transferAmount: 3000,
-			activity: -3000,
-			available: 2000,
-			cash: 7000,
+			activity: 0,
+			available: 5000,
+			checkingCash: 7000,
+			budgetCash: 9500,
 		},
 		{
 			parent: "checking",
@@ -607,7 +1159,8 @@ describe("BudgetGridService", () => {
 			transferAmount: 3000,
 			activity: 3000,
 			available: 8000,
-			cash: 12500,
+			checkingCash: 12500,
+			budgetCash: 12500,
 		},
 		{
 			parent: "card",
@@ -615,11 +1168,19 @@ describe("BudgetGridService", () => {
 			transferAmount: -3000,
 			activity: 3000,
 			available: 8000,
-			cash: 13000,
+			checkingCash: 13000,
+			budgetCash: 13000,
 		},
 	])(
 		"counts only the linked $movement line when the scheduled split is on $parent",
-		({ parent, transferAmount, activity, available, cash }) => {
+		({
+			parent,
+			transferAmount,
+			activity,
+			available,
+			checkingCash,
+			budgetCash,
+		}) => {
 			const group = categoryService.createGroup(budgetId, { name: "Budget" });
 			const card = addAccount("Card", "credit_card");
 			const payment = addPaymentCategory(group.id, card.id, "Payment");
@@ -648,10 +1209,9 @@ describe("BudgetGridService", () => {
 				budgetId,
 				accountId,
 			);
-			expect(workingBalance).toBe(cash);
-			expect(
-				gridService.getGridData(budgetId, "2026-03").readyToAssign + available,
-			).toBe(cash);
+			expect(workingBalance).toBe(checkingCash);
+			const grid = gridService.getGridData(budgetId, "2026-03");
+			expect(grid.readyToAssign + grid.summary.totalAvailable).toBe(budgetCash);
 		},
 	);
 
@@ -684,23 +1244,117 @@ describe("BudgetGridService", () => {
 		expect(march.groups[0].categories[0].activity).toBe(-3500);
 	});
 
-	it("adds a full uncategorized card inflow to Ready to Assign despite same-month opening debt", () => {
+	it("adds only the cash surplus of uncategorized card credits to Ready to Assign", () => {
 		const card = addAccount("Card", "credit_card");
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const payment = addPaymentCategory(group.id, card.id, "Payment");
 		addTransaction({
 			accountId: card.id,
-			date: "2026-03-01",
+			date: "2026-02-01",
 			amount: -50000,
 			entryKind: "opening",
 		});
+		addTransaction({ accountId: card.id, date: "2026-02-05", amount: 12000 });
+		const february = gridService.getGridData(budgetId, "2026-02");
+		expect(february.readyToAssignBreakdown.inflows).toBe(0);
+		expect(february.readyToAssign).toBe(0);
+
+		addTransaction({ accountId: card.id, date: "2026-03-05", amount: 42000 });
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(march.readyToAssignBreakdown.inflows).toBe(4000);
+		expect(march.readyToAssign).toBe(4000);
+		expect(categoryBalances("2026-03")[payment.id].available).toBe(0);
+		expect(march.readyToAssign + march.summary.totalAvailable).toBe(4000);
+	});
+
+	it("spends carried card cash before shifting only the funded debt portion to Payment Available", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Card", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Payment");
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		addTransaction({
+			accountId: card.id,
+			date: "2026-03-01",
+			amount: 6000,
+			entryKind: "opening",
+		});
+		gridService.assignMoney(budgetId, groceries.id, "2026-03", 2000);
 		addTransaction({
 			accountId: card.id,
 			date: "2026-03-05",
-			amount: 12000,
+			amount: -2000,
+			categoryId: groceries.id,
+		});
+		const march = gridService.getGridData(budgetId, "2026-03");
+		expect(categoryBalances("2026-03")[payment.id].available).toBe(0);
+		expect(march.readyToAssign + march.summary.totalAvailable).toBe(14000);
+
+		gridService.assignMoney(budgetId, groceries.id, "2026-04", 7500);
+		new TransactionService(db).create(budgetId, {
+			accountId: card.id,
+			date: "2026-04-04",
+			amount: -6500,
+			splits: [
+				{ amount: -2000, categoryId: groceries.id },
+				{ amount: -4500, categoryId: groceries.id },
+			],
+		});
+		const april = gridService.getGridData(budgetId, "2026-04");
+		const balances = categoryBalances("2026-04");
+		expect(balances[groceries.id]).toMatchObject({
+			activity: -6500,
+			available: 1000,
+		});
+		expect(balances[payment.id]).toMatchObject({
+			activity: 2500,
+			available: 2500,
+		});
+		expect(april.readyToAssign + april.summary.totalAvailable).toBe(10000);
+
+		const may = gridService.getGridData(budgetId, "2026-05");
+		expect(categoryBalances("2026-05")[payment.id]).toMatchObject({
+			activity: 0,
+			available: 2500,
+		});
+		expect(may.summary.leftoverFromLastMonth).toBe(3500);
+		expect(may.readyToAssign + may.summary.totalAvailable).toBe(10000);
+	});
+
+	it("rolls only the cash overspending of a purchase crossing zero into next month", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const card = addAccount("Card", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Payment");
+		addTransaction({ date: "2026-03-01", amount: 10000 });
+		addTransaction({ accountId: card.id, date: "2026-03-01", amount: 3000 });
+		gridService.assignMoney(budgetId, groceries.id, "2026-04", 1000);
+		addTransaction({
+			accountId: card.id,
+			date: "2026-04-04",
+			amount: -8000,
+			categoryId: groceries.id,
 		});
 
-		const march = gridService.getGridData(budgetId, "2026-03");
-		expect(march.readyToAssignBreakdown.inflows).toBe(12000);
-		expect(march.readyToAssign).toBe(12000);
+		const april = categoryBalances("2026-04");
+		expect(april[groceries.id]).toMatchObject({
+			activity: -8000,
+			available: -7000,
+			cashOverspent: 2000,
+			creditOverspent: 5000,
+		});
+		expect(april[payment.id].available).toBe(0);
+		const may = gridService.getGridData(budgetId, "2026-05");
+		expect(may.readyToAssignBreakdown.priorCashOverspent).toBe(2000);
+		expect(may.readyToAssign).toBe(10000);
+		expect(may.summary.totalAvailable).toBe(0);
+		expect(gridService.getGridData(budgetId, "2026-06").readyToAssign).toBe(
+			10000,
+		);
 	});
 
 	it("uses only split lines for split income and activity, including uncategorized lines", () => {
@@ -999,7 +1653,8 @@ describe("BudgetGridService", () => {
 			.values({
 				id: "target",
 				categoryId: cat.id,
-				type: "monthly_funding",
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
 				amount: 1250,
 			})
 			.run();
@@ -1156,7 +1811,7 @@ describe("BudgetGridService", () => {
 			name: "Savings",
 		});
 		gridService.assignMoney(budgetId, cat.id, "2026-03", 100);
-		const requireBudgetAccess = vi.fn();
+		const requireBudgetAccess = vi.fn(async () => ({ user: { id: userId } }));
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 		try {
@@ -1215,6 +1870,14 @@ describe("BudgetGridService", () => {
 				createdBy: creator.createdBy,
 			})
 			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId: forecastBudgetId,
+				userId,
+				role: "owner",
+			})
+			.run();
 		const group = categoryService.createGroup(forecastBudgetId, {
 			name: "Expenses",
 			kind: "expense",
@@ -1246,6 +1909,27 @@ describe("BudgetGridService", () => {
 			}),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
+	});
+
+	it("keeps Forecast Mode grid reads unchanged for credits against card debt", () => {
+		const forecast = new BudgetService(db).create(userId, {
+			name: "Forecast",
+			mode: "forecast",
+		});
+		const card = new AccountService(db).create(forecast.id, {
+			name: "Card",
+			type: "credit_card",
+			openingBalance: -5000,
+			openingDate: "2026-03-01",
+		});
+		new TransactionService(db).create(forecast.id, {
+			accountId: card.id,
+			date: "2026-03-05",
+			amount: 1000,
+		});
+		const grid = gridService.getGridData(forecast.id, "2026-03");
+		expect(grid.readyToAssignBreakdown.inflows).toBe(1000);
+		expect(grid.summary.totalAvailable).toBe(0);
 	});
 
 	it("keeps hidden transactions included in Activity, Available, and Ready to Assign in Zero-Based Mode (ADR-0002)", () => {

@@ -2,23 +2,63 @@ import type {
 	BudgetMode,
 	BudgetRole,
 	Day,
+	LegacyDatedTargetType,
 	Minor,
 	Month,
+	TargetCadence,
+	TargetIntervalUnit,
+	TargetRolloverBehavior,
 	TargetType,
 } from "./common";
 
-export interface TargetSpec {
-	type: TargetType;
+export interface TargetDefinition {
+	cadence: TargetCadence;
+	rolloverBehavior: TargetRolloverBehavior;
 	amount: Minor;
+	dayOfWeek: number | null;
+	dayOfMonth: number | null;
+	intervalCount: number | null;
+	intervalUnit: TargetIntervalUnit | null;
 	targetDate: Day | null;
+	startMonth: Month | null;
+	/** First reset on a saved definition, or the viewed cycle’s reset on a grid projection. */
+	nextResetDate: Day | null;
+	legacyType: LegacyDatedTargetType | null;
 	monthlyContribution: Minor | null;
+}
+
+export interface TargetSpec extends TargetDefinition {
+	/** Compatibility projection for v0.2.0 Target consumers. */
+	type: TargetType | null;
+}
+
+export interface TargetProgress {
+	/** Requirement before this month’s funding, independent of Scheduled Transactions. */
+	baseline: Minor;
+	funded: Minor;
+	/** Amount still needed for the Target alone. */
+	shortfall: Minor;
+	/** For Weekly Targets, the first unfunded occurrence in the viewed month. */
+	dueDate: Day | null;
+}
+
+export interface CardPaymentPlan {
+	/** Unpaid card balance in the viewed month; a positive card balance is not debt. */
+	debt: Minor;
+	/** Unfunded credit charges on this card, net of refunds, in the viewed month. */
+	creditOverspent: Minor;
 }
 
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
+	/** Progress before applying this month's Target Snooze. */
+	targetProgress: TargetProgress | null;
+	targetSnoozed: boolean;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
 	funded: Minor;
+	/** Funding need after applying Target Snooze; negative Available is tracked separately. */
 	needed: Minor;
 	status:
 		| "none"
@@ -71,10 +111,20 @@ export interface MonthSummary {
 	totalUnderfunded: Minor;
 }
 
+export interface TargetsSummary {
+	currentMonthTotal: Minor;
+	snoozedCount: number;
+	snoozedSubtotal: Minor;
+	nextMonthTotal: Minor | null;
+	referenceMonthlyIncome: Minor | null;
+	incomeDelta: Minor | null;
+}
+
 export interface GridData {
 	readyToAssign: Minor;
 	readyToAssignBreakdown: ReadyToAssignBreakdown;
 	summary: MonthSummary;
+	targetsSummary: TargetsSummary | null;
 	currency: string;
 	month: Month;
 	groups: GridGroup[];
@@ -108,6 +158,17 @@ export interface BudgetSummary {
 	mode: BudgetMode;
 	timezone: string;
 	role: BudgetRole;
+}
+
+export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
+	referenceMonthlyIncome: Minor | null;
+}
+
+export interface UpdateBudgetInput {
+	name?: string;
+	currency?: string;
+	timezone?: string;
+	referenceMonthlyIncome?: Minor | null;
 }
 
 export interface FreshStartInput {

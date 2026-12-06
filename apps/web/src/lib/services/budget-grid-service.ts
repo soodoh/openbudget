@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import type * as schema from "../../db/schema";
@@ -9,6 +9,7 @@ import {
 	financialAccount,
 	monthlyBudget,
 	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -20,9 +21,12 @@ import type {
 	MonthSummary,
 	MoveMoneyInput,
 	ReadyToAssignBreakdown,
-	TargetSpec,
+	TargetsSummary,
 } from "../contracts/budget";
 import {
+	type AccountType,
+	addMonths,
+	type BudgetMode,
 	isValidMinor,
 	isValidMonth,
 	lastDayOfMonth,
@@ -30,11 +34,18 @@ import {
 	monthRange,
 } from "../contracts/common";
 import { generateId } from "../id";
-import { computeCategoryPlan } from "../planning/target-progress";
+import { resolveDatedTargetCycle } from "../planning/dated-target-cycle";
+import { toTargetSpec } from "../planning/target-definition";
+import {
+	computeCategoryPlan,
+	computeTargetProgress,
+	type DatedTargetFunding,
+} from "../planning/target-progress";
 import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
+import { startBudgetMoveBatch } from "./recent-moves-service";
 import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
@@ -96,38 +107,47 @@ function newMonthActivity(): MonthActivity {
 	return { inflows: 0, categories: new Map(), cardPayments: new Map() };
 }
 
+function getCategoryActivity(month: MonthActivity, categoryId: string) {
+	return getOrCreate(
+		month.categories,
+		categoryId,
+		(): CategoryActivity => ({
+			cash: 0,
+			netCreditByAccount: new Map(),
+			creditCharges: [],
+		}),
+	);
+}
+
 function readActivity(
 	db: Db,
 	budgetId: string,
+	requestedMonth: Month,
 	throughMonth: Month,
-): Map<Month, MonthActivity> {
+	mode: BudgetMode,
+	nextMonth: Month | null,
+) {
+	const zeroBased = mode === "zero_based";
 	const month = sql<string>`substr(${transaction.date}, 1, 7)`;
 	// A left join produces either the split lines or a single unsplit row, never both.
 	const categoryId = sql<
 		string | null
 	>`case when ${transactionSplit.id} is null then ${transaction.categoryId} else ${transactionSplit.categoryId} end`;
 	const amount = sql<number>`case when ${transactionSplit.id} is null then ${transaction.amount} else ${transactionSplit.amount} end`;
-	const transferId = sql`case when ${transactionSplit.id} is null then ${transaction.transferTransactionId} else ${transactionSplit.transferTransactionId} end`;
-	const cardId = sql<
+	const transferId = sql<
 		string | null
-	>`case when ${financialAccount.type} = 'credit_card' then ${financialAccount.id} end`;
-	// Preserve chronological order only for credit charges, which may compete for the same dollars.
-	const chargeOrder = sql<
-		string | null
-	>`case when ${cardId} is not null and ${categoryId} is not null and ${amount} < 0 then ${transaction.date} || ':' || ${transaction.id} end`;
+	>`case when ${transactionSplit.id} is null then ${transaction.transferTransactionId} else ${transactionSplit.transferTransactionId} end`;
 	const accountInBudget = and(
 		eq(financialAccount.budgetId, budgetId),
 		eq(financialAccount.onBudget, true),
 	);
 	const through = lte(transaction.date, lastDayOfMonth(throughMonth));
-	const rows = db
-		.select({
-			month,
-			categoryId,
-			cardId,
-			chargeOrder,
-			total: sql<number>`sum(${amount})`,
-		})
+	const categoryTransfer = and(
+		isNotNull(categoryId),
+		linksToTrackingAccount(db, transferId),
+	);
+	const cashRows = db
+		.select({ month, categoryId, total: sql<number>`sum(${amount})` })
 		.from(transaction)
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
 		.leftJoin(
@@ -138,53 +158,34 @@ function readActivity(
 			and(
 				accountInBudget,
 				through,
-				or(
-					isNull(transferId),
-					and(isNotNull(categoryId), linksToTrackingAccount(db, transferId)),
-				),
-				// Uncategorized card outflows don't spend cash or offset inflows.
-				sql`not (${cardId} is not null and ${categoryId} is null and ${amount} < 0)`,
+				ne(financialAccount.type, "credit_card"),
+				or(isNull(transferId), categoryTransfer),
 			),
 		)
-		.groupBy(month, categoryId, cardId, chargeOrder)
-		.orderBy(asc(chargeOrder))
+		.groupBy(month, categoryId)
 		.all();
 
 	const activity = new Map<Month, MonthActivity>();
-	for (const row of rows) {
+	for (const row of cashRows) {
 		if (!isValidMonth(row.month)) continue;
 		const monthActivity = getOrCreate(activity, row.month, newMonthActivity);
-		if (row.categoryId === null) {
-			monthActivity.inflows += row.total;
-			continue;
-		}
-		const catActivity = getOrCreate(
-			monthActivity.categories,
-			row.categoryId,
-			(): CategoryActivity => ({
-				cash: 0,
-				netCreditByAccount: new Map(),
-				creditCharges: [],
-			}),
-		);
-		if (row.cardId === null) catActivity.cash += row.total;
-		else {
-			addAmount(catActivity.netCreditByAccount, row.cardId, row.total);
-			if (row.chargeOrder !== null)
-				catActivity.creditCharges.push({
-					accountId: row.cardId,
-					amount: -row.total,
-				});
-		}
+		if (row.categoryId === null) monthActivity.inflows += row.total;
+		else getCategoryActivity(monthActivity, row.categoryId).cash += row.total;
 	}
 
 	const transfer = alias(transaction, "paired_transfer");
 	const transferAccount = alias(financialAccount, "paired_account");
-	const payments = db
+	const cardRows = db
 		.select({
 			month,
+			categoryId,
 			accountId: financialAccount.id,
-			total: sql<number>`-sum(${amount})`,
+			amount,
+			transactionId: transaction.id,
+			transferId,
+			transferAccountId: transferAccount.id,
+			categoryTransfer: sql<boolean>`(${categoryTransfer})`.mapWith(Boolean),
+			budgetTransferType: sql<AccountType | null>`case when ${transferAccount.budgetId} = ${budgetId} and ${transferAccount.onBudget} then ${transferAccount.type} end`,
 		})
 		.from(transaction)
 		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
@@ -192,29 +193,93 @@ function readActivity(
 			transactionSplit,
 			eq(transactionSplit.transactionId, transaction.id),
 		)
-		.innerJoin(transfer, eq(transferId, transfer.id))
-		.innerJoin(transferAccount, eq(transfer.accountId, transferAccount.id))
+		.leftJoin(transfer, eq(transferId, transfer.id))
+		.leftJoin(transferAccount, eq(transfer.accountId, transferAccount.id))
 		.where(
-			and(
-				accountInBudget,
-				through,
-				eq(financialAccount.type, "credit_card"),
-				eq(transferAccount.budgetId, budgetId),
-				eq(transferAccount.onBudget, true),
-				sql`${transferAccount.type} in ('checking', 'savings', 'cash')`,
-			),
+			and(accountInBudget, through, eq(financialAccount.type, "credit_card")),
 		)
-		.groupBy(month, financialAccount.id)
+		// Openings precede same-day activity; apply split credits before charges on the same transaction.
+		.orderBy(
+			asc(transaction.date),
+			...(zeroBased
+				? [
+						asc(sql`${transaction.entryKind} <> 'opening'`),
+						asc(transaction.createdAt),
+					]
+				: []),
+			asc(transaction.id),
+			asc(sql`${amount} < 0`),
+			asc(transactionSplit.createdAt),
+			asc(transactionSplit.id),
+		)
 		.all();
-	for (const payment of payments) {
-		if (isValidMonth(payment.month)) {
-			getOrCreate(activity, payment.month, newMonthActivity).cardPayments.set(
-				payment.accountId,
-				payment.total,
-			);
+
+	const cardBalances = new Map<string, number>();
+	const requestedCardBalances = new Map<string, number>();
+	const nextCardBalances = new Map<string, number>();
+	const unmatchedCardTransferCash = new Map<string, number>();
+	for (const row of cardRows) {
+		if (!isValidMonth(row.month)) continue;
+		const balance = cardBalances.get(row.accountId) ?? 0;
+		const nextBalance = balance + row.amount;
+		cardBalances.set(row.accountId, nextBalance);
+		if (zeroBased && row.month <= requestedMonth)
+			requestedCardBalances.set(row.accountId, nextBalance);
+		if (nextMonth !== null && row.month <= nextMonth)
+			nextCardBalances.set(row.accountId, nextBalance);
+		// Only the change above zero is cash; the rest changes card debt.
+		const cash = zeroBased
+			? Math.max(0, nextBalance) - Math.max(0, balance)
+			: 0;
+		const credit = row.amount - cash;
+		const monthActivity = getOrCreate(activity, row.month, newMonthActivity);
+		if (
+			row.budgetTransferType === "checking" ||
+			row.budgetTransferType === "savings" ||
+			row.budgetTransferType === "cash"
+		) {
+			addAmount(monthActivity.cardPayments, row.accountId, -credit);
+			continue;
 		}
+		if (row.transferId !== null && !row.categoryTransfer) {
+			if (
+				zeroBased &&
+				row.budgetTransferType === "credit_card" &&
+				row.transferAccountId !== null
+			) {
+				const pair = JSON.stringify([row.transactionId, row.transferId].sort());
+				const otherCash = unmatchedCardTransferCash.get(pair);
+				if (otherCash === undefined) {
+					unmatchedCardTransferCash.set(pair, cash);
+				} else {
+					unmatchedCardTransferCash.delete(pair);
+					// Cash moved between cards cancels out; only newly created cash or cash used to pay debt remains.
+					const netCash = cash + otherCash;
+					if (netCash > 0) monthActivity.inflows += netCash;
+					else if (netCash < 0) {
+						const destination =
+							row.amount > 0 ? row.accountId : row.transferAccountId;
+						addAmount(monthActivity.cardPayments, destination, netCash);
+					}
+				}
+			}
+			continue;
+		}
+		if (row.categoryId === null) {
+			monthActivity.inflows += zeroBased ? cash : Math.max(0, row.amount);
+			continue;
+		}
+		const catActivity = getCategoryActivity(monthActivity, row.categoryId);
+		catActivity.cash += cash;
+		if (credit !== 0)
+			addAmount(catActivity.netCreditByAccount, row.accountId, credit);
+		if (credit < 0)
+			catActivity.creditCharges.push({
+				accountId: row.accountId,
+				amount: -credit,
+			});
 	}
-	return activity;
+	return { activityByMonth: activity, requestedCardBalances, nextCardBalances };
 }
 
 function regularCategoryBalance(
@@ -223,6 +288,7 @@ function regularCategoryBalance(
 	activity: CategoryActivity | undefined,
 	historicalFunding: Map<string, number>,
 	paymentActivity: Map<string, number>,
+	creditOverspentByCard?: Map<string, number>,
 ): CategoryBalance {
 	let available = carryover + assigned + (activity?.cash ?? 0);
 	let totalActivity = activity?.cash ?? 0;
@@ -245,7 +311,10 @@ function regularCategoryBalance(
 		const remaining = remainingCharges.get(charge.accountId) ?? 0;
 		const amount = Math.min(remaining, charge.amount);
 		const funded = Math.min(Math.max(0, available), amount);
-		creditOverspent += amount - funded;
+		const unfunded = amount - funded;
+		creditOverspent += unfunded;
+		if (creditOverspentByCard && unfunded > 0)
+			addAmount(creditOverspentByCard, charge.accountId, unfunded);
 		available -= amount;
 		remainingCharges.set(charge.accountId, remaining - amount);
 		addAmount(historicalFunding, charge.accountId, funded);
@@ -300,9 +369,21 @@ export class BudgetGridService {
 	constructor(private db: Db) {}
 
 	getGridData(budgetId: string, month: Month): GridData {
+		return this.getGridPlanningData(budgetId, month).grid;
+	}
+
+	getGridPlanningData(
+		budgetId: string,
+		month: Month,
+		projectedAssignments?: ReadonlyMap<string, number>,
+	) {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		const budgetRow = this.db
-			.select({ currency: budget.currency })
+			.select({
+				currency: budget.currency,
+				mode: budget.mode,
+				referenceMonthlyIncome: budget.referenceMonthlyIncome,
+			})
 			.from(budget)
 			.where(eq(budget.id, budgetId))
 			.get();
@@ -314,10 +395,31 @@ export class BudgetGridService {
 			.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 			.all();
 		const categoryRows = this.db
-			.select({ category, target })
+			.select({
+				category,
+				target,
+				snoozeId: targetSnooze.id,
+				cardAccountId: financialAccount.id,
+			})
 			.from(category)
 			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
 			.leftJoin(target, eq(target.categoryId, category.id))
+			.leftJoin(
+				targetSnooze,
+				and(
+					eq(targetSnooze.categoryId, target.categoryId),
+					eq(targetSnooze.month, month),
+				),
+			)
+			.leftJoin(
+				financialAccount,
+				and(
+					eq(category.linkedAccountId, financialAccount.id),
+					eq(financialAccount.budgetId, budgetId),
+					eq(financialAccount.onBudget, true),
+					eq(financialAccount.type, "credit_card"),
+				),
+			)
 			.where(eq(categoryGroup.budgetId, budgetId))
 			.orderBy(asc(category.sortOrder), asc(category.id))
 			.all();
@@ -346,14 +448,72 @@ export class BudgetGridService {
 				row.amount,
 			);
 		}
-		const activityByMonth = readActivity(this.db, budgetId, lastMonth);
+		// Auto-Assign can reproject the viewed month without writing assignments or audit entries.
+		if (projectedAssignments?.size) {
+			const assignments = getOrCreate(
+				assignmentsByMonth,
+				month,
+				() => new Map(),
+			);
+			for (const [categoryId, amount] of projectedAssignments)
+				assignments.set(categoryId, amount);
+		}
+		const zeroBased = budgetRow.mode === "zero_based";
+		const nextMonth =
+			zeroBased && month !== "9999-12" ? addMonths(month, 1) : null;
+		const balancesThroughMonth =
+			nextMonth !== null && nextMonth > lastMonth ? nextMonth : lastMonth;
+		const { activityByMonth, requestedCardBalances, nextCardBalances } =
+			readActivity(
+				this.db,
+				budgetId,
+				month,
+				balancesThroughMonth,
+				budgetRow.mode,
+				nextMonth,
+			);
 		for (const activeMonth of activityByMonth.keys()) {
 			if (activeMonth < firstMonth) firstMonth = activeMonth;
 		}
 
+		const datedFundingByMonth = new Map<
+			Month,
+			Map<string, DatedTargetFunding>
+		>();
+		const refillTargetsByStartMonth = new Map<
+			Month,
+			{ categoryId: string; funding: DatedTargetFunding }[]
+		>();
+		const targetMonths = nextMonth === null ? [month] : [month, nextMonth];
+		for (const { category: cat, target: savedTarget } of categoryRows) {
+			if (!savedTarget) continue;
+			for (const targetMonth of targetMonths) {
+				const cycle = resolveDatedTargetCycle(savedTarget, targetMonth);
+				if (!cycle) continue;
+				const funding: DatedTargetFunding = {
+					cycle,
+					assignedBeforeMonth: 0,
+					availableAtCycleStart: 0,
+					availableAtMonthStart: 0,
+				};
+				getOrCreate(datedFundingByMonth, targetMonth, () => new Map()).set(
+					cat.id,
+					funding,
+				);
+				if (savedTarget.rolloverBehavior === "refill_up_to") {
+					getOrCreate(
+						refillTargetsByStartMonth,
+						cycle.startMonth,
+						() => [],
+					).push({ categoryId: cat.id, funding });
+				}
+			}
+		}
 		const carryover = new Map<string, number>();
 		const historicalFunding = new Map<string, Map<string, number>>();
 		const requestedBalances = new Map<string, CategoryBalance>();
+		const nextBalances = new Map<string, CategoryBalance>();
+		const requestedCreditOverspentByCard = new Map<string, number>();
 		const readyToAssignBreakdown: ReadyToAssignBreakdown = {
 			inflows: 0,
 			leftoverFromPriorMonth: 0,
@@ -367,27 +527,60 @@ export class BudgetGridService {
 		let requestedUnassigned = 0;
 		let minimumUnassigned = 0;
 		let leftoverFromLastMonth = 0;
-		for (const currentMonth of monthRange(firstMonth, lastMonth)) {
+		for (const currentMonth of monthRange(firstMonth, balancesThroughMonth)) {
 			const monthlyActivity =
 				activityByMonth.get(currentMonth) ?? newMonthActivity();
 			const monthlyAssignments = assignmentsByMonth.get(currentMonth);
-			let assignedThisMonth = 0;
-			for (const assigned of monthlyAssignments?.values() ?? [])
-				assignedThisMonth += assigned;
-			const leftoverFromPriorMonth = unassigned;
-			unassigned +=
-				monthlyActivity.inflows - assignedThisMonth - priorCashOverspent;
-			if (currentMonth === month) {
-				Object.assign(readyToAssignBreakdown, {
-					inflows: monthlyActivity.inflows,
-					leftoverFromPriorMonth,
-					assignedThisMonth,
-					priorCashOverspent,
-				});
-				minimumUnassigned = requestedUnassigned = unassigned;
-				for (const value of carryover.values()) leftoverFromLastMonth += value;
-			} else if (currentMonth > month)
-				minimumUnassigned = Math.min(minimumUnassigned, unassigned);
+			for (const { categoryId, funding } of refillTargetsByStartMonth.get(
+				currentMonth,
+			) ?? []) {
+				funding.availableAtCycleStart = Math.max(
+					0,
+					carryover.get(categoryId) ?? 0,
+				);
+			}
+			for (const [targetMonth, datedFunding] of datedFundingByMonth) {
+				if (currentMonth === targetMonth) {
+					for (const [categoryId, funding] of datedFunding)
+						funding.availableAtMonthStart = Math.max(
+							0,
+							carryover.get(categoryId) ?? 0,
+						);
+				} else if (currentMonth < targetMonth) {
+					for (const [categoryId, assigned] of monthlyAssignments ?? []) {
+						const funding = datedFunding.get(categoryId);
+						if (funding && currentMonth >= funding.cycle.startMonth)
+							funding.assignedBeforeMonth += assigned;
+					}
+				}
+			}
+			// The extra month for Targets Summary must not extend the Ready to Assign horizon.
+			if (currentMonth <= lastMonth) {
+				let assignedThisMonth = 0;
+				for (const assigned of monthlyAssignments?.values() ?? [])
+					assignedThisMonth += assigned;
+				const leftoverFromPriorMonth = unassigned;
+				unassigned +=
+					monthlyActivity.inflows - assignedThisMonth - priorCashOverspent;
+				if (currentMonth === month) {
+					Object.assign(readyToAssignBreakdown, {
+						inflows: monthlyActivity.inflows,
+						leftoverFromPriorMonth,
+						assignedThisMonth,
+						priorCashOverspent,
+					});
+					minimumUnassigned = requestedUnassigned = unassigned;
+					for (const value of carryover.values())
+						leftoverFromLastMonth += value;
+				} else if (currentMonth > month)
+					minimumUnassigned = Math.min(minimumUnassigned, unassigned);
+			}
+			const balances =
+				currentMonth === month
+					? requestedBalances
+					: currentMonth === nextMonth
+						? nextBalances
+						: undefined;
 
 			priorCashOverspent = 0;
 			const paymentActivity = new Map(monthlyActivity.cardPayments);
@@ -399,10 +592,11 @@ export class BudgetGridService {
 					monthlyActivity.categories.get(cat.id),
 					getOrCreate(historicalFunding, cat.id, () => new Map()),
 					paymentActivity,
+					currentMonth === month ? requestedCreditOverspentByCard : undefined,
 				);
 				priorCashOverspent += balance.cashOverspent;
 				carryover.set(cat.id, Math.max(0, balance.available));
-				if (currentMonth === month) requestedBalances.set(cat.id, balance);
+				balances?.set(cat.id, balance);
 			}
 			for (const { category: cat } of categoryRows) {
 				if (cat.linkedAccountId === null) continue;
@@ -414,14 +608,13 @@ export class BudgetGridService {
 					activity += net;
 				const available = (carryover.get(cat.id) ?? 0) + assigned + activity;
 				carryover.set(cat.id, available);
-				if (currentMonth === month)
-					requestedBalances.set(cat.id, {
-						assigned,
-						activity,
-						available,
-						cashOverspent: 0,
-						creditOverspent: 0,
-					});
+				balances?.set(cat.id, {
+					assigned,
+					activity,
+					available,
+					cashOverspent: 0,
+					creditOverspent: 0,
+				});
 			}
 		}
 
@@ -442,6 +635,16 @@ export class BudgetGridService {
 			totalAvailable: 0,
 			totalUnderfunded: 0,
 		};
+		const targetsSummary: TargetsSummary | null = zeroBased
+			? {
+					currentMonthTotal: 0,
+					snoozedCount: 0,
+					snoozedSubtotal: 0,
+					nextMonthTotal: nextMonth === null ? null : 0,
+					referenceMonthlyIncome: budgetRow.referenceMonthlyIncome,
+					incomeDelta: null,
+				}
+			: null;
 		const groups: GridGroup[] = groupRows.map(
 			({ id, name, sortOrder, isHidden }) => ({
 				id,
@@ -455,33 +658,75 @@ export class BudgetGridService {
 			}),
 		);
 		const groupsById = new Map(groups.map((group) => [group.id, group]));
-		const schedules = readScheduledOutflowProjections(
+		const scheduledOutflows = readScheduledOutflowProjections(
 			this.db,
 			budgetId,
 			month,
 			true,
 		);
-		for (const { category: cat, target: goal } of categoryRows) {
+		for (const {
+			category: cat,
+			target: goal,
+			snoozeId,
+			cardAccountId,
+		} of categoryRows) {
 			// biome-ignore lint/style/noNonNullAssertion: every category is simulated in the requested month
 			const balance = requestedBalances.get(cat.id)!;
 			// biome-ignore lint/style/noNonNullAssertion: all category groups belong to the same budget
 			const group = groupsById.get(cat.groupId)!;
+			const schedule = scheduledOutflows.get(cat.id);
+			const targetSpec = goal ? toTargetSpec(goal) : null;
 			const plan = computeCategoryPlan({
 				...balance,
 				month,
-				target: goal
-					? {
-							type: goal.type as TargetSpec["type"],
-							amount: goal.amount,
-							targetDate: goal.targetDate,
-							monthlyContribution: goal.monthlyContribution,
-						}
-					: null,
-				...(schedules.get(cat.id) ?? {
-					scheduledOutflow: 0,
-					scheduledCount: 0,
-				}),
+				target: targetSpec,
+				datedFunding: datedFundingByMonth.get(month)?.get(cat.id),
+				targetSnoozed: snoozeId !== null,
+				cardPayment:
+					zeroBased && cardAccountId !== null
+						? {
+								debt: Math.max(
+									0,
+									-(requestedCardBalances.get(cardAccountId) ?? 0),
+								),
+								creditOverspent:
+									requestedCreditOverspentByCard.get(cardAccountId) ?? 0,
+							}
+						: undefined,
+				scheduledOutflow: schedule?.scheduledOutflow ?? 0,
+				scheduledCount: schedule?.scheduledCount ?? 0,
 			});
+			if (targetsSummary && targetSpec) {
+				const baseline = plan.targetProgress?.baseline ?? 0;
+				targetsSummary.currentMonthTotal += baseline;
+				if (plan.targetSnoozed) {
+					targetsSummary.snoozedCount++;
+					targetsSummary.snoozedSubtotal += baseline;
+				}
+				const nextBalance = nextBalances.get(cat.id);
+				if (
+					nextMonth !== null &&
+					nextBalance &&
+					targetsSummary.nextMonthTotal !== null
+				) {
+					const nextProgress = computeTargetProgress({
+						...nextBalance,
+						month: nextMonth,
+						target: targetSpec,
+						datedFunding: datedFundingByMonth.get(nextMonth)?.get(cat.id),
+						cardPayment:
+							cardAccountId !== null
+								? {
+										debt: Math.max(
+											0,
+											-(nextCardBalances.get(cardAccountId) ?? 0),
+										),
+									}
+								: undefined,
+					});
+					targetsSummary.nextMonthTotal += nextProgress?.baseline ?? 0;
+				}
+			}
 			const { id, name, sortOrder, isHidden, notes, linkedAccountId } = cat;
 			group.categories.push({
 				id,
@@ -501,14 +746,20 @@ export class BudgetGridService {
 			summary.totalAvailable += balance.available;
 			summary.totalUnderfunded += plan.needed;
 		}
-		return {
+		if (targetsSummary && targetsSummary.referenceMonthlyIncome !== null)
+			targetsSummary.incomeDelta =
+				targetsSummary.referenceMonthlyIncome -
+				targetsSummary.currentMonthTotal;
+		const grid: GridData = {
 			readyToAssign: minimumUnassigned,
 			readyToAssignBreakdown,
 			summary,
+			targetsSummary,
 			currency: budgetRow.currency,
 			month,
 			groups,
 		};
+		return { grid, scheduledOutflows };
 	}
 
 	assignMoney(
@@ -516,23 +767,41 @@ export class BudgetGridService {
 		categoryId: string,
 		month: Month,
 		amount: number,
+		actorUserId: string,
 	): void {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"assign",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			requireCategoryInBudget(tx, budgetId, categoryId);
+			const before = readAssigned(tx, categoryId, month);
 			writeAssigned(tx, categoryId, month, amount);
+			batch.recordAssignment(categoryId, before, amount);
 		});
 	}
 
 	applyAssignmentBatch(
 		budgetId: string,
 		{ month, changes }: AssignmentBatchInput,
+		actorUserId: string,
 	): void {
 		if (!isValidMonth(month) || !Array.isArray(changes))
 			throw new BudgetGridError("Invalid assignment batch");
 		const seen = new Set<string>();
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"assign",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			for (const { categoryId, before, after } of changes) {
 				if (
@@ -547,6 +816,7 @@ export class BudgetGridService {
 				if (readAssigned(tx, categoryId, month) !== before)
 					throw new AssignmentConflictError(categoryId);
 				writeAssigned(tx, categoryId, month, after);
+				batch.recordAssignment(categoryId, before, after);
 			}
 		});
 	}
@@ -554,6 +824,7 @@ export class BudgetGridService {
 	moveMoney(
 		budgetId: string,
 		{ fromCategoryId, toCategoryId, month, amount }: MoveMoneyInput,
+		actorUserId: string,
 	): void {
 		if (
 			!isValidMonth(month) ||
@@ -566,6 +837,13 @@ export class BudgetGridService {
 			);
 		}
 		this.db.transaction((tx) => {
+			const batch = startBudgetMoveBatch(
+				tx,
+				budgetId,
+				month,
+				"move",
+				actorUserId,
+			);
 			requireZeroBasedMode(tx, budgetId);
 			if (fromCategoryId !== null) {
 				requireCategoryInBudget(tx, budgetId, fromCategoryId);
@@ -585,6 +863,7 @@ export class BudgetGridService {
 					readAssigned(tx, toCategoryId, month) + amount,
 				);
 			}
+			batch.recordMove(fromCategoryId, toCategoryId, amount);
 		});
 	}
 }

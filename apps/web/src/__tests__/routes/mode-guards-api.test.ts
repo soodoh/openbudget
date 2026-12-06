@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { GridData } from "@/lib/contracts/budget";
+import type { BudgetRole } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
 
@@ -30,7 +32,7 @@ function getHandler(
 async function callJson(
 	handler: RouteHandler,
 	url: string,
-	method: "POST" | "PUT" | "PATCH" | "DELETE",
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
 	params: Record<string, string>,
 	body?: unknown,
 ): Promise<Response> {
@@ -52,9 +54,11 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 	let userId: string;
 	let zbBudgetId: string;
 	let forecastBudgetId: string;
+	let actorRole: BudgetRole;
 
 	beforeEach(() => {
 		vi.resetModules();
+		actorRole = "owner";
 		db = createTestDb();
 		userId = generateId();
 		zbBudgetId = generateId();
@@ -94,6 +98,16 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 				},
 			])
 			.run();
+		db.insert(schema.budgetMember)
+			.values(
+				[zbBudgetId, forecastBudgetId].map((budgetId) => ({
+					id: generateId(),
+					budgetId,
+					userId,
+					role: "owner",
+				})),
+			)
+			.run();
 	});
 
 	afterEach(() => {
@@ -105,7 +119,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 		const requireSession = vi.fn(async () => ({ user: { id: userId } }));
 		const requireBudgetAccess = vi.fn(async () => ({
 			user: { id: userId },
-			budgetRole: "owner" as const,
+			budgetRole: actorRole,
 		}));
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({
@@ -124,6 +138,9 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			autoAssignPreviewRoute,
 			autoAssignApplyRoute,
 			targetDetailRoute,
+			targetIndexRoute,
+			targetSnoozeRoute,
+			gridRoute,
 			accountsRoute,
 			accountDetailRoute,
 		] = await Promise.all([
@@ -137,6 +154,11 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			import("@/routes/api/budgets/$budgetId/auto-assign/preview"),
 			import("@/routes/api/budgets/$budgetId/auto-assign/apply"),
 			import("@/routes/api/budgets/$budgetId/targets/$categoryId"),
+			import("@/routes/api/budgets/$budgetId/targets/index"),
+			import(
+				"@/routes/api/budgets/$budgetId/targets/$categoryId.snooze.$month"
+			),
+			import("@/routes/api/budgets/$budgetId/grid"),
 			import("@/routes/api/budgets/$budgetId/accounts/index"),
 			import("@/routes/api/budgets/$budgetId/accounts/$accountId"),
 		]);
@@ -151,8 +173,12 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			moveMoney: getHandler(gridMoveMoneyRoute, "POST"),
 			autoAssignPreview: getHandler(autoAssignPreviewRoute, "POST"),
 			autoAssignApply: getHandler(autoAssignApplyRoute, "POST"),
+			listTargets: getHandler(targetIndexRoute, "GET"),
 			upsertTarget: getHandler(targetDetailRoute, "PUT"),
 			deleteTarget: getHandler(targetDetailRoute, "DELETE"),
+			snoozeTarget: getHandler(targetSnoozeRoute, "PUT"),
+			unsnoozeTarget: getHandler(targetSnoozeRoute, "DELETE"),
+			readGrid: getHandler(gridRoute, "GET"),
 			createAccount: getHandler(accountsRoute, "POST"),
 			updateAccount: getHandler(accountDetailRoute, "PATCH"),
 		};
@@ -344,7 +370,7 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			`http://localhost/api/budgets/${forecastBudgetId}/targets/${rent.id}`,
 			"PUT",
 			{ budgetId: forecastBudgetId, categoryId: rent.id },
-			{ type: "monthly_funding", amount: 150000 },
+			{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 150000 },
 		);
 		expect(upsertTargetRes.status).toBe(422);
 
@@ -355,6 +381,230 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			{ budgetId: forecastBudgetId, categoryId: rent.id },
 		);
 		expect(deleteTargetRes.status).toBe(422);
+	});
+
+	it("allows Editor Monthly Target writes while a Viewer can only read the saved Target", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const categoryId = generateId();
+		const groupId = generateId();
+		db.insert(schema.categoryGroup)
+			.values({ id: groupId, budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId, name: "Rent" })
+			.run();
+		const targetUrl = `http://localhost/api/budgets/${budgetId}/targets`;
+		const params = { budgetId, categoryId };
+		const input = {
+			cadence: "monthly",
+			rolloverBehavior: "refill_up_to",
+			dayOfMonth: 15,
+			amount: 10000,
+		};
+
+		actorRole = "editor";
+		const created = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			input,
+		);
+		expect(created.status).toBe(200);
+		const original = await created.json();
+		expect(original).toMatchObject({ ...input, type: "refill_up_to" });
+		const invalid = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			{ ...input, dayOfMonth: 0 },
+		);
+		expect(invalid.status).toBe(400);
+
+		actorRole = "viewer";
+		const edit = await callJson(
+			h.upsertTarget,
+			`${targetUrl}/${categoryId}`,
+			"PUT",
+			params,
+			{ ...input, amount: 20000 },
+		);
+		expect(edit.status).toBe(403);
+		const remove = await callJson(
+			h.deleteTarget,
+			`${targetUrl}/${categoryId}`,
+			"DELETE",
+			params,
+		);
+		expect(remove.status).toBe(403);
+		const listed = await callJson(h.listTargets, targetUrl, "GET", {
+			budgetId,
+		});
+		expect(listed.status).toBe(200);
+		expect(await listed.json()).toEqual([original]);
+	});
+
+	it("rejects malformed cadence requests without overwriting the saved Target as legacy", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const categoryId = "rent";
+		db.insert(schema.categoryGroup)
+			.values({ id: "bills", budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId: "bills", name: "Rent" })
+			.run();
+		const targetUrl = `http://localhost/api/budgets/${budgetId}/targets`;
+		const upsert = (body: unknown) =>
+			callJson(
+				h.upsertTarget,
+				`${targetUrl}/${categoryId}`,
+				"PUT",
+				{ budgetId, categoryId },
+				body,
+			);
+		const legacy = {
+			type: "balance_by_date",
+			amount: 10000,
+			targetDate: "2026-06-15",
+		};
+		const created = await upsert(legacy);
+		expect(created.status).toBe(200);
+		const original = await created.json();
+		expect(original).toMatchObject(legacy);
+		const custom = {
+			cadence: "custom",
+			rolloverBehavior: "set_aside",
+			intervalUnit: "months",
+			intervalCount: 1,
+		};
+		const weekly = {
+			cadence: "weekly",
+			rolloverBehavior: "refill_up_to",
+			dayOfWeek: 6,
+		};
+		for (const malformed of [
+			{ ...custom, intervalCount: 0 },
+			{ ...custom, intervalCount: -1 },
+			{ ...custom, intervalCount: 1.5 },
+			{ ...custom, intervalUnit: "weeks" },
+			{ ...custom, intervalUnit: null },
+			{ ...custom, intervalCount: null },
+			{ ...custom, startMonth: "2028-13" },
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				targetDate: "2026-02-29",
+			},
+			{ cadence: "monthly", rolloverBehavior: "set_aside", dayOfMonth: 32 },
+			{ cadence: null },
+			...[undefined, null, -1, 7, 1.5, "1"].map((dayOfWeek) => ({
+				...weekly,
+				dayOfWeek,
+			})),
+			{ ...weekly, amount: Number.MAX_SAFE_INTEGER },
+			{ type: "unknown" },
+			{ amount: -1 },
+			{ amount: Number.MAX_SAFE_INTEGER + 1 },
+			{ targetDate: "2025-02-29" },
+			{ monthlyContribution: 0.5 },
+		]) {
+			const response = await upsert({ ...legacy, amount: 20000, ...malformed });
+			expect(response.status, JSON.stringify(malformed)).toBe(400);
+		}
+		const listed = await callJson(h.listTargets, targetUrl, "GET", {
+			budgetId,
+		});
+		expect(await listed.json()).toEqual([original]);
+	});
+
+	it("persists Target Snooze through the grid API and rejects ineligible mutations", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const month = "2026-03";
+		db.insert(schema.categoryGroup)
+			.values({ id: "g", budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "rent", groupId: "g", name: "Rent" },
+				{ id: "untargeted", groupId: "g", name: "Other" },
+			])
+			.run();
+		const card = await callJson(
+			h.createAccount,
+			`http://localhost/api/budgets/${budgetId}/accounts`,
+			"POST",
+			{ budgetId },
+			{ name: "Visa", type: "credit_card" },
+		);
+		const { linkedCategoryId } = await card.json();
+		const targetInput = {
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 1000,
+		};
+		for (const categoryId of ["rent", linkedCategoryId]) {
+			const created = await callJson(
+				h.upsertTarget,
+				`http://localhost/api/budgets/${budgetId}/targets/${categoryId}`,
+				"PUT",
+				{ budgetId, categoryId },
+				targetInput,
+			);
+			expect(created.status).toBe(200);
+		}
+		const mutate = async (
+			method: "PUT" | "DELETE",
+			overrides: Record<string, string> = {},
+		) => {
+			const params = { budgetId, categoryId: "rent", month, ...overrides };
+			const res = await callJson(
+				method === "PUT" ? h.snoozeTarget : h.unsnoozeTarget,
+				`http://localhost/api/budgets/${params.budgetId}/targets/${params.categoryId}/snooze/${params.month}`,
+				method,
+				params,
+			);
+			return res.status;
+		};
+		const readRentPlan = async () => {
+			const res = await callJson(
+				h.readGrid,
+				`http://localhost/api/budgets/${budgetId}/grid?month=${month}`,
+				"GET",
+				{ budgetId },
+			);
+			expect(res.status).toBe(200);
+			const grid: GridData = await res.json();
+			return grid.groups
+				.flatMap(({ categories }) => categories)
+				.find(({ id }) => id === "rent")?.plan;
+		};
+
+		actorRole = "editor";
+		expect(await mutate("PUT", { categoryId: "untargeted" })).toBe(404);
+		expect(await mutate("PUT", { month: "2026-13" })).toBe(400);
+		expect(await mutate("PUT")).toBe(200);
+		actorRole = "viewer";
+		expect(await mutate("PUT")).toBe(403);
+		expect(await mutate("DELETE")).toBe(403);
+		expect(await readRentPlan()).toMatchObject({
+			targetSnoozed: true,
+			needed: 0,
+		});
+
+		actorRole = "owner";
+		for (const method of ["PUT", "DELETE"] as const) {
+			expect(await mutate(method, { budgetId: forecastBudgetId })).toBe(422);
+			expect(await mutate(method, { categoryId: linkedCategoryId })).toBe(422);
+		}
+		expect(await mutate("DELETE")).toBe(200);
+		expect(await readRentPlan()).toMatchObject({
+			targetSnoozed: false,
+			needed: 1000,
+		});
 	});
 
 	it("auto-creates linked Credit Card Payment Categories only in Zero-Based Mode on account creation and reclassification", async () => {

@@ -36,11 +36,11 @@ export function ledgerInput<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export function requireWriteRole(
-	actorRole: BudgetRole = "editor",
+	actorRole: BudgetRole,
 	message = "Forbidden",
 	createError: (msg: string) => Error = (msg) => new ServiceError(403, msg),
 ): void {
-	if (actorRole === "viewer") {
+	if (actorRole !== "owner" && actorRole !== "editor") {
 		throw createError(message);
 	}
 }

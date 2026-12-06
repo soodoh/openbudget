@@ -5,9 +5,15 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 } from "@/db/schema";
-import { lastDayOfMonth, type Month } from "../contracts/common";
+import { type Day, lastDayOfMonth, type Month } from "../contracts/common";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
+
+interface ScheduledOutflowProjection {
+	scheduledOutflow: number;
+	scheduledCount: number;
+	outflowsByDate: Map<Day, number>;
+}
 
 export function readScheduledOutflowProjections(
 	db: DbExecutor,
@@ -56,12 +62,9 @@ export function readScheduledOutflowProjections(
 		.all();
 	const occurrences = new Map<
 		string,
-		{ count: number; categories: Set<string> }
+		{ dates: Day[]; categories: Set<string> }
 	>();
-	const plans = new Map<
-		string,
-		{ scheduledOutflow: number; scheduledCount: number }
-	>();
+	const plans = new Map<string, ScheduledOutflowProjection>();
 	for (const { schedule, split, sourceOnBudget, destinationOnBudget } of rows) {
 		const line = split ?? schedule;
 		if (line.categoryId === null) continue;
@@ -77,19 +80,25 @@ export function readScheduledOutflowProjections(
 		let occurrence = occurrences.get(schedule.id);
 		if (!occurrence) {
 			occurrence = {
-				count: expandOccurrencesInMonth(schedule, month).length,
+				dates: expandOccurrencesInMonth(schedule, month),
 				categories: new Set(),
 			};
 			occurrences.set(schedule.id, occurrence);
 		}
-		if (occurrence.count === 0) continue;
+		if (occurrence.dates.length === 0) continue;
 		const plan = plans.get(line.categoryId) ?? {
 			scheduledOutflow: 0,
 			scheduledCount: 0,
+			outflowsByDate: new Map<Day, number>(),
 		};
-		plan.scheduledOutflow += -amount * occurrence.count;
+		plan.scheduledOutflow += -amount * occurrence.dates.length;
+		for (const day of occurrence.dates)
+			plan.outflowsByDate.set(
+				day,
+				(plan.outflowsByDate.get(day) ?? 0) - amount,
+			);
 		if (!occurrence.categories.has(line.categoryId)) {
-			plan.scheduledCount += occurrence.count;
+			plan.scheduledCount += occurrence.dates.length;
 			occurrence.categories.add(line.categoryId);
 		}
 		plans.set(line.categoryId, plan);

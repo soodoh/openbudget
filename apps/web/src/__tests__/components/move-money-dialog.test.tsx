@@ -16,6 +16,8 @@ const categoryDetails = {
 	creditOverspent: 0,
 	plan: {
 		target: null,
+		targetProgress: null,
+		targetSnoozed: false,
 		scheduledOutflow: 0,
 		scheduledCount: 0,
 		funded: 0,
@@ -25,6 +27,7 @@ const categoryDetails = {
 } as const;
 
 const gridData: GridData = {
+	targetsSummary: null,
 	currency: "USD",
 	month: "2026-11",
 	readyToAssign: 0,

@@ -9,11 +9,9 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import type {
-	AssignmentChange,
-	GridCategory,
-	GridData,
-} from "@/lib/contracts/budget";
+import type { GridCategory, GridData } from "@/lib/contracts/budget";
+import type { BudgetMode } from "@/lib/contracts/common";
+import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
 import { formatCurrency } from "@/lib/currency";
 import {
 	useDeleteCategory,
@@ -24,15 +22,19 @@ import { AssignPopover } from "./assign-popover";
 import { AutoAssign } from "./auto-assign";
 import { CategoryActivity } from "./category-activity";
 import { formatMonth } from "./month-navigator";
+import { CategoryMoveHistory } from "./recent-moves";
 import { TargetEditor } from "./target-editor";
+import { TargetsSummaryCard } from "./targets-summary-card";
 
 interface CategoryInspectorProps {
 	budgetId: string;
 	gridData: GridData;
+	readOnly: boolean;
+	mode: BudgetMode | undefined;
 	selectedCategories: GridCategory[];
 	assignmentPending: boolean;
 	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
-	onAutoAssign: (changes: AssignmentChange[]) => Promise<boolean>;
+	onAutoAssign: (input: AutoAssignApplyInput) => Promise<boolean>;
 	onRemoveSelection: (ids: string[]) => void;
 	onClearSelection: () => void;
 	onMove: (category: GridCategory) => void;
@@ -61,6 +63,8 @@ function Total({
 export function CategoryInspector({
 	budgetId,
 	gridData,
+	readOnly,
+	mode,
 	selectedCategories,
 	assignmentPending,
 	onAssign,
@@ -70,7 +74,7 @@ export function CategoryInspector({
 	onMove,
 	onError,
 }: CategoryInspectorProps) {
-	const { currency, month, summary } = gridData;
+	const { currency, month, summary, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
 	const selectedIds = selectedCategories.map(({ id }) => id);
@@ -176,33 +180,82 @@ export function CategoryInspector({
 				)}
 			</dl>
 			<Separator />
+			{selectedIds.length === 0 && targetsSummary ? (
+				<TargetsSummaryCard
+					budgetId={budgetId}
+					summary={targetsSummary}
+					currency={currency}
+					readOnly={readOnly}
+					onError={onError}
+				/>
+			) : null}
 			{category && (
 				<>
-					<div className="flex flex-wrap gap-2">
-						<AssignPopover
+					{!readOnly && (
+						<div className="flex flex-wrap gap-2">
+							<AssignPopover
+								categoryId={category.id}
+								currency={currency}
+								currentAssigned={category.assigned}
+								pending={assignmentPending}
+								onAssign={(amount) => onAssign(category, amount)}
+							/>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={assignmentPending}
+								onClick={() => onMove(category)}
+							>
+								Move Money
+							</Button>
+						</div>
+					)}
+					{category.plan.cardPayment ? (
+						<section aria-label="Credit Card Payment" className="space-y-2">
+							<dl className="space-y-2">
+								<Total
+									label="Card Debt"
+									value={category.plan.cardPayment.debt}
+									currency={currency}
+								/>
+								<Total
+									label="Available for Payment"
+									value={category.available}
+									currency={currency}
+								/>
+							</dl>
+							{category.plan.needed > 0 ? (
+								<p
+									role="status"
+									className="rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-300"
+								>
+									Credit Card Payment Underfunded ·{" "}
+									{formatCurrency(category.plan.needed, currency)} more needed
+								</p>
+							) : null}
+						</section>
+					) : null}
+					{mode === "zero_based" && (
+						<TargetEditor
+							key={`target:${category.id}`}
 							categoryId={category.id}
+							budgetId={budgetId}
+							target={category.plan.target}
+							progress={category.plan.targetProgress}
+							targetSnoozed={category.plan.targetSnoozed}
+							canSnooze={category.linkedAccountId === null}
+							cardPayment={category.plan.cardPayment !== undefined}
+							funding={{
+								month,
+								assigned: category.assigned,
+								activity: category.activity,
+								available: category.available,
+							}}
+							readOnly={readOnly}
 							currency={currency}
-							currentAssigned={category.assigned}
-							pending={assignmentPending}
-							onAssign={(amount) => onAssign(category, amount)}
+							onError={onError}
 						/>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={assignmentPending}
-							onClick={() => onMove(category)}
-						>
-							Move Money
-						</Button>
-					</div>
-					<TargetEditor
-						key={`target:${category.id}`}
-						categoryId={category.id}
-						budgetId={budgetId}
-						target={category.plan.target}
-						currency={currency}
-						onError={onError}
-					/>
+					)}
 					<CategoryNotes
 						key={`notes:${category.id}`}
 						category={category}
@@ -212,16 +265,19 @@ export function CategoryInspector({
 					<Separator />
 				</>
 			)}
-			<AutoAssign
-				key={JSON.stringify([month, ...selectedIds])}
-				budgetId={budgetId}
-				month={month}
-				categoryIds={selectedIds.length ? selectedIds : undefined}
-				currency={currency}
-				pending={assignmentPending}
-				onApply={onAutoAssign}
-				onError={onError}
-			/>
+			{mode === "zero_based" && (
+				<AutoAssign
+					key={JSON.stringify([month, ...selectedIds])}
+					budgetId={budgetId}
+					month={month}
+					categoryIds={selectedIds.length ? selectedIds : undefined}
+					currency={currency}
+					readOnly={readOnly}
+					pending={assignmentPending}
+					onApply={onAutoAssign}
+					onError={onError}
+				/>
+			)}
 			{category && (
 				<>
 					<Separator />
@@ -233,6 +289,16 @@ export function CategoryInspector({
 						onRemoveSelection={onRemoveSelection}
 						onError={onError}
 					/>
+					{mode === "zero_based" && (
+						<>
+							<Separator />
+							<CategoryMoveHistory
+								budgetId={budgetId}
+								categoryId={category.id}
+								currency={currency}
+							/>
+						</>
+					)}
 				</>
 			)}
 		</section>

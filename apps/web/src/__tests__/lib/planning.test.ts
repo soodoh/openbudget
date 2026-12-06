@@ -5,6 +5,10 @@ import {
 	expandOccurrencesInMonth,
 	getTodayInTimezone,
 } from "@/lib/planning/occurrences";
+import {
+	targetDefinitionFromInput,
+	toTargetSpec,
+} from "@/lib/planning/target-definition";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
 
 const advanceCases = [
@@ -443,21 +447,20 @@ describe("getTodayInTimezone", () => {
 });
 
 function target(
-	type: TargetSpec["type"],
-	options?: Partial<Omit<TargetSpec, "type">>,
+	type: NonNullable<TargetSpec["type"]>,
+	options?: Partial<
+		Pick<TargetSpec, "amount" | "targetDate" | "monthlyContribution">
+	>,
 ): TargetSpec {
-	return {
-		type,
-		amount: 1000,
-		targetDate: null,
-		monthlyContribution: null,
-		...options,
-	};
+	return toTargetSpec(
+		targetDefinitionFromInput({ type, amount: 1000, ...options }),
+	);
 }
 
 function plan(params: Partial<Parameters<typeof computeCategoryPlan>[0]> = {}) {
 	return computeCategoryPlan({
 		target: null,
+		targetSnoozed: false,
 		month: "2026-03",
 		assigned: 0,
 		available: 0,
@@ -472,6 +475,8 @@ describe("computeCategoryPlan", () => {
 	it("returns a neutral plan when there is no target or planned spending", () => {
 		expect(plan({ available: 200 })).toEqual({
 			target: null,
+			targetProgress: null,
+			targetSnoozed: false,
 			scheduledOutflow: 0,
 			scheduledCount: 0,
 			funded: 0,

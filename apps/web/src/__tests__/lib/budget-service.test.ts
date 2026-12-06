@@ -10,6 +10,7 @@ import { CategoryService } from "@/lib/services/category-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
+import { TargetService } from "@/lib/services/target-service";
 import { createTestDb } from "../test-utils";
 
 describe("BudgetService", () => {
@@ -99,9 +100,50 @@ describe("BudgetService", () => {
 
 	it("updates a budget name", () => {
 		const created = service.create(userId, { name: "Old Name" });
-		service.update(created.id, { name: "New Name" });
+		service.update(created.id, { name: "New Name" }, "owner");
 		const updated = service.getById(created.id);
 		expect(updated?.name).toBe("New Name");
+	});
+
+	it("requires an explicit write role to update Reference Monthly Income", () => {
+		const { id } = service.create(userId, {
+			name: "Budget",
+			mode: "zero_based",
+		});
+		const income = { referenceMonthlyIncome: 235000 };
+		expect(() => service.update(id, income, undefined as never)).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(service.getById(id)?.referenceMonthlyIncome).toBeNull();
+		service.update(id, income, "editor");
+		expect(service.getById(id)).toMatchObject(income);
+	});
+
+	it("carries Reference Monthly Income only into a Zero-Based Fresh Start", () => {
+		const source = service.create(userId, {
+			name: "Original",
+			mode: "zero_based",
+		});
+		service.update(source.id, { referenceMonthlyIncome: 235000 }, "owner");
+		const zeroBased = service.freshStart(userId, source.id, {
+			name: "Zero-Based",
+			month: "2026-04",
+		});
+		const forecast = service.freshStart(userId, source.id, {
+			name: "Forecast",
+			month: "2026-04",
+			mode: "forecast",
+		});
+
+		expect(service.getById(zeroBased.id)).toMatchObject({
+			referenceMonthlyIncome: 235000,
+		});
+		expect(service.getById(forecast.id)).toMatchObject({
+			referenceMonthlyIncome: null,
+		});
+		expect(service.getById(source.id)).toMatchObject({
+			referenceMonthlyIncome: 235000,
+		});
 	});
 
 	it("deletes a budget and cascades to members", () => {
@@ -176,9 +218,9 @@ describe("BudgetService", () => {
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.listForUser(userId)).toHaveLength(0);
 		const created = service.create(userId, { name: "Valid" });
-		service.update(created.id, { name: "Updated", currency: "KWD" });
+		service.update(created.id, { name: "Updated", currency: "KWD" }, "owner");
 		expect(() =>
-			service.update(created.id, { name: "Invalid", currency: "usd" }),
+			service.update(created.id, { name: "Invalid", currency: "usd" }, "owner"),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.getById(created.id)).toMatchObject({
 			name: "Updated",
@@ -257,7 +299,9 @@ describe("BudgetService", () => {
 			.values({
 				id: "target",
 				categoryId: "payment",
-				type: "debt_payoff",
+				cadence: "custom",
+				rolloverBehavior: "set_aside",
+				legacyType: "debt_payoff",
 				amount: 5000,
 				targetDate: "2026-12-01",
 				monthlyContribution: 900,
@@ -357,7 +401,7 @@ describe("BudgetService", () => {
 				.where(eq(schema.target.categoryId, payment.id))
 				.get(),
 		).toMatchObject({
-			type: "debt_payoff",
+			legacyType: "debt_payoff",
 			amount: 5000,
 			targetDate: "2026-12-01",
 			monthlyContribution: 900,
@@ -551,14 +595,29 @@ describe("BudgetService", () => {
 				},
 			])
 			.run();
-		db.insert(schema.target)
-			.values({
-				id: "zb-rent-target",
-				categoryId: "zb-rent",
-				type: "monthly_funding",
+		const targets = new TargetService(db);
+		const rentTarget = targets.upsert(
+			original.id,
+			"zb-rent",
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
 				amount: 180000,
-			})
-			.run();
+				dayOfMonth: 31,
+			},
+			"editor",
+		);
+		const visaTarget = targets.upsert(
+			original.id,
+			"zb-visa-pay",
+			{
+				type: "debt_payoff",
+				amount: 80000,
+				targetDate: "2026-12-15",
+				monthlyContribution: 12500,
+			},
+			"editor",
+		);
 		db.insert(schema.payee)
 			.values([
 				{
@@ -805,13 +864,16 @@ describe("BudgetService", () => {
 		});
 		expect(copiedMappings[0].id).not.toBe("zb-mapping");
 
-		expect(
-			db
-				.select()
-				.from(schema.target)
-				.where(eq(schema.target.categoryId, rent.id))
-				.get(),
-		).toMatchObject({ type: "monthly_funding", amount: 180000 });
+		const clonedTargets = targets.list(copy.id);
+		expect(clonedTargets).toHaveLength(2);
+		expect(clonedTargets).toEqual(
+			expect.arrayContaining([
+				{ ...rentTarget, id: expect.any(String), categoryId: rent.id },
+				{ ...visaTarget, id: expect.any(String), categoryId: visaPay.id },
+			]),
+		);
+		expect(clonedTargets.map(({ id }) => id)).not.toContain(rentTarget.id);
+		expect(clonedTargets.map(({ id }) => id)).not.toContain(visaTarget.id);
 
 		expect(
 			new BudgetGridService(db).getGridData(copy.id, "2026-04").readyToAssign,
@@ -919,13 +981,17 @@ describe("BudgetService", () => {
 				{
 					id: "mc-open-target",
 					categoryId: "mc-open-pay",
-					type: "debt_payoff",
+					cadence: "custom",
+					rolloverBehavior: "set_aside",
+					legacyType: "debt_payoff",
 					amount: 20000,
 				},
 				{
 					id: "mc-closed-target",
 					categoryId: "mc-closed-pay",
-					type: "debt_payoff",
+					cadence: "custom",
+					rolloverBehavior: "set_aside",
+					legacyType: "debt_payoff",
 					amount: 10000,
 				},
 			])
@@ -1046,7 +1112,9 @@ describe("BudgetService", () => {
 			.values({
 				id: "ac-closed-target",
 				categoryId: "ac-closed-pay",
-				type: "debt_payoff",
+				cadence: "custom",
+				rolloverBehavior: "set_aside",
+				legacyType: "debt_payoff",
 				amount: 5000,
 			})
 			.run();
@@ -1407,13 +1475,16 @@ describe("BudgetService", () => {
 				{
 					id: "z2f-target-internet",
 					categoryId: "z2f-internet",
-					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
 					amount: 8000,
 				},
 				{
 					id: "z2f-target-cc",
 					categoryId: "z2f-cc-cat",
-					type: "debt_payoff",
+					cadence: "custom",
+					rolloverBehavior: "set_aside",
+					legacyType: "debt_payoff",
 					amount: 50000,
 				},
 			])
@@ -1568,21 +1639,7 @@ describe("BudgetService", () => {
 		});
 
 		// Zero targets in Forecast Mode target budget
-		expect(
-			db
-				.select({ target: schema.target })
-				.from(schema.target)
-				.innerJoin(
-					schema.category,
-					eq(schema.target.categoryId, schema.category.id),
-				)
-				.innerJoin(
-					schema.categoryGroup,
-					eq(schema.category.groupId, schema.categoryGroup.id),
-				)
-				.where(eq(schema.categoryGroup.budgetId, copy.id))
-				.all(),
-		).toHaveLength(0);
+		expect(new TargetService(db).list(copy.id)).toHaveLength(0);
 
 		// Payees remapped: preserved expense category kept, dropped CC category cleared to null
 		const copiedPayees = db
@@ -1649,21 +1706,7 @@ describe("BudgetService", () => {
 		expect(afterCloneSeen).toBe(true);
 
 		// Source budget untouched (still has 2 targets and cc_payment group)
-		expect(
-			db
-				.select({ target: schema.target })
-				.from(schema.target)
-				.innerJoin(
-					schema.category,
-					eq(schema.target.categoryId, schema.category.id),
-				)
-				.innerJoin(
-					schema.categoryGroup,
-					eq(schema.category.groupId, schema.categoryGroup.id),
-				)
-				.where(eq(schema.categoryGroup.budgetId, original.id))
-				.all(),
-		).toHaveLength(2);
+		expect(new TargetService(db).list(original.id)).toHaveLength(2);
 
 		// Failing extension hook rolls back the entire transaction atomically
 		expect(() =>

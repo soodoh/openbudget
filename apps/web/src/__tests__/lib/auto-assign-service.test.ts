@@ -5,6 +5,9 @@ import {
 	type AutoAssignGridSnapshot,
 	AutoAssignService,
 } from "@/lib/services/auto-assign-service";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { RecentMovesService } from "@/lib/services/recent-moves-service";
+import { TargetService } from "@/lib/services/target-service";
 import { createTestDb } from "../test-utils";
 
 const month = "2026-03";
@@ -46,6 +49,9 @@ describe("AutoAssignService", () => {
 				{ id: "budget", name: "Budget", createdBy: "u" },
 				{ id: "other", name: "Other", createdBy: "u" },
 			])
+			.run();
+		db.insert(schema.budgetMember)
+			.values({ id: "member", budgetId: "budget", userId: "u", role: "owner" })
 			.run();
 		db.insert(schema.financialAccount)
 			.values([
@@ -98,25 +104,28 @@ describe("AutoAssignService", () => {
 		service = new AutoAssignService(db);
 	});
 
-	it("funds visible categories in sortOrder up to readyToAssign and includes upcoming occurrences", () => {
+	it("funds an upcoming Scheduled Transaction before an end-of-month Target and skips hidden Categories budget-wide", () => {
 		db.insert(schema.target)
 			.values([
 				{
 					id: "a-target",
 					categoryId: "a",
-					type: "monthly_funding",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
 					amount: 100,
 				},
 				{
 					id: "hidden-target",
 					categoryId: "hidden",
-					type: "balance",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
 					amount: 900,
 				},
 				{
 					id: "hidden-group-target",
 					categoryId: "hidden-by-group",
-					type: "balance",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
 					amount: 900,
 				},
 			])
@@ -161,54 +170,341 @@ describe("AutoAssignService", () => {
 			month,
 			strategy: "underfunded",
 			totalChange: 130,
+			readyToAssignChange: -130,
 			items: [
-				{ categoryId: "a", categoryName: "First", before: 20, after: 100 },
-				{ categoryId: "b", categoryName: "Second", before: 0, after: 50 },
+				{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
+				{ categoryId: "a", categoryName: "First", before: 20, after: 70 },
 			],
 		});
 		expect(
 			service.preview("budget", month, "underfunded", ["b", "hidden"]).items,
 		).toEqual([
-			{ categoryId: "hidden", categoryName: "Hidden", before: 0, after: 900 },
 			{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
+			{ categoryId: "hidden", categoryName: "Hidden", before: 0, after: 900 },
 		]);
 	});
 
-	it("funds underfunded categories in group order before category order", () => {
-		function underfundedCategory(id: string, sortOrder: number) {
-			return {
-				id,
-				name: id.toUpperCase(),
-				sortOrder,
-				isHidden: false,
-				assigned: 0,
-				available: 0,
-				plan: { needed: 100 },
-			};
-		}
-		service = new AutoAssignService(db, () => ({
-			readyToAssign: 150,
-			groups: [
-				{
-					isHidden: false,
-					sortOrder: 1,
-					categories: [underfundedCategory("c", 0)],
-				},
-				{
-					isHidden: false,
-					sortOrder: 0,
-					categories: [
-						underfundedCategory("b", 1),
-						underfundedCategory("a", 0),
-					],
-				},
+	it("lets early bill funding also count toward a later Monthly Target without promoting the Target", () => {
+		new TargetService(db).upsert(
+			"budget",
+			"a",
+			{
+				cadence: "monthly",
+				dayOfMonth: 20,
+				amount: 10000,
+				rolloverBehavior: "set_aside",
+			},
+			"editor",
+		);
+		db.insert(schema.scheduledTransaction)
+			.values(
+				[
+					{
+						id: "early",
+						categoryId: "a",
+						amount: -1000,
+						nextDate: "2026-03-02",
+					},
+					{
+						id: "middle",
+						categoryId: "b",
+						amount: -9000,
+						nextDate: "2026-03-03",
+					},
+				].map((bill) => ({
+					...bill,
+					accountId: "checking",
+					frequency: "once" as const,
+				})),
+			)
+			.run();
+		transact("income", "2026-03-01", 10000, null);
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[
+				{ categoryId: "a", before: 0, after: 1000 },
+				{ categoryId: "b", before: 0, after: 9000 },
 			],
-		}));
+		);
+		transact("more-income", "2026-03-01", 10000, null);
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[
+				{ categoryId: "a", before: 0, after: 10000 },
+				{ categoryId: "b", before: 0, after: 9000 },
+			],
+		);
+	});
 
-		expect(service.preview("budget", month, "underfunded").items).toEqual([
-			{ categoryId: "a", categoryName: "A", before: 0, after: 100 },
-			{ categoryId: "b", categoryName: "B", before: 0, after: 50 },
+	it("does not fund the same credit overspending through both spending and payment Categories, but still funds a payoff Target", () => {
+		for (const id of ["card", "quiet"]) {
+			db.insert(schema.financialAccount)
+				.values({ id, budgetId: "budget", name: id, type: "credit_card" })
+				.run();
+			db.insert(schema.category)
+				.values({
+					id: `${id}-payment`,
+					groupId: "group",
+					name: id,
+					linkedAccountId: id,
+				})
+				.run();
+			transact(`${id}-debt`, "2026-02-01", -900, null, id);
+		}
+		transact("income", "2026-03-01", 1000, null);
+		transact("credit-spending", "2026-03-05", -300, "a", "card");
+		const grid = new BudgetGridService(db);
+		const categories = () =>
+			grid
+				.getGridData("budget", month)
+				.groups.flatMap(({ categories }) => categories);
+		expect(
+			categories().find(({ id }) => id === "card-payment")?.plan,
+		).toMatchObject({ needed: 300, status: "underfunded" });
+		expect(
+			categories().find(({ id }) => id === "quiet-payment")?.plan,
+		).toMatchObject({ needed: 0, status: "none" });
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[{ categoryId: "a", before: 0, after: 300 }],
+		);
+
+		new TargetService(db).upsert(
+			"budget",
+			"card-payment",
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-05-31",
+			},
+			"owner",
+		);
+		const preview = service.preview("budget", month, "underfunded");
+		expect(preview.items).toMatchObject([
+			{ categoryId: "a", before: 0, after: 300 },
+			{ categoryId: "card-payment", before: 0, after: 300 },
 		]);
+		const recentMoves = new RecentMovesService(db);
+		expect(recentMoves.list("budget", "u")).toEqual([]);
+		expect(grid.getGridData("budget", month).readyToAssign).toBe(1000);
+		service.apply("budget", month, preview.items, "u");
+		expect(categories().find(({ id }) => id === "a")).toMatchObject({
+			assigned: 300,
+			available: 0,
+		});
+		expect(categories().find(({ id }) => id === "card-payment")).toMatchObject({
+			assigned: 300,
+			available: 600,
+			plan: { needed: 0 },
+		});
+		expect(grid.getGridData("budget", month).readyToAssign).toBe(400);
+		expect(recentMoves.list("budget", "u")).toMatchObject([
+			{
+				kind: "auto_assign",
+				actorUserId: "u",
+				moves: [
+					{ targetCategoryId: "card-payment", amount: 300 },
+					{ targetCategoryId: "a", amount: 300 },
+				],
+			},
+		]);
+	});
+
+	it("interleaves Weekly Target occurrences and bills, breaking due date ties by grid order", () => {
+		db.insert(schema.categoryGroup)
+			.values({
+				id: "earlier-group",
+				budgetId: "budget",
+				name: "Earlier Group",
+				sortOrder: -1,
+			})
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "earlier-row",
+					groupId: "earlier-group",
+					name: "Earlier row",
+					sortOrder: 3,
+				},
+				{
+					id: "later-row",
+					groupId: "earlier-group",
+					name: "Later row",
+					sortOrder: 4,
+				},
+				{ id: "weekly", groupId: "group", name: "Weekly", sortOrder: 0 },
+				{
+					id: "dated-this-month",
+					groupId: "group",
+					name: "Dated",
+					sortOrder: 3,
+				},
+			])
+			.run();
+		const targets = new TargetService(db);
+		for (const id of ["a", "earlier-row", "later-row"])
+			targets.upsert(
+				"budget",
+				id,
+				{
+					cadence: "monthly",
+					dayOfMonth: 8,
+					amount: 100,
+					rolloverBehavior: "set_aside",
+				},
+				"owner",
+			);
+		targets.upsert(
+			"budget",
+			"weekly",
+			{
+				cadence: "weekly",
+				dayOfWeek: 1,
+				amount: 20,
+				rolloverBehavior: "set_aside",
+			},
+			"owner",
+		);
+		targets.upsert(
+			"budget",
+			"dated-this-month",
+			{
+				cadence: "custom",
+				targetDate: "2026-03-05",
+				startMonth: month,
+				amount: 100,
+				rolloverBehavior: "set_aside",
+			},
+			"owner",
+		);
+		assign("weekly", month, 20);
+		assign("b", month, 40);
+		db.insert(schema.scheduledTransaction)
+			.values([
+				{
+					id: "uncovered",
+					categoryId: "b",
+					accountId: "checking",
+					amount: -100,
+					frequency: "once",
+					nextDate: "2026-03-10",
+				},
+				{
+					id: "covered",
+					categoryId: "b",
+					accountId: "checking",
+					amount: -40,
+					frequency: "once",
+					nextDate: "2026-03-03",
+				},
+			])
+			.run();
+		transact("income", "2026-03-01", 580, null);
+
+		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+			totalChange: 520,
+			items: [
+				{ categoryId: "dated-this-month", after: 100 },
+				{ categoryId: "earlier-row", after: 100 },
+				{ categoryId: "later-row", after: 100 },
+				{ categoryId: "a", after: 100 },
+				{ categoryId: "weekly", before: 20, after: 40 },
+				{ categoryId: "b", before: 40, after: 140 },
+			],
+		});
+	});
+
+	it("funds actual Payment Available deficits first, then month-end Targets, future Targets by date, and remaining card needs last", () => {
+		db.insert(schema.financialAccount)
+			.values({
+				id: "card",
+				budgetId: "budget",
+				name: "Card",
+				type: "credit_card",
+			})
+			.run();
+		db.insert(schema.category)
+			.values([
+				{
+					id: "early-date",
+					groupId: "group",
+					name: "Early Date",
+					sortOrder: 3,
+				},
+				{
+					id: "payment",
+					groupId: "group",
+					name: "Payment",
+					linkedAccountId: "card",
+					sortOrder: 4,
+				},
+			])
+			.run();
+		const targets = new TargetService(db);
+		targets.upsert(
+			"budget",
+			"a",
+			{
+				cadence: "yearly",
+				targetDate: "2026-03-31",
+				startMonth: month,
+				amount: 100,
+				rolloverBehavior: "set_aside",
+			},
+			"owner",
+		);
+		targets.upsert(
+			"budget",
+			"b",
+			{
+				cadence: "custom",
+				targetDate: "2026-05-15",
+				startMonth: month,
+				amount: 300,
+				rolloverBehavior: "set_aside",
+			},
+			"owner",
+		);
+		targets.upsert(
+			"budget",
+			"early-date",
+			{
+				cadence: "custom",
+				targetDate: "2026-04-15",
+				startMonth: month,
+				amount: 200,
+				rolloverBehavior: "set_aside",
+			},
+			"owner",
+		);
+		targets.upsert(
+			"budget",
+			"payment",
+			{
+				cadence: "custom",
+				targetDate: "2026-03-20",
+				rolloverBehavior: "cc_payoff_by_date",
+			},
+			"owner",
+		);
+		transact("debt", "2026-02-01", -900, null, "card");
+		transact("income", "2026-03-01", 100, null);
+		assign("payment", month, -50);
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[
+				{ categoryId: "payment", before: -50, after: 0 },
+				{ categoryId: "a", after: 100 },
+			],
+		);
+
+		transact("more-income", "2026-03-02", 225, null);
+		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+			totalChange: 375,
+			items: [
+				{ categoryId: "payment", before: -50, after: 25 },
+				{ categoryId: "a", after: 100 },
+				{ categoryId: "early-date", after: 100 },
+				{ categoryId: "b", after: 100 },
+			],
+		});
 	});
 
 	it("accepts an injected grid snapshot and does not budget-wide fund against negative readyToAssign", () => {
@@ -342,6 +638,140 @@ describe("AutoAssignService", () => {
 		]);
 	});
 
+	it("returns only excess current-month Assigned to Ready to Assign and records the previewed moves", () => {
+		db.insert(schema.target)
+			.values([
+				{
+					id: "set-aside",
+					categoryId: "a",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+				},
+				{
+					id: "refill",
+					categoryId: "b",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "refill_up_to",
+				},
+				{
+					id: "overspent",
+					categoryId: "hidden-by-group",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+				},
+			])
+			.run();
+		transact("income", "2026-02-01", 1000, null);
+		assign("a", month, 200);
+		transact("a-spending", "2026-03-01", -180, "a");
+		assign("b", "2026-02", 70);
+		assign("b", month, 80);
+		transact("b-spending", "2026-03-01", -20, "b");
+		assign("hidden", month, 60); // Untargeted, even when explicitly in scope.
+		assign("hidden-by-group", month, 130);
+		transact("overspending", "2026-03-01", -150, "hidden-by-group");
+		const categoryIds = ["a", "b", "hidden", "hidden-by-group"];
+		const grid = new BudgetGridService(db);
+		const before = grid.getGridData("budget", month);
+		const preview = service.preview(
+			"budget",
+			month,
+			"reduce_overfunding",
+			categoryIds,
+		);
+		expect(preview).toEqual({
+			month,
+			strategy: "reduce_overfunding",
+			totalChange: -70,
+			readyToAssignChange: 70,
+			items: [
+				{ categoryId: "a", categoryName: "First", before: 200, after: 180 },
+				{ categoryId: "b", categoryName: "Second", before: 80, after: 30 },
+			],
+		});
+		expect(grid.getGridData("budget", month)).toEqual(before);
+		service.apply("budget", month, preview.items, "u", "reduce_overfunding");
+		const after = grid.getGridData("budget", month);
+		expect(after.readyToAssign - before.readyToAssign).toBe(70);
+		expect(
+			after.groups
+				.flatMap(({ categories }) => categories)
+				.map(({ id, assigned, available }) => [id, assigned, available]),
+		).toEqual(
+			expect.arrayContaining([
+				["a", 180, 0],
+				["b", 30, 80],
+				["hidden", 60, 60],
+				["hidden-by-group", 130, -20],
+			]),
+		);
+		expect(
+			service.preview("budget", month, "reduce_overfunding", categoryIds),
+		).toMatchObject({ items: [], totalChange: 0 });
+		expect(new RecentMovesService(db).list("budget", "u")).toMatchObject([
+			{
+				kind: "auto_assign",
+				actorUserId: "u",
+				moves: expect.arrayContaining([
+					{
+						id: expect.any(String),
+						sourceCategoryId: "a",
+						sourceCategoryName: "First",
+						targetCategoryId: null,
+						targetCategoryName: null,
+						amount: 20,
+					},
+					{
+						id: expect.any(String),
+						sourceCategoryId: "b",
+						sourceCategoryName: "Second",
+						targetCategoryId: null,
+						targetCategoryName: null,
+						amount: 50,
+					},
+				]),
+			},
+		]);
+	});
+
+	it("does not sweep Rollover even when a Target is already funded by it", () => {
+		db.insert(schema.target)
+			.values([
+				{
+					id: "a-balance",
+					categoryId: "a",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+				},
+				{
+					id: "b-balance",
+					categoryId: "b",
+					amount: 100,
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+				},
+			])
+			.run();
+		assign("a", "2026-02", 175);
+		assign("b", "2026-02", 175);
+		assign("a", month, 25);
+		assign("b", month, -25);
+
+		expect(
+			service.preview("budget", month, "reduce_overfunding"),
+		).toMatchObject({
+			items: [{ categoryId: "a", before: 25, after: 0 }],
+			totalChange: -25,
+		});
+		expect(
+			service.preview("budget", month, "reduce_overfunding", ["b"]),
+		).toMatchObject({ items: [], totalChange: 0 });
+	});
+
 	it("resets assigned or available and omits unchanged items", () => {
 		assign("a", "2026-02", 100);
 		assign("a", month, 25);
@@ -363,19 +793,29 @@ describe("AutoAssignService", () => {
 	it("upserts a batch and rolls back the entire batch if one before amount is stale", () => {
 		assign("a", month, 20);
 		expect(() =>
-			service.apply("budget", month, [
-				{ categoryId: "b", before: 0, after: 50 },
-				{ categoryId: "a", before: 19, after: 25 },
-			]),
+			service.apply(
+				"budget",
+				month,
+				[
+					{ categoryId: "b", before: 0, after: 50 },
+					{ categoryId: "a", before: 19, after: 25 },
+				],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 409 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
 			{ categoryId: "a", assigned: 20 },
 		]);
 
-		service.apply("budget", month, [
-			{ categoryId: "a", before: 20, after: 25 },
-			{ categoryId: "b", before: 0, after: -5 },
-		]);
+		service.apply(
+			"budget",
+			month,
+			[
+				{ categoryId: "a", before: 20, after: 25 },
+				{ categoryId: "b", before: 0, after: -5 },
+			],
+			"u",
+		);
 		expect(db.select().from(schema.monthlyBudget).all()).toMatchObject([
 			{ id: `a-${month}`, categoryId: "a", month, assigned: 25 },
 			{ categoryId: "b", month, assigned: -5 },
@@ -393,17 +833,16 @@ describe("AutoAssignService", () => {
 		expect(() =>
 			service.preview("budget", month, "reset_available", ["missing"]),
 		).toThrow(expect.objectContaining({ status: 404 }));
-		expect(() => service.apply("budget", month, [change, change])).toThrow(
+		expect(() => service.apply("budget", month, [change, change], "u")).toThrow(
 			expect.objectContaining({ status: 400 }),
 		);
 		expect(() =>
-			service.apply("budget", month, [{ ...change, after: 0.5 }]),
-		).toThrow(expect.objectContaining({ status: 400 }));
-		expect(() =>
-			service.apply("budget", month, [
-				change,
-				{ ...change, categoryId: "foreign" },
-			]),
+			service.apply(
+				"budget",
+				month,
+				[change, { ...change, categoryId: "foreign" }],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
 	});
@@ -415,6 +854,14 @@ describe("AutoAssignService", () => {
 				name: "Forecast",
 				mode: "forecast",
 				createdBy: "u",
+			})
+			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: "forecast-member",
+				budgetId: "forecast",
+				userId: "u",
+				role: "owner",
 			})
 			.run();
 		db.insert(schema.categoryGroup)
@@ -437,9 +884,12 @@ describe("AutoAssignService", () => {
 			expect.objectContaining({ status: 422 }),
 		);
 		expect(() =>
-			service.apply("forecast", month, [
-				{ categoryId: "forecast-cat", before: 0, after: 1000 },
-			]),
+			service.apply(
+				"forecast",
+				month,
+				[{ categoryId: "forecast-cat", before: 0, after: 1000 }],
+				"u",
+			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(db.select().from(schema.monthlyBudget).all()).toEqual([]);
 	});

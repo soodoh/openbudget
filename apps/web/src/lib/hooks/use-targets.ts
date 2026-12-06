@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Month } from "../contracts/common";
 import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
 import {
 	invalidateBudgetFinancialQueries,
@@ -35,6 +36,34 @@ export function useUpsertTarget(budgetId: string) {
 			return res.json() as Promise<TargetDto>;
 		},
 		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
+	});
+}
+
+export function useSetTargetSnooze(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({
+			categoryId,
+			month,
+			snoozed,
+		}: {
+			categoryId: string;
+			month: Month;
+			snoozed: boolean;
+		}) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/targets/${categoryId}/snooze/${month}`,
+				{ method: snoozed ? "PUT" : "DELETE" },
+			);
+			if (!res.ok)
+				throw new Error(
+					snoozed ? "Failed to snooze Target" : "Failed to unsnooze Target",
+				);
+		},
+		onSuccess: () =>
+			queryClient.invalidateQueries({
+				queryKey: queryKeys.budgetGrids(budgetId),
+			}),
 	});
 }
 

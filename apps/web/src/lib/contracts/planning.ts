@@ -1,15 +1,22 @@
 import { z } from "zod";
 import type { AssignmentChange, TargetSpec } from "./budget";
 import {
+	type AutoAssignStrategy,
 	type BudgetRole,
+	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
 	isValidDay,
+	isValidDayOfMonth,
+	isValidDayOfWeek,
+	isValidMonth,
 	type Minor,
 	type Month,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	TARGET_INTERVAL_UNITS,
+	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
 
@@ -18,17 +25,87 @@ export interface TargetDto extends TargetSpec {
 	categoryId: string;
 }
 
-export type UpsertTargetInput = Pick<TargetSpec, "type" | "amount"> &
-	Partial<Pick<TargetSpec, "targetDate" | "monthlyContribution">>;
+const categoryTargetInput = z.object({
+	rolloverBehavior: z.enum(CATEGORY_TARGET_ROLLOVER_BEHAVIORS),
+	amount: z.int().nonnegative(),
+});
+export const monthlyTargetInput = categoryTargetInput.extend({
+	cadence: z.literal("monthly"),
+	dayOfMonth: z.number().refine(isValidDayOfMonth).nullish(),
+});
+export type MonthlyTargetInput = z.infer<typeof monthlyTargetInput>;
 
-export type AutoAssignStrategy =
-	| "underfunded"
-	| "assigned_last_month"
-	| "spent_last_month"
-	| "average_assigned"
-	| "average_spent"
-	| "reset_assigned"
-	| "reset_available";
+const datedTargetInput = categoryTargetInput.extend({
+	targetDate: z.string().refine(isValidDay),
+	startMonth: z.string().refine(isValidMonth).optional(),
+});
+
+const yearlyTargetInput = datedTargetInput.extend({
+	cadence: z.literal("yearly"),
+});
+const customTargetInput = datedTargetInput
+	.extend({
+		cadence: z.literal("custom"),
+		intervalCount: z.int().positive().nullish(),
+		intervalUnit: z.enum(TARGET_INTERVAL_UNITS).nullish(),
+	})
+	.refine(
+		({ intervalCount, intervalUnit }) =>
+			(intervalCount == null) === (intervalUnit == null),
+		"Provide both the repeat count and repeat unit, or neither",
+	);
+export type DatedTargetInput = z.infer<
+	typeof yearlyTargetInput | typeof customTargetInput
+>;
+
+export const weeklyTargetInput = categoryTargetInput.extend({
+	cadence: z.literal("weekly"),
+	dayOfWeek: z.number().refine(isValidDayOfWeek),
+	// A month can contain up to five occurrences.
+	amount: categoryTargetInput.shape.amount.max(
+		Math.floor(Number.MAX_SAFE_INTEGER / 5),
+	),
+});
+export type WeeklyTargetInput = z.infer<typeof weeklyTargetInput>;
+
+const cardPayoffTargetInput = z.object({
+	cadence: z.literal("custom"),
+	rolloverBehavior: z.literal("cc_payoff_by_date"),
+	targetDate: z.string().refine(isValidDay),
+});
+const legacyTargetInput = z
+	.object({
+		cadence: z.never().optional(),
+		type: z.enum(TARGET_TYPES),
+		amount: z.int().nonnegative(),
+		targetDate: z.string().refine(isValidDay).nullish(),
+		monthlyContribution: z.int().nonnegative().nullish(),
+	})
+	.transform(({ cadence: _, ...input }) => input);
+export const upsertTargetInput = z.union([
+	monthlyTargetInput,
+	weeklyTargetInput,
+	yearlyTargetInput,
+	customTargetInput,
+	cardPayoffTargetInput,
+	legacyTargetInput,
+]);
+export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
+
+export type { AutoAssignStrategy } from "./common";
+
+const budgetMonth = z.string().refine(isValidMonth);
+export const targetSnoozeParams = z.object({ month: budgetMonth });
+
+export const autoAssignApplyInput = z.object({
+	month: budgetMonth,
+	changes: z.array(
+		z.object({ categoryId: z.string(), before: z.int(), after: z.int() }),
+	),
+	// Recheck the current Target and Available before committing the preview.
+	strategy: z.literal("reduce_overfunding").optional(),
+});
+export type AutoAssignApplyInput = z.infer<typeof autoAssignApplyInput>;
 
 export interface AutoAssignPreviewItem extends AssignmentChange {
 	categoryName: string;
@@ -39,6 +116,7 @@ export interface AutoAssignPreview {
 	strategy: AutoAssignStrategy;
 	items: AutoAssignPreviewItem[];
 	totalChange: Minor;
+	readyToAssignChange: Minor;
 }
 
 const scheduleDay = z

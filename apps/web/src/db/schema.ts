@@ -11,12 +11,17 @@ import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
+	BUDGET_MOVE_KINDS,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
+	LEGACY_DATED_TARGET_TYPES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	TAG_COLORS,
+	TARGET_CADENCES,
+	TARGET_INTERVAL_UNITS,
+	TARGET_ROLLOVER_BEHAVIORS,
 } from "@/lib/contracts/common";
 import { user } from "./auth-schema";
 
@@ -31,6 +36,7 @@ export const budget = sqliteTable("budget", {
 	currency: text("currency").notNull().default("USD"),
 	mode: text("mode", { enum: BUDGET_MODES }).notNull().default("zero_based"),
 	timezone: text("timezone").notNull().default("UTC"),
+	referenceMonthlyIncome: integer("reference_monthly_income"),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -71,6 +77,32 @@ export const budgetMember = sqliteTable(
 			table.userId,
 		),
 		index("budget_member_userId_idx").on(table.userId),
+	],
+);
+
+export const budgetMoveLog = sqliteTable(
+	"budget_move_log",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		month: text("month").notNull(),
+		batchId: text("batch_id").notNull(),
+		kind: text("kind", { enum: BUDGET_MOVE_KINDS }).notNull(),
+		// Keep historical endpoint and actor IDs even after a Category or user is deleted.
+		sourceCategoryId: text("source_category_id"),
+		targetCategoryId: text("target_category_id"),
+		amount: integer("amount").notNull(),
+		actorUserId: text("actor_user_id").notNull(),
+		actorNameSnapshot: text("actor_name_snapshot").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("budget_move_log_budget_created_idx").on(
+			table.budgetId,
+			table.createdAt,
+		),
 	],
 );
 
@@ -527,9 +559,19 @@ export const target = sqliteTable(
 		categoryId: text("category_id")
 			.notNull()
 			.references(() => category.id, { onDelete: "cascade" }),
-		type: text("type").notNull(),
+		cadence: text("cadence", { enum: TARGET_CADENCES }).notNull(),
+		rolloverBehavior: text("rollover_behavior", {
+			enum: TARGET_ROLLOVER_BEHAVIORS,
+		}).notNull(),
 		amount: integer("amount").notNull(),
+		dayOfWeek: integer("day_of_week"),
+		dayOfMonth: integer("day_of_month"),
+		intervalCount: integer("interval_count"),
+		intervalUnit: text("interval_unit", { enum: TARGET_INTERVAL_UNITS }),
 		targetDate: text("target_date"),
+		startMonth: text("start_month"),
+		nextResetDate: text("next_reset_date"),
+		legacyType: text("legacy_type", { enum: LEGACY_DATED_TARGET_TYPES }),
 		monthlyContribution: integer("monthly_contribution"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -540,6 +582,29 @@ export const target = sqliteTable(
 			.notNull(),
 	},
 	(table) => [uniqueIndex("target_categoryId_unique").on(table.categoryId)],
+);
+
+export const targetSnooze = sqliteTable(
+	"target_snooze",
+	{
+		id: text("id").primaryKey(),
+		categoryId: text("category_id")
+			.notNull()
+			.references(() => target.categoryId, { onDelete: "cascade" }),
+		month: text("month").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("target_snooze_categoryId_month_unique").on(
+			table.categoryId,
+			table.month,
+		),
+	],
 );
 
 // --- Import ---

@@ -1,6 +1,5 @@
 import {
 	and,
-	asc,
 	eq,
 	inArray,
 	isNotNull,
@@ -18,7 +17,6 @@ import {
 	categoryGroup,
 	financialAccount,
 	monthlyBudget,
-	target,
 	transaction,
 	transactionSplit,
 } from "../../db/schema";
@@ -26,25 +24,27 @@ import type {
 	AssignmentChange,
 	GridCategory,
 	GridGroup,
-	TargetSpec,
 } from "../contracts/budget";
 import {
+	AUTO_ASSIGN_STRATEGIES,
 	addMonths,
-	isValidMinor,
+	type Day,
 	isValidMonth,
 	lastDayOfMonth,
 	type Month,
 } from "../contracts/common";
 import type {
+	AutoAssignApplyInput,
 	AutoAssignPreview,
 	AutoAssignStrategy,
 } from "../contracts/planning";
 import { generateId } from "../id";
-import { computeCategoryPlan } from "../planning/target-progress";
+import { weeklyTargetOccurrences } from "../planning/weekly-target";
+import { BudgetGridService } from "./budget-grid-service";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
-import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
+import { startBudgetMoveBatch } from "./recent-moves-service";
 
 const AUTO_ASSIGN_MODE_ERROR =
 	"Auto-Assign is only available in Zero-Based Mode";
@@ -54,11 +54,21 @@ type SnapshotCategory = Pick<
 	GridCategory,
 	"id" | "name" | "sortOrder" | "isHidden" | "assigned" | "available"
 > & {
-	plan: Pick<GridCategory["plan"], "needed">;
+	plan: Pick<GridCategory["plan"], "needed"> &
+		Partial<
+			Pick<
+				GridCategory["plan"],
+				"cardPayment" | "target" | "targetProgress" | "targetSnoozed"
+			>
+		>;
 };
 
 export interface AutoAssignGridSnapshot {
 	readyToAssign: number;
+	scheduledOutflows?: ReadonlyMap<
+		string,
+		{ outflowsByDate: ReadonlyMap<Day, number> }
+	>;
 	groups: (Pick<GridGroup, "sortOrder" | "isHidden"> & {
 		categories: SnapshotCategory[];
 	})[];
@@ -70,22 +80,13 @@ const emptyTotals: Readonly<MonthTotals> = {
 	activity: 0,
 	outflow: 0,
 };
-const strategies: AutoAssignStrategy[] = [
-	"underfunded",
-	"assigned_last_month",
-	"spent_last_month",
-	"average_assigned",
-	"average_spent",
-	"reset_assigned",
-	"reset_available",
-];
-
 export class AutoAssignService {
 	constructor(
 		private db: Db,
 		private gridReader?: (
 			budgetId: string,
 			month: Month,
+			projectedAssignments?: ReadonlyMap<string, number>,
 		) => AutoAssignGridSnapshot,
 	) {}
 
@@ -97,7 +98,7 @@ export class AutoAssignService {
 	): AutoAssignPreview {
 		if (
 			!isValidMonth(month) ||
-			!strategies.includes(strategy) ||
+			!AUTO_ASSIGN_STRATEGIES.includes(strategy) ||
 			(categoryIds !== undefined &&
 				(!Array.isArray(categoryIds) ||
 					categoryIds.some((id) => typeof id !== "string")))
@@ -114,9 +115,10 @@ export class AutoAssignService {
 			categoryIds === undefined ? undefined : new Set(categoryIds);
 		if (selected) verifyCategories(this.db, budgetId, selected);
 
-		const snapshot = this.gridReader
-			? this.gridReader(budgetId, month)
-			: readGrid(this.db, budgetId, month);
+		const readSnapshot = (projectedAssignments?: ReadonlyMap<string, number>) =>
+			this.gridReader?.(budgetId, month, projectedAssignments) ??
+			readGridSnapshot(this.db, budgetId, month, projectedAssignments);
+		const snapshot = readSnapshot();
 		const categories = [...snapshot.groups]
 			.sort((a, b) => a.sortOrder - b.sortOrder)
 			.flatMap((group) =>
@@ -129,7 +131,29 @@ export class AutoAssignService {
 					)
 					.sort((a, b) => a.sortOrder - b.sortOrder),
 			);
-		let remaining = Math.max(0, snapshot.readyToAssign);
+		const completePreview = ({
+			items,
+			totalChange,
+		}: Pick<AutoAssignPreview, "items" | "totalChange">): AutoAssignPreview => {
+			const readyToAssignChange = items.length
+				? readSnapshot(projectedAssignments(items)).readyToAssign -
+					snapshot.readyToAssign
+				: 0;
+			return { month, strategy, items, totalChange, readyToAssignChange };
+		};
+		if (strategy === "underfunded") {
+			return completePreview(
+				previewUnderfunded(
+					categories,
+					snapshot.scheduledOutflows,
+					month,
+					selected
+						? Number.POSITIVE_INFINITY
+						: Math.max(0, snapshot.readyToAssign),
+					readSnapshot,
+				),
+			);
+		}
 		const previousMonth =
 			month === "0001-01" ? undefined : addMonths(month, -1);
 		const needsHistory =
@@ -156,14 +180,9 @@ export class AutoAssignService {
 			const before = cat.assigned;
 			let after: number;
 			switch (strategy) {
-				case "underfunded": {
-					const change = selected
-						? cat.plan.needed
-						: Math.min(cat.plan.needed, remaining);
-					after = before + change;
-					remaining -= change;
+				case "reduce_overfunding":
+					after = reducedAssigned(cat);
 					break;
-				}
 				case "assigned_last_month":
 					after = lastMonth?.get(cat.id)?.assigned ?? 0;
 					break;
@@ -194,27 +213,25 @@ export class AutoAssignService {
 			items.push({ categoryId: cat.id, categoryName: cat.name, before, after });
 			totalChange += after - before;
 		}
-		return { month, strategy, items, totalChange };
+		return completePreview({ items, totalChange });
 	}
 
-	apply(budgetId: string, month: Month, changes: AssignmentChange[]): void {
-		if (
-			!isValidMonth(month) ||
-			!Array.isArray(changes) ||
-			changes.some(
-				(change) =>
-					typeof change?.categoryId !== "string" ||
-					!isValidMinor(change.before) ||
-					!isValidMinor(change.after),
-			)
-		) {
-			throw Response.json(
-				{ error: "Invalid assignment changes" },
-				{ status: 400 },
-			);
-		}
+	apply(
+		budgetId: string,
+		month: Month,
+		changes: AssignmentChange[],
+		actorUserId: string,
+		strategy?: AutoAssignApplyInput["strategy"],
+	): void {
 		this.db.transaction(
 			(tx) => {
+				const batch = startBudgetMoveBatch(
+					tx,
+					budgetId,
+					month,
+					"auto_assign",
+					actorUserId,
+				);
 				requireZeroBasedMode(tx, budgetId, {
 					message: AUTO_ASSIGN_MODE_ERROR,
 				});
@@ -222,6 +239,28 @@ export class AutoAssignService {
 				if (ids.size !== changes.length)
 					throw Response.json({ error: "Duplicate category" }, { status: 400 });
 				verifyCategories(tx, budgetId, ids);
+				if (strategy === "reduce_overfunding" && changes.length) {
+					const current = new AutoAssignService(tx).preview(
+						budgetId,
+						month,
+						strategy,
+						[...ids],
+					);
+					const items = new Map(
+						current.items.map((item) => [item.categoryId, item]),
+					);
+					if (
+						changes.some(({ categoryId, before, after }) => {
+							const item = items.get(categoryId);
+							return item?.before !== before || item.after !== after;
+						})
+					) {
+						throw Response.json(
+							{ error: "Overfunding changed; preview again" },
+							{ status: 409 },
+						);
+					}
+				}
 				for (const { categoryId, before, after } of changes) {
 					const current = tx
 						.select({ assigned: monthlyBudget.assigned })
@@ -245,11 +284,178 @@ export class AutoAssignService {
 							set: { assigned: after },
 						})
 						.run();
+					batch.recordAssignment(categoryId, before, after);
 				}
 			},
 			{ behavior: "immediate" },
 		);
 	}
+}
+
+function reducedAssigned({
+	assigned,
+	available,
+	plan,
+}: SnapshotCategory): number {
+	const progress = plan.target ? plan.targetProgress : null;
+	if (!progress) return assigned;
+	return (
+		assigned -
+		Math.max(
+			0,
+			Math.min(assigned, available, progress.funded - progress.baseline),
+		)
+	);
+}
+
+function projectedAssignments(items: Iterable<AssignmentChange>) {
+	return new Map(
+		Array.from(items, ({ categoryId, after }) => [categoryId, after]),
+	);
+}
+
+function readGridSnapshot(
+	db: Db,
+	budgetId: string,
+	month: Month,
+	projectedAssignments?: ReadonlyMap<string, number>,
+): AutoAssignGridSnapshot {
+	const { grid, scheduledOutflows } = new BudgetGridService(
+		db,
+	).getGridPlanningData(budgetId, month, projectedAssignments);
+	return { ...grid, scheduledOutflows };
+}
+
+type FundingNeed = { cat: SnapshotCategory; amount: number } & (
+	| { tier: 1 | 3; dueDate?: never }
+	| { tier: 2 | 4; dueDate: Day }
+);
+
+function fundingNeeds(
+	cat: SnapshotCategory,
+	month: Month,
+	monthEnd: Day,
+	outflowsByDate?: ReadonlyMap<Day, number>,
+): FundingNeed[] {
+	const { available, plan } = cat;
+	const deficit = Math.max(0, -available);
+	if (plan.cardPayment)
+		return deficit > 0 ? [{ cat, tier: 1, amount: deficit }] : [];
+
+	const needs: FundingNeed[] = [];
+	const progress = plan.targetSnoozed ? null : plan.targetProgress;
+	const shortfall = progress?.shortfall ?? 0;
+	if (deficit > 0) {
+		needs.push({ cat, tier: 1, amount: Math.max(deficit, shortfall) });
+	} else if (shortfall > 0) {
+		const dueDate = progress?.dueDate;
+		const target = plan.target;
+		if (target?.cadence === "weekly" && target.dayOfWeek !== null) {
+			const dates = weeklyTargetOccurrences(month, target.dayOfWeek);
+			for (const [i, date] of dates.entries()) {
+				const amount = shortfall - (dates.length - i - 1) * target.amount;
+				if (amount > 0) needs.push({ cat, tier: 2, dueDate: date, amount });
+			}
+		} else if (
+			dueDate &&
+			(target?.cadence === "monthly" || dueDate < monthEnd)
+		) {
+			needs.push({ cat, tier: 2, dueDate, amount: shortfall });
+		} else if (dueDate && dueDate > monthEnd) {
+			needs.push({ cat, tier: 4, dueDate, amount: shortfall });
+		} else {
+			needs.push({ cat, tier: 3, amount: shortfall });
+		}
+	} else if (!outflowsByDate && plan.needed > 0) {
+		needs.push({ cat, tier: 3, amount: plan.needed });
+	}
+
+	let scheduled = 0;
+	for (const [dueDate, amount] of [...(outflowsByDate ?? [])].sort(([a], [b]) =>
+		a.localeCompare(b),
+	)) {
+		scheduled += amount;
+		if (scheduled > available)
+			needs.push({ cat, tier: 2, dueDate, amount: scheduled - available });
+	}
+	return needs;
+}
+
+function previewUnderfunded(
+	categories: SnapshotCategory[],
+	scheduledOutflows: AutoAssignGridSnapshot["scheduledOutflows"],
+	month: Month,
+	remaining: number,
+	readSnapshot: (
+		assignments: ReadonlyMap<string, number>,
+	) => AutoAssignGridSnapshot,
+): Pick<AutoAssignPreview, "items" | "totalChange"> {
+	const monthEnd = lastDayOfMonth(month);
+	const ranked = categories.flatMap((cat) =>
+		fundingNeeds(
+			cat,
+			month,
+			monthEnd,
+			scheduledOutflows?.get(cat.id)?.outflowsByDate,
+		),
+	);
+	// Stable sort preserves the grid's Category Group and Category order for ties.
+	ranked.sort(
+		(a, b) =>
+			a.tier - b.tier ||
+			(a.dueDate && b.dueDate ? a.dueDate.localeCompare(b.dueDate) : 0),
+	);
+	const items = new Map<string, AutoAssignPreview["items"][number]>();
+	let totalChange = 0;
+	function fund(cat: SnapshotCategory, needed: number) {
+		const change = Math.min(needed, remaining);
+		if (change <= 0) return;
+		const item = items.get(cat.id);
+		if (item) item.after += change;
+		else
+			items.set(cat.id, {
+				categoryId: cat.id,
+				categoryName: cat.name,
+				before: cat.assigned,
+				after: cat.assigned + change,
+			});
+		totalChange += change;
+		remaining -= change;
+	}
+
+	// Funding spending Categories can increase Payment Available and clear credit underfunding.
+	let projectedAt = 0;
+	let projectedCards = new Map<string, SnapshotCategory>();
+	function projectedCard(cat: SnapshotCategory): SnapshotCategory {
+		if (projectedAt !== totalChange) {
+			projectedCards = new Map();
+			for (const group of readSnapshot(projectedAssignments(items.values()))
+				.groups)
+				for (const payment of group.categories)
+					if (payment.plan.cardPayment) projectedCards.set(payment.id, payment);
+			projectedAt = totalChange;
+		}
+		return projectedCards.get(cat.id) ?? cat;
+	}
+
+	for (const { cat, amount } of ranked) {
+		if (remaining <= 0) break;
+		if (cat.plan.cardPayment) {
+			fund(cat, -projectedCard(cat).available);
+		} else {
+			// Each dated need is cumulative; existing funding can cover both a Target and a bill.
+			const funded = (items.get(cat.id)?.after ?? cat.assigned) - cat.assigned;
+			fund(cat, amount - funded);
+		}
+	}
+	if (remaining > 0) {
+		const cardNeeds = categories
+			.filter((cat) => cat.plan.cardPayment && cat.plan.needed > 0)
+			.map((cat) => ({ cat, needed: projectedCard(cat).plan.needed }));
+		for (const { cat, needed } of cardNeeds) fund(cat, needed);
+	}
+
+	return { items: [...items.values()], totalChange };
 }
 
 function verifyCategories(
@@ -370,73 +576,4 @@ function readMonthTotals(db: Db, budgetId: string, through: Month) {
 		values.outflow += row.outflow;
 	}
 	return months;
-}
-
-function readGrid(
-	db: Db,
-	budgetId: string,
-	month: Month,
-): AutoAssignGridSnapshot {
-	const months = readMonthTotals(db, budgetId, month);
-	const accumulated = new Map<string, number>();
-	let readyToAssign = 0;
-	for (const row of months.values()) {
-		for (const [categoryId, { assigned, activity }] of row) {
-			if (categoryId === null) readyToAssign += activity;
-			else {
-				readyToAssign -= assigned;
-				accumulated.set(
-					categoryId,
-					(accumulated.get(categoryId) ?? 0) + assigned + activity,
-				);
-			}
-		}
-	}
-
-	const upcoming = readScheduledOutflowProjections(db, budgetId, month, false);
-
-	const rows = db
-		.select({ group: categoryGroup, cat: category, target })
-		.from(categoryGroup)
-		.innerJoin(category, eq(category.groupId, categoryGroup.id))
-		.leftJoin(target, eq(target.categoryId, category.id))
-		.where(eq(categoryGroup.budgetId, budgetId))
-		.orderBy(asc(categoryGroup.sortOrder), asc(category.sortOrder))
-		.all();
-	const groups = new Map<string, AutoAssignGridSnapshot["groups"][number]>();
-	for (const row of rows) {
-		const { group, cat } = row;
-		let snapshotGroup = groups.get(group.id);
-		if (!snapshotGroup) {
-			snapshotGroup = {
-				sortOrder: group.sortOrder,
-				isHidden: group.isHidden,
-				categories: [],
-			};
-			groups.set(group.id, snapshotGroup);
-		}
-		const { assigned, activity } =
-			months.get(month)?.get(cat.id) ?? emptyTotals;
-		const available = accumulated.get(cat.id) ?? 0;
-		const schedule = upcoming.get(cat.id);
-		const plan = computeCategoryPlan({
-			target: row.target as TargetSpec | null,
-			month,
-			assigned,
-			available,
-			activity,
-			scheduledCount: schedule?.scheduledCount ?? 0,
-			scheduledOutflow: schedule?.scheduledOutflow ?? 0,
-		});
-		snapshotGroup.categories.push({
-			id: cat.id,
-			name: cat.name,
-			sortOrder: cat.sortOrder,
-			isHidden: cat.isHidden,
-			assigned,
-			available,
-			plan,
-		});
-	}
-	return { readyToAssign, groups: [...groups.values()] };
 }
