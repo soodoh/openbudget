@@ -33,6 +33,7 @@ import {
 	type Month,
 } from "../contracts/common";
 import type {
+	AutoAssignApplyInput,
 	AutoAssignPreview,
 	AutoAssignStrategy,
 } from "../contracts/planning";
@@ -51,7 +52,8 @@ type SnapshotCategory = Pick<
 	GridCategory,
 	"id" | "name" | "sortOrder" | "isHidden" | "assigned" | "available"
 > & {
-	plan: Pick<GridCategory["plan"], "needed">;
+	plan: Pick<GridCategory["plan"], "needed"> &
+		Partial<Pick<GridCategory["plan"], "target" | "targetProgress">>;
 };
 
 export interface AutoAssignGridSnapshot {
@@ -69,6 +71,7 @@ const emptyTotals: Readonly<MonthTotals> = {
 };
 const strategies: AutoAssignStrategy[] = [
 	"underfunded",
+	"reduce_overfunding",
 	"assigned_last_month",
 	"spent_last_month",
 	"average_assigned",
@@ -161,6 +164,9 @@ export class AutoAssignService {
 					remaining -= change;
 					break;
 				}
+				case "reduce_overfunding":
+					after = reducedAssigned(cat);
+					break;
 				case "assigned_last_month":
 					after = lastMonth?.get(cat.id)?.assigned ?? 0;
 					break;
@@ -199,9 +205,11 @@ export class AutoAssignService {
 		month: Month,
 		changes: AssignmentChange[],
 		actorUserId: string,
+		strategy?: AutoAssignApplyInput["strategy"],
 	): void {
 		if (
 			!isValidMonth(month) ||
+			(strategy !== undefined && strategy !== "reduce_overfunding") ||
 			!Array.isArray(changes) ||
 			changes.some(
 				(change) =>
@@ -231,6 +239,28 @@ export class AutoAssignService {
 				if (ids.size !== changes.length)
 					throw Response.json({ error: "Duplicate category" }, { status: 400 });
 				verifyCategories(tx, budgetId, ids);
+				if (strategy === "reduce_overfunding" && changes.length) {
+					const current = new AutoAssignService(tx).preview(
+						budgetId,
+						month,
+						strategy,
+						[...ids],
+					);
+					const items = new Map(
+						current.items.map((item) => [item.categoryId, item]),
+					);
+					if (
+						changes.some(({ categoryId, before, after }) => {
+							const item = items.get(categoryId);
+							return item?.before !== before || item.after !== after;
+						})
+					) {
+						throw Response.json(
+							{ error: "Overfunding changed; preview again" },
+							{ status: 409 },
+						);
+					}
+				}
 				for (const { categoryId, before, after } of changes) {
 					const current = tx
 						.select({ assigned: monthlyBudget.assigned })
@@ -260,6 +290,22 @@ export class AutoAssignService {
 			{ behavior: "immediate" },
 		);
 	}
+}
+
+function reducedAssigned({
+	assigned,
+	available,
+	plan,
+}: SnapshotCategory): number {
+	const progress = plan.target ? plan.targetProgress : null;
+	if (!progress) return assigned;
+	return (
+		assigned -
+		Math.max(
+			0,
+			Math.min(assigned, available, progress.funded - progress.baseline),
+		)
+	);
 }
 
 function verifyCategories(

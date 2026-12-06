@@ -9,11 +9,9 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import type {
-	AssignmentChange,
-	GridCategory,
-	GridData,
-} from "@/lib/contracts/budget";
+import type { GridCategory, GridData } from "@/lib/contracts/budget";
+import type { BudgetMode } from "@/lib/contracts/common";
+import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
 import { formatCurrency } from "@/lib/currency";
 import {
 	useDeleteCategory,
@@ -32,11 +30,11 @@ interface CategoryInspectorProps {
 	budgetId: string;
 	gridData: GridData;
 	readOnly: boolean;
-	showMoveHistory: boolean;
+	mode: BudgetMode | undefined;
 	selectedCategories: GridCategory[];
 	assignmentPending: boolean;
 	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
-	onAutoAssign: (changes: AssignmentChange[]) => Promise<boolean>;
+	onAutoAssign: (input: AutoAssignApplyInput) => Promise<boolean>;
 	onRemoveSelection: (ids: string[]) => void;
 	onClearSelection: () => void;
 	onMove: (category: GridCategory) => void;
@@ -66,7 +64,7 @@ export function CategoryInspector({
 	budgetId,
 	gridData,
 	readOnly,
-	showMoveHistory,
+	mode,
 	selectedCategories,
 	assignmentPending,
 	onAssign,
@@ -263,16 +261,19 @@ export function CategoryInspector({
 					<Separator />
 				</>
 			)}
-			<AutoAssign
-				key={JSON.stringify([month, ...selectedIds])}
-				budgetId={budgetId}
-				month={month}
-				categoryIds={selectedIds.length ? selectedIds : undefined}
-				currency={currency}
-				pending={assignmentPending}
-				onApply={onAutoAssign}
-				onError={onError}
-			/>
+			{mode === "zero_based" && (
+				<AutoAssign
+					key={JSON.stringify([month, ...selectedIds])}
+					budgetId={budgetId}
+					month={month}
+					categoryIds={selectedIds.length ? selectedIds : undefined}
+					currency={currency}
+					readOnly={readOnly}
+					pending={assignmentPending}
+					onApply={onAutoAssign}
+					onError={onError}
+				/>
+			)}
 			{category && (
 				<>
 					<Separator />
@@ -284,7 +285,7 @@ export function CategoryInspector({
 						onRemoveSelection={onRemoveSelection}
 						onError={onError}
 					/>
-					{showMoveHistory && (
+					{mode === "zero_based" && (
 						<>
 							<Separator />
 							<CategoryMoveHistory

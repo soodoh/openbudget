@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssignmentChange, GridCategory } from "@/lib/contracts/budget";
+import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import { useApplyAutoAssign } from "@/lib/hooks/use-auto-assign";
 import {
@@ -77,17 +78,17 @@ export function useAssignmentHistory(
 		});
 	}
 
-	async function confirmAutoAssign(changes: AssignmentChange[]) {
+	async function confirmAutoAssign(input: AutoAssignApplyInput) {
 		return run(async () => {
 			try {
-				await applyAutoAssign({ month, changes });
+				await applyAutoAssign(input);
 			} catch (error) {
 				await queryClient.invalidateQueries({
 					queryKey: queryKeys.budgetGrid(budgetId, month),
 				});
 				throw error;
 			}
-			record(changes);
+			record(input.changes);
 		});
 	}
 
