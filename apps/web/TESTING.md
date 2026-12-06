@@ -62,3 +62,5 @@ Vitest failure screenshots and other generated artifacts are written under
   assert both the preview and the observable result after applying.
 - **Shared selections:** When a refresh can remove the active selection, test
   that transition and assert what the user sees afterward.
+- **Linked Register rows:** When an edit should affect only selected rows, select
+  one side of a linked pair and verify the unselected counterpart stays unchanged.
