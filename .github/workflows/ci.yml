@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    # Preserve which pushes trigger the downstream Release workflow. Match
+    # this list in scripts/ci-gate.sh for PRs.
     paths:
       - ".nvmrc"
       - "Dockerfile"
@@ -21,28 +23,44 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - ".nvmrc"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "apps/web/**"
-      - "scripts/**"
-      - "package.json"
-      - "bun.lock"
-      - "turbo.json"
-      - "biome.json"
-      - ".changeset/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/release.yml"
-      - ".github/workflows/docker-publish.yml"
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Determine CI scope
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - name: Checkout PR history
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine whether to run web CI
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          web=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            web=$(bash scripts/ci-gate.sh pr-scope "$PR_BASE" "$PR_HEAD")
+          fi
+          printf 'web=%s\n' "$web" >> "$GITHUB_OUTPUT"
+
   lint:
     name: Lint
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -70,6 +88,8 @@ jobs:
 
   typecheck:
     name: Typecheck
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -91,6 +111,8 @@ jobs:
 
   tests:
     name: Unit and Component Tests
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -125,6 +147,8 @@ jobs:
 
   smoke-docker:
     name: Production Smoke and Docker
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
     env:
       SMOKE_BASE_URL: http://127.0.0.1:3100
@@ -194,3 +218,26 @@ jobs:
       - name: Stop Docker container
         if: always()
         run: docker rm --force openbudget-ci || true
+
+  gate:
+    name: CI gate
+    needs: [scope, lint, typecheck, tests, smoke-docker]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify required jobs
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          WEB_CI: ${{ needs.scope.outputs.web }}
+          LINT: ${{ needs.lint.result }}
+          TYPECHECK: ${{ needs.typecheck.result }}
+          TESTS: ${{ needs.tests.result }}
+          SMOKE_DOCKER: ${{ needs.smoke-docker.result }}
+        run: |
+          bash scripts/ci-gate.sh verify "$SCOPE_RESULT" "$WEB_CI" \
+            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke and Docker=$SMOKE_DOCKER"

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+gate="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ci-gate.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+git init -q -b main
+git config user.name 'CI Gate Test'
+git config user.email 'ci-gate@example.test'
+git config core.hooksPath /dev/null
+mkdir -p apps/web
+printf 'code\n' > apps/web/existing.ts
+git add .
+git commit -qm base
+
+git switch -qc docs
+printf 'notes\n' > README.md
+git add README.md
+git commit -qm docs
+
+git switch -q main
+printf 'unrelated main change\n' > apps/web/another.ts
+git add apps/web/another.ts
+git commit -qm 'advance main'
+[[ $(bash "$gate" pr-scope main docs) == false ]]
+
+git switch -qc web
+git rm -q apps/web/existing.ts
+git commit -qm 'remove web code'
+[[ $(bash "$gate" pr-scope main web) == true ]]
+
+expect_failure() {
+	local diagnostic=$1
+	shift
+	if bash "$gate" "$@" >"$tmp/stdout" 2>"$tmp/stderr"; then
+		printf 'expected failure: %s\n' "$diagnostic" >&2
+		exit 1
+	fi
+	grep -Fq "$diagnostic" "$tmp/stderr"
+	test ! -s "$tmp/stdout"
+}
+
+expect_failure 'could not determine which paths changed' pr-scope main missing
+bash "$gate" verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped
+bash "$gate" verify success true Lint=success Typecheck=success Tests=success Smoke=success
+expect_failure 'scope job did not succeed' verify failure '' Lint=skipped
+expect_failure 'did not report whether web CI is needed' verify success '' Lint=skipped
+for result in failure cancelled skipped ''; do
+	expect_failure 'Tests must be success' verify success true Lint=success Typecheck=success "Tests=$result" Smoke=success
+done
+expect_failure 'Smoke must be skipped' verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=failure
+
+printf 'CI gate tests passed.\n'

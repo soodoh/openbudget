@@ -12,6 +12,10 @@ Default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-f
 
 Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
 
+### Handoff
+
+For committed work, say whether it is local-only, pushed to a branch, or in a PR (link it). Report verification for the final commit: full suite, targeted checks, or CI pending/not run.
+
 ### Workflow scripts
 
 - Reviewing a committed range with read-only subagents: run `scripts/review-diff.sh <base>` to materialize `stat.txt`, `index.txt`, `prod.diff`, and `tests.diff`.
