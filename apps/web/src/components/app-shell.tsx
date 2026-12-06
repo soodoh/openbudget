@@ -1,5 +1,5 @@
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
-import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronRight, Monitor, Moon, Shapes, Sun } from "lucide-react";
 import { HideAmountsToggle } from "@/components/navigation/hide-amounts-toggle";
 import { workspaceNavigation } from "@/components/navigation/workspace-navigation";
 import { AppSidebar } from "@/components/sidebar";
@@ -17,6 +17,10 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+	DifferentiateWithoutColorProvider,
+	useDifferentiateWithoutColorPreference,
+} from "@/lib/differentiate-without-color";
+import {
 	HideAmountsProvider,
 	useHideAmountsPreference,
 } from "@/lib/hide-amounts";
@@ -32,6 +36,7 @@ type AppShellProps = {
 		image?: string | undefined;
 	};
 	initialHideAmounts?: boolean;
+	initialDifferentiateWithoutColor?: boolean;
 	children: React.ReactNode;
 };
 
@@ -54,11 +59,15 @@ const themeLabels: Record<string, string> = {
 export function AppShell({
 	user,
 	initialHideAmounts = false,
+	initialDifferentiateWithoutColor = false,
 	children,
 }: AppShellProps): React.ReactElement {
 	const { theme, setTheme } = useTheme();
 	const { hideAmounts, saving, saveFailed, toggle } =
 		useHideAmountsPreference(initialHideAmounts);
+	const differentiate = useDifferentiateWithoutColorPreference(
+		initialDifferentiateWithoutColor,
+	);
 	const { budgetId, accountId } = useParams({ strict: false });
 	const section = useRouterState({
 		select: ({ location }) => location.pathname.split("/")[3] ?? "",
@@ -125,7 +134,7 @@ export function AppShell({
 							/>
 							<span
 								aria-current="page"
-								className="min-w-0 shrink-0 truncate max-w-[45vw] font-medium"
+								className="min-w-0 truncate max-w-[45vw] font-medium"
 							>
 								{budgetId ? currentPage : "Budgets"}
 							</span>
@@ -139,6 +148,24 @@ export function AppShell({
 									onToggle={() => void toggle()}
 								/>
 							)}
+							<Tooltip>
+								<TooltipTrigger
+									render={
+										<Button
+											variant="ghost"
+											size="icon"
+											className="size-8 aria-pressed:border-current aria-pressed:bg-accent"
+											aria-label="Differentiate Without Color"
+											aria-pressed={differentiate.enabled}
+											aria-disabled={differentiate.saving}
+											onClick={() => void differentiate.toggle()}
+										/>
+									}
+								>
+									<Shapes aria-hidden="true" />
+								</TooltipTrigger>
+								<TooltipContent>Differentiate Without Color</TooltipContent>
+							</Tooltip>
 							<Tooltip>
 								<TooltipTrigger
 									render={
@@ -169,7 +196,19 @@ export function AppShell({
 							Could not save Hide Amounts. Amounts are hidden for this visit.
 						</p>
 					)}
-					<div className="flex-1 overflow-auto p-4 md:p-6">{children}</div>
+					{differentiate.saveFailed && (
+						<p
+							role="alert"
+							className="border-b px-4 py-2 text-sm text-destructive"
+						>
+							Could not save Differentiate Without Color. Try again.
+						</p>
+					)}
+					<div className="flex-1 overflow-auto p-4 md:p-6">
+						<DifferentiateWithoutColorProvider value={differentiate.enabled}>
+							{children}
+						</DifferentiateWithoutColorProvider>
+					</div>
 				</SidebarInset>
 			</SidebarProvider>
 		</HideAmountsProvider>

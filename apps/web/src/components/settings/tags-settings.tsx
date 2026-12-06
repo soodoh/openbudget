@@ -7,10 +7,8 @@ import {
 	Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import {
-	getTagColorStyle,
-	TAG_COLOR_OPTIONS,
-} from "@/components/tags/tag-styles";
+import { TagLabel } from "@/components/tags/tag-label";
+import { TAG_COLOR_OPTIONS } from "@/components/tags/tag-styles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -242,7 +240,6 @@ export function TagsSettings({
 				) : (
 					<ul aria-label="Budget tags" className="divide-y rounded-lg border">
 						{tags.map((tag, index) => {
-							const style = getTagColorStyle(tag.color);
 							const isEditing = editingId === tag.id;
 							return (
 								<li
@@ -286,11 +283,11 @@ export function TagsSettings({
 									) : (
 										<>
 											<div className="flex min-w-0 flex-1 basis-44 items-center gap-2.5">
-												<span
-													className={`size-3 shrink-0 rounded-full ${style.dotClass}`}
-													aria-hidden="true"
+												<TagLabel
+													tag={tag}
+													dotSize="size-3"
+													className="gap-2.5 font-medium"
 												/>
-												<span className="truncate font-medium">{tag.name}</span>
 												{tag.isArchived && (
 													<Badge variant="secondary">Archived</Badge>
 												)}

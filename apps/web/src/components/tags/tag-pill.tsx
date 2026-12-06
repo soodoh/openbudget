@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import type { TagReference } from "@/lib/contracts/ledger";
 import { cn } from "@/lib/utils";
+import { TagLabel } from "./tag-label";
 import { getTagColorStyle } from "./tag-styles";
 
 interface TagPillProps {
@@ -31,15 +32,7 @@ export function TagPill({
 				className,
 			)}
 		>
-			<span
-				className={cn(
-					"shrink-0 rounded-full",
-					size === "xs" ? "size-1.5" : "size-2",
-					style.dotClass,
-				)}
-				aria-hidden="true"
-			/>
-			<span className="truncate">{tag.name}</span>
+			<TagLabel tag={tag} dotSize={size === "xs" ? "size-1.5" : "size-2"} />
 			{onRemove && (
 				<button
 					type="button"

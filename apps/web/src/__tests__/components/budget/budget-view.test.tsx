@@ -25,6 +25,7 @@ import {
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
+import { DifferentiateWithoutColorProvider } from "@/lib/differentiate-without-color";
 import { resolveDatedTargetCycle } from "@/lib/planning/dated-target-cycle";
 import {
 	targetDefinitionFromInput,
@@ -94,7 +95,7 @@ async function renderBudget(
 	currency = "USD",
 	initialTarget: TargetSpec | null = null,
 	recentMoves: BudgetMoveBatch[] = [],
-	cards: GridCategory[] = [],
+	extraCategories: GridCategory[] = [],
 	targetsByMonth: Record<
 		string,
 		Omit<TargetsSummary, "referenceMonthlyIncome" | "incomeDelta">
@@ -134,7 +135,7 @@ async function renderBudget(
 			id: "essentials",
 			name: "Essentials",
 			isHidden: false,
-			categories: [groceries, rent, utilities, holiday, ...cards],
+			categories: [groceries, rent, utilities, holiday, ...extraCategories],
 		},
 		archive,
 	];
@@ -491,6 +492,7 @@ async function renderBudget(
 	async function mountBudget(
 		readOnly = false,
 		mode: BudgetMode = "zero_based",
+		differentiateWithoutColor = false,
 	) {
 		const client = new QueryClient({
 			defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -498,7 +500,9 @@ async function renderBudget(
 		const screen = await render(
 			<QueryClientProvider client={client}>
 				<AmountsWorkspace>
-					<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+					<DifferentiateWithoutColorProvider value={differentiateWithoutColor}>
+						<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+					</DifferentiateWithoutColorProvider>
 				</AmountsWorkspace>
 			</QueryClientProvider>,
 		);
@@ -507,9 +511,13 @@ async function renderBudget(
 	}
 	let mounted = await mountBudget();
 	return Object.assign(server, {
-		async reload(readOnly = false, mode?: BudgetMode) {
+		async reload(
+			readOnly = false,
+			mode?: BudgetMode,
+			differentiateWithoutColor = false,
+		) {
 			await mounted.screen.unmount();
-			mounted = await mountBudget(readOnly, mode);
+			mounted = await mountBudget(readOnly, mode, differentiateWithoutColor);
 		},
 		async refreshFocusedViews(views: SavedFocusedView[]) {
 			savedViews = views;
@@ -519,6 +527,75 @@ async function renderBudget(
 		},
 	});
 }
+
+it("shows distinct Available pill shapes and accessible statuses without relying on color", async () => {
+	const target = toTargetSpec(
+		targetDefinitionFromInput({
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 12_000,
+		}),
+	);
+	const funded = fixtureCategory("funded", "Savings", { assigned: 12_000 });
+	funded.plan.target = target;
+	const underfunded = fixtureCategory("underfunded", "Phone", {
+		assigned: 2_000,
+	});
+	underfunded.plan.target = target;
+	const overspent = fixtureCategory("cash", "Cash spending", {
+		activity: -2_000,
+		cashOverspent: 2_000,
+	});
+	overspent.plan.target = target;
+	const server = await renderBudget(
+		"USD",
+		target,
+		[],
+		[funded, underfunded, overspent],
+	);
+	const pill = (name: string, status = "") =>
+		grid().getByRole("button", {
+			name: new RegExp(
+				`^Move money for ${name}:.*available${status ? `, ${status}` : ""}$`,
+			),
+		});
+	await grid().getByRole("button", { name: "Groceries", exact: true }).click();
+	await button(`Snooze for ${formatMonth(month, false)}`).click();
+	await expect.element(button("Unsnooze")).toBeVisible();
+	const states = [
+		["Savings", "funded"],
+		["Phone", "underfunded"],
+		["Cash spending", "overspent"],
+		["Utilities", "upcoming shortfall"],
+	];
+	for (const [name, status] of [...states, ["Groceries", ""]]) {
+		await expect.element(pill(name, status)).toBeVisible();
+		expect(pill(name, status).element().querySelector("svg")).toBeNull();
+	}
+
+	await server.reload(true, "zero_based", true);
+	const shapes = new Set<string>();
+	for (const [name, status] of [
+		...states,
+		["Groceries", "snoozed"],
+		["Rent", "credit overspending"],
+	]) {
+		await expect.element(pill(name, status)).toBeVisible();
+		const icon = pill(name, status).element().querySelector("svg");
+		if (!icon) throw new Error(`Missing icon for ${status}`);
+		expect(icon.getBoundingClientRect().width).toBeGreaterThan(0);
+		expect(icon.getAttribute("aria-hidden")).toBe("true");
+		shapes.add(icon.innerHTML);
+	}
+	expect(shapes.size).toBe(6);
+	expect(
+		getComputedStyle(pill("Phone", "underfunded").element()).backgroundColor,
+	).toBe(
+		getComputedStyle(pill("Utilities", "upcoming shortfall").element())
+			.backgroundColor,
+	);
+	await expect.element(pill("Savings", "funded")).toBeDisabled();
+});
 
 it("uses a neutral Ready to Assign label for a masked zero balance", async () => {
 	await renderBudget();

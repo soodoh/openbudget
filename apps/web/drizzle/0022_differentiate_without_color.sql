@@ -1,0 +1,1 @@
+ALTER TABLE `user` ADD `differentiate_without_color` integer DEFAULT false NOT NULL;

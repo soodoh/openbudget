@@ -24,6 +24,7 @@ function AuthenticatedLayout(): React.ReactElement {
 			key={session.user.id}
 			user={session.user}
 			initialHideAmounts={session.hideAmounts}
+			initialDifferentiateWithoutColor={session.differentiateWithoutColor}
 		>
 			<Outlet />
 		</AppShell>

@@ -25,6 +25,7 @@ type Session = { user: { email: string } };
 
 const month = "2026-11";
 const hideAmountsPath = "/api/settings/hide-amounts";
+const differentiatePath = "/api/settings/differentiate-without-color";
 
 // Exercise the built server against a disposable database, never the user's data.
 const directory = await mkdtemp(join(tmpdir(), "openbudget-smoke-"));
@@ -519,29 +520,32 @@ async function checkStandardBudget(
 	for (const reportPath of Object.values(reportPaths)) {
 		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
 	}
-	async function checkHideAmountsOnReload(
+	async function checkPreferenceOnReload(
 		client: SmokeClient,
 		budgetId: string,
+		label: string,
 		pressed: boolean,
 	) {
-		const html = await (await client.request(`/budgets/${budgetId}`)).text();
-		const toggle = html.match(
-			/<button[^>]*aria-label="Hide Amounts"[^>]*>/,
-		)?.[0];
-		assert.ok(toggle, "Server renders the Hide Amounts toggle");
+		const html = await client.text(`/budgets/${budgetId}`);
+		const toggle = html
+			.match(/<button[^>]*>/g)
+			?.find((button) => button.includes(`aria-label="${label}"`));
+		assert.ok(toggle, `Server renders the ${label} toggle`);
 		assert.ok(
 			toggle.includes(`aria-pressed="${pressed}"`),
-			"Reload uses this user's saved preference",
+			`${label} reloads as ${pressed} for this user`,
 		);
 	}
+	const hideAmountsLabel = "Hide Amounts";
+	const differentiateLabel = "Differentiate Without Color";
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: "true" }, 400);
-	await checkHideAmountsOnReload(viewer, budget.id, false);
+	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
 	assert.deepEqual(
 		await viewer(hideAmountsPath, "PUT", { hideAmounts: true }),
 		{ hideAmounts: true },
 	);
-	await checkHideAmountsOnReload(viewer, budget.id, true);
-	await checkHideAmountsOnReload(owner, budget.id, false);
+	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, true);
+	await checkPreferenceOnReload(owner, budget.id, hideAmountsLabel, false);
 	for (const [csvPath, body] of csvExports) {
 		const denied = await viewer.request(csvPath, "GET", undefined, 403);
 		assert.equal(denied.headers.get("content-disposition"), null);
@@ -553,10 +557,24 @@ async function checkStandardBudget(
 	assert.deepEqual(await viewer(jsonExportPath), original);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
-	await checkHideAmountsOnReload(viewer, budget.id, false);
+	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
 	for (const [csvPath, body] of csvExports) {
 		assert.equal(await viewer.text(csvPath), body);
 	}
+	await viewer(
+		differentiatePath,
+		"PUT",
+		{ differentiateWithoutColor: "true" },
+		400,
+	);
+	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, false);
+	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: true });
+	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, true);
+	await checkPreferenceOnReload(owner, budget.id, differentiateLabel, false);
+	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: false });
+	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, false);
+	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: true });
+
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(snoozePath, "PUT", undefined, 403);
@@ -584,7 +602,9 @@ async function checkStandardBudget(
 		201,
 	);
 	assert.notEqual(fresh.id, budget.id);
-	await checkHideAmountsOnReload(owner, fresh.id, true);
+	await checkPreferenceOnReload(owner, fresh.id, hideAmountsLabel, true);
+	await checkPreferenceOnReload(viewer, fresh.id, differentiateLabel, true);
+	await checkPreferenceOnReload(owner, fresh.id, differentiateLabel, false);
 	const budgets = await owner<BudgetSummary[]>("/api/budgets");
 	assert.ok(
 		budgets.some(({ id }) => id === budget.id),
@@ -700,6 +720,12 @@ try {
 	const owner = client();
 	await owner("/api/budgets", "GET", undefined, 401);
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true }, 401);
+	await owner(
+		differentiatePath,
+		"PUT",
+		{ differentiateWithoutColor: true },
+		401,
+	);
 	const email = `smoke-${crypto.randomUUID()}@example.com`;
 	const password = crypto.randomUUID();
 	await owner("/api/auth/sign-up/email", "POST", {
@@ -830,7 +856,7 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Focused Views, Starred Accounts, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();
