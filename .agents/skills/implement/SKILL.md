@@ -10,8 +10,8 @@ If the user passes a ticket reference, fetch it from the issue tracker and state
 
 Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
-Run typechecking regularly, single test files regularly, and the full test suite once at the end.
+Run typechecking and the affected test files during implementation, then commit your work to the current branch.
 
-Once done, commit your work to the current branch.
+Call the Skill tool with "code-review" to review the work. Commit any fixes on top.
 
-Then call the Skill tool with "code-review" to review the work. Commit any fixes on top.
+Run the full test suite on the final reviewed commit before pushing or handing off.

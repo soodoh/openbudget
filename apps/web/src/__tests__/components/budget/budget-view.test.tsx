@@ -494,6 +494,8 @@ async function editAssigned(draft: string, key = "Enter") {
 
 beforeEach(async () => {
 	await page.viewport(1440, 960);
+	// Playwright keeps the pointer position between tests, which can open tooltips on mount.
+	await userEvent.unhover(document.body);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -1471,7 +1473,7 @@ describe("BudgetView", () => {
 			.element(payment)
 			.toMatchTextContent(/Available for Payment\s*\$10\.00/);
 
-		await toggleHideAmountsWithKeyboard();
+		await button("Hide Amounts").click();
 		await expect.element(payment).toMatchTextContent(/Card Debt\s*••••••/);
 		await expect
 			.element(payment)
@@ -1488,7 +1490,7 @@ describe("BudgetView", () => {
 		await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
 		await expect.element(dateInput).not.toBeInTheDocument();
 
-		await toggleHideAmountsWithKeyboard();
+		await button("Hide Amounts").click();
 		await expect.element(payment).toMatchTextContent(/Card Debt\s*\$100\.00/);
 		await expect.element(dateInput).toHaveValue(payoffDate);
 		await expect.element(button("Delete Target")).toBeEnabled();
