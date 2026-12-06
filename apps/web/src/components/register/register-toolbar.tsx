@@ -42,8 +42,10 @@ import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
 	canDuplicateEntryKind,
+	canMoveEntryKind,
 	type Day,
 	DUPLICATE_ENTRY_KIND_FORBIDDEN,
+	isMoveDestination,
 	MAX_BULK_TRANSACTION_IDS,
 	REVIEW_STATUS_LABELS,
 	TAG_FILTER_MODE_LABELS,
@@ -144,37 +146,29 @@ export function RegisterToolbar({
 	);
 	const moveDestinations =
 		selectedIds.length > 0
-			? accounts.filter(
-					(account) => !account.closed && !sourceAccountIds.has(account.id),
+			? accounts.filter((account) =>
+					isMoveDestination(account, sourceAccountIds),
 				)
 			: [];
 	const moveLocked =
 		amountEditsLocked ||
 		moveDestinations.length === 0 ||
 		selectedIds.length > MAX_BULK_TRANSACTION_IDS ||
-		selectedTransactions.some((tx) => tx.entryKind !== "normal");
-	if (moveSelection) {
-		const current = new Set(selectedIds);
-		if (
-			moveLocked ||
-			moveSelection.length !== current.size ||
-			moveSelection.some((id) => !current.has(id))
-		) {
-			setMoveSelection(null);
-			setBulkError(null);
-		}
+		selectedTransactions.some((tx) => !canMoveEntryKind(tx.entryKind));
+	const currentSelection = new Set(selectedIds);
+	function selectionIsCurrent(snapshot: string[]) {
+		return (
+			snapshot.length === currentSelection.size &&
+			snapshot.every((id) => currentSelection.has(id))
+		);
 	}
-
+	if (moveSelection && (moveLocked || !selectionIsCurrent(moveSelection))) {
+		setMoveSelection(null);
+		setBulkError(null);
+	}
 	if (amountEditsLocked && deleteSelection) setDeleteSelection(null);
-	if (memoSelection) {
-		const current = new Set(selectedIds);
-		if (
-			readOnly ||
-			memoSelection.length !== current.size ||
-			memoSelection.some((id) => !current.has(id))
-		) {
-			setMemoSelection(null);
-		}
+	if (memoSelection && (readOnly || !selectionIsCurrent(memoSelection))) {
+		setMemoSelection(null);
 	}
 
 	const activeTags = useMemo(() => tags.filter((t) => !t.isArchived), [tags]);
@@ -745,12 +739,11 @@ export function RegisterToolbar({
 						setMoveSelection(null);
 						setBulkError(null);
 					}}
-					onConfirm={(destinationAccountId, confirmedReconciledIds) =>
+					onConfirm={(input) =>
 						runBulk({
 							action: "move_to_account",
 							transactionIds: moveSelection,
-							destinationAccountId,
-							confirmedReconciledIds,
+							...input,
 						})
 					}
 				/>

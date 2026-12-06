@@ -16,7 +16,12 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { AccountSummary, TransactionDto } from "@/lib/contracts/ledger";
+import type {
+	AccountSummary,
+	ConfirmedReconciledMove,
+	MoveTransactionsInput,
+	TransactionDto,
+} from "@/lib/contracts/ledger";
 
 export function MoveTransactionsDialog({
 	transactions,
@@ -33,23 +38,44 @@ export function MoveTransactionsDialog({
 	pending: boolean;
 	error: string | null;
 	onCancel: () => void;
-	onConfirm: (accountId: string, confirmedReconciledIds: string[]) => void;
+	onConfirm: (input: MoveTransactionsInput) => void;
 }) {
-	const [accountId, setAccountId] = useState<string | null>(null);
-	const [acknowledgement, setAcknowledgement] = useState<string | null>(null);
+	const [destinationAccountId, setDestinationAccountId] = useState<
+		string | null
+	>(null);
+	const [acknowledged, setAcknowledged] = useState<ConfirmedReconciledMove[]>(
+		[],
+	);
 	const confirmationId = useId();
 	if (readOnly) return null;
-	const destination = destinations.find((account) => account.id === accountId);
-	const reconciledIds = transactions
-		.filter((tx) => tx.reconciled)
-		.map((tx) => tx.id);
-	const confirmationKey = JSON.stringify([
-		accountId,
-		[...reconciledIds].sort(),
-	]);
-	const confirmed = acknowledgement === confirmationKey;
-	const canMove =
-		!pending && destination && (!reconciledIds.length || confirmed);
+	const destination = destinations.find(
+		(account) => account.id === destinationAccountId,
+	);
+	const reconciledRows = transactions.filter((tx) => tx.reconciled);
+	const confirmations = reconciledRows
+		.flatMap((row): ConfirmedReconciledMove[] =>
+			row.reconciliationVersion === undefined
+				? []
+				: [
+						{
+							transactionId: row.id,
+							sourceAccountId: row.accountId,
+							version: row.reconciliationVersion,
+						},
+					],
+		)
+		.sort((a, b) => a.transactionId.localeCompare(b.transactionId));
+	const canConfirm = confirmations.length === reconciledRows.length;
+	const confirmed =
+		canConfirm &&
+		acknowledged.length === confirmations.length &&
+		confirmations.every(
+			(row, index) =>
+				row.transactionId === acknowledged[index].transactionId &&
+				row.sourceAccountId === acknowledged[index].sourceAccountId &&
+				row.version === acknowledged[index].version,
+		);
+	const canMove = !pending && destination && confirmed;
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !pending && onCancel()}>
@@ -65,8 +91,8 @@ export function MoveTransactionsDialog({
 				<Select
 					value={destination?.id ?? null}
 					onValueChange={(value) => {
-						setAccountId(value);
-						setAcknowledgement(null);
+						setDestinationAccountId(value);
+						setAcknowledged([]);
 					}}
 					disabled={pending}
 				>
@@ -83,7 +109,7 @@ export function MoveTransactionsDialog({
 						))}
 					</SelectContent>
 				</Select>
-				{reconciledIds.length > 0 && (
+				{reconciledRows.length > 0 && (
 					<div className="flex items-start gap-2">
 						<input
 							type="checkbox"
@@ -91,11 +117,9 @@ export function MoveTransactionsDialog({
 							id={confirmationId}
 							checked={confirmed}
 							onChange={(event) =>
-								setAcknowledgement(
-									event.target.checked ? confirmationKey : null,
-								)
+								setAcknowledged(event.target.checked ? confirmations : [])
 							}
-							disabled={pending || !destination}
+							disabled={pending || !destination || !canConfirm}
 						/>
 						<Label htmlFor={confirmationId} className="leading-normal">
 							Move reconciled transactions and clear their reconciled status in
@@ -103,9 +127,10 @@ export function MoveTransactionsDialog({
 						</Label>
 					</div>
 				)}
-				{error && (
+				{(error || !canConfirm) && (
 					<p role="alert" className="text-sm text-destructive">
-						{error}
+						{error ??
+							"Refresh the Register before moving reconciled transactions."}
 					</p>
 				)}
 				<DialogFooter>
@@ -121,7 +146,11 @@ export function MoveTransactionsDialog({
 						type="button"
 						disabled={!canMove}
 						onClick={() => {
-							if (canMove) onConfirm(destination.id, reconciledIds);
+							if (canMove)
+								onConfirm({
+									destinationAccountId: destination.id,
+									confirmedReconciledMoves: confirmations,
+								});
 						}}
 					>
 						{pending ? "Moving..." : "Move Transactions"}

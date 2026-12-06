@@ -196,6 +196,20 @@ export const MAX_BULK_TRANSACTION_IDS = 400;
 export const DUPLICATE_ENTRY_KIND_FORBIDDEN =
 	"Opening balance and reconciliation adjustment transactions cannot be duplicated.";
 
+export const MOVE_ENTRY_KIND_FORBIDDEN =
+	"Opening balance and reconciliation adjustment transactions cannot be moved";
+
+export function canMoveEntryKind(entryKind: EntryKind): boolean {
+	return entryKind === "normal";
+}
+
+export function isMoveDestination(
+	account: { id: string; closed: boolean },
+	sourceAccountIds: ReadonlySet<string>,
+): boolean {
+	return !account.closed && !sourceAccountIds.has(account.id);
+}
+
 export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }

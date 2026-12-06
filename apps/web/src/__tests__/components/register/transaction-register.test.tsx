@@ -618,12 +618,21 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			],
 			isLoading: false,
 		});
-		let listedRows = mockTransactions;
+		const unchanged = {
+			...mockTransactions[1],
+			id: "tx-unselected",
+			payeeName: "Unselected Store",
+		};
+		let listedRows = [
+			{ ...mockTransactions[0], reconciliationVersion: 1 },
+			{ ...mockTransactions[1], transferTransactionId: "tx-savings-leg" },
+			unchanged,
+		];
 		ledgerRequestMock.mockImplementation(async (_url, method, input) => {
 			if (method === "POST") {
 				if (input.destinationAccountId === "acc-savings")
 					throw new Error("Transfer accounts must be distinct");
-				listedRows = mockTransactions.slice(2);
+				listedRows = [unchanged];
 				return { ok: true, count: 2 };
 			}
 			return {
@@ -689,6 +698,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		await expect.element(dialog).not.toBeInTheDocument();
 		await expect.element(electric).not.toBeInTheDocument();
 		await expect.element(coffee).not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Select transaction Unselected Store"))
+			.not.toBeChecked();
 		await expect.element(toolbar).not.toBeInTheDocument();
 		expect(posts()).toEqual(
 			["acc-savings", "acc-reserve"].map((destinationAccountId) => [
@@ -698,7 +710,13 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 					action: "move_to_account",
 					destinationAccountId,
 					transactionIds: ["tx-reconciled", "tx-open"],
-					confirmedReconciledIds: ["tx-reconciled"],
+					confirmedReconciledMoves: [
+						{
+							transactionId: "tx-reconciled",
+							sourceAccountId: "acc-checking",
+							version: 1,
+						},
+					],
 				},
 			]),
 		);
