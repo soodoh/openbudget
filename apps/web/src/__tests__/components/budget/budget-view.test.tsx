@@ -43,6 +43,8 @@ const autoAssign = (strategy: string) =>
 	inspector()
 		.getByRole("region", { name: "Auto-Assign" })
 		.getByRole("button", { name: strategy });
+const toggleHideAmountsWithKeyboard = () =>
+	userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
 
 function fixtureCategory(
 	id: string,
@@ -579,23 +581,6 @@ describe("BudgetView", () => {
 			.toBeVisible();
 		await button("Edit Reference Monthly Income").click();
 		await expect.element(input).toHaveValue("17000");
-		await button("Hide Amounts").click();
-		await expect.element(input).not.toBeInTheDocument();
-		await expect.element(summary.getByRole("button")).not.toBeInTheDocument();
-		await expect
-			.element(summary.getByText("Income vs. Targets: ••••••"))
-			.toBeVisible();
-		await expect
-			.element(summary.getByText("••••••", { exact: true }))
-			.toHaveLength(3);
-		await expect
-			.element(summary)
-			.toMatchTextContent(/Next Month’s Targets.*••••••/);
-		await expect.element(summary.getByText("1 snoozed Target")).toBeVisible();
-		await expect.element(summary).not.toMatchTextContent(/¥\d/);
-		await button("Hide Amounts").click();
-		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
-		await button("Edit Reference Monthly Income").click();
 		await input.fill("12000");
 		await button("Save Reference Monthly Income").click();
 		await expect.element(summary.getByText("Shortfall: ¥2,000")).toBeVisible();
@@ -618,6 +603,55 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 		await grid().getByText("Groceries", { exact: true }).click();
 		await expect.element(summary).not.toBeInTheDocument();
+	});
+
+	it("masks Targets Summary amounts and locks Reference Monthly Income edits", async () => {
+		await renderBudget("JPY", null, [], [], {
+			[month]: {
+				currentMonthTotal: 14000,
+				nextMonthTotal: 15000,
+				snoozedCount: 1,
+				snoozedSubtotal: 4000,
+			},
+		});
+		const summary = inspector().getByRole("region", {
+			name: "Targets Summary",
+		});
+		const input = summary.getByRole("textbox", {
+			name: "Reference Monthly Income",
+		});
+		await button("Set Reference Monthly Income").click();
+		await input.fill("17000");
+		await button("Save Reference Monthly Income").click();
+		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
+		await button("Edit Reference Monthly Income").click();
+		await input.fill("18500");
+
+		await button("Hide Amounts").click();
+		await expect.element(input).not.toBeInTheDocument();
+		await expect.element(summary.getByRole("button")).not.toBeInTheDocument();
+		await expect
+			.element(summary)
+			.toMatchTextContent(/This Month’s Targets\s*••••••/);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/1 snoozed Target\s*••••••/);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/Reference Monthly Income\s*••••••/);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/Next Month’s Targets\s*••••••/);
+		await expect
+			.element(summary.getByText("Income vs. Targets: ••••••"))
+			.toBeVisible();
+		await expect.element(summary).not.toMatchTextContent(/¥\d/);
+
+		await button("Hide Amounts").click();
+		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
+		await expect.element(input).not.toBeInTheDocument();
+		await button("Edit Reference Monthly Income").click();
+		await expect.element(input).toHaveValue("17000");
 	});
 
 	it("lets Viewers read Targets Summary without editing income in the mobile Inspector", async () => {
@@ -714,7 +748,7 @@ describe("BudgetView", () => {
 			.element(move.getByText("$12.00", { exact: true }))
 			.toBeVisible();
 
-		await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+		await toggleHideAmountsWithKeyboard();
 		await expect.element(autoBatch.getByText("Sam Editor")).toBeVisible();
 		await expect
 			.element(autoBatch.getByRole("time"))
@@ -971,12 +1005,11 @@ describe("BudgetView", () => {
 		const strategy = autoAssign("Reduce Overfunding");
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
 		const apply = preview.getByRole("button", { name: "Apply Auto-Assign" });
-		const toggle = () => userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
 		await strategy.click();
 		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
 		await expect.element(apply).toBeEnabled();
 
-		await toggle();
+		await toggleHideAmountsWithKeyboard();
 		await expect.element(preview.getByText("Groceries")).toBeVisible();
 		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
 		await expect
@@ -990,7 +1023,7 @@ describe("BudgetView", () => {
 		await strategy.click();
 		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
 
-		await toggle();
+		await toggleHideAmountsWithKeyboard();
 		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
 		await expect
 			.element(preview)
@@ -1008,7 +1041,7 @@ describe("BudgetView", () => {
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
 		await expect.element(preview.getByText("•••••• → ••••••")).toBeVisible();
 		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
-		await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+		await toggleHideAmountsWithKeyboard();
 		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
 		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
 	});
@@ -1244,22 +1277,23 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 	});
 
-	it("preserves a snoozed Weekly Target’s baseline without showing a funding shortfall", async () => {
-		const target = toTargetSpec(
-			targetDefinitionFromInput({
-				cadence: "weekly",
-				rolloverBehavior: "set_aside",
-				amount: 4000,
-				dayOfWeek: 1,
-			}),
-		);
-		const server = await renderBudget("USD", target);
-		const select = () =>
-			grid().getByRole("button", { name: "Groceries", exact: true }).click();
+	const weeklyTarget = toTargetSpec(
+		targetDefinitionFromInput({
+			cadence: "weekly",
+			rolloverBehavior: "set_aside",
+			amount: 4000,
+			dayOfWeek: 1,
+		}),
+	);
+
+	it("masks the Weekly Target preview and discards an open amount draft", async () => {
+		await renderBudget("USD", weeklyTarget);
 		const preview = page.getByRole("status", {
 			name: "Weekly funding preview",
 		});
-		await select();
+		await grid()
+			.getByRole("button", { name: "Groceries", exact: true })
+			.click();
 		const amount = inspector().getByRole("textbox", {
 			name: "Target amount (USD)",
 		});
@@ -1295,12 +1329,28 @@ describe("BudgetView", () => {
 			.toHaveAttribute("title", "•••••• more needed");
 		await expect.element(progress).not.toHaveAttribute("value");
 
-		await button(`Snooze for ${formatMonth(month, false)}`).click();
-		await expect.element(button("Unsnooze")).toBeVisible();
 		await button("Hide Amounts").click();
 		await expect.element(amount).toHaveValue("40.00");
+		await expect.element(button("Save Target")).toBeEnabled();
 		await expect
-			.element(preview.getByText(/occurrences.*this month/))
+			.element(preview.getByText(/\$[\d.]+ still needed/))
+			.toBeVisible();
+	});
+
+	it("lets an Editor snooze a Weekly Target while amounts are hidden", async () => {
+		const server = await renderBudget("USD", weeklyTarget);
+		const select = () =>
+			grid().getByRole("button", { name: "Groceries", exact: true }).click();
+		const preview = page.getByRole("status", {
+			name: "Weekly funding preview",
+		});
+		await select();
+		await expect.element(preview.getByText(/still needed/)).toBeVisible();
+		await button("Hide Amounts").click();
+		await button(`Snooze for ${formatMonth(month, false)}`).click();
+		await expect.element(button("Unsnooze")).toBeVisible();
+		await expect
+			.element(preview.getByText(/occurrences · •••••• this month/))
 			.toBeVisible();
 		await expect
 			.element(preview.getByText(/still needed/))
@@ -1369,37 +1419,9 @@ describe("BudgetView", () => {
 		const newDate = `${addMonths(month, 3)}-20`;
 		await inspector().getByLabelText("Payoff date").fill(newDate);
 		await button("Save Target").click();
-		const payment = inspector().getByRole("region", {
-			name: "Credit Card Payment",
-		});
 		await expect
-			.element(payment.getByRole("status"))
+			.element(inspector().getByRole("status"))
 			.toMatchTextContent("$15.00 more needed");
-		await expect
-			.element(payment.getByText("$10.00", { exact: true }))
-			.toBeVisible();
-		await button("Hide Amounts").click();
-		await expect
-			.element(payment.getByText("••••••", { exact: true }))
-			.toHaveLength(2);
-		await expect
-			.element(payment.getByRole("status"))
-			.toMatchTextContent("•••••• more needed");
-		await expect
-			.element(inspector().getByText("This month’s payoff requirement: ••••••"))
-			.toBeVisible();
-		await expect
-			.element(inspector().getByRole("time"))
-			.toHaveTextContent(newDate);
-		await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
-		await expect
-			.element(inspector().getByLabelText("Payoff date"))
-			.not.toBeInTheDocument();
-		await button("Hide Amounts").click();
-		await expect
-			.element(inspector().getByLabelText("Payoff date"))
-			.toHaveValue(newDate);
-		await expect.element(button("Delete Target")).toBeEnabled();
 		await page.viewport(390, 844);
 		await server.reload(true);
 		await selectCard();
@@ -1420,6 +1442,56 @@ describe("BudgetView", () => {
 		await expect
 			.element(drawer.getByRole("button", { name: "Delete Target" }))
 			.not.toBeInTheDocument();
+	});
+
+	it("masks Credit Card Payment amounts while keeping the payoff date visible", async () => {
+		const payoffDate = `${addMonths(month, 3)}-20`;
+		const visa = fixtureCategory("visa-payment", "Visa Payment", {
+			linkedAccountId: "visa",
+			assigned: 1000,
+		});
+		visa.plan.cardPayment = { debt: 10000, creditOverspent: 0 };
+		visa.plan.target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: payoffDate,
+			}),
+		);
+		await renderBudget("USD", null, [], [visa]);
+		await grid()
+			.getByRole("button", { name: "Visa Payment", exact: true })
+			.click();
+		const payment = inspector().getByRole("region", {
+			name: "Credit Card Payment",
+		});
+		const dateInput = inspector().getByLabelText("Payoff date");
+		await expect.element(payment).toMatchTextContent(/Card Debt\s*\$100\.00/);
+		await expect
+			.element(payment)
+			.toMatchTextContent(/Available for Payment\s*\$10\.00/);
+
+		await toggleHideAmountsWithKeyboard();
+		await expect.element(payment).toMatchTextContent(/Card Debt\s*••••••/);
+		await expect
+			.element(payment)
+			.toMatchTextContent(/Available for Payment\s*••••••/);
+		await expect
+			.element(payment.getByRole("status"))
+			.toMatchTextContent("•••••• more needed");
+		await expect
+			.element(inspector().getByText("This month’s payoff requirement: ••••••"))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByRole("time"))
+			.toHaveTextContent(payoffDate);
+		await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
+		await expect.element(dateInput).not.toBeInTheDocument();
+
+		await toggleHideAmountsWithKeyboard();
+		await expect.element(payment).toMatchTextContent(/Card Debt\s*\$100\.00/);
+		await expect.element(dateInput).toHaveValue(payoffDate);
+		await expect.element(button("Delete Target")).toBeEnabled();
 	});
 
 	it("previews Weekly edits and recalculates the saved Target as the viewed month changes", async () => {
