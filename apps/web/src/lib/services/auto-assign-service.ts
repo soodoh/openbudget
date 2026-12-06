@@ -27,6 +27,7 @@ import type {
 } from "../contracts/budget";
 import {
 	addMonths,
+	type Day,
 	isValidMinor,
 	isValidMonth,
 	lastDayOfMonth,
@@ -53,11 +54,21 @@ type SnapshotCategory = Pick<
 	"id" | "name" | "sortOrder" | "isHidden" | "assigned" | "available"
 > & {
 	plan: Pick<GridCategory["plan"], "needed"> &
-		Partial<Pick<GridCategory["plan"], "target" | "targetProgress">>;
+		Partial<
+			Pick<
+				GridCategory["plan"],
+				| "cardPayment"
+				| "scheduledOutflow"
+				| "target"
+				| "targetProgress"
+				| "targetSnoozed"
+			>
+		>;
 };
 
 export interface AutoAssignGridSnapshot {
 	readyToAssign: number;
+	scheduledDueDates?: ReadonlyMap<string, Day>;
 	groups: (Pick<GridGroup, "sortOrder" | "isHidden"> & {
 		categories: SnapshotCategory[];
 	})[];
@@ -86,6 +97,7 @@ export class AutoAssignService {
 		private gridReader?: (
 			budgetId: string,
 			month: Month,
+			projectedAssignments?: ReadonlyMap<string, number>,
 		) => AutoAssignGridSnapshot,
 	) {}
 
@@ -114,9 +126,10 @@ export class AutoAssignService {
 			categoryIds === undefined ? undefined : new Set(categoryIds);
 		if (selected) verifyCategories(this.db, budgetId, selected);
 
-		const snapshot = this.gridReader
-			? this.gridReader(budgetId, month)
-			: new BudgetGridService(this.db).getGridData(budgetId, month);
+		const readSnapshot = (projectedAssignments?: ReadonlyMap<string, number>) =>
+			this.gridReader?.(budgetId, month, projectedAssignments) ??
+			readGridSnapshot(this.db, budgetId, month, projectedAssignments);
+		const snapshot = readSnapshot();
 		const categories = [...snapshot.groups]
 			.sort((a, b) => a.sortOrder - b.sortOrder)
 			.flatMap((group) =>
@@ -129,7 +142,21 @@ export class AutoAssignService {
 					)
 					.sort((a, b) => a.sortOrder - b.sortOrder),
 			);
-		let remaining = Math.max(0, snapshot.readyToAssign);
+		if (strategy === "underfunded") {
+			return {
+				month,
+				strategy,
+				...previewUnderfunded(
+					categories,
+					snapshot.scheduledDueDates,
+					lastDayOfMonth(month),
+					selected
+						? Number.POSITIVE_INFINITY
+						: Math.max(0, snapshot.readyToAssign),
+					readSnapshot,
+				),
+			};
+		}
 		const previousMonth =
 			month === "0001-01" ? undefined : addMonths(month, -1);
 		const needsHistory =
@@ -156,14 +183,6 @@ export class AutoAssignService {
 			const before = cat.assigned;
 			let after: number;
 			switch (strategy) {
-				case "underfunded": {
-					const change = selected
-						? cat.plan.needed
-						: Math.min(cat.plan.needed, remaining);
-					after = before + change;
-					remaining -= change;
-					break;
-				}
 				case "reduce_overfunding":
 					after = reducedAssigned(cat);
 					break;
@@ -306,6 +325,131 @@ function reducedAssigned({
 			Math.min(assigned, available, progress.funded - progress.baseline),
 		)
 	);
+}
+
+function readGridSnapshot(
+	db: Db,
+	budgetId: string,
+	month: Month,
+	projectedAssignments?: ReadonlyMap<string, number>,
+): AutoAssignGridSnapshot {
+	const { grid, scheduledDueDates } = new BudgetGridService(
+		db,
+	).getGridPlanningData(budgetId, month, projectedAssignments);
+	return { ...grid, scheduledDueDates };
+}
+
+type FundingPriority =
+	| { tier: 1 | 3 | 5; dueDate?: never }
+	| { tier: 2 | 4; dueDate: Day };
+
+function fundingPriority(
+	{ available, plan }: SnapshotCategory,
+	monthEnd: Day,
+	scheduledDueDate?: Day,
+): FundingPriority {
+	if (available < 0) return { tier: 1 };
+	if (plan.cardPayment) return { tier: 5 };
+	const targetDueDate =
+		!plan.targetSnoozed &&
+		plan.targetProgress &&
+		plan.targetProgress.shortfall > 0
+			? plan.targetProgress.dueDate
+			: null;
+	const isWeeklyOrMonthly =
+		plan.target?.cadence === "weekly" || plan.target?.cadence === "monthly";
+	const specificDueDate =
+		targetDueDate && (isWeeklyOrMonthly || targetDueDate < monthEnd)
+			? targetDueDate
+			: null;
+	if (
+		scheduledDueDate &&
+		(!specificDueDate || scheduledDueDate < specificDueDate)
+	)
+		return { tier: 2, dueDate: scheduledDueDate };
+	if (specificDueDate) return { tier: 2, dueDate: specificDueDate };
+	if (targetDueDate && targetDueDate > monthEnd)
+		return { tier: 4, dueDate: targetDueDate };
+	return { tier: 3 };
+}
+
+function previewUnderfunded(
+	categories: SnapshotCategory[],
+	scheduledDueDates: ReadonlyMap<string, Day> | undefined,
+	monthEnd: Day,
+	remaining: number,
+	readSnapshot: (
+		assignments: ReadonlyMap<string, number>,
+	) => AutoAssignGridSnapshot,
+): Pick<AutoAssignPreview, "items" | "totalChange"> {
+	const ranked = categories.map((cat) => ({
+		cat,
+		priority: fundingPriority(cat, monthEnd, scheduledDueDates?.get(cat.id)),
+	}));
+	// Stable sort preserves the grid's Category Group and Category order for ties.
+	ranked.sort(
+		({ priority: a }, { priority: b }) =>
+			a.tier - b.tier ||
+			(a.dueDate && b.dueDate ? a.dueDate.localeCompare(b.dueDate) : 0),
+	);
+	const items = new Map<string, AutoAssignPreview["items"][number]>();
+	let totalChange = 0;
+	function fund(cat: SnapshotCategory, needed: number) {
+		const change = Math.min(needed, remaining);
+		if (change <= 0) return;
+		const item = items.get(cat.id);
+		if (item) item.after += change;
+		else
+			items.set(cat.id, {
+				categoryId: cat.id,
+				categoryName: cat.name,
+				before: cat.assigned,
+				after: cat.assigned + change,
+			});
+		totalChange += change;
+		remaining -= change;
+	}
+
+	// Funding spending Categories can increase Payment Available and clear credit underfunding.
+	let projectedAt = 0;
+	let projectedCards = new Map<string, SnapshotCategory>();
+	function projectedCard(cat: SnapshotCategory): SnapshotCategory {
+		if (projectedAt !== totalChange) {
+			projectedCards = new Map();
+			const assignments = new Map(
+				[...items].map(([id, item]) => [id, item.after]),
+			);
+			for (const group of readSnapshot(assignments).groups)
+				for (const payment of group.categories)
+					if (payment.plan.cardPayment) projectedCards.set(payment.id, payment);
+			projectedAt = totalChange;
+		}
+		return projectedCards.get(cat.id) ?? cat;
+	}
+
+	for (const { cat, priority } of ranked) {
+		if (remaining <= 0 || priority.tier === 5) break;
+		if (cat.plan.cardPayment) {
+			fund(cat, -projectedCard(cat).available);
+		} else {
+			// An assignment can cover an overspend, a Target, and a schedule at the same time.
+			fund(
+				cat,
+				Math.max(
+					cat.plan.needed,
+					(cat.plan.scheduledOutflow ?? 0) - cat.available,
+				),
+			);
+		}
+	}
+	if (remaining > 0) {
+		const cardNeeds = categories
+			.filter((cat) => cat.plan.cardPayment && cat.plan.needed > 0)
+			.map((cat) => ({ cat, needed: projectedCard(cat).plan.needed }));
+		for (const { cat, needed } of cardNeeds) fund(cat, needed);
+	}
+
+	return { items: [...items.values()], totalChange };
 }
 
 function verifyCategories(

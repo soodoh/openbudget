@@ -681,6 +681,27 @@ describe("BudgetView", () => {
 		await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 	});
 
+	it("explains Underfunded priority in the preview and applies the displayed Assigned amount", async () => {
+		await renderBudget();
+		await autoAssign("Underfunded").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await preview
+			.getByRole("button", { name: "Underfunded priority order" })
+			.hover();
+		const tooltip = page.getByRole("tooltip");
+		await expect
+			.element(tooltip)
+			.toMatchTextContent(
+				/Overspent Categories.*Scheduled Transactions.*End-of-month Targets.*Future dated Targets.*Credit Card.*top-to-bottom/,
+			);
+		await expect
+			.element(tooltip)
+			.toMatchTextContent(/budget-wide.*Ready to Assign.*Selected Categories/i);
+		await expect.element(preview.getByText("$0.00 → $5.00")).toBeVisible();
+		await button("Apply Auto-Assign").click();
+		await expect.element(editButton("Utilities")).toHaveTextContent("$5.00");
+	});
+
 	it("keeps the dock stable across selection modes and scopes Auto-Assign previews", async () => {
 		const server = await renderBudget();
 		const dock = page.getByRole("complementary");

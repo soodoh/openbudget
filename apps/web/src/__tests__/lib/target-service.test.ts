@@ -142,6 +142,9 @@ describe("TargetService", () => {
 			cashOverspent: 125,
 			plan: { needed: 500, status: "overspent" },
 		});
+		expect(autoAssign.preview("b", month, "underfunded").items).toMatchObject([
+			{ categoryId: "c", before: 200, after: 825 },
+		]);
 	});
 
 	it("leaves Target Snooze in the original Budget after a same-mode Fresh Start", () => {

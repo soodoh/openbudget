@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { InfoIcon } from "lucide-react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -8,6 +9,11 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
@@ -84,7 +90,12 @@ export function AutoAssign({
 			>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Review Auto-Assign</DialogTitle>
+						<div className="flex items-center gap-1">
+							<DialogTitle>Review Auto-Assign</DialogTitle>
+							{preview?.strategy === "underfunded" && (
+								<UnderfundedPriorityTooltip />
+							)}
+						</div>
 						<DialogDescription>
 							{preview
 								? `${strategyLabels[preview.strategy]} · ${changeLabel}`
@@ -148,5 +159,42 @@ export function AutoAssign({
 				</DialogContent>
 			</Dialog>
 		</section>
+	);
+}
+
+function UnderfundedPriorityTooltip() {
+	const tooltipId = useId();
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				aria-describedby={tooltipId}
+				render={
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label="Underfunded priority order"
+					/>
+				}
+			>
+				<InfoIcon aria-hidden="true" />
+			</TooltipTrigger>
+			<TooltipContent role="tooltip" id={tooltipId} className="block">
+				<ol className="list-decimal space-y-1 pl-4">
+					<li>Overspent Categories and their Targets</li>
+					<li>
+						Scheduled Transactions and Targets with a specific due date,
+						earliest first
+					</li>
+					<li>End-of-month Targets</li>
+					<li>Future dated Targets, earliest first</li>
+					<li>Credit Card payoff Targets and active underfunding alerts</li>
+					<li>Break ties by the budget grid’s top-to-bottom order</li>
+				</ol>
+				<p className="mt-2">
+					Budget-wide funding is limited to Ready to Assign. Selected Categories
+					can be funded beyond that amount.
+				</p>
+			</TooltipContent>
+		</Tooltip>
 	);
 }
