@@ -21,6 +21,11 @@ export function useHideAmounts(): boolean {
 	return useContext(HideAmountsContext);
 }
 
+export function useAmountEditsLocked(readOnly: boolean): boolean {
+	const hideAmounts = useHideAmounts();
+	return readOnly || hideAmounts;
+}
+
 const maskAmount: typeof formatCurrency = () => AMOUNT_MASK;
 
 /** Format monetary values for display, including tooltips and accessible labels. */

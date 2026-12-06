@@ -17,7 +17,7 @@ import {
 	type WeeklyTargetInput,
 } from "@/lib/contracts/planning";
 import { formatMinorForInput } from "@/lib/currency";
-import { useFormatAmount } from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useDeleteTarget,
 	useSetTargetSnooze,
@@ -80,7 +80,8 @@ export function TargetEditor({
 		upsertTarget.isPending || deleteTarget.isPending || setSnooze.isPending;
 	const { month } = funding;
 	const monthLabel = formatMonth(month, false);
-	const removeButton = target && !readOnly && (
+	const amountLocked = useAmountEditsLocked(readOnly);
+	const removeButton = target && !amountLocked && (
 		<Button
 			type="button"
 			size="sm"
@@ -110,7 +111,7 @@ export function TargetEditor({
 					{formatAmount(progress.baseline, currency)}
 				</p>
 			) : null}
-			{cardPayment && !readOnly ? (
+			{cardPayment && !amountLocked ? (
 				<CardPayoffForm
 					key={payoffDate ?? "new-payoff"}
 					initialDate={payoffDate ?? ""}
@@ -129,7 +130,7 @@ export function TargetEditor({
 				>
 					{removeButton}
 				</CardPayoffForm>
-			) : !readOnly && editable && behavior !== "cc_payoff_by_date" ? (
+			) : !amountLocked && editable && behavior !== "cc_payoff_by_date" ? (
 				<TargetForm
 					key={JSON.stringify([
 						currency,

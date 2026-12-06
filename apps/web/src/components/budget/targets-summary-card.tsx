@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import type { TargetsSummary } from "@/lib/contracts/budget";
 import type { Minor } from "@/lib/contracts/common";
 import { formatMinorForInput } from "@/lib/currency";
-import { useFormatAmount } from "@/lib/hide-amounts";
+import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import { useUpdateBudget } from "@/lib/hooks/use-budgets";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
@@ -33,6 +33,7 @@ export function TargetsSummaryCard({
 	const headingId = useId();
 	const [draft, setDraft] = useState<string | null>(null);
 	const formatAmount = useFormatAmount();
+	const hideAmounts = useHideAmounts();
 	const update = useUpdateBudget(budgetId);
 	if (readOnly && draft !== null) setDraft(null);
 	const amount =
@@ -82,10 +83,16 @@ export function TargetsSummaryCard({
 				</div>
 			</dl>
 			{incomeDelta === null ? null : (
-				<Badge variant={incomeDelta < 0 ? "destructive" : "secondary"}>
-					{incomeDelta === 0
-						? "Matches This Month’s Targets"
-						: `${incomeDelta > 0 ? "Surplus" : "Shortfall"}: ${formatAmount(Math.abs(incomeDelta), currency)}`}
+				<Badge
+					variant={
+						!hideAmounts && incomeDelta < 0 ? "destructive" : "secondary"
+					}
+				>
+					{hideAmounts
+						? `Income vs. Targets: ${formatAmount(incomeDelta, currency)}`
+						: incomeDelta === 0
+							? "Matches This Month’s Targets"
+							: `${incomeDelta > 0 ? "Surplus" : "Shortfall"}: ${formatAmount(Math.abs(incomeDelta), currency)}`}
 				</Badge>
 			)}
 			{readOnly ? null : draft === null ? (

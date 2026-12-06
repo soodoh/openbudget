@@ -5,7 +5,11 @@ import { useCallback, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import type { GridCategory } from "@/lib/contracts/budget";
 import { formatMinorForInput } from "@/lib/currency";
-import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
+import {
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
 import { gridColumns } from "./grid-header";
@@ -98,8 +102,7 @@ export function CategoryRow({
 	const [assignmentDraft, setAssignmentDraft] = useState<string | null>(null);
 	const [invalidAmount, setInvalidAmount] = useState(false);
 	const formatAmount = useFormatAmount();
-	const hideAmounts = useHideAmounts();
-	const amountLocked = readOnly || hideAmounts;
+	const amountLocked = useAmountEditsLocked(readOnly);
 	if (amountLocked && assignmentDraft !== null) {
 		setAssignmentDraft(null);
 		setInvalidAmount(false);

@@ -109,6 +109,19 @@ async function renderShell(width = 1280, withRegister = false) {
 	return router;
 }
 
+function stubWorkspaceFetch(respond: (url: string) => Response) {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
+				return Response.json(JSON.parse(String(init.body)));
+			if (init?.method && init.method !== "GET")
+				throw new Error(`Unexpected write ${url}`);
+			return respond(url);
+		}),
+	);
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 it("scopes account names, totals and breadcrumbs to the newly selected budget while its accounts load", async () => {
@@ -180,22 +193,17 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 });
 
 it("lets a Viewer mask and restore positive, negative, and zero sidebar balances without enabling edits", async () => {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
-			if (url === "/api/budgets")
-				return Response.json([{ ...budgets[0], role: "viewer" }]);
-			if (url === "/api/budgets/a/accounts")
-				return Response.json([
-					account("a", "Checking", 12500),
-					account("a", "Credit Card", -3400),
-					account("a", "Wallet", 0),
-				]);
-			if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
-				return Response.json(JSON.parse(String(init.body)));
-			throw new Error(`Unexpected request ${url}`);
-		}),
-	);
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets")
+			return Response.json([{ ...budgets[0], role: "viewer" }]);
+		if (url === "/api/budgets/a/accounts")
+			return Response.json([
+				account("a", "Checking", 12500),
+				account("a", "Credit Card", -3400),
+				account("a", "Wallet", 0),
+			]);
+		throw new Error(`Unexpected request ${url}`);
+	});
 	await renderShell();
 	const toggle = page.getByRole("button", {
 		name: "Hide Amounts",
@@ -287,54 +295,47 @@ it("locks an open Register editor and masks balances and split amounts without b
 		tags: [],
 		splits: [],
 	};
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
-			const [path] = url.split("?");
-			if (path === "/api/settings/hide-amounts" && init?.method === "PUT")
-				return Response.json(JSON.parse(String(init.body)));
-			if (init?.method && init.method !== "GET")
-				throw new Error(`Unexpected write ${path}`);
-			switch (path) {
-				case "/api/budgets":
-					return Response.json(budgets);
-				case "/api/budgets/a/accounts":
-					return Response.json([
-						account("a", "Checking", -4567, {
-							type: "other_asset",
-							onBudget: false,
-							clearedBalance: 0,
-							unclearedBalance: -4567,
-						}),
-					]);
-				case "/api/budgets/a/accounts/checking/snapshots":
-					return Response.json([
-						{
-							id: "snapshot",
-							accountId: "checking",
-							date: "2026-04-06",
-							balance: -4567,
-							source: "manual",
-						},
-					]);
-				case "/api/budgets/a/grid":
-					return Response.json({ currency: "USD", groups: [] });
-				case "/api/budgets/a/transactions":
-					return Response.json({
-						transactions: [transaction],
-						nextCursor: null,
-					});
-				case "/api/budgets/a/tags":
-				case "/api/budgets/a/payees":
-				case "/api/budgets/a/imports/mappings":
-					return Response.json([]);
-				case "/api/budgets/a/scheduled-transactions":
-					return Response.json([schedule]);
-				default:
-					throw new Error(`Unexpected request ${url}`);
-			}
-		}),
-	);
+	stubWorkspaceFetch((url) => {
+		const [path] = url.split("?");
+		switch (path) {
+			case "/api/budgets":
+				return Response.json(budgets);
+			case "/api/budgets/a/accounts":
+				return Response.json([
+					account("a", "Checking", -4567, {
+						type: "other_asset",
+						onBudget: false,
+						clearedBalance: 0,
+						unclearedBalance: -4567,
+					}),
+				]);
+			case "/api/budgets/a/accounts/checking/snapshots":
+				return Response.json([
+					{
+						id: "snapshot",
+						accountId: "checking",
+						date: "2026-04-06",
+						balance: -4567,
+						source: "manual",
+					},
+				]);
+			case "/api/budgets/a/grid":
+				return Response.json({ currency: "USD", groups: [] });
+			case "/api/budgets/a/transactions":
+				return Response.json({
+					transactions: [transaction],
+					nextCursor: null,
+				});
+			case "/api/budgets/a/tags":
+			case "/api/budgets/a/payees":
+			case "/api/budgets/a/imports/mappings":
+				return Response.json([]);
+			case "/api/budgets/a/scheduled-transactions":
+				return Response.json([schedule]);
+			default:
+				throw new Error(`Unexpected request ${url}`);
+		}
+	});
 	await renderShell(1280, true);
 	await page.getByRole("link", { name: "Checking -$45.67" }).click();
 	const register = page.getByTestId("transaction-register");

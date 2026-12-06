@@ -12,7 +12,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
-import { useHideAmounts } from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useHideAmounts } from "@/lib/hide-amounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
@@ -46,12 +46,13 @@ export function BudgetView({
 	mode: BudgetMode | undefined;
 }) {
 	const hideAmounts = useHideAmounts();
-	const showRecentMoves = mode === "zero_based";
+	const showRecentMoves = mode === "zero_based" && !hideAmounts;
+	const amountLocked = useAmountEditsLocked(readOnly);
 	const [month, setMonth] = useState(getCurrentMonth);
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [movePreset, setMovePreset] = useState<MoveMoneyPreset | null>(null);
-	if (hideAmounts && movePreset !== null) setMovePreset(null);
+	if (amountLocked && movePreset !== null) setMovePreset(null);
 	const [error, setError] = useState<string | null>(null);
 	const showError = useCallback(
 		(failure: Error) => setError(failure.message),
@@ -216,7 +217,7 @@ export function BudgetView({
 							onMove={moveCategoryMoney}
 							onError={showError}
 						/>
-						{!readOnly && !hideAmounts && (
+						{!amountLocked && (
 							<MoveMoneyDialog
 								budgetId={budgetId}
 								month={month}

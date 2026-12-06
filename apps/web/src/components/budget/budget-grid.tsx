@@ -15,7 +15,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
-import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useCreateCategory,
 	useCreateCategoryGroup,
@@ -87,7 +87,7 @@ export function BudgetGrid({
 	onMove,
 	onError,
 }: BudgetGridProps) {
-	const hideAmounts = useHideAmounts();
+	const amountLocked = useAmountEditsLocked(readOnly);
 	const formatAmount = useFormatAmount();
 	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
 		new Set(),
@@ -285,7 +285,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={readOnly || hideAmounts || !canUndo}
+					disabled={amountLocked || !canUndo}
 					onClick={() => onReplay("undo")}
 				>
 					Undo
@@ -293,7 +293,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={readOnly || hideAmounts || !canRedo}
+					disabled={amountLocked || !canRedo}
 					onClick={() => onReplay("redo")}
 				>
 					Redo

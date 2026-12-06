@@ -446,6 +446,43 @@ async function renderBudget(
 	});
 }
 
+it("uses a neutral Ready to Assign label for a masked zero balance", async () => {
+	await renderBudget();
+	const zeroLabel = page.getByText("All Money Assigned", { exact: true });
+	await expect.element(zeroLabel).toBeVisible();
+	await button("Hide Amounts").click();
+	await expect.element(zeroLabel).not.toBeInTheDocument();
+	await expect
+		.element(page.getByText("Ready to Assign", { exact: true }))
+		.toBeVisible();
+});
+
+it("locks category and group deletion while masked but leaves visibility controls available", async () => {
+	await renderBudget();
+	await button("Groceries").click();
+	await button("Hide Amounts").click();
+	await expect.element(button("Delete Category")).toBeDisabled();
+	await expect.element(button("Hide Category")).toBeEnabled();
+	await button("Essentials actions").click();
+	await expect
+		.element(page.getByRole("menuitem", { name: "Delete Group" }))
+		.toHaveAttribute("aria-disabled", "true");
+});
+
+it("lets a keyboard user mask amounts before leaving an open Assigned draft", async () => {
+	const server = await renderBudget();
+	await editButton().click();
+	await assignedInput().fill("321.54");
+	await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+	await expect
+		.element(button("Hide Amounts"))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect.element(assignedInput()).not.toBeInTheDocument();
+	expect(
+		server.requests.filter(({ path }) => path === "grid/assign"),
+	).toHaveLength(0);
+});
+
 async function editAssigned(draft: string, key = "Enter") {
 	await editButton().click();
 	const input = assignedInput();
@@ -542,6 +579,14 @@ describe("BudgetView", () => {
 			.toBeVisible();
 		await button("Edit Reference Monthly Income").click();
 		await expect.element(input).toHaveValue("17000");
+		await button("Hide Amounts").click();
+		await expect.element(input).not.toBeInTheDocument();
+		await expect
+			.element(summary.getByText("Income vs. Targets: ••••••"))
+			.toBeVisible();
+		await button("Hide Amounts").click();
+		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
+		await button("Edit Reference Monthly Income").click();
 		await input.fill("12000");
 		await button("Save Reference Monthly Income").click();
 		await expect.element(summary.getByText("Shortfall: ¥2,000")).toBeVisible();

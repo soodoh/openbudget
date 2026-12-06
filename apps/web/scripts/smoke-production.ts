@@ -23,6 +23,7 @@ type BudgetDetails = Pick<BudgetSummary, "id" | "name" | "currency">;
 type Session = { user: { email: string } };
 
 const month = "2026-11";
+const hideAmountsPath = "/api/settings/hide-amounts";
 
 // Exercise the built server against a disposable database, never the user's data.
 const directory = await mkdtemp(join(tmpdir(), "openbudget-smoke-"));
@@ -452,7 +453,6 @@ async function checkStandardBudget(
 	for (const reportPath of Object.values(reportPaths)) {
 		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
 	}
-	const hideAmountsPath = "/api/settings/hide-amounts";
 	async function checkHideAmountsOnReload(
 		client: SmokeClient,
 		budgetId: string,
@@ -468,12 +468,15 @@ async function checkStandardBudget(
 			"Reload uses this user's saved preference",
 		);
 	}
+	await viewer(hideAmountsPath, "PUT", { hideAmounts: "true" }, 400);
+	await checkHideAmountsOnReload(viewer, budget.id, false);
 	assert.deepEqual(
 		await viewer(hideAmountsPath, "PUT", { hideAmounts: true }),
 		{ hideAmounts: true },
 	);
 	await checkHideAmountsOnReload(viewer, budget.id, true);
 	await checkHideAmountsOnReload(owner, budget.id, false);
+	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkHideAmountsOnReload(viewer, budget.id, false);
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
@@ -610,6 +613,7 @@ try {
 
 	const owner = client();
 	await owner("/api/budgets", "GET", undefined, 401);
+	await owner(hideAmountsPath, "PUT", { hideAmounts: true }, 401);
 	const email = `smoke-${crypto.randomUUID()}@example.com`;
 	const password = crypto.randomUUID();
 	await owner("/api/auth/sign-up/email", "POST", {

@@ -39,6 +39,7 @@ import {
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isTrackingAccountType,
+	type Minor,
 	REVIEW_STATUS_LABELS,
 	type ReviewStatus,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
@@ -53,6 +54,7 @@ import type {
 import { queryKeys } from "@/lib/contracts/query-keys";
 import {
 	AMOUNT_MASK,
+	useAmountEditsLocked,
 	useFormatAmount,
 	useHideAmounts,
 } from "@/lib/hide-amounts";
@@ -106,7 +108,7 @@ function RegisterAmountCells({
 	currency,
 	split = false,
 }: {
-	amount: number;
+	amount: Minor;
 	currency: string;
 	split?: boolean;
 }) {
@@ -167,9 +169,8 @@ function TransactionRegisterInner({
 	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
 	const canEdit =
 		currentBudget?.role === "owner" || currentBudget?.role === "editor";
-	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
-	const canEditAmounts = canEdit && !hideAmounts;
+	const canEditAmounts = !useAmountEditsLocked(!canEdit);
 	if (!canEditAmounts) {
 		if (showAddForm) setShowAddForm(false);
 		if (editingId !== null) setEditingId(null);

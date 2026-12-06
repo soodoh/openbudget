@@ -12,7 +12,11 @@ import { Separator } from "@/components/ui/separator";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
 import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
-import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
+import {
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import {
 	useDeleteCategory,
 	useSetCategoryHidden,
@@ -77,7 +81,7 @@ export function CategoryInspector({
 }: CategoryInspectorProps) {
 	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
-	const amountLocked = readOnly || hideAmounts;
+	const amountLocked = useAmountEditsLocked(readOnly);
 	const { currency, month, summary, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
@@ -255,7 +259,7 @@ export function CategoryInspector({
 								activity: category.activity,
 								available: category.available,
 							}}
-							readOnly={amountLocked}
+							readOnly={readOnly}
 							currency={currency}
 							onError={onError}
 						/>
@@ -269,14 +273,14 @@ export function CategoryInspector({
 					<Separator />
 				</>
 			)}
-			{mode === "zero_based" && (
+			{mode === "zero_based" && !hideAmounts && (
 				<AutoAssign
 					key={JSON.stringify([month, ...selectedIds])}
 					budgetId={budgetId}
 					month={month}
 					categoryIds={selectedIds.length ? selectedIds : undefined}
 					currency={currency}
-					readOnly={amountLocked}
+					readOnly={readOnly}
 					pending={assignmentPending}
 					onApply={onAutoAssign}
 					onError={onError}
@@ -287,6 +291,7 @@ export function CategoryInspector({
 					<Separator />
 					<CategoryActions
 						key={`actions:${category.id}`}
+						amountLocked={amountLocked}
 						budgetId={budgetId}
 						category={category}
 						categories={gridData.groups.flatMap((group) => group.categories)}
@@ -363,17 +368,20 @@ function CategoryActions({
 	budgetId,
 	category,
 	categories,
+	amountLocked,
 	onRemoveSelection,
 	onError,
 }: {
 	budgetId: string;
 	category: GridCategory;
 	categories: GridCategory[];
+	amountLocked: boolean;
 	onRemoveSelection: (ids: string[]) => void;
 	onError: (error: Error) => void;
 }) {
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [reassignTo, setReassignTo] = useState("");
+	if (amountLocked && deleteOpen) setDeleteOpen(false);
 	const setHidden = useSetCategoryHidden(budgetId);
 	const deleteCategory = useDeleteCategory(budgetId);
 	return (
@@ -399,7 +407,9 @@ function CategoryActions({
 			<Button
 				variant="destructive"
 				size="sm"
-				disabled={setHidden.isPending || deleteCategory.isPending}
+				disabled={
+					amountLocked || setHidden.isPending || deleteCategory.isPending
+				}
 				onClick={() => {
 					setReassignTo("");
 					setDeleteOpen(true);
@@ -408,7 +418,7 @@ function CategoryActions({
 				Delete Category
 			</Button>
 			<Dialog
-				open={deleteOpen}
+				open={!amountLocked && deleteOpen}
 				onOpenChange={(open) => {
 					if (!deleteCategory.isPending) setDeleteOpen(open);
 				}}
@@ -450,7 +460,7 @@ function CategoryActions({
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={deleteCategory.isPending}
+							disabled={amountLocked || deleteCategory.isPending}
 							onClick={async () => {
 								try {
 									await deleteCategory.mutateAsync(

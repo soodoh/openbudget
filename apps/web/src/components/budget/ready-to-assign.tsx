@@ -34,20 +34,20 @@ export function ReadyToAssign({
 			<details
 				className={cn(
 					"group rounded-lg border px-4 py-3",
-					amount < 0
-						? "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200"
-						: amount > 0
-							? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
-							: "bg-muted/40 text-foreground",
+					hideAmounts || amount === 0
+						? "bg-muted/40 text-foreground"
+						: amount < 0
+							? "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200"
+							: "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200",
 				)}
 			>
 				<summary className="flex cursor-pointer list-none items-center justify-between gap-2">
 					<span>
 						<span className="block text-xs font-medium uppercase tracking-wide">
-							{amount === 0
-								? "All Money Assigned"
-								: amount > 0
-									? "Ready to Assign"
+							{hideAmounts || amount > 0
+								? "Ready to Assign"
+								: amount === 0
+									? "All Money Assigned"
 									: "Ready to Assign · Overspent"}
 						</span>
 						<span className="block text-2xl font-bold tabular-nums">
@@ -75,11 +75,11 @@ export function ReadyToAssign({
 					))}
 				</dl>
 			</details>
-			{amount < 0 && (
+			{!hideAmounts && amount < 0 && (
 				<Button
 					size="sm"
 					variant="outline"
-					disabled={readOnly || hideAmounts}
+					disabled={readOnly}
 					onClick={onCoverOverspending}
 				>
 					Cover Overspending

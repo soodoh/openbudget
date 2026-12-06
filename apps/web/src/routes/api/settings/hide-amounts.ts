@@ -10,13 +10,6 @@ const inputSchema = z.object({ hideAmounts: z.boolean() });
 export const Route = createFileRoute("/api/settings/hide-amounts")({
 	server: {
 		handlers: {
-			GET: async ({ request }) => {
-				const { user } = await requireSession(request);
-				return Response.json(
-					{ hideAmounts: settings.getHideAmounts(user.id) },
-					{ headers: { "Cache-Control": "private, no-store" } },
-				);
-			},
 			PUT: async ({ request }) => {
 				const { user } = await requireSession(request);
 				const input = inputSchema.safeParse(

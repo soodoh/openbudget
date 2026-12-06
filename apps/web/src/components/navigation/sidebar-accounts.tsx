@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
-import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 
 export function SidebarAccounts({
 	budget,
@@ -33,7 +33,7 @@ export function SidebarAccounts({
 	loading: boolean;
 	error: boolean;
 }) {
-	const hideAmounts = useHideAmounts();
+	const amountLocked = useAmountEditsLocked(budget.role === "viewer");
 	const groups = [
 		{
 			title: "Budget Accounts",
@@ -76,7 +76,7 @@ export function SidebarAccounts({
 					/>
 				))
 			)}
-			{budget.role !== "viewer" && !hideAmounts && (
+			{!amountLocked && (
 				<div className="px-2 pb-2">
 					<AddAccountDialog budgetId={budget.id} currency={budget.currency} />
 				</div>
