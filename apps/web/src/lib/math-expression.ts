@@ -1,7 +1,11 @@
-import { toMinorUnits } from "./currency";
+import { isValidMinor } from "./contracts/common";
+import { getMinorUnitExponent, toMinorUnits } from "./currency";
 
-export function parseMathExpression(input: string): number | null {
-	const expression = input.replace(/[\s\p{Sc},]/gu, "");
+function normalizeExpression(input: string): string {
+	return input.replace(/[\s\p{Sc},]/gu, "");
+}
+
+function parseNormalizedExpression(expression: string): number | null {
 	let cursor = 0;
 	const decimal = /(?:\d+(?:\.\d*)?|\.\d+)/y;
 
@@ -51,12 +55,29 @@ export function parseMathExpression(input: string): number | null {
 	return cursor === expression.length && Number.isFinite(value) ? value : null;
 }
 
+export function parseMathExpression(input: string): number | null {
+	return parseNormalizedExpression(normalizeExpression(input));
+}
+
 export function evaluateMinorExpression(
 	input: string,
 	currency: string,
 ): number | null {
-	const value = parseMathExpression(input);
+	const expression = normalizeExpression(input);
+	// Read fixed-point inputs without first converting to a floating-point major
+	// amount. Near the safe integer limit that conversion can lose a minor unit.
+	const literal = /^([+-]?)(\d+)(?:\.(\d*))?$/.exec(expression);
+	if (literal) {
+		const [, sign, whole, fraction = ""] = literal;
+		const decimals = getMinorUnitExponent(currency);
+		if (fraction.length <= decimals) {
+			const minor = Number(`${sign}${whole}${fraction.padEnd(decimals, "0")}`);
+			return isValidMinor(minor) ? minor || 0 : null;
+		}
+	}
+
+	const value = parseNormalizedExpression(expression);
 	if (value === null) return null;
 	const minor = toMinorUnits(value, currency);
-	return Number.isSafeInteger(minor) ? minor || 0 : null;
+	return isValidMinor(minor) ? minor || 0 : null;
 }

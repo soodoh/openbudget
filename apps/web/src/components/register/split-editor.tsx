@@ -18,6 +18,7 @@ import type {
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { distributeSplitRemainder } from "@/lib/distribute-split-remainder";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
 import {
@@ -56,6 +57,13 @@ export function evaluateSplitLineAmount(
 	return { valid: true, amount: Math.abs(parsed) };
 }
 
+export function splitAmountInputs(amount: Minor, currency: string) {
+	return {
+		outflow: amount < 0 ? formatMinorForInput(-amount, currency) : "",
+		inflow: amount > 0 ? formatMinorForInput(amount, currency) : "",
+	};
+}
+
 interface SplitTransferContext {
 	accounts: AccountSummary[];
 	source: AccountSummary | undefined;
@@ -64,27 +72,28 @@ interface SplitTransferContext {
 
 export function validateSplitLines(
 	lines: SplitLineState[],
-	parentAmount: Minor,
+	parent: { amount: Minor; valid: boolean },
 	currency: string,
 	{ accounts, source, budgetMode }: SplitTransferContext,
 ): {
 	valid: boolean;
-	sum: Minor;
-	remaining: Minor;
+	remaining: bigint;
 	error: string | null;
 	drafts: SplitDraft[];
+	distributableAmounts: Minor[] | null;
 } {
+	const total = BigInt(parent.amount);
 	if (lines.length === 0) {
 		return {
 			valid: false,
-			sum: 0,
-			remaining: parentAmount,
+			remaining: total,
 			error: "Add at least one split line.",
 			drafts: [],
+			distributableAmounts: null,
 		};
 	}
 
-	let sum = 0;
+	let sum = 0n;
 	let transferError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
@@ -94,13 +103,13 @@ export function validateSplitLines(
 		if (!evaluated.valid) {
 			return {
 				valid: false,
-				sum,
-				remaining: parentAmount - sum,
+				remaining: total - sum,
 				error: `Split line ${i + 1} has an invalid amount expression.`,
 				drafts: [],
+				distributableAmounts: null,
 			};
 		}
-		sum += evaluated.amount;
+		sum += BigInt(evaluated.amount);
 		if (line.transferAccountId && transferError === null) {
 			const destination = accounts.find(
 				(account) => account.id === line.transferAccountId,
@@ -127,23 +136,26 @@ export function validateSplitLines(
 		});
 	}
 
-	const remaining = parentAmount - sum;
-	if (remaining !== 0) {
+	const remaining = total - sum;
+	if (remaining !== 0n) {
 		return {
 			valid: false,
-			sum,
 			remaining,
-			error: `Split amounts must equal the transaction total (${formatCurrency(remaining, currency)} remaining).`,
+			error: `Split amounts must equal the transaction total (${formatCurrency(Number(remaining), currency)} remaining).`,
 			drafts: [],
+			distributableAmounts:
+				parent.valid && transferError === null
+					? drafts.map((draft) => draft.amount)
+					: null,
 		};
 	}
 
 	return {
 		valid: transferError === null,
-		sum,
-		remaining: 0,
+		remaining,
 		error: transferError,
 		drafts: transferError === null ? drafts : [],
+		distributableAmounts: null,
 	};
 }
 
@@ -208,20 +220,32 @@ export function SplitEditor({
 		if (!target) return;
 		const current = evaluateSplitLineAmount(target, currency);
 		const currentAmount = current.valid ? current.amount : 0;
-		const desired = currentAmount + validation.remaining;
-		if (desired < 0) {
-			updateLine(id, {
-				outflow: formatMinorForInput(Math.abs(desired), currency),
-				inflow: "",
-			});
-		} else if (desired > 0) {
-			updateLine(id, {
-				outflow: "",
-				inflow: formatMinorForInput(desired, currency),
-			});
-		} else {
-			updateLine(id, { outflow: "", inflow: "" });
-		}
+		updateLine(
+			id,
+			splitAmountInputs(
+				Number(BigInt(currentAmount) + validation.remaining),
+				currency,
+			),
+		);
+	}
+
+	const distributableAmounts = disabled
+		? null
+		: validation.distributableAmounts;
+
+	function autoDistribute() {
+		if (!distributableAmounts) return;
+		const amounts = distributeSplitRemainder(
+			distributableAmounts,
+			validation.remaining,
+		);
+		onChange(
+			lines.map((line, i) =>
+				amounts[i] === distributableAmounts[i]
+					? line
+					: { ...line, ...splitAmountInputs(amounts[i], currency) },
+			),
+		);
 	}
 
 	return (
@@ -233,7 +257,7 @@ export function SplitEditor({
 				<span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 					Split Transaction Lines
 				</span>
-				<div className="flex items-center gap-3 text-xs">
+				<div className="flex flex-wrap items-center gap-3 text-xs">
 					<span className="text-muted-foreground">
 						Total:{" "}
 						<strong className="font-mono text-foreground">
@@ -244,16 +268,26 @@ export function SplitEditor({
 						data-testid="split-remaining"
 						className={cn(
 							"font-medium",
-							validation.remaining === 0
+							validation.remaining === 0n
 								? "text-emerald-600 dark:text-emerald-400"
 								: "text-destructive",
 						)}
 					>
 						Remaining to assign:{" "}
 						<span className="font-mono">
-							{formatCurrency(validation.remaining, currency)}
+							{formatCurrency(Number(validation.remaining), currency)}
 						</span>
 					</span>
+					{distributableAmounts && (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							onClick={autoDistribute}
+						>
+							Auto-Distribute
+						</Button>
+					)}
 				</div>
 			</div>
 
@@ -325,7 +359,7 @@ export function SplitEditor({
 								/>
 
 								<div className="flex items-center gap-1">
-									{validation.remaining !== 0 && !disabled && (
+									{validation.remaining !== 0n && !disabled && (
 										<Button
 											type="button"
 											variant="ghost"

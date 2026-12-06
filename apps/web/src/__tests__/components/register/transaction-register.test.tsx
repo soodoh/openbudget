@@ -784,6 +784,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		await expect
 			.element(page.getByRole("button", { name: "Add Transaction" }))
 			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Auto-Distribute" }))
+			.not.toBeInTheDocument();
 	});
 
 	it("enforces closed-account guards on schedules and bulk selection", async () => {
