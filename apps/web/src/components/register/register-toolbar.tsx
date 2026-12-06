@@ -1,5 +1,6 @@
 import {
 	AlertCircle,
+	ArrowRightLeft,
 	Check,
 	CheckCircle2,
 	Circle,
@@ -62,6 +63,7 @@ import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditMemosDialog } from "./edit-memos-dialog";
+import { MoveTransactionsDialog } from "./move-transactions-dialog";
 import { findCategoryName } from "./register-constants";
 
 export type QuickFilterPill =
@@ -124,6 +126,7 @@ export function RegisterToolbar({
 		TransactionDto[] | null
 	>(null);
 	const [memoSelection, setMemoSelection] = useState<string[] | null>(null);
+	const [moveSelection, setMoveSelection] = useState<string[] | null>(null);
 	const amountEditsLocked = useAmountEditsLocked(readOnly);
 	const bulkAction = useBulkTransactionAction(budgetId);
 	const selectedIds = selectedTransactions.map((t) => t.id);
@@ -135,6 +138,32 @@ export function RegisterToolbar({
 				: null;
 	const duplicateLocked =
 		amountEditsLocked || duplicateUnavailableReason !== null;
+
+	const sourceAccountIds = new Set(
+		selectedTransactions.map((tx) => tx.accountId),
+	);
+	const moveDestinations =
+		selectedIds.length > 0
+			? accounts.filter(
+					(account) => !account.closed && !sourceAccountIds.has(account.id),
+				)
+			: [];
+	const moveLocked =
+		amountEditsLocked ||
+		moveDestinations.length === 0 ||
+		selectedIds.length > MAX_BULK_TRANSACTION_IDS ||
+		selectedTransactions.some((tx) => tx.entryKind !== "normal");
+	if (moveSelection) {
+		const current = new Set(selectedIds);
+		if (
+			moveLocked ||
+			moveSelection.length !== current.size ||
+			moveSelection.some((id) => !current.has(id))
+		) {
+			setMoveSelection(null);
+			setBulkError(null);
+		}
+	}
 
 	if (amountEditsLocked && deleteSelection) setDeleteSelection(null);
 	if (memoSelection) {
@@ -191,13 +220,15 @@ export function RegisterToolbar({
 	function closeBulkDialogs() {
 		setDeleteSelection(null);
 		setMemoSelection(null);
+		setMoveSelection(null);
 	}
 
 	function runBulk(input: BulkTransactionInput) {
 		if (
 			readOnly ||
 			(amountEditsLocked && input.action === "delete") ||
-			(duplicateLocked && input.action === "duplicate")
+			(duplicateLocked && input.action === "duplicate") ||
+			(moveLocked && input.action === "move_to_account")
 		)
 			return;
 		setBulkError(null);
@@ -207,7 +238,7 @@ export function RegisterToolbar({
 				onClearSelection();
 			},
 			onError: (err) => {
-				closeBulkDialogs();
+				if (input.action !== "move_to_account") closeBulkDialogs();
 				setBulkError(err instanceof Error ? err.message : "Bulk action failed");
 			},
 		});
@@ -366,7 +397,7 @@ export function RegisterToolbar({
 				)}
 			</div>
 
-			{bulkError && (
+			{bulkError && !moveSelection && (
 				<Alert variant="destructive" data-testid="bulk-action-error">
 					<AlertCircle className="size-4" />
 					<AlertTitle>Action could not be completed</AlertTitle>
@@ -658,6 +689,20 @@ export function RegisterToolbar({
 					<Button
 						type="button"
 						size="sm"
+						variant="outline"
+						disabled={moveLocked || bulkAction.isPending}
+						onClick={() => {
+							setBulkError(null);
+							setMoveSelection(selectedIds);
+						}}
+					>
+						<ArrowRightLeft className="size-3.5" />
+						Move to Account
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
 						variant="destructive"
 						disabled={amountEditsLocked || bulkAction.isPending}
 						onClick={() => setDeleteSelection(selectedTransactions)}
@@ -686,6 +731,27 @@ export function RegisterToolbar({
 					onCancel={() => setMemoSelection(null)}
 					onConfirm={(memo) =>
 						runBulk({ action: "set_memo", transactionIds: memoSelection, memo })
+					}
+				/>
+			)}
+			{moveSelection && !moveLocked && (
+				<MoveTransactionsDialog
+					transactions={selectedTransactions}
+					destinations={moveDestinations}
+					readOnly={readOnly}
+					pending={bulkAction.isPending}
+					error={bulkError}
+					onCancel={() => {
+						setMoveSelection(null);
+						setBulkError(null);
+					}}
+					onConfirm={(destinationAccountId, confirmedReconciledIds) =>
+						runBulk({
+							action: "move_to_account",
+							transactionIds: moveSelection,
+							destinationAccountId,
+							confirmedReconciledIds,
+						})
 					}
 				/>
 			)}

@@ -242,6 +242,11 @@ export interface DeleteTransactionInput {
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| ({ action: "delete" } & DeleteTransactionInput)
 	| { action: "duplicate" }
+	| {
+			action: "move_to_account";
+			destinationAccountId: string;
+			confirmedReconciledIds?: string[];
+	  }
 	| { action: "set_cleared"; cleared: boolean }
 	| {
 			action: "set_review_status";

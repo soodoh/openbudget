@@ -135,6 +135,14 @@ const deleteInput = z.object({
 const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({ action: z.literal("delete"), ...deleteInput.shape }),
 	selection.extend({ action: z.literal("duplicate") }),
+	selection.extend({
+		action: z.literal("move_to_account"),
+		destinationAccountId: id,
+		confirmedReconciledIds: z
+			.array(id)
+			.max(MAX_BULK_TRANSACTION_IDS)
+			.optional(),
+	}),
 	selection.extend({ action: z.literal("set_cleared"), cleared: z.boolean() }),
 	selection.extend({
 		action: z.literal("set_review_status"),
@@ -485,12 +493,11 @@ function splitsByEntry(db: DbExecutor, ids: string[]) {
 	return splitMap;
 }
 
-function duplicateEntries(
+function loadLinkedSplitEntries(
 	db: DbExecutor,
 	budgetId: string,
 	{
 		affected,
-		counterparts,
 		splitTransferParentByCounterpart,
 	}: ReturnType<typeof loadAffectedEntries>,
 ) {
@@ -507,6 +514,158 @@ function duplicateEntries(
 	includeLinkedRows(splitTransferParentByCounterpart.values());
 	const splits = splitRows(db, [...byId.keys()]);
 	includeLinkedRows(splits.flatMap((line) => line.transferTransactionId ?? []));
+	return { byId, splits };
+}
+
+function requireUniqueMoveImports(
+	db: DbExecutor,
+	rows: Entry[],
+	destinationAccountId: string,
+) {
+	const references = rows.flatMap((row) => row.importId ?? []);
+	if (!references.length) return;
+	const conflict =
+		"Moving these transactions would duplicate an import reference in the destination account";
+	if (new Set(references).size !== references.length)
+		throw new ServiceError(409, conflict);
+	const existing = db
+		.select({ id: transaction.id })
+		.from(transaction)
+		.where(
+			and(
+				eq(transaction.accountId, destinationAccountId),
+				inArray(transaction.importId, references),
+			),
+		)
+		.get();
+	if (existing) throw new ServiceError(409, conflict);
+}
+
+function moveEntries(
+	db: DbExecutor,
+	budgetId: string,
+	selection: ReturnType<typeof loadAffectedEntries>,
+	input: Extract<Ledger.BulkTransactionInput, { action: "move_to_account" }>,
+) {
+	const { rows, counterparts } = selection;
+	const { destinationAccountId, confirmedReconciledIds = [] } = input;
+	const confirmed = new Set(confirmedReconciledIds);
+	if (rows.some((row) => row.reconciled && !confirmed.has(row.id))) {
+		throw new ServiceError(
+			409,
+			"Confirm moving the reconciled transactions in this selection",
+		);
+	}
+	const { byId, splits } = loadLinkedSplitEntries(db, budgetId, selection);
+	const affected = [...byId.values()];
+	if (affected.some((row) => row.entryKind !== "normal")) {
+		throw new ServiceError(
+			422,
+			"Opening balance and reconciliation adjustment transactions cannot be moved",
+		);
+	}
+	const accounts = requireOpenAccounts(db, budgetId, [
+		destinationAccountId,
+		...affected.map((row) => row.accountId),
+	]);
+	const selected = new Set(rows.map((row) => row.id));
+	const finalAccount = (row: Entry) =>
+		accounts[selected.has(row.id) ? destinationAccountId : row.accountId];
+	requireCategories(db, budgetId, [
+		...affected.map((row) => row.categoryId),
+		...splits.map((line) => line.categoryId),
+	]);
+	const categories = new Map<string, string | null>();
+	for (const row of affected) {
+		const other = counterparts.get(row.id);
+		if (!other || categories.has(row.id)) continue;
+		if (
+			row.amount !== -other.amount ||
+			row.date !== other.date ||
+			(row.categoryId && other.categoryId)
+		) {
+			throw new ServiceError(409, "Invalid paired transfer");
+		}
+		const categoryAccountId = transferCategoryAccountId(
+			finalAccount(row),
+			finalAccount(other),
+		);
+		const categoryId = row.categoryId ?? other.categoryId;
+		if (categoryAccountId !== undefined) {
+			requireCrossBoundaryCategory(db, budgetId, categoryId);
+		} else if (categoryId !== null) {
+			throw new ServiceError(
+				422,
+				"Moving this transfer would remove its category",
+			);
+		}
+		categories.set(
+			row.id,
+			categoryAccountId === finalAccount(row).id ? categoryId : null,
+		);
+		categories.set(
+			other.id,
+			categoryAccountId === finalAccount(other).id ? categoryId : null,
+		);
+	}
+	const splitParents = new Set(splits.map((line) => line.transactionId));
+	for (const line of splits) {
+		if (!line.transferTransactionId) continue;
+		const { parent, leg } = requireSplitCounterpart(
+			byId,
+			line.transactionId,
+			line.transferTransactionId,
+		);
+		if (
+			parent.transferTransactionId ||
+			splitParents.has(leg.id) ||
+			categories.has(leg.id) ||
+			leg.amount !== -line.amount ||
+			leg.date !== parent.date
+		) {
+			throw new ServiceError(409, "Invalid split transfer");
+		}
+		const categoryAccountId = transferCategoryAccountId(
+			finalAccount(parent),
+			finalAccount(leg),
+		);
+		if (categoryAccountId !== undefined)
+			requireCrossBoundaryCategory(db, budgetId, line.categoryId);
+		categories.set(
+			leg.id,
+			categoryAccountId === finalAccount(leg).id ? line.categoryId : null,
+		);
+	}
+	if (rows.some((row) => row.accountId === destinationAccountId)) {
+		throw new ServiceError(
+			422,
+			"Select a destination different from every selected transaction's account",
+		);
+	}
+	requireUniqueMoveImports(db, rows, destinationAccountId);
+	// Reconciliation belongs to the old account's statement, not the moved row.
+	db.update(transaction)
+		.set({ accountId: destinationAccountId, reconciled: false })
+		.where(inArray(transaction.id, [...selected]))
+		.run();
+	for (const row of affected) {
+		const categoryId = categories.get(row.id);
+		if (categoryId !== undefined && categoryId !== row.categoryId) {
+			db.update(transaction)
+				.set({ categoryId })
+				.where(eq(transaction.id, row.id))
+				.run();
+		}
+	}
+}
+
+function duplicateEntries(
+	db: DbExecutor,
+	budgetId: string,
+	selection: ReturnType<typeof loadAffectedEntries>,
+) {
+	const { counterparts } = selection;
+	const { byId, splits } = loadLinkedSplitEntries(db, budgetId, selection);
 	const rows = [...byId.values()];
 	const accounts = requireOpenAccounts(
 		db,
@@ -1414,6 +1573,10 @@ export class TransactionService {
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
 			if (input.action === "duplicate") {
 				duplicateEntries(db, budgetId, affectedEntries);
+				return result;
+			}
+			if (input.action === "move_to_account") {
+				moveEntries(db, budgetId, affectedEntries, input);
 				return result;
 			}
 			const { rows, affected } = affectedEntries;
