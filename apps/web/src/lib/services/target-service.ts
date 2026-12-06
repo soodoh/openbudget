@@ -9,13 +9,8 @@ import {
 	target,
 	targetSnooze,
 } from "../../db/schema";
-import {
-	type BudgetRole,
-	isValidMonth,
-	type Month,
-	monthFromDay,
-} from "../contracts/common";
-import { type TargetDto, upsertTargetInput } from "../contracts/planning";
+import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
+import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
 import { getTodayInTimezone } from "../planning/occurrences";
 import {
@@ -51,8 +46,8 @@ export class TargetService {
 	upsert(
 		budgetId: string,
 		categoryId: string,
-		rawInput: unknown,
-		actorRole: BudgetRole = "editor",
+		input: UpsertTargetInput,
+		actorRole: BudgetRole,
 	): TargetDto {
 		requireWriteRole(actorRole);
 		return this.db.transaction((tx) => {
@@ -65,10 +60,6 @@ export class TargetService {
 				budgetId,
 				categoryId,
 			);
-			const parsed = upsertTargetInput.safeParse(rawInput);
-			if (!parsed.success) throw new ServiceError(400, "Invalid target");
-
-			const input = parsed.data;
 			let startMonth: Month | undefined;
 			if (
 				"cadence" in input &&
@@ -134,8 +125,6 @@ export class TargetService {
 		actorRole: BudgetRole,
 	): void {
 		requireWriteRole(actorRole);
-		if (!isValidMonth(month))
-			throw new ServiceError(400, "Invalid budget month");
 		this.db.transaction((tx) => {
 			requireZeroBasedMode(tx, budgetId, {
 				message: TARGETS_MODE_ERROR,
@@ -173,11 +162,7 @@ export class TargetService {
 		});
 	}
 
-	delete(
-		budgetId: string,
-		categoryId: string,
-		actorRole: BudgetRole = "editor",
-	): void {
+	delete(budgetId: string, categoryId: string, actorRole: BudgetRole): void {
 		requireWriteRole(actorRole);
 		this.db.transaction((tx) => {
 			requireZeroBasedMode(tx, budgetId, {

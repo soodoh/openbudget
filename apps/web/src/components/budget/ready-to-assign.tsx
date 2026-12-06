@@ -18,11 +18,13 @@ export function ReadyToAssign({
 	amount,
 	currency,
 	breakdown,
+	readOnly,
 	onCoverOverspending,
 }: {
 	amount: number;
 	currency: string;
 	breakdown: ReadyToAssignBreakdown;
+	readOnly: boolean;
 	onCoverOverspending: () => void;
 }) {
 	return (
@@ -72,7 +74,12 @@ export function ReadyToAssign({
 				</dl>
 			</details>
 			{amount < 0 && (
-				<Button size="sm" variant="outline" onClick={onCoverOverspending}>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={readOnly}
+					onClick={onCoverOverspending}
+				>
 					Cover Overspending
 				</Button>
 			)}

@@ -1,10 +1,7 @@
 import { z } from "zod";
-import type {
-	AssignmentBatchInput,
-	AssignmentChange,
-	TargetSpec,
-} from "./budget";
+import type { AssignmentChange, TargetSpec } from "./budget";
 import {
+	type AutoAssignStrategy,
 	type BudgetRole,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
@@ -78,11 +75,7 @@ const cardPayoffTargetInput = z.object({
 });
 const legacyTargetInput = z
 	.object({
-		// A request for a Weekly Target must not fall back to a legacy type.
-		cadence: z
-			.unknown()
-			.refine((value) => value !== "weekly")
-			.optional(),
+		cadence: z.never().optional(),
 		type: z.enum(TARGET_TYPES),
 		amount: z.int().nonnegative(),
 		targetDate: z.string().refine(isValidDay).nullish(),
@@ -99,20 +92,20 @@ export const upsertTargetInput = z.union([
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
 
-export type AutoAssignStrategy =
-	| "reduce_overfunding"
-	| "underfunded"
-	| "assigned_last_month"
-	| "spent_last_month"
-	| "average_assigned"
-	| "average_spent"
-	| "reset_assigned"
-	| "reset_available";
+export type { AutoAssignStrategy } from "./common";
 
-export interface AutoAssignApplyInput extends AssignmentBatchInput {
-	/** Recheck the current Target and Available before committing the preview. */
-	strategy?: Extract<AutoAssignStrategy, "reduce_overfunding">;
-}
+const budgetMonth = z.string().refine(isValidMonth);
+export const targetSnoozeParams = z.object({ month: budgetMonth });
+
+export const autoAssignApplyInput = z.object({
+	month: budgetMonth,
+	changes: z.array(
+		z.object({ categoryId: z.string(), before: z.int(), after: z.int() }),
+	),
+	// Recheck the current Target and Available before committing the preview.
+	strategy: z.literal("reduce_overfunding").optional(),
+});
+export type AutoAssignApplyInput = z.infer<typeof autoAssignApplyInput>;
 
 export interface AutoAssignPreviewItem extends AssignmentChange {
 	categoryName: string;
@@ -123,6 +116,7 @@ export interface AutoAssignPreview {
 	strategy: AutoAssignStrategy;
 	items: AutoAssignPreviewItem[];
 	totalChange: Minor;
+	readyToAssignChange: Minor;
 }
 
 const scheduleDay = z

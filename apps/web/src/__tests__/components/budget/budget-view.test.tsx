@@ -14,7 +14,7 @@ import type {
 	TargetSpec,
 	TargetsSummary,
 } from "@/lib/contracts/budget";
-import { addMonths } from "@/lib/contracts/common";
+import { addMonths, type BudgetMode } from "@/lib/contracts/common";
 import {
 	type AutoAssignStrategy,
 	upsertTargetInput,
@@ -129,6 +129,7 @@ async function renderBudget(
 		months,
 		assignResponse: undefined as Promise<Response> | undefined,
 		batchResponse: undefined as Promise<Response> | undefined,
+		readyToAssignChange: undefined as number | undefined,
 	};
 
 	function snapshot(requestedMonth: string): GridData {
@@ -299,6 +300,8 @@ async function renderBudget(
 							]
 						: [],
 					totalChange: hasExcess ? -4000 : 0,
+					readyToAssignChange:
+						server.readyToAssignChange ?? (hasExcess ? 4000 : 0),
 				});
 			}
 			const items = snapshot(input.month)
@@ -328,6 +331,10 @@ async function renderBudget(
 				month: input.month,
 				strategy: input.strategy,
 				items,
+				readyToAssignChange: items.reduce(
+					(sum, item) => sum + item.before - item.after,
+					0,
+				),
 				totalChange: items.reduce(
 					(sum, item) => sum + item.after - item.before,
 					0,
@@ -410,13 +417,16 @@ async function renderBudget(
 		throw new Error(`Unexpected test request: ${method} ${path}`);
 	});
 
-	async function mountBudget(readOnly = false) {
+	async function mountBudget(
+		readOnly = false,
+		mode: BudgetMode = "zero_based",
+	) {
 		const client = new QueryClient({
 			defaultOptions: { queries: { retry: false, gcTime: 0 } },
 		});
 		const screen = await render(
 			<QueryClientProvider client={client}>
-				<BudgetView budgetId="budget" readOnly={readOnly} mode="zero_based" />
+				<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
 			</QueryClientProvider>,
 		);
 		await expect.element(grid()).toBeVisible();
@@ -424,9 +434,9 @@ async function renderBudget(
 	}
 	let screen = await mountBudget();
 	return Object.assign(server, {
-		async reload(readOnly = false) {
+		async reload(readOnly = false, mode?: BudgetMode) {
 			await screen.unmount();
-			screen = await mountBudget(readOnly);
+			screen = await mountBudget(readOnly, mode);
 		},
 	});
 }
@@ -787,7 +797,7 @@ describe("BudgetView", () => {
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
 		await expect
 			.element(
-				preview.getByText("Return to Ready to Assign: $40.00", {
+				preview.getByText("Ready to Assign change: $40.00", {
 					exact: false,
 				}),
 			)
@@ -820,6 +830,17 @@ describe("BudgetView", () => {
 		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
 	});
 
+	it("shows the projected Ready to Assign change even when it differs from the Assigned change", async () => {
+		const server = await renderBudget();
+		server.readyToAssignChange = 0;
+		await autoAssign("Reduce Overfunding").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("$100.00 → $60.00")).toBeVisible();
+		await expect
+			.element(preview.getByText(/Ready to Assign change: \$0\.00/))
+			.toBeVisible();
+	});
+
 	it("lets a Viewer preview Reduce Overfunding without applying it", async () => {
 		const server = await renderBudget();
 		await server.reload(true);
@@ -827,6 +848,45 @@ describe("BudgetView", () => {
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
 		await expect.element(preview.getByText("Groceries")).toBeVisible();
 		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
+	});
+
+	it("keeps Assigned and Move Money read-only for a Viewer in the grid and Inspector", async () => {
+		const server = await renderBudget();
+		server.months.get(month)?.set("groceries", 12000);
+		await page.viewport(390, 844);
+		await server.reload(true);
+		await expect.element(editButton()).toBeDisabled();
+		await expect.element(editButton()).toHaveTextContent("$120.00");
+		await expect
+			.element(
+				grid().getByRole("button", { name: /^Move money for Groceries:/ }),
+			)
+			.toBeDisabled();
+		await expect.element(button("Cover Overspending")).toBeDisabled();
+		await button("Groceries").click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		await expect
+			.element(drawer.getByRole("heading", { name: "Groceries" }))
+			.toBeVisible();
+		await expect
+			.element(drawer.getByRole("button", { name: "Assign", exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(drawer.getByRole("button", { name: "Move Money", exact: true }))
+			.not.toBeInTheDocument();
+	});
+
+	it("does not offer the Target editor to a Forecast Mode Editor", async () => {
+		const server = await renderBudget();
+		await server.reload(false, "forecast");
+		await button("Groceries").click();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Groceries" }))
+			.toBeVisible();
+		await expect
+			.element(inspector().getByRole("combobox", { name: "Target cadence" }))
+			.not.toBeInTheDocument();
+		await expect.element(button("Create Target")).not.toBeInTheDocument();
 	});
 
 	it("creates, edits, reloads and deletes a Monthly Target in the Inspector", async () => {

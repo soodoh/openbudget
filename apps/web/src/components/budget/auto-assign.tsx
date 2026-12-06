@@ -14,24 +14,16 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+	AUTO_ASSIGN_STRATEGIES,
+	AUTO_ASSIGN_STRATEGY_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
-	AutoAssignStrategy,
 } from "@/lib/contracts/planning";
 import { formatCurrency } from "@/lib/currency";
 import { useAutoAssignPreview } from "@/lib/hooks/use-auto-assign";
-
-const strategyLabels = {
-	underfunded: "Underfunded",
-	reduce_overfunding: "Reduce Overfunding",
-	assigned_last_month: "Assigned Last Month",
-	spent_last_month: "Spent Last Month",
-	average_assigned: "Average Assigned",
-	average_spent: "Average Spent",
-	reset_assigned: "Reset Assigned",
-	reset_available: "Reset Available",
-} satisfies Record<AutoAssignStrategy, string>;
 
 export function AutoAssign({
 	budgetId,
@@ -54,33 +46,26 @@ export function AutoAssign({
 }) {
 	const previewMutation = useAutoAssignPreview(budgetId);
 	const [preview, setPreview] = useState<AutoAssignPreview | null>(null);
-	const changeLabel =
-		preview?.strategy === "reduce_overfunding"
-			? `Return to Ready to Assign: ${formatCurrency(Math.abs(preview.totalChange), currency)}`
-			: preview &&
-				`Net assignment change: ${formatCurrency(preview.totalChange, currency)}`;
 	return (
 		<section aria-label="Auto-Assign" className="space-y-2">
 			<h4 className="font-medium">Auto-Assign</h4>
 			<div className="flex flex-wrap gap-1.5">
-				{(Object.entries(strategyLabels) as [AutoAssignStrategy, string][]).map(
-					([strategy, name]) => (
-						<Button
-							key={strategy}
-							variant="outline"
-							size="xs"
-							disabled={pending || previewMutation.isPending}
-							onClick={() => {
-								void previewMutation
-									.mutateAsync({ month, strategy, categoryIds })
-									.then(setPreview)
-									.catch(onError);
-							}}
-						>
-							{name}
-						</Button>
-					),
-				)}
+				{AUTO_ASSIGN_STRATEGIES.map((strategy) => (
+					<Button
+						key={strategy}
+						variant="outline"
+						size="xs"
+						disabled={pending || previewMutation.isPending}
+						onClick={() => {
+							void previewMutation
+								.mutateAsync({ month, strategy, categoryIds })
+								.then(setPreview)
+								.catch(onError);
+						}}
+					>
+						{AUTO_ASSIGN_STRATEGY_LABELS[strategy]}
+					</Button>
+				))}
 			</div>
 			<Dialog
 				open={preview !== null}
@@ -98,7 +83,7 @@ export function AutoAssign({
 						</div>
 						<DialogDescription>
 							{preview
-								? `${strategyLabels[preview.strategy]} · ${changeLabel}`
+								? `${AUTO_ASSIGN_STRATEGY_LABELS[preview.strategy]} · Ready to Assign change: ${formatCurrency(preview.readyToAssignChange, currency)}`
 								: "Review changes before applying."}
 						</DialogDescription>
 					</DialogHeader>

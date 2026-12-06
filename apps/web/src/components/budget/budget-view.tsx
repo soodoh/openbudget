@@ -187,6 +187,7 @@ export function BudgetView({
 							amount={data.readyToAssign}
 							currency={data.currency}
 							breakdown={data.readyToAssignBreakdown}
+							readOnly={readOnly}
 							onCoverOverspending={() =>
 								setMovePreset({
 									presetTarget: null,
@@ -198,6 +199,7 @@ export function BudgetView({
 						<BudgetGrid
 							gridData={data}
 							budgetId={budgetId}
+							readOnly={readOnly}
 							selectedCategoryIds={selection}
 							assignmentPending={history.pending}
 							canRedo={history.canRedo}
@@ -211,16 +213,18 @@ export function BudgetView({
 							onMove={moveCategoryMoney}
 							onError={showError}
 						/>
-						<MoveMoneyDialog
-							budgetId={budgetId}
-							month={month}
-							gridData={data}
-							open={movePreset !== null}
-							onOpenChange={(open) => {
-								if (!open) setMovePreset(null);
-							}}
-							{...movePreset}
-						/>
+						{!readOnly && (
+							<MoveMoneyDialog
+								budgetId={budgetId}
+								month={month}
+								gridData={data}
+								open={movePreset !== null}
+								onOpenChange={(open) => {
+									if (!open) setMovePreset(null);
+								}}
+								{...movePreset}
+							/>
+						)}
 					</>
 				) : isPending ? (
 					<>

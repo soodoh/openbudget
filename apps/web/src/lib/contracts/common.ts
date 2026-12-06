@@ -5,6 +5,27 @@ export type BudgetRole = "owner" | "editor" | "viewer";
 
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
+export const AUTO_ASSIGN_STRATEGIES = [
+	"underfunded",
+	"reduce_overfunding",
+	"assigned_last_month",
+	"spent_last_month",
+	"average_assigned",
+	"average_spent",
+	"reset_assigned",
+	"reset_available",
+] as const;
+export type AutoAssignStrategy = (typeof AUTO_ASSIGN_STRATEGIES)[number];
+export const AUTO_ASSIGN_STRATEGY_LABELS: Record<AutoAssignStrategy, string> = {
+	underfunded: "Underfunded",
+	reduce_overfunding: "Reduce Overfunding",
+	assigned_last_month: "Assigned Last Month",
+	spent_last_month: "Spent Last Month",
+	average_assigned: "Average Assigned",
+	average_spent: "Average Spent",
+	reset_assigned: "Reset Assigned",
+	reset_available: "Reset Available",
+};
 export const BUDGET_MODES = ["zero_based", "forecast"] as const;
 export type BudgetMode = (typeof BUDGET_MODES)[number];
 export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {

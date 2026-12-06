@@ -170,6 +170,7 @@ describe("AutoAssignService", () => {
 			month,
 			strategy: "underfunded",
 			totalChange: 130,
+			readyToAssignChange: -130,
 			items: [
 				{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
 				{ categoryId: "a", categoryName: "First", before: 20, after: 70 },
@@ -181,6 +182,56 @@ describe("AutoAssignService", () => {
 			{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
 			{ categoryId: "hidden", categoryName: "Hidden", before: 0, after: 900 },
 		]);
+	});
+
+	it("lets early bill funding also count toward a later Monthly Target without promoting the Target", () => {
+		new TargetService(db).upsert(
+			"budget",
+			"a",
+			{
+				cadence: "monthly",
+				dayOfMonth: 20,
+				amount: 10000,
+				rolloverBehavior: "set_aside",
+			},
+			"editor",
+		);
+		db.insert(schema.scheduledTransaction)
+			.values(
+				[
+					{
+						id: "early",
+						categoryId: "a",
+						amount: -1000,
+						nextDate: "2026-03-02",
+					},
+					{
+						id: "middle",
+						categoryId: "b",
+						amount: -9000,
+						nextDate: "2026-03-03",
+					},
+				].map((bill) => ({
+					...bill,
+					accountId: "checking",
+					frequency: "once" as const,
+				})),
+			)
+			.run();
+		transact("income", "2026-03-01", 10000, null);
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[
+				{ categoryId: "a", before: 0, after: 1000 },
+				{ categoryId: "b", before: 0, after: 9000 },
+			],
+		);
+		transact("more-income", "2026-03-01", 10000, null);
+		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
+			[
+				{ categoryId: "a", before: 0, after: 10000 },
+				{ categoryId: "b", before: 0, after: 9000 },
+			],
+		);
 	});
 
 	it("does not fund the same credit overspending through both spending and payment Categories, but still funds a payoff Target", () => {
@@ -256,7 +307,7 @@ describe("AutoAssignService", () => {
 		]);
 	});
 
-	it("ranks the first unfunded due dates, breaking ties by Category Group then Category order", () => {
+	it("interleaves Weekly Target occurrences and bills, breaking due date ties by grid order", () => {
 		db.insert(schema.categoryGroup)
 			.values({
 				id: "earlier-group",
@@ -355,8 +406,8 @@ describe("AutoAssignService", () => {
 				{ categoryId: "earlier-row", after: 100 },
 				{ categoryId: "later-row", after: 100 },
 				{ categoryId: "a", after: 100 },
-				{ categoryId: "weekly", before: 20, after: 100 },
-				{ categoryId: "b", before: 40, after: 80 },
+				{ categoryId: "weekly", before: 20, after: 40 },
+				{ categoryId: "b", before: 40, after: 140 },
 			],
 		});
 	});
@@ -635,6 +686,7 @@ describe("AutoAssignService", () => {
 			month,
 			strategy: "reduce_overfunding",
 			totalChange: -70,
+			readyToAssignChange: 70,
 			items: [
 				{ categoryId: "a", categoryName: "First", before: 200, after: 180 },
 				{ categoryId: "b", categoryName: "Second", before: 80, after: 30 },
@@ -784,9 +836,6 @@ describe("AutoAssignService", () => {
 		expect(() => service.apply("budget", month, [change, change], "u")).toThrow(
 			expect.objectContaining({ status: 400 }),
 		);
-		expect(() =>
-			service.apply("budget", month, [{ ...change, after: 0.5 }], "u"),
-		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(() =>
 			service.apply(
 				"budget",

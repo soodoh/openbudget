@@ -100,9 +100,23 @@ describe("BudgetService", () => {
 
 	it("updates a budget name", () => {
 		const created = service.create(userId, { name: "Old Name" });
-		service.update(created.id, { name: "New Name" });
+		service.update(created.id, { name: "New Name" }, "owner");
 		const updated = service.getById(created.id);
 		expect(updated?.name).toBe("New Name");
+	});
+
+	it("requires an explicit write role to update Reference Monthly Income", () => {
+		const { id } = service.create(userId, {
+			name: "Budget",
+			mode: "zero_based",
+		});
+		const income = { referenceMonthlyIncome: 235000 };
+		expect(() => service.update(id, income, undefined as never)).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(service.getById(id)?.referenceMonthlyIncome).toBeNull();
+		service.update(id, income, "editor");
+		expect(service.getById(id)).toMatchObject(income);
 	});
 
 	it("carries Reference Monthly Income only into a Zero-Based Fresh Start", () => {
@@ -204,9 +218,9 @@ describe("BudgetService", () => {
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.listForUser(userId)).toHaveLength(0);
 		const created = service.create(userId, { name: "Valid" });
-		service.update(created.id, { name: "Updated", currency: "KWD" });
+		service.update(created.id, { name: "Updated", currency: "KWD" }, "owner");
 		expect(() =>
-			service.update(created.id, { name: "Invalid", currency: "usd" }),
+			service.update(created.id, { name: "Invalid", currency: "usd" }, "owner"),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.getById(created.id)).toMatchObject({
 			name: "Updated",
@@ -582,18 +596,28 @@ describe("BudgetService", () => {
 			])
 			.run();
 		const targets = new TargetService(db);
-		const rentTarget = targets.upsert(original.id, "zb-rent", {
-			cadence: "monthly",
-			rolloverBehavior: "set_aside",
-			amount: 180000,
-			dayOfMonth: 31,
-		});
-		const visaTarget = targets.upsert(original.id, "zb-visa-pay", {
-			type: "debt_payoff",
-			amount: 80000,
-			targetDate: "2026-12-15",
-			monthlyContribution: 12500,
-		});
+		const rentTarget = targets.upsert(
+			original.id,
+			"zb-rent",
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 180000,
+				dayOfMonth: 31,
+			},
+			"editor",
+		);
+		const visaTarget = targets.upsert(
+			original.id,
+			"zb-visa-pay",
+			{
+				type: "debt_payoff",
+				amount: 80000,
+				targetDate: "2026-12-15",
+				monthlyContribution: 12500,
+			},
+			"editor",
+		);
 		db.insert(schema.payee)
 			.values([
 				{

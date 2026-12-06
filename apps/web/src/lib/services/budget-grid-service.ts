@@ -27,7 +27,6 @@ import {
 	type AccountType,
 	addMonths,
 	type BudgetMode,
-	type Day,
 	isValidMinor,
 	isValidMonth,
 	lastDayOfMonth,
@@ -47,10 +46,7 @@ import { requireCategoryInBudget } from "./category-service";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
 import { startBudgetMoveBatch } from "./recent-moves-service";
-import {
-	firstUnfundedScheduledDate,
-	readScheduledOutflowProjections,
-} from "./scheduled-outflow-projections";
+import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
 
@@ -662,13 +658,12 @@ export class BudgetGridService {
 			}),
 		);
 		const groupsById = new Map(groups.map((group) => [group.id, group]));
-		const schedules = readScheduledOutflowProjections(
+		const scheduledOutflows = readScheduledOutflowProjections(
 			this.db,
 			budgetId,
 			month,
 			true,
 		);
-		const scheduledDueDates = new Map<string, Day>();
 		for (const {
 			category: cat,
 			target: goal,
@@ -679,11 +674,7 @@ export class BudgetGridService {
 			const balance = requestedBalances.get(cat.id)!;
 			// biome-ignore lint/style/noNonNullAssertion: all category groups belong to the same budget
 			const group = groupsById.get(cat.groupId)!;
-			const schedule = schedules.get(cat.id);
-			if (schedule) {
-				const dueDate = firstUnfundedScheduledDate(schedule, balance.available);
-				if (dueDate) scheduledDueDates.set(cat.id, dueDate);
-			}
+			const schedule = scheduledOutflows.get(cat.id);
 			const targetSpec = goal ? toTargetSpec(goal) : null;
 			const plan = computeCategoryPlan({
 				...balance,
@@ -768,7 +759,7 @@ export class BudgetGridService {
 			month,
 			groups,
 		};
-		return { grid, scheduledDueDates };
+		return { grid, scheduledOutflows };
 	}
 
 	assignMoney(

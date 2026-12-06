@@ -247,7 +247,7 @@ export class BudgetService {
 			timezone?: unknown;
 			mode?: unknown;
 		},
-		actorRole: BudgetRole = "owner",
+		actorRole: BudgetRole,
 	): void {
 		if (input.mode !== undefined) {
 			throw new BudgetServiceError(

@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import type { UpsertTargetInput } from "@/lib/contracts/planning";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -34,12 +33,40 @@ describe("TargetService", () => {
 			.run();
 		service = new TargetService(db);
 	});
-	it("snoozes only the viewed month without changing the Target or its baseline", () => {
-		const original = service.upsert("b", "c", {
+	it("requires an explicit write role for Target creation, deletion, and Snooze", () => {
+		const input = {
 			cadence: "monthly",
 			rolloverBehavior: "set_aside",
 			amount: 1000,
-		});
+		} as const;
+		expect(() => service.upsert("b", "c", input, undefined as never)).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		const original = service.upsert("b", "c", input, "editor");
+		expect(() => service.delete("b", "c", undefined as never)).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(() =>
+			service.setSnoozed("b", "c", "2026-03", true, undefined as never),
+		).toThrow(expect.objectContaining({ status: 403 }));
+		expect(service.list("b")).toEqual([original]);
+		expect(
+			new BudgetGridService(db).getGridData("b", "2026-03").groups[0]
+				.categories[0].plan.targetSnoozed,
+		).toBe(false);
+	});
+
+	it("snoozes only the viewed month without changing the Target or its baseline", () => {
+		const original = service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 1000,
+			},
+			"editor",
+		);
 		const grid = new BudgetGridService(db);
 		const autoAssign = new AutoAssignService(db);
 		const plan = (month: string) =>
@@ -107,11 +134,16 @@ describe("TargetService", () => {
 				amount: -500,
 			})
 			.run();
-		service.upsert("b", "c", {
-			cadence: "monthly",
-			rolloverBehavior: "set_aside",
-			amount: 1500,
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 1500,
+			},
+			"editor",
+		);
 		const grid = new BudgetGridService(db);
 		const autoAssign = new AutoAssignService(db);
 		const category = () => grid.getGridData("b", month).groups[0].categories[0];
@@ -152,11 +184,16 @@ describe("TargetService", () => {
 		db.insert(schema.budgetMember)
 			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
 			.run();
-		service.upsert("b", "c", {
-			cadence: "monthly",
-			rolloverBehavior: "set_aside",
-			amount: 1000,
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 1000,
+			},
+			"editor",
+		);
 		service.setSnoozed("b", "c", month, true, "owner");
 		const fresh = new BudgetService(db).freshStart("u", "b", {
 			name: "Fresh",
@@ -184,11 +221,11 @@ describe("TargetService", () => {
 			cadence: "monthly",
 			rolloverBehavior: "set_aside",
 			amount: 1000,
-		};
-		service.upsert("b", "c", input);
+		} as const;
+		service.upsert("b", "c", input, "editor");
 		service.setSnoozed("b", "c", month, true, "editor");
-		service.delete("b", "c");
-		service.upsert("b", "c", input);
+		service.delete("b", "c", "editor");
+		service.upsert("b", "c", input, "editor");
 		const grid = new BudgetGridService(db);
 		expect(
 			grid.getGridData("b", month).groups[0].categories[0].plan,
@@ -208,17 +245,27 @@ describe("TargetService", () => {
 				{ id: "loan", groupId: "g", name: "Loan Payment" },
 			])
 			.run();
-		const ordinary = service.upsert("b", "c", { type: "balance", amount: 100 });
-		const loan = service.upsert("b", "loan", {
-			type: "debt_payoff",
-			amount: 2000,
-			monthlyContribution: 100,
-		});
+		const ordinary = service.upsert(
+			"b",
+			"c",
+			{ type: "balance", amount: 100 },
+			"editor",
+		);
+		const loan = service.upsert(
+			"b",
+			"loan",
+			{
+				type: "debt_payoff",
+				amount: 2000,
+				monthlyContribution: 100,
+			},
+			"editor",
+		);
 		const input = {
 			cadence: "custom",
 			rolloverBehavior: "cc_payoff_by_date",
 			targetDate: "2026-06-30",
-		};
+		} as const;
 		const payoff = service.upsert("b", "payment", input, "editor");
 		expect(payoff).toMatchObject({
 			...input,
@@ -230,11 +277,8 @@ describe("TargetService", () => {
 		expect(() => service.upsert("b", "payment", input, "viewer")).toThrow(
 			expect.objectContaining({ status: 403 }),
 		);
-		expect(() =>
-			service.upsert("b", "payment", { ...input, targetDate: "2026-02-30" }),
-		).toThrow(expect.objectContaining({ status: 400 }));
 		for (const categoryId of ["c", "loan"]) {
-			expect(() => service.upsert("b", categoryId, input)).toThrow(
+			expect(() => service.upsert("b", categoryId, input, "editor")).toThrow(
 				expect.objectContaining({ status: 422 }),
 			);
 		}
@@ -242,59 +286,73 @@ describe("TargetService", () => {
 			expect.arrayContaining([ordinary, loan, payoff]),
 		);
 		const changed = { ...payoff, targetDate: "2026-07-31" };
-		expect(service.upsert("b", "payment", changed, "owner")).toEqual(changed);
+		expect(
+			service.upsert(
+				"b",
+				"payment",
+				{ ...input, targetDate: changed.targetDate },
+				"owner",
+			),
+		).toEqual(changed);
 		expect(service.list("b")).toEqual(
 			expect.arrayContaining([ordinary, loan, changed]),
 		);
 	});
 
 	it("upserts and deletes within the budget", () => {
-		const first = service.upsert("b", "c", { type: "balance", amount: 100 });
-		expect(service.upsert("b", "c", { type: "balance", amount: 200 })).toEqual({
+		const first = service.upsert(
+			"b",
+			"c",
+			{ type: "balance", amount: 100 },
+			"editor",
+		);
+		expect(
+			service.upsert("b", "c", { type: "balance", amount: 200 }, "editor"),
+		).toEqual({
 			...first,
 			amount: 200,
 		});
 		expect(service.list("other")).toEqual([]);
 		expect(() =>
-			service.upsert("other", "c", { type: "balance", amount: 300 }),
+			service.upsert("other", "c", { type: "balance", amount: 300 }, "editor"),
 		).toThrow(expect.objectContaining({ status: 404 }));
-		expect(() => service.delete("other", "c")).toThrow(
+		expect(() => service.delete("other", "c", "editor")).toThrow(
 			expect.objectContaining({ status: 404 }),
 		);
 		expect(service.list("b")).toEqual([{ ...first, amount: 200 }]);
-		service.delete("b", "c");
-		expect(service.list("b")).toEqual([]);
-	});
-	it.each([
-		{ type: "unknown" },
-		{ amount: -1 },
-		{ amount: Number.MAX_SAFE_INTEGER + 1 },
-		{ targetDate: "2025-02-29" },
-		{ monthlyContribution: 0.5 },
-	])("rejects invalid input %o", (patch) => {
-		const input = {
-			type: "balance",
-			amount: 100,
-			...patch,
-		} as UpsertTargetInput;
-		expect(() => service.upsert("b", "c", input)).toThrow(
-			expect.objectContaining({ status: 400 }),
-		);
+		service.delete("b", "c", "editor");
 		expect(service.list("b")).toEqual([]);
 	});
 	it("clears targetDate and monthlyContribution to null", () => {
-		const first = service.upsert("b", "c", {
-			type: "debt_payoff",
-			amount: 500,
-			targetDate: "2028-02-29",
-			monthlyContribution: 100,
-		});
+		const first = service.upsert(
+			"b",
+			"c",
+			{
+				type: "debt_payoff",
+				amount: 500,
+				targetDate: "2028-02-29",
+				monthlyContribution: 100,
+			},
+			"editor",
+		);
 		expect(first).toMatchObject({
 			targetDate: "2028-02-29",
 			monthlyContribution: 100,
 		});
 		const cleared = { ...first, targetDate: null, monthlyContribution: null };
-		expect(service.upsert("b", "c", cleared)).toEqual(cleared);
+		expect(
+			service.upsert(
+				"b",
+				"c",
+				{
+					type: "debt_payoff",
+					amount: first.amount,
+					targetDate: null,
+					monthlyContribution: null,
+				},
+				"editor",
+			),
+		).toEqual(cleared);
 		expect(service.list("b")).toEqual([cleared]);
 	});
 	it.each([
@@ -451,38 +509,6 @@ describe("TargetService", () => {
 		},
 	);
 
-	it("validates Weekly edits atomically and denies Viewer writes", () => {
-		const input = {
-			cadence: "weekly",
-			rolloverBehavior: "refill_up_to",
-			amount: 750,
-			dayOfWeek: 6,
-		} as const;
-		expect(() => service.upsert("b", "c", input, "viewer")).toThrow(
-			expect.objectContaining({ status: 403 }),
-		);
-		expect(service.list("b")).toEqual([]);
-		const original = service.upsert("b", "c", input, "editor");
-		for (const dayOfWeek of [undefined, null, -1, 7, 1.5, "1"]) {
-			expect(() =>
-				service.upsert("b", "c", { ...input, dayOfWeek, amount: 900 }),
-			).toThrow(expect.objectContaining({ status: 400 }));
-		}
-		expect(() =>
-			service.upsert("b", "c", {
-				...input,
-				type: "monthly_funding",
-				dayOfWeek: 7,
-			}),
-		).toThrow(expect.objectContaining({ status: 400 }));
-		expect(() =>
-			service.upsert("b", "c", { ...input, amount: Number.MAX_SAFE_INTEGER }),
-		).toThrow(expect.objectContaining({ status: 400 }));
-		expect(service.list("b")).toEqual([
-			expect.objectContaining({ ...input, id: original.id }),
-		]);
-	});
-
 	it("shares the Yearly requirement before, at, and after a leap-day due date", () => {
 		db.insert(schema.budgetMember)
 			.values({ id: "member", budgetId: "b", userId: "u", role: "owner" })
@@ -490,13 +516,18 @@ describe("TargetService", () => {
 		const grid = new BudgetGridService(db);
 		grid.assignMoney("b", "c", "2028-01", 200, "u");
 		grid.assignMoney("b", "c", "2028-02", 1000, "u");
-		service.upsert("b", "c", {
-			cadence: "yearly",
-			rolloverBehavior: "set_aside",
-			amount: 1200,
-			startMonth: "2028-01",
-			targetDate: "2028-02-29",
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				amount: 1200,
+				startMonth: "2028-01",
+				targetDate: "2028-02-29",
+			},
+			"editor",
+		);
 		expect(new TargetService(db).list("b")[0]).toMatchObject({
 			startMonth: "2028-01",
 			targetDate: "2028-02-29",
@@ -531,13 +562,18 @@ describe("TargetService", () => {
 	});
 
 	it("snoozes a Yearly Target without clearing the viewed cycle's dates or baseline", () => {
-		service.upsert("b", "c", {
-			cadence: "yearly",
-			rolloverBehavior: "set_aside",
-			amount: 1200,
-			startMonth: "2028-01",
-			targetDate: "2028-02-29",
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				amount: 1200,
+				startMonth: "2028-01",
+				targetDate: "2028-02-29",
+			},
+			"editor",
+		);
 		service.setSnoozed("b", "c", "2028-03", true, "owner");
 		const grid = new BudgetGridService(db);
 		const autoAssign = new AutoAssignService(db);
@@ -577,15 +613,20 @@ describe("TargetService", () => {
 		grid.assignMoney("b", "c", "2025-12", 300, "u");
 		grid.assignMoney("b", "c", "2026-01", 250, "u");
 		grid.assignMoney("b", "c", "2026-03", 350, "u");
-		service.upsert("b", "c", {
-			cadence: "custom",
-			rolloverBehavior: "refill_up_to",
-			amount: 900,
-			startMonth: "2026-01",
-			targetDate: "2026-03-31",
-			intervalCount: 3,
-			intervalUnit: "months",
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "custom",
+				rolloverBehavior: "refill_up_to",
+				amount: 900,
+				startMonth: "2026-01",
+				targetDate: "2026-03-31",
+				intervalCount: 3,
+				intervalUnit: "months",
+			},
+			"editor",
+		);
 		const autoAssign = new AutoAssignService(db);
 		for (const [month, baseline, shortfall, dueDate, nextResetDate] of [
 			["2026-01", 200, 0, "2026-03-31", "2026-04-01"],
@@ -626,13 +667,18 @@ describe("TargetService", () => {
 		const grid = new BudgetGridService(db);
 		grid.assignMoney("b", "c", "2026-01", 350, "u");
 		grid.assignMoney("b", "c", "2026-02", 550, "u");
-		service.upsert("b", "c", {
-			cadence: "custom",
-			rolloverBehavior: "have_balance",
-			amount: 900,
-			startMonth: "2026-01",
-			targetDate: "2026-02-10",
-		});
+		service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "custom",
+				rolloverBehavior: "have_balance",
+				amount: 900,
+				startMonth: "2026-01",
+				targetDate: "2026-02-10",
+			},
+			"editor",
+		);
 		expect(service.list("b")[0]).toMatchObject({
 			intervalCount: null,
 			intervalUnit: null,
@@ -667,22 +713,32 @@ describe("TargetService", () => {
 		db.insert(schema.category)
 			.values({ id: "annual", groupId: "g", name: "Annual" })
 			.run();
-		const yearly = service.upsert("b", "annual", {
-			cadence: "yearly",
-			rolloverBehavior: "set_aside",
-			amount: 1200,
-			startMonth: "2028-01",
-			targetDate: "2028-02-29",
-		});
-		const custom = service.upsert("b", "c", {
-			cadence: "custom",
-			rolloverBehavior: "refill_up_to",
-			amount: 2400,
-			startMonth: "2028-01",
-			targetDate: "2028-02-29",
-			intervalCount: 2,
-			intervalUnit: "years",
-		});
+		const yearly = service.upsert(
+			"b",
+			"annual",
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				amount: 1200,
+				startMonth: "2028-01",
+				targetDate: "2028-02-29",
+			},
+			"editor",
+		);
+		const custom = service.upsert(
+			"b",
+			"c",
+			{
+				cadence: "custom",
+				rolloverBehavior: "refill_up_to",
+				amount: 2400,
+				startMonth: "2028-01",
+				targetDate: "2028-02-29",
+				intervalCount: 2,
+				intervalUnit: "years",
+			},
+			"editor",
+		);
 		const fresh = new BudgetService(db).freshStart("u", "b", {
 			name: "Fresh",
 			month: "2028-03",
@@ -733,26 +789,18 @@ describe("TargetService", () => {
 			expect.objectContaining({ status: 403 }),
 		);
 		const original = service.upsert("b", "c", input, "editor");
-		for (const patch of [
-			{ targetDate: "2027-02-29" },
-			{ targetDate: "2027-12-31" },
-			{ startMonth: "2028-13" },
-			{ intervalCount: 0 },
-			{ intervalCount: -1 },
-			{ intervalCount: 1.5 },
-			{ intervalUnit: "weeks" },
-			{ intervalUnit: null },
-			{ intervalCount: null },
-		]) {
-			expect(() =>
-				service.upsert(
-					"b",
-					"c",
-					{ ...input, amount: 3000, ...patch },
-					"editor",
-				),
-			).toThrow(expect.objectContaining({ status: 400 }));
-		}
+		expect(() =>
+			service.upsert(
+				"b",
+				"c",
+				{
+					...input,
+					amount: 3000,
+					targetDate: "2027-12-31",
+				},
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(service.list("b")).toEqual([original]);
 		expect(
 			service.upsert(
@@ -764,7 +812,7 @@ describe("TargetService", () => {
 		).toEqual({ ...original, amount: 3000 });
 	});
 
-	it("denies Viewer writes and keeps the saved Target intact after invalid edits", () => {
+	it("denies Viewer writes and lets an Owner clear a Monthly due date", () => {
 		const input = {
 			cadence: "monthly",
 			rolloverBehavior: "set_aside",
@@ -776,14 +824,6 @@ describe("TargetService", () => {
 		);
 		expect(service.list("b")).toEqual([]);
 		const original = service.upsert("b", "c", input, "editor");
-		expect(() =>
-			service.upsert(
-				"b",
-				"c",
-				{ ...input, dayOfMonth: 32, amount: 2000 },
-				"editor",
-			),
-		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(() => service.delete("b", "c", "viewer")).toThrow(
 			expect.objectContaining({ status: 403 }),
 		);
@@ -804,7 +844,12 @@ describe("TargetService", () => {
 			.values({ id: "fc", groupId: "fg", name: "Rent" })
 			.run();
 		expect(() =>
-			service.upsert("f", "fc", { type: "monthly_funding", amount: 150000 }),
+			service.upsert(
+				"f",
+				"fc",
+				{ type: "monthly_funding", amount: 150000 },
+				"editor",
+			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(() =>
 			service.upsert(
@@ -837,15 +882,20 @@ describe("TargetService", () => {
 			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(() =>
-			service.upsert("f", "fc", {
-				cadence: "custom",
-				rolloverBehavior: "refill_up_to",
-				amount: 100,
-				targetDate: "2028-02-29",
-				startMonth: "2028-01",
-			}),
+			service.upsert(
+				"f",
+				"fc",
+				{
+					cadence: "custom",
+					rolloverBehavior: "refill_up_to",
+					amount: 100,
+					targetDate: "2028-02-29",
+					startMonth: "2028-01",
+				},
+				"editor",
+			),
 		).toThrow(expect.objectContaining({ status: 422 }));
-		expect(() => service.delete("f", "fc")).toThrow(
+		expect(() => service.delete("f", "fc", "editor")).toThrow(
 			expect.objectContaining({ status: 422 }),
 		);
 		expect(service.list("f")).toEqual([]);

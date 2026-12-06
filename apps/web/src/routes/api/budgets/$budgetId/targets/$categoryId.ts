@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
+import { upsertTargetInput } from "../../../../../lib/contracts/planning";
 import { CategoryServiceError } from "../../../../../lib/services/category-service";
 import { ServiceError } from "../../../../../lib/services/payee-service";
 import { TargetService } from "../../../../../lib/services/target-service";
@@ -25,13 +26,17 @@ export const Route = createFileRoute(
 					params.budgetId,
 					"viewer",
 				);
-				const body: unknown = await request.json().catch(() => null);
+				const input = upsertTargetInput.safeParse(
+					await request.json().catch(() => null),
+				);
+				if (!input.success)
+					return Response.json({ error: "Invalid target" }, { status: 400 });
 				try {
 					return Response.json(
 						service.upsert(
 							params.budgetId,
 							params.categoryId,
-							body,
+							input.data,
 							budgetRole,
 						),
 					);

@@ -191,23 +191,25 @@ export function CategoryInspector({
 			) : null}
 			{category && (
 				<>
-					<div className="flex flex-wrap gap-2">
-						<AssignPopover
-							categoryId={category.id}
-							currency={currency}
-							currentAssigned={category.assigned}
-							pending={assignmentPending}
-							onAssign={(amount) => onAssign(category, amount)}
-						/>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={assignmentPending}
-							onClick={() => onMove(category)}
-						>
-							Move Money
-						</Button>
-					</div>
+					{!readOnly && (
+						<div className="flex flex-wrap gap-2">
+							<AssignPopover
+								categoryId={category.id}
+								currency={currency}
+								currentAssigned={category.assigned}
+								pending={assignmentPending}
+								onAssign={(amount) => onAssign(category, amount)}
+							/>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={assignmentPending}
+								onClick={() => onMove(category)}
+							>
+								Move Money
+							</Button>
+						</div>
+					)}
 					{category.plan.cardPayment ? (
 						<section aria-label="Credit Card Payment" className="space-y-2">
 							<dl className="space-y-2">
@@ -233,25 +235,27 @@ export function CategoryInspector({
 							) : null}
 						</section>
 					) : null}
-					<TargetEditor
-						key={`target:${category.id}`}
-						categoryId={category.id}
-						budgetId={budgetId}
-						target={category.plan.target}
-						progress={category.plan.targetProgress}
-						targetSnoozed={category.plan.targetSnoozed}
-						canSnooze={category.linkedAccountId === null}
-						cardPayment={category.plan.cardPayment !== undefined}
-						funding={{
-							month,
-							assigned: category.assigned,
-							activity: category.activity,
-							available: category.available,
-						}}
-						readOnly={readOnly}
-						currency={currency}
-						onError={onError}
-					/>
+					{mode === "zero_based" && (
+						<TargetEditor
+							key={`target:${category.id}`}
+							categoryId={category.id}
+							budgetId={budgetId}
+							target={category.plan.target}
+							progress={category.plan.targetProgress}
+							targetSnoozed={category.plan.targetSnoozed}
+							canSnooze={category.linkedAccountId === null}
+							cardPayment={category.plan.cardPayment !== undefined}
+							funding={{
+								month,
+								assigned: category.assigned,
+								activity: category.activity,
+								available: category.available,
+							}}
+							readOnly={readOnly}
+							currency={currency}
+							onError={onError}
+						/>
+					)}
 					<CategoryNotes
 						key={`notes:${category.id}`}
 						category={category}

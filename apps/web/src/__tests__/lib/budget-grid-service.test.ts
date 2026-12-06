@@ -452,17 +452,27 @@ describe("BudgetGridService", () => {
 			name: "Groceries",
 		});
 		const targets = new TargetService(db);
-		targets.upsert(budgetId, rent.id, {
-			cadence: "monthly",
-			rolloverBehavior: "refill_up_to",
-			amount: 10000,
-		});
-		targets.upsert(budgetId, groceries.id, {
-			cadence: "weekly",
-			rolloverBehavior: "set_aside",
-			dayOfWeek: 0,
-			amount: 1000,
-		});
+		targets.upsert(
+			budgetId,
+			rent.id,
+			{
+				cadence: "monthly",
+				rolloverBehavior: "refill_up_to",
+				amount: 10000,
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			groceries.id,
+			{
+				cadence: "weekly",
+				rolloverBehavior: "set_aside",
+				dayOfWeek: 0,
+				amount: 1000,
+			},
+			"editor",
+		);
 		targets.setSnoozed(budgetId, groceries.id, "2026-02", true, "owner");
 		addTransaction({ date: "2026-02-01", amount: 50000 });
 		addTransaction({ date: "2026-03-01", amount: -6000 });
@@ -513,11 +523,16 @@ describe("BudgetGridService", () => {
 		addTransaction({ date: "2026-02-01", amount: 50000 });
 		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
 		addTransaction({ accountId: card.id, date: "2026-03-01", amount: -2000 });
-		new TargetService(db).upsert(budgetId, payment.id, {
-			cadence: "custom",
-			rolloverBehavior: "cc_payoff_by_date",
-			targetDate: "2026-04-30",
-		});
+		new TargetService(db).upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-04-30",
+			},
+			"editor",
+		);
 		gridService.assignMoney(budgetId, payment.id, "2026-02", 4000);
 		expect(gridService.getGridData(budgetId, "2026-02")).toMatchObject({
 			targetsSummary: { currentMonthTotal: 10000, nextMonthTotal: 14000 },
@@ -539,29 +554,44 @@ describe("BudgetGridService", () => {
 			name: "One-Time Bill",
 		});
 		const targets = new TargetService(db);
-		targets.upsert(budgetId, annual.id, {
-			cadence: "yearly",
-			rolloverBehavior: "set_aside",
-			amount: 1200,
-			startMonth: "2026-02",
-			targetDate: "2026-03-31",
-		});
-		targets.upsert(budgetId, refill.id, {
-			cadence: "custom",
-			rolloverBehavior: "refill_up_to",
-			amount: 900,
-			startMonth: "2025-12",
-			targetDate: "2026-02-28",
-			intervalCount: 3,
-			intervalUnit: "months",
-		});
-		targets.upsert(budgetId, oneTime.id, {
-			cadence: "custom",
-			rolloverBehavior: "have_balance",
-			amount: 1000,
-			startMonth: "2026-02",
-			targetDate: "2026-02-28",
-		});
+		targets.upsert(
+			budgetId,
+			annual.id,
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				amount: 1200,
+				startMonth: "2026-02",
+				targetDate: "2026-03-31",
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			refill.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "refill_up_to",
+				amount: 900,
+				startMonth: "2025-12",
+				targetDate: "2026-02-28",
+				intervalCount: 3,
+				intervalUnit: "months",
+			},
+			"editor",
+		);
+		targets.upsert(
+			budgetId,
+			oneTime.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "have_balance",
+				amount: 1000,
+				startMonth: "2026-02",
+				targetDate: "2026-02-28",
+			},
+			"editor",
+		);
 		gridService.assignMoney(budgetId, annual.id, "2026-02", 400);
 		gridService.assignMoney(budgetId, refill.id, "2026-01", 300);
 		gridService.assignMoney(budgetId, refill.id, "2026-02", 600);
@@ -592,11 +622,16 @@ describe("BudgetGridService", () => {
 		addTransaction({ date: "2026-02-01", amount: 50000 });
 		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
 		const targets = new TargetService(db);
-		targets.upsert(budgetId, payment.id, {
-			cadence: "custom",
-			rolloverBehavior: "cc_payoff_by_date",
-			targetDate: "2026-05-31",
-		});
+		targets.upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-05-31",
+			},
+			"editor",
+		);
 		gridService.assignMoney(budgetId, payment.id, "2026-03", 4000);
 		gridService.assignMoney(budgetId, payment.id, "2026-04", 1000);
 		addTransaction({ accountId: card.id, date: "2026-04-01", amount: 6000 });
@@ -713,16 +748,21 @@ describe("BudgetGridService", () => {
 		expect(preview("2026-04").items).toEqual([]);
 
 		const targets = new TargetService(db);
-		targets.upsert(budgetId, payment.id, {
-			cadence: "custom",
-			rolloverBehavior: "cc_payoff_by_date",
-			targetDate: "2026-08-31",
-		});
+		targets.upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-08-31",
+			},
+			"editor",
+		);
 		expect(categoryBalances("2026-03")[payment.id].plan).toMatchObject({
 			targetProgress: { shortfall: 2084 },
 			needed: 2500,
 		});
-		targets.delete(budgetId, payment.id);
+		targets.delete(budgetId, payment.id, "editor");
 		autoAssign.apply(budgetId, "2026-03", preview("2026-03").items, userId);
 		expect(categoryBalances("2026-03")[payment.id]).toMatchObject({
 			available: 4500,
@@ -760,11 +800,16 @@ describe("BudgetGridService", () => {
 			date: "2026-03-05",
 			amount: -3000,
 		});
-		new TargetService(db).upsert(budgetId, payment.id, {
-			cadence: "custom",
-			rolloverBehavior: "cc_payoff_by_date",
-			targetDate: "2026-03-31",
-		});
+		new TargetService(db).upsert(
+			budgetId,
+			payment.id,
+			{
+				cadence: "custom",
+				rolloverBehavior: "cc_payoff_by_date",
+				targetDate: "2026-03-31",
+			},
+			"editor",
+		);
 		const march = categoryBalances("2026-03");
 		expect(march[groceries.id]).toMatchObject({
 			cashOverspent: 3000,

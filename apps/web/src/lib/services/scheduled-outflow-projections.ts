@@ -15,19 +15,6 @@ interface ScheduledOutflowProjection {
 	outflowsByDate: Map<Day, number>;
 }
 
-export function firstUnfundedScheduledDate(
-	projection: ScheduledOutflowProjection,
-	available: number,
-): Day | undefined {
-	if (available >= projection.scheduledOutflow) return undefined;
-	let remaining = Math.max(0, available);
-	for (const day of [...projection.outflowsByDate.keys()].sort()) {
-		remaining -= projection.outflowsByDate.get(day) ?? 0;
-		if (remaining < 0) return day;
-	}
-	return undefined;
-}
-
 export function readScheduledOutflowProjections(
 	db: DbExecutor,
 	budgetId: string,

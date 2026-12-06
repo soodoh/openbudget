@@ -446,6 +446,80 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 		expect(await listed.json()).toEqual([original]);
 	});
 
+	it("rejects malformed cadence requests without overwriting the saved Target as legacy", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const categoryId = "rent";
+		db.insert(schema.categoryGroup)
+			.values({ id: "bills", budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId: "bills", name: "Rent" })
+			.run();
+		const targetUrl = `http://localhost/api/budgets/${budgetId}/targets`;
+		const upsert = (body: unknown) =>
+			callJson(
+				h.upsertTarget,
+				`${targetUrl}/${categoryId}`,
+				"PUT",
+				{ budgetId, categoryId },
+				body,
+			);
+		const legacy = {
+			type: "balance_by_date",
+			amount: 10000,
+			targetDate: "2026-06-15",
+		};
+		const created = await upsert(legacy);
+		expect(created.status).toBe(200);
+		const original = await created.json();
+		expect(original).toMatchObject(legacy);
+		const custom = {
+			cadence: "custom",
+			rolloverBehavior: "set_aside",
+			intervalUnit: "months",
+			intervalCount: 1,
+		};
+		const weekly = {
+			cadence: "weekly",
+			rolloverBehavior: "refill_up_to",
+			dayOfWeek: 6,
+		};
+		for (const malformed of [
+			{ ...custom, intervalCount: 0 },
+			{ ...custom, intervalCount: -1 },
+			{ ...custom, intervalCount: 1.5 },
+			{ ...custom, intervalUnit: "weeks" },
+			{ ...custom, intervalUnit: null },
+			{ ...custom, intervalCount: null },
+			{ ...custom, startMonth: "2028-13" },
+			{
+				cadence: "yearly",
+				rolloverBehavior: "set_aside",
+				targetDate: "2026-02-29",
+			},
+			{ cadence: "monthly", rolloverBehavior: "set_aside", dayOfMonth: 32 },
+			{ cadence: null },
+			...[undefined, null, -1, 7, 1.5, "1"].map((dayOfWeek) => ({
+				...weekly,
+				dayOfWeek,
+			})),
+			{ ...weekly, amount: Number.MAX_SAFE_INTEGER },
+			{ type: "unknown" },
+			{ amount: -1 },
+			{ amount: Number.MAX_SAFE_INTEGER + 1 },
+			{ targetDate: "2025-02-29" },
+			{ monthlyContribution: 0.5 },
+		]) {
+			const response = await upsert({ ...legacy, amount: 20000, ...malformed });
+			expect(response.status, JSON.stringify(malformed)).toBe(400);
+		}
+		const listed = await callJson(h.listTargets, targetUrl, "GET", {
+			budgetId,
+		});
+		expect(await listed.json()).toEqual([original]);
+	});
+
 	it("persists Target Snooze through the grid API and rejects ineligible mutations", async () => {
 		const h = await loadHandlers();
 		const budgetId = zbBudgetId;

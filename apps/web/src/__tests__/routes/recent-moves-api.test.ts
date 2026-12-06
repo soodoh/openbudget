@@ -5,6 +5,7 @@ import type { AssignmentChange, MoveMoneyInput } from "@/lib/contracts/budget";
 import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
+	AutoAssignStrategy,
 } from "@/lib/contracts/planning";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
@@ -116,7 +117,7 @@ async function applyBatch(
 	return invoke(handlers.POST, id, path, "POST", { month, changes, strategy });
 }
 
-async function previewReduceOverfunding(id = budgetId) {
+async function previewAutoAssign(strategy: AutoAssignStrategy, id = budgetId) {
 	const { Route } = await import(
 		"@/routes/api/budgets/$budgetId/auto-assign/preview"
 	);
@@ -129,7 +130,7 @@ async function previewReduceOverfunding(id = budgetId) {
 		throw new Error("Missing Auto-Assign preview handler");
 	return invoke(handlers.POST, id, "auto-assign/preview", "POST", {
 		month,
-		strategy: "reduce_overfunding",
+		strategy,
 	});
 }
 
@@ -329,19 +330,105 @@ describe("Recent Moves API", () => {
 		]);
 	});
 
+	it("rejects malformed Auto-Assign batches without changing assignments or Recent Moves", async () => {
+		const { Route } = await import(
+			"@/routes/api/budgets/$budgetId/auto-assign/apply"
+		);
+		const handlers = Route.options.server?.handlers;
+		if (!handlers || typeof handlers === "function")
+			throw new Error("Missing Auto-Assign apply handler");
+		const valid = { categoryId: rentId, before: 0, after: 2500 };
+		const grid = new BudgetGridService(db);
+		const before = grid.getGridData(budgetId, month);
+		for (const body of [
+			{
+				month,
+				changes: [valid, { categoryId: foodId, before: 0, after: 0.5 }],
+			},
+			{ month: "2026-13", changes: [valid] },
+			{ month, changes: [valid], strategy: "underfunded" },
+			{ month, changes: null },
+		]) {
+			const response = await invoke(
+				handlers.POST,
+				budgetId,
+				"auto-assign/apply",
+				"POST",
+				body,
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toEqual({
+				error: "Invalid assignment changes",
+			});
+		}
+		expect(grid.getGridData(budgetId, month)).toEqual(before);
+		expect(await history()).toEqual([]);
+	});
+
+	it("funds Scheduled Transactions by occurrence date, not by each Category’s first bill", async () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "cash", budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "income",
+				accountId: "cash",
+				date: "2026-03-01",
+				amount: 10000,
+			})
+			.run();
+		db.insert(schema.scheduledTransaction)
+			.values(
+				[
+					{
+						id: "early-rent",
+						categoryId: rentId,
+						amount: -1000,
+						nextDate: "2026-03-02",
+					},
+					{
+						id: "food",
+						categoryId: foodId,
+						amount: -9000,
+						nextDate: "2026-03-03",
+					},
+					{
+						id: "later-rent",
+						categoryId: rentId,
+						amount: -9000,
+						nextDate: "2026-03-20",
+					},
+				].map((bill) => ({
+					...bill,
+					accountId: "cash",
+					frequency: "once" as const,
+				})),
+			)
+			.run();
+
+		const response = await previewAutoAssign("underfunded");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			items: [
+				{ categoryId: rentId, before: 0, after: 1000 },
+				{ categoryId: foodId, before: 0, after: 9000 },
+			],
+		});
+	});
+
 	it("allows Viewers to preview Reduce Overfunding and Editors to apply only a current preview atomically", async () => {
 		const targets = new TargetService(db);
 		const target = {
 			cadence: "monthly",
 			rolloverBehavior: "set_aside",
 			amount: 100,
-		};
+		} as const;
 		for (const categoryId of [rentId, foodId]) {
-			targets.upsert(budgetId, categoryId, target);
+			targets.upsert(budgetId, categoryId, target, "editor");
 			expect((await assign(categoryId, 200)).status).toBe(200);
 		}
 		actorId = "viewer";
-		const response = await previewReduceOverfunding();
+		const response = await previewAutoAssign("reduce_overfunding");
 		expect(response.status).toBe(200);
 		const preview = (await response.json()) as AutoAssignPreview;
 		expect(preview.items).toHaveLength(2);
@@ -356,7 +443,7 @@ describe("Recent Moves API", () => {
 		const prior = await history();
 
 		actorId = "editor";
-		targets.upsert(budgetId, foodId, { ...target, amount: 125 });
+		targets.upsert(budgetId, foodId, { ...target, amount: 125 }, "editor");
 		const grid = new BudgetGridService(db);
 		const before = grid.getGridData(budgetId, month);
 		const stale = await applyPreview();
@@ -368,7 +455,7 @@ describe("Recent Moves API", () => {
 		expect(await history()).toEqual(prior);
 
 		const refreshed = (await (
-			await previewReduceOverfunding()
+			await previewAutoAssign("reduce_overfunding")
 		).json()) as AutoAssignPreview;
 		expect(
 			(
@@ -385,13 +472,74 @@ describe("Recent Moves API", () => {
 		).toBe(175);
 	});
 
+	it("previews the grid’s Ready to Assign change after later cash overspending", async () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "cash", budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values([
+				{
+					id: "march-income",
+					accountId: "cash",
+					date: "2026-03-01",
+					amount: 20000,
+				},
+				{
+					id: "april-spending",
+					accountId: "cash",
+					date: "2026-04-05",
+					categoryId: rentId,
+					amount: -15000,
+				},
+			])
+			.run();
+		new TargetService(db).upsert(
+			budgetId,
+			rentId,
+			{
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 10000,
+			},
+			"editor",
+		);
+		const grid = new BudgetGridService(db);
+		grid.assignMoney(budgetId, rentId, month, 15000, actorId);
+		grid.assignMoney(budgetId, foodId, "2026-05", 4000, actorId);
+		const before = grid.getGridData(budgetId, month);
+		expect(before.readyToAssign).toBe(1000);
+
+		const response = await previewAutoAssign("reduce_overfunding");
+		expect(response.status).toBe(200);
+		const preview: AutoAssignPreview = await response.json();
+		expect(preview).toMatchObject({
+			totalChange: -5000,
+			readyToAssignChange: 0,
+			items: [{ categoryId: rentId, before: 15000, after: 10000 }],
+		});
+		expect(grid.getGridData(budgetId, month)).toEqual(before);
+		expect(
+			(
+				await applyBatch(
+					"auto-assign/apply",
+					preview.items,
+					budgetId,
+					"reduce_overfunding",
+				)
+			).status,
+		).toBe(200);
+		expect(grid.getGridData(budgetId, month).readyToAssign).toBe(1000);
+	});
+
 	it("does not preview or apply Reduce Overfunding in Forecast Mode", async () => {
 		const forecast = new BudgetService(db).create("owner", {
 			name: "Forecast",
 			mode: "forecast",
 		});
 		actorId = "owner";
-		expect((await previewReduceOverfunding(forecast.id)).status).toBe(422);
+		expect(
+			(await previewAutoAssign("reduce_overfunding", forecast.id)).status,
+		).toBe(422);
 		expect(
 			(
 				await applyBatch(

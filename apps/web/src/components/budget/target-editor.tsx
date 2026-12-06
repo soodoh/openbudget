@@ -7,6 +7,7 @@ import {
 	DAY_OF_WEEK_LABELS,
 	isValidDay,
 	TARGET_CADENCE_LABELS,
+	TARGET_CADENCES,
 	TARGET_ROLLOVER_BEHAVIOR_LABELS,
 } from "@/lib/contracts/common";
 import {
@@ -40,13 +41,6 @@ type EditableTargetInput =
 	| MonthlyTargetInput
 	| WeeklyTargetInput
 	| DatedTargetInput;
-const editableCadences = [
-	"monthly",
-	"weekly",
-	"yearly",
-	"custom",
-] as const satisfies readonly EditableTargetInput["cadence"][];
-
 type TargetFunding = Omit<
 	Parameters<typeof computeTargetProgress>[0],
 	"target"
@@ -417,7 +411,7 @@ function TargetForm({
 						setCadence(event.target.value as EditableTargetInput["cadence"])
 					}
 				>
-					{editableCadences.map((value) => (
+					{TARGET_CADENCES.map((value) => (
 						<option key={value} value={value}>
 							{TARGET_CADENCE_LABELS[value]}
 						</option>
