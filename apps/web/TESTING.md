@@ -22,13 +22,19 @@ bun run test     # Watch mode
 
 Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run build` or `bun run typecheck` runs.
 
-From `apps/web`, select a Vitest project or run targeted test files (Turbo at the repo root does not forward positional test file paths to Vitest):
+From `apps/web`, select a Vitest project:
 
 ```sh
 bun run test:run --project unit
 bun run test:run --project browser
-bun --bun vitest run src/__tests__/lib/budget-service.test.ts
 bun run test --project browser --browser.headless=false
+```
+
+To run a targeted file from the repository root, switch to `apps/web` first.
+The root Turbo script does not forward positional test file paths to Vitest.
+
+```sh
+cd apps/web && bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 ```
 
 ## Test suites
@@ -60,7 +66,9 @@ Vitest failure screenshots and other generated artifacts are written under
 
 - **Worked examples:** For each case that includes a preview and an apply step,
   assert both the preview and the observable result after applying.
-- **Shared selections:** When a refresh can remove the active selection, test
-  that transition and assert what the user sees afterward.
+- **Shared selections:** When a mutation refreshes the Register, use the real
+  mutation hook with stubbed API responses. Assert which rows appear after the
+  refresh and what happens to the selection, including when a selected row is
+  no longer visible.
 - **Linked Register rows:** When an edit should affect only selected rows, select
   one side of a linked pair and verify the unselected counterpart stays unchanged.
