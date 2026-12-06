@@ -32,6 +32,7 @@ interface CategoryInspectorProps {
 	readOnly: boolean;
 	mode: BudgetMode | undefined;
 	selectedCategories: GridCategory[];
+	scopedCategories?: GridCategory[];
 	assignmentPending: boolean;
 	onAssign: (category: GridCategory, amount: number) => Promise<boolean>;
 	onAutoAssign: (input: AutoAssignApplyInput) => Promise<boolean>;
@@ -67,6 +68,7 @@ export function CategoryInspector({
 	readOnly,
 	mode,
 	selectedCategories,
+	scopedCategories,
 	assignmentPending,
 	onAssign,
 	onAutoAssign,
@@ -77,19 +79,33 @@ export function CategoryInspector({
 }: CategoryInspectorProps) {
 	const formatAmount = useFormatAmount();
 	const amountLocked = useAmountEditsLocked(readOnly);
-	const { currency, month, summary, targetsSummary } = gridData;
+	const { currency, month, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
-	const selectedIds = selectedCategories.map(({ id }) => id);
-	const counts = selectedCategories.reduce(
-		(totals, selected) => ({
-			assigned: totals.assigned + selected.assigned,
-			activity: totals.activity + selected.activity,
-			available: totals.available + selected.available,
-			underfunded: totals.underfunded + selected.plan.needed,
-		}),
-		{ assigned: 0, activity: 0, available: 0, underfunded: 0 },
-	);
+	const hasSelection = selectedCategories.length > 0;
+	const scope = hasSelection ? selectedCategories : scopedCategories;
+	const categoryIds = scope?.map(({ id }) => id);
+	const summary =
+		scope?.reduce(
+			(totals, row) => ({
+				leftoverFromLastMonth:
+					totals.leftoverFromLastMonth +
+					row.available -
+					row.assigned -
+					row.activity,
+				totalAssigned: totals.totalAssigned + row.assigned,
+				totalActivity: totals.totalActivity + row.activity,
+				totalAvailable: totals.totalAvailable + row.available,
+				totalUnderfunded: totals.totalUnderfunded + row.plan.needed,
+			}),
+			{
+				leftoverFromLastMonth: 0,
+				totalAssigned: 0,
+				totalActivity: 0,
+				totalAvailable: 0,
+				totalUnderfunded: 0,
+			},
+		) ?? gridData.summary;
 
 	return (
 		<section aria-label="Budget inspector" className="space-y-4 text-sm">
@@ -97,13 +113,15 @@ export function CategoryInspector({
 				<div className="min-w-0">
 					<h3 className="break-words text-base font-semibold">
 						{category?.name ??
-							(selectedIds.length
-								? `${selectedIds.length} Categories Selected`
-								: "Month Summary")}
+							(hasSelection
+								? `${selectedCategories.length} Categories Selected`
+								: scopedCategories
+									? "Focused View Summary"
+									: "Month Summary")}
 					</h3>
 					<p className="text-xs text-muted-foreground">{formatMonth(month)}</p>
 				</div>
-				{selectedIds.length > 0 && (
+				{hasSelection && (
 					<Button
 						className="shrink-0"
 						variant="ghost"
@@ -115,7 +133,7 @@ export function CategoryInspector({
 				)}
 			</header>
 			<dl className="space-y-2">
-				{selectedIds.length === 0 ? (
+				{!hasSelection ? (
 					<>
 						<Total
 							label="Left Over from Last Month"
@@ -147,7 +165,7 @@ export function CategoryInspector({
 					<>
 						<Total
 							label="Assigned"
-							value={counts.assigned}
+							value={summary.totalAssigned}
 							currency={currency}
 						/>
 						<Total
@@ -164,18 +182,18 @@ export function CategoryInspector({
 									"Activity"
 								)
 							}
-							value={counts.activity}
+							value={summary.totalActivity}
 							currency={currency}
 						/>
 						<Total
 							label="Available"
-							value={counts.available}
+							value={summary.totalAvailable}
 							currency={currency}
 						/>
 						{!category && (
 							<Total
 								label="Underfunded"
-								value={counts.underfunded}
+								value={summary.totalUnderfunded}
 								currency={currency}
 							/>
 						)}
@@ -183,7 +201,7 @@ export function CategoryInspector({
 				)}
 			</dl>
 			<Separator />
-			{selectedIds.length === 0 && targetsSummary ? (
+			{!scope && targetsSummary ? (
 				<TargetsSummaryCard
 					budgetId={budgetId}
 					summary={targetsSummary}
@@ -270,10 +288,11 @@ export function CategoryInspector({
 			)}
 			{mode === "zero_based" && (
 				<AutoAssign
-					key={JSON.stringify([month, ...selectedIds])}
+					key={JSON.stringify([month, categoryIds, hasSelection])}
 					budgetId={budgetId}
 					month={month}
-					categoryIds={selectedIds.length ? selectedIds : undefined}
+					categoryIds={categoryIds}
+					limitToReadyToAssign={!hasSelection && scopedCategories !== undefined}
 					currency={currency}
 					readOnly={readOnly}
 					pending={assignmentPending}

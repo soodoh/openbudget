@@ -29,6 +29,7 @@ export function AutoAssign({
 	budgetId,
 	month,
 	categoryIds,
+	limitToReadyToAssign,
 	currency,
 	readOnly,
 	pending,
@@ -38,6 +39,7 @@ export function AutoAssign({
 	budgetId: string;
 	month: string;
 	categoryIds?: string[];
+	limitToReadyToAssign: boolean;
 	currency: string;
 	readOnly: boolean;
 	pending: boolean;
@@ -60,7 +62,14 @@ export function AutoAssign({
 						disabled={pending || previewMutation.isPending}
 						onClick={() => {
 							void previewMutation
-								.mutateAsync({ month, strategy, categoryIds })
+								.mutateAsync({
+									month,
+									strategy,
+									categoryIds,
+									...(limitToReadyToAssign
+										? { limitToReadyToAssign: true }
+										: {}),
+								})
 								.then(setPreview)
 								.catch(onError);
 						}}
@@ -178,8 +187,8 @@ function UnderfundedPriorityTooltip() {
 					<li>Break ties by the budget grid’s top-to-bottom order</li>
 				</ol>
 				<p className="mt-2">
-					Budget-wide funding is limited to Ready to Assign. Selected Categories
-					can be funded beyond that amount.
+					Budget-wide funding and Focused Views are limited to Ready to Assign.
+					Selected Categories can be funded beyond that amount.
 				</p>
 			</TooltipContent>
 		</Tooltip>

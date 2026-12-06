@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Month } from "../contracts/common";
 import type {
 	AutoAssignApplyInput,
 	AutoAssignPreview,
-	AutoAssignStrategy,
+	AutoAssignPreviewInput,
 } from "../contracts/planning";
 import {
 	invalidateBudgetFinancialQueries,
@@ -12,11 +11,7 @@ import {
 
 export function useAutoAssignPreview(budgetId: string) {
 	return useMutation({
-		mutationFn: async (input: {
-			month: Month;
-			strategy: AutoAssignStrategy;
-			categoryIds?: string[];
-		}) => {
+		mutationFn: async (input: AutoAssignPreviewInput) => {
 			const res = await fetch(`/api/budgets/${budgetId}/auto-assign/preview`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },

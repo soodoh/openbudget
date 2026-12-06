@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AssignmentChange, TargetSpec } from "./budget";
 import {
+	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
 	type BudgetRole,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
@@ -96,6 +97,15 @@ export type { AutoAssignStrategy } from "./common";
 
 const budgetMonth = z.string().refine(isValidMonth);
 export const targetSnoozeParams = z.object({ month: budgetMonth });
+
+export const autoAssignPreviewInput = z.object({
+	month: budgetMonth,
+	strategy: z.enum(AUTO_ASSIGN_STRATEGIES),
+	categoryIds: z.array(z.string()).optional(),
+	// A Focused View narrows the rows without granting the manual selection funding override.
+	limitToReadyToAssign: z.boolean().optional(),
+});
+export type AutoAssignPreviewInput = z.infer<typeof autoAssignPreviewInput>;
 
 export const autoAssignApplyInput = z.object({
 	month: budgetMonth,

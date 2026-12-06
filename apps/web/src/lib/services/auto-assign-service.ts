@@ -95,6 +95,7 @@ export class AutoAssignService {
 		month: Month,
 		strategy: AutoAssignStrategy,
 		categoryIds?: string[],
+		{ limitToReadyToAssign = false }: { limitToReadyToAssign?: boolean } = {},
 	): AutoAssignPreview {
 		if (
 			!isValidMonth(month) ||
@@ -147,7 +148,7 @@ export class AutoAssignService {
 					categories,
 					snapshot.scheduledOutflows,
 					month,
-					selected
+					selected && !limitToReadyToAssign
 						? Number.POSITIVE_INFINITY
 						: Math.max(0, snapshot.readyToAssign),
 					readSnapshot,

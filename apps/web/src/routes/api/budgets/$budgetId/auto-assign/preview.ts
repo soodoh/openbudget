@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
-import type { Month } from "../../../../../lib/contracts/common";
-import type { AutoAssignStrategy } from "../../../../../lib/contracts/planning";
+import { autoAssignPreviewInput } from "../../../../../lib/contracts/planning";
 import { AutoAssignService } from "../../../../../lib/services/auto-assign-service";
 
 const service = new AutoAssignService(db);
@@ -14,24 +13,21 @@ export const Route = createFileRoute(
 		handlers: {
 			POST: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "viewer");
-				const body = (await request.json().catch(() => null)) as {
-					month: Month;
-					strategy: AutoAssignStrategy;
-					categoryIds?: string[];
-				} | null;
-				if (!body)
+				const parsed = autoAssignPreviewInput.safeParse(
+					await request.json().catch(() => null),
+				);
+				if (!parsed.success)
 					return Response.json(
 						{ error: "Invalid preview request" },
 						{ status: 400 },
 					);
+				const { month, strategy, categoryIds, limitToReadyToAssign } =
+					parsed.data;
 				try {
 					return Response.json(
-						service.preview(
-							params.budgetId,
-							body.month,
-							body.strategy,
-							body.categoryIds,
-						),
+						service.preview(params.budgetId, month, strategy, categoryIds, {
+							limitToReadyToAssign,
+						}),
 					);
 				} catch (error) {
 					if (error instanceof Response) return error;

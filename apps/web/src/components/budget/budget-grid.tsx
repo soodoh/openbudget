@@ -14,7 +14,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { GridCategory, GridData } from "@/lib/contracts/budget";
+import type { GridCategory, GridData, GridGroup } from "@/lib/contracts/budget";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useCreateCategory,
@@ -29,18 +29,17 @@ import {
 	useSetCategoryHidden,
 } from "@/lib/hooks/use-categories";
 import { CategoryGroupRow } from "./category-group-row";
+import { type FocusedView, focusedViews } from "./focused-views";
 import { GridHeader } from "./grid-header";
-
-const gridViews = [
-	"All",
-	"Underfunded",
-	"Overspent",
-	"Money Available",
-] as const;
-type GridView = (typeof gridViews)[number];
 
 interface BudgetGridProps {
 	gridData: GridData;
+	visibleGroups: GridGroup[];
+	filtered: boolean;
+	view: FocusedView;
+	onViewChange: (view: FocusedView) => void;
+	search: string;
+	onSearchChange: (search: string) => void;
 	budgetId: string;
 	readOnly: boolean;
 	selectedCategoryIds: ReadonlySet<string>;
@@ -57,21 +56,14 @@ interface BudgetGridProps {
 	onError: (error: Error) => void;
 }
 
-function matchesView(category: GridCategory, view: GridView): boolean {
-	switch (view) {
-		case "All":
-			return true;
-		case "Underfunded":
-			return category.plan.needed > 0;
-		case "Overspent":
-			return category.available < 0;
-		case "Money Available":
-			return category.available > 0;
-	}
-}
-
 export function BudgetGrid({
 	gridData,
+	visibleGroups,
+	filtered,
+	view,
+	onViewChange,
+	search,
+	onSearchChange,
 	budgetId,
 	readOnly,
 	selectedCategoryIds,
@@ -92,8 +84,6 @@ export function BudgetGrid({
 	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
 		new Set(),
 	);
-	const [view, setView] = useState<GridView>("All");
-	const [search, setSearch] = useState("");
 	const [newGroupName, setNewGroupName] = useState<string | null>(null);
 	const [activeCategory, setActiveCategory] = useState<GridCategory | null>(
 		null,
@@ -109,27 +99,6 @@ export function BudgetGrid({
 	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
 	const setCategoryHidden = useSetCategoryHidden(budgetId);
 	const deleteGroup = useDeleteCategoryGroup(budgetId);
-	const query = search.trim().toLowerCase();
-	const filtered = view !== "All" || !!query;
-	const visibleGroups = gridData.groups.flatMap((group) => {
-		if (group.isHidden) return [];
-		const categories = group.categories.filter(
-			(category) =>
-				!category.isHidden &&
-				matchesView(category, view) &&
-				category.name.toLowerCase().includes(query),
-		);
-		if (filtered && categories.length === 0) return [];
-		return [
-			{
-				...group,
-				categories,
-				assigned: categories.reduce((sum, cat) => sum + cat.assigned, 0),
-				activity: categories.reduce((sum, cat) => sum + cat.activity, 0),
-				available: categories.reduce((sum, cat) => sum + cat.available, 0),
-			},
-		];
-	});
 	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
 	const hiddenCategories = gridData.groups
 		.filter((group) => !group.isHidden)
@@ -253,14 +222,14 @@ export function BudgetGrid({
 		<div className="space-y-3">
 			<div className="flex flex-wrap items-center gap-2">
 				<fieldset className="flex flex-wrap gap-1" aria-label="Budget views">
-					{gridViews.map((item) => (
+					{focusedViews.map((item) => (
 						<Button
 							key={item}
 							variant={view === item ? "secondary" : "outline"}
 							size="sm"
 							className="rounded-full"
 							aria-pressed={view === item}
-							onClick={() => setView(item)}
+							onClick={() => onViewChange(item)}
 						>
 							{item}
 						</Button>
@@ -272,7 +241,7 @@ export function BudgetGrid({
 					aria-label="Search categories"
 					placeholder="Search categories"
 					value={search}
-					onChange={(event) => setSearch(event.target.value)}
+					onChange={(event) => onSearchChange(event.target.value)}
 				/>
 				<Button
 					variant="ghost"
@@ -409,64 +378,68 @@ export function BudgetGrid({
 					</DndContext>
 				</div>
 			</section>
-			{(hiddenCategories.length > 0 || hiddenGroups.length > 0) && (
-				<details className="group rounded-md border p-3 text-sm">
-					<summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
-						<ChevronDown className="size-4 group-open:rotate-180" />
-						Hidden Categories ({hiddenCount})
-					</summary>
-					<ul className="mt-2 space-y-1">
-						{hiddenGroups.map((group) => (
-							<li
-								key={group.id}
-								className="flex items-center justify-between gap-2"
-							>
-								<span>
-									{group.name}{" "}
-									<span className="text-muted-foreground">(group)</span>
-								</span>
-								<Button
-									variant="outline"
-									size="xs"
-									aria-label={`Restore ${group.name}`}
-									disabled={setGroupHidden.isPending}
-									onClick={() => setGroupVisibility(group.id, false)}
+			{!filtered &&
+				(hiddenCategories.length > 0 || hiddenGroups.length > 0) && (
+					<details className="group rounded-md border p-3 text-sm">
+						<summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
+							<ChevronDown className="size-4 group-open:rotate-180" />
+							Hidden Categories ({hiddenCount})
+						</summary>
+						<ul className="mt-2 space-y-1">
+							{hiddenGroups.map((group) => (
+								<li
+									key={group.id}
+									className="flex items-center justify-between gap-2"
 								>
-									Restore
-								</Button>
-							</li>
-						))}
-						{hiddenCategories.map((category) => (
-							<li
-								key={category.id}
-								className="flex items-center justify-between gap-2"
-							>
-								<Button
-									variant="ghost"
-									size="sm"
-									aria-pressed={selectedCategoryIds.has(category.id)}
-									onClick={() => onSelectCategory(category.id)}
+									<span>
+										{group.name}{" "}
+										<span className="text-muted-foreground">(group)</span>
+									</span>
+									<Button
+										variant="outline"
+										size="xs"
+										aria-label={`Restore ${group.name}`}
+										disabled={setGroupHidden.isPending}
+										onClick={() => setGroupVisibility(group.id, false)}
+									>
+										Restore
+									</Button>
+								</li>
+							))}
+							{hiddenCategories.map((category) => (
+								<li
+									key={category.id}
+									className="flex items-center justify-between gap-2"
 								>
-									{category.name}
-								</Button>
-								<Button
-									variant="outline"
-									size="xs"
-									aria-label={`Restore ${category.name}`}
-									disabled={setCategoryHidden.isPending}
-									onClick={() =>
-										void setCategoryHidden
-											.mutateAsync({ categoryId: category.id, isHidden: false })
-											.catch(onError)
-									}
-								>
-									Restore
-								</Button>
-							</li>
-						))}
-					</ul>
-				</details>
-			)}
+									<Button
+										variant="ghost"
+										size="sm"
+										aria-pressed={selectedCategoryIds.has(category.id)}
+										onClick={() => onSelectCategory(category.id)}
+									>
+										{category.name}
+									</Button>
+									<Button
+										variant="outline"
+										size="xs"
+										aria-label={`Restore ${category.name}`}
+										disabled={setCategoryHidden.isPending}
+										onClick={() =>
+											void setCategoryHidden
+												.mutateAsync({
+													categoryId: category.id,
+													isHidden: false,
+												})
+												.catch(onError)
+										}
+									>
+										Restore
+									</Button>
+								</li>
+							))}
+						</ul>
+					</details>
+				)}
 		</div>
 	);
 }

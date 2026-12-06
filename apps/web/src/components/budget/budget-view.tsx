@@ -17,6 +17,7 @@ import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
 import { CategoryInspector } from "./category-inspector";
+import { type FocusedView, getVisibleGroups } from "./focused-views";
 import { getCurrentMonth, MonthNavigator } from "./month-navigator";
 import { MoveMoneyDialog, type MoveMoneyPreset } from "./move-money-dialog";
 import { ReadyToAssign } from "./ready-to-assign";
@@ -48,6 +49,8 @@ export function BudgetView({
 	const showRecentMoves = mode === "zero_based";
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const [month, setMonth] = useState(getCurrentMonth);
+	const [view, setView] = useState<FocusedView>("All");
+	const [search, setSearch] = useState("");
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [movePreset, setMovePreset] = useState<MoveMoneyPreset | null>(null);
@@ -70,6 +73,22 @@ export function BudgetView({
 		error: loadError,
 		refetch,
 	} = useBudgetGrid(budgetId, month);
+
+	const query = search.trim().toLowerCase();
+	const filtered = view !== "All" || query !== "";
+	const visibleGroups = data && getVisibleGroups(data.groups, view, query);
+	const scopedCategories = filtered
+		? visibleGroups?.flatMap((group) => group.categories)
+		: undefined;
+	const selectedCategories = (
+		scopedCategories ??
+		data?.groups.flatMap((group) => group.categories) ??
+		[]
+	).filter((category) => selection.has(category.id));
+	// Drop checks when a row leaves the scope, including after a month change or an edit.
+	if (scopedCategories && selectedCategories.length !== selection.size) {
+		setSelection(new Set(selectedCategories.map(({ id }) => id)));
+	}
 
 	function removeSelection(ids: string[]) {
 		setSelection((previous) => {
@@ -118,9 +137,8 @@ export function BudgetView({
 			readOnly={readOnly}
 			mode={mode}
 			assignmentPending={history.pending}
-			selectedCategories={data.groups
-				.flatMap((group) => group.categories)
-				.filter((category) => selection.has(category.id))}
+			selectedCategories={selectedCategories}
+			scopedCategories={scopedCategories}
 			onAssign={history.editAssignment}
 			onAutoAssign={history.confirmAutoAssign}
 			onRemoveSelection={removeSelection}
@@ -184,7 +202,7 @@ export function BudgetView({
 					)}
 				</div>
 				{!sheetOpen && alert}
-				{data ? (
+				{data && visibleGroups ? (
 					<>
 						<ReadyToAssign
 							amount={data.readyToAssign}
@@ -201,6 +219,12 @@ export function BudgetView({
 						/>
 						<BudgetGrid
 							gridData={data}
+							visibleGroups={visibleGroups}
+							filtered={filtered}
+							view={view}
+							onViewChange={setView}
+							search={search}
+							onSearchChange={setSearch}
 							budgetId={budgetId}
 							readOnly={readOnly}
 							selectedCategoryIds={selection}

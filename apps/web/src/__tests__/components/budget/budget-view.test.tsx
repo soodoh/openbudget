@@ -43,6 +43,12 @@ const autoAssign = (strategy: string) =>
 	inspector()
 		.getByRole("region", { name: "Auto-Assign" })
 		.getByRole("button", { name: strategy });
+const focusedView = (name: string) =>
+	page
+		.getByRole("group", { name: "Budget views" })
+		.getByRole("button", { name, exact: true });
+const selectRow = (name: string) =>
+	grid().getByRole("checkbox", { name: `Select ${name}`, exact: true });
 const toggleHideAmountsWithKeyboard = () =>
 	userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
 
@@ -290,7 +296,9 @@ async function renderBudget(
 				categoryIds?: string[];
 			};
 			if (input.strategy === "reduce_overfunding") {
-				const hasExcess = months.get(input.month)?.get("groceries") === 10000;
+				const hasExcess =
+					(input.categoryIds?.includes("groceries") ?? true) &&
+					months.get(input.month)?.get("groceries") === 10000;
 				return Response.json({
 					month: input.month,
 					strategy: input.strategy,
@@ -1776,6 +1784,181 @@ describe("BudgetView", () => {
 		);
 		expect(activityQuery.get("categoryId")).toBe("groceries");
 		expect(activityQuery.get("startDate")).toBe(`${month}-01`);
+	});
+
+	it("uses the Money Available rows for Inspector totals and Auto-Assign preview and apply", async () => {
+		const server = await renderBudget();
+		await focusedView("Money Available").click();
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$80\.00/);
+		await autoAssign("Underfunded").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect
+			.element(preview.getByText("Utilities"))
+			.not.toBeInTheDocument();
+		await button("Apply Auto-Assign").click();
+		await expect.element(editButton()).toHaveTextContent("$105.00");
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/preview")?.body,
+		).toEqual({
+			month,
+			strategy: "underfunded",
+			categoryIds: ["groceries"],
+			limitToReadyToAssign: true,
+		});
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/apply")?.body,
+		).toEqual({
+			month,
+			changes: [{ categoryId: "groceries", before: 10000, after: 10500 }],
+		});
+	});
+
+	it("keeps in-scope checks in charge and drops checks that leave the Focused View", async () => {
+		const server = await renderBudget(
+			"USD",
+			null,
+			[],
+			[fixtureCategory("dining", "Dining", { assigned: 1000 })],
+		);
+		await selectRow("Groceries").click();
+		await selectRow("Rent").click();
+		await focusedView("Money Available").click();
+		await expect.element(selectRow("Groceries")).toBeChecked();
+		await expect.element(selectRow("Dining")).not.toBeChecked();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Groceries" }))
+			.toBeVisible();
+		await autoAssign("Underfunded").click();
+		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
+		await expect.element(preview.getByText("Groceries")).toBeVisible();
+		await expect.element(preview.getByText("Dining")).not.toBeInTheDocument();
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/preview")?.body,
+		).toEqual({ month, strategy: "underfunded", categoryIds: ["groceries"] });
+		await button("Cancel").click();
+		await focusedView("Overspent").click();
+		await expect.element(selectRow("Rent")).not.toBeChecked();
+		await expect
+			.element(
+				inspector().getByRole("heading", { name: "Focused View Summary" }),
+			)
+			.toBeVisible();
+		await focusedView("All").click();
+		await expect.element(selectRow("Groceries")).not.toBeChecked();
+	});
+
+	it("keeps an empty Focused View empty for the grid, Inspector, and Auto-Assign", async () => {
+		const server = await renderBudget();
+		await selectRow("Groceries").click();
+		await focusedView("Snoozed").click();
+		await expect
+			.element(grid().getByText("Essentials"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(grid().getByText("No categories match this view."))
+			.toBeVisible();
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$0\.00/);
+		await autoAssign("Underfunded").click();
+		await expect
+			.element(page.getByText("There are no changes to apply."))
+			.toBeVisible();
+		await expect.element(button("Apply Auto-Assign")).toBeDisabled();
+		expect(
+			server.requests.find(({ path }) => path === "auto-assign/preview")?.body,
+		).toEqual({
+			month,
+			strategy: "underfunded",
+			categoryIds: [],
+			limitToReadyToAssign: true,
+		});
+	});
+
+	it("sets Overfunded apart from positive Available and uses debt for Credit Card Payments", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 6000,
+			}),
+		);
+		const overpaid = fixtureCategory("overpaid", "Overpaid Card", {
+			assigned: 4000,
+			linkedAccountId: "card-1",
+		});
+		overpaid.plan.cardPayment = { debt: 3000, creditOverspent: 0 };
+		const short = fixtureCategory("short", "Short Card", {
+			assigned: 1500,
+			linkedAccountId: "card-2",
+		});
+		short.plan.cardPayment = { debt: 5000, creditOverspent: 2000 };
+		await renderBudget(
+			"USD",
+			target,
+			[],
+			[
+				overpaid,
+				short,
+				fixtureCategory("untargeted", "Untargeted", { assigned: 2000 }),
+			],
+		);
+		await focusedView("Overfunded").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+		await expect.element(selectRow("Overpaid Card")).toBeVisible();
+		await expect.element(selectRow("Short Card")).not.toBeInTheDocument();
+		await expect.element(selectRow("Untargeted")).not.toBeInTheDocument();
+		await focusedView("Underfunded").click();
+		await expect.element(selectRow("Short Card")).toBeVisible();
+		await expect.element(selectRow("Overpaid Card")).not.toBeInTheDocument();
+	});
+
+	it("honors Target Snooze only for the viewed month without hiding overspending", async () => {
+		const target = toTargetSpec(
+			targetDefinitionFromInput({
+				cadence: "monthly",
+				rolloverBehavior: "set_aside",
+				amount: 12000,
+			}),
+		);
+		await renderBudget("USD", target);
+		await focusedView("Underfunded").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+		await selectRow("Groceries").click();
+		await button(`Snooze for ${formatMonth(month, false)}`).click();
+		await expect.element(selectRow("Groceries")).not.toBeInTheDocument();
+		await focusedView("Snoozed").click();
+		await expect.element(selectRow("Groceries")).not.toBeChecked();
+		await editAssigned("0");
+		await focusedView("Overspent").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+		await focusedView("Snoozed").click();
+		await button("Next month").click();
+		await expect
+			.element(grid().getByText("No categories match this view."))
+			.toBeVisible();
+		await focusedView("Underfunded").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+	});
+
+	it("lets Viewers switch Focused Views and preview without unlocking planning writes", async () => {
+		const server = await renderBudget();
+		await server.reload(true);
+		await focusedView("Money Available").click();
+		await expect.element(selectRow("Groceries")).toBeVisible();
+		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
+		await expect.element(editButton()).toBeDisabled();
+		await autoAssign("Underfunded").click();
+		await expect
+			.element(page.getByRole("dialog").getByText("Groceries"))
+			.toBeVisible();
+		await expect.element(button("Apply Auto-Assign")).not.toBeInTheDocument();
+		expect(
+			server.requests.some(({ path }) => path === "auto-assign/apply"),
+		).toBe(false);
 	});
 
 	it("filters views and search, disables sorting on subsets, and restores hidden entries", async () => {

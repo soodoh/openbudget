@@ -184,6 +184,81 @@ describe("AutoAssignService", () => {
 		]);
 	});
 
+	it("funds Dining alone when Money Available excludes the earlier Fuel Target", () => {
+		db.insert(schema.category)
+			.values([
+				{ id: "dining", groupId: "group", name: "Dining" },
+				{ id: "fuel", groupId: "group", name: "Fuel" },
+			])
+			.run();
+		db.insert(schema.target)
+			.values([
+				{
+					id: "dining-target",
+					categoryId: "dining",
+					cadence: "monthly",
+					rolloverBehavior: "refill_up_to",
+					amount: 4000,
+				},
+				{
+					id: "fuel-target",
+					categoryId: "fuel",
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					dayOfMonth: 5,
+					amount: 10000,
+				},
+			])
+			.run();
+		transact("income", "2026-02-01", 11000, null);
+		assign("dining", "2026-02", 1000);
+
+		expect(service.preview("budget", month, "underfunded").items).toEqual([
+			{ categoryId: "fuel", categoryName: "Fuel", before: 0, after: 10000 },
+		]);
+		const preview = service.preview(
+			"budget",
+			month,
+			"underfunded",
+			["dining"],
+			{
+				limitToReadyToAssign: true,
+			},
+		);
+		expect(preview.items).toEqual([
+			{ categoryId: "dining", categoryName: "Dining", before: 0, after: 3000 },
+		]);
+		expect(preview.readyToAssignChange).toBe(-3000);
+		service.apply("budget", month, preview.items, "u");
+
+		const grid = new BudgetGridService(db).getGridData("budget", month);
+		const rows = grid.groups.flatMap((group) => group.categories);
+		expect(rows.find(({ id }) => id === "dining")).toMatchObject({
+			assigned: 3000,
+			available: 4000,
+		});
+		expect(rows.find(({ id }) => id === "fuel")).toMatchObject({
+			assigned: 0,
+			available: 0,
+		});
+		expect(grid.readyToAssign).toBe(7000);
+
+		// An in-scope row does not become a manual selection. Only checks lift the cash limit.
+		expect(
+			service.preview("budget", month, "underfunded", ["fuel"], {
+				limitToReadyToAssign: true,
+			}).totalChange,
+		).toBe(7000);
+		expect(
+			service.preview("budget", month, "underfunded", ["fuel"]).totalChange,
+		).toBe(10000);
+		expect(
+			service.preview("budget", month, "underfunded", [], {
+				limitToReadyToAssign: true,
+			}).items,
+		).toEqual([]);
+	});
+
 	it("lets early bill funding also count toward a later Monthly Target without promoting the Target", () => {
 		new TargetService(db).upsert(
 			"budget",
