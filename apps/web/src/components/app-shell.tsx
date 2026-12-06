@@ -65,7 +65,7 @@ export function AppShell({
 	const { theme, setTheme } = useTheme();
 	const { hideAmounts, saving, saveFailed, toggle } =
 		useHideAmountsPreference(initialHideAmounts);
-	const differentiate = useDifferentiateWithoutColorPreference(
+	const differentiateWithoutColor = useDifferentiateWithoutColorPreference(
 		initialDifferentiateWithoutColor,
 	);
 	const { budgetId, accountId } = useParams({ strict: false });
@@ -156,9 +156,9 @@ export function AppShell({
 											size="icon"
 											className="size-8 aria-pressed:border-current aria-pressed:bg-accent"
 											aria-label="Differentiate Without Color"
-											aria-pressed={differentiate.enabled}
-											aria-disabled={differentiate.saving}
-											onClick={() => void differentiate.toggle()}
+											aria-pressed={differentiateWithoutColor.enabled}
+											aria-disabled={differentiateWithoutColor.saving}
+											onClick={() => void differentiateWithoutColor.toggle()}
 										/>
 									}
 								>
@@ -196,7 +196,7 @@ export function AppShell({
 							Could not save Hide Amounts. Amounts are hidden for this visit.
 						</p>
 					)}
-					{differentiate.saveFailed && (
+					{differentiateWithoutColor.saveFailed && (
 						<p
 							role="alert"
 							className="border-b px-4 py-2 text-sm text-destructive"
@@ -205,7 +205,9 @@ export function AppShell({
 						</p>
 					)}
 					<div className="flex-1 overflow-auto p-4 md:p-6">
-						<DifferentiateWithoutColorProvider value={differentiate.enabled}>
+						<DifferentiateWithoutColorProvider
+							value={differentiateWithoutColor.enabled}
+						>
 							{children}
 						</DifferentiateWithoutColorProvider>
 					</div>

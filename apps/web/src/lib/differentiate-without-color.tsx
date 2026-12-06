@@ -1,4 +1,5 @@
 import { createContext, useContext, useState } from "react";
+import { saveDisplayPreference } from "./save-display-preference";
 
 const DifferentiateWithoutColorContext = createContext(false);
 
@@ -31,16 +32,7 @@ export function useDifferentiateWithoutColorPreference(initialValue: boolean) {
 		setSaving(true);
 		setSaveFailed(false);
 		try {
-			const response = await fetch(
-				"/api/settings/differentiate-without-color",
-				{
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ differentiateWithoutColor: next }),
-				},
-			);
-			if (!response.ok)
-				throw new Error("Unable to save Differentiate Without Color");
+			await saveDisplayPreference("differentiateWithoutColor", next);
 			setEnabled(next);
 		} catch {
 			setSaveFailed(true);

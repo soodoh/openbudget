@@ -109,29 +109,16 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 	);
 }
 
-function ReviewStatusBadge({
-	transaction,
-}: {
-	transaction: Pick<TransactionDto, "id" | "entryKind" | "reviewStatus">;
-}) {
+function NeedsReviewBadge({ transactionId }: { transactionId: string }) {
 	const differentiateWithoutColor = useDifferentiateWithoutColor();
-	const { id, entryKind, reviewStatus } = transaction;
-	const needsReview = reviewStatus === "needs_review";
-	if (!needsReview && (!differentiateWithoutColor || entryKind !== "normal"))
-		return null;
-	const Icon = needsReview ? Flag : CheckCircle2;
 	return (
 		<Badge
 			variant="secondary"
-			data-testid={`review-status-badge-${id}`}
-			className={cn(
-				"h-5 px-1.5 text-[11px] font-medium",
-				needsReview &&
-					"border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
-			)}
+			data-testid={`review-status-badge-${transactionId}`}
+			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
 		>
-			{differentiateWithoutColor && <Icon aria-hidden="true" />}
-			{REVIEW_STATUS_LABELS[reviewStatus]}
+			{differentiateWithoutColor && <Flag aria-hidden="true" />}
+			{REVIEW_STATUS_LABELS.needs_review}
 		</Badge>
 	);
 }
@@ -879,7 +866,9 @@ function TransactionRegisterInner({
 																		: "No Payee")}
 															</span>
 														)}
-														<ReviewStatusBadge transaction={tx} />
+														{tx.reviewStatus === "needs_review" && (
+															<NeedsReviewBadge transactionId={tx.id} />
+														)}
 														{tx.entryKind === "normal" &&
 															(tx.reviewStatus === "needs_review" ? (
 																<Button

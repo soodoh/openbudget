@@ -67,6 +67,32 @@ function account(
 	};
 }
 
+const marketTransaction: TransactionDto = {
+	id: "market",
+	accountId: "checking",
+	accountName: "Checking",
+	date: "2026-04-05",
+	amount: -4_567,
+	payeeId: null,
+	payeeName: "Market",
+	categoryId: null,
+	categoryName: null,
+	memo: null,
+	originalStatement: null,
+	cleared: false,
+	reconciled: false,
+	reviewStatus: "reviewed",
+	reviewerId: null,
+	reviewNote: null,
+	isHidden: false,
+	transferTransactionId: null,
+	scheduledTransactionId: null,
+	importId: null,
+	entryKind: "normal",
+	tags: [],
+	splits: [],
+};
+
 function TestAccountRegister() {
 	const { budgetId, accountId } = useParams({ strict: false });
 	const { transactionId } = useSearch({ strict: false });
@@ -352,34 +378,9 @@ it("lets a Viewer mask and restore positive, negative, and zero sidebar balances
 		.not.toBeInTheDocument();
 });
 
-it("lets a Viewer turn distinct review badges on and off in the Register", async () => {
-	const reviewed: TransactionDto = {
-		id: "market",
-		accountId: "checking",
-		accountName: "Checking",
-		date: "2026-04-05",
-		amount: -4_567,
-		payeeId: null,
-		payeeName: "Market",
-		categoryId: null,
-		categoryName: null,
-		memo: null,
-		originalStatement: null,
-		cleared: false,
-		reconciled: false,
-		reviewStatus: "reviewed",
-		reviewerId: null,
-		reviewNote: null,
-		isHidden: false,
-		transferTransactionId: null,
-		scheduledTransactionId: null,
-		importId: null,
-		entryKind: "normal",
-		tags: [],
-		splits: [],
-	};
+it("lets a Viewer add or remove a non-color cue on the Needs Review badge", async () => {
 	const needsReview: TransactionDto = {
-		...reviewed,
+		...marketTransaction,
 		id: "fuel",
 		payeeName: "Fuel",
 		reviewStatus: "needs_review",
@@ -392,7 +393,7 @@ it("lets a Viewer turn distinct review badges on and off in the Register", async
 				return Response.json([account("a", "Checking", 0)]);
 			case "/api/budgets/a/transactions":
 				return Response.json({
-					transactions: [reviewed, needsReview],
+					transactions: [marketTransaction, needsReview],
 					nextCursor: null,
 				});
 			case "/api/budgets/a/grid":
@@ -421,14 +422,10 @@ it("lets a Viewer turn distinct review badges on and off in the Register", async
 	await toggle.click();
 	await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
 	await expect.element(needsBadge).toHaveTextContent("Needs Review");
-	await expect.element(reviewedBadge).toHaveTextContent("Reviewed");
-	const needsIcon = needsBadge.element().querySelector("svg");
-	const reviewedIcon = reviewedBadge.element().querySelector("svg");
-	for (const icon of [needsIcon, reviewedIcon]) {
-		expect(icon?.getBoundingClientRect().width ?? 0).toBeGreaterThan(0);
-		expect(icon?.getAttribute("aria-hidden")).toBe("true");
-	}
-	expect(needsIcon?.innerHTML).not.toBe(reviewedIcon?.innerHTML);
+	await expect.element(reviewedBadge).not.toBeInTheDocument();
+	const icon = needsBadge.element().querySelector("svg");
+	expect(icon?.getBoundingClientRect().width ?? 0).toBeGreaterThan(0);
+	expect(icon?.getAttribute("aria-hidden")).toBe("true");
 	await expect
 		.element(
 			page.getByRole("button", { name: "Mark transaction Fuel as reviewed" }),
@@ -443,28 +440,7 @@ it("lets a Viewer turn distinct review badges on and off in the Register", async
 
 it("locks an open Register editor and masks balances and split amounts without blocking account metadata edits", async () => {
 	const transaction: TransactionDto = {
-		id: "market",
-		accountId: "checking",
-		accountName: "Checking",
-		date: "2026-04-05",
-		amount: -4567,
-		payeeId: null,
-		payeeName: "Market",
-		categoryId: null,
-		categoryName: null,
-		memo: null,
-		originalStatement: null,
-		cleared: false,
-		reconciled: false,
-		reviewStatus: "reviewed",
-		reviewerId: null,
-		reviewNote: null,
-		isHidden: false,
-		transferTransactionId: null,
-		scheduledTransactionId: null,
-		importId: null,
-		entryKind: "normal",
-		tags: [],
+		...marketTransaction,
 		splits: [
 			{
 				id: "line",

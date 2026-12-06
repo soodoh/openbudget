@@ -45,6 +45,25 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 		money_available: "Money Available",
 	};
 
+export type CategoryPlanStatus =
+	| "none"
+	| "funded"
+	| "underfunded"
+	| "overspent"
+	| "upcoming_shortfall";
+
+export const AVAILABLE_STATUS_LABELS: Record<
+	Exclude<CategoryPlanStatus, "none"> | "credit_overspending" | "snoozed",
+	string
+> = {
+	funded: "funded",
+	underfunded: "underfunded",
+	upcoming_shortfall: "upcoming shortfall",
+	overspent: "overspent",
+	credit_overspending: "credit overspending",
+	snoozed: "snoozed",
+};
+
 export const BUDGET_MODES = ["zero_based", "forecast"] as const;
 export type BudgetMode = (typeof BUDGET_MODES)[number];
 export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {

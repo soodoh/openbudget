@@ -25,7 +25,8 @@ type Session = { user: { email: string } };
 
 const month = "2026-11";
 const hideAmountsPath = "/api/settings/hide-amounts";
-const differentiatePath = "/api/settings/differentiate-without-color";
+const differentiateWithoutColorPath =
+	"/api/settings/differentiate-without-color";
 
 // Exercise the built server against a disposable database, never the user's data.
 const directory = await mkdtemp(join(tmpdir(), "openbudget-smoke-"));
@@ -537,7 +538,7 @@ async function checkStandardBudget(
 		);
 	}
 	const hideAmountsLabel = "Hide Amounts";
-	const differentiateLabel = "Differentiate Without Color";
+	const differentiateWithoutColorLabel = "Differentiate Without Color";
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: "true" }, 400);
 	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
 	assert.deepEqual(
@@ -562,18 +563,44 @@ async function checkStandardBudget(
 		assert.equal(await viewer.text(csvPath), body);
 	}
 	await viewer(
-		differentiatePath,
+		differentiateWithoutColorPath,
 		"PUT",
 		{ differentiateWithoutColor: "true" },
 		400,
 	);
-	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, false);
-	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: true });
-	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, true);
-	await checkPreferenceOnReload(owner, budget.id, differentiateLabel, false);
-	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: false });
-	await checkPreferenceOnReload(viewer, budget.id, differentiateLabel, false);
-	await viewer(differentiatePath, "PUT", { differentiateWithoutColor: true });
+	await checkPreferenceOnReload(
+		viewer,
+		budget.id,
+		differentiateWithoutColorLabel,
+		false,
+	);
+	await viewer(differentiateWithoutColorPath, "PUT", {
+		differentiateWithoutColor: true,
+	});
+	await checkPreferenceOnReload(
+		viewer,
+		budget.id,
+		differentiateWithoutColorLabel,
+		true,
+	);
+	await checkPreferenceOnReload(
+		owner,
+		budget.id,
+		differentiateWithoutColorLabel,
+		false,
+	);
+	await viewer(differentiateWithoutColorPath, "PUT", {
+		differentiateWithoutColor: false,
+	});
+	await checkPreferenceOnReload(
+		viewer,
+		budget.id,
+		differentiateWithoutColorLabel,
+		false,
+	);
+	await viewer(differentiateWithoutColorPath, "PUT", {
+		differentiateWithoutColor: true,
+	});
 
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
@@ -603,8 +630,18 @@ async function checkStandardBudget(
 	);
 	assert.notEqual(fresh.id, budget.id);
 	await checkPreferenceOnReload(owner, fresh.id, hideAmountsLabel, true);
-	await checkPreferenceOnReload(viewer, fresh.id, differentiateLabel, true);
-	await checkPreferenceOnReload(owner, fresh.id, differentiateLabel, false);
+	await checkPreferenceOnReload(
+		viewer,
+		fresh.id,
+		differentiateWithoutColorLabel,
+		true,
+	);
+	await checkPreferenceOnReload(
+		owner,
+		fresh.id,
+		differentiateWithoutColorLabel,
+		false,
+	);
 	const budgets = await owner<BudgetSummary[]>("/api/budgets");
 	assert.ok(
 		budgets.some(({ id }) => id === budget.id),
@@ -721,7 +758,7 @@ try {
 	await owner("/api/budgets", "GET", undefined, 401);
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true }, 401);
 	await owner(
-		differentiatePath,
+		differentiateWithoutColorPath,
 		"PUT",
 		{ differentiateWithoutColor: true },
 		401,
