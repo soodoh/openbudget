@@ -55,18 +55,36 @@ export class UserSettingsService {
 		});
 	}
 
-	getHideAmounts(userId: string): boolean {
+	getDisplayPreferences(userId: string) {
 		return (
 			this.db
-				.select({ hideAmounts: user.hideAmounts })
+				.select({
+					hideAmounts: user.hideAmounts,
+					differentiateWithoutColor: user.differentiateWithoutColor,
+				})
 				.from(user)
 				.where(eq(user.id, userId))
-				.get()?.hideAmounts ?? false
+				.get() ?? { hideAmounts: false, differentiateWithoutColor: false }
 		);
+	}
+
+	getHideAmounts(userId: string): boolean {
+		return this.getDisplayPreferences(userId).hideAmounts;
 	}
 
 	setHideAmounts(userId: string, hideAmounts: boolean): void {
 		this.db.update(user).set({ hideAmounts }).where(eq(user.id, userId)).run();
+	}
+
+	setDifferentiateWithoutColor(
+		userId: string,
+		differentiateWithoutColor: boolean,
+	): void {
+		this.db
+			.update(user)
+			.set({ differentiateWithoutColor })
+			.where(eq(user.id, userId))
+			.run();
 	}
 
 	getTheme(userId: string): Theme {

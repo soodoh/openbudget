@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { formatCurrency } from "./currency";
+import { saveDisplayPreference } from "./save-display-preference";
 
 export const AMOUNT_MASK = "••••••";
 
@@ -46,13 +47,7 @@ export function useHideAmountsPreference(initialHideAmounts: boolean) {
 		setSaving(true);
 		setSaveFailed(false);
 		try {
-			const response = await fetch("/api/settings/hide-amounts", {
-				method: "PUT",
-				keepalive: true,
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ hideAmounts: next }),
-			});
-			if (!response.ok) throw new Error("Unable to save Hide Amounts");
+			await saveDisplayPreference("hideAmounts", next);
 			setHideAmounts(next);
 		} catch {
 			setSaveFailed(true);

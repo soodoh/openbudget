@@ -15,8 +15,8 @@ import {
 	X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { TagLabel } from "@/components/tags/tag-label";
 import { TagPicker } from "@/components/tags/tag-picker";
-import { getTagColorStyle } from "@/components/tags/tag-styles";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -62,7 +62,6 @@ import type {
 } from "@/lib/contracts/ledger";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
-import { cn } from "@/lib/utils";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditMemosDialog } from "./edit-memos-dialog";
 import { MoveTransactionsDialog } from "./move-transactions-dialog";
@@ -601,26 +600,20 @@ export function RegisterToolbar({
 							Add Tag
 						</DropdownMenuTrigger>
 						<DropdownMenuContent className="max-h-72 w-48">
-							{activeTags.map((tag) => {
-								const style = getTagColorStyle(tag.color);
-								return (
-									<DropdownMenuItem
-										key={tag.id}
-										onClick={() =>
-											runBulk({
-												transactionIds: selectedIds,
-												action: "add_tags",
-												tagIds: [tag.id],
-											})
-										}
-									>
-										<span
-											className={cn("size-2.5 rounded-full", style.dotClass)}
-										/>
-										{tag.name}
-									</DropdownMenuItem>
-								);
-							})}
+							{activeTags.map((tag) => (
+								<DropdownMenuItem
+									key={tag.id}
+									onClick={() =>
+										runBulk({
+											transactionIds: selectedIds,
+											action: "add_tags",
+											tagIds: [tag.id],
+										})
+									}
+								>
+									<TagLabel tag={tag} dotSize="size-2.5" />
+								</DropdownMenuItem>
+							))}
 						</DropdownMenuContent>
 					</DropdownMenu>
 
@@ -639,26 +632,20 @@ export function RegisterToolbar({
 							Remove Tag
 						</DropdownMenuTrigger>
 						<DropdownMenuContent className="max-h-72 w-48">
-							{removableTags.map((tag) => {
-								const style = getTagColorStyle(tag.color);
-								return (
-									<DropdownMenuItem
-										key={tag.id}
-										onClick={() =>
-											runBulk({
-												transactionIds: selectedIds,
-												action: "remove_tags",
-												tagIds: [tag.id],
-											})
-										}
-									>
-										<span
-											className={cn("size-2.5 rounded-full", style.dotClass)}
-										/>
-										{tag.name}
-									</DropdownMenuItem>
-								);
-							})}
+							{removableTags.map((tag) => (
+								<DropdownMenuItem
+									key={tag.id}
+									onClick={() =>
+										runBulk({
+											transactionIds: selectedIds,
+											action: "remove_tags",
+											tagIds: [tag.id],
+										})
+									}
+								>
+									<TagLabel tag={tag} dotSize="size-2.5" />
+								</DropdownMenuItem>
+							))}
 						</DropdownMenuContent>
 					</DropdownMenu>
 

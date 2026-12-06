@@ -1,10 +1,20 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CreditCard, GripVertical } from "lucide-react";
+import {
+	CircleAlert,
+	CircleCheck,
+	Clock,
+	CreditCard,
+	GripVertical,
+	Pause,
+	TriangleAlert,
+} from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import type { GridCategory } from "@/lib/contracts/budget";
+import { AVAILABLE_STATUS_LABELS } from "@/lib/contracts/common";
 import { formatMinorForInput } from "@/lib/currency";
+import { useDifferentiateWithoutColor } from "@/lib/differentiate-without-color";
 import {
 	useAmountEditsLocked,
 	useFormatAmount,
@@ -28,6 +38,21 @@ interface CategoryRowProps {
 	onMove: (category: GridCategory) => void;
 	onError: (error: Error) => void;
 }
+
+const fundedTone =
+	"bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300";
+const warningTone =
+	"bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300";
+const availableCues = {
+	funded: { tone: fundedTone, Icon: CircleCheck },
+	underfunded: { tone: warningTone, Icon: CircleAlert },
+	upcoming_shortfall: { tone: warningTone, Icon: Clock },
+	overspent: {
+		tone: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
+		Icon: TriangleAlert,
+	},
+	credit_overspending: { tone: warningTone, Icon: CreditCard },
+};
 
 function CategoryProgress({
 	category,
@@ -103,6 +128,7 @@ export function CategoryRow({
 	const [invalidAmount, setInvalidAmount] = useState(false);
 	const formatAmount = useFormatAmount();
 	const amountLocked = useAmountEditsLocked(readOnly);
+	const differentiateWithoutColor = useDifferentiateWithoutColor();
 	if (amountLocked && assignmentDraft !== null) {
 		setAssignmentDraft(null);
 		setInvalidAmount(false);
@@ -165,30 +191,31 @@ export function CategoryRow({
 		category.available < 0 &&
 		category.creditOverspent > 0 &&
 		category.cashOverspent === 0;
-	const underfunded =
-		category.plan.status === "underfunded" ||
-		category.plan.status === "upcoming_shortfall";
+	const { status, cardPayment, targetSnoozed } = category.plan;
 	const paymentUnderfunded =
-		category.plan.cardPayment !== undefined && underfunded;
-	const availableTone =
-		category.available < 0 && !creditOnly && !paymentUnderfunded
-			? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
-			: creditOnly || underfunded
-				? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300"
-				: category.available > 0 || category.plan.status === "funded"
-					? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"
-					: "bg-muted text-muted-foreground";
+		cardPayment !== undefined &&
+		(status === "underfunded" || status === "upcoming_shortfall");
 	const availableStatus = creditOnly
-		? "credit overspending"
+		? "credit_overspending"
 		: category.available < 0 && !paymentUnderfunded
 			? "overspent"
-			: underfunded
-				? category.plan.status === "upcoming_shortfall"
-					? "upcoming shortfall"
-					: "underfunded"
-				: category.plan.status === "funded"
-					? "funded"
-					: "";
+			: status === "none"
+				? null
+				: status;
+	const cue = availableStatus && availableCues[availableStatus];
+	const availableTone =
+		cue?.tone ??
+		(category.available > 0 ? fundedTone : "bg-muted text-muted-foreground");
+	const AvailableIcon =
+		cue && (differentiateWithoutColor || creditOnly) ? cue.Icon : null;
+	// A Target Snooze is independent of actual spending and scheduled outflows.
+	const showSnoozed = differentiateWithoutColor && targetSnoozed;
+	const statusText = [
+		availableStatus && AVAILABLE_STATUS_LABELS[availableStatus],
+		showSnoozed && AVAILABLE_STATUS_LABELS.snoozed,
+	]
+		.filter(Boolean)
+		.join(", ");
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: clicking unused row space is equivalent to the category button.
@@ -308,14 +335,18 @@ export function CategoryRow({
 			<button
 				type="button"
 				disabled={amountLocked || assignmentPending}
-				aria-label={`Move money for ${category.name}: ${formatAmount(category.available, currency)} available${availableStatus ? `, ${availableStatus}` : ""}`}
+				aria-label={`Move money for ${category.name}: ${formatAmount(category.available, currency)} available${statusText ? `, ${statusText}` : ""}`}
+				title={differentiateWithoutColor && statusText ? statusText : undefined}
 				className={cn(
 					"inline-flex cursor-pointer items-center gap-1 justify-self-end rounded-full px-2 py-0.5 text-sm font-medium whitespace-nowrap tabular-nums hover:brightness-95",
 					availableTone,
 				)}
 				onClick={() => onMove(category)}
 			>
-				{creditOnly && <CreditCard className="size-3.5" aria-hidden="true" />}
+				{AvailableIcon && (
+					<AvailableIcon className="size-3.5" aria-hidden="true" />
+				)}
+				{showSnoozed && <Pause className="size-3.5" aria-hidden="true" />}
 				{formatAmount(category.available, currency)}
 			</button>
 		</div>

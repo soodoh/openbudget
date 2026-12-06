@@ -10,6 +10,7 @@ import {
 	Circle,
 	Eye,
 	EyeOff,
+	Flag,
 	Lock,
 	MessageSquare,
 	Pencil,
@@ -53,6 +54,7 @@ import type {
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import { useDifferentiateWithoutColor } from "@/lib/differentiate-without-color";
 import {
 	AMOUNT_MASK,
 	useAmountEditsLocked,
@@ -104,6 +106,20 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}`}
 			{...props}
 		/>
+	);
+}
+
+function NeedsReviewBadge({ transactionId }: { transactionId: string }) {
+	const differentiateWithoutColor = useDifferentiateWithoutColor();
+	return (
+		<Badge
+			variant="secondary"
+			data-testid={`review-status-badge-${transactionId}`}
+			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+		>
+			{differentiateWithoutColor && <Flag aria-hidden="true" />}
+			{REVIEW_STATUS_LABELS.needs_review}
+		</Badge>
 	);
 }
 
@@ -851,13 +867,7 @@ function TransactionRegisterInner({
 															</span>
 														)}
 														{tx.reviewStatus === "needs_review" && (
-															<Badge
-																variant="secondary"
-																data-testid={`review-status-badge-${tx.id}`}
-																className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-															>
-																{REVIEW_STATUS_LABELS.needs_review}
-															</Badge>
+															<NeedsReviewBadge transactionId={tx.id} />
 														)}
 														{tx.entryKind === "normal" &&
 															(tx.reviewStatus === "needs_review" ? (

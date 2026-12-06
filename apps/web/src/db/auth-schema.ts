@@ -13,6 +13,11 @@ export const user = sqliteTable("user", {
 	hideAmounts: integer("hide_amounts", { mode: "boolean" })
 		.notNull()
 		.default(false),
+	differentiateWithoutColor: integer("differentiate_without_color", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(false),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),

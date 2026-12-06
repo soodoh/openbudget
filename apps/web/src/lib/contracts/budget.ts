@@ -1,6 +1,7 @@
 import type {
 	BudgetMode,
 	BudgetRole,
+	CategoryPlanStatus,
 	Day,
 	LegacyDatedTargetType,
 	Minor,
@@ -60,12 +61,7 @@ export interface CategoryPlan {
 	funded: Minor;
 	/** Funding need after applying Target Snooze; negative Available is tracked separately. */
 	needed: Minor;
-	status:
-		| "none"
-		| "funded"
-		| "underfunded"
-		| "overspent"
-		| "upcoming_shortfall";
+	status: CategoryPlanStatus;
 }
 
 export interface GridCategory {

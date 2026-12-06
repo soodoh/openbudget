@@ -16,7 +16,7 @@ export const getSession = createServerFn({ method: "GET" }).handler(
 		const { id, name, email, image } = session.user;
 		return {
 			user: { id, name, email, image: image ?? undefined },
-			hideAmounts: settingsService.getHideAmounts(id),
+			...settingsService.getDisplayPreferences(id),
 		};
 	},
 );

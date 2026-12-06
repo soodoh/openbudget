@@ -67,6 +67,32 @@ function account(
 	};
 }
 
+const marketTransaction: TransactionDto = {
+	id: "market",
+	accountId: "checking",
+	accountName: "Checking",
+	date: "2026-04-05",
+	amount: -4_567,
+	payeeId: null,
+	payeeName: "Market",
+	categoryId: null,
+	categoryName: null,
+	memo: null,
+	originalStatement: null,
+	cleared: false,
+	reconciled: false,
+	reviewStatus: "reviewed",
+	reviewerId: null,
+	reviewNote: null,
+	isHidden: false,
+	transferTransactionId: null,
+	scheduledTransactionId: null,
+	importId: null,
+	entryKind: "normal",
+	tags: [],
+	splits: [],
+};
+
 function TestAccountRegister() {
 	const { budgetId, accountId } = useParams({ strict: false });
 	const { transactionId } = useSearch({ strict: false });
@@ -136,7 +162,13 @@ function stubWorkspaceFetch(respond: (url: string) => Response) {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
-			if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
+			if (
+				[
+					"/api/settings/hide-amounts",
+					"/api/settings/differentiate-without-color",
+				].includes(url) &&
+				init?.method === "PUT"
+			)
 				return Response.json(JSON.parse(String(init.body)));
 			if (init?.method && init.method !== "GET")
 				throw new Error(`Unexpected write ${url}`);
@@ -346,30 +378,69 @@ it("lets a Viewer mask and restore positive, negative, and zero sidebar balances
 		.not.toBeInTheDocument();
 });
 
+it("lets a Viewer add or remove a non-color cue on the Needs Review badge", async () => {
+	const needsReview: TransactionDto = {
+		...marketTransaction,
+		id: "fuel",
+		payeeName: "Fuel",
+		reviewStatus: "needs_review",
+	};
+	stubWorkspaceFetch((url) => {
+		switch (url.split("?")[0]) {
+			case "/api/budgets":
+				return Response.json([{ ...budgets[0], role: "viewer" }]);
+			case "/api/budgets/a/accounts":
+				return Response.json([account("a", "Checking", 0)]);
+			case "/api/budgets/a/transactions":
+				return Response.json({
+					transactions: [marketTransaction, needsReview],
+					nextCursor: null,
+				});
+			case "/api/budgets/a/grid":
+				return Response.json({ currency: "USD", groups: [] });
+			case "/api/budgets/a/tags":
+			case "/api/budgets/a/payees":
+			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/scheduled-transactions":
+				return Response.json([]);
+			default:
+				throw new Error(`Unexpected request ${url}`);
+		}
+	});
+	await renderShell(1280, true);
+	await page.getByRole("link", { name: "Checking $0.00" }).click();
+	const needsBadge = page.getByTestId("review-status-badge-fuel");
+	const reviewedBadge = page.getByTestId("review-status-badge-market");
+	const toggle = page.getByRole("button", {
+		name: "Differentiate Without Color",
+	});
+	await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+	await expect.element(needsBadge).toHaveTextContent("Needs Review");
+	expect(needsBadge.element().querySelector("svg")).toBeNull();
+	await expect.element(reviewedBadge).not.toBeInTheDocument();
+
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+	await expect.element(needsBadge).toHaveTextContent("Needs Review");
+	await expect.element(reviewedBadge).not.toBeInTheDocument();
+	const icon = needsBadge.element().querySelector("svg");
+	expect(icon?.getBoundingClientRect().width ?? 0).toBeGreaterThan(0);
+	expect(icon?.getAttribute("aria-hidden")).toBe("true");
+	await expect
+		.element(
+			page.getByRole("button", { name: "Mark transaction Fuel as reviewed" }),
+		)
+		.toBeDisabled();
+
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+	expect(needsBadge.element().querySelector("svg")).toBeNull();
+	await expect.element(reviewedBadge).not.toBeInTheDocument();
+});
+
 it("locks an open Register editor and masks balances and split amounts without blocking account metadata edits", async () => {
 	const transaction: TransactionDto = {
-		id: "market",
-		accountId: "checking",
-		accountName: "Checking",
-		date: "2026-04-05",
-		amount: -4567,
-		payeeId: null,
-		payeeName: "Market",
-		categoryId: null,
-		categoryName: null,
-		memo: null,
-		originalStatement: null,
-		cleared: false,
-		reconciled: false,
-		reviewStatus: "reviewed",
-		reviewerId: null,
-		reviewNote: null,
-		isHidden: false,
-		transferTransactionId: null,
-		scheduledTransactionId: null,
-		importId: null,
-		entryKind: "normal",
-		tags: [],
+		...marketTransaction,
 		splits: [
 			{
 				id: "line",

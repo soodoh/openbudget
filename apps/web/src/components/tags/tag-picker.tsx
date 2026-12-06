@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { TagReference, TagSummary } from "@/lib/contracts/ledger";
 import { cn } from "@/lib/utils";
+import { TagLabel } from "./tag-label";
 import { TagPill } from "./tag-pill";
-import { getTagColorStyle } from "./tag-styles";
 
 interface TagPickerProps {
 	tags: readonly TagSummary[];
@@ -181,7 +181,6 @@ export function TagPicker({
 						<div className="max-h-48 space-y-0.5 overflow-y-auto">
 							{selectableTags.map((tag) => {
 								const isSelected = selectedSet.has(tag.id);
-								const style = getTagColorStyle(tag.color);
 								return (
 									<button
 										key={tag.id}
@@ -205,14 +204,7 @@ export function TagPicker({
 										>
 											{isSelected && <Check className="size-2.5" />}
 										</span>
-										<span
-											className={cn(
-												"size-2 shrink-0 rounded-full",
-												style.dotClass,
-											)}
-											aria-hidden="true"
-										/>
-										<span className="truncate">{tag.name}</span>
+										<TagLabel tag={tag} className="gap-2" />
 										{tag.isArchived && (
 											<span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
 												Archived

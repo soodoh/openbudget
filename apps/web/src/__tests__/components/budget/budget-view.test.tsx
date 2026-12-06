@@ -25,6 +25,7 @@ import {
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import type { BudgetMoveBatch } from "@/lib/contracts/recent-moves";
+import { DifferentiateWithoutColorProvider } from "@/lib/differentiate-without-color";
 import { resolveDatedTargetCycle } from "@/lib/planning/dated-target-cycle";
 import {
 	targetDefinitionFromInput,
@@ -94,7 +95,7 @@ async function renderBudget(
 	currency = "USD",
 	initialTarget: TargetSpec | null = null,
 	recentMoves: BudgetMoveBatch[] = [],
-	cards: GridCategory[] = [],
+	extraCategories: GridCategory[] = [],
 	targetsByMonth: Record<
 		string,
 		Omit<TargetsSummary, "referenceMonthlyIncome" | "incomeDelta">
@@ -134,7 +135,7 @@ async function renderBudget(
 			id: "essentials",
 			name: "Essentials",
 			isHidden: false,
-			categories: [groceries, rent, utilities, holiday, ...cards],
+			categories: [groceries, rent, utilities, holiday, ...extraCategories],
 		},
 		archive,
 	];
@@ -488,17 +489,25 @@ async function renderBudget(
 		throw new Error(`Unexpected test request: ${method} ${path}`);
 	});
 
-	async function mountBudget(
+	type BudgetOptions = {
+		readOnly?: boolean;
+		mode?: BudgetMode;
+		differentiateWithoutColor?: boolean;
+	};
+	async function mountBudget({
 		readOnly = false,
-		mode: BudgetMode = "zero_based",
-	) {
+		mode = "zero_based",
+		differentiateWithoutColor = false,
+	}: BudgetOptions = {}) {
 		const client = new QueryClient({
 			defaultOptions: { queries: { retry: false, gcTime: 0 } },
 		});
 		const screen = await render(
 			<QueryClientProvider client={client}>
 				<AmountsWorkspace>
-					<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+					<DifferentiateWithoutColorProvider value={differentiateWithoutColor}>
+						<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+					</DifferentiateWithoutColorProvider>
 				</AmountsWorkspace>
 			</QueryClientProvider>,
 		);
@@ -507,9 +516,9 @@ async function renderBudget(
 	}
 	let mounted = await mountBudget();
 	return Object.assign(server, {
-		async reload(readOnly = false, mode?: BudgetMode) {
+		async reload(options?: BudgetOptions) {
 			await mounted.screen.unmount();
-			mounted = await mountBudget(readOnly, mode);
+			mounted = await mountBudget(options);
 		},
 		async refreshFocusedViews(views: SavedFocusedView[]) {
 			savedViews = views;
@@ -519,6 +528,85 @@ async function renderBudget(
 		},
 	});
 }
+
+it("shows distinct Available pill shapes and accessible statuses without relying on color", async () => {
+	const target = toTargetSpec(
+		targetDefinitionFromInput({
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 12_000,
+		}),
+	);
+	const funded = fixtureCategory("funded", "Savings", { assigned: 12_000 });
+	funded.plan.target = target;
+	const underfunded = fixtureCategory("underfunded", "Phone", {
+		assigned: 2_000,
+	});
+	underfunded.plan.target = target;
+	const overspent = fixtureCategory("cash", "Cash spending", {
+		activity: -2_000,
+		cashOverspent: 2_000,
+	});
+	overspent.plan.target = target;
+	const server = await renderBudget(
+		"USD",
+		target,
+		[],
+		[funded, underfunded, overspent],
+	);
+	const pill = (name: string, status = "") =>
+		grid().getByRole("button", {
+			name: new RegExp(
+				`^Move money for ${name}:.*available${status ? `, ${status}` : ""}$`,
+			),
+		});
+	for (const name of ["Groceries", "Cash spending"]) {
+		await grid().getByRole("button", { name, exact: true }).click();
+		await button(`Snooze for ${formatMonth(month, false)}`).click();
+		await expect.element(button("Unsnooze")).toBeVisible();
+	}
+	const states = [
+		["Savings", "funded"],
+		["Phone", "underfunded"],
+		["Cash spending", "overspent"],
+		["Utilities", "upcoming shortfall"],
+	];
+	for (const [name, status] of [...states, ["Groceries", ""]]) {
+		await expect.element(pill(name, status)).toBeVisible();
+		expect(pill(name, status).element().querySelector("svg")).toBeNull();
+	}
+
+	await server.reload({ readOnly: true, differentiateWithoutColor: true });
+	const shapes = new Set<string>();
+	for (const [name, status] of [
+		...states.filter(([name]) => name !== "Cash spending"),
+		["Cash spending", "overspent, snoozed"],
+		["Groceries", "snoozed"],
+		["Rent", "credit overspending"],
+	]) {
+		await expect.element(pill(name, status)).toBeVisible();
+		const icon = pill(name, status).element().querySelector("svg");
+		if (!icon) throw new Error(`Missing icon for ${status}`);
+		expect(icon.getBoundingClientRect().width).toBeGreaterThan(0);
+		expect(icon.getAttribute("aria-hidden")).toBe("true");
+		shapes.add(icon.innerHTML);
+	}
+	expect(shapes.size).toBe(6);
+	const overlappingIcons = pill("Cash spending", "overspent, snoozed")
+		.element()
+		.querySelectorAll("svg");
+	expect(overlappingIcons).toHaveLength(2);
+	expect(overlappingIcons[1].innerHTML).toBe(
+		pill("Groceries", "snoozed").element().querySelector("svg")?.innerHTML,
+	);
+	expect(
+		getComputedStyle(pill("Phone", "underfunded").element()).backgroundColor,
+	).toBe(
+		getComputedStyle(pill("Utilities", "upcoming shortfall").element())
+			.backgroundColor,
+	);
+	await expect.element(pill("Savings", "funded")).toBeDisabled();
+});
 
 it("uses a neutral Ready to Assign label for a masked zero balance", async () => {
 	await renderBudget();
@@ -738,7 +826,7 @@ describe("BudgetView", () => {
 				snoozedSubtotal: 0,
 			},
 		});
-		await budget.reload(true);
+		await budget.reload({ readOnly: true });
 		await button("Inspector").click();
 		const drawer = page.getByRole("dialog", { name: "Inspector" });
 		const summary = drawer.getByRole("region", { name: "Targets Summary" });
@@ -1109,7 +1197,7 @@ describe("BudgetView", () => {
 
 	it("lets a Viewer preview Reduce Overfunding without applying it", async () => {
 		const server = await renderBudget();
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await button("Hide Amounts").click();
 		await autoAssign("Reduce Overfunding").click();
 		const preview = page.getByRole("dialog", { name: "Review Auto-Assign" });
@@ -1124,7 +1212,7 @@ describe("BudgetView", () => {
 		const server = await renderBudget();
 		server.months.get(month)?.set("groceries", 12000);
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await expect.element(editButton()).toBeDisabled();
 		await expect.element(editButton()).toHaveTextContent("$120.00");
 		await button("Hide Amounts").click();
@@ -1154,7 +1242,7 @@ describe("BudgetView", () => {
 
 	it("does not offer the Target editor to a Forecast Mode Editor", async () => {
 		const server = await renderBudget();
-		await server.reload(false, "forecast");
+		await server.reload({ mode: "forecast" });
 		await button("Groceries").click();
 		await expect
 			.element(inspector().getByRole("heading", { name: "Groceries" }))
@@ -1236,7 +1324,7 @@ describe("BudgetView", () => {
 		await expect
 			.element(inspector().getByLabelText("Monthly due day (optional)"))
 			.toHaveValue(null);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await groceries.click();
 		await expect
 			.element(inspector().getByText("Monthly · Have a Balance of"))
@@ -1303,7 +1391,7 @@ describe("BudgetView", () => {
 			.toBeVisible();
 
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await groceries.click();
 		const drawer = page.getByRole("dialog", { name: "Inspector" });
 		await expect
@@ -1431,7 +1519,7 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await select();
 		await expect
 			.element(preview.getByText(/occurrences.*this month/))
@@ -1497,7 +1585,7 @@ describe("BudgetView", () => {
 			.element(inspector().getByRole("status"))
 			.toMatchTextContent("$15.00 more needed");
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await selectCard();
 		const drawer = page.getByRole("dialog", { name: "Inspector" });
 		await expect
@@ -1658,7 +1746,7 @@ describe("BudgetView", () => {
 			.toBeVisible();
 
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await goToMarch();
 		await groceries.click();
 		const drawer = page.getByRole("dialog", { name: "Inspector" });
@@ -1714,7 +1802,7 @@ describe("BudgetView", () => {
 			}),
 		);
 		const server = await renderBudget("USD", legacy);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		const groceries = grid().getByRole("button", {
 			name: "Groceries",
 			exact: true,
@@ -1808,7 +1896,7 @@ describe("BudgetView", () => {
 			.not.toBeInTheDocument();
 
 		await page.viewport(390, 844);
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await groceries.click();
 		const drawer = page.getByRole("dialog", { name: "Inspector" });
 		await expect
@@ -1918,7 +2006,7 @@ describe("BudgetView", () => {
 
 	it("does not introduce the new Focused Views or Inspector scope in Forecast Mode", async () => {
 		const server = await renderBudget();
-		await server.reload(false, "forecast");
+		await server.reload({ mode: "forecast" });
 		const filters = page.getByRole("group", { name: "Budget views" });
 		await expect
 			.element(filters.getByRole("button", { name: "Snoozed" }))
@@ -2138,7 +2226,7 @@ describe("BudgetView", () => {
 			.element(editor.getByRole("button", { name: "Move Essentials only up" }))
 			.toBeDisabled();
 		await editor.getByRole("button", { name: "Close" }).click();
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		const pills = page.getByRole("group", { name: "Focused Views" });
 		await expect.element(pills).toMatchTextContent(/Essentials only\s*Housing/);
 		await focusedView("Essentials only").click();
@@ -2258,7 +2346,7 @@ describe("BudgetView", () => {
 
 	it("lets Viewers switch Focused Views and preview without unlocking planning writes", async () => {
 		const server = await renderBudget();
-		await server.reload(true);
+		await server.reload({ readOnly: true });
 		await focusedView("Money Available").click();
 		await expect.element(selectRow("Groceries")).toBeVisible();
 		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
