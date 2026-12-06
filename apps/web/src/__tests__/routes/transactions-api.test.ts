@@ -10,6 +10,7 @@ import type {
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -63,6 +64,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
 	});
@@ -864,6 +866,367 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				memo: "Reconciled deposit",
 			},
 		]);
+	});
+
+	it("duplicates both sides of a reconciled $75 transfer once, on January 11 in Los Angeles", async () => {
+		const api = await transactionApi("owner");
+		db.update(schema.budget)
+			.set({ timezone: "America/Los_Angeles" })
+			.where(eq(schema.budget.id, budgetId))
+			.run();
+		const accounts = new AccountService(db);
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		const date = "2026-03-10";
+		const response = await api.create({
+			accountId,
+			date,
+			amount: -7500,
+			transferAccountId: savings.id,
+			cleared: true,
+			memo: "To savings",
+		});
+		expect(response.status).toBe(201);
+		const { id: sourceId, transferTransactionId: destinationId } =
+			(await response.json()) as TransactionDto;
+		if (!destinationId) throw new Error("Expected a paired transfer");
+		expect(
+			(await api.patch(destinationId, { cleared: true, memo: "From checking" }))
+				.status,
+		).toBe(200);
+		accounts.reconcile(budgetId, { accountId, date, statementBalance: 2500 });
+		accounts.reconcile(budgetId, {
+			accountId: savings.id,
+			date,
+			statementBalance: 7500,
+		});
+		const originalSource = await api.get(sourceId);
+		const originalDestination = await api.get(destinationId);
+		expect(originalSource.reconciled).toBe(true);
+		expect(originalDestination.reconciled).toBe(true);
+		vi.setSystemTime(new Date("2027-01-12T02:00:00Z"));
+
+		const duplicated = await api.bulk({
+			action: "duplicate",
+			transactionIds: [sourceId, destinationId],
+		});
+		expect(duplicated.status).toBe(200);
+		const sourceCopies = (await api.list(accountId)).filter(
+			(row) => row.entryKind === "normal" && row.id !== sourceId,
+		);
+		const destinationCopies = (await api.list(savings.id)).filter(
+			(row) => row.id !== destinationId,
+		);
+		expect(sourceCopies).toHaveLength(1);
+		expect(destinationCopies).toHaveLength(1);
+		const [source] = sourceCopies;
+		const [destination] = destinationCopies;
+		const newActivity = {
+			date: "2027-01-11",
+			reviewStatus: "needs_review",
+			cleared: false,
+			reconciled: false,
+		};
+		expect(source).toMatchObject({
+			...newActivity,
+			amount: -7500,
+			memo: "To savings",
+			transferTransactionId: destination.id,
+		});
+		expect(destination).toMatchObject({
+			...newActivity,
+			amount: 7500,
+			memo: "From checking",
+			transferTransactionId: source.id,
+		});
+		expect(await api.get(sourceId)).toEqual(originalSource);
+		expect(await api.get(destinationId)).toEqual(originalDestination);
+	});
+
+	it.each([false, true])(
+		"copies an entire posted Scheduled Transaction split when selecting a counterpart (parent also selected: %s)",
+		async (includeParent) => {
+			const api = await transactionApi("editor");
+			const { draft, tracking, tagId } = splitTransferFixture();
+			const savings = new AccountService(db).create(budgetId, {
+				name: "Savings",
+				type: "savings",
+			});
+			const schedules = new ScheduledTransactionService(db);
+			const schedule = schedules.create(budgetId, {
+				...draft,
+				amount: -10500,
+				splits: [
+					...draft.splits,
+					{ amount: -500, transferAccountId: savings.id, memo: "Reserve" },
+				],
+				tagIds: [tagId],
+				nextDate: draft.date,
+				frequency: "once",
+			});
+			const { transactionId } = schedules.postOccurrence(
+				budgetId,
+				schedule.id,
+				schedule.nextDate,
+			);
+			const [trackingLeg] = await api.list(tracking.id);
+			const [savingsLeg] = await api.list(savings.id);
+			expect(
+				(
+					await api.patch(trackingLeg.id, {
+						memo: "Brokerage confirmation",
+						tagIds: [tagId],
+					})
+				).status,
+			).toBe(200);
+			const original = await api.get(transactionId);
+			const originalLeg = await api.get(trackingLeg.id);
+			expect(original.scheduledTransactionId).toBe(schedule.id);
+			expect(originalLeg.scheduledTransactionId).toBe(schedule.id);
+			vi.setSystemTime(new Date("2027-01-12T02:00:00Z"));
+
+			expect(
+				(
+					await api.bulk({
+						action: "duplicate",
+						transactionIds: includeParent
+							? [trackingLeg.id, transactionId]
+							: [trackingLeg.id],
+					})
+				).status,
+			).toBe(200);
+			const parents = (await api.list(accountId)).filter(
+				(row) => row.date === "2027-01-12",
+			);
+			const trackingCopies = (await api.list(tracking.id)).filter(
+				(row) => row.id !== trackingLeg.id,
+			);
+			const savingsCopies = (await api.list(savings.id)).filter(
+				(row) => row.id !== savingsLeg.id,
+			);
+			expect(parents).toHaveLength(1);
+			expect(trackingCopies).toHaveLength(1);
+			expect(savingsCopies).toHaveLength(1);
+			const [parent] = parents;
+			const [trackingCopy] = trackingCopies;
+			const [savingsCopy] = savingsCopies;
+			const fresh = {
+				date: "2027-01-12",
+				scheduledTransactionId: null,
+				reviewStatus: "needs_review",
+				reconciled: false,
+			};
+			expect(parent).toMatchObject({
+				...fresh,
+				amount: -10500,
+				transferTransactionId: null,
+				tags: original.tags,
+			});
+			expect(parent.splits).toHaveLength(3);
+			const newLegIds = new Map([
+				[trackingLeg.id, trackingCopy.id],
+				[savingsLeg.id, savingsCopy.id],
+			]);
+			for (const [index, line] of original.splits.entries()) {
+				const { id: oldId, transferTransactionId, ...details } = line;
+				const copy = parent.splits[index];
+				expect(copy.id).not.toBe(oldId);
+				expect(copy).toMatchObject({
+					...details,
+					transactionId: parent.id,
+					transferTransactionId: transferTransactionId
+						? newLegIds.get(transferTransactionId)
+						: null,
+				});
+			}
+			expect(trackingCopy).toMatchObject({
+				...fresh,
+				amount: 6000,
+				memo: "Brokerage confirmation",
+				tags: originalLeg.tags,
+			});
+			expect(savingsCopy).toMatchObject({ ...fresh, amount: 500 });
+			for (const leg of [trackingCopy, savingsCopy]) {
+				const line = parent.splits.find(
+					(line) => line.transferTransactionId === leg.id,
+				);
+				expect(line).toBeDefined();
+				expect(leg).toMatchObject({
+					transferTransactionId: parent.id,
+					splitTransferParent: {
+						id: parent.id,
+						splitId: line?.id,
+						date: parent.date,
+					},
+				});
+			}
+			expect(await api.get(transactionId)).toEqual(original);
+			expect(await api.get(trackingLeg.id)).toEqual(originalLeg);
+			expect(await api.get(savingsLeg.id)).toEqual(savingsLeg);
+		},
+	);
+
+	it.each([
+		{ mode: "zero_based", label: "Zero-Based Mode", status: 422 },
+		{ mode: "forecast", label: "Forecast Mode", status: 200 },
+	] as const)(
+		"honors the cross-boundary split category rule in $label",
+		async ({ mode, status }) => {
+			const api = await transactionApi();
+			db.update(schema.budget)
+				.set({ mode })
+				.where(eq(schema.budget.id, budgetId))
+				.run();
+			const { draft, tracking, categoryId } = splitTransferFixture();
+			const response = await api.create(draft);
+			expect(response.status).toBe(201);
+			const { id } = (await response.json()) as TransactionDto;
+			new CategoryService(db).deleteCategory(budgetId, categoryId);
+			const checkingBefore = await api.list(accountId);
+			const trackingBefore = await api.list(tracking.id);
+
+			expect(
+				(await api.bulk({ action: "duplicate", transactionIds: [id] })).status,
+			).toBe(status);
+			const checking = await api.list(accountId);
+			const brokerage = await api.list(tracking.id);
+			if (mode === "zero_based") {
+				expect(checking).toEqual(checkingBefore);
+				expect(brokerage).toEqual(trackingBefore);
+			} else {
+				const parents = checking.filter(
+					(row) => row.entryKind === "normal" && row.id !== id,
+				);
+				const counterparts = brokerage.filter(
+					(row) => row.id !== trackingBefore[0].id,
+				);
+				expect(parents).toHaveLength(1);
+				expect(counterparts).toHaveLength(1);
+				const [parent] = parents;
+				const [counterpart] = counterparts;
+				expect(parent.splits).toContainEqual(
+					expect.objectContaining({
+						categoryId: null,
+						amount: -6000,
+						transferTransactionId: counterpart.id,
+					}),
+				);
+				expect(counterpart).toMatchObject({
+					categoryId: null,
+					amount: 6000,
+					transferTransactionId: parent.id,
+				});
+			}
+		},
+	);
+
+	it("makes a visible Needs Review copy without import identity and denies Viewers", async () => {
+		const api = await transactionApi("editor");
+		const { categoryId, payeeId, tagId } = splitTransferFixture();
+		const response = await api.create({
+			accountId,
+			date: "2026-03-10",
+			amount: -1299,
+			categoryId,
+			payeeId,
+			tagIds: [tagId],
+			memo: "Groceries",
+			originalStatement: "BANK PURCHASE",
+			isHidden: true,
+			reviewStatus: "needs_review",
+			reviewerId: userId,
+			reviewNote: "Old review note",
+		});
+		expect(response.status).toBe(201);
+		const { id } = (await response.json()) as TransactionDto;
+		db.update(schema.transaction)
+			.set({ importId: "bank-reference" })
+			.where(eq(schema.transaction.id, id))
+			.run();
+		const original = await api.get(id);
+		expect(original.importId).toBe("bank-reference");
+		const before = await api.list(accountId);
+		const duplicate = { action: "duplicate", transactionIds: [id] };
+
+		api.setRole("viewer");
+		expect((await api.bulk(duplicate)).status).toBe(403);
+		expect(await api.list(accountId)).toEqual(before);
+
+		api.setRole("editor");
+		expect((await api.bulk(duplicate)).status).toBe(200);
+		const copies = (await api.list(accountId)).filter(
+			(row) => row.entryKind === "normal" && row.id !== id,
+		);
+		expect(copies).toMatchObject([
+			{
+				amount: -1299,
+				categoryId,
+				payeeId,
+				tags: [expect.objectContaining({ id: tagId })],
+				memo: "Groceries",
+				originalStatement: null,
+				importId: null,
+				isHidden: false,
+				reviewStatus: "needs_review",
+				reviewerId: null,
+				reviewNote: null,
+			},
+		]);
+		expect(await api.get(id)).toEqual(original);
+	});
+
+	it("rejects a whole duplicate batch containing a missing, foreign, protected, or closed-account row", async () => {
+		const api = await transactionApi();
+		const accounts = new AccountService(db);
+		const service = new TransactionService(db);
+		const draft = { date: "2026-03-10", amount: -1000, accountId };
+		const ordinary = service.create(budgetId, draft);
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		const transfer = service.create(budgetId, {
+			...draft,
+			transferAccountId: savings.id,
+		});
+		accounts.update(budgetId, savings.id, { closed: true });
+		const foreignBudget = new BudgetService(db).create(userId, {
+			name: "Separate Budget",
+			mode: "zero_based",
+		});
+		const foreignAccount = accounts.create(foreignBudget.id, {
+			name: "Checking",
+			type: "checking",
+		});
+		const foreign = service.create(foreignBudget.id, {
+			...draft,
+			accountId: foreignAccount.id,
+		});
+		const before = await api.list(accountId);
+		const [otherSide] = await api.list(savings.id);
+		const opening = before.find((row) => row.entryKind === "opening");
+		if (!opening) throw new Error("Expected an opening balance");
+
+		for (const [invalidId, status] of [
+			["missing-transaction", 404],
+			[foreign.id, 404],
+			[opening.id, 422],
+			[transfer.id, 409],
+		] as const) {
+			expect(
+				(
+					await api.bulk({
+						action: "duplicate",
+						transactionIds: [ordinary.id, invalidId],
+					})
+				).status,
+			).toBe(status);
+			expect(await api.list(accountId)).toEqual(before);
+			expect(await api.list(savings.id)).toEqual([otherSide]);
+		}
+		expect(await api.get(foreign.id, foreignBudget.id)).toEqual(foreign);
 	});
 
 	it("lets Owners and Editors set and clear only selected row memos, including on a reconciled split transfer counterpart", async () => {

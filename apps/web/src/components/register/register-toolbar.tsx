@@ -3,6 +3,7 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
+	Copy,
 	Eye,
 	EyeOff,
 	Folder,
@@ -39,7 +40,10 @@ import {
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
+	canDuplicateEntryKind,
 	type Day,
+	DUPLICATE_ENTRY_KIND_FORBIDDEN,
+	MAX_BULK_TRANSACTION_IDS,
 	REVIEW_STATUS_LABELS,
 	TAG_FILTER_MODE_LABELS,
 	TAG_FILTER_MODES,
@@ -120,11 +124,19 @@ export function RegisterToolbar({
 		TransactionDto[] | null
 	>(null);
 	const [memoSelection, setMemoSelection] = useState<string[] | null>(null);
-	const deleteLocked = useAmountEditsLocked(readOnly);
+	const amountEditsLocked = useAmountEditsLocked(readOnly);
 	const bulkAction = useBulkTransactionAction(budgetId);
 	const selectedIds = selectedTransactions.map((t) => t.id);
+	const duplicateUnavailableReason =
+		selectedIds.length > MAX_BULK_TRANSACTION_IDS
+			? `Select at most ${MAX_BULK_TRANSACTION_IDS} transactions to duplicate.`
+			: selectedTransactions.some((tx) => !canDuplicateEntryKind(tx.entryKind))
+				? DUPLICATE_ENTRY_KIND_FORBIDDEN
+				: null;
+	const duplicateLocked =
+		amountEditsLocked || duplicateUnavailableReason !== null;
 
-	if (deleteLocked && deleteSelection) setDeleteSelection(null);
+	if (amountEditsLocked && deleteSelection) setDeleteSelection(null);
 	if (memoSelection) {
 		const current = new Set(selectedIds);
 		if (
@@ -182,7 +194,12 @@ export function RegisterToolbar({
 	}
 
 	function runBulk(input: BulkTransactionInput) {
-		if (readOnly || (deleteLocked && input.action === "delete")) return;
+		if (
+			readOnly ||
+			(amountEditsLocked && input.action === "delete") ||
+			(duplicateLocked && input.action === "duplicate")
+		)
+			return;
 		setBulkError(null);
 		bulkAction.mutate(input, {
 			onSuccess: () => {
@@ -623,8 +640,26 @@ export function RegisterToolbar({
 					<Button
 						type="button"
 						size="sm"
+						variant="outline"
+						disabled={duplicateLocked || bulkAction.isPending}
+						onClick={() =>
+							runBulk({ action: "duplicate", transactionIds: selectedIds })
+						}
+					>
+						<Copy className="size-3.5" />
+						Duplicate
+					</Button>
+					{duplicateUnavailableReason && (
+						<span className="text-xs text-muted-foreground">
+							{duplicateUnavailableReason}
+						</span>
+					)}
+
+					<Button
+						type="button"
+						size="sm"
 						variant="destructive"
-						disabled={deleteLocked || bulkAction.isPending}
+						disabled={amountEditsLocked || bulkAction.isPending}
 						onClick={() => setDeleteSelection(selectedTransactions)}
 					>
 						<Trash2 className="size-3.5" />
@@ -654,7 +689,7 @@ export function RegisterToolbar({
 					}
 				/>
 			)}
-			{!deleteLocked && deleteSelection && (
+			{!amountEditsLocked && deleteSelection && (
 				<DeleteTransactionsDialog
 					budgetId={budgetId}
 					currency={currency}

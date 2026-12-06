@@ -26,14 +26,18 @@ import {
 } from "@/db/schema";
 import {
 	type BudgetRole,
+	canDuplicateEntryKind,
+	DUPLICATE_ENTRY_KIND_FORBIDDEN,
 	isValidDay,
 	isValidMinor,
+	MAX_BULK_TRANSACTION_IDS,
 	type Minor,
 	REVIEW_STATUSES,
 	TAG_FILTER_MODES,
 } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
 import {
 	type DbExecutor,
@@ -41,6 +45,7 @@ import {
 	ledgerInput,
 	normalizeOptionalText,
 	PayeeService,
+	requireBudget,
 	requireCategories,
 	requireWriteRole,
 	ServiceError,
@@ -110,7 +115,6 @@ const filterInput = z
 		limit: z.number().int().positive(),
 	})
 	.partial();
-const MAX_BULK_TRANSACTION_IDS = 400;
 const selection = z.object({
 	transactionIds: z.array(id).min(1).max(MAX_BULK_TRANSACTION_IDS),
 });
@@ -130,6 +134,7 @@ const deleteInput = z.object({
 });
 const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({ action: z.literal("delete"), ...deleteInput.shape }),
+	selection.extend({ action: z.literal("duplicate") }),
 	selection.extend({ action: z.literal("set_cleared"), cleared: z.boolean() }),
 	selection.extend({
 		action: z.literal("set_review_status"),
@@ -200,6 +205,24 @@ function requireReciprocalCounterpart(entry: Entry, other?: Entry) {
 		throw new ServiceError(409, "Invalid reciprocal transfer link");
 	}
 	return other;
+}
+
+function requireSplitCounterpart(
+	rows: ReadonlyMap<string, Entry>,
+	parentId: string,
+	counterpartId: string,
+) {
+	const parent = rows.get(parentId);
+	const leg = rows.get(counterpartId);
+	if (
+		!parent ||
+		!leg ||
+		counterpartId === parentId ||
+		leg.transferTransactionId !== parentId
+	) {
+		throw new ServiceError(409, "Invalid reciprocal split transfer link");
+	}
+	return { parent, leg };
 }
 
 function requireSelectedEntries(
@@ -331,11 +354,7 @@ function deleteEntries(
 			byId.set(row.id, row);
 	}
 	for (const [counterpartId, parentId] of splitTransferParentByCounterpart) {
-		if (
-			!byId.has(parentId) ||
-			byId.get(counterpartId)?.transferTransactionId !== parentId
-		)
-			throw new ServiceError(409, "Invalid reciprocal split transfer link");
+		requireSplitCounterpart(byId, parentId, counterpartId);
 	}
 	requireOpenAccounts(
 		db,
@@ -464,6 +483,124 @@ function splitsByEntry(db: DbExecutor, ids: string[]) {
 		else splitMap.set(split.transactionId, [split]);
 	}
 	return splitMap;
+}
+
+function duplicateEntries(
+	db: DbExecutor,
+	budgetId: string,
+	{
+		affected,
+		counterparts,
+		splitTransferParentByCounterpart,
+	}: ReturnType<typeof loadAffectedEntries>,
+) {
+	const byId = new Map(affected.map((row) => [row.id, row]));
+	function includeLinkedRows(linkedIds: Iterable<string>) {
+		const missing = [...new Set(linkedIds)].filter((id) => !byId.has(id));
+		if (missing.length > 0) {
+			for (const row of requireSelectedEntries(db, budgetId, missing))
+				byId.set(row.id, row);
+		}
+	}
+
+	// A split counterpart belongs to the entire parent split, including its siblings.
+	includeLinkedRows(splitTransferParentByCounterpart.values());
+	const splits = splitRows(db, [...byId.keys()]);
+	includeLinkedRows(splits.flatMap((line) => line.transferTransactionId ?? []));
+	const rows = [...byId.values()];
+	const accounts = requireOpenAccounts(
+		db,
+		budgetId,
+		rows.map((row) => row.accountId),
+	);
+	if (rows.some((row) => !canDuplicateEntryKind(row.entryKind))) {
+		throw new ServiceError(422, DUPLICATE_ENTRY_KIND_FORBIDDEN);
+	}
+
+	// A historical category may have been deleted since the transfer posted.
+	for (const row of rows) {
+		const other = counterparts.get(row.id);
+		if (
+			other &&
+			transferCategoryAccountId(
+				accounts[row.accountId],
+				accounts[other.accountId],
+			) === row.accountId
+		) {
+			requireCrossBoundaryCategory(db, budgetId, row.categoryId);
+		}
+	}
+	for (const line of splits) {
+		if (!line.transferTransactionId) continue;
+		const { parent, leg } = requireSplitCounterpart(
+			byId,
+			line.transactionId,
+			line.transferTransactionId,
+		);
+		if (
+			transferCategoryAccountId(
+				accounts[parent.accountId],
+				accounts[leg.accountId],
+			) !== undefined
+		) {
+			requireCrossBoundaryCategory(db, budgetId, line.categoryId);
+		}
+	}
+
+	const now = new Date();
+	const date = getTodayInTimezone(requireBudget(db, budgetId).timezone, now);
+	const newIds = new Map(rows.map(({ id }) => [id, generateId()]));
+	function copyId(id: string) {
+		const fresh = newIds.get(id);
+		if (!fresh) throw new ServiceError(409, "Invalid transfer link");
+		return fresh;
+	}
+	const tagsByEntry = loadTagsByOwnerId(db, "transaction", [...byId.keys()]);
+	// A copy is new, visible activity, without clearing, review, or posting history.
+	for (const row of rows) {
+		const id = copyId(row.id);
+		writeEntry(db, {
+			id,
+			accountId: row.accountId,
+			date,
+			amount: row.amount,
+			payeeId: row.payeeId,
+			categoryId: row.categoryId,
+			memo: row.memo,
+			transferTransactionId: row.transferTransactionId
+				? copyId(row.transferTransactionId)
+				: null,
+			reviewStatus: "needs_review",
+		});
+		const tags = tagsByEntry.get(row.id);
+		if (tags?.length) {
+			db.insert(transactionTag)
+				.values(tags.map((tag) => ({ transactionId: id, tagId: tag.id })))
+				.run();
+		}
+	}
+	// Split lines are displayed by creation time then ID. Allocate IDs in order
+	// so copies retain line positions even though they share a creation time.
+	const splitIds = splits.map(() => generateId()).sort();
+	for (const [index, line] of splits.entries()) {
+		const id = splitIds[index];
+		db.insert(transactionSplit)
+			.values({
+				id,
+				transactionId: copyId(line.transactionId),
+				categoryId: line.categoryId,
+				payeeId: line.payeeId,
+				transferTransactionId: line.transferTransactionId
+					? copyId(line.transferTransactionId)
+					: null,
+				amount: line.amount,
+				memo: line.memo,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+		insertSplitTags(db, [{ id, tagIds: line.tags.map((tag) => tag.id) }]);
+	}
 }
 
 function toDtos(
@@ -1275,6 +1412,10 @@ export class TransactionService {
 				return result;
 			}
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
+			if (input.action === "duplicate") {
+				duplicateEntries(db, budgetId, affectedEntries);
+				return result;
+			}
 			const { rows, affected } = affectedEntries;
 			if (
 				input.action === "set_category" &&

@@ -233,7 +233,8 @@ const mockGridData: GridData = {
 	],
 };
 
-vi.mock("@/lib/hooks/use-accounts", () => ({
+vi.mock("@/lib/hooks/use-accounts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/hooks/use-accounts")>()),
 	useAccounts: () => useAccountsMock(),
 	useUpdateAccount: () => ({ mutate: updateAccountMutate, isPending: false }),
 	useReconcilePreview: () => ({ data: undefined, isLoading: false }),
@@ -273,6 +274,8 @@ vi.mock("@/lib/hooks/use-imports", () => ({
 	useCommitImport: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+const bulkActionFixture = vi.hoisted(() => ({ useRealHook: false }));
+
 vi.mock("@/lib/hooks/use-transactions", async (importOriginal) => {
 	const actual =
 		await importOriginal<typeof import("@/lib/hooks/use-transactions")>();
@@ -281,7 +284,12 @@ vi.mock("@/lib/hooks/use-transactions", async (importOriginal) => {
 		useCreateTransaction: () => ({ mutate: vi.fn(), isPending: false }),
 		useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
 		useDeleteTransaction: () => ({ mutate: deleteMutate, isPending: false }),
-		useBulkTransactionAction: () => ({ mutate: bulkMutate, isPending: false }),
+		useBulkTransactionAction: (budgetId: string) => {
+			const useAction = bulkActionFixture.useRealHook
+				? actual.useBulkTransactionAction
+				: () => ({ mutate: bulkMutate, isPending: false });
+			return useAction(budgetId);
+		},
 	};
 });
 
@@ -344,6 +352,7 @@ const zeroBasedBudget: BudgetSummary = {
 };
 
 beforeEach(() => {
+	bulkActionFixture.useRealHook = false;
 	bulkMutate.mockReset();
 	deleteMutate.mockReset();
 	updateMutate.mockReset();
@@ -532,6 +541,94 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			}
 		},
 	);
+
+	it("shows the copies and clears the selection when duplication refreshes the Register", async () => {
+		bulkActionFixture.useRealHook = true;
+		let listedRows = mockTransactions;
+		ledgerRequestMock.mockImplementation(async (_url, method) => {
+			if (method === "POST") {
+				// The newer page no longer includes one of the selected originals.
+				listedRows = [
+					...mockTransactions.slice(0, 2).map((row) => ({
+						...row,
+						id: `copy-${row.id}`,
+						date: "2026-03-06",
+						cleared: false,
+						reconciled: false,
+						reviewStatus: "needs_review" as const,
+					})),
+					mockTransactions[1],
+				];
+				return { ok: true, count: 2 };
+			}
+			return {
+				transactions: listedRows,
+				nextCursor: null,
+				hiddenCount: 0,
+			} satisfies TransactionListResponse;
+		});
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		const duplicate = page.getByRole("button", {
+			name: "Duplicate",
+			exact: true,
+		});
+		await expect.element(duplicate).not.toBeInTheDocument();
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page.getByLabelText("Select transaction Electric Co").click();
+		await duplicate.click();
+		const needsReviewBadge = (id: string) =>
+			page.getByTestId(`review-status-badge-${id}`);
+		await expect
+			.element(needsReviewBadge("copy-tx-reconciled"))
+			.toHaveTextContent("Needs Review");
+		await expect
+			.element(needsReviewBadge("copy-tx-open"))
+			.toHaveTextContent("Needs Review");
+		await expect
+			.element(needsReviewBadge("tx-reconciled"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId("bulk-action-bar"))
+			.not.toBeInTheDocument();
+		const posts = ledgerRequestMock.mock.calls.filter(
+			([, method]) => method === "POST",
+		);
+		expect(posts).toEqual([
+			[
+				"/api/budgets/budget-1/transactions/bulk",
+				"POST",
+				{ action: "duplicate", transactionIds: ["tx-reconciled", "tx-open"] },
+			],
+		]);
+	});
+
+	it("explains why an oversized selection cannot be duplicated", async () => {
+		ledgerRequestMock.mockResolvedValue({
+			transactions: Array.from({ length: 401 }, (_, index) => ({
+				...mockTransactions[1],
+				id: String(index),
+			})),
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		await page.getByLabelText("Select all visible transactions").click();
+		await expect
+			.element(page.getByRole("button", { name: "Duplicate", exact: true }))
+			.toBeDisabled();
+		await expect
+			.element(page.getByText("Select at most 400 transactions to duplicate."))
+			.toBeVisible();
+		expect(bulkMutate).not.toHaveBeenCalled();
+	});
 
 	it("can cancel, set, or explicitly clear memos for the selected Register rows", async () => {
 		bulkMutate.mockImplementation((_input, opts) => opts.onSuccess());
@@ -875,6 +972,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeDisabled();
 		await expect
 			.element(page.getByRole("button", { name: "Edit Memo" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Duplicate", exact: true }))
 			.not.toBeInTheDocument();
 		await expect
 			.element(page.getByLabelText("Edit transaction Coffee Shop"))
