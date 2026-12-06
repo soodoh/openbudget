@@ -55,3 +55,10 @@ bun run test --project browser --browser.headless=false
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
+
+## Behavior coverage
+
+- **Worked examples:** For each case that includes a preview and an apply step,
+  assert both the preview and the observable result after applying.
+- **Shared selections:** When a refresh can remove the active selection, test
+  that transition and assert what the user sees afterward.
