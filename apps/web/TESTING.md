@@ -44,6 +44,11 @@ bun run test --project browser --browser.headless=false
   `toMatchTextContent` for substring matching (`toHaveTextContent` matches exactly).
 - **Production smoke check:** `bun run test:smoke` builds the application and
   checks SSR and APIs against a disposable database. It is separate from Vitest.
+  Use this seam for behavior that depends on real sessions, persisted user
+  settings after reload, or authenticated SSR. Sign in and assert through HTTP;
+  use two independent sessions for member-isolation cases. Route tests that
+  invoke handlers with mocked auth can cover handler behavior, but do not verify
+  session wiring or what a reload renders.
 - **Playwright E2E:** `playwright.config.ts` and `test:e2e` scripts are reserved
   for full-application tests in `e2e/`; no E2E tests currently exist. Vitest's
   component tests do not use this config or start the application server.

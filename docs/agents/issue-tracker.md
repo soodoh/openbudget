@@ -18,6 +18,22 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Branch preflight
+
+Before editing for a standalone issue, inspect the worktree and look up PRs for the current branch, including merged and closed PRs:
+
+```bash
+git status --short --branch
+branch=$(git branch --show-current)
+if [ -n "$branch" ]; then
+  gh pr list --repo soodoh/openbudget --head "$branch" --state all \
+    --json number,title,state,url,isCrossRepository \
+    --jq '.[] | select(.isCrossRepository | not) | {number,title,state,url}'
+fi
+```
+
+Proceed on a branch intended for this issue. No PR is normal for a new branch, but does not prove the branch belongs to the issue. If HEAD is detached, the branch is `main`, or its latest PR is merged, closed, or for unrelated work, report what you found and confirm where to work before editing or switching branches. If the lookup fails, report the error rather than treating it as no PR.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

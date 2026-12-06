@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked as GitHub Issues in `soodoh/openbudget` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked as GitHub Issues in `soodoh/openbudget` via the `gh` CLI. See `docs/agents/issue-tracker.md`. Before editing for a standalone issue, run its [branch preflight](docs/agents/issue-tracker.md#branch-preflight).
 
 ### Triage labels
 
