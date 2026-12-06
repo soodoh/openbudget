@@ -72,12 +72,9 @@ import {
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { cn } from "@/lib/utils";
 import { findCategoryName } from "./register-constants";
-import {
-	ScheduledSplitEditor,
-	type ScheduledSplitLine,
-	splitTransferRequiresCategory,
-} from "./scheduled-split-editor";
-import { evaluateSplitLineAmount } from "./split-editor";
+import { ScheduledSplitEditor } from "./scheduled-split-editor";
+import { evaluateSplitLineAmount, type SplitLineState } from "./split-editor";
+import { splitTransferRequiresCategory } from "./split-line-selects";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
@@ -554,7 +551,7 @@ function ScheduledFormDialog({
 	const [categoryId, setCategoryId] = useState<string | null>(null);
 	const [memo, setMemo] = useState("");
 	const [tagIds, setTagIds] = useState<string[]>([]);
-	const [splitLines, setSplitLines] = useState<ScheduledSplitLine[]>([]);
+	const [splitLines, setSplitLines] = useState<SplitLineState[]>([]);
 	const [outflow, setOutflow] = useState("");
 	const [inflow, setInflow] = useState("");
 	const [error, setError] = useState<string | null>(null);

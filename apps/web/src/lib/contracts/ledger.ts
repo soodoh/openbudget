@@ -121,7 +121,11 @@ export interface DeleteTagResult {
 }
 
 export interface SplitDraft {
+	/** Retain this line (and its counterpart) when replacing a parent's splits. */
+	id?: string;
 	categoryId: string | null;
+	payeeId?: string | null;
+	transferAccountId?: string | null;
 	amount: Minor;
 	memo?: string | null;
 	tagIds?: string[];
@@ -132,6 +136,7 @@ export interface TransactionSplitDto {
 	transactionId: string;
 	payeeId: string | null;
 	transferTransactionId: string | null;
+	transferAccountId: string | null;
 	categoryId: string | null;
 	categoryName: string | null;
 	amount: Minor;
@@ -158,6 +163,7 @@ export interface TransactionDto {
 	reviewNote: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
+	splitTransferParent?: { id: string; accountId: string };
 	scheduledTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
@@ -190,6 +196,7 @@ export type UpdateTransactionInput = Partial<
 
 export interface TransactionListFilter {
 	accountId?: string;
+	transactionId?: string;
 	categoryId?: string;
 	payeeId?: string;
 	startDate?: Day;

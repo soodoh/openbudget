@@ -90,6 +90,65 @@ beforeEach(() => {
 });
 
 describe("SplitEditor validation inside TransactionFormRow", () => {
+	it.each(["zero_based", "forecast"] as const)(
+		"validates a new cross-boundary split in %s mode",
+		async (budgetMode) => {
+			const brokerage: AccountSummary = {
+				...accounts[0],
+				id: "acc-brokerage",
+				name: "Brokerage",
+				type: "other_asset",
+				onBudget: false,
+			};
+			await render(
+				<TransactionFormRow
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={[...accounts, brokerage]}
+					groups={groups}
+					currency="USD"
+					defaultAccountId="acc-checking"
+					mode="create"
+					onCancel={vi.fn()}
+				/>,
+			);
+			await page.getByLabelText("Outflow (USD)").fill("100.00");
+			await page.getByRole("button", { name: "Split", exact: true }).click();
+			await page.getByLabelText("Split 1 outflow").fill("40.00");
+			await page.getByLabelText("Split 1 category").click();
+			await page.getByRole("option", { name: "Groceries" }).click();
+			await page.getByLabelText("Split 2 outflow").fill("60.00");
+			await page.getByLabelText("Split 2 transfer account").click();
+			await page.getByRole("option", { name: "Brokerage" }).click();
+			const save = page.getByRole("button", { name: "Save Transaction" });
+			if (budgetMode === "zero_based") {
+				await expect.element(save).toBeDisabled();
+				await expect
+					.element(page.getByTestId("split-validation-error"))
+					.toMatchTextContent("requires a category");
+				await page.getByLabelText("Split 2 category").click();
+				await page.getByRole("option", { name: "Household" }).click();
+			}
+			await expect.element(save).toBeEnabled();
+			await save.click();
+			expect(createMutate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					splits: [
+						expect.objectContaining({
+							categoryId: "cat-groceries",
+							amount: -4000,
+						}),
+						expect.objectContaining({
+							transferAccountId: brokerage.id,
+							amount: -6000,
+							categoryId: budgetMode === "zero_based" ? "cat-household" : null,
+						}),
+					],
+				}),
+				expect.anything(),
+			);
+		},
+	);
 	it("blocks submit when split sum mismatches parent amount and submits cleanly once balanced", async () => {
 		const onSaved = vi.fn();
 		await render(

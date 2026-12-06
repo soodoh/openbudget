@@ -205,6 +205,7 @@ export function requireOpenAccounts(
 	const accounts = db
 		.select({
 			id: financialAccount.id,
+			type: financialAccount.type,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
 		})

@@ -265,6 +265,7 @@ it("locks an open Register editor and masks balances and split amounts without b
 				transactionId: "market",
 				payeeId: null,
 				transferTransactionId: null,
+				transferAccountId: null,
 				categoryId: "grocery",
 				categoryName: "Grocery",
 				amount: -4567,
