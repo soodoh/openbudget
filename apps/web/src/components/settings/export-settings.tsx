@@ -7,7 +7,14 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
-import { type ExportFormat, useExportBudget } from "@/lib/hooks/use-exports";
+import {
+	CSV_EXPORTS_DISABLED_MESSAGE,
+	type ExportFormat,
+	exportFormats,
+	isCsvExport,
+} from "@/lib/contracts/export";
+import { useHideAmounts } from "@/lib/hide-amounts";
+import { useExportBudget } from "@/lib/hooks/use-exports";
 
 const downloads: Record<ExportFormat, string> = {
 	csv: "Transactions (CSV)",
@@ -17,6 +24,7 @@ const downloads: Record<ExportFormat, string> = {
 
 export function ExportSettings({ budgetId }: { budgetId: string }) {
 	const exportBudget = useExportBudget(budgetId);
+	const hideAmounts = useHideAmounts();
 	return (
 		<Card>
 			<CardHeader>
@@ -29,11 +37,13 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 			</CardHeader>
 			<CardContent className="space-y-3">
 				<div className="flex flex-wrap gap-2">
-					{(Object.keys(downloads) as ExportFormat[]).map((format) => (
+					{exportFormats.map((format) => (
 						<Button
 							key={format}
 							variant="outline"
-							disabled={exportBudget.isPending}
+							disabled={
+								exportBudget.isPending || (hideAmounts && isCsvExport(format))
+							}
 							onClick={() => exportBudget.mutate({ format })}
 						>
 							<Download />
@@ -44,6 +54,11 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 						</Button>
 					))}
 				</div>
+				{hideAmounts && (
+					<p className="text-sm text-muted-foreground">
+						{CSV_EXPORTS_DISABLED_MESSAGE}
+					</p>
+				)}
 				{exportBudget.error && (
 					<p role="alert" className="text-destructive">
 						{exportBudget.error.message}

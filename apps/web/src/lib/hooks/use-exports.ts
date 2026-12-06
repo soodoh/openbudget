@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import type { Month } from "@/lib/contracts/common";
-
-export type ExportFormat = "csv" | "assignments-csv" | "json";
+import type { ExportFormat } from "@/lib/contracts/export";
 
 export interface ExportBudgetInput {
 	format: ExportFormat;

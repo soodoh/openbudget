@@ -2,11 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import {
+	AmountsWorkspace,
+	stubAmountsWorkspaceFetch,
+} from "@/__tests__/components/amounts-workspace";
 import { ReflectReports } from "@/components/reports/reflect-reports";
 import { currentReportMonth } from "@/components/reports/report-date-range";
 import { addMonths } from "@/lib/contracts/common";
 
 afterEach(() => vi.unstubAllGlobals());
+
+function reportStat(label: string) {
+	return page.getByTestId(`report-stat-${label}`).getByRole("definition");
+}
 
 async function renderReports() {
 	const client = new QueryClient({
@@ -14,7 +22,9 @@ async function renderReports() {
 	});
 	await render(
 		<QueryClientProvider client={client}>
-			<ReflectReports budgetId="report-budget" currency="USD" />
+			<AmountsWorkspace>
+				<ReflectReports budgetId="report-budget" currency="USD" />
+			</AmountsWorkspace>
 		</QueryClientProvider>,
 	);
 }
@@ -116,6 +126,123 @@ it("switches report tabs and carries valid preset and custom date ranges into re
 	expect(reportRequests).not.toHaveBeenCalledWith(
 		requestUrl("net-worth", "2020-04", "2020-03"),
 	);
+});
+
+it("masks spending amounts while preserving the 60:40 chart split", async () => {
+	const month = currentReportMonth();
+	stubAmountsWorkspaceFetch(async (url) => {
+		if (url.includes("/reports/spending-breakdown?"))
+			return Response.json({
+				startMonth: month,
+				endMonth: month,
+				total: 10000,
+				items: [
+					{ categoryId: "food", categoryName: "Food", amount: 6000 },
+					{ categoryId: "fuel", categoryName: "Fuel", amount: 4000 },
+				],
+			});
+		throw new Error(`Unexpected request ${url}`);
+	});
+	await renderReports();
+	const chart = page.getByRole("list", { name: "Category shares of spending" });
+	const table = page.getByRole("table", { name: "Ranked spending categories" });
+	const toggle = page.getByRole("button", { name: "Hide Amounts" });
+	await expect
+		.element(table.getByRole("row", { name: "Food 60% $60.00" }))
+		.toBeVisible();
+	const foodBar = chart
+		.getByRole("listitem")
+		.filter({ hasText: "Food" })
+		.getByTestId("spending-bar");
+	await expect.element(foodBar).toHaveAttribute("title", "$60.00");
+	await toggle.click();
+	await expect
+		.element(reportStat("Total Spending"))
+		.toHaveTextContent("••••••");
+	await expect
+		.element(table.getByRole("row", { name: "Food 60% ••••••" }))
+		.toBeVisible();
+	await expect
+		.element(table.getByRole("row", { name: "Fuel 40% ••••••" }))
+		.toBeVisible();
+	for (const [name, share] of [
+		["Food", 60],
+		["Fuel", 40],
+	] as const) {
+		const entry = chart.getByRole("listitem").filter({ hasText: name });
+		await expect
+			.element(entry.getByText(`${share}%`, { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(entry.getByText("••••••", { exact: true }))
+			.toBeVisible();
+		const bar = entry.getByTestId("spending-bar");
+		await expect.element(bar).toHaveAttribute("title", "••••••");
+		const barWidth = bar.element().getBoundingClientRect().width;
+		const trackWidth = entry
+			.getByTestId("spending-bar-track")
+			.element()
+			.getBoundingClientRect().width;
+		expect((barWidth / trackWidth) * 100).toBeCloseTo(share, 1);
+	}
+	await toggle.click();
+	await expect
+		.element(table.getByRole("row", { name: "Food 60% $60.00" }))
+		.toBeVisible();
+});
+
+it("masks monthly report totals and details without hiding dates or savings rates", async () => {
+	const month = currentReportMonth();
+	const range = { startMonth: month, endMonth: month };
+	stubAmountsWorkspaceFetch(async (url) => {
+		const [path] = url.split("?");
+		if (path.endsWith("/spending-breakdown"))
+			return Response.json({ ...range, total: 0, items: [] });
+		if (path.endsWith("/income-expense"))
+			return Response.json({
+				...range,
+				rows: [{ month, income: 6000, expenses: 4000, net: 2000 }],
+			});
+		if (path.endsWith("/net-worth"))
+			return Response.json({
+				...range,
+				points: [{ month, assets: 2000, liabilities: 6000, netWorth: -4000 }],
+			});
+		throw new Error(`Unexpected request ${url}`);
+	});
+	await renderReports();
+	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
+	await expect
+		.element(page.getByRole("cell", { name: "$60.00" }))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	async function expectMaskedMonthlyDetails(name: string, metrics: string[]) {
+		const table = page.getByRole("table", { name });
+		await expect
+			.element(
+				table.getByRole("row", {
+					name: /^[A-Z][a-z]{2} \d{4} •••••• •••••• ••••••$/,
+				}),
+			)
+			.toBeVisible();
+		for (const metric of metrics) {
+			await expect.element(reportStat(metric)).toHaveTextContent("••••••");
+		}
+	}
+
+	await expectMaskedMonthlyDetails("Monthly income and expense details", [
+		"Total Income",
+		"Total Expenses",
+		"Net Savings",
+	]);
+	await expect.element(reportStat("Savings Rate")).toHaveTextContent("33.3%");
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await expectMaskedMonthlyDetails("Monthly net worth details", [
+		"Latest Assets",
+		"Latest Liabilities",
+		"Latest Net Worth",
+	]);
 });
 
 it("accepts 60 months but does not fetch any report for a longer range", async () => {

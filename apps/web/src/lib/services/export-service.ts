@@ -20,7 +20,9 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import { isValidMonth } from "@/lib/contracts/common";
+import { CSV_EXPORTS_DISABLED_MESSAGE } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
+import { UserSettingsService } from "@/lib/services/user-settings-service";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
 
@@ -134,9 +136,17 @@ function appendRows<T>(target: T[], rows: T[]): void {
 
 export class ExportService {
 	private db: Db;
+	private userSettings: UserSettingsService;
 
 	constructor(db: Db) {
 		this.db = db;
+		this.userSettings = new UserSettingsService(db);
+	}
+
+	private requireCsvExportsEnabled(userId: string): void {
+		if (this.userSettings.getHideAmounts(userId)) {
+			throw new ExportServiceError(403, CSV_EXPORTS_DISABLED_MESSAGE);
+		}
 	}
 
 	private getBudgetOrThrow(budgetId: string): typeof budget.$inferSelect {
@@ -151,7 +161,8 @@ export class ExportService {
 		return row;
 	}
 
-	exportTransactionsCsv(budgetId: string): string {
+	exportTransactionsCsv(budgetId: string, userId: string): string {
+		this.requireCsvExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 
 		const accounts = this.db
@@ -341,7 +352,12 @@ export class ExportService {
 		return lines.join("\r\n");
 	}
 
-	exportAssignmentsCsv(budgetId: string, month?: string): string {
+	exportAssignmentsCsv(
+		budgetId: string,
+		userId: string,
+		month?: string,
+	): string {
+		this.requireCsvExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 		if (month !== undefined && !isValidMonth(month)) {
 			throw new ExportServiceError(400, "Invalid month (expected YYYY-MM)");
