@@ -1068,24 +1068,61 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		},
 	);
 
-	it("rejects duplication if a Zero-Based split transfer no longer has its required category", async () => {
-		const api = await transactionApi();
-		const { draft, tracking, categoryId } = splitTransferFixture();
-		const response = await api.create(draft);
-		expect(response.status).toBe(201);
-		const { id } = (await response.json()) as TransactionDto;
-		new CategoryService(db).deleteCategory(budgetId, categoryId);
-		const checkingBefore = await api.list(accountId);
-		const trackingBefore = await api.list(tracking.id);
+	it.each([
+		{ mode: "zero_based", label: "Zero-Based Mode", status: 422 },
+		{ mode: "forecast", label: "Forecast Mode", status: 200 },
+	] as const)(
+		"honors the cross-boundary split category rule in $label",
+		async ({ mode, status }) => {
+			const api = await transactionApi();
+			db.update(schema.budget)
+				.set({ mode })
+				.where(eq(schema.budget.id, budgetId))
+				.run();
+			const { draft, tracking, categoryId } = splitTransferFixture();
+			const response = await api.create(draft);
+			expect(response.status).toBe(201);
+			const { id } = (await response.json()) as TransactionDto;
+			new CategoryService(db).deleteCategory(budgetId, categoryId);
+			const checkingBefore = await api.list(accountId);
+			const trackingBefore = await api.list(tracking.id);
 
-		expect(
-			(await api.bulk({ action: "duplicate", transactionIds: [id] })).status,
-		).toBe(422);
-		expect(await api.list(accountId)).toEqual(checkingBefore);
-		expect(await api.list(tracking.id)).toEqual(trackingBefore);
-	});
+			expect(
+				(await api.bulk({ action: "duplicate", transactionIds: [id] })).status,
+			).toBe(status);
+			const checking = await api.list(accountId);
+			const brokerage = await api.list(tracking.id);
+			if (mode === "zero_based") {
+				expect(checking).toEqual(checkingBefore);
+				expect(brokerage).toEqual(trackingBefore);
+			} else {
+				const parents = checking.filter(
+					(row) => row.entryKind === "normal" && row.id !== id,
+				);
+				const counterparts = brokerage.filter(
+					(row) => row.id !== trackingBefore[0].id,
+				);
+				expect(parents).toHaveLength(1);
+				expect(counterparts).toHaveLength(1);
+				const [parent] = parents;
+				const [counterpart] = counterparts;
+				expect(parent.splits).toContainEqual(
+					expect.objectContaining({
+						categoryId: null,
+						amount: -6000,
+						transferTransactionId: counterpart.id,
+					}),
+				);
+				expect(counterpart).toMatchObject({
+					categoryId: null,
+					amount: 6000,
+					transferTransactionId: parent.id,
+				});
+			}
+		},
+	);
 
-	it("does not copy import identity or a previous review assignment, and denies Viewers", async () => {
+	it("makes a visible Needs Review copy without import identity and denies Viewers", async () => {
 		const api = await transactionApi("editor");
 		const { categoryId, payeeId, tagId } = splitTransferFixture();
 		const response = await api.create({
@@ -1097,6 +1134,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			tagIds: [tagId],
 			memo: "Groceries",
 			originalStatement: "BANK PURCHASE",
+			isHidden: true,
 			reviewStatus: "needs_review",
 			reviewerId: userId,
 			reviewNote: "Old review note",
@@ -1130,6 +1168,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				memo: "Groceries",
 				originalStatement: null,
 				importId: null,
+				isHidden: false,
 				reviewStatus: "needs_review",
 				reviewerId: null,
 				reviewNote: null,

@@ -26,8 +26,11 @@ import {
 } from "@/db/schema";
 import {
 	type BudgetRole,
+	canDuplicateEntryKind,
+	DUPLICATE_ENTRY_KIND_FORBIDDEN,
 	isValidDay,
 	isValidMinor,
+	MAX_BULK_TRANSACTION_IDS,
 	type Minor,
 	REVIEW_STATUSES,
 	TAG_FILTER_MODES,
@@ -112,7 +115,6 @@ const filterInput = z
 		limit: z.number().int().positive(),
 	})
 	.partial();
-const MAX_BULK_TRANSACTION_IDS = 400;
 const selection = z.object({
 	transactionIds: z.array(id).min(1).max(MAX_BULK_TRANSACTION_IDS),
 });
@@ -203,6 +205,24 @@ function requireReciprocalCounterpart(entry: Entry, other?: Entry) {
 		throw new ServiceError(409, "Invalid reciprocal transfer link");
 	}
 	return other;
+}
+
+function requireSplitCounterpart(
+	rows: ReadonlyMap<string, Entry>,
+	parentId: string,
+	counterpartId: string,
+) {
+	const parent = rows.get(parentId);
+	const leg = rows.get(counterpartId);
+	if (
+		!parent ||
+		!leg ||
+		counterpartId === parentId ||
+		leg.transferTransactionId !== parentId
+	) {
+		throw new ServiceError(409, "Invalid reciprocal split transfer link");
+	}
+	return { parent, leg };
 }
 
 function requireSelectedEntries(
@@ -334,11 +354,7 @@ function deleteEntries(
 			byId.set(row.id, row);
 	}
 	for (const [counterpartId, parentId] of splitTransferParentByCounterpart) {
-		if (
-			!byId.has(parentId) ||
-			byId.get(counterpartId)?.transferTransactionId !== parentId
-		)
-			throw new ServiceError(409, "Invalid reciprocal split transfer link");
+		requireSplitCounterpart(byId, parentId, counterpartId);
 	}
 	requireOpenAccounts(
 		db,
@@ -497,11 +513,8 @@ function duplicateEntries(
 		budgetId,
 		rows.map((row) => row.accountId),
 	);
-	if (rows.some((row) => row.entryKind !== "normal")) {
-		throw new ServiceError(
-			422,
-			"Opening and adjustment transactions cannot be duplicated",
-		);
+	if (rows.some((row) => !canDuplicateEntryKind(row.entryKind))) {
+		throw new ServiceError(422, DUPLICATE_ENTRY_KIND_FORBIDDEN);
 	}
 
 	// A historical category may have been deleted since the transfer posted.
@@ -519,16 +532,11 @@ function duplicateEntries(
 	}
 	for (const line of splits) {
 		if (!line.transferTransactionId) continue;
-		const leg = byId.get(line.transferTransactionId);
-		const parent = byId.get(line.transactionId);
-		if (
-			!parent ||
-			!leg ||
-			leg.id === parent.id ||
-			leg.transferTransactionId !== parent.id
-		) {
-			throw new ServiceError(409, "Invalid reciprocal split transfer link");
-		}
+		const { parent, leg } = requireSplitCounterpart(
+			byId,
+			line.transactionId,
+			line.transferTransactionId,
+		);
 		if (
 			transferCategoryAccountId(
 				accounts[parent.accountId],
@@ -548,7 +556,7 @@ function duplicateEntries(
 		return fresh;
 	}
 	const tagsByEntry = loadTagsByOwnerId(db, "transaction", [...byId.keys()]);
-	// Copy ledger facts and metadata, not clearing, review, or posting history.
+	// A copy is new, visible activity, without clearing, review, or posting history.
 	for (const row of rows) {
 		const id = copyId(row.id);
 		writeEntry(db, {
@@ -559,7 +567,6 @@ function duplicateEntries(
 			payeeId: row.payeeId,
 			categoryId: row.categoryId,
 			memo: row.memo,
-			isHidden: row.isHidden,
 			transferTransactionId: row.transferTransactionId
 				? copyId(row.transferTransactionId)
 				: null,

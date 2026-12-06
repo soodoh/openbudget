@@ -191,6 +191,15 @@ export function isValidAccountBalanceSnapshotSource(
 }
 export const ENTRY_KINDS = ["normal", "opening", "adjustment"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
+
+export const MAX_BULK_TRANSACTION_IDS = 400;
+export const DUPLICATE_ENTRY_KIND_FORBIDDEN =
+	"Opening balance and reconciliation adjustment transactions cannot be duplicated.";
+
+export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
+	return entryKind === "normal";
+}
+
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {

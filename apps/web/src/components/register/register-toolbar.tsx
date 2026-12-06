@@ -40,7 +40,10 @@ import {
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
+	canDuplicateEntryKind,
 	type Day,
+	DUPLICATE_ENTRY_KIND_FORBIDDEN,
+	MAX_BULK_TRANSACTION_IDS,
 	REVIEW_STATUS_LABELS,
 	TAG_FILTER_MODE_LABELS,
 	TAG_FILTER_MODES,
@@ -124,10 +127,14 @@ export function RegisterToolbar({
 	const amountEditsLocked = useAmountEditsLocked(readOnly);
 	const bulkAction = useBulkTransactionAction(budgetId);
 	const selectedIds = selectedTransactions.map((t) => t.id);
-	const hasProtectedEntry = selectedTransactions.some(
-		(tx) => tx.entryKind !== "normal",
-	);
-	const duplicateLocked = amountEditsLocked || hasProtectedEntry;
+	const duplicateUnavailableReason =
+		selectedIds.length > MAX_BULK_TRANSACTION_IDS
+			? `Select at most ${MAX_BULK_TRANSACTION_IDS} transactions to duplicate.`
+			: selectedTransactions.some((tx) => !canDuplicateEntryKind(tx.entryKind))
+				? DUPLICATE_ENTRY_KIND_FORBIDDEN
+				: null;
+	const duplicateLocked =
+		amountEditsLocked || duplicateUnavailableReason !== null;
 
 	if (amountEditsLocked && deleteSelection) setDeleteSelection(null);
 	if (memoSelection) {
@@ -635,11 +642,6 @@ export function RegisterToolbar({
 						size="sm"
 						variant="outline"
 						disabled={duplicateLocked || bulkAction.isPending}
-						title={
-							hasProtectedEntry
-								? "Opening and adjustment transactions cannot be duplicated"
-								: undefined
-						}
 						onClick={() =>
 							runBulk({ action: "duplicate", transactionIds: selectedIds })
 						}
@@ -647,6 +649,11 @@ export function RegisterToolbar({
 						<Copy className="size-3.5" />
 						Duplicate
 					</Button>
+					{duplicateUnavailableReason && (
+						<span className="text-xs text-muted-foreground">
+							{duplicateUnavailableReason}
+						</span>
+					)}
 
 					<Button
 						type="button"
