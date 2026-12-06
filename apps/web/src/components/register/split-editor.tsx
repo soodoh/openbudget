@@ -18,6 +18,7 @@ import type {
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { distributeSplitRemainder } from "@/lib/distribute-split-remainder";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
 import {
@@ -56,6 +57,13 @@ export function evaluateSplitLineAmount(
 	return { valid: true, amount: Math.abs(parsed) };
 }
 
+function splitAmountInputs(amount: Minor, currency: string) {
+	return {
+		outflow: amount < 0 ? formatMinorForInput(-amount, currency) : "",
+		inflow: amount > 0 ? formatMinorForInput(amount, currency) : "",
+	};
+}
+
 interface SplitTransferContext {
 	accounts: AccountSummary[];
 	source: AccountSummary | undefined;
@@ -73,6 +81,7 @@ export function validateSplitLines(
 	remaining: Minor;
 	error: string | null;
 	drafts: SplitDraft[];
+	distributableAmounts: Minor[] | null;
 } {
 	if (lines.length === 0) {
 		return {
@@ -81,6 +90,7 @@ export function validateSplitLines(
 			remaining: parentAmount,
 			error: "Add at least one split line.",
 			drafts: [],
+			distributableAmounts: null,
 		};
 	}
 
@@ -98,6 +108,7 @@ export function validateSplitLines(
 				remaining: parentAmount - sum,
 				error: `Split line ${i + 1} has an invalid amount expression.`,
 				drafts: [],
+				distributableAmounts: null,
 			};
 		}
 		sum += evaluated.amount;
@@ -135,6 +146,10 @@ export function validateSplitLines(
 			remaining,
 			error: `Split amounts must equal the transaction total (${formatCurrency(remaining, currency)} remaining).`,
 			drafts: [],
+			distributableAmounts:
+				transferError === null && Number.isSafeInteger(remaining)
+					? drafts.map((draft) => draft.amount)
+					: null,
 		};
 	}
 
@@ -144,6 +159,7 @@ export function validateSplitLines(
 		remaining: 0,
 		error: transferError,
 		drafts: transferError === null ? drafts : [],
+		distributableAmounts: null,
 	};
 }
 
@@ -164,6 +180,7 @@ interface SplitEditorProps extends SplitTransferContext {
 	validation: ReturnType<typeof validateSplitLines>;
 	showValidationError: boolean;
 	parentAmount: Minor;
+	parentAmountValid: boolean;
 	payees: PayeeSummary[];
 	currency: string;
 	groups: GridGroup[];
@@ -177,6 +194,7 @@ export function SplitEditor({
 	validation,
 	showValidationError,
 	parentAmount,
+	parentAmountValid,
 	payees,
 	accounts,
 	source,
@@ -208,20 +226,28 @@ export function SplitEditor({
 		if (!target) return;
 		const current = evaluateSplitLineAmount(target, currency);
 		const currentAmount = current.valid ? current.amount : 0;
-		const desired = currentAmount + validation.remaining;
-		if (desired < 0) {
-			updateLine(id, {
-				outflow: formatMinorForInput(Math.abs(desired), currency),
-				inflow: "",
-			});
-		} else if (desired > 0) {
-			updateLine(id, {
-				outflow: "",
-				inflow: formatMinorForInput(desired, currency),
-			});
-		} else {
-			updateLine(id, { outflow: "", inflow: "" });
-		}
+		updateLine(
+			id,
+			splitAmountInputs(currentAmount + validation.remaining, currency),
+		);
+	}
+
+	const distributableAmounts =
+		parentAmountValid && !disabled ? validation.distributableAmounts : null;
+
+	function autoDistribute() {
+		if (!distributableAmounts) return;
+		const amounts = distributeSplitRemainder(
+			distributableAmounts,
+			validation.remaining,
+		);
+		onChange(
+			lines.map((line, i) =>
+				amounts[i] === distributableAmounts[i]
+					? line
+					: { ...line, ...splitAmountInputs(amounts[i], currency) },
+			),
+		);
 	}
 
 	return (
@@ -233,7 +259,7 @@ export function SplitEditor({
 				<span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 					Split Transaction Lines
 				</span>
-				<div className="flex items-center gap-3 text-xs">
+				<div className="flex flex-wrap items-center gap-3 text-xs">
 					<span className="text-muted-foreground">
 						Total:{" "}
 						<strong className="font-mono text-foreground">
@@ -254,6 +280,16 @@ export function SplitEditor({
 							{formatCurrency(validation.remaining, currency)}
 						</span>
 					</span>
+					{distributableAmounts && (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							onClick={autoDistribute}
+						>
+							Auto-Distribute
+						</Button>
+					)}
 				</div>
 			</div>
 

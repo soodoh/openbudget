@@ -1031,6 +1031,7 @@ export function TransactionFormRow({
 							validation={splitValidation}
 							showValidationError={splitHasError}
 							parentAmount={evaluatedAmount.amount}
+							parentAmountValid={evaluatedAmount.valid}
 							currency={currency}
 							groups={groups}
 							tags={budgetTags}
