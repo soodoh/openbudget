@@ -472,7 +472,7 @@ describe("ScheduledTransactionService", () => {
 		).toEqual([]);
 	});
 
-	it("preserves split transfer links on clearing and metadata edits and deletes the complete occurrence only from its parent", () => {
+	it("preserves posted split transfer links on metadata edits and protects unconfirmed counterpart deletion", () => {
 		const prepared = service.create("budget", {
 			...base,
 			categoryId: null,
@@ -520,7 +520,7 @@ describe("ScheduledTransactionService", () => {
 			ledger.update("budget", other.id, { date: "2024-02-01" }),
 		).toThrow(/split transfer/i);
 		expect(() => ledger.delete("budget", other.id)).toThrow(
-			/delete the parent/i,
+			/confirm the changes to the parent split/i,
 		);
 		expect(ledger.list("budget").transactions).toHaveLength(3);
 		ledger.delete("budget", parent.id);

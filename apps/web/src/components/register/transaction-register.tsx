@@ -47,6 +47,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
+	ConfirmedSplitRemoval,
 	TransactionDto,
 	TransactionListFilter,
 	TransactionListResponse,
@@ -69,6 +70,7 @@ import {
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { AccountBalanceHistory } from "./account-balance-history";
+import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ReconcileDialog } from "./reconcile-dialog";
@@ -158,6 +160,7 @@ function TransactionRegisterInner({
 	);
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 	const [rowError, setRowError] = useState<string | null>(null);
+	const [rowToDelete, setRowToDelete] = useState<TransactionDto | null>(null);
 
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
 	const [isReconciling, setIsReconciling] = useState(false);
@@ -184,6 +187,7 @@ function TransactionRegisterInner({
 		if (isReconciling) setIsReconciling(false);
 		if (reconcileOpen) setReconcileOpen(false);
 		if (importOpen) setImportOpen(false);
+		if (rowToDelete) setRowToDelete(null);
 	}
 	const effectiveShowHidden = showHidden || isReconciling || reconcileOpen;
 
@@ -416,13 +420,26 @@ function TransactionRegisterInner({
 
 	function handleDeleteRow(tx: TransactionDto) {
 		if (!canEditAmounts || tx.reconciled) return;
+		if (tx.splitTransferParent) setRowToDelete(tx);
+		else deleteRow(tx.id);
+	}
+
+	function deleteRow(
+		transactionId: string,
+		confirmedSplitRemovals?: ConfirmedSplitRemoval[],
+	) {
+		if (!canEditAmounts) return;
 		setRowError(null);
-		deleteTransaction.mutate(tx.id, {
-			onError: (err) =>
-				setRowError(
-					err instanceof Error ? err.message : "Failed to delete transaction",
-				),
-		});
+		deleteTransaction.mutate(
+			{ transactionId, confirmedSplitRemovals },
+			{
+				onSettled: () => setRowToDelete(null),
+				onError: (err) =>
+					setRowError(
+						err instanceof Error ? err.message : "Failed to delete transaction",
+					),
+			},
+		);
 	}
 
 	async function handleLoadMore() {
@@ -525,6 +542,7 @@ function TransactionRegisterInner({
 			) : (
 				<RegisterToolbar
 					budgetId={budgetId}
+					currency={currency}
 					budgetMode={budgetMode}
 					filters={filters}
 					onFiltersChange={setFilters}
@@ -539,6 +557,17 @@ function TransactionRegisterInner({
 			)}
 
 			{/* Reconciliation Mode Banner */}
+			{canEditAmounts && rowToDelete && (
+				<DeleteTransactionsDialog
+					budgetId={budgetId}
+					currency={currency}
+					transactions={[rowToDelete]}
+					pending={deleteTransaction.isPending}
+					onCancel={() => setRowToDelete(null)}
+					onConfirm={(confirmed) => deleteRow(rowToDelete.id, confirmed)}
+				/>
+			)}
+
 			{canEditAmounts && isReconciling && currentAccount && (
 				<div
 					className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"

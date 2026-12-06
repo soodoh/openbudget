@@ -163,7 +163,15 @@ export interface TransactionDto {
 	reviewNote: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
-	splitTransferParent?: { id: string; accountId: string };
+	splitTransferParent?: {
+		id: string;
+		accountId: string;
+		accountName: string;
+		date: Day;
+		splitId: string;
+		splitMemo: string | null;
+		splitCount: number;
+	};
 	scheduledTransactionId: string | null;
 	importId: string | null;
 	entryKind: EntryKind;
@@ -218,8 +226,18 @@ export interface TransactionListResponse {
 	hiddenCount: number;
 }
 
+export interface ConfirmedSplitRemoval {
+	splitId: string;
+	amount: Minor;
+	deletesParent: boolean;
+}
+
+export interface DeleteTransactionInput {
+	confirmedSplitRemovals?: ConfirmedSplitRemoval[];
+}
+
 export type BulkTransactionInput = { transactionIds: string[] } & (
-	| { action: "delete" }
+	| ({ action: "delete" } & DeleteTransactionInput)
 	| { action: "set_cleared"; cleared: boolean }
 	| {
 			action: "set_review_status";

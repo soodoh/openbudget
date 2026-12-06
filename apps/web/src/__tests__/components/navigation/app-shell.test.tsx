@@ -499,7 +499,15 @@ function stubSplitTransferRegister(
 		payeeName: null,
 		splits: [],
 		transferTransactionId: parent.id,
-		splitTransferParent: { id: parent.id, accountId: parent.accountId },
+		splitTransferParent: {
+			id: parent.id,
+			accountId: parent.accountId,
+			accountName: parent.accountName,
+			date: parent.date,
+			splitId: "sp-contribution",
+			splitMemo: null,
+			splitCount: 2,
+		},
 	};
 	const other = {
 		...parent,
