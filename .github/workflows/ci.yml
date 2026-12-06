@@ -9,6 +9,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "apps/web/**"
+      - "scripts/**"
       - "package.json"
       - "bun.lock"
       - "turbo.json"
@@ -25,6 +26,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "apps/web/**"
+      - "scripts/**"
       - "package.json"
       - "bun.lock"
       - "turbo.json"
@@ -62,6 +64,9 @@ jobs:
 
       - name: Check Drizzle migrations
         run: bunx turbo run db:check --filter=web
+
+      - name: Test workflow scripts
+        run: bun run test:workflow
 
   typecheck:
     name: Typecheck
