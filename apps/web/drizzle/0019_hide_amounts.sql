@@ -1,0 +1,1 @@
+ALTER TABLE `user` ADD `hide_amounts` integer DEFAULT false NOT NULL;

@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/popover";
 import type { GridCategory } from "@/lib/contracts/budget";
 import { lastDayOfMonth } from "@/lib/contracts/common";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { useTransactions } from "@/lib/hooks/use-transactions";
 
 interface ActivityProps {
@@ -47,6 +47,7 @@ function TransactionList({
 	month,
 	currency,
 }: ActivityProps) {
+	const formatAmount = useFormatAmount();
 	const [cursors, setCursors] = useState<string[]>([]);
 	const { data, isError, isPending } = useTransactions(budgetId, {
 		categoryId: category.id,
@@ -73,7 +74,7 @@ function TransactionList({
 									</span>
 								</span>
 								<span className="shrink-0 tabular-nums">
-									{formatCurrency(
+									{formatAmount(
 										txn.splits.length
 											? txn.splits
 													.filter((split) => split.categoryId === category.id)

@@ -452,6 +452,31 @@ async function checkStandardBudget(
 	for (const reportPath of Object.values(reportPaths)) {
 		assert.deepEqual(await viewer(reportPath), await owner(reportPath));
 	}
+	const hideAmountsPath = "/api/settings/hide-amounts";
+	async function checkHideAmountsOnReload(
+		client: SmokeClient,
+		budgetId: string,
+		pressed: boolean,
+	) {
+		const html = await (await client.request(`/budgets/${budgetId}`)).text();
+		const toggle = html.match(
+			/<button[^>]*aria-label="Hide Amounts"[^>]*>/,
+		)?.[0];
+		assert.ok(toggle, "Server renders the Hide Amounts toggle");
+		assert.ok(
+			toggle.includes(`aria-pressed="${pressed}"`),
+			"Reload uses this user's saved preference",
+		);
+	}
+	assert.deepEqual(
+		await viewer(hideAmountsPath, "PUT", { hideAmounts: true }),
+		{ hideAmounts: true },
+	);
+	await checkHideAmountsOnReload(viewer, budget.id, true);
+	await checkHideAmountsOnReload(owner, budget.id, false);
+	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
+	await checkHideAmountsOnReload(viewer, budget.id, false);
+	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(snoozePath, "PUT", undefined, 403);
 	await viewer(path, "PATCH", { referenceMonthlyIncome: null }, 403);
@@ -478,6 +503,7 @@ async function checkStandardBudget(
 		201,
 	);
 	assert.notEqual(fresh.id, budget.id);
+	await checkHideAmountsOnReload(owner, fresh.id, true);
 	const budgets = await owner<BudgetSummary[]>("/api/budgets");
 	assert.ok(
 		budgets.some(({ id }) => id === budget.id),
@@ -714,7 +740,7 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();

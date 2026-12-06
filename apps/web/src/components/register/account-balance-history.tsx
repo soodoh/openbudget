@@ -30,7 +30,8 @@ import type {
 	AccountSummary,
 	ImportAccountBalanceSnapshotsCsvResult,
 } from "@/lib/contracts/ledger";
-import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { formatMinorForInput } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useAccountBalanceSnapshots,
 	useDeleteAccountBalanceSnapshot,
@@ -81,6 +82,15 @@ export function AccountBalanceHistory({
 	const [importResult, setImportResult] =
 		useState<ImportAccountBalanceSnapshotsCsvResult | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const formatAmount = useFormatAmount();
+	if (readOnly) {
+		if (showForm) {
+			setShowForm(false);
+			setEditingSnapshotId(null);
+			setBalanceInput("");
+		}
+		if (importOpen) setImportOpen(false);
+	}
 
 	function openAddForm() {
 		setEditingSnapshotId(null);
@@ -376,7 +386,7 @@ export function AccountBalanceHistory({
 												: "text-foreground",
 										)}
 									>
-										{formatCurrency(snapshot.balance, currency)}
+										{formatAmount(snapshot.balance, currency)}
 									</td>
 									<td className="px-4 py-2.5">
 										<Badge variant="outline">

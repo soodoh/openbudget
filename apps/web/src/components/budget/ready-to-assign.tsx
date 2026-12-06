@@ -2,7 +2,7 @@ import { AlertTriangle, ChevronDown } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ReadyToAssignBreakdown } from "@/lib/contracts/budget";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
 
 const breakdownLabels = {
@@ -27,6 +27,8 @@ export function ReadyToAssign({
 	readOnly: boolean;
 	onCoverOverspending: () => void;
 }) {
+	const formatAmount = useFormatAmount();
+	const hideAmounts = useHideAmounts();
 	return (
 		<div className="space-y-2">
 			<details
@@ -49,7 +51,7 @@ export function ReadyToAssign({
 									: "Ready to Assign · Overspent"}
 						</span>
 						<span className="block text-2xl font-bold tabular-nums">
-							{formatCurrency(amount, currency)}
+							{formatAmount(amount, currency)}
 						</span>
 					</span>
 					<ChevronDown
@@ -67,7 +69,7 @@ export function ReadyToAssign({
 						<div className="contents" key={key}>
 							<dt>{breakdownLabels[key]}</dt>
 							<dd className="text-right tabular-nums">
-								{formatCurrency(breakdown[key], currency)}
+								{formatAmount(breakdown[key], currency)}
 							</dd>
 						</div>
 					))}
@@ -77,7 +79,7 @@ export function ReadyToAssign({
 				<Button
 					size="sm"
 					variant="outline"
-					disabled={readOnly}
+					disabled={readOnly || hideAmounts}
 					onClick={onCoverOverspending}
 				>
 					Cover Overspending
@@ -88,7 +90,7 @@ export function ReadyToAssign({
 					<AlertTriangle className="text-amber-700 dark:text-amber-300" />
 					<AlertDescription className="text-amber-900 dark:text-amber-200">
 						This month is using{" "}
-						{formatCurrency(breakdown.stealingFromFuture, currency)} assigned in
+						{formatAmount(breakdown.stealingFromFuture, currency)} assigned in
 						the future.
 					</AlertDescription>
 				</Alert>

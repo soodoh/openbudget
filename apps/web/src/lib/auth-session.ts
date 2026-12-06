@@ -12,7 +12,12 @@ export const getSession = createServerFn({ method: "GET" }).handler(
 		const session = await auth.api.getSession({
 			headers: headers,
 		});
-		return session;
+		if (!session) return null;
+		const { id, name, email, image } = session.user;
+		return {
+			user: { id, name, email, image: image ?? undefined },
+			hideAmounts: settingsService.getHideAmounts(id),
+		};
 	},
 );
 

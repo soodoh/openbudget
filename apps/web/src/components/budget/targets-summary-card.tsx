@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { TargetsSummary } from "@/lib/contracts/budget";
 import type { Minor } from "@/lib/contracts/common";
-import { formatCurrency, formatMinorForInput } from "@/lib/currency";
+import { formatMinorForInput } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { useUpdateBudget } from "@/lib/hooks/use-budgets";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
@@ -31,7 +32,9 @@ export function TargetsSummaryCard({
 	} = summary;
 	const headingId = useId();
 	const [draft, setDraft] = useState<string | null>(null);
+	const formatAmount = useFormatAmount();
 	const update = useUpdateBudget(budgetId);
+	if (readOnly && draft !== null) setDraft(null);
 	const amount =
 		draft === null ? null : evaluateMinorExpression(draft, currency);
 
@@ -56,7 +59,7 @@ export function TargetsSummaryCard({
 				<div className="flex flex-wrap justify-between gap-x-2">
 					<dt>This Month’s Targets</dt>
 					<dd className="font-medium tabular-nums">
-						{formatCurrency(currentMonthTotal, currency)}
+						{formatAmount(currentMonthTotal, currency)}
 					</dd>
 				</div>
 				{snoozedCount > 0 ? (
@@ -65,7 +68,7 @@ export function TargetsSummaryCard({
 							{snoozedCount} snoozed {snoozedCount === 1 ? "Target" : "Targets"}
 						</dt>
 						<dd className="tabular-nums">
-							{formatCurrency(snoozedSubtotal, currency)}
+							{formatAmount(snoozedSubtotal, currency)}
 						</dd>
 					</div>
 				) : null}
@@ -74,7 +77,7 @@ export function TargetsSummaryCard({
 					<dd className="font-medium tabular-nums">
 						{referenceMonthlyIncome === null
 							? "Not set"
-							: formatCurrency(referenceMonthlyIncome, currency)}
+							: formatAmount(referenceMonthlyIncome, currency)}
 					</dd>
 				</div>
 			</dl>
@@ -82,7 +85,7 @@ export function TargetsSummaryCard({
 				<Badge variant={incomeDelta < 0 ? "destructive" : "secondary"}>
 					{incomeDelta === 0
 						? "Matches This Month’s Targets"
-						: `${incomeDelta > 0 ? "Surplus" : "Shortfall"}: ${formatCurrency(Math.abs(incomeDelta), currency)}`}
+						: `${incomeDelta > 0 ? "Surplus" : "Shortfall"}: ${formatAmount(Math.abs(incomeDelta), currency)}`}
 				</Badge>
 			)}
 			{readOnly ? null : draft === null ? (
@@ -153,7 +156,7 @@ export function TargetsSummaryCard({
 				<p className="rounded-md bg-amber-100 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-300">
 					<strong>Next Month’s Targets</strong>{" "}
 					<span>
-						{formatCurrency(nextMonthTotal, currency)} · higher than this month
+						{formatAmount(nextMonthTotal, currency)} · higher than this month
 					</span>
 				</p>
 			) : null}

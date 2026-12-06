@@ -15,7 +15,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import {
 	useCreateCategory,
 	useCreateCategoryGroup,
@@ -87,6 +87,8 @@ export function BudgetGrid({
 	onMove,
 	onError,
 }: BudgetGridProps) {
+	const hideAmounts = useHideAmounts();
+	const formatAmount = useFormatAmount();
 	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
 		new Set(),
 	);
@@ -283,7 +285,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={readOnly || !canUndo}
+					disabled={readOnly || hideAmounts || !canUndo}
 					onClick={() => onReplay("undo")}
 				>
 					Undo
@@ -291,7 +293,7 @@ export function BudgetGrid({
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={readOnly || !canRedo}
+					disabled={readOnly || hideAmounts || !canRedo}
 					onClick={() => onReplay("redo")}
 				>
 					Redo
@@ -399,10 +401,7 @@ export function BudgetGrid({
 								<div className="flex justify-between rounded-md border bg-background px-3 py-2 text-sm shadow-lg">
 									<span>{activeCategory.name}</span>
 									<span>
-										{formatCurrency(
-											activeCategory.available,
-											gridData.currency,
-										)}
+										{formatAmount(activeCategory.available, gridData.currency)}
 									</span>
 								</div>
 							)}

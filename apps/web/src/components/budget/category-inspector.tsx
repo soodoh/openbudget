@@ -12,7 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import type { GridCategory, GridData } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
 import type { AutoAssignApplyInput } from "@/lib/contracts/planning";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import {
 	useDeleteCategory,
 	useSetCategoryHidden,
@@ -50,11 +50,12 @@ function Total({
 	value: number;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
 	return (
 		<div className="flex items-center justify-between gap-2">
 			<dt className="text-muted-foreground">{label}</dt>
 			<dd className="shrink-0 font-medium tabular-nums">
-				{formatCurrency(value, currency)}
+				{formatAmount(value, currency)}
 			</dd>
 		</div>
 	);
@@ -74,6 +75,9 @@ export function CategoryInspector({
 	onMove,
 	onError,
 }: CategoryInspectorProps) {
+	const hideAmounts = useHideAmounts();
+	const formatAmount = useFormatAmount();
+	const amountLocked = readOnly || hideAmounts;
 	const { currency, month, summary, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
@@ -185,13 +189,13 @@ export function CategoryInspector({
 					budgetId={budgetId}
 					summary={targetsSummary}
 					currency={currency}
-					readOnly={readOnly}
+					readOnly={amountLocked}
 					onError={onError}
 				/>
 			) : null}
 			{category && (
 				<>
-					{!readOnly && (
+					{!amountLocked && (
 						<div className="flex flex-wrap gap-2">
 							<AssignPopover
 								categoryId={category.id}
@@ -230,7 +234,7 @@ export function CategoryInspector({
 									className="rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-300"
 								>
 									Credit Card Payment Underfunded ·{" "}
-									{formatCurrency(category.plan.needed, currency)} more needed
+									{formatAmount(category.plan.needed, currency)} more needed
 								</p>
 							) : null}
 						</section>
@@ -251,7 +255,7 @@ export function CategoryInspector({
 								activity: category.activity,
 								available: category.available,
 							}}
-							readOnly={readOnly}
+							readOnly={amountLocked}
 							currency={currency}
 							onError={onError}
 						/>
@@ -272,7 +276,7 @@ export function CategoryInspector({
 					month={month}
 					categoryIds={selectedIds.length ? selectedIds : undefined}
 					currency={currency}
-					readOnly={readOnly}
+					readOnly={amountLocked}
 					pending={assignmentPending}
 					onApply={onAutoAssign}
 					onError={onError}

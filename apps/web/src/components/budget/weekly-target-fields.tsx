@@ -1,6 +1,6 @@
 import type { TargetProgress } from "@/lib/contracts/budget";
 import { DAY_OF_WEEK_LABELS, type Month } from "@/lib/contracts/common";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { weeklyTargetOccurrences } from "@/lib/planning/weekly-target";
 
 export function WeeklyTargetWeekdayField({
@@ -50,6 +50,7 @@ export function WeeklyTargetPreview({
 	targetSnoozed: boolean;
 	currency: string;
 }) {
+	const formatAmount = useFormatAmount();
 	const count = weeklyTargetOccurrences(month, dayOfWeek).length;
 	return (
 		<div
@@ -58,12 +59,12 @@ export function WeeklyTargetPreview({
 			className="space-y-1 text-xs text-muted-foreground"
 		>
 			<p>
-				{count} occurrences · {formatCurrency(progress.baseline, currency)} this
+				{count} occurrences · {formatAmount(progress.baseline, currency)} this
 				month
 			</p>
 			{!targetSnoozed && (
 				<>
-					<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
+					<p>{formatAmount(progress.shortfall, currency)} still needed</p>
 					{progress.dueDate && (
 						<p>
 							First unfunded occurrence:{" "}

@@ -11,12 +11,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AppShell } from "@/components/app-shell";
+import { TransactionRegister } from "@/components/register/transaction-register";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type {
 	AccountSummary,
 	CreateAccountInput,
+	TransactionDto,
 } from "@/lib/contracts/ledger";
+import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { ThemeProvider } from "@/lib/theme";
 
 const budgets: BudgetSummary[] = [
@@ -61,7 +64,7 @@ function account(
 	};
 }
 
-async function renderShell(width = 1280) {
+async function renderShell(width = 1280, withRegister = false) {
 	await page.viewport(width, 800);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -94,6 +97,9 @@ async function renderShell(width = 1280) {
 				createRoute({
 					getParentRoute: () => budget,
 					path: "accounts/$accountId",
+					component: withRegister
+						? () => <TransactionRegister budgetId="a" accountId="checking" />
+						: undefined,
 				}),
 			]),
 		]),
@@ -171,6 +177,243 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	await page.getByRole("menuitem", { name: "All Budgets" }).click();
 	await expect.element(breadcrumb).toMatchTextContent(/OpenBudget\s*Budgets/);
 	expect(router.state.location.pathname).toBe("/");
+});
+
+it("lets a Viewer mask and restore positive, negative, and zero sidebar balances without enabling edits", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/budgets")
+				return Response.json([{ ...budgets[0], role: "viewer" }]);
+			if (url === "/api/budgets/a/accounts")
+				return Response.json([
+					account("a", "Checking", 12500),
+					account("a", "Credit Card", -3400),
+					account("a", "Wallet", 0),
+				]);
+			if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
+				return Response.json(JSON.parse(String(init.body)));
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	await renderShell();
+	const toggle = page.getByRole("button", {
+		name: "Hide Amounts",
+		exact: true,
+	});
+	await expect
+		.element(page.getByRole("link", { name: "Checking $125.00" }))
+		.toBeVisible();
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+	for (const name of ["Checking", "Credit Card", "Wallet"]) {
+		await expect
+			.element(page.getByRole("link", { name: `${name} ••••••` }))
+			.toBeVisible();
+	}
+	await expect
+		.element(page.getByText("$91.00", { exact: true }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("button", { name: "Add Account" }))
+		.not.toBeInTheDocument();
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+	await expect
+		.element(page.getByRole("link", { name: "Credit Card -$34.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Add Account" }))
+		.not.toBeInTheDocument();
+});
+
+it("locks an open Register editor and masks balances and split amounts without blocking account metadata edits", async () => {
+	const transaction: TransactionDto = {
+		id: "market",
+		accountId: "checking",
+		accountName: "Checking",
+		date: "2026-04-05",
+		amount: -4567,
+		payeeId: null,
+		payeeName: "Market",
+		categoryId: null,
+		categoryName: null,
+		memo: null,
+		originalStatement: null,
+		cleared: false,
+		reconciled: false,
+		reviewStatus: "reviewed",
+		reviewerId: null,
+		reviewNote: null,
+		isHidden: false,
+		transferTransactionId: null,
+		scheduledTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		tags: [],
+		splits: [
+			{
+				id: "line",
+				transactionId: "market",
+				payeeId: null,
+				transferTransactionId: null,
+				categoryId: "grocery",
+				categoryName: "Grocery",
+				amount: -4567,
+				memo: null,
+				tags: [],
+			},
+		],
+	};
+	const schedule: ScheduledTransactionDto = {
+		id: "interest",
+		accountId: "checking",
+		accountName: "Checking",
+		transferAccountId: null,
+		transferAccountName: null,
+		frequency: "monthly",
+		intervalDays: null,
+		nextDate: "2027-01-15",
+		endDate: null,
+		anchorDay: 15,
+		autoPost: false,
+		status: "active",
+		amount: 8000,
+		payeeId: null,
+		payeeName: "Interest",
+		categoryId: null,
+		categoryName: null,
+		memo: null,
+		tags: [],
+		splits: [],
+	};
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			const [path] = url.split("?");
+			if (path === "/api/settings/hide-amounts" && init?.method === "PUT")
+				return Response.json(JSON.parse(String(init.body)));
+			if (init?.method && init.method !== "GET")
+				throw new Error(`Unexpected write ${path}`);
+			switch (path) {
+				case "/api/budgets":
+					return Response.json(budgets);
+				case "/api/budgets/a/accounts":
+					return Response.json([
+						account("a", "Checking", -4567, {
+							type: "other_asset",
+							onBudget: false,
+							clearedBalance: 0,
+							unclearedBalance: -4567,
+						}),
+					]);
+				case "/api/budgets/a/accounts/checking/snapshots":
+					return Response.json([
+						{
+							id: "snapshot",
+							accountId: "checking",
+							date: "2026-04-06",
+							balance: -4567,
+							source: "manual",
+						},
+					]);
+				case "/api/budgets/a/grid":
+					return Response.json({ currency: "USD", groups: [] });
+				case "/api/budgets/a/transactions":
+					return Response.json({
+						transactions: [transaction],
+						nextCursor: null,
+					});
+				case "/api/budgets/a/tags":
+				case "/api/budgets/a/payees":
+				case "/api/budgets/a/imports/mappings":
+					return Response.json([]);
+				case "/api/budgets/a/scheduled-transactions":
+					return Response.json([schedule]);
+				default:
+					throw new Error(`Unexpected request ${url}`);
+			}
+		}),
+	);
+	await renderShell(1280, true);
+	await page.getByRole("link", { name: "Checking -$45.67" }).click();
+	const register = page.getByTestId("transaction-register");
+	const add = register.getByRole("button", { name: "Add Transaction" });
+	const edit = register.getByRole("button", {
+		name: "Edit transaction Market",
+	});
+	await register
+		.getByRole("button", { name: "Scheduled Transactions (1)" })
+		.click();
+	const scheduled = register.getByTestId("scheduled-transactions-section");
+	await expect.element(scheduled.getByText("$80.00")).toBeVisible();
+	await register.getByRole("button", { name: "Split (1)" }).click();
+	await expect
+		.element(register.getByTestId("split-row-line"))
+		.toMatchTextContent("$45.67");
+	await edit.click();
+	await expect
+		.element(register.getByLabelText("Outflow (USD)"))
+		.toHaveValue("45.67");
+	const toggle = page.getByRole("button", {
+		name: "Hide Amounts",
+		exact: true,
+	});
+	await toggle.click();
+	await expect
+		.element(register.getByLabelText("Outflow (USD)"))
+		.not.toBeInTheDocument();
+	for (const balance of ["cleared", "uncleared", "working"]) {
+		await expect
+			.element(register.getByTestId(`${balance}-balance`))
+			.toHaveTextContent("••••••");
+	}
+	await expect
+		.element(
+			register
+				.getByTestId("transaction-row-market")
+				.getByRole("cell", { name: "••••••" }),
+		)
+		.toBeVisible();
+	await expect
+		.element(scheduled.getByText("••••••", { exact: true }))
+		.toBeVisible();
+	await expect
+		.element(scheduled.getByRole("button", { name: "Add Scheduled" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(
+			register
+				.getByTestId("split-row-line")
+				.getByRole("cell", { name: "••••••" }),
+		)
+		.toBeVisible();
+	await expect.element(register).not.toMatchTextContent(/\$\d/);
+	await expect.element(edit).toBeDisabled();
+	await expect.element(add).toBeDisabled();
+	await expect
+		.element(register.getByRole("button", { name: "Reconcile", exact: true }))
+		.toBeDisabled();
+	await expect
+		.element(register.getByRole("button", { name: "Edit Account" }))
+		.toBeEnabled();
+	await register.getByRole("tab", { name: "Balance History" }).click();
+	const history = register.getByRole("tabpanel", { name: "Balance History" });
+	await expect
+		.element(history.getByRole("cell", { name: "••••••" }))
+		.toBeVisible();
+	await expect
+		.element(history.getByRole("button", { name: "Add Snapshot" }))
+		.not.toBeInTheDocument();
+	await register.getByRole("tab", { name: "Transactions" }).click();
+	await toggle.click();
+	await expect.element(edit).toBeEnabled();
+	await expect
+		.element(register.getByLabelText("Outflow (USD)"))
+		.not.toBeInTheDocument();
+	await expect
+		.element(register.getByTestId("working-balance"))
+		.toHaveTextContent("-$45.67");
 });
 
 it("submits an off-budget tracking account and refreshes the sidebar balance", async () => {

@@ -12,6 +12,20 @@ export class UserSettingsService {
 		this.db = db;
 	}
 
+	getHideAmounts(userId: string): boolean {
+		return (
+			this.db
+				.select({ hideAmounts: user.hideAmounts })
+				.from(user)
+				.where(eq(user.id, userId))
+				.get()?.hideAmounts ?? false
+		);
+	}
+
+	setHideAmounts(userId: string, hideAmounts: boolean): void {
+		this.db.update(user).set({ hideAmounts }).where(eq(user.id, userId)).run();
+	}
+
 	getTheme(userId: string): Theme {
 		const row = this.db
 			.select({ theme: user.theme })

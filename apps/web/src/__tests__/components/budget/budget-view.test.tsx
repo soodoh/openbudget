@@ -26,6 +26,7 @@ import {
 	toTargetSpec,
 } from "@/lib/planning/target-definition";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
+import { AmountsWorkspace } from "../amounts-workspace";
 
 const month = getCurrentMonth();
 const grid = () => page.getByRole("region", { name: "Budget grid" });
@@ -227,6 +228,8 @@ async function renderBudget(
 			typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 		requests.push({ method, path, search: url.search, body });
 		const ok = () => Response.json({ ok: true });
+		if (path === "/api/settings/hide-amounts" && method === "PUT")
+			return Response.json(body);
 		if (url.pathname === "/api/budgets/budget" && method === "PATCH") {
 			({ referenceMonthlyIncome } = body as {
 				referenceMonthlyIncome: number | null;
@@ -426,7 +429,9 @@ async function renderBudget(
 		});
 		const screen = await render(
 			<QueryClientProvider client={client}>
-				<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+				<AmountsWorkspace>
+					<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+				</AmountsWorkspace>
 			</QueryClientProvider>,
 		);
 		await expect.element(grid()).toBeVisible();
@@ -452,6 +457,47 @@ beforeEach(async () => {
 	await page.viewport(1440, 960);
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("discards an open Assigned draft and masks grid and Inspector amounts, including accessible names and tooltips", async () => {
+	const server = await renderBudget();
+	await grid().getByRole("button", { name: "Utilities", exact: true }).click();
+	await editButton().click();
+	await assignedInput().fill("123.45");
+	const toggle = button("Hide Amounts");
+	await toggle.click();
+	await expect.element(assignedInput()).not.toBeInTheDocument();
+	await expect
+		.element(
+			grid().getByRole("button", {
+				name: "Edit assigned for Groceries: ••••••",
+			}),
+		)
+		.toBeDisabled();
+	await expect
+		.element(
+			grid().getByRole("button", { name: "Edit assigned for Rent: ••••••" }),
+		)
+		.toBeDisabled();
+	await expect
+		.element(
+			grid().getByRole("progressbar", { name: "Utilities: Upcoming: ••••••" }),
+		)
+		.toHaveAttribute("title", "Upcoming: ••••••");
+	await expect.element(inspector()).toMatchTextContent("••••••");
+	await expect.element(inspector()).not.toMatchTextContent(/\$\d/);
+	await expect
+		.element(
+			inspector().getByRole("button", { name: "Move Money", exact: true }),
+		)
+		.not.toBeInTheDocument();
+	await toggle.click();
+	await expect.element(editButton()).toBeEnabled();
+	await expect.element(editButton()).toHaveTextContent("$100.00");
+	await expect.element(assignedInput()).not.toBeInTheDocument();
+	expect(
+		server.requests.filter(({ path }) => path === "grid/assign"),
+	).toHaveLength(0);
+});
 
 describe("BudgetView", () => {
 	it("compares the viewed month’s Targets and lets an Editor set, edit, and clear Reference Monthly Income inline", async () => {
@@ -857,6 +903,12 @@ describe("BudgetView", () => {
 		await server.reload(true);
 		await expect.element(editButton()).toBeDisabled();
 		await expect.element(editButton()).toHaveTextContent("$120.00");
+		await button("Hide Amounts").click();
+		await expect.element(editButton()).toHaveTextContent("••••••");
+		await expect.element(editButton()).toBeDisabled();
+		await button("Hide Amounts").click();
+		await expect.element(editButton()).toHaveTextContent("$120.00");
+		await expect.element(editButton()).toBeDisabled();
 		await expect
 			.element(
 				grid().getByRole("button", { name: /^Move money for Groceries:/ }),

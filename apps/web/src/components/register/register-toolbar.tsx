@@ -60,6 +60,7 @@ import type {
 	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
+import { useHideAmounts } from "@/lib/hide-amounts";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { findCategoryName } from "./register-constants";
@@ -119,6 +120,9 @@ export function RegisterToolbar({
 }: RegisterToolbarProps) {
 	const [bulkError, setBulkError] = useState<string | null>(null);
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+	const hideAmounts = useHideAmounts();
+	const deleteLocked = readOnly || hideAmounts;
+	if (deleteLocked && deleteDialogOpen) setDeleteDialogOpen(false);
 
 	const bulkAction = useBulkTransactionAction(budgetId);
 
@@ -166,6 +170,7 @@ export function RegisterToolbar({
 	}
 
 	function runBulk(input: BulkTransactionInput) {
+		if (readOnly || (deleteLocked && input.action === "delete")) return;
 		setBulkError(null);
 		bulkAction.mutate(input, {
 			onSuccess: () => {
@@ -596,7 +601,7 @@ export function RegisterToolbar({
 						type="button"
 						size="sm"
 						variant="destructive"
-						disabled={bulkAction.isPending}
+						disabled={deleteLocked || bulkAction.isPending}
 						onClick={() => setDeleteDialogOpen(true)}
 					>
 						<Trash2 className="size-3.5" />
@@ -615,7 +620,10 @@ export function RegisterToolbar({
 				</div>
 			)}
 
-			<Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+			<Dialog
+				open={!deleteLocked && deleteDialogOpen}
+				onOpenChange={setDeleteDialogOpen}
+			>
 				<DialogContent>
 					<DialogHeader>
 						<DialogTitle>
