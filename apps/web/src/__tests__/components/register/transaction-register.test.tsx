@@ -533,6 +533,33 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		},
 	);
 
+	it("duplicates the selected Register rows and clears the selection on success", async () => {
+		bulkMutate.mockImplementation((_input, opts) => opts.onSuccess());
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		const duplicate = page.getByRole("button", {
+			name: "Duplicate",
+			exact: true,
+		});
+		await expect.element(duplicate).not.toBeInTheDocument();
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page.getByLabelText("Select transaction Electric Co").click();
+		await duplicate.click();
+		expect(bulkMutate).toHaveBeenCalledExactlyOnceWith(
+			{
+				action: "duplicate",
+				transactionIds: expect.arrayContaining(["tx-open", "tx-reconciled"]),
+			},
+			expect.any(Object),
+		);
+		await expect
+			.element(page.getByTestId("bulk-action-bar"))
+			.not.toBeInTheDocument();
+	});
+
 	it("can cancel, set, or explicitly clear memos for the selected Register rows", async () => {
 		bulkMutate.mockImplementation((_input, opts) => opts.onSuccess());
 		const { renderResult } = renderRegister({
@@ -875,6 +902,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeDisabled();
 		await expect
 			.element(page.getByRole("button", { name: "Edit Memo" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Duplicate", exact: true }))
 			.not.toBeInTheDocument();
 		await expect
 			.element(page.getByLabelText("Edit transaction Coffee Shop"))

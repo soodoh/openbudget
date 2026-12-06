@@ -3,6 +3,7 @@ import {
 	Check,
 	CheckCircle2,
 	Circle,
+	Copy,
 	Eye,
 	EyeOff,
 	Folder,
@@ -120,11 +121,15 @@ export function RegisterToolbar({
 		TransactionDto[] | null
 	>(null);
 	const [memoSelection, setMemoSelection] = useState<string[] | null>(null);
-	const deleteLocked = useAmountEditsLocked(readOnly);
+	const amountEditsLocked = useAmountEditsLocked(readOnly);
 	const bulkAction = useBulkTransactionAction(budgetId);
 	const selectedIds = selectedTransactions.map((t) => t.id);
+	const hasProtectedEntry = selectedTransactions.some(
+		(tx) => tx.entryKind !== "normal",
+	);
+	const duplicateLocked = amountEditsLocked || hasProtectedEntry;
 
-	if (deleteLocked && deleteSelection) setDeleteSelection(null);
+	if (amountEditsLocked && deleteSelection) setDeleteSelection(null);
 	if (memoSelection) {
 		const current = new Set(selectedIds);
 		if (
@@ -182,7 +187,12 @@ export function RegisterToolbar({
 	}
 
 	function runBulk(input: BulkTransactionInput) {
-		if (readOnly || (deleteLocked && input.action === "delete")) return;
+		if (
+			readOnly ||
+			(amountEditsLocked && input.action === "delete") ||
+			(duplicateLocked && input.action === "duplicate")
+		)
+			return;
 		setBulkError(null);
 		bulkAction.mutate(input, {
 			onSuccess: () => {
@@ -623,8 +633,26 @@ export function RegisterToolbar({
 					<Button
 						type="button"
 						size="sm"
+						variant="outline"
+						disabled={duplicateLocked || bulkAction.isPending}
+						title={
+							hasProtectedEntry
+								? "Opening and adjustment transactions cannot be duplicated"
+								: undefined
+						}
+						onClick={() =>
+							runBulk({ action: "duplicate", transactionIds: selectedIds })
+						}
+					>
+						<Copy className="size-3.5" />
+						Duplicate
+					</Button>
+
+					<Button
+						type="button"
+						size="sm"
 						variant="destructive"
-						disabled={deleteLocked || bulkAction.isPending}
+						disabled={amountEditsLocked || bulkAction.isPending}
 						onClick={() => setDeleteSelection(selectedTransactions)}
 					>
 						<Trash2 className="size-3.5" />
@@ -654,7 +682,7 @@ export function RegisterToolbar({
 					}
 				/>
 			)}
-			{!deleteLocked && deleteSelection && (
+			{!amountEditsLocked && deleteSelection && (
 				<DeleteTransactionsDialog
 					budgetId={budgetId}
 					currency={currency}

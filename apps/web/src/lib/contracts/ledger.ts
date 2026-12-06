@@ -241,6 +241,7 @@ export interface DeleteTransactionInput {
 
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| ({ action: "delete" } & DeleteTransactionInput)
+	| { action: "duplicate" }
 	| { action: "set_cleared"; cleared: boolean }
 	| {
 			action: "set_review_status";
