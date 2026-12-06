@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { BUDGET_MODE_LABELS, BUDGET_MODES } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -288,11 +289,13 @@ describe("Transaction hide RBAC and special-entry guards API", () => {
 		expect(viewerCreateRes.status).toBe(403);
 	});
 
-	it.each(["zero_based", "forecast"] as const)(
-		"applies bulk Hide and Show to spending reports and respects %s budget totals",
-		async (mode) => {
+	it.each(
+		BUDGET_MODES.map((mode) => ({ mode, label: BUDGET_MODE_LABELS[mode] })),
+	)(
+		"applies bulk Hide and Show to spending reports and respects $label budget totals",
+		async ({ mode, label }) => {
 			const { id } = new BudgetService(db).create(ownerId, {
-				name: mode,
+				name: label,
 				mode,
 			});
 			const account = new AccountService(db).create(id, {

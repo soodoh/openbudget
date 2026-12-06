@@ -586,6 +586,48 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		);
 	});
 
+	it("dismisses the bulk memo draft if a refresh removes a selected row", async () => {
+		const { queryClient, renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		await page.getByLabelText("Select transaction Coffee Shop").click();
+		await page.getByLabelText("Select transaction Electric Co").click();
+		const toolbar = page.getByTestId("bulk-action-bar");
+		const editMemo = toolbar.getByRole("button", { name: "Edit Memo" });
+		const dialog = page.getByRole("dialog", { name: "Edit Memo" });
+		const memo = dialog.getByRole("textbox", { name: "Memo" });
+		await editMemo.click();
+		await memo.fill("Imminent replacement");
+
+		ledgerRequestMock.mockResolvedValue({
+			transactions: mockTransactions.filter(
+				(row) => row.id !== "tx-reconciled",
+			),
+			nextCursor: null,
+			hiddenCount: 0,
+		} satisfies TransactionListResponse);
+		await queryClient.invalidateQueries({
+			queryKey: queryKeys.transactions("budget-1"),
+		});
+		await expect
+			.element(page.getByLabelText("Select transaction Electric Co"))
+			.not.toBeInTheDocument();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(toolbar).toMatchTextContent("1 selected");
+		expect(bulkMutate).not.toHaveBeenCalled();
+
+		await editMemo.click();
+		await expect.element(memo).toHaveValue("");
+		await memo.fill("Coffee only");
+		await dialog.getByRole("button", { name: "Save Memo" }).click();
+		expect(bulkMutate).toHaveBeenCalledExactlyOnceWith(
+			{ action: "set_memo", transactionIds: ["tx-open"], memo: "Coffee only" },
+			expect.any(Object),
+		);
+	});
+
 	it("displays server 409 error banner when bulk action is rejected", async () => {
 		bulkMutate.mockImplementation((_input, opts) => {
 			opts?.onError?.(new Error("Cannot delete a reconciled transaction"));

@@ -202,10 +202,19 @@ function requireReciprocalCounterpart(entry: Entry, other?: Entry) {
 	return other;
 }
 
-function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
+function requireSelectedEntries(
+	db: DbExecutor,
+	budgetId: string,
+	ids: string[],
+) {
 	const rows = entries(db, budgetId, inArray(transaction.id, ids)).all();
 	if (rows.length !== ids.length)
 		throw new ServiceError(404, "Transaction not found");
+	return rows;
+}
+
+function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
+	const rows = requireSelectedEntries(db, budgetId, ids);
 	const splitLinks = db
 		.select({
 			parentId: transactionSplit.transactionId,
@@ -1251,6 +1260,20 @@ export class TransactionService {
 			);
 		}
 		return this.db.transaction((db) => {
+			const result = { ok: true as const, count: ids.length };
+			if (input.action === "set_memo") {
+				const rows = requireSelectedEntries(db, budgetId, ids);
+				requireOpenAccounts(
+					db,
+					budgetId,
+					rows.map((row) => row.accountId),
+				);
+				db.update(transaction)
+					.set({ memo: input.memo })
+					.where(inArray(transaction.id, ids))
+					.run();
+				return result;
+			}
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
 			const { rows, affected } = affectedEntries;
 			if (
@@ -1352,8 +1375,6 @@ export class TransactionService {
 						);
 					}
 					change = { reviewNote: normalizedNote };
-				} else if (input.action === "set_memo") {
-					change = { memo: input.memo };
 				} else {
 					if (rows.some((row) => row.entryKind !== "normal")) {
 						throw new ServiceError(422, SPECIAL_ENTRY_HIDE_FORBIDDEN);
@@ -1365,7 +1386,7 @@ export class TransactionService {
 					.where(inArray(transaction.id, ids))
 					.run();
 			}
-			return { ok: true as const, count: ids.length };
+			return result;
 		}, immediate);
 	}
 

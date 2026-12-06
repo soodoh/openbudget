@@ -121,12 +121,20 @@ export function RegisterToolbar({
 	>(null);
 	const [memoSelection, setMemoSelection] = useState<string[] | null>(null);
 	const deleteLocked = useAmountEditsLocked(readOnly);
-	if (deleteLocked && deleteSelection) setDeleteSelection(null);
-	if (readOnly && memoSelection) setMemoSelection(null);
-
 	const bulkAction = useBulkTransactionAction(budgetId);
-
 	const selectedIds = selectedTransactions.map((t) => t.id);
+
+	if (deleteLocked && deleteSelection) setDeleteSelection(null);
+	if (memoSelection) {
+		const current = new Set(selectedIds);
+		if (
+			readOnly ||
+			memoSelection.length !== current.size ||
+			memoSelection.some((id) => !current.has(id))
+		) {
+			setMemoSelection(null);
+		}
+	}
 
 	const activeTags = useMemo(() => tags.filter((t) => !t.isArchived), [tags]);
 
@@ -168,18 +176,21 @@ export function RegisterToolbar({
 		});
 	}
 
+	function closeBulkDialogs() {
+		setDeleteSelection(null);
+		setMemoSelection(null);
+	}
+
 	function runBulk(input: BulkTransactionInput) {
 		if (readOnly || (deleteLocked && input.action === "delete")) return;
 		setBulkError(null);
 		bulkAction.mutate(input, {
 			onSuccess: () => {
-				setDeleteSelection(null);
-				setMemoSelection(null);
+				closeBulkDialogs();
 				onClearSelection();
 			},
 			onError: (err) => {
-				setDeleteSelection(null);
-				setMemoSelection(null);
+				closeBulkDialogs();
 				setBulkError(err instanceof Error ? err.message : "Bulk action failed");
 			},
 		});

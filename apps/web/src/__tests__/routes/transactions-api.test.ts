@@ -140,7 +140,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		};
 	}
 
-	async function splitTransferApi(role: BudgetRole = "editor") {
+	async function transactionApi(role: BudgetRole = "editor") {
 		const {
 			createHandler,
 			patchHandler,
@@ -259,7 +259,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	}
 
 	it("saves a $40 Groceries line and one $60 Tracking Account counterpart with per-line metadata", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { categoryId, payeeId, tagId, tracking, draft } =
 			splitTransferFixture();
 		const response = await api.create(draft);
@@ -306,7 +306,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	it.each(["manual", "scheduled"] as const)(
 		"updates the same %s counterpart to 55 dollars without overwriting its metadata",
 		async (origin) => {
-			const api = await splitTransferApi();
+			const api = await transactionApi();
 			const { draft, tracking, tagId } = splitTransferFixture();
 			let parent: TransactionDto;
 			if (origin === "scheduled") {
@@ -369,7 +369,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	it.each([false, true])(
 		"only removes the posted $60 transfer with confirmation and an unreconciled parent (reconciled: %s)",
 		async (reconciled) => {
-			const api = await splitTransferApi();
+			const api = await transactionApi();
 			const { draft } = splitTransferFixture();
 			const savings = new AccountService(db).create(budgetId, {
 				name: "Savings",
@@ -456,7 +456,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	it.each(["account", "date"] as const)(
 		"rejects a confirmation after the parent %s changes",
 		async (changedField) => {
-			const api = await splitTransferApi();
+			const api = await transactionApi();
 			const { draft, tracking } = splitTransferFixture();
 			const response = await api.create(draft);
 			expect(response.status).toBe(201);
@@ -500,7 +500,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	);
 
 	it("bulk deletes only the acknowledged split line and preserves the other counterpart", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking } = splitTransferFixture();
 		const savings = new AccountService(db).create(budgetId, {
 			name: "Savings",
@@ -570,7 +570,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("requires explicit consent to delete a parent when multiple selected counterparts exhaust its lines", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking, categoryId } = splitTransferFixture();
 		const response = await api.create({
 			...draft,
@@ -616,7 +616,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("rejects the entire bulk deletion when a selected counterpart is reconciled", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking } = splitTransferFixture();
 		const response = await api.create(draft);
 		expect(response.status).toBe(201);
@@ -662,7 +662,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("loads the linked parent by ID only in its own account", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking } = splitTransferFixture();
 		const response = await api.create(draft);
 		expect(response.status).toBe(201);
@@ -679,7 +679,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("rejects direct changes to a split counterpart amount", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking } = splitTransferFixture();
 		expect((await api.create(draft)).status).toBe(201);
 		const [counterpart] = await api.list(tracking.id);
@@ -690,7 +690,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("allows parent memo edits after the destination closes without changing its ledger", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tracking } = splitTransferFixture();
 		const response = await api.create(draft);
 		expect(response.status).toBe(201);
@@ -721,7 +721,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		async ({ mode, status }) => {
 			db.update(schema.budget).set({ mode }).run();
 			const { draft, tracking } = splitTransferFixture();
-			const api = await splitTransferApi();
+			const api = await transactionApi();
 			const { categoryId: _unused, ...uncategorized } = draft.splits[1];
 			const response = await api.create({
 				...draft,
@@ -744,7 +744,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 
 	it("rejects invalid destinations and references without changing either account", async () => {
 		const { draft, tracking } = splitTransferFixture();
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const accounts = new AccountService(db);
 		const closed = accounts.create(budgetId, {
 			name: "Closed",
@@ -791,7 +791,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 
 	it("retargets a line and removes its old counterpart without leaving duplicates", async () => {
 		const { draft, tracking } = splitTransferFixture();
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const cash = new AccountService(db).create(budgetId, {
 			name: "Cash",
 			type: "cash",
@@ -822,7 +822,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 
 	it("protects a reconciled counterpart on parent edits while allowing its own memo to change", async () => {
 		const { draft, tracking } = splitTransferFixture();
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const response = await api.create(draft);
 		expect(response.status).toBe(201);
 		const parent = (await response.json()) as TransactionDto;
@@ -867,7 +867,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("lets Owners and Editors set and clear only selected row memos, including on a reconciled split transfer counterpart", async () => {
-		const api = await splitTransferApi("owner");
+		const api = await transactionApi("owner");
 		const { draft, tracking, categoryId, tagId } = splitTransferFixture();
 		const split = await api.create({
 			...draft,
@@ -897,16 +897,17 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		const { id: transferId, transferTransactionId: otherId } =
 			(await transfer.json()) as TransactionDto;
 		if (!otherId) throw new Error("Expected a paired transfer");
-		const transactionIds = [parentId, leg.id, transferId];
-		const readSelection = () =>
-			Promise.all(transactionIds.map((id) => api.get(id)));
-		const selected = await readSelection();
-		expect(selected[1].reconciled).toBe(true);
+		const allIds = [parentId, leg.id, transferId];
+		const readRows = () => Promise.all(allIds.map((id) => api.get(id)));
+		const initialRows = await readRows();
+		expect(initialRows[1].reconciled).toBe(true);
 		const other = await api.get(otherId);
 		expect(other.memo).toBe("Keep on the other side");
-		for (const [role, memo] of [
-			["owner", "Shared memo"],
-			["editor", null],
+		let expectedRows = initialRows;
+		for (const [role, transactionIds, memo] of [
+			["owner", [parentId, transferId], "Shared memo"],
+			["editor", [leg.id], "Reconciled deposit"],
+			["editor", allIds, null],
 		] as const) {
 			api.setRole(role);
 			const response = await api.bulk({
@@ -915,26 +916,65 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				memo,
 			});
 			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({ ok: true, count: 3 });
-			expect(await readSelection()).toEqual(
-				selected.map((row) => ({ ...row, memo })),
+			expect(await response.json()).toEqual({
+				ok: true,
+				count: transactionIds.length,
+			});
+			expectedRows = expectedRows.map((row) =>
+				transactionIds.includes(row.id) ? { ...row, memo } : row,
 			);
+			expect(await readRows()).toEqual(expectedRows);
 			expect(await api.get(otherId)).toEqual(other);
 		}
 		api.setRole("viewer");
 		const rejected = await api.bulk({
 			action: "set_memo",
-			transactionIds,
+			transactionIds: allIds,
 			memo: "Unauthorized",
 		});
 		expect(rejected.status).toBe(403);
-		expect(await readSelection()).toEqual(
-			selected.map((row) => ({ ...row, memo: null })),
+		expect(await readRows()).toEqual(expectedRows);
+	});
+
+	it("edits an open account's selected transfer memo without touching its counterpart in a closed account", async () => {
+		const api = await transactionApi();
+		const accounts = new AccountService(db);
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		const response = await api.create({
+			accountId,
+			date: "2026-03-10",
+			amount: -1000,
+			transferAccountId: savings.id,
+			memo: "Original transfer",
+		});
+		expect(response.status).toBe(201);
+		const transfer = (await response.json()) as TransactionDto;
+		const otherId = transfer.transferTransactionId;
+		if (!otherId) throw new Error("Expected a paired transfer");
+		const other = await api.get(otherId);
+		expect(accounts.update(budgetId, savings.id, { closed: true }).closed).toBe(
+			true,
 		);
+
+		const update = { action: "set_memo", memo: "Updated transfer" };
+		expect(
+			(await api.bulk({ ...update, transactionIds: [transfer.id] })).status,
+		).toBe(200);
+		expect(await api.get(transfer.id)).toEqual({
+			...transfer,
+			memo: "Updated transfer",
+		});
+		expect(
+			(await api.bulk({ ...update, transactionIds: [otherId] })).status,
+		).toBe(409);
+		expect(await api.get(otherId)).toEqual(other);
 	});
 
 	it("makes no memo writes when the selection includes a missing or out-of-Budget transaction", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const service = new TransactionService(db);
 		const draft = { date: "2026-03-10", amount: -1000, memo: "Original memo" };
 		const local = service.create(budgetId, { ...draft, accountId });
@@ -1351,7 +1391,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("rejects bulk Add and Remove Tags atomically when any selected transaction is missing", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const { draft, tagId } = splitTransferFixture();
 		const response = await api.create({ ...draft, tagIds: [tagId] });
 		expect(response.status).toBe(201);
@@ -1374,7 +1414,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	});
 
 	it("rejects bulk review transitions without changing valid rows or clearing their review notes", async () => {
-		const api = await splitTransferApi();
+		const api = await transactionApi();
 		const [opening] = await api.list(accountId);
 		expect(opening.entryKind).toBe("opening");
 		const service = new TransactionService(db);
