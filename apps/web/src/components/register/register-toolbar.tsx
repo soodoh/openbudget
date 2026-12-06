@@ -620,6 +620,7 @@ export function RegisterToolbar({
 					budgetId={budgetId}
 					currency={currency}
 					transactions={deleteSelection}
+					readOnly={readOnly}
 					pending={bulkAction.isPending}
 					onCancel={() => setDeleteSelection(null)}
 					onConfirm={(confirmedSplitRemovals) =>

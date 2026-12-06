@@ -170,6 +170,7 @@ export interface TransactionDto {
 		date: Day;
 		splitId: string;
 		splitMemo: string | null;
+		splitPosition: number;
 		splitCount: number;
 	};
 	scheduledTransactionId: string | null;
@@ -230,6 +231,8 @@ export interface ConfirmedSplitRemoval {
 	splitId: string;
 	amount: Minor;
 	deletesParent: boolean;
+	parentAccountId: string;
+	parentDate: Day;
 }
 
 export interface DeleteTransactionInput {

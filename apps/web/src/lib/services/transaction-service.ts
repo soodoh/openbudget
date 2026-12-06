@@ -28,6 +28,7 @@ import {
 	type BudgetRole,
 	isValidDay,
 	isValidMinor,
+	type Minor,
 	REVIEW_STATUSES,
 	TAG_FILTER_MODES,
 } from "@/lib/contracts/common";
@@ -120,6 +121,8 @@ const deleteInput = z.object({
 				splitId: id,
 				amount: minor,
 				deletesParent: z.boolean(),
+				parentAccountId: id,
+				parentDate: day,
 			}),
 		)
 		.max(MAX_BULK_TRANSACTION_IDS)
@@ -269,6 +272,23 @@ function loadAffectedEntries(db: DbExecutor, budgetId: string, ids: string[]) {
 	};
 }
 
+function deleteSelectedTransactions(
+	db: LedgerDb,
+	budgetId: string,
+	ids: string[],
+	confirmed: Ledger.ConfirmedSplitRemoval[] = [],
+) {
+	return db.transaction((tx) => {
+		deleteEntries(
+			tx,
+			budgetId,
+			loadAffectedEntries(tx, budgetId, ids),
+			confirmed,
+		);
+		return { ok: true as const, count: ids.length };
+	}, immediate);
+}
+
 function deleteEntries(
 	db: DbExecutor,
 	budgetId: string,
@@ -281,11 +301,11 @@ function deleteEntries(
 	const byId = new Map(affected.map((row) => [row.id, row]));
 	const deleteIds = new Set(byId.keys());
 	const missingIds = new Set<string>();
-	const retainedParentIds = new Set<string>();
+	const unselectedParentIds = new Set<string>();
 	for (const [counterpartId, parentId] of splitTransferParentByCounterpart) {
 		if (!byId.has(parentId)) {
 			missingIds.add(parentId);
-			retainedParentIds.add(parentId);
+			unselectedParentIds.add(parentId);
 		}
 		if (!byId.has(counterpartId)) {
 			missingIds.add(counterpartId);
@@ -321,38 +341,45 @@ function deleteEntries(
 
 	const confirmedById = new Map(confirmed.map((line) => [line.splitId, line]));
 	const removedSplitIds: string[] = [];
-	const parentAmounts = new Map<string, number>();
-	const splitGroups = splitsByEntry(db, [...retainedParentIds]);
-	for (const parentId of retainedParentIds) {
+	const parentAmounts = new Map<string, Minor>();
+	const splitGroups = splitsByEntry(db, [...unselectedParentIds]);
+	for (const parentId of unselectedParentIds) {
+		const parent = byId.get(parentId);
 		const splits = splitGroups.get(parentId) ?? [];
-		const removed = splits.filter(
-			(line) =>
-				line.transferTransactionId && deleteIds.has(line.transferTransactionId),
-		);
+		const removed: Ledger.TransactionSplitDto[] = [];
+		let remainingTotal = 0n;
+		for (const line of splits) {
+			if (
+				line.transferTransactionId &&
+				deleteIds.has(line.transferTransactionId)
+			)
+				removed.push(line);
+			else remainingTotal += BigInt(line.amount);
+		}
 		const deletesParent = removed.length === splits.length;
 		for (const line of removed) {
 			const confirmation = confirmedById.get(line.id);
-			if (
-				confirmation?.amount !== line.amount ||
-				confirmation.deletesParent !== deletesParent
-			)
+			if (!confirmation)
 				throw new ServiceError(
 					409,
 					"Confirm the changes to the parent split before deleting its transfer counterpart",
+				);
+			if (
+				confirmation.amount !== line.amount ||
+				confirmation.deletesParent !== deletesParent ||
+				confirmation.parentAccountId !== parent?.accountId ||
+				confirmation.parentDate !== parent.date
+			)
+				throw new ServiceError(
+					409,
+					"The split transfer deletion has changed; refresh the Register and confirm again",
 				);
 			removedSplitIds.push(line.id);
 		}
 		if (deletesParent) {
 			deleteIds.add(parentId);
 		} else {
-			const remaining = splits.filter(
-				(line) =>
-					!line.transferTransactionId ||
-					!deleteIds.has(line.transferTransactionId),
-			);
-			const amount = Number(
-				remaining.reduce((sum, line) => sum + BigInt(line.amount), 0n),
-			);
+			const amount = Number(remainingTotal);
 			if (!isValidMinor(amount))
 				throw new ServiceError(409, "Remaining split total is out of range");
 			parentAmounts.set(parentId, amount);
@@ -386,6 +413,7 @@ const {
 } = getTableColumns(transactionSplit);
 
 const splitCounterpart = alias(transaction, "split_counterpart");
+const linkedSplit = alias(transactionSplit, "linked_split");
 
 function splitRows(
 	db: DbExecutor,
@@ -439,20 +467,21 @@ function toDtos(
 	const parentLinks = rows.some((row) => row.transferTransactionId)
 		? db
 				.select({
-					counterpartId: transactionSplit.transferTransactionId,
+					counterpartId: linkedSplit.transferTransactionId,
 					id: transaction.id,
 					accountId: transaction.accountId,
 					accountName: financialAccount.name,
 					date: transaction.date,
-					splitId: transactionSplit.id,
-					splitMemo: transactionSplit.memo,
+					splitId: linkedSplit.id,
+					splitMemo: linkedSplit.memo,
+					// Match the createdAt/id order of splitRows in the parent Register.
+					splitPosition: sql<number>`(select count(*) from ${transactionSplit}
+						where ${transactionSplit.transactionId} = ${transaction.id}
+						and (${transactionSplit.createdAt}, ${transactionSplit.id}) <= (${linkedSplit.createdAt}, ${linkedSplit.id}))`,
 					splitCount: sql<number>`(select count(*) from ${transactionSplit} where ${transactionSplit.transactionId} = ${transaction.id})`,
 				})
-				.from(transactionSplit)
-				.innerJoin(
-					transaction,
-					eq(transaction.id, transactionSplit.transactionId),
-				)
+				.from(linkedSplit)
+				.innerJoin(transaction, eq(transaction.id, linkedSplit.transactionId))
 				.innerJoin(
 					financialAccount,
 					eq(financialAccount.id, transaction.accountId),
@@ -460,7 +489,7 @@ function toDtos(
 				.where(
 					and(
 						eq(financialAccount.budgetId, budgetId),
-						inArray(transactionSplit.transferTransactionId, ids),
+						inArray(linkedSplit.transferTransactionId, ids),
 					),
 				)
 				.all()
@@ -1195,14 +1224,12 @@ export class TransactionService {
 		draft: Ledger.DeleteTransactionInput = {},
 	): void {
 		requireWriteRole(actorRole);
-		this.bulkAction(
+		const { confirmedSplitRemovals } = ledgerInput(deleteInput, draft);
+		deleteSelectedTransactions(
+			this.db,
 			budgetId,
-			{
-				...ledgerInput(deleteInput, draft),
-				action: "delete",
-				transactionIds: [transactionId],
-			},
-			actorRole,
+			[transactionId],
+			confirmedSplitRemovals,
 		);
 	}
 
@@ -1214,18 +1241,17 @@ export class TransactionService {
 		requireWriteRole(actorRole);
 		const input = ledgerInput(bulkInput, draft);
 		const ids = [...new Set(input.transactionIds)];
+		if (input.action === "delete") {
+			return deleteSelectedTransactions(
+				this.db,
+				budgetId,
+				ids,
+				input.confirmedSplitRemovals,
+			);
+		}
 		return this.db.transaction((db) => {
 			const affectedEntries = loadAffectedEntries(db, budgetId, ids);
 			const { rows, affected } = affectedEntries;
-			if (input.action === "delete") {
-				deleteEntries(
-					db,
-					budgetId,
-					affectedEntries,
-					input.confirmedSplitRemovals ?? [],
-				);
-				return { ok: true as const, count: ids.length };
-			}
 			if (
 				input.action === "set_category" &&
 				affectedEntries.splitTransferIds.size > 0

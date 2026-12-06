@@ -562,6 +562,7 @@ function TransactionRegisterInner({
 					budgetId={budgetId}
 					currency={currency}
 					transactions={[rowToDelete]}
+					readOnly={!canEdit}
 					pending={deleteTransaction.isPending}
 					onCancel={() => setRowToDelete(null)}
 					onConfirm={(confirmed) => deleteRow(rowToDelete.id, confirmed)}
@@ -1121,7 +1122,7 @@ function TransactionRegisterInner({
 
 										{isSplitRow &&
 											isSplitsExpanded &&
-											tx.splits.map((split) => (
+											tx.splits.map((split, index) => (
 												<tr
 													key={split.id}
 													data-testid={`split-row-${split.id}`}
@@ -1129,7 +1130,7 @@ function TransactionRegisterInner({
 												>
 													<td colSpan={isAllAccounts ? 4 : 3} />
 													<td className="px-3 py-1.5 pl-6">
-														↳{" "}
+														↳ {index + 1}.{" "}
 														{split.transferAccountId
 															? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
 															: (split.categoryName ?? "Ready to Assign")}

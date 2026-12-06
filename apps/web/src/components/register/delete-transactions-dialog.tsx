@@ -18,6 +18,7 @@ export function DeleteTransactionsDialog({
 	budgetId,
 	currency,
 	transactions,
+	readOnly,
 	pending,
 	onCancel,
 	onConfirm,
@@ -25,11 +26,13 @@ export function DeleteTransactionsDialog({
 	budgetId: string;
 	currency: string;
 	transactions: TransactionDto[];
+	readOnly: boolean;
 	pending: boolean;
 	onCancel: () => void;
 	onConfirm: (confirmed: ConfirmedSplitRemoval[]) => void;
 }) {
 	const formatAmount = useFormatAmount();
+	if (readOnly) return null;
 	const selectedIds = new Set(transactions.map(({ id }) => id));
 	const affected = transactions.flatMap((tx) => {
 		const parent = tx.splitTransferParent;
@@ -46,6 +49,8 @@ export function DeleteTransactionsDialog({
 			splitId: parent.splitId,
 			amount: -tx.amount,
 			deletesParent: removedByParent.get(parent.id) === parent.splitCount,
+			parentAccountId: parent.accountId,
+			parentDate: parent.date,
 		},
 	}));
 
@@ -72,8 +77,14 @@ export function DeleteTransactionsDialog({
 						{impacts.map(({ tx, parent, confirmation }) => (
 							<li key={tx.id}>
 								<p>
-									Remove the {formatAmount(Math.abs(tx.amount), currency)}{" "}
-									transfer line in {tx.accountName}
+									Remove split line {parent.splitPosition}:{" "}
+									{formatAmount(Math.abs(tx.amount), currency)}{" "}
+									{tx.amount === 0
+										? "transfer"
+										: tx.amount > 0
+											? "inflow"
+											: "outflow"}{" "}
+									in {tx.accountName}
 									{parent.splitMemo ? ` (${parent.splitMemo})` : ""} from the
 									parent split in {parent.accountName} on {parent.date}.
 									{confirmation.deletesParent

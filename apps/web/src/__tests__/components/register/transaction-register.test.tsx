@@ -424,15 +424,39 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		expect(submittedPayload.date).toBeUndefined();
 	});
 
-	it.each(["row", "bulk"] as const)(
-		"warns about split transfer removal before a %s delete and does nothing on cancel",
-		async (mode) => {
+	it.each([
+		{
+			entryPoint: "row",
+			amount: 6000,
+			direction: "inflow",
+			splitPosition: 2,
+			splitCount: 2,
+		},
+		{
+			entryPoint: "row",
+			amount: -6000,
+			direction: "outflow",
+			splitPosition: 1,
+			splitCount: 2,
+		},
+		{
+			entryPoint: "bulk",
+			amount: 6000,
+			direction: "inflow",
+			splitPosition: 1,
+			splitCount: 1,
+		},
+	])(
+		"identifies the $direction split line before a $entryPoint delete and does nothing on cancel",
+		async ({ entryPoint, amount, direction, splitPosition, splitCount }) => {
+			const single = entryPoint === "row";
+			const deletesParent = splitCount === 1;
 			const counterpart: TransactionDto = {
 				...mockTransactions[1],
 				id: "tx-counterpart",
 				payeeName: "Transfer: Checking",
 				accountName: "Savings",
-				amount: 6000,
+				amount,
 				transferTransactionId: "tx-parent",
 				splitTransferParent: {
 					id: "tx-parent",
@@ -441,7 +465,8 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 					date: "2026-03-05",
 					splitId: "split-savings",
 					splitMemo: "Emergency fund",
-					splitCount: mode === "row" ? 2 : 1,
+					splitPosition,
+					splitCount,
 				},
 			};
 			ledgerRequestMock.mockResolvedValue({
@@ -451,13 +476,12 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			});
 			await renderRegister({ budgetId: "budget-1", accountId: "acc-checking" })
 				.renderResult;
-			if (mode === "bulk")
+			if (!single)
 				await page
 					.getByLabelText("Select transaction Transfer: Checking")
 					.click();
 			const deleteButton = page.getByRole("button", {
-				name:
-					mode === "row" ? "Delete transaction Transfer: Checking" : "Delete",
+				name: single ? "Delete transaction Transfer: Checking" : "Delete",
 				exact: true,
 			});
 			await deleteButton.click();
@@ -465,7 +489,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			const warning = dialog.getByRole("listitem");
 			await expect.element(warning).toBeVisible();
 			expect(warning.element().textContent).toContain(
-				"$60.00 transfer line in Savings (Emergency fund)",
+				`split line ${splitPosition}: $60.00 ${direction} in Savings (Emergency fund)`,
 			);
 			expect(warning.element().textContent).toContain(
 				"parent split in Checking on 2026-03-05",
@@ -473,7 +497,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			await expect
 				.element(dialog.getByRole("link", { name: "Open parent split" }))
 				.toBeVisible();
-			if (mode === "bulk")
+			if (deletesParent)
 				expect(warning.element().textContent).toContain("also be deleted");
 			await dialog.getByRole("button", { name: "Cancel" }).click();
 			await expect.element(dialog).not.toBeInTheDocument();
@@ -485,11 +509,13 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			const confirmedSplitRemovals = [
 				{
 					splitId: "split-savings",
-					amount: -6000,
-					deletesParent: mode === "bulk",
+					amount: -amount,
+					deletesParent,
+					parentAccountId: "acc-parent",
+					parentDate: "2026-03-05",
 				},
 			];
-			if (mode === "row") {
+			if (single) {
 				expect(deleteMutate).toHaveBeenCalledWith(
 					{ transactionId: counterpart.id, confirmedSplitRemovals },
 					expect.anything(),

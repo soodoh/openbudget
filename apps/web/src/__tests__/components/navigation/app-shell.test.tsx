@@ -506,6 +506,7 @@ function stubSplitTransferRegister(
 			date: parent.date,
 			splitId: "sp-contribution",
 			splitMemo: null,
+			splitPosition: 2,
 			splitCount: 2,
 		},
 	};
@@ -578,6 +579,10 @@ it("lets a Viewer jump from a counterpart to its expanded parent in another Regi
 	await expect
 		.element(counterpart.getByRole("button", { name: /Edit transaction/ }))
 		.toBeDisabled();
+	await expect
+		.element(counterpart.getByRole("button", { name: /Delete transaction/ }))
+		.toBeDisabled();
+	await expect.element(counterpart.getByRole("checkbox")).toBeDisabled();
 	await counterpart.getByRole("link", { name: "Open parent split" }).click();
 	await expect.element(page.getByText("Showing parent split")).toBeVisible();
 	await expect
