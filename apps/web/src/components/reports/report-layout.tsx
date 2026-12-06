@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Month } from "@/lib/contracts/common";
+import { useFormatAmount } from "@/lib/hide-amounts";
 
 export type ReportProps = {
 	budgetId: string;
@@ -25,6 +26,11 @@ export function formatReportMonth(month: Month) {
 
 export function formatReportPercent(ratio: number) {
 	return percentFormatter.format(ratio);
+}
+
+export function useReportAmount(currency: string) {
+	const formatAmount = useFormatAmount();
+	return (amount: number) => formatAmount(amount, currency);
 }
 
 export function ReportLoading() {
@@ -65,7 +71,11 @@ export function ReportStats({
 	return (
 		<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
 			{stats.map(({ label, value }) => (
-				<div key={label} className="min-w-0 rounded-xl border bg-card p-4">
+				<div
+					key={label}
+					data-testid={`report-stat-${label}`}
+					className="min-w-0 rounded-xl border bg-card p-4"
+				>
 					<dt className="text-sm text-muted-foreground">{label}</dt>
 					<dd className="mt-1 break-words text-2xl font-semibold tabular-nums">
 						{value}

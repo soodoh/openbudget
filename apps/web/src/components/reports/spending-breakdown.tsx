@@ -7,8 +7,8 @@ import {
 	type ReportProps,
 	ReportStats,
 	ReportTable,
+	useReportAmount,
 } from "@/components/reports/report-layout";
-import { useFormatAmount } from "@/lib/hide-amounts";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
 export function SpendingBreakdown({
@@ -18,7 +18,7 @@ export function SpendingBreakdown({
 	endMonth,
 }: ReportProps) {
 	const { data, error } = useSpendingBreakdown(budgetId, startMonth, endMonth);
-	const formatAmount = useFormatAmount();
+	const formatAmount = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 	if (!data.items.length || data.total === 0)
@@ -28,7 +28,7 @@ export function SpendingBreakdown({
 	const rows = items.map((item) => ({
 		key: item.categoryId,
 		name: item.categoryName ?? "Uncategorized",
-		amount: formatAmount(item.amount, currency),
+		amount: formatAmount(item.amount),
 		share: item.amount / data.total,
 	}));
 
@@ -38,7 +38,7 @@ export function SpendingBreakdown({
 				stats={[
 					{
 						label: "Total Spending",
-						value: formatAmount(data.total, currency),
+						value: formatAmount(data.total),
 					},
 				]}
 			/>
@@ -57,9 +57,11 @@ export function SpendingBreakdown({
 							</div>
 							<div
 								aria-hidden="true"
+								data-testid="spending-bar-track"
 								className="h-2 overflow-hidden rounded-full bg-muted"
 							>
 								<div
+									data-testid="spending-bar"
 									className="h-full rounded-full bg-primary"
 									style={{ width: `${share * 100}%` }}
 									title={amount}

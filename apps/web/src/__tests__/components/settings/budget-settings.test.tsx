@@ -11,7 +11,10 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
+import {
+	AmountsWorkspace,
+	stubAmountsWorkspaceFetch,
+} from "@/__tests__/components/amounts-workspace";
 import { BudgetSettings } from "@/components/settings/budget-settings";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
@@ -633,9 +636,7 @@ it("downloads each export format with its server-provided filename", async () =>
 });
 
 it("disables only CSV download buttons while Hide Amounts is enabled", async () => {
-	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-		if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
-			return Response.json({});
+	stubAmountsWorkspaceFetch(async (url) => {
 		if (url === "/api/budgets") return Response.json([original]);
 		if (url === memberUrl) return Response.json([owner]);
 		if (url === tagsUrl) return Response.json([]);

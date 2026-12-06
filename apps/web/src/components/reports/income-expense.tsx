@@ -8,8 +8,8 @@ import {
 	type ReportProps,
 	ReportStats,
 	ReportTable,
+	useReportAmount,
 } from "@/components/reports/report-layout";
-import { useFormatAmount } from "@/lib/hide-amounts";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
 
 export function IncomeExpense({
@@ -19,7 +19,7 @@ export function IncomeExpense({
 	endMonth,
 }: ReportProps) {
 	const { data, error } = useIncomeExpense(budgetId, startMonth, endMonth);
-	const formatAmount = useFormatAmount();
+	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 
@@ -44,7 +44,6 @@ export function IncomeExpense({
 	);
 	const barHeight = (value: number) =>
 		totals.maxBar > 0 ? `${(Math.max(0, value) / totals.maxBar) * 100}%` : "0%";
-	const money = (value: number) => formatAmount(value, currency);
 
 	return (
 		<div className="space-y-4">

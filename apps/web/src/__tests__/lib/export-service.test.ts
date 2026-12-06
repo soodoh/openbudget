@@ -258,7 +258,7 @@ describe("ExportService", () => {
 				])
 				.run();
 
-			const csv = service.exportTransactionsCsv(budgetId);
+			const csv = service.exportTransactionsCsv(budgetId, userId);
 			expect(csv).toContain("\r\n");
 			expect(
 				csv.startsWith(
@@ -330,7 +330,7 @@ describe("ExportService", () => {
 				})
 				.run();
 
-			const csv = service.exportTransactionsCsv(otherBudgetId);
+			const csv = service.exportTransactionsCsv(otherBudgetId, userId);
 			const parsed = parseCsv(csv);
 			expect(parsed[1][5]).toBe("1500");
 			expect(parsed[1][6]).toBe("");
@@ -365,7 +365,7 @@ describe("ExportService", () => {
 				])
 				.run();
 
-			const csv = service.exportTransactionsCsv(budgetId);
+			const csv = service.exportTransactionsCsv(budgetId, userId);
 			expect(csv).toBe(
 				[
 					"Date,Account,Payee,Category,Memo,Outflow,Inflow,Cleared,Reconciled,Tags,Original Statement",
@@ -400,7 +400,7 @@ describe("ExportService", () => {
 				])
 				.run();
 
-			const allCsv = service.exportAssignmentsCsv(budgetId);
+			const allCsv = service.exportAssignmentsCsv(budgetId, userId);
 			expect(allCsv).toBe(
 				[
 					"Group,Category,Month,Assigned",
@@ -415,7 +415,11 @@ describe("ExportService", () => {
 				["Living, Expenses", 'Food & "Dining"', "2026-03", "-25.00"],
 			]);
 
-			const marchCsv = service.exportAssignmentsCsv(budgetId, "2026-03");
+			const marchCsv = service.exportAssignmentsCsv(
+				budgetId,
+				userId,
+				"2026-03",
+			);
 			const marchRows = parseCsv(marchCsv);
 			expect(marchRows).toEqual([
 				["Group", "Category", "Month", "Assigned"],
@@ -423,7 +427,7 @@ describe("ExportService", () => {
 			]);
 
 			try {
-				service.exportAssignmentsCsv(budgetId, "2026-13");
+				service.exportAssignmentsCsv(budgetId, userId, "2026-13");
 				expect.unreachable("Should have thrown 400");
 			} catch (err) {
 				expect(err).toBeInstanceOf(ExportServiceError);

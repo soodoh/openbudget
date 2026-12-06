@@ -80,7 +80,11 @@ function client() {
 		return (await request(path, method, body, status)).json() as Promise<T>;
 	}
 
-	return Object.assign(json, { request });
+	async function text(path: string): Promise<string> {
+		return (await request(path)).text();
+	}
+
+	return Object.assign(json, { request, text });
 }
 
 type SmokeClient = ReturnType<typeof client>;
@@ -419,7 +423,7 @@ async function checkStandardBudget(
 	const csv = await csvExport.text();
 	assert.match(csv, /^Date,Account,Payee,Category,Memo,Outflow,Inflow,/);
 	assert.match(csv, /Smoke Checking,Smoke Payroll,,,,125\.00,/);
-	const assignmentsCsv = await (await owner.request(assignmentsCsvPath)).text();
+	const assignmentsCsv = await owner.text(assignmentsCsvPath);
 	assert.match(assignmentsCsv, /^Group,Category,Month,Assigned\r\n/);
 	const csvExports = [
 		[transactionsCsvPath, csv],
@@ -494,14 +498,14 @@ async function checkStandardBudget(
 		assert.deepEqual(await denied.json(), {
 			error: "CSV exports are disabled while Hide Amounts is on.",
 		});
-		assert.equal(await (await owner.request(csvPath)).text(), body);
+		assert.equal(await owner.text(csvPath), body);
 	}
 	assert.deepEqual(await viewer(jsonExportPath), original);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkHideAmountsOnReload(viewer, budget.id, false);
 	for (const [csvPath, body] of csvExports) {
-		assert.equal(await (await viewer.request(csvPath)).text(), body);
+		assert.equal(await viewer.text(csvPath), body);
 	}
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);

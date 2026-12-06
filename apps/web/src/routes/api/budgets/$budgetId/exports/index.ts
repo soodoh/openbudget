@@ -2,13 +2,16 @@ import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import {
+	exportFormatSchema,
+	exportFormats,
+	isCsvExport,
+} from "@/lib/contracts/export";
+import {
 	ExportService,
 	ExportServiceError,
 } from "@/lib/services/export-service";
-import { UserSettingsService } from "@/lib/services/user-settings-service";
 
 const exportService = new ExportService(db);
-const userSettings = new UserSettingsService(db);
 
 function sanitizeFilenamePart(value: string): string {
 	return value.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -24,71 +27,56 @@ export const Route = createFileRoute("/api/budgets/$budgetId/exports/")({
 					"viewer",
 				);
 				const url = new URL(request.url);
-				const format = url.searchParams.get("format");
-				if (
-					(format === "csv" || format === "assignments-csv") &&
-					userSettings.getHideAmounts(user.id)
-				) {
-					return Response.json(
-						{ error: "CSV exports are disabled while Hide Amounts is on." },
-						{ status: 403, headers: { "Cache-Control": "no-store" } },
-					);
-				}
-				const month = url.searchParams.get("month") ?? undefined;
-				const safeId = sanitizeFilenamePart(params.budgetId);
-
-				try {
-					if (format === "csv") {
-						const csv = exportService.exportTransactionsCsv(params.budgetId);
-						return new Response(csv, {
-							status: 200,
-							headers: {
-								"Content-Type": "text/csv; charset=utf-8",
-								"Content-Disposition": `attachment; filename="transactions-${safeId}.csv"`,
-								"Cache-Control": "no-store",
-							},
-						});
-					}
-
-					if (format === "assignments-csv") {
-						const csv = exportService.exportAssignmentsCsv(
-							params.budgetId,
-							month,
-						);
-						const suffix = month ? `-${sanitizeFilenamePart(month)}` : "";
-						return new Response(csv, {
-							status: 200,
-							headers: {
-								"Content-Type": "text/csv; charset=utf-8",
-								"Content-Disposition": `attachment; filename="assignments-${safeId}${suffix}.csv"`,
-								"Cache-Control": "no-store",
-							},
-						});
-					}
-
-					if (format === "json") {
-						const snapshot = exportService.exportJson(params.budgetId);
-						return new Response(JSON.stringify(snapshot, null, 2), {
-							status: 200,
-							headers: {
-								"Content-Type": "application/json; charset=utf-8",
-								"Content-Disposition": `attachment; filename="budget-${safeId}.json"`,
-							},
-						});
-					}
-
+				const format = exportFormatSchema.safeParse(
+					url.searchParams.get("format"),
+				);
+				if (!format.success) {
 					return Response.json(
 						{
-							error:
-								"format query param must be one of: csv, assignments-csv, json",
+							error: `format query param must be one of: ${exportFormats.join(", ")}`,
 						},
 						{ status: 400 },
 					);
+				}
+				const safeId = sanitizeFilenamePart(params.budgetId);
+
+				try {
+					if (isCsvExport(format.data)) {
+						const isAssignmentExport = format.data === "assignments-csv";
+						const month = url.searchParams.get("month") ?? undefined;
+						const csv = isAssignmentExport
+							? exportService.exportAssignmentsCsv(
+									params.budgetId,
+									user.id,
+									month,
+								)
+							: exportService.exportTransactionsCsv(params.budgetId, user.id);
+						const prefix = isAssignmentExport ? "assignments" : "transactions";
+						const suffix =
+							isAssignmentExport && month
+								? `-${sanitizeFilenamePart(month)}`
+								: "";
+						return new Response(csv, {
+							headers: {
+								"Content-Type": "text/csv; charset=utf-8",
+								"Content-Disposition": `attachment; filename="${prefix}-${safeId}${suffix}.csv"`,
+								"Cache-Control": "no-store",
+							},
+						});
+					}
+
+					const snapshot = exportService.exportJson(params.budgetId);
+					return new Response(JSON.stringify(snapshot, null, 2), {
+						headers: {
+							"Content-Type": "application/json; charset=utf-8",
+							"Content-Disposition": `attachment; filename="budget-${safeId}.json"`,
+						},
+					});
 				} catch (err) {
 					if (err instanceof ExportServiceError) {
 						return Response.json(
 							{ error: err.message },
-							{ status: err.status },
+							{ status: err.status, headers: { "Cache-Control": "no-store" } },
 						);
 					}
 					throw err;
