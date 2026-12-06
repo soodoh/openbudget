@@ -89,7 +89,13 @@ async function renderShell(width = 1280, withRegister = false) {
 			<QueryClientProvider client={client}>
 				<ThemeProvider initialTheme="light">
 					<TooltipProvider>
-						<AppShell user={{ name: "Test User", email: "test@example.com" }}>
+						<AppShell
+							user={{
+								id: "test-user",
+								name: "Test User",
+								email: "test@example.com",
+							}}
+						>
 							<Outlet />
 						</AppShell>
 					</TooltipProvider>
@@ -134,6 +140,7 @@ function stubWorkspaceFetch(respond: (url: string) => Response) {
 				return Response.json(JSON.parse(String(init.body)));
 			if (init?.method && init.method !== "GET")
 				throw new Error(`Unexpected write ${url}`);
+			if (url.endsWith("/starred-accounts")) return Response.json([]);
 			return respond(url);
 		}),
 	);
@@ -161,6 +168,8 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 					]),
 				);
 			if (url === "/api/budgets/b/accounts") return travelAccounts.promise;
+			if (url.endsWith("/starred-accounts"))
+				return Promise.resolve(Response.json([]));
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -207,6 +216,91 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	await page.getByRole("menuitem", { name: "All Budgets" }).click();
 	await expect.element(breadcrumb).toMatchTextContent(/OpenBudget\s*Budgets/);
 	expect(router.state.location.pathname).toBe("/");
+});
+
+it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {
+	const stars = new Set<string>();
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		switch (url.split("?")[0]) {
+			case "/api/budgets":
+				return Response.json([{ ...budgets[0], role: "viewer" }]);
+			case "/api/budgets/a/accounts":
+				return Response.json([
+					account("a", "Checking", 12500),
+					account("a", "Brokerage", 5000, {
+						onBudget: false,
+						type: "other_asset",
+					}),
+				]);
+			case "/api/budgets/a/starred-accounts": {
+				if (init?.method === "PUT") {
+					const { accountId, starred } = JSON.parse(String(init.body));
+					if (starred) stars.add(accountId);
+					else stars.delete(accountId);
+					return Response.json({ ok: true });
+				}
+				return Response.json([...stars]);
+			}
+			case "/api/budgets/a/grid":
+				return Response.json({ currency: "USD", groups: [] });
+			case "/api/budgets/a/transactions":
+				return Response.json({
+					transactions: [],
+					nextCursor: null,
+					hiddenCount: 0,
+				});
+			case "/api/budgets/a/tags":
+			case "/api/budgets/a/payees":
+			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/scheduled-transactions":
+			case "/api/budgets/a/accounts/brokerage/snapshots":
+				return Response.json([]);
+			default:
+				throw new Error(`Unexpected request ${url}`);
+		}
+	});
+	const router = await renderShell(1280, true);
+	const budgetAccounts = page.getByRole("list", { name: "Budget Accounts" });
+	const trackingAccounts = page.getByRole("list", {
+		name: "Tracking Accounts",
+	});
+	await budgetAccounts.getByRole("button", { name: "Star Checking" }).click();
+	await trackingAccounts
+		.getByRole("button", { name: "Star Brokerage" })
+		.click();
+
+	const starred = page.getByRole("list", { name: "Starred" });
+	const toggle = page.getByRole("button", { name: "Starred", exact: true });
+	await expect
+		.element(starred.getByRole("link", { name: /Brokerage/ }))
+		.toBeVisible();
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect.element(starred).not.toBeInTheDocument();
+	await expect
+		.element(budgetAccounts.getByRole("link", { name: /Checking/ }))
+		.toBeVisible();
+	await expect
+		.element(trackingAccounts.getByRole("link", { name: /Brokerage/ }))
+		.toBeVisible();
+	await toggle.click();
+	for (const [name, id] of [
+		["Checking", "checking"],
+		["Brokerage", "brokerage"],
+	]) {
+		await starred.getByRole("link", { name: new RegExp(name) }).click();
+		await expect
+			.element(page.getByRole("heading", { name, exact: true }))
+			.toBeVisible();
+		expect(router.state.location.pathname).toBe(`/budgets/a/accounts/${id}`);
+	}
+	await starred.getByRole("button", { name: "Unstar Checking" }).click();
+	await expect
+		.element(starred.getByRole("link", { name: /Checking/ }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(budgetAccounts.getByRole("button", { name: "Star Checking" }))
+		.toBeEnabled();
 });
 
 it("lets a Viewer mask and restore positive, negative, and zero sidebar balances without enabling edits", async () => {
@@ -533,6 +627,7 @@ function stubSplitTransferRegister(
 				]);
 			case `${base}/grid`:
 				return Response.json({ currency: "USD", groups: [] });
+			case `${base}/starred-accounts`:
 			case `${base}/tags`:
 			case `${base}/payees`:
 			case `${base}/imports/mappings`:
@@ -646,6 +741,7 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (url === "/api/budgets") return Response.json(budgets);
+			if (url === "/api/budgets/a/starred-accounts") return Response.json([]);
 			if (url !== "/api/budgets/a/accounts")
 				throw new Error(`Unexpected request ${url}`);
 			if (init?.method !== "POST") return Response.json(accounts);

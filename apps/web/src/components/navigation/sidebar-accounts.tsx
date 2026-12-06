@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Star } from "lucide-react";
 import { AddAccountDialog } from "@/components/navigation/add-account-dialog";
 import {
 	Collapsible,
@@ -11,6 +11,7 @@ import {
 	SidebarGroupContent,
 	SidebarGroupLabel,
 	SidebarMenu,
+	SidebarMenuAction,
 	SidebarMenuButton,
 	SidebarMenuItem,
 	useSidebar,
@@ -18,15 +19,32 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
+import { useStarredAccounts } from "@/lib/hooks/use-starred-accounts";
+
+type AccountSection = {
+	title: string;
+	accounts: AccountSummary[];
+	collapse?: { defaultOpen: boolean };
+	showTotal?: boolean;
+};
+
+type StarControls = {
+	ids: Set<string>;
+	saving: boolean;
+	setStarred: (input: SetStarredAccountInput) => void;
+};
 
 export function SidebarAccounts({
+	userId,
 	budget,
 	accounts,
 	accountId,
 	loading,
 	error,
 }: {
+	userId: string;
 	budget: BudgetSummary;
 	accounts: AccountSummary[];
 	accountId?: string;
@@ -34,7 +52,16 @@ export function SidebarAccounts({
 	error: boolean;
 }) {
 	const amountLocked = useAmountEditsLocked(budget.role === "viewer");
-	const groups = [
+	const { stars, setStarred } = useStarredAccounts(userId, budget.id);
+	const starControls = stars.data && {
+		ids: new Set(stars.data),
+		saving: setStarred.isPending,
+		setStarred: setStarred.mutate,
+	};
+	const starred = accounts.filter((account) =>
+		starControls?.ids.has(account.id),
+	);
+	const groups: AccountSection[] = [
 		{
 			title: "Budget Accounts",
 			accounts: accounts.filter(
@@ -50,9 +77,21 @@ export function SidebarAccounts({
 		{
 			title: "Closed Accounts",
 			accounts: accounts.filter((account) => account.closed),
-			collapsible: true,
+			collapse: {
+				defaultOpen: accounts.some(
+					(account) => account.closed && account.id === accountId,
+				),
+			},
 		},
 	];
+	if (starred.length) {
+		groups.unshift({
+			title: "Starred",
+			accounts: starred,
+			collapse: { defaultOpen: true },
+			showTotal: false,
+		});
+	}
 
 	return (
 		<div className="border-t border-sidebar-border group-data-[collapsible=icon]:hidden">
@@ -73,8 +112,16 @@ export function SidebarAccounts({
 						{...group}
 						budget={budget}
 						accountId={accountId}
+						starControls={starControls}
 					/>
 				))
+			)}
+			{(stars.isError || setStarred.isError) && (
+				<p role="alert" className="px-3 pb-2 text-sm text-destructive">
+					{stars.isError
+						? "Unable to load Starred Accounts."
+						: "Unable to save Starred Accounts."}
+				</p>
 			)}
 			{!amountLocked && (
 				<div className="px-2 pb-2">
@@ -90,13 +137,13 @@ function AccountGroup({
 	budget,
 	accounts,
 	accountId,
-	collapsible,
-}: {
-	title: string;
+	collapse,
+	showTotal = true,
+	starControls,
+}: AccountSection & {
 	budget: BudgetSummary;
-	accounts: AccountSummary[];
 	accountId?: string;
-	collapsible?: boolean;
+	starControls?: StarControls;
 }) {
 	const { setOpenMobile } = useSidebar();
 	const formatAmount = useFormatAmount();
@@ -107,35 +154,62 @@ function AccountGroup({
 	const heading = (
 		<>
 			<span>{title}</span>
-			<span className="ml-auto tabular-nums">
-				{formatAmount(total, budget.currency)}
-			</span>
+			{showTotal && (
+				<span className="ml-auto tabular-nums">
+					{formatAmount(total, budget.currency)}
+				</span>
+			)}
 		</>
 	);
 	const body = (
 		<SidebarGroupContent>
 			{accounts.length ? (
 				<SidebarMenu aria-label={title}>
-					{accounts.map((account) => (
-						<SidebarMenuItem key={account.id}>
-							<SidebarMenuButton
-								isActive={accountId === account.id}
-								render={
-									<Link
-										to="/budgets/$budgetId/accounts/$accountId"
-										params={{ budgetId: budget.id, accountId: account.id }}
-										activeOptions={{ exact: true }}
-									/>
-								}
-								onClick={() => setOpenMobile(false)}
-							>
-								<span className="min-w-0 flex-1 truncate">{account.name}</span>
-								<span className="ml-auto shrink-0 tabular-nums">
-									{formatAmount(account.workingBalance, budget.currency)}
-								</span>
-							</SidebarMenuButton>
-						</SidebarMenuItem>
-					))}
+					{accounts.map((account) => {
+						const starred = starControls?.ids.has(account.id) ?? false;
+						const starLabel = `${starred ? "Unstar" : "Star"} ${account.name}`;
+						return (
+							<SidebarMenuItem key={account.id}>
+								<SidebarMenuButton
+									isActive={accountId === account.id}
+									render={
+										<Link
+											to="/budgets/$budgetId/accounts/$accountId"
+											params={{ budgetId: budget.id, accountId: account.id }}
+											activeOptions={{ exact: true }}
+										/>
+									}
+									onClick={() => setOpenMobile(false)}
+								>
+									<span className="min-w-0 flex-1 truncate">
+										{account.name}
+									</span>
+									<span className="ml-auto shrink-0 tabular-nums">
+										{formatAmount(account.workingBalance, budget.currency)}
+									</span>
+								</SidebarMenuButton>
+								{starControls && (
+									<SidebarMenuAction
+										type="button"
+										aria-label={starLabel}
+										title={starLabel}
+										disabled={starControls.saving}
+										onClick={() =>
+											starControls.setStarred({
+												accountId: account.id,
+												starred: !starred,
+											})
+										}
+									>
+										<Star
+											aria-hidden="true"
+											fill={starred ? "currentColor" : "none"}
+										/>
+									</SidebarMenuAction>
+								)}
+							</SidebarMenuItem>
+						);
+					})}
 				</SidebarMenu>
 			) : (
 				<p className="px-2 pb-1 text-xs text-muted-foreground">No accounts</p>
@@ -145,16 +219,14 @@ function AccountGroup({
 
 	return (
 		<SidebarGroup className="py-1">
-			{collapsible ? (
-				<Collapsible
-					defaultOpen={accounts.some((account) => account.id === accountId)}
-				>
+			{collapse ? (
+				<Collapsible defaultOpen={collapse.defaultOpen}>
 					<SidebarGroupLabel
 						render={
-							<CollapsibleTrigger className="group/closed w-full gap-1.5 hover:bg-sidebar-accent" />
+							<CollapsibleTrigger className="group/accounts w-full gap-1.5 hover:bg-sidebar-accent" />
 						}
 					>
-						<ChevronRight className="transition-transform group-aria-expanded/closed:rotate-90" />
+						<ChevronRight className="transition-transform group-aria-expanded/accounts:rotate-90" />
 						{heading}
 					</SidebarGroupLabel>
 					<CollapsibleContent>{body}</CollapsibleContent>

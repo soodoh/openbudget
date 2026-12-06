@@ -16,6 +16,8 @@ export const queryKeys = {
 			? (["recent-moves", budgetId] as const)
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	starredAccounts: (userId: string, budgetId: string) =>
+		["starred-accounts", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
 		accountId === undefined
 			? (["account-snapshots", budgetId] as const)

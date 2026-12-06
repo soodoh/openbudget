@@ -452,6 +452,15 @@ async function checkStandardBudget(
 		await client().request(csvPath, "GET", undefined, 401);
 		await viewer.request(csvPath, "GET", undefined, 403);
 	}
+	const starredPath = `${path}/starred-accounts`;
+	await client().request(starredPath, "GET", undefined, 401);
+	await viewer.request(starredPath, "GET", undefined, 403);
+	await viewer(
+		starredPath,
+		"PUT",
+		{ accountId: checking.id, starred: true },
+		403,
+	);
 	const membersPath = `${path}/members`;
 	const member = await owner<BudgetMemberDto>(
 		membersPath,
@@ -462,6 +471,34 @@ async function checkStandardBudget(
 	assert.equal(member.email, viewerEmail);
 	assert.equal(member.role, "viewer");
 	assert.deepEqual(await viewer<GridData>(gridPath), await getGrid());
+	const membersBeforeStarring = await owner<BudgetMemberDto[]>(membersPath);
+
+	const tracking = await owner<AccountSummary>(
+		accountsPath,
+		"POST",
+		{ name: "Smoke Brokerage", type: "other_asset", onBudget: false },
+		201,
+	);
+	const checkingStar = { accountId: checking.id, starred: true };
+	const trackingStar = { accountId: tracking.id, starred: true };
+	await viewer(starredPath, "PUT", { ...checkingStar, starred: "true" }, 400);
+	await viewer(starredPath, "PUT", checkingStar);
+	await viewer(starredPath, "PUT", trackingStar);
+	// The sidebar loads its stars with a new GET after each document reload.
+	await viewer.request(`/budgets/${budget.id}`);
+	assert.deepEqual(
+		(await viewer<string[]>(starredPath)).sort(),
+		[checking.id, tracking.id].sort(),
+	);
+	await owner.request(`/budgets/${budget.id}`);
+	assert.deepEqual(await owner(starredPath), []);
+	assert.deepEqual(await owner(membersPath), membersBeforeStarring);
+	await owner(starredPath, "PUT", checkingStar);
+	await viewer(starredPath, "PUT", { ...checkingStar, starred: false });
+	assert.deepEqual(await viewer(starredPath), [tracking.id]);
+	assert.deepEqual(await owner(starredPath), [checking.id]);
+	await owner(`${accountsPath}/${tracking.id}`, "DELETE");
+	assert.deepEqual(await viewer(starredPath), []);
 
 	const viewsPath = `${path}/focused-views`;
 	const weekly = { name: "Weekly", categoryIds: [groceries.id] };
@@ -600,6 +637,14 @@ async function checkStandardBudget(
 		"Copied card has a linked payment category",
 	);
 	assert.notEqual(freshCard.id, card.id);
+	assert.deepEqual(await owner(`${freshPath}/starred-accounts`), []);
+	await owner(
+		starredPath,
+		"PUT",
+		{ accountId: freshCard.id, starred: true },
+		404,
+	);
+	assert.deepEqual(await owner(starredPath), [checking.id]);
 	assert.notEqual(freshCard.linkedCategoryId, paymentId);
 	assert.equal(
 		gridCategory(freshGrid, freshCard.linkedCategoryId).linkedAccountId,
@@ -785,7 +830,7 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Focused Views, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Focused Views, Starred Accounts, sharing, access isolation, and Fresh Start.",
 	);
 } finally {
 	server.kill();
