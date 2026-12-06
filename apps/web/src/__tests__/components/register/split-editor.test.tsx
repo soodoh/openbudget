@@ -1,27 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { TransactionFormRow } from "@/components/register/transaction-form-row";
 import type { GridGroup } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 
-const { createMutate, updateMutate } = vi.hoisted(() => ({
-	createMutate: vi.fn(),
-	updateMutate: vi.fn(),
-}));
+const transactionPost = vi.fn();
 
-vi.mock("@/lib/hooks/use-payees", () => ({
-	usePayees: () => ({ data: [] }),
-}));
-
-vi.mock("@/lib/hooks/use-tags", () => ({
-	useTags: () => ({ data: [] }),
-}));
-
-vi.mock("@/lib/hooks/use-transactions", () => ({
-	useCreateTransaction: () => ({ mutate: createMutate, isPending: false }),
-	useUpdateTransaction: () => ({ mutate: updateMutate, isPending: false }),
-}));
+function renderForm(form: ReactElement) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>{form}</QueryClientProvider>,
+	);
+}
 
 const accounts: AccountSummary[] = [
 	{
@@ -85,14 +80,88 @@ const groups: GridGroup[] = [
 ];
 
 beforeEach(() => {
-	createMutate.mockReset();
-	updateMutate.mockReset();
+	transactionPost.mockReset();
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		if (
+			url === "/api/budgets/budget-1/transactions" &&
+			init?.method === "POST"
+		) {
+			transactionPost(JSON.parse(String(init.body)));
+			return Response.json({ id: "created" }, { status: 201 });
+		}
+		if (
+			url === "/api/budgets/budget-1/tags" ||
+			url === "/api/budgets/budget-1/payees"
+		)
+			return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("SplitEditor validation inside TransactionFormRow", () => {
+	it.each(["zero_based", "forecast"] as const)(
+		"validates a new cross-boundary split in %s mode",
+		async (budgetMode) => {
+			const brokerage: AccountSummary = {
+				...accounts[0],
+				id: "acc-brokerage",
+				name: "Brokerage",
+				type: "other_asset",
+				onBudget: false,
+			};
+			await renderForm(
+				<TransactionFormRow
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={[...accounts, brokerage]}
+					groups={groups}
+					currency="USD"
+					defaultAccountId="acc-checking"
+					mode="create"
+					onCancel={vi.fn()}
+				/>,
+			);
+			await page.getByLabelText("Outflow (USD)").fill("100.00");
+			await page.getByRole("button", { name: "Split", exact: true }).click();
+			await page.getByLabelText("Split 1 outflow").fill("40.00");
+			await page.getByLabelText("Split 1 category").click();
+			await page.getByRole("option", { name: "Groceries" }).click();
+			await page.getByLabelText("Split 2 outflow").fill("60.00");
+			await page.getByLabelText("Split 2 transfer account").click();
+			await page.getByRole("option", { name: "Brokerage" }).click();
+			const save = page.getByRole("button", { name: "Save Transaction" });
+			if (budgetMode === "zero_based") {
+				await expect.element(save).toBeDisabled();
+				await expect
+					.element(page.getByTestId("split-validation-error"))
+					.toMatchTextContent("requires a category");
+				await page.getByLabelText("Split 2 category").click();
+				await page.getByRole("option", { name: "Household" }).click();
+			}
+			await expect.element(save).toBeEnabled();
+			await save.click();
+			await expect
+				.poll(() => transactionPost.mock.calls[0]?.[0])
+				.toMatchObject({
+					splits: [
+						expect.objectContaining({
+							categoryId: "cat-groceries",
+							amount: -4000,
+						}),
+						expect.objectContaining({
+							transferAccountId: brokerage.id,
+							amount: -6000,
+							categoryId: budgetMode === "zero_based" ? "cat-household" : null,
+						}),
+					],
+				});
+		},
+	);
 	it("blocks submit when split sum mismatches parent amount and submits cleanly once balanced", async () => {
 		const onSaved = vi.fn();
-		await render(
+		await renderForm(
 			<TransactionFormRow
 				budgetId="budget-1"
 				accounts={accounts}
@@ -131,7 +200,7 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 		await expect
 			.element(page.getByRole("button", { name: "Save Transaction" }))
 			.toBeDisabled();
-		expect(createMutate).not.toHaveBeenCalled();
+		expect(transactionPost).not.toHaveBeenCalled();
 
 		// Balance Split 2 to $20.00 so total equals -$50.00
 		await page.getByLabelText("Split 2 outflow").fill("20.00");
@@ -146,31 +215,26 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 		await expect.element(saveBtn).toBeEnabled();
 		await saveBtn.click();
 
-		expect(createMutate).toHaveBeenCalledTimes(1);
-		expect(createMutate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				accountId: "acc-checking",
-				amount: -5000,
-				categoryId: null,
-				splits: [
-					{
-						categoryId: "cat-groceries",
-						amount: -3000,
-						memo: null,
-						tagIds: [],
-					},
-					{
-						categoryId: "cat-household",
-						amount: -2000,
-						memo: null,
-						tagIds: [],
-					},
-				],
-			}),
-			expect.objectContaining({ onSuccess: expect.any(Function) }),
-		);
-
-		createMutate.mock.calls[0][1].onSuccess();
-		expect(onSaved).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+		expect(transactionPost).toHaveBeenCalledTimes(1);
+		expect(transactionPost.mock.calls[0][0]).toMatchObject({
+			accountId: "acc-checking",
+			amount: -5000,
+			categoryId: null,
+			splits: [
+				{
+					categoryId: "cat-groceries",
+					amount: -3000,
+					memo: null,
+					tagIds: [],
+				},
+				{
+					categoryId: "cat-household",
+					amount: -2000,
+					memo: null,
+					tagIds: [],
+				},
+			],
+		});
 	});
 });

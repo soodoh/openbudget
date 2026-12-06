@@ -23,6 +23,7 @@ import {
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
+	isCrossBoundaryTransfer,
 	type Minor,
 	TRANSACTION_HIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
@@ -50,6 +51,7 @@ import {
 	type SplitLineState,
 	validateSplitLines,
 } from "./split-editor";
+import { SplitTransferParentLink } from "./split-transfer-parent-link";
 
 const RTA_VALUE = "__rta__";
 const SPLIT_VALUE = "__split__";
@@ -79,7 +81,10 @@ function initialSplitsFromTransaction(
 	}
 	return tx.splits.map((s) => ({
 		id: s.id,
+		persistedId: s.id,
 		categoryId: s.categoryId,
+		payeeId: s.payeeId,
+		transferAccountId: s.transferAccountId,
 		memo: s.memo ?? "",
 		outflow:
 			s.amount < 0 ? formatMinorForInput(Math.abs(s.amount), currency) : "",
@@ -109,6 +114,8 @@ export function TransactionFormRow({
 		isEdit && transaction?.transferTransactionId,
 	);
 	const isReconciled = Boolean(isEdit && transaction?.reconciled);
+	const splitTransferParent = transaction?.splitTransferParent;
+	const postingLocked = isReconciled || Boolean(splitTransferParent);
 	const canToggleHide = !isEdit || transaction?.entryKind === "normal";
 	const resolvedInitialTransferAccountId = isEditingTransfer
 		? (initialTransferAccountId ?? "")
@@ -142,9 +149,10 @@ export function TransactionFormRow({
 		transaction?.categoryId ?? null,
 	);
 	const [categoryDirty, setCategoryDirty] = useState(false);
-	const [splitLines, setSplitLines] = useState<SplitLineState[]>(() =>
+	const [initialSplitLines] = useState(() =>
 		initialSplitsFromTransaction(transaction, currency),
 	);
+	const [splitLines, setSplitLines] = useState(initialSplitLines);
 	const [memo, setMemo] = useState(transaction?.memo ?? "");
 	const [reviewNote, setReviewNote] = useState(transaction?.reviewNote ?? "");
 	const [isHidden, setIsHidden] = useState(transaction?.isHidden ?? false);
@@ -154,7 +162,9 @@ export function TransactionFormRow({
 			: "",
 	);
 	const [inflow, setInflow] = useState(() =>
-		transaction && transaction.amount > 0
+		transaction &&
+		(transaction.amount > 0 ||
+			(splitTransferParent && transaction.amount === 0))
 			? formatMinorForInput(transaction.amount, currency)
 			: "",
 	);
@@ -163,6 +173,16 @@ export function TransactionFormRow({
 		() => transaction?.tags.map((t) => t.id) ?? [],
 	);
 	const [validationError, setValidationError] = useState<string | null>(null);
+	const splitPreferenceKey = `openbudget:register:split-editor:${budgetId}`;
+	const [splitEditorExpanded, setSplitEditorExpanded] = useState(() => {
+		try {
+			return (
+				globalThis.localStorage?.getItem(splitPreferenceKey) !== "collapsed"
+			);
+		} catch {
+			return true;
+		}
+	});
 
 	const payeeContainerRef = useRef<HTMLDivElement>(null);
 
@@ -214,7 +234,7 @@ export function TransactionFormRow({
 		if (!destinationAccount) {
 			return !(isEditingTransfer && transaction?.categoryId !== null);
 		}
-		return sourceAccount.onBudget === destinationAccount.onBudget;
+		return !isCrossBoundaryTransfer(sourceAccount, destinationAccount);
 	}, [
 		isTransfer,
 		sourceAccount,
@@ -249,12 +269,33 @@ export function TransactionFormRow({
 		};
 	}, [outflow, inflow, currency]);
 
+	const splitLinesChanged =
+		!transaction?.splits.length || splitLines !== initialSplitLines;
+	const validateSplitPosting =
+		isSplit &&
+		!isReconciled &&
+		(splitLinesChanged ||
+			accountId !== transaction?.accountId ||
+			date !== transaction?.date ||
+			evaluatedAmount.amount !== transaction?.amount);
 	const splitValidation = useMemo(
 		() =>
 			isSplit
-				? validateSplitLines(splitLines, evaluatedAmount.amount, currency)
+				? validateSplitLines(splitLines, evaluatedAmount.amount, currency, {
+						accounts,
+						source: sourceAccount,
+						budgetMode,
+					})
 				: null,
-		[isSplit, splitLines, evaluatedAmount.amount, currency],
+		[
+			isSplit,
+			splitLines,
+			evaluatedAmount.amount,
+			currency,
+			accounts,
+			sourceAccount,
+			budgetMode,
+		],
 	);
 
 	const filteredPayees = useMemo(() => {
@@ -340,6 +381,18 @@ export function TransactionFormRow({
 		setCategoryId(val);
 	}
 
+	function toggleSplitEditor() {
+		setSplitEditorExpanded(!splitEditorExpanded);
+		try {
+			globalThis.localStorage?.setItem(
+				splitPreferenceKey,
+				splitEditorExpanded ? "collapsed" : "expanded",
+			);
+		} catch {
+			// Keep the editor usable when browser storage is unavailable.
+		}
+	}
+
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
 		setValidationError(null);
@@ -369,16 +422,11 @@ export function TransactionFormRow({
 			}
 		}
 
-		if (isSplit && !isReconciled) {
-			const result = validateSplitLines(
-				splitLines,
-				evaluatedAmount.amount,
-				currency,
+		if (validateSplitPosting && !splitValidation?.valid) {
+			setValidationError(
+				splitValidation?.error ?? "Split amounts must match total.",
 			);
-			if (!result.valid) {
-				setValidationError(result.error ?? "Split amounts must match total.");
-				return;
-			}
+			return;
 		}
 
 		const trimmedPayee = payeeText.trim();
@@ -423,17 +471,17 @@ export function TransactionFormRow({
 				}
 			}
 
-			if (!isSplit) {
+			if (!isSplit && !splitTransferParent) {
 				if (!transferDestinationUnchanged || categoryDirty) {
 					payload.categoryId = categoryDisabledForTransfer ? null : categoryId;
 				}
 			}
 
-			if (!isReconciled) {
+			if (!isReconciled) payload.cleared = cleared;
+			if (!postingLocked) {
 				payload.accountId = accountId;
 				payload.date = date;
 				payload.amount = evaluatedAmount.amount;
-				payload.cleared = cleared;
 
 				if (isTransfer && transferAccountId) {
 					if (!transferDestinationUnchanged) {
@@ -443,7 +491,7 @@ export function TransactionFormRow({
 					payload.transferAccountId = null;
 				}
 
-				if (isSplit && splitValidation?.valid) {
+				if (isSplit && splitLinesChanged && splitValidation?.valid) {
 					payload.categoryId = null;
 					payload.splits = splitValidation.drafts;
 				} else if (!isSplit && transaction.splits.length > 0) {
@@ -525,7 +573,7 @@ export function TransactionFormRow({
 
 	const showAccountSelect = !defaultAccountId || isEdit;
 	const splitHasError = Boolean(
-		isSplit && !isReconciled && !splitValidation?.valid,
+		validateSplitPosting && !splitValidation?.valid,
 	);
 
 	return (
@@ -544,6 +592,15 @@ export function TransactionFormRow({
 							<Lock className="size-3" />
 							Reconciled — amount, date, account, cleared &amp; splits are
 							locked
+						</span>
+					)}
+					{splitTransferParent && (
+						<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+							<Lock className="size-3" /> Amount set by parent ·
+							<SplitTransferParentLink
+								budgetId={budgetId}
+								parent={splitTransferParent}
+							/>
 						</span>
 					)}
 				</div>
@@ -566,7 +623,7 @@ export function TransactionFormRow({
 						<input
 							type="checkbox"
 							checked={isTransfer}
-							disabled={isReconciled || transferTargets.length === 0}
+							disabled={postingLocked || transferTargets.length === 0}
 							onChange={(e) => handleToggleTransfer(e.target.checked)}
 							aria-label="Transfer"
 							className="size-3.5 rounded border-input accent-primary"
@@ -611,7 +668,7 @@ export function TransactionFormRow({
 									setTransferAccountId("");
 								}
 							}}
-							disabled={isReconciled}
+							disabled={postingLocked}
 						>
 							<SelectTrigger
 								id={`${formId}-account`}
@@ -643,7 +700,7 @@ export function TransactionFormRow({
 						type="date"
 						value={date}
 						onChange={(e) => setDate(e.target.value)}
-						disabled={isReconciled}
+						disabled={postingLocked}
 						required
 					/>
 				</div>
@@ -671,7 +728,7 @@ export function TransactionFormRow({
 										setCategoryId(null);
 									}
 								}}
-								disabled={isReconciled}
+								disabled={postingLocked}
 							>
 								<SelectTrigger
 									id={`${formId}-transfer`}
@@ -807,7 +864,11 @@ export function TransactionFormRow({
 									: (categoryId ?? RTA_VALUE)
 						}
 						onValueChange={handleCategoryChange}
-						disabled={categoryDisabledForTransfer || (isReconciled && isSplit)}
+						disabled={
+							Boolean(splitTransferParent) ||
+							categoryDisabledForTransfer ||
+							(isReconciled && isSplit)
+						}
 					>
 						<SelectTrigger
 							id={`${formId}-category`}
@@ -864,7 +925,7 @@ export function TransactionFormRow({
 						inputMode="decimal"
 						placeholder="0.00"
 						value={outflow}
-						disabled={isReconciled}
+						disabled={postingLocked}
 						onChange={(e) => {
 							setOutflow(e.target.value);
 							if (e.target.value) setInflow("");
@@ -883,7 +944,7 @@ export function TransactionFormRow({
 						inputMode="decimal"
 						placeholder="0.00"
 						value={inflow}
-						disabled={isReconciled}
+						disabled={postingLocked}
 						onChange={(e) => {
 							setInflow(e.target.value);
 							if (e.target.value) setOutflow("");
@@ -954,16 +1015,41 @@ export function TransactionFormRow({
 				</p>
 			)}
 
-			{isSplit && (
-				<SplitEditor
-					parentAmount={evaluatedAmount.amount}
-					currency={currency}
-					groups={groups}
-					tags={budgetTags}
-					lines={splitLines}
-					onChange={setSplitLines}
-					disabled={isReconciled}
-				/>
+			{isSplit && splitValidation && (
+				<div className="space-y-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						aria-expanded={splitEditorExpanded}
+						onClick={toggleSplitEditor}
+					>
+						{splitEditorExpanded ? "Hide split lines" : "Show split lines"}
+					</Button>
+					{splitEditorExpanded ? (
+						<SplitEditor
+							validation={splitValidation}
+							showValidationError={splitHasError}
+							parentAmount={evaluatedAmount.amount}
+							currency={currency}
+							groups={groups}
+							tags={budgetTags}
+							payees={payees}
+							accounts={accounts}
+							source={sourceAccount}
+							budgetMode={budgetMode}
+							lines={splitLines}
+							onChange={setSplitLines}
+							disabled={isReconciled}
+						/>
+					) : (
+						splitHasError && (
+							<p role="alert" className="text-xs font-medium text-destructive">
+								{splitValidation.error}
+							</p>
+						)
+					)}
+				</div>
 			)}
 
 			<div className="flex items-center justify-end gap-2 pt-1">

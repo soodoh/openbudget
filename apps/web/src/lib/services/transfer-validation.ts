@@ -1,8 +1,11 @@
-import { crossBoundaryTransferRequiresCategory } from "../contracts/common";
+import {
+	BUDGET_MODE_LABELS,
+	crossBoundaryTransferRequiresCategory,
+	isCrossBoundaryTransfer,
+} from "../contracts/common";
 import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 
-const CROSS_BOUNDARY_CATEGORY_REQUIRED =
-	"Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in Zero-Based Mode";
+const CROSS_BOUNDARY_CATEGORY_REQUIRED = `Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in ${BUDGET_MODE_LABELS.zero_based}`;
 
 export function requireCrossBoundaryCategory(
 	db: DbExecutor,
@@ -21,6 +24,6 @@ export function transferCategoryAccountId(
 ) {
 	if (account.id === destination.id)
 		throw new ServiceError(400, "Transfer accounts must be distinct");
-	if (account.onBudget !== destination.onBudget)
+	if (isCrossBoundaryTransfer(account, destination))
 		return account.onBudget ? account.id : destination.id;
 }

@@ -3,8 +3,16 @@ import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { Minor } from "@/lib/contracts/common";
+import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
+	isOpenTransferDestination,
+	type Minor,
+	UNCATEGORIZED_TRANSACTION_LABELS,
+} from "@/lib/contracts/common";
 import type {
+	AccountSummary,
+	PayeeSummary,
 	SplitDraft,
 	TagReference,
 	TagSummary,
@@ -12,11 +20,15 @@ import type {
 import { formatCurrency, formatMinorForInput } from "@/lib/currency";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
-import { SplitCategorySelect } from "./split-category-select";
+import {
+	type SplitClassification,
+	SplitClassificationFields,
+	splitTransferRequiresCategory,
+} from "./split-line-selects";
 
-export interface SplitLineState {
+export interface SplitLineState extends SplitClassification {
 	id: string;
-	categoryId: string | null;
+	persistedId?: string;
 	memo: string;
 	outflow: string;
 	inflow: string;
@@ -44,10 +56,17 @@ export function evaluateSplitLineAmount(
 	return { valid: true, amount: Math.abs(parsed) };
 }
 
+interface SplitTransferContext {
+	accounts: AccountSummary[];
+	source: AccountSummary | undefined;
+	budgetMode: BudgetMode;
+}
+
 export function validateSplitLines(
 	lines: SplitLineState[],
 	parentAmount: Minor,
 	currency: string,
+	{ accounts, source, budgetMode }: SplitTransferContext,
 ): {
 	valid: boolean;
 	sum: Minor;
@@ -66,6 +85,7 @@ export function validateSplitLines(
 	}
 
 	let sum = 0;
+	let transferError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
@@ -81,8 +101,26 @@ export function validateSplitLines(
 			};
 		}
 		sum += evaluated.amount;
+		if (line.transferAccountId && transferError === null) {
+			const destination = accounts.find(
+				(account) => account.id === line.transferAccountId,
+			);
+			if (!isOpenTransferDestination(source?.id, destination)) {
+				transferError = `Split line ${i + 1} needs a different, open destination account.`;
+			} else if (
+				!line.categoryId &&
+				splitTransferRequiresCategory(budgetMode, source, destination)
+			) {
+				transferError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
+			}
+		}
 		drafts.push({
+			...(line.persistedId ? { id: line.persistedId } : {}),
 			categoryId: line.categoryId,
+			...(line.persistedId || line.payeeId ? { payeeId: line.payeeId } : {}),
+			...(line.persistedId || line.transferAccountId
+				? { transferAccountId: line.transferAccountId }
+				: {}),
 			amount: evaluated.amount,
 			memo: line.memo.trim() || null,
 			tagIds: line.tagIds,
@@ -101,11 +139,11 @@ export function validateSplitLines(
 	}
 
 	return {
-		valid: true,
+		valid: transferError === null,
 		sum,
 		remaining: 0,
-		error: null,
-		drafts,
+		error: transferError,
+		drafts: transferError === null ? drafts : [],
 	};
 }
 
@@ -113,6 +151,8 @@ export function createEmptySplitLine(index: number): SplitLineState {
 	return {
 		id: `split-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
 		categoryId: null,
+		payeeId: null,
+		transferAccountId: null,
 		memo: "",
 		outflow: "",
 		inflow: "",
@@ -120,8 +160,11 @@ export function createEmptySplitLine(index: number): SplitLineState {
 	};
 }
 
-interface SplitEditorProps {
+interface SplitEditorProps extends SplitTransferContext {
+	validation: ReturnType<typeof validateSplitLines>;
+	showValidationError: boolean;
 	parentAmount: Minor;
+	payees: PayeeSummary[];
 	currency: string;
 	groups: GridGroup[];
 	tags?: readonly TagSummary[];
@@ -131,7 +174,13 @@ interface SplitEditorProps {
 }
 
 export function SplitEditor({
+	validation,
+	showValidationError,
 	parentAmount,
+	payees,
+	accounts,
+	source,
+	budgetMode,
 	currency,
 	groups,
 	tags = [],
@@ -139,8 +188,6 @@ export function SplitEditor({
 	onChange,
 	disabled = false,
 }: SplitEditorProps) {
-	const validation = validateSplitLines(lines, parentAmount, currency);
-
 	function updateLine(id: string, patch: Partial<SplitLineState>) {
 		onChange(
 			lines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
@@ -212,22 +259,33 @@ export function SplitEditor({
 
 			<div className="space-y-2">
 				{lines.map((line, index) => {
+					const label = `Split ${index + 1}`;
 					return (
 						<div
 							key={line.id}
 							className="space-y-1.5 rounded-md border border-border/60 bg-background/60 p-2"
 							data-testid={`split-line-${index}`}
 						>
-							<div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_1fr_0.8fr_0.8fr_auto]">
-								<SplitCategorySelect
+							<div className="grid gap-2 sm:grid-cols-3">
+								<SplitClassificationFields
+									line={line}
+									onChange={(patch) => updateLine(line.id, patch)}
+									accounts={accounts}
+									source={source}
+									budgetMode={budgetMode}
 									groups={groups}
-									categoryId={line.categoryId}
-									onChange={(categoryId) => updateLine(line.id, { categoryId })}
-									ariaLabel={`Split ${index + 1} category`}
-									nullLabel="Ready to Assign"
+									payees={payees}
+									label={label}
+									nullCategoryLabel={
+										line.transferAccountId
+											? "Uncategorized"
+											: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]
+									}
 									disabled={disabled}
 								/>
+							</div>
 
+							<div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_0.8fr_0.8fr_auto]">
 								<Input
 									aria-label={`Split ${index + 1} memo`}
 									placeholder="Split memo"
@@ -319,7 +377,7 @@ export function SplitEditor({
 					Add Split
 				</Button>
 
-				{validation.error && (
+				{showValidationError && validation.error && (
 					<p
 						role="alert"
 						className="text-xs font-medium text-destructive"

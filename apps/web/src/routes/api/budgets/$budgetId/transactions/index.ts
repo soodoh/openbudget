@@ -30,6 +30,7 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
+		transactionId: query.get("transactionId") ?? undefined,
 		categoryId: query.get("categoryId") ?? undefined,
 		payeeId: query.get("payeeId") ?? undefined,
 		startDate: query.get("startDate") ?? undefined,

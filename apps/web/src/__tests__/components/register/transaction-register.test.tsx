@@ -250,7 +250,7 @@ vi.mock("@/lib/hooks/use-budgets", () => ({
 }));
 
 vi.mock("@/lib/hooks/use-payees", () => ({
-	usePayees: () => ({ data: [] }),
+	usePayees: () => ({ data: [{ id: "p-2", name: "Coffee Shop" }] }),
 }));
 
 vi.mock("@/lib/hooks/use-tags", () => ({
@@ -1149,6 +1149,79 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
 	});
 
+	it("reopens a split transfer with its line details and remembers the editor's collapsed state", async () => {
+		const tracking: AccountSummary = {
+			...mockAccounts[0],
+			id: "acc-tracking",
+			name: "Brokerage",
+			type: "other_asset",
+			onBudget: false,
+		};
+		useAccountsMock.mockReturnValue({
+			data: [...mockAccounts, tracking],
+			isLoading: false,
+		});
+		const parent: TransactionDto = {
+			...mockTransactions[1],
+			id: "tx-split-transfer",
+			categoryId: null,
+			categoryName: null,
+			splits: [
+				{
+					id: "line-transfer",
+					transactionId: "tx-split-transfer",
+					categoryId: "cat-util",
+					categoryName: "Utilities",
+					payeeId: "p-2",
+					transferAccountId: tracking.id,
+					transferTransactionId: "tx-counterpart",
+					amount: -5000,
+					memo: "Contribution",
+					tags: mockTransactions[1].tags,
+				},
+			],
+		};
+		ledgerRequestMock.mockResolvedValue({
+			transactions: [parent],
+			nextCursor: null,
+			hiddenCount: 0,
+		});
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		const edit = page.getByRole("button", {
+			name: "Edit transaction Coffee Shop",
+		});
+		await edit.click();
+		await expect
+			.element(page.getByLabelText("Split 1 transfer account"))
+			.toMatchTextContent("Brokerage");
+		await expect
+			.element(page.getByLabelText("Split 1 payee"))
+			.toMatchTextContent("Coffee Shop");
+		await expect
+			.element(page.getByLabelText("Split 1 category"))
+			.toMatchTextContent("Utilities");
+		await expect
+			.element(page.getByLabelText("Split 1 memo"))
+			.toHaveValue("Contribution");
+		await expect
+			.element(page.getByTestId("split-line-0").getByText("Tax"))
+			.toBeVisible();
+		await page.getByRole("button", { name: "Hide split lines" }).click();
+		await page.getByRole("button", { name: "Cancel" }).click();
+		await edit.click();
+		await expect
+			.element(page.getByTestId("split-editor"))
+			.not.toBeInTheDocument();
+		await page.getByRole("button", { name: "Show split lines" }).click();
+		await expect
+			.element(page.getByLabelText("Split 1 memo"))
+			.toHaveValue("Contribution");
+	});
+
 	it("supports tag pills, split tags, inline picker, ANY/ALL/Exclude filtering, and bulk tag actions", async () => {
 		const splitTx: TransactionDto = {
 			...mockTransactions[1],
@@ -1170,6 +1243,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 					transactionId: "tx-split",
 					payeeId: null,
 					transferTransactionId: null,
+					transferAccountId: null,
 					categoryId: "cat-util",
 					categoryName: "Utilities",
 					amount: -3000,
@@ -1183,6 +1257,7 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 					transactionId: "tx-split",
 					payeeId: null,
 					transferTransactionId: null,
+					transferAccountId: null,
 					categoryId: null,
 					categoryName: null,
 					amount: -2000,

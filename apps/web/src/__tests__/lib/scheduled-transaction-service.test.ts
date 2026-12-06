@@ -516,9 +516,6 @@ describe("ScheduledTransactionService", () => {
 				})),
 			}),
 		).toMatchObject({ memo: "updated", splits: parent.splits });
-		expect(() => ledger.update("budget", parent.id, { splits: [] })).toThrow(
-			/split transfer/i,
-		);
 		expect(() =>
 			ledger.update("budget", other.id, { date: "2024-02-01" }),
 		).toThrow(/split transfer/i);

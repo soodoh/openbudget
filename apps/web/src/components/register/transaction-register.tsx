@@ -75,12 +75,14 @@ import { ReconcileDialog } from "./reconcile-dialog";
 import { getCurrentMonth } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
 import { ScheduledSection } from "./scheduled-section";
+import { SplitTransferParentLink } from "./split-transfer-parent-link";
 import { TrackingAccountNotes } from "./tracking-account-notes";
 import { TransactionFormRow } from "./transaction-form-row";
 
 interface TransactionRegisterProps {
 	budgetId: string;
 	accountId?: string;
+	focusedTransactionId?: string;
 }
 
 const INITIAL_FILTERS: RegisterFilterState = {
@@ -97,7 +99,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 export function TransactionRegister(props: TransactionRegisterProps) {
 	return (
 		<TransactionRegisterInner
-			key={`${props.budgetId}:${props.accountId ?? "all"}`}
+			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}`}
 			{...props}
 		/>
 	);
@@ -107,10 +109,12 @@ function RegisterAmountCells({
 	amount,
 	currency,
 	split = false,
+	showZero = false,
 }: {
 	amount: Minor;
 	currency: string;
 	split?: boolean;
+	showZero?: boolean;
 }) {
 	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
@@ -130,7 +134,9 @@ function RegisterAmountCells({
 				{amount < 0 ? formatAmount(-amount, currency) : null}
 			</td>
 			<td className={cn(cellClass, "text-emerald-600 dark:text-emerald-400")}>
-				{amount > 0 ? formatAmount(amount, currency) : null}
+				{amount > 0 || (showZero && amount === 0)
+					? formatAmount(amount, currency)
+					: null}
 			</td>
 		</>
 	);
@@ -139,6 +145,7 @@ function RegisterAmountCells({
 function TransactionRegisterInner({
 	budgetId,
 	accountId,
+	focusedTransactionId,
 }: TransactionRegisterProps) {
 	const isAllAccounts = !accountId;
 	const currentMonth = useMemo(() => getCurrentMonth(), []);
@@ -147,7 +154,7 @@ function TransactionRegisterInner({
 	const [showAddForm, setShowAddForm] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [expandedSplits, setExpandedSplits] = useState<Set<string>>(
-		() => new Set(),
+		() => new Set(focusedTransactionId ? [focusedTransactionId] : []),
 	);
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 	const [rowError, setRowError] = useState<string | null>(null);
@@ -204,6 +211,8 @@ function TransactionRegisterInner({
 	);
 
 	const txFilter = useMemo((): TransactionListFilter => {
+		if (focusedTransactionId)
+			return { accountId, transactionId: focusedTransactionId };
 		const f: TransactionListFilter = {};
 		const effectiveAccountId = accountId ?? (filters.accountId || undefined);
 		if (effectiveAccountId) f.accountId = effectiveAccountId;
@@ -222,7 +231,7 @@ function TransactionRegisterInner({
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
-	}, [accountId, filters, effectiveShowHidden]);
+	}, [accountId, focusedTransactionId, filters, effectiveShowHidden]);
 
 	const {
 		data: txPages,
@@ -501,20 +510,33 @@ function TransactionRegisterInner({
 				/>
 			)}
 
-			{/* Search, Filters & Bulk Actions */}
-			<RegisterToolbar
-				budgetId={budgetId}
-				budgetMode={budgetMode}
-				filters={filters}
-				onFiltersChange={setFilters}
-				accounts={accounts}
-				groups={groups}
-				tags={tags}
-				showAccountFilter={isAllAccounts}
-				selectedTransactions={selectedTransactions}
-				onClearSelection={() => setSelectedIds(new Set())}
-				readOnly={!canEdit}
-			/>
+			{focusedTransactionId && accountId ? (
+				<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+					<span>Showing parent split</span>
+					<Link
+						to="/budgets/$budgetId/accounts/$accountId"
+						params={{ budgetId, accountId }}
+						search={{}}
+						className="text-primary underline"
+					>
+						Show all transactions in this account
+					</Link>
+				</div>
+			) : (
+				<RegisterToolbar
+					budgetId={budgetId}
+					budgetMode={budgetMode}
+					filters={filters}
+					onFiltersChange={setFilters}
+					accounts={accounts}
+					groups={groups}
+					tags={tags}
+					showAccountFilter={isAllAccounts}
+					selectedTransactions={selectedTransactions}
+					onClearSelection={() => setSelectedIds(new Set())}
+					readOnly={!canEdit}
+				/>
+			)}
 
 			{/* Reconciliation Mode Banner */}
 			{canEditAmounts && isReconciling && currentAccount && (
@@ -560,7 +582,7 @@ function TransactionRegisterInner({
 			)}
 
 			{/* Persistent Hidden Transactions Chip */}
-			{hiddenCount > 0 && !isReconciling && (
+			{hiddenCount > 0 && !isReconciling && !focusedTransactionId && (
 				<div className="flex items-center">
 					<Button
 						type="button"
@@ -678,11 +700,11 @@ function TransactionRegisterInner({
 									: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
 
 								if (isEditing) {
-									const counterpartAccountId = tx.transferTransactionId
-										? visibleTransactions.find(
-												(other) => other.id === tx.transferTransactionId,
-											)?.accountId
-										: undefined;
+									const counterpartAccountId =
+										tx.splitTransferParent?.accountId ??
+										visibleTransactions.find(
+											(other) => other.id === tx.transferTransactionId,
+										)?.accountId;
 									return (
 										<tr key={tx.id} className="bg-muted/20">
 											<td colSpan={tableColCount} className="p-2">
@@ -753,6 +775,12 @@ function TransactionRegisterInner({
 															<ArrowLeftRight
 																className="size-3.5 shrink-0 text-muted-foreground"
 																aria-label="Transfer"
+															/>
+														)}
+														{tx.splitTransferParent && (
+															<SplitTransferParentLink
+																budgetId={budgetId}
+																parent={tx.splitTransferParent}
 															/>
 														)}
 														{tx.originalStatement ? (
@@ -915,6 +943,7 @@ function TransactionRegisterInner({
 											<RegisterAmountCells
 												amount={tx.amount}
 												currency={currency}
+												showZero={Boolean(tx.splitTransferParent)}
 											/>
 
 											<td className="px-2 py-2 text-center">
@@ -1071,7 +1100,10 @@ function TransactionRegisterInner({
 												>
 													<td colSpan={isAllAccounts ? 4 : 3} />
 													<td className="px-3 py-1.5 pl-6">
-														↳ {split.categoryName ?? "Ready to Assign"}
+														↳{" "}
+														{split.transferAccountId
+															? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
+															: (split.categoryName ?? "Ready to Assign")}
 													</td>
 													<td className="px-3 py-1.5">{split.memo ?? ""}</td>
 													<td className="px-3 py-1.5">
@@ -1175,7 +1207,7 @@ function TransactionRegisterInner({
 										type="button"
 										variant={isReconciling ? "secondary" : "outline"}
 										size="sm"
-										disabled={!canEditAmounts}
+										disabled={!canEditAmounts || Boolean(focusedTransactionId)}
 										onClick={() => {
 											setActiveTab("transactions");
 											if (isReconciling) {

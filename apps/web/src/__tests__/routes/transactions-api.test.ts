@@ -7,6 +7,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -141,6 +142,408 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			},
 		};
 	}
+
+	async function splitTransferApi() {
+		const { createHandler, patchHandler, listHandler, getHandler } =
+			await loadHandlers("editor");
+		const url = `http://localhost/api/budgets/${budgetId}/transactions`;
+		return {
+			create: (body: unknown) =>
+				createHandler({
+					request: new Request(url, {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId },
+				} as Parameters<typeof createHandler>[0]) as Promise<Response>,
+			patch: (transactionId: string, body: unknown) =>
+				patchHandler({
+					request: new Request(`${url}/${transactionId}`, {
+						method: "PATCH",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId, transactionId },
+				} as Parameters<typeof patchHandler>[0]) as Promise<Response>,
+			get: async (transactionId: string): Promise<TransactionDto> => {
+				const response = (await getHandler({
+					request: new Request(`${url}/${transactionId}`),
+					params: { budgetId, transactionId },
+				} as Parameters<typeof getHandler>[0])) as Response;
+				expect(response.status).toBe(200);
+				return response.json();
+			},
+			list: async (
+				accountId: string,
+				transactionId?: string,
+			): Promise<TransactionDto[]> => {
+				const params = new URLSearchParams({ accountId });
+				if (transactionId) params.set("transactionId", transactionId);
+				const response = (await listHandler({
+					request: new Request(`${url}?${params}`),
+					params: { budgetId },
+				} as Parameters<typeof listHandler>[0])) as Response;
+				expect(response.status).toBe(200);
+				return ((await response.json()) as TransactionListResponse)
+					.transactions;
+			},
+		};
+	}
+
+	function splitTransferFixture() {
+		const tracking = new AccountService(db).create(budgetId, {
+			name: "Brokerage",
+			type: "other_asset",
+		});
+		const categoryId = generateId();
+		const groupId = generateId();
+		db.insert(schema.categoryGroup)
+			.values({ id: groupId, budgetId, name: "Expenses" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId, name: "Groceries" })
+			.run();
+		const payeeId = generateId();
+		db.insert(schema.payee)
+			.values({ id: payeeId, budgetId, name: "Market" })
+			.run();
+		const tagId = generateId();
+		db.insert(schema.tag)
+			.values({ id: tagId, budgetId, name: "Weekly", color: "blue" })
+			.run();
+		return {
+			tracking,
+			categoryId,
+			payeeId,
+			tagId,
+			draft: {
+				accountId,
+				date: "2026-03-10",
+				amount: -10000,
+				splits: [
+					{ categoryId, amount: -4000, payeeId, memo: "Food", tagIds: [tagId] },
+					{
+						categoryId,
+						amount: -6000,
+						transferAccountId: tracking.id,
+						memo: "Savings",
+					},
+				],
+			},
+		};
+	}
+
+	it("saves a $40 Groceries line and one $60 Tracking Account counterpart with per-line metadata", async () => {
+		const api = await splitTransferApi();
+		const { categoryId, payeeId, tagId, tracking, draft } =
+			splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const legs = await api.list(tracking.id);
+		expect(legs).toMatchObject([
+			{ amount: 6000, categoryId: null, transferTransactionId: parent.id },
+		]);
+		expect(await api.get(parent.id)).toMatchObject({
+			splits: expect.arrayContaining([
+				expect.objectContaining({
+					categoryId,
+					amount: -4000,
+					payeeId,
+					memo: "Food",
+					tags: [expect.objectContaining({ id: tagId })],
+				}),
+				expect.objectContaining({
+					categoryId,
+					amount: -6000,
+					transferAccountId: tracking.id,
+					transferTransactionId: legs[0].id,
+					memo: "Savings",
+				}),
+			]),
+		});
+	});
+
+	function reopenSplits(parent: TransactionDto) {
+		return parent.splits.map(
+			({ id, categoryId, payeeId, transferAccountId, memo, tags, amount }) => ({
+				id,
+				categoryId,
+				payeeId,
+				transferAccountId,
+				memo,
+				tagIds: tags.map(({ id }) => id),
+				amount,
+			}),
+		);
+	}
+
+	it.each(["manual", "scheduled"] as const)(
+		"updates the same %s counterpart to 55 dollars without overwriting its metadata",
+		async (origin) => {
+			const api = await splitTransferApi();
+			const { draft, tracking, tagId } = splitTransferFixture();
+			let parent: TransactionDto;
+			if (origin === "scheduled") {
+				const schedules = new ScheduledTransactionService(db);
+				const schedule = schedules.create(budgetId, {
+					...draft,
+					nextDate: draft.date,
+					frequency: "once",
+				});
+				const { transactionId } = schedules.postOccurrence(
+					budgetId,
+					schedule.id,
+					schedule.nextDate,
+				);
+				parent = await api.get(transactionId);
+			} else {
+				const response = await api.create(draft);
+				expect(response.status).toBe(201);
+				parent = await response.json();
+			}
+			const [counterpart] = await api.list(tracking.id);
+			expect(counterpart).toMatchObject({
+				amount: 6000,
+				splitTransferParent: { id: parent.id, accountId },
+			});
+			expect(
+				(
+					await api.patch(counterpart.id, {
+						cleared: true,
+						memo: "Confirmed by brokerage",
+						tagIds: [tagId],
+					})
+				).status,
+			).toBe(200);
+			const edited = reopenSplits(parent).map((line) => ({
+				...line,
+				amount: line.transferAccountId ? -5500 : -4500,
+			}));
+			expect((await api.patch(parent.id, { splits: edited })).status).toBe(200);
+			expect(await api.list(tracking.id)).toMatchObject([
+				{
+					id: counterpart.id,
+					amount: 5500,
+					memo: "Confirmed by brokerage",
+					cleared: true,
+					tags: [expect.objectContaining({ id: tagId })],
+				},
+			]);
+			expect((await api.get(parent.id)).splits).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						amount: -5500,
+						transferTransactionId: counterpart.id,
+					}),
+				]),
+			);
+		},
+	);
+
+	it("loads the linked parent by ID only in its own account", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const [counterpart] = await api.list(tracking.id);
+		expect(counterpart.splitTransferParent).toEqual({
+			id: parent.id,
+			accountId,
+		});
+		expect(await api.list(accountId, parent.id)).toMatchObject([
+			{ id: parent.id },
+		]);
+		expect(await api.list(tracking.id, parent.id)).toEqual([]);
+	});
+
+	it("rejects direct changes to a split counterpart amount", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		expect((await api.create(draft)).status).toBe(201);
+		const [counterpart] = await api.list(tracking.id);
+		expect((await api.patch(counterpart.id, { amount: 5500 })).status).toBe(
+			409,
+		);
+		expect(await api.get(counterpart.id)).toEqual(counterpart);
+	});
+
+	it("allows parent memo edits after the destination closes without changing its ledger", async () => {
+		const api = await splitTransferApi();
+		const { draft, tracking } = splitTransferFixture();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const before = await api.list(tracking.id);
+		new AccountService(db).update(budgetId, tracking.id, { closed: true });
+		const edited = reopenSplits(parent);
+		expect(
+			(
+				await api.patch(parent.id, {
+					memo: "Historical contribution",
+					splits: edited,
+				})
+			).status,
+		).toBe(200);
+		expect(await api.get(parent.id)).toEqual({
+			...parent,
+			memo: "Historical contribution",
+		});
+		expect(await api.list(tracking.id)).toEqual(before);
+	});
+
+	it.each([
+		{ mode: "zero_based", status: 422 },
+		{ mode: "forecast", status: 201 },
+	] as const)(
+		"enforces the cross-boundary Category rule in $mode mode",
+		async ({ mode, status }) => {
+			db.update(schema.budget).set({ mode }).run();
+			const { draft, tracking } = splitTransferFixture();
+			const api = await splitTransferApi();
+			const { categoryId: _unused, ...uncategorized } = draft.splits[1];
+			const response = await api.create({
+				...draft,
+				splits: [draft.splits[0], uncategorized],
+			});
+			expect(response.status).toBe(status);
+			if (mode === "forecast") {
+				const { id } = (await response.json()) as TransactionDto;
+				expect(await api.list(tracking.id)).toMatchObject([
+					{ amount: 6000, transferTransactionId: id },
+				]);
+			} else {
+				expect(await api.list(tracking.id)).toEqual([]);
+				expect(
+					(await api.list(accountId)).map(({ entryKind }) => entryKind),
+				).toEqual(["opening"]);
+			}
+		},
+	);
+
+	it("rejects invalid destinations and references without changing either account", async () => {
+		const { draft, tracking } = splitTransferFixture();
+		const api = await splitTransferApi();
+		const accounts = new AccountService(db);
+		const closed = accounts.create(budgetId, {
+			name: "Closed",
+			type: "savings",
+		});
+		accounts.update(budgetId, closed.id, { closed: true });
+		const foreignBudgetId = generateId();
+		db.insert(schema.budget)
+			.values({
+				id: foreignBudgetId,
+				name: "Other Budget",
+				currency: "USD",
+				createdBy: userId,
+			})
+			.run();
+		const foreign = accounts.create(foreignBudgetId, {
+			name: "Another budget's savings",
+			type: "savings",
+		});
+		const [first, second] = draft.splits;
+		// A valid transfer precedes the invalid line, so a partial write would leave a counterpart.
+		for (const patch of [
+			{ transferAccountId: accountId },
+			{ transferAccountId: closed.id },
+			{ transferAccountId: foreign.id },
+			{ categoryId: "unknown-category" },
+			{ payeeId: "unknown-payee" },
+			{ tagIds: ["unknown-tag"] },
+		]) {
+			const response = await api.create({
+				...draft,
+				splits: [second, { ...first, ...patch }],
+			});
+			expect(response.status, JSON.stringify(patch)).toBeGreaterThanOrEqual(
+				400,
+			);
+			expect(response.status).toBeLessThan(500);
+			expect(await api.list(tracking.id)).toEqual([]);
+			expect(
+				(await api.list(accountId)).map(({ entryKind }) => entryKind),
+			).toEqual(["opening"]);
+		}
+	});
+
+	it("retargets a line and removes its old counterpart without leaving duplicates", async () => {
+		const { draft, tracking } = splitTransferFixture();
+		const api = await splitTransferApi();
+		const cash = new AccountService(db).create(budgetId, {
+			name: "Cash",
+			type: "cash",
+		});
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const [oldLeg] = await api.list(tracking.id);
+		const edited = parent.splits.map((line) => ({
+			id: line.id,
+			amount: line.amount,
+			categoryId: line.categoryId,
+			transferAccountId:
+				line.transferTransactionId === oldLeg.id ? cash.id : null,
+		}));
+		expect((await api.patch(parent.id, { splits: edited })).status).toBe(200);
+		expect(await api.list(tracking.id)).toEqual([]);
+		expect(await api.list(cash.id)).toMatchObject([
+			{ amount: 6000, cleared: true, transferTransactionId: parent.id },
+		]);
+		expect((await api.patch(parent.id, { splits: [] })).status).toBe(200);
+		expect(await api.list(cash.id)).toEqual([]);
+		expect(await api.get(parent.id)).toMatchObject({
+			amount: -10000,
+			splits: [],
+		});
+	});
+
+	it("protects a reconciled counterpart on parent edits while allowing its own memo to change", async () => {
+		const { draft, tracking } = splitTransferFixture();
+		const api = await splitTransferApi();
+		const response = await api.create(draft);
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		const [leg] = await api.list(tracking.id);
+		expect((await api.patch(leg.id, { cleared: true })).status).toBe(200);
+		new AccountService(db).reconcile(budgetId, {
+			accountId: tracking.id,
+			date: draft.date,
+			statementBalance: 6000,
+		});
+		expect(await api.get(leg.id)).toMatchObject({ reconciled: true });
+		expect((await api.patch(leg.id, { cleared: false })).status).toBe(409);
+		expect(
+			(await api.patch(leg.id, { memo: "Reconciled deposit" })).status,
+		).toBe(200);
+		const edited = parent.splits.map((line) => ({
+			id: line.id,
+			categoryId: line.categoryId,
+			amount: line.transferTransactionId ? -5500 : -4500,
+		}));
+		expect(
+			(await api.patch(parent.id, { splits: edited, memo: "Should roll back" }))
+				.status,
+		).toBe(409);
+		expect((await api.patch(parent.id, { splits: [] })).status).toBe(409);
+		const savings = new AccountService(db).create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		expect((await api.patch(parent.id, { accountId: savings.id })).status).toBe(
+			409,
+		);
+		expect(await api.get(parent.id)).toEqual(parent);
+		expect(await api.list(tracking.id)).toMatchObject([
+			{
+				id: leg.id,
+				reconciled: true,
+				amount: 6000,
+				memo: "Reconciled deposit",
+			},
+		]);
+	});
 
 	it("returns originalStatement on POST/GET, matches it in GET search, and rejects PATCH mutations with 422", async () => {
 		const { listHandler, createHandler, getHandler, patchHandler } =
