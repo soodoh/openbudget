@@ -20,6 +20,8 @@ export interface TargetDefinition {
 	intervalCount: number | null;
 	intervalUnit: TargetIntervalUnit | null;
 	targetDate: Day | null;
+	startMonth: Month | null;
+	/** First reset on a saved definition, or the viewed cycle’s reset on a grid projection. */
 	nextResetDate: Day | null;
 	legacyType: LegacyDatedTargetType | null;
 	monthlyContribution: Minor | null;
@@ -40,12 +42,23 @@ export interface TargetProgress {
 	dueDate: Day | null;
 }
 
+export interface CardPaymentPlan {
+	/** Unpaid card balance in the viewed month; a positive card balance is not debt. */
+	debt: Minor;
+	/** Unfunded credit charges on this card, net of refunds, in the viewed month. */
+	creditOverspent: Minor;
+}
+
 export interface CategoryPlan {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
+	/** Progress before applying this month's Target Snooze. */
 	targetProgress: TargetProgress | null;
+	targetSnoozed: boolean;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
 	funded: Minor;
+	/** Funding need after applying Target Snooze; negative Available is tracked separately. */
 	needed: Minor;
 	status:
 		| "none"

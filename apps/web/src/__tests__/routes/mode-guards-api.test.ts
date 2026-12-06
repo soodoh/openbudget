@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { GridData } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
@@ -138,6 +139,8 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			autoAssignApplyRoute,
 			targetDetailRoute,
 			targetIndexRoute,
+			targetSnoozeRoute,
+			gridRoute,
 			accountsRoute,
 			accountDetailRoute,
 		] = await Promise.all([
@@ -152,6 +155,10 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			import("@/routes/api/budgets/$budgetId/auto-assign/apply"),
 			import("@/routes/api/budgets/$budgetId/targets/$categoryId"),
 			import("@/routes/api/budgets/$budgetId/targets/index"),
+			import(
+				"@/routes/api/budgets/$budgetId/targets/$categoryId.snooze.$month"
+			),
+			import("@/routes/api/budgets/$budgetId/grid"),
 			import("@/routes/api/budgets/$budgetId/accounts/index"),
 			import("@/routes/api/budgets/$budgetId/accounts/$accountId"),
 		]);
@@ -169,6 +176,9 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 			listTargets: getHandler(targetIndexRoute, "GET"),
 			upsertTarget: getHandler(targetDetailRoute, "PUT"),
 			deleteTarget: getHandler(targetDetailRoute, "DELETE"),
+			snoozeTarget: getHandler(targetSnoozeRoute, "PUT"),
+			unsnoozeTarget: getHandler(targetSnoozeRoute, "DELETE"),
+			readGrid: getHandler(gridRoute, "GET"),
 			createAccount: getHandler(accountsRoute, "POST"),
 			updateAccount: getHandler(accountDetailRoute, "PATCH"),
 		};
@@ -434,6 +444,93 @@ describe("mode-isolated planning guards and credit card API routes", () => {
 		});
 		expect(listed.status).toBe(200);
 		expect(await listed.json()).toEqual([original]);
+	});
+
+	it("persists Target Snooze through the grid API and rejects ineligible mutations", async () => {
+		const h = await loadHandlers();
+		const budgetId = zbBudgetId;
+		const month = "2026-03";
+		db.insert(schema.categoryGroup)
+			.values({ id: "g", budgetId, name: "Bills" })
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "rent", groupId: "g", name: "Rent" },
+				{ id: "untargeted", groupId: "g", name: "Other" },
+			])
+			.run();
+		const card = await callJson(
+			h.createAccount,
+			`http://localhost/api/budgets/${budgetId}/accounts`,
+			"POST",
+			{ budgetId },
+			{ name: "Visa", type: "credit_card" },
+		);
+		const { linkedCategoryId } = await card.json();
+		const targetInput = {
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 1000,
+		};
+		for (const categoryId of ["rent", linkedCategoryId]) {
+			const created = await callJson(
+				h.upsertTarget,
+				`http://localhost/api/budgets/${budgetId}/targets/${categoryId}`,
+				"PUT",
+				{ budgetId, categoryId },
+				targetInput,
+			);
+			expect(created.status).toBe(200);
+		}
+		const mutate = async (
+			method: "PUT" | "DELETE",
+			overrides: Record<string, string> = {},
+		) => {
+			const params = { budgetId, categoryId: "rent", month, ...overrides };
+			const res = await callJson(
+				method === "PUT" ? h.snoozeTarget : h.unsnoozeTarget,
+				`http://localhost/api/budgets/${params.budgetId}/targets/${params.categoryId}/snooze/${params.month}`,
+				method,
+				params,
+			);
+			return res.status;
+		};
+		const readRentPlan = async () => {
+			const res = await callJson(
+				h.readGrid,
+				`http://localhost/api/budgets/${budgetId}/grid?month=${month}`,
+				"GET",
+				{ budgetId },
+			);
+			expect(res.status).toBe(200);
+			const grid: GridData = await res.json();
+			return grid.groups
+				.flatMap(({ categories }) => categories)
+				.find(({ id }) => id === "rent")?.plan;
+		};
+
+		actorRole = "editor";
+		expect(await mutate("PUT", { categoryId: "untargeted" })).toBe(404);
+		expect(await mutate("PUT", { month: "2026-13" })).toBe(400);
+		expect(await mutate("PUT")).toBe(200);
+		actorRole = "viewer";
+		expect(await mutate("PUT")).toBe(403);
+		expect(await mutate("DELETE")).toBe(403);
+		expect(await readRentPlan()).toMatchObject({
+			targetSnoozed: true,
+			needed: 0,
+		});
+
+		actorRole = "owner";
+		for (const method of ["PUT", "DELETE"] as const) {
+			expect(await mutate(method, { budgetId: forecastBudgetId })).toBe(422);
+			expect(await mutate(method, { categoryId: linkedCategoryId })).toBe(422);
+		}
+		expect(await mutate("DELETE")).toBe(200);
+		expect(await readRentPlan()).toMatchObject({
+			targetSnoozed: false,
+			needed: 1000,
+		});
 	});
 
 	it("auto-creates linked Credit Card Payment Categories only in Zero-Based Mode on account creation and reclassification", async () => {

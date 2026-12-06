@@ -1,4 +1,5 @@
 import type {
+	CardPaymentPlan,
 	CategoryPlan,
 	TargetDefinition,
 	TargetProgress,
@@ -12,7 +13,18 @@ import {
 	type Month,
 	monthFromDay,
 } from "../contracts/common";
+import {
+	type DatedTargetCycle,
+	isNativeDatedTarget,
+} from "./dated-target-cycle";
 import { weeklyTargetOccurrences } from "./weekly-target";
+
+export interface DatedTargetFunding {
+	cycle: DatedTargetCycle;
+	assignedBeforeMonth: Minor;
+	availableAtCycleStart: Minor;
+	availableAtMonthStart: Minor;
+}
 
 function contributionProgress(
 	baseline: Minor,
@@ -33,19 +45,42 @@ function monthsRemaining(month: Month, targetMonth: Month): number {
 	return Math.max(1, years * 12 + months + 1);
 }
 
+function cardPaymentGap(debt: Minor, available: Minor): Minor {
+	return debt > 0 ? Math.max(0, debt - available) : 0;
+}
+
 export function computeTargetProgress({
 	target,
 	month,
 	assigned,
 	available,
 	activity,
+	cardPayment,
+	datedFunding,
 }: {
 	target: TargetDefinition;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
 	activity: Minor;
+	cardPayment?: CardPaymentPlan;
+	datedFunding?: DatedTargetFunding;
 }): TargetProgress | null {
+	if (target.rolloverBehavior === "cc_payoff_by_date") {
+		if (!cardPayment || !target.targetDate) return null;
+		const remaining = monthsRemaining(month, monthFromDay(target.targetDate));
+		const beforeAssigned = cardPaymentGap(
+			cardPayment.debt,
+			available - assigned,
+		);
+		const gap = cardPaymentGap(cardPayment.debt, available);
+		const progress = contributionProgress(
+			Math.ceil(beforeAssigned / remaining),
+			assigned,
+			target.targetDate,
+		);
+		return { ...progress, shortfall: Math.min(progress.shortfall, gap) };
+	}
 	if (target.legacyType !== null) {
 		if (target.targetDate !== null) {
 			const priorAvailable = Math.max(0, available - assigned - activity);
@@ -58,6 +93,32 @@ export function computeTargetProgress({
 		return target.monthlyContribution !== null
 			? contributionProgress(target.monthlyContribution, assigned)
 			: contributionProgress(target.amount, available);
+	}
+	if (isNativeDatedTarget(target)) {
+		if (!datedFunding) return null;
+		const {
+			cycle,
+			assignedBeforeMonth,
+			availableAtCycleStart,
+			availableAtMonthStart,
+		} = datedFunding;
+		const existingFunding =
+			target.rolloverBehavior === "have_balance"
+				? availableAtMonthStart
+				: assignedBeforeMonth +
+					(target.rolloverBehavior === "refill_up_to"
+						? availableAtCycleStart
+						: 0);
+		const outstanding = target.amount - existingFunding;
+		return contributionProgress(
+			outstanding > 0
+				? Math.ceil(outstanding / cycle.monthsRemaining)
+				: outstanding,
+			target.rolloverBehavior === "have_balance"
+				? available - availableAtMonthStart
+				: assigned,
+			cycle.dueDate,
+		);
 	}
 	const contribution =
 		target.rolloverBehavior === "set_aside"
@@ -94,28 +155,72 @@ export function computeTargetProgress({
 
 export function computeCategoryPlan(params: {
 	target: TargetSpec | null;
+	cardPayment?: CardPaymentPlan;
+	targetSnoozed: boolean;
 	month: Month;
 	assigned: Minor;
 	available: Minor;
 	activity: Minor;
 	scheduledOutflow: Minor;
 	scheduledCount: number;
+	datedFunding?: DatedTargetFunding;
 }): CategoryPlan {
 	const {
 		target,
+		cardPayment,
+		targetSnoozed,
 		month,
 		assigned,
 		available,
 		activity,
 		scheduledOutflow,
 		scheduledCount,
+		datedFunding,
 	} = params;
 	const progress = target
-		? computeTargetProgress({ target, month, assigned, available, activity })
+		? computeTargetProgress({
+				target,
+				month,
+				assigned,
+				available,
+				activity,
+				cardPayment,
+				datedFunding,
+			})
 		: null;
+	if (cardPayment) {
+		const payoffProgress =
+			target?.rolloverBehavior === "cc_payoff_by_date" ? progress : null;
+		const uncoveredCreditOverspending = Math.max(
+			0,
+			cardPayment.creditOverspent - Math.max(0, assigned),
+		);
+		const needed = Math.min(
+			cardPaymentGap(cardPayment.debt, available),
+			Math.max(payoffProgress?.shortfall ?? 0, uncoveredCreditOverspending),
+		);
+		return {
+			target,
+			cardPayment,
+			targetProgress: progress,
+			targetSnoozed: false,
+			scheduledOutflow,
+			scheduledCount,
+			funded: progress?.funded ?? 0,
+			needed,
+			status:
+				needed > 0
+					? "underfunded"
+					: available < 0
+						? "overspent"
+						: payoffProgress
+							? "funded"
+							: "none",
+		};
+	}
 	const hasUpcomingShortfall = available < scheduledOutflow;
 	const needed = Math.max(
-		progress?.shortfall ?? 0,
+		targetSnoozed ? 0 : (progress?.shortfall ?? 0),
 		scheduledOutflow - Math.max(0, available),
 	);
 
@@ -123,11 +228,19 @@ export function computeCategoryPlan(params: {
 	if (available < 0) status = "overspent";
 	else if (hasUpcomingShortfall) status = "upcoming_shortfall";
 	else if (needed > 0) status = "underfunded";
-	else if (progress || scheduledOutflow > 0) status = "funded";
+	else if ((!targetSnoozed && progress) || scheduledOutflow > 0)
+		status = "funded";
 
 	return {
-		target,
+		target:
+			target && isNativeDatedTarget(target)
+				? {
+						...target,
+						nextResetDate: datedFunding?.cycle.nextResetDate ?? null,
+					}
+				: target,
 		targetProgress: progress,
+		targetSnoozed,
 		scheduledOutflow,
 		scheduledCount,
 		funded: progress?.funded ?? 0,

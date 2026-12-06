@@ -41,11 +41,13 @@ export function WeeklyTargetPreview({
 	month,
 	dayOfWeek,
 	progress,
+	targetSnoozed,
 	currency,
 }: {
 	month: Month;
 	dayOfWeek: number;
 	progress: TargetProgress;
+	targetSnoozed: boolean;
 	currency: string;
 }) {
 	const count = weeklyTargetOccurrences(month, dayOfWeek).length;
@@ -59,12 +61,16 @@ export function WeeklyTargetPreview({
 				{count} occurrences · {formatCurrency(progress.baseline, currency)} this
 				month
 			</p>
-			<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
-			{progress.dueDate && (
-				<p>
-					First unfunded occurrence:{" "}
-					<time dateTime={progress.dueDate}>{progress.dueDate}</time>
-				</p>
+			{!targetSnoozed && (
+				<>
+					<p>{formatCurrency(progress.shortfall, currency)} still needed</p>
+					{progress.dueDate && (
+						<p>
+							First unfunded occurrence:{" "}
+							<time dateTime={progress.dueDate}>{progress.dueDate}</time>
+						</p>
+					)}
+				</>
 			)}
 		</div>
 	);

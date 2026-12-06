@@ -11,12 +11,14 @@ import {
 	isValidDay,
 	isValidDayOfMonth,
 	isValidDayOfWeek,
+	isValidMonth,
 	type Minor,
 	type Month,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	TARGET_INTERVAL_UNITS,
 	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
@@ -36,6 +38,29 @@ export const monthlyTargetInput = categoryTargetInput.extend({
 });
 export type MonthlyTargetInput = z.infer<typeof monthlyTargetInput>;
 
+const datedTargetInput = categoryTargetInput.extend({
+	targetDate: z.string().refine(isValidDay),
+	startMonth: z.string().refine(isValidMonth).optional(),
+});
+
+const yearlyTargetInput = datedTargetInput.extend({
+	cadence: z.literal("yearly"),
+});
+const customTargetInput = datedTargetInput
+	.extend({
+		cadence: z.literal("custom"),
+		intervalCount: z.int().positive().nullish(),
+		intervalUnit: z.enum(TARGET_INTERVAL_UNITS).nullish(),
+	})
+	.refine(
+		({ intervalCount, intervalUnit }) =>
+			(intervalCount == null) === (intervalUnit == null),
+		"Provide both the repeat count and repeat unit, or neither",
+	);
+export type DatedTargetInput = z.infer<
+	typeof yearlyTargetInput | typeof customTargetInput
+>;
+
 export const weeklyTargetInput = categoryTargetInput.extend({
 	cadence: z.literal("weekly"),
 	dayOfWeek: z.number().refine(isValidDayOfWeek),
@@ -46,6 +71,11 @@ export const weeklyTargetInput = categoryTargetInput.extend({
 });
 export type WeeklyTargetInput = z.infer<typeof weeklyTargetInput>;
 
+const cardPayoffTargetInput = z.object({
+	cadence: z.literal("custom"),
+	rolloverBehavior: z.literal("cc_payoff_by_date"),
+	targetDate: z.string().refine(isValidDay),
+});
 const legacyTargetInput = z
 	.object({
 		// A request for a Weekly Target must not fall back to a legacy type.
@@ -62,6 +92,9 @@ const legacyTargetInput = z
 export const upsertTargetInput = z.union([
 	monthlyTargetInput,
 	weeklyTargetInput,
+	yearlyTargetInput,
+	customTargetInput,
+	cardPayoffTargetInput,
 	legacyTargetInput,
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;

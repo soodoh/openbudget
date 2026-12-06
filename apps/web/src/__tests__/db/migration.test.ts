@@ -1328,6 +1328,8 @@ describe("unified Target migration", () => {
 					rolloverBehavior: "have_balance",
 					amount: 1200,
 					targetDate: "2026-03-15",
+					startMonth: null,
+					nextResetDate: null,
 					monthlyContribution: 100,
 				}),
 				expect.objectContaining({
@@ -1353,5 +1355,49 @@ describe("unified Target migration", () => {
 			dated: 300,
 			debt: 600,
 		});
+		expect(rows.map(({ plan }) => plan.targetSnoozed)).toEqual([
+			false,
+			false,
+			false,
+			false,
+			false,
+		]);
+	});
+});
+
+describe("Target Snooze migration", () => {
+	it("keeps existing Targets active and allows a migrated Target to be snoozed", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		// Migrate up to unified Targets, then seed the pre-snooze data.
+		const unifiedTargets = journal.entries.find(({ tag }) =>
+			tag.endsWith("_unified_targets"),
+		);
+		if (!unifiedTargets) throw new Error("Missing unified Targets migration");
+		migrateThrough(sqlite, unifiedTargets.idx);
+		seedBudget(sqlite, true);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		const targetService = new TargetService(db);
+		const grid = new BudgetGridService(db);
+		const plan = (month: string) =>
+			grid.getGridData("b1", month).groups[0].categories[0].plan;
+		expect(plan("2026-02")).toMatchObject({
+			targetSnoozed: false,
+			needed: 600,
+		});
+		targetService.setSnoozed("b1", "rent", "2026-02", true, "owner");
+		expect(plan("2026-02")).toMatchObject({
+			targetSnoozed: true,
+			needed: 0,
+			targetProgress: { baseline: 600 },
+		});
+		expect(targetService.list("b1")).toMatchObject([
+			{ id: "goal1", amount: 600 },
+		]);
 	});
 });

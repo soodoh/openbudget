@@ -113,6 +113,20 @@
       "when": 1796513696324,
       "tag": "0015_unified_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796513993573,
+      "tag": "0016_target_snooze",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796514941627,
+      "tag": "0017_dated_target_start_month",
+      "breakpoints": true
     }
   ]
 }

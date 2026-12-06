@@ -252,6 +252,10 @@ export const TARGET_ROLLOVER_BEHAVIOR_LABELS: Record<
 };
 export const TARGET_INTERVAL_UNITS = ["months", "years"] as const;
 export type TargetIntervalUnit = (typeof TARGET_INTERVAL_UNITS)[number];
+export const TARGET_INTERVAL_UNIT_LABELS: Record<TargetIntervalUnit, string> = {
+	months: "Months",
+	years: "Years",
+};
 
 export function isValidMonth(value: unknown): value is Month {
 	return (
