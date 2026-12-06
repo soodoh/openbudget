@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { db } from "../../../db";
 import { requireBudgetAccess } from "../../../lib/auth-middleware";
+import type { BudgetDetails } from "../../../lib/contracts/budget";
 import {
 	BudgetService,
 	BudgetServiceError,
@@ -14,6 +15,7 @@ const updateBudgetSchema = z.object({
 	currency: z.string().optional(),
 	timezone: z.unknown().optional(),
 	mode: z.unknown().optional(),
+	referenceMonthlyIncome: z.int().nonnegative().nullable().optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId")({
@@ -25,7 +27,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 				if (!budget) {
 					return Response.json({ error: "Not found" }, { status: 404 });
 				}
-				return Response.json(budget);
+				return Response.json(budget satisfies BudgetDetails);
 			},
 			PATCH: async ({ request, params }) => {
 				const access = await requireBudgetAccess(
@@ -38,14 +40,21 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 				);
 				if (!input.success) {
 					return Response.json(
-						{ error: "A valid name, currency, or timezone is required" },
+						{
+							error: input.error.issues.some(
+								({ path }) => path[0] === "referenceMonthlyIncome",
+							)
+								? "Reference Monthly Income must be a nonnegative integer amount or null"
+								: "A valid name, currency, or timezone is required",
+						},
 						{ status: 400 },
 					);
 				}
 				const hasChanges =
 					input.data.name !== undefined ||
 					input.data.currency !== undefined ||
-					input.data.timezone !== undefined;
+					input.data.timezone !== undefined ||
+					input.data.referenceMonthlyIncome !== undefined;
 				try {
 					budgetService.update(params.budgetId, input.data, access.budgetRole);
 				} catch (error) {

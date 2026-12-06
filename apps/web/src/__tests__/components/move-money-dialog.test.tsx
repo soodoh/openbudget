@@ -27,6 +27,7 @@ const categoryDetails = {
 } as const;
 
 const gridData: GridData = {
+	targetsSummary: null,
 	currency: "USD",
 	month: "2026-11",
 	readyToAssign: 0,

@@ -127,6 +127,13 @@
       "when": 1796514941627,
       "tag": "0017_dated_target_start_month",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796515311090,
+      "tag": "0018_reference_monthly_income",
+      "breakpoints": true
     }
   ]
 }

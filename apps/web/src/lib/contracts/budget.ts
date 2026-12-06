@@ -111,10 +111,20 @@ export interface MonthSummary {
 	totalUnderfunded: Minor;
 }
 
+export interface TargetsSummary {
+	currentMonthTotal: Minor;
+	snoozedCount: number;
+	snoozedSubtotal: Minor;
+	nextMonthTotal: Minor | null;
+	referenceMonthlyIncome: Minor | null;
+	incomeDelta: Minor | null;
+}
+
 export interface GridData {
 	readyToAssign: Minor;
 	readyToAssignBreakdown: ReadyToAssignBreakdown;
 	summary: MonthSummary;
+	targetsSummary: TargetsSummary | null;
 	currency: string;
 	month: Month;
 	groups: GridGroup[];
@@ -148,6 +158,17 @@ export interface BudgetSummary {
 	mode: BudgetMode;
 	timezone: string;
 	role: BudgetRole;
+}
+
+export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
+	referenceMonthlyIncome: Minor | null;
+}
+
+export interface UpdateBudgetInput {
+	name?: string;
+	currency?: string;
+	timezone?: string;
+	referenceMonthlyIncome?: Minor | null;
 }
 
 export interface FreshStartInput {

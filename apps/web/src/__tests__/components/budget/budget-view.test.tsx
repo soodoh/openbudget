@@ -12,6 +12,7 @@ import type {
 	GridCategory,
 	GridData,
 	TargetSpec,
+	TargetsSummary,
 } from "@/lib/contracts/budget";
 import { addMonths } from "@/lib/contracts/common";
 import {
@@ -78,6 +79,10 @@ async function renderBudget(
 	initialTarget: TargetSpec | null = null,
 	recentMoves: BudgetMoveBatch[] = [],
 	cards: GridCategory[] = [],
+	targetsByMonth: Record<
+		string,
+		Omit<TargetsSummary, "referenceMonthlyIncome" | "incomeDelta">
+	> = {},
 ) {
 	const groceries = fixtureCategory("groceries", "Groceries", {
 		assigned: 10000,
@@ -111,6 +116,7 @@ async function renderBudget(
 	const months = new Map([
 		[month, new Map(categories.map((cat) => [cat.id, cat.assigned]))],
 	]);
+	let referenceMonthlyIncome: number | null = null;
 	const snoozes = new Map<string, Set<string>>();
 	const requests: {
 		method: string;
@@ -170,8 +176,19 @@ async function renderBudget(
 			(sum, group) => sum + group.assigned,
 			0,
 		);
+		const targets = targetsByMonth[requestedMonth];
 		return {
 			month: requestedMonth,
+			targetsSummary: targets
+				? {
+						...targets,
+						referenceMonthlyIncome,
+						incomeDelta:
+							referenceMonthlyIncome === null
+								? null
+								: referenceMonthlyIncome - targets.currentMonthTotal,
+					}
+				: null,
 			currency,
 			readyToAssign: 10000 - totalAssigned,
 			groups: groupData,
@@ -209,6 +226,12 @@ async function renderBudget(
 			typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 		requests.push({ method, path, search: url.search, body });
 		const ok = () => Response.json({ ok: true });
+		if (url.pathname === "/api/budgets/budget" && method === "PATCH") {
+			({ referenceMonthlyIncome } = body as {
+				referenceMonthlyIncome: number | null;
+			});
+			return Response.json({ id: "budget", referenceMonthlyIncome });
+		}
 		if (path === "grid")
 			return Response.json(snapshot(url.searchParams.get("month") ?? month));
 		if (path === "recent-moves") {
@@ -403,6 +426,98 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BudgetView", () => {
+	it("compares the viewed month’s Targets and lets an Editor set, edit, and clear Reference Monthly Income inline", async () => {
+		await renderBudget("JPY", null, [], [], {
+			[month]: {
+				currentMonthTotal: 14000,
+				nextMonthTotal: 15000,
+				snoozedCount: 1,
+				snoozedSubtotal: 4000,
+			},
+			[addMonths(month, 1)]: {
+				currentMonthTotal: 15000,
+				nextMonthTotal: 15000,
+				snoozedCount: 0,
+				snoozedSubtotal: 0,
+			},
+		});
+		const summary = inspector().getByRole("region", {
+			name: "Targets Summary",
+		});
+		const input = summary.getByRole("textbox", {
+			name: "Reference Monthly Income",
+		});
+		await expect
+			.element(summary)
+			.toMatchTextContent(/This Month’s Targets.*¥14,000/);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/1 snoozed Target.*¥4,000/);
+		await expect
+			.element(summary)
+			.toMatchTextContent(/Next Month’s Targets.*¥15,000/);
+		await expect
+			.element(summary.getByText("Not set", { exact: true }))
+			.toBeVisible();
+		await button("Set Reference Monthly Income").click();
+		await input.fill("17000");
+		await button("Save Reference Monthly Income").click();
+		await expect.element(summary.getByText("Surplus: ¥3,000")).toBeVisible();
+		await expect
+			.element(page.getByText("All Money Assigned", { exact: true }))
+			.toBeVisible();
+		await button("Edit Reference Monthly Income").click();
+		await expect.element(input).toHaveValue("17000");
+		await input.fill("12000");
+		await button("Save Reference Monthly Income").click();
+		await expect.element(summary.getByText("Shortfall: ¥2,000")).toBeVisible();
+
+		await button("Next month").click();
+		await expect
+			.element(summary)
+			.toMatchTextContent(/This Month’s Targets.*¥15,000/);
+		await expect
+			.element(summary.getByText("Next Month’s Targets"))
+			.not.toBeInTheDocument();
+		await expect.element(summary.getByText("Shortfall: ¥3,000")).toBeVisible();
+		await button("Edit Reference Monthly Income").click();
+		await button("Clear Reference Monthly Income").click();
+		await expect
+			.element(summary.getByText("Not set", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(summary.getByText(/Shortfall:/))
+			.not.toBeInTheDocument();
+		await grid().getByText("Groceries", { exact: true }).click();
+		await expect.element(summary).not.toBeInTheDocument();
+	});
+
+	it("lets Viewers read Targets Summary without editing income in the mobile Inspector", async () => {
+		await page.viewport(390, 844);
+		const budget = await renderBudget("USD", null, [], [], {
+			[month]: {
+				currentMonthTotal: 14000,
+				nextMonthTotal: 13000,
+				snoozedCount: 0,
+				snoozedSubtotal: 0,
+			},
+		});
+		await budget.reload(true);
+		await button("Inspector").click();
+		const drawer = page.getByRole("dialog", { name: "Inspector" });
+		const summary = drawer.getByRole("region", { name: "Targets Summary" });
+		await expect
+			.element(summary)
+			.toMatchTextContent(/This Month’s Targets.*\$140.00/);
+		await expect
+			.element(summary.getByText("Reference Monthly Income", { exact: true }))
+			.toBeVisible();
+		await expect.element(summary.getByRole("button")).not.toBeInTheDocument();
+		await expect
+			.element(summary.getByText("Next Month’s Targets"))
+			.not.toBeInTheDocument();
+	});
+
 	it("shows member-attributed batches in Recent Moves and either endpoint in the Category Inspector", async () => {
 		const metadata = {
 			budgetId: "budget",

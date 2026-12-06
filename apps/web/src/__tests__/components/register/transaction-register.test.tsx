@@ -175,6 +175,7 @@ const mockTransactions: TransactionDto[] = [
 ];
 
 const mockGridData: GridData = {
+	targetsSummary: null,
 	currency: "USD",
 	month: "2026-03",
 	readyToAssign: 0,

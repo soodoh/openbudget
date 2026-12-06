@@ -14,6 +14,7 @@ import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { BudgetService } from "@/lib/services/budget-service";
 import { TargetService } from "@/lib/services/target-service";
 import journal from "../../../drizzle/meta/_journal.json";
 
@@ -1399,5 +1400,33 @@ describe("Target Snooze migration", () => {
 		expect(targetService.list("b1")).toMatchObject([
 			{ id: "goal1", amount: 600 },
 		]);
+	});
+});
+
+describe("Reference Monthly Income migration", () => {
+	it("leaves existing Budgets without a benchmark", ({ onTestFinished }) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		const unifiedTargets = journal.entries.find(({ tag }) =>
+			tag.endsWith("_unified_targets"),
+		);
+		if (!unifiedTargets) throw new Error("Missing unified Targets migration");
+		migrateThrough(sqlite, unifiedTargets.idx);
+		seedBudget(sqlite, true);
+		sqlite.run(
+			"INSERT INTO budget (id, name, mode, created_by) VALUES ('forecast', 'Forecast', 'forecast', 'u1')",
+		);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		const budgets = new BudgetService(db);
+		expect(budgets.getById("b1")).toMatchObject({
+			name: "Test Budget",
+			referenceMonthlyIncome: null,
+		});
+		expect(budgets.getById("forecast")).toMatchObject({
+			name: "Forecast",
+			referenceMonthlyIncome: null,
+		});
 	});
 });

@@ -1,0 +1,1 @@
+ALTER TABLE `budget` ADD `reference_monthly_income` integer;

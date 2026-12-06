@@ -21,9 +21,11 @@ import type {
 	MonthSummary,
 	MoveMoneyInput,
 	ReadyToAssignBreakdown,
+	TargetsSummary,
 } from "../contracts/budget";
 import {
 	type AccountType,
+	addMonths,
 	type BudgetMode,
 	isValidMinor,
 	isValidMonth,
@@ -36,6 +38,7 @@ import { resolveDatedTargetCycle } from "../planning/dated-target-cycle";
 import { toTargetSpec } from "../planning/target-definition";
 import {
 	computeCategoryPlan,
+	computeTargetProgress,
 	type DatedTargetFunding,
 } from "../planning/target-progress";
 import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard";
@@ -122,6 +125,7 @@ function readActivity(
 	requestedMonth: Month,
 	throughMonth: Month,
 	mode: BudgetMode,
+	nextMonth: Month | null,
 ) {
 	const zeroBased = mode === "zero_based";
 	const month = sql<string>`substr(${transaction.date}, 1, 7)`;
@@ -212,6 +216,7 @@ function readActivity(
 
 	const cardBalances = new Map<string, number>();
 	const requestedCardBalances = new Map<string, number>();
+	const nextCardBalances = new Map<string, number>();
 	const unmatchedCardTransferCash = new Map<string, number>();
 	for (const row of cardRows) {
 		if (!isValidMonth(row.month)) continue;
@@ -220,6 +225,8 @@ function readActivity(
 		cardBalances.set(row.accountId, nextBalance);
 		if (zeroBased && row.month <= requestedMonth)
 			requestedCardBalances.set(row.accountId, nextBalance);
+		if (nextMonth !== null && row.month <= nextMonth)
+			nextCardBalances.set(row.accountId, nextBalance);
 		// Only the change above zero is cash; the rest changes card debt.
 		const cash = zeroBased
 			? Math.max(0, nextBalance) - Math.max(0, balance)
@@ -272,7 +279,7 @@ function readActivity(
 				amount: -credit,
 			});
 	}
-	return { activityByMonth: activity, requestedCardBalances };
+	return { activityByMonth: activity, requestedCardBalances, nextCardBalances };
 }
 
 function regularCategoryBalance(
@@ -364,7 +371,11 @@ export class BudgetGridService {
 	getGridData(budgetId: string, month: Month): GridData {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
 		const budgetRow = this.db
-			.select({ currency: budget.currency, mode: budget.mode })
+			.select({
+				currency: budget.currency,
+				mode: budget.mode,
+				referenceMonthlyIncome: budget.referenceMonthlyIncome,
+			})
 			.from(budget)
 			.where(eq(budget.id, budgetId))
 			.get();
@@ -429,43 +440,61 @@ export class BudgetGridService {
 				row.amount,
 			);
 		}
-		const { activityByMonth, requestedCardBalances } = readActivity(
-			this.db,
-			budgetId,
-			month,
-			lastMonth,
-			budgetRow.mode,
-		);
+		const zeroBased = budgetRow.mode === "zero_based";
+		const nextMonth =
+			zeroBased && month !== "9999-12" ? addMonths(month, 1) : null;
+		const balancesThroughMonth =
+			nextMonth !== null && nextMonth > lastMonth ? nextMonth : lastMonth;
+		const { activityByMonth, requestedCardBalances, nextCardBalances } =
+			readActivity(
+				this.db,
+				budgetId,
+				month,
+				balancesThroughMonth,
+				budgetRow.mode,
+				nextMonth,
+			);
 		for (const activeMonth of activityByMonth.keys()) {
 			if (activeMonth < firstMonth) firstMonth = activeMonth;
 		}
 
-		const datedFundingByCategory = new Map<string, DatedTargetFunding>();
-		const refillTargetsByStartMonth = new Map<
+		const datedFundingByMonth = new Map<
 			Month,
 			Map<string, DatedTargetFunding>
 		>();
+		const refillTargetsByStartMonth = new Map<
+			Month,
+			{ categoryId: string; funding: DatedTargetFunding }[]
+		>();
+		const targetMonths = nextMonth === null ? [month] : [month, nextMonth];
 		for (const { category: cat, target: savedTarget } of categoryRows) {
-			const cycle = savedTarget && resolveDatedTargetCycle(savedTarget, month);
-			if (!cycle) continue;
-			const funding: DatedTargetFunding = {
-				cycle,
-				assignedBeforeMonth: 0,
-				availableAtCycleStart: 0,
-				availableAtMonthStart: 0,
-			};
-			datedFundingByCategory.set(cat.id, funding);
-			if (savedTarget?.rolloverBehavior === "refill_up_to") {
-				getOrCreate(
-					refillTargetsByStartMonth,
-					cycle.startMonth,
-					() => new Map(),
-				).set(cat.id, funding);
+			if (!savedTarget) continue;
+			for (const targetMonth of targetMonths) {
+				const cycle = resolveDatedTargetCycle(savedTarget, targetMonth);
+				if (!cycle) continue;
+				const funding: DatedTargetFunding = {
+					cycle,
+					assignedBeforeMonth: 0,
+					availableAtCycleStart: 0,
+					availableAtMonthStart: 0,
+				};
+				getOrCreate(datedFundingByMonth, targetMonth, () => new Map()).set(
+					cat.id,
+					funding,
+				);
+				if (savedTarget.rolloverBehavior === "refill_up_to") {
+					getOrCreate(
+						refillTargetsByStartMonth,
+						cycle.startMonth,
+						() => [],
+					).push({ categoryId: cat.id, funding });
+				}
 			}
 		}
 		const carryover = new Map<string, number>();
 		const historicalFunding = new Map<string, Map<string, number>>();
 		const requestedBalances = new Map<string, CategoryBalance>();
+		const nextBalances = new Map<string, CategoryBalance>();
 		const requestedCreditOverspentByCard = new Map<string, number>();
 		const readyToAssignBreakdown: ReadyToAssignBreakdown = {
 			inflows: 0,
@@ -480,11 +509,11 @@ export class BudgetGridService {
 		let requestedUnassigned = 0;
 		let minimumUnassigned = 0;
 		let leftoverFromLastMonth = 0;
-		for (const currentMonth of monthRange(firstMonth, lastMonth)) {
+		for (const currentMonth of monthRange(firstMonth, balancesThroughMonth)) {
 			const monthlyActivity =
 				activityByMonth.get(currentMonth) ?? newMonthActivity();
 			const monthlyAssignments = assignmentsByMonth.get(currentMonth);
-			for (const [categoryId, funding] of refillTargetsByStartMonth.get(
+			for (const { categoryId, funding } of refillTargetsByStartMonth.get(
 				currentMonth,
 			) ?? []) {
 				funding.availableAtCycleStart = Math.max(
@@ -492,36 +521,48 @@ export class BudgetGridService {
 					carryover.get(categoryId) ?? 0,
 				);
 			}
-			let assignedThisMonth = 0;
-			for (const [categoryId, assigned] of monthlyAssignments ?? []) {
-				assignedThisMonth += assigned;
-				const funding =
-					currentMonth < month
-						? datedFundingByCategory.get(categoryId)
-						: undefined;
-				if (funding && currentMonth >= funding.cycle.startMonth)
-					funding.assignedBeforeMonth += assigned;
-			}
-			const leftoverFromPriorMonth = unassigned;
-			unassigned +=
-				monthlyActivity.inflows - assignedThisMonth - priorCashOverspent;
-			if (currentMonth === month) {
-				for (const [categoryId, funding] of datedFundingByCategory) {
-					funding.availableAtMonthStart = Math.max(
-						0,
-						carryover.get(categoryId) ?? 0,
-					);
+			for (const [targetMonth, datedFunding] of datedFundingByMonth) {
+				if (currentMonth === targetMonth) {
+					for (const [categoryId, funding] of datedFunding)
+						funding.availableAtMonthStart = Math.max(
+							0,
+							carryover.get(categoryId) ?? 0,
+						);
+				} else if (currentMonth < targetMonth) {
+					for (const [categoryId, assigned] of monthlyAssignments ?? []) {
+						const funding = datedFunding.get(categoryId);
+						if (funding && currentMonth >= funding.cycle.startMonth)
+							funding.assignedBeforeMonth += assigned;
+					}
 				}
-				Object.assign(readyToAssignBreakdown, {
-					inflows: monthlyActivity.inflows,
-					leftoverFromPriorMonth,
-					assignedThisMonth,
-					priorCashOverspent,
-				});
-				minimumUnassigned = requestedUnassigned = unassigned;
-				for (const value of carryover.values()) leftoverFromLastMonth += value;
-			} else if (currentMonth > month)
-				minimumUnassigned = Math.min(minimumUnassigned, unassigned);
+			}
+			// The extra month for Targets Summary must not extend the Ready to Assign horizon.
+			if (currentMonth <= lastMonth) {
+				let assignedThisMonth = 0;
+				for (const assigned of monthlyAssignments?.values() ?? [])
+					assignedThisMonth += assigned;
+				const leftoverFromPriorMonth = unassigned;
+				unassigned +=
+					monthlyActivity.inflows - assignedThisMonth - priorCashOverspent;
+				if (currentMonth === month) {
+					Object.assign(readyToAssignBreakdown, {
+						inflows: monthlyActivity.inflows,
+						leftoverFromPriorMonth,
+						assignedThisMonth,
+						priorCashOverspent,
+					});
+					minimumUnassigned = requestedUnassigned = unassigned;
+					for (const value of carryover.values())
+						leftoverFromLastMonth += value;
+				} else if (currentMonth > month)
+					minimumUnassigned = Math.min(minimumUnassigned, unassigned);
+			}
+			const balances =
+				currentMonth === month
+					? requestedBalances
+					: currentMonth === nextMonth
+						? nextBalances
+						: undefined;
 
 			priorCashOverspent = 0;
 			const paymentActivity = new Map(monthlyActivity.cardPayments);
@@ -537,7 +578,7 @@ export class BudgetGridService {
 				);
 				priorCashOverspent += balance.cashOverspent;
 				carryover.set(cat.id, Math.max(0, balance.available));
-				if (currentMonth === month) requestedBalances.set(cat.id, balance);
+				balances?.set(cat.id, balance);
 			}
 			for (const { category: cat } of categoryRows) {
 				if (cat.linkedAccountId === null) continue;
@@ -549,14 +590,13 @@ export class BudgetGridService {
 					activity += net;
 				const available = (carryover.get(cat.id) ?? 0) + assigned + activity;
 				carryover.set(cat.id, available);
-				if (currentMonth === month)
-					requestedBalances.set(cat.id, {
-						assigned,
-						activity,
-						available,
-						cashOverspent: 0,
-						creditOverspent: 0,
-					});
+				balances?.set(cat.id, {
+					assigned,
+					activity,
+					available,
+					cashOverspent: 0,
+					creditOverspent: 0,
+				});
 			}
 		}
 
@@ -577,6 +617,16 @@ export class BudgetGridService {
 			totalAvailable: 0,
 			totalUnderfunded: 0,
 		};
+		const targetsSummary: TargetsSummary | null = zeroBased
+			? {
+					currentMonthTotal: 0,
+					snoozedCount: 0,
+					snoozedSubtotal: 0,
+					nextMonthTotal: nextMonth === null ? null : 0,
+					referenceMonthlyIncome: budgetRow.referenceMonthlyIncome,
+					incomeDelta: null,
+				}
+			: null;
 		const groups: GridGroup[] = groupRows.map(
 			({ id, name, sortOrder, isHidden }) => ({
 				id,
@@ -606,14 +656,15 @@ export class BudgetGridService {
 			const balance = requestedBalances.get(cat.id)!;
 			// biome-ignore lint/style/noNonNullAssertion: all category groups belong to the same budget
 			const group = groupsById.get(cat.groupId)!;
+			const targetSpec = goal ? toTargetSpec(goal) : null;
 			const plan = computeCategoryPlan({
 				...balance,
 				month,
-				target: goal ? toTargetSpec(goal) : null,
-				datedFunding: datedFundingByCategory.get(cat.id),
+				target: targetSpec,
+				datedFunding: datedFundingByMonth.get(month)?.get(cat.id),
 				targetSnoozed: snoozeId !== null,
 				cardPayment:
-					budgetRow.mode === "zero_based" && cardAccountId !== null
+					zeroBased && cardAccountId !== null
 						? {
 								debt: Math.max(
 									0,
@@ -628,6 +679,37 @@ export class BudgetGridService {
 					scheduledCount: 0,
 				}),
 			});
+			if (targetsSummary && targetSpec) {
+				const baseline = plan.targetProgress?.baseline ?? 0;
+				targetsSummary.currentMonthTotal += baseline;
+				if (plan.targetSnoozed) {
+					targetsSummary.snoozedCount++;
+					targetsSummary.snoozedSubtotal += baseline;
+				}
+				const nextBalance = nextBalances.get(cat.id);
+				if (
+					nextMonth !== null &&
+					nextBalance &&
+					targetsSummary.nextMonthTotal !== null
+				) {
+					const nextProgress = computeTargetProgress({
+						...nextBalance,
+						month: nextMonth,
+						target: targetSpec,
+						datedFunding: datedFundingByMonth.get(nextMonth)?.get(cat.id),
+						cardPayment:
+							cardAccountId !== null
+								? {
+										debt: Math.max(
+											0,
+											-(nextCardBalances.get(cardAccountId) ?? 0),
+										),
+									}
+								: undefined,
+					});
+					targetsSummary.nextMonthTotal += nextProgress?.baseline ?? 0;
+				}
+			}
 			const { id, name, sortOrder, isHidden, notes, linkedAccountId } = cat;
 			group.categories.push({
 				id,
@@ -647,10 +729,15 @@ export class BudgetGridService {
 			summary.totalAvailable += balance.available;
 			summary.totalUnderfunded += plan.needed;
 		}
+		if (targetsSummary && targetsSummary.referenceMonthlyIncome !== null)
+			targetsSummary.incomeDelta =
+				targetsSummary.referenceMonthlyIncome -
+				targetsSummary.currentMonthTotal;
 		return {
 			readyToAssign: minimumUnassigned,
 			readyToAssignBreakdown,
 			summary,
+			targetsSummary,
 			currency: budgetRow.currency,
 			month,
 			groups,

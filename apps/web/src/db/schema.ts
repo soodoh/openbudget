@@ -36,6 +36,7 @@ export const budget = sqliteTable("budget", {
 	currency: text("currency").notNull().default("USD"),
 	mode: text("mode", { enum: BUDGET_MODES }).notNull().default("zero_based"),
 	timezone: text("timezone").notNull().default("UTC"),
+	referenceMonthlyIncome: integer("reference_monthly_income"),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),

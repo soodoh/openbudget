@@ -26,6 +26,7 @@ import { CategoryActivity } from "./category-activity";
 import { formatMonth } from "./month-navigator";
 import { CategoryMoveHistory } from "./recent-moves";
 import { TargetEditor } from "./target-editor";
+import { TargetsSummaryCard } from "./targets-summary-card";
 
 interface CategoryInspectorProps {
 	budgetId: string;
@@ -75,7 +76,7 @@ export function CategoryInspector({
 	onMove,
 	onError,
 }: CategoryInspectorProps) {
-	const { currency, month, summary } = gridData;
+	const { currency, month, summary, targetsSummary } = gridData;
 	const category =
 		selectedCategories.length === 1 ? selectedCategories[0] : undefined;
 	const selectedIds = selectedCategories.map(({ id }) => id);
@@ -181,6 +182,15 @@ export function CategoryInspector({
 				)}
 			</dl>
 			<Separator />
+			{selectedIds.length === 0 && targetsSummary ? (
+				<TargetsSummaryCard
+					budgetId={budgetId}
+					summary={targetsSummary}
+					currency={currency}
+					readOnly={readOnly}
+					onError={onError}
+				/>
+			) : null}
 			{category && (
 				<>
 					<div className="flex flex-wrap gap-2">

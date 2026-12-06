@@ -63,7 +63,7 @@ export function computeTargetProgress({
 	assigned: Minor;
 	available: Minor;
 	activity: Minor;
-	cardPayment?: CardPaymentPlan;
+	cardPayment?: Pick<CardPaymentPlan, "debt">;
 	datedFunding?: DatedTargetFunding;
 }): TargetProgress | null {
 	if (target.rolloverBehavior === "cc_payoff_by_date") {

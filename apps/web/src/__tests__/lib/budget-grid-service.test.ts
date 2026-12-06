@@ -443,6 +443,148 @@ describe("BudgetGridService", () => {
 		);
 	}
 
+	it("compares monthly Target baselines including snoozed and funded Targets without changing Ready to Assign", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const rent = categoryService.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const groceries = categoryService.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const targets = new TargetService(db);
+		targets.upsert(budgetId, rent.id, {
+			cadence: "monthly",
+			rolloverBehavior: "refill_up_to",
+			amount: 10000,
+		});
+		targets.upsert(budgetId, groceries.id, {
+			cadence: "weekly",
+			rolloverBehavior: "set_aside",
+			dayOfWeek: 0,
+			amount: 1000,
+		});
+		targets.setSnoozed(budgetId, groceries.id, "2026-02", true, "owner");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ date: "2026-03-01", amount: -6000 });
+		gridService.assignMoney(budgetId, rent.id, "2026-02", 8000);
+		const read = () => gridService.getGridData(budgetId, "2026-02");
+		const before = read();
+		expect(before).toMatchObject({
+			readyToAssign: 42000,
+			summary: { totalUnderfunded: 2000 },
+			targetsSummary: {
+				currentMonthTotal: 14000,
+				snoozedCount: 1,
+				snoozedSubtotal: 4000,
+				nextMonthTotal: 15000,
+				referenceMonthlyIncome: null,
+				incomeDelta: null,
+			},
+		});
+		const budgets = new BudgetService(db);
+		budgets.update(budgetId, { referenceMonthlyIncome: 20000 }, "editor");
+		expect(read()).toMatchObject({
+			readyToAssign: 42000,
+			readyToAssignBreakdown: before.readyToAssignBreakdown,
+			targetsSummary: { incomeDelta: 6000 },
+		});
+		budgets.update(budgetId, { referenceMonthlyIncome: 0 }, "editor");
+		expect(read()).toMatchObject({
+			readyToAssign: 42000,
+			readyToAssignBreakdown: before.readyToAssignBreakdown,
+			targetsSummary: { referenceMonthlyIncome: 0, incomeDelta: -14000 },
+		});
+		budgets.update(budgetId, { referenceMonthlyIncome: null }, "editor");
+		expect(read()).toEqual(before);
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: {
+				currentMonthTotal: 15000,
+				snoozedCount: 0,
+				snoozedSubtotal: 0,
+				nextMonthTotal: 14000,
+			},
+		});
+	});
+
+	it("uses the same payoff Target baseline for next month as when viewing that month", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const card = addAccount("Visa", "credit_card");
+		const payment = addPaymentCategory(group.id, card.id, "Visa Payment");
+		addTransaction({ date: "2026-02-01", amount: 50000 });
+		addTransaction({ accountId: card.id, date: "2026-02-01", amount: -30000 });
+		addTransaction({ accountId: card.id, date: "2026-03-01", amount: -2000 });
+		new TargetService(db).upsert(budgetId, payment.id, {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-04-30",
+		});
+		gridService.assignMoney(budgetId, payment.id, "2026-02", 4000);
+		expect(gridService.getGridData(budgetId, "2026-02")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 10000, nextMonthTotal: 14000 },
+		});
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 14000 },
+		});
+	});
+
+	it("compares Yearly and Custom Target funding across resets and one-time completion", () => {
+		const group = categoryService.createGroup(budgetId, { name: "Budget" });
+		const annual = categoryService.createCategory(budgetId, group.id, {
+			name: "Annual Fee",
+		});
+		const refill = categoryService.createCategory(budgetId, group.id, {
+			name: "Quarterly Bill",
+		});
+		const oneTime = categoryService.createCategory(budgetId, group.id, {
+			name: "One-Time Bill",
+		});
+		const targets = new TargetService(db);
+		targets.upsert(budgetId, annual.id, {
+			cadence: "yearly",
+			rolloverBehavior: "set_aside",
+			amount: 1200,
+			startMonth: "2026-02",
+			targetDate: "2026-03-31",
+		});
+		targets.upsert(budgetId, refill.id, {
+			cadence: "custom",
+			rolloverBehavior: "refill_up_to",
+			amount: 900,
+			startMonth: "2025-12",
+			targetDate: "2026-02-28",
+			intervalCount: 3,
+			intervalUnit: "months",
+		});
+		targets.upsert(budgetId, oneTime.id, {
+			cadence: "custom",
+			rolloverBehavior: "have_balance",
+			amount: 1000,
+			startMonth: "2026-02",
+			targetDate: "2026-02-28",
+		});
+		gridService.assignMoney(budgetId, annual.id, "2026-02", 400);
+		gridService.assignMoney(budgetId, refill.id, "2026-01", 300);
+		gridService.assignMoney(budgetId, refill.id, "2026-02", 600);
+		gridService.assignMoney(budgetId, oneTime.id, "2026-02", 200);
+
+		expect(gridService.getGridData(budgetId, "2026-02")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 2200, nextMonthTotal: 800 },
+		});
+		expect(gridService.getGridData(budgetId, "2026-03")).toMatchObject({
+			targetsSummary: { currentMonthTotal: 800, nextMonthTotal: 100 },
+		});
+	});
+
+	it("omits Zero-Based planning totals in Forecast Mode", () => {
+		const forecast = new BudgetService(db).create(userId, {
+			name: "Forecast",
+			mode: "forecast",
+		});
+		expect(gridService.getGridData(forecast.id, "2026-02")).toMatchObject({
+			targetsSummary: null,
+		});
+	});
+
 	it("recalculates a payoff Target from debt in the viewed month and shares the shortfall with Auto-Assign", () => {
 		const group = categoryService.createGroup(budgetId, { name: "Budget" });
 		const card = addAccount("Visa", "credit_card");

@@ -252,6 +252,91 @@ describe("/api/budgets routes", () => {
 		});
 	});
 
+	it("lets Owners and Editors set or clear Reference Monthly Income and rejects invalid or forbidden updates atomically", async () => {
+		const { createHandler, detailHandler, patchHandler, setRole } =
+			await loadHandlers();
+		async function create(mode: "zero_based" | "forecast") {
+			const res = await createHandler({
+				request: new Request("http://localhost/api/budgets", {
+					method: "POST",
+					body: JSON.stringify({ name: "Household", mode }),
+				}),
+			} as Parameters<typeof createHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return ((await res.json()) as { id: string }).id;
+		}
+		async function patch(budgetId: string, input: object) {
+			const res = await patchHandler({
+				request: new Request(`http://localhost/api/budgets/${budgetId}`, {
+					method: "PATCH",
+					body: JSON.stringify(input),
+				}),
+				params: { budgetId },
+			} as Parameters<typeof patchHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return res;
+		}
+		async function read(budgetId: string) {
+			const res = await detailHandler({
+				request: new Request(`http://localhost/api/budgets/${budgetId}`),
+				params: { budgetId },
+			} as Parameters<typeof detailHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return res.json();
+		}
+		const zeroBased = await create("zero_based");
+		const forecast = await create("forecast");
+		const set = await patch(zeroBased, { referenceMonthlyIncome: 123456 });
+		expect(set.status).toBe(200);
+		expect(await set.json()).toMatchObject({ referenceMonthlyIncome: 123456 });
+		setRole("editor");
+		expect((await patch(zeroBased, { referenceMonthlyIncome: 0 })).status).toBe(
+			200,
+		);
+		expect(await read(zeroBased)).toMatchObject({ referenceMonthlyIncome: 0 });
+		for (const invalid of [-1, 1.5, "123", Number.MAX_SAFE_INTEGER + 1]) {
+			expect(
+				(
+					await patch(zeroBased, {
+						name: "Blocked",
+						referenceMonthlyIncome: invalid,
+					})
+				).status,
+			).toBe(400);
+		}
+		expect(
+			(await patch(forecast, { name: "Blocked", referenceMonthlyIncome: 100 }))
+				.status,
+		).toBe(422);
+		expect(
+			(await patch(forecast, { referenceMonthlyIncome: null })).status,
+		).toBe(422);
+		setRole("viewer");
+		expect(
+			(
+				await patch(zeroBased, {
+					name: "Blocked",
+					referenceMonthlyIncome: null,
+				})
+			).status,
+		).toBe(403);
+		expect(await read(zeroBased)).toMatchObject({
+			name: "Household",
+			referenceMonthlyIncome: 0,
+		});
+		expect(await read(forecast)).toMatchObject({
+			name: "Household",
+			referenceMonthlyIncome: null,
+		});
+		setRole("editor");
+		expect(
+			(await patch(zeroBased, { referenceMonthlyIncome: null })).status,
+		).toBe(200);
+		expect(await read(zeroBased)).toMatchObject({
+			referenceMonthlyIncome: null,
+		});
+	});
+
 	it("enforces owner-only timezone updates with IANA validation while preserving editor name and currency updates", async () => {
 		const { createHandler, detailHandler, patchHandler, setRole } =
 			await loadHandlers();

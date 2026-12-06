@@ -105,6 +105,33 @@ describe("BudgetService", () => {
 		expect(updated?.name).toBe("New Name");
 	});
 
+	it("carries Reference Monthly Income only into a Zero-Based Fresh Start", () => {
+		const source = service.create(userId, {
+			name: "Original",
+			mode: "zero_based",
+		});
+		service.update(source.id, { referenceMonthlyIncome: 235000 }, "owner");
+		const zeroBased = service.freshStart(userId, source.id, {
+			name: "Zero-Based",
+			month: "2026-04",
+		});
+		const forecast = service.freshStart(userId, source.id, {
+			name: "Forecast",
+			month: "2026-04",
+			mode: "forecast",
+		});
+
+		expect(service.getById(zeroBased.id)).toMatchObject({
+			referenceMonthlyIncome: 235000,
+		});
+		expect(service.getById(forecast.id)).toMatchObject({
+			referenceMonthlyIncome: null,
+		});
+		expect(service.getById(source.id)).toMatchObject({
+			referenceMonthlyIncome: 235000,
+		});
+	});
+
 	it("deletes a budget and cascades to members", () => {
 		const created = service.create(userId, { name: "Delete Me" });
 		service.delete(created.id);

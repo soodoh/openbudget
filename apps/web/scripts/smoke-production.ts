@@ -247,10 +247,23 @@ async function checkStandardBudget(
 	assert.equal(savedTarget.amount, goal.amount);
 	const snoozePath = `${path}/targets/${groceries.id}/snooze/${month}`;
 	await owner(snoozePath, "PUT");
-	const snoozedPlan = gridCategory(await getGrid(), groceries.id).plan;
+	const snoozedGrid = await getGrid();
+	const snoozedPlan = gridCategory(snoozedGrid, groceries.id).plan;
 	assert.equal(snoozedPlan.targetSnoozed, true);
 	assert.equal(snoozedPlan.targetProgress?.baseline, goal.amount);
 	assert.equal(snoozedPlan.needed, 0);
+	const referenceMonthlyIncome = 23000;
+	await owner(path, "PATCH", { referenceMonthlyIncome });
+	const benchmarkGrid = await getGrid();
+	assert.equal(benchmarkGrid.readyToAssign, snoozedGrid.readyToAssign);
+	assert.deepEqual(benchmarkGrid.targetsSummary, {
+		currentMonthTotal: 15000,
+		snoozedCount: 1,
+		snoozedSubtotal: 15000,
+		nextMonthTotal: 15000,
+		referenceMonthlyIncome: 23000,
+		incomeDelta: 8000,
+	});
 	await owner(
 		`${path}/targets/${paymentId}/snooze/${month}`,
 		"PUT",
@@ -441,6 +454,7 @@ async function checkStandardBudget(
 	}
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(snoozePath, "PUT", undefined, 403);
+	await viewer(path, "PATCH", { referenceMonthlyIncome: null }, 403);
 	await viewer(transactionsPath, "POST", purchase, 403);
 	await viewer(
 		membersPath,
@@ -495,6 +509,10 @@ async function checkStandardBudget(
 		categoryStructure(await getGrid()),
 	);
 	assert.equal(freshGrid.summary.totalAssigned, 0);
+	assert.equal(
+		freshGrid.targetsSummary?.referenceMonthlyIncome,
+		referenceMonthlyIncome,
+	);
 	const freshAccounts = await owner<AccountSummary[]>(`${freshPath}/accounts`);
 	const accountDetails = ({
 		name,
