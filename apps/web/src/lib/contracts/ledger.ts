@@ -158,6 +158,8 @@ export interface TransactionDto {
 	originalStatement: string | null;
 	cleared: boolean;
 	reconciled: boolean;
+	/** Version of a reconciled row, used to reject stale move confirmations. */
+	reconciliationVersion?: number;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
@@ -239,9 +241,22 @@ export interface DeleteTransactionInput {
 	confirmedSplitRemovals?: ConfirmedSplitRemoval[];
 }
 
+export interface ConfirmedReconciledMove {
+	transactionId: string;
+	sourceAccountId: string;
+	version: number;
+}
+
+export interface MoveTransactionsInput {
+	destinationAccountId: string;
+	/** Reconciliation is account-specific; a successful move clears it on moved rows. */
+	confirmedReconciledMoves?: ConfirmedReconciledMove[];
+}
+
 export type BulkTransactionInput = { transactionIds: string[] } & (
 	| ({ action: "delete" } & DeleteTransactionInput)
 	| { action: "duplicate" }
+	| ({ action: "move_to_account" } & MoveTransactionsInput)
 	| { action: "set_cleared"; cleared: boolean }
 	| {
 			action: "set_review_status";

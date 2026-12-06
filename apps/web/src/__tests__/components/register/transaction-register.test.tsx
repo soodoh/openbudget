@@ -606,6 +606,122 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		]);
 	});
 
+	it("previews the whole move, requires confirmation, and clears selection only after the move succeeds", async () => {
+		bulkActionFixture.useRealHook = true;
+		const checking = mockAccounts[0];
+		useAccountsMock.mockReturnValue({
+			data: [
+				checking,
+				{ ...checking, id: "acc-savings", name: "Savings" },
+				{ ...checking, id: "acc-reserve", name: "Reserve" },
+				{ ...checking, id: "acc-closed", name: "Closed Account", closed: true },
+			],
+			isLoading: false,
+		});
+		const unchanged = {
+			...mockTransactions[1],
+			id: "tx-unselected",
+			payeeName: "Unselected Store",
+		};
+		let listedRows = [
+			{ ...mockTransactions[0], reconciliationVersion: 1 },
+			{ ...mockTransactions[1], transferTransactionId: "tx-savings-leg" },
+			unchanged,
+		];
+		ledgerRequestMock.mockImplementation(async (_url, method, input) => {
+			if (method === "POST") {
+				if (input.destinationAccountId === "acc-savings")
+					throw new Error("Transfer accounts must be distinct");
+				listedRows = [unchanged];
+				return { ok: true, count: 2 };
+			}
+			return {
+				transactions: listedRows,
+				nextCursor: null,
+				hiddenCount: 0,
+			} satisfies TransactionListResponse;
+		});
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			accountId: "acc-checking",
+		});
+		await renderResult;
+		const toolbar = page.getByTestId("bulk-action-bar");
+		const move = toolbar.getByRole("button", { name: "Move to Account" });
+		const dialog = page.getByRole("dialog", { name: "Move to Account" });
+		const destination = dialog.getByRole("combobox", {
+			name: "Destination account",
+		});
+		const acknowledge = dialog.getByRole("checkbox", {
+			name: /move reconciled transactions/i,
+		});
+		const submit = dialog.getByRole("button", { name: "Move Transactions" });
+		const posts = () =>
+			ledgerRequestMock.mock.calls.filter(([, method]) => method === "POST");
+		const electric = page.getByLabelText("Select transaction Electric Co");
+		const coffee = page.getByLabelText("Select transaction Coffee Shop");
+		await electric.click();
+		await coffee.click();
+		await move.click();
+		await expect.element(dialog).toMatchTextContent("2 selected transactions");
+		await expect.element(submit).toBeDisabled();
+		await destination.click();
+		await expect
+			.element(page.getByRole("option", { name: "Main Checking" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("option", { name: "Closed Account" }))
+			.not.toBeInTheDocument();
+		await page.getByRole("option", { name: "Savings" }).click();
+		await expect.element(submit).toBeDisabled();
+		await acknowledge.click();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(toolbar).toMatchTextContent("2 selected");
+		expect(posts()).toEqual([]);
+
+		await move.click();
+		await destination.click();
+		await page.getByRole("option", { name: "Savings" }).click();
+		await acknowledge.click();
+		await submit.click();
+		await expect
+			.element(dialog.getByRole("alert"))
+			.toHaveTextContent("Transfer accounts must be distinct");
+		await expect.element(electric).toBeInTheDocument();
+		await expect.element(coffee).toBeInTheDocument();
+		await destination.click();
+		await page.getByRole("option", { name: "Reserve" }).click();
+		await expect.element(submit).toBeDisabled();
+		await acknowledge.click();
+		await submit.click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(electric).not.toBeInTheDocument();
+		await expect.element(coffee).not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Select transaction Unselected Store"))
+			.not.toBeChecked();
+		await expect.element(toolbar).not.toBeInTheDocument();
+		expect(posts()).toEqual(
+			["acc-savings", "acc-reserve"].map((destinationAccountId) => [
+				"/api/budgets/budget-1/transactions/bulk",
+				"POST",
+				{
+					action: "move_to_account",
+					destinationAccountId,
+					transactionIds: ["tx-reconciled", "tx-open"],
+					confirmedReconciledMoves: [
+						{
+							transactionId: "tx-reconciled",
+							sourceAccountId: "acc-checking",
+							version: 1,
+						},
+					],
+				},
+			]),
+		);
+	});
+
 	it("explains why an oversized selection cannot be duplicated", async () => {
 		ledgerRequestMock.mockResolvedValue({
 			transactions: Array.from({ length: 401 }, (_, index) => ({
@@ -972,6 +1088,9 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toBeDisabled();
 		await expect
 			.element(page.getByRole("button", { name: "Edit Memo" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Move to Account" }))
 			.not.toBeInTheDocument();
 		await expect
 			.element(page.getByRole("button", { name: "Duplicate", exact: true }))

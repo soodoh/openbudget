@@ -3,6 +3,7 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetRole } from "@/lib/auth-middleware";
+import { BUDGET_MODES, type BudgetMode } from "@/lib/contracts/common";
 import type {
 	TransactionDto,
 	TransactionListResponse,
@@ -68,6 +69,13 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
 	});
+
+	function setBudgetMode(mode: BudgetMode) {
+		db.update(schema.budget)
+			.set({ mode })
+			.where(eq(schema.budget.id, budgetId))
+			.run();
+	}
 
 	function setRole(role: BudgetRole) {
 		db.update(schema.budgetMember)
@@ -1229,6 +1237,512 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		expect(await api.get(foreign.id, foreignBudget.id)).toEqual(foreign);
 	});
 
+	it.each(BUDGET_MODES)(
+		"moves the reconciled split and ordinary transfer together, or neither (%s)",
+		async (mode) => {
+			setBudgetMode(mode);
+			const api = await transactionApi("owner");
+			const accounts = new AccountService(db);
+			const savings = accounts.create(budgetId, {
+				name: "Savings",
+				type: "savings",
+			});
+			const reserve = accounts.create(budgetId, {
+				name: "Reserve",
+				type: "savings",
+			});
+			const { draft, categoryId, tagId } = splitTransferFixture();
+			const ledger = new TransactionService(db);
+			const split = ledger.create(budgetId, {
+				accountId,
+				date: draft.date,
+				amount: -3000,
+				cleared: true,
+				splits: [
+					{ categoryId, amount: -1000, memo: "Food", tagIds: [tagId] },
+					{ categoryId, amount: -2000, memo: "Supplies" },
+				],
+			});
+			const transfer = ledger.create(budgetId, {
+				accountId,
+				date: draft.date,
+				amount: -5000,
+				transferAccountId: savings.id,
+			});
+			accounts.reconcile(budgetId, {
+				accountId,
+				date: draft.date,
+				statementBalance: 7000,
+			});
+			const original = await api.get(split.id);
+			expect(original.reconciled).toBe(true);
+			const [other] = await api.list(savings.id);
+			const before = await api.list(accountId);
+			const move = {
+				action: "move_to_account",
+				transactionIds: [split.id, transfer.id],
+			};
+			const confirmedReconciledMoves = [
+				{
+					transactionId: split.id,
+					sourceAccountId: accountId,
+					version: original.reconciliationVersion,
+				},
+			];
+
+			api.setRole("viewer");
+			expect(
+				(
+					await api.bulk({
+						...move,
+						destinationAccountId: reserve.id,
+						confirmedReconciledMoves,
+					})
+				).status,
+			).toBe(403);
+			api.setRole("owner");
+			expect(
+				(await api.bulk({ ...move, destinationAccountId: reserve.id })).status,
+			).toBe(409);
+			expect(
+				(
+					await api.bulk({
+						...move,
+						destinationAccountId: savings.id,
+						confirmedReconciledMoves,
+					})
+				).status,
+			).toBe(400);
+			expect(await api.list(accountId)).toEqual(before);
+			expect(await api.list(savings.id)).toEqual([other]);
+			expect(await api.list(reserve.id)).toEqual([]);
+
+			api.setRole(mode === "zero_based" ? "owner" : "editor");
+			expect(
+				(
+					await api.bulk({
+						...move,
+						destinationAccountId: reserve.id,
+						confirmedReconciledMoves,
+					})
+				).status,
+			).toBe(200);
+			expect(await api.get(split.id)).toEqual({
+				...original,
+				accountId: reserve.id,
+				accountName: "Reserve",
+				reconciled: false,
+				reconciliationVersion: undefined,
+			});
+			expect(await api.get(transfer.id)).toEqual({
+				...transfer,
+				accountId: reserve.id,
+				accountName: "Reserve",
+			});
+			expect(await api.list(savings.id)).toEqual([other]);
+			expect((await api.list(reserve.id)).map((row) => row.id)).toEqual(
+				expect.arrayContaining([split.id, transfer.id]),
+			);
+			expect((await api.list(accountId)).map((row) => row.entryKind)).toEqual([
+				"opening",
+			]);
+		},
+	);
+
+	it.each(BUDGET_MODES)(
+		"preserves posted split transfers when moving either the parent or a counterpart (%s)",
+		async (mode) => {
+			setBudgetMode(mode);
+			const api = await transactionApi();
+			const { draft, tracking } = splitTransferFixture();
+			const accounts = new AccountService(db);
+			const reserve = accounts.create(budgetId, {
+				name: "Reserve",
+				type: "savings",
+			});
+			const brokerage = accounts.create(budgetId, {
+				name: "New Brokerage",
+				type: "other_asset",
+			});
+			const schedules = new ScheduledTransactionService(db);
+			const schedule = schedules.create(budgetId, {
+				...draft,
+				nextDate: draft.date,
+				frequency: "once",
+			});
+			const { transactionId } = schedules.postOccurrence(
+				budgetId,
+				schedule.id,
+				schedule.nextDate,
+			);
+			const before = await api.get(transactionId);
+			const [leg] = await api.list(tracking.id);
+			const move = (id: string, destinationAccountId: string) =>
+				api.bulk({
+					action: "move_to_account",
+					transactionIds: [id],
+					destinationAccountId,
+				});
+
+			expect((await move(transactionId, tracking.id)).status).toBe(400);
+			expect(await api.get(transactionId)).toEqual(before);
+			expect(await api.get(leg.id)).toEqual(leg);
+
+			expect((await move(transactionId, reserve.id)).status).toBe(200);
+			expect(await api.get(transactionId)).toEqual({
+				...before,
+				accountId: reserve.id,
+				accountName: "Reserve",
+			});
+			const movedParentLink = {
+				...leg.splitTransferParent,
+				accountId: reserve.id,
+				accountName: "Reserve",
+			};
+			expect(await api.get(leg.id)).toEqual({
+				...leg,
+				splitTransferParent: movedParentLink,
+			});
+
+			expect((await move(leg.id, brokerage.id)).status).toBe(200);
+			expect(await api.get(leg.id)).toEqual({
+				...leg,
+				accountId: brokerage.id,
+				accountName: "New Brokerage",
+				splitTransferParent: movedParentLink,
+			});
+			expect((await api.get(transactionId)).splits).toEqual(
+				before.splits.map((line) =>
+					line.transferTransactionId === leg.id
+						? { ...line, transferAccountId: brokerage.id }
+						: line,
+				),
+			);
+		},
+	);
+
+	it.each([
+		["zero_based", 422],
+		["forecast", 200],
+	] as const)(
+		"rechecks category requirements when a move makes an ordinary or split transfer cross the budget boundary (%s)",
+		async (mode, expectedStatus) => {
+			setBudgetMode(mode);
+			const api = await transactionApi();
+			const accounts = new AccountService(db);
+			const savings = accounts.create(budgetId, {
+				name: "Savings",
+				type: "savings",
+			});
+			const { tracking, categoryId, draft } = splitTransferFixture();
+			const ledger = new TransactionService(db);
+			const posting = { accountId, date: draft.date, amount: -5000 };
+			const ordinary = ledger.create(budgetId, {
+				...posting,
+				transferAccountId: savings.id,
+			});
+			const split = ledger.create(budgetId, {
+				...posting,
+				splits: [
+					{ categoryId, amount: -2000 },
+					{ transferAccountId: savings.id, amount: -3000 },
+				],
+			});
+			const counterparts = await api.list(savings.id);
+			const moved = expectedStatus === 200;
+			const expectedSourceAccountId = moved ? tracking.id : accountId;
+			for (const source of [ordinary, split]) {
+				const response = await api.bulk({
+					action: "move_to_account",
+					transactionIds: [source.id],
+					destinationAccountId: tracking.id,
+				});
+				expect(response.status).toBe(expectedStatus);
+				expect(await api.get(source.id)).toEqual({
+					...source,
+					accountId: expectedSourceAccountId,
+					accountName: moved ? "Brokerage" : "Checking",
+				});
+			}
+			for (const leg of counterparts) {
+				const after = await api.get(leg.id);
+				expect(after.categoryId).toBeNull();
+				expect(after.transferTransactionId).toBe(leg.transferTransactionId);
+				expect(after.splitTransferParent?.accountId).toBe(
+					leg.splitTransferParent ? expectedSourceAccountId : undefined,
+				);
+			}
+		},
+	);
+
+	it("keeps reciprocal links and removes an inapplicable category when moving a transfer within the budget boundary", async () => {
+		const api = await transactionApi();
+		const { categoryId, tracking, draft } = splitTransferFixture();
+		const reserve = new AccountService(db).create(budgetId, {
+			name: "Reserve",
+			type: "savings",
+		});
+		const source = new TransactionService(db).create(budgetId, {
+			accountId,
+			categoryId,
+			date: draft.date,
+			amount: -1000,
+			transferAccountId: tracking.id,
+		});
+		const [leg] = await api.list(tracking.id);
+		expect(source.categoryId).toBe(categoryId);
+		expect(
+			(
+				await api.bulk({
+					action: "move_to_account",
+					destinationAccountId: reserve.id,
+					transactionIds: [leg.id],
+				})
+			).status,
+		).toBe(200);
+		expect(await api.get(source.id)).toEqual({
+			...source,
+			categoryId: null,
+			categoryName: null,
+		});
+		expect(await api.get(leg.id)).toEqual({
+			...leg,
+			accountId: reserve.id,
+			accountName: "Reserve",
+		});
+	});
+
+	it("rejects a confirmation from before the selected row was moved and reconciled in another account", async () => {
+		const api = await transactionApi();
+		const accounts = new AccountService(db);
+		const ledger = new TransactionService(db);
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+		});
+		const reserve = accounts.create(budgetId, {
+			name: "Reserve",
+			type: "savings",
+		});
+		const date = "2026-03-10";
+		const row = ledger.create(budgetId, {
+			accountId,
+			date,
+			amount: -3000,
+			cleared: true,
+		});
+		vi.setSystemTime(new Date("2026-03-11T00:00:00Z"));
+		accounts.reconcile(budgetId, { accountId, date, statementBalance: 7000 });
+		const original = await api.get(row.id);
+		const confirmedReconciledMoves = [
+			{
+				transactionId: row.id,
+				sourceAccountId: accountId,
+				version: original.reconciliationVersion,
+			},
+		];
+		const move = {
+			action: "move_to_account",
+			transactionIds: [row.id],
+			confirmedReconciledMoves,
+		};
+		expect(
+			(await api.bulk({ ...move, destinationAccountId: savings.id })).status,
+		).toBe(200);
+		vi.setSystemTime(new Date("2026-03-12T00:00:00Z"));
+		accounts.reconcile(budgetId, {
+			accountId: savings.id,
+			date,
+			statementBalance: -3000,
+		});
+		const after = await api.get(row.id);
+		expect(after.reconciled).toBe(true);
+		expect(
+			(await api.bulk({ ...move, destinationAccountId: reserve.id })).status,
+		).toBe(409);
+		// An old version is also stale when the source account is correct.
+		expect(
+			(
+				await api.bulk({
+					...move,
+					destinationAccountId: reserve.id,
+					confirmedReconciledMoves: [
+						{ ...confirmedReconciledMoves[0], sourceAccountId: savings.id },
+					],
+				})
+			).status,
+		).toBe(409);
+		expect(await api.list(savings.id)).toEqual([after]);
+		expect(await api.list(reserve.id)).toEqual([]);
+	});
+
+	it.each(["ordinary", "split"] as const)(
+		"rejects a move with an unselected reconciled %s transfer counterpart",
+		async (kind) => {
+			const api = await transactionApi();
+			const accounts = new AccountService(db);
+			const ledger = new TransactionService(db);
+			const savings = accounts.create(budgetId, {
+				name: "Savings",
+				type: "savings",
+			});
+			const reserve = accounts.create(budgetId, {
+				name: "Reserve",
+				type: "savings",
+			});
+			const date = "2026-03-10";
+			const source = ledger.create(budgetId, {
+				accountId,
+				date,
+				amount: -3000,
+				...(kind === "ordinary"
+					? { transferAccountId: savings.id }
+					: {
+							splits: [
+								{ amount: -1000 },
+								{ transferAccountId: savings.id, amount: -2000 },
+							],
+						}),
+			});
+			const [leg] = await api.list(savings.id);
+			expect((await api.patch(leg.id, { cleared: true })).status).toBe(200);
+			accounts.reconcile(budgetId, {
+				accountId: savings.id,
+				date,
+				statementBalance: kind === "ordinary" ? 3000 : 2000,
+			});
+			const counterpart = await api.get(leg.id);
+			expect(counterpart.reconciled).toBe(true);
+			expect(
+				(
+					await api.bulk({
+						action: "move_to_account",
+						destinationAccountId: reserve.id,
+						transactionIds: [source.id],
+					})
+				).status,
+			).toBe(409);
+			expect(await api.get(source.id)).toEqual(source);
+			expect(await api.get(leg.id)).toEqual(counterpart);
+			expect(await api.list(reserve.id)).toEqual([]);
+		},
+	);
+
+	it("rejects the whole move if split amounts no longer balance", async () => {
+		const api = await transactionApi();
+		const ledger = new TransactionService(db);
+		const reserve = new AccountService(db).create(budgetId, {
+			name: "Reserve",
+			type: "savings",
+		});
+		const posting = { accountId, date: "2026-03-10", amount: -3000 };
+		const ordinary = ledger.create(budgetId, posting);
+		const split = ledger.create(budgetId, {
+			...posting,
+			splits: [{ amount: -1000 }, { amount: -2000 }],
+		});
+		db.update(schema.transactionSplit)
+			.set({ amount: -500 })
+			.where(eq(schema.transactionSplit.id, split.splits[0].id))
+			.run();
+		const before = await api.list(accountId);
+		const response = await api.bulk({
+			action: "move_to_account",
+			destinationAccountId: reserve.id,
+			transactionIds: [ordinary.id, split.id],
+		});
+		expect(response.status).toBe(400);
+		expect(await api.list(accountId)).toEqual(before);
+		expect(await api.list(reserve.id)).toEqual([]);
+	});
+
+	it("rejects the whole move if an entry or destination is no longer eligible", async () => {
+		const api = await transactionApi();
+		const ledger = new TransactionService(db);
+		const accounts = new AccountService(db);
+		const reserve = accounts.create(budgetId, {
+			name: "Reserve",
+			type: "savings",
+		});
+		const foreignBudget = new BudgetService(db).create(userId, {
+			name: "Separate Budget",
+			mode: "forecast",
+		});
+		const foreign = accounts.create(foreignBudget.id, {
+			name: "Separate Checking",
+			type: "checking",
+		});
+		const posting = { accountId, date: "2026-03-10", amount: -1000 };
+		const row = ledger.create(budgetId, posting);
+		const foreignRow = ledger.create(foreignBudget.id, {
+			...posting,
+			accountId: foreign.id,
+		});
+		const before = await api.list(accountId);
+		const opening = before.find((row) => row.entryKind === "opening");
+		if (!opening) throw new Error("Expected an opening balance");
+		for (const [destinationAccountId, transactionIds, status] of [
+			[foreign.id, [row.id], 404],
+			[accountId, [row.id], 422],
+			[reserve.id, [row.id, "missing"], 404],
+			[reserve.id, [row.id, foreignRow.id], 404],
+			[reserve.id, [row.id, opening.id], 422],
+		] as const) {
+			const response = await api.bulk({
+				action: "move_to_account",
+				destinationAccountId,
+				transactionIds,
+			});
+			expect(response.status).toBe(status);
+			expect(await api.list(accountId)).toEqual(before);
+			expect(await api.list(reserve.id)).toEqual([]);
+		}
+		accounts.update(budgetId, reserve.id, { closed: true });
+		expect(
+			(
+				await api.bulk({
+					action: "move_to_account",
+					destinationAccountId: reserve.id,
+					transactionIds: [row.id],
+				})
+			).status,
+		).toBe(409);
+		expect(await api.list(accountId)).toEqual(before);
+		expect(await api.get(foreignRow.id, foreignBudget.id)).toEqual(foreignRow);
+	});
+
+	it("rejects a move that would duplicate an import reference in the destination", async () => {
+		const api = await transactionApi();
+		const ledger = new TransactionService(db);
+		const reserve = new AccountService(db).create(budgetId, {
+			name: "Reserve",
+			type: "savings",
+		});
+		const posting = { accountId, date: "2026-03-10", amount: -1000 };
+		const ordinary = ledger.create(budgetId, posting);
+		const imported = ledger.create(budgetId, posting);
+		const existing = ledger.create(budgetId, {
+			...posting,
+			accountId: reserve.id,
+		});
+		for (const entry of [imported, existing]) {
+			db.update(schema.transaction)
+				.set({ importId: "same-reference" })
+				.where(eq(schema.transaction.id, entry.id))
+				.run();
+		}
+		const before = await api.list(accountId);
+		const destinationBefore = await api.list(reserve.id);
+		const response = await api.bulk({
+			action: "move_to_account",
+			destinationAccountId: reserve.id,
+			transactionIds: [ordinary.id, imported.id],
+		});
+		expect(response.status).toBe(409);
+		expect(await api.list(accountId)).toEqual(before);
+		expect(await api.list(reserve.id)).toEqual(destinationBefore);
+	});
+
 	it("lets Owners and Editors set and clear only selected row memos, including on a reconciled split transfer counterpart", async () => {
 		const api = await transactionApi("owner");
 		const { draft, tracking, categoryId, tagId } = splitTransferFixture();
@@ -1283,10 +1797,21 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 				ok: true,
 				count: transactionIds.length,
 			});
-			expectedRows = expectedRows.map((row) =>
-				transactionIds.includes(row.id) ? { ...row, memo } : row,
+			const updated = await readRows();
+			expect(updated).toEqual(
+				expectedRows.map((row) =>
+					transactionIds.includes(row.id)
+						? {
+								...row,
+								memo,
+								...(row.reconciled
+									? { reconciliationVersion: expect.any(Number) }
+									: {}),
+							}
+						: row,
+				),
 			);
-			expect(await readRows()).toEqual(expectedRows);
+			expectedRows = updated;
 			expect(await api.get(otherId)).toEqual(other);
 		}
 		api.setRole("viewer");
