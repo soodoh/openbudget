@@ -261,21 +261,33 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 			});
 	});
 
-	it("preserves exact minor units at the upper limit of money inputs", async () => {
-		await renderCreateForm();
-		await page.getByLabelText("Inflow (USD)").fill("0.01");
-		await page.getByRole("button", { name: "Split", exact: true }).click();
-		await page.getByLabelText("Split 1 inflow").fill("90071992547409.86");
-		await page.getByLabelText("Split 2 outflow").fill("90071992547409.86");
-		await page.getByRole("button", { name: "Auto-Distribute" }).click();
+	it.each([
+		["90071992547409.86", "90071992547409.86", "90071992547409.85"],
+		["$90,071,992,547,409.91", "90071992547409.91", "90071992547409.90"],
+	])(
+		"preserves exact minor units with an inflow of %s",
+		async (inflow, outflow, balancedOutflow) => {
+			await renderCreateForm();
+			await page.getByLabelText("Inflow (USD)").fill("0.01");
+			await page.getByRole("button", { name: "Split", exact: true }).click();
+			await page.getByLabelText("Split 1 inflow").fill(inflow);
+			const outflowInput = page.getByLabelText("Split 2 outflow");
+			await outflowInput.fill(outflow);
+			const remaining = page.getByTestId("split-remaining");
+			await expect
+				.element(remaining)
+				.toHaveTextContent("Remaining to assign: $0.01");
+			await page.getByRole("button", { name: "Auto-Distribute" }).click();
 
-		await expect
-			.element(page.getByTestId("split-remaining"))
-			.toHaveTextContent("Remaining to assign: $0.00");
-		await expect
-			.element(page.getByRole("button", { name: "Save Transaction" }))
-			.toBeEnabled();
-	});
+			await expect.element(outflowInput).toHaveValue(balancedOutflow);
+			await expect
+				.element(remaining)
+				.toHaveTextContent("Remaining to assign: $0.00");
+			await expect
+				.element(page.getByRole("button", { name: "Save Transaction" }))
+				.toBeEnabled();
+		},
+	);
 
 	it("offers Auto-Distribute only when parent and split amounts are valid", async () => {
 		await renderCreateForm();

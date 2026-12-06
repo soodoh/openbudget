@@ -37,6 +37,13 @@ describe("distributeSplitRemainder", () => {
 		expect(distributeSplitRemainder([max, -max], 2n)).toEqual([max, 2 - max]);
 	});
 
+	it("redistributes a capped share proportionally among the remaining lines", () => {
+		const max = Number.MAX_SAFE_INTEGER;
+		expect(
+			distributeSplitRemainder([max, -max, -max], 9007199254740990n),
+		).toEqual([max, -4503599627370496, -4503599627370496]);
+	});
+
 	it("leaves a balanced split alone", () => {
 		expect(distributeSplitRemainder([-51, 0, 30], 0n)).toEqual([-51, 0, 30]);
 	});
