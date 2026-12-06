@@ -9,7 +9,7 @@ import {
 	ReportTable,
 } from "@/components/reports/report-layout";
 import type { NetWorthPoint } from "@/lib/contracts/planning";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { useNetWorth } from "@/lib/hooks/use-reports";
 
 const trendSeries = [
@@ -30,6 +30,7 @@ export function NetWorth({
 	endMonth,
 }: ReportProps) {
 	const { data, error } = useNetWorth(budgetId, startMonth, endMonth);
+	const formatAmount = useFormatAmount();
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 	const latest = data.points.at(-1);
@@ -38,7 +39,7 @@ export function NetWorth({
 		!data.points.some((point) => point.assets || point.liabilities)
 	)
 		return <ReportEmpty>No account balances in this date range.</ReportEmpty>;
-	const money = (value: number) => formatCurrency(value, currency);
+	const money = (value: number) => formatAmount(value, currency);
 
 	return (
 		<div className="space-y-4">

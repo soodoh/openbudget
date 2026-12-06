@@ -7,6 +7,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
+import { useHideAmounts } from "@/lib/hide-amounts";
 import { type ExportFormat, useExportBudget } from "@/lib/hooks/use-exports";
 
 const downloads: Record<ExportFormat, string> = {
@@ -17,6 +18,7 @@ const downloads: Record<ExportFormat, string> = {
 
 export function ExportSettings({ budgetId }: { budgetId: string }) {
 	const exportBudget = useExportBudget(budgetId);
+	const hideAmounts = useHideAmounts();
 	return (
 		<Card>
 			<CardHeader>
@@ -33,7 +35,9 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 						<Button
 							key={format}
 							variant="outline"
-							disabled={exportBudget.isPending}
+							disabled={
+								exportBudget.isPending || (hideAmounts && format !== "json")
+							}
 							onClick={() => exportBudget.mutate({ format })}
 						>
 							<Download />
@@ -44,6 +48,11 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 						</Button>
 					))}
 				</div>
+				{hideAmounts && (
+					<p className="text-sm text-muted-foreground">
+						CSV exports are disabled while Hide Amounts is on.
+					</p>
+				)}
 				{exportBudget.error && (
 					<p role="alert" className="text-destructive">
 						{exportBudget.error.message}

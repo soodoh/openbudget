@@ -8,7 +8,7 @@ import {
 	ReportStats,
 	ReportTable,
 } from "@/components/reports/report-layout";
-import { formatCurrency } from "@/lib/currency";
+import { useFormatAmount } from "@/lib/hide-amounts";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
 export function SpendingBreakdown({
@@ -18,6 +18,7 @@ export function SpendingBreakdown({
 	endMonth,
 }: ReportProps) {
 	const { data, error } = useSpendingBreakdown(budgetId, startMonth, endMonth);
+	const formatAmount = useFormatAmount();
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 	if (!data.items.length || data.total === 0)
@@ -27,7 +28,7 @@ export function SpendingBreakdown({
 	const rows = items.map((item) => ({
 		key: item.categoryId,
 		name: item.categoryName ?? "Uncategorized",
-		amount: formatCurrency(item.amount, currency),
+		amount: formatAmount(item.amount, currency),
 		share: item.amount / data.total,
 	}));
 
@@ -37,19 +38,22 @@ export function SpendingBreakdown({
 				stats={[
 					{
 						label: "Total Spending",
-						value: formatCurrency(data.total, currency),
+						value: formatAmount(data.total, currency),
 					},
 				]}
 			/>
 			<ReportChart title="Spending by category">
 				<ul className="space-y-3" aria-label="Category shares of spending">
-					{rows.map(({ key, name, share }) => (
+					{rows.map(({ key, name, share, amount }) => (
 						<li key={key ?? ""} className="space-y-1.5">
 							<div className="flex justify-between gap-3 text-sm">
 								<span>{name}</span>
-								<span className="tabular-nums text-muted-foreground">
-									{formatReportPercent(share)}
-								</span>
+								<div className="flex flex-wrap justify-end gap-x-3 tabular-nums">
+									<span className="text-muted-foreground">
+										{formatReportPercent(share)}
+									</span>
+									<span>{amount}</span>
+								</div>
 							</div>
 							<div
 								aria-hidden="true"
@@ -58,6 +62,7 @@ export function SpendingBreakdown({
 								<div
 									className="h-full rounded-full bg-primary"
 									style={{ width: `${share * 100}%` }}
+									title={amount}
 								/>
 							</div>
 						</li>

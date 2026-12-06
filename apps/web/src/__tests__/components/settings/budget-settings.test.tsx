@@ -11,6 +11,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
 import { BudgetSettings } from "@/components/settings/budget-settings";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
@@ -91,7 +92,11 @@ async function renderSettings() {
 			initialEntries: ["/budgets/original/settings"],
 		}),
 	});
-	await render(<RouterProvider router={router} />);
+	await render(
+		<AmountsWorkspace>
+			<RouterProvider router={router} />
+		</AmountsWorkspace>,
+	);
 	return { router, client };
 }
 
@@ -625,6 +630,34 @@ it("downloads each export format with its server-provided filename", async () =>
 	} finally {
 		anchorClick.mockRestore();
 	}
+});
+
+it("disables only CSV download buttons while Hide Amounts is enabled", async () => {
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		if (url === "/api/settings/hide-amounts" && init?.method === "PUT")
+			return Response.json({});
+		if (url === "/api/budgets") return Response.json([original]);
+		if (url === memberUrl) return Response.json([owner]);
+		if (url === tagsUrl) return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	await renderSettings();
+	const toggle = page.getByRole("button", { name: "Hide Amounts" });
+	const transactions = page.getByRole("button", { name: "Transactions (CSV)" });
+	const assignments = page.getByRole("button", {
+		name: "Budget Assignments (CSV)",
+	});
+	const snapshot = page.getByRole("button", {
+		name: "Full Budget Snapshot (JSON)",
+	});
+	await expect.element(transactions).toBeEnabled();
+	await toggle.click();
+	await expect.element(transactions).toBeDisabled();
+	await expect.element(assignments).toBeDisabled();
+	await expect.element(snapshot).toBeEnabled();
+	await toggle.click();
+	await expect.element(transactions).toBeEnabled();
+	await expect.element(assignments).toBeEnabled();
 });
 
 it.each([

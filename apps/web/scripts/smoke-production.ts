@@ -408,7 +408,9 @@ async function checkStandardBudget(
 		points: [{ month, assets, liabilities: 0, netWorth: assets }],
 	});
 
-	const csvExport = await owner.request(`${path}/exports?format=csv`);
+	const transactionsCsvPath = `${path}/exports?format=csv`;
+	const assignmentsCsvPath = `${path}/exports?format=assignments-csv&month=${month}`;
+	const csvExport = await owner.request(transactionsCsvPath);
 	assert.match(csvExport.headers.get("content-type") ?? "", /^text\/csv\b/i);
 	assert.equal(
 		csvExport.headers.get("content-disposition"),
@@ -417,6 +419,12 @@ async function checkStandardBudget(
 	const csv = await csvExport.text();
 	assert.match(csv, /^Date,Account,Payee,Category,Memo,Outflow,Inflow,/);
 	assert.match(csv, /Smoke Checking,Smoke Payroll,,,,125\.00,/);
+	const assignmentsCsv = await (await owner.request(assignmentsCsvPath)).text();
+	assert.match(assignmentsCsv, /^Group,Category,Month,Assigned\r\n/);
+	const csvExports = [
+		[transactionsCsvPath, csv],
+		[assignmentsCsvPath, assignmentsCsv],
+	] as const;
 	const jsonExportPath = `${path}/exports?format=json`;
 	const jsonExport = await owner.request(jsonExportPath);
 	assert.match(
@@ -435,6 +443,10 @@ async function checkStandardBudget(
 		2,
 	);
 
+	for (const [csvPath] of csvExports) {
+		await client().request(csvPath, "GET", undefined, 401);
+		await viewer.request(csvPath, "GET", undefined, 403);
+	}
 	const membersPath = `${path}/members`;
 	const member = await owner<BudgetMemberDto>(
 		membersPath,
@@ -476,9 +488,21 @@ async function checkStandardBudget(
 	);
 	await checkHideAmountsOnReload(viewer, budget.id, true);
 	await checkHideAmountsOnReload(owner, budget.id, false);
+	for (const [csvPath, body] of csvExports) {
+		const denied = await viewer.request(csvPath, "GET", undefined, 403);
+		assert.equal(denied.headers.get("content-disposition"), null);
+		assert.deepEqual(await denied.json(), {
+			error: "CSV exports are disabled while Hide Amounts is on.",
+		});
+		assert.equal(await (await owner.request(csvPath)).text(), body);
+	}
+	assert.deepEqual(await viewer(jsonExportPath), original);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkHideAmountsOnReload(viewer, budget.id, false);
+	for (const [csvPath, body] of csvExports) {
+		assert.equal(await (await viewer.request(csvPath)).text(), body);
+	}
 	await owner(hideAmountsPath, "PUT", { hideAmounts: true });
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(snoozePath, "PUT", undefined, 403);

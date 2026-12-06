@@ -62,8 +62,8 @@ export function HideAmountsToggle({
 			</TooltipTrigger>
 			<TooltipContent>
 				{pressed
-					? "Show amounts in Plan and Accounts"
-					: "Hide amounts in Plan and Accounts"}
+					? "Show amounts in Plan, Accounts, and Reflect"
+					: "Hide amounts in Plan, Accounts, and Reflect"}
 				{" (Alt+Shift+H)"}
 			</TooltipContent>
 		</Tooltip>
