@@ -26,17 +26,15 @@ import type {
 	GridGroup,
 } from "../contracts/budget";
 import {
-	AUTO_ASSIGN_STRATEGIES,
 	addMonths,
 	type Day,
-	isValidMonth,
 	lastDayOfMonth,
 	type Month,
 } from "../contracts/common";
-import type {
-	AutoAssignApplyInput,
-	AutoAssignPreview,
-	AutoAssignStrategy,
+import {
+	type AutoAssignApplyInput,
+	type AutoAssignPreview,
+	autoAssignPreviewInput,
 } from "../contracts/planning";
 import { generateId } from "../id";
 import { weeklyTargetOccurrences } from "../planning/weekly-target";
@@ -90,25 +88,15 @@ export class AutoAssignService {
 		) => AutoAssignGridSnapshot,
 	) {}
 
-	preview(
-		budgetId: string,
-		month: Month,
-		strategy: AutoAssignStrategy,
-		categoryIds?: string[],
-		{ limitToReadyToAssign = false }: { limitToReadyToAssign?: boolean } = {},
-	): AutoAssignPreview {
-		if (
-			!isValidMonth(month) ||
-			!AUTO_ASSIGN_STRATEGIES.includes(strategy) ||
-			(categoryIds !== undefined &&
-				(!Array.isArray(categoryIds) ||
-					categoryIds.some((id) => typeof id !== "string")))
-		) {
+	preview(budgetId: string, input: unknown): AutoAssignPreview {
+		const parsed = autoAssignPreviewInput.safeParse(input);
+		if (!parsed.success) {
 			throw Response.json(
 				{ error: "Invalid auto-assign preview" },
 				{ status: 400 },
 			);
 		}
+		const { month, strategy, categoryIds, limitToReadyToAssign } = parsed.data;
 		requireZeroBasedMode(this.db, budgetId, {
 			message: AUTO_ASSIGN_MODE_ERROR,
 		});
@@ -241,12 +229,11 @@ export class AutoAssignService {
 					throw Response.json({ error: "Duplicate category" }, { status: 400 });
 				verifyCategories(tx, budgetId, ids);
 				if (strategy === "reduce_overfunding" && changes.length) {
-					const current = new AutoAssignService(tx).preview(
-						budgetId,
+					const current = new AutoAssignService(tx).preview(budgetId, {
 						month,
 						strategy,
-						[...ids],
-					);
+						categoryIds: [...ids],
+					});
 					const items = new Map(
 						current.items.map((item) => [item.categoryId, item]),
 					);

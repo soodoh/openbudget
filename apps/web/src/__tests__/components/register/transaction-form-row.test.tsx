@@ -127,6 +127,7 @@ const categoryDefaults = {
 	assigned: 0,
 	activity: 0,
 	available: 0,
+	rollover: 0,
 	notes: null,
 	linkedAccountId: null,
 	cashOverspent: 0,

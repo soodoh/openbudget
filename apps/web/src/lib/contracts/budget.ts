@@ -76,6 +76,8 @@ export interface GridCategory {
 	assigned: Minor;
 	activity: Minor;
 	available: Minor;
+	/** Category balance carried into the viewed month. */
+	rollover: Minor;
 	notes: string | null;
 	linkedAccountId: string | null;
 	cashOverspent: Minor;

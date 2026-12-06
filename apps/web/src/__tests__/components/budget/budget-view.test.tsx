@@ -45,7 +45,7 @@ const autoAssign = (strategy: string) =>
 		.getByRole("button", { name: strategy });
 const focusedView = (name: string) =>
 	page
-		.getByRole("group", { name: "Budget views" })
+		.getByRole("group", { name: "Focused Views" })
 		.getByRole("button", { name, exact: true });
 const selectRow = (name: string) =>
 	grid().getByRole("checkbox", { name: `Select ${name}`, exact: true });
@@ -64,7 +64,9 @@ function fixtureCategory(
 		isHidden: false,
 		assigned: 0,
 		activity: 0,
-		available: 0,
+		available:
+			(props.rollover ?? 0) + (props.assigned ?? 0) + (props.activity ?? 0),
+		rollover: 0,
 		notes: null,
 		linkedAccountId: null,
 		cashOverspent: 0,
@@ -146,7 +148,7 @@ async function renderBudget(
 		const groupData = groups.map((group, sortOrder) => {
 			const items = group.categories.map((cat, order) => {
 				const amount = assigned?.get(cat.id) ?? 0;
-				const available = amount + cat.activity;
+				const available = cat.available + amount - cat.assigned;
 				const cycle =
 					cat.plan.target &&
 					resolveDatedTargetCycle(cat.plan.target, requestedMonth);
@@ -1816,6 +1818,60 @@ describe("BudgetView", () => {
 		});
 	});
 
+	it("does not count the unfunded part of a card refund as prior-month Rollover", async () => {
+		await renderBudget(
+			"USD",
+			null,
+			[],
+			[
+				fixtureCategory("shopping", "Shopping", {
+					activity: 8000,
+					available: 5000,
+				}),
+			],
+		);
+		await focusedView("Money Available").click();
+		await page
+			.getByRole("searchbox", { name: "Search categories" })
+			.fill("Shopping");
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Left Over from Last Month\s*\$0\.00/);
+		await expect
+			.element(inspector())
+			.toMatchTextContent(/Total Available\s*\$50\.00/);
+	});
+
+	it("keeps search alone from discarding an explicit check", async () => {
+		await renderBudget();
+		await selectRow("Rent").click();
+		await page
+			.getByRole("searchbox", { name: "Search categories" })
+			.fill("Groceries");
+		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Rent" }))
+			.toBeVisible();
+	});
+
+	it("does not introduce the new Focused Views or Inspector scope in Forecast Mode", async () => {
+		const server = await renderBudget();
+		await server.reload(false, "forecast");
+		const filters = page.getByRole("group", { name: "Budget views" });
+		await expect
+			.element(filters.getByRole("button", { name: "Snoozed" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(filters.getByRole("button", { name: "Overfunded" }))
+			.not.toBeInTheDocument();
+		await filters
+			.getByRole("button", { name: "Money Available", exact: true })
+			.click();
+		await expect
+			.element(inspector().getByRole("heading", { name: "Month Summary" }))
+			.toBeVisible();
+	});
+
 	it("keeps in-scope checks in charge and drops checks that leave the Focused View", async () => {
 		const server = await renderBudget(
 			"USD",
@@ -1858,7 +1914,7 @@ describe("BudgetView", () => {
 			.element(grid().getByText("Essentials"))
 			.not.toBeInTheDocument();
 		await expect
-			.element(grid().getByText("No categories match this view."))
+			.element(grid().getByText("No categories match this Focused View."))
 			.toBeVisible();
 		await expect
 			.element(inspector())
@@ -1878,7 +1934,7 @@ describe("BudgetView", () => {
 		});
 	});
 
-	it("sets Overfunded apart from positive Available and uses debt for Credit Card Payments", async () => {
+	it("sets Overfunded apart from positive Available and uses debt for Credit Card Payment Categories", async () => {
 		const target = toTargetSpec(
 			targetDefinitionFromInput({
 				cadence: "monthly",
@@ -1938,7 +1994,7 @@ describe("BudgetView", () => {
 		await focusedView("Snoozed").click();
 		await button("Next month").click();
 		await expect
-			.element(grid().getByText("No categories match this view."))
+			.element(grid().getByText("No categories match this Focused View."))
 			.toBeVisible();
 		await focusedView("Underfunded").click();
 		await expect.element(selectRow("Groceries")).toBeVisible();
@@ -1963,7 +2019,7 @@ describe("BudgetView", () => {
 
 	it("filters views and search, disables sorting on subsets, and restores hidden entries", async () => {
 		const server = await renderBudget();
-		const views = page.getByRole("group", { name: "Budget views" });
+		const views = page.getByRole("group", { name: "Focused Views" });
 		await views.getByRole("button", { name: "Overspent", exact: true }).click();
 		await expect
 			.element(

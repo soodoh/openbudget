@@ -648,11 +648,10 @@ describe("BudgetGridService", () => {
 				},
 			},
 		});
-		const preview = new AutoAssignService(db).preview(
-			budgetId,
-			"2026-03",
-			"underfunded",
-		);
+		const preview = new AutoAssignService(db).preview(budgetId, {
+			month: "2026-03",
+			strategy: "underfunded",
+		});
 		expect(preview.items).toEqual([
 			expect.objectContaining({
 				categoryId: payment.id,
@@ -674,8 +673,10 @@ describe("BudgetGridService", () => {
 			targetProgress: { baseline: 7000, shortfall: 0 },
 		});
 		expect(
-			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded")
-				.items,
+			new AutoAssignService(db).preview(budgetId, {
+				month: "2026-03",
+				strategy: "underfunded",
+			}).items,
 		).toEqual([]);
 	});
 
@@ -714,10 +715,11 @@ describe("BudgetGridService", () => {
 		gridService.assignMoney(budgetId, groceries.id, "2026-03", 2000);
 		const autoAssign = new AutoAssignService(db);
 		const preview = (month: Month) =>
-			autoAssign.preview(budgetId, month, "underfunded", [
-				payment.id,
-				otherPayment.id,
-			]);
+			autoAssign.preview(budgetId, {
+				month,
+				strategy: "underfunded",
+				categoryIds: [payment.id, otherPayment.id],
+			});
 
 		const march = categoryBalances("2026-03");
 		expect(march[payment.id]).toMatchObject({
@@ -823,9 +825,11 @@ describe("BudgetGridService", () => {
 			targetProgress: { baseline: 0, shortfall: 0 },
 		});
 		expect(
-			new AutoAssignService(db).preview(budgetId, "2026-03", "underfunded", [
-				payment.id,
-			]).items,
+			new AutoAssignService(db).preview(budgetId, {
+				month: "2026-03",
+				strategy: "underfunded",
+				categoryIds: [payment.id],
+			}).items,
 		).toEqual([]);
 	});
 
@@ -930,6 +934,7 @@ describe("BudgetGridService", () => {
 			expect(april[shopping.id]).toMatchObject({
 				activity: refund,
 				available: shoppingAvailable,
+				rollover: 0,
 			});
 			expect(april[payment.id]).toMatchObject({
 				activity: -5000,
@@ -1549,7 +1554,10 @@ describe("BudgetGridService", () => {
 			scheduledCount: 3,
 		});
 		expect(
-			autoAssign.preview(budgetId, "2026-03", "underfunded").items,
+			autoAssign.preview(budgetId, {
+				month: "2026-03",
+				strategy: "underfunded",
+			}).items,
 		).toMatchObject([{ categoryId, after: 950 }]);
 		for (const { id, nextDate } of [budgetSource, trackingSource, ordinary])
 			schedules.postOccurrence(budgetId, id, nextDate);
@@ -1558,7 +1566,10 @@ describe("BudgetGridService", () => {
 			plan: { scheduledOutflow: 0 },
 		});
 		expect(
-			autoAssign.preview(budgetId, "2026-04", "spent_last_month").items,
+			autoAssign.preview(budgetId, {
+				month: "2026-04",
+				strategy: "spent_last_month",
+			}).items,
 		).toMatchObject([{ categoryId, after: 950 }]);
 		expect(
 			new ReportService(db).getSpendingBreakdown(

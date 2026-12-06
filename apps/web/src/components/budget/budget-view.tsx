@@ -11,13 +11,13 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
-import type { BudgetMode } from "@/lib/contracts/common";
+import type { BudgetMode, BuiltInFocusedView } from "@/lib/contracts/common";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
 import { CategoryInspector } from "./category-inspector";
-import { type FocusedView, getVisibleGroups } from "./focused-views";
+import { filterBudgetGrid } from "./focused-views";
 import { getCurrentMonth, MonthNavigator } from "./month-navigator";
 import { MoveMoneyDialog, type MoveMoneyPreset } from "./move-money-dialog";
 import { ReadyToAssign } from "./ready-to-assign";
@@ -46,10 +46,10 @@ export function BudgetView({
 	readOnly: boolean;
 	mode: BudgetMode | undefined;
 }) {
-	const showRecentMoves = mode === "zero_based";
+	const isZeroBased = mode === "zero_based";
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const [month, setMonth] = useState(getCurrentMonth);
-	const [view, setView] = useState<FocusedView>("All");
+	const [view, setView] = useState<BuiltInFocusedView>("all");
 	const [search, setSearch] = useState("");
 	const [selection, setSelection] = useState<Set<string>>(new Set());
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -74,12 +74,11 @@ export function BudgetView({
 		refetch,
 	} = useBudgetGrid(budgetId, month);
 
-	const query = search.trim().toLowerCase();
-	const filtered = view !== "All" || query !== "";
-	const visibleGroups = data && getVisibleGroups(data.groups, view, query);
-	const scopedCategories = filtered
-		? visibleGroups?.flatMap((group) => group.categories)
-		: undefined;
+	const filteredGrid = data && filterBudgetGrid(data.groups, view, search);
+	const scopedCategories =
+		isZeroBased && view !== "all"
+			? filteredGrid?.visibleGroups.flatMap((group) => group.categories)
+			: undefined;
 	const selectedCategories = (
 		scopedCategories ??
 		data?.groups.flatMap((group) => group.categories) ??
@@ -197,12 +196,12 @@ export function BudgetView({
 							</div>
 						</SheetContent>
 					</Sheet>
-					{showRecentMoves && data && (
+					{isZeroBased && data && (
 						<RecentMovesDrawer budgetId={budgetId} currency={data.currency} />
 					)}
 				</div>
 				{!sheetOpen && alert}
-				{data && visibleGroups ? (
+				{data && filteredGrid ? (
 					<>
 						<ReadyToAssign
 							amount={data.readyToAssign}
@@ -219,8 +218,8 @@ export function BudgetView({
 						/>
 						<BudgetGrid
 							gridData={data}
-							visibleGroups={visibleGroups}
-							filtered={filtered}
+							{...filteredGrid}
+							isZeroBased={isZeroBased}
 							view={view}
 							onViewChange={setView}
 							search={search}

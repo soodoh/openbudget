@@ -92,10 +92,18 @@ describe("TargetService", () => {
 			status: "underfunded",
 		});
 		expect(
-			autoAssign.preview("b", "2026-03", "underfunded", ["c"]).items,
+			autoAssign.preview("b", {
+				month: "2026-03",
+				strategy: "underfunded",
+				categoryIds: ["c"],
+			}).items,
 		).toEqual([]);
 		expect(
-			autoAssign.preview("b", "2026-04", "underfunded", ["c"]).totalChange,
+			autoAssign.preview("b", {
+				month: "2026-04",
+				strategy: "underfunded",
+				categoryIds: ["c"],
+			}).totalChange,
 		).toBe(1000);
 
 		service.setSnoozed("b", "c", "2026-04", true, "owner");
@@ -148,17 +156,17 @@ describe("TargetService", () => {
 		const autoAssign = new AutoAssignService(db);
 		const category = () => grid.getGridData("b", month).groups[0].categories[0];
 
-		expect(autoAssign.preview("b", month, "underfunded").totalChange).toBe(
-			1300,
-		);
+		expect(
+			autoAssign.preview("b", { month, strategy: "underfunded" }).totalChange,
+		).toBe(1300);
 		service.setSnoozed("b", "c", month, true, "editor");
 		expect(category()).toMatchObject({
 			available: 200,
 			plan: { needed: 300, status: "upcoming_shortfall" },
 		});
-		expect(autoAssign.preview("b", month, "underfunded").items).toMatchObject([
-			{ categoryId: "c", before: 200, after: 500 },
-		]);
+		expect(
+			autoAssign.preview("b", { month, strategy: "underfunded" }).items,
+		).toMatchObject([{ categoryId: "c", before: 200, after: 500 }]);
 
 		db.insert(schema.transaction)
 			.values({
@@ -174,9 +182,9 @@ describe("TargetService", () => {
 			cashOverspent: 125,
 			plan: { needed: 500, status: "overspent" },
 		});
-		expect(autoAssign.preview("b", month, "underfunded").items).toMatchObject([
-			{ categoryId: "c", before: 200, after: 825 },
-		]);
+		expect(
+			autoAssign.preview("b", { month, strategy: "underfunded" }).items,
+		).toMatchObject([{ categoryId: "c", before: 200, after: 825 }]);
 	});
 
 	it("leaves Target Snooze in the original Budget after a same-mode Fresh Start", () => {
@@ -418,7 +426,11 @@ describe("TargetService", () => {
 				},
 			});
 			expect(
-				new AutoAssignService(db).preview("b", "2026-02", "underfunded", ["c"]),
+				new AutoAssignService(db).preview("b", {
+					month: "2026-02",
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}),
 			).toMatchObject({ totalChange: shortfall });
 		},
 	);
@@ -448,7 +460,11 @@ describe("TargetService", () => {
 				status: "underfunded",
 			});
 			expect(
-				autoAssign.preview("b", month, "underfunded", ["c"]).totalChange,
+				autoAssign.preview("b", {
+					month,
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}).totalChange,
 			).toBe(baseline);
 		}
 	});
@@ -497,8 +513,11 @@ describe("TargetService", () => {
 				needed: shortfall,
 			});
 			expect(
-				new AutoAssignService(db).preview("b", "2026-02", "underfunded", ["c"])
-					.totalChange,
+				new AutoAssignService(db).preview("b", {
+					month: "2026-02",
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}).totalChange,
 			).toBe(shortfall);
 
 			grid.assignMoney("b", "c", "2026-02", 4000, "u");
@@ -548,7 +567,11 @@ describe("TargetService", () => {
 				needed: shortfall,
 			});
 			expect(
-				autoAssign.preview("b", month, "underfunded", ["c"]),
+				autoAssign.preview("b", {
+					month,
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}),
 			).toMatchObject({
 				totalChange: shortfall,
 			});
@@ -586,10 +609,18 @@ describe("TargetService", () => {
 			needed: 0,
 		});
 		expect(
-			autoAssign.preview("b", "2028-03", "underfunded", ["c"]).totalChange,
+			autoAssign.preview("b", {
+				month: "2028-03",
+				strategy: "underfunded",
+				categoryIds: ["c"],
+			}).totalChange,
 		).toBe(0);
 		expect(
-			autoAssign.preview("b", "2028-04", "underfunded", ["c"]).totalChange,
+			autoAssign.preview("b", {
+				month: "2028-04",
+				strategy: "underfunded",
+				categoryIds: ["c"],
+			}).totalChange,
 		).toBe(110);
 	});
 
@@ -643,7 +674,11 @@ describe("TargetService", () => {
 				needed: shortfall,
 			});
 			expect(
-				autoAssign.preview("b", month, "underfunded", ["c"]).totalChange,
+				autoAssign.preview("b", {
+					month,
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}).totalChange,
 			).toBe(shortfall);
 		}
 	});
@@ -691,7 +726,11 @@ describe("TargetService", () => {
 		});
 		const autoAssign = new AutoAssignService(db);
 		expect(
-			autoAssign.preview("b", "2026-02", "underfunded", ["c"]).totalChange,
+			autoAssign.preview("b", {
+				month: "2026-02",
+				strategy: "underfunded",
+				categoryIds: ["c"],
+			}).totalChange,
 		).toBe(100);
 		for (const month of ["2026-03", "2027-02"]) {
 			expect(
@@ -701,7 +740,11 @@ describe("TargetService", () => {
 				needed: 0,
 			});
 			expect(
-				autoAssign.preview("b", month, "underfunded", ["c"]).items,
+				autoAssign.preview("b", {
+					month,
+					strategy: "underfunded",
+					categoryIds: ["c"],
+				}).items,
 			).toEqual([]);
 		}
 	});

@@ -88,11 +88,7 @@ export function CategoryInspector({
 	const summary =
 		scope?.reduce(
 			(totals, row) => ({
-				leftoverFromLastMonth:
-					totals.leftoverFromLastMonth +
-					row.available -
-					row.assigned -
-					row.activity,
+				leftoverFromLastMonth: totals.leftoverFromLastMonth + row.rollover,
 				totalAssigned: totals.totalAssigned + row.assigned,
 				totalActivity: totals.totalActivity + row.activity,
 				totalAvailable: totals.totalAvailable + row.available,

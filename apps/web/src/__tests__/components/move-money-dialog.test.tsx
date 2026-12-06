@@ -10,6 +10,7 @@ vi.mock("@/lib/hooks/use-budget-grid", () => ({
 }));
 
 const categoryDetails = {
+	rollover: 0,
 	notes: null,
 	linkedAccountId: null,
 	cashOverspent: 0,

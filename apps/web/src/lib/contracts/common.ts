@@ -26,6 +26,25 @@ export const AUTO_ASSIGN_STRATEGY_LABELS: Record<AutoAssignStrategy, string> = {
 	reset_assigned: "Reset Assigned",
 	reset_available: "Reset Available",
 };
+export const BUILT_IN_FOCUSED_VIEWS = [
+	"all",
+	"underfunded",
+	"overfunded",
+	"snoozed",
+	"overspent",
+	"money_available",
+] as const;
+export type BuiltInFocusedView = (typeof BUILT_IN_FOCUSED_VIEWS)[number];
+export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
+	{
+		all: "All",
+		underfunded: "Underfunded",
+		overfunded: "Overfunded",
+		snoozed: "Snoozed",
+		overspent: "Overspent",
+		money_available: "Money Available",
+	};
+
 export const BUDGET_MODES = ["zero_based", "forecast"] as const;
 export type BudgetMode = (typeof BUDGET_MODES)[number];
 export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {

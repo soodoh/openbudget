@@ -15,6 +15,11 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { GridCategory, GridData, GridGroup } from "@/lib/contracts/budget";
+import {
+	BUILT_IN_FOCUSED_VIEW_LABELS,
+	BUILT_IN_FOCUSED_VIEWS,
+	type BuiltInFocusedView,
+} from "@/lib/contracts/common";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useCreateCategory,
@@ -29,15 +34,23 @@ import {
 	useSetCategoryHidden,
 } from "@/lib/hooks/use-categories";
 import { CategoryGroupRow } from "./category-group-row";
-import { type FocusedView, focusedViews } from "./focused-views";
 import { GridHeader } from "./grid-header";
+
+// Leave the existing display filters unchanged outside Zero-Based Mode.
+const legacyGridFilters = [
+	"all",
+	"underfunded",
+	"overspent",
+	"money_available",
+] as const;
 
 interface BudgetGridProps {
 	gridData: GridData;
 	visibleGroups: GridGroup[];
 	filtered: boolean;
-	view: FocusedView;
-	onViewChange: (view: FocusedView) => void;
+	isZeroBased: boolean;
+	view: BuiltInFocusedView;
+	onViewChange: (view: BuiltInFocusedView) => void;
 	search: string;
 	onSearchChange: (search: string) => void;
 	budgetId: string;
@@ -60,6 +73,7 @@ export function BudgetGrid({
 	gridData,
 	visibleGroups,
 	filtered,
+	isZeroBased,
 	view,
 	onViewChange,
 	search,
@@ -99,6 +113,8 @@ export function BudgetGrid({
 	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
 	const setCategoryHidden = useSetCategoryHidden(budgetId);
 	const deleteGroup = useDeleteCategoryGroup(budgetId);
+	const viewOptions = isZeroBased ? BUILT_IN_FOCUSED_VIEWS : legacyGridFilters;
+	const showHiddenCategories = !isZeroBased || view === "all";
 	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
 	const hiddenCategories = gridData.groups
 		.filter((group) => !group.isHidden)
@@ -221,8 +237,11 @@ export function BudgetGrid({
 	return (
 		<div className="space-y-3">
 			<div className="flex flex-wrap items-center gap-2">
-				<fieldset className="flex flex-wrap gap-1" aria-label="Budget views">
-					{focusedViews.map((item) => (
+				<fieldset
+					className="flex flex-wrap gap-1"
+					aria-label={isZeroBased ? "Focused Views" : "Budget views"}
+				>
+					{viewOptions.map((item) => (
 						<Button
 							key={item}
 							variant={view === item ? "secondary" : "outline"}
@@ -231,7 +250,7 @@ export function BudgetGrid({
 							aria-pressed={view === item}
 							onClick={() => onViewChange(item)}
 						>
-							{item}
+							{BUILT_IN_FOCUSED_VIEW_LABELS[item]}
 						</Button>
 					))}
 				</fieldset>
@@ -329,7 +348,9 @@ export function BudgetGrid({
 								{!visibleGroups.length && (
 									<p className="px-3 py-2 text-sm text-muted-foreground">
 										{filtered
-											? "No categories match this view."
+											? isZeroBased && view !== "all"
+												? "No categories match this Focused View."
+												: "No categories match your filters."
 											: "No visible category groups."}
 									</p>
 								)}
@@ -378,7 +399,7 @@ export function BudgetGrid({
 					</DndContext>
 				</div>
 			</section>
-			{!filtered &&
+			{showHiddenCategories &&
 				(hiddenCategories.length > 0 || hiddenGroups.length > 0) && (
 					<details className="group rounded-md border p-3 text-sm">
 						<summary className="flex cursor-pointer list-none items-center gap-2 font-medium">

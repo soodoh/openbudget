@@ -88,7 +88,12 @@ interface MonthActivity {
 
 type CategoryBalance = Pick<
 	GridCategory,
-	"assigned" | "activity" | "available" | "cashOverspent" | "creditOverspent"
+	| "assigned"
+	| "activity"
+	| "available"
+	| "rollover"
+	| "cashOverspent"
+	| "creditOverspent"
 >;
 
 function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
@@ -324,6 +329,7 @@ function regularCategoryBalance(
 		assigned,
 		activity: totalActivity,
 		available,
+		rollover: carryover,
 		cashOverspent,
 		creditOverspent,
 	};
@@ -606,12 +612,14 @@ export class BudgetGridService {
 					(paymentActivity.get(cat.linkedAccountId) ?? 0) + (direct?.cash ?? 0);
 				for (const net of direct?.netCreditByAccount.values() ?? [])
 					activity += net;
-				const available = (carryover.get(cat.id) ?? 0) + assigned + activity;
+				const rollover = carryover.get(cat.id) ?? 0;
+				const available = rollover + assigned + activity;
 				carryover.set(cat.id, available);
 				balances?.set(cat.id, {
 					assigned,
 					activity,
 					available,
+					rollover,
 					cashOverspent: 0,
 					creditOverspent: 0,
 				});

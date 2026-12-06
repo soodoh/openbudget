@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import type { AutoAssignStrategy } from "@/lib/contracts/planning";
 import {
 	type AutoAssignGridSnapshot,
 	AutoAssignService,
@@ -166,7 +165,9 @@ describe("AutoAssignService", () => {
 		transact("foreign-income", "2026-03-01", 3000, null, "other-account");
 		assign("a", month, 20);
 
-		expect(service.preview("budget", month, "underfunded")).toEqual({
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }),
+		).toEqual({
 			month,
 			strategy: "underfunded",
 			totalChange: 130,
@@ -177,7 +178,11 @@ describe("AutoAssignService", () => {
 			],
 		});
 		expect(
-			service.preview("budget", month, "underfunded", ["b", "hidden"]).items,
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: ["b", "hidden"],
+			}).items,
 		).toEqual([
 			{ categoryId: "b", categoryName: "Second", before: 0, after: 80 },
 			{ categoryId: "hidden", categoryName: "Hidden", before: 0, after: 900 },
@@ -213,18 +218,17 @@ describe("AutoAssignService", () => {
 		transact("income", "2026-02-01", 11000, null);
 		assign("dining", "2026-02", 1000);
 
-		expect(service.preview("budget", month, "underfunded").items).toEqual([
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }).items,
+		).toEqual([
 			{ categoryId: "fuel", categoryName: "Fuel", before: 0, after: 10000 },
 		]);
-		const preview = service.preview(
-			"budget",
+		const preview = service.preview("budget", {
 			month,
-			"underfunded",
-			["dining"],
-			{
-				limitToReadyToAssign: true,
-			},
-		);
+			strategy: "underfunded",
+			categoryIds: ["dining"],
+			limitToReadyToAssign: true,
+		});
 		expect(preview.items).toEqual([
 			{ categoryId: "dining", categoryName: "Dining", before: 0, after: 3000 },
 		]);
@@ -236,6 +240,7 @@ describe("AutoAssignService", () => {
 		expect(rows.find(({ id }) => id === "dining")).toMatchObject({
 			assigned: 3000,
 			available: 4000,
+			rollover: 1000,
 		});
 		expect(rows.find(({ id }) => id === "fuel")).toMatchObject({
 			assigned: 0,
@@ -245,15 +250,25 @@ describe("AutoAssignService", () => {
 
 		// An in-scope row does not become a manual selection. Only checks lift the cash limit.
 		expect(
-			service.preview("budget", month, "underfunded", ["fuel"], {
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: ["fuel"],
 				limitToReadyToAssign: true,
 			}).totalChange,
 		).toBe(7000);
 		expect(
-			service.preview("budget", month, "underfunded", ["fuel"]).totalChange,
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: ["fuel"],
+			}).totalChange,
 		).toBe(10000);
 		expect(
-			service.preview("budget", month, "underfunded", [], {
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: [],
 				limitToReadyToAssign: true,
 			}).items,
 		).toEqual([]);
@@ -294,19 +309,19 @@ describe("AutoAssignService", () => {
 			)
 			.run();
 		transact("income", "2026-03-01", 10000, null);
-		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
-			[
-				{ categoryId: "a", before: 0, after: 1000 },
-				{ categoryId: "b", before: 0, after: 9000 },
-			],
-		);
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }).items,
+		).toMatchObject([
+			{ categoryId: "a", before: 0, after: 1000 },
+			{ categoryId: "b", before: 0, after: 9000 },
+		]);
 		transact("more-income", "2026-03-01", 10000, null);
-		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
-			[
-				{ categoryId: "a", before: 0, after: 10000 },
-				{ categoryId: "b", before: 0, after: 9000 },
-			],
-		);
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }).items,
+		).toMatchObject([
+			{ categoryId: "a", before: 0, after: 10000 },
+			{ categoryId: "b", before: 0, after: 9000 },
+		]);
 	});
 
 	it("does not fund the same credit overspending through both spending and payment Categories, but still funds a payoff Target", () => {
@@ -337,9 +352,9 @@ describe("AutoAssignService", () => {
 		expect(
 			categories().find(({ id }) => id === "quiet-payment")?.plan,
 		).toMatchObject({ needed: 0, status: "none" });
-		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
-			[{ categoryId: "a", before: 0, after: 300 }],
-		);
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }).items,
+		).toMatchObject([{ categoryId: "a", before: 0, after: 300 }]);
 
 		new TargetService(db).upsert(
 			"budget",
@@ -351,7 +366,10 @@ describe("AutoAssignService", () => {
 			},
 			"owner",
 		);
-		const preview = service.preview("budget", month, "underfunded");
+		const preview = service.preview("budget", {
+			month,
+			strategy: "underfunded",
+		});
 		expect(preview.items).toMatchObject([
 			{ categoryId: "a", before: 0, after: 300 },
 			{ categoryId: "card-payment", before: 0, after: 300 },
@@ -474,7 +492,9 @@ describe("AutoAssignService", () => {
 			.run();
 		transact("income", "2026-03-01", 580, null);
 
-		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }),
+		).toMatchObject({
 			totalChange: 520,
 			items: [
 				{ categoryId: "dated-this-month", after: 100 },
@@ -563,15 +583,17 @@ describe("AutoAssignService", () => {
 		transact("debt", "2026-02-01", -900, null, "card");
 		transact("income", "2026-03-01", 100, null);
 		assign("payment", month, -50);
-		expect(service.preview("budget", month, "underfunded").items).toMatchObject(
-			[
-				{ categoryId: "payment", before: -50, after: 0 },
-				{ categoryId: "a", after: 100 },
-			],
-		);
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }).items,
+		).toMatchObject([
+			{ categoryId: "payment", before: -50, after: 0 },
+			{ categoryId: "a", after: 100 },
+		]);
 
 		transact("more-income", "2026-03-02", 225, null);
-		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }),
+		).toMatchObject({
 			totalChange: 375,
 			items: [
 				{ categoryId: "payment", before: -50, after: 25 },
@@ -607,20 +629,34 @@ describe("AutoAssignService", () => {
 			expect([id, requestedMonth]).toEqual(["budget", month]);
 			return snapshot;
 		});
-		expect(service.preview("budget", month, "underfunded")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "underfunded" }),
+		).toMatchObject({
 			items: [],
 			totalChange: 0,
 		});
 		expect(
-			service.preview("budget", month, "underfunded", ["a"]).items,
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: ["a"],
+			}).items,
 		).toEqual([
 			{ categoryId: "a", categoryName: "Injected", before: 10, after: 109 },
 		]);
-		expect(service.preview("budget", month, "underfunded", []).items).toEqual(
-			[],
-		);
+		expect(
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: [],
+			}).items,
+		).toEqual([]);
 		expect(() =>
-			service.preview("budget", month, "underfunded", ["foreign"]),
+			service.preview("budget", {
+				month,
+				strategy: "underfunded",
+				categoryIds: ["foreign"],
+			}),
 		).toThrow(expect.objectContaining({ status: 404 }));
 	});
 
@@ -653,12 +689,14 @@ describe("AutoAssignService", () => {
 		transact("current-month", "2026-03-01", -20, "a");
 
 		expect(
-			service.preview("budget", month, "assigned_last_month"),
+			service.preview("budget", { month, strategy: "assigned_last_month" }),
 		).toMatchObject({
 			totalChange: 100,
 			items: [{ categoryId: "a", before: 20, after: 120 }],
 		});
-		expect(service.preview("budget", month, "spent_last_month")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "spent_last_month" }),
+		).toMatchObject({
 			totalChange: 80,
 			items: [{ categoryId: "a", before: 20, after: 100 }],
 		});
@@ -688,13 +726,21 @@ describe("AutoAssignService", () => {
 		assign("a", "2026-04", 9000);
 
 		expect(
-			service.preview("budget", month, "average_assigned", ["a"]),
+			service.preview("budget", {
+				month,
+				strategy: "average_assigned",
+				categoryIds: ["a"],
+			}),
 		).toMatchObject({
 			totalChange: -47,
 			items: [{ categoryId: "a", before: 50, after: 3 }],
 		});
 		expect(
-			service.preview("budget", month, "average_spent", ["a"]),
+			service.preview("budget", {
+				month,
+				strategy: "average_spent",
+				categoryIds: ["a"],
+			}),
 		).toMatchObject({
 			totalChange: -23,
 			items: [{ categoryId: "a", before: 50, after: 27 }],
@@ -708,9 +754,9 @@ describe("AutoAssignService", () => {
 		"average_spent",
 	] as const)("uses zero with no prior history for %s", (strategy) => {
 		assign("a", "0001-01", 30);
-		expect(service.preview("budget", "0001-01", strategy).items).toMatchObject([
-			{ categoryId: "a", before: 30, after: 0 },
-		]);
+		expect(
+			service.preview("budget", { month: "0001-01", strategy }).items,
+		).toMatchObject([{ categoryId: "a", before: 30, after: 0 }]);
 	});
 
 	it("returns only excess current-month Assigned to Ready to Assign and records the previewed moves", () => {
@@ -751,12 +797,11 @@ describe("AutoAssignService", () => {
 		const categoryIds = ["a", "b", "hidden", "hidden-by-group"];
 		const grid = new BudgetGridService(db);
 		const before = grid.getGridData("budget", month);
-		const preview = service.preview(
-			"budget",
+		const preview = service.preview("budget", {
 			month,
-			"reduce_overfunding",
+			strategy: "reduce_overfunding",
 			categoryIds,
-		);
+		});
 		expect(preview).toEqual({
 			month,
 			strategy: "reduce_overfunding",
@@ -784,7 +829,11 @@ describe("AutoAssignService", () => {
 			]),
 		);
 		expect(
-			service.preview("budget", month, "reduce_overfunding", categoryIds),
+			service.preview("budget", {
+				month,
+				strategy: "reduce_overfunding",
+				categoryIds,
+			}),
 		).toMatchObject({ items: [], totalChange: 0 });
 		expect(new RecentMovesService(db).list("budget", "u")).toMatchObject([
 			{
@@ -837,13 +886,17 @@ describe("AutoAssignService", () => {
 		assign("b", month, -25);
 
 		expect(
-			service.preview("budget", month, "reduce_overfunding"),
+			service.preview("budget", { month, strategy: "reduce_overfunding" }),
 		).toMatchObject({
 			items: [{ categoryId: "a", before: 25, after: 0 }],
 			totalChange: -25,
 		});
 		expect(
-			service.preview("budget", month, "reduce_overfunding", ["b"]),
+			service.preview("budget", {
+				month,
+				strategy: "reduce_overfunding",
+				categoryIds: ["b"],
+			}),
 		).toMatchObject({ items: [], totalChange: 0 });
 	});
 
@@ -852,11 +905,15 @@ describe("AutoAssignService", () => {
 		assign("a", month, 25);
 		transact("expense", "2026-03-02", -10, "a");
 		transact("overspent", "2026-03-02", -50, "b");
-		expect(service.preview("budget", month, "reset_assigned")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "reset_assigned" }),
+		).toMatchObject({
 			totalChange: -25,
 			items: [{ categoryId: "a", before: 25, after: 0 }],
 		});
-		expect(service.preview("budget", month, "reset_available")).toMatchObject({
+		expect(
+			service.preview("budget", { month, strategy: "reset_available" }),
+		).toMatchObject({
 			totalChange: -65,
 			items: [
 				{ categoryId: "a", before: 25, after: -90 },
@@ -899,14 +956,18 @@ describe("AutoAssignService", () => {
 
 	it("rejects invalid months, strategies, duplicate changes and categories outside the budget", () => {
 		const change = { categoryId: "a", before: 0, after: 50 };
-		expect(() => service.preview("budget", "2026-13", "underfunded")).toThrow(
-			expect.objectContaining({ status: 400 }),
-		);
 		expect(() =>
-			service.preview("budget", month, "unknown" as AutoAssignStrategy),
+			service.preview("budget", { month: "2026-13", strategy: "underfunded" }),
 		).toThrow(expect.objectContaining({ status: 400 }));
 		expect(() =>
-			service.preview("budget", month, "reset_available", ["missing"]),
+			service.preview("budget", { month, strategy: "unknown" }),
+		).toThrow(expect.objectContaining({ status: 400 }));
+		expect(() =>
+			service.preview("budget", {
+				month,
+				strategy: "reset_available",
+				categoryIds: ["missing"],
+			}),
 		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(() => service.apply("budget", month, [change, change], "u")).toThrow(
 			expect.objectContaining({ status: 400 }),
@@ -955,9 +1016,9 @@ describe("AutoAssignService", () => {
 			})
 			.run();
 
-		expect(() => service.preview("forecast", month, "underfunded")).toThrow(
-			expect.objectContaining({ status: 422 }),
-		);
+		expect(() =>
+			service.preview("forecast", { month, strategy: "underfunded" }),
+		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(() =>
 			service.apply(
 				"forecast",

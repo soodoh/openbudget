@@ -1,27 +1,30 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
+import type { BuiltInFocusedView } from "@/lib/contracts/common";
 
-const matchesFocusedView = {
-	All: () => true,
-	Underfunded: ({ plan }: GridCategory) => plan.needed > 0,
-	Overfunded: ({ available, plan }: GridCategory) => {
+const matchesFocusedView: Record<
+	BuiltInFocusedView,
+	(row: GridCategory) => boolean
+> = {
+	all: () => true,
+	underfunded: ({ plan }: GridCategory) => plan.needed > 0,
+	overfunded: ({ available, plan }: GridCategory) => {
 		if (plan.cardPayment) return available > plan.cardPayment.debt;
 		const progress = plan.targetProgress;
 		return available > 0 && !!progress && progress.funded > progress.baseline;
 	},
-	Snoozed: ({ plan }: GridCategory) => plan.targetSnoozed,
-	Overspent: ({ available }: GridCategory) => available < 0,
-	"Money Available": ({ available }: GridCategory) => available > 0,
+	snoozed: ({ plan }: GridCategory) => plan.targetSnoozed,
+	overspent: ({ available }: GridCategory) => available < 0,
+	money_available: ({ available }: GridCategory) => available > 0,
 };
 
-export type FocusedView = keyof typeof matchesFocusedView;
-export const focusedViews = Object.keys(matchesFocusedView) as FocusedView[];
-
-export function getVisibleGroups(
+export function filterBudgetGrid(
 	groups: GridGroup[],
-	view: FocusedView,
-	query: string,
-): GridGroup[] {
-	return groups.flatMap((group) => {
+	view: BuiltInFocusedView,
+	search: string,
+) {
+	const query = search.trim().toLowerCase();
+	const filtered = view !== "all" || query !== "";
+	const visibleGroups = groups.flatMap((group) => {
 		if (group.isHidden) return [];
 		const categories = group.categories.filter(
 			(category) =>
@@ -29,7 +32,7 @@ export function getVisibleGroups(
 				matchesFocusedView[view](category) &&
 				category.name.toLowerCase().includes(query),
 		);
-		if ((view !== "All" || query) && categories.length === 0) return [];
+		if (filtered && categories.length === 0) return [];
 		return [
 			{
 				...group,
@@ -40,4 +43,5 @@ export function getVisibleGroups(
 			},
 		];
 	});
+	return { visibleGroups, filtered };
 }
