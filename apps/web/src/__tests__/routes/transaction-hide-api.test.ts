@@ -4,6 +4,8 @@ import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { ForecastActualService } from "@/lib/services/forecast-actual-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -285,6 +287,93 @@ describe("Transaction hide RBAC and special-entry guards API", () => {
 		);
 		expect(viewerCreateRes.status).toBe(403);
 	});
+
+	it.each(["zero_based", "forecast"] as const)(
+		"applies bulk Hide and Show to spending reports and respects %s budget totals",
+		async (mode) => {
+			const { id } = new BudgetService(db).create(ownerId, {
+				name: mode,
+				mode,
+			});
+			const account = new AccountService(db).create(id, {
+				name: "Checking",
+				type: "checking",
+			});
+			const categories = new CategoryService(db);
+			const group = categories.createGroup(id, { name: "Everyday" });
+			const category = categories.createCategory(id, group.id, {
+				name: "Groceries",
+			});
+			const service = new TransactionService(db);
+			const [first, second] = [-5000, -3000, -2000].map((amount) =>
+				service.create(id, {
+					accountId: account.id,
+					categoryId: category.id,
+					amount,
+					date: "2026-03-05",
+				}),
+			);
+			const { bulk } = await loadHandlers();
+			const [gridRoute, reportRoute] = await Promise.all([
+				import("@/routes/api/budgets/$budgetId/grid"),
+				import("@/routes/api/budgets/$budgetId/reports/spending-breakdown"),
+			]);
+			const url = `http://localhost/api/budgets/${id}`;
+			const params = { budgetId: id };
+			const grid = getHandler(gridRoute, "GET");
+			const report = getHandler(reportRoute, "GET");
+
+			for (const [isHidden, reported] of [
+				[true, 2000],
+				[false, 10000],
+			] as const) {
+				const response = await callRoute(
+					bulk,
+					`${url}/transactions/bulk`,
+					"POST",
+					params,
+					{
+						action: "set_hidden",
+						transactionIds: [first.id, second.id],
+						isHidden,
+					},
+				);
+				expect(response.status).toBe(200);
+				expect(await response.json()).toEqual({ ok: true, count: 2 });
+				const spending = await callRoute(
+					report,
+					`${url}/reports/spending-breakdown?startMonth=2026-03&endMonth=2026-03`,
+					"GET",
+					params,
+				);
+				expect(spending.status).toBe(200);
+				expect(await spending.json()).toMatchObject({ total: reported });
+
+				if (mode === "zero_based") {
+					const month = await callRoute(
+						grid,
+						`${url}/grid?month=2026-03`,
+						"GET",
+						params,
+					);
+					expect(month.status).toBe(200);
+					expect(await month.json()).toMatchObject({
+						summary: { totalActivity: -10000 },
+					});
+				} else {
+					// Forecast's budget Actual query has no HTTP route yet.
+					const actuals = new ForecastActualService(db).getMonthlyActuals(
+						id,
+						"2026-03",
+						"2026-03",
+					);
+					expect(actuals.months).toMatchObject([
+						{ totalExpenseActual: reported },
+					]);
+				}
+			}
+		},
+	);
 
 	it("rejects toggling isHidden on opening and adjustment transactions with 422", async () => {
 		const { patch, bulk } = await loadHandlers();

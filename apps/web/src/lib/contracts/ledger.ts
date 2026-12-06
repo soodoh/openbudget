@@ -248,6 +248,7 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 			reviewNote?: string | null;
 	  }
 	| { action: "set_review_note"; reviewNote: string | null }
+	| { action: "set_memo"; memo: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }
 	| { action: "add_tags"; tagIds: string[] }

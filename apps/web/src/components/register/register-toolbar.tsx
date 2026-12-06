@@ -6,6 +6,7 @@ import {
 	Eye,
 	EyeOff,
 	Folder,
+	Pencil,
 	Search,
 	Tag,
 	Trash2,
@@ -56,6 +57,7 @@ import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBulkTransactionAction } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
+import { EditMemosDialog } from "./edit-memos-dialog";
 import { findCategoryName } from "./register-constants";
 
 export type QuickFilterPill =
@@ -117,8 +119,10 @@ export function RegisterToolbar({
 	const [deleteSelection, setDeleteSelection] = useState<
 		TransactionDto[] | null
 	>(null);
+	const [memoSelection, setMemoSelection] = useState<string[] | null>(null);
 	const deleteLocked = useAmountEditsLocked(readOnly);
 	if (deleteLocked && deleteSelection) setDeleteSelection(null);
+	if (readOnly && memoSelection) setMemoSelection(null);
 
 	const bulkAction = useBulkTransactionAction(budgetId);
 
@@ -170,10 +174,12 @@ export function RegisterToolbar({
 		bulkAction.mutate(input, {
 			onSuccess: () => {
 				setDeleteSelection(null);
+				setMemoSelection(null);
 				onClearSelection();
 			},
 			onError: (err) => {
 				setDeleteSelection(null);
+				setMemoSelection(null);
 				setBulkError(err instanceof Error ? err.message : "Bulk action failed");
 			},
 		});
@@ -360,6 +366,17 @@ export function RegisterToolbar({
 					</span>
 
 					<div className="mx-1 h-4 w-px bg-border" />
+
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={bulkAction.isPending}
+						onClick={() => setMemoSelection(selectedIds)}
+					>
+						<Pencil className="size-3.5" />
+						Edit Memo
+					</Button>
 
 					<Button
 						type="button"
@@ -615,6 +632,17 @@ export function RegisterToolbar({
 				</div>
 			)}
 
+			{memoSelection && (
+				<EditMemosDialog
+					count={memoSelection.length}
+					readOnly={readOnly}
+					pending={bulkAction.isPending}
+					onCancel={() => setMemoSelection(null)}
+					onConfirm={(memo) =>
+						runBulk({ action: "set_memo", transactionIds: memoSelection, memo })
+					}
+				/>
+			)}
 			{!deleteLocked && deleteSelection && (
 				<DeleteTransactionsDialog
 					budgetId={budgetId}

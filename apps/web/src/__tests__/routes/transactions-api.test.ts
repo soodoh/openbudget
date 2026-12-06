@@ -1,12 +1,15 @@
+import { and, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { BudgetRole } from "@/lib/auth-middleware";
 import type {
 	TransactionDto,
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
+import { BudgetService } from "@/lib/services/budget-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -61,31 +64,27 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 
 	afterEach(() => {
 		vi.doUnmock("@/db");
-		vi.doUnmock("@/lib/auth-middleware");
+		vi.doUnmock("@/lib/auth");
 	});
 
-	async function loadHandlers(
-		initialRole: "owner" | "editor" | "viewer" = "owner",
-	) {
-		let currentRole: "owner" | "editor" | "viewer" = initialRole;
-		const requireBudgetAccess = vi.fn(
-			async (
-				_request: Request,
-				_budgetId: string,
-				minRole: "owner" | "editor" | "viewer" = "viewer",
-			) => {
-				const rank = { viewer: 0, editor: 1, owner: 2 };
-				if (rank[currentRole] < rank[minRole]) {
-					throw Response.json({ error: "Forbidden" }, { status: 403 });
-				}
-				return {
-					user: { id: userId },
-					budgetRole: currentRole,
-				};
-			},
-		);
+	function setRole(role: BudgetRole) {
+		db.update(schema.budgetMember)
+			.set({ role })
+			.where(
+				and(
+					eq(schema.budgetMember.budgetId, budgetId),
+					eq(schema.budgetMember.userId, userId),
+				),
+			)
+			.run();
+	}
+
+	async function loadHandlers(initialRole: BudgetRole = "owner") {
+		setRole(initialRole);
 		vi.doMock("@/db", () => ({ db }));
-		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
+		vi.doMock("@/lib/auth", () => ({
+			auth: { api: { getSession: async () => ({ user: { id: userId } }) } },
+		}));
 
 		const indexRoute = await import(
 			"@/routes/api/budgets/$budgetId/transactions/index"
@@ -137,13 +136,11 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			patchHandler,
 			deleteHandler,
 			bulkHandler,
-			setRole: (role: "owner" | "editor" | "viewer") => {
-				currentRole = role;
-			},
+			setRole,
 		};
 	}
 
-	async function splitTransferApi() {
+	async function splitTransferApi(role: BudgetRole = "editor") {
 		const {
 			createHandler,
 			patchHandler,
@@ -151,9 +148,11 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			getHandler,
 			deleteHandler,
 			bulkHandler,
-		} = await loadHandlers("editor");
+			setRole,
+		} = await loadHandlers(role);
 		const url = `http://localhost/api/budgets/${budgetId}/transactions`;
 		return {
+			setRole,
 			create: (body: unknown) =>
 				createHandler({
 					request: new Request(url, {
@@ -186,10 +185,15 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 					}),
 					params: { budgetId },
 				} as Parameters<typeof bulkHandler>[0]) as Promise<Response>,
-			get: async (transactionId: string): Promise<TransactionDto> => {
+			get: async (
+				transactionId: string,
+				scope = budgetId,
+			): Promise<TransactionDto> => {
 				const response = (await getHandler({
-					request: new Request(`${url}/${transactionId}`),
-					params: { budgetId, transactionId },
+					request: new Request(
+						`http://localhost/api/budgets/${scope}/transactions/${transactionId}`,
+					),
+					params: { budgetId: scope, transactionId },
 				} as Parameters<typeof getHandler>[0])) as Response;
 				expect(response.status).toBe(200);
 				return response.json();
@@ -862,6 +866,111 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		]);
 	});
 
+	it("lets Owners and Editors set and clear only selected row memos, including on a reconciled split transfer counterpart", async () => {
+		const api = await splitTransferApi("owner");
+		const { draft, tracking, categoryId, tagId } = splitTransferFixture();
+		const split = await api.create({
+			...draft,
+			memo: "Shopping",
+			tagIds: [tagId],
+		});
+		expect(split.status).toBe(201);
+		const { id: parentId } = (await split.json()) as TransactionDto;
+		const [leg] = await api.list(tracking.id);
+		expect(
+			(await api.patch(leg.id, { cleared: true, tagIds: [tagId] })).status,
+		).toBe(200);
+		new AccountService(db).reconcile(budgetId, {
+			accountId: tracking.id,
+			date: draft.date,
+			statementBalance: 6000,
+		});
+		const transfer = await api.create({
+			accountId,
+			date: draft.date,
+			amount: -800,
+			transferAccountId: tracking.id,
+			categoryId,
+			memo: "Keep on the other side",
+		});
+		expect(transfer.status).toBe(201);
+		const { id: transferId, transferTransactionId: otherId } =
+			(await transfer.json()) as TransactionDto;
+		if (!otherId) throw new Error("Expected a paired transfer");
+		const transactionIds = [parentId, leg.id, transferId];
+		const readSelection = () =>
+			Promise.all(transactionIds.map((id) => api.get(id)));
+		const selected = await readSelection();
+		expect(selected[1].reconciled).toBe(true);
+		const other = await api.get(otherId);
+		expect(other.memo).toBe("Keep on the other side");
+		for (const [role, memo] of [
+			["owner", "Shared memo"],
+			["editor", null],
+		] as const) {
+			api.setRole(role);
+			const response = await api.bulk({
+				action: "set_memo",
+				transactionIds,
+				memo,
+			});
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ ok: true, count: 3 });
+			expect(await readSelection()).toEqual(
+				selected.map((row) => ({ ...row, memo })),
+			);
+			expect(await api.get(otherId)).toEqual(other);
+		}
+		api.setRole("viewer");
+		const rejected = await api.bulk({
+			action: "set_memo",
+			transactionIds,
+			memo: "Unauthorized",
+		});
+		expect(rejected.status).toBe(403);
+		expect(await readSelection()).toEqual(
+			selected.map((row) => ({ ...row, memo: null })),
+		);
+	});
+
+	it("makes no memo writes when the selection includes a missing or out-of-Budget transaction", async () => {
+		const api = await splitTransferApi();
+		const service = new TransactionService(db);
+		const draft = { date: "2026-03-10", amount: -1000, memo: "Original memo" };
+		const local = service.create(budgetId, { ...draft, accountId });
+		const foreignBudget = new BudgetService(db).create(userId, {
+			name: "Separate Budget",
+			mode: "zero_based",
+		});
+		const foreignAccount = new AccountService(db).create(foreignBudget.id, {
+			name: "Checking",
+			type: "checking",
+		});
+		const foreign = service.create(foreignBudget.id, {
+			...draft,
+			accountId: foreignAccount.id,
+		});
+
+		for (const invalidId of ["missing-transaction", foreign.id]) {
+			const response = await api.bulk({
+				action: "set_memo",
+				transactionIds: [local.id, invalidId],
+				memo: "Do not apply",
+			});
+			expect(response.status).toBe(404);
+			expect((await api.get(local.id)).memo).toBe("Original memo");
+			expect((await api.get(foreign.id, foreignBudget.id)).memo).toBe(
+				"Original memo",
+			);
+		}
+		const omittedMemo = await api.bulk({
+			action: "set_memo",
+			transactionIds: [local.id],
+		});
+		expect(omittedMemo.status).toBe(400);
+		expect((await api.get(local.id)).memo).toBe("Original memo");
+	});
+
 	it("returns originalStatement on POST/GET, matches it in GET search, and rejects PATCH mutations with 422", async () => {
 		const { listHandler, createHandler, getHandler, patchHandler } =
 			await loadHandlers("editor");
@@ -1239,6 +1348,61 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			reviewStatus: "needs_review",
 			reviewNote: "Updated editor note",
 		});
+	});
+
+	it("rejects bulk Add and Remove Tags atomically when any selected transaction is missing", async () => {
+		const api = await splitTransferApi();
+		const { draft, tagId } = splitTransferFixture();
+		const response = await api.create({ ...draft, tagIds: [tagId] });
+		expect(response.status).toBe(201);
+		const parent = (await response.json()) as TransactionDto;
+		expect(parent.tags).toMatchObject([{ id: tagId }]);
+		const newTagId = generateId();
+		db.insert(schema.tag)
+			.values({ id: newTagId, budgetId, name: "Trip" })
+			.run();
+		const transactionIds = [parent.id, "missing-transaction"];
+
+		for (const [action, id] of [
+			["add_tags", newTagId],
+			["remove_tags", tagId],
+		]) {
+			const rejected = await api.bulk({ action, transactionIds, tagIds: [id] });
+			expect(rejected.status).toBe(404);
+			expect(await api.get(parent.id)).toEqual(parent);
+		}
+	});
+
+	it("rejects bulk review transitions without changing valid rows or clearing their review notes", async () => {
+		const api = await splitTransferApi();
+		const [opening] = await api.list(accountId);
+		expect(opening.entryKind).toBe("opening");
+		const service = new TransactionService(db);
+		const draft = { accountId, date: "2026-03-10", amount: -1000 };
+		const reviewed = service.create(budgetId, {
+			...draft,
+			reviewStatus: "reviewed",
+		});
+		const needsReview = service.create(budgetId, {
+			...draft,
+			reviewStatus: "needs_review",
+			reviewNote: "Keep this note",
+		});
+
+		const rejectedFlag = await api.bulk({
+			action: "set_review_status",
+			transactionIds: [reviewed.id, opening.id],
+			reviewStatus: "needs_review",
+		});
+		expect(rejectedFlag.status).toBe(422);
+		expect(await api.get(reviewed.id)).toEqual(reviewed);
+		const rejectedReview = await api.bulk({
+			action: "set_review_status",
+			transactionIds: [needsReview.id, "missing-transaction"],
+			reviewStatus: "reviewed",
+		});
+		expect(rejectedReview.status).toBe(404);
+		expect(await api.get(needsReview.id)).toEqual(needsReview);
 	});
 
 	it("supports transaction/split tag attachment, ANY/ALL/Exclude query filtering, and bulk add_tags/remove_tags", async () => {
