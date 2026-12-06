@@ -66,6 +66,11 @@ Vitest failure screenshots and other generated artifacts are written under
 
 - **Worked examples:** For each case that includes a preview and an apply step,
   assert both the preview and the observable result after applying.
+- **Stale previews:** For Register mutations that preview linked or reconciled
+  rows, test what happens when an affected row changes before apply. If the
+  change invalidates the preview or confirmation, assert through the public API
+  that the entire batch is rejected and all selected rows and their counterparts
+  remain unchanged.
 - **Shared selections:** When a mutation refreshes the Register, use the real
   mutation hook with stubbed API responses. Assert which rows appear after the
   refresh and what happens to the selection, including when a selected row is
