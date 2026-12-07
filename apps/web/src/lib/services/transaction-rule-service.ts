@@ -50,6 +50,11 @@ import {
 import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
+import {
+	listRuleReferences,
+	type RuleReferenceKind,
+	type RuleReferenceSite,
+} from "@/lib/transaction-rule-references";
 
 type RuleRow = typeof transactionRule.$inferSelect;
 
@@ -122,38 +127,24 @@ function requireRuleReferences(
 	conditions: RuleCondition[],
 	actions: RuleActions,
 ) {
-	const payeeIds: string[] = [];
-	const categoryIds: string[] = [];
-	const tagIds = [...actions.addTagIds, ...actions.removeTagIds];
-	const accountIds: string[] = [];
-	for (const condition of conditions) {
-		if ("payeeIds" in condition) payeeIds.push(...condition.payeeIds);
-		if ("categoryIds" in condition) categoryIds.push(...condition.categoryIds);
-		if ("tagIds" in condition) tagIds.push(...condition.tagIds);
-		if ("accountIds" in condition) accountIds.push(...condition.accountIds);
-	}
-	if (actions.setPayeeId) payeeIds.push(actions.setPayeeId);
-	if (actions.classification.type === "setCategory") {
-		categoryIds.push(actions.classification.categoryId);
-	}
-	if (actions.classification.type === "autoSplit") {
-		for (const line of actions.classification.lines) {
-			categoryIds.push(line.categoryId);
-			if (line.payeeId) payeeIds.push(line.payeeId);
-			tagIds.push(...line.tagIds);
-		}
-	}
-	requirePayees(db, budgetId, payeeIds);
-	requireCategories(db, budgetId, categoryIds);
-	requireTags(db, budgetId, tagIds);
-	if (actions.classification.type === "convertToTransfer") {
-		requireOpenAccounts(db, budgetId, [actions.classification.targetAccountId]);
-	}
-	for (const accountId of new Set(accountIds)) {
+	const references = listRuleReferences({ conditions, actions });
+	const ids = (kind: RuleReferenceKind, site?: RuleReferenceSite) => [
+		...new Set(
+			references
+				.filter((ref) => ref.kind === kind && (!site || ref.site === site))
+				.map((ref) => ref.id),
+		),
+	];
+	requirePayees(db, budgetId, ids("payee"));
+	requireCategories(db, budgetId, ids("category"));
+	requireTags(db, budgetId, ids("tag"));
+	// A transfer target must be open; an Account criterion may name a closed one.
+	requireOpenAccounts(db, budgetId, ids("account", "action"));
+	for (const accountId of ids("account", "condition")) {
 		requireAccount(db, budgetId, accountId);
 	}
-	if (actions.setReviewStatus?.status === "needs_review") {
-		requireReviewer(db, budgetId, actions.setReviewStatus.reviewerId);
+	for (const reviewerId of ids("reviewer")) {
+		requireReviewer(db, budgetId, reviewerId);
 	}
 }
 

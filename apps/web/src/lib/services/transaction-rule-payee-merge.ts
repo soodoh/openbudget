@@ -12,6 +12,7 @@ import type {
 	PayeeMergeHooks,
 } from "@/lib/services/payee-merge";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
+import { mapRuleReferences } from "@/lib/transaction-rule-references";
 
 interface MergedPayees {
 	sourceIds: ReadonlySet<string>;
@@ -20,47 +21,21 @@ interface MergedPayees {
 	survivorId: string;
 }
 
-function repointIds(ids: string[], merged: MergedPayees) {
-	if (!ids.some((id) => merged.sourceIds.has(id))) return ids;
-	return [
-		...new Set(
-			ids.map((id) => (merged.sourceIds.has(id) ? merged.survivorId : id)),
-		),
-	];
-}
-
-function repointConditions(
-	conditions: RuleCondition[],
+/** Repoints the rule's Payee IDs, and a Set Payee naming a source, to the survivor. */
+function repointRule(
+	rule: { conditions: RuleCondition[]; actions: RuleActions },
 	merged: MergedPayees,
-): RuleCondition[] {
-	return conditions.map((condition) =>
-		"payeeIds" in condition
-			? { ...condition, payeeIds: repointIds(condition.payeeIds, merged) }
-			: condition,
+) {
+	const next = mapRuleReferences(rule, ({ kind, id }) =>
+		kind === "payee" && merged.sourceIds.has(id) ? merged.survivorId : id,
 	);
-}
-
-function repointActions(actions: RuleActions, merged: MergedPayees) {
-	const next: RuleActions = { ...actions };
-	if (next.setPayeeId && merged.sourceIds.has(next.setPayeeId)) {
-		next.setPayeeId = merged.survivorId;
-	}
+	const { actions } = next;
 	if (
-		next.setPayeeName !== undefined &&
-		merged.sourceNames.has(foldPayeeName(next.setPayeeName))
+		actions.setPayeeName !== undefined &&
+		merged.sourceNames.has(foldPayeeName(actions.setPayeeName))
 	) {
-		delete next.setPayeeName;
-		next.setPayeeId = merged.survivorId;
-	}
-	if (next.classification.type === "autoSplit") {
-		next.classification = {
-			...next.classification,
-			lines: next.classification.lines.map((line) =>
-				line.payeeId && merged.sourceIds.has(line.payeeId)
-					? { ...line, payeeId: merged.survivorId }
-					: line,
-			),
-		};
+		delete actions.setPayeeName;
+		actions.setPayeeId = merged.survivorId;
 	}
 	return next;
 }
@@ -84,8 +59,7 @@ function repointRules({
 		.where(eq(transactionRule.budgetId, budgetId))
 		.all();
 	for (const rule of rows) {
-		const conditions = repointConditions(rule.conditions, merged);
-		const actions = repointActions(rule.actions, merged);
+		const { conditions, actions } = repointRule(rule, merged);
 		if (
 			JSON.stringify({ conditions, actions }) ===
 			JSON.stringify({ conditions: rule.conditions, actions: rule.actions })

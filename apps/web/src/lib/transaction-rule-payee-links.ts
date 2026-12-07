@@ -1,5 +1,6 @@
 import { foldPayeeName } from "@/lib/contracts/common";
 import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
+import { listRuleReferences } from "@/lib/transaction-rule-references";
 
 export type PayeeRuleLinkKind = "sets" | "matches";
 
@@ -24,20 +25,19 @@ export function payeeRuleLinks(
 ): PayeeRuleLink[] {
 	const name = foldPayeeName(payee.name);
 	return rules.flatMap((rule) => {
-		const { actions } = rule;
-		const sets =
-			actions.setPayeeId === payee.id ||
-			(actions.setPayeeName !== undefined &&
-				foldPayeeName(actions.setPayeeName) === name) ||
-			(actions.classification.type === "autoSplit" &&
-				actions.classification.lines.some((line) => line.payeeId === payee.id));
-		const matches = rule.conditions.some(
-			(condition) =>
-				"payeeIds" in condition && condition.payeeIds.includes(payee.id),
+		const sites = new Set(
+			listRuleReferences(rule)
+				.filter((ref) => ref.kind === "payee" && ref.id === payee.id)
+				.map((ref) => ref.site),
 		);
+		const sets =
+			sites.has("action") ||
+			sites.has("splitLine") ||
+			(rule.actions.setPayeeName !== undefined &&
+				foldPayeeName(rule.actions.setPayeeName) === name);
 		const kinds: PayeeRuleLinkKind[] = [];
 		if (sets) kinds.push("sets");
-		if (matches) kinds.push("matches");
+		if (sites.has("condition")) kinds.push("matches");
 		return kinds.length ? [{ rule, kinds }] : [];
 	});
 }

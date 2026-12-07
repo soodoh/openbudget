@@ -10,10 +10,15 @@ import {
 } from "@/db/schema";
 import type {
 	RuleActions,
-	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
+import {
+	mapRuleReferences,
+	type RuleReference,
+	type RuleReferenceKind,
+	ruleReferenceIds,
+} from "@/lib/transaction-rule-references";
 import type { DbExecutor } from "./payee-service";
 
 /** The old→new id maps a Fresh Start built while cloning the Budget. */
@@ -28,145 +33,52 @@ export interface TransactionRuleCloneContext {
 	tagIds: ReadonlyMap<string, string>;
 }
 
-type ReferenceKind = "Account" | "Category" | "Payee" | "Tag" | "Reviewer";
+/** How a lost reference is named in the rule's warning. */
+const LOST_REFERENCE_LABELS: Record<RuleReferenceKind, string> = {
+	account: "Account",
+	category: "Category",
+	payee: "Payee",
+	tag: "Tag",
+	reviewer: "Reviewer",
+	memberAttribution: "Member Attribution",
+};
 
-/** Rewrites one rule's references, recording the ones the new Budget lacks. */
-class RuleRemapper {
-	readonly lost = new Set<string>();
-
-	constructor(
-		private readonly context: TransactionRuleCloneContext,
-		private readonly names: ReadonlyMap<string, string>,
-	) {}
-
-	private map(kind: ReferenceKind, id: string): string | undefined {
-		const mapped = this.lookup(kind, id);
-		if (mapped === undefined) {
-			this.lost.add(`${kind} "${this.names.get(id) ?? id}"`);
-		}
-		return mapped;
+/** The new Budget's ID for a source reference, or undefined when it was not carried over. */
+function carriedOverId(
+	context: TransactionRuleCloneContext,
+	{ kind, id }: RuleReference,
+): string | undefined {
+	switch (kind) {
+		case "account":
+			return context.accountIds.get(id);
+		case "category":
+			return context.categoryIds.get(id);
+		case "payee":
+			return context.payeeIds.get(id);
+		case "tag":
+			return context.tagIds.get(id);
+		case "reviewer":
+		case "memberAttribution":
+			return id === context.ownerId ? id : undefined;
 	}
+}
 
-	private lookup(kind: ReferenceKind, id: string): string | undefined {
-		switch (kind) {
-			case "Account":
-				return this.context.accountIds.get(id);
-			case "Category":
-				return this.context.categoryIds.get(id);
-			case "Payee":
-				return this.context.payeeIds.get(id);
-			case "Tag":
-				return this.context.tagIds.get(id);
-			case "Reviewer":
-				return id === this.context.ownerId ? id : undefined;
-		}
-	}
-
-	private mapAll(kind: ReferenceKind, ids: readonly string[]): string[] {
-		return ids.flatMap((id) => {
-			const mapped = this.map(kind, id);
-			return mapped === undefined ? [] : [mapped];
-		});
-	}
-
-	/** A condition whose every id was lost is dropped; the rule is disabled anyway. */
-	conditions(conditions: readonly RuleCondition[]): RuleCondition[] {
-		return conditions.flatMap((condition): RuleCondition[] => {
-			if (condition.field === "payee" && "payeeIds" in condition) {
-				const payeeIds = this.mapAll("Payee", condition.payeeIds);
-				return payeeIds.length > 0 ? [{ ...condition, payeeIds }] : [];
-			}
-			if (condition.field === "account") {
-				const accountIds = this.mapAll("Account", condition.accountIds);
-				return accountIds.length > 0 ? [{ ...condition, accountIds }] : [];
-			}
-			if (condition.field === "category" && "categoryIds" in condition) {
-				const categoryIds = this.mapAll("Category", condition.categoryIds);
-				return categoryIds.length > 0 ? [{ ...condition, categoryIds }] : [];
-			}
-			if (condition.field === "tags") {
-				const tagIds = this.mapAll("Tag", condition.tagIds);
-				return tagIds.length > 0 ? [{ ...condition, tagIds }] : [];
-			}
-			if (condition.field === "memberAttribution") {
-				const userIds = this.mapAll("Reviewer", condition.userIds);
-				return userIds.length > 0 ? [{ ...condition, userIds }] : [];
-			}
-			return [condition];
-		});
-	}
-
-	actions(actions: RuleActions): RuleActions {
-		const next: RuleActions = {
-			...actions,
-			classification: this.classification(actions.classification),
-			addTagIds: this.mapAll("Tag", actions.addTagIds),
-			removeTagIds: this.mapAll("Tag", actions.removeTagIds),
-		};
-		if (actions.setPayeeId !== undefined) {
-			const setPayeeId = this.map("Payee", actions.setPayeeId);
-			if (setPayeeId === undefined) delete next.setPayeeId;
-			else next.setPayeeId = setPayeeId;
-		}
-		const review = actions.setReviewStatus;
-		if (review?.status === "needs_review" && review.reviewerId !== null) {
-			next.setReviewStatus = {
-				status: "needs_review",
-				reviewerId: this.map("Reviewer", review.reviewerId) ?? null,
-			};
-		}
-		const attribution = actions.setMemberAttribution;
-		if (attribution && attribution.userId !== null) {
-			next.setMemberAttribution = {
-				userId: this.map("Reviewer", attribution.userId) ?? null,
-			};
-		}
-		return next;
-	}
-
-	/**
-	 * A lost Set Category or transfer target falls back to "unchanged" so the
-	 * stored rule stays valid. A lost Auto-Split line Category keeps its old id:
-	 * dropping the line would break the split's totals, and the rule cannot be
-	 * re-enabled until a Category is picked.
-	 */
-	private classification(
-		classification: RuleClassification,
-	): RuleClassification {
-		switch (classification.type) {
-			case "unchanged":
-				return classification;
-			case "setCategory": {
-				const categoryId = this.map("Category", classification.categoryId);
-				return categoryId === undefined
-					? { type: "unchanged" }
-					: { type: "setCategory", categoryId };
-			}
-			case "convertToTransfer": {
-				const targetAccountId = this.map(
-					"Account",
-					classification.targetAccountId,
-				);
-				return targetAccountId === undefined
-					? { type: "unchanged" }
-					: { type: "convertToTransfer", targetAccountId };
-			}
-			case "autoSplit":
-				return {
-					...classification,
-					lines: classification.lines.map((line) => ({
-						...line,
-						categoryId:
-							this.map("Category", line.categoryId) ?? line.categoryId,
-						payeeId:
-							line.payeeId === null
-								? null
-								: (this.map("Payee", line.payeeId) ?? null),
-						tagIds: this.mapAll("Tag", line.tagIds),
-					})),
-				};
-		}
-	}
+/** Rewrites one rule's references for the new Budget, naming the ones it lacks. */
+function remapRule(
+	rule: { conditions: RuleCondition[]; actions: RuleActions },
+	context: TransactionRuleCloneContext,
+	names: ReadonlyMap<string, string>,
+) {
+	const lost = new Set<string>();
+	const remapped = mapRuleReferences(rule, (reference) => {
+		const mapped = carriedOverId(context, reference);
+		if (mapped !== undefined) return mapped;
+		lost.add(
+			`${LOST_REFERENCE_LABELS[reference.kind]} "${names.get(reference.id) ?? reference.id}"`,
+		);
+		return null;
+	});
+	return { ...remapped, lost };
 }
 
 /** Display names for every id the source Budget's rules could reference. */
@@ -200,26 +112,6 @@ function loadReferenceNames(
 	return new Map(rows.map((row) => [row.id, row.name]));
 }
 
-function referencedUserIds(
-	rules: ReadonlyArray<{ conditions: RuleCondition[]; actions: RuleActions }>,
-): string[] {
-	const ids = new Set<string>();
-	for (const { conditions, actions } of rules) {
-		for (const condition of conditions) {
-			if (condition.field === "memberAttribution") {
-				for (const id of condition.userIds) ids.add(id);
-			}
-		}
-		if (actions.setReviewStatus?.status === "needs_review") {
-			const { reviewerId } = actions.setReviewStatus;
-			if (reviewerId !== null) ids.add(reviewerId);
-		}
-		const attributed = actions.setMemberAttribution?.userId;
-		if (attributed) ids.add(attributed);
-	}
-	return [...ids];
-}
-
 /**
  * Copies the source Budget's Transaction Rules into a Fresh Start, keeping
  * their order, enabled and stop flags. A rule that referenced something the
@@ -237,7 +129,14 @@ export function cloneTransactionRules(
 		.all();
 	if (rules.length === 0) return;
 	const names = loadReferenceNames(db, context.sourceBudgetId);
-	const userIds = referencedUserIds(rules);
+	const userIds = [
+		...new Set(
+			rules.flatMap((rule) => [
+				...ruleReferenceIds(rule, "reviewer"),
+				...ruleReferenceIds(rule, "memberAttribution"),
+			]),
+		),
+	];
 	if (userIds.length > 0) {
 		for (const row of db
 			.select({ id: user.id, name: user.name })
@@ -248,10 +147,8 @@ export function cloneTransactionRules(
 		}
 	}
 	for (const [priority, rule] of rules.entries()) {
-		const remapper = new RuleRemapper(context, names);
-		const conditions = remapper.conditions(rule.conditions);
-		const actions = remapper.actions(rule.actions);
-		const broken = remapper.lost.size > 0;
+		const { conditions, actions, lost } = remapRule(rule, context, names);
+		const broken = lost.size > 0;
 		db.insert(transactionRule)
 			.values({
 				id: generateId(),
@@ -264,7 +161,7 @@ export function cloneTransactionRules(
 				actions,
 				hasWarning: broken || rule.hasWarning,
 				warningMessage: broken
-					? `Not carried over by Fresh Start: ${[...remapper.lost].join(", ")}.`
+					? `Not carried over by Fresh Start: ${[...lost].join(", ")}.`
 					: rule.warningMessage,
 			})
 			.run();

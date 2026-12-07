@@ -1,0 +1,212 @@
+import type {
+	RuleActions,
+	RuleClassification,
+	RuleCondition,
+} from "@/lib/contracts/transaction-rules";
+
+/** The kinds of record a Transaction Rule can name by ID. */
+export type RuleReferenceKind =
+	| "payee"
+	| "category"
+	| "account"
+	| "tag"
+	| "reviewer"
+	| "memberAttribution";
+
+/**
+ * Where a reference sits: an IF criterion's list, a THEN action, or a line of
+ * an Auto-Split action.
+ */
+export type RuleReferenceSite = "condition" | "action" | "splitLine";
+
+export interface RuleReference {
+	kind: RuleReferenceKind;
+	id: string;
+	site: RuleReferenceSite;
+}
+
+interface RuleReferenceSource {
+	conditions: readonly RuleCondition[];
+	actions: RuleActions;
+}
+
+/**
+ * Rewrites one reference: the ID to use instead, or null to drop it. A
+ * dropped reference leaves the rule doing less: a list loses the ID (and a
+ * criterion whose list empties is removed), Set Payee is removed, Set
+ * Category and Convert to Transfer become Unchanged, and a Reviewer or Member
+ * Attribution becomes Anyone. An Auto-Split line's Category cannot be dropped,
+ * so it keeps its ID.
+ */
+export type RuleReferenceMapper = (reference: RuleReference) => string | null;
+
+/** An IF criterion's ID list and the kind of record it names. */
+function conditionList(
+	condition: RuleCondition,
+): { kind: RuleReferenceKind; ids: string[] } | null {
+	if ("payeeIds" in condition)
+		return { kind: "payee", ids: condition.payeeIds };
+	if ("accountIds" in condition) {
+		return { kind: "account", ids: condition.accountIds };
+	}
+	if ("categoryIds" in condition) {
+		return { kind: "category", ids: condition.categoryIds };
+	}
+	if ("tagIds" in condition) return { kind: "tag", ids: condition.tagIds };
+	if ("userIds" in condition) {
+		return { kind: "memberAttribution", ids: condition.userIds };
+	}
+	return null;
+}
+
+/** The criterion with its ID list replaced. */
+function withConditionIds(
+	condition: RuleCondition,
+	ids: string[],
+): RuleCondition {
+	if ("payeeIds" in condition) return { ...condition, payeeIds: ids };
+	if ("accountIds" in condition) return { ...condition, accountIds: ids };
+	if ("categoryIds" in condition) return { ...condition, categoryIds: ids };
+	if ("tagIds" in condition) return { ...condition, tagIds: ids };
+	if ("userIds" in condition) return { ...condition, userIds: ids };
+	return condition;
+}
+
+/** Every ID the rule names, in rule order; repeats are kept. */
+export function listRuleReferences(rule: RuleReferenceSource): RuleReference[] {
+	const references: RuleReference[] = [];
+	mapRuleReferences(rule, (reference) => {
+		references.push(reference);
+		return reference.id;
+	});
+	return references;
+}
+
+/** The rule's conditions and actions with every reference passed through `map`. */
+export function mapRuleReferences(
+	rule: RuleReferenceSource,
+	map: RuleReferenceMapper,
+): { conditions: RuleCondition[]; actions: RuleActions } {
+	const mapList = (
+		kind: RuleReferenceKind,
+		site: RuleReferenceSite,
+		ids: readonly string[],
+	) => [
+		...new Set(
+			ids.flatMap((id) => {
+				const mapped = map({ kind, id, site });
+				return mapped === null ? [] : [mapped];
+			}),
+		),
+	];
+
+	const conditions = rule.conditions.flatMap((condition): RuleCondition[] => {
+		const list = conditionList(condition);
+		if (!list) return [condition];
+		const ids = mapList(list.kind, "condition", list.ids);
+		return ids.length > 0 ? [withConditionIds(condition, ids)] : [];
+	});
+
+	const { actions } = rule;
+	const next: RuleActions = {
+		...actions,
+		classification: mapClassification(actions.classification, map, mapList),
+		addTagIds: mapList("tag", "action", actions.addTagIds),
+		removeTagIds: mapList("tag", "action", actions.removeTagIds),
+	};
+	if (actions.setPayeeId !== undefined) {
+		const setPayeeId = map({
+			kind: "payee",
+			id: actions.setPayeeId,
+			site: "action",
+		});
+		if (setPayeeId === null) delete next.setPayeeId;
+		else next.setPayeeId = setPayeeId;
+	}
+	const review = actions.setReviewStatus;
+	if (review?.status === "needs_review" && review.reviewerId !== null) {
+		next.setReviewStatus = {
+			status: "needs_review",
+			reviewerId: map({
+				kind: "reviewer",
+				id: review.reviewerId,
+				site: "action",
+			}),
+		};
+	}
+	const attributedId = actions.setMemberAttribution?.userId;
+	if (attributedId) {
+		next.setMemberAttribution = {
+			userId: map({
+				kind: "memberAttribution",
+				id: attributedId,
+				site: "action",
+			}),
+		};
+	}
+	return { conditions, actions: next };
+}
+
+function mapClassification(
+	classification: RuleClassification,
+	map: RuleReferenceMapper,
+	mapList: (
+		kind: RuleReferenceKind,
+		site: RuleReferenceSite,
+		ids: readonly string[],
+	) => string[],
+): RuleClassification {
+	switch (classification.type) {
+		case "unchanged":
+			return classification;
+		case "setCategory": {
+			const categoryId = map({
+				kind: "category",
+				id: classification.categoryId,
+				site: "action",
+			});
+			return categoryId === null
+				? { type: "unchanged" }
+				: { type: "setCategory", categoryId };
+		}
+		case "convertToTransfer": {
+			const targetAccountId = map({
+				kind: "account",
+				id: classification.targetAccountId,
+				site: "action",
+			});
+			return targetAccountId === null
+				? { type: "unchanged" }
+				: { type: "convertToTransfer", targetAccountId };
+		}
+		case "autoSplit":
+			return {
+				...classification,
+				lines: classification.lines.map((line) => ({
+					...line,
+					categoryId:
+						map({ kind: "category", id: line.categoryId, site: "splitLine" }) ??
+						line.categoryId,
+					payeeId:
+						line.payeeId === null
+							? null
+							: map({ kind: "payee", id: line.payeeId, site: "splitLine" }),
+					tagIds: mapList("tag", "splitLine", line.tagIds),
+				})),
+			};
+	}
+}
+
+/** The distinct IDs of one kind the rule names. */
+export function ruleReferenceIds(
+	rule: RuleReferenceSource,
+	kind: RuleReferenceKind,
+): string[] {
+	return [
+		...new Set(
+			listRuleReferences(rule)
+				.filter((reference) => reference.kind === kind)
+				.map((reference) => reference.id),
+		),
+	];
+}
