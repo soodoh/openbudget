@@ -57,6 +57,7 @@ function costco(overrides: Partial<PayeeListItem> = {}): PayeeListItem {
 		name: "Costco",
 		autoCategoryId: "cat-groceries",
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
 		isSystem: false,
 		references: {
 			transactions: 3,

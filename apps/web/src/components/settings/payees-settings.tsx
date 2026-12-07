@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Search } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type BudgetRole, foldPayeeName } from "@/lib/contracts/common";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
@@ -23,6 +24,7 @@ export function PayeesSettings({
 	const readOnly = role !== "owner" && role !== "editor";
 	const catalog = usePayeeCatalog(budgetId);
 	const [search, setSearch] = useState("");
+	const [hiddenOnly, setHiddenOnly] = useState(false);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	// Payees checked for bulk actions; distinct from the Inspector's selection.
 	const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(
@@ -31,9 +33,10 @@ export function PayeesSettings({
 
 	const payees = catalog.data ?? [];
 	const term = foldPayeeName(search);
-	const visible = term
-		? payees.filter(({ name }) => foldPayeeName(name).includes(term))
-		: payees;
+	const visible = payees.filter(
+		({ name, isHidden }) =>
+			(!hiddenOnly || isHidden) && foldPayeeName(name).includes(term),
+	);
 	const selected = payees.find(({ id }) => id === selectedId);
 	const checked = payees.filter(({ id }) => checkedIds.has(id));
 	function setChecked(payeeId: string, isChecked: boolean) {
@@ -66,19 +69,30 @@ export function PayeesSettings({
 
 			<div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_22rem]">
 				<div className="space-y-3">
-					<div className="relative">
-						<Search
-							aria-hidden="true"
-							className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-						/>
-						<Input
-							type="search"
-							aria-label="Search payees"
-							placeholder="Search payees"
-							value={search}
-							onChange={(event) => setSearch(event.target.value)}
-							className="pl-8"
-						/>
+					<div className="flex items-center gap-2">
+						<div className="relative flex-1">
+							<Search
+								aria-hidden="true"
+								className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+							/>
+							<Input
+								type="search"
+								aria-label="Search payees"
+								placeholder="Search payees"
+								value={search}
+								onChange={(event) => setSearch(event.target.value)}
+								className="pl-8"
+							/>
+						</div>
+						<Button
+							type="button"
+							size="sm"
+							variant={hiddenOnly ? "default" : "outline"}
+							aria-pressed={hiddenOnly}
+							onClick={() => setHiddenOnly((value) => !value)}
+						>
+							Hidden
+						</Button>
 					</div>
 					{!readOnly && payees.length > 0 && (
 						<PayeeSelectionToolbar
@@ -109,7 +123,11 @@ export function PayeesSettings({
 						</p>
 					) : visible.length === 0 ? (
 						<p className="text-sm text-muted-foreground">
-							No payees match your search.
+							{!hiddenOnly
+								? "No payees match your search."
+								: term
+									? "No hidden payees match your search."
+									: "No hidden payees."}
 						</p>
 					) : (
 						<ul aria-label="Payees" className="divide-y rounded-lg border">
@@ -185,6 +203,7 @@ function PayeeRow({
 				{payee.name}
 			</button>
 			{payee.isSystem && <Badge variant="secondary">System</Badge>}
+			{payee.isHidden && <Badge variant="outline">Hidden</Badge>}
 			<span className="shrink-0 text-sm text-muted-foreground">
 				{payee.references.total === 0 ? (
 					uses

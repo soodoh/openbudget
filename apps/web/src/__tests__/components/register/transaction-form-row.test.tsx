@@ -22,6 +22,7 @@ const mockPayees: PayeeSummary[] = [
 		name: "Trader Joe's",
 		autoCategoryId: "cat-groceries",
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
 	},
 	{
 		id: "payee-coffee",
@@ -29,6 +30,15 @@ const mockPayees: PayeeSummary[] = [
 		name: "Blue Bottle",
 		autoCategoryId: "cat-dining",
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
+	},
+	{
+		id: "payee-hidden",
+		budgetId: "budget-1",
+		name: "Corner Cafe",
+		autoCategoryId: null,
+		autoCategoryMode: "auto_learn",
+		isHidden: true,
 	},
 	{
 		id: "payee-costco",
@@ -36,6 +46,7 @@ const mockPayees: PayeeSummary[] = [
 		name: "Costco",
 		autoCategoryId: "cat-groceries",
 		autoCategoryMode: "off",
+		isHidden: false,
 	},
 ];
 
@@ -698,5 +709,57 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 			}),
 			expect.any(Object),
 		);
+	});
+});
+
+describe("TransactionFormRow hidden payees", () => {
+	function renderCreateForm() {
+		return render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+	}
+
+	it("leaves hidden payees out of the suggestions", async () => {
+		await renderCreateForm();
+
+		const payeeInput = page.getByLabelText("Payee");
+		await payeeInput.fill("e");
+		const suggestions = page.getByRole("listbox", {
+			name: "Payee suggestions",
+		});
+		await expect
+			.element(suggestions.getByRole("option", { name: /Blue Bottle/ }))
+			.toBeVisible();
+		await expect
+			.element(suggestions.getByRole("option", { name: /Corner Cafe/ }))
+			.not.toBeInTheDocument();
+
+		await payeeInput.fill("Corner");
+		await expect
+			.element(page.getByRole("option", { name: /Corner Cafe/ }))
+			.not.toBeInTheDocument();
+	});
+
+	it("reuses a hidden payee when its exact name is typed in any case", async () => {
+		await renderCreateForm();
+
+		await page.getByLabelText("Payee").fill("corner CAFE");
+		await page.getByLabelText("Outflow (USD)").fill("4.50");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledTimes(1);
+		expect(createMutate.mock.calls[0][0]).toMatchObject({
+			payeeId: "payee-hidden",
+			amount: -450,
+		});
+		expect(createMutate.mock.calls[0][0].payeeName).toBeUndefined();
 	});
 });

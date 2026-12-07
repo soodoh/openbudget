@@ -153,6 +153,7 @@ const summary = {
 	name: payee.name,
 	autoCategoryId: payee.autoCategoryId,
 	autoCategoryMode: payee.autoCategoryMode,
+	isHidden: payee.isHidden,
 };
 const payeeInput = z.object({
 	name: z.string().trim().min(1),
@@ -160,6 +161,7 @@ const payeeInput = z.object({
 });
 const payeeUpdateInput = payeeInput.partial().extend({
 	autoCategoryMode: z.enum(PAYEE_AUTO_CATEGORY_MODES).optional(),
+	isHidden: z.boolean().optional(),
 });
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;

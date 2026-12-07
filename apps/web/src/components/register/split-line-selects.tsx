@@ -124,11 +124,13 @@ function SplitPayeeSelect({
 			</SelectTrigger>
 			<SelectContent>
 				<SelectItem value={NONE}>No Payee</SelectItem>
-				{payees.map((payee) => (
-					<SelectItem key={payee.id} value={payee.id}>
-						{payee.name}
-					</SelectItem>
-				))}
+				{payees
+					.filter((payee) => !payee.isHidden || payee.id === value)
+					.map((payee) => (
+						<SelectItem key={payee.id} value={payee.id}>
+							{payee.name}
+						</SelectItem>
+					))}
 			</SelectContent>
 		</Select>
 	);
