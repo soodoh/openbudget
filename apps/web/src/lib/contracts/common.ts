@@ -729,12 +729,34 @@ export const RULE_TRACE_STATUSES = [
 export type RuleTraceStatus = (typeof RULE_TRACE_STATUSES)[number];
 export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
 	matched: "Matched",
-	stopped_chain: "Stopped chain",
+	stopped_chain: "STOPPED CHAIN",
 	already_split_guarded: "Already-split guarded",
-	halted: "Halted by an earlier rule",
+	/** Transaction X-Ray appends the halting rule, e.g. `Halted by #2 Amazon`. */
+	halted: "Halted by",
 	condition_not_met: "Condition not met",
 	disabled: "Disabled",
 	protected_system: "Protected system entry",
+};
+
+/** Why the terminal Payee Auto-Category fallback left a row alone. */
+export const RULE_FALLBACK_SKIP_REASONS = [
+	"protected_system",
+	"rule_classified",
+	"already_classified",
+	"no_payee",
+	"no_auto_category",
+] as const;
+export type RuleFallbackSkipReason =
+	(typeof RULE_FALLBACK_SKIP_REASONS)[number];
+export const RULE_FALLBACK_SKIP_REASON_LABELS: Record<
+	RuleFallbackSkipReason,
+	string
+> = {
+	protected_system: "Protected system entry",
+	rule_classified: "A rule already set the Category, Split, or Transfer",
+	already_classified: "The row already has a Category, Split, or Transfer",
+	no_payee: "The row has no saved Payee",
+	no_auto_category: "The Payee has no Auto-Category",
 };
 
 export const RULE_OPERATOR_LABELS: Record<
