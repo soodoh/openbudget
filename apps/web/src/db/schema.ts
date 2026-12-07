@@ -19,6 +19,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	FORECAST_ROLLOVER_ADJUSTMENT_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -348,6 +349,54 @@ export const forecastPlanEntry = sqliteTable(
 		),
 		index("forecast_plan_entry_category_idx").on(table.categoryId),
 		index("forecast_plan_entry_category_group_idx").on(table.categoryGroupId),
+	],
+);
+
+/**
+ * Forecast Mode **Rollover** adjustments: Move Rollover legs and Reset
+ * Rollover balances. They change a target's Remaining and later carries only,
+ * never Actual, Left to Budget, or the ledger. A `move` row holds the signed
+ * change to the target's Remaining (a Move writes one row per target with
+ * opposite signs, and Moves accumulate); a `reset` row holds the signed prior
+ * Rollover from `month`, at most one per target and month. `target_key` is
+ * `forecastPlanTargetKey(target)`; the nullable FK columns only cascade
+ * deletes from the owning Category or Category Group.
+ */
+export const forecastRolloverAdjustment = sqliteTable(
+	"forecast_rollover_adjustment",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		targetKind: text("target_kind", {
+			enum: FORECAST_PLAN_TARGET_KINDS,
+		}).notNull(),
+		targetKey: text("target_key").notNull(),
+		categoryId: text("category_id").references(() => category.id, {
+			onDelete: "cascade",
+		}),
+		categoryGroupId: text("category_group_id").references(
+			() => categoryGroup.id,
+			{ onDelete: "cascade" },
+		),
+		kind: text("kind", { enum: FORECAST_ROLLOVER_ADJUSTMENT_KINDS }).notNull(),
+		month: text("month").notNull(),
+		/** Signed minor units: the Move leg's change, or the Reset balance. */
+		amount: integer("amount").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("forecast_rollover_adjustment_budget_idx").on(table.budgetId),
+		uniqueIndex("forecast_rollover_adjustment_reset_unique")
+			.on(table.budgetId, table.targetKey, table.month)
+			.where(sql`${table.kind} = 'reset'`),
+		index("forecast_rollover_adjustment_category_idx").on(table.categoryId),
+		index("forecast_rollover_adjustment_category_group_idx").on(
+			table.categoryGroupId,
+		),
 	],
 );
 

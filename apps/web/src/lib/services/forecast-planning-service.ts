@@ -13,9 +13,12 @@ import {
 	type ForecastPlannedResult,
 	type ForecastQuickFillInput,
 	type ForecastQuickFillResult,
+	type ForecastYearlyCalendar,
 	forecastPlanTargetKey,
 	type SetForecastPlannedInput,
 } from "@/lib/contracts/forecast";
+import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import { buildForecastCalendar } from "@/lib/planning/forecast-calendar";
 import {
 	buildForecastRows,
 	computeForecastMonths,
@@ -40,7 +43,10 @@ import {
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
-import { loadRolloverSettings } from "./forecast-rollover-settings";
+import {
+	loadRolloverAdjustments,
+	loadRolloverSettings,
+} from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import {
@@ -85,7 +91,8 @@ export function loadForecastStructure(
 /**
  * Contiguous months of the Forecast in `layout`, from `firstMonth` through
  * `lastMonth`, without guards. Loads Actual back to the earliest Rollover
- * start that the range depends on. Callers own the Forecast planning guard.
+ * start that the range depends on, and applies every Move and Reset Rollover.
+ * Callers own the Forecast planning guard.
  */
 export function computeForecastMonthRange(
 	db: DbExecutor,
@@ -106,7 +113,10 @@ export function computeForecastMonthRange(
 			rolloverSeriesStart(rolloverSettings.values(), firstMonth),
 			lastMonth,
 		),
-		rollover: { settings: rolloverSettings },
+		rollover: {
+			settings: rolloverSettings,
+			adjustments: loadRolloverAdjustments(db, budgetId),
+		},
 	});
 }
 
@@ -139,6 +149,42 @@ export class ForecastPlanningService {
 			read: true,
 		});
 		return computeForecastMonth(this.db, budgetId, forecastLayout, month);
+	}
+
+	/**
+	 * The Yearly Budget Calendar for `year` in the active Forecast Layout:
+	 * January through December computed in one pass of the month query's
+	 * range calculation, so every month equals the month query. `now` pins the
+	 * current month (budget timezone) for `annualProjectedActual`.
+	 */
+	getYearlyCalendar(
+		budgetId: string,
+		year: number,
+		now = new Date(),
+	): ForecastYearlyCalendar {
+		const { forecastLayout, timezone } = requireForecastPlanning(
+			this.db,
+			budgetId,
+			{ read: true },
+		);
+		const yyyy = String(year).padStart(4, "0");
+		const structure = loadForecastStructure(this.db, budgetId);
+		return buildForecastCalendar({
+			year,
+			currentMonth: currentBudgetMonth(timezone, now),
+			summaries: computeForecastMonthRange(
+				this.db,
+				budgetId,
+				forecastLayout,
+				`${yyyy}-01`,
+				`${yyyy}-12`,
+			),
+			rowOrder: buildForecastRows(
+				forecastLayout,
+				structure.groups,
+				structure.categories,
+			).map((row) => row.target),
+		});
 	}
 
 	/**

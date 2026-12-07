@@ -24,6 +24,14 @@ export class BudgetLoadService {
 		return new ForecastPlanningService(this.db).getMonth(budgetId, month);
 	}
 
+	loadForecastCalendar(budgetId: string, year: number) {
+		this.schedules.catchUp(budgetId);
+		return new ForecastPlanningService(this.db).getYearlyCalendar(
+			budgetId,
+			year,
+		);
+	}
+
 	loadTransactions(budgetId: string, filter: TransactionListFilter) {
 		this.schedules.catchUp(budgetId);
 		return new TransactionService(this.db).list(budgetId, filter);
