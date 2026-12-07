@@ -73,11 +73,13 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 
-		const [indexRoute, detailRoute, reorderRoute] = await Promise.all([
-			import("@/routes/api/budgets/$budgetId/rules/index"),
-			import("@/routes/api/budgets/$budgetId/rules/$ruleId"),
-			import("@/routes/api/budgets/$budgetId/rules/reorder"),
-		]);
+		const [indexRoute, detailRoute, reorderRoute, matchesRoute] =
+			await Promise.all([
+				import("@/routes/api/budgets/$budgetId/rules/index"),
+				import("@/routes/api/budgets/$budgetId/rules/$ruleId"),
+				import("@/routes/api/budgets/$budgetId/rules/reorder"),
+				import("@/routes/api/budgets/$budgetId/rules/matches"),
+			]);
 		const index = indexRoute.Route.options.server?.handlers as Record<
 			"GET" | "POST",
 			Handler
@@ -88,6 +90,8 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		>;
 		const reorderHandlers = reorderRoute.Route.options.server
 			?.handlers as Record<"PUT", Handler>;
+		const matchesHandlers = matchesRoute.Route.options.server
+			?.handlers as Record<"GET", Handler>;
 		const url = (path = "") =>
 			`http://localhost/api/budgets/${budgetId}/rules${path}`;
 		const send = (method: string, path: string, body?: unknown) =>
@@ -108,6 +112,11 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 				detail.DELETE({
 					request: send("DELETE", `/${ruleId}`),
 					params: { budgetId, ruleId },
+				}),
+			matches: () =>
+				matchesHandlers.GET({
+					request: send("GET", "/matches"),
+					params: { budgetId },
 				}),
 			reorder: (orderedIds: unknown) =>
 				reorderHandlers.PUT({
@@ -190,6 +199,9 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 			vi.resetModules();
 			const viewer = await loadHandlers("viewer", { enforceMinRole });
 			expect((await viewer.list()).status).toBe(200);
+			expect(await (await viewer.matches()).json()).toEqual({
+				[existing.id]: 0,
+			});
 			for (const response of [
 				await viewer.create(ruleInput()),
 				await viewer.update(existing.id, { name: "Nope" }),

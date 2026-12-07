@@ -22,6 +22,10 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import {
+	countRuleMatches,
+	dryRunTransactionRules,
+} from "@/lib/services/rule-dry-run";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 
@@ -150,6 +154,18 @@ export class TransactionRuleService {
 	list(budgetId: string): TransactionRuleDto[] {
 		requireBudget(this.db, budgetId);
 		return this.listRows(this.db, budgetId);
+	}
+
+	/**
+	 * How many existing rows each rule matches when the full cascade runs, so a
+	 * rule counts rows an earlier rule renamed into its conditions.
+	 */
+	matchCounts(budgetId: string): Record<string, number> {
+		requireBudget(this.db, budgetId);
+		return countRuleMatches(
+			dryRunTransactionRules(this.db, budgetId),
+			this.listRows(this.db, budgetId),
+		);
 	}
 
 	/** Adds the rule at the bottom of the cascade. */

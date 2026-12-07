@@ -241,6 +241,68 @@ describe("Transaction Rule triggers", () => {
 		});
 	});
 
+	describe("after Settings > Rules changes", () => {
+		function addCategoryRules() {
+			const shopping = addRule({
+				name: "Amazon is shopping",
+				conditions: [
+					{ field: "originalStatement", operator: "contains", value: "amzn" },
+				],
+				actions: {
+					classification: { type: "setCategory", categoryId: shoppingId },
+				},
+			});
+			const online = addRule({
+				name: "Amazon is online",
+				conditions: [
+					{ field: "originalStatement", operator: "contains", value: "amzn" },
+				],
+				actions: { addTagIds: [onlineTagId] },
+			});
+			const groceries = addRule({
+				name: "Amazon is groceries",
+				conditions: [
+					{ field: "originalStatement", operator: "contains", value: "amzn" },
+				],
+				actions: {
+					classification: { type: "setCategory", categoryId: groceriesId },
+				},
+			});
+			return { shopping, online, groceries };
+		}
+
+		it("cascades in the saved order after rule #3 is dragged above rule #1", () => {
+			const { shopping, online, groceries } = addCategoryRules();
+			rules.reorder(
+				"budget",
+				{ orderedIds: [groceries.id, shopping.id, online.id] },
+				"owner",
+			);
+
+			importCsv("2026-03-10,AMZN MKTP US*123,-25.00");
+
+			// The later rule wins on Category, so Shopping now beats Groceries.
+			expect(registerRows()[0].categoryId).toBe(shoppingId);
+		});
+
+		it("respects a stop gate and a disabled rule saved from the table", () => {
+			const { shopping, groceries } = addCategoryRules();
+			rules.update("budget", shopping.id, { stopProcessing: true }, "owner");
+			importCsv("2026-03-10,AMZN MKTP US*123,-25.00");
+			expect(registerRows()[0]).toMatchObject({
+				categoryId: shoppingId,
+				tags: [],
+			});
+
+			rules.update("budget", shopping.id, { enabled: false }, "owner");
+			rules.update("budget", groceries.id, { enabled: false }, "owner");
+			importCsv("2026-03-11,AMZN MKTP US*456,-30.00");
+			const second = registerRows().find((row) => row.date === "2026-03-11");
+			expect(second?.categoryId).toBeNull();
+			expect(second?.tags.map((t) => t.id)).toEqual([onlineTagId]);
+		});
+	});
+
 	describe("never on other saves", () => {
 		beforeEach(() => {
 			addRule({
