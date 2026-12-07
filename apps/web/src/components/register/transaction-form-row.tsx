@@ -71,7 +71,8 @@ interface TransactionFormRowProps {
 	mode: "create" | "edit";
 	transaction?: TransactionDto;
 	onCancel: () => void;
-	onSaved?: () => void;
+	/** Gets the row as the server saved it. */
+	onSaved?: (saved: TransactionDto) => void;
 }
 
 function initialSplitsFromTransaction(
@@ -501,8 +502,8 @@ export function TransactionFormRow({
 			}
 
 			updateTransaction.mutate(payload, {
-				onSuccess: () => {
-					onSaved?.();
+				onSuccess: (saved) => {
+					onSaved?.(saved);
 				},
 				onError: (err) => {
 					setValidationError(
@@ -545,8 +546,8 @@ export function TransactionFormRow({
 		}
 
 		createTransaction.mutate(createPayload, {
-			onSuccess: () => {
-				onSaved?.();
+			onSuccess: (saved) => {
+				onSaved?.(saved);
 			},
 			onError: (err) => {
 				setValidationError(

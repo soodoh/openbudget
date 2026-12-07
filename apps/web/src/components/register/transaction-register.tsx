@@ -22,6 +22,14 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import {
+	MakeRuleButton,
+	QuickRuleComposer,
+} from "@/components/rules/quick-rule-composer";
+import {
+	type QuickRuleSource,
+	quickRuleSource,
+} from "@/components/rules/quick-rule-draft";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { TagPillList } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -177,6 +185,9 @@ function TransactionRegisterInner({
 	const [filters, setFilters] = useState<RegisterFilterState>(INITIAL_FILTERS);
 	const [showAddForm, setShowAddForm] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
+	/** The last register edit a Quick Rule can repeat (⚡ Make Rule). */
+	const [quickRule, setQuickRule] = useState<QuickRuleSource | null>(null);
+	const [quickRuleOpen, setQuickRuleOpen] = useState(false);
 	const [expandedSplits, setExpandedSplits] = useState<Set<string>>(
 		() => new Set(focusedTransactionId ? [focusedTransactionId] : []),
 	);
@@ -589,6 +600,21 @@ function TransactionRegisterInner({
 				</>
 			)}
 
+			{canEdit && quickRule && (
+				<QuickRuleComposer
+					key={JSON.stringify(quickRule)}
+					budgetId={budgetId}
+					currency={currency}
+					source={quickRule}
+					open={quickRuleOpen}
+					onOpenChange={setQuickRuleOpen}
+					onSaved={() => {
+						setQuickRuleOpen(false);
+						setQuickRule(null);
+					}}
+				/>
+			)}
+
 			{/* Reconciliation Mode Banner */}
 			{canEditAmounts && rowToDelete && (
 				<DeleteTransactionsDialog
@@ -784,7 +810,12 @@ function TransactionRegisterInner({
 													mode="edit"
 													transaction={tx}
 													onCancel={() => setEditingId(null)}
-													onSaved={() => setEditingId(null)}
+													onSaved={(saved) => {
+														setEditingId(null);
+														setQuickRule(
+															canEdit ? quickRuleSource(tx, saved) : null,
+														);
+													}}
 												/>
 											</td>
 										</tr>
@@ -1047,6 +1078,12 @@ function TransactionRegisterInner({
 
 											<td className="px-3 py-2 text-right whitespace-nowrap">
 												<div className="inline-flex items-center gap-1">
+													{canEdit && quickRule?.transactionId === tx.id && (
+														<MakeRuleButton
+															payeeName={tx.payeeName ?? tx.id}
+															onClick={() => setQuickRuleOpen(true)}
+														/>
+													)}
 													{canHideRow ? (
 														<Tooltip>
 															<TooltipTrigger
