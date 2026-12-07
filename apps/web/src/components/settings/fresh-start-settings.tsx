@@ -1,6 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { BudgetModeSelector } from "@/components/budget-mode-selector";
+import {
+	chosenFlexBuckets,
+	FreshStartFlexBucketsStep,
+} from "@/components/settings/fresh-start-flex-buckets-step";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -20,13 +24,30 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { BudgetSummary } from "@/lib/contracts/budget";
+import type { BudgetSummary, FreshStartInput } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
+	type FlexBucket,
 	isValidMonth,
 } from "@/lib/contracts/common";
-import { useFreshStartBudget } from "@/lib/hooks/use-budgets";
+import {
+	useFlexBucketSuggestions,
+	useFreshStartBudget,
+} from "@/lib/hooks/use-budgets";
+
+/** A review step shown after the Fresh Start details, before confirming. */
+type FreshStartReviewStepId = "flex-buckets";
+
+/** The review steps a Fresh Start from `sourceMode` into `targetMode` shows. */
+function freshStartReviewSteps(
+	sourceMode: BudgetMode,
+	targetMode: BudgetMode,
+): FreshStartReviewStepId[] {
+	if (sourceMode === "zero_based" && targetMode === "forecast")
+		return ["flex-buckets"];
+	return [];
+}
 
 function getConversionPreview(
 	sourceMode: BudgetMode,
@@ -70,6 +91,7 @@ function getConversionPreview(
 			transforms: [
 				"Drops Credit Card Payment Categories (and empty credit card payment groups) and Targets.",
 				"Seeds a default Income Category Group (Paycheck, Interest & Dividends, Other Income).",
+				"Suggests a Flex Bucket for each expense Category for you to review before creating the budget.",
 				"Cloned credit card accounts become plain Budget Accounts without payment categories.",
 			],
 			staysArchived: `Transaction history, monthly assignments, Targets, Credit Card Payment Categories, and closed accounts stay archived in ${budgetName}.`,
@@ -108,7 +130,7 @@ export function FreshStartSettings({ budget }: { budget: BudgetSummary }) {
 					<DialogTrigger render={<Button variant="outline" />}>
 						Fresh Start
 					</DialogTrigger>
-					<DialogContent className="sm:max-w-lg">
+					<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 						<DialogHeader>
 							<DialogTitle>Start a fresh budget</DialogTitle>
 							<DialogDescription>
@@ -144,32 +166,134 @@ function FreshStartForm({
 		return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 	});
 	const [targetMode, setTargetMode] = useState<BudgetMode>(budget.mode);
+	const [flexBucketChoices, setFlexBucketChoices] = useState<
+		Partial<Record<string, FlexBucket>>
+	>({});
+	/** 0 is the details step; review steps follow in order. */
+	const [stepIndex, setStepIndex] = useState(0);
 	const valid = Boolean(name.trim()) && isValidMonth(month);
 	const preview = getConversionPreview(budget.mode, targetMode, budget.name);
 	const isCrossMode = budget.mode !== targetMode;
+	const reviewSteps = freshStartReviewSteps(budget.mode, targetMode);
+	const reviewStep = stepIndex > 0 ? reviewSteps[stepIndex - 1] : undefined;
+	const isLastStep = stepIndex >= reviewSteps.length;
+	const reviewsFlexBuckets = reviewSteps.includes("flex-buckets");
+	const flexBucketSuggestions = useFlexBucketSuggestions(
+		budget.id,
+		reviewsFlexBuckets,
+	);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!valid) return;
-		freshStart.mutate(
-			{ name: name.trim(), month, mode: targetMode },
-			{
-				onSuccess: ({ id }) => {
-					onCreated();
-					void navigate({ to: "/budgets/$budgetId", params: { budgetId: id } });
-				},
+		if (!isLastStep) {
+			setStepIndex(stepIndex + 1);
+			return;
+		}
+		const input: FreshStartInput = {
+			name: name.trim(),
+			month,
+			mode: targetMode,
+		};
+		if (reviewsFlexBuckets && flexBucketSuggestions.data) {
+			input.flexBuckets = chosenFlexBuckets(
+				flexBucketSuggestions.data,
+				flexBucketChoices,
+			);
+		}
+		freshStart.mutate(input, {
+			onSuccess: ({ id }) => {
+				onCreated();
+				void navigate({ to: "/budgets/$budgetId", params: { budgetId: id } });
 			},
-		);
+		});
 	}
 
 	return (
 		<form className="space-y-4" onSubmit={submit}>
+			{reviewStep === "flex-buckets" && (
+				<FreshStartFlexBucketsStep
+					suggestions={flexBucketSuggestions.data ?? []}
+					choices={flexBucketChoices}
+					onChoose={(categoryId, bucket) =>
+						setFlexBucketChoices((current) => ({
+							...current,
+							[categoryId]: bucket,
+						}))
+					}
+					isLoading={flexBucketSuggestions.isPending}
+					error={flexBucketSuggestions.error?.message}
+				/>
+			)}
+			{stepIndex === 0 && (
+				<FreshStartDetails
+					budget={budget}
+					name={name}
+					onNameChange={setName}
+					month={month}
+					onMonthChange={setMonth}
+					targetMode={targetMode}
+					onTargetModeChange={setTargetMode}
+					preview={preview}
+					isCrossMode={isCrossMode}
+				/>
+			)}
+			{freshStart.error && (
+				<p role="alert" className="text-destructive">
+					{freshStart.error.message}
+				</p>
+			)}
+			<DialogFooter showCloseButton>
+				{stepIndex > 0 && (
+					<Button
+						type="button"
+						variant="outline"
+						onClick={() => setStepIndex(stepIndex - 1)}
+					>
+						Back
+					</Button>
+				)}
+				<Button type="submit" disabled={!valid || freshStart.isPending}>
+					{!isLastStep
+						? "Next"
+						: freshStart.isPending
+							? "Creating…"
+							: "Create Fresh Budget"}
+				</Button>
+			</DialogFooter>
+		</form>
+	);
+}
+
+function FreshStartDetails({
+	budget,
+	name,
+	onNameChange,
+	month,
+	onMonthChange,
+	targetMode,
+	onTargetModeChange,
+	preview,
+	isCrossMode,
+}: {
+	budget: BudgetSummary;
+	name: string;
+	onNameChange: (name: string) => void;
+	month: string;
+	onMonthChange: (month: string) => void;
+	targetMode: BudgetMode;
+	onTargetModeChange: (mode: BudgetMode) => void;
+	preview: ReturnType<typeof getConversionPreview>;
+	isCrossMode: boolean;
+}) {
+	return (
+		<>
 			<div className="space-y-1.5">
 				<Label htmlFor="fresh-budget-name">New Budget Name</Label>
 				<Input
 					id="fresh-budget-name"
 					value={name}
-					onChange={(event) => setName(event.target.value)}
+					onChange={(event) => onNameChange(event.target.value)}
 					required
 				/>
 			</div>
@@ -180,13 +304,13 @@ function FreshStartForm({
 					type="month"
 					placeholder="YYYY-MM"
 					value={month}
-					onChange={(event) => setMonth(event.target.value)}
+					onChange={(event) => onMonthChange(event.target.value)}
 					required
 				/>
 			</div>
 			<BudgetModeSelector
 				value={targetMode}
-				onChange={setTargetMode}
+				onChange={onTargetModeChange}
 				name="fresh-start-mode"
 				legend="Target Budget Mode"
 				currentMode={budget.mode}
@@ -220,16 +344,6 @@ function FreshStartForm({
 					<p className="mt-1 text-muted-foreground">{preview.staysArchived}</p>
 				</div>
 			</section>
-			{freshStart.error && (
-				<p role="alert" className="text-destructive">
-					{freshStart.error.message}
-				</p>
-			)}
-			<DialogFooter showCloseButton>
-				<Button type="submit" disabled={!valid || freshStart.isPending}>
-					{freshStart.isPending ? "Creating…" : "Create Fresh Budget"}
-				</Button>
-			</DialogFooter>
-		</form>
+		</>
 	);
 }

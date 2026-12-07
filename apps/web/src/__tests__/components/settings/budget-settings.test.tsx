@@ -18,6 +18,7 @@ import {
 import { BudgetSettings } from "@/components/settings/budget-settings";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type { FlexBucketSuggestion } from "@/lib/contracts/forecast";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
@@ -166,37 +167,24 @@ it("requests a fresh copy without changing the original and opens the new budget
 });
 
 it("previews same-mode and cross-mode conversions when converting from Zero-Based Mode to Forecast Mode", async () => {
-	const converted: BudgetSummary = {
-		id: "fresh-forecast",
-		name: "Household Forecast",
-		currency: "USD",
-		mode: "forecast",
-		timezone: "UTC",
-		role: "owner",
-	};
-	const budgets = [original];
-	const mutations = vi.fn();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (!init?.method && url === "/api/budgets")
-				return Response.json(budgets);
+				return Response.json([original]);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
 			if (
-				url === "/api/budgets/original/fresh-start" &&
-				init?.method === "POST"
-			) {
-				mutations(JSON.parse(String(init.body)));
-				budgets.push(converted);
-				return Response.json(converted, { status: 201 });
-			}
+				!init?.method &&
+				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
+			)
+				return Response.json([]);
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
 
-	const { router } = await renderSettings();
+	await renderSettings();
 	await page.getByRole("button", { name: "Fresh Start" }).click();
 	const dialog = page.getByRole("dialog");
 
@@ -236,10 +224,109 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 		.element(preview.getByText(/stay archived in Household/i))
 		.toBeVisible();
 
+	await expect
+		.element(preview.getByText(/Suggests a Flex Bucket/i))
+		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Next" }))
+		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Create Fresh Budget" }))
+		.not.toBeInTheDocument();
+});
+
+it("reviews suggested Flex Buckets before a Zero-Based to Forecast Fresh Start and submits the edited choices", async () => {
+	const converted: BudgetSummary = {
+		id: "fresh-forecast",
+		name: "Household Forecast",
+		currency: "USD",
+		mode: "forecast",
+		timezone: "UTC",
+		role: "owner",
+	};
+	const suggestions: FlexBucketSuggestion[] = [
+		{
+			categoryId: "rent",
+			name: "Rent",
+			groupName: "Bills",
+			suggestedBucket: "fixed",
+		},
+		{
+			categoryId: "insurance",
+			name: "Insurance",
+			groupName: "Bills",
+			suggestedBucket: "non_monthly",
+		},
+		{
+			categoryId: "car-payment",
+			name: "Car Payment",
+			groupName: "Bills",
+			suggestedBucket: "fixed",
+		},
+		{
+			categoryId: "dining",
+			name: "Dining",
+			groupName: "Everyday",
+			suggestedBucket: "flex",
+		},
+	];
+	const budgets = [original];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
+			if (
+				!init?.method &&
+				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
+			)
+				return Response.json(suggestions);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(converted);
+				return Response.json(converted, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
 	await dialog.getByLabelText("New Budget Name").fill(converted.name);
 	await dialog.getByLabelText("Start Month").fill("2026-07");
-	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+	await dialog.getByRole("radio", { name: /Forecast Mode/ }).click();
+	await dialog.getByRole("button", { name: "Next" }).click();
 
+	const review = dialog.getByRole("region", { name: "Flex Buckets" });
+	const bucketFor = (name: string) =>
+		review.getByRole("combobox", { name: `Flex Bucket for ${name}` });
+	const shownBucket = (name: string) =>
+		expect.poll(() => bucketFor(name).element().textContent);
+	await shownBucket("Rent").toMatch(/^Fixed\b/);
+	await shownBucket("Insurance").toMatch(/^Non-Monthly\b/);
+	await shownBucket("Car Payment").toMatch(/^Fixed\b/);
+	await shownBucket("Dining").toMatch(/^Flex\b/);
+
+	await bucketFor("Dining").click();
+	await page.getByRole("option", { name: "Non-Monthly" }).click();
+	await shownBucket("Dining").toMatch(/^Non-Monthly\b/);
+
+	await dialog.getByRole("button", { name: "Back" }).click();
+	await expect
+		.element(dialog.getByLabelText("New Budget Name"))
+		.toHaveValue(converted.name);
+	await dialog.getByRole("button", { name: "Next" }).click();
+	await shownBucket("Dining").toMatch(/^Non-Monthly\b/);
+
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 	await expect
 		.element(page.getByRole("heading", { name: "Plan" }))
 		.toBeVisible();
@@ -247,6 +334,12 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 		name: converted.name,
 		month: "2026-07",
 		mode: "forecast",
+		flexBuckets: {
+			rent: "fixed",
+			insurance: "non_monthly",
+			"car-payment": "fixed",
+			dining: "non_monthly",
+		},
 	});
 	expect(router.state.location.pathname).toBe("/budgets/fresh-forecast");
 });
@@ -301,10 +394,16 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 
 	const preview = dialog.getByRole("region", { name: "Conversion preview" });
 
-	// Same-mode Forecast preview
+	// Same-mode Forecast preview, with no Flex Bucket review step
 	await expect
 		.element(preview.getByText(/Income Category Groups and Categories/i))
 		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Create Fresh Budget" }))
+		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Next" }))
+		.not.toBeInTheDocument();
 
 	// Switch to Zero-Based Mode -> cross-mode preview
 	await zeroBasedRadio.click();

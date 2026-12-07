@@ -42,6 +42,7 @@ import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
+import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole } from "./payee-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
@@ -310,7 +311,7 @@ export class BudgetService {
 	freshStart(
 		userId: string,
 		sourceBudgetId: string,
-		{ name, month, mode }: FreshStartInput,
+		{ name, month, mode, flexBuckets }: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
 		if (!isValidMonth(month))
@@ -859,9 +860,11 @@ export class BudgetService {
 				tagIds,
 			});
 
-			const allHooks = hooks
-				? [...this.freshStartHooks, hooks]
-				: this.freshStartHooks;
+			const allHooks = [
+				forecastFreshStartHooks({ flexBuckets }),
+				...this.freshStartHooks,
+				...(hooks ? [hooks] : []),
+			];
 			if (allHooks.length > 0) {
 				const hookContext: FreshStartHookContext = {
 					tx,

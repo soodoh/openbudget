@@ -3,6 +3,7 @@ import type {
 	BudgetRole,
 	CategoryPlanStatus,
 	Day,
+	FlexBucket,
 	ForecastLayout,
 	LegacyDatedTargetType,
 	Minor,
@@ -176,4 +177,9 @@ export interface FreshStartInput {
 	name: string;
 	month: Month;
 	mode?: BudgetMode;
+	/**
+	 * Zero-Based → Forecast only: the chosen **Flex Bucket** per source expense
+	 * Category id. Categories left out get their suggested bucket.
+	 */
+	flexBuckets?: Partial<Record<string, FlexBucket>>;
 }
