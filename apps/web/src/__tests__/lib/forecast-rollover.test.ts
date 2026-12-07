@@ -184,6 +184,7 @@ describe("Forecast Rollover on Categories", () => {
 			startMonth: "2026-11",
 			startBalance: 5000,
 			disabledFromMonth: "2027-01",
+			earlierPeriods: [],
 		});
 		expect(rowOf("2027-01", "Dining")).toMatchObject({
 			rolloverActive: false,
@@ -199,6 +200,109 @@ describe("Forecast Rollover on Categories", () => {
 				leftToBudget: 470000,
 			});
 		}
+	});
+
+	it("re-enables Rollover after a disable without changing the earlier enabled months, carrying nothing through the gap", () => {
+		const dining = { kind: "category", categoryId: diningId } as const;
+		planFrom(diningId, "2026-11", 30000);
+		spend(diningId, "2026-11-12", -40000);
+		spend(diningId, "2026-12-05", -20000);
+		rollover.setRollover(
+			budgetId,
+			{
+				target: dining,
+				enabled: true,
+				startMonth: "2026-11",
+				startBalance: 5000,
+			},
+			"owner",
+			NEW_YEAR,
+		);
+		rollover.setRollover(
+			budgetId,
+			{ target: dining, enabled: false, disabledFromMonth: "2027-01" },
+			"owner",
+			NEW_YEAR,
+		);
+		const before = ["2026-11", "2026-12"].map((m) =>
+			rolloverView(rowOf(m, "Dining")),
+		);
+
+		const reenabled = rollover.setRollover(
+			budgetId,
+			{
+				target: dining,
+				enabled: true,
+				startMonth: "2027-03",
+				startBalance: 1000,
+			},
+			"owner",
+			NEW_YEAR,
+		);
+
+		expect(reenabled.settings).toEqual({
+			enabled: true,
+			startMonth: "2027-03",
+			startBalance: 1000,
+			disabledFromMonth: null,
+			earlierPeriods: [
+				{ startMonth: "2026-11", startBalance: 5000, endMonth: "2027-01" },
+			],
+		});
+		expect(
+			["2026-11", "2026-12"].map((m) => rolloverView(rowOf(m, "Dining"))),
+		).toEqual(before);
+		expect(before.map((view) => view.remaining)).toEqual([-5000, 5000]);
+		for (const m of ["2027-01", "2027-02"]) {
+			expect(rowOf(m, "Dining")).toMatchObject({
+				rolloverActive: false,
+				rolloverCarry: 0,
+				remaining: 30000,
+			});
+		}
+		expect(rolloverView(rowOf("2027-03", "Dining"))).toEqual({
+			rolloverActive: true,
+			rolloverCarry: 1000,
+			planned: 30000,
+			actual: 0,
+			remaining: 31000,
+		});
+		expect(rowOf("2027-04", "Dining")?.rolloverCarry).toBe(31000);
+	});
+
+	it("re-enables Rollover from a month inside the earlier period, keeping only the months before it", () => {
+		const dining = { kind: "category", categoryId: diningId } as const;
+		planFrom(diningId, "2026-11", 30000);
+		spend(diningId, "2026-11-12", -40000);
+		rollover.setRollover(
+			budgetId,
+			{
+				target: dining,
+				enabled: true,
+				startMonth: "2026-11",
+				startBalance: 5000,
+			},
+			"owner",
+			NEW_YEAR,
+		);
+
+		rollover.setRollover(
+			budgetId,
+			{ target: dining, enabled: true, startMonth: "2026-12" },
+			"owner",
+			NEW_YEAR,
+		);
+
+		expect(rowOf("2026-11", "Dining")).toMatchObject({
+			rolloverActive: true,
+			rolloverCarry: 5000,
+			remaining: -5000,
+		});
+		expect(rowOf("2026-12", "Dining")).toMatchObject({
+			rolloverActive: true,
+			rolloverCarry: 0,
+			remaining: 30000,
+		});
 	});
 
 	it("lists a hidden Category with no Planned or Actual but a Rollover balance in hiddenActiveCategories", () => {
@@ -576,6 +680,7 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 				startMonth: "2026-11",
 				startBalance: 0,
 				disabledFromMonth: "2027-01",
+				earlierPeriods: [],
 			},
 		});
 		expect(rowOf("2026-11", "Flex Budget")).toMatchObject({
@@ -589,6 +694,41 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 		});
 		expect(rowOf("2027-01", "Flex Budget")).toMatchObject({
 			rolloverActive: false,
+			rolloverCarry: 0,
+			remaining: 50000,
+		});
+	});
+
+	it("re-enables the Flex Budget's Rollover in March without changing November and December", () => {
+		planFrom(FLEX_BUDGET, "2026-11", 50000);
+		spend(diningId, "2026-11-08", -35000);
+		spend(toysId, "2026-12-03", -60000);
+		rolloverOn(FLEX_BUDGET, "2026-11");
+		rollover.setRollover(
+			budgetId,
+			{ target: FLEX_BUDGET, enabled: false, disabledFromMonth: "2027-01" },
+			"owner",
+			NEW_YEAR,
+		);
+
+		rollover.setRollover(
+			budgetId,
+			{ target: FLEX_BUDGET, enabled: true, startMonth: "2027-03" },
+			"owner",
+			NEW_YEAR,
+		);
+
+		expect(rowOf("2026-12", "Flex Budget")).toMatchObject({
+			rolloverActive: true,
+			rolloverCarry: 15000,
+			remaining: 5000,
+		});
+		expect(rowOf("2027-02", "Flex Budget")).toMatchObject({
+			rolloverActive: false,
+			rolloverCarry: 0,
+		});
+		expect(rowOf("2027-03", "Flex Budget")).toMatchObject({
+			rolloverActive: true,
 			rolloverCarry: 0,
 			remaining: 50000,
 		});

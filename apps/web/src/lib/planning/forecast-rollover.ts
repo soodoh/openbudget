@@ -4,7 +4,10 @@ import {
 	type Minor,
 	type Month,
 } from "@/lib/contracts/common";
-import type { RolloverSettings } from "@/lib/contracts/forecast";
+import type {
+	RolloverPeriod,
+	RolloverSettings,
+} from "@/lib/contracts/forecast";
 
 /**
  * A change to one target's Rollover series that is not Planned or Actual.
@@ -97,33 +100,76 @@ export interface RolloverMonth {
 	remaining: Minor;
 }
 
-export const ROLLOVER_OFF: RolloverSettings = {
-	enabled: false,
-	startMonth: null,
-	startBalance: 0,
-	disabledFromMonth: null,
-};
+/** One stretch of a target's Rollover; `endMonth` is exclusive, null if open. */
+interface RolloverSpan {
+	startMonth: Month;
+	startBalance: Minor;
+	endMonth: Month | null;
+}
 
 /**
- * Whether Rollover applies in `month`: on or after the start month and, after
- * a disable, before the disabled-from month.
+ * Every stretch in which `settings` applies, oldest first: the earlier
+ * periods a re-enable kept, then the current period from `startMonth` until
+ * `disabledFromMonth` (open while enabled).
+ */
+function rolloverSpans(settings: RolloverSettings): RolloverSpan[] {
+	const spans: RolloverSpan[] = [...settings.earlierPeriods];
+	const { startMonth, startBalance, disabledFromMonth, enabled } = settings;
+	if (startMonth !== null && (disabledFromMonth !== null || enabled)) {
+		spans.push({ startMonth, startBalance, endMonth: disabledFromMonth });
+	}
+	return spans.filter(
+		(span) => span.endMonth === null || span.startMonth < span.endMonth,
+	);
+}
+
+function spanContaining(
+	settings: RolloverSettings,
+	month: Month,
+): RolloverSpan | undefined {
+	return rolloverSpans(settings).find(
+		(span) =>
+			span.startMonth <= month &&
+			(span.endMonth === null || month < span.endMonth),
+	);
+}
+
+/**
+ * Whether Rollover applies in `month`: inside the current period (from the
+ * start month and, after a disable, before the disabled-from month) or one of
+ * the earlier periods a re-enable kept.
  */
 export function isRolloverActive(
 	settings: RolloverSettings,
 	month: Month,
 ): boolean {
-	if (settings.startMonth === null || month < settings.startMonth) return false;
-	if (settings.disabledFromMonth !== null) {
-		return month < settings.disabledFromMonth;
-	}
-	return settings.enabled;
+	return spanContaining(settings, month) !== undefined;
+}
+
+/**
+ * The periods of `settings` before `month`, each ending by `month` at the
+ * latest. A re-enable or disable from `month` keeps these so earlier months
+ * keep their Remaining.
+ */
+function periodsBefore(
+	settings: RolloverSettings,
+	month: Month,
+): RolloverPeriod[] {
+	return rolloverSpans(settings)
+		.filter((span) => span.startMonth < month)
+		.map((span) => ({
+			startMonth: span.startMonth,
+			startBalance: span.startBalance,
+			endMonth:
+				span.endMonth === null || span.endMonth > month ? month : span.endMonth,
+		}));
 }
 
 /**
  * The earliest month whose Planned and Actual decide the Rollover of any of
- * `settings` in months from `firstMonth` on: the earliest start month of a
- * target whose Rollover is already active in `firstMonth`, else `firstMonth`.
- * Loaders fetch Actual from this month so every series is complete.
+ * `settings` in months from `firstMonth` on: the earliest start of a period
+ * that is already active in `firstMonth`, else `firstMonth`. Loaders fetch
+ * Actual from this month so every series is complete.
  */
 export function rolloverSeriesStart(
 	settings: Iterable<RolloverSettings>,
@@ -131,8 +177,8 @@ export function rolloverSeriesStart(
 ): Month {
 	let start = firstMonth;
 	for (const s of settings) {
-		if (s.startMonth === null || s.startMonth >= start) continue;
-		if (isRolloverActive(s, firstMonth)) start = s.startMonth;
+		const span = spanContaining(s, firstMonth);
+		if (span && span.startMonth < start) start = span.startMonth;
 	}
 	return start;
 }
@@ -157,6 +203,12 @@ export function computeRolloverSeries(input: {
 	if (first === undefined || last === undefined) return result;
 	const wanted = new Set(input.months);
 	const adjustments = input.adjustments ?? [];
+	const startBalances = new Map(
+		rolloverSpans(input.settings).map((span) => [
+			span.startMonth,
+			span.startBalance,
+		]),
+	);
 	let carry: Minor = 0;
 	for (
 		let month = rolloverSeriesStart([input.settings], first);
@@ -167,10 +219,7 @@ export function computeRolloverSeries(input: {
 		let rolloverCarry: Minor = 0;
 		let moved: Minor = 0;
 		if (active) {
-			rolloverCarry =
-				month === input.settings.startMonth
-					? input.settings.startBalance
-					: carry;
+			rolloverCarry = startBalances.get(month) ?? carry;
 			for (const adjustment of adjustments) {
 				if (adjustment.month !== month) continue;
 				if (adjustment.kind === "reset") rolloverCarry = adjustment.balance;
@@ -188,11 +237,13 @@ export function computeRolloverSeries(input: {
 }
 
 /**
- * The settings after an explicit Rollover change. Enabling (or re-enabling)
- * starts at `startMonth` with the signed `startBalance` (default 0) and clears
- * any disable. Disabling is non-destructive: it keeps the start so earlier
- * months keep their Remaining, and stops Rollover from `disabledFromMonth`
- * (default `currentMonth`).
+ * The settings after an explicit Rollover change. Neither changes months
+ * before the change. Enabling (or re-enabling) starts a new period at
+ * `startMonth` with the signed `startBalance` (default 0): earlier periods are
+ * kept up to `startMonth` as `earlierPeriods`, and a disabled gap before it
+ * carries nothing. Disabling keeps the start so earlier months keep their
+ * Remaining, and stops Rollover from `disabledFromMonth` (default
+ * `currentMonth`).
  */
 export function planRolloverChange(
 	current: RolloverSettings,
@@ -205,12 +256,18 @@ export function planRolloverChange(
 			startMonth: change.startMonth,
 			startBalance: change.startBalance ?? 0,
 			disabledFromMonth: null,
+			earlierPeriods: periodsBefore(current, change.startMonth),
 		};
 	}
+	const disabledFromMonth = change.disabledFromMonth ?? currentMonth;
 	return {
 		...current,
 		enabled: false,
-		disabledFromMonth: change.disabledFromMonth ?? currentMonth,
+		disabledFromMonth,
+		earlierPeriods: periodsBefore(
+			{ ...current, startMonth: null },
+			disabledFromMonth,
+		),
 	};
 }
 

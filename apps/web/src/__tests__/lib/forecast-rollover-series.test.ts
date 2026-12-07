@@ -21,6 +21,7 @@ function dining(adjustments: RolloverAdjustment[]) {
 			startMonth: "2026-11",
 			startBalance: 8000,
 			disabledFromMonth: null,
+			earlierPeriods: [],
 		},
 		planned: () => 30000,
 		actual: (month) => actual[month] ?? 0,

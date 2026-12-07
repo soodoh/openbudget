@@ -29,6 +29,7 @@ import {
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
 } from "@/lib/contracts/common";
+import type { RolloverPeriod } from "@/lib/contracts/forecast";
 import type {
 	RuleActions,
 	RuleApplyBatchSnapshot,
@@ -45,7 +46,8 @@ export { account, session, user, verification } from "./auth-schema";
  * budget (its Flex Budget, whose SQL columns take `sqlPrefix`). The TypeScript
  * keys are the same on every table so one reader and writer serve them all. A
  * target is active from `rollover_start_month` until
- * `rollover_disabled_from_month` (exclusive). `rollover_configured` stays
+ * `rollover_disabled_from_month` (exclusive), and in the closed
+ * `rollover_earlier_periods` a re-enable kept. `rollover_configured` stays
  * false until someone sets Rollover explicitly, so Flex Bucket defaults only
  * apply before that.
  */
@@ -67,6 +69,13 @@ function rolloverColumns(sqlPrefix = "") {
 			.notNull()
 			.default(0),
 		rolloverDisabledFromMonth: text(`${sqlPrefix}rollover_disabled_from_month`),
+		/** Periods before the start month that a re-enable kept (JSON). */
+		rolloverEarlierPeriods: text(`${sqlPrefix}rollover_earlier_periods`, {
+			mode: "json",
+		})
+			.$type<RolloverPeriod[]>()
+			.notNull()
+			.default([]),
 	};
 }
 

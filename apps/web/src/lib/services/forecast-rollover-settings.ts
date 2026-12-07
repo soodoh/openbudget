@@ -4,6 +4,7 @@ import type { BudgetRole, FlexBucket, Month } from "@/lib/contracts/common";
 import {
 	type ForecastPlanTarget,
 	forecastPlanTargetKey,
+	type RolloverPeriod,
 	type RolloverResult,
 	type RolloverSettings,
 	type SetRolloverInput,
@@ -36,6 +37,7 @@ function rolloverFields(table: RolloverTable) {
 		startMonth: table.rolloverStartMonth,
 		startBalance: table.rolloverStartBalance,
 		disabledFromMonth: table.rolloverDisabledFromMonth,
+		earlierPeriods: table.rolloverEarlierPeriods,
 	};
 }
 
@@ -45,6 +47,7 @@ interface StoredRolloverRow {
 	startMonth: Month | null;
 	startBalance: number;
 	disabledFromMonth: Month | null;
+	earlierPeriods: RolloverPeriod[];
 }
 
 function toStored(row: StoredRolloverRow): StoredRollover {
@@ -164,6 +167,7 @@ function writeRollover(
 		rolloverStartMonth: settings.startMonth,
 		rolloverStartBalance: settings.startBalance,
 		rolloverDisabledFromMonth: settings.disabledFromMonth,
+		rolloverEarlierPeriods: settings.earlierPeriods,
 	};
 	switch (target.kind) {
 		case "category":

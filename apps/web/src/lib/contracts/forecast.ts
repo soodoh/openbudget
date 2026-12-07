@@ -162,23 +162,38 @@ export interface FlexBucketResult {
 }
 
 /**
- * A target's **Rollover** settings. Rollover applies from `startMonth`
- * (carrying in the signed `startBalance`) until `disabledFromMonth`, exclusive;
- * `enabled` is whether it is on now. Disabling keeps `startMonth` so earlier
- * months keep their Remaining.
+ * An earlier, closed period of a target's **Rollover**: from `startMonth`
+ * (carrying in the signed `startBalance`) until `endMonth`, exclusive.
+ */
+export interface RolloverPeriod {
+	startMonth: Month;
+	startBalance: Minor;
+	endMonth: Month;
+}
+
+/**
+ * A target's **Rollover** settings. The current period applies from
+ * `startMonth` (carrying in the signed `startBalance`) until
+ * `disabledFromMonth`, exclusive; `enabled` is whether it is on now.
+ * Disabling keeps `startMonth` so earlier months keep their Remaining.
+ * `earlierPeriods` (oldest first, all before `startMonth`) are the periods a
+ * re-enable kept, so their months keep their Remaining too; months between
+ * periods carry nothing.
  */
 export interface RolloverSettings {
 	enabled: boolean;
 	startMonth: Month | null;
 	startBalance: Minor;
 	disabledFromMonth: Month | null;
+	earlierPeriods: RolloverPeriod[];
 }
 
 /**
  * Turns **Rollover** on from `startMonth` with an optional signed starting
  * balance (default 0), or off from `disabledFromMonth` (default: the current
- * month in the budget's timezone). Re-enabling replaces the start and clears
- * the disable.
+ * month in the budget's timezone). Neither changes earlier months:
+ * re-enabling starts a new period at `startMonth`, and months between a
+ * disable and the re-enable carry nothing.
  */
 export const setRolloverInput = z.discriminatedUnion("enabled", [
 	z.object({

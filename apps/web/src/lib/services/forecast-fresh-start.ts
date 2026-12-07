@@ -139,6 +139,7 @@ function carriedRollover(
 		rolloverStartMonth: rolloverEnabled ? startMonth : null,
 		rolloverStartBalance: rolloverEnabled ? startBalance : 0,
 		rolloverDisabledFromMonth: null,
+		rolloverEarlierPeriods: [],
 	};
 }
 

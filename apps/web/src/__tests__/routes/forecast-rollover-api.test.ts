@@ -183,6 +183,7 @@ describe("Forecast Rollover API", () => {
 				startMonth: "2026-11",
 				startBalance: -2500,
 				disabledFromMonth: "2027-01",
+				earlierPeriods: [],
 			},
 		});
 		const dining = async (month: string) =>
