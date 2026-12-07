@@ -19,8 +19,8 @@ const NEW_YEAR = new Date("2027-01-01T09:00:00Z");
 
 function rolloverView(row: ForecastMonthRow | undefined) {
 	if (!row) throw new Error("Expected a row");
-	const { rolloverActive, priorRollover, planned, actual, remaining } = row;
-	return { rolloverActive, priorRollover, planned, actual, remaining };
+	const { rolloverActive, rolloverCarry, planned, actual, remaining } = row;
+	return { rolloverActive, rolloverCarry, planned, actual, remaining };
 }
 
 describe("Forecast Rollover on Categories", () => {
@@ -145,28 +145,28 @@ describe("Forecast Rollover on Categories", () => {
 
 		expect(rolloverView(rowOf("2026-10", "Dining"))).toEqual({
 			rolloverActive: false,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			planned: 0,
 			actual: 0,
 			remaining: 0,
 		});
 		expect(rolloverView(rowOf("2026-11", "Dining"))).toEqual({
 			rolloverActive: true,
-			priorRollover: 5000,
+			rolloverCarry: 5000,
 			planned: 30000,
 			actual: 40000,
 			remaining: -5000,
 		});
 		expect(rolloverView(rowOf("2026-12", "Dining"))).toEqual({
 			rolloverActive: true,
-			priorRollover: -5000,
+			rolloverCarry: -5000,
 			planned: 30000,
 			actual: 20000,
 			remaining: 5000,
 		});
 		expect(rolloverView(rowOf("2027-01", "Dining"))).toEqual({
 			rolloverActive: true,
-			priorRollover: 5000,
+			rolloverCarry: 5000,
 			planned: 30000,
 			actual: 0,
 			remaining: 35000,
@@ -187,7 +187,7 @@ describe("Forecast Rollover on Categories", () => {
 		});
 		expect(rowOf("2027-01", "Dining")).toMatchObject({
 			rolloverActive: false,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			remaining: 30000,
 		});
 		expect(rowOf("2026-12", "Dining")?.remaining).toBe(5000);
@@ -253,7 +253,7 @@ describe("Forecast Rollover on Categories", () => {
 				planned: 0,
 				actual: 0,
 				rolloverActive: true,
-				priorRollover: 2000,
+				rolloverCarry: 2000,
 				remaining: 2000,
 			},
 		]);
@@ -306,11 +306,11 @@ describe("Forecast Rollover on Categories", () => {
 		setBucket(diningId, "non_monthly");
 		expect(rowOf("2027-01", "Dining")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 		});
 		expect(rowOf("2027-02", "Dining")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 10000,
+			rolloverCarry: 10000,
 			remaining: 20000,
 		});
 
@@ -331,7 +331,7 @@ describe("Forecast Rollover on Categories", () => {
 		setBucket(diningId, "fixed");
 		expect(rowOf("2027-02", "Dining")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 10000,
+			rolloverCarry: 10000,
 		});
 	});
 
@@ -386,7 +386,7 @@ describe("Forecast Rollover on Categories", () => {
 		settings.setLayout(budgetId, { layout: "category" }, "owner", NEW_YEAR);
 		expect(rowOf("2027-01", "Dining")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 10000,
+			rolloverCarry: 10000,
 			remaining: 40000,
 		});
 	});
@@ -521,14 +521,14 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 
 		expect(rolloverView(rowOf("2026-11", "Flex Budget"))).toEqual({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			planned: 50000,
 			actual: 55000,
 			remaining: -5000,
 		});
 		expect(rolloverView(rowOf("2026-12", "Flex Budget"))).toEqual({
 			rolloverActive: true,
-			priorRollover: -5000,
+			rolloverCarry: -5000,
 			planned: 50000,
 			actual: 0,
 			remaining: 45000,
@@ -542,14 +542,14 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 
 		expect(rolloverView(rowOf("2026-12", "Dining"))).toEqual({
 			rolloverActive: true,
-			priorRollover: -5000,
+			rolloverCarry: -5000,
 			planned: 30000,
 			actual: 0,
 			remaining: 25000,
 		});
 		expect(rolloverView(rowOf("2026-12", "Kids"))).toEqual({
 			rolloverActive: true,
-			priorRollover: 5000,
+			rolloverCarry: 5000,
 			planned: 25000,
 			actual: 0,
 			remaining: 30000,
@@ -584,12 +584,12 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 		});
 		expect(rowOf("2026-12", "Flex Budget")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 15000,
+			rolloverCarry: 15000,
 			remaining: 5000,
 		});
 		expect(rowOf("2027-01", "Flex Budget")).toMatchObject({
 			rolloverActive: false,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			remaining: 50000,
 		});
 	});
@@ -615,7 +615,7 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 
 		expect(rowOf("2026-12", "Kids")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			remaining: 25000,
 		});
 		expect(rowOf("2026-12", "Allowance")).toBeUndefined();
@@ -623,21 +623,21 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 		setScope("by_category");
 		const december = planning.getMonth(budgetId, "2026-12");
 		expect(
-			december.rows.map(({ name, rolloverActive, priorRollover }) => ({
+			december.rows.map(({ name, rolloverActive, rolloverCarry }) => ({
 				name,
 				rolloverActive,
-				priorRollover,
+				rolloverCarry,
 			})),
 		).toEqual([
-			{ name: "Dining", rolloverActive: false, priorRollover: 0 },
-			{ name: "Allowance", rolloverActive: true, priorRollover: 1000 },
-			{ name: "Toys", rolloverActive: false, priorRollover: 0 },
+			{ name: "Dining", rolloverActive: false, rolloverCarry: 0 },
+			{ name: "Allowance", rolloverActive: true, rolloverCarry: 1000 },
+			{ name: "Toys", rolloverActive: false, rolloverCarry: 0 },
 		]);
 
 		setScope("by_group");
 		expect(rowOf("2027-01", "Kids")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 25000,
+			rolloverCarry: 25000,
 		});
 	});
 
@@ -669,7 +669,7 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 				planned: 0,
 				actual: 0,
 				rolloverActive: true,
-				priorRollover: 2000,
+				rolloverCarry: 2000,
 				remaining: 2000,
 			}),
 		]);
@@ -689,7 +689,7 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 		setBucket("non_monthly");
 		expect(rowOf("2027-02", "Kids")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 10000,
+			rolloverCarry: 10000,
 		});
 
 		setBucket("fixed");
@@ -700,7 +700,7 @@ describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
 		setBucket("fixed");
 		expect(rowOf("2027-02", "Kids")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: 10000,
+			rolloverCarry: 10000,
 		});
 	});
 });

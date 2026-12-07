@@ -298,8 +298,8 @@ export interface ForecastMonthRow {
 	/** The row's **Rollover** applies this month. */
 	rolloverActive: boolean;
 	/** Signed balance carried in from last month; 0 without Rollover. */
-	priorRollover: Minor;
-	/** `priorRollover + Planned − Actual`. */
+	rolloverCarry: Minor;
+	/** `rolloverCarry + Planned − Actual`. */
 	remaining: Minor;
 }
 

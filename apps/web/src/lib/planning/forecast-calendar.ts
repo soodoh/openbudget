@@ -72,7 +72,7 @@ function calendarRow(
 					planned: row.planned,
 					actual: row.actual,
 					rolloverActive: row.rolloverActive,
-					rolloverCarry: row.priorRollover,
+					rolloverCarry: row.rolloverCarry,
 					remaining: row.remaining,
 				}
 			: null,

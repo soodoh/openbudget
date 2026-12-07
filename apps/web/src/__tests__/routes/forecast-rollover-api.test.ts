@@ -191,7 +191,7 @@ describe("Forecast Rollover API", () => {
 			);
 		expect(await dining("2026-12")).toMatchObject({
 			rolloverActive: true,
-			priorRollover: -2500,
+			rolloverCarry: -2500,
 			remaining: -2500,
 		});
 		expect(await dining("2027-01")).toMatchObject({
@@ -266,8 +266,8 @@ describe("Forecast Rollover API", () => {
 		expect(
 			rows
 				.filter((row) => row.rolloverActive)
-				.map(({ name, priorRollover }) => ({ name, priorRollover })),
-		).toEqual([{ name: "Flex Budget", priorRollover: 1500 }]);
+				.map(({ name, rolloverCarry }) => ({ name, rolloverCarry })),
+		).toEqual([{ name: "Flex Budget", rolloverCarry: 1500 }]);
 		db.update(schema.budget)
 			.set({ forecastLayout: "category" })
 			.where(eq(schema.budget.id, budgetId))
@@ -276,7 +276,7 @@ describe("Forecast Rollover API", () => {
 			(await api.getMonth(budgetId, "2026-12")).rows.find(
 				(row) => row.name === "Living",
 			),
-		).toMatchObject({ rolloverActive: true, priorRollover: 1500 });
+		).toMatchObject({ rolloverActive: true, rolloverCarry: 1500 });
 	});
 
 	it("rejects a malformed start month or a fractional starting balance with 400", async () => {
@@ -354,7 +354,7 @@ describe("Forecast Rollover API", () => {
 			Object.fromEntries(
 				(await api.getMonth(budgetId, month)).rows.map((row) => [
 					row.name,
-					[row.priorRollover, row.remaining],
+					[row.rolloverCarry, row.remaining],
 				]),
 			);
 		expect(await remaining("2026-12")).toMatchObject({
@@ -412,9 +412,9 @@ describe("Forecast Rollover API", () => {
 		const rows = (await api.getMonth(forecast.budgetId, "2026-12")).rows;
 		expect(
 			Object.fromEntries(
-				rows.map(({ name, priorRollover, remaining }) => [
+				rows.map(({ name, rolloverCarry, remaining }) => [
 					name,
-					[priorRollover, remaining],
+					[rolloverCarry, remaining],
 				]),
 			),
 		).toEqual({ Salary: [0, 0], Dining: [0, 0], Travel: [0, 0] });

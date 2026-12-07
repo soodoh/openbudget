@@ -59,8 +59,8 @@ describe("Move Rollover and Reset Rollover", () => {
 	const rowOf = (m: Month, name: string) => {
 		const row = month(m).rows.find((r) => r.name === name);
 		if (!row) throw new Error(`Expected a ${name} row in ${m}`);
-		const { rolloverActive, priorRollover, planned, actual, remaining } = row;
-		return { rolloverActive, priorRollover, planned, actual, remaining };
+		const { rolloverActive, rolloverCarry, planned, actual, remaining } = row;
+		return { rolloverActive, rolloverCarry, planned, actual, remaining };
 	};
 
 	beforeEach(() => {
@@ -164,20 +164,20 @@ describe("Move Rollover and Reset Rollover", () => {
 		});
 		expect(rowOf("2026-12", "Dining")).toEqual({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			planned: 30000,
 			actual: 22000,
 			remaining: 3000,
 		});
 		expect(rowOf("2026-12", "Travel")).toEqual({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			planned: 20000,
 			actual: 0,
 			remaining: 25000,
 		});
-		expect(rowOf("2027-01", "Dining").priorRollover).toBe(3000);
-		expect(rowOf("2027-01", "Travel").priorRollover).toBe(25000);
+		expect(rowOf("2027-01", "Dining").rolloverCarry).toBe(3000);
+		expect(rowOf("2027-01", "Travel").rolloverCarry).toBe(25000);
 		const after = month("2026-12");
 		expect(after.totals).toEqual(before.totals);
 		expect(after.uncategorized).toEqual(before.uncategorized);
@@ -192,7 +192,7 @@ describe("Move Rollover and Reset Rollover", () => {
 		expect(rowOf("2026-12", "Travel").remaining).toBe(25000);
 		expect(rowOf("2027-01", "Travel")).toMatchObject({
 			rolloverActive: false,
-			priorRollover: 0,
+			rolloverCarry: 0,
 		});
 	});
 
@@ -249,12 +249,12 @@ describe("Move Rollover and Reset Rollover", () => {
 		expect(rowOf("2027-01", "Dining").remaining).toBe(-7000);
 		expect(rowOf("2027-02", "Dining")).toEqual({
 			rolloverActive: true,
-			priorRollover: 0,
+			rolloverCarry: 0,
 			planned: 30000,
 			actual: 0,
 			remaining: 30000,
 		});
-		expect(rowOf("2027-03", "Dining").priorRollover).toBe(30000);
+		expect(rowOf("2027-03", "Dining").rolloverCarry).toBe(30000);
 
 		adjustments.resetRollover(
 			budgetId,
@@ -263,10 +263,10 @@ describe("Move Rollover and Reset Rollover", () => {
 		);
 
 		expect(rowOf("2027-02", "Dining")).toMatchObject({
-			priorRollover: -2000,
+			rolloverCarry: -2000,
 			remaining: 28000,
 		});
-		expect(rowOf("2027-03", "Dining").priorRollover).toBe(28000);
+		expect(rowOf("2027-03", "Dining").rolloverCarry).toBe(28000);
 		expect(month("2027-02").totals).toEqual(totalsBefore);
 	});
 
@@ -311,8 +311,8 @@ describe("Move Rollover and Reset Rollover", () => {
 
 		expect(rowOf("2026-12", "Flex Budget").remaining).toBe(23000);
 		expect(rowOf("2026-12", "Trips").remaining).toBe(15000);
-		expect(rowOf("2027-01", "Flex Budget").priorRollover).toBe(23000);
-		expect(rowOf("2027-01", "Trips").priorRollover).toBe(15000);
+		expect(rowOf("2027-01", "Flex Budget").rolloverCarry).toBe(23000);
+		expect(rowOf("2027-01", "Trips").rolloverCarry).toBe(15000);
 		// Dining's own Rollover is on, but in Flex Layout it is part of the
 		// Flex Budget rather than a row.
 		expect(() =>

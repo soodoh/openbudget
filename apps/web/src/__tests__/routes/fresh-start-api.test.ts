@@ -493,7 +493,7 @@ describe("/api/budgets/$budgetId/fresh-start route", () => {
 			new ForecastPlanningService(db)
 				.getMonth(created.id, "2026-12")
 				.rows.filter((row) => row.groupKind === "expense")
-				.map(({ name, priorRollover }) => [name, priorRollover]),
+				.map(({ name, rolloverCarry }) => [name, rolloverCarry]),
 		).toEqual([
 			["Dining", -2500],
 			["Flex Budget", 0],

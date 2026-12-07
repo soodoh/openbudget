@@ -232,7 +232,7 @@ export function computeForecastMonths(
 			const rolloverActive = rollover?.active ?? false;
 			const hasRolloverBalance =
 				rolloverActive &&
-				(rollover?.priorRollover !== 0 || rollover?.remaining !== 0);
+				(rollover?.rolloverCarry !== 0 || rollover?.remaining !== 0);
 			if (rowTarget.isHidden && actual === 0 && !hasRolloverBalance) continue;
 
 			const row: ForecastMonthRow = {
@@ -245,7 +245,7 @@ export function computeForecastMonths(
 				planned,
 				actual,
 				rolloverActive,
-				priorRollover: rollover?.priorRollover ?? 0,
+				rolloverCarry: rollover?.rolloverCarry ?? 0,
 				remaining: rollover?.remaining ?? planned - actual,
 			};
 			(rowTarget.isHidden ? hiddenActiveCategories : rows).push(row);

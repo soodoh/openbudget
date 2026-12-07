@@ -28,7 +28,7 @@ function dining(adjustments: RolloverAdjustment[]) {
 	});
 	return MONTHS.map((month) => {
 		const entry = series.get(month);
-		return [entry?.priorRollover, entry?.remaining];
+		return [entry?.rolloverCarry, entry?.remaining];
 	});
 }
 

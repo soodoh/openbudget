@@ -26,8 +26,8 @@ export interface RolloverMonth {
 	/** Rollover applies in this month. */
 	active: boolean;
 	/** Balance carried in from the previous month (0 when inactive). */
-	priorRollover: Minor;
-	/** `priorRollover + Planned − Actual` plus any Moves in the month. */
+	rolloverCarry: Minor;
+	/** `rolloverCarry + Planned − Actual` plus any Moves in the month. */
 	remaining: Minor;
 }
 
@@ -98,24 +98,24 @@ export function computeRolloverSeries(input: {
 		month = addMonths(month, 1)
 	) {
 		const active = isRolloverActive(input.settings, month);
-		let priorRollover: Minor = 0;
+		let rolloverCarry: Minor = 0;
 		let moved: Minor = 0;
 		if (active) {
-			priorRollover =
+			rolloverCarry =
 				month === input.settings.startMonth
 					? input.settings.startBalance
 					: carry;
 			for (const adjustment of adjustments) {
 				if (adjustment.month !== month) continue;
-				if (adjustment.kind === "reset") priorRollover = adjustment.balance;
+				if (adjustment.kind === "reset") rolloverCarry = adjustment.balance;
 				else moved += adjustment.amount;
 			}
 		}
 		const remaining =
-			priorRollover + input.planned(month) - input.actual(month) + moved;
+			rolloverCarry + input.planned(month) - input.actual(month) + moved;
 		carry = active ? remaining : 0;
 		if (wanted.has(month)) {
-			result.set(month, { active, priorRollover, remaining });
+			result.set(month, { active, rolloverCarry, remaining });
 		}
 	}
 	return result;

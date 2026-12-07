@@ -20,8 +20,8 @@ import { createTestDb } from "../test-utils";
 
 const NOW = new Date("2026-11-20T12:00:00Z");
 
-function carryView({ name, rolloverActive, priorRollover }: ForecastMonthRow) {
-	return [name, rolloverActive, priorRollover];
+function carryView({ name, rolloverActive, rolloverCarry }: ForecastMonthRow) {
+	return [name, rolloverActive, rolloverCarry];
 }
 
 describe("Forecast → Forecast Fresh Start keeps planning settings and Rollover balances", () => {
