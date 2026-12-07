@@ -8,6 +8,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { useMergePayees } from "@/lib/hooks/use-payees";
 import {
@@ -74,6 +75,7 @@ function MergePayeesDialogContent({
 	const [survivorId, setSurvivorId] = useState(
 		() => defaultMergeSurvivor(payees)?.id ?? null,
 	);
+	const [createRenameRule, setCreateRenameRule] = useState(false);
 	const survivor = payees.find(({ id }) => id === survivorId);
 	const sources = payees.filter(({ id }) => id !== survivorId);
 	const hasSystem = payees.some(({ isSystem }) => isSystem);
@@ -86,7 +88,11 @@ function MergePayeesDialogContent({
 	function handleMerge() {
 		if (!survivor) return;
 		mergePayees.mutate(
-			{ survivorId: survivor.id, sourceIds: sources.map(({ id }) => id) },
+			{
+				survivorId: survivor.id,
+				sourceIds: sources.map(({ id }) => id),
+				createRenameRule,
+			},
 			{ onSuccess: onMerged },
 		);
 	}
@@ -122,6 +128,23 @@ function MergePayeesDialogContent({
 						{hasSystem && " System payees can only be kept, not merged away."}
 					</p>
 				)
+			)}
+			{!blocked && survivor && (
+				<div className="space-y-1">
+					<Label className="flex items-center gap-2">
+						<input
+							type="checkbox"
+							className="size-4 accent-primary"
+							checked={createRenameRule}
+							disabled={mergePayees.isPending}
+							onChange={(event) => setCreateRenameRule(event.target.checked)}
+						/>
+						Create Rename Payee rule
+					</Label>
+					<p className="text-sm text-muted-foreground">
+						{`Future imports of ${quotePayeeNames(sources)} will be renamed to "${survivor.name}".`}
+					</p>
+				</div>
 			)}
 			{mergePayees.error && (
 				<p role="alert" className="text-destructive">
