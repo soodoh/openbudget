@@ -117,7 +117,7 @@ export function PayeesSettings({
 							/>
 							<PayeeBulkActions
 								budgetId={budgetId}
-								payees={visible}
+								payees={payees}
 								checked={checked}
 								onSelect={(ids) => setCheckedIds(new Set(ids))}
 								onDone={() => setCheckedIds(new Set())}

@@ -21,7 +21,8 @@ function payeeCount(count: number): string {
 
 /**
  * The toolbar's Select Unused, Hide and Delete actions. Select Unused replaces
- * the selection with the unused Payees among `payees` (the listed rows).
+ * the selection with every unused Payee in `payees` (the whole budget, not
+ * only the rows the search or Hidden filter shows).
  */
 export function PayeeBulkActions({
 	budgetId,
