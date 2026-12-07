@@ -23,7 +23,7 @@ export function PayeesSettings({
 	budgetId: string;
 	role: BudgetRole;
 }) {
-	const readOnly = role !== "owner" && role !== "editor";
+	const readOnly = role === "viewer";
 	const catalog = usePayeeCatalog(budgetId);
 	const [search, setSearch] = useState("");
 	const [hiddenOnly, setHiddenOnly] = useState(false);
@@ -102,14 +102,16 @@ export function PayeesSettings({
 							Hidden
 						</Button>
 					</div>
-					{!readOnly && payees.length > 0 && (
+					{payees.length > 0 && (
 						<PayeeSelectionToolbar
 							selectedCount={checked.length}
 							onClear={() => setCheckedIds(new Set())}
+							readOnly={readOnly}
 						>
 							<MergePayeesButton
 								budgetId={budgetId}
 								payees={checked}
+								readOnly={readOnly}
 								onMerged={(survivor) => {
 									setCheckedIds(new Set());
 									setSelectedId(survivor.id);
@@ -119,6 +121,7 @@ export function PayeesSettings({
 								budgetId={budgetId}
 								payees={payees}
 								checked={checked}
+								readOnly={readOnly}
 								onSelect={(ids) => setCheckedIds(new Set(ids))}
 								onDone={() => setCheckedIds(new Set())}
 							/>

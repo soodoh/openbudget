@@ -18,18 +18,22 @@ import { formatPayeeUses, quotePayeeNames } from "./payee-uses";
 
 /**
  * The toolbar's Merge action: enabled for two or more selected Payees, it opens
- * a dialog to choose the survivor and merges the rest into it.
+ * a dialog to choose the survivor and merges the rest into it. Renders nothing
+ * for Viewers.
  */
 export function MergePayeesButton({
 	budgetId,
 	payees,
+	readOnly,
 	onMerged,
 }: {
 	budgetId: string;
 	payees: PayeeListItem[];
+	readOnly: boolean;
 	onMerged: (survivor: PayeeSummary) => void;
 }) {
 	const [open, setOpen] = useState(false);
+	if (readOnly) return null;
 	return (
 		<>
 			<Button

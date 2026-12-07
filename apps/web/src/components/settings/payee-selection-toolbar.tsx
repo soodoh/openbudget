@@ -3,16 +3,20 @@ import { Button } from "@/components/ui/button";
 /**
  * Actions on the Payees checked in the Settings > Payees list. Bulk actions
  * (Merge, Select Unused, …) are passed as children and read the same selection.
+ * Renders nothing for Viewers.
  */
 export function PayeeSelectionToolbar({
 	selectedCount,
 	onClear,
+	readOnly,
 	children,
 }: {
 	selectedCount: number;
 	onClear: () => void;
+	readOnly: boolean;
 	children: React.ReactNode;
 }) {
+	if (readOnly) return null;
 	return (
 		<div
 			role="toolbar"

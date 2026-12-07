@@ -21,17 +21,21 @@ export function PayeeBulkActions({
 	budgetId,
 	payees,
 	checked,
+	readOnly,
 	onSelect,
 	onDone,
 }: {
 	budgetId: string;
 	payees: PayeeListItem[];
 	checked: PayeeListItem[];
+	/** Viewers get no bulk actions; nothing renders. */
+	readOnly: boolean;
 	onSelect: (payeeIds: string[]) => void;
 	onDone: () => void;
 }) {
 	const hide = useBulkPayeeAction(budgetId);
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
+	if (readOnly) return null;
 	const payeeIds = checked.map(({ id }) => id);
 	return (
 		<>
