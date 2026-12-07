@@ -19,7 +19,10 @@ import {
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
-import { requireAccount } from "@/lib/services/account-service";
+import {
+	requireAccount,
+	requireOpenAccounts,
+} from "@/lib/services/account-service";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -63,8 +66,6 @@ function toDto(row: RuleRow): TransactionRuleDto {
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
 	const unavailable = [
 		actions.classification.type === "autoSplit" && "Auto-Split",
-		actions.classification.type === "convertToTransfer" &&
-			"Convert to Transfer",
 		actions.linkGoalId !== undefined && "Link to Goal",
 		(actions.setMemberAttribution !== undefined ||
 			conditions.some((c) => c.field === "memberAttribution")) &&
@@ -116,6 +117,9 @@ function requireRuleReferences(
 	requirePayees(db, budgetId, payeeIds);
 	requireCategories(db, budgetId, categoryIds);
 	requireTags(db, budgetId, tagIds);
+	if (actions.classification.type === "convertToTransfer") {
+		requireOpenAccounts(db, budgetId, [actions.classification.targetAccountId]);
+	}
 	for (const accountId of new Set(accountIds)) {
 		requireAccount(db, budgetId, accountId);
 	}
@@ -132,6 +136,7 @@ const FIRED_STATUSES: ReadonlySet<string> = new Set([
 	"matched",
 	"stopped_chain",
 	"already_split_guarded",
+	"transfer_category_skipped",
 ]);
 
 function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {

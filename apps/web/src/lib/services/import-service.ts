@@ -27,6 +27,7 @@ import {
 	loadBudgetRuleSet,
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
+import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -1193,6 +1194,22 @@ export class ImportService {
 						tx.insert(transactionTag)
 							.values(result.tagIds.map((tagId) => ({ transactionId, tagId })))
 							.run();
+					}
+					if (result.transferAccountId !== null) {
+						linkTransferCounterpart(
+							tx,
+							{
+								id: transactionId,
+								accountId: input.accountId,
+								date: row.date,
+								amount: row.amount,
+								memo: result.memo,
+								reviewStatus: result.reviewStatus,
+								reviewerId: result.reviewerId,
+								isHidden: result.isHidden,
+							},
+							result.transferAccountId,
+						);
 					}
 
 					importedCount++;

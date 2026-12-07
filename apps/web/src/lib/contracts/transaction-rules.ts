@@ -131,11 +131,15 @@ export const autoSplitLineSchema = z.object({
 });
 export type AutoSplitLine = z.infer<typeof autoSplitLineSchema>;
 
-/** The mutually exclusive ways a rule can classify a row. */
+/**
+ * The mutually exclusive ways a rule can classify a row. Set Category and
+ * Convert to Transfer are strict, so a rule mixing their fields is rejected
+ * instead of having the extra one silently dropped.
+ */
 export const ruleClassificationSchema = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("unchanged") }),
-	z.object({ type: z.literal("setCategory"), categoryId: id }),
-	z.object({ type: z.literal("convertToTransfer"), targetAccountId: id }),
+	z.strictObject({ type: z.literal("setCategory"), categoryId: id }),
+	z.strictObject({ type: z.literal("convertToTransfer"), targetAccountId: id }),
 	z.object({
 		type: z.literal("autoSplit"),
 		mode: z.enum(AUTO_SPLIT_MODES),
