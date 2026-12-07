@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
 	AUTO_SPLIT_MODES,
+	ENTRY_KINDS,
+	type EntryKind,
 	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
@@ -9,6 +11,8 @@ import {
 	RULE_MEMO_MODES,
 	RULE_TAG_OPERATORS,
 	RULE_TEXT_OPERATORS,
+	type RuleFallbackSkipReason,
+	type RuleTraceStatus,
 } from "./common";
 
 export const TRANSACTION_RULE_NAME_MAX_LENGTH = 100;
@@ -409,4 +413,75 @@ export interface RuleApplyRowState {
 export interface RuleApplyBatchSnapshot {
 	rows: { before: RuleApplyRowState; afterVersion: string }[];
 	createdTransactions: { id: string; afterVersion: string }[];
+}
+
+/**
+ * A made-up transaction for Transaction X-Ray's Custom Sandbox. The Payee is a
+ * name, matched to the Budget's Payees the way an import would.
+ */
+export const xraySandboxTransactionSchema = z.object({
+	originalStatement: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	payeeName: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	/** Signed minor units; negative is an outflow. */
+	amount: z
+		.number()
+		.int()
+		.min(-Number.MAX_SAFE_INTEGER)
+		.max(Number.MAX_SAFE_INTEGER),
+	accountId: id,
+	categoryId: id.nullable(),
+	memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	tagIds: z.array(id),
+	reconciled: z.boolean(),
+	alreadySplit: z.boolean(),
+	entryKind: z.enum(ENTRY_KINDS),
+});
+export type XRaySandboxTransaction = z.infer<
+	typeof xraySandboxTransactionSchema
+>;
+
+/** Explain a real ledger row, or a Custom Sandbox one, through the cascade. */
+export const transactionXRayInput = z.discriminatedUnion("source", [
+	z.object({ source: z.literal("transaction"), transactionId: id }),
+	z.object({
+		source: z.literal("sandbox"),
+		transaction: xraySandboxTransactionSchema,
+	}),
+]);
+export type TransactionXRayInput = z.input<typeof transactionXRayInput>;
+
+/** One rule's step in an X-Ray trace, #1 to #N. */
+export interface TransactionXRayStep {
+	ruleId: string;
+	ruleName: string;
+	/** 1-based cascade position. */
+	order: number;
+	status: RuleTraceStatus;
+	/** On `halted` steps: the stop gate that ended the cascade. */
+	haltedByRuleName: string | null;
+	haltedByOrder: number | null;
+	/** Safety guards a matched rule hit, e.g. an already-split row. */
+	guards: "already_split"[];
+	/** On `condition_not_met` steps: 1-based position of the failing condition. */
+	failedCondition: number | null;
+}
+
+/** The terminal Payee Auto-Category step. */
+export type TransactionXRayFallback =
+	| { status: "applied"; payeeName: string; categoryId: string }
+	| { status: "skipped"; reason: RuleFallbackSkipReason };
+
+/** How the cascade treats one transaction, Before → After, step by step. */
+export interface TransactionXRay {
+	/** `null` for a Custom Sandbox transaction. */
+	transactionId: string | null;
+	date: string | null;
+	originalStatement: string | null;
+	reconciled: boolean;
+	alreadySplit: boolean;
+	entryKind: EntryKind;
+	before: RulePreviewSnapshot;
+	after: RulePreviewSnapshot;
+	steps: TransactionXRayStep[];
+	fallback: TransactionXRayFallback;
 }
