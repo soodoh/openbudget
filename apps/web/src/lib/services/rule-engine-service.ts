@@ -330,8 +330,9 @@ function firstFailingCondition(
 	return checked === 0 ? 0 : null;
 }
 
+/** Case-insensitive text for comparisons, with a missing value as empty. */
 function fold(value: string | null | undefined): string {
-	return (value ?? "").trim().toLocaleLowerCase();
+	return foldPayeeName(value ?? "");
 }
 
 export function matchesCondition(

@@ -6,9 +6,12 @@ import {
 	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
+	RULE_AMOUNT_RANGE_OPERATORS,
+	RULE_CATEGORY_STATE_OPERATORS,
 	RULE_CONTAINS_OPERATORS,
 	RULE_MEMBERSHIP_OPERATORS,
 	RULE_MEMO_MODES,
+	RULE_MEMO_STATE_OPERATORS,
 	RULE_TAG_OPERATORS,
 	RULE_TEXT_OPERATORS,
 	type RuleFallbackSkipReason,
@@ -39,7 +42,7 @@ const amountCondition = z.discriminatedUnion("operator", [
 			field: z.literal("amount"),
 			enabled,
 			direction: z.enum(RULE_AMOUNT_DIRECTIONS),
-			operator: z.literal("between"),
+			operator: z.enum(RULE_AMOUNT_RANGE_OPERATORS),
 			min: magnitude,
 			max: magnitude,
 		})
@@ -87,7 +90,7 @@ export const ruleConditionSchema = z.union([
 	z.object({
 		field: z.literal("category"),
 		enabled,
-		operator: z.literal("is_uncategorized"),
+		operator: z.enum(RULE_CATEGORY_STATE_OPERATORS),
 	}),
 	z.object({
 		field: z.literal("memo"),
@@ -98,7 +101,7 @@ export const ruleConditionSchema = z.union([
 	z.object({
 		field: z.literal("memo"),
 		enabled,
-		operator: z.literal("is_empty"),
+		operator: z.enum(RULE_MEMO_STATE_OPERATORS),
 	}),
 	z.object({
 		field: z.literal("tags"),

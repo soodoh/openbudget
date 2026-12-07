@@ -682,6 +682,17 @@ export const RULE_AMOUNT_DIRECTION_LABELS: Record<RuleAmountDirection, string> =
 	{ outflow: "Outflow", inflow: "Inflow", any: "Amount" };
 export const RULE_AMOUNT_COMPARISONS = ["=", ">", ">=", "<", "<="] as const;
 export type RuleAmountComparison = (typeof RULE_AMOUNT_COMPARISONS)[number];
+/** Amount `between` compares the magnitude against an inclusive range. */
+export const RULE_AMOUNT_RANGE_OPERATORS = ["between"] as const;
+export type RuleAmountRangeOperator =
+	(typeof RULE_AMOUNT_RANGE_OPERATORS)[number];
+/** Category criteria that test for no Category rather than list one. */
+export const RULE_CATEGORY_STATE_OPERATORS = ["is_uncategorized"] as const;
+export type RuleCategoryStateOperator =
+	(typeof RULE_CATEGORY_STATE_OPERATORS)[number];
+/** Memo criteria that test for no Memo rather than compare text. */
+export const RULE_MEMO_STATE_OPERATORS = ["is_empty"] as const;
+export type RuleMemoStateOperator = (typeof RULE_MEMO_STATE_OPERATORS)[number];
 export const RULE_TAG_OPERATORS = ["has_any", "has_all", "has_none"] as const;
 export type RuleTagOperator = (typeof RULE_TAG_OPERATORS)[number];
 
@@ -770,8 +781,8 @@ export const RULE_OPERATOR_LABELS: Record<
 	| RuleTextOperator
 	| RuleMembershipOperator
 	| RuleTagOperator
-	| "is_uncategorized"
-	| "is_empty",
+	| RuleCategoryStateOperator
+	| RuleMemoStateOperator,
 	string
 > = {
 	contains: "contains",

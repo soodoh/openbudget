@@ -6,6 +6,7 @@ import {
 	ENTRY_KIND_LABELS,
 	ENTRY_KINDS,
 	type EntryKind,
+	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_FALLBACK_SKIP_REASON_LABELS,
 	RULE_TRACE_STATUS_LABELS,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
@@ -346,8 +347,11 @@ function SandboxForm({
 					}
 					className={selectClass}
 				>
-					<option value="outflow">Outflow</option>
-					<option value="inflow">Inflow</option>
+					{(["outflow", "inflow"] as const).map((direction) => (
+						<option key={direction} value={direction}>
+							{RULE_AMOUNT_DIRECTION_LABELS[direction]}
+						</option>
+					))}
 				</select>
 				<MoneyInput
 					label="Amount"
