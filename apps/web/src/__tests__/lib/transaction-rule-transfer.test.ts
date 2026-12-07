@@ -224,6 +224,52 @@ describe("Convert to Transfer", () => {
 		).not.toBe(byStatement.get("ONLINE TRANSFER TO SAV 1234")?.id);
 	});
 
+	it("previews whether the transfer links an existing row or creates a counterpart", () => {
+		importCsv(
+			"checking",
+			"2026-11-03,ONLINE TRANSFER TO SAV 1234,-500.00",
+			"2026-12-03,ONLINE TRANSFER TO SAV 5678,-500.00",
+		);
+		const existing = ledger.create("budget", {
+			accountId: "savings",
+			date: "2026-11-04",
+			amount: 50_000,
+		});
+
+		const preview = rules.preview("budget", {
+			position: 0,
+			rule: {
+				name: "Savings transfers",
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "ONLINE TRANSFER TO SAV",
+					},
+				],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: "savings",
+					},
+				},
+			},
+		});
+
+		const byDate = new Map(preview.rows.map((row) => [row.date, row]));
+		expect(byDate.get("2026-11-03")).toMatchObject({
+			after: { transferAccountId: "savings" },
+			transferCounterpart: {
+				action: "link",
+				transactionId: existing.id,
+				date: "2026-11-04",
+			},
+		});
+		expect(byDate.get("2026-12-03")?.transferCounterpart).toEqual({
+			action: "create",
+		});
+	});
+
 	describe("retroactive apply and Undo", () => {
 		const apply = () => new TransactionRuleApplyService(db);
 

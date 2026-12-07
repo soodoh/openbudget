@@ -10,6 +10,7 @@ import type {
 	RulePreviewSnapshot,
 	TransactionRulePreview,
 	TransactionRulePreviewRow,
+	TransferCounterpartPlan,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
@@ -24,6 +25,15 @@ function classificationLabel(snapshot: RulePreviewSnapshot, names: RuleNames) {
 		return names.categories.get(snapshot.categoryId) ?? "Unknown Category";
 	}
 	return UNCATEGORIZED_TRANSACTION_LABELS[names.mode];
+}
+
+function transferCounterpartLabel(
+	plan: TransferCounterpartPlan,
+	accountName: string,
+) {
+	return plan.action === "link"
+		? `Links the existing ${accountName} row from ${plan.date}`
+		: `Creates a new ${accountName} row`;
 }
 
 function Diff({
@@ -117,6 +127,18 @@ export function RulePreviewCard({
 					before={classificationLabel(before, names)}
 					after={classificationLabel(after, names)}
 				/>
+				{row.transferCounterpart && after.transferAccountId && (
+					<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+						<dt className="text-muted-foreground">Other side</dt>
+						<dd>
+							{transferCounterpartLabel(
+								row.transferCounterpart,
+								names.accounts.get(after.transferAccountId) ??
+									"Unknown Account",
+							)}
+						</dd>
+					</div>
+				)}
 				{after.tagIds.length > 0 && (
 					<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
 						<dt className="text-muted-foreground">Tags</dt>

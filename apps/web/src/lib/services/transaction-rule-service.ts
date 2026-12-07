@@ -37,6 +37,7 @@ import {
 	type RuleDryRunRow,
 } from "@/lib/services/rule-dry-run";
 import type { RuleSubject } from "@/lib/services/rule-engine-service";
+import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 
@@ -156,12 +157,21 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 }
 
 function previewRow(
+	db: DbExecutor,
 	row: RuleDryRunRow,
 	draftId: string,
 	savedDraftId: string | null,
 ): TransactionRulePreviewRow {
 	const { before, after, steps } = row.evaluation;
 	return {
+		transferCounterpart:
+			before.transferAccountId === null && after.transferAccountId !== null
+				? planTransferCounterpart(
+						db,
+						{ id: row.transactionId, date: row.date, amount: before.amount },
+						after.transferAccountId,
+					)
+				: null,
 		transactionId: row.transactionId,
 		date: row.date,
 		originalStatement: before.originalStatement,
@@ -294,7 +304,7 @@ export class TransactionRuleService {
 			total: matched.length,
 			rows: matched
 				.slice(0, PREVIEW_ROW_LIMIT)
-				.map((row) => previewRow(row, draftId, input.ruleId)),
+				.map((row) => previewRow(this.db, row, draftId, input.ruleId)),
 		};
 	}
 

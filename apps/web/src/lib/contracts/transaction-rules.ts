@@ -303,6 +303,14 @@ export interface RulePreviewFiredRule {
 	stopped: boolean;
 }
 
+/**
+ * The other side of a row Convert to Transfer turns into a transfer: an
+ * existing row it links, or a counterpart it creates.
+ */
+export type TransferCounterpartPlan =
+	| { action: "link"; transactionId: string; date: string }
+	| { action: "create" };
+
 /** One existing ledger row the draft matches, Before → After. */
 export interface TransactionRulePreviewRow {
 	transactionId: string;
@@ -314,6 +322,8 @@ export interface TransactionRulePreviewRow {
 	before: RulePreviewSnapshot;
 	after: RulePreviewSnapshot;
 	firedRules: RulePreviewFiredRule[];
+	/** Set when the rules convert the row into a transfer. */
+	transferCounterpart: TransferCounterpartPlan | null;
 }
 
 export interface TransactionRulePreview {

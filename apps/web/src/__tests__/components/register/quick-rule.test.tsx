@@ -103,6 +103,7 @@ function previewRow(
 				stopped: false,
 			},
 		],
+		transferCounterpart: null,
 	};
 }
 

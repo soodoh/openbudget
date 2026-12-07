@@ -71,7 +71,10 @@ const catalog = {
 			isHidden: false,
 		},
 	],
-	accounts: [{ id: "a-checking", budgetId, name: "Checking" }],
+	accounts: [
+		{ id: "a-checking", budgetId, name: "Checking" },
+		{ id: "a-savings", budgetId, name: "Savings" },
+	],
 	tags: [{ id: "t-coffee", budgetId, name: "Coffee Runs", color: "amber" }],
 	grid: {
 		groups: [

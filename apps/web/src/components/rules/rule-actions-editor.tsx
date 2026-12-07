@@ -7,7 +7,10 @@ import {
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
-import type { RuleActions } from "@/lib/contracts/transaction-rules";
+import type {
+	RuleActions,
+	RuleClassification,
+} from "@/lib/contracts/transaction-rules";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
@@ -137,6 +140,13 @@ export function RuleActionsEditor({
 					))}
 				</select>
 			</ActionRow>
+
+			<RuleTransferAction
+				classification={classification}
+				names={names}
+				readOnly={readOnly}
+				onChange={(next) => patch({ classification: next })}
+			/>
 
 			<ActionRow label="Add Tags">
 				<IdListPicker
@@ -279,5 +289,51 @@ export function RuleActionsEditor({
 				)}
 			</ActionRow>
 		</section>
+	);
+}
+
+/**
+ * Convert to Transfer's target Account. Choosing one replaces any Set Category
+ * or Auto-Split on the rule, since a rule classifies a row only one way.
+ */
+function RuleTransferAction({
+	classification,
+	names,
+	readOnly,
+	onChange,
+}: {
+	classification: RuleClassification;
+	names: RuleNames;
+	readOnly: boolean;
+	onChange: (classification: RuleClassification) => void;
+}) {
+	return (
+		<ActionRow label="Convert to Transfer" htmlFor="rule-transfer-target">
+			<select
+				id="rule-transfer-target"
+				value={
+					classification.type === "convertToTransfer"
+						? classification.targetAccountId
+						: LEAVE
+				}
+				disabled={readOnly}
+				onChange={(event) => {
+					const targetAccountId = event.target.value;
+					if (targetAccountId !== LEAVE) {
+						onChange({ type: "convertToTransfer", targetAccountId });
+					} else if (classification.type === "convertToTransfer") {
+						onChange({ type: "unchanged" });
+					}
+				}}
+				className={selectClass}
+			>
+				<option value={LEAVE}>Don't convert</option>
+				{[...names.accounts].map(([id, name]) => (
+					<option key={id} value={id}>
+						{name}
+					</option>
+				))}
+			</select>
+		</ActionRow>
 	);
 }

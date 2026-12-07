@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, isNull, lte, ne, notExists } from "drizzle-orm";
 import { financialAccount, transaction, transactionSplit } from "@/db/schema";
 import type { ReviewStatus } from "@/lib/contracts/common";
+import type { TransferCounterpartPlan } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
 import type { DbExecutor } from "@/lib/services/payee-service";
 
@@ -18,11 +19,6 @@ export interface TransferSource {
 	reviewerId: string | null;
 	isHidden: boolean;
 }
-
-/** Whether the other side will link an existing row or be created. */
-export type TransferCounterpartPlan =
-	| { action: "link"; transactionId: string; date: string }
-	| { action: "create" };
 
 /** Lets a retroactive apply record rows before they change, for Undo. */
 export interface TransferWriteObserver {
