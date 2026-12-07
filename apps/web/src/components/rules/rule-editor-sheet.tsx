@@ -150,16 +150,14 @@ function RuleEditorBody({
 
 	if (!draft) {
 		return (
-			<>
-				<SheetHeader className="border-b px-5 py-3.5">
-					<SheetTitle>Edit Transaction Rule</SheetTitle>
-					<SheetDescription>
-						{ruleId && rules.length > 0
-							? "This rule no longer exists."
-							: "Loading rule…"}
-					</SheetDescription>
-				</SheetHeader>
-			</>
+			<SheetHeader className="border-b px-5 py-3.5">
+				<SheetTitle>Edit Transaction Rule</SheetTitle>
+				<SheetDescription>
+					{ruleId && rules.length > 0
+						? "This rule no longer exists."
+						: "Loading rule…"}
+				</SheetDescription>
+			</SheetHeader>
 		);
 	}
 
