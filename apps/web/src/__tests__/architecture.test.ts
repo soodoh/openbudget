@@ -52,4 +52,34 @@ describe("architecture guardrails", () => {
 			"transaction-service.ts:editor": 4,
 		});
 	});
+
+	it("writes ledger transactions only from known save paths", () => {
+		const actual: Record<string, number> = {};
+		for (const file of readdirSync(srcRoot, { recursive: true })) {
+			const path = String(file);
+			if (!/\.tsx?$/.test(path) || path.startsWith("__tests__")) continue;
+			const source = readFileSync(join(srcRoot, path), "utf8");
+			const inserts = source.match(/\binsert\(\s*transaction\s*\)/g)?.length;
+			if (inserts) actual[path] = inserts;
+		}
+
+		// Per-save hooks (Payee category learning, Transaction Rules) run only on the
+		// paths that opt in. A new path fails here until you decide which hooks it runs,
+		// then add it below with that decision.
+		expect(
+			actual,
+			"New transaction save path: decide which per-save hooks it runs",
+		).toEqual({
+			// Create and edit: Payee learning on every qualifying save.
+			"lib/services/transaction-service.ts": 1,
+			// Posting a scheduled occurrence: Payee learning; no autofill.
+			"lib/services/scheduled-transaction-service.ts": 1,
+			// File import: category autofill; rows land Needs Review, so no learning.
+			"lib/services/import-service.ts": 1,
+			// Starting Balance and Reconciliation Balance Adjustment: system rows, no hooks.
+			"lib/services/account-service.ts": 1,
+			// Fresh Start opening balances: system rows, no hooks.
+			"lib/services/budget-service.ts": 1,
+		});
+	});
 });
