@@ -1,0 +1,253 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	Outlet,
+	RouterProvider,
+} from "@tanstack/react-router";
+import type * as React from "react";
+import { vi } from "vitest";
+import { render } from "vitest-browser-react";
+import { TransactionRegister } from "@/components/register/transaction-register";
+import type { BudgetRole } from "@/lib/contracts/common";
+import type { TagSummary, TransactionDto } from "@/lib/contracts/ledger";
+import type {
+	PreviewTransactionRuleInput,
+	TransactionRulePreview,
+} from "@/lib/contracts/transaction-rules";
+
+export const registerBudgetId = "budget-1";
+export const registerApi = `/api/budgets/${registerBudgetId}`;
+const registerAccountId = "acc-checking";
+
+/** A plain Checking row; override what the test is about. */
+export function makeTransaction(
+	overrides: Partial<TransactionDto> & Pick<TransactionDto, "id">,
+): TransactionDto {
+	return {
+		accountId: registerAccountId,
+		accountName: "Checking",
+		date: "2026-04-23",
+		amount: -575,
+		payeeId: null,
+		payeeName: null,
+		categoryId: null,
+		categoryName: null,
+		memo: null,
+		originalStatement: null,
+		cleared: false,
+		reconciled: false,
+		reviewStatus: "reviewed",
+		reviewerId: null,
+		reviewNote: null,
+		isHidden: false,
+		transferTransactionId: null,
+		scheduledTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		tags: [],
+		splits: [],
+		...overrides,
+	};
+}
+
+export interface RegisterApiOptions {
+	tags?: TagSummary[];
+	/** Past matches the Quick Rule Composer's preview returns. */
+	preview?: TransactionRulePreview;
+	/** The row a PATCH saves; by default the request's tags and flags are applied. */
+	saveTransaction?: (
+		current: TransactionDto,
+		body: Record<string, unknown>,
+	) => TransactionDto;
+}
+
+function applyPatch(
+	current: TransactionDto,
+	body: Record<string, unknown>,
+	tags: readonly TagSummary[],
+): TransactionDto {
+	const { tagIds, ...fields } = body;
+	return {
+		...current,
+		...(fields as Partial<TransactionDto>),
+		...(Array.isArray(tagIds) && {
+			tags: tags
+				.filter((tag) => tagIds.includes(tag.id))
+				.map(({ id, name, color, isArchived }) => ({
+					id,
+					name,
+					color,
+					isArchived,
+				})),
+		}),
+	};
+}
+
+/**
+ * A fake ledger API for the Register: GETs for the page, PATCH saves a row
+ * (and the next list fetch returns it), rules/preview answers the Quick Rule
+ * Composer, and POST rules records the saved Quick Rule.
+ */
+export function stubRegisterApi(
+	role: BudgetRole,
+	rows: TransactionDto[],
+	{
+		tags = [],
+		preview = { total: 0, rows: [] },
+		saveTransaction,
+	}: RegisterApiOptions = {},
+) {
+	let transactions = rows;
+	const mutations = vi.fn();
+	const previews: PreviewTransactionRuleInput[] = [];
+	const api = registerApi;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			const method = init?.method ?? "GET";
+			if (method === "GET") {
+				if (url === "/api/budgets")
+					return Response.json([
+						{
+							id: registerBudgetId,
+							name: "Household",
+							currency: "USD",
+							mode: "zero_based",
+							timezone: "UTC",
+							role,
+						},
+					]);
+				if (url === `${api}/accounts`)
+					return Response.json([
+						{
+							id: registerAccountId,
+							budgetId: registerBudgetId,
+							name: "Checking",
+							type: "checking",
+							onBudget: true,
+							closed: false,
+							notes: null,
+							sortOrder: 0,
+							workingBalance: 0,
+							clearedBalance: 0,
+							unclearedBalance: 0,
+							linkedCategoryId: null,
+						},
+					]);
+				if (url.startsWith(`${api}/transactions?`))
+					return Response.json({
+						transactions,
+						nextCursor: null,
+						hiddenCount: 0,
+					});
+				if (url.startsWith(`${api}/grid?`))
+					return Response.json({
+						currency: "USD",
+						groups: [
+							{
+								id: "g-everyday",
+								name: "Everyday",
+								categories: [{ id: "c-coffee", name: "Coffee" }],
+							},
+						],
+					});
+				if (url === `${api}/tags`) return Response.json(tags);
+				if (url === `${api}/payees`) return Response.json([]);
+				if (url === `${api}/scheduled-transactions`) return Response.json([]);
+			}
+			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+			if (method === "POST" && url === `${api}/rules/preview`) {
+				previews.push(body);
+				return Response.json(preview);
+			}
+			mutations(url, method, body);
+			const patched = transactions.find(
+				(tx) => url === `${api}/transactions/${tx.id}`,
+			);
+			if (method === "PATCH" && patched) {
+				const saved = saveTransaction
+					? saveTransaction(patched, body)
+					: applyPatch(patched, body, tags);
+				transactions = transactions.map((tx) =>
+					tx.id === saved.id ? saved : tx,
+				);
+				return Response.json(saved);
+			}
+			if (method === "POST" && url === `${api}/rules`)
+				return Response.json(
+					{ id: "r-quick", ...body, priority: 0 },
+					{ status: 201 },
+				);
+			throw new Error(`Unexpected request ${method} ${url}`);
+		}),
+	);
+	return { mutations, previews };
+}
+
+export interface RenderRegisterOptions {
+	queryClient?: QueryClient;
+	/**
+	 * Mounts the Register in a memory router with these extra pages, for flows
+	 * that navigate away (such as "Open in Studio…").
+	 */
+	routes?: Record<string, () => React.ReactNode>;
+}
+
+/** Renders the Register for one account, with a fresh QueryClient by default. */
+export function renderRegister(
+	props: React.ComponentProps<typeof TransactionRegister> = {
+		budgetId: registerBudgetId,
+		accountId: registerAccountId,
+	},
+	{
+		queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		}),
+		routes,
+	}: RenderRegisterOptions = {},
+) {
+	if (!routes) {
+		return {
+			queryClient,
+			router: null,
+			renderResult: render(
+				<QueryClientProvider client={queryClient}>
+					<TransactionRegister {...props} />
+				</QueryClientProvider>,
+			),
+		};
+	}
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={queryClient}>
+				<Outlet />
+			</QueryClientProvider>
+		),
+	});
+	const registerPath = `budgets/$budgetId/accounts/$accountId`;
+	const router = createRouter({
+		routeTree: root.addChildren([
+			createRoute({
+				getParentRoute: () => root,
+				path: registerPath,
+				component: () => <TransactionRegister {...props} />,
+			}),
+			...Object.entries(routes).map(([path, component]) =>
+				createRoute({ getParentRoute: () => root, path, component }),
+			),
+		]),
+		history: createMemoryHistory({
+			initialEntries: [
+				`/budgets/${props.budgetId}/accounts/${props.accountId}`,
+			],
+		}),
+	});
+	return {
+		queryClient,
+		router,
+		renderResult: render(<RouterProvider router={router} />),
+	};
+}

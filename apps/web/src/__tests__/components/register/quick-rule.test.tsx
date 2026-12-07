@@ -1,57 +1,16 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	createMemoryHistory,
-	createRootRoute,
-	createRoute,
-	createRouter,
-	Outlet,
-	RouterProvider,
-	useSearch,
-} from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import { TransactionRegister } from "@/components/register/transaction-register";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { TransactionDto } from "@/lib/contracts/ledger";
-import type {
-	PreviewTransactionRuleInput,
-	TransactionRulePreview,
-	TransactionRulePreviewRow,
-} from "@/lib/contracts/transaction-rules";
-
-const budgetId = "budget-1";
-const api = `/api/budgets/${budgetId}`;
-
-function makeTransaction(
-	overrides: Partial<TransactionDto> & Pick<TransactionDto, "id">,
-): TransactionDto {
-	return {
-		accountId: "acc-checking",
-		accountName: "Checking",
-		date: "2026-04-23",
-		amount: -575,
-		payeeId: null,
-		payeeName: null,
-		categoryId: null,
-		categoryName: null,
-		memo: null,
-		originalStatement: null,
-		cleared: false,
-		reconciled: false,
-		reviewStatus: "reviewed",
-		reviewerId: null,
-		reviewNote: null,
-		isHidden: false,
-		transferTransactionId: null,
-		scheduledTransactionId: null,
-		importId: null,
-		entryKind: "normal",
-		tags: [],
-		splits: [],
-		...overrides,
-	};
-}
+import type { TransactionRulePreviewRow } from "@/lib/contracts/transaction-rules";
+import {
+	registerApi as api,
+	registerBudgetId as budgetId,
+	makeTransaction,
+	renderRegister as renderRegisterPage,
+	stubRegisterApi as stubRegisterPageApi,
+} from "./register-harness";
 
 const imported = makeTransaction({
 	id: "tx-blue-bottle",
@@ -115,108 +74,18 @@ const pastMatches = [
 ];
 
 /**
- * A fake ledger API for the Register: PATCH saves the rename with a new
- * Payee, rules/preview answers the Composer's past matches, and POST rules
- * records the saved Quick Rule.
+ * The Register's fake API, with the rename of the imported row saving a new
+ * "Blue Bottle Coffee" Payee and the Composer finding three past matches.
  */
 function stubRegisterApi(role: BudgetRole, rows: TransactionDto[]) {
-	let transactions = rows;
-	const mutations = vi.fn();
-	const previews: PreviewTransactionRuleInput[] = [];
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
-			const method = init?.method ?? "GET";
-			if (method === "GET") {
-				if (url === "/api/budgets")
-					return Response.json([
-						{
-							id: budgetId,
-							name: "Household",
-							currency: "USD",
-							mode: "zero_based",
-							timezone: "UTC",
-							role,
-						},
-					]);
-				if (url === `${api}/accounts`)
-					return Response.json([
-						{
-							id: "acc-checking",
-							budgetId,
-							name: "Checking",
-							type: "checking",
-							onBudget: true,
-							closed: false,
-							notes: null,
-							sortOrder: 0,
-							workingBalance: 0,
-							clearedBalance: 0,
-							unclearedBalance: 0,
-							linkedCategoryId: null,
-						},
-					]);
-				if (url.startsWith(`${api}/transactions?`))
-					return Response.json({
-						transactions,
-						nextCursor: null,
-						hiddenCount: 0,
-					});
-				if (url.startsWith(`${api}/grid?`))
-					return Response.json({
-						currency: "USD",
-						groups: [
-							{
-								id: "g-everyday",
-								name: "Everyday",
-								categories: [{ id: "c-coffee", name: "Coffee" }],
-							},
-						],
-					});
-				if (url === `${api}/tags`) return Response.json([]);
-				if (url === `${api}/payees`) return Response.json([]);
-				if (url === `${api}/scheduled-transactions`) return Response.json([]);
-			}
-			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-			if (method === "POST" && url === `${api}/rules/preview`) {
-				previews.push(body);
-				return Response.json({
-					total: pastMatches.length,
-					rows: pastMatches,
-				} satisfies TransactionRulePreview);
-			}
-			mutations(url, method, body);
-			if (method === "PATCH" && url === `${api}/transactions/tx-blue-bottle`) {
-				const saved = {
-					...imported,
-					payeeId: "p-blue-bottle",
-					payeeName: body.payeeName,
-				};
-				transactions = transactions.map((tx) =>
-					tx.id === saved.id ? saved : tx,
-				);
-				return Response.json(saved);
-			}
-			if (method === "PATCH" && url === `${api}/transactions/tx-manual`) {
-				const saved = {
-					...manual,
-					payeeId: "p-power",
-					payeeName: body.payeeName,
-				};
-				transactions = transactions.map((tx) =>
-					tx.id === saved.id ? saved : tx,
-				);
-				return Response.json(saved);
-			}
-			if (method === "POST" && url === `${api}/rules`)
-				return Response.json(
-					{ id: "r-quick", ...body, priority: 0 },
-					{ status: 201 },
-				);
-			throw new Error(`Unexpected request ${method} ${url}`);
+	return stubRegisterPageApi(role, rows, {
+		preview: { total: pastMatches.length, rows: pastMatches },
+		saveTransaction: (current, body) => ({
+			...current,
+			payeeId: current.id === imported.id ? "p-blue-bottle" : "p-power",
+			payeeName: String(body.payeeName),
 		}),
-	);
-	return { mutations, previews };
+	});
 }
 
 /** Stands in for Settings > Rules; shows the draft it was opened with. */
@@ -231,36 +100,11 @@ function RulesStudio() {
 }
 
 async function renderRegister() {
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+	const { router, renderResult } = renderRegisterPage(undefined, {
+		routes: { "budgets/$budgetId/settings/rules": RulesStudio },
 	});
-	const root = createRootRoute({
-		component: () => (
-			<QueryClientProvider client={client}>
-				<Outlet />
-			</QueryClientProvider>
-		),
-	});
-	const router = createRouter({
-		routeTree: root.addChildren([
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/accounts/$accountId",
-				component: () => (
-					<TransactionRegister budgetId={budgetId} accountId="acc-checking" />
-				),
-			}),
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/settings/rules",
-				component: RulesStudio,
-			}),
-		]),
-		history: createMemoryHistory({
-			initialEntries: [`/budgets/${budgetId}/accounts/acc-checking`],
-		}),
-	});
-	await render(<RouterProvider router={router} />);
+	await renderResult;
+	if (!router) throw new Error("Expected the Register in a router");
 	return { router };
 }
 

@@ -1,8 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
 import type { BudgetSummary, GridData } from "@/lib/contracts/budget";
 import type {
@@ -14,6 +13,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import { renderRegister } from "./register-harness";
 
 const {
 	bulkMutate,
@@ -325,22 +325,6 @@ vi.mock("@/lib/hooks/use-account-balance-snapshots", () => ({
 		isPending: false,
 	}),
 }));
-
-function renderRegister(
-	props: React.ComponentProps<typeof TransactionRegister>,
-	queryClient = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	}),
-) {
-	return {
-		queryClient,
-		renderResult: render(
-			<QueryClientProvider client={queryClient}>
-				<TransactionRegister {...props} />
-			</QueryClientProvider>,
-		),
-	};
-}
 
 const zeroBasedBudget: BudgetSummary = {
 	id: "budget-1",
