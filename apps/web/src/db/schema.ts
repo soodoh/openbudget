@@ -26,6 +26,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	RuleActions,
+	RuleApplyBatchSnapshot,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 import { user } from "./auth-schema";
@@ -737,4 +738,25 @@ export const transactionRule = sqliteTable(
 			table.priority,
 		),
 	],
+);
+
+/**
+ * The latest retroactive Transaction Rule apply per Budget, kept for Undo
+ * until it expires or the next apply replaces it.
+ */
+export const transactionRuleApplyBatch = sqliteTable(
+	"transaction_rule_apply_batch",
+	{
+		budgetId: text("budget_id")
+			.primaryKey()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		id: text("id").notNull(),
+		snapshot: text("snapshot", { mode: "json" })
+			.$type<RuleApplyBatchSnapshot>()
+			.notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
 );

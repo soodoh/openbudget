@@ -317,3 +317,96 @@ export interface TransactionRulePreview {
 	total: number;
 	rows: TransactionRulePreviewRow[];
 }
+
+/**
+ * Which rules a retroactive apply runs: one saved rule on its own, or the
+ * full cascade of enabled rules when `ruleId` is null (Run All).
+ */
+export const previewTransactionRuleApplyInput = z.object({
+	ruleId: id.nullable().default(null),
+});
+export type PreviewTransactionRuleApplyInput = z.input<
+	typeof previewTransactionRuleApplyInput
+>;
+
+/** What a retroactive apply would do, shown in its confirmation dialog. */
+export interface TransactionRuleApplyPreview {
+	ruleId: string | null;
+	/** Unreconciled rows the apply changes. */
+	willUpdate: number;
+	/** Reconciled rows the rules would change; skipped unless opted in. */
+	reconciledMatched: number;
+	/** Split rows whose Category or Split the rules leave alone. */
+	alreadySplitGuarded: number;
+	/** Fingerprint of the previewed rows; apply rejects the batch if it moved. */
+	previewVersion: string;
+}
+
+export const applyTransactionRulesInput =
+	previewTransactionRuleApplyInput.extend({
+		includeReconciled: z.boolean().default(false),
+		previewVersion: z.string().min(1),
+	});
+export type ApplyTransactionRulesInput = z.input<
+	typeof applyTransactionRulesInput
+>;
+
+export interface TransactionRuleApplyResult {
+	/** Pass to Undo; null when nothing changed and no batch was kept. */
+	batchId: string | null;
+	updatedCount: number;
+	/** When Undo stops being available, unless a newer apply replaces it. */
+	expiresAt: string | null;
+}
+
+export const undoTransactionRuleApplyInput = z.object({ batchId: id });
+export type UndoTransactionRuleApplyInput = z.input<
+	typeof undoTransactionRuleApplyInput
+>;
+
+export interface TransactionRuleUndoResult {
+	restoredCount: number;
+}
+
+/** A split line as a retroactive apply found it, for Undo. */
+export interface RuleApplySplitState {
+	id: string;
+	categoryId: string | null;
+	payeeId: string | null;
+	transferTransactionId: string | null;
+	amount: number;
+	memo: string | null;
+	tagIds: string[];
+}
+
+/** Everything Undo restores about a ledger row. */
+export interface RuleApplyRowState {
+	id: string;
+	accountId: string;
+	date: string;
+	amount: number;
+	payeeId: string | null;
+	categoryId: string | null;
+	memo: string | null;
+	cleared: boolean;
+	reconciled: boolean;
+	transferTransactionId: string | null;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+	reviewNote: string | null;
+	isHidden: boolean;
+	tagIds: string[];
+	splits: RuleApplySplitState[];
+}
+
+/**
+ * The server's record of the latest retroactive apply, for Undo. `rows` hold
+ * every row the batch changed (including linked transfer counterparts) as it
+ * was before; `createdTransactionIds` are rows the batch inserted. Each entry
+ * keeps the fingerprint of its post-apply state so Undo can refuse when any
+ * of them changed since.
+ */
+export interface RuleApplyBatchSnapshot {
+	rows: { before: RuleApplyRowState; afterVersion: string }[];
+	createdTransactions: { id: string; afterVersion: string }[];
+}
