@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { payee, transactionRule } from "@/db/schema";
+import { autoSplitRuleIssues } from "@/lib/auto-split";
 import type { BudgetRole } from "@/lib/contracts/common";
 import {
 	type CreateTransactionRuleInput,
@@ -62,7 +63,6 @@ function toDto(row: RuleRow): TransactionRuleDto {
  */
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
 	const unavailable = [
-		actions.classification.type === "autoSplit" && "Auto-Split",
 		actions.classification.type === "convertToTransfer" &&
 			"Convert to Transfer",
 		actions.linkGoalId !== undefined && "Link to Goal",
@@ -76,6 +76,18 @@ function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
 			`${unavailable} Transaction Rules are not available yet`,
 		);
 	}
+}
+
+/** Blocks an Auto-Split whose lines don't add up for the rule's conditions. */
+function requireValidAutoSplit(
+	conditions: RuleCondition[],
+	actions: RuleActions,
+) {
+	const [error] = autoSplitRuleIssues(
+		conditions,
+		actions.classification,
+	).errors;
+	if (error) throw new ServiceError(422, error);
 }
 
 function requirePayees(db: DbExecutor, budgetId: string, ids: string[]) {
@@ -113,6 +125,13 @@ function requireRuleReferences(
 	if (actions.classification.type === "setCategory") {
 		categoryIds.push(actions.classification.categoryId);
 	}
+	if (actions.classification.type === "autoSplit") {
+		for (const line of actions.classification.lines) {
+			categoryIds.push(line.categoryId);
+			if (line.payeeId) payeeIds.push(line.payeeId);
+			tagIds.push(...line.tagIds);
+		}
+	}
 	requirePayees(db, budgetId, payeeIds);
 	requireCategories(db, budgetId, categoryIds);
 	requireTags(db, budgetId, tagIds);
@@ -147,6 +166,13 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 		isHidden: subject.isHidden,
 		reviewStatus: subject.reviewStatus,
 		reviewerId: subject.reviewerId,
+		...(subject.splitLines && {
+			splitLines: subject.splitLines.map(({ payee, ...line }) => ({
+				...line,
+				payeeName: payee?.name ?? null,
+				tagIds: [...line.tagIds],
+			})),
+		}),
 	};
 }
 
@@ -305,6 +331,7 @@ export class TransactionRuleService {
 			draft,
 		);
 		rejectUnavailable(input.conditions, input.actions);
+		requireValidAutoSplit(input.conditions, input.actions);
 		return this.db.transaction(
 			(tx) => {
 				requireBudget(tx, budgetId);
@@ -357,6 +384,7 @@ export class TransactionRuleService {
 				const conditions = input.conditions ?? existing.conditions;
 				const actions = input.actions ?? existing.actions;
 				rejectUnavailable(conditions, actions);
+				requireValidAutoSplit(conditions, actions);
 				requireRuleReferences(tx, budgetId, conditions, actions);
 				const row = tx
 					.update(transactionRule)

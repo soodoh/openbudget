@@ -7,6 +7,7 @@ import {
 	tag,
 	transactionRule,
 } from "@/db/schema";
+import { allocateAutoSplit } from "@/lib/auto-split";
 import {
 	autofillCategoryId,
 	type EntryKind,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	RuleActions,
+	RuleClassification,
 	RuleCondition,
 	TransactionRuleDefinition,
 } from "@/lib/contracts/transaction-rules";
@@ -42,6 +44,23 @@ export interface RuleSubject {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	entryKind: EntryKind;
+	/**
+	 * Set only when an Auto-Split rule split the row during this evaluation;
+	 * the caller writes these as the row's split lines.
+	 */
+	splitLines?: RuleSplitLine[];
+}
+
+/** One line an Auto-Split rule gives a row. */
+export interface RuleSplitLine {
+	categoryId: string;
+	payee: { id: string; name: string } | null;
+	memo: string | null;
+	tagIds: string[];
+	/** Signed like the row. */
+	amount: Minor;
+	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
+	residual: Minor;
 }
 
 interface CatalogPayee {
@@ -110,6 +129,7 @@ export type RuleFieldChange =
 	| { field: "payee"; before: string | null; after: string | null }
 	| { field: "category"; before: string | null; after: string | null }
 	| { field: "tags"; before: string[]; after: string[] }
+	| { field: "split"; before: null; after: RuleSplitLine[] }
 	| { field: "memo"; before: string | null; after: string | null }
 	| { field: "hidden"; before: boolean; after: boolean }
 	| {
@@ -263,6 +283,17 @@ function cloneSubject(subject: RuleSubject): RuleSubject {
 		...subject,
 		payee: subject.payee ? { ...subject.payee } : null,
 		tagIds: [...subject.tagIds],
+		...(subject.splitLines && {
+			splitLines: subject.splitLines.map(cloneSplitLine),
+		}),
+	};
+}
+
+function cloneSplitLine(line: RuleSplitLine): RuleSplitLine {
+	return {
+		...line,
+		payee: line.payee ? { ...line.payee } : null,
+		tagIds: [...line.tagIds],
 	};
 }
 
@@ -418,8 +449,26 @@ function applyRuleActions(
 			}
 		}
 	}
-	// autoSplit (#131) and convertToTransfer (#132) are rejected by the rules
-	// API until their tickets add them here.
+	if (classification.type === "autoSplit") {
+		if (row.isSplit) {
+			guards.push("already_split");
+		} else {
+			const lines = autoSplitLines(row, classification, catalog);
+			if (lines) {
+				classified = true;
+				changes.push({
+					field: "split",
+					before: null,
+					after: lines.map(cloneSplitLine),
+				});
+				row.isSplit = true;
+				row.categoryId = null;
+				row.splitLines = lines;
+			}
+		}
+	}
+	// convertToTransfer (#132) is rejected by the rules API until its ticket
+	// adds it here.
 
 	const tags = [...row.tagIds];
 	for (const tagId of actions.addTagIds) {
@@ -470,6 +519,38 @@ function applyRuleActions(
 	}
 
 	return { changes, guards, classified };
+}
+
+/**
+ * The lines an Auto-Split gives `row`, or null when it can't split it: a
+ * transfer, a line Category missing from the Budget, or an amount the lines
+ * don't fit. Missing line Payees and Tags are dropped.
+ */
+function autoSplitLines(
+	row: RuleSubject,
+	classification: Extract<RuleClassification, { type: "autoSplit" }>,
+	catalog: RuleEngineCatalog,
+): RuleSplitLine[] | null {
+	if (row.transferAccountId) return null;
+	const { lines } = classification;
+	if (lines.some((line) => !catalog.categoryIds.has(line.categoryId))) {
+		return null;
+	}
+	const allocation = allocateAutoSplit(row.amount, classification.mode, lines);
+	if (!allocation) return null;
+	return lines.map((line, index) => {
+		const linePayee = line.payeeId
+			? catalog.payeesById.get(line.payeeId)
+			: undefined;
+		return {
+			categoryId: line.categoryId,
+			payee: linePayee ? { id: linePayee.id, name: linePayee.name } : null,
+			memo: line.memo,
+			tagIds: line.tagIds.filter((tagId) => catalog.tagIds.has(tagId)),
+			amount: allocation.amounts[index],
+			residual: index === allocation.residualIndex ? allocation.residual : 0,
+		};
+	});
 }
 
 function samePayee(

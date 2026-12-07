@@ -45,6 +45,7 @@ import {
 	type RuleSubject,
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
+import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -316,5 +317,9 @@ function writeRuleOutcome(
 		db.insert(transactionTag)
 			.values(after.tagIds.map((tagId) => ({ transactionId, tagId })))
 			.run();
+	}
+	// Set only on rows the rules split; already-split rows keep their lines.
+	if (after.splitLines) {
+		writeRuleSplitLines(db, transactionId, after.splitLines);
 	}
 }

@@ -27,6 +27,7 @@ import {
 	loadBudgetRuleSet,
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
+import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -1193,6 +1194,9 @@ export class ImportService {
 						tx.insert(transactionTag)
 							.values(result.tagIds.map((tagId) => ({ transactionId, tagId })))
 							.run();
+					}
+					if (result.splitLines) {
+						writeRuleSplitLines(tx, transactionId, result.splitLines);
 					}
 
 					importedCount++;

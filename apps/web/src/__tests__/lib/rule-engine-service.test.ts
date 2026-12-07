@@ -901,3 +901,219 @@ describe("evaluateTransactionRules", () => {
 		});
 	});
 });
+
+describe("Auto-Split", () => {
+	const splitCatalog = createRuleEngineCatalog({
+		payees: [
+			{ id: "costco", name: "Costco", autoCategoryId: "groceries" },
+			{ id: "kirkland", name: "Kirkland", autoCategoryId: null },
+		],
+		categoryIds: ["groceries", "household", "gas", "shopping"],
+		tagIds: ["bulk"],
+		reviewerIds: [],
+	});
+	const costcoRow = (overrides: Partial<RuleSubject> = {}) =>
+		subject({
+			amount: -1000,
+			originalStatement: "COSTCO WHSE #123",
+			payee: { id: "costco", name: "Costco" },
+			...overrides,
+		});
+	const thirds: RuleActionsInput = {
+		classification: {
+			type: "autoSplit",
+			mode: "percent",
+			lines: [
+				{
+					categoryId: "groceries",
+					share: { type: "percent", basisPoints: 3333 },
+				},
+				{
+					categoryId: "household",
+					payeeId: "kirkland",
+					memo: "Paper towels",
+					tagIds: ["bulk"],
+					share: { type: "percent", basisPoints: 3333 },
+				},
+				{ categoryId: "gas", share: { type: "percent", basisPoints: 3334 } },
+			],
+		},
+	};
+
+	it("runs the worked example: splits by percent, guards a later Set Category, and skips the Payee fallback", () => {
+		const rules = [
+			rule([statementContains("COSTCO")], thirds),
+			rule([statementContains("COSTCO")], {
+				classification: { type: "setCategory", categoryId: "shopping" },
+			}),
+		];
+
+		const result = evaluateTransactionRules(costcoRow(), rules, splitCatalog);
+
+		expect(result.after).toMatchObject({ categoryId: null, isSplit: true });
+		expect(result.after.splitLines).toEqual([
+			{
+				categoryId: "groceries",
+				payee: null,
+				memo: null,
+				tagIds: [],
+				amount: -333,
+				residual: 0,
+			},
+			{
+				categoryId: "household",
+				payee: { id: "kirkland", name: "Kirkland" },
+				memo: "Paper towels",
+				tagIds: ["bulk"],
+				amount: -333,
+				residual: 0,
+			},
+			{
+				categoryId: "gas",
+				payee: null,
+				memo: null,
+				tagIds: [],
+				amount: -334,
+				residual: 1,
+			},
+		]);
+		expect(result.steps.map((step) => step.status)).toEqual([
+			"matched",
+			"already_split_guarded",
+		]);
+		expect(result.steps[0].changes).toEqual([
+			{ field: "split", before: null, after: result.after.splitLines },
+		]);
+		expect(result.steps[1]).toMatchObject({
+			guards: ["already_split"],
+			changes: [],
+		});
+		expect(result.fallback).toEqual({
+			status: "skipped",
+			reason: "rule_classified",
+		});
+	});
+
+	it("never re-splits an already-split row, and a second Auto-Split skips the row it split", () => {
+		const already = evaluateTransactionRules(
+			costcoRow({ isSplit: true }),
+			[rule([statementContains("COSTCO")], { ...thirds, addTagIds: ["bulk"] })],
+			splitCatalog,
+		);
+		expect(already.after).toMatchObject({ isSplit: true, tagIds: ["bulk"] });
+		expect(already.after.splitLines).toBeUndefined();
+		expect(already.steps[0]).toMatchObject({
+			status: "already_split_guarded",
+			guards: ["already_split"],
+		});
+
+		const twice = evaluateTransactionRules(
+			costcoRow(),
+			[
+				rule([statementContains("COSTCO")], thirds),
+				rule([statementContains("COSTCO")], thirds),
+			],
+			splitCatalog,
+		);
+		expect(twice.steps.map((step) => step.status)).toEqual([
+			"matched",
+			"already_split_guarded",
+		]);
+		expect(twice.after.splitLines?.map((line) => line.amount)).toEqual([
+			-333, -333, -334,
+		]);
+	});
+
+	it("leaves the row alone when the split can't apply, so the Payee fallback still runs", () => {
+		const deletedCategory = evaluateTransactionRules(
+			costcoRow(),
+			[
+				rule([statementContains("COSTCO")], {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "deleted",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: "gas",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				}),
+			],
+			splitCatalog,
+		);
+		const fixedMismatch = evaluateTransactionRules(
+			costcoRow({ amount: -1200 }),
+			[
+				rule([statementContains("COSTCO")], {
+					classification: {
+						type: "autoSplit",
+						mode: "fixed",
+						lines: [
+							{
+								categoryId: "groceries",
+								share: { type: "fixed", amount: 600 },
+							},
+							{ categoryId: "gas", share: { type: "fixed", amount: 400 } },
+						],
+					},
+				}),
+			],
+			splitCatalog,
+		);
+		const transfer = evaluateTransactionRules(
+			costcoRow({ transferAccountId: "savings" }),
+			[rule([statementContains("COSTCO")], thirds)],
+			splitCatalog,
+		);
+
+		for (const result of [deletedCategory, fixedMismatch]) {
+			expect(result.after).toMatchObject({
+				isSplit: false,
+				categoryId: "groceries",
+			});
+			expect(result.after.splitLines).toBeUndefined();
+			expect(result.steps[0]).toMatchObject({ status: "matched", changes: [] });
+			expect(result.fallback.status).toBe("applied");
+		}
+		expect(transfer.after).toMatchObject({ isSplit: false, categoryId: null });
+		expect(transfer.after.splitLines).toBeUndefined();
+	});
+
+	it("drops a deleted line Payee or Tag but keeps the line", () => {
+		const result = evaluateTransactionRules(
+			costcoRow(),
+			[
+				rule([statementContains("COSTCO")], {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "groceries",
+								payeeId: "deleted-payee",
+								tagIds: ["deleted-tag", "bulk"],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: "gas",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				}),
+			],
+			splitCatalog,
+		);
+		expect(result.after.splitLines?.[0]).toMatchObject({
+			payee: null,
+			tagIds: ["bulk"],
+			amount: -500,
+		});
+	});
+});

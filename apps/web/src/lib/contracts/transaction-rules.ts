@@ -284,6 +284,20 @@ export interface RulePreviewSnapshot {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Only on an After snapshot whose row an Auto-Split rule split. */
+	splitLines?: RulePreviewSplitLine[];
+}
+
+/** One line an Auto-Split rule would give the row. */
+export interface RulePreviewSplitLine {
+	categoryId: string;
+	payeeName: string | null;
+	memo: string | null;
+	tagIds: string[];
+	/** Signed like the row. */
+	amount: number;
+	/** Rounding leftover added to this line (shown as `+1¢`), else 0. */
+	residual: number;
 }
 
 /** A rule that matched the row, as a `#2` or `#2 ⛔ STOP` pill. */

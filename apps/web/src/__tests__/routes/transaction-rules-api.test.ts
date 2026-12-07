@@ -225,20 +225,149 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		]);
 	});
 
-	it.each([
-		[
-			"Auto-Split",
-			{
-				classification: {
-					type: "autoSplit",
-					mode: "percent",
-					lines: [
-						{ categoryId: "a", share: { type: "percent", basisPoints: 5000 } },
-						{ categoryId: "b", share: { type: "percent", basisPoints: 5000 } },
-					],
-				},
+	it("saves a valid Auto-Split and blocks one whose lines don't add up", async () => {
+		const api = await loadHandlers("owner");
+		const statement = {
+			field: "originalStatement",
+			operator: "contains",
+			value: "costco",
+		} as const;
+		const percentSplit = (first: number, second: number) => ({
+			classification: {
+				type: "autoSplit",
+				mode: "percent",
+				lines: [
+					{
+						categoryId: groceriesId,
+						tagIds: [onlineTagId],
+						share: { type: "percent", basisPoints: first },
+					},
+					{
+						categoryId: groceriesId,
+						share: { type: "percent", basisPoints: second },
+					},
+				],
 			},
-		],
+		});
+		const fixedSplit = {
+			classification: {
+				type: "autoSplit",
+				mode: "fixed",
+				lines: [
+					{ categoryId: groceriesId, share: { type: "fixed", amount: 600 } },
+					{ categoryId: groceriesId, share: { type: "fixed", amount: 400 } },
+				],
+			},
+		};
+		const remainderSplit = {
+			classification: {
+				type: "autoSplit",
+				mode: "fixed_plus_percent_remainder",
+				lines: [
+					{ categoryId: groceriesId, share: { type: "fixed", amount: 600 } },
+					{
+						categoryId: groceriesId,
+						share: { type: "percent", basisPoints: 10000 },
+					},
+				],
+			},
+		};
+
+		const saved = await api.create(
+			ruleInput({ actions: percentSplit(5000, 5000) } as never),
+		);
+		expect(saved.status).toBe(201);
+		const rule = await saved.json();
+
+		const notHundred = await api.create(
+			ruleInput({ actions: percentSplit(5000, 4000) } as never),
+		);
+		expect(notHundred.status).toBe(422);
+		expect((await notHundred.json()).error).toBe(
+			"Auto-Split percentages must total 100% (now 90%).",
+		);
+		expect(
+			(await api.update(rule.id, { actions: percentSplit(6000, 6000) })).status,
+		).toBe(422);
+
+		const noAmount = await api.create(
+			ruleInput({ actions: fixedSplit } as never),
+		);
+		expect(noAmount.status).toBe(422);
+		expect((await noAmount.json()).error).toMatch(/Amount = condition/);
+		const withAmount = await api.create(
+			ruleInput({
+				conditions: [
+					statement,
+					{
+						field: "amount",
+						direction: "outflow",
+						operator: "=",
+						amount: 1000,
+					},
+				],
+				actions: fixedSplit,
+			} as never),
+		);
+		expect(withAmount.status).toBe(201);
+		const fixedRule = await withAmount.json();
+		expect(
+			(await api.update(fixedRule.id, { conditions: [statement] })).status,
+		).toBe(422);
+
+		// The remainder-guard warning does not block saving.
+		expect(
+			(await api.create(ruleInput({ actions: remainderSplit } as never)))
+				.status,
+		).toBe(201);
+
+		const foreignCategory = await api.create(
+			ruleInput({
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "nope",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			} as never),
+		);
+		expect(foreignCategory.status).toBe(404);
+		const foreignLineRefs = await api.create(
+			ruleInput({
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: groceriesId,
+								payeeId: "nope",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								tagIds: ["nope"],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			} as never),
+		);
+		expect(foreignLineRefs.status).toBe(404);
+	});
+
+	it.each([
 		[
 			"Convert to Transfer",
 			{ classification: { type: "convertToTransfer", targetAccountId: "x" } },
