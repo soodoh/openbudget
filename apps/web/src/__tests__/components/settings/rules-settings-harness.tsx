@@ -78,7 +78,13 @@ const catalog = {
 			{
 				id: "g-everyday",
 				name: "Everyday",
-				categories: [{ id: "c-coffee", name: "Coffee" }],
+				categories: [
+					{ id: "c-coffee", name: "Coffee" },
+					// Auto-Split lines (#131).
+					{ id: "c-groceries", name: "Groceries" },
+					{ id: "c-household", name: "Household" },
+					{ id: "c-gas", name: "Gas" },
+				],
 			},
 		],
 	},

@@ -1,3 +1,4 @@
+import { autoSplitRuleIssues } from "@/lib/auto-split";
 import {
 	RULE_AMOUNT_COMPARISONS,
 	RULE_CONDITION_FIELDS,
@@ -198,18 +199,29 @@ export function draftFromRule(rule: TransactionRuleDto): TransactionRuleDraft {
 
 /** Why a draft can't be saved or previewed yet; empty when it can. */
 export function ruleDraftIssues(draft: TransactionRuleDraft): string[] {
+	const autoSplitErrors = autoSplitRuleIssues(
+		draft.conditions,
+		draft.actions.classification,
+	).errors;
 	const result = createTransactionRuleInput.safeParse(draft);
-	if (result.success) return [];
+	if (result.success) return autoSplitErrors;
 	const issues = new Set<string>();
 	for (const issue of result.error.issues) {
-		const [section, index] = issue.path;
+		const [section, index, part] = issue.path;
 		if (section === "name") issues.add("Name the rule.");
+		else if (
+			section === "actions" &&
+			index === "classification" &&
+			part === "lines"
+		)
+			issues.add("Pick a Category for every Auto-Split line.");
 		else if (section === "conditions" && typeof index === "number")
 			issues.add(`Finish condition ${index + 1}.`);
 		else if (section === "conditions")
 			issues.add("Add at least one condition.");
 		else issues.add(issue.message);
 	}
+	for (const error of autoSplitErrors) issues.add(error);
 	return [...issues];
 }
 

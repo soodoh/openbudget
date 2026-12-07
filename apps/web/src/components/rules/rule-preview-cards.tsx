@@ -8,6 +8,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	RulePreviewSnapshot,
+	RulePreviewSplitLine,
 	TransactionRulePreview,
 	TransactionRulePreviewRow,
 } from "@/lib/contracts/transaction-rules";
@@ -54,6 +55,48 @@ function Diff({
 				) : (
 					<span>{after}</span>
 				)}
+			</dd>
+		</div>
+	);
+}
+
+/** The lines an Auto-Split gives the row, with the rounding leftover marked. */
+function AutoSplitPreviewLines({
+	lines,
+	names,
+}: {
+	lines: readonly RulePreviewSplitLine[];
+	names: RuleNames;
+}) {
+	return (
+		<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+			<dt className="text-muted-foreground">Auto-Split</dt>
+			<dd>
+				<ul aria-label="Split lines" className="space-y-0.5">
+					{lines.map((line, index) => (
+						<li
+							// Lines keep the rule's order.
+							// biome-ignore lint/suspicious/noArrayIndexKey: see above
+							key={index}
+							className="flex items-center gap-1.5"
+						>
+							<span className="min-w-0 truncate">
+								{names.categories.get(line.categoryId) ?? "Unknown Category"}
+							</span>
+							<span className="ml-auto font-mono tabular-nums">
+								{formatCurrency(line.amount, names.currency)}
+							</span>
+							{line.residual > 0 && (
+								<span
+									title="Rounding leftover"
+									className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1 font-mono text-[10px] text-amber-800 dark:text-amber-300"
+								>
+									+{line.residual}¢
+								</span>
+							)}
+						</li>
+					))}
+				</ul>
 			</dd>
 		</div>
 	);
@@ -117,6 +160,9 @@ export function RulePreviewCard({
 					before={classificationLabel(before, names)}
 					after={classificationLabel(after, names)}
 				/>
+				{after.splitLines && (
+					<AutoSplitPreviewLines lines={after.splitLines} names={names} />
+				)}
 				{after.tagIds.length > 0 && (
 					<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
 						<dt className="text-muted-foreground">Tags</dt>

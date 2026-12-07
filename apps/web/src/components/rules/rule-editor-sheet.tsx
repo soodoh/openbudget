@@ -300,6 +300,7 @@ function RuleEditorBody({
 					<div className="border-t pt-4">
 						<RuleActionsEditor
 							actions={draft.actions}
+							conditions={draft.conditions}
 							names={names}
 							readOnly={readOnly}
 							onChange={(actions) => update({ actions })}

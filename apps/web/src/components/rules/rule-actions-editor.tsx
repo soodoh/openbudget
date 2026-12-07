@@ -7,8 +7,12 @@ import {
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
-import type { RuleActions } from "@/lib/contracts/transaction-rules";
+import type {
+	RuleActions,
+	RuleCondition,
+} from "@/lib/contracts/transaction-rules";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
+import { AutoSplitEditor, newAutoSplit } from "./auto-split-editor";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 const LEAVE = "";
@@ -40,11 +44,14 @@ function ActionRow({
  */
 export function RuleActionsEditor({
 	actions,
+	conditions,
 	names,
 	readOnly,
 	onChange,
 }: {
 	actions: RuleActions;
+	/** The IF half, which Auto-Split validation checks Amount guards against. */
+	conditions: readonly RuleCondition[];
 	names: RuleNames;
 	readOnly: boolean;
 	onChange: (actions: RuleActions) => void;
@@ -108,25 +115,21 @@ export function RuleActionsEditor({
 								? LEAVE
 								: classification.type
 					}
-					disabled={
-						readOnly ||
-						classification.type === "autoSplit" ||
-						classification.type === "convertToTransfer"
-					}
+					disabled={readOnly || classification.type === "convertToTransfer"}
 					onChange={(event) =>
 						patch({
 							classification:
 								event.target.value === LEAVE
 									? { type: "unchanged" }
-									: { type: "setCategory", categoryId: event.target.value },
+									: event.target.value === "autoSplit"
+										? newAutoSplit()
+										: { type: "setCategory", categoryId: event.target.value },
 						})
 					}
 					className={selectClass}
 				>
 					<option value={LEAVE}>Leave unchanged</option>
-					{classification.type === "autoSplit" && (
-						<option value="autoSplit">Auto-Split</option>
-					)}
+					<option value="autoSplit">Auto-Split</option>
 					{classification.type === "convertToTransfer" && (
 						<option value="convertToTransfer">Convert to Transfer</option>
 					)}
@@ -137,6 +140,16 @@ export function RuleActionsEditor({
 					))}
 				</select>
 			</ActionRow>
+
+			{classification.type === "autoSplit" && (
+				<AutoSplitEditor
+					split={classification}
+					conditions={conditions}
+					names={names}
+					readOnly={readOnly}
+					onChange={(split) => patch({ classification: split })}
+				/>
+			)}
 
 			<ActionRow label="Add Tags">
 				<IdListPicker
