@@ -8,6 +8,7 @@ import { type BudgetRole, foldPayeeName } from "@/lib/contracts/common";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { usePayeeCatalog } from "@/lib/hooks/use-payees";
 import { cn } from "@/lib/utils";
+import { PayeeBulkActions } from "./payee-bulk-actions";
 import { PayeeDuplicateSuggestions } from "./payee-duplicate-suggestions";
 import { PayeeInspector } from "./payee-inspector";
 import { MergePayeesButton } from "./payee-merge-dialog";
@@ -113,6 +114,13 @@ export function PayeesSettings({
 									setCheckedIds(new Set());
 									setSelectedId(survivor.id);
 								}}
+							/>
+							<PayeeBulkActions
+								budgetId={budgetId}
+								payees={visible}
+								checked={checked}
+								onSelect={(ids) => setCheckedIds(new Set(ids))}
+								onDone={() => setCheckedIds(new Set())}
 							/>
 						</PayeeSelectionToolbar>
 					)}

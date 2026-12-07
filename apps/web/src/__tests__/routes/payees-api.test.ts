@@ -61,10 +61,11 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 
-		const [indexRoute, detailRoute, mergeRoute] = await Promise.all([
+		const [indexRoute, detailRoute, mergeRoute, bulkRoute] = await Promise.all([
 			import("@/routes/api/budgets/$budgetId/payees/index"),
 			import("@/routes/api/budgets/$budgetId/payees/$payeeId"),
 			import("@/routes/api/budgets/$budgetId/payees/merge"),
+			import("@/routes/api/budgets/$budgetId/payees/bulk"),
 		]);
 		const index = indexRoute.Route.options.server?.handlers as Record<
 			"GET" | "POST",
@@ -75,6 +76,10 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 			Handler
 		>;
 		const mergeHandlers = mergeRoute.Route.options.server?.handlers as Record<
+			"POST",
+			Handler
+		>;
+		const bulkHandlers = bulkRoute.Route.options.server?.handlers as Record<
 			"POST",
 			Handler
 		>;
@@ -113,6 +118,14 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 			merge: (body: unknown) =>
 				mergeHandlers.POST({
 					request: new Request(url("/merge"), {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId },
+				}),
+			bulk: (body: unknown) =>
+				bulkHandlers.POST({
+					request: new Request(url("/bulk"), {
 						method: "POST",
 						body: JSON.stringify(body),
 					}),
@@ -261,6 +274,10 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		expect((await api.rename(store.id, "Renamed")).status).toBe(403);
 		expect((await api.create({ name: "New" })).status).toBe(403);
 		expect((await api.remove(store.id)).status).toBe(403);
+		for (const action of ["hide", "delete"])
+			expect(
+				(await api.bulk({ action, payeeIds: [store.id, other.id] })).status,
+			).toBe(403);
 		expect(new PayeeService(db).list(budgetId)).toEqual([other, store]);
 	});
 
@@ -276,7 +293,87 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		).toBe(403);
 		expect((await api.create({ name: "New" })).status).toBe(403);
 		expect((await api.remove(store.id)).status).toBe(403);
+		for (const action of ["hide", "delete"])
+			expect(
+				(await api.bulk({ action, payeeIds: [store.id, other.id] })).status,
+			).toBe(403);
 		expect(new PayeeService(db).list(budgetId)).toEqual([other, store]);
+	});
+
+	describe("bulk hide and delete", () => {
+		function seedReferenced(payeeName: string) {
+			const accountId = new AccountService(db).create(budgetId, {
+				name: "Checking",
+				type: "checking",
+			}).id;
+			return new TransactionService(db).create(budgetId, {
+				accountId,
+				date: "2026-01-05",
+				amount: -900,
+				payeeName,
+			});
+		}
+
+		it.each(["owner", "editor"] as const)(
+			"lets an %s hide and delete selected payees",
+			async (role) => {
+				const oldCafe = seedPayee("Old Cafe");
+				const diner = seedPayee("Diner");
+				const api = await loadHandlers(role);
+
+				const hidden = await api.bulk({
+					action: "hide",
+					payeeIds: [oldCafe.id, diner.id],
+				});
+				expect(hidden.status).toBe(200);
+				expect(await hidden.json()).toEqual({ count: 2 });
+				expect(new PayeeService(db).getById(budgetId, diner.id).isHidden).toBe(
+					true,
+				);
+
+				const deleted = await api.bulk({
+					action: "delete",
+					payeeIds: [oldCafe.id, diner.id],
+				});
+				expect(deleted.status).toBe(200);
+				expect(await deleted.json()).toEqual({ count: 2 });
+				expect(new PayeeService(db).list(budgetId)).toEqual([]);
+			},
+		);
+
+		it("refuses to delete referenced or system payees, in bulk or one at a time", async () => {
+			const entry = seedReferenced("Gym");
+			const opening = seedPayee("Starting Balance");
+			const oldCafe = seedPayee("Old Cafe");
+			const api = await loadHandlers("owner");
+
+			const referenced = await api.bulk({
+				action: "delete",
+				payeeIds: [oldCafe.id, entry.payeeId],
+			});
+			expect(referenced.status).toBe(409);
+			expect(await referenced.json()).toEqual({
+				error: '"Gym" is still used and can\'t be deleted',
+			});
+			expect((await api.remove(entry.payeeId as string)).status).toBe(409);
+
+			const system = await api.bulk({
+				action: "delete",
+				payeeIds: [opening.id],
+			});
+			expect(system.status).toBe(422);
+			expect((await api.remove(opening.id)).status).toBe(422);
+			expect((await api.bulk({ action: "rename", payeeIds: [] })).status).toBe(
+				400,
+			);
+
+			expect(
+				new PayeeService(db).list(budgetId).map(({ name }) => name),
+			).toEqual(["Gym", "Old Cafe", "Starting Balance"]);
+			expect(
+				new TransactionService(db).getById(budgetId, entry.id).payeeId,
+			).toBe(entry.payeeId);
+		});
 	});
 
 	describe("hide from autocomplete", () => {

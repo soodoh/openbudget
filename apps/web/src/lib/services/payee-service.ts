@@ -23,9 +23,12 @@ import {
 	type BudgetRole,
 	foldPayeeName,
 	isSystemPayeeName,
+	MAX_BULK_TRANSACTION_IDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
 import {
+	type BulkPayeeInput,
+	type BulkPayeeResult,
 	PAYEE_NAME_COLLISION,
 	type PayeeListItem,
 	type PayeeNameCollisionBody,
@@ -163,6 +166,10 @@ const payeeUpdateInput = payeeInput.partial().extend({
 	autoCategoryMode: z.enum(PAYEE_AUTO_CATEGORY_MODES).optional(),
 	isHidden: z.boolean().optional(),
 });
+const bulkPayeeInput = z.object({
+	action: z.enum(["hide", "delete"]),
+	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_TRANSACTION_IDS),
+});
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;
 
@@ -213,6 +220,34 @@ function assertRenameAllowed(
 			409,
 			`A payee named "${name}" already exists`,
 			details,
+		);
+	}
+}
+
+/** Only unused, non-system Payees can be deleted. */
+function assertDeletable(
+	db: DbExecutor,
+	budgetId: string,
+	rows: { id: string; name: string }[],
+): void {
+	const system = rows.find(({ name }) => isSystemPayeeName(name));
+	if (system) {
+		throw new ServiceError(
+			422,
+			`System payee "${system.name}" can't be deleted`,
+		);
+	}
+	const counts = getPayeeReferenceCounts(
+		db,
+		budgetId,
+		rows.map(({ id }) => id),
+	);
+	const used = rows.filter(({ id }) => (counts.get(id)?.total ?? 0) > 0);
+	if (used.length > 0) {
+		const names = used.map(({ name }) => `"${name}"`).join(", ");
+		throw new ServiceError(
+			409,
+			`${names} ${used.length === 1 ? "is" : "are"} still used and can't be deleted`,
 		);
 	}
 }
@@ -332,17 +367,57 @@ export class PayeeService {
 		);
 	}
 
+	/** Deletes one Payee, under the same guards as a bulk Delete. */
 	delete(budgetId: string, payeeId: string, actorRole: BudgetRole): void {
+		this.bulkAction(
+			budgetId,
+			{ action: "delete", payeeIds: [payeeId] },
+			actorRole,
+		);
+	}
+
+	/**
+	 * Bulk Hide or Delete. All-or-nothing: any Payee outside the Budget, and for
+	 * Delete any system or referenced Payee, refuses the whole batch.
+	 */
+	bulkAction(
+		budgetId: string,
+		draft: BulkPayeeInput,
+		actorRole: BudgetRole,
+	): BulkPayeeResult {
 		requireWriteRole(actorRole);
-		if (
-			!this.db
-				.delete(payee)
-				.where(this.scope(budgetId, payeeId))
-				.returning({ id: payee.id })
-				.get()
-		) {
-			throw new ServiceError(404, "Payee not found");
-		}
+		const input = ledgerInput(bulkPayeeInput, draft);
+		const payeeIds = [...new Set(input.payeeIds)];
+		return this.db.transaction(
+			(tx) => {
+				const inBudget = and(
+					eq(payee.budgetId, budgetId),
+					inArray(payee.id, payeeIds),
+				);
+				const rows = tx
+					.select({ id: payee.id, name: payee.name })
+					.from(payee)
+					.where(inBudget)
+					.all();
+				if (rows.length !== payeeIds.length) {
+					throw new ServiceError(404, "Payee not found");
+				}
+				if (input.action === "hide") {
+					tx.update(payee)
+						.set({ isHidden: true, updatedAt: new Date() })
+						.where(inBudget)
+						.run();
+					return { count: rows.length };
+				}
+				// The payee FKs are ON DELETE SET NULL. Checking references inside
+				// this immediate transaction keeps a delete from orphaning a row
+				// added after the client made its selection.
+				assertDeletable(tx, budgetId, rows);
+				tx.delete(payee).where(inBudget).run();
+				return { count: rows.length };
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	resolveTransactionPayee(

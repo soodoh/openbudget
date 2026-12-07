@@ -96,6 +96,16 @@ export interface PayeeListItem extends PayeeSummary {
 	references: PayeeReferenceCounts;
 }
 
+/**
+ * Select Unused picks Payees nothing points at. System Payees are never
+ * picked: the ledger recreates them by name, so they are never deletable.
+ */
+export function isUnusedPayee(
+	payee: Pick<PayeeListItem, "isSystem" | "references">,
+): boolean {
+	return !payee.isSystem && payee.references.total === 0;
+}
+
 export interface TagUsageCounts {
 	transactions: number;
 	splits: number;
@@ -316,6 +326,16 @@ export interface ReconcileResult {
 export interface MergePayeesInput {
 	survivorId: string;
 	sourceIds: string[];
+}
+
+/** Bulk Hide or Delete on the Payees checked in Settings > Payees. */
+export interface BulkPayeeInput {
+	action: "hide" | "delete";
+	payeeIds: string[];
+}
+
+export interface BulkPayeeResult {
+	count: number;
 }
 
 export const PAYEE_NAME_COLLISION = "payee_name_collision";
