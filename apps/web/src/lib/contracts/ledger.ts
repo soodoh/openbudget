@@ -309,3 +309,18 @@ export interface ReconcileResult {
 	adjustmentTransactionId: string | null;
 	clearedBalance: Minor;
 }
+
+/** Merge Payees: the survivor keeps its name and settings; sources are deleted. */
+export interface MergePayeesInput {
+	survivorId: string;
+	sourceIds: string[];
+}
+
+export const PAYEE_NAME_COLLISION = "payee_name_collision";
+
+/** Error body for a rename whose name already belongs to another Payee. */
+export interface PayeeNameCollisionBody {
+	error: string;
+	code: typeof PAYEE_NAME_COLLISION;
+	existingPayee: Pick<PayeeSummary, "id" | "name">;
+}

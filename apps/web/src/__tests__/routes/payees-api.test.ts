@@ -61,9 +61,10 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 
-		const [indexRoute, detailRoute] = await Promise.all([
+		const [indexRoute, detailRoute, mergeRoute] = await Promise.all([
 			import("@/routes/api/budgets/$budgetId/payees/index"),
 			import("@/routes/api/budgets/$budgetId/payees/$payeeId"),
+			import("@/routes/api/budgets/$budgetId/payees/merge"),
 		]);
 		const index = indexRoute.Route.options.server?.handlers as Record<
 			"GET" | "POST",
@@ -71,6 +72,10 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		>;
 		const detail = detailRoute.Route.options.server?.handlers as Record<
 			"GET" | "PATCH" | "DELETE",
+			Handler
+		>;
+		const mergeHandlers = mergeRoute.Route.options.server?.handlers as Record<
+			"POST",
 			Handler
 		>;
 		const url = (path = "") =>
@@ -96,6 +101,14 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 						body: JSON.stringify({ name }),
 					}),
 					params: { budgetId, payeeId },
+				}),
+			merge: (body: unknown) =>
+				mergeHandlers.POST({
+					request: new Request(url("/merge"), {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId },
 				}),
 			remove: (payeeId: string) =>
 				detail.DELETE({
@@ -159,7 +172,7 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		"lets an %s rename a payee and reports collisions and system payees as errors",
 		async (role) => {
 			const market = seedPayee("Market");
-			seedPayee("Store");
+			const store = seedPayee("Store");
 			const opening = seedPayee("Starting Balance");
 			const api = await loadHandlers(role);
 
@@ -171,6 +184,8 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 			expect(collision.status).toBe(409);
 			expect(await collision.json()).toEqual({
 				error: 'A payee named "store" already exists',
+				code: "payee_name_collision",
+				existingPayee: { id: store.id, name: "Store" },
 			});
 
 			const system = await api.rename(opening.id, "Opening");
@@ -185,14 +200,58 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		},
 	);
 
+	it.each(["owner", "editor"] as const)(
+		"lets an %s merge payees into a survivor and refuses system payee sources",
+		async (role) => {
+			const accountId = new AccountService(db).create(budgetId, {
+				name: "Checking",
+				type: "checking",
+			}).id;
+			const entry = new TransactionService(db).create(budgetId, {
+				accountId,
+				date: "2026-01-05",
+				amount: -450,
+				payeeName: "STARBUCKS #1234",
+			});
+			const survivor = seedPayee("Starbucks Coffee");
+			const opening = seedPayee("Starting Balance");
+			const api = await loadHandlers(role);
+
+			const merged = await api.merge({
+				survivorId: survivor.id,
+				sourceIds: [entry.payeeId],
+			});
+			expect(merged.status).toBe(200);
+			expect(await merged.json()).toEqual(survivor);
+			expect(
+				new TransactionService(db).getById(budgetId, entry.id).payeeId,
+			).toBe(survivor.id);
+
+			const system = await api.merge({
+				survivorId: survivor.id,
+				sourceIds: [opening.id],
+			});
+			expect(system.status).toBe(422);
+			expect((await api.merge({ survivorId: survivor.id })).status).toBe(400);
+			expect(
+				new PayeeService(db).list(budgetId).map(({ name }) => name),
+			).toEqual(["Starbucks Coffee", "Starting Balance"]);
+		},
+	);
+
 	it("forbids viewers from changing payees", async () => {
 		const store = seedPayee("Store");
+		const other = seedPayee("Other");
 		const api = await loadHandlers("viewer");
+
+		expect(
+			(await api.merge({ survivorId: store.id, sourceIds: [other.id] })).status,
+		).toBe(403);
 
 		expect((await api.rename(store.id, "Renamed")).status).toBe(403);
 		expect((await api.create({ name: "New" })).status).toBe(403);
 		expect((await api.remove(store.id)).status).toBe(403);
-		expect(new PayeeService(db).list(budgetId)).toEqual([store]);
+		expect(new PayeeService(db).list(budgetId)).toEqual([other, store]);
 	});
 
 	it("passes the caller's budget role to the service so viewers are refused even past the route check", async () => {
@@ -201,8 +260,12 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 
 		const rename = await api.rename(store.id, "Renamed");
 		expect(rename.status).toBe(403);
+		const other = seedPayee("Other");
+		expect(
+			(await api.merge({ survivorId: store.id, sourceIds: [other.id] })).status,
+		).toBe(403);
 		expect((await api.create({ name: "New" })).status).toBe(403);
 		expect((await api.remove(store.id)).status).toBe(403);
-		expect(new PayeeService(db).list(budgetId)).toEqual([store]);
+		expect(new PayeeService(db).list(budgetId)).toEqual([other, store]);
 	});
 });
