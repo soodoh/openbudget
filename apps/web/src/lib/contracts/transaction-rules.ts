@@ -16,7 +16,7 @@ import {
 } from "./common";
 
 export const TRANSACTION_RULE_NAME_MAX_LENGTH = 100;
-const RULE_TEXT_MAX_LENGTH = 200;
+export const RULE_TEXT_MAX_LENGTH = 200;
 
 const id = z.string().min(1);
 const ids = z.array(id).min(1);

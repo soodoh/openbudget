@@ -21,6 +21,9 @@ export interface PayeeMergedContext {
 	sourceIds: string[];
 	/** Names of the deleted source Payees, in `sourceIds` order. */
 	sourceNames: string[];
+	/** The merge dialog's "Create Rename Payee rule" checkbox. */
+	createRenameRule: boolean;
+	actorRole: BudgetRole;
 }
 
 /**
@@ -34,6 +37,7 @@ export interface PayeeMergeHooks {
 const mergeInput = z.object({
 	survivorId: z.string().min(1),
 	sourceIds: z.array(z.string().min(1)).min(1),
+	createRenameRule: z.boolean().default(false),
 });
 
 /** Atomic Merge Payees: folds source Payees into a surviving Payee. */
@@ -102,6 +106,8 @@ export class PayeeMergeService {
 					survivorId,
 					sourceIds,
 					sourceNames,
+					createRenameRule: input.createRenameRule,
+					actorRole,
 				});
 				return new PayeeService(tx).getById(budgetId, survivorId);
 			},

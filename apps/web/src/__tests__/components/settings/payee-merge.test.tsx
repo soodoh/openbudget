@@ -74,6 +74,7 @@ it.each(["owner", "editor"] as const)(
 		expect(mutations).toHaveBeenCalledWith(`${payeesUrl}/merge`, "POST", {
 			survivorId: starbucks.id,
 			sourceIds: [raw.id],
+			createRenameRule: false,
 		});
 		await expect
 			.element(payeeList().getByText("STARBUCKS #1234"))
@@ -109,6 +110,36 @@ it("keeps a selected system payee as the survivor", async () => {
 	expect(mutations).toHaveBeenCalledWith(`${payeesUrl}/merge`, "POST", {
 		survivorId: opening.id,
 		sourceIds: [landlord.id],
+		createRenameRule: false,
+	});
+});
+
+it("creates a Rename Payee rule with the merge when its checkbox is ticked", async () => {
+	const { mutations } = stubPayeesApi([landlord, raw, starbucks]);
+	await renderPayeesSettings("editor");
+
+	await page.getByRole("checkbox", { name: "Select STARBUCKS #1234" }).click();
+	await page.getByRole("checkbox", { name: "Select Starbucks Coffee" }).click();
+	await page.getByRole("button", { name: "Merge", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Merge 2 payees" });
+	await dialog.getByRole("radio", { name: /Starbucks Coffee/ }).click();
+	const createRule = dialog.getByRole("checkbox", {
+		name: "Create Rename Payee rule",
+	});
+	await expect.element(createRule).not.toBeChecked();
+	await expect
+		.element(dialog)
+		.toMatchTextContent(
+			'Future imports of "STARBUCKS #1234" will be renamed to "Starbucks Coffee"',
+		);
+	await createRule.click();
+	await dialog.getByRole("button", { name: "Merge payees" }).click();
+
+	await expect.element(dialog).not.toBeInTheDocument();
+	expect(mutations).toHaveBeenCalledWith(`${payeesUrl}/merge`, "POST", {
+		survivorId: starbucks.id,
+		sourceIds: [raw.id],
+		createRenameRule: true,
 	});
 });
 

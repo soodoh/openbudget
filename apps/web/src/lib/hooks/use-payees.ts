@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type BulkPayeeInput,
 	type BulkPayeeResult,
@@ -71,11 +71,23 @@ export function useDeletePayee(budgetId: string) {
 	);
 }
 
-/** Merge Payees: the survivor keeps its name and settings; sources are deleted. */
+/**
+ * Merge Payees: the survivor keeps its name and settings; sources are deleted.
+ * The merge repoints Transaction Rules too, so they refresh.
+ */
 export function useMergePayees(budgetId: string) {
-	return useLedgerMutation(budgetId, (input: MergePayeesInput) =>
-		ledgerRequest<PayeeSummary>(`${payeesUrl(budgetId)}/merge`, "POST", input),
-	);
+	const client = useQueryClient();
+	return useLedgerMutation(budgetId, async (input: MergePayeesInput) => {
+		const survivor = await ledgerRequest<PayeeSummary>(
+			`${payeesUrl(budgetId)}/merge`,
+			"POST",
+			input,
+		);
+		await client.invalidateQueries({
+			queryKey: queryKeys.transactionRules(budgetId),
+		});
+		return survivor;
+	});
 }
 
 /** Bulk Hide or Delete; Delete refuses used and system Payees. */
