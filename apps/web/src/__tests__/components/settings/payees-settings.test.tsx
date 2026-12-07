@@ -116,6 +116,8 @@ function stubPayeesApi(initial: PayeeListItem[]) {
 		vi.fn(async (url: string, init?: RequestInit) => {
 			const method = init?.method ?? "GET";
 			if (method === "GET" && url === catalogUrl) return Response.json(payees);
+			if (method === "GET" && url.startsWith(`/api/budgets/${budgetId}/grid`))
+				return Response.json({ groups: [] });
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			mutations(url, method, body);
 			const payeeId = url.split("/").pop();

@@ -504,6 +504,31 @@ describe("TransactionService", () => {
 				});
 			},
 		);
+
+		it("keeps Always Groceries through reviewed Household saves, holds it while Off, and learns again after Auto-learn", () => {
+			db.insert(category)
+				.values({ id: household, groupId: "group-budget", name: "Household" })
+				.run();
+			const { id } = payees.findOrCreateByName("budget", "Costco");
+			payees.update(
+				"budget",
+				id,
+				{ autoCategoryMode: "always", autoCategoryId: groceries },
+				"editor",
+			);
+			for (const date of ["2026-01-05", "2026-01-12", "2026-01-20"])
+				create({ payeeId: id, date, categoryId: household });
+			expect(learned(id)).toBe(groceries);
+
+			payees.update("budget", id, { autoCategoryMode: "off" }, "editor");
+			create({ payeeId: id, date: "2026-01-21", categoryId: household });
+			expect(learned(id)).toBe(groceries);
+
+			payees.update("budget", id, { autoCategoryMode: "auto_learn" }, "editor");
+			expect(learned(id)).toBe(groceries);
+			create({ payeeId: id, date: "2026-01-22", categoryId: household });
+			expect(learned(id)).toBe(household);
+		});
 	});
 
 	it("previews and reconciles only cleared entries through the statement date", () => {

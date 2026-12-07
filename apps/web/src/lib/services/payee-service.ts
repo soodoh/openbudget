@@ -23,6 +23,7 @@ import {
 	type BudgetRole,
 	foldPayeeName,
 	isSystemPayeeName,
+	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
 import type {
 	PayeeListItem,
@@ -150,8 +151,11 @@ const payeeInput = z.object({
 	name: z.string().trim().min(1),
 	autoCategoryId: z.string().min(1).nullable().optional(),
 });
+const payeeUpdateInput = payeeInput.partial().extend({
+	autoCategoryMode: z.enum(PAYEE_AUTO_CATEGORY_MODES).optional(),
+});
 export type CreatePayeeInput = z.input<typeof payeeInput>;
-export type UpdatePayeeInput = Partial<CreatePayeeInput>;
+export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;
 
 /** The Payee in the Budget whose name folds to the same value, if any. */
 export function findPayeeNameCollision(
@@ -269,7 +273,7 @@ export class PayeeService {
 		actorRole: BudgetRole,
 	): PayeeSummary {
 		requireWriteRole(actorRole);
-		const input = ledgerInput(payeeInput.partial(), draft);
+		const input = ledgerInput(payeeUpdateInput, draft);
 		return this.db.transaction(
 			(tx) => {
 				const existing = tx
@@ -282,6 +286,16 @@ export class PayeeService {
 					assertRenameAllowed(tx, existing, input.name);
 				}
 				requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
+				// Judge the Payee as it will be, so clearing the category of an
+				// Always Payee is refused as firmly as asking for Always without one.
+				if (
+					(input.autoCategoryMode ?? existing.autoCategoryMode) === "always" &&
+					(input.autoCategoryId === undefined
+						? existing.autoCategoryId
+						: input.autoCategoryId) === null
+				) {
+					throw new ServiceError(422, "Choose a category to always use");
+				}
 				const row = tx
 					.update(payee)
 					.set({ ...input, updatedAt: new Date() })
