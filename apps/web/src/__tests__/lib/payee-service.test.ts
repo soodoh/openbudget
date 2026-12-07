@@ -11,7 +11,10 @@ import {
 	transactionSplit,
 	user,
 } from "@/db/schema";
+import { AccountService } from "@/lib/services/account-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 describe("PayeeService", () => {
@@ -89,26 +92,33 @@ describe("PayeeService", () => {
 			service.findOrCreateByName("budget", "Another", "cat-other"),
 		).toThrow(expect.objectContaining({ status: 404 }));
 		expect(() =>
-			service.update("budget", saved.id, { autoCategoryId: "cat-other" }),
+			service.update(
+				"budget",
+				saved.id,
+				{ autoCategoryId: "cat-other" },
+				"editor",
+			),
 		).toThrow(expect.objectContaining({ status: 404 }));
-		expect(() => service.update("other", saved.id, { name: "Wrong" })).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
-		expect(() => service.delete("other", saved.id)).toThrow(
+		expect(() =>
+			service.update("other", saved.id, { name: "Wrong" }, "editor"),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() => service.delete("other", saved.id, "editor")).toThrow(
 			expect.objectContaining({ status: 404 }),
 		);
 		expect(service.getById("budget", saved.id)).toEqual(saved);
 		expect(
-			service.update("budget", saved.id, {
-				name: " New ",
-				autoCategoryId: "cat-budget",
-			}),
+			service.update(
+				"budget",
+				saved.id,
+				{ name: " New ", autoCategoryId: "cat-budget" },
+				"owner",
+			),
 		).toMatchObject({ name: "New", autoCategoryId: "cat-budget" });
 		expect(
-			service.update("budget", saved.id, { autoCategoryId: null })
+			service.update("budget", saved.id, { autoCategoryId: null }, "editor")
 				.autoCategoryId,
 		).toBeNull();
-		service.delete("budget", saved.id);
+		service.delete("budget", saved.id, "editor");
 		expect(service.list("budget")).toEqual([]);
 	});
 	describe("reference counts", () => {
@@ -250,6 +260,53 @@ describe("PayeeService", () => {
 			});
 		});
 
+		it("lists the budget's payees with their reference counts and system flag", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+			const opening = service.findOrCreateByName("budget", "starting balance");
+			const unused = service.findOrCreateByName("budget", "Unused");
+			service.findOrCreateByName("other", "Foreign");
+			addTransaction("tx-store", store.id);
+			addTransaction("tx-opening", opening.id);
+			addSchedule("sched-parent", null);
+			addScheduleSplit("sched-split", "sched-parent", store.id);
+
+			expect(service.listWithReferences("budget")).toEqual([
+				{
+					...opening,
+					isSystem: true,
+					references: {
+						transactions: 1,
+						splits: 0,
+						scheduledTransactions: 0,
+						scheduledSplits: 0,
+						total: 1,
+					},
+				},
+				{
+					...store,
+					isSystem: false,
+					references: {
+						transactions: 1,
+						splits: 0,
+						scheduledTransactions: 0,
+						scheduledSplits: 1,
+						total: 2,
+					},
+				},
+				{
+					...unused,
+					isSystem: false,
+					references: {
+						transactions: 0,
+						splits: 0,
+						scheduledTransactions: 0,
+						scheduledSplits: 0,
+						total: 0,
+					},
+				},
+			]);
+		});
+
 		it("limits counts to the requested payees", () => {
 			const store = service.findOrCreateByName("budget", "Store");
 			const landlord = service.findOrCreateByName("budget", "Landlord");
@@ -261,6 +318,146 @@ describe("PayeeService", () => {
 			expect([...counts.keys()]).toEqual([store.id]);
 			expect(counts.get(store.id)?.transactions).toBe(1);
 			expect(service.referenceCounts("budget", []).size).toBe(0);
+		});
+	});
+
+	describe("rename", () => {
+		const SYSTEM_PAYEES = [
+			"Starting Balance",
+			"Reconciliation Balance Adjustment",
+		];
+
+		it("renames in place so existing ledger rows and schedules show the new name", () => {
+			const accountId = new AccountService(db).create("budget", {
+				name: "Checking",
+				type: "checking",
+			}).id;
+			const ledger = new TransactionService(db);
+			const schedules = new ScheduledTransactionService(db);
+			const entry = ledger.create("budget", {
+				accountId,
+				date: "2026-01-05",
+				amount: -1200,
+				payeeName: "Amzn Mktp",
+			});
+			const schedule = schedules.create("budget", {
+				accountId,
+				amount: -1200,
+				frequency: "monthly",
+				nextDate: "2026-02-05",
+				payeeId: entry.payeeId,
+			});
+
+			const renamed = service.update(
+				"budget",
+				entry.payeeId as string,
+				{ name: "Amazon" },
+				"editor",
+			);
+
+			expect(renamed).toMatchObject({ id: entry.payeeId, name: "Amazon" });
+			expect(ledger.getById("budget", entry.id).payeeName).toBe("Amazon");
+			expect(
+				schedules.list("budget").find(({ id }) => id === schedule.id)
+					?.payeeName,
+			).toBe("Amazon");
+		});
+
+		it("allows changing only the capitalization of a payee's own name", () => {
+			const store = service.findOrCreateByName("budget", "corner store");
+
+			expect(
+				service.update("budget", store.id, { name: "Corner Store" }, "editor")
+					.name,
+			).toBe("Corner Store");
+		});
+
+		it("rejects a rename that collides case-insensitively with another payee and changes nothing", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+			const market = service.findOrCreateByName("budget", "Market");
+			service.findOrCreateByName("other", "Bakery");
+
+			expect(() =>
+				service.update("budget", market.id, { name: " STORE " }, "editor"),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(() =>
+				service.update(
+					"budget",
+					market.id,
+					{ name: "store", autoCategoryId: "cat-budget" },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(service.list("budget")).toEqual([market, store]);
+			expect(
+				service.update("budget", market.id, { name: "Bakery" }, "editor").name,
+			).toBe("Bakery");
+		});
+
+		it.each(SYSTEM_PAYEES)(
+			"refuses to rename the %s system payee",
+			(systemName) => {
+				const system = service.findOrCreateByName("budget", systemName);
+
+				expect(() =>
+					service.update("budget", system.id, { name: "Opening" }, "owner"),
+				).toThrow(expect.objectContaining({ status: 422 }));
+				expect(service.getById("budget", system.id)).toEqual(system);
+			},
+		);
+
+		it.each(SYSTEM_PAYEES)(
+			"refuses to rename another payee to the reserved %s name",
+			(systemName) => {
+				const store = service.findOrCreateByName("budget", "Store");
+
+				expect(() =>
+					service.update(
+						"budget",
+						store.id,
+						{ name: systemName.toUpperCase() },
+						"editor",
+					),
+				).toThrow(expect.objectContaining({ status: 422 }));
+				service.findOrCreateByName("budget", systemName);
+				expect(() =>
+					service.update("budget", store.id, { name: systemName }, "editor"),
+				).toThrow(expect.objectContaining({ status: 422 }));
+				expect(service.getById("budget", store.id)).toEqual(store);
+			},
+		);
+
+		it("still lets editors set the auto category of a system payee", () => {
+			const system = service.findOrCreateByName("budget", "Starting Balance");
+
+			expect(
+				service.update(
+					"budget",
+					system.id,
+					{ name: "Starting Balance", autoCategoryId: "cat-budget" },
+					"editor",
+				),
+			).toMatchObject({
+				name: "Starting Balance",
+				autoCategoryId: "cat-budget",
+			});
+		});
+	});
+
+	describe("roles", () => {
+		it("forbids viewers from creating, renaming or deleting payees", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+
+			expect(() => service.create("budget", { name: "New" }, "viewer")).toThrow(
+				expect.objectContaining({ status: 403 }),
+			);
+			expect(() =>
+				service.update("budget", store.id, { name: "Renamed" }, "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(() => service.delete("budget", store.id, "viewer")).toThrow(
+				expect.objectContaining({ status: 403 }),
+			);
+			expect(service.list("budget")).toEqual([store]);
 		});
 	});
 });

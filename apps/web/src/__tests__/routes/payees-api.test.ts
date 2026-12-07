@@ -1,0 +1,208 @@
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
+import { generateId } from "@/lib/id";
+import { AccountService } from "@/lib/services/account-service";
+import { BudgetService } from "@/lib/services/budget-service";
+import { PayeeService } from "@/lib/services/payee-service";
+import { TransactionService } from "@/lib/services/transaction-service";
+import { createTestDb } from "../test-utils";
+
+type Handler = (context: {
+	request: Request;
+	params: Record<string, string>;
+}) => Promise<Response> | Response;
+
+describe("/api/budgets/$budgetId/payees routes", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let userId: string;
+	let budgetId: string;
+
+	beforeEach(() => {
+		vi.resetModules();
+		db = createTestDb();
+		userId = generateId();
+		db.insert(schema.user)
+			.values({
+				id: userId,
+				name: "API User",
+				email: "api@example.com",
+				emailVerified: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			})
+			.run();
+		budgetId = new BudgetService(db).create(userId, { name: "Household" }).id;
+	});
+
+	afterEach(() => {
+		vi.doUnmock("@/db");
+		vi.doUnmock("@/lib/auth-middleware");
+	});
+
+	/**
+	 * `enforceMinRole: false` lets a request through the route-level check so the
+	 * service's own role guard is exercised.
+	 */
+	async function loadHandlers(
+		role: BudgetRole,
+		{ enforceMinRole = true }: { enforceMinRole?: boolean } = {},
+	) {
+		const requireBudgetAccess = vi.fn(
+			async (_request: Request, _budgetId: string, minRole = "viewer") => {
+				const rank = { viewer: 0, editor: 1, owner: 2 };
+				if (enforceMinRole && rank[role] < rank[minRole as BudgetRole]) {
+					throw Response.json({ error: "Forbidden" }, { status: 403 });
+				}
+				return { user: { id: userId }, budgetRole: role };
+			},
+		);
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
+
+		const [indexRoute, detailRoute] = await Promise.all([
+			import("@/routes/api/budgets/$budgetId/payees/index"),
+			import("@/routes/api/budgets/$budgetId/payees/$payeeId"),
+		]);
+		const index = indexRoute.Route.options.server?.handlers as Record<
+			"GET" | "POST",
+			Handler
+		>;
+		const detail = detailRoute.Route.options.server?.handlers as Record<
+			"GET" | "PATCH" | "DELETE",
+			Handler
+		>;
+		const url = (path = "") =>
+			`http://localhost/api/budgets/${budgetId}/payees${path}`;
+		return {
+			list: (query = "") =>
+				index.GET({
+					request: new Request(url(query)),
+					params: { budgetId },
+				}),
+			create: (body: unknown) =>
+				index.POST({
+					request: new Request(url(), {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+					params: { budgetId },
+				}),
+			rename: (payeeId: string, name: string) =>
+				detail.PATCH({
+					request: new Request(url(`/${payeeId}`), {
+						method: "PATCH",
+						body: JSON.stringify({ name }),
+					}),
+					params: { budgetId, payeeId },
+				}),
+			remove: (payeeId: string) =>
+				detail.DELETE({
+					request: new Request(url(`/${payeeId}`), { method: "DELETE" }),
+					params: { budgetId, payeeId },
+				}),
+		};
+	}
+
+	function seedPayee(name: string) {
+		return new PayeeService(db).findOrCreateByName(budgetId, name);
+	}
+
+	it("lists payees with reference counts only when asked, keeping the autocomplete payload unchanged", async () => {
+		const accountId = new AccountService(db).create(budgetId, {
+			name: "Checking",
+			type: "checking",
+		}).id;
+		const entry = new TransactionService(db).create(budgetId, {
+			accountId,
+			date: "2026-01-05",
+			amount: -1200,
+			payeeName: "Store",
+		});
+		const api = await loadHandlers("viewer");
+
+		const plain = await api.list();
+		expect(plain.status).toBe(200);
+		expect(await plain.json()).toEqual([
+			{
+				id: entry.payeeId,
+				budgetId,
+				name: "Store",
+				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
+			},
+		]);
+
+		const withCounts = await api.list("?include=references");
+		expect(withCounts.status).toBe(200);
+		expect(await withCounts.json()).toEqual([
+			{
+				id: entry.payeeId,
+				budgetId,
+				name: "Store",
+				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
+				isSystem: false,
+				references: {
+					transactions: 1,
+					splits: 0,
+					scheduledTransactions: 0,
+					scheduledSplits: 0,
+					total: 1,
+				},
+			},
+		]);
+	});
+
+	it.each(["owner", "editor"] as const)(
+		"lets an %s rename a payee and reports collisions and system payees as errors",
+		async (role) => {
+			const market = seedPayee("Market");
+			seedPayee("Store");
+			const opening = seedPayee("Starting Balance");
+			const api = await loadHandlers(role);
+
+			const renamed = await api.rename(market.id, "Corner Market");
+			expect(renamed.status).toBe(200);
+			expect(await renamed.json()).toMatchObject({ name: "Corner Market" });
+
+			const collision = await api.rename(market.id, "store");
+			expect(collision.status).toBe(409);
+			expect(await collision.json()).toEqual({
+				error: 'A payee named "store" already exists',
+			});
+
+			const system = await api.rename(opening.id, "Opening");
+			expect(system.status).toBe(422);
+			expect(await system.json()).toEqual({
+				error: "System payees can't be renamed",
+			});
+
+			expect(
+				new PayeeService(db).list(budgetId).map(({ name }) => name),
+			).toEqual(["Corner Market", "Starting Balance", "Store"]);
+		},
+	);
+
+	it("forbids viewers from changing payees", async () => {
+		const store = seedPayee("Store");
+		const api = await loadHandlers("viewer");
+
+		expect((await api.rename(store.id, "Renamed")).status).toBe(403);
+		expect((await api.create({ name: "New" })).status).toBe(403);
+		expect((await api.remove(store.id)).status).toBe(403);
+		expect(new PayeeService(db).list(budgetId)).toEqual([store]);
+	});
+
+	it("passes the caller's budget role to the service so viewers are refused even past the route check", async () => {
+		const store = seedPayee("Store");
+		const api = await loadHandlers("viewer", { enforceMinRole: false });
+
+		const rename = await api.rename(store.id, "Renamed");
+		expect(rename.status).toBe(403);
+		expect((await api.create({ name: "New" })).status).toBe(403);
+		expect((await api.remove(store.id)).status).toBe(403);
+		expect(new PayeeService(db).list(budgetId)).toEqual([store]);
+	});
+});

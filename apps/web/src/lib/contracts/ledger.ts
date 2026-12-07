@@ -87,6 +87,13 @@ export interface PayeeReferenceCounts {
 	total: number;
 }
 
+/** A row of the Settings > Payees catalog. */
+export interface PayeeListItem extends PayeeSummary {
+	/** System Payees are resolved by name by the ledger and cannot be renamed. */
+	isSystem: boolean;
+	references: PayeeReferenceCounts;
+}
+
 export interface TagUsageCounts {
 	transactions: number;
 	splits: number;

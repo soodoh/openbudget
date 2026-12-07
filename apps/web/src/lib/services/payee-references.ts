@@ -35,7 +35,7 @@ export const PAYEE_REFERENCE_KINDS = [
 	column: SQLiteColumn;
 }[];
 
-function emptyCounts(): PayeeReferenceCounts {
+export function emptyPayeeReferenceCounts(): PayeeReferenceCounts {
 	const counts = { total: 0 } as PayeeReferenceCounts;
 	for (const { key } of PAYEE_REFERENCE_KINDS) counts[key] = 0;
 	return counts;
@@ -59,7 +59,7 @@ export function getPayeeReferenceCounts(
 	);
 
 	const payees = db.select({ id: payee.id }).from(payee).where(scope).all();
-	for (const { id } of payees) counts.set(id, emptyCounts());
+	for (const { id } of payees) counts.set(id, emptyPayeeReferenceCounts());
 
 	for (const { key, table, column } of PAYEE_REFERENCE_KINDS) {
 		const rows = db

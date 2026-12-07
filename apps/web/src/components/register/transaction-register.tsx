@@ -75,6 +75,7 @@ import { AccountBalanceHistory } from "./account-balance-history";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
+import { PayeeFilterChip } from "./payee-filter-chip";
 import { ReconcileDialog } from "./reconcile-dialog";
 import { getCurrentMonth } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
@@ -87,6 +88,9 @@ interface TransactionRegisterProps {
 	budgetId: string;
 	accountId?: string;
 	focusedTransactionId?: string;
+	/** Shows only rows whose Payee, or any split line's Payee, is this one. */
+	payeeId?: string;
+	onClearPayeeFilter?: () => void;
 }
 
 const INITIAL_FILTERS: RegisterFilterState = {
@@ -103,7 +107,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 export function TransactionRegister(props: TransactionRegisterProps) {
 	return (
 		<TransactionRegisterInner
-			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}`}
+			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}`}
 			{...props}
 		/>
 	);
@@ -164,6 +168,8 @@ function TransactionRegisterInner({
 	budgetId,
 	accountId,
 	focusedTransactionId,
+	payeeId,
+	onClearPayeeFilter,
 }: TransactionRegisterProps) {
 	const isAllAccounts = !accountId;
 	const currentMonth = useMemo(() => getCurrentMonth(), []);
@@ -236,6 +242,7 @@ function TransactionRegisterInner({
 		const f: TransactionListFilter = {};
 		const effectiveAccountId = accountId ?? (filters.accountId || undefined);
 		if (effectiveAccountId) f.accountId = effectiveAccountId;
+		if (payeeId) f.payeeId = payeeId;
 		if (filters.categoryId) f.categoryId = filters.categoryId;
 		if (filters.startDate) f.startDate = filters.startDate;
 		if (filters.endDate) f.endDate = filters.endDate;
@@ -251,7 +258,7 @@ function TransactionRegisterInner({
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
-	}, [accountId, focusedTransactionId, filters, effectiveShowHidden]);
+	}, [accountId, focusedTransactionId, payeeId, filters, effectiveShowHidden]);
 
 	const {
 		data: txPages,
@@ -556,20 +563,29 @@ function TransactionRegisterInner({
 					</Link>
 				</div>
 			) : (
-				<RegisterToolbar
-					budgetId={budgetId}
-					currency={currency}
-					budgetMode={budgetMode}
-					filters={filters}
-					onFiltersChange={setFilters}
-					accounts={accounts}
-					groups={groups}
-					tags={tags}
-					showAccountFilter={isAllAccounts}
-					selectedTransactions={selectedTransactions}
-					onClearSelection={() => setSelectedIds(new Set())}
-					readOnly={!canEdit}
-				/>
+				<>
+					{payeeId && (
+						<PayeeFilterChip
+							budgetId={budgetId}
+							payeeId={payeeId}
+							onClear={onClearPayeeFilter}
+						/>
+					)}
+					<RegisterToolbar
+						budgetId={budgetId}
+						currency={currency}
+						budgetMode={budgetMode}
+						filters={filters}
+						onFiltersChange={setFilters}
+						accounts={accounts}
+						groups={groups}
+						tags={tags}
+						showAccountFilter={isAllAccounts}
+						selectedTransactions={selectedTransactions}
+						onClearSelection={() => setSelectedIds(new Set())}
+						readOnly={!canEdit}
+					/>
+				</>
 			)}
 
 			{/* Reconciliation Mode Banner */}

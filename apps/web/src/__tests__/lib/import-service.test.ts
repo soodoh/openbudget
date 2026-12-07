@@ -837,9 +837,12 @@ OFXHEADER:100
 			expect(byAmount.get(-500)?.originalStatement).toBeNull();
 
 			// Renaming the Payee entity or changing the transaction's Payee never modifies originalStatement
-			payeeService.update(budgetId, existingPayeeId, {
-				name: "TJ Groceries",
-			});
+			payeeService.update(
+				budgetId,
+				existingPayeeId,
+				{ name: "TJ Groceries" },
+				"owner",
+			);
 			const renamedTx = txService.update(budgetId, csvTj.id, {
 				payeeName: "Neighborhood Market",
 				memo: "Cleaned memo",

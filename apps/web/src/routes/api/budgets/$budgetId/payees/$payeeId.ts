@@ -20,17 +20,26 @@ export const Route = createFileRoute("/api/budgets/$budgetId/payees/$payeeId")({
 				}),
 			PATCH: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					return service.update(
 						params.budgetId,
 						params.payeeId,
 						(await readLedgerJson(request)) as UpdatePayeeInput,
+						access.budgetRole,
 					);
 				}),
 			DELETE: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
-					service.delete(params.budgetId, params.payeeId);
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
+					service.delete(params.budgetId, params.payeeId, access.budgetRole);
 					return { ok: true };
 				}),
 		},

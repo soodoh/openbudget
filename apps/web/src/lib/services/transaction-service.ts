@@ -1419,6 +1419,13 @@ export class TransactionService {
 				eq(transaction.categoryId, categoryId),
 				splitMatch(eq(transactionSplit.categoryId, categoryId)),
 			);
+		// Matches the Payee reference counts, which include split-line Payees.
+		const payeeMatch =
+			payeeId &&
+			or(
+				eq(transaction.payeeId, payeeId),
+				splitMatch(eq(transactionSplit.payeeId, payeeId)),
+			);
 		const splitSearch = or(
 			contains(category.name),
 			contains(transactionSplit.memo),
@@ -1481,7 +1488,7 @@ export class TransactionService {
 		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
 			f.transactionId ? eq(entryId, f.transactionId) : undefined,
-			payeeId ? eq(transaction.payeeId, payeeId) : undefined,
+			payeeMatch || undefined,
 			startDate ? gte(date, startDate) : undefined,
 			endDate ? lte(date, endDate) : undefined,
 			cleared === undefined ? undefined : eq(transaction.cleared, cleared),
