@@ -110,6 +110,24 @@ export const BUDGETING_SCOPE_LABELS: Record<BudgetingScope, string> = {
 	by_category: "By Category",
 	by_group: "By Group",
 };
+/** Where a Quick-Fill takes each row's proposed **Planned** amount from. */
+export const FORECAST_QUICK_FILL_SOURCES = [
+	"last_month_planned",
+	"last_month_actual",
+	"three_month_average_actual",
+	"scheduled_transactions",
+] as const;
+export type ForecastQuickFillSource =
+	(typeof FORECAST_QUICK_FILL_SOURCES)[number];
+export const FORECAST_QUICK_FILL_SOURCE_LABELS: Record<
+	ForecastQuickFillSource,
+	string
+> = {
+	last_month_planned: "Last month's Planned",
+	last_month_actual: "Last month's Actual",
+	three_month_average_actual: "3-month average Actual",
+	scheduled_transactions: "Scheduled Transactions",
+};
 export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Ready to Assign",
 	forecast: "Uncategorized",

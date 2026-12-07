@@ -119,6 +119,8 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 			layoutRoute,
 			bucketRoute,
 			scopeRoute,
+			quickFillRoute,
+			quickFillPreviewRoute,
 		] = await Promise.all([
 			import("@/routes/api/budgets/$budgetId/forecast/month"),
 			import("@/routes/api/budgets/$budgetId/forecast/plans"),
@@ -126,6 +128,8 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 			import("@/routes/api/budgets/$budgetId/forecast/layout"),
 			import("@/routes/api/budgets/$budgetId/forecast/flex-buckets"),
 			import("@/routes/api/budgets/$budgetId/forecast/budgeting-scope"),
+			import("@/routes/api/budgets/$budgetId/forecast/quick-fill"),
+			import("@/routes/api/budgets/$budgetId/forecast/quick-fill.preview"),
 		]);
 		const getMonth = getHandler(monthRoute, "GET");
 		const putPlan = getHandler(plansRoute, "PUT");
@@ -133,7 +137,25 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		const putLayout = getHandler(layoutRoute, "PUT");
 		const putBucket = getHandler(bucketRoute, "PUT");
 		const putScope = getHandler(scopeRoute, "PUT");
+		const postQuickFill = getHandler(quickFillRoute, "POST");
+		const postQuickFillPreview = getHandler(quickFillPreviewRoute, "POST");
 		return {
+			quickFill: (budgetId: string, body: unknown) =>
+				call(
+					postQuickFill,
+					`http://localhost/api/budgets/${budgetId}/forecast/quick-fill`,
+					"POST",
+					budgetId,
+					body,
+				),
+			previewQuickFill: (budgetId: string, body: unknown) =>
+				call(
+					postQuickFillPreview,
+					`http://localhost/api/budgets/${budgetId}/forecast/quick-fill/preview`,
+					"POST",
+					budgetId,
+					body,
+				),
 			setBudgetingScope: (budgetId: string, body: unknown) =>
 				call(
 					putScope,
@@ -520,5 +542,71 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 
 		expect(read.status).toBe(400);
 		expect(write.status).toBe(400);
+	});
+
+	it("previews and applies a bulk Quick-Fill for an Editor", async () => {
+		const { budgetId, rentId } = seedBudget("forecast");
+		actorRole = "editor";
+		const api = await loadRoutes();
+		const target = { kind: "category", categoryId: rentId };
+		await api.setPlanned(budgetId, {
+			target,
+			month: "2026-02",
+			amount: 150000,
+		});
+		const body = { month: "2026-03", source: "last_month_planned" };
+		const expected = {
+			month: "2026-03",
+			source: "last_month_planned",
+			applyToFuture: false,
+			rows: [
+				{
+					target,
+					name: "Rent",
+					currentPlanned: 0,
+					planned: 150000,
+					overwrittenMonths: { count: 0, months: [] },
+				},
+			],
+		};
+
+		const preview = await api.previewQuickFill(budgetId, body);
+		expect(preview.status).toBe(200);
+		expect(await preview.json()).toEqual(expected);
+		const unsaved = (await (
+			await api.getMonth(budgetId, "2026-03")
+		).json()) as ForecastMonthSummary;
+		expect(unsaved.rows[0]?.planned).toBe(0);
+
+		const apply = await api.quickFill(budgetId, body);
+		expect(apply.status).toBe(200);
+		expect(await apply.json()).toEqual(expected);
+		const saved = (await (
+			await api.getMonth(budgetId, "2026-03")
+		).json()) as ForecastMonthSummary;
+		expect(saved.rows[0]?.planned).toBe(150000);
+	});
+
+	it("returns 422 for Quick-Fill on a Zero-Based Mode budget, 403 for a Viewer, and 400 for an unknown source", async () => {
+		const zeroBased = seedBudget("zero_based");
+		const forecast = seedBudget("forecast");
+		const api = await loadRoutes();
+		const body = { month: "2026-03", source: "last_month_actual" };
+
+		const unavailable = await api.previewQuickFill(zeroBased.budgetId, body);
+		const unavailableApply = await api.quickFill(zeroBased.budgetId, body);
+		const malformed = await api.quickFill(forecast.budgetId, {
+			month: "2026-03",
+			source: "next_month_planned",
+		});
+		actorRole = "viewer";
+		const forbidden = await api.previewQuickFill(forecast.budgetId, body);
+		const forbiddenApply = await api.quickFill(forecast.budgetId, body);
+
+		expect(unavailable.status).toBe(422);
+		expect(unavailableApply.status).toBe(422);
+		expect(malformed.status).toBe(400);
+		expect(forbidden.status).toBe(403);
+		expect(forbiddenApply.status).toBe(403);
 	});
 });
