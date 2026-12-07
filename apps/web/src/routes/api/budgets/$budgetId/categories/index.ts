@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { db } from "../../../../../db";
 import { requireBudgetAccess } from "../../../../../lib/auth-middleware";
+import { FLEX_BUCKETS } from "../../../../../lib/contracts/common";
 import {
 	CategoryService,
 	CategoryServiceError,
@@ -12,6 +13,7 @@ const inputSchema = z.object({
 	groupId: z.string().min(1),
 	name: z.string().trim().min(1),
 	linkedAccountId: z.string().min(1).nullable().optional(),
+	flexBucket: z.enum(FLEX_BUCKETS).optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId/categories/")({
@@ -35,6 +37,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/categories/")({
 							{
 								name: input.data.name,
 								linkedAccountId: input.data.linkedAccountId,
+								flexBucket: input.data.flexBucket,
 							},
 						),
 						{ status: 201 },

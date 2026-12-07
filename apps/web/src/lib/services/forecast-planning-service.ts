@@ -1,6 +1,11 @@
 import { and, asc, eq } from "drizzle-orm";
 import { category, categoryGroup } from "@/db/schema";
-import type { BudgetRole, ForecastLayout, Month } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	type ForecastLayout,
+	type Month,
+	monthRange,
+} from "@/lib/contracts/common";
 import type {
 	ForecastMonthSummary,
 	ForecastPlannedPreview,
@@ -13,6 +18,7 @@ import {
 	type ForecastEngineGroup,
 } from "@/lib/planning/forecast-month-engine";
 import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
+import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
 import { computeForecastActuals } from "./forecast-actual-service";
 import { requireForecastPlanning } from "./forecast-guards";
 import {
@@ -20,6 +26,7 @@ import {
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
+import { loadRolloverSettings } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
@@ -56,6 +63,34 @@ export function loadForecastStructure(
 }
 
 /**
+ * Contiguous months of the Forecast in `layout`, from `firstMonth` through
+ * `lastMonth`, without guards. Loads Actual back to the earliest Rollover
+ * start that the range depends on. Callers own the Forecast planning guard.
+ */
+export function computeForecastMonthRange(
+	db: DbExecutor,
+	budgetId: string,
+	layout: ForecastLayout,
+	firstMonth: Month,
+	lastMonth: Month,
+): ForecastMonthSummary[] {
+	const rolloverSettings = loadRolloverSettings(db, budgetId);
+	return computeForecastMonths({
+		months: monthRange(firstMonth, lastMonth),
+		layout,
+		...loadForecastStructure(db, budgetId),
+		planned: loadPlannedResolver(db, budgetId),
+		actuals: computeForecastActuals(
+			db,
+			budgetId,
+			rolloverSeriesStart(rolloverSettings.values(), firstMonth),
+			lastMonth,
+		),
+		rollover: { settings: rolloverSettings },
+	});
+}
+
+/**
  * One month of the Forecast in `layout`, without guards. Callers own the
  * Forecast planning guard.
  */
@@ -65,13 +100,13 @@ export function computeForecastMonth(
 	layout: ForecastLayout,
 	month: Month,
 ): ForecastMonthSummary {
-	const [summary] = computeForecastMonths({
-		months: [month],
+	const [summary] = computeForecastMonthRange(
+		db,
+		budgetId,
 		layout,
-		...loadForecastStructure(db, budgetId),
-		planned: loadPlannedResolver(db, budgetId),
-		actuals: computeForecastActuals(db, budgetId, month, month),
-	});
+		month,
+		month,
+	);
 	return summary;
 }
 
