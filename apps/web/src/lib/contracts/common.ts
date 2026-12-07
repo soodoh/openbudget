@@ -210,6 +210,11 @@ export function isValidAccountBalanceSnapshotSource(
 }
 export const ENTRY_KINDS = ["normal", "opening", "adjustment"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
+export const ENTRY_KIND_LABELS: Record<EntryKind, string> = {
+	normal: "Regular transaction",
+	opening: "Opening balance",
+	adjustment: "Reconciliation adjustment",
+};
 
 export const MAX_BULK_TRANSACTION_IDS = 400;
 export const DUPLICATE_ENTRY_KIND_FORBIDDEN =

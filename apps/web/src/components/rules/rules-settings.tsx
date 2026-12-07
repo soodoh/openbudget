@@ -14,7 +14,7 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, Plus, Search } from "lucide-react";
+import { ChevronLeft, FlaskConical, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +26,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	type BudgetMode,
 	type BudgetRole,
@@ -50,6 +51,7 @@ import { cn } from "@/lib/utils";
 import { newRuleDraft, type RuleEditorTarget } from "./rule-editor-draft";
 import { RuleEditorSheet } from "./rule-editor-sheet";
 import { RulesTableRow } from "./rules-table-row";
+import { TransactionXRay } from "./transaction-xray";
 import { useRuleNames } from "./use-rule-names";
 
 /**
@@ -73,6 +75,10 @@ export function RulesSettings({
 }) {
 	const [editor, setEditor] = useState<RuleEditorTarget | null>(
 		initialEditor ?? null,
+	);
+	/** Non-null while the Transaction X-Ray tab is open. */
+	const [xray, setXray] = useState<{ transactionId: string | null } | null>(
+		null,
 	);
 	const readOnly = role === "viewer";
 	const rulesQuery = useTransactionRules(budgetId);
@@ -164,7 +170,31 @@ export function RulesSettings({
 				</p>
 			</div>
 
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<Tabs
+				value={xray ? "xray" : "rules"}
+				onValueChange={(value) =>
+					setXray(value === "xray" ? { transactionId: null } : null)
+				}
+			>
+				<TabsList>
+					<TabsTrigger value="rules">Rules</TabsTrigger>
+					<TabsTrigger value="xray">Transaction X-Ray</TabsTrigger>
+				</TabsList>
+			</Tabs>
+
+			{xray && (
+				<TransactionXRay
+					key={xray.transactionId ?? "none"}
+					budgetId={budgetId}
+					names={names}
+					initialTransactionId={xray.transactionId}
+				/>
+			)}
+
+			<div
+				hidden={xray !== null}
+				className="flex flex-wrap items-center justify-between gap-2"
+			>
 				<div className="relative w-full sm:w-72">
 					<Search
 						aria-hidden="true"
@@ -202,7 +232,7 @@ export function RulesSettings({
 				</fieldset>
 			</div>
 
-			{dragDisabled && !readOnly && (
+			{dragDisabled && !readOnly && !xray && (
 				<p className="rounded-lg border border-dashed bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
 					Reordering is paused while a search or filter is active.{" "}
 					<button
@@ -221,7 +251,10 @@ export function RulesSettings({
 				</p>
 			)}
 
-			<div className="overflow-hidden rounded-xl border bg-card">
+			<div
+				hidden={xray !== null}
+				className="overflow-hidden rounded-xl border bg-card"
+			>
 				<div className="overflow-x-auto">
 					<DndContext
 						sensors={sensors}
@@ -301,7 +334,14 @@ export function RulesSettings({
 													Category when no rule set a Category, Split, or
 													Transfer.
 												</span>
-												{/* #133 adds the Transaction X-Ray link here. */}
+												<button
+													type="button"
+													onClick={() => setXray({ transactionId: null })}
+													className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+												>
+													<FlaskConical aria-hidden="true" className="size-3" />
+													Open Transaction X-Ray
+												</button>
 											</div>
 										</td>
 									</tr>
@@ -319,6 +359,21 @@ export function RulesSettings({
 				rules={rules}
 				target={editor}
 				onTargetChange={setEditor}
+				renderPreviewCardActions={(row) => (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="h-6 gap-1 px-2 text-[11px]"
+						onClick={() => {
+							setEditor(null);
+							setXray({ transactionId: row.transactionId });
+						}}
+					>
+						<FlaskConical aria-hidden="true" className="size-3" />
+						X-Ray
+					</Button>
+				)}
 			/>
 
 			<Dialog

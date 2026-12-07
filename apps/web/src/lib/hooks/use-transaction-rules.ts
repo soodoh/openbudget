@@ -10,6 +10,8 @@ import type {
 	PreviewTransactionRuleInput,
 	TransactionRuleDto,
 	TransactionRulePreview,
+	TransactionXRay,
+	TransactionXRayInput,
 	UpdateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { ledgerRequest } from "./use-accounts";
@@ -109,6 +111,27 @@ export function useTransactionRulePreview(
 		queryFn: () =>
 			ledgerRequest<TransactionRulePreview>(
 				`${rulesUrl(budgetId)}/preview`,
+				"POST",
+				input,
+			),
+		enabled: Boolean(budgetId) && input !== null,
+		placeholderData: keepPreviousData,
+	});
+}
+
+/**
+ * Transaction X-Ray for a ledger row or a Custom Sandbox row. Pass `null` until
+ * something is picked; the last trace stays on screen while the next loads.
+ */
+export function useTransactionXRay(
+	budgetId: string,
+	input: TransactionXRayInput | null,
+) {
+	return useQuery({
+		queryKey: queryKeys.transactionRuleXRay(budgetId, input),
+		queryFn: () =>
+			ledgerRequest<TransactionXRay>(
+				`${rulesUrl(budgetId)}/xray`,
 				"POST",
 				input,
 			),

@@ -12,10 +12,13 @@ import { render } from "vitest-browser-react";
 import type { RuleEditorTarget } from "@/components/rules/rule-editor-draft";
 import { RulesSettings } from "@/components/rules/rules-settings";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import type { TransactionDto } from "@/lib/contracts/ledger";
 import type {
 	PreviewTransactionRuleInput,
 	TransactionRuleDto,
 	TransactionRulePreview,
+	TransactionXRay,
+	TransactionXRayInput,
 } from "@/lib/contracts/transaction-rules";
 
 /**
@@ -56,6 +59,69 @@ export function makeRule(
 	};
 }
 
+/** An X-Ray answer for a plain uncategorized row that no rule touched. */
+export function makeXRay(
+	overrides: Partial<TransactionXRay> = {},
+): TransactionXRay {
+	const snapshot = {
+		accountId: "a-checking",
+		amount: -550,
+		payeeName: "SQ *BLUE BOTTLE 0423",
+		categoryId: null,
+		isSplit: false,
+		transferAccountId: null,
+		memo: null,
+		tagIds: [],
+		isHidden: false,
+		reviewStatus: "needs_review" as const,
+		reviewerId: null,
+	};
+	return {
+		transactionId: null,
+		date: null,
+		originalStatement: "SQ *BLUE BOTTLE 0423",
+		reconciled: false,
+		alreadySplit: false,
+		entryKind: "normal",
+		before: snapshot,
+		after: snapshot,
+		steps: [],
+		fallback: { status: "skipped", reason: "no_payee" },
+		...overrides,
+	};
+}
+
+/** A ledger row as the register lists it. */
+export function makeTransaction(
+	overrides: Partial<TransactionDto> & Pick<TransactionDto, "id">,
+): TransactionDto {
+	return {
+		accountId: "a-checking",
+		accountName: "Checking",
+		date: "2026-03-10",
+		amount: -550,
+		payeeId: null,
+		payeeName: "SQ *BLUE BOTTLE 0423",
+		categoryId: null,
+		categoryName: null,
+		memo: null,
+		originalStatement: "SQ *BLUE BOTTLE 0423",
+		cleared: false,
+		reconciled: false,
+		reviewStatus: "needs_review",
+		reviewerId: null,
+		reviewNote: null,
+		isHidden: false,
+		transferTransactionId: null,
+		scheduledTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		tags: [],
+		splits: [],
+		...overrides,
+	};
+}
+
 const catalog = {
 	payees: [
 		{
@@ -90,8 +156,13 @@ export function stubRulesApi(
 	matches: Record<string, number> = {},
 	{
 		preview = () => ({ total: 0, rows: [] }),
+		xray = () => makeXRay(),
+		transactions = [],
 	}: {
 		preview?: (body: PreviewTransactionRuleInput) => TransactionRulePreview;
+		xray?: (body: TransactionXRayInput) => TransactionXRay;
+		/** Ledger rows the X-Ray picker lists. */
+		transactions?: TransactionDto[];
 	} = {},
 ) {
 	let rules = initial;
@@ -118,12 +189,21 @@ export function stubRulesApi(
 					return Response.json(catalog.tags);
 				if (url.startsWith(`/api/budgets/${budgetId}/grid`))
 					return Response.json(catalog.grid);
+				if (url.startsWith(`/api/budgets/${budgetId}/transactions?`))
+					return Response.json({
+						transactions,
+						nextCursor: null,
+						hiddenCount: 0,
+					});
 			}
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			mutations(url, method, body);
 
 			if (method === "POST" && url === `${rulesUrl}/preview`) {
 				return Response.json(preview(body));
+			}
+			if (method === "POST" && url === `${rulesUrl}/xray`) {
+				return Response.json(xray(body));
 			}
 			if (method === "POST" && url === rulesUrl) {
 				created += 1;
