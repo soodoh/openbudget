@@ -228,6 +228,29 @@ export const freshStartFlexBucketsSchema = z.record(
 	z.enum(FLEX_BUCKETS),
 );
 
+/**
+ * A source target whose **Rollover** a Forecast → Forecast Fresh Start
+ * carries over, with its current balance: its Remaining in the month before
+ * the Fresh Start month, in the source budget's active Forecast Layout.
+ */
+export interface FreshStartRolloverBalance {
+	target: ForecastPlanTarget;
+	name: string;
+	/** The target's Category Group; the Flex Budget has none. */
+	groupName: string | null;
+	currentBalance: Minor;
+}
+
+/**
+ * The member's signed starting Rollover balances for a Forecast → Forecast
+ * Fresh Start, keyed by the source target's `forecastPlanTargetKey`. Targets
+ * left out start at 0.
+ */
+export const freshStartRolloverBalancesSchema = z.record(
+	z.string().min(1),
+	z.int(),
+);
+
 /** One planned row of the Forecast month grid. */
 export interface ForecastMonthRow {
 	target: ForecastPlanTarget;

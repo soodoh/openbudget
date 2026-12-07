@@ -5,6 +5,10 @@ import {
 	chosenFlexBuckets,
 	FreshStartFlexBucketsStep,
 } from "@/components/settings/fresh-start-flex-buckets-step";
+import {
+	chosenRolloverBalances,
+	FreshStartRolloverBalancesStep,
+} from "@/components/settings/fresh-start-rollover-balances-step";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -30,23 +34,25 @@ import {
 	type BudgetMode,
 	type FlexBucket,
 	isValidMonth,
+	type Minor,
 } from "@/lib/contracts/common";
+import { forecastPlanTargetKey } from "@/lib/contracts/forecast";
 import {
 	useFlexBucketSuggestions,
 	useFreshStartBudget,
+	useFreshStartRolloverBalances,
 } from "@/lib/hooks/use-budgets";
 
 /** A review step shown after the Fresh Start details, before confirming. */
-type FreshStartReviewStepId = "flex-buckets";
+type FreshStartReviewStepId = "flex-buckets" | "rollover-balances";
 
 /** The review steps a Fresh Start from `sourceMode` into `targetMode` shows. */
 function freshStartReviewSteps(
 	sourceMode: BudgetMode,
 	targetMode: BudgetMode,
 ): FreshStartReviewStepId[] {
-	if (sourceMode === "zero_based" && targetMode === "forecast")
-		return ["flex-buckets"];
-	return [];
+	if (targetMode !== "forecast") return [];
+	return sourceMode === "zero_based" ? ["flex-buckets"] : ["rollover-balances"];
 }
 
 function getConversionPreview(
@@ -79,9 +85,10 @@ function getConversionPreview(
 			carriesOver: [
 				...sharedCarryOver,
 				"Income Category Groups and Categories (no Credit Card Payment Categories or Targets are created).",
+				"Forecast Layout, By Group and By Category settings, Flex Buckets, and Rollover settings. You choose each Rollover's starting balance before creating the budget.",
 			],
 			transforms: [],
-			staysArchived: `Transaction history, monthly plans, and closed accounts stay archived in ${budgetName}.`,
+			staysArchived: `Transaction history, monthly plans, Rollover history, and closed accounts stay archived in ${budgetName}.`,
 		};
 	}
 
@@ -182,6 +189,21 @@ function FreshStartForm({
 		budget.id,
 		reviewsFlexBuckets,
 	);
+	const [rolloverBalanceChoices, setRolloverBalanceChoices] = useState<
+		Partial<Record<string, Minor>>
+	>({});
+	const reviewsRolloverBalances = reviewSteps.includes("rollover-balances");
+	const rolloverBalances = useFreshStartRolloverBalances(
+		budget.id,
+		month,
+		reviewsRolloverBalances && stepIndex > 0,
+	);
+
+	function changeMonth(next: string) {
+		setMonth(next);
+		// Current balances depend on the start month, so earlier choices may not.
+		setRolloverBalanceChoices({});
+	}
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -199,6 +221,12 @@ function FreshStartForm({
 			input.flexBuckets = chosenFlexBuckets(
 				flexBucketSuggestions.data,
 				flexBucketChoices,
+			);
+		}
+		if (reviewsRolloverBalances && rolloverBalances.data) {
+			input.rolloverStartingBalances = chosenRolloverBalances(
+				rolloverBalances.data,
+				rolloverBalanceChoices,
 			);
 		}
 		freshStart.mutate(input, {
@@ -225,13 +253,40 @@ function FreshStartForm({
 					error={flexBucketSuggestions.error?.message}
 				/>
 			)}
+			{reviewStep === "rollover-balances" && (
+				<FreshStartRolloverBalancesStep
+					balances={rolloverBalances.data ?? []}
+					choices={rolloverBalanceChoices}
+					onChoose={(key, balance) =>
+						setRolloverBalanceChoices((current) => ({
+							...current,
+							[key]: balance,
+						}))
+					}
+					onUseCurrent={() =>
+						setRolloverBalanceChoices(
+							Object.fromEntries(
+								(rolloverBalances.data ?? []).map(
+									({ target, currentBalance }) => [
+										forecastPlanTargetKey(target),
+										currentBalance,
+									],
+								),
+							),
+						)
+					}
+					currency={budget.currency}
+					isLoading={rolloverBalances.isPending}
+					error={rolloverBalances.error?.message}
+				/>
+			)}
 			{stepIndex === 0 && (
 				<FreshStartDetails
 					budget={budget}
 					name={name}
 					onNameChange={setName}
 					month={month}
-					onMonthChange={setMonth}
+					onMonthChange={changeMonth}
 					targetMode={targetMode}
 					onTargetModeChange={setTargetMode}
 					preview={preview}

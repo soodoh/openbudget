@@ -318,7 +318,13 @@ export class BudgetService {
 	freshStart(
 		userId: string,
 		sourceBudgetId: string,
-		{ name, month, mode, flexBuckets }: FreshStartInput,
+		{
+			name,
+			month,
+			mode,
+			flexBuckets,
+			rolloverStartingBalances,
+		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
 		if (!isValidMonth(month))
@@ -868,7 +874,7 @@ export class BudgetService {
 			});
 
 			const allHooks = [
-				forecastFreshStartHooks({ flexBuckets }),
+				forecastFreshStartHooks({ flexBuckets, rolloverStartingBalances }),
 				...this.freshStartHooks,
 				...(hooks ? [hooks] : []),
 			];

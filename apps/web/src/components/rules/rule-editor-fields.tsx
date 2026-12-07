@@ -1,11 +1,4 @@
 import { X } from "lucide-react";
-import { useState } from "react";
-import { Input } from "@/components/ui/input";
-import {
-	formatMinorForInput,
-	getMinorUnitExponent,
-	toMinorUnits,
-} from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
 export const selectClass =
@@ -67,44 +60,5 @@ export function IdListPicker({
 				</select>
 			)}
 		</div>
-	);
-}
-
-/** A positive amount in major units, kept as typed until it parses. */
-export function MoneyInput({
-	label,
-	value,
-	currency,
-	onChange,
-	readOnly,
-}: {
-	label: string;
-	value: number;
-	currency: string;
-	onChange: (minor: number) => void;
-	readOnly: boolean;
-}) {
-	const [text, setText] = useState(() => formatMinorForInput(value, currency));
-	return (
-		<Input
-			aria-label={label}
-			inputMode="decimal"
-			value={text}
-			readOnly={readOnly}
-			onChange={(event) => {
-				setText(event.target.value);
-				const parsed = Number(event.target.value.replace(/[,$\s]/g, ""));
-				if (
-					Number.isFinite(parsed) &&
-					parsed >= 0 &&
-					Number.isInteger(
-						Number((parsed * 10 ** getMinorUnitExponent(currency)).toFixed(6)),
-					)
-				) {
-					onChange(toMinorUnits(parsed, currency));
-				}
-			}}
-			className="h-8 w-28 text-xs tabular-nums"
-		/>
 	);
 }

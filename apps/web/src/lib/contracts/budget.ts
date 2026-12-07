@@ -182,4 +182,10 @@ export interface FreshStartInput {
 	 * Category id. Categories left out get their suggested bucket.
 	 */
 	flexBuckets?: Partial<Record<string, FlexBucket>>;
+	/**
+	 * Forecast → Forecast only: the signed starting **Rollover** balance per
+	 * source target, keyed by `forecastPlanTargetKey`. Targets left out start
+	 * at 0.
+	 */
+	rolloverStartingBalances?: Partial<Record<string, Minor>>;
 }

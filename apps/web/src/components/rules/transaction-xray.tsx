@@ -1,5 +1,6 @@
 import { Lock, Search, ShieldAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { MoneyInput } from "@/components/money-input";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,7 +25,7 @@ import { useTransactionXRay } from "@/lib/hooks/use-transaction-rules";
 import { useTransactions } from "@/lib/hooks/use-transactions";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
-import { IdListPicker, MoneyInput, selectClass } from "./rule-editor-fields";
+import { IdListPicker, selectClass } from "./rule-editor-fields";
 import { classificationLabel } from "./rule-preview-cards";
 
 type Source = TransactionXRayInput["source"];

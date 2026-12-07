@@ -11,8 +11,10 @@ const transactionRules = (budgetId: string) =>
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
 	/** Read-before-confirm data for one Fresh Start review step. */
-	freshStartReview: (budgetId: string, step: string) =>
-		["fresh-start-review", budgetId, step] as const,
+	freshStartReview: (budgetId: string, step: string, startMonth?: Month) =>
+		startMonth === undefined
+			? (["fresh-start-review", budgetId, step] as const)
+			: (["fresh-start-review", budgetId, step, startMonth] as const),
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,
