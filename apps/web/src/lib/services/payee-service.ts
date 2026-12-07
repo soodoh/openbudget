@@ -21,10 +21,12 @@ import {
 } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type {
+	PayeeReferenceCounts,
 	PayeeSummary,
 	UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
+import { getPayeeReferenceCounts } from "@/lib/services/payee-references";
 
 export type LedgerDb = BunSQLiteDatabase<typeof schema>;
 export type DbExecutor =
@@ -161,6 +163,13 @@ export class PayeeService {
 		return term
 			? rows.filter(({ name }) => foldPayeeName(name).includes(term))
 			: rows;
+	}
+
+	referenceCounts(
+		budgetId: string,
+		payeeIds?: readonly string[],
+	): Map<string, PayeeReferenceCounts> {
+		return getPayeeReferenceCounts(this.db, budgetId, payeeIds);
 	}
 
 	getById(budgetId: string, payeeId: string): PayeeSummary {
