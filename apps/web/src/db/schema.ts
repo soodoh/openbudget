@@ -14,6 +14,8 @@ import {
 	BUDGET_MOVE_KINDS,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
+	FORECAST_PLAN_ENTRY_KINDS,
+	FORECAST_PLAN_TARGET_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -231,6 +233,56 @@ export const monthlyBudget = sqliteTable(
 			table.categoryId,
 			table.month,
 		),
+	],
+);
+
+/**
+ * Forecast Mode **Planned** amounts (ADR-0002: never stored in
+ * `monthly_budget`). Sparse: a target's Planned for a month is its `month`
+ * override, else its latest `from` entry at or before that month, else 0.
+ * `target_key` is `forecastPlanTargetKey(target)`; the nullable FK columns only
+ * cascade deletes from the owning Category or Category Group.
+ */
+export const forecastPlanEntry = sqliteTable(
+	"forecast_plan_entry",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		targetKind: text("target_kind", {
+			enum: FORECAST_PLAN_TARGET_KINDS,
+		}).notNull(),
+		targetKey: text("target_key").notNull(),
+		categoryId: text("category_id").references(() => category.id, {
+			onDelete: "cascade",
+		}),
+		categoryGroupId: text("category_group_id").references(
+			() => categoryGroup.id,
+			{ onDelete: "cascade" },
+		),
+		entryKind: text("entry_kind", {
+			enum: FORECAST_PLAN_ENTRY_KINDS,
+		}).notNull(),
+		month: text("month").notNull(),
+		amount: integer("amount").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("forecast_plan_entry_target_month_unique").on(
+			table.budgetId,
+			table.targetKey,
+			table.entryKind,
+			table.month,
+		),
+		index("forecast_plan_entry_category_idx").on(table.categoryId),
+		index("forecast_plan_entry_category_group_idx").on(table.categoryGroupId),
 	],
 );
 

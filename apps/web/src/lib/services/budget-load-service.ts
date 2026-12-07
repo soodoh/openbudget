@@ -2,6 +2,7 @@ import type { Month } from "../contracts/common";
 import type { TransactionListFilter } from "../contracts/ledger";
 import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
+import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
@@ -16,6 +17,11 @@ export class BudgetLoadService {
 	loadGrid(budgetId: string, month: Month) {
 		this.schedules.catchUp(budgetId);
 		return new BudgetGridService(this.db).getGridData(budgetId, month);
+	}
+
+	loadForecastMonth(budgetId: string, month: Month) {
+		this.schedules.catchUp(budgetId);
+		return new ForecastPlanningService(this.db).getMonth(budgetId, month);
 	}
 
 	loadTransactions(budgetId: string, filter: TransactionListFilter) {

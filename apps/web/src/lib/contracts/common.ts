@@ -70,6 +70,20 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+/** Targets that can hold a Forecast Mode **Planned** amount. */
+export const FORECAST_PLAN_TARGET_KINDS = [
+	"category",
+	"category_group",
+	"flex_budget",
+] as const;
+export type ForecastPlanTargetKind =
+	(typeof FORECAST_PLAN_TARGET_KINDS)[number];
+/**
+ * How a stored **Planned** entry applies: `month` is an explicit single-month
+ * override; `from` is an indefinite effective-from value.
+ */
+export const FORECAST_PLAN_ENTRY_KINDS = ["month", "from"] as const;
+export type ForecastPlanEntryKind = (typeof FORECAST_PLAN_ENTRY_KINDS)[number];
 export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Ready to Assign",
 	forecast: "Uncategorized",
