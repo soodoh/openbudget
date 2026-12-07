@@ -74,6 +74,7 @@ function calendarRow(
 					rolloverActive: row.rolloverActive,
 					rolloverCarry: row.rolloverCarry,
 					remaining: row.remaining,
+					...(row.children && { children: row.children }),
 				}
 			: null,
 	);

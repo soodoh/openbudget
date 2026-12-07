@@ -232,6 +232,38 @@ describe("Group-Level Budgeting", () => {
 		});
 	});
 
+	it("lists each Category under a By Group row with its own Flex Bucket, suspended Planned, and Actual, outside the totals", () => {
+		seedWorkedExample();
+		setScope(kidsId, "by_group");
+		plan(kids, 20000);
+		setBucket(kids, "non_monthly");
+		const children = [
+			{
+				categoryId: schoolId,
+				name: "School",
+				flexBucket: "fixed",
+				planned: 10000,
+				actual: 9000,
+			},
+			{
+				categoryId: toysId,
+				name: "Toys",
+				flexBucket: "flex",
+				planned: 5000,
+				actual: 7000,
+			},
+		];
+
+		expect(month().rows[1]).toMatchObject({ target: kids, children });
+		expect(month().rows[0].children).toBeUndefined();
+		expect(month().totals.plannedExpenses).toBe(20000);
+
+		setLayout("flex");
+		expect(month().rows[1]).toMatchObject({ target: kids, children });
+		expect(month().rows[2].children).toBeUndefined();
+		expect(month().totals.plannedExpenses).toBe(20000);
+	});
+
 	it("lists a hidden By Group group with Planned but no Actual in hiddenActiveCategories and counts its Planned", () => {
 		seedBudget();
 		setScope(kidsId, "by_group");

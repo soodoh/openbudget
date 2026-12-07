@@ -331,6 +331,7 @@ describe("Forecast Yearly Budget Calendar", () => {
 						rolloverActive: cell.rolloverActive,
 						rolloverCarry: cell.rolloverCarry,
 						remaining: cell.remaining,
+						...(cell.children && { children: cell.children }),
 					},
 				];
 			});

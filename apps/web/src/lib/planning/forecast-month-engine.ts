@@ -9,7 +9,7 @@ import type {
 import {
 	type ForecastMonthRow,
 	type ForecastMonthSummary,
-	type ForecastPlanTarget,
+	type ForecastRowIdentity,
 	forecastPlanTargetKey,
 	type RolloverSettings,
 } from "@/lib/contracts/forecast";
@@ -47,17 +47,13 @@ export interface ForecastEngineCategory {
 }
 
 /** A target that is a planned row in the active Forecast Layout. */
-export interface ForecastRowTarget {
-	target: ForecastPlanTarget;
-	name: string;
-	groupId: string | null;
-	groupName: string | null;
-	groupKind: "income" | "expense";
-	flexBucket: FlexBucket | null;
+export interface ForecastRowTarget extends ForecastRowIdentity {
 	/** A Category is hidden when it or its Category Group is hidden. */
 	isHidden: boolean;
 	/** Categories whose Actual rolls up into this row. */
 	actualCategoryIds: string[];
+	/** A `By Group` row's Categories, whose own settings are suspended. */
+	children?: ForecastEngineCategory[];
 }
 
 export const FLEX_BUDGET_ROW_NAME = "Flex Budget";
@@ -97,6 +93,7 @@ export function buildForecastRows(
 				flexBucket: group.flexBucket,
 				isHidden: group.isHidden,
 				actualCategoryIds: children.map((cat) => cat.id),
+				children,
 			});
 			continue;
 		}
@@ -187,14 +184,13 @@ export function computeForecastMonths(
 			},
 		]),
 	);
-	const actualOf = (rowTarget: ForecastRowTarget, month: Month): Minor => {
-		const byCategory = actualsByMonth.get(month)?.byCategory;
-		if (!byCategory) return 0;
-		return rowTarget.actualCategoryIds.reduce(
-			(sum, id) => sum + (byCategory.get(id) ?? 0),
+	const categoryActual = (categoryId: string, month: Month): Minor =>
+		actualsByMonth.get(month)?.byCategory.get(categoryId) ?? 0;
+	const actualOf = (rowTarget: ForecastRowTarget, month: Month): Minor =>
+		rowTarget.actualCategoryIds.reduce(
+			(sum, id) => sum + categoryActual(id, month),
 			0,
 		);
-	};
 	const rolloverByTarget = new Map<string, Map<Month, RolloverMonth>>();
 	for (const rowTarget of rowTargets) {
 		const key = forecastPlanTargetKey(rowTarget.target);
@@ -249,6 +245,18 @@ export function computeForecastMonths(
 				rolloverCarry: rollover?.rolloverCarry ?? 0,
 				remaining: rollover?.remaining ?? planned - actual,
 			};
+			if (rowTarget.children) {
+				row.children = rowTarget.children.map((cat) => ({
+					categoryId: cat.id,
+					name: cat.name,
+					flexBucket: cat.flexBucket,
+					planned: input.planned(
+						{ kind: "category", categoryId: cat.id },
+						month,
+					),
+					actual: categoryActual(cat.id, month),
+				}));
+			}
 			(rowTarget.isHidden ? hiddenActiveCategories : rows).push(row);
 			if (rowTarget.groupKind === "income") expectedIncome += planned;
 			else plannedExpenses += planned;

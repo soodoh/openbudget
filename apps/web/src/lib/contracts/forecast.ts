@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	BUDGETING_SCOPES,
+	type CategoryGroupKind,
 	FLEX_BUCKETS,
 	type FlexBucket,
 	FORECAST_LAYOUTS,
@@ -11,6 +12,9 @@ import {
 	type Minor,
 	type Month,
 } from "./common";
+
+/** The Category Group kinds that plan: credit card payment groups never do. */
+export type PlanningGroupKind = Exclude<CategoryGroupKind, "cc_payment">;
 
 /** A target that can hold a Forecast Mode **Planned** amount. */
 export type ForecastPlanTarget =
@@ -280,19 +284,39 @@ export const freshStartRolloverBalancesSchema = z.record(
 	z.int(),
 );
 
-/** One planned row of the Forecast month grid. */
-export interface ForecastMonthRow {
+/**
+ * Which planned row of the active Forecast Layout a month row, a calendar row,
+ * or an engine row target is.
+ */
+export interface ForecastRowIdentity {
 	target: ForecastPlanTarget;
 	name: string;
 	/** The row's Category Group; the Flex Budget row has none. */
 	groupId: string | null;
 	groupName: string | null;
-	groupKind: "income" | "expense";
+	groupKind: PlanningGroupKind;
 	/**
 	 * The expense row's **Flex Bucket** (`flex` for the Flex Budget row); null
 	 * for income rows.
 	 */
 	flexBucket: FlexBucket | null;
+}
+
+/**
+ * A Category under a `By Group` row. Its own Planned and Flex Bucket are
+ * suspended while the group is `By Group`: shown for information, never
+ * counted in totals.
+ */
+export interface ForecastGroupChild {
+	categoryId: string;
+	name: string;
+	flexBucket: FlexBucket;
+	planned: Minor;
+	actual: Minor;
+}
+
+/** One planned row of the Forecast month grid. */
+export interface ForecastMonthRow extends ForecastRowIdentity {
 	planned: Minor;
 	actual: Minor;
 	/** The row's **Rollover** applies this month. */
@@ -301,6 +325,11 @@ export interface ForecastMonthRow {
 	rolloverCarry: Minor;
 	/** `rolloverCarry + Planned − Actual`. */
 	remaining: Minor;
+	/**
+	 * Only on `By Group` rows: the group's Categories in display order, so
+	 * the row can expand to show them.
+	 */
+	children?: ForecastGroupChild[];
 }
 
 export interface ForecastMonthTotals {
@@ -359,16 +388,12 @@ export interface ForecastCalendarCell {
 	rolloverCarry: Minor;
 	/** `rolloverCarry + Planned − Actual`. */
 	remaining: Minor;
+	/** Only on `By Group` rows: the month query row's `children`. */
+	children?: ForecastGroupChild[];
 }
 
 /** One planned row of the Yearly Budget Calendar across its 12 months. */
-export interface ForecastCalendarRow {
-	target: ForecastPlanTarget;
-	name: string;
-	groupId: string | null;
-	groupName: string | null;
-	groupKind: "income" | "expense";
-	flexBucket: FlexBucket | null;
+export interface ForecastCalendarRow extends ForecastRowIdentity {
 	/**
 	 * One cell per calendar month, January first. A hidden row's cell is null
 	 * in a month whose month query leaves it out (no Planned, no Actual, and no
