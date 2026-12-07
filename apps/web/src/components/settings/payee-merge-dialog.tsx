@@ -58,7 +58,9 @@ export function MergePayeesButton({
  * System Payees can't be merge sources, so a selected one must survive. Else
  * the most-used Payee is suggested.
  */
-function defaultSurvivor(payees: PayeeListItem[]): PayeeListItem | undefined {
+export function defaultMergeSurvivor(
+	payees: PayeeListItem[],
+): PayeeListItem | undefined {
 	const system = payees.filter(({ isSystem }) => isSystem);
 	if (system.length > 0) return system.length === 1 ? system[0] : undefined;
 	return payees.reduce<PayeeListItem | undefined>(
@@ -83,7 +85,7 @@ function MergePayeesDialogContent({
 }) {
 	const mergePayees = useMergePayees(budgetId);
 	const [survivorId, setSurvivorId] = useState(
-		() => defaultSurvivor(payees)?.id ?? null,
+		() => defaultMergeSurvivor(payees)?.id ?? null,
 	);
 	const groupName = useId();
 	const survivor = payees.find(({ id }) => id === survivorId);
