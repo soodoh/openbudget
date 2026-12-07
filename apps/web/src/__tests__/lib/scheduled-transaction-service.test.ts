@@ -663,6 +663,19 @@ describe("ScheduledTransactionService", () => {
 		).toMatchObject({ frequency: "custom_days", intervalDays: 5 });
 	});
 
+	it("learns the Payee's category from posted occurrences like any reviewed save", () => {
+		const learned = () =>
+			new PayeeService(db).getById("budget", "landlord").autoCategoryId;
+		const scheduled = service.create("budget", {
+			...base,
+			nextDate: "2026-01-31",
+		});
+		service.postOccurrence("budget", scheduled.id, "2026-01-31");
+		expect(learned()).toBeNull();
+		service.postOccurrence("budget", scheduled.id, "2026-02-28");
+		expect(learned()).toBe("rent");
+	});
+
 	it("posts a normal transaction at nextDate with scheduledTransactionId and preserves anchorDay across month-end clamping", () => {
 		const scheduled = service.create("budget", {
 			...base,
@@ -717,15 +730,6 @@ describe("ScheduledTransactionService", () => {
 			nextDate: "2026-03-31",
 			completed: false,
 		});
-
-		// Does not mutate payee.autoCategoryId (never runs Transaction Rules / auto-categorization)
-		expect(
-			db
-				.select({ autoCategoryId: schema.payee.autoCategoryId })
-				.from(schema.payee)
-				.where(eq(schema.payee.id, "landlord"))
-				.get(),
-		).toEqual({ autoCategoryId: null });
 
 		// Explicitly changing nextDate resets anchorDay
 		const reanchored = service.update("budget", scheduled.id, {
