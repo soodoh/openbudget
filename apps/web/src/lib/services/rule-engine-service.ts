@@ -14,6 +14,7 @@ import {
 	foldPayeeName,
 	type Minor,
 	type ReviewStatus,
+	type RuleFallbackSkipReason,
 	type RuleTraceStatus,
 } from "@/lib/contracts/common";
 import type {
@@ -159,15 +160,7 @@ export interface RuleTraceStep {
 
 export type PayeeFallbackTrace =
 	| { status: "applied"; payeeId: string; categoryId: string }
-	| {
-			status: "skipped";
-			reason:
-				| "protected_system"
-				| "rule_classified"
-				| "already_classified"
-				| "no_payee"
-				| "no_auto_category";
-	  };
+	| { status: "skipped"; reason: RuleFallbackSkipReason };
 
 export interface RuleEvaluation {
 	before: RuleSubject;

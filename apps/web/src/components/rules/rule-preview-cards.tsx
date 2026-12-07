@@ -16,7 +16,10 @@ import { formatCurrency } from "@/lib/currency";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
 
-function classificationLabel(snapshot: RulePreviewSnapshot, names: RuleNames) {
+export function classificationLabel(
+	snapshot: RulePreviewSnapshot,
+	names: RuleNames,
+) {
 	if (snapshot.transferAccountId) {
 		return `Transfer ↔ ${names.accounts.get(snapshot.transferAccountId) ?? "Unknown Account"}`;
 	}
