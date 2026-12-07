@@ -233,6 +233,13 @@ export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }
 
+export const PAYEE_AUTO_CATEGORY_MODES = [
+	"auto_learn",
+	"always",
+	"off",
+] as const;
+export type PayeeAutoCategoryMode = (typeof PAYEE_AUTO_CATEGORY_MODES)[number];
+
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
