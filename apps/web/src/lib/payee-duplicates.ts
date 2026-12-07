@@ -1,3 +1,5 @@
+import { foldPayeeName } from "@/lib/contracts/common";
+
 /**
  * Duplicate Suggestions: a deterministic scanner that groups Payees whose
  * names share a normalized stem, such as `STARBUCKS #1234` and `Starbucks`.
@@ -26,7 +28,7 @@ const CORPORATE_SUFFIXES: ReadonlySet<string> = new Set([
  * keeps its unstripped tokens.
  */
 export function normalizePayeeStem(name: string): string {
-	const folded = name.normalize("NFKC").toLocaleLowerCase().trim();
+	const folded = foldPayeeName(name.normalize("NFKC"));
 	const tokens = folded
 		.replace(APOSTROPHES, "")
 		.replace(NON_WORD, " ")

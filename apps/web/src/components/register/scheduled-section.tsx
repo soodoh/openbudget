@@ -56,7 +56,11 @@ import {
 	type ScheduleFrequency,
 	type ScheduleStatus,
 } from "@/lib/contracts/common";
-import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
+import {
+	type AccountSummary,
+	selectablePayees,
+	type TagSummary,
+} from "@/lib/contracts/ledger";
 import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
@@ -1054,13 +1058,11 @@ function ScheduledFormDialog({
 									</SelectTrigger>
 									<SelectContent>
 										<SelectItem value={NONE_VALUE}>None</SelectItem>
-										{payees
-											.filter((p) => !p.isHidden || p.id === payeeId)
-											.map((p) => (
-												<SelectItem key={p.id} value={p.id}>
-													{p.name}
-												</SelectItem>
-											))}
+										{selectablePayees(payees, payeeId).map((p) => (
+											<SelectItem key={p.id} value={p.id}>
+												{p.name}
+											</SelectItem>
+										))}
 									</SelectContent>
 								</Select>
 							</div>

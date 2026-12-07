@@ -112,6 +112,16 @@ export interface PayeeListItem extends PayeeSummary {
 }
 
 /**
+ * The Payees a picker offers: hidden ones are left out unless one is the
+ * current value, so an existing choice stays visible.
+ */
+export function selectablePayees<
+	T extends Pick<PayeeSummary, "id" | "isHidden">,
+>(payees: readonly T[], currentId: string | null | undefined): T[] {
+	return payees.filter(({ id, isHidden }) => !isHidden || id === currentId);
+}
+
+/**
  * Select Unused picks Payees nothing points at. System Payees are never
  * picked: the ledger recreates them by name, so they are never deletable.
  */
