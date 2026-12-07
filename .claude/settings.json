@@ -18,13 +18,9 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "if jq -r '.tool_input.command' | grep -qE '^git commit|&& git commit|; git commit'; then bun tsc --noEmit 2>&1 | head -20; else exit 0; fi",
-						"timeout": 60
-					},
-					{
-						"type": "command",
-						"command": "if jq -r '.tool_input.command' | grep -qE '^git commit|&& git commit|; git commit'; then bun run build 2>&1 | tail -5; else exit 0; fi",
-						"timeout": 120
+						"command": "if jq -r '.tool_input.command' | grep -qE '^git commit|&& git commit|; git commit'; then out=$(bun run typecheck 2>&1) || { printf '%s\\n' \"$out\" | tail -40 >&2; echo 'Commit blocked: bun run typecheck failed (builds apps/web, then tsc).' >&2; exit 2; }; fi",
+						"timeout": 180,
+						"statusMessage": "Typechecking before commit..."
 					}
 				]
 			}
