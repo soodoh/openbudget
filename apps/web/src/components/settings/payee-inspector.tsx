@@ -3,6 +3,7 @@ import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { PayeeAutoCategorizationSection } from "./payee-auto-categorization-section";
 import { PayeeBadges } from "./payee-badges";
 import { PayeeHideSection } from "./payee-hide-section";
+import { PayeeLinkedRulesSection } from "./payee-linked-rules-section";
 import { PayeeRenameSection } from "./payee-rename-section";
 import { PayeeUsageSection } from "./payee-usage-section";
 
@@ -51,6 +52,7 @@ export function PayeeInspector({
 				payee={payee}
 				readOnly={readOnly}
 			/>
+			<PayeeLinkedRulesSection payee={payee} readOnly={readOnly} />
 		</section>
 	);
 }
