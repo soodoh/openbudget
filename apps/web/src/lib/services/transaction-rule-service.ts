@@ -507,9 +507,17 @@ export class TransactionRuleService {
 				rejectUnavailable(conditions, actions);
 				requireValidAutoSplit(conditions, actions);
 				requireRuleReferences(tx, budgetId, conditions, actions);
+				// Saving new conditions or actions re-validates every reference,
+				// so it resolves a warning such as one left by Fresh Start.
+				const resolvesWarning =
+					input.conditions !== undefined || input.actions !== undefined;
 				const row = tx
 					.update(transactionRule)
-					.set({ ...input, updatedAt: new Date() })
+					.set({
+						...input,
+						...(resolvesWarning && { hasWarning: false, warningMessage: null }),
+						updatedAt: new Date(),
+					})
 					.where(this.scope(budgetId, ruleId))
 					.returning()
 					.get();
