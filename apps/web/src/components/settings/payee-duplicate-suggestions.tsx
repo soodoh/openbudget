@@ -168,6 +168,7 @@ function PayeeName({ payee }: { payee: PayeeListItem }) {
 		<>
 			<span className="min-w-0 flex-1 truncate font-medium">{payee.name}</span>
 			{payee.isSystem && <Badge variant="secondary">System</Badge>}
+			{payee.isHidden && <Badge variant="outline">Hidden</Badge>}
 			<span className="shrink-0 text-muted-foreground">
 				{formatPayeeUses(payee.references.total)}
 			</span>

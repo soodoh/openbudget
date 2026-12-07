@@ -30,6 +30,7 @@ function makePayee(
 		name,
 		autoCategoryId: null,
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
 		isSystem,
 		references: {
 			transactions: uses,
