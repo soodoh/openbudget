@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+	type BulkPayeeInput,
+	type BulkPayeeResult,
 	type MergePayeesInput,
 	PAYEE_NAME_COLLISION,
 	type PayeeListItem,
@@ -73,6 +75,17 @@ export function useDeletePayee(budgetId: string) {
 export function useMergePayees(budgetId: string) {
 	return useLedgerMutation(budgetId, (input: MergePayeesInput) =>
 		ledgerRequest<PayeeSummary>(`${payeesUrl(budgetId)}/merge`, "POST", input),
+	);
+}
+
+/** Bulk Hide or Delete; Delete refuses used and system Payees. */
+export function useBulkPayeeAction(budgetId: string) {
+	return useLedgerMutation(budgetId, (input: BulkPayeeInput) =>
+		ledgerRequest<BulkPayeeResult>(
+			`${payeesUrl(budgetId)}/bulk`,
+			"POST",
+			input,
+		),
 	);
 }
 

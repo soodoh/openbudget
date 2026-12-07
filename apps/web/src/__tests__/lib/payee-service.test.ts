@@ -11,6 +11,7 @@ import {
 	transactionSplit,
 	user,
 } from "@/db/schema";
+import { isUnusedPayee } from "@/lib/contracts/ledger";
 import { AccountService } from "@/lib/services/account-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
@@ -318,6 +319,187 @@ describe("PayeeService", () => {
 			expect([...counts.keys()]).toEqual([store.id]);
 			expect(counts.get(store.id)?.transactions).toBe(1);
 			expect(service.referenceCounts("budget", []).size).toBe(0);
+		});
+
+		describe("unused payees", () => {
+			/** The worked example: only "Old Cafe" is unused. */
+			function seedWorkedExample() {
+				const opening = service.findOrCreateByName(
+					"budget",
+					"Starting Balance",
+				);
+				const gym = service.findOrCreateByName("budget", "Gym");
+				const oldCafe = service.findOrCreateByName("budget", "Old Cafe");
+				addSchedule("sched-parent", null);
+				addScheduleSplit("sched-split", "sched-parent", gym.id);
+				return { opening, gym, oldCafe };
+			}
+
+			it("selects only payees with no references of any kind, never system payees", () => {
+				const { oldCafe } = seedWorkedExample();
+				service.findOrCreateByName("other", "Foreign Unused");
+
+				expect(
+					service
+						.listWithReferences("budget")
+						.filter(isUnusedPayee)
+						.map(({ name }) => name),
+				).toEqual([oldCafe.name]);
+			});
+
+			const names = (budgetId = "budget") =>
+				service.list(budgetId).map(({ name }) => name);
+
+			it.each(["owner", "editor"] as const)(
+				"lets an %s delete the selected unused payees",
+				(role) => {
+					const { oldCafe } = seedWorkedExample();
+					const stale = service.findOrCreateByName("budget", "Stale Diner");
+
+					expect(
+						service.bulkAction(
+							"budget",
+							{ action: "delete", payeeIds: [oldCafe.id, stale.id] },
+							role,
+						),
+					).toEqual({ count: 2 });
+					expect(names()).toEqual(["Gym", "Starting Balance"]);
+				},
+			);
+
+			it("refuses to delete a system payee the client sends, even when unreferenced, and deletes nothing", () => {
+				const { opening, oldCafe } = seedWorkedExample();
+
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: [oldCafe.id, opening.id] },
+						"owner",
+					),
+				).toThrow(expect.objectContaining({ status: 422 }));
+				expect(() => service.delete("budget", opening.id, "owner")).toThrow(
+					expect.objectContaining({ status: 422 }),
+				);
+				expect(names()).toEqual(["Gym", "Old Cafe", "Starting Balance"]);
+			});
+
+			it("refuses to delete a payee that is still referenced, keeping its references", () => {
+				const { gym, oldCafe } = seedWorkedExample();
+
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: [oldCafe.id, gym.id] },
+						"owner",
+					),
+				).toThrow(expect.objectContaining({ status: 409 }));
+				expect(() => service.delete("budget", gym.id, "owner")).toThrow(
+					expect.objectContaining({ status: 409 }),
+				);
+				expect(names()).toEqual(["Gym", "Old Cafe", "Starting Balance"]);
+				expect(service.referenceCounts("budget").get(gym.id)?.total).toBe(1);
+			});
+
+			it("refuses the whole batch when a selected payee gained a reference after selection", () => {
+				const { oldCafe } = seedWorkedExample();
+				const stale = service.findOrCreateByName("budget", "Stale Diner");
+				const selection = service
+					.listWithReferences("budget")
+					.filter(isUnusedPayee)
+					.map(({ id }) => id);
+				expect(selection).toEqual([oldCafe.id, stale.id]);
+
+				addTransaction("tx-new", oldCafe.id);
+
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: selection },
+						"editor",
+					),
+				).toThrow(expect.objectContaining({ status: 409 }));
+				expect(names()).toEqual([
+					"Gym",
+					"Old Cafe",
+					"Stale Diner",
+					"Starting Balance",
+				]);
+				expect(service.referenceCounts("budget").get(oldCafe.id)?.total).toBe(
+					1,
+				);
+			});
+
+			it("refuses another budget's payees and malformed input", () => {
+				const { oldCafe } = seedWorkedExample();
+				const foreign = service.findOrCreateByName("other", "Foreign");
+
+				for (const action of ["delete", "hide"] as const)
+					expect(() =>
+						service.bulkAction(
+							"budget",
+							{ action, payeeIds: [oldCafe.id, foreign.id] },
+							"owner",
+						),
+					).toThrow(expect.objectContaining({ status: 404 }));
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: [] },
+						"owner",
+					),
+				).toThrow(expect.objectContaining({ status: 400 }));
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{
+							action: "hide",
+							payeeIds: Array.from({ length: 401 }, (_, i) => `p${i}`),
+						},
+						"owner",
+					),
+				).toThrow(expect.objectContaining({ status: 400 }));
+				expect(names()).toEqual(["Gym", "Old Cafe", "Starting Balance"]);
+				expect(names("other")).toEqual(["Foreign"]);
+				expect(service.getById("budget", oldCafe.id).isHidden).toBe(false);
+			});
+
+			it.each(["owner", "editor"] as const)(
+				"lets an %s hide the selected payees, used or not",
+				(role) => {
+					const { gym, oldCafe } = seedWorkedExample();
+
+					expect(
+						service.bulkAction(
+							"budget",
+							{ action: "hide", payeeIds: [gym.id, oldCafe.id] },
+							role,
+						),
+					).toEqual({ count: 2 });
+					expect(
+						service
+							.list("budget")
+							.map(({ name, isHidden }) => [name, isHidden]),
+					).toEqual([
+						["Gym", true],
+						["Old Cafe", true],
+						["Starting Balance", false],
+					]);
+				},
+			);
+
+			it("forbids viewers from bulk hiding or deleting", () => {
+				const { oldCafe } = seedWorkedExample();
+
+				for (const action of ["delete", "hide"] as const)
+					expect(() =>
+						service.bulkAction(
+							"budget",
+							{ action, payeeIds: [oldCafe.id] },
+							"viewer",
+						),
+					).toThrow(expect.objectContaining({ status: 403 }));
+				expect(service.getById("budget", oldCafe.id)).toEqual(oldCafe);
+			});
 		});
 	});
 
