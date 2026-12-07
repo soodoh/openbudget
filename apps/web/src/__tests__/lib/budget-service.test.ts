@@ -633,6 +633,7 @@ describe("BudgetService", () => {
 					name: "Coffee Shop",
 					autoCategoryId: null,
 					autoCategoryMode: "off",
+					isHidden: true,
 				},
 			])
 			.run();
@@ -810,10 +811,12 @@ describe("BudgetService", () => {
 		expect(payeesByName.Landlord).toMatchObject({
 			autoCategoryId: rent.id,
 			autoCategoryMode: "always",
+			isHidden: false,
 		});
 		expect(payeesByName["Coffee Shop"]).toMatchObject({
 			autoCategoryId: null,
 			autoCategoryMode: "off",
+			isHidden: true,
 		});
 
 		const copiedSchedules = db

@@ -62,6 +62,7 @@ describe("PayeeMergeService.merge", () => {
 			budgetId?: string;
 			autoCategoryId?: string;
 			autoCategoryMode?: PayeeAutoCategoryMode;
+			isHidden?: boolean;
 		} = {},
 	) {
 		db.insert(payee)
@@ -71,6 +72,7 @@ describe("PayeeMergeService.merge", () => {
 				name,
 				autoCategoryId: options.autoCategoryId ?? null,
 				autoCategoryMode: options.autoCategoryMode ?? "auto_learn",
+				isHidden: options.isHidden ?? false,
 			})
 			.run();
 		return service.getById(options.budgetId ?? "budget", id);
@@ -142,7 +144,9 @@ describe("PayeeMergeService.merge", () => {
 		const survivor = addPayee("p-starbucks", "Starbucks Coffee", {
 			autoCategoryId: "coffee-budget",
 			autoCategoryMode: "always",
+			isHidden: true,
 		});
+		expect(survivor.isHidden).toBe(true);
 		addPayee("p-raw", "STARBUCKS #1234");
 		for (const id of ["tx-1", "tx-2", "tx-3"])
 			addTransaction(id, "p-raw", { categoryId: "dining-budget" });
@@ -157,6 +161,7 @@ describe("PayeeMergeService.merge", () => {
 		);
 
 		expect(merged).toEqual(survivor);
+		expect(merged.isHidden).toBe(true);
 		expect(service.list("budget")).toEqual([survivor]);
 		expect(service.referenceCounts("budget").get(survivor.id)).toEqual({
 			transactions: 3,

@@ -48,6 +48,7 @@ function makePayee(
 		budgetId,
 		autoCategoryId: null,
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
 		isSystem: false,
 		references: counts({}),
 		...overrides,

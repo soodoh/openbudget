@@ -102,6 +102,14 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 					}),
 					params: { budgetId, payeeId },
 				}),
+			setHidden: (payeeId: string, isHidden: unknown) =>
+				detail.PATCH({
+					request: new Request(url(`/${payeeId}`), {
+						method: "PATCH",
+						body: JSON.stringify({ isHidden }),
+					}),
+					params: { budgetId, payeeId },
+				}),
 			merge: (body: unknown) =>
 				mergeHandlers.POST({
 					request: new Request(url("/merge"), {
@@ -144,6 +152,7 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 				name: "Store",
 				autoCategoryId: null,
 				autoCategoryMode: "auto_learn",
+				isHidden: false,
 			},
 		]);
 
@@ -156,6 +165,7 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 				name: "Store",
 				autoCategoryId: null,
 				autoCategoryMode: "auto_learn",
+				isHidden: false,
 				isSystem: false,
 				references: {
 					transactions: 1,
@@ -267,5 +277,39 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		expect((await api.create({ name: "New" })).status).toBe(403);
 		expect((await api.remove(store.id)).status).toBe(403);
 		expect(new PayeeService(db).list(budgetId)).toEqual([other, store]);
+	});
+
+	describe("hide from autocomplete", () => {
+		it.each(["owner", "editor"] as const)(
+			"lets an %s hide a system payee and shows it as hidden in the catalog",
+			async (role) => {
+				const opening = seedPayee("Starting Balance");
+				const api = await loadHandlers(role);
+
+				const hidden = await api.setHidden(opening.id, true);
+				expect(hidden.status).toBe(200);
+				expect(await hidden.json()).toEqual({ ...opening, isHidden: true });
+				expect(await (await api.list("?include=references")).json()).toEqual([
+					expect.objectContaining({ id: opening.id, isHidden: true }),
+				]);
+
+				const invalid = await api.setHidden(opening.id, "yes");
+				expect(invalid.status).toBe(400);
+				expect(
+					new PayeeService(db).getById(budgetId, opening.id).isHidden,
+				).toBe(true);
+			},
+		);
+
+		it.each([{ enforceMinRole: true }, { enforceMinRole: false }])(
+			"refuses a viewer's hide with 403 (%o)",
+			async (options) => {
+				const store = seedPayee("Store");
+				const api = await loadHandlers("viewer", options);
+
+				expect((await api.setHidden(store.id, true)).status).toBe(403);
+				expect(new PayeeService(db).getById(budgetId, store.id)).toEqual(store);
+			},
+		);
 	});
 });
