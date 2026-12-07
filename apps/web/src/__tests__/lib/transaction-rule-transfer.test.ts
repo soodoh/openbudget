@@ -270,6 +270,116 @@ describe("Convert to Transfer", () => {
 		});
 	});
 
+	describe("between a Budget Account and a Tracking Account in Zero-Based Mode", () => {
+		function addBrokerageRule(
+			...earlier: Omit<CreateTransactionRuleInput, "name">[]
+		) {
+			for (const rule of earlier) addRule(rule);
+			addRule({
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "VANGUARD",
+					},
+				],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: "brokerage",
+					},
+				},
+			});
+		}
+
+		it("leaves an imported row unconverted when its Budget Account side would have no Category", () => {
+			addBrokerageRule();
+
+			importCsv("checking", "2026-11-03,VANGUARD BUY,-500.00");
+
+			const [imported] = rowsIn("checking");
+			expect(imported).toMatchObject({
+				transferTransactionId: null,
+				categoryId: null,
+			});
+			expect(rowsIn("brokerage")).toEqual([]);
+		});
+
+		it("converts an imported row whose Budget Account side has a Category", () => {
+			addBrokerageRule({
+				conditions: [
+					{ field: "account", operator: "is", accountIds: ["checking"] },
+				],
+				actions: {
+					classification: { type: "setCategory", categoryId: billsId },
+				},
+			});
+
+			importCsv("checking", "2026-11-03,VANGUARD BUY,-500.00");
+
+			const [imported] = rowsIn("checking");
+			expect(imported.categoryId).toBe(billsId);
+			expect(imported.transferTransactionId).not.toBeNull();
+			expect(rowsIn("brokerage")).toHaveLength(1);
+		});
+
+		it("leaves a Tracking Account row unconverted, since the rule cannot give the Budget Account side a Category", () => {
+			addBrokerageRule();
+			addRule({
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "FROM CHECKING",
+					},
+				],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: "checking",
+					},
+				},
+			});
+
+			importCsv("brokerage", "2026-11-03,FROM CHECKING,500.00");
+
+			expect(rowsIn("brokerage")).toEqual([
+				expect.objectContaining({ transferTransactionId: null }),
+			]);
+			expect(rowsIn("checking")).toEqual([]);
+		});
+
+		it("Run All skips the conversion for an uncategorized Budget Account row and previews the same count", () => {
+			const row = ledger.create("budget", {
+				accountId: "checking",
+				date: "2026-11-03",
+				amount: -50_000,
+				memo: "VANGUARD",
+			});
+			db.update(schema.transaction)
+				.set({ originalStatement: "VANGUARD BUY" })
+				.run();
+			addBrokerageRule();
+			const apply = new TransactionRuleApplyService(db);
+
+			const preview = apply.preview("budget", { ruleId: null }, "owner");
+			expect(preview.willUpdate).toBe(0);
+			expect(ledger.getById("budget", row.id).transferTransactionId).toBeNull();
+			expect(rowsIn("brokerage")).toEqual([]);
+		});
+
+		it("converts without a Category in Forecast Mode", () => {
+			db.update(schema.budget).set({ mode: "forecast" }).run();
+			addBrokerageRule();
+
+			importCsv("checking", "2026-11-03,VANGUARD BUY,-500.00");
+
+			const [imported] = rowsIn("checking");
+			expect(imported.transferTransactionId).not.toBeNull();
+			expect(rowsIn("brokerage")).toHaveLength(1);
+		});
+	});
+
 	describe("retroactive apply and Undo", () => {
 		const apply = () => new TransactionRuleApplyService(db);
 
@@ -500,6 +610,54 @@ describe("evaluateTransactionRules with Convert to Transfer", () => {
 
 		expect(result.after.categoryId).toBeNull();
 		expect(result.steps[0].status).toBe("transfer_category_skipped");
+	});
+
+	describe("when cross-boundary transfers require a Category", () => {
+		const strict = createRuleEngineCatalog({
+			payees: [{ id: "sav-payee", name: "SAV", autoCategoryId: "bills" }],
+			categoryIds: ["bills", "investing"],
+			tagIds: ["moves"],
+			reviewerIds: [],
+			accounts: [
+				{ id: "checking", onBudget: true },
+				{ id: "brokerage", onBudget: false },
+			],
+			transferCategoryRequired: true,
+		});
+
+		it("converts when a later rule gives the Budget Account side its Category", () => {
+			const result = evaluateTransactionRules(
+				subject(),
+				rules("brokerage"),
+				strict,
+			);
+
+			expect(result.after).toMatchObject({
+				transferAccountId: "brokerage",
+				categoryId: "bills",
+			});
+		});
+
+		it("skips the conversion when no rule gives the Budget Account side a Category, and lets the Payee fallback categorize the row", () => {
+			const [convert, , moves] = rules("brokerage");
+			const result = evaluateTransactionRules(
+				subject(),
+				[convert, moves],
+				strict,
+			);
+
+			expect(result.after).toMatchObject({
+				transferAccountId: null,
+				categoryId: "bills",
+				tagIds: ["moves"],
+			});
+			expect(result.steps.map((step) => step.status)).toEqual([
+				"transfer_category_skipped",
+				"matched",
+			]);
+			expect(result.steps[0].changes).toEqual([]);
+			expect(result.fallback).toMatchObject({ status: "applied" });
+		});
 	});
 
 	it("clears a Category set earlier in the cascade when the row becomes a Budget↔Budget transfer", () => {

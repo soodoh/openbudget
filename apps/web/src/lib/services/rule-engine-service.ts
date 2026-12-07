@@ -1,5 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import {
+	budget,
 	budgetMember,
 	category,
 	categoryGroup,
@@ -11,6 +12,7 @@ import {
 import { allocateAutoSplit } from "@/lib/auto-split";
 import {
 	autofillCategoryId,
+	crossBoundaryTransferRequiresCategory,
 	type EntryKind,
 	foldPayeeName,
 	type Minor,
@@ -88,6 +90,11 @@ export interface RuleEngineCatalog {
 	 * rules. A transfer whose other account is missing has no Category.
 	 */
 	accountsById: ReadonlyMap<string, RuleCatalogAccount>;
+	/**
+	 * Whether the Budget Account side of a transfer with a Tracking Account
+	 * needs a Category (Zero-Based Mode), as it does when saved by hand.
+	 */
+	transferCategoryRequired: boolean;
 }
 
 export interface RuleCatalogAccount {
@@ -102,6 +109,7 @@ export function createRuleEngineCatalog(input: {
 	tagIds: Iterable<string>;
 	reviewerIds: Iterable<string>;
 	accounts?: Iterable<RuleCatalogAccount>;
+	transferCategoryRequired?: boolean;
 }): RuleEngineCatalog {
 	const catalog: RuleEngineCatalog = {
 		payeesById: new Map(),
@@ -112,6 +120,7 @@ export function createRuleEngineCatalog(input: {
 		accountsById: new Map(
 			[...(input.accounts ?? [])].map((account) => [account.id, account]),
 		),
+		transferCategoryRequired: input.transferCategoryRequired ?? false,
 	};
 	for (const entry of input.payees) addCatalogPayee(catalog, entry);
 	return catalog;
@@ -204,11 +213,50 @@ const PROTECTED_ENTRY_KINDS: ReadonlySet<EntryKind> = new Set([
  * rules run top-to-bottom by priority, each seeing earlier rules' changes;
  * a matched stop gate halts the rest; then the Payee fallback categorizes the
  * row unless a matched rule classified it.
+ *
+ * A Convert to Transfer that would leave a Budget↔Tracking transfer without
+ * the Category the Budget requires is skipped, and the cascade runs again
+ * without it, so later rules see the row as it really ends up.
  */
 export function evaluateTransactionRules(
 	subject: RuleSubject,
 	rules: readonly TransactionRuleDefinition[],
 	catalog: RuleEngineCatalog,
+): RuleEvaluation {
+	const skippedConversions = new Set<string>();
+	for (;;) {
+		const evaluation = runCascade(subject, rules, catalog, skippedConversions);
+		const uncategorized = uncategorizedTransferRuleId(evaluation, catalog);
+		if (uncategorized === null) return evaluation;
+		skippedConversions.add(uncategorized);
+	}
+}
+
+/**
+ * The rule whose Convert to Transfer left a Budget↔Tracking transfer without
+ * a required Category on its Budget Account side. A rule cannot give the
+ * other row a Category, so converting a Tracking Account row never qualifies.
+ */
+function uncategorizedTransferRuleId(
+	{ after, steps }: RuleEvaluation,
+	catalog: RuleEngineCatalog,
+): string | null {
+	if (!catalog.transferCategoryRequired) return null;
+	const converted = steps.find((entry) =>
+		entry.changes.some((change) => change.field === "transfer"),
+	);
+	if (!converted || after.transferAccountId === null) return null;
+	const own = catalog.accountsById.get(after.accountId);
+	const other = catalog.accountsById.get(after.transferAccountId);
+	if (!own || !other || own.onBudget === other.onBudget) return null;
+	return own.onBudget && after.categoryId !== null ? null : converted.ruleId;
+}
+
+function runCascade(
+	subject: RuleSubject,
+	rules: readonly TransactionRuleDefinition[],
+	catalog: RuleEngineCatalog,
+	skippedConversions: ReadonlySet<string>,
 ): RuleEvaluation {
 	const ordered = [...rules].sort((a, b) => a.priority - b.priority);
 	const before = cloneSubject(subject);
@@ -249,7 +297,12 @@ export function evaluateTransactionRules(
 			continue;
 		}
 
-		const applied = applyRuleActions(current, rule.actions, catalog);
+		const applied = applyRuleActions(
+			current,
+			rule.actions,
+			catalog,
+			skippedConversions.has(rule.id),
+		);
 		ruleClassified ||= applied.classified;
 		matchedRuleIds.push(rule.id);
 		const status: RuleTraceStatus = rule.stopProcessing
@@ -432,6 +485,7 @@ function applyRuleActions(
 	row: RuleSubject,
 	actions: RuleActions,
 	catalog: RuleEngineCatalog,
+	skipConversion: boolean,
 ): { changes: RuleFieldChange[]; guards: RuleGuard[]; classified: boolean } {
 	const changes: RuleFieldChange[] = [];
 	const guards: RuleGuard[] = [];
@@ -491,7 +545,9 @@ function applyRuleActions(
 			}
 		}
 	}
-	if (classification.type === "convertToTransfer") {
+	if (classification.type === "convertToTransfer" && skipConversion) {
+		guards.push("transfer_category");
+	} else if (classification.type === "convertToTransfer") {
 		const converted = convertToTransfer(
 			row,
 			classification.targetAccountId,
@@ -712,7 +768,14 @@ export function loadBudgetRuleSet(
 		.where(eq(transactionRule.budgetId, budgetId))
 		.orderBy(asc(transactionRule.priority), asc(transactionRule.id))
 		.all();
+	const mode = db
+		.select({ mode: budget.mode })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get()?.mode;
 	const catalog = createRuleEngineCatalog({
+		transferCategoryRequired:
+			mode !== undefined && crossBoundaryTransferRequiresCategory(mode),
 		payees: db
 			.select()
 			.from(payee)
