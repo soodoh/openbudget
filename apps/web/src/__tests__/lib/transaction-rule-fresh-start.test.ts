@@ -315,7 +315,7 @@ describe("Fresh Start Transaction Rules", () => {
 		});
 	});
 
-	it("disables a Convert to Transfer rule whose target Account was closed, and a rule whose Reviewer is not carried over", () => {
+	function addPartner() {
 		db.insert(schema.user)
 			.values({ id: "partner", name: "Partner", email: "partner@example.com" })
 			.run();
@@ -327,6 +327,9 @@ describe("Fresh Start Transaction Rules", () => {
 				role: "editor",
 			})
 			.run();
+	}
+
+	it("disables a Convert to Transfer rule whose target Account was closed", () => {
 		const accounts = new AccountService(db);
 		const oldSavingsId = accounts.create(
 			sourceId,
@@ -342,31 +345,120 @@ describe("Fresh Start Transaction Rules", () => {
 				},
 			},
 		});
-		addRule("Partner reviews", {
-			conditions: [{ field: "memo", operator: "contains", value: "gift" }],
-			actions: {
-				setReviewStatus: { status: "needs_review", reviewerId: "partner" },
-			},
-		});
 		accounts.update(sourceId, oldSavingsId, { closed: true }, "owner");
 
 		const targetId = freshStart("zero_based");
 
-		const [sweep, partner] = rules.list(targetId);
+		const [sweep] = rules.list(targetId);
 		expect(sweep).toMatchObject({
 			enabled: false,
 			hasWarning: true,
 			actions: { classification: { type: "unchanged" } },
 		});
 		expect(sweep.warningMessage).toContain('Account "Old Savings"');
-		expect(partner).toMatchObject({
-			enabled: false,
-			hasWarning: true,
+	});
+
+	it("keeps a rule enabled and unwarned when its Reviewer is not carried over, assigning Anyone instead", () => {
+		addPartner();
+		addRule("Partner reviews", {
+			conditions: [{ field: "memo", operator: "contains", value: "gift" }],
 			actions: {
-				setReviewStatus: { status: "needs_review", reviewerId: null },
+				setReviewStatus: { status: "needs_review", reviewerId: "partner" },
 			},
 		});
-		expect(partner.warningMessage).toContain('Reviewer "Partner"');
+
+		const targetId = freshStart("zero_based");
+
+		expect(rules.list(targetId)).toMatchObject([
+			{
+				name: "Partner reviews",
+				enabled: true,
+				hasWarning: false,
+				warningMessage: null,
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: null },
+				},
+			},
+		]);
+	});
+
+	it("disables and flags a rule whose Member Attribution is not carried over", () => {
+		addPartner();
+		db.insert(schema.transactionRule)
+			.values({
+				id: "attributed",
+				budgetId: sourceId,
+				name: "Partner's card",
+				priority: 0,
+				conditions: [
+					{
+						field: "memberAttribution",
+						enabled: true,
+						operator: "is",
+						userIds: ["partner"],
+					},
+				],
+				actions: {
+					classification: { type: "unchanged" },
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		const targetId = freshStart("zero_based");
+
+		const [attributed] = rules.list(targetId);
+		expect(attributed).toMatchObject({ enabled: false, hasWarning: true });
+		expect(attributed.warningMessage).toBe(
+			'Not carried over by Fresh Start: Member Attribution "Partner".',
+		);
+		expect(attributed.conditions).toEqual([
+			{
+				field: "memberAttribution",
+				enabled: true,
+				operator: "is",
+				userIds: ["partner"],
+			},
+		]);
+	});
+
+	it("keeps a criterion whose records were all lost, so the flagged rule never matches more rows than before", () => {
+		const tags = new TagService(db);
+		const travelId = tags.create(sourceId, { name: "Travel" }, "owner").id;
+		addRule("Card spending", {
+			conditions: [
+				{
+					field: "category",
+					operator: "is",
+					categoryIds: [chaseVisaCategoryId],
+				},
+				{ field: "tags", operator: "has_any", tagIds: [travelId] },
+			],
+			actions: { setHidden: true },
+		});
+
+		const targetId = freshStart("forecast");
+
+		const [cardSpending] = rules.list(targetId);
+		const newTravelId = new TagService(db)
+			.list(targetId)
+			.find((t) => t.name === "Travel")?.id;
+		expect(cardSpending).toMatchObject({ enabled: false, hasWarning: true });
+		expect(cardSpending.conditions).toEqual([
+			{
+				field: "category",
+				enabled: true,
+				operator: "is",
+				categoryIds: [chaseVisaCategoryId],
+			},
+			{
+				field: "tags",
+				enabled: true,
+				operator: "has_any",
+				tagIds: [newTravelId],
+			},
+		]);
 	});
 
 	it("leaves the original Budget's rules unchanged", () => {
@@ -378,22 +470,36 @@ describe("Fresh Start Transaction Rules", () => {
 		expect(rules.list(sourceId)).toEqual(before);
 	});
 
-	it("keeps a broken Auto-Split off until its lost line Category is replaced, and clears the warning once the rule is fixed", () => {
+	it("keeps a flagged rule off until it is fixed and saved, and clears the warning once it is", () => {
 		addWorkedExampleRules();
 		const targetId = freshStart("forecast");
 		const [, cardPayments, split] = rules.list(targetId);
 		const newGroceriesId = categoryNamed(targetId, "Groceries");
 
+		for (const flagged of [cardPayments, split]) {
+			expect(() =>
+				rules.update(targetId, flagged.id, { enabled: true }, "owner"),
+			).toThrow("Fix and save this rule before turning it on");
+		}
 		expect(() =>
-			rules.update(targetId, split.id, { enabled: true }, "owner"),
+			rules.update(
+				targetId,
+				split.id,
+				{ enabled: true, actions: split.actions },
+				"owner",
+			),
 		).toThrow("Category not found");
-		const stillWarned = rules.update(
+		expect(rules.list(targetId)[1]).toMatchObject({
+			enabled: false,
+			hasWarning: true,
+		});
+		const renamed = rules.update(
 			targetId,
 			cardPayments.id,
-			{ enabled: true },
+			{ name: "Card payments (old)" },
 			"owner",
 		);
-		expect(stillWarned.hasWarning).toBe(true);
+		expect(renamed).toMatchObject({ enabled: false, hasWarning: true });
 
 		const fixed = rules.update(
 			targetId,

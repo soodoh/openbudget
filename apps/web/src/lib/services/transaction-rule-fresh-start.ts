@@ -33,13 +33,18 @@ export interface TransactionRuleCloneContext {
 	tagIds: ReadonlyMap<string, string>;
 }
 
-/** How a lost reference is named in the rule's warning. */
-const LOST_REFERENCE_LABELS: Record<RuleReferenceKind, string> = {
+/**
+ * How a lost reference is named in the rule's warning. A lost Reviewer is not
+ * listed: the rule assigns Anyone instead, which the new Budget allows.
+ */
+const LOST_REFERENCE_LABELS: Record<
+	Exclude<RuleReferenceKind, "reviewer">,
+	string
+> = {
 	account: "Account",
 	category: "Category",
 	payee: "Payee",
 	tag: "Tag",
-	reviewer: "Reviewer",
 	memberAttribution: "Member Attribution",
 };
 
@@ -63,7 +68,13 @@ function carriedOverId(
 	}
 }
 
-/** Rewrites one rule's references for the new Budget, naming the ones it lacks. */
+/**
+ * Rewrites one rule's references for the new Budget, naming the ones it
+ * lacks. A lost ID in an IF criterion stays in place: no row in the new
+ * Budget has it, so the criterion matches no more rows than before, and the
+ * rule cannot be saved again until it is replaced. Lost THEN references are
+ * dropped, so the rule does less, never more.
+ */
 function remapRule(
 	rule: { conditions: RuleCondition[]; actions: RuleActions },
 	context: TransactionRuleCloneContext,
@@ -73,10 +84,11 @@ function remapRule(
 	const remapped = mapRuleReferences(rule, (reference) => {
 		const mapped = carriedOverId(context, reference);
 		if (mapped !== undefined) return mapped;
+		if (reference.kind === "reviewer") return null;
 		lost.add(
 			`${LOST_REFERENCE_LABELS[reference.kind]} "${names.get(reference.id) ?? reference.id}"`,
 		);
-		return null;
+		return reference.site === "condition" ? reference.id : null;
 	});
 	return { ...remapped, lost };
 }

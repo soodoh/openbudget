@@ -495,13 +495,24 @@ export class TransactionRuleService {
 				}
 				const conditions = input.conditions ?? existing.conditions;
 				const actions = input.actions ?? existing.actions;
-				rejectUnavailable(conditions, actions);
-				requireValidAutoSplit(conditions, actions);
-				requireRuleReferences(tx, budgetId, conditions, actions);
 				// Saving new conditions or actions re-validates every reference,
 				// so it resolves a warning such as one left by Fresh Start.
 				const resolvesWarning =
 					input.conditions !== undefined || input.actions !== undefined;
+				if (
+					input.enabled === true &&
+					!existing.enabled &&
+					existing.hasWarning &&
+					!resolvesWarning
+				) {
+					throw new ServiceError(
+						422,
+						`Fix and save this rule before turning it on. ${existing.warningMessage ?? ""}`.trim(),
+					);
+				}
+				rejectUnavailable(conditions, actions);
+				requireValidAutoSplit(conditions, actions);
+				requireRuleReferences(tx, budgetId, conditions, actions);
 				const row = tx
 					.update(transactionRule)
 					.set({
