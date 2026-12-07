@@ -312,3 +312,81 @@ export interface ForecastMonthSummary {
 	uncategorized: { inflow: Minor; outflow: Minor };
 	totals: ForecastMonthTotals;
 }
+
+/** The year of a Yearly **Budget Calendar** query, as `YYYY`. */
+export const forecastCalendarParams = z.object({
+	year: z
+		.string()
+		.regex(/^(?!0000)\d{4}$/, "Expected YYYY")
+		.transform(Number),
+});
+
+/**
+ * One month of a Budget Calendar row: the values that row has in the month
+ * query for that month.
+ */
+export interface ForecastCalendarCell {
+	month: Month;
+	planned: Minor;
+	actual: Minor;
+	/** The row's **Rollover** applies this month. */
+	rolloverActive: boolean;
+	/** Signed balance carried in from last month; 0 without Rollover. */
+	rolloverCarry: Minor;
+	/** `rolloverCarry + Planned − Actual`. */
+	remaining: Minor;
+}
+
+/** One planned row of the Yearly Budget Calendar across its 12 months. */
+export interface ForecastCalendarRow {
+	target: ForecastPlanTarget;
+	name: string;
+	groupId: string | null;
+	groupName: string | null;
+	groupKind: "income" | "expense";
+	flexBucket: FlexBucket | null;
+	/**
+	 * One cell per calendar month, January first. A hidden Category's cell is
+	 * null in a month whose month query leaves it out (no Actual and no
+	 * Rollover balance); visible rows have every cell.
+	 */
+	months: (ForecastCalendarCell | null)[];
+	/**
+	 * Actual of the months before the current month plus Planned of the
+	 * current and later months.
+	 */
+	annualProjectedActual: Minor;
+	/** Planned summed over the 12 months. */
+	annualFullYearPlanned: Minor;
+}
+
+/** One month's header summaries in the Yearly Budget Calendar. */
+export interface ForecastCalendarMonth {
+	month: Month;
+	/** Uncategorized Budget Account activity; `outflow` is positive. */
+	uncategorized: { inflow: Minor; outflow: Minor };
+	totals: ForecastMonthTotals;
+}
+
+/**
+ * The Yearly **Budget Calendar**: `YYYY-01` through `YYYY-12` of the Forecast
+ * in the active **Forecast Layout**, each month computed exactly as the month
+ * query computes it.
+ */
+export interface ForecastYearlyCalendar {
+	year: number;
+	layout: ForecastLayout;
+	/**
+	 * The current month in the budget's timezone. Earlier months count Actual
+	 * in `annualProjectedActual`; it and later months count Planned.
+	 */
+	currentMonth: Month;
+	months: ForecastCalendarMonth[];
+	/** The planned rows of the active layout, in the month query's order. */
+	rows: ForecastCalendarRow[];
+	/**
+	 * Hidden Categories the month query lists in `hiddenActiveCategories` for
+	 * at least one month of the year.
+	 */
+	hiddenActiveCategories: ForecastCalendarRow[];
+}
