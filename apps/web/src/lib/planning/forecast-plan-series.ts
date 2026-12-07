@@ -47,16 +47,24 @@ export function resolvePlanned(
 	return latestFrom?.amount ?? 0;
 }
 
+/** Groups stored per-target records (plan entries, Resets) by `targetKey`. */
+export function groupByTargetKey<T extends { targetKey: string }>(
+	items: Iterable<T>,
+): Map<string, T[]> {
+	const byTarget = new Map<string, T[]>();
+	for (const item of items) {
+		const list = byTarget.get(item.targetKey);
+		if (list) list.push(item);
+		else byTarget.set(item.targetKey, [item]);
+	}
+	return byTarget;
+}
+
 /** Groups a budget's sparse plan entries into a per-target Planned lookup. */
 export function createPlannedResolver(
 	entries: readonly ForecastPlanEntry[],
 ): PlannedResolver {
-	const byTarget = new Map<string, ForecastPlanEntry[]>();
-	for (const entry of entries) {
-		const list = byTarget.get(entry.targetKey);
-		if (list) list.push(entry);
-		else byTarget.set(entry.targetKey, [entry]);
-	}
+	const byTarget = groupByTargetKey(entries);
 	return (target, month) =>
 		resolvePlanned(byTarget.get(forecastPlanTargetKey(target)) ?? [], month);
 }

@@ -16,6 +16,19 @@ import {
 import type { DbExecutor } from "./payee-service";
 
 /**
+ * The `planTargetColumns` values for `target`: its kind and key, and the
+ * owning Category or Category Group that cascades deletes.
+ */
+export function planTargetColumnValues(target: ForecastPlanTarget) {
+	return {
+		targetKind: target.kind,
+		targetKey: forecastPlanTargetKey(target),
+		categoryId: target.kind === "category" ? target.categoryId : null,
+		categoryGroupId: target.kind === "category_group" ? target.groupId : null,
+	};
+}
+
+/**
  * Loads every stored Planned entry of a budget, or of one `target`. Entries are
  * sparse, and a `from` entry before any queried range still decides Planned
  * inside it, so reads never filter by month.
@@ -96,10 +109,7 @@ export function applyForecastPlannedChange(
 		.values({
 			id: generateId(),
 			budgetId,
-			targetKind: target.kind,
-			targetKey,
-			categoryId: target.kind === "category" ? target.categoryId : null,
-			categoryGroupId: target.kind === "category_group" ? target.groupId : null,
+			...planTargetColumnValues(target),
 			entryKind,
 			month,
 			amount,

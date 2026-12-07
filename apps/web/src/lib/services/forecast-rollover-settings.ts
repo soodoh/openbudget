@@ -1,10 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import {
-	budget,
-	category,
-	categoryGroup,
-	forecastRolloverAdjustment,
-} from "@/db/schema";
+import { budget, category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, FlexBucket, Month } from "@/lib/contracts/common";
 import {
 	type ForecastPlanTarget,
@@ -13,12 +8,10 @@ import {
 	type RolloverSettings,
 	type SetRolloverInput,
 } from "@/lib/contracts/forecast";
-import { generateId } from "@/lib/id";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import {
 	planRolloverChange,
 	planRolloverDefault,
-	type RolloverAdjustment,
 } from "@/lib/planning/forecast-rollover";
 import {
 	requireForecastExpenseGroup,
@@ -100,79 +93,6 @@ export function loadRolloverSettings(
 		.get();
 	if (flexBudget) add({ kind: "flex_budget" }, flexBudget);
 	return result;
-}
-
-/**
- * Every Move Rollover leg and Reset Rollover of a budget as engine
- * adjustments, keyed by `forecastPlanTargetKey`. Like Planned entries they are
- * sparse and an adjustment before a queried range still decides its carries,
- * so reads never filter by month.
- */
-export function loadRolloverAdjustments(
-	db: DbExecutor,
-	budgetId: string,
-): Map<string, RolloverAdjustment[]> {
-	const rows = db
-		.select({
-			targetKey: forecastRolloverAdjustment.targetKey,
-			kind: forecastRolloverAdjustment.kind,
-			month: forecastRolloverAdjustment.month,
-			amount: forecastRolloverAdjustment.amount,
-		})
-		.from(forecastRolloverAdjustment)
-		.where(eq(forecastRolloverAdjustment.budgetId, budgetId))
-		.all();
-	const result = new Map<string, RolloverAdjustment[]>();
-	for (const { targetKey, kind, month, amount } of rows) {
-		const adjustment: RolloverAdjustment =
-			kind === "move"
-				? { kind, month, amount }
-				: { kind, month, balance: amount };
-		const list = result.get(targetKey);
-		if (list) list.push(adjustment);
-		else result.set(targetKey, [adjustment]);
-	}
-	return result;
-}
-
-/**
- * Stores one Rollover adjustment for `target`. A Reset replaces any earlier
- * Reset of the target in the same month; Move legs accumulate. Callers own
- * guards, validation, and the transaction.
- */
-export function writeRolloverAdjustment(
-	tx: DbExecutor,
-	budgetId: string,
-	target: ForecastPlanTarget,
-	adjustment: RolloverAdjustment,
-): void {
-	const targetKey = forecastPlanTargetKey(target);
-	if (adjustment.kind === "reset") {
-		tx.delete(forecastRolloverAdjustment)
-			.where(
-				and(
-					eq(forecastRolloverAdjustment.budgetId, budgetId),
-					eq(forecastRolloverAdjustment.targetKey, targetKey),
-					eq(forecastRolloverAdjustment.kind, "reset"),
-					eq(forecastRolloverAdjustment.month, adjustment.month),
-				),
-			)
-			.run();
-	}
-	tx.insert(forecastRolloverAdjustment)
-		.values({
-			id: generateId(),
-			budgetId,
-			targetKind: target.kind,
-			targetKey,
-			categoryId: target.kind === "category" ? target.categoryId : null,
-			categoryGroupId: target.kind === "category_group" ? target.groupId : null,
-			kind: adjustment.kind,
-			month: adjustment.month,
-			amount:
-				adjustment.kind === "move" ? adjustment.amount : adjustment.balance,
-		})
-		.run();
 }
 
 /**

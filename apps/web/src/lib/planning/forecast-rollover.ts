@@ -7,15 +7,81 @@ import {
 import type { RolloverSettings } from "@/lib/contracts/forecast";
 
 /**
- * A change to a target's Rollover balance that is not Planned or Actual.
- * `move`: adds `amount` (signed) to the target's Remaining in `month`; a Move
- * between two targets is one `move` on each with opposite signs. `reset`:
- * replaces the prior Rollover in `month` with `balance`. Both only apply in a
- * month where the target's Rollover is active.
+ * A change to one target's Rollover series that is not Planned or Actual.
+ * `move`: adds `amount` (signed) to the target's Remaining in `month`, one leg
+ * of a Move Rollover. `reset`: replaces the prior Rollover in `month` with
+ * `balance`. Both only apply in a month where the target's Rollover is active.
  */
 export type RolloverAdjustment =
 	| { kind: "move"; month: Month; amount: Minor }
 	| { kind: "reset"; month: Month; balance: Minor };
+
+/** A stored Move Rollover between two targets, by `forecastPlanTargetKey`. */
+export interface RolloverMove {
+	from: string;
+	to: string;
+	month: Month;
+	/** Signed amount taken from `from` and given to `to`. */
+	amount: Minor;
+}
+
+/** A budget's stored Move and Reset Rollovers. */
+export interface RolloverAdjustments {
+	moves: readonly RolloverMove[];
+	/** Reset Rollovers by `forecastPlanTargetKey`. */
+	resets: ReadonlyMap<string, readonly { month: Month; balance: Minor }[]>;
+}
+
+/** Whether a target's Rollover applies in a month of the active layout. */
+export type RolloverApplies = (targetKey: string, month: Month) => boolean;
+
+/**
+ * A target's Rollover applies in a month when the target is a row of the
+ * active Forecast Layout (`rowKeys`) and its Rollover is active then. The
+ * month engine and the Move and Reset guards share this rule.
+ */
+export function rolloverAppliesIn(
+	rowKeys: ReadonlySet<string>,
+	settings: ReadonlyMap<string, RolloverSettings>,
+): RolloverApplies {
+	return (targetKey, month) => {
+		const targetSettings = settings.get(targetKey);
+		return (
+			rowKeys.has(targetKey) &&
+			targetSettings !== undefined &&
+			isRolloverActive(targetSettings, month)
+		);
+	};
+}
+
+/**
+ * Each target's adjustments in the active layout. A Move applies only when
+ * both of its targets' Rollover applies in its month, so its two legs always
+ * apply together and never create or lose money. Resets apply to their own
+ * target wherever its Rollover is active.
+ */
+export function rolloverAdjustmentsByTarget(
+	adjustments: RolloverAdjustments,
+	applies: RolloverApplies,
+): Map<string, RolloverAdjustment[]> {
+	const result = new Map<string, RolloverAdjustment[]>();
+	const add = (targetKey: string, adjustment: RolloverAdjustment) => {
+		const list = result.get(targetKey);
+		if (list) list.push(adjustment);
+		else result.set(targetKey, [adjustment]);
+	};
+	for (const [targetKey, resets] of adjustments.resets) {
+		for (const { month, balance } of resets) {
+			add(targetKey, { kind: "reset", month, balance });
+		}
+	}
+	for (const { from, to, month, amount } of adjustments.moves) {
+		if (!applies(from, month) || !applies(to, month)) continue;
+		add(from, { kind: "move", month, amount: -amount });
+		add(to, { kind: "move", month, amount });
+	}
+	return result;
+}
 
 /** An explicit Rollover change for one target (see `setRolloverInput`). */
 export type RolloverChange =

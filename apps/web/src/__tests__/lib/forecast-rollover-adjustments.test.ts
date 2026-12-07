@@ -2,12 +2,13 @@ import { asc } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import type { Minor, Month } from "@/lib/contracts/common";
+import type { ForecastLayout, Minor, Month } from "@/lib/contracts/common";
 import type { ForecastPlanTarget } from "@/lib/contracts/forecast";
 import { generateId } from "@/lib/id";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ForecastRolloverAdjustmentService } from "@/lib/services/forecast-rollover-adjustments";
 import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
+import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { createTestDb } from "../test-utils";
 
 // 2026-12-15 20:00 UTC is mid-December in Los Angeles.
@@ -18,6 +19,7 @@ describe("Move Rollover and Reset Rollover", () => {
 	let planning: ForecastPlanningService;
 	let rollover: ForecastRolloverService;
 	let adjustments: ForecastRolloverAdjustmentService;
+	let settings: ForecastSettingsService;
 	let budgetId: string;
 	let checkingId: string;
 	let expenseGroupId: string;
@@ -76,6 +78,7 @@ describe("Move Rollover and Reset Rollover", () => {
 		planning = new ForecastPlanningService(db);
 		rollover = new ForecastRolloverService(db);
 		adjustments = new ForecastRolloverAdjustmentService(db);
+		settings = new ForecastSettingsService(db);
 		const userId = generateId();
 		budgetId = generateId();
 		checkingId = generateId();
@@ -337,6 +340,84 @@ describe("Move Rollover and Reset Rollover", () => {
 			),
 		).toThrow(expect.objectContaining({ status: 422 }));
 		expect(rowOf("2026-12", "Trips").remaining).toBe(15000);
+	});
+
+	it("applies a Move's two legs together or not at all after layout, Budgeting Scope, and Rollover changes", () => {
+		const tripsId = generateId();
+		const trips: ForecastPlanTarget = {
+			kind: "category_group",
+			groupId: tripsId,
+		};
+		db.insert(schema.categoryGroup)
+			.values({
+				id: tripsId,
+				budgetId,
+				name: "Trips",
+				kind: "expense",
+				sortOrder: 2,
+				budgetingScope: "by_group",
+				flexBucket: "non_monthly",
+			})
+			.run();
+		db.insert(schema.category)
+			.values({ id: generateId(), groupId: tripsId, name: "Flights" })
+			.run();
+		planFrom(trips, "2026-12", 10000);
+		enableRollover(trips, "2026-12");
+		adjustments.moveRollover(
+			budgetId,
+			{ from: dining, to: travel, month: "2026-12", amount: 5000 },
+			"owner",
+		);
+		adjustments.moveRollover(
+			budgetId,
+			{ from: trips, to: dining, month: "2026-12", amount: 1000 },
+			"owner",
+		);
+		const remainingIn = (m: Month) =>
+			Object.fromEntries(
+				month(m)
+					.rows.filter((row) => row.rolloverActive)
+					.map((row) => [row.name, row.remaining]),
+			);
+		const setLayout = (layout: ForecastLayout) =>
+			settings.setLayout(budgetId, { layout }, "owner", DECEMBER);
+
+		expect(remainingIn("2026-12")).toEqual({
+			Dining: 4000,
+			Travel: 25000,
+			Trips: 9000,
+		});
+
+		// Flex Layout: Dining is part of the Flex Budget, so neither Move applies.
+		setLayout("flex");
+		expect(remainingIn("2026-12")).toEqual({ Travel: 20000, Trips: 10000 });
+		expect(rowOf("2027-01", "Travel").rolloverCarry).toBe(20000);
+
+		setLayout("category");
+		expect(remainingIn("2026-12")).toEqual({
+			Dining: 4000,
+			Travel: 25000,
+			Trips: 9000,
+		});
+
+		// By Category: Trips is no longer a row, so only Dining → Travel applies.
+		settings.setBudgetingScope(
+			budgetId,
+			{ groupId: tripsId, scope: "by_category" },
+			"owner",
+		);
+		expect(remainingIn("2026-12")).toEqual({ Dining: 3000, Travel: 25000 });
+
+		// Dining's Rollover off from December: Dining → Travel stops applying.
+		rollover.setRollover(
+			budgetId,
+			{ target: dining, enabled: false, disabledFromMonth: "2026-12" },
+			"owner",
+			DECEMBER,
+		);
+		expect(remainingIn("2026-12")).toEqual({ Travel: 20000 });
+		expect(rowOf("2027-01", "Travel").rolloverCarry).toBe(20000);
 	});
 
 	it("rejects a Reset in a month without active Rollover and changes nothing", () => {

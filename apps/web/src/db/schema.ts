@@ -19,7 +19,6 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
-	FORECAST_ROLLOVER_ADJUSTMENT_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -68,6 +67,28 @@ function rolloverColumns(sqlPrefix = "") {
 			.notNull()
 			.default(0),
 		rolloverDisabledFromMonth: text(`${sqlPrefix}rollover_disabled_from_month`),
+	};
+}
+
+/**
+ * Which Forecast Mode plan target a row belongs to (see `ForecastPlanTarget`).
+ * `target_key` is `forecastPlanTargetKey(target)` and identifies it; the
+ * nullable FK columns only cascade deletes from the owning Category or
+ * Category Group. Write them with `planTargetColumnValues`.
+ */
+function planTargetColumns() {
+	return {
+		targetKind: text("target_kind", {
+			enum: FORECAST_PLAN_TARGET_KINDS,
+		}).notNull(),
+		targetKey: text("target_key").notNull(),
+		categoryId: text("category_id").references(() => category.id, {
+			onDelete: "cascade",
+		}),
+		categoryGroupId: text("category_group_id").references(
+			() => categoryGroup.id,
+			{ onDelete: "cascade" },
+		),
 	};
 }
 
@@ -306,8 +327,6 @@ export const monthlyBudget = sqliteTable(
  * Forecast Mode **Planned** amounts (ADR-0002: never stored in
  * `monthly_budget`). Sparse: a target's Planned for a month is its `month`
  * override, else its latest `from` entry at or before that month, else 0.
- * `target_key` is `forecastPlanTargetKey(target)`; the nullable FK columns only
- * cascade deletes from the owning Category or Category Group.
  */
 export const forecastPlanEntry = sqliteTable(
 	"forecast_plan_entry",
@@ -316,17 +335,7 @@ export const forecastPlanEntry = sqliteTable(
 		budgetId: text("budget_id")
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
-		targetKind: text("target_kind", {
-			enum: FORECAST_PLAN_TARGET_KINDS,
-		}).notNull(),
-		targetKey: text("target_key").notNull(),
-		categoryId: text("category_id").references(() => category.id, {
-			onDelete: "cascade",
-		}),
-		categoryGroupId: text("category_group_id").references(
-			() => categoryGroup.id,
-			{ onDelete: "cascade" },
-		),
+		...planTargetColumns(),
 		entryKind: text("entry_kind", {
 			enum: FORECAST_PLAN_ENTRY_KINDS,
 		}).notNull(),
@@ -353,48 +362,92 @@ export const forecastPlanEntry = sqliteTable(
 );
 
 /**
- * Forecast Mode **Rollover** adjustments: Move Rollover legs and Reset
- * Rollover balances. They change a target's Remaining and later carries only,
- * never Actual, Left to Budget, or the ledger. A `move` row holds the signed
- * change to the target's Remaining (a Move writes one row per target with
- * opposite signs, and Moves accumulate); a `reset` row holds the signed prior
- * Rollover from `month`, at most one per target and month. `target_key` is
- * `forecastPlanTargetKey(target)`; the nullable FK columns only cascade
- * deletes from the owning Category or Category Group.
+ * Forecast Mode **Move Rollover**: `amount` (signed) moved in `month` from one
+ * Rollover target's Remaining to another's. One row holds both legs so they
+ * always apply together: a Move applies only in a Forecast Layout where both
+ * targets are rows with Rollover active in its month, and deleting either
+ * target's Category or Category Group deletes the whole Move. Moves never
+ * change Actual, Left to Budget, or the ledger. Target columns follow
+ * `planTargetColumns`, prefixed `from_` and `to_`.
  */
-export const forecastRolloverAdjustment = sqliteTable(
-	"forecast_rollover_adjustment",
+export const forecastRolloverMove = sqliteTable(
+	"forecast_rollover_move",
 	{
 		id: text("id").primaryKey(),
 		budgetId: text("budget_id")
 			.notNull()
 			.references(() => budget.id, { onDelete: "cascade" }),
-		targetKind: text("target_kind", {
+		fromTargetKind: text("from_target_kind", {
 			enum: FORECAST_PLAN_TARGET_KINDS,
 		}).notNull(),
-		targetKey: text("target_key").notNull(),
-		categoryId: text("category_id").references(() => category.id, {
+		fromTargetKey: text("from_target_key").notNull(),
+		fromCategoryId: text("from_category_id").references(() => category.id, {
 			onDelete: "cascade",
 		}),
-		categoryGroupId: text("category_group_id").references(
+		fromCategoryGroupId: text("from_category_group_id").references(
 			() => categoryGroup.id,
 			{ onDelete: "cascade" },
 		),
-		kind: text("kind", { enum: FORECAST_ROLLOVER_ADJUSTMENT_KINDS }).notNull(),
+		toTargetKind: text("to_target_kind", {
+			enum: FORECAST_PLAN_TARGET_KINDS,
+		}).notNull(),
+		toTargetKey: text("to_target_key").notNull(),
+		toCategoryId: text("to_category_id").references(() => category.id, {
+			onDelete: "cascade",
+		}),
+		toCategoryGroupId: text("to_category_group_id").references(
+			() => categoryGroup.id,
+			{ onDelete: "cascade" },
+		),
 		month: text("month").notNull(),
-		/** Signed minor units: the Move leg's change, or the Reset balance. */
+		/** Signed minor units taken from the `from` target, given to `to`. */
 		amount: integer("amount").notNull(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
 	(table) => [
-		index("forecast_rollover_adjustment_budget_idx").on(table.budgetId),
-		uniqueIndex("forecast_rollover_adjustment_reset_unique")
-			.on(table.budgetId, table.targetKey, table.month)
-			.where(sql`${table.kind} = 'reset'`),
-		index("forecast_rollover_adjustment_category_idx").on(table.categoryId),
-		index("forecast_rollover_adjustment_category_group_idx").on(
+		index("forecast_rollover_move_budget_idx").on(table.budgetId),
+		index("forecast_rollover_move_from_category_idx").on(table.fromCategoryId),
+		index("forecast_rollover_move_from_category_group_idx").on(
+			table.fromCategoryGroupId,
+		),
+		index("forecast_rollover_move_to_category_idx").on(table.toCategoryId),
+		index("forecast_rollover_move_to_category_group_idx").on(
+			table.toCategoryGroupId,
+		),
+	],
+);
+
+/**
+ * Forecast Mode **Reset Rollover**: from `month`, the target's prior Rollover
+ * is the signed `balance` whatever the month before left, at most one per
+ * target and month. Applies while the target's Rollover is active; never
+ * changes Actual, Left to Budget, or the ledger.
+ */
+export const forecastRolloverReset = sqliteTable(
+	"forecast_rollover_reset",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		...planTargetColumns(),
+		month: text("month").notNull(),
+		/** Signed minor units: the prior Rollover from `month`. */
+		balance: integer("balance").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("forecast_rollover_reset_target_month_unique").on(
+			table.budgetId,
+			table.targetKey,
+			table.month,
+		),
+		index("forecast_rollover_reset_category_idx").on(table.categoryId),
+		index("forecast_rollover_reset_category_group_idx").on(
 			table.categoryGroupId,
 		),
 	],

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "536f4559-177b-48fe-8cb7-0e5e126b5e72",
+  "id": "7d269f8e-380b-465a-95c1-63df3283df48",
   "prevId": "13d9bdfb-8543-4b33-b104-1a72841ec632",
   "tables": {
     "account": {
@@ -1292,8 +1292,212 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "forecast_rollover_adjustment": {
-      "name": "forecast_rollover_adjustment",
+    "forecast_rollover_move": {
+      "name": "forecast_rollover_move",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "budget_id": {
+          "name": "budget_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_target_kind": {
+          "name": "from_target_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_target_key": {
+          "name": "from_target_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_category_id": {
+          "name": "from_category_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "from_category_group_id": {
+          "name": "from_category_group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "to_target_kind": {
+          "name": "to_target_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "to_target_key": {
+          "name": "to_target_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "to_category_id": {
+          "name": "to_category_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "to_category_group_id": {
+          "name": "to_category_group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "forecast_rollover_move_budget_idx": {
+          "name": "forecast_rollover_move_budget_idx",
+          "columns": [
+            "budget_id"
+          ],
+          "isUnique": false
+        },
+        "forecast_rollover_move_from_category_idx": {
+          "name": "forecast_rollover_move_from_category_idx",
+          "columns": [
+            "from_category_id"
+          ],
+          "isUnique": false
+        },
+        "forecast_rollover_move_from_category_group_idx": {
+          "name": "forecast_rollover_move_from_category_group_idx",
+          "columns": [
+            "from_category_group_id"
+          ],
+          "isUnique": false
+        },
+        "forecast_rollover_move_to_category_idx": {
+          "name": "forecast_rollover_move_to_category_idx",
+          "columns": [
+            "to_category_id"
+          ],
+          "isUnique": false
+        },
+        "forecast_rollover_move_to_category_group_idx": {
+          "name": "forecast_rollover_move_to_category_group_idx",
+          "columns": [
+            "to_category_group_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "forecast_rollover_move_budget_id_budget_id_fk": {
+          "name": "forecast_rollover_move_budget_id_budget_id_fk",
+          "tableFrom": "forecast_rollover_move",
+          "tableTo": "budget",
+          "columnsFrom": [
+            "budget_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "forecast_rollover_move_from_category_id_category_id_fk": {
+          "name": "forecast_rollover_move_from_category_id_category_id_fk",
+          "tableFrom": "forecast_rollover_move",
+          "tableTo": "category",
+          "columnsFrom": [
+            "from_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "forecast_rollover_move_from_category_group_id_category_group_id_fk": {
+          "name": "forecast_rollover_move_from_category_group_id_category_group_id_fk",
+          "tableFrom": "forecast_rollover_move",
+          "tableTo": "category_group",
+          "columnsFrom": [
+            "from_category_group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "forecast_rollover_move_to_category_id_category_id_fk": {
+          "name": "forecast_rollover_move_to_category_id_category_id_fk",
+          "tableFrom": "forecast_rollover_move",
+          "tableTo": "category",
+          "columnsFrom": [
+            "to_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "forecast_rollover_move_to_category_group_id_category_group_id_fk": {
+          "name": "forecast_rollover_move_to_category_group_id_category_group_id_fk",
+          "tableFrom": "forecast_rollover_move",
+          "tableTo": "category_group",
+          "columnsFrom": [
+            "to_category_group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "forecast_rollover_reset": {
+      "name": "forecast_rollover_reset",
       "columns": {
         "id": {
           "name": "id",
@@ -1337,13 +1541,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "month": {
           "name": "month",
           "type": "text",
@@ -1351,8 +1548,8 @@
           "notNull": true,
           "autoincrement": false
         },
-        "amount": {
-          "name": "amount",
+        "balance": {
+          "name": "balance",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -1368,32 +1565,24 @@
         }
       },
       "indexes": {
-        "forecast_rollover_adjustment_budget_idx": {
-          "name": "forecast_rollover_adjustment_budget_idx",
-          "columns": [
-            "budget_id"
-          ],
-          "isUnique": false
-        },
-        "forecast_rollover_adjustment_reset_unique": {
-          "name": "forecast_rollover_adjustment_reset_unique",
+        "forecast_rollover_reset_target_month_unique": {
+          "name": "forecast_rollover_reset_target_month_unique",
           "columns": [
             "budget_id",
             "target_key",
             "month"
           ],
-          "isUnique": true,
-          "where": "\"forecast_rollover_adjustment\".\"kind\" = 'reset'"
+          "isUnique": true
         },
-        "forecast_rollover_adjustment_category_idx": {
-          "name": "forecast_rollover_adjustment_category_idx",
+        "forecast_rollover_reset_category_idx": {
+          "name": "forecast_rollover_reset_category_idx",
           "columns": [
             "category_id"
           ],
           "isUnique": false
         },
-        "forecast_rollover_adjustment_category_group_idx": {
-          "name": "forecast_rollover_adjustment_category_group_idx",
+        "forecast_rollover_reset_category_group_idx": {
+          "name": "forecast_rollover_reset_category_group_idx",
           "columns": [
             "category_group_id"
           ],
@@ -1401,9 +1590,9 @@
         }
       },
       "foreignKeys": {
-        "forecast_rollover_adjustment_budget_id_budget_id_fk": {
-          "name": "forecast_rollover_adjustment_budget_id_budget_id_fk",
-          "tableFrom": "forecast_rollover_adjustment",
+        "forecast_rollover_reset_budget_id_budget_id_fk": {
+          "name": "forecast_rollover_reset_budget_id_budget_id_fk",
+          "tableFrom": "forecast_rollover_reset",
           "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
@@ -1414,9 +1603,9 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "forecast_rollover_adjustment_category_id_category_id_fk": {
-          "name": "forecast_rollover_adjustment_category_id_category_id_fk",
-          "tableFrom": "forecast_rollover_adjustment",
+        "forecast_rollover_reset_category_id_category_id_fk": {
+          "name": "forecast_rollover_reset_category_id_category_id_fk",
+          "tableFrom": "forecast_rollover_reset",
           "tableTo": "category",
           "columnsFrom": [
             "category_id"
@@ -1427,9 +1616,9 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "forecast_rollover_adjustment_category_group_id_category_group_id_fk": {
-          "name": "forecast_rollover_adjustment_category_group_id_category_group_id_fk",
-          "tableFrom": "forecast_rollover_adjustment",
+        "forecast_rollover_reset_category_group_id_category_group_id_fk": {
+          "name": "forecast_rollover_reset_category_group_id_category_group_id_fk",
+          "tableFrom": "forecast_rollover_reset",
           "tableTo": "category_group",
           "columnsFrom": [
             "category_group_id"

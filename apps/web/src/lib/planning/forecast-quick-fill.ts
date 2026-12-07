@@ -13,6 +13,7 @@ import type { ForecastRowTarget } from "./forecast-month-engine";
 import {
 	type ForecastPlanEntry,
 	type ForecastPlannedChange,
+	groupByTargetKey,
 	planForecastPlannedChange,
 } from "./forecast-plan-series";
 
@@ -84,12 +85,7 @@ export function planForecastQuickFill(
 		}
 	};
 
-	const entriesByTarget = new Map<string, ForecastPlanEntry[]>();
-	for (const entry of input.entries) {
-		const list = entriesByTarget.get(entry.targetKey);
-		if (list) list.push(entry);
-		else entriesByTarget.set(entry.targetKey, [entry]);
-	}
+	const entriesByTarget = groupByTargetKey(input.entries);
 
 	return {
 		rows: input.rows.map((row) => {

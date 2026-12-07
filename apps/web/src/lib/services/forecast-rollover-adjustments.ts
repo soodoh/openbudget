@@ -8,13 +8,14 @@ import {
 	type ResetRolloverResult,
 } from "@/lib/contracts/forecast";
 import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
-import { isRolloverActive } from "@/lib/planning/forecast-rollover";
+import { rolloverAppliesIn } from "@/lib/planning/forecast-rollover";
 import { requireForecastPlanning } from "./forecast-guards";
 import { loadForecastStructure } from "./forecast-planning-service";
+import { loadRolloverSettings } from "./forecast-rollover-settings";
 import {
-	loadRolloverSettings,
-	writeRolloverAdjustment,
-} from "./forecast-rollover-settings";
+	writeRolloverMove,
+	writeRolloverReset,
+} from "./forecast-rollover-store";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
@@ -50,16 +51,7 @@ export class ForecastRolloverAdjustmentService {
 			const requireActive = activeRolloverCheck(tx, budgetId, forecastLayout);
 			requireActive(from, month);
 			requireActive(to, month);
-			writeRolloverAdjustment(tx, budgetId, from, {
-				kind: "move",
-				month,
-				amount: -amount,
-			});
-			writeRolloverAdjustment(tx, budgetId, to, {
-				kind: "move",
-				month,
-				amount,
-			});
+			writeRolloverMove(tx, budgetId, { from, to, month, amount });
 			return { from, to, month, amount };
 		});
 	}
@@ -80,11 +72,7 @@ export class ForecastRolloverAdjustmentService {
 			});
 			const { target, month, balance } = input;
 			activeRolloverCheck(tx, budgetId, forecastLayout)(target, month);
-			writeRolloverAdjustment(tx, budgetId, target, {
-				kind: "reset",
-				month,
-				balance,
-			});
+			writeRolloverReset(tx, budgetId, target, { month, balance });
 			return { target, month, balance };
 		});
 	}
@@ -102,12 +90,14 @@ function activeRolloverCheck(
 	layout: ForecastLayout,
 ): (target: ForecastPlanTarget, month: Month) => void {
 	const structure = loadForecastStructure(tx, budgetId);
-	const rowKeys = new Set(
-		buildForecastRows(layout, structure.groups, structure.categories).map(
-			(row) => forecastPlanTargetKey(row.target),
+	const applies = rolloverAppliesIn(
+		new Set(
+			buildForecastRows(layout, structure.groups, structure.categories).map(
+				(row) => forecastPlanTargetKey(row.target),
+			),
 		),
+		loadRolloverSettings(tx, budgetId),
 	);
-	const settings = loadRolloverSettings(tx, budgetId);
 	return (target, month) => {
 		if (
 			target.kind === "category" &&
@@ -121,13 +111,7 @@ function activeRolloverCheck(
 		) {
 			throw new ServiceError(404, "Category Group not found");
 		}
-		const key = forecastPlanTargetKey(target);
-		const targetSettings = settings.get(key);
-		if (
-			!rowKeys.has(key) ||
-			!targetSettings ||
-			!isRolloverActive(targetSettings, month)
-		) {
+		if (!applies(forecastPlanTargetKey(target), month)) {
 			throw new ServiceError(
 				422,
 				`Rollover is not active for this target in ${month}`,

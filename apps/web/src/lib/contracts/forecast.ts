@@ -203,7 +203,9 @@ export interface RolloverResult {
 /**
  * Move Rollover: moves a signed `amount` in `month` from one **Rollover**
  * target's Remaining to another's. Both targets need Rollover active in that
- * month. Moves in the same month accumulate.
+ * month. Moves in the same month accumulate. A stored Move applies only while
+ * both targets are rows of the active Forecast Layout with Rollover active in
+ * `month`; otherwise neither side does, so it never creates or loses money.
  */
 export const moveRolloverInput = z.object({
 	from: forecastPlanTargetSchema,

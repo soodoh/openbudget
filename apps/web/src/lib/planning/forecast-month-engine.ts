@@ -20,8 +20,10 @@ import type {
 import type { PlannedResolver } from "./forecast-plan-series";
 import {
 	computeRolloverSeries,
-	type RolloverAdjustment,
+	type RolloverAdjustments,
 	type RolloverMonth,
+	rolloverAdjustmentsByTarget,
+	rolloverAppliesIn,
 } from "./forecast-rollover";
 
 /** Category Groups in display order. */
@@ -144,10 +146,10 @@ export interface ForecastMonthsInput {
 	 * Rollover settings when there are any.
 	 */
 	actuals: ForecastActualsQueryResult;
-	/** Rollover settings and adjustments by `forecastPlanTargetKey`. */
+	/** Rollover settings by `forecastPlanTargetKey`, and Moves and Resets. */
 	rollover?: {
 		settings: ReadonlyMap<string, RolloverSettings>;
-		adjustments?: ReadonlyMap<string, readonly RolloverAdjustment[]>;
+		adjustments?: RolloverAdjustments;
 	};
 }
 
@@ -191,10 +193,19 @@ export function computeForecastMonths(
 			(sum, id) => sum + categoryActual(id, month),
 			0,
 		);
+	const rolloverSettings =
+		input.rollover?.settings ?? new Map<string, RolloverSettings>();
+	const adjustmentsByTarget = rolloverAdjustmentsByTarget(
+		input.rollover?.adjustments ?? { moves: [], resets: new Map() },
+		rolloverAppliesIn(
+			new Set(rowTargets.map((row) => forecastPlanTargetKey(row.target))),
+			rolloverSettings,
+		),
+	);
 	const rolloverByTarget = new Map<string, Map<Month, RolloverMonth>>();
 	for (const rowTarget of rowTargets) {
 		const key = forecastPlanTargetKey(rowTarget.target);
-		const settings = input.rollover?.settings.get(key);
+		const settings = rolloverSettings.get(key);
 		if (!settings) continue;
 		rolloverByTarget.set(
 			key,
@@ -203,7 +214,7 @@ export function computeForecastMonths(
 				settings,
 				planned: (month) => input.planned(rowTarget.target, month),
 				actual: (month) => actualOf(rowTarget, month),
-				adjustments: input.rollover?.adjustments?.get(key),
+				adjustments: adjustmentsByTarget.get(key),
 			}),
 		);
 	}
