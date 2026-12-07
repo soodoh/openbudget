@@ -23,6 +23,9 @@ export const queryKeys = {
 			? (["account-snapshots", budgetId] as const)
 			: (["account-snapshots", budgetId, accountId] as const),
 	payees: (budgetId: string) => ["payees", budgetId] as const,
+	/** Settings > Payees catalog; nested under `payees` so it shares invalidation. */
+	payeeCatalog: (budgetId: string) =>
+		["payees", budgetId, { include: "references" }] as const,
 	tags: (budgetId: string) => ["tags", budgetId] as const,
 	transactions,
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>

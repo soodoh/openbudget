@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
+	autofillCategoryId,
 	type BudgetMode,
 	isCrossBoundaryTransfer,
 	type Minor,
@@ -297,11 +298,11 @@ export function TransactionFormRow({
 		],
 	);
 
+	// Hidden payees stay in `payees` so an exact typed name still reuses them.
 	const filteredPayees = useMemo(() => {
 		const term = payeeText.trim().toLowerCase();
-		if (!term) return payees.slice(0, 12);
 		return payees
-			.filter((p) => p.name.toLowerCase().includes(term))
+			.filter((p) => !p.isHidden && p.name.toLowerCase().includes(term))
 			.slice(0, 12);
 	}, [payees, payeeText]);
 
@@ -320,9 +321,10 @@ export function TransactionFormRow({
 		setIsTransfer(false);
 		setTransferAccountId("");
 
-		// Auto-fill category from payee.autoCategoryId when category is currently empty
-		if (selected.autoCategoryId && !categoryId && !isSplit) {
-			setCategoryId(selected.autoCategoryId);
+		// Auto-fill the payee's category when category is currently empty
+		const autofill = autofillCategoryId(selected);
+		if (autofill && !categoryId && !isSplit) {
+			setCategoryId(autofill);
 		}
 	}
 
@@ -807,8 +809,9 @@ export function TransactionFormRow({
 													Saved Payees
 												</div>
 												{filteredPayees.map((p) => {
-													const autoCat = p.autoCategoryId
-														? findCategoryName(groups, p.autoCategoryId)
+													const autofill = autofillCategoryId(p);
+													const autoCat = autofill
+														? findCategoryName(groups, autofill)
 														: null;
 													return (
 														<button

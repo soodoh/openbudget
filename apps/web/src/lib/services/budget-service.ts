@@ -609,6 +609,8 @@ export class BudgetService {
 						autoCategoryId: sourcePayee.autoCategoryId
 							? (categoryIds.get(sourcePayee.autoCategoryId) ?? null)
 							: null,
+						autoCategoryMode: sourcePayee.autoCategoryMode,
+						isHidden: sourcePayee.isHidden,
 					})
 					.run();
 			}

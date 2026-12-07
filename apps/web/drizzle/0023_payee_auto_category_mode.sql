@@ -1,0 +1,1 @@
+ALTER TABLE `payee` ADD `auto_category_mode` text DEFAULT 'auto_learn' NOT NULL;

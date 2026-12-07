@@ -44,6 +44,15 @@ const marketPayee: PayeeSummary = {
 	budgetId: "budget-1",
 	name: "Market",
 	autoCategoryId: null,
+	autoCategoryMode: "auto_learn",
+	isHidden: false,
+};
+
+const hiddenPayee: PayeeSummary = {
+	...marketPayee,
+	id: "payee-diner",
+	name: "Old Diner",
+	isHidden: true,
 };
 
 const tax: TagSummary = {
@@ -113,7 +122,7 @@ beforeEach(() => {
 		}
 		if (url === "/api/budgets/budget-1/tags") return Response.json([tax]);
 		if (url === "/api/budgets/budget-1/payees")
-			return Response.json([marketPayee]);
+			return Response.json([marketPayee, hiddenPayee]);
 		throw new Error(`Unexpected request ${url}`);
 	});
 });
@@ -382,5 +391,83 @@ describe("SplitEditor validation inside TransactionFormRow", () => {
 				},
 			],
 		});
+	});
+});
+
+describe("SplitEditor hidden payees", () => {
+	it("keeps a split's hidden payee shown and selectable but leaves it out of other splits' options", async () => {
+		const splitLine = {
+			transactionId: "tx-split",
+			transferTransactionId: null,
+			transferAccountId: null,
+			categoryId: "cat-groceries",
+			categoryName: "Groceries",
+			memo: null,
+			tags: [],
+		};
+		await renderForm(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="edit"
+				transaction={{
+					id: "tx-split",
+					accountId: "acc-checking",
+					accountName: "Checking",
+					date: "2026-03-12",
+					amount: -5000,
+					payeeId: null,
+					payeeName: null,
+					categoryId: null,
+					categoryName: null,
+					memo: null,
+					originalStatement: null,
+					cleared: false,
+					reconciled: false,
+					reviewStatus: "reviewed",
+					reviewerId: null,
+					reviewNote: null,
+					isHidden: false,
+					transferTransactionId: null,
+					scheduledTransactionId: null,
+					importId: null,
+					entryKind: "normal",
+					tags: [],
+					splits: [
+						{
+							...splitLine,
+							id: "split-1",
+							payeeId: hiddenPayee.id,
+							amount: -3000,
+						},
+						{ ...splitLine, id: "split-2", payeeId: null, amount: -2000 },
+					],
+				}}
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		const hiddenSplit = page.getByLabelText("Split 1 payee");
+		await expect.element(hiddenSplit).toMatchTextContent("Old Diner");
+
+		await page.getByLabelText("Split 2 payee").click();
+		await expect
+			.element(page.getByRole("option", { name: "Market" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("option", { name: "Old Diner" }))
+			.not.toBeInTheDocument();
+		await page.getByRole("option", { name: "Market" }).click();
+		await expect
+			.element(page.getByLabelText("Split 2 payee"))
+			.toMatchTextContent("Market");
+
+		await hiddenSplit.click();
+		await expect
+			.element(page.getByRole("option", { name: "Old Diner" }))
+			.toBeVisible();
 	});
 });

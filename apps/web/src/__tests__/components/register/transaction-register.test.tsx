@@ -327,7 +327,7 @@ vi.mock("@/lib/hooks/use-account-balance-snapshots", () => ({
 }));
 
 function renderRegister(
-	props: { budgetId: string; accountId?: string },
+	props: React.ComponentProps<typeof TransactionRegister>,
 	queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -1576,6 +1576,93 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			expect.any(Object),
 		);
 		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("filters the register to a Payee and lets the filter be cleared", async () => {
+		const onClearPayeeFilter = vi.fn();
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			payeeId: "p-2",
+			onClearPayeeFilter,
+		});
+		await renderResult;
+
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) => typeof url === "string" && url.includes("payeeId=p-2"),
+				),
+			)
+			.toBe(true);
+		await expect
+			.element(page.getByTestId("payee-filter-chip"))
+			.toMatchTextContent("Payee: Coffee Shop");
+
+		await page.getByRole("button", { name: "Clear Payee filter" }).click();
+		expect(onClearPayeeFilter).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows only the Payee's schedules, including ones that use it on a split line", async () => {
+		const schedule = (
+			id: string,
+			payeeId: string | null,
+			splitPayeeIds: (string | null)[] = [],
+		): ScheduledTransactionDto => ({
+			id,
+			accountId: "acc-checking",
+			accountName: "Main Checking",
+			transferAccountId: null,
+			transferAccountName: null,
+			frequency: "monthly",
+			intervalDays: null,
+			nextDate: "2026-04-01",
+			endDate: null,
+			anchorDay: 1,
+			autoPost: true,
+			status: "active",
+			amount: -10000,
+			payeeId,
+			payeeName: payeeId,
+			categoryId: splitPayeeIds.length ? null : "cat-util",
+			categoryName: splitPayeeIds.length ? null : "Utilities",
+			memo: null,
+			tags: [],
+			splits: splitPayeeIds.map((splitPayeeId, index) => ({
+				id: `${id}-line-${index}`,
+				categoryId: "cat-util",
+				payeeId: splitPayeeId,
+				transferAccountId: null,
+				amount: -5000,
+				memo: null,
+				tags: [],
+			})),
+		});
+		useScheduledMock.mockReturnValue({
+			data: [
+				schedule("sched-direct", "p-gym"),
+				schedule("sched-split", null, [null, "p-gym"]),
+				schedule("sched-other", "p-2", ["p-2", null]),
+			],
+		});
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			payeeId: "p-gym",
+			onClearPayeeFilter: vi.fn(),
+		});
+		await renderResult;
+
+		await page
+			.getByRole("button", { name: /Scheduled Transactions \(2\)/ })
+			.click();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-direct"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-split"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-other"))
+			.not.toBeInTheDocument();
 	});
 
 	it("reopens a split transfer with its line details and remembers the editor's collapsed state", async () => {

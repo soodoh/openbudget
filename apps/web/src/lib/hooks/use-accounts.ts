@@ -18,6 +18,18 @@ import {
 	queryKeys,
 } from "@/lib/contracts/query-keys";
 
+/** A failed ledger request, keeping the status and JSON body for callers that branch on them. */
+export class LedgerRequestError extends Error {
+	constructor(
+		readonly status: number,
+		readonly body: unknown,
+		message: string,
+	) {
+		super(message);
+		this.name = "LedgerRequestError";
+	}
+}
+
 export async function ledgerRequest<T>(
 	url: string,
 	method = "GET",
@@ -34,7 +46,9 @@ export async function ledgerRequest<T>(
 	});
 	if (!response.ok) {
 		const body = await response.json().catch(() => null);
-		throw new Error(
+		throw new LedgerRequestError(
+			response.status,
+			body,
 			typeof body?.error === "string"
 				? body.error
 				: `Request failed (${response.status})`,

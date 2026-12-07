@@ -12,7 +12,11 @@ import {
 	isCrossBoundaryTransfer,
 	isOpenTransferDestination,
 } from "@/lib/contracts/common";
-import type { AccountSummary, PayeeSummary } from "@/lib/contracts/ledger";
+import {
+	type AccountSummary,
+	type PayeeSummary,
+	selectablePayees,
+} from "@/lib/contracts/ledger";
 import { SplitCategorySelect } from "./split-category-select";
 
 const NONE = "__none__";
@@ -124,7 +128,7 @@ function SplitPayeeSelect({
 			</SelectTrigger>
 			<SelectContent>
 				<SelectItem value={NONE}>No Payee</SelectItem>
-				{payees.map((payee) => (
+				{selectablePayees(payees, value).map((payee) => (
 					<SelectItem key={payee.id} value={payee.id}>
 						{payee.name}
 					</SelectItem>

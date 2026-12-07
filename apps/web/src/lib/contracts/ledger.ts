@@ -1,9 +1,11 @@
 import type {
 	AccountBalanceSnapshotSource,
 	AccountType,
+	BulkPayeeAction,
 	Day,
 	EntryKind,
 	Minor,
+	PayeeAutoCategoryMode,
 	ReviewStatus,
 	TagColor,
 	TagFilterMode,
@@ -74,6 +76,59 @@ export interface PayeeSummary {
 	budgetId: string;
 	name: string;
 	autoCategoryId: string | null;
+	autoCategoryMode: PayeeAutoCategoryMode;
+	/** Hidden Payees are left out of register suggestions but keep their rows. */
+	isHidden: boolean;
+}
+
+/**
+ * Every kind of row that can point at a Payee, with its display labels. Adding
+ * a kind here makes the server's reference columns and the counts require it.
+ */
+export const PAYEE_REFERENCE_KIND_LABELS = {
+	transactions: { one: "transaction", other: "transactions" },
+	splits: { one: "split", other: "splits" },
+	scheduledTransactions: {
+		one: "scheduled transaction",
+		other: "scheduled transactions",
+	},
+	scheduledSplits: { one: "scheduled split", other: "scheduled splits" },
+} as const satisfies Record<string, { one: string; other: string }>;
+export type PayeeReferenceKind = keyof typeof PAYEE_REFERENCE_KIND_LABELS;
+export const PAYEE_REFERENCE_KIND_KEYS = Object.keys(
+	PAYEE_REFERENCE_KIND_LABELS,
+) as PayeeReferenceKind[];
+
+/** Rows that point at a Payee, per reference kind, plus their sum. */
+export type PayeeReferenceCounts = Record<PayeeReferenceKind, number> & {
+	total: number;
+};
+
+/** A row of the Settings > Payees catalog. */
+export interface PayeeListItem extends PayeeSummary {
+	/** System Payees are resolved by name by the ledger and cannot be renamed. */
+	isSystem: boolean;
+	references: PayeeReferenceCounts;
+}
+
+/**
+ * The Payees a picker offers: hidden ones are left out unless one is the
+ * current value, so an existing choice stays visible.
+ */
+export function selectablePayees<
+	T extends Pick<PayeeSummary, "id" | "isHidden">,
+>(payees: readonly T[], currentId: string | null | undefined): T[] {
+	return payees.filter(({ id, isHidden }) => !isHidden || id === currentId);
+}
+
+/**
+ * Select Unused picks Payees nothing points at. System Payees are never
+ * picked: the ledger recreates them by name, so they are never deletable.
+ */
+export function isUnusedPayee(
+	payee: Pick<PayeeListItem, "isSystem" | "references">,
+): boolean {
+	return !payee.isSystem && payee.references.total === 0;
 }
 
 export interface TagUsageCounts {
@@ -290,4 +345,29 @@ export interface ReconcileResult {
 	reconciledCount: number;
 	adjustmentTransactionId: string | null;
 	clearedBalance: Minor;
+}
+
+/** Merge Payees: the survivor keeps its name and settings; sources are deleted. */
+export interface MergePayeesInput {
+	survivorId: string;
+	sourceIds: string[];
+}
+
+/** Bulk Hide or Delete on the Payees checked in Settings > Payees. */
+export interface BulkPayeeInput {
+	action: BulkPayeeAction;
+	payeeIds: string[];
+}
+
+export interface BulkPayeeResult {
+	count: number;
+}
+
+export const PAYEE_NAME_COLLISION = "payee_name_collision";
+
+/** Error body for a rename whose name already belongs to another Payee. */
+export interface PayeeNameCollisionBody {
+	error: string;
+	code: typeof PAYEE_NAME_COLLISION;
+	existingPayee: Pick<PayeeSummary, "id" | "name">;
 }

@@ -1,14 +1,47 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+	and,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	notExists,
+	sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import type * as schema from "@/db/schema";
-import { budget, category, categoryGroup, payee } from "@/db/schema";
-import type { BudgetRole } from "@/lib/contracts/common";
-import type {
-	PayeeSummary,
-	UpdateTransactionInput,
+import {
+	budget,
+	category,
+	categoryGroup,
+	payee,
+	transaction,
+	transactionSplit,
+} from "@/db/schema";
+import {
+	BULK_PAYEE_ACTIONS,
+	type BudgetRole,
+	foldPayeeName,
+	isSystemPayeeName,
+	MAX_BULK_PAYEE_IDS,
+	PAYEE_AUTO_CATEGORY_MODES,
+} from "@/lib/contracts/common";
+import {
+	type BulkPayeeInput,
+	type BulkPayeeResult,
+	PAYEE_NAME_COLLISION,
+	type PayeeListItem,
+	type PayeeNameCollisionBody,
+	type PayeeReferenceCounts,
+	type PayeeSummary,
+	type UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
+import {
+	emptyPayeeReferenceCounts,
+	getPayeeReferenceCounts,
+} from "@/lib/services/payee-references";
 
 export type LedgerDb = BunSQLiteDatabase<typeof schema>;
 export type DbExecutor =
@@ -16,9 +49,11 @@ export type DbExecutor =
 	| Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
 
 export class ServiceError extends Error {
+	/** `details` are extra JSON fields for the error body, beside `error`. */
 	constructor(
 		readonly status: 400 | 403 | 404 | 409 | 413 | 422,
 		message: string,
+		readonly details?: Record<string, unknown>,
 	) {
 		super(message);
 		this.name = "ServiceError";
@@ -100,7 +135,10 @@ export async function ledgerResponse(
 	} catch (error) {
 		if (error instanceof Response) return error;
 		if (error instanceof ServiceError)
-			return Response.json({ error: error.message }, { status: error.status });
+			return Response.json(
+				{ ...error.details, error: error.message },
+				{ status: error.status },
+			);
 		throw error;
 	}
 }
@@ -118,16 +156,103 @@ const summary = {
 	budgetId: payee.budgetId,
 	name: payee.name,
 	autoCategoryId: payee.autoCategoryId,
+	autoCategoryMode: payee.autoCategoryMode,
+	isHidden: payee.isHidden,
 };
 const payeeInput = z.object({
 	name: z.string().trim().min(1),
 	autoCategoryId: z.string().min(1).nullable().optional(),
 });
+const payeeUpdateInput = payeeInput.partial().extend({
+	autoCategoryMode: z.enum(PAYEE_AUTO_CATEGORY_MODES).optional(),
+	isHidden: z.boolean().optional(),
+});
+const bulkPayeeInput = z.object({
+	action: z.enum(BULK_PAYEE_ACTIONS),
+	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_PAYEE_IDS),
+});
 export type CreatePayeeInput = z.input<typeof payeeInput>;
-export type UpdatePayeeInput = Partial<CreatePayeeInput>;
+export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;
 
-function foldPayeeName(name: string) {
-	return name.trim().toLocaleLowerCase();
+/** The Payee in the Budget whose name folds to the same value, if any. */
+export function findPayeeNameCollision(
+	db: DbExecutor,
+	budgetId: string,
+	name: string,
+	exceptPayeeId?: string,
+): PayeeSummary | undefined {
+	const folded = foldPayeeName(name);
+	return db
+		.select(summary)
+		.from(payee)
+		.where(eq(payee.budgetId, budgetId))
+		.orderBy(payee.id)
+		.all()
+		.find(
+			(row) => row.id !== exceptPayeeId && foldPayeeName(row.name) === folded,
+		);
+}
+
+// The ledger resolves system Payees by exact name, and every reader joins the
+// name, so a rename is one UPDATE as long as names stay unique and unreserved.
+function assertRenameAllowed(
+	db: DbExecutor,
+	existing: PayeeSummary,
+	name: string,
+): void {
+	if (isSystemPayeeName(existing.name)) {
+		throw new ServiceError(422, "System payees can't be renamed");
+	}
+	const collision = findPayeeNameCollision(
+		db,
+		existing.budgetId,
+		name,
+		existing.id,
+	);
+	// A system name is reserved until that system payee exists; after that the
+	// rename collides with it like any other name, so it can be merged into.
+	if (!collision && isSystemPayeeName(name)) {
+		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
+	}
+	if (collision) {
+		const details: Omit<PayeeNameCollisionBody, "error"> = {
+			code: PAYEE_NAME_COLLISION,
+			existingPayee: { id: collision.id, name: collision.name },
+		};
+		throw new ServiceError(
+			409,
+			`A payee named "${name}" already exists`,
+			details,
+		);
+	}
+}
+
+/** Only unused, non-system Payees can be deleted. */
+function assertDeletable(
+	db: DbExecutor,
+	budgetId: string,
+	rows: { id: string; name: string }[],
+): void {
+	const system = rows.find(({ name }) => isSystemPayeeName(name));
+	if (system) {
+		throw new ServiceError(
+			422,
+			`System payee "${system.name}" can't be deleted`,
+		);
+	}
+	const counts = getPayeeReferenceCounts(
+		db,
+		budgetId,
+		rows.map(({ id }) => id),
+	);
+	const used = rows.filter(({ id }) => (counts.get(id)?.total ?? 0) > 0);
+	if (used.length > 0) {
+		const names = used.map(({ name }) => `"${name}"`).join(", ");
+		throw new ServiceError(
+			409,
+			`${names} ${used.length === 1 ? "is" : "are"} still used and can't be deleted`,
+		);
+	}
 }
 
 export class PayeeService {
@@ -146,6 +271,23 @@ export class PayeeService {
 			: rows;
 	}
 
+	listWithReferences(budgetId: string): PayeeListItem[] {
+		const rows = this.list(budgetId);
+		const counts = this.referenceCounts(budgetId);
+		return rows.map((row) => ({
+			...row,
+			isSystem: isSystemPayeeName(row.name),
+			references: counts.get(row.id) ?? emptyPayeeReferenceCounts(),
+		}));
+	}
+
+	referenceCounts(
+		budgetId: string,
+		payeeIds?: readonly string[],
+	): Map<string, PayeeReferenceCounts> {
+		return getPayeeReferenceCounts(this.db, budgetId, payeeIds);
+	}
+
 	getById(budgetId: string, payeeId: string): PayeeSummary {
 		const row = this.db
 			.select(summary)
@@ -156,7 +298,12 @@ export class PayeeService {
 		return row;
 	}
 
-	create(budgetId: string, draft: CreatePayeeInput): PayeeSummary {
+	create(
+		budgetId: string,
+		draft: CreatePayeeInput,
+		actorRole: BudgetRole,
+	): PayeeSummary {
+		requireWriteRole(actorRole);
 		const { name, autoCategoryId } = ledgerInput(payeeInput, draft);
 		return this.findOrCreateByName(budgetId, name, autoCategoryId);
 	}
@@ -169,14 +316,7 @@ export class PayeeService {
 		const input = ledgerInput(payeeInput, { name, autoCategoryId });
 		return this.db.transaction((tx) => {
 			requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
-			const foldedName = foldPayeeName(input.name);
-			const existing = tx
-				.select(summary)
-				.from(payee)
-				.where(eq(payee.budgetId, budgetId))
-				.orderBy(payee.id)
-				.all()
-				.find(({ name }) => foldPayeeName(name) === foldedName);
+			const existing = findPayeeNameCollision(tx, budgetId, input.name);
 			if (existing) return existing;
 			requireBudget(tx, budgetId);
 			return tx
@@ -191,31 +331,96 @@ export class PayeeService {
 		budgetId: string,
 		payeeId: string,
 		draft: UpdatePayeeInput,
+		actorRole: BudgetRole,
 	): PayeeSummary {
-		const input = ledgerInput(payeeInput.partial(), draft);
-		return this.db.transaction((tx) => {
-			requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
-			const row = tx
-				.update(payee)
-				.set({ ...input, updatedAt: new Date() })
-				.where(this.scope(budgetId, payeeId))
-				.returning(summary)
-				.get();
-			if (!row) throw new ServiceError(404, "Payee not found");
-			return row;
-		});
+		requireWriteRole(actorRole);
+		const input = ledgerInput(payeeUpdateInput, draft);
+		return this.db.transaction(
+			(tx) => {
+				const existing = tx
+					.select(summary)
+					.from(payee)
+					.where(this.scope(budgetId, payeeId))
+					.get();
+				if (!existing) throw new ServiceError(404, "Payee not found");
+				if (input.name !== undefined && input.name !== existing.name) {
+					assertRenameAllowed(tx, existing, input.name);
+				}
+				requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
+				// Judge the Payee as it will be, so clearing the category of an
+				// Always Payee is refused as firmly as asking for Always without one.
+				if (
+					(input.autoCategoryMode ?? existing.autoCategoryMode) === "always" &&
+					(input.autoCategoryId === undefined
+						? existing.autoCategoryId
+						: input.autoCategoryId) === null
+				) {
+					throw new ServiceError(422, "Choose a category to always use");
+				}
+				const row = tx
+					.update(payee)
+					.set({ ...input, updatedAt: new Date() })
+					.where(this.scope(budgetId, payeeId))
+					.returning(summary)
+					.get();
+				if (!row) throw new ServiceError(404, "Payee not found");
+				return row;
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
-	delete(budgetId: string, payeeId: string): void {
-		if (
-			!this.db
-				.delete(payee)
-				.where(this.scope(budgetId, payeeId))
-				.returning({ id: payee.id })
-				.get()
-		) {
-			throw new ServiceError(404, "Payee not found");
-		}
+	/** Deletes one Payee, under the same guards as a bulk Delete. */
+	delete(budgetId: string, payeeId: string, actorRole: BudgetRole): void {
+		this.bulkAction(
+			budgetId,
+			{ action: "delete", payeeIds: [payeeId] },
+			actorRole,
+		);
+	}
+
+	/**
+	 * Bulk Hide or Delete. All-or-nothing: any Payee outside the Budget, and for
+	 * Delete any system or referenced Payee, refuses the whole batch.
+	 */
+	bulkAction(
+		budgetId: string,
+		draft: BulkPayeeInput,
+		actorRole: BudgetRole,
+	): BulkPayeeResult {
+		requireWriteRole(actorRole);
+		const input = ledgerInput(bulkPayeeInput, draft);
+		const payeeIds = [...new Set(input.payeeIds)];
+		return this.db.transaction(
+			(tx) => {
+				const inBudget = and(
+					eq(payee.budgetId, budgetId),
+					inArray(payee.id, payeeIds),
+				);
+				const rows = tx
+					.select({ id: payee.id, name: payee.name })
+					.from(payee)
+					.where(inBudget)
+					.all();
+				if (rows.length !== payeeIds.length) {
+					throw new ServiceError(404, "Payee not found");
+				}
+				if (input.action === "hide") {
+					tx.update(payee)
+						.set({ isHidden: true, updatedAt: new Date() })
+						.where(inBudget)
+						.run();
+					return { count: rows.length };
+				}
+				// The payee FKs are ON DELETE SET NULL. Checking references inside
+				// this immediate transaction keeps a delete from orphaning a row
+				// added after the client made its selection.
+				assertDeletable(tx, budgetId, rows);
+				tx.delete(payee).where(inBudget).run();
+				return { count: rows.length };
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	resolveTransactionPayee(
@@ -231,12 +436,54 @@ export class PayeeService {
 		return payeeId === undefined && payeeName === undefined ? undefined : null;
 	}
 
-	learnCategory(budgetId: string, payeeId: string, categoryId: string) {
-		requireCategories(this.db, budgetId, [categoryId]);
+	/**
+	 * 2-of-3 habit learning: when at least two of the Payee's three most recent
+	 * countable transactions share a category, that category becomes its
+	 * autoCategoryId. Runs inside the caller's transaction.
+	 */
+	relearnCategory(budgetId: string, payeeId: string) {
+		const mode = this.db
+			.select({ mode: payee.autoCategoryMode })
+			.from(payee)
+			.where(this.scope(budgetId, payeeId))
+			.get()?.mode;
+		if (mode !== "auto_learn") return;
+		const recent = this.db
+			.select({ categoryId: transaction.categoryId })
+			.from(transaction)
+			.innerJoin(payee, eq(payee.id, transaction.payeeId))
+			.where(
+				and(
+					this.scope(budgetId, payeeId),
+					isNotNull(transaction.categoryId),
+					eq(transaction.reviewStatus, "reviewed"),
+					eq(transaction.entryKind, "normal"),
+					isNull(transaction.transferTransactionId),
+					notExists(
+						this.db
+							.select({ id: transactionSplit.id })
+							.from(transactionSplit)
+							.where(eq(transactionSplit.transactionId, transaction.id)),
+					),
+				),
+			)
+			.orderBy(
+				desc(transaction.date),
+				desc(transaction.createdAt),
+				desc(transaction.id),
+			)
+			.limit(3)
+			.all();
+		const counts = new Map<string, number>();
+		for (const { categoryId } of recent) {
+			if (categoryId) counts.set(categoryId, (counts.get(categoryId) ?? 0) + 1);
+		}
+		const habit = [...counts].find(([, count]) => count >= 2)?.[0];
+		if (!habit) return;
 		this.db
 			.update(payee)
-			.set({ autoCategoryId: categoryId })
-			.where(and(this.scope(budgetId, payeeId), isNull(payee.autoCategoryId)))
+			.set({ autoCategoryId: habit })
+			.where(this.scope(budgetId, payeeId))
 			.run();
 	}
 

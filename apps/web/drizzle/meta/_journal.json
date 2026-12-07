@@ -162,6 +162,20 @@
       "when": 1796595944193,
       "tag": "0022_differentiate_without_color",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796640453968,
+      "tag": "0023_payee_auto_category_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1796641256098,
+      "tag": "0024_payee_is_hidden",
+      "breakpoints": true
     }
   ]
 }

@@ -625,12 +625,15 @@ describe("BudgetService", () => {
 					budgetId: original.id,
 					name: "Landlord",
 					autoCategoryId: "zb-rent",
+					autoCategoryMode: "always",
 				},
 				{
 					id: "zb-coffee",
 					budgetId: original.id,
 					name: "Coffee Shop",
 					autoCategoryId: null,
+					autoCategoryMode: "off",
+					isHidden: true,
 				},
 			])
 			.run();
@@ -805,8 +808,16 @@ describe("BudgetService", () => {
 			"Coffee Shop",
 			"Landlord",
 		]);
-		expect(payeesByName.Landlord.autoCategoryId).toBe(rent.id);
-		expect(payeesByName["Coffee Shop"].autoCategoryId).toBeNull();
+		expect(payeesByName.Landlord).toMatchObject({
+			autoCategoryId: rent.id,
+			autoCategoryMode: "always",
+			isHidden: false,
+		});
+		expect(payeesByName["Coffee Shop"]).toMatchObject({
+			autoCategoryId: null,
+			autoCategoryMode: "off",
+			isHidden: true,
+		});
 
 		const copiedSchedules = db
 			.select({ schedule: schema.scheduledTransaction })
@@ -1502,6 +1513,7 @@ describe("BudgetService", () => {
 					budgetId: original.id,
 					name: "Chase Card Payment",
 					autoCategoryId: "z2f-cc-cat",
+					autoCategoryMode: "always",
 				},
 			])
 			.run();
@@ -1650,8 +1662,14 @@ describe("BudgetService", () => {
 		const payeesByName = Object.fromEntries(
 			copiedPayees.map((p) => [p.name, p]),
 		);
-		expect(payeesByName["Fiber ISP"].autoCategoryId).toBe(internet.id);
-		expect(payeesByName["Chase Card Payment"].autoCategoryId).toBeNull();
+		expect(payeesByName["Fiber ISP"]).toMatchObject({
+			autoCategoryId: internet.id,
+			autoCategoryMode: "auto_learn",
+		});
+		expect(payeesByName["Chase Card Payment"]).toMatchObject({
+			autoCategoryId: null,
+			autoCategoryMode: "always",
+		});
 
 		// Schedules remapped: dropped CC category cleared to null
 		const copiedSchedules = db
@@ -1843,6 +1861,7 @@ describe("BudgetService", () => {
 					budgetId: original.id,
 					name: "Costco",
 					autoCategoryId: "f2z-groceries",
+					autoCategoryMode: "off",
 				},
 			])
 			.run();
@@ -1988,8 +2007,14 @@ describe("BudgetService", () => {
 		const payeesByName = Object.fromEntries(
 			copiedPayees.map((p) => [p.name, p]),
 		);
-		expect(payeesByName.Employer.autoCategoryId).toBeNull();
-		expect(payeesByName.Costco.autoCategoryId).toBe(groceries.id);
+		expect(payeesByName.Employer).toMatchObject({
+			autoCategoryId: null,
+			autoCategoryMode: "auto_learn",
+		});
+		expect(payeesByName.Costco).toMatchObject({
+			autoCategoryId: groceries.id,
+			autoCategoryMode: "off",
+		});
 
 		// Schedules remapped (income category cleared, expense category preserved)
 		const copiedSchedules = db
@@ -2623,7 +2648,11 @@ describe("BudgetService", () => {
 				{ name: "Taxes" },
 			);
 			const payees = new PayeeService(db);
-			const payee = payees.create(original.id, { name: "Tax Service" });
+			const payee = payees.create(
+				original.id,
+				{ name: "Tax Service" },
+				"owner",
+			);
 			const tags = new TagService(db);
 			const tag = tags.create(original.id, { name: "Payroll" });
 			const schedules = new ScheduledTransactionService(db);

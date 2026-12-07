@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
+	autofillCategoryId,
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
 	crossBoundaryTransferRequiresCategory,
@@ -55,7 +56,11 @@ import {
 	type ScheduleFrequency,
 	type ScheduleStatus,
 } from "@/lib/contracts/common";
-import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
+import {
+	type AccountSummary,
+	selectablePayees,
+	type TagSummary,
+} from "@/lib/contracts/ledger";
 import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
@@ -94,6 +99,8 @@ interface ScheduledSectionProps {
 	currency: string;
 	timezone: string;
 	accountId?: string;
+	/** Payee filter: keeps schedules that use the Payee, on the schedule or any split line. */
+	payeeId?: string;
 	readOnly?: boolean;
 }
 
@@ -106,6 +113,7 @@ export function ScheduledSection({
 	currency,
 	timezone,
 	accountId,
+	payeeId,
 	readOnly = false,
 }: ScheduledSectionProps) {
 	const [open, setOpen] = useState(false);
@@ -142,10 +150,14 @@ export function ScheduledSection({
 
 	const schedules = useMemo(
 		() =>
-			accountId
-				? allScheduled.filter((s) => s.accountId === accountId)
-				: allScheduled,
-		[allScheduled, accountId],
+			allScheduled.filter(
+				(s) =>
+					(!accountId || s.accountId === accountId) &&
+					(!payeeId ||
+						s.payeeId === payeeId ||
+						s.splits.some((line) => line.payeeId === payeeId)),
+			),
+		[allScheduled, accountId, payeeId],
 	);
 
 	function openCreateDialog() {
@@ -1036,9 +1048,8 @@ function ScheduledFormDialog({
 										setPayeeId(nextPayeeId);
 										if (nextPayeeId && !categoryId) {
 											const found = payees.find((p) => p.id === nextPayeeId);
-											if (found?.autoCategoryId) {
-												setCategoryId(found.autoCategoryId);
-											}
+											const autofill = found && autofillCategoryId(found);
+											if (autofill) setCategoryId(autofill);
 										}
 									}}
 								>
@@ -1047,7 +1058,7 @@ function ScheduledFormDialog({
 									</SelectTrigger>
 									<SelectContent>
 										<SelectItem value={NONE_VALUE}>None</SelectItem>
-										{payees.map((p) => (
+										{selectablePayees(payees, payeeId).map((p) => (
 											<SelectItem key={p.id} value={p.id}>
 												{p.name}
 											</SelectItem>

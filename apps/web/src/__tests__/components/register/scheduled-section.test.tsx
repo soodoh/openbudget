@@ -28,7 +28,33 @@ const {
 
 vi.mock("@/lib/hooks/use-payees", () => ({
 	usePayees: () => ({
-		data: [{ id: "p-1", name: "Electric Co", autoCategoryId: null }],
+		data: [
+			{
+				id: "p-1",
+				name: "Electric Co",
+				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
+			},
+			{
+				id: "p-learned",
+				name: "Power Co",
+				autoCategoryId: "cat-util",
+				autoCategoryMode: "auto_learn",
+			},
+			{
+				id: "p-off",
+				name: "Water Co",
+				autoCategoryId: "cat-util",
+				autoCategoryMode: "off",
+			},
+			{
+				id: "p-hidden",
+				name: "Old Gym",
+				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
+				isHidden: true,
+			},
+		],
 	}),
 }));
 
@@ -401,6 +427,35 @@ describe("ScheduledSection", () => {
 					payeeId: null,
 					categoryId: budgetMode === "zero_based" ? "cat-util" : null,
 				}),
+				expect.anything(),
+			);
+		},
+	);
+
+	it.each([
+		["Power Co", "p-learned", "cat-util"],
+		["Water Co", "p-off", null],
+	] as const)(
+		"prefills the category from %s's auto-categorization unless it is Off",
+		async (payeeName, payeeId, categoryId) => {
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode="forecast"
+					accounts={accounts}
+					groups={groups}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page.getByRole("button", { name: "Add Scheduled" }).click();
+			await page.getByLabelText("Payee", { exact: true }).click();
+			await page.getByRole("option", { name: payeeName }).click();
+			await page.getByLabelText("Outflow (USD)").fill("60");
+			await page.getByRole("button", { name: "Create Schedule" }).click();
+
+			expect(createMutate).toHaveBeenCalledWith(
+				expect.objectContaining({ payeeId, categoryId }),
 				expect.anything(),
 			);
 		},
@@ -908,5 +963,56 @@ describe("ScheduledSection", () => {
 		await expect
 			.element(pausedRow.getByRole("button", { name: "Resume" }))
 			.not.toBeInTheDocument();
+	});
+
+	it("keeps a schedule's hidden payee shown and selectable but leaves it out of new schedules", async () => {
+		useScheduledMock.mockReturnValue({
+			data: [
+				{ ...sampleSchedules[0], payeeId: "p-hidden", payeeName: "Old Gym" },
+			],
+		});
+		await render(
+			<ScheduledSection
+				budgetId="budget-1"
+				budgetMode="zero_based"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				timezone="UTC"
+			/>,
+		);
+		await page
+			.getByRole("button", { name: "Scheduled Transactions (1)" })
+			.click();
+		const row = page.getByTestId("scheduled-row-sched-active");
+		await expect.element(row).toMatchTextContent("Old Gym");
+
+		await page.getByRole("button", { name: "Add Scheduled" }).click();
+		await page.getByLabelText("Payee", { exact: true }).click();
+		await expect
+			.element(page.getByRole("option", { name: "Electric Co" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("option", { name: "Old Gym" }))
+			.not.toBeInTheDocument();
+		await page.getByRole("option", { name: "Electric Co" }).click();
+		await page.getByRole("button", { name: "Add Split" }).click();
+		await page.getByLabelText("Split 1 payee").click();
+		await expect
+			.element(page.getByRole("option", { name: "Electric Co" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("option", { name: "Old Gym" }))
+			.not.toBeInTheDocument();
+		await page.getByRole("option", { name: "Electric Co" }).click();
+		await page.getByRole("button", { name: "Cancel" }).click();
+
+		await row.getByRole("button", { name: "Edit scheduled Old Gym" }).click();
+		const payee = page.getByLabelText("Payee", { exact: true });
+		await expect.element(payee).toMatchTextContent("Old Gym");
+		await payee.click();
+		await expect
+			.element(page.getByRole("option", { name: "Old Gym" }))
+			.toBeVisible();
 	});
 });

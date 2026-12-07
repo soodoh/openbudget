@@ -89,6 +89,11 @@ async function renderSettings() {
 					component: () => <h1>Plan</h1>,
 				}),
 				settings,
+				createRoute({
+					getParentRoute: () => budget,
+					path: "settings/payees",
+					component: () => <h1>Payees Workspace</h1>,
+				}),
 			]),
 		]),
 		history: createMemoryHistory({
@@ -726,4 +731,27 @@ it("lets owners update the budget timezone and reflects the saved value", async 
 	expect(changes).toHaveBeenCalledExactlyOnceWith({
 		timezone: "America/New_York",
 	});
+});
+
+it("opens the Payees workspace from Budget Settings", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			if (url === "/api/budgets")
+				return Response.json([{ ...original, role: "viewer" }]);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	const { router } = await renderSettings();
+
+	await page.getByRole("link", { name: "Manage Payees" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Payees Workspace" }))
+		.toBeVisible();
+	expect(router.state.location.pathname).toBe(
+		"/budgets/original/settings/payees",
+	);
 });

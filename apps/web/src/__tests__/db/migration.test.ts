@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { PayeeService } from "@/lib/services/payee-service";
 import { TargetService } from "@/lib/services/target-service";
 import journal from "../../../drizzle/meta/_journal.json";
 
@@ -1428,5 +1429,64 @@ describe("Reference Monthly Income migration", () => {
 			name: "Forecast",
 			referenceMonthlyIncome: null,
 		});
+	});
+});
+
+describe("Payee auto-category mode migration", () => {
+	it("puts every existing Payee in auto_learn and keeps its learned category", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const autoCategoryMode = journal.entries.find(({ tag }) =>
+			tag.endsWith("_payee_auto_category_mode"),
+		);
+		if (!autoCategoryMode)
+			throw new Error("Missing Payee auto-category mode migration");
+		migrateThrough(sqlite, autoCategoryMode.idx - 1);
+		seedBudget(sqlite, true);
+		sqlite.run(`
+			INSERT INTO payee (id, budget_id, name, auto_category_id) VALUES
+				('landlord', 'b1', 'Landlord', 'rent'), ('corner', 'b1', 'Corner Shop', NULL);
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		expect(new PayeeService(db).list("b1")).toMatchObject([
+			{ id: "corner", autoCategoryId: null, autoCategoryMode: "auto_learn" },
+			{
+				id: "landlord",
+				autoCategoryId: "rent",
+				autoCategoryMode: "auto_learn",
+			},
+		]);
+	});
+});
+
+describe("Payee is_hidden migration", () => {
+	it("keeps every existing Payee visible in autocomplete", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const isHidden = journal.entries.find(({ tag }) =>
+			tag.endsWith("_payee_is_hidden"),
+		);
+		if (!isHidden) throw new Error("Missing Payee is_hidden migration");
+		migrateThrough(sqlite, isHidden.idx - 1);
+		seedBudget(sqlite, true);
+		sqlite.run(`
+			INSERT INTO payee (id, budget_id, name, auto_category_id) VALUES
+				('landlord', 'b1', 'Landlord', 'rent'), ('corner', 'b1', 'Corner Shop', NULL);
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		expect(new PayeeService(db).list("b1")).toMatchObject([
+			{ id: "corner", name: "Corner Shop", isHidden: false },
+			{ id: "landlord", name: "Landlord", isHidden: false },
+		]);
 	});
 });

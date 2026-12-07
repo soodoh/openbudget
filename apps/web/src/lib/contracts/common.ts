@@ -233,6 +233,60 @@ export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }
 
+/** Case-insensitive identity of a Payee name, used for lookup and collisions. */
+export function foldPayeeName(name: string): string {
+	return name.trim().toLocaleLowerCase();
+}
+
+/**
+ * Payees the ledger resolves by exact name when posting opening balances and
+ * reconciliation adjustments, so they cannot be renamed.
+ */
+export const SYSTEM_PAYEE_NAMES = {
+	startingBalance: "Starting Balance",
+	reconciliationAdjustment: "Reconciliation Balance Adjustment",
+} as const;
+
+const SYSTEM_PAYEE_FOLDED_NAMES: ReadonlySet<string> = new Set(
+	Object.values(SYSTEM_PAYEE_NAMES).map(foldPayeeName),
+);
+
+export function isSystemPayeeName(name: string): boolean {
+	return SYSTEM_PAYEE_FOLDED_NAMES.has(foldPayeeName(name));
+}
+
+export const PAYEE_AUTO_CATEGORY_MODES = [
+	"auto_learn",
+	"always",
+	"off",
+] as const;
+export type PayeeAutoCategoryMode = (typeof PAYEE_AUTO_CATEGORY_MODES)[number];
+export const PAYEE_AUTO_CATEGORY_MODE_LABELS: Record<
+	PayeeAutoCategoryMode,
+	string
+> = {
+	auto_learn: "Auto-learn (2 of 3)",
+	always: "Always use",
+	off: "Off",
+};
+
+/**
+ * The category to prefill for a Payee on a new transaction, scheduled
+ * transaction, or imported row: none when its Auto-Categorization is Off.
+ */
+/** Bulk actions on the Payees checked in Settings > Payees. */
+export const BULK_PAYEE_ACTIONS = ["hide", "delete"] as const;
+export type BulkPayeeAction = (typeof BULK_PAYEE_ACTIONS)[number];
+/** Most Payees one bulk Hide or Delete accepts. */
+export const MAX_BULK_PAYEE_IDS = 400;
+
+export function autofillCategoryId(payee: {
+	autoCategoryId: string | null;
+	autoCategoryMode: PayeeAutoCategoryMode;
+}): string | null {
+	return payee.autoCategoryMode === "off" ? null : payee.autoCategoryId;
+}
+
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {

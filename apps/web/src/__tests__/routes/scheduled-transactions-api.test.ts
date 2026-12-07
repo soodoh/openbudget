@@ -60,9 +60,11 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		rentCategoryId = categoryService.createCategory(budgetId, group.id, {
 			name: "Rent",
 		}).id;
-		landlordPayeeId = new PayeeService(db).create(budgetId, {
-			name: "Landlord",
-		}).id;
+		landlordPayeeId = new PayeeService(db).create(
+			budgetId,
+			{ name: "Landlord" },
+			"owner",
+		).id;
 	});
 
 	afterEach(() => {
@@ -176,9 +178,11 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 			const category = categories.createCategory(target, group.id, {
 				name: "Tax",
 			});
-			const payee = new PayeeService(db).create(target, {
-				name: "Revenue service",
-			});
+			const payee = new PayeeService(db).create(
+				target,
+				{ name: "Revenue service" },
+				"owner",
+			);
 			const tag = new TagService(db).create(target, { name: "Payroll" });
 			const {
 				createHandler,
