@@ -3,14 +3,22 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import type * as schema from "@/db/schema";
 import { budget, category, categoryGroup, payee } from "@/db/schema";
-import type { BudgetRole } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	foldPayeeName,
+	isSystemPayeeName,
+} from "@/lib/contracts/common";
 import type {
+	PayeeListItem,
 	PayeeReferenceCounts,
 	PayeeSummary,
 	UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
-import { getPayeeReferenceCounts } from "@/lib/services/payee-references";
+import {
+	emptyPayeeReferenceCounts,
+	getPayeeReferenceCounts,
+} from "@/lib/services/payee-references";
 
 export type LedgerDb = BunSQLiteDatabase<typeof schema>;
 export type DbExecutor =
@@ -128,8 +136,41 @@ const payeeInput = z.object({
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = Partial<CreatePayeeInput>;
 
-function foldPayeeName(name: string) {
-	return name.trim().toLocaleLowerCase();
+/** The Payee in the Budget whose name folds to the same value, if any. */
+export function findPayeeNameCollision(
+	db: DbExecutor,
+	budgetId: string,
+	name: string,
+	exceptPayeeId?: string,
+): PayeeSummary | undefined {
+	const folded = foldPayeeName(name);
+	return db
+		.select(summary)
+		.from(payee)
+		.where(eq(payee.budgetId, budgetId))
+		.orderBy(payee.id)
+		.all()
+		.find(
+			(row) => row.id !== exceptPayeeId && foldPayeeName(row.name) === folded,
+		);
+}
+
+// The ledger resolves system Payees by exact name, and every reader joins the
+// name, so a rename is one UPDATE as long as names stay unique and unreserved.
+function assertRenameAllowed(
+	db: DbExecutor,
+	existing: PayeeSummary,
+	name: string,
+): void {
+	if (isSystemPayeeName(existing.name)) {
+		throw new ServiceError(422, "System payees can't be renamed");
+	}
+	if (isSystemPayeeName(name)) {
+		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
+	}
+	if (findPayeeNameCollision(db, existing.budgetId, name, existing.id)) {
+		throw new ServiceError(409, `A payee named "${name}" already exists`);
+	}
 }
 
 export class PayeeService {
@@ -146,6 +187,16 @@ export class PayeeService {
 		return term
 			? rows.filter(({ name }) => foldPayeeName(name).includes(term))
 			: rows;
+	}
+
+	listWithReferences(budgetId: string): PayeeListItem[] {
+		const rows = this.list(budgetId);
+		const counts = this.referenceCounts(budgetId);
+		return rows.map((row) => ({
+			...row,
+			isSystem: isSystemPayeeName(row.name),
+			references: counts.get(row.id) ?? emptyPayeeReferenceCounts(),
+		}));
 	}
 
 	referenceCounts(
@@ -165,7 +216,12 @@ export class PayeeService {
 		return row;
 	}
 
-	create(budgetId: string, draft: CreatePayeeInput): PayeeSummary {
+	create(
+		budgetId: string,
+		draft: CreatePayeeInput,
+		actorRole: BudgetRole,
+	): PayeeSummary {
+		requireWriteRole(actorRole);
 		const { name, autoCategoryId } = ledgerInput(payeeInput, draft);
 		return this.findOrCreateByName(budgetId, name, autoCategoryId);
 	}
@@ -178,14 +234,7 @@ export class PayeeService {
 		const input = ledgerInput(payeeInput, { name, autoCategoryId });
 		return this.db.transaction((tx) => {
 			requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
-			const foldedName = foldPayeeName(input.name);
-			const existing = tx
-				.select(summary)
-				.from(payee)
-				.where(eq(payee.budgetId, budgetId))
-				.orderBy(payee.id)
-				.all()
-				.find(({ name }) => foldPayeeName(name) === foldedName);
+			const existing = findPayeeNameCollision(tx, budgetId, input.name);
 			if (existing) return existing;
 			requireBudget(tx, budgetId);
 			return tx
@@ -200,22 +249,37 @@ export class PayeeService {
 		budgetId: string,
 		payeeId: string,
 		draft: UpdatePayeeInput,
+		actorRole: BudgetRole,
 	): PayeeSummary {
+		requireWriteRole(actorRole);
 		const input = ledgerInput(payeeInput.partial(), draft);
-		return this.db.transaction((tx) => {
-			requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
-			const row = tx
-				.update(payee)
-				.set({ ...input, updatedAt: new Date() })
-				.where(this.scope(budgetId, payeeId))
-				.returning(summary)
-				.get();
-			if (!row) throw new ServiceError(404, "Payee not found");
-			return row;
-		});
+		return this.db.transaction(
+			(tx) => {
+				const existing = tx
+					.select(summary)
+					.from(payee)
+					.where(this.scope(budgetId, payeeId))
+					.get();
+				if (!existing) throw new ServiceError(404, "Payee not found");
+				if (input.name !== undefined && input.name !== existing.name) {
+					assertRenameAllowed(tx, existing, input.name);
+				}
+				requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
+				const row = tx
+					.update(payee)
+					.set({ ...input, updatedAt: new Date() })
+					.where(this.scope(budgetId, payeeId))
+					.returning(summary)
+					.get();
+				if (!row) throw new ServiceError(404, "Payee not found");
+				return row;
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
-	delete(budgetId: string, payeeId: string): void {
+	delete(budgetId: string, payeeId: string, actorRole: BudgetRole): void {
+		requireWriteRole(actorRole);
 		if (
 			!this.db
 				.delete(payee)

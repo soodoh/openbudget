@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { PayeeSummary } from "@/lib/contracts/ledger";
+import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import type {
 	CreatePayeeInput,
@@ -22,6 +22,18 @@ export function usePayees(budgetId: string, search = "") {
 				term
 					? `${payeesUrl(budgetId)}?${new URLSearchParams({ search: term })}`
 					: payeesUrl(budgetId),
+			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+/** Every Payee with its reference counts, for Settings > Payees. */
+export function usePayeeCatalog(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.payeeCatalog(budgetId),
+		queryFn: () =>
+			ledgerRequest<PayeeListItem[]>(
+				`${payeesUrl(budgetId)}?${new URLSearchParams({ include: "references" })}`,
 			),
 		enabled: Boolean(budgetId),
 	});

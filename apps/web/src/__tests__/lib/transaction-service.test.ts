@@ -780,6 +780,26 @@ describe("TransactionService", () => {
 		);
 	});
 
+	it("filters by payee on the transaction or any of its split lines", () => {
+		const store = payees.findOrCreateByName("budget", "Store");
+		const direct = create({ payeeId: store.id });
+		const split = create({
+			payeeName: "Warehouse",
+			splits: [
+				{ payeeId: store.id, categoryId: "fuel", amount: -100 },
+				{ categoryId: "cat-budget", amount: -200 },
+			],
+		});
+		create({ payeeName: "Elsewhere" });
+
+		expect(
+			service
+				.list("budget", { payeeId: store.id })
+				.transactions.map(({ id }) => id)
+				.sort(),
+		).toEqual([direct.id, split.id].sort());
+	});
+
 	it("paginates by date, then timestamp, then id without duplicate or omitted tied rows", () => {
 		const a = create();
 		const b = create();

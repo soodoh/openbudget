@@ -327,7 +327,7 @@ vi.mock("@/lib/hooks/use-account-balance-snapshots", () => ({
 }));
 
 function renderRegister(
-	props: { budgetId: string; accountId?: string },
+	props: React.ComponentProps<typeof TransactionRegister>,
 	queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -1576,6 +1576,30 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			expect.any(Object),
 		);
 		expect("originalStatement" in updateMutate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("filters the register to a Payee and lets the filter be cleared", async () => {
+		const onClearPayeeFilter = vi.fn();
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			payeeId: "p-2",
+			onClearPayeeFilter,
+		});
+		await renderResult;
+
+		await expect
+			.poll(() =>
+				ledgerRequestMock.mock.calls.some(
+					([url]) => typeof url === "string" && url.includes("payeeId=p-2"),
+				),
+			)
+			.toBe(true);
+		await expect
+			.element(page.getByTestId("payee-filter-chip"))
+			.toMatchTextContent("Payee: Coffee Shop");
+
+		await page.getByRole("button", { name: "Clear Payee filter" }).click();
+		expect(onClearPayeeFilter).toHaveBeenCalledTimes(1);
 	});
 
 	it("reopens a split transfer with its line details and remembers the editor's collapsed state", async () => {

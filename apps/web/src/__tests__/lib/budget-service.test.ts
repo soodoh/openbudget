@@ -2623,7 +2623,11 @@ describe("BudgetService", () => {
 				{ name: "Taxes" },
 			);
 			const payees = new PayeeService(db);
-			const payee = payees.create(original.id, { name: "Tax Service" });
+			const payee = payees.create(
+				original.id,
+				{ name: "Tax Service" },
+				"owner",
+			);
 			const tags = new TagService(db);
 			const tag = tags.create(original.id, { name: "Payroll" });
 			const schedules = new ScheduledTransactionService(db);

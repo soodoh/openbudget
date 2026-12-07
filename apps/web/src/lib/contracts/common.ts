@@ -233,6 +233,28 @@ export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }
 
+/** Case-insensitive identity of a Payee name, used for lookup and collisions. */
+export function foldPayeeName(name: string): string {
+	return name.trim().toLocaleLowerCase();
+}
+
+/**
+ * Payees the ledger resolves by exact name when posting opening balances and
+ * reconciliation adjustments, so they cannot be renamed.
+ */
+export const SYSTEM_PAYEE_NAMES = {
+	startingBalance: "Starting Balance",
+	reconciliationAdjustment: "Reconciliation Balance Adjustment",
+} as const;
+
+const SYSTEM_PAYEE_FOLDED_NAMES: ReadonlySet<string> = new Set(
+	Object.values(SYSTEM_PAYEE_NAMES).map(foldPayeeName),
+);
+
+export function isSystemPayeeName(name: string): boolean {
+	return SYSTEM_PAYEE_FOLDED_NAMES.has(foldPayeeName(name));
+}
+
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {

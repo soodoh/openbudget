@@ -212,10 +212,11 @@ describe("ScheduledTransactionService", () => {
 		const tags = new TagService(db);
 		const top = tags.create("budget", { name: "Monthly" });
 		const line = tags.create("budget", { name: "Tax" });
-		const payee = new PayeeService(db).create("budget", {
-			name: "Tax agency",
-			autoCategoryId: "rent",
-		});
+		const payee = new PayeeService(db).create(
+			"budget",
+			{ name: "Tax agency", autoCategoryId: "rent" },
+			"editor",
+		);
 		const transfer = service.create("budget", {
 			...base,
 			frequency: "once",

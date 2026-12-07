@@ -17,6 +17,7 @@ import {
 	isValidDay,
 	isValidMinor,
 	type Minor,
+	SYSTEM_PAYEE_NAMES,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -247,8 +248,8 @@ function postAccountBalance(
 ) {
 	const reconciled = entry.entryKind === "adjustment";
 	const name = reconciled
-		? "Reconciliation Balance Adjustment"
-		: "Starting Balance";
+		? SYSTEM_PAYEE_NAMES.reconciliationAdjustment
+		: SYSTEM_PAYEE_NAMES.startingBalance;
 	const { id: payeeId } = new PayeeService(db).findOrCreateByName(
 		budgetId,
 		name,
