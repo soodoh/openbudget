@@ -17,6 +17,7 @@ import {
 	PayeeMergeService,
 } from "@/lib/services/payee-merge";
 import { PayeeService } from "@/lib/services/payee-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 describe("PayeeMergeService.merge", () => {
@@ -338,7 +339,7 @@ describe("PayeeMergeService.merge", () => {
 		expect(service.list("other").map(({ id }) => id)).toEqual(["p-foreign"]);
 	});
 
-	it("relearns an auto-learning survivor's category from its merged history", () => {
+	it("keeps the survivor's own auto category until its next qualifying save", () => {
 		const survivor = addPayee("p-survivor", "Starbucks Coffee");
 		addPayee("p-raw", "STARBUCKS #1234");
 		addTransaction("tx-1", "p-raw", {
@@ -356,6 +357,16 @@ describe("PayeeMergeService.merge", () => {
 				{ survivorId: survivor.id, sourceIds: ["p-raw"] },
 				"editor",
 			),
-		).toEqual({ ...survivor, autoCategoryId: "coffee-budget" });
+		).toEqual(survivor);
+		new TransactionService(db).create("budget", {
+			accountId: "acct-budget",
+			date: "2026-01-03",
+			amount: -500,
+			payeeId: survivor.id,
+			categoryId: "coffee-budget",
+		});
+		expect(service.getById("budget", survivor.id).autoCategoryId).toBe(
+			"coffee-budget",
+		);
 	});
 });

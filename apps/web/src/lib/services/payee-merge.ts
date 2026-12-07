@@ -42,8 +42,8 @@ export class PayeeMergeService {
 
 	/**
 	 * Repoints every reference kind from the sources to the survivor, then
-	 * deletes the sources, in one transaction. The survivor keeps its own name
-	 * and settings; an `auto_learn` survivor relearns from its merged history.
+	 * deletes the sources, in one transaction. The survivor keeps its own name,
+	 * Hide and auto-categorization settings; its next qualifying save relearns.
 	 */
 	merge(
 		budgetId: string,
@@ -96,8 +96,6 @@ export class PayeeMergeService {
 					)
 					.run();
 
-				const payees = new PayeeService(tx);
-				payees.relearnCategory(budgetId, survivorId);
 				hooks.onMerged?.({
 					tx,
 					budgetId,
@@ -105,7 +103,7 @@ export class PayeeMergeService {
 					sourceIds,
 					sourceNames,
 				});
-				return payees.getById(budgetId, survivorId);
+				return new PayeeService(tx).getById(budgetId, survivorId);
 			},
 			{ behavior: "immediate" },
 		);
