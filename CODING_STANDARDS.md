@@ -13,6 +13,7 @@ Review-time architectural and design standards for OpenBudget (`apps/web`). Mech
 - Share cross-service guards (such as `requireBudget` and `requireWriteRole` in `payee-service.ts`, and `requireZeroBasedMode` in `budget-mode-guard.ts`) instead of repeating budget lookup, role, and mode checks across services.
 - Keep canonical domain enums, validation helpers, and display labels in `apps/web/src/lib/contracts/common.ts` and consume them across services and UI components instead of hardcoding mode/kind ternaries.
 - Extract a shared UI component when two or more views render the same domain control (such as `BudgetModeSelector`).
+- When a feature has a preview or dry-run path and an apply path (such as Transaction Rule previews, X-Ray, and retroactive apply), derive both outcomes from one function so the preview never shows a change that apply won't write.
 
 ## Domain Vocabulary & Intentional Extension Seams
 

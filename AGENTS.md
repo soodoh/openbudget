@@ -16,6 +16,10 @@ Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily).
 
 Before proposing test seams for Register mutations, read the [behavior coverage guide](apps/web/TESTING.md#behavior-coverage).
 
+### Subagent implementation
+
+Running `/implement-spec`, or working as a subagent that a skill tells to confirm something with the user: read `docs/agents/spec-implementation.md` first.
+
 ### Handoff
 
 For committed work, say whether it is local-only, pushed to a branch, or in a PR (link it). Report verification for the final commit: full suite, targeted checks, or CI pending/not run.
