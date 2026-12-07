@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import { asc, eq, inArray } from "drizzle-orm";
+import {
+	transaction,
+	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
+} from "@/db/schema";
+import type {
+	RuleApplyBatchSnapshot,
+	RuleApplyRowState,
+	RuleApplySplitState,
+} from "@/lib/contracts/transaction-rules";
+import type { DbExecutor } from "@/lib/services/payee-service";
+
+/** Keeps `inArray` lists well under SQLite's bound-parameter limit. */
+const ID_CHUNK = 500;
+
+function chunks<T>(values: readonly T[]): T[][] {
+	const out: T[][] = [];
+	for (let i = 0; i < values.length; i += ID_CHUNK) {
+		out.push(values.slice(i, i + ID_CHUNK));
+	}
+	return out;
+}
+
+function groupTags(pairs: { ownerId: string; tagId: string }[]) {
+	const byOwner = new Map<string, string[]>();
+	for (const { ownerId, tagId } of pairs) {
+		const list = byOwner.get(ownerId) ?? [];
+		list.push(tagId);
+		byOwner.set(ownerId, list);
+	}
+	for (const list of byOwner.values()) list.sort();
+	return byOwner;
+}
+
+/**
+ * Reads what Undo restores about each row: the row's own fields, its Tags,
+ * and its split lines with their Tags. Missing ids are left out.
+ */
+export function captureRuleApplyRows(
+	db: DbExecutor,
+	transactionIds: readonly string[],
+): Map<string, RuleApplyRowState> {
+	const states = new Map<string, RuleApplyRowState>();
+	for (const ids of chunks([...new Set(transactionIds)])) {
+		const tagsByRow = groupTags(
+			db
+				.select({
+					ownerId: transactionTag.transactionId,
+					tagId: transactionTag.tagId,
+				})
+				.from(transactionTag)
+				.where(inArray(transactionTag.transactionId, ids))
+				.all(),
+		);
+		const splitRows = db
+			.select()
+			.from(transactionSplit)
+			.where(inArray(transactionSplit.transactionId, ids))
+			.orderBy(asc(transactionSplit.id))
+			.all();
+		const tagsBySplit = groupTags(
+			chunks(splitRows.map((line) => line.id)).flatMap((splitIds) =>
+				db
+					.select({
+						ownerId: transactionSplitTag.splitId,
+						tagId: transactionSplitTag.tagId,
+					})
+					.from(transactionSplitTag)
+					.where(inArray(transactionSplitTag.splitId, splitIds))
+					.all(),
+			),
+		);
+		const splitsByRow = new Map<string, RuleApplySplitState[]>();
+		for (const line of splitRows) {
+			const list = splitsByRow.get(line.transactionId) ?? [];
+			list.push({
+				id: line.id,
+				categoryId: line.categoryId,
+				payeeId: line.payeeId,
+				transferTransactionId: line.transferTransactionId,
+				amount: line.amount,
+				memo: line.memo,
+				tagIds: tagsBySplit.get(line.id) ?? [],
+			});
+			splitsByRow.set(line.transactionId, list);
+		}
+		for (const row of db
+			.select()
+			.from(transaction)
+			.where(inArray(transaction.id, ids))
+			.all()) {
+			states.set(row.id, {
+				id: row.id,
+				accountId: row.accountId,
+				date: row.date,
+				amount: row.amount,
+				payeeId: row.payeeId,
+				categoryId: row.categoryId,
+				memo: row.memo,
+				cleared: row.cleared,
+				reconciled: row.reconciled,
+				transferTransactionId: row.transferTransactionId,
+				reviewStatus: row.reviewStatus,
+				reviewerId: row.reviewerId,
+				reviewNote: row.reviewNote,
+				isHidden: row.isHidden,
+				tagIds: tagsByRow.get(row.id) ?? [],
+				splits: splitsByRow.get(row.id) ?? [],
+			});
+		}
+	}
+	return states;
+}
+
+/** A short fingerprint of `value`'s JSON, for detecting changed rows. */
+export function fingerprint(value: unknown): string {
+	return createHash("sha256").update(JSON.stringify(value)).digest("base64url");
+}
+
+/**
+ * Records a retroactive apply as it writes, for Undo. Call `touch` before the
+ * batch first changes a row (including a linked transfer counterpart) and
+ * `created` after it inserts one; `finish` fingerprints the post-apply state.
+ */
+export class RuleApplyRecorder {
+	private readonly before = new Map<string, RuleApplyRowState>();
+	private readonly created = new Set<string>();
+
+	constructor(private readonly db: DbExecutor) {}
+
+	touch(transactionId: string): void {
+		if (this.before.has(transactionId) || this.created.has(transactionId)) {
+			return;
+		}
+		const state = captureRuleApplyRows(this.db, [transactionId]).get(
+			transactionId,
+		);
+		if (state) this.before.set(transactionId, state);
+	}
+
+	recordCreated(transactionId: string): void {
+		this.created.add(transactionId);
+	}
+
+	get touchedCount(): number {
+		return this.before.size;
+	}
+
+	finish(): RuleApplyBatchSnapshot {
+		const after = captureRuleApplyRows(this.db, [
+			...this.before.keys(),
+			...this.created,
+		]);
+		const versionOf = (id: string) => fingerprint(after.get(id) ?? null);
+		return {
+			rows: [...this.before.values()].map((before) => ({
+				before,
+				afterVersion: versionOf(before.id),
+			})),
+			createdTransactions: [...this.created].map((id) => ({
+				id,
+				afterVersion: versionOf(id),
+			})),
+		};
+	}
+}
+
+/** Ids whose current state no longer matches the batch's post-apply state. */
+export function changedSinceApply(
+	db: DbExecutor,
+	snapshot: RuleApplyBatchSnapshot,
+): string[] {
+	const entries = [
+		...snapshot.rows.map(({ before, afterVersion }) => ({
+			id: before.id,
+			afterVersion,
+		})),
+		...snapshot.createdTransactions,
+	];
+	const current = captureRuleApplyRows(
+		db,
+		entries.map(({ id }) => id),
+	);
+	return entries
+		.filter(
+			({ id, afterVersion }) =>
+				fingerprint(current.get(id) ?? null) !== afterVersion,
+		)
+		.map(({ id }) => id);
+}
+
+/** Puts every row back as the batch found it and deletes rows it inserted. */
+export function restoreRuleApplyBatch(
+	db: DbExecutor,
+	snapshot: RuleApplyBatchSnapshot,
+): void {
+	const now = new Date();
+	for (const { before } of snapshot.rows) {
+		const { id, tagIds, splits, ...fields } = before;
+		db.update(transaction)
+			.set({ ...fields, updatedAt: now })
+			.where(eq(transaction.id, id))
+			.run();
+		db.delete(transactionTag).where(eq(transactionTag.transactionId, id)).run();
+		if (tagIds.length > 0) {
+			db.insert(transactionTag)
+				.values(tagIds.map((tagId) => ({ transactionId: id, tagId })))
+				.run();
+		}
+		db.delete(transactionSplit)
+			.where(eq(transactionSplit.transactionId, id))
+			.run();
+		for (const { tagIds: lineTagIds, ...line } of splits) {
+			db.insert(transactionSplit)
+				.values({ ...line, transactionId: id })
+				.run();
+			if (lineTagIds.length > 0) {
+				db.insert(transactionSplitTag)
+					.values(lineTagIds.map((tagId) => ({ splitId: line.id, tagId })))
+					.run();
+			}
+		}
+	}
+	const createdIds = snapshot.createdTransactions.map(({ id }) => id);
+	for (const ids of chunks(createdIds)) {
+		db.delete(transaction).where(inArray(transaction.id, ids)).run();
+	}
+}

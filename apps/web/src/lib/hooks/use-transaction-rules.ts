@@ -4,12 +4,19 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "@/lib/contracts/query-keys";
 import type {
+	ApplyTransactionRulesInput,
 	CreateTransactionRuleInput,
 	PreviewTransactionRuleInput,
+	TransactionRuleApplyPreview,
+	TransactionRuleApplyResult,
 	TransactionRuleDto,
 	TransactionRulePreview,
+	TransactionRuleUndoResult,
 	UpdateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { ledgerRequest } from "./use-accounts";
@@ -139,5 +146,59 @@ export function useReorderTransactionRules(budgetId: string) {
 							.map((rule) => ({ ...rule, priority })),
 					),
 			),
+	);
+}
+
+/**
+ * Counts for the retroactive apply dialog of one rule, or every rule when
+ * `ruleId` is null. Pass `undefined` while the dialog is closed; each opening
+ * fetches fresh counts.
+ */
+export function useTransactionRuleApplyPreview(
+	budgetId: string,
+	ruleId: string | null | undefined,
+) {
+	return useQuery({
+		queryKey: queryKeys.transactionRuleApplyPreview(budgetId, ruleId ?? null),
+		queryFn: () =>
+			ledgerRequest<TransactionRuleApplyPreview>(
+				`${rulesUrl(budgetId)}/apply-preview`,
+				"POST",
+				{ ruleId },
+			),
+		enabled: Boolean(budgetId) && ruleId !== undefined,
+		gcTime: 0,
+	});
+}
+
+/** Retroactive apply and its Undo rewrite ledger rows, so both refresh them. */
+function useLedgerRuleMutation<T, Input>(
+	budgetId: string,
+	mutationFn: (input: Input) => Promise<T>,
+) {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn,
+		onSettled: () => invalidateBudgetFinancialQueries(client, budgetId),
+	});
+}
+
+export function useApplyTransactionRules(budgetId: string) {
+	return useLedgerRuleMutation(budgetId, (input: ApplyTransactionRulesInput) =>
+		ledgerRequest<TransactionRuleApplyResult>(
+			`${rulesUrl(budgetId)}/apply`,
+			"POST",
+			input,
+		),
+	);
+}
+
+export function useUndoTransactionRuleApply(budgetId: string) {
+	return useLedgerRuleMutation(budgetId, (batchId: string) =>
+		ledgerRequest<TransactionRuleUndoResult>(
+			`${rulesUrl(budgetId)}/undo`,
+			"POST",
+			{ batchId },
+		),
 	);
 }

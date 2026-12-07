@@ -1,6 +1,12 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { AlertTriangle, GripVertical, OctagonX, Trash2 } from "lucide-react";
+import {
+	AlertTriangle,
+	GripVertical,
+	OctagonX,
+	Play,
+	Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
@@ -23,6 +29,7 @@ export function RulesTableRow({
 	onToggleStop,
 	onDelete,
 	onOpen,
+	onApply,
 }: {
 	rule: TransactionRuleDto;
 	/** 1-based cascade position. */
@@ -36,6 +43,8 @@ export function RulesTableRow({
 	onDelete: () => void;
 	/** Opens the rule in the editor (read-only for Viewers). */
 	onOpen: () => void;
+	/** Opens the retroactive apply dialog for this rule alone. */
+	onApply: () => void;
 }) {
 	const {
 		attributes,
@@ -183,6 +192,19 @@ export function RulesTableRow({
 				)}
 			</td>
 			<td className="px-3 py-2.5 text-right align-middle">
+				{!readOnly && (
+					<Button
+						type="button"
+						size="icon-sm"
+						variant="ghost"
+						aria-label={`Apply ${rule.name}`}
+						title="Apply…"
+						className="text-muted-foreground hover:text-foreground"
+						onClick={onApply}
+					>
+						<Play aria-hidden="true" className="size-3.5" />
+					</Button>
+				)}
 				{!readOnly && (
 					<Button
 						type="button"

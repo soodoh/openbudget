@@ -70,7 +70,7 @@ export interface RuleEditorSheetProps {
 	renderFooterActions?: (context: RuleEditorContext) => ReactNode;
 }
 
-function useDebounced<T>(value: T, delay: number): T {
+export function useDebounced<T>(value: T, delay: number): T {
 	const [debounced, setDebounced] = useState(value);
 	useEffect(() => {
 		const timer = setTimeout(() => setDebounced(value), delay);

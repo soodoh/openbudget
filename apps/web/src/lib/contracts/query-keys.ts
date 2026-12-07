@@ -54,6 +54,9 @@ export const queryKeys = {
 		[...transactionRules(budgetId), "preview"] as const,
 	transactionRulePreview: (budgetId: string, input: unknown) =>
 		[...transactionRules(budgetId), "preview", input] as const,
+	/** Counts for a retroactive apply of one rule, or all rules (`null`). */
+	transactionRuleApplyPreview: (budgetId: string, ruleId: string | null) =>
+		[...transactionRules(budgetId), "apply-preview", ruleId] as const,
 };
 
 export async function invalidateBudgetFinancialQueries(

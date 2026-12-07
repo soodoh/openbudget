@@ -13,9 +13,13 @@ import type { RuleEditorTarget } from "@/components/rules/rule-editor-draft";
 import { RulesSettings } from "@/components/rules/rules-settings";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type {
+	ApplyTransactionRulesInput,
 	PreviewTransactionRuleInput,
+	TransactionRuleApplyPreview,
+	TransactionRuleApplyResult,
 	TransactionRuleDto,
 	TransactionRulePreview,
+	TransactionRuleUndoResult,
 } from "@/lib/contracts/transaction-rules";
 
 /**
@@ -83,15 +87,32 @@ const catalog = {
 /**
  * A fake rules API that saves creates, toggles, reorders, and deletes into its
  * own list, answers Matches counts from `matches`, and answers the editor's
- * preview from `preview`.
+ * preview from `preview`. Retroactive apply answers come from `applyPreview`,
+ * `apply`, and `undo`; return a `Response` to answer with an error.
  */
 export function stubRulesApi(
 	initial: TransactionRuleDto[],
 	matches: Record<string, number> = {},
 	{
 		preview = () => ({ total: 0, rows: [] }),
+		applyPreview = ({ ruleId }) => ({
+			ruleId: ruleId ?? null,
+			willUpdate: 0,
+			reconciledMatched: 0,
+			alreadySplitGuarded: 0,
+			previewVersion: "v1",
+		}),
+		apply = () => ({ batchId: null, updatedCount: 0, expiresAt: null }),
+		undo = () => ({ restoredCount: 0 }),
 	}: {
 		preview?: (body: PreviewTransactionRuleInput) => TransactionRulePreview;
+		applyPreview?: (body: {
+			ruleId: string | null;
+		}) => TransactionRuleApplyPreview;
+		apply?: (
+			body: ApplyTransactionRulesInput,
+		) => TransactionRuleApplyResult | Response;
+		undo?: (body: { batchId: string }) => TransactionRuleUndoResult | Response;
 	} = {},
 ) {
 	let rules = initial;
@@ -124,6 +145,17 @@ export function stubRulesApi(
 
 			if (method === "POST" && url === `${rulesUrl}/preview`) {
 				return Response.json(preview(body));
+			}
+			if (method === "POST" && url === `${rulesUrl}/apply-preview`) {
+				return Response.json(applyPreview(body));
+			}
+			if (method === "POST" && url === `${rulesUrl}/apply`) {
+				const result = apply(body);
+				return result instanceof Response ? result : Response.json(result);
+			}
+			if (method === "POST" && url === `${rulesUrl}/undo`) {
+				const result = undo(body);
+				return result instanceof Response ? result : Response.json(result);
 			}
 			if (method === "POST" && url === rulesUrl) {
 				created += 1;
