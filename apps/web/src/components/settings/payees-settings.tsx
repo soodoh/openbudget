@@ -9,6 +9,8 @@ import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { usePayeeCatalog } from "@/lib/hooks/use-payees";
 import { cn } from "@/lib/utils";
 import { PayeeInspector } from "./payee-inspector";
+import { MergePayeesButton } from "./payee-merge-dialog";
+import { PayeeSelectionToolbar } from "./payee-selection-toolbar";
 import { formatPayeeUses, PayeeRegisterLink } from "./payee-uses";
 
 /** Settings > Payees: the searchable Payee list beside the selected Payee's Inspector. */
@@ -24,6 +26,10 @@ export function PayeesSettings({
 	const [search, setSearch] = useState("");
 	const [hiddenOnly, setHiddenOnly] = useState(false);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
+	// Payees checked for bulk actions; distinct from the Inspector's selection.
+	const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 
 	const payees = catalog.data ?? [];
 	const term = foldPayeeName(search);
@@ -32,6 +38,15 @@ export function PayeesSettings({
 			(!hiddenOnly || isHidden) && foldPayeeName(name).includes(term),
 	);
 	const selected = payees.find(({ id }) => id === selectedId);
+	const checked = payees.filter(({ id }) => checkedIds.has(id));
+	function setChecked(payeeId: string, isChecked: boolean) {
+		setCheckedIds((current) => {
+			const next = new Set(current);
+			if (isChecked) next.add(payeeId);
+			else next.delete(payeeId);
+			return next;
+		});
+	}
 
 	return (
 		<div className="mx-auto max-w-5xl space-y-5">
@@ -48,7 +63,7 @@ export function PayeesSettings({
 				<p className="text-sm text-muted-foreground">
 					{readOnly
 						? "Review the payees used in this budget. Viewers have read-only access to payees."
-						: "Review and rename the payees used in this budget."}
+						: "Review, rename and merge the payees used in this budget."}
 				</p>
 			</div>
 
@@ -79,6 +94,21 @@ export function PayeesSettings({
 							Hidden
 						</Button>
 					</div>
+					{!readOnly && payees.length > 0 && (
+						<PayeeSelectionToolbar
+							selectedCount={checked.length}
+							onClear={() => setCheckedIds(new Set())}
+						>
+							<MergePayeesButton
+								budgetId={budgetId}
+								payees={checked}
+								onMerged={(survivor) => {
+									setCheckedIds(new Set());
+									setSelectedId(survivor.id);
+								}}
+							/>
+						</PayeeSelectionToolbar>
+					)}
 					{catalog.isPending ? (
 						<p role="status" className="text-sm text-muted-foreground">
 							Loading payees…
@@ -107,6 +137,10 @@ export function PayeesSettings({
 									payee={payee}
 									selected={payee.id === selectedId}
 									onSelect={() => setSelectedId(payee.id)}
+									checked={readOnly ? undefined : checkedIds.has(payee.id)}
+									onCheckedChange={(isChecked) =>
+										setChecked(payee.id, isChecked)
+									}
 								/>
 							))}
 						</ul>
@@ -114,7 +148,11 @@ export function PayeesSettings({
 				</div>
 
 				{selected ? (
-					<PayeeInspector payee={selected} readOnly={readOnly} />
+					<PayeeInspector
+						payee={selected}
+						readOnly={readOnly}
+						onMerged={(survivor) => setSelectedId(survivor.id)}
+					/>
 				) : (
 					<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
 						Select a payee to see its details.
@@ -129,10 +167,15 @@ function PayeeRow({
 	payee,
 	selected,
 	onSelect,
+	checked,
+	onCheckedChange,
 }: {
 	payee: PayeeListItem;
 	selected: boolean;
 	onSelect: () => void;
+	/** The bulk-selection checkbox's state; omit to hide it (Viewers). */
+	checked?: boolean;
+	onCheckedChange: (checked: boolean) => void;
 }) {
 	const uses = formatPayeeUses(payee.references.total);
 	return (
@@ -142,6 +185,15 @@ function PayeeRow({
 				selected && "bg-muted/60",
 			)}
 		>
+			{checked !== undefined && (
+				<input
+					type="checkbox"
+					aria-label={`Select ${payee.name}`}
+					checked={checked}
+					onChange={(event) => onCheckedChange(event.target.checked)}
+					className="size-4 shrink-0"
+				/>
+			)}
 			<button
 				type="button"
 				aria-pressed={selected}

@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup } from "@/lib/contracts/budget";
 import {
+	autofillCategoryId,
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
 	crossBoundaryTransferRequiresCategory,
@@ -1036,9 +1037,8 @@ function ScheduledFormDialog({
 										setPayeeId(nextPayeeId);
 										if (nextPayeeId && !categoryId) {
 											const found = payees.find((p) => p.id === nextPayeeId);
-											if (found?.autoCategoryId) {
-												setCategoryId(found.autoCategoryId);
-											}
+											const autofill = found && autofillCategoryId(found);
+											if (autofill) setCategoryId(autofill);
 										}
 									}}
 								>

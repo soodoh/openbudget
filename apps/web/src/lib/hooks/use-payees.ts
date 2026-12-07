@@ -1,11 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
+import {
+	type MergePayeesInput,
+	PAYEE_NAME_COLLISION,
+	type PayeeListItem,
+	type PayeeNameCollisionBody,
+	type PayeeSummary,
+} from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import type {
 	CreatePayeeInput,
 	UpdatePayeeInput,
 } from "@/lib/services/payee-service";
-import { ledgerRequest, useLedgerMutation } from "./use-accounts";
+import {
+	LedgerRequestError,
+	ledgerRequest,
+	useLedgerMutation,
+} from "./use-accounts";
 
 const payeesUrl = (budgetId: string) =>
 	`/api/budgets/${encodeURIComponent(budgetId)}/payees`;
@@ -57,4 +67,23 @@ export function useDeletePayee(budgetId: string) {
 	return useLedgerMutation(budgetId, (payeeId: string) =>
 		ledgerRequest<{ ok: true }>(payeeUrl(budgetId, payeeId), "DELETE"),
 	);
+}
+
+/** Merge Payees: the survivor keeps its name and settings; sources are deleted. */
+export function useMergePayees(budgetId: string) {
+	return useLedgerMutation(budgetId, (input: MergePayeesInput) =>
+		ledgerRequest<PayeeSummary>(`${payeesUrl(budgetId)}/merge`, "POST", input),
+	);
+}
+
+/** The Payee a rename collided with, when `error` is a rename collision. */
+export function payeeNameCollision(
+	error: unknown,
+): PayeeNameCollisionBody["existingPayee"] | null {
+	if (!(error instanceof LedgerRequestError) || error.status !== 409)
+		return null;
+	const body = error.body as Partial<PayeeNameCollisionBody> | null;
+	return body?.code === PAYEE_NAME_COLLISION && body.existingPayee
+		? body.existingPayee
+		: null;
 }

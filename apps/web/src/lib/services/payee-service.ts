@@ -23,12 +23,15 @@ import {
 	type BudgetRole,
 	foldPayeeName,
 	isSystemPayeeName,
+	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
-import type {
-	PayeeListItem,
-	PayeeReferenceCounts,
-	PayeeSummary,
-	UpdateTransactionInput,
+import {
+	PAYEE_NAME_COLLISION,
+	type PayeeListItem,
+	type PayeeNameCollisionBody,
+	type PayeeReferenceCounts,
+	type PayeeSummary,
+	type UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import {
@@ -42,9 +45,11 @@ export type DbExecutor =
 	| Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
 
 export class ServiceError extends Error {
+	/** `details` are extra JSON fields for the error body, beside `error`. */
 	constructor(
 		readonly status: 400 | 403 | 404 | 409 | 413 | 422,
 		message: string,
+		readonly details?: Record<string, unknown>,
 	) {
 		super(message);
 		this.name = "ServiceError";
@@ -126,7 +131,10 @@ export async function ledgerResponse(
 	} catch (error) {
 		if (error instanceof Response) return error;
 		if (error instanceof ServiceError)
-			return Response.json({ error: error.message }, { status: error.status });
+			return Response.json(
+				{ ...error.details, error: error.message },
+				{ status: error.status },
+			);
 		throw error;
 	}
 }
@@ -150,10 +158,13 @@ const summary = {
 const payeeInput = z.object({
 	name: z.string().trim().min(1),
 	autoCategoryId: z.string().min(1).nullable().optional(),
+});
+const payeeUpdateInput = payeeInput.partial().extend({
+	autoCategoryMode: z.enum(PAYEE_AUTO_CATEGORY_MODES).optional(),
 	isHidden: z.boolean().optional(),
 });
 export type CreatePayeeInput = z.input<typeof payeeInput>;
-export type UpdatePayeeInput = Partial<CreatePayeeInput>;
+export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;
 
 /** The Payee in the Budget whose name folds to the same value, if any. */
 export function findPayeeNameCollision(
@@ -187,8 +198,22 @@ function assertRenameAllowed(
 	if (isSystemPayeeName(name)) {
 		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
 	}
-	if (findPayeeNameCollision(db, existing.budgetId, name, existing.id)) {
-		throw new ServiceError(409, `A payee named "${name}" already exists`);
+	const collision = findPayeeNameCollision(
+		db,
+		existing.budgetId,
+		name,
+		existing.id,
+	);
+	if (collision) {
+		const details: Omit<PayeeNameCollisionBody, "error"> = {
+			code: PAYEE_NAME_COLLISION,
+			existingPayee: { id: collision.id, name: collision.name },
+		};
+		throw new ServiceError(
+			409,
+			`A payee named "${name}" already exists`,
+			details,
+		);
 	}
 }
 
@@ -271,7 +296,7 @@ export class PayeeService {
 		actorRole: BudgetRole,
 	): PayeeSummary {
 		requireWriteRole(actorRole);
-		const input = ledgerInput(payeeInput.partial(), draft);
+		const input = ledgerInput(payeeUpdateInput, draft);
 		return this.db.transaction(
 			(tx) => {
 				const existing = tx
@@ -284,6 +309,16 @@ export class PayeeService {
 					assertRenameAllowed(tx, existing, input.name);
 				}
 				requireCategories(tx, budgetId, [input.autoCategoryId ?? null]);
+				// Judge the Payee as it will be, so clearing the category of an
+				// Always Payee is refused as firmly as asking for Always without one.
+				if (
+					(input.autoCategoryMode ?? existing.autoCategoryMode) === "always" &&
+					(input.autoCategoryId === undefined
+						? existing.autoCategoryId
+						: input.autoCategoryId) === null
+				) {
+					throw new ServiceError(422, "Choose a category to always use");
+				}
 				const row = tx
 					.update(payee)
 					.set({ ...input, updatedAt: new Date() })

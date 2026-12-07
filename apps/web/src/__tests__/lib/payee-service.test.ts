@@ -444,6 +444,111 @@ describe("PayeeService", () => {
 		});
 	});
 
+	describe("auto-categorization mode", () => {
+		it("fixes the category with Always and keeps it when switching Off or back to Auto-learn", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+
+			expect(
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "always", autoCategoryId: "cat-budget" },
+					"editor",
+				),
+			).toMatchObject({
+				autoCategoryMode: "always",
+				autoCategoryId: "cat-budget",
+			});
+			expect(
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "off" },
+					"owner",
+				),
+			).toMatchObject({
+				autoCategoryMode: "off",
+				autoCategoryId: "cat-budget",
+			});
+			expect(
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "auto_learn" },
+					"editor",
+				),
+			).toMatchObject({
+				autoCategoryMode: "auto_learn",
+				autoCategoryId: "cat-budget",
+			});
+		});
+
+		it("rejects Always without a category, judged on the payee after the change", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+
+			expect(() =>
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "always" },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			service.update(
+				"budget",
+				store.id,
+				{ autoCategoryMode: "always", autoCategoryId: "cat-budget" },
+				"editor",
+			);
+			expect(() =>
+				service.update("budget", store.id, { autoCategoryId: null }, "editor"),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(() =>
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "always", autoCategoryId: null },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(service.getById("budget", store.id)).toMatchObject({
+				autoCategoryMode: "always",
+				autoCategoryId: "cat-budget",
+			});
+		});
+
+		it("rejects an unknown mode, another budget's category, and viewers", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+
+			expect(() =>
+				service.update(
+					"budget",
+					store.id,
+					// @ts-expect-error -- exercising runtime validation
+					{ autoCategoryMode: "sometimes" },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 400 }));
+			expect(() =>
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "always", autoCategoryId: "cat-other" },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 404 }));
+			expect(() =>
+				service.update(
+					"budget",
+					store.id,
+					{ autoCategoryMode: "off" },
+					"viewer",
+				),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(service.getById("budget", store.id)).toEqual(store);
+		});
+	});
+
 	describe("roles", () => {
 		it("forbids viewers from creating, renaming or deleting payees", () => {
 			const store = service.findOrCreateByName("budget", "Store");

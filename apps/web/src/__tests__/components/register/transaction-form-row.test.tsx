@@ -40,6 +40,14 @@ const mockPayees: PayeeSummary[] = [
 		autoCategoryMode: "auto_learn",
 		isHidden: true,
 	},
+	{
+		id: "payee-costco",
+		budgetId: "budget-1",
+		name: "Costco",
+		autoCategoryId: "cat-groceries",
+		autoCategoryMode: "off",
+		isHidden: false,
+	},
 ];
 
 const mockTags: TagSummary[] = [
@@ -222,6 +230,38 @@ describe("TransactionFormRow transfers and payee auto-categorization", () => {
 				categoryId: "cat-groceries",
 				amount: -3550,
 			}),
+			expect.any(Object),
+		);
+	});
+
+	it("leaves the category blank for a payee whose auto-categorization is Off", async () => {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={accounts}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+
+		const payeeInput = page.getByLabelText("Payee");
+		await payeeInput.click();
+		await payeeInput.fill("Costco");
+		const option = page.getByRole("option", { name: /Costco/ });
+		await expect.element(option).not.toMatchTextContent("Groceries");
+		await option.click();
+
+		await expect
+			.element(page.getByLabelText("Category"))
+			.not.toMatchTextContent("Groceries");
+		await page.getByLabelText("Outflow (USD)").fill("40");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ payeeId: "payee-costco", categoryId: null }),
 			expect.any(Object),
 		);
 	});

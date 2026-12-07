@@ -9,7 +9,12 @@ import {
 	payee,
 	transaction,
 } from "@/db/schema";
-import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
+import {
+	autofillCategoryId,
+	type Day,
+	isValidDay,
+	type Minor,
+} from "@/lib/contracts/common";
 import type {
 	ImportColumnMap,
 	ImportCommitInput,
@@ -1105,7 +1110,7 @@ export class ImportService {
 					if (!payeeByLowerName.has(key)) {
 						payeeByLowerName.set(key, {
 							id: p.id,
-							autoCategoryId: p.autoCategoryId,
+							autoCategoryId: autofillCategoryId(p),
 						});
 					}
 				}

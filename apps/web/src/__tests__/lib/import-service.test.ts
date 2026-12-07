@@ -680,6 +680,40 @@ Line 2 &amp;#39;literal&amp;#39;</MEMO>
 			expect(bakeryTxs[1].reviewStatus).toBe("needs_review");
 		});
 
+		it.each([
+			["always", true],
+			["auto_learn", true],
+			["off", false],
+		] as const)(
+			"imports a row for a Costco in %s mode with its category applied: %s",
+			(mode, categorized) => {
+				db.insert(schema.payee)
+					.values({
+						id: "costco",
+						budgetId,
+						name: "Costco",
+						autoCategoryId: groceriesCategoryId,
+						autoCategoryMode: mode,
+						createdAt: new Date(),
+						updatedAt: new Date(),
+					})
+					.run();
+
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: "Date,Payee,Amount\n2026-03-10,COSTCO,-55.00",
+				});
+
+				expect(db.select().from(schema.transaction).all()).toEqual([
+					expect.objectContaining({
+						payeeId: "costco",
+						categoryId: categorized ? groceriesCategoryId : null,
+					}),
+				]);
+			},
+		);
+
 		it("creates OFX imported transactions with reviewStatus needs_review", () => {
 			const ofx = `
 <OFX>
