@@ -5,7 +5,8 @@ import type {
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
-const FULL_BASIS_POINTS = 10000;
+/** 100% in basis points. */
+export const FULL_BASIS_POINTS = 10000;
 
 /** How an Auto-Split divides one row's amount across its lines. */
 export interface AutoSplitAllocation {
@@ -18,6 +19,78 @@ export interface AutoSplitAllocation {
 }
 
 type ShareLine = Pick<AutoSplitLine, "share">;
+type Share = AutoSplitLine["share"];
+
+/** How one Auto-Split mode treats its lines, for allocation, validation and the editor. */
+export interface AutoSplitModeRule {
+	/**
+	 * The row must equal the fixed lines' total (`fixed`); otherwise percent
+	 * lines share what is left after the fixed lines.
+	 */
+	exactTotal: boolean;
+	/** Whether each line picks its own share type (fixed or percent). */
+	perLineType: boolean;
+	/** Whether the mode accepts this many fixed and percent lines. */
+	validLineMix(fixedLines: number, percentLines: number): boolean;
+	lineMixError: string;
+	/** The shares `count` lines start with when the member switches to this mode. */
+	initialShares(count: number): Share[];
+	/** The share a line added in this mode starts with. */
+	newLineShare(): Share;
+	/** Warn when no Amount condition guarantees a remainder after the fixed lines. */
+	warnsWithoutRemainder: boolean;
+}
+
+const fixedShare = (): Share => ({ type: "fixed", amount: 0 });
+const percentShare = (basisPoints: number): Share => ({
+	type: "percent",
+	basisPoints,
+});
+
+export const AUTO_SPLIT_MODE_RULES: Record<AutoSplitMode, AutoSplitModeRule> = {
+	fixed: {
+		exactTotal: true,
+		perLineType: false,
+		validLineMix: (_fixed, percent) => percent === 0,
+		lineMixError: "A fixed Auto-Split uses fixed lines only.",
+		initialShares: (count) => Array.from({ length: count }, fixedShare),
+		newLineShare: fixedShare,
+		warnsWithoutRemainder: false,
+	},
+	percent: {
+		exactTotal: false,
+		perLineType: false,
+		validLineMix: (fixed) => fixed === 0,
+		lineMixError: "A percent Auto-Split uses percent lines only.",
+		// Even shares; the first line takes what doesn't divide evenly.
+		initialShares: (count) => {
+			const even = Math.floor(FULL_BASIS_POINTS / count);
+			return Array.from({ length: count }, (_, index) =>
+				percentShare(
+					index === 0 ? FULL_BASIS_POINTS - even * (count - 1) : even,
+				),
+			);
+		},
+		newLineShare: () => percentShare(0),
+		warnsWithoutRemainder: false,
+	},
+	fixed_plus_percent_remainder: {
+		exactTotal: false,
+		perLineType: true,
+		validLineMix: (fixed, percent) => fixed > 0 && percent > 0,
+		lineMixError:
+			"A fixed + remainder Auto-Split needs at least one fixed line and one percent line.",
+		// The first line fixed; the rest share the remainder evenly.
+		initialShares: (count) =>
+			Array.from({ length: count }, (_, index) =>
+				index === 0
+					? fixedShare()
+					: percentShare(Math.floor(FULL_BASIS_POINTS / (count - 1))),
+			),
+		newLineShare: () => percentShare(0),
+		warnsWithoutRemainder: true,
+	},
+};
 
 function fixedTotal(lines: readonly ShareLine[]): Minor {
 	return lines.reduce(
@@ -64,7 +137,9 @@ export function allocateAutoSplit(
 	if (magnitude === 0) return null;
 	const fixed = fixedTotal(lines);
 	const pool = magnitude - fixed;
-	if (mode === "fixed" ? pool !== 0 : pool <= 0) return null;
+	if (AUTO_SPLIT_MODE_RULES[mode].exactTotal ? pool !== 0 : pool <= 0) {
+		return null;
+	}
 
 	const magnitudes = lines.map((line) =>
 		line.share.type === "fixed"
@@ -152,10 +227,13 @@ export function autoSplitRuleIssues(
 		issues.errors.push("Give every Auto-Split line an amount above zero.");
 	}
 
-	if (mode === "fixed") {
-		if (percentLines > 0) {
-			issues.errors.push("A fixed Auto-Split uses fixed lines only.");
-		} else if (
+	const rule = AUTO_SPLIT_MODE_RULES[mode];
+	if (!rule.validLineMix(fixedLines.length, percentLines)) {
+		issues.errors.push(rule.lineMixError);
+		return issues;
+	}
+	if (rule.exactTotal) {
+		if (
 			!enabledAmountConditions(conditions).some(
 				(condition) => condition.operator === "=" && condition.amount === fixed,
 			)
@@ -166,27 +244,13 @@ export function autoSplitRuleIssues(
 		}
 		return issues;
 	}
-
-	if (mode === "percent" && fixedLines.length > 0) {
-		issues.errors.push("A percent Auto-Split uses percent lines only.");
-		return issues;
-	}
-	if (
-		mode === "fixed_plus_percent_remainder" &&
-		(fixedLines.length === 0 || percentLines === 0)
-	) {
-		issues.errors.push(
-			"A fixed + remainder Auto-Split needs at least one fixed line and one percent line.",
-		);
-		return issues;
-	}
 	if (basisPoints !== FULL_BASIS_POINTS) {
 		issues.errors.push(
 			`Auto-Split percentages must total 100% (now ${formatBasisPoints(basisPoints)}).`,
 		);
 	}
 	if (
-		mode === "fixed_plus_percent_remainder" &&
+		rule.warnsWithoutRemainder &&
 		!enabledAmountConditions(conditions).some((condition) =>
 			guaranteesRemainder(condition, fixed),
 		)

@@ -2,7 +2,12 @@ import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { allocateAutoSplit, autoSplitRuleIssues } from "@/lib/auto-split";
+import {
+	AUTO_SPLIT_MODE_RULES,
+	allocateAutoSplit,
+	autoSplitRuleIssues,
+	FULL_BASIS_POINTS,
+} from "@/lib/auto-split";
 import {
 	AUTO_SPLIT_MODE_LABELS,
 	AUTO_SPLIT_MODES,
@@ -22,7 +27,6 @@ export type AutoSplitClassification = Extract<
 	{ type: "autoSplit" }
 >;
 
-const FULL_BASIS_POINTS = 10000;
 /** The example amount the allocation bar splits when no Amount condition sets one. */
 const SAMPLE_MINOR = 10000;
 
@@ -42,38 +46,21 @@ export function newAutoSplit(): AutoSplitClassification {
 	};
 }
 
-/** Lines reshaped for `mode`: all fixed, all percent, or fixed then percent. */
+/**
+ * Lines reshaped for `mode`. A line keeps its share when the mode starts it
+ * with the same type, unless lines pick their own type.
+ */
 function linesForMode(
 	lines: readonly AutoSplitLine[],
 	mode: AutoSplitMode,
 ): AutoSplitLine[] {
-	const even = Math.floor(FULL_BASIS_POINTS / lines.length);
-	return lines.map((line, index) => {
-		const type =
-			mode === "fixed"
-				? "fixed"
-				: mode === "percent"
-					? "percent"
-					: index === 0
-						? "fixed"
-						: "percent";
-		if (line.share.type === type && mode !== "fixed_plus_percent_remainder") {
-			return line;
-		}
-		const share: AutoSplitLine["share"] =
-			type === "fixed"
-				? { type, amount: 0 }
-				: {
-						type,
-						basisPoints:
-							mode === "percent"
-								? index === 0
-									? FULL_BASIS_POINTS - even * (lines.length - 1)
-									: even
-								: Math.floor(FULL_BASIS_POINTS / (lines.length - 1)),
-					};
-		return { ...line, share };
-	});
+	const rule = AUTO_SPLIT_MODE_RULES[mode];
+	const shares = rule.initialShares(lines.length);
+	return lines.map((line, index) =>
+		!rule.perLineType && line.share.type === shares[index].type
+			? line
+			: { ...line, share: shares[index] },
+	);
 }
 
 /** A row size that shows how the lines divide, taken from the Amount condition when there is one. */
@@ -85,7 +72,7 @@ function sampleMagnitude(
 		(sum, line) => sum + (line.share.type === "fixed" ? line.share.amount : 0),
 		0,
 	);
-	if (split.mode === "fixed") return fixed;
+	if (AUTO_SPLIT_MODE_RULES[split.mode].exactTotal) return fixed;
 	for (const condition of conditions) {
 		if (condition.field !== "amount" || !condition.enabled) continue;
 		const amount =
@@ -268,7 +255,7 @@ export function AutoSplitEditor({
 							aria-label={`Split line ${n}`}
 							className="flex flex-wrap items-center gap-1.5 rounded-md border bg-background p-2"
 						>
-							{split.mode === "fixed_plus_percent_remainder" && (
+							{AUTO_SPLIT_MODE_RULES[split.mode].perLineType && (
 								<select
 									aria-label={`Split line ${n} type`}
 									value={shareType(index)}
@@ -389,11 +376,7 @@ export function AutoSplitEditor({
 							...split,
 							lines: [
 								...split.lines,
-								blankLine(
-									split.mode === "fixed"
-										? { type: "fixed", amount: 0 }
-										: { type: "percent", basisPoints: 0 },
-								),
+								blankLine(AUTO_SPLIT_MODE_RULES[split.mode].newLineShare()),
 							],
 						})
 					}
