@@ -1,59 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	createMemoryHistory,
-	createRootRoute,
-	createRoute,
-	createRouter,
-	Outlet,
-	RouterProvider,
-} from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import { PayeesSettings } from "@/components/settings/payees-settings";
-import type { BudgetRole } from "@/lib/contracts/common";
-import type {
-	PayeeListItem,
-	PayeeReferenceCounts,
-} from "@/lib/contracts/ledger";
-
-const budgetId = "budget-1";
-const payeesUrl = `/api/budgets/${budgetId}/payees`;
-const catalogUrl = `${payeesUrl}?include=references`;
-
-function counts(
-	partial: Partial<Omit<PayeeReferenceCounts, "total">>,
-): PayeeReferenceCounts {
-	const full = {
-		transactions: 0,
-		splits: 0,
-		scheduledTransactions: 0,
-		scheduledSplits: 0,
-		...partial,
-	};
-	return {
-		...full,
-		total:
-			full.transactions +
-			full.splits +
-			full.scheduledTransactions +
-			full.scheduledSplits,
-	};
-}
-
-function makePayee(
-	overrides: Partial<PayeeListItem> & Pick<PayeeListItem, "id" | "name">,
-): PayeeListItem {
-	return {
-		budgetId,
-		autoCategoryId: null,
-		autoCategoryMode: "auto_learn",
-		isHidden: false,
-		isSystem: false,
-		references: counts({}),
-		...overrides,
-	};
-}
+import {
+	makePayee,
+	payeeCounts,
+	payeesUrl,
+	renderPayeesSettings,
+	stubPayeesApi,
+} from "./payees-settings-harness";
 
 // The worked example: only "Old Cafe" is unused.
 const opening = makePayee({
@@ -64,62 +17,9 @@ const opening = makePayee({
 const gym = makePayee({
 	id: "p-gym",
 	name: "Gym",
-	references: counts({ scheduledSplits: 1 }),
+	references: payeeCounts({ scheduledSplits: 1 }),
 });
 const oldCafe = makePayee({ id: "p-old-cafe", name: "Old Cafe" });
-
-/** A fake payees API that applies bulk hides and deletes to its own catalog. */
-function stubPayeesApi(initial: PayeeListItem[]) {
-	let payees = initial;
-	const mutations = vi.fn();
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
-			const method = init?.method ?? "GET";
-			if (method === "GET" && url === catalogUrl) return Response.json(payees);
-			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-			mutations(url, method, body);
-			if (method === "POST" && url === `${payeesUrl}/bulk`) {
-				const ids: string[] = body.payeeIds;
-				payees =
-					body.action === "delete"
-						? payees.filter(({ id }) => !ids.includes(id))
-						: payees.map((row) =>
-								ids.includes(row.id) ? { ...row, isHidden: true } : row,
-							);
-				return Response.json({ count: ids.length });
-			}
-			throw new Error(`Unexpected request ${method} ${url}`);
-		}),
-	);
-	return { mutations };
-}
-
-async function renderPayeesSettings(role: BudgetRole) {
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	const root = createRootRoute({
-		component: () => (
-			<QueryClientProvider client={client}>
-				<Outlet />
-			</QueryClientProvider>
-		),
-	});
-	const router = createRouter({
-		routeTree: root.addChildren([
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/settings/payees",
-				component: () => <PayeesSettings budgetId={budgetId} role={role} />,
-			}),
-		]),
-		history: createMemoryHistory({
-			initialEntries: [`/budgets/${budgetId}/settings/payees`],
-		}),
-	});
-	await render(<RouterProvider router={router} />);
-}
 
 const payeeList = () => page.getByRole("list", { name: "Payees" });
 const checkbox = (name: string) =>

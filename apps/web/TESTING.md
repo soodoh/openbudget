@@ -58,6 +58,9 @@ cd apps/web && bun run test:run src/__tests__/components/register/transaction-re
 - **Playwright E2E:** `playwright.config.ts` and `test:e2e` scripts are reserved
   for full-application tests in `e2e/`; no E2E tests currently exist. Vitest's
   component tests do not use this config or start the application server.
+- **Page API stubs:** Component tests for one page share one fake API and render
+  helper beside them (for example, `settings/payees-settings-harness.tsx`). When
+  the page starts a new request, answer it in that helper once.
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.

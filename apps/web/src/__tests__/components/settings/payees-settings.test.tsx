@@ -1,41 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	createMemoryHistory,
-	createRootRoute,
-	createRoute,
-	createRouter,
-	Outlet,
-	RouterProvider,
-} from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import { PayeesSettings } from "@/components/settings/payees-settings";
-import type { BudgetRole } from "@/lib/contracts/common";
-import type { PayeeListItem } from "@/lib/contracts/ledger";
-
-const budgetId = "budget-1";
-const catalogUrl = `/api/budgets/${budgetId}/payees?include=references`;
-
-function makePayee(
-	overrides: Partial<PayeeListItem> & Pick<PayeeListItem, "id" | "name">,
-): PayeeListItem {
-	return {
-		budgetId,
-		autoCategoryId: null,
-		autoCategoryMode: "auto_learn",
-		isHidden: false,
-		isSystem: false,
-		references: {
-			transactions: 0,
-			splits: 0,
-			scheduledTransactions: 0,
-			scheduledSplits: 0,
-			total: 0,
-		},
-		...overrides,
-	};
-}
+import {
+	budgetId,
+	makePayee,
+	renderPayeesSettings,
+	stubPayeesApi,
+} from "./payees-settings-harness";
 
 const grocer = makePayee({
 	id: "p-grocer",
@@ -71,82 +41,6 @@ const opening = makePayee({
 		total: 2,
 	},
 });
-
-async function renderPayeesSettings(role: BudgetRole) {
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	const root = createRootRoute({
-		component: () => (
-			<QueryClientProvider client={client}>
-				<Outlet />
-			</QueryClientProvider>
-		),
-	});
-	const router = createRouter({
-		routeTree: root.addChildren([
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/settings/payees",
-				component: () => <PayeesSettings budgetId={budgetId} role={role} />,
-			}),
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/settings",
-				component: () => <h1>Budget Settings</h1>,
-			}),
-			createRoute({
-				getParentRoute: () => root,
-				path: "budgets/$budgetId/accounts",
-				component: () => <h1>All Accounts Register</h1>,
-			}),
-		]),
-		history: createMemoryHistory({
-			initialEntries: [`/budgets/${budgetId}/settings/payees`],
-		}),
-	});
-	await render(<RouterProvider router={router} />);
-	return { router };
-}
-
-function stubPayeesApi(initial: PayeeListItem[]) {
-	let payees = initial;
-	const mutations = vi.fn();
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
-			const method = init?.method ?? "GET";
-			if (method === "GET" && url === catalogUrl) return Response.json(payees);
-			if (method === "GET" && url.startsWith(`/api/budgets/${budgetId}/grid`))
-				return Response.json({ groups: [] });
-			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-			mutations(url, method, body);
-			const payeeId = url.split("/").pop();
-			if (method === "PATCH" && payeeId) {
-				const target = payees.find(({ id }) => id === payeeId);
-				const collision =
-					body.name !== undefined &&
-					payees.find(
-						({ id, name }) =>
-							id !== payeeId &&
-							name.toLocaleLowerCase() === body.name.trim().toLocaleLowerCase(),
-					);
-				if (!target) return Response.json({ error: "nope" }, { status: 404 });
-				if (collision)
-					return Response.json(
-						{ error: `A payee named "${body.name}" already exists` },
-						{ status: 409 },
-					);
-				payees = payees.map((row) =>
-					row.id === payeeId ? { ...row, ...body } : row,
-				);
-				return Response.json({ ...target, ...body });
-			}
-			throw new Error(`Unexpected request ${method} ${url}`);
-		}),
-	);
-	return { mutations };
-}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -191,7 +85,7 @@ it("opens the register filtered to a payee from its count", async () => {
 });
 
 it.each(["owner", "editor"] as const)(
-	"lets %s rename a payee from the Inspector and explains a rejected collision",
+	"lets %s rename a payee from the Inspector and stops on a name collision",
 	async (role) => {
 		const { mutations } = stubPayeesApi([grocer, landlord]);
 		await renderPayeesSettings(role);
@@ -209,7 +103,7 @@ it.each(["owner", "editor"] as const)(
 		await inspector.getByRole("button", { name: "Rename" }).click();
 		await expect
 			.element(inspector.getByRole("alert"))
-			.toHaveTextContent('A payee named "landlord" already exists');
+			.toMatchTextContent('A payee named "landlord" already exists');
 		expect(mutations).toHaveBeenLastCalledWith(
 			`/api/budgets/${budgetId}/payees/${grocer.id}`,
 			"PATCH",
