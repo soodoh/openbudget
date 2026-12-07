@@ -182,6 +182,33 @@ describe("ForecastPlanningService (Category Layout month query)", () => {
 		});
 	});
 
+	it("lists a hidden Category with Planned but no Actual in hiddenActiveCategories and counts its Planned in Left to Budget", () => {
+		setCategoryPlanned(salaryId, "2026-03", 300000);
+		setCategoryPlanned(oldHobbyId, "2026-03", 7000);
+
+		const result = service.getMonth(budgetId, "2026-03");
+
+		expect(result.rows.map((row) => row.name)).toEqual([
+			"Salary",
+			"Rent",
+			"Coffee",
+		]);
+		expect(result.hiddenActiveCategories).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: oldHobbyId },
+				name: "Old Hobby",
+				planned: 7000,
+				actual: 0,
+				remaining: 7000,
+			}),
+		]);
+		expect(result.totals).toMatchObject({
+			expectedIncome: 300000,
+			plannedExpenses: 7000,
+			leftToBudget: 293000,
+		});
+	});
+
 	describe("Apply to future months", () => {
 		const groceries = () => ({
 			kind: "category" as const,

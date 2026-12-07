@@ -327,8 +327,9 @@ export interface ForecastMonthSummary {
 	 */
 	rows: ForecastMonthRow[];
 	/**
-	 * Hidden Categories with non-zero Actual or an active Rollover balance:
-	 * counted in totals, kept out of `rows`.
+	 * Hidden rows (Categories, `By Group` groups) with non-zero Planned or
+	 * Actual, or an active Rollover balance: counted in totals, kept out of
+	 * `rows`.
 	 */
 	hiddenActiveCategories: ForecastMonthRow[];
 	/** Uncategorized Budget Account activity; `outflow` is positive. */
@@ -369,8 +370,8 @@ export interface ForecastCalendarRow {
 	groupKind: "income" | "expense";
 	flexBucket: FlexBucket | null;
 	/**
-	 * One cell per calendar month, January first. A hidden Category's cell is
-	 * null in a month whose month query leaves it out (no Actual and no
+	 * One cell per calendar month, January first. A hidden row's cell is null
+	 * in a month whose month query leaves it out (no Planned, no Actual, and no
 	 * Rollover balance); visible rows have every cell.
 	 */
 	months: (ForecastCalendarCell | null)[];

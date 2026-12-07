@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -229,6 +230,22 @@ describe("Group-Level Budgeting", () => {
 			plannedExpenses: 30000,
 			actualExpenses: 16000,
 		});
+	});
+
+	it("lists a hidden By Group group with Planned but no Actual in hiddenActiveCategories and counts its Planned", () => {
+		seedBudget();
+		setScope(kidsId, "by_group");
+		plan(kids, 20000);
+		db.update(schema.categoryGroup)
+			.set({ isHidden: true })
+			.where(eq(schema.categoryGroup.id, kidsId))
+			.run();
+
+		expect(month().rows.map((row) => row.name)).toEqual(["Salary"]);
+		expect(month().hiddenActiveCategories).toEqual([
+			expect.objectContaining({ target: kids, planned: 20000, actual: 0 }),
+		]);
+		expect(month().totals.plannedExpenses).toBe(20000);
 	});
 
 	it("rejects switching an income group to By Group and changes nothing", () => {

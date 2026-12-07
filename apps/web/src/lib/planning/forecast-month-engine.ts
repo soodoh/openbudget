@@ -164,8 +164,8 @@ const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
 
 /**
  * Per-month Forecast calculation over a month range in one Forecast Layout:
- * rows with Planned, Actual, signed Rollover and Remaining, hidden Categories
- * with Actual or a Rollover balance, uncategorized activity, and header
+ * rows with Planned, Actual, signed Rollover and Remaining, hidden rows with
+ * Planned, Actual, or a Rollover balance, uncategorized activity, and header
  * totals. Left to Budget never reads Rollover. Every Forecast read (month,
  * yearly, carries, Fresh Start balances) goes through this so they agree month
  * for month.
@@ -233,7 +233,8 @@ export function computeForecastMonths(
 			const hasRolloverBalance =
 				rolloverActive &&
 				(rollover?.rolloverCarry !== 0 || rollover?.remaining !== 0);
-			if (rowTarget.isHidden && actual === 0 && !hasRolloverBalance) continue;
+			const active = planned !== 0 || actual !== 0 || hasRolloverBalance;
+			if (rowTarget.isHidden && !active) continue;
 
 			const row: ForecastMonthRow = {
 				target: rowTarget.target,

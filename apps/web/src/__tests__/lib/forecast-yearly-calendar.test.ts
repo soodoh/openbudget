@@ -234,7 +234,7 @@ describe("Forecast Yearly Budget Calendar", () => {
 
 	/**
 	 * Income, Rent (Fixed, one custom month), Dining (Flex, Rollover), hidden
-	 * Gifts with Actual only in April, Kids By Group (Non-Monthly, Rollover
+	 * Gifts with Actual only in April and Planned only in June, Kids By Group (Non-Monthly, Rollover
 	 * with a negative start), and uncategorized spending.
 	 */
 	function seedMixedYear(): void {
@@ -248,7 +248,11 @@ describe("Forecast Yearly Budget Calendar", () => {
 			{ target: category(rentId), month: "2027-05", amount: 160000 },
 			"editor",
 		);
-		planFrom(category(giftsId), "2027-01", 2000);
+		planning.setPlanned(
+			budgetId,
+			{ target: category(giftsId), month: "2027-06", amount: 2000 },
+			"editor",
+		);
 		settings.setBudgetingScope(
 			budgetId,
 			{ groupId: kidsId, scope: "by_group" },
@@ -367,7 +371,7 @@ describe("Forecast Yearly Budget Calendar", () => {
 		expectEveryMonthMatchesMonthQuery(result);
 	});
 
-	it("lists a hidden Category only in the months the month query does", () => {
+	it("lists a hidden Category only in the months the month query does, counting Planned-only months", () => {
 		seedMixedYear();
 
 		const [gifts, ...others] = calendar().hiddenActiveCategories;
@@ -380,7 +384,7 @@ describe("Forecast Yearly Budget Calendar", () => {
 			null,
 			"2027-04",
 			null,
-			null,
+			"2027-06",
 			null,
 			null,
 			null,
@@ -389,9 +393,14 @@ describe("Forecast Yearly Budget Calendar", () => {
 			null,
 		]);
 		expect(gifts.months[3]).toMatchObject({
-			planned: 2000,
+			planned: 0,
 			actual: 6000,
-			remaining: -4000,
+			remaining: -6000,
+		});
+		expect(gifts.months[5]).toMatchObject({
+			planned: 2000,
+			actual: 0,
+			remaining: 2000,
 		});
 		expect(gifts.annualFullYearPlanned).toBe(2000);
 		expect(gifts.annualProjectedActual).toBe(2000);

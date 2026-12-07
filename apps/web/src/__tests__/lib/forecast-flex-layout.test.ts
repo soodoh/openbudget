@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -214,6 +215,25 @@ describe("Flex Layout", () => {
 			planned: 60000,
 		});
 		expect(month().totals.leftToBudget).toBe(90000);
+	});
+
+	it("seeds the Flex Budget with a hidden Flex-bucket Category's Planned", () => {
+		seedBudget("category");
+		planFromJanuary(diningId, 30000);
+		planFromJanuary(funId, 20000);
+		db.update(schema.category)
+			.set({ isHidden: true })
+			.where(eq(schema.category.id, funId))
+			.run();
+
+		expect(month().hiddenActiveCategories.map((row) => row.name)).toEqual([
+			"Fun",
+		]);
+		expect(month().totals.plannedExpenses).toBe(50000);
+		expect(setLayout("flex").seededFlexBudget).toEqual({
+			month: "2026-02",
+			amount: 50000,
+		});
 	});
 
 	it("starts a new Forecast Mode budget in Flex Layout with every expense Category in the Flex bucket, and never seeds it", () => {
