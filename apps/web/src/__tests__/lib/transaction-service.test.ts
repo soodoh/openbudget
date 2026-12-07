@@ -6,6 +6,7 @@ import {
 	budgetMember,
 	category,
 	categoryGroup,
+	payee,
 	transaction,
 	user,
 } from "@/db/schema";
@@ -367,29 +368,142 @@ describe("TransactionService", () => {
 		expect(payees.list("budget")).toEqual([]);
 	});
 
-	it("learns a payee category on regular creates only and does not overwrite it", () => {
-		const saved = create({ payeeName: " Store ", categoryId: "cat-budget" });
-		expect(payees.getById("budget", saved.payeeId as string)).toMatchObject({
-			name: "Store",
-			autoCategoryId: "cat-budget",
+	describe("2-of-3 habit learning", () => {
+		const groceries = "cat-budget";
+		const household = "household";
+		const learned = (payeeId: string) =>
+			payees.getById("budget", payeeId).autoCategoryId;
+
+		function costco() {
+			db.insert(category)
+				.values({ id: household, groupId: "group-budget", name: "Household" })
+				.run();
+			const { id } = payees.findOrCreateByName("budget", "Costco", groceries);
+			create({ payeeId: id, date: "2026-01-05", categoryId: groceries });
+			create({ payeeId: id, date: "2026-01-12", categoryId: household });
+			create({
+				payeeId: id,
+				date: "2026-01-20",
+				splits: [
+					{ categoryId: household, amount: -200 },
+					{ categoryId: "fuel", amount: -100 },
+				],
+			});
+			const pending = create({
+				payeeId: id,
+				date: "2026-01-25",
+				categoryId: household,
+				reviewStatus: "needs_review",
+			});
+			return { payeeId: id, pending };
+		}
+
+		it("keeps Costco on Groceries until the Jan 25 Household is reviewed, then learns Household", () => {
+			const { payeeId, pending } = costco();
+			expect(learned(payeeId)).toBe(groceries);
+			service.update("budget", pending.id, { reviewStatus: "reviewed" });
+			expect(learned(payeeId)).toBe(household);
 		});
-		expect(create({ payeeName: "STORE", categoryId: "fuel" }).payeeId).toBe(
-			saved.payeeId,
+
+		it("learns Household when Jan 25 is marked Reviewed in bulk", () => {
+			const { payeeId, pending } = costco();
+			service.bulkAction("budget", {
+				transactionIds: [pending.id],
+				action: "set_review_status",
+				reviewStatus: "needs_review",
+			});
+			expect(learned(payeeId)).toBe(groceries);
+			service.bulkAction("budget", {
+				transactionIds: [pending.id],
+				action: "set_review_status",
+				reviewStatus: "reviewed",
+			});
+			expect(learned(payeeId)).toBe(household);
+		});
+
+		it("counts only categorized, Reviewed, non-split, non-transfer transactions", () => {
+			const { id } = payees.findOrCreateByName("budget", "Store");
+			create({ payeeId: id, date: "2026-01-01", categoryId: "fuel" });
+			for (const date of ["2026-01-10", "2026-01-11"])
+				create({
+					payeeId: id,
+					date,
+					transferAccountId: tracking,
+					categoryId: groceries,
+				});
+			for (const date of ["2026-01-12", "2026-01-13"])
+				create({ payeeId: id, date });
+			create({
+				payeeId: id,
+				date: "2026-01-14",
+				categoryId: groceries,
+				reviewStatus: "needs_review",
+			});
+			expect(learned(id)).toBeNull();
+			create({ payeeId: id, date: "2026-01-03", categoryId: "fuel" });
+			expect(learned(id)).toBe("fuel");
+		});
+
+		it("relearns when an edit changes the category", () => {
+			const { id } = payees.findOrCreateByName("budget", "Store");
+			const edited = create({
+				payeeId: id,
+				date: "2026-01-01",
+				categoryId: groceries,
+			});
+			create({ payeeId: id, date: "2026-01-02", categoryId: "fuel" });
+			expect(learned(id)).toBeNull();
+			service.update("budget", edited.id, { categoryId: "fuel" });
+			expect(learned(id)).toBe("fuel");
+		});
+
+		it("relearns both the old and the new Payee when an edit changes the Payee", () => {
+			const store = payees.findOrCreateByName("budget", "Store").id;
+			const market = payees.findOrCreateByName("budget", "Market").id;
+			create({ payeeId: store, date: "2025-12-31", categoryId: "fuel" });
+			create({ payeeId: store, date: "2026-01-01", categoryId: "fuel" });
+			create({ payeeId: store, date: "2026-01-02", categoryId: groceries });
+			const moved = create({
+				payeeId: store,
+				date: "2026-01-03",
+				categoryId: groceries,
+			});
+			create({ payeeId: market, date: "2026-01-10", categoryId: groceries });
+			expect([learned(store), learned(market)]).toEqual([groceries, null]);
+			service.update("budget", moved.id, { payeeId: market });
+			expect([learned(store), learned(market)]).toEqual(["fuel", groceries]);
+		});
+
+		it("does not learn from bulk recategorization", () => {
+			const { id } = payees.findOrCreateByName("budget", "Store");
+			const ids = [
+				create({ payeeId: id, categoryId: "fuel" }).id,
+				create({ payeeId: id, categoryId: groceries }).id,
+			];
+			service.bulkAction("budget", {
+				transactionIds: ids,
+				action: "set_category",
+				categoryId: groceries,
+			});
+			expect(learned(id)).toBeNull();
+		});
+
+		it.each(["always", "off"] as const)(
+			"never relearns a Payee in %s mode",
+			(mode) => {
+				const { payeeId, pending } = costco();
+				db.update(payee)
+					.set({ autoCategoryMode: mode })
+					.where(eq(payee.id, payeeId))
+					.run();
+				service.update("budget", pending.id, { reviewStatus: "reviewed" });
+				create({ payeeId, categoryId: household });
+				expect(payees.getById("budget", payeeId)).toMatchObject({
+					autoCategoryMode: mode,
+					autoCategoryId: groceries,
+				});
+			},
 		);
-		expect(
-			payees.getById("budget", saved.payeeId as string).autoCategoryId,
-		).toBe("cat-budget");
-		create({
-			payeeName: "Transfer",
-			transferAccountId: tracking,
-			categoryId: "fuel",
-		});
-		create({
-			payeeName: "Split",
-			splits: [{ categoryId: "fuel", amount: -300 }],
-		});
-		expect(payees.list("budget", "transfer")[0].autoCategoryId).toBeNull();
-		expect(payees.list("budget", "split")[0].autoCategoryId).toBeNull();
 	});
 
 	it("previews and reconciles only cleared entries through the statement date", () => {

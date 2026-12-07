@@ -4,6 +4,7 @@ import type {
 	Day,
 	EntryKind,
 	Minor,
+	PayeeAutoCategoryMode,
 	ReviewStatus,
 	TagColor,
 	TagFilterMode,
@@ -74,6 +75,7 @@ export interface PayeeSummary {
 	budgetId: string;
 	name: string;
 	autoCategoryId: string | null;
+	autoCategoryMode: PayeeAutoCategoryMode;
 }
 
 /** Rows that point at a Payee, per reference kind, plus their sum. */

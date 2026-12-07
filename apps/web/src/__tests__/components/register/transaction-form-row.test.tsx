@@ -21,12 +21,14 @@ const mockPayees: PayeeSummary[] = [
 		budgetId: "budget-1",
 		name: "Trader Joe's",
 		autoCategoryId: "cat-groceries",
+		autoCategoryMode: "auto_learn",
 	},
 	{
 		id: "payee-coffee",
 		budgetId: "budget-1",
 		name: "Blue Bottle",
 		autoCategoryId: "cat-dining",
+		autoCategoryMode: "auto_learn",
 	},
 ];
 
