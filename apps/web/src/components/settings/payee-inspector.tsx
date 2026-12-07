@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
+import { PayeeHideSection } from "./payee-hide-section";
 import { PayeeRenameSection } from "./payee-rename-section";
 import { PayeeUsageSection } from "./payee-usage-section";
 
@@ -31,6 +32,11 @@ export function PayeeInspector({
 			</div>
 			<PayeeUsageSection payee={payee} />
 			<PayeeRenameSection key={payee.id} payee={payee} readOnly={readOnly} />
+			<PayeeHideSection
+				key={`hide-${payee.id}`}
+				payee={payee}
+				readOnly={readOnly}
+			/>
 		</section>
 	);
 }

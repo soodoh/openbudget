@@ -460,4 +460,62 @@ describe("PayeeService", () => {
 			expect(service.list("budget")).toEqual([store]);
 		});
 	});
+
+	describe("hide from autocomplete", () => {
+		it.each([
+			["owner", "Store"],
+			["editor", "Store"],
+			["editor", "Starting Balance"],
+		] as const)("lets an %s hide and unhide %s", (role, name) => {
+			const target = service.findOrCreateByName("budget", name);
+			expect(target.isHidden).toBe(false);
+
+			expect(
+				service.update("budget", target.id, { isHidden: true }, role),
+			).toEqual({ ...target, isHidden: true });
+			expect(service.getById("budget", target.id).isHidden).toBe(true);
+
+			service.update("budget", target.id, { isHidden: false }, role);
+			expect(service.getById("budget", target.id)).toEqual(target);
+		});
+
+		it("forbids viewers from hiding a payee", () => {
+			const store = service.findOrCreateByName("budget", "Store");
+
+			expect(() =>
+				service.update("budget", store.id, { isHidden: true }, "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(service.getById("budget", store.id).isHidden).toBe(false);
+		});
+
+		it("reuses a hidden payee for its exact name in any case and keeps it hidden", () => {
+			const store = service.findOrCreateByName("budget", "Corner Store");
+			const hidden = service.update(
+				"budget",
+				store.id,
+				{ isHidden: true },
+				"editor",
+			);
+			const accountId = new AccountService(db).create("budget", {
+				name: "Checking",
+				type: "checking",
+			}).id;
+
+			expect(service.findOrCreateByName("budget", " corner STORE ")).toEqual(
+				hidden,
+			);
+			const entry = new TransactionService(db).create("budget", {
+				accountId,
+				date: "2026-01-05",
+				amount: -500,
+				payeeName: "CORNER STORE",
+			});
+
+			expect(entry).toMatchObject({
+				payeeId: store.id,
+				payeeName: "Corner Store",
+			});
+			expect(service.list("budget")).toEqual([hidden]);
+		});
+	});
 });

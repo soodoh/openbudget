@@ -297,11 +297,11 @@ export function TransactionFormRow({
 		],
 	);
 
+	// Hidden payees stay in `payees` so an exact typed name still reuses them.
 	const filteredPayees = useMemo(() => {
 		const term = payeeText.trim().toLowerCase();
-		if (!term) return payees.slice(0, 12);
 		return payees
-			.filter((p) => p.name.toLowerCase().includes(term))
+			.filter((p) => !p.isHidden && p.name.toLowerCase().includes(term))
 			.slice(0, 12);
 	}, [payees, payeeText]);
 

@@ -315,6 +315,9 @@ export const payee = sqliteTable(
 		})
 			.notNull()
 			.default("auto_learn"),
+		isHidden: integer("is_hidden", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

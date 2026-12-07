@@ -1047,11 +1047,13 @@ function ScheduledFormDialog({
 									</SelectTrigger>
 									<SelectContent>
 										<SelectItem value={NONE_VALUE}>None</SelectItem>
-										{payees.map((p) => (
-											<SelectItem key={p.id} value={p.id}>
-												{p.name}
-											</SelectItem>
-										))}
+										{payees
+											.filter((p) => !p.isHidden || p.id === payeeId)
+											.map((p) => (
+												<SelectItem key={p.id} value={p.id}>
+													{p.name}
+												</SelectItem>
+											))}
 									</SelectContent>
 								</Select>
 							</div>

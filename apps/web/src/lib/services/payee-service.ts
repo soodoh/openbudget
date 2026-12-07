@@ -145,10 +145,12 @@ const summary = {
 	name: payee.name,
 	autoCategoryId: payee.autoCategoryId,
 	autoCategoryMode: payee.autoCategoryMode,
+	isHidden: payee.isHidden,
 };
 const payeeInput = z.object({
 	name: z.string().trim().min(1),
 	autoCategoryId: z.string().min(1).nullable().optional(),
+	isHidden: z.boolean().optional(),
 });
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = Partial<CreatePayeeInput>;

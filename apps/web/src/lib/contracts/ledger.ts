@@ -76,6 +76,8 @@ export interface PayeeSummary {
 	name: string;
 	autoCategoryId: string | null;
 	autoCategoryMode: PayeeAutoCategoryMode;
+	/** Hidden Payees are left out of register suggestions but keep their rows. */
+	isHidden: boolean;
 }
 
 /** Rows that point at a Payee, per reference kind, plus their sum. */

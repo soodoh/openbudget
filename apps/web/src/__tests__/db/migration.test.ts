@@ -1463,3 +1463,30 @@ describe("Payee auto-category mode migration", () => {
 		]);
 	});
 });
+
+describe("Payee is_hidden migration", () => {
+	it("keeps every existing Payee visible in autocomplete", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const isHidden = journal.entries.find(({ tag }) =>
+			tag.endsWith("_payee_is_hidden"),
+		);
+		if (!isHidden) throw new Error("Missing Payee is_hidden migration");
+		migrateThrough(sqlite, isHidden.idx - 1);
+		seedBudget(sqlite, true);
+		sqlite.run(`
+			INSERT INTO payee (id, budget_id, name, auto_category_id) VALUES
+				('landlord', 'b1', 'Landlord', 'rent'), ('corner', 'b1', 'Corner Shop', NULL);
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		expect(new PayeeService(db).list("b1")).toMatchObject([
+			{ id: "corner", name: "Corner Shop", isHidden: false },
+			{ id: "landlord", name: "Landlord", isHidden: false },
+		]);
+	});
+});

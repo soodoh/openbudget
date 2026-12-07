@@ -24,6 +24,7 @@ function makePayee(
 		budgetId,
 		autoCategoryId: null,
 		autoCategoryMode: "auto_learn",
+		isHidden: false,
 		isSystem: false,
 		references: {
 			transactions: 0,
@@ -121,11 +122,13 @@ function stubPayeesApi(initial: PayeeListItem[]) {
 			const payeeId = url.split("/").pop();
 			if (method === "PATCH" && payeeId) {
 				const target = payees.find(({ id }) => id === payeeId);
-				const collision = payees.find(
-					({ id, name }) =>
-						id !== payeeId &&
-						name.toLocaleLowerCase() === body.name.trim().toLocaleLowerCase(),
-				);
+				const collision =
+					body.name !== undefined &&
+					payees.find(
+						({ id, name }) =>
+							id !== payeeId &&
+							name.toLocaleLowerCase() === body.name.trim().toLocaleLowerCase(),
+					);
 				if (!target) return Response.json({ error: "nope" }, { status: 404 });
 				if (collision)
 					return Response.json(
@@ -133,9 +136,9 @@ function stubPayeesApi(initial: PayeeListItem[]) {
 						{ status: 409 },
 					);
 				payees = payees.map((row) =>
-					row.id === payeeId ? { ...row, name: body.name } : row,
+					row.id === payeeId ? { ...row, ...body } : row,
 				);
-				return Response.json({ ...target, name: body.name });
+				return Response.json({ ...target, ...body });
 			}
 			throw new Error(`Unexpected request ${method} ${url}`);
 		}),
@@ -260,5 +263,94 @@ it("shows Viewers the Inspector without edit controls", async () => {
 	await expect
 		.element(inspector.getByRole("button", { name: "Rename" }))
 		.not.toBeInTheDocument();
+	expect(mutations).not.toHaveBeenCalled();
+});
+
+it("filters the list to hidden payees with the Hidden pill", async () => {
+	stubPayeesApi([grocer, { ...landlord, isHidden: true }, opening]);
+	await renderPayeesSettings("viewer");
+
+	const list = page.getByRole("list", { name: "Payees" });
+	const hiddenPill = page.getByRole("button", { name: "Hidden", exact: true });
+	await expect.element(list.getByText("Corner Grocer")).toBeVisible();
+	await expect.element(hiddenPill).toHaveAttribute("aria-pressed", "false");
+
+	await hiddenPill.click();
+	await expect.element(hiddenPill).toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(list.getByRole("button", { name: "Landlord" }))
+		.toBeVisible();
+	await expect.element(list.getByText("Corner Grocer")).not.toBeInTheDocument();
+	await expect
+		.element(list.getByText("Starting Balance"))
+		.not.toBeInTheDocument();
+
+	await page.getByLabelText("Search payees").fill("grocer");
+	await expect
+		.element(page.getByText("No hidden payees match your search."))
+		.toBeVisible();
+
+	await hiddenPill.click();
+	await expect.element(list.getByText("Corner Grocer")).toBeVisible();
+});
+
+it("says so when no payees are hidden", async () => {
+	stubPayeesApi([grocer]);
+	await renderPayeesSettings("viewer");
+
+	await page.getByRole("button", { name: "Hidden", exact: true }).click();
+	await expect.element(page.getByText("No hidden payees.")).toBeVisible();
+});
+
+it.each(["owner", "editor"] as const)(
+	"lets %s hide a system payee from autocomplete and unhide it",
+	async (role) => {
+		const { mutations } = stubPayeesApi([grocer, opening]);
+		await renderPayeesSettings(role);
+
+		await page.getByRole("button", { name: "Starting Balance" }).click();
+		const inspector = page.getByRole("region", { name: "Starting Balance" });
+		const toggle = inspector.getByRole("switch", {
+			name: "Hide from autocomplete",
+		});
+		await expect.element(toggle).not.toBeChecked();
+
+		await toggle.click();
+		expect(mutations).toHaveBeenLastCalledWith(
+			`/api/budgets/${budgetId}/payees/${opening.id}`,
+			"PATCH",
+			{ isHidden: true },
+		);
+		await expect.element(toggle).toBeChecked();
+		const list = page.getByRole("list", { name: "Payees" });
+		await page.getByRole("button", { name: "Hidden", exact: true }).click();
+		await expect
+			.element(list.getByRole("button", { name: "Starting Balance" }))
+			.toBeVisible();
+		await expect
+			.element(list.getByText("Corner Grocer"))
+			.not.toBeInTheDocument();
+
+		await toggle.click();
+		expect(mutations).toHaveBeenLastCalledWith(
+			`/api/budgets/${budgetId}/payees/${opening.id}`,
+			"PATCH",
+			{ isHidden: false },
+		);
+		await expect.element(toggle).not.toBeChecked();
+		await expect.element(page.getByText("No hidden payees.")).toBeVisible();
+	},
+);
+
+it("shows Viewers the hide setting read-only", async () => {
+	const { mutations } = stubPayeesApi([{ ...landlord, isHidden: true }]);
+	await renderPayeesSettings("viewer");
+
+	await page.getByRole("button", { name: "Landlord" }).click();
+	const toggle = page
+		.getByRole("region", { name: "Landlord" })
+		.getByRole("switch", { name: "Hide from autocomplete" });
+	await expect.element(toggle).toBeChecked();
+	await expect.element(toggle).toBeDisabled();
 	expect(mutations).not.toHaveBeenCalled();
 });
