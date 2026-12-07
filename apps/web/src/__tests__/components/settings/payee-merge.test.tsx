@@ -165,14 +165,25 @@ it("offers to merge into the existing payee when a rename collides", async () =>
 	);
 
 	await inspector.getByRole("button", { name: "Rename" }).click();
-	await inspector
-		.getByRole("alert")
+	const mergePrompt = inspector.getByRole("alert");
+	const createRule = mergePrompt.getByRole("checkbox", {
+		name: "Create Rename Payee rule",
+	});
+	await expect.element(createRule).not.toBeChecked();
+	await expect
+		.element(mergePrompt)
+		.toMatchTextContent(
+			'Future imports of "STARBUCKS #1234" will be renamed to "Starbucks Coffee"',
+		);
+	await createRule.click();
+	await mergePrompt
 		.getByRole("button", { name: 'Merge into "Starbucks Coffee"' })
 		.click();
 
 	expect(mutations).toHaveBeenLastCalledWith(`${payeesUrl}/merge`, "POST", {
 		survivorId: starbucks.id,
 		sourceIds: [raw.id],
+		createRenameRule: true,
 	});
 	await expect
 		.element(page.getByRole("region", { name: "Starbucks Coffee" }))

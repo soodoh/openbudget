@@ -119,7 +119,7 @@ describe("POST /api/budgets/$budgetId/payees/merge and Transaction Rules", () =>
 					{
 						field: "originalStatement",
 						enabled: true,
-						operator: "equals",
+						operator: "contains",
 						value: "AMZN",
 					},
 				],
@@ -128,11 +128,11 @@ describe("POST /api/budgets/$budgetId/payees/merge and Transaction Rules", () =>
 			expect.objectContaining({ id: existing.id, priority: 1 }),
 		]);
 
-		importCsv("2026-03-10,AMZN,-25.00");
+		importCsv("2026-03-10,AMZN MKTP US*2K4,-25.00");
 
 		expect(new TransactionService(db).list(budgetId).transactions).toEqual([
 			expect.objectContaining({
-				originalStatement: "AMZN",
+				originalStatement: "AMZN MKTP US*2K4",
 				payeeId: amazonId,
 				payeeName: "Amazon",
 			}),
@@ -162,7 +162,7 @@ describe("POST /api/budgets/$budgetId/payees/merge and Transaction Rules", () =>
 			{
 				field: "originalStatement",
 				enabled: true,
-				operator: "starts_with",
+				operator: "contains",
 				value: longName.slice(0, 200),
 			},
 		]);

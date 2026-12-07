@@ -88,21 +88,17 @@ function renameRuleName(sourceName: string, survivorName: string) {
 	);
 }
 
-/** Matches the statements the source Payee was named after; very long names match by prefix. */
+/**
+ * Matches the statements that contain the merged-away Payee's name; a very
+ * long name matches by its first part.
+ */
 function statementCondition(sourceName: string): RuleCondition {
-	return sourceName.length > RULE_TEXT_MAX_LENGTH
-		? {
-				field: "originalStatement",
-				enabled: true,
-				operator: "starts_with",
-				value: sourceName.slice(0, RULE_TEXT_MAX_LENGTH),
-			}
-		: {
-				field: "originalStatement",
-				enabled: true,
-				operator: "equals",
-				value: sourceName,
-			};
+	return {
+		field: "originalStatement",
+		enabled: true,
+		operator: "contains",
+		value: sourceName.slice(0, RULE_TEXT_MAX_LENGTH),
+	};
 }
 
 /** Adds one rule per source at the top of the cascade renaming its statements to the survivor. */
