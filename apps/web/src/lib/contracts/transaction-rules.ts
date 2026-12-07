@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	AUTO_SPLIT_MODES,
+	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
 	RULE_CONTAINS_OPERATORS,
@@ -202,12 +203,21 @@ export interface TransactionRuleDto extends TransactionRuleDefinition {
 
 const ruleName = z.string().trim().min(1).max(TRANSACTION_RULE_NAME_MAX_LENGTH);
 
-export const createTransactionRuleInput = z.object({
+/** 0-based index in the cascade; 0 is priority #1. */
+const cascadePosition = z.number().int().nonnegative();
+
+const ruleFields = {
 	name: ruleName,
 	enabled: z.boolean().default(true),
 	stopProcessing: z.boolean().default(false),
 	conditions: z.array(ruleConditionSchema).min(1),
 	actions: ruleActionsSchema,
+};
+
+export const createTransactionRuleInput = z.object({
+	...ruleFields,
+	/** Where to insert the rule; it goes to the bottom when omitted. */
+	position: cascadePosition.optional(),
 });
 export type CreateTransactionRuleInput = z.input<
 	typeof createTransactionRuleInput
@@ -230,3 +240,80 @@ export const reorderTransactionRulesInput = z.object({
 export type ReorderTransactionRulesInput = z.infer<
 	typeof reorderTransactionRulesInput
 >;
+
+/**
+ * A rule being edited, before it is valid enough to save. The editor and
+ * links that open it pre-filled (Quick Rule, Payee settings) use this shape.
+ */
+export const transactionRuleDraftSchema = z.object({
+	name: z.string().max(TRANSACTION_RULE_NAME_MAX_LENGTH).default(""),
+	enabled: z.boolean().default(true),
+	stopProcessing: z.boolean().default(false),
+	conditions: z.array(ruleConditionSchema).default([]),
+	actions: ruleActionsSchema.default({
+		classification: { type: "unchanged" },
+		addTagIds: [],
+		removeTagIds: [],
+	}),
+});
+export type TransactionRuleDraft = z.output<typeof transactionRuleDraftSchema>;
+
+/**
+ * Dry-runs a draft at `position` in the full cascade. With `ruleId`, the draft
+ * stands in for that saved rule instead of being added.
+ */
+export const previewTransactionRuleInput = z.object({
+	ruleId: id.nullable().default(null),
+	rule: z.object(ruleFields),
+	position: cascadePosition,
+});
+export type PreviewTransactionRuleInput = z.input<
+	typeof previewTransactionRuleInput
+>;
+
+/** The parts of a row a preview card shows, before or after the cascade. */
+export interface RulePreviewSnapshot {
+	accountId: string;
+	amount: number;
+	payeeName: string | null;
+	categoryId: string | null;
+	isSplit: boolean;
+	transferAccountId: string | null;
+	memo: string | null;
+	tagIds: string[];
+	isHidden: boolean;
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+}
+
+/** A rule that matched the row, as a `#2` or `#2 ⛔ STOP` pill. */
+export interface RulePreviewFiredRule {
+	/** `null` for a new rule that is not saved yet. */
+	ruleId: string | null;
+	ruleName: string;
+	/** 1-based cascade position. */
+	order: number;
+	/** Whether this is the rule being edited. */
+	isDraft: boolean;
+	/** Whether its stop gate ended the cascade. */
+	stopped: boolean;
+}
+
+/** One existing ledger row the draft matches, Before → After. */
+export interface TransactionRulePreviewRow {
+	transactionId: string;
+	date: string;
+	originalStatement: string | null;
+	reconciled: boolean;
+	/** The row was split before the cascade, so category changes skip it. */
+	alreadySplit: boolean;
+	before: RulePreviewSnapshot;
+	after: RulePreviewSnapshot;
+	firedRules: RulePreviewFiredRule[];
+}
+
+export interface TransactionRulePreview {
+	/** Every matched row; `rows` may hold only the newest of them. */
+	total: number;
+	rows: TransactionRulePreviewRow[];
+}

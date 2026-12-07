@@ -4,11 +4,17 @@ import type { BudgetRole } from "@/lib/contracts/common";
 import {
 	type CreateTransactionRuleInput,
 	createTransactionRuleInput,
+	type PreviewTransactionRuleInput,
+	previewTransactionRuleInput,
 	type ReorderTransactionRulesInput,
 	type RuleActions,
 	type RuleCondition,
+	type RulePreviewSnapshot,
 	reorderTransactionRulesInput,
+	type TransactionRuleDefinition,
 	type TransactionRuleDto,
+	type TransactionRulePreview,
+	type TransactionRulePreviewRow,
 	type UpdateTransactionRuleInput,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
@@ -25,7 +31,9 @@ import {
 import {
 	countRuleMatches,
 	dryRunTransactionRules,
+	type RuleDryRunRow,
 } from "@/lib/services/rule-dry-run";
+import type { RuleSubject } from "@/lib/services/rule-engine-service";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 
@@ -116,6 +124,69 @@ function requireRuleReferences(
 	}
 }
 
+/** Stands in for an unsaved rule's ID during a preview. */
+const DRAFT_RULE_ID = "__draft__";
+/** Preview cards shown at most; `total` still counts every match. */
+const PREVIEW_ROW_LIMIT = 50;
+const FIRED_STATUSES: ReadonlySet<string> = new Set([
+	"matched",
+	"stopped_chain",
+	"already_split_guarded",
+]);
+
+function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
+	return {
+		accountId: subject.accountId,
+		amount: subject.amount,
+		payeeName: subject.payee?.name ?? null,
+		categoryId: subject.categoryId,
+		isSplit: subject.isSplit,
+		transferAccountId: subject.transferAccountId,
+		memo: subject.memo,
+		tagIds: [...subject.tagIds],
+		isHidden: subject.isHidden,
+		reviewStatus: subject.reviewStatus,
+		reviewerId: subject.reviewerId,
+	};
+}
+
+function previewRow(
+	row: RuleDryRunRow,
+	draftId: string,
+	savedDraftId: string | null,
+): TransactionRulePreviewRow {
+	const { before, after, steps } = row.evaluation;
+	return {
+		transactionId: row.transactionId,
+		date: row.date,
+		originalStatement: before.originalStatement,
+		reconciled: row.reconciled,
+		alreadySplit: before.isSplit,
+		before: previewSnapshot(before),
+		after: previewSnapshot(after),
+		firedRules: steps.flatMap((step, index) =>
+			FIRED_STATUSES.has(step.status)
+				? [
+						{
+							ruleId: step.ruleId === draftId ? savedDraftId : step.ruleId,
+							ruleName: step.ruleName,
+							order: index + 1,
+							isDraft: step.ruleId === draftId,
+							stopped: step.status === "stopped_chain",
+						},
+					]
+				: [],
+		),
+	};
+}
+
+/** Puts `id` at `position` among `ids`, clamped to the end. */
+function insertAt(ids: readonly string[], id: string, position: number) {
+	const next = [...ids];
+	next.splice(Math.min(position, next.length), 0, id);
+	return next;
+}
+
 function applyRequestedOrder(orderedIds: string[], existingIds: string[]) {
 	const remaining = new Set(existingIds);
 	for (const id of orderedIds) {
@@ -168,14 +239,71 @@ export class TransactionRuleService {
 		);
 	}
 
-	/** Adds the rule at the bottom of the cascade. */
+	private renumber(tx: DbExecutor, budgetId: string, orderedIds: string[]) {
+		const now = new Date();
+		orderedIds.forEach((id, priority) => {
+			tx.update(transactionRule)
+				.set({ priority, updatedAt: now })
+				.where(this.scope(budgetId, id))
+				.run();
+		});
+	}
+
+	/**
+	 * What a rule being edited would do to existing rows, evaluated at
+	 * `position` in the full cascade so earlier rules' changes feed into it.
+	 * Nothing is saved, so Viewers can preview too.
+	 */
+	preview(
+		budgetId: string,
+		draft: PreviewTransactionRuleInput,
+	): TransactionRulePreview {
+		const input = ledgerInput(previewTransactionRuleInput, draft);
+		requireBudget(this.db, budgetId);
+		const saved = this.listRows(this.db, budgetId).filter(
+			(rule) => rule.id !== input.ruleId,
+		);
+		const draftId = input.ruleId ?? DRAFT_RULE_ID;
+		const byId = new Map<string, TransactionRuleDefinition>(
+			saved.map((rule) => [rule.id, rule]),
+		);
+		byId.set(draftId, { ...input.rule, id: draftId, priority: 0 });
+		const cascade = insertAt(
+			saved.map((rule) => rule.id),
+			draftId,
+			input.position,
+		).flatMap((id, priority) => {
+			const rule = byId.get(id);
+			return rule ? [{ ...rule, priority }] : [];
+		});
+		const matched = dryRunTransactionRules(this.db, budgetId, {
+			rules: cascade,
+		})
+			.filter((row) => row.evaluation.matchedRuleIds.includes(draftId))
+			.sort(
+				(a, b) =>
+					b.date.localeCompare(a.date) ||
+					a.transactionId.localeCompare(b.transactionId),
+			);
+		return {
+			total: matched.length,
+			rows: matched
+				.slice(0, PREVIEW_ROW_LIMIT)
+				.map((row) => previewRow(row, draftId, input.ruleId)),
+		};
+	}
+
+	/** Adds the rule at `position` in the cascade, or at the bottom. */
 	create(
 		budgetId: string,
 		draft: CreateTransactionRuleInput,
 		actorRole: BudgetRole,
 	): TransactionRuleDto {
 		requireWriteRole(actorRole);
-		const input = ledgerInput(createTransactionRuleInput, draft);
+		const { position, ...input } = ledgerInput(
+			createTransactionRuleInput,
+			draft,
+		);
 		rejectUnavailable(input.conditions, input.actions);
 		return this.db.transaction(
 			(tx) => {
@@ -196,7 +324,13 @@ export class TransactionRuleService {
 					})
 					.returning()
 					.get();
-				return toDto(row);
+				if (position === undefined) return toDto(row);
+				const otherIds = this.listRows(tx, budgetId)
+					.map((rule) => rule.id)
+					.filter((ruleId) => ruleId !== row.id);
+				const order = insertAt(otherIds, row.id, position);
+				this.renumber(tx, budgetId, order);
+				return toDto({ ...row, priority: order.indexOf(row.id) });
 			},
 			{ behavior: "immediate" },
 		);
@@ -266,13 +400,7 @@ export class TransactionRuleService {
 					input.orderedIds,
 					this.listRows(tx, budgetId).map((rule) => rule.id),
 				);
-				const now = new Date();
-				nextOrder.forEach((id, priority) => {
-					tx.update(transactionRule)
-						.set({ priority, updatedAt: now })
-						.where(this.scope(budgetId, id))
-						.run();
-				});
+				this.renumber(tx, budgetId, nextOrder);
 				return this.listRows(tx, budgetId);
 			},
 			{ behavior: "immediate" },

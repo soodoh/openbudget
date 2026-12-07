@@ -73,13 +73,16 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 
-		const [indexRoute, detailRoute, reorderRoute, matchesRoute] =
+		const [indexRoute, detailRoute, reorderRoute, matchesRoute, previewRoute] =
 			await Promise.all([
 				import("@/routes/api/budgets/$budgetId/rules/index"),
 				import("@/routes/api/budgets/$budgetId/rules/$ruleId"),
 				import("@/routes/api/budgets/$budgetId/rules/reorder"),
 				import("@/routes/api/budgets/$budgetId/rules/matches"),
+				import("@/routes/api/budgets/$budgetId/rules/preview"),
 			]);
+		const previewHandlers = previewRoute.Route.options.server
+			?.handlers as Record<"POST", Handler>;
 		const index = indexRoute.Route.options.server?.handlers as Record<
 			"GET" | "POST",
 			Handler
@@ -116,6 +119,11 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 			matches: () =>
 				matchesHandlers.GET({
 					request: send("GET", "/matches"),
+					params: { budgetId },
+				}),
+			preview: (body: unknown) =>
+				previewHandlers.POST({
+					request: send("POST", "/preview", body),
 					params: { budgetId },
 				}),
 			reorder: (orderedIds: unknown) =>
@@ -301,6 +309,41 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		const response = await api.create(ruleInput(overrides as never));
 		expect(response.status).toBe(status);
 		expect(await (await api.list()).json()).toEqual([]);
+	});
+
+	it("lets a Viewer preview a draft rule without saving it", async () => {
+		const accountId = generateId();
+		db.insert(schema.financialAccount)
+			.values({ id: accountId, budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "costco-row",
+				accountId,
+				date: "2026-03-10",
+				amount: -4200,
+				originalStatement: "COSTCO WHSE #42",
+			})
+			.run();
+		const viewer = await loadHandlers("viewer");
+
+		const response = await viewer.preview({ rule: ruleInput(), position: 0 });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			total: 1,
+			rows: [
+				{
+					transactionId: "costco-row",
+					after: { categoryId: groceriesId, tagIds: [onlineTagId] },
+					firedRules: [{ order: 1, isDraft: true }],
+				},
+			],
+		});
+		expect(await (await viewer.list()).json()).toEqual([]);
+		expect(
+			(await viewer.preview({ rule: ruleInput({ conditions: [] }) })).status,
+		).toBe(400);
 	});
 
 	it("rejects a reorder with an unknown rule", async () => {
