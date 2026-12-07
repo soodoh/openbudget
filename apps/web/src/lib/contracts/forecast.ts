@@ -208,6 +208,26 @@ export const setBudgetingScopeInput = z.object({
 export type SetBudgetingScopeInput = z.infer<typeof setBudgetingScopeInput>;
 export type BudgetingScopeResult = SetBudgetingScopeInput;
 
+/**
+ * A Zero-Based expense Category's suggested **Flex Bucket** for a Fresh Start
+ * into Forecast Mode, keyed by the source Category.
+ */
+export interface FlexBucketSuggestion {
+	categoryId: string;
+	name: string;
+	groupName: string;
+	suggestedBucket: FlexBucket;
+}
+
+/**
+ * The member's Flex Bucket choices for a Zero-Based → Forecast Fresh Start,
+ * keyed by source Category id. Categories left out get their suggestion.
+ */
+export const freshStartFlexBucketsSchema = z.record(
+	z.string().min(1),
+	z.enum(FLEX_BUCKETS),
+);
+
 /** One planned row of the Forecast month grid. */
 export interface ForecastMonthRow {
 	target: ForecastPlanTarget;

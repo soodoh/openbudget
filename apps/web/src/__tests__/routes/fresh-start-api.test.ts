@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { createTestDb } from "../test-utils";
 
 describe("/api/budgets/$budgetId/fresh-start route", () => {
@@ -242,5 +243,122 @@ describe("/api/budgets/$budgetId/fresh-start route", () => {
 				.listGroupsWithCategories(f2z.id)
 				.some((g) => g.kind === "cc_payment"),
 		).toBe(true);
+	});
+
+	async function loadSuggestionsHandler() {
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth", () => ({
+			auth: {
+				api: {
+					getSession: vi.fn(async () => ({ user: { id: activeUserId } })),
+				},
+			},
+		}));
+		const route = await import(
+			"@/routes/api/budgets/$budgetId/fresh-start.flex-bucket-suggestions"
+		);
+		const handlers = route.Route.options.server?.handlers;
+		if (!handlers || typeof handlers === "function") {
+			throw new Error("Missing route handlers");
+		}
+		const get = handlers.GET;
+		if (typeof get !== "function") throw new Error("Missing GET handler");
+		return async (budgetId: string): Promise<Response> => {
+			try {
+				const res = await get({
+					request: new Request(
+						`http://localhost/api/budgets/${budgetId}/fresh-start/flex-bucket-suggestions`,
+					),
+					params: { budgetId },
+				} as Parameters<typeof get>[0]);
+				if (!(res instanceof Response)) throw new Error("Expected Response");
+				return res;
+			} catch (thrown) {
+				if (thrown instanceof Response) return thrown;
+				throw thrown;
+			}
+		};
+	}
+
+	function seedZeroBasedSource(): string {
+		const source = new BudgetService(db).create(ownerId, {
+			name: "ZB Source",
+			mode: "zero_based",
+		});
+		db.insert(schema.categoryGroup)
+			.values({
+				id: "api-everyday",
+				budgetId: source.id,
+				name: "Everyday",
+				kind: "expense",
+			})
+			.run();
+		db.insert(schema.category)
+			.values({ id: "api-dining", groupId: "api-everyday", name: "Dining" })
+			.run();
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId: source.id,
+				userId: editorId,
+				role: "editor",
+			})
+			.run();
+		return source.id;
+	}
+
+	it("lists Flex Bucket suggestions for Owners of a Zero-Based budget only", async () => {
+		const sourceId = seedZeroBasedSource();
+		const forecast = new BudgetService(db).create(ownerId, {
+			name: "Forecast Source",
+			mode: "forecast",
+		});
+		const getSuggestions = await loadSuggestionsHandler();
+
+		const ok = await getSuggestions(sourceId);
+		expect(ok.status).toBe(200);
+		expect(await ok.json()).toEqual([
+			{
+				categoryId: "api-dining",
+				name: "Dining",
+				groupName: "Everyday",
+				suggestedBucket: "flex",
+			},
+		]);
+		expect((await getSuggestions(forecast.id)).status).toBe(422);
+
+		activeUserId = editorId;
+		expect((await getSuggestions(sourceId)).status).toBe(403);
+	});
+
+	it("creates the Forecast budget with the submitted Flex Buckets and rejects unknown buckets with 400", async () => {
+		const sourceId = seedZeroBasedSource();
+		const post = await loadFreshStartHandler();
+
+		const bad = await callFreshStart(post, sourceId, {
+			name: "Converted",
+			month: "2026-04",
+			mode: "forecast",
+			flexBuckets: { "api-dining": "sometimes" },
+		});
+		expect(bad.status).toBe(400);
+
+		const res = await callFreshStart(post, sourceId, {
+			name: "Converted",
+			month: "2026-04",
+			mode: "forecast",
+			flexBuckets: { "api-dining": "non_monthly" },
+		});
+		expect(res.status).toBe(201);
+		const created = (await res.json()) as { id: string };
+		expect(
+			new ForecastPlanningService(db)
+				.getMonth(created.id, "2026-04")
+				.rows.filter((row) => row.groupKind === "expense")
+				.map(({ name, flexBucket }) => [name, flexBucket]),
+		).toEqual([
+			["Dining", "non_monthly"],
+			["Flex Budget", "flex"],
+		]);
 	});
 });

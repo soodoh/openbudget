@@ -7,6 +7,7 @@ import type {
 	UpdateBudgetInput,
 } from "../contracts/budget";
 import type { BudgetMode } from "../contracts/common";
+import type { FlexBucketSuggestion } from "../contracts/forecast";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -85,6 +86,21 @@ export function useDeleteBudget(budgetId: string) {
 				invalidateBudgetFinancialQueries(queryClient, budgetId),
 			]);
 		},
+	});
+}
+
+/** Suggested Flex Buckets for a Zero-Based → Forecast Fresh Start. */
+export function useFlexBucketSuggestions(budgetId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: queryKeys.freshStartReview(budgetId, "flex-buckets"),
+		queryFn: async () => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/fresh-start/flex-bucket-suggestions`,
+			);
+			if (!res.ok) throw new Error("Failed to load Flex Bucket suggestions");
+			return res.json() as Promise<FlexBucketSuggestion[]>;
+		},
+		enabled,
 	});
 }
 
