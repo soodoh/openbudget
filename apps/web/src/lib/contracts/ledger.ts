@@ -1,6 +1,7 @@
 import type {
 	AccountBalanceSnapshotSource,
 	AccountType,
+	BulkPayeeAction,
 	Day,
 	EntryKind,
 	Minor,
@@ -330,7 +331,7 @@ export interface MergePayeesInput {
 
 /** Bulk Hide or Delete on the Payees checked in Settings > Payees. */
 export interface BulkPayeeInput {
-	action: "hide" | "delete";
+	action: BulkPayeeAction;
 	payeeIds: string[];
 }
 

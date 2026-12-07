@@ -20,10 +20,11 @@ import {
 	transactionSplit,
 } from "@/db/schema";
 import {
+	BULK_PAYEE_ACTIONS,
 	type BudgetRole,
 	foldPayeeName,
 	isSystemPayeeName,
-	MAX_BULK_TRANSACTION_IDS,
+	MAX_BULK_PAYEE_IDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
 import {
@@ -167,8 +168,8 @@ const payeeUpdateInput = payeeInput.partial().extend({
 	isHidden: z.boolean().optional(),
 });
 const bulkPayeeInput = z.object({
-	action: z.enum(["hide", "delete"]),
-	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_TRANSACTION_IDS),
+	action: z.enum(BULK_PAYEE_ACTIONS),
+	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_PAYEE_IDS),
 });
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;

@@ -274,6 +274,12 @@ export const PAYEE_AUTO_CATEGORY_MODE_LABELS: Record<
  * The category to prefill for a Payee on a new transaction, scheduled
  * transaction, or imported row: none when its Auto-Categorization is Off.
  */
+/** Bulk actions on the Payees checked in Settings > Payees. */
+export const BULK_PAYEE_ACTIONS = ["hide", "delete"] as const;
+export type BulkPayeeAction = (typeof BULK_PAYEE_ACTIONS)[number];
+/** Most Payees one bulk Hide or Delete accepts. */
+export const MAX_BULK_PAYEE_IDS = 400;
+
 export function autofillCategoryId(payee: {
 	autoCategoryId: string | null;
 	autoCategoryMode: PayeeAutoCategoryMode;
