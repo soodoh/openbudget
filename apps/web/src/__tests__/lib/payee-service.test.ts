@@ -589,7 +589,7 @@ describe("PayeeService", () => {
 		);
 
 		it.each(SYSTEM_PAYEES)(
-			"refuses to rename another payee to the reserved %s name",
+			"refuses to rename another payee to the reserved %s name while it doesn't exist yet",
 			(systemName) => {
 				const store = service.findOrCreateByName("budget", "Store");
 
@@ -601,10 +601,32 @@ describe("PayeeService", () => {
 						"editor",
 					),
 				).toThrow(expect.objectContaining({ status: 422 }));
-				service.findOrCreateByName("budget", systemName);
+				expect(service.getById("budget", store.id)).toEqual(store);
+			},
+		);
+
+		it.each(SYSTEM_PAYEES)(
+			"reports a rename to the existing %s system payee as a name collision to merge into",
+			(systemName) => {
+				const store = service.findOrCreateByName("budget", "Store");
+				const system = service.findOrCreateByName("budget", systemName);
+
 				expect(() =>
-					service.update("budget", store.id, { name: systemName }, "editor"),
-				).toThrow(expect.objectContaining({ status: 422 }));
+					service.update(
+						"budget",
+						store.id,
+						{ name: systemName.toLowerCase() },
+						"editor",
+					),
+				).toThrow(
+					expect.objectContaining({
+						status: 409,
+						details: {
+							code: "payee_name_collision",
+							existingPayee: { id: system.id, name: systemName },
+						},
+					}),
+				);
 				expect(service.getById("budget", store.id)).toEqual(store);
 			},
 		);

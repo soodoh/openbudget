@@ -202,15 +202,17 @@ function assertRenameAllowed(
 	if (isSystemPayeeName(existing.name)) {
 		throw new ServiceError(422, "System payees can't be renamed");
 	}
-	if (isSystemPayeeName(name)) {
-		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
-	}
 	const collision = findPayeeNameCollision(
 		db,
 		existing.budgetId,
 		name,
 		existing.id,
 	);
+	// A system name is reserved until that system payee exists; after that the
+	// rename collides with it like any other name, so it can be merged into.
+	if (!collision && isSystemPayeeName(name)) {
+		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
+	}
 	if (collision) {
 		const details: Omit<PayeeNameCollisionBody, "error"> = {
 			code: PAYEE_NAME_COLLISION,
