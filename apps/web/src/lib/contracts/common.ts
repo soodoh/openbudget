@@ -261,6 +261,25 @@ export const PAYEE_AUTO_CATEGORY_MODES = [
 	"off",
 ] as const;
 export type PayeeAutoCategoryMode = (typeof PAYEE_AUTO_CATEGORY_MODES)[number];
+export const PAYEE_AUTO_CATEGORY_MODE_LABELS: Record<
+	PayeeAutoCategoryMode,
+	string
+> = {
+	auto_learn: "Auto-learn (2 of 3)",
+	always: "Always use",
+	off: "Off",
+};
+
+/**
+ * The category to prefill for a Payee on a new transaction, scheduled
+ * transaction, or imported row: none when its Auto-Categorization is Off.
+ */
+export function autofillCategoryId(payee: {
+	autoCategoryId: string | null;
+	autoCategoryMode: PayeeAutoCategoryMode;
+}): string | null {
+	return payee.autoCategoryMode === "off" ? null : payee.autoCategoryId;
+}
 
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
