@@ -546,6 +546,7 @@ function TransactionRegisterInner({
 					currency={currency}
 					timezone={currentBudget.timezone}
 					accountId={accountId}
+					payeeId={payeeId}
 					readOnly={!canEditAmounts}
 				/>
 			)}

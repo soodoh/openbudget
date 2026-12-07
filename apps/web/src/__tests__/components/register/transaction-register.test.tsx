@@ -1602,6 +1602,69 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 		expect(onClearPayeeFilter).toHaveBeenCalledTimes(1);
 	});
 
+	it("shows only the Payee's schedules, including ones that use it on a split line", async () => {
+		const schedule = (
+			id: string,
+			payeeId: string | null,
+			splitPayeeIds: (string | null)[] = [],
+		): ScheduledTransactionDto => ({
+			id,
+			accountId: "acc-checking",
+			accountName: "Main Checking",
+			transferAccountId: null,
+			transferAccountName: null,
+			frequency: "monthly",
+			intervalDays: null,
+			nextDate: "2026-04-01",
+			endDate: null,
+			anchorDay: 1,
+			autoPost: true,
+			status: "active",
+			amount: -10000,
+			payeeId,
+			payeeName: payeeId,
+			categoryId: splitPayeeIds.length ? null : "cat-util",
+			categoryName: splitPayeeIds.length ? null : "Utilities",
+			memo: null,
+			tags: [],
+			splits: splitPayeeIds.map((splitPayeeId, index) => ({
+				id: `${id}-line-${index}`,
+				categoryId: "cat-util",
+				payeeId: splitPayeeId,
+				transferAccountId: null,
+				amount: -5000,
+				memo: null,
+				tags: [],
+			})),
+		});
+		useScheduledMock.mockReturnValue({
+			data: [
+				schedule("sched-direct", "p-gym"),
+				schedule("sched-split", null, [null, "p-gym"]),
+				schedule("sched-other", "p-2", ["p-2", null]),
+			],
+		});
+		const { renderResult } = renderRegister({
+			budgetId: "budget-1",
+			payeeId: "p-gym",
+			onClearPayeeFilter: vi.fn(),
+		});
+		await renderResult;
+
+		await page
+			.getByRole("button", { name: /Scheduled Transactions \(2\)/ })
+			.click();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-direct"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-split"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("scheduled-row-sched-other"))
+			.not.toBeInTheDocument();
+	});
+
 	it("reopens a split transfer with its line details and remembers the editor's collapsed state", async () => {
 		const tracking: AccountSummary = {
 			...mockAccounts[0],

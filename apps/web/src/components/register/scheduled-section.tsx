@@ -95,6 +95,8 @@ interface ScheduledSectionProps {
 	currency: string;
 	timezone: string;
 	accountId?: string;
+	/** Payee filter: keeps schedules that use the Payee, on the schedule or any split line. */
+	payeeId?: string;
 	readOnly?: boolean;
 }
 
@@ -107,6 +109,7 @@ export function ScheduledSection({
 	currency,
 	timezone,
 	accountId,
+	payeeId,
 	readOnly = false,
 }: ScheduledSectionProps) {
 	const [open, setOpen] = useState(false);
@@ -143,10 +146,14 @@ export function ScheduledSection({
 
 	const schedules = useMemo(
 		() =>
-			accountId
-				? allScheduled.filter((s) => s.accountId === accountId)
-				: allScheduled,
-		[allScheduled, accountId],
+			allScheduled.filter(
+				(s) =>
+					(!accountId || s.accountId === accountId) &&
+					(!payeeId ||
+						s.payeeId === payeeId ||
+						s.splits.some((line) => line.payeeId === payeeId)),
+			),
+		[allScheduled, accountId, payeeId],
 	);
 
 	function openCreateDialog() {
