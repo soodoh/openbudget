@@ -1,5 +1,6 @@
 import {
 	RULE_AMOUNT_COMPARISONS,
+	RULE_CONDITION_FIELDS,
 	RULE_CONTAINS_OPERATORS,
 	RULE_MEMBERSHIP_OPERATORS,
 	RULE_TAG_OPERATORS,
@@ -9,6 +10,7 @@ import {
 import {
 	createTransactionRuleInput,
 	type RuleCondition,
+	ruleConditionSchema,
 	type TransactionRuleDraft,
 	type TransactionRuleDto,
 	transactionRuleDraftSchema,
@@ -217,9 +219,38 @@ export function validateRuleEditorSearch(
 ): RuleEditorSearch {
 	const result: RuleEditorSearch = {};
 	if (typeof search.rule === "string" && search.rule) result.rule = search.rule;
-	const draft = transactionRuleDraftSchema.safeParse(search.draft);
-	if (search.draft !== undefined && draft.success) result.draft = draft.data;
+	const draft = parseDraftSearch(search.draft);
+	if (draft) result.draft = draft;
 	return result;
+}
+
+/**
+ * A pre-filled draft may still hold blank criteria (e.g. from `ruleDraft`),
+ * which the strict rule schema rejects; keep those as typed blanks.
+ */
+function parseDraftSearch(value: unknown): TransactionRuleDraft | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const raw = value as { conditions?: unknown };
+	const conditions = Array.isArray(raw.conditions) ? raw.conditions : [];
+	const parsed = transactionRuleDraftSchema.safeParse({
+		...raw,
+		conditions: [],
+	});
+	if (!parsed.success) return undefined;
+	const kept = conditions.flatMap((condition): RuleCondition[] => {
+		const strict = ruleConditionSchema.safeParse(condition);
+		if (strict.success) return [strict.data];
+		const field = (condition as { field?: unknown })?.field;
+		return RULE_CONDITION_FIELDS.some((f) => f === field) &&
+			JSON.stringify(condition) ===
+				JSON.stringify(blankCondition(field as RuleConditionField))
+			? [blankCondition(field as RuleConditionField)]
+			: [];
+	});
+	return {
+		...parsed.data,
+		conditions: kept.length > 0 ? kept : [blankCondition("originalStatement")],
+	};
 }
 
 export function ruleEditorTargetFromSearch(
