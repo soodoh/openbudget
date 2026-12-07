@@ -6,12 +6,22 @@ import {
 	type PayeeReferenceCounts,
 } from "@/lib/contracts/ledger";
 
-function plural(count: number, singular: string, pluralForm: string) {
+/** e.g. "1 payee", "3 payees". */
+export function formatCount(
+	count: number,
+	singular: string,
+	pluralForm: string,
+): string {
 	return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
 export function formatPayeeUses(count: number): string {
-	return plural(count, "use", "uses");
+	return formatCount(count, "use", "uses");
+}
+
+/** e.g. `"Gym", "Old Cafe"`. */
+export function quotePayeeNames(payees: { name: string }[]): string {
+	return payees.map(({ name }) => `"${name}"`).join(", ");
 }
 
 /** e.g. "3 transactions, 1 split"; empty when the Payee is unused. */
@@ -19,7 +29,7 @@ export function formatPayeeUseBreakdown(counts: PayeeReferenceCounts): string {
 	return PAYEE_REFERENCE_KIND_KEYS.filter((key) => counts[key] > 0)
 		.map((key) => {
 			const { one, other } = PAYEE_REFERENCE_KIND_LABELS[key];
-			return plural(counts[key], one, other);
+			return formatCount(counts[key], one, other);
 		})
 		.join(", ");
 }

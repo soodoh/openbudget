@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Search } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type BudgetRole, foldPayeeName } from "@/lib/contracts/common";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { usePayeeCatalog } from "@/lib/hooks/use-payees";
 import { cn } from "@/lib/utils";
+import { PayeeBadges } from "./payee-badges";
 import { PayeeBulkActions } from "./payee-bulk-actions";
 import { PayeeDuplicateSuggestions } from "./payee-duplicate-suggestions";
 import { PayeeInspector } from "./payee-inspector";
@@ -217,8 +217,7 @@ function PayeeRow({
 			>
 				{payee.name}
 			</button>
-			{payee.isSystem && <Badge variant="secondary">System</Badge>}
-			{payee.isHidden && <Badge variant="outline">Hidden</Badge>}
+			<PayeeBadges payee={payee} />
 			<span className="shrink-0 text-sm text-muted-foreground">
 				{payee.references.total === 0 ? (
 					uses

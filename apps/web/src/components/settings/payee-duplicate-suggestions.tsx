@@ -1,6 +1,5 @@
 import { Copy } from "lucide-react";
-import { useId, useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	Sheet,
@@ -12,8 +11,11 @@ import {
 import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { useMergePayees } from "@/lib/hooks/use-payees";
 import { groupDuplicatePayees } from "@/lib/payee-duplicates";
-import { defaultMergeSurvivor } from "./payee-merge-dialog";
-import { formatPayeeUses } from "./payee-uses";
+import {
+	defaultMergeSurvivor,
+	PayeeNameWithUses,
+	PayeeSurvivorPicker,
+} from "./payee-survivor-picker";
 
 function groupLabel(payees: PayeeListItem[]): string {
 	return payees.map(({ name }) => name).join(", ");
@@ -95,8 +97,6 @@ function DuplicateGroup({
 	const [survivorId, setSurvivorId] = useState(
 		() => defaultMergeSurvivor(payees)?.id ?? null,
 	);
-	const radioName = useId();
-	const hasSystem = payees.some(({ isSystem }) => isSystem);
 	const label = groupLabel(payees);
 
 	function handleMerge() {
@@ -119,7 +119,7 @@ function DuplicateGroup({
 				<ul className="space-y-1">
 					{payees.map((payee) => (
 						<li key={payee.id} className="flex items-center gap-2">
-							<PayeeName payee={payee} />
+							<PayeeNameWithUses payee={payee} />
 						</li>
 					))}
 				</ul>
@@ -128,22 +128,11 @@ function DuplicateGroup({
 					<p className="text-xs font-medium text-muted-foreground">
 						Name to keep
 					</p>
-					{payees.map((payee) => (
-						<label
-							key={payee.id}
-							className="flex items-center gap-2 has-[:disabled]:opacity-60"
-						>
-							<input
-								type="radio"
-								name={radioName}
-								value={payee.id}
-								checked={payee.id === survivorId}
-								disabled={hasSystem && !payee.isSystem}
-								onChange={() => setSurvivorId(payee.id)}
-							/>
-							<PayeeName payee={payee} />
-						</label>
-					))}
+					<PayeeSurvivorPicker
+						payees={payees}
+						survivorId={survivorId}
+						onSurvivorChange={setSurvivorId}
+					/>
 					{mergePayees.error && (
 						<p role="alert" className="text-destructive">
 							{mergePayees.error.message}
@@ -160,18 +149,5 @@ function DuplicateGroup({
 				</>
 			)}
 		</fieldset>
-	);
-}
-
-function PayeeName({ payee }: { payee: PayeeListItem }) {
-	return (
-		<>
-			<span className="min-w-0 flex-1 truncate font-medium">{payee.name}</span>
-			{payee.isSystem && <Badge variant="secondary">System</Badge>}
-			{payee.isHidden && <Badge variant="outline">Hidden</Badge>}
-			<span className="shrink-0 text-muted-foreground">
-				{formatPayeeUses(payee.references.total)}
-			</span>
-		</>
 	);
 }

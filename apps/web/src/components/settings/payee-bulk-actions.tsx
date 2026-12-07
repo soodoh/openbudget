@@ -10,14 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { isUnusedPayee, type PayeeListItem } from "@/lib/contracts/ledger";
 import { useBulkPayeeAction } from "@/lib/hooks/use-payees";
-
-function quoteNames(payees: PayeeListItem[]): string {
-	return payees.map(({ name }) => `"${name}"`).join(", ");
-}
-
-function payeeCount(count: number): string {
-	return `${count} ${count === 1 ? "payee" : "payees"}`;
-}
+import { formatCount, quotePayeeNames } from "./payee-uses";
 
 /**
  * The toolbar's Select Unused, Hide and Delete actions. Select Unused replaces
@@ -107,15 +100,18 @@ function DeletePayeesDialogContent({
 	return (
 		<DialogContent>
 			<DialogHeader>
-				<DialogTitle>Delete {payeeCount(payees.length)}</DialogTitle>
+				<DialogTitle>
+					Delete {formatCount(payees.length, "payee", "payees")}
+				</DialogTitle>
 				<DialogDescription>
-					{quoteNames(payees)} will be permanently deleted.
+					{quotePayeeNames(payees)} will be permanently deleted.
 				</DialogDescription>
 			</DialogHeader>
 			{kept.length > 0 && (
 				<p role="alert" className="text-destructive">
 					Only unused payees can be deleted, and system payees never can. Clear{" "}
-					{quoteNames(kept)} from the selection, or merge or hide them instead.
+					{quotePayeeNames(kept)} from the selection, or merge or hide them
+					instead.
 				</p>
 			)}
 			{remove.error && (

@@ -1,15 +1,15 @@
 import { useId } from "react";
-import { Badge } from "@/components/ui/badge";
 import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { PayeeAutoCategorizationSection } from "./payee-auto-categorization-section";
+import { PayeeBadges } from "./payee-badges";
 import { PayeeHideSection } from "./payee-hide-section";
 import { PayeeRenameSection } from "./payee-rename-section";
 import { PayeeUsageSection } from "./payee-usage-section";
 
 /**
  * Per-Payee details. Each concern is its own section component (see
- * `PayeeInspectorSection`); add new ones (Hide, Auto-Categorization, Linked
- * Transaction Rules) as siblings below. Sections receive `readOnly` and must
+ * `PayeeInspectorSection`), rendered as siblings below; add new ones (such as
+ * Linked Transaction Rules) the same way. Sections receive `readOnly` and must
  * hide their mutation controls when it is set.
  */
 export function PayeeInspector({
@@ -32,7 +32,7 @@ export function PayeeInspector({
 				<h2 id={headingId} className="text-lg font-semibold break-words">
 					{payee.name}
 				</h2>
-				{payee.isSystem && <Badge variant="secondary">System</Badge>}
+				<PayeeBadges payee={payee} />
 			</div>
 			<PayeeUsageSection payee={payee} />
 			<PayeeRenameSection
