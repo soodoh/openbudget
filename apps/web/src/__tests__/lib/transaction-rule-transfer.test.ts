@@ -454,6 +454,36 @@ describe("Convert to Transfer", () => {
 			expect(rowsIn("savings")).toHaveLength(1);
 		});
 
+		it("rejects the whole batch when the counterpart it would link changed after the preview", () => {
+			const original = importedWithoutRules();
+			const existing = ledger.create("budget", {
+				accountId: "savings",
+				date: "2026-11-04",
+				amount: 50_000,
+			});
+			addWorkedExampleRules();
+			const { previewVersion } = apply().preview(
+				"budget",
+				{ ruleId: null },
+				"owner",
+			);
+			ledger.update("budget", existing.id, { memo: "Moved by hand" }, "owner");
+
+			expect(() =>
+				apply().apply("budget", { ruleId: null, previewVersion }, "owner"),
+			).toThrow(/changed since the preview/);
+
+			expect(ledger.getById("budget", original.id)).toMatchObject({
+				transferTransactionId: null,
+				categoryId: billsId,
+			});
+			expect(ledger.getById("budget", existing.id)).toMatchObject({
+				transferTransactionId: null,
+				memo: "Moved by hand",
+			});
+			expect(rowsIn("savings")).toHaveLength(1);
+		});
+
 		it("never writes a Category onto either leg of a Budget↔Budget transfer", () => {
 			const transfer = ledger.create("budget", {
 				accountId: "checking",

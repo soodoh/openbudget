@@ -46,7 +46,10 @@ import {
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
 import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
-import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
+import {
+	findTransferCounterpart,
+	linkTransferCounterpart,
+} from "@/lib/services/rule-transfer-counterpart";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -138,10 +141,24 @@ export class TransactionRuleApplyService {
 				: [];
 		});
 		rows.sort((a, b) => a.transactionId.localeCompare(b.transactionId));
-		const states = captureRuleApplyRows(
-			db,
-			rows.map((row) => row.transactionId),
+		// The other side a conversion would link is part of what was previewed,
+		// so a change to it must invalidate the preview too.
+		const counterparts = new Map(
+			rows.flatMap((row) => {
+				const target = row.after.transferAccountId;
+				if (row.before.transferAccountId !== null || target === null) return [];
+				const found = findTransferCounterpart(
+					db,
+					{ id: row.transactionId, date: row.date, amount: row.before.amount },
+					target,
+				);
+				return [[row.transactionId, found?.id ?? null] as const];
+			}),
 		);
+		const states = captureRuleApplyRows(db, [
+			...rows.map((row) => row.transactionId),
+			...[...counterparts.values()].filter((id) => id !== null),
+		]);
 		return {
 			rows,
 			alreadySplitGuarded: dryRun.filter((row) =>
@@ -151,10 +168,14 @@ export class TransactionRuleApplyService {
 			).length,
 			previewVersion: fingerprint({
 				ruleId,
-				rows: rows.map((row) => [
-					states.get(row.transactionId) ?? null,
-					row.after,
-				]),
+				rows: rows.map((row) => {
+					const counterpartId = counterparts.get(row.transactionId) ?? null;
+					return [
+						states.get(row.transactionId) ?? null,
+						row.after,
+						counterpartId && (states.get(counterpartId) ?? null),
+					];
+				}),
 			}),
 		};
 	}
