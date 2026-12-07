@@ -94,6 +94,11 @@ async function renderSettings() {
 					path: "settings/payees",
 					component: () => <h1>Payees Workspace</h1>,
 				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "settings/rules",
+					component: () => <h1>Rules Workspace</h1>,
+				}),
 			]),
 		]),
 		history: createMemoryHistory({
@@ -753,5 +758,28 @@ it("opens the Payees workspace from Budget Settings", async () => {
 		.toBeVisible();
 	expect(router.state.location.pathname).toBe(
 		"/budgets/original/settings/payees",
+	);
+});
+
+it("opens Transaction Rules from Budget Settings", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			if (url === "/api/budgets")
+				return Response.json([{ ...original, role: "viewer" }]);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	const { router } = await renderSettings();
+
+	await page.getByRole("link", { name: "Manage Rules" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Rules Workspace" }))
+		.toBeVisible();
+	expect(router.state.location.pathname).toBe(
+		"/budgets/original/settings/rules",
 	);
 });

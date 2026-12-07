@@ -70,16 +70,24 @@ describe("architecture guardrails", () => {
 			actual,
 			"New transaction save path: decide which per-save hooks it runs",
 		).toEqual({
-			// Create and edit: Payee learning on every qualifying save.
+			// Create and edit: Payee learning on every qualifying save. Never
+			// Transaction Rules: a manual register save keeps what was typed.
 			"lib/services/transaction-service.ts": 1,
-			// Posting a scheduled occurrence: Payee learning; no autofill.
+			// Posting a scheduled occurrence (auto-post or Enter Now): Payee
+			// learning; no autofill and never Transaction Rules.
 			"lib/services/scheduled-transaction-service.ts": 1,
-			// File import: category autofill; rows land Needs Review, so no learning.
+			// File import: Transaction Rules cascade, then the Payee fallback, on
+			// newly ingested rows only (duplicates are skipped, so re-imports never
+			// rerun them). Rows land Needs Review, so no learning.
 			"lib/services/import-service.ts": 1,
 			// Starting Balance and Reconciliation Balance Adjustment: system rows, no hooks.
 			"lib/services/account-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
 			"lib/services/budget-service.ts": 1,
+			// Convert to Transfer's created counterpart (import and retroactive
+			// apply): the other side of a row the rules already ran on, so no
+			// Transaction Rules and no Payee learning (it has no Payee).
+			"lib/services/rule-transfer-counterpart.ts": 1,
 		});
 	});
 });

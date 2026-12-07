@@ -43,6 +43,7 @@ import { generateId } from "../id";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { requireWriteRole } from "./payee-service";
+import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -845,6 +846,15 @@ export class BudgetService {
 			}
 
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
+			cloneTransactionRules(tx, {
+				sourceBudgetId,
+				targetBudgetId: created.id,
+				ownerId: userId,
+				accountIds,
+				categoryIds,
+				payeeIds,
+				tagIds,
+			});
 
 			const allHooks = hooks
 				? [...this.freshStartHooks, hooks]

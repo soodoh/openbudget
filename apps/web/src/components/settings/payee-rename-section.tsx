@@ -9,6 +9,7 @@ import {
 	useUpdatePayee,
 } from "@/lib/hooks/use-payees";
 import { PayeeInspectorSection } from "./payee-inspector-section";
+import { CreateRenameRuleCheckbox } from "./payee-merge-dialog";
 
 /**
  * Inline rename. Remount it per Payee (`key={payee.id}`) so the draft starts
@@ -27,6 +28,7 @@ export function PayeeRenameSection({
 	const updatePayee = useUpdatePayee(payee.budgetId);
 	const mergePayees = useMergePayees(payee.budgetId);
 	const [draft, setDraft] = useState(payee.name);
+	const [createRenameRule, setCreateRenameRule] = useState(false);
 	if (readOnly) return null;
 	if (payee.isSystem) {
 		return (
@@ -51,7 +53,7 @@ export function PayeeRenameSection({
 	}
 	function handleMerge(survivorId: string) {
 		mergePayees.mutate(
-			{ survivorId, sourceIds: [payee.id] },
+			{ survivorId, sourceIds: [payee.id], createRenameRule },
 			{ onSuccess: (survivor) => onMerged?.(survivor) },
 		);
 	}
@@ -89,6 +91,13 @@ export function PayeeRenameSection({
 						<p className="text-muted-foreground">
 							{`Merge "${payee.name}" into "${collision.name}" instead? Its transactions, splits and scheduled transactions move to "${collision.name}", which keeps its own name and settings, and "${payee.name}" is deleted.`}
 						</p>
+						<CreateRenameRuleCheckbox
+							checked={createRenameRule}
+							disabled={pending}
+							onCheckedChange={setCreateRenameRule}
+							sources={[payee]}
+							survivorName={collision.name}
+						/>
 						{mergePayees.error && (
 							<p className="text-destructive">{mergePayees.error.message}</p>
 						)}

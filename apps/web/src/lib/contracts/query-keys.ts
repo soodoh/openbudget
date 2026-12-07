@@ -5,6 +5,8 @@ import type { TransactionListFilter } from "./ledger";
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
+const transactionRules = (budgetId: string) =>
+	["transaction-rules", budgetId] as const;
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
@@ -43,6 +45,23 @@ export const queryKeys = {
 	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
 		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
+	transactionRules,
+	/** Nested under `transactionRules` so rule writes refresh the counts too. */
+	transactionRuleMatches: (budgetId: string) =>
+		[...transactionRules(budgetId), "matches"] as const,
+	/** Every rule editor preview; ledger edits and rule writes refresh them. */
+	transactionRulePreviews: (budgetId: string) =>
+		[...transactionRules(budgetId), "preview"] as const,
+	transactionRulePreview: (budgetId: string, input: unknown) =>
+		[...transactionRules(budgetId), "preview", input] as const,
+	/** Counts for a retroactive apply of one rule, or all rules (`null`). */
+	transactionRuleApplyPreview: (budgetId: string, ruleId: string | null) =>
+		[...transactionRules(budgetId), "apply-preview", ruleId] as const,
+	/** Every Transaction X-Ray; ledger edits and rule writes refresh them. */
+	transactionRuleXRays: (budgetId: string) =>
+		[...transactionRules(budgetId), "xray"] as const,
+	transactionRuleXRay: (budgetId: string, input: unknown) =>
+		[...transactionRules(budgetId), "xray", input] as const,
 };
 
 export async function invalidateBudgetFinancialQueries(
@@ -59,6 +78,10 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.targets(budgetId),
 		queryKeys.scheduledTransactions(budgetId),
 		queryKeys.reports(budgetId),
+		// Matches counts dry-run the rules over the ledger.
+		queryKeys.transactionRuleMatches(budgetId),
+		queryKeys.transactionRulePreviews(budgetId),
+		queryKeys.transactionRuleXRays(budgetId),
 	];
 	await Promise.all(
 		keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),

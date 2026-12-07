@@ -8,13 +8,9 @@ import {
 	importMapping,
 	payee,
 	transaction,
+	transactionTag,
 } from "@/db/schema";
-import {
-	autofillCategoryId,
-	type Day,
-	isValidDay,
-	type Minor,
-} from "@/lib/contracts/common";
+import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
 import type {
 	ImportColumnMap,
 	ImportCommitInput,
@@ -26,6 +22,13 @@ import type {
 } from "@/lib/contracts/planning";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
+import {
+	addCatalogPayee,
+	loadBudgetRuleSet,
+	resolveRulePayeeName,
+} from "@/lib/services/rule-engine-service";
+import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
+import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -1096,24 +1099,10 @@ export class ImportService {
 					existingImportIds,
 				);
 
-				const existingPayees = tx
-					.select()
-					.from(payee)
-					.where(eq(payee.budgetId, budgetId))
-					.all();
-				const payeeByLowerName = new Map<
-					string,
-					{ id: string; autoCategoryId: string | null }
-				>();
-				for (const p of existingPayees) {
-					const key = p.name.trim().toLowerCase();
-					if (!payeeByLowerName.has(key)) {
-						payeeByLowerName.set(key, {
-							id: p.id,
-							autoCategoryId: autofillCategoryId(p),
-						});
-					}
-				}
+				// Transaction Rules and the Payee fallback run on newly ingested
+				// rows only; duplicates were skipped above, so a re-import never
+				// runs them again.
+				const ruleSet = loadBudgetRuleSet(tx, budgetId);
 
 				let importedCount = 0;
 				let duplicateCount = 0;
@@ -1138,57 +1127,94 @@ export class ImportService {
 						continue;
 					}
 
-					let payeeId: string | null = null;
-					let categoryId: string | null = null;
+					const trimmedName = row.payeeName?.trim();
+					const evaluation = ruleSet.evaluate({
+						accountId: input.accountId,
+						amount: row.amount,
+						originalStatement: row.originalStatement,
+						payee: trimmedName
+							? resolveRulePayeeName(ruleSet.catalog, trimmedName)
+							: null,
+						categoryId: null,
+						isSplit: false,
+						transferAccountId: null,
+						memo: row.memo,
+						tagIds: [],
+						isHidden: false,
+						reviewStatus: "needs_review",
+						reviewerId: null,
+						entryKind: "normal",
+					});
+					const result = evaluation.after;
 
-					if (row.payeeName) {
-						const trimmedName = row.payeeName.trim();
-						if (trimmedName.length > 0) {
-							const key = trimmedName.toLowerCase();
-							const found = payeeByLowerName.get(key);
-							if (found) {
-								payeeId = found.id;
-								categoryId = found.autoCategoryId;
-							} else {
-								const newPayeeId = generateId();
-								tx.insert(payee)
-									.values({
-										id: newPayeeId,
-										budgetId,
-										name: trimmedName,
-										autoCategoryId: null,
-										createdAt: now,
-										updatedAt: now,
-									})
-									.run();
-								payeeByLowerName.set(key, {
-									id: newPayeeId,
-									autoCategoryId: null,
-								});
-								payeeId = newPayeeId;
-							}
-						}
+					// The Payee is created only once the cascade settles, so a raw
+					// statement a rule renamed never becomes a Payee.
+					let payeeId = result.payee?.id ?? null;
+					if (result.payee && payeeId === null) {
+						payeeId = generateId();
+						tx.insert(payee)
+							.values({
+								id: payeeId,
+								budgetId,
+								name: result.payee.name,
+								autoCategoryId: null,
+								createdAt: now,
+								updatedAt: now,
+							})
+							.run();
+						addCatalogPayee(ruleSet.catalog, {
+							id: payeeId,
+							name: result.payee.name,
+							autoCategoryId: null,
+						});
 					}
 
+					const transactionId = generateId();
 					tx.insert(transaction)
 						.values({
-							id: generateId(),
+							id: transactionId,
 							accountId: input.accountId,
 							date: row.date,
 							amount: row.amount,
 							payeeId,
-							categoryId,
-							memo: row.memo,
+							categoryId: result.categoryId,
+							memo: result.memo,
 							originalStatement: row.originalStatement,
 							cleared: false,
 							reconciled: false,
-							reviewStatus: "needs_review",
+							reviewStatus: result.reviewStatus,
+							reviewerId: result.reviewerId,
+							isHidden: result.isHidden,
 							entryKind: "normal",
 							importId: row.importId,
 							createdAt: now,
 							updatedAt: now,
 						})
 						.run();
+					if (result.tagIds.length > 0) {
+						tx.insert(transactionTag)
+							.values(result.tagIds.map((tagId) => ({ transactionId, tagId })))
+							.run();
+					}
+					if (result.splitLines) {
+						writeRuleSplitLines(tx, transactionId, result.splitLines);
+					}
+					if (result.transferAccountId !== null) {
+						linkTransferCounterpart(
+							tx,
+							{
+								id: transactionId,
+								accountId: input.accountId,
+								date: row.date,
+								amount: row.amount,
+								memo: result.memo,
+								reviewStatus: result.reviewStatus,
+								reviewerId: result.reviewerId,
+								isHidden: result.isHidden,
+							},
+							result.transferAccountId,
+						);
+					}
 
 					importedCount++;
 				}

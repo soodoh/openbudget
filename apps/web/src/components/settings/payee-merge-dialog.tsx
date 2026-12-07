@@ -8,6 +8,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { useMergePayees } from "@/lib/hooks/use-payees";
 import {
@@ -74,6 +75,7 @@ function MergePayeesDialogContent({
 	const [survivorId, setSurvivorId] = useState(
 		() => defaultMergeSurvivor(payees)?.id ?? null,
 	);
+	const [createRenameRule, setCreateRenameRule] = useState(false);
 	const survivor = payees.find(({ id }) => id === survivorId);
 	const sources = payees.filter(({ id }) => id !== survivorId);
 	const hasSystem = payees.some(({ isSystem }) => isSystem);
@@ -86,7 +88,11 @@ function MergePayeesDialogContent({
 	function handleMerge() {
 		if (!survivor) return;
 		mergePayees.mutate(
-			{ survivorId: survivor.id, sourceIds: sources.map(({ id }) => id) },
+			{
+				survivorId: survivor.id,
+				sourceIds: sources.map(({ id }) => id),
+				createRenameRule,
+			},
 			{ onSuccess: onMerged },
 		);
 	}
@@ -123,6 +129,15 @@ function MergePayeesDialogContent({
 					</p>
 				)
 			)}
+			{!blocked && survivor && (
+				<CreateRenameRuleCheckbox
+					checked={createRenameRule}
+					disabled={mergePayees.isPending}
+					onCheckedChange={setCreateRenameRule}
+					sources={sources}
+					survivorName={survivor.name}
+				/>
+			)}
 			{mergePayees.error && (
 				<p role="alert" className="text-destructive">
 					{mergePayees.error.message}
@@ -138,5 +153,41 @@ function MergePayeesDialogContent({
 				</Button>
 			</DialogFooter>
 		</DialogContent>
+	);
+}
+
+/**
+ * The merge option that adds a rule renaming future imports of the merged-away
+ * Payees to the survivor.
+ */
+export function CreateRenameRuleCheckbox({
+	checked,
+	disabled,
+	onCheckedChange,
+	sources,
+	survivorName,
+}: {
+	checked: boolean;
+	disabled: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	sources: Pick<PayeeListItem, "name">[];
+	survivorName: string;
+}) {
+	return (
+		<div className="space-y-1">
+			<Label className="flex items-center gap-2">
+				<input
+					type="checkbox"
+					className="size-4 accent-primary"
+					checked={checked}
+					disabled={disabled}
+					onChange={(event) => onCheckedChange(event.target.checked)}
+				/>
+				Create Rename Payee rule
+			</Label>
+			<p className="text-sm text-muted-foreground">
+				{`Future imports of ${quotePayeeNames(sources)} will be renamed to "${survivorName}".`}
+			</p>
+		</div>
 	);
 }

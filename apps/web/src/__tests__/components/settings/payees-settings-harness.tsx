@@ -17,6 +17,7 @@ import {
 	type PayeeReferenceCounts,
 	type PayeeReferenceKind,
 } from "@/lib/contracts/ledger";
+import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
 
 /**
  * The single fake payees API and render helper for `Settings > Payees` page tests.
@@ -26,6 +27,7 @@ import {
 export const budgetId = "budget-1";
 export const payeesUrl = `/api/budgets/${budgetId}/payees`;
 export const catalogUrl = `${payeesUrl}?include=references`;
+const rulesUrl = `/api/budgets/${budgetId}/rules`;
 
 export function payeeCounts(
 	partial: Partial<Record<PayeeReferenceKind, number>> = {},
@@ -69,15 +71,49 @@ function toSummary({ isSystem: _, references: __, ...summary }: PayeeListItem) {
 	return summary;
 }
 
-/** A fake payees API that applies renames, merges, and bulk actions to its own catalog. */
-export function stubPayeesApi(initial: PayeeListItem[]) {
+/** Like the merge API, points a rule's Payee references from the sources to the survivor. */
+function repointRule(
+	rule: TransactionRuleDto,
+	sourceIds: string[],
+	survivorId: string,
+): TransactionRuleDto {
+	const repoint = (id: string) => (sourceIds.includes(id) ? survivorId : id);
+	return {
+		...rule,
+		conditions: rule.conditions.map((condition) =>
+			"payeeIds" in condition
+				? {
+						...condition,
+						payeeIds: [...new Set(condition.payeeIds.map(repoint))],
+					}
+				: condition,
+		),
+		actions: {
+			...rule.actions,
+			...(rule.actions.setPayeeId && {
+				setPayeeId: repoint(rule.actions.setPayeeId),
+			}),
+		},
+	};
+}
+
+/**
+ * A fake payees API that applies renames, merges, and bulk actions to its own
+ * catalog, and serves the Budget's Transaction Rules for the Inspector.
+ */
+export function stubPayeesApi(
+	initial: PayeeListItem[],
+	{ rules: initialRules = [] }: { rules?: TransactionRuleDto[] } = {},
+) {
 	let payees = initial;
+	let rules = initialRules;
 	const mutations = vi.fn();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			const method = init?.method ?? "GET";
 			if (method === "GET" && url === catalogUrl) return Response.json(payees);
+			if (method === "GET" && url === rulesUrl) return Response.json(rules);
 			if (method === "GET" && url.startsWith(`/api/budgets/${budgetId}/grid`))
 				return Response.json({ groups: [] });
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -96,6 +132,9 @@ export function stubPayeesApi(initial: PayeeListItem[]) {
 							? { ...row, references: payeeCounts(mergeCounts(merged)) }
 							: row,
 					);
+				rules = rules.map((rule) =>
+					repointRule(rule, body.sourceIds, survivor.id),
+				);
 				return Response.json(toSummary(survivor));
 			}
 
@@ -162,6 +201,11 @@ export async function renderPayeesSettings(role: BudgetRole) {
 				getParentRoute: () => root,
 				path: "budgets/$budgetId/settings",
 				component: () => <h1>Budget Settings</h1>,
+			}),
+			createRoute({
+				getParentRoute: () => root,
+				path: "budgets/$budgetId/settings/rules",
+				component: () => <h1>Transaction Rules</h1>,
 			}),
 			createRoute({
 				getParentRoute: () => root,

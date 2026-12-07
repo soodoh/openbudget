@@ -210,6 +210,11 @@ export function isValidAccountBalanceSnapshotSource(
 }
 export const ENTRY_KINDS = ["normal", "opening", "adjustment"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
+export const ENTRY_KIND_LABELS: Record<EntryKind, string> = {
+	normal: "Regular transaction",
+	opening: "Opening balance",
+	adjustment: "Reconciliation adjustment",
+};
 
 export const MAX_BULK_TRANSACTION_IDS = 400;
 export const DUPLICATE_ENTRY_KIND_FORBIDDEN =
@@ -655,3 +660,167 @@ export function monthRange(startMonth: Month, endMonth: Month): Month[] {
 	}
 	return months;
 }
+
+// --- Transaction Rules ---
+
+export const RULE_TEXT_OPERATORS = [
+	"contains",
+	"equals",
+	"starts_with",
+	"not_contains",
+	"not_equals",
+] as const;
+export type RuleTextOperator = (typeof RULE_TEXT_OPERATORS)[number];
+export const RULE_MEMBERSHIP_OPERATORS = ["is", "is_not"] as const;
+export type RuleMembershipOperator = (typeof RULE_MEMBERSHIP_OPERATORS)[number];
+export const RULE_CONTAINS_OPERATORS = ["contains", "not_contains"] as const;
+export type RuleContainsOperator = (typeof RULE_CONTAINS_OPERATORS)[number];
+export const RULE_AMOUNT_DIRECTIONS = ["outflow", "inflow", "any"] as const;
+export type RuleAmountDirection = (typeof RULE_AMOUNT_DIRECTIONS)[number];
+/** How an amount condition reads in a rule summary. */
+export const RULE_AMOUNT_DIRECTION_LABELS: Record<RuleAmountDirection, string> =
+	{ outflow: "Outflow", inflow: "Inflow", any: "Amount" };
+export const RULE_AMOUNT_COMPARISONS = ["=", ">", ">=", "<", "<="] as const;
+export type RuleAmountComparison = (typeof RULE_AMOUNT_COMPARISONS)[number];
+/** Amount `between` compares the magnitude against an inclusive range. */
+export const RULE_AMOUNT_RANGE_OPERATORS = ["between"] as const;
+export type RuleAmountRangeOperator =
+	(typeof RULE_AMOUNT_RANGE_OPERATORS)[number];
+/** Category criteria that test for no Category rather than list one. */
+export const RULE_CATEGORY_STATE_OPERATORS = ["is_uncategorized"] as const;
+export type RuleCategoryStateOperator =
+	(typeof RULE_CATEGORY_STATE_OPERATORS)[number];
+/** Memo criteria that test for no Memo rather than compare text. */
+export const RULE_MEMO_STATE_OPERATORS = ["is_empty"] as const;
+export type RuleMemoStateOperator = (typeof RULE_MEMO_STATE_OPERATORS)[number];
+export const RULE_TAG_OPERATORS = ["has_any", "has_all", "has_none"] as const;
+export type RuleTagOperator = (typeof RULE_TAG_OPERATORS)[number];
+
+/** IF criteria the rule editor offers, in menu order. */
+export const RULE_CONDITION_FIELDS = [
+	"originalStatement",
+	"payee",
+	"amount",
+	"account",
+	"category",
+	"memo",
+	"tags",
+] as const;
+export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
+	originalStatement: "Original Statement",
+	payee: "Payee",
+	amount: "Amount",
+	account: "Account",
+	category: "Category",
+	memo: "Memo",
+	tags: "Tags",
+};
+
+export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;
+export type RuleMemoMode = (typeof RULE_MEMO_MODES)[number];
+export const RULE_MEMO_MODE_LABELS: Record<RuleMemoMode, string> = {
+	replace: "Replace",
+	append: "Append",
+	set_if_empty: "Set only if empty",
+};
+
+export const AUTO_SPLIT_MODES = [
+	"percent",
+	"fixed",
+	"fixed_plus_percent_remainder",
+] as const;
+export type AutoSplitMode = (typeof AUTO_SPLIT_MODES)[number];
+
+/** One step's outcome in a Transaction Rule cascade trace. */
+export const RULE_TRACE_STATUSES = [
+	"matched",
+	"stopped_chain",
+	"already_split_guarded",
+	"transfer_category_skipped",
+	"halted",
+	"condition_not_met",
+	"disabled",
+	"protected_system",
+] as const;
+export type RuleTraceStatus = (typeof RULE_TRACE_STATUSES)[number];
+export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
+	matched: "Matched",
+	stopped_chain: "STOPPED CHAIN",
+	already_split_guarded: "Already-split guarded",
+	transfer_category_skipped: "Transfer has no Category",
+	/** Transaction X-Ray appends the halting rule, e.g. `Halted by #2 Amazon`. */
+	halted: "Halted by",
+	condition_not_met: "Condition not met",
+	disabled: "Disabled",
+	protected_system: "Protected system entry",
+};
+
+/** Why the terminal Payee Auto-Category fallback left a row alone. */
+export const RULE_FALLBACK_SKIP_REASONS = [
+	"protected_system",
+	"rule_classified",
+	"already_classified",
+	"no_payee",
+	"no_auto_category",
+] as const;
+export type RuleFallbackSkipReason =
+	(typeof RULE_FALLBACK_SKIP_REASONS)[number];
+export const RULE_FALLBACK_SKIP_REASON_LABELS: Record<
+	RuleFallbackSkipReason,
+	string
+> = {
+	protected_system: "Protected system entry",
+	rule_classified: "A rule already set the Category, Split, or Transfer",
+	already_classified: "The row already has a Category, Split, or Transfer",
+	no_payee: "The row has no saved Payee",
+	no_auto_category: "The Payee has no Auto-Category",
+};
+
+export const RULE_OPERATOR_LABELS: Record<
+	| RuleTextOperator
+	| RuleMembershipOperator
+	| RuleTagOperator
+	| RuleCategoryStateOperator
+	| RuleMemoStateOperator,
+	string
+> = {
+	contains: "contains",
+	equals: "is exactly",
+	starts_with: "starts with",
+	not_contains: "doesn't contain",
+	not_equals: "is not exactly",
+	is: "is",
+	is_not: "is not",
+	has_any: "has any of",
+	has_all: "has all of",
+	has_none: "has none of",
+	is_uncategorized: "is uncategorized",
+	is_empty: "is empty",
+};
+
+export const AUTO_SPLIT_MODE_LABELS: Record<AutoSplitMode, string> = {
+	percent: "Percent",
+	fixed: "Fixed amounts",
+	fixed_plus_percent_remainder: "Fixed + percent of remainder",
+};
+
+/** Settings > Rules quick filters. */
+export const TRANSACTION_RULE_FILTERS = [
+	"all",
+	"auto_splits",
+	"transfers",
+	"stop_gates",
+	"needs_attention",
+] as const;
+export type TransactionRuleFilter = (typeof TRANSACTION_RULE_FILTERS)[number];
+export const TRANSACTION_RULE_FILTER_LABELS: Record<
+	TransactionRuleFilter,
+	string
+> = {
+	all: "All",
+	auto_splits: "Auto-Splits",
+	transfers: "Transfers",
+	stop_gates: "Stop Gates",
+	needs_attention: "Needs Attention",
+};

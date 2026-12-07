@@ -1069,7 +1069,7 @@ function saveSplits(
 			.run();
 }
 
-function requireReviewer(
+export function requireReviewer(
 	db: DbExecutor,
 	budgetId: string,
 	reviewerId: string | null | undefined,
