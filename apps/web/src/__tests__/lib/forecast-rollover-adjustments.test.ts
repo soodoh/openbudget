@@ -1,3 +1,4 @@
+import { asc } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -56,6 +57,13 @@ describe("Move Rollover and Reset Rollover", () => {
 	}
 
 	const month = (m: Month) => planning.getMonth(budgetId, m);
+	/** Every ledger transaction, so a test can show an adjustment adds none. */
+	const ledgerRows = () =>
+		db
+			.select()
+			.from(schema.transaction)
+			.orderBy(asc(schema.transaction.id))
+			.all();
 	const rowOf = (m: Month, name: string) => {
 		const row = month(m).rows.find((r) => r.name === name);
 		if (!row) throw new Error(`Expected a ${name} row in ${m}`);
@@ -147,6 +155,8 @@ describe("Move Rollover and Reset Rollover", () => {
 
 	it("runs the worked example: a Move changes Remaining and later carries only, and a later disable keeps December", () => {
 		const before = month("2026-12");
+		const ledgerBefore = ledgerRows();
+		expect(ledgerBefore).toHaveLength(1);
 		expect(rowOf("2026-12", "Dining").remaining).toBe(8000);
 		expect(rowOf("2026-12", "Travel").remaining).toBe(20000);
 
@@ -181,6 +191,7 @@ describe("Move Rollover and Reset Rollover", () => {
 		const after = month("2026-12");
 		expect(after.totals).toEqual(before.totals);
 		expect(after.uncategorized).toEqual(before.uncategorized);
+		expect(ledgerRows()).toEqual(ledgerBefore);
 
 		rollover.setRollover(
 			budgetId,
@@ -238,6 +249,8 @@ describe("Move Rollover and Reset Rollover", () => {
 		spend(diningId, "2027-01-10", -45000);
 		expect(rowOf("2027-01", "Dining").remaining).toBe(-7000);
 		const totalsBefore = month("2027-02").totals;
+		const ledgerBefore = ledgerRows();
+		expect(ledgerBefore).toHaveLength(2);
 
 		const reset = adjustments.resetRollover(
 			budgetId,
@@ -268,6 +281,7 @@ describe("Move Rollover and Reset Rollover", () => {
 		});
 		expect(rowOf("2027-03", "Dining").rolloverCarry).toBe(28000);
 		expect(month("2027-02").totals).toEqual(totalsBefore);
+		expect(ledgerRows()).toEqual(ledgerBefore);
 	});
 
 	it("moves between the Flex Budget and a By Group group in Flex Layout, accumulating Moves, and rejects a target that is not a row of the layout", () => {
