@@ -1,0 +1,311 @@
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
+import type { CreateTransactionRuleInput } from "@/lib/contracts/transaction-rules";
+import { generateId } from "@/lib/id";
+import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { TagService } from "@/lib/services/tag-service";
+import { createTestDb } from "../test-utils";
+
+type Handler = (context: {
+	request: Request;
+	params: Record<string, string>;
+}) => Promise<Response> | Response;
+
+describe("/api/budgets/$budgetId/rules routes", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let userId: string;
+	let budgetId: string;
+	let groceriesId: string;
+	let onlineTagId: string;
+
+	beforeEach(() => {
+		vi.resetModules();
+		db = createTestDb();
+		userId = generateId();
+		db.insert(schema.user)
+			.values({
+				id: userId,
+				name: "API User",
+				email: "api@example.com",
+				emailVerified: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			})
+			.run();
+		budgetId = new BudgetService(db).create(userId, { name: "Household" }).id;
+		const categories = new CategoryService(db);
+		const group = categories.createGroup(budgetId, { name: "Everyday" });
+		groceriesId = categories.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		}).id;
+		onlineTagId = new TagService(db).create(
+			budgetId,
+			{ name: "Online" },
+			"owner",
+		).id;
+	});
+
+	afterEach(() => {
+		vi.doUnmock("@/db");
+		vi.doUnmock("@/lib/auth-middleware");
+	});
+
+	/**
+	 * `enforceMinRole: false` lets a request through the route-level check so the
+	 * service's own role guard is exercised.
+	 */
+	async function loadHandlers(
+		role: BudgetRole,
+		{ enforceMinRole = true }: { enforceMinRole?: boolean } = {},
+	) {
+		const requireBudgetAccess = vi.fn(
+			async (_request: Request, _budgetId: string, minRole = "viewer") => {
+				const rank = { viewer: 0, editor: 1, owner: 2 };
+				if (enforceMinRole && rank[role] < rank[minRole as BudgetRole]) {
+					throw Response.json({ error: "Forbidden" }, { status: 403 });
+				}
+				return { user: { id: userId }, budgetRole: role };
+			},
+		);
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
+
+		const [indexRoute, detailRoute, reorderRoute] = await Promise.all([
+			import("@/routes/api/budgets/$budgetId/rules/index"),
+			import("@/routes/api/budgets/$budgetId/rules/$ruleId"),
+			import("@/routes/api/budgets/$budgetId/rules/reorder"),
+		]);
+		const index = indexRoute.Route.options.server?.handlers as Record<
+			"GET" | "POST",
+			Handler
+		>;
+		const detail = detailRoute.Route.options.server?.handlers as Record<
+			"PATCH" | "DELETE",
+			Handler
+		>;
+		const reorderHandlers = reorderRoute.Route.options.server
+			?.handlers as Record<"PUT", Handler>;
+		const url = (path = "") =>
+			`http://localhost/api/budgets/${budgetId}/rules${path}`;
+		const send = (method: string, path: string, body?: unknown) =>
+			new Request(url(path), {
+				method,
+				body: body === undefined ? undefined : JSON.stringify(body),
+			});
+		return {
+			list: () => index.GET({ request: send("GET", ""), params: { budgetId } }),
+			create: (body: unknown) =>
+				index.POST({ request: send("POST", "", body), params: { budgetId } }),
+			update: (ruleId: string, body: unknown) =>
+				detail.PATCH({
+					request: send("PATCH", `/${ruleId}`, body),
+					params: { budgetId, ruleId },
+				}),
+			remove: (ruleId: string) =>
+				detail.DELETE({
+					request: send("DELETE", `/${ruleId}`),
+					params: { budgetId, ruleId },
+				}),
+			reorder: (orderedIds: unknown) =>
+				reorderHandlers.PUT({
+					request: send("PUT", "/reorder", { orderedIds }),
+					params: { budgetId },
+				}),
+		};
+	}
+
+	function ruleInput(
+		overrides: Partial<CreateTransactionRuleInput> = {},
+	): CreateTransactionRuleInput {
+		return {
+			name: "Groceries at Costco",
+			conditions: [
+				{ field: "originalStatement", operator: "contains", value: "costco" },
+			],
+			actions: {
+				classification: { type: "setCategory", categoryId: groceriesId },
+				addTagIds: [onlineTagId],
+			},
+			...overrides,
+		};
+	}
+
+	it("lets an Editor create, update, reorder, and delete rules in cascade order", async () => {
+		const api = await loadHandlers("editor");
+
+		const first = await api.create(ruleInput({ name: "First" }));
+		expect(first.status).toBe(201);
+		const firstRule = await first.json();
+		expect(firstRule).toMatchObject({
+			name: "First",
+			enabled: true,
+			stopProcessing: false,
+			hasWarning: false,
+			warningMessage: null,
+			conditions: [{ field: "originalStatement", enabled: true }],
+			actions: {
+				classification: { type: "setCategory", categoryId: groceriesId },
+				addTagIds: [onlineTagId],
+				removeTagIds: [],
+			},
+		});
+		const second = await (
+			await api.create(ruleInput({ name: "Second", stopProcessing: true }))
+		).json();
+
+		expect(
+			(await (await api.list()).json()).map((r: { name: string }) => r.name),
+		).toEqual(["First", "Second"]);
+
+		const updated = await api.update(firstRule.id, {
+			name: "Renamed",
+			enabled: false,
+		});
+		expect(updated.status).toBe(200);
+		expect(await updated.json()).toMatchObject({
+			name: "Renamed",
+			enabled: false,
+		});
+
+		const reordered = await api.reorder([second.id, firstRule.id]);
+		expect(reordered.status).toBe(200);
+		expect(
+			(await reordered.json()).map((r: { name: string }) => r.name),
+		).toEqual(["Second", "Renamed"]);
+
+		expect((await api.remove(second.id)).status).toBe(200);
+		expect(
+			(await (await api.list()).json()).map((r: { name: string }) => r.name),
+		).toEqual(["Renamed"]);
+	});
+
+	it("lets a Viewer read rules but rejects every write", async () => {
+		const editor = await loadHandlers("editor");
+		const existing = await (await editor.create(ruleInput())).json();
+
+		for (const enforceMinRole of [true, false]) {
+			vi.resetModules();
+			const viewer = await loadHandlers("viewer", { enforceMinRole });
+			expect((await viewer.list()).status).toBe(200);
+			for (const response of [
+				await viewer.create(ruleInput()),
+				await viewer.update(existing.id, { name: "Nope" }),
+				await viewer.remove(existing.id),
+				await viewer.reorder([existing.id]),
+			]) {
+				expect(response.status).toBe(403);
+			}
+		}
+		const editorAgain = await loadHandlers("editor");
+		expect(await (await editorAgain.list()).json()).toEqual([
+			expect.objectContaining({ id: existing.id, name: "Groceries at Costco" }),
+		]);
+	});
+
+	it.each([
+		[
+			"Auto-Split",
+			{
+				classification: {
+					type: "autoSplit",
+					mode: "percent",
+					lines: [
+						{ categoryId: "a", share: { type: "percent", basisPoints: 5000 } },
+						{ categoryId: "b", share: { type: "percent", basisPoints: 5000 } },
+					],
+				},
+			},
+		],
+		[
+			"Convert to Transfer",
+			{ classification: { type: "convertToTransfer", targetAccountId: "x" } },
+		],
+	])("rejects a %s action with a validation error", async (_name, actions) => {
+		const api = await loadHandlers("owner");
+		const created = await api.create(ruleInput({ actions } as never));
+		expect(created.status).toBe(422);
+		expect((await created.json()).error).toMatch(/not available yet/i);
+
+		const existing = await (await api.create(ruleInput())).json();
+		const updated = await api.update(existing.id, { actions });
+		expect(updated.status).toBe(422);
+	});
+
+	it.each([
+		["no conditions", { conditions: [] }, 400],
+		[
+			"an empty statement",
+			{
+				conditions: [
+					{ field: "originalStatement", operator: "contains", value: " " },
+				],
+			},
+			400,
+		],
+		[
+			"an unknown operator",
+			{ conditions: [{ field: "memo", operator: "starts_with", value: "x" }] },
+			400,
+		],
+		[
+			"a Payee set by ID and by name",
+			{ actions: { setPayeeId: "p", setPayeeName: "P" } },
+			400,
+		],
+		[
+			"a Category outside the Budget",
+			{
+				actions: {
+					classification: { type: "setCategory", categoryId: "nope" },
+				},
+			},
+			404,
+		],
+		["a Tag outside the Budget", { actions: { addTagIds: ["nope"] } }, 404],
+		["a Payee outside the Budget", { actions: { setPayeeId: "nope" } }, 404],
+		[
+			"an Account outside the Budget",
+			{
+				conditions: [
+					{ field: "account", operator: "is", accountIds: ["nope"] },
+				],
+			},
+			404,
+		],
+		[
+			"a Reviewer who is not a member",
+			{
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: "nope" },
+				},
+			},
+			404,
+		],
+	])("rejects a rule with %s", async (_name, overrides, status) => {
+		const api = await loadHandlers("owner");
+		const response = await api.create(ruleInput(overrides as never));
+		expect(response.status).toBe(status);
+		expect(await (await api.list()).json()).toEqual([]);
+	});
+
+	it("rejects a reorder with an unknown rule", async () => {
+		const api = await loadHandlers("owner");
+		const existing = await (await api.create(ruleInput())).json();
+		expect((await api.reorder([existing.id, "nope"])).status).toBe(400);
+	});
+
+	it("returns 404 for a rule in another Budget", async () => {
+		const api = await loadHandlers("owner");
+		const otherBudgetId = new BudgetService(db).create(userId, {
+			name: "Other",
+		}).id;
+		const other = await api.create(ruleInput());
+		const otherRule = await other.json();
+		db.update(schema.transactionRule).set({ budgetId: otherBudgetId }).run();
+		expect((await api.update(otherRule.id, { name: "X" })).status).toBe(404);
+		expect((await api.remove(otherRule.id)).status).toBe(404);
+	});
+});
