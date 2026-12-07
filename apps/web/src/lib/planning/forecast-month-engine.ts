@@ -6,16 +6,23 @@ import type {
 	Minor,
 	Month,
 } from "@/lib/contracts/common";
-import type {
-	ForecastMonthRow,
-	ForecastMonthSummary,
-	ForecastPlanTarget,
+import {
+	type ForecastMonthRow,
+	type ForecastMonthSummary,
+	type ForecastPlanTarget,
+	forecastPlanTargetKey,
+	type RolloverSettings,
 } from "@/lib/contracts/forecast";
 import type {
 	ForecastActualsQueryResult,
 	ForecastMonthActuals,
 } from "@/lib/contracts/planning";
 import type { PlannedResolver } from "./forecast-plan-series";
+import {
+	computeRolloverSeries,
+	type RolloverAdjustment,
+	type RolloverMonth,
+} from "./forecast-rollover";
 
 /** Category Groups in display order. */
 export interface ForecastEngineGroup {
@@ -135,8 +142,16 @@ export interface ForecastMonthsInput {
 	groups: readonly ForecastEngineGroup[];
 	categories: readonly ForecastEngineCategory[];
 	planned: PlannedResolver;
-	/** Forecast Actual covering at least `months`. */
+	/**
+	 * Forecast Actual covering `months`, from `rolloverSeriesStart` of the
+	 * Rollover settings when there are any.
+	 */
 	actuals: ForecastActualsQueryResult;
+	/** Rollover settings and adjustments by `forecastPlanTargetKey`. */
+	rollover?: {
+		settings: ReadonlyMap<string, RolloverSettings>;
+		adjustments?: ReadonlyMap<string, readonly RolloverAdjustment[]>;
+	};
 }
 
 const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
@@ -149,8 +164,9 @@ const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
 
 /**
  * Per-month Forecast calculation over a month range in one Forecast Layout:
- * rows with Planned, Actual and Remaining, hidden Categories with Actual,
- * uncategorized activity, and header totals. Every Forecast read (month,
+ * rows with Planned, Actual, signed Rollover and Remaining, hidden Categories
+ * with Actual or a Rollover balance, uncategorized activity, and header
+ * totals. Left to Budget never reads Rollover. Every Forecast read (month,
  * yearly, carries, Fresh Start balances) goes through this so they agree month
  * for month.
  */
@@ -162,16 +178,45 @@ export function computeForecastMonths(
 		input.groups,
 		input.categories,
 	);
-	const actualsByMonth = new Map(input.actuals.months.map((m) => [m.month, m]));
+	const actualsByMonth = new Map(
+		input.actuals.months.map((m) => [
+			m.month,
+			{
+				summary: m,
+				byCategory: new Map(m.categories.map((c) => [c.categoryId, c.actual])),
+			},
+		]),
+	);
+	const actualOf = (rowTarget: ForecastRowTarget, month: Month): Minor => {
+		const byCategory = actualsByMonth.get(month)?.byCategory;
+		if (!byCategory) return 0;
+		return rowTarget.actualCategoryIds.reduce(
+			(sum, id) => sum + (byCategory.get(id) ?? 0),
+			0,
+		);
+	};
+	const rolloverByTarget = new Map<string, Map<Month, RolloverMonth>>();
+	for (const rowTarget of rowTargets) {
+		const key = forecastPlanTargetKey(rowTarget.target);
+		const settings = input.rollover?.settings.get(key);
+		if (!settings) continue;
+		rolloverByTarget.set(
+			key,
+			computeRolloverSeries({
+				months: input.months,
+				settings,
+				planned: (month) => input.planned(rowTarget.target, month),
+				actual: (month) => actualOf(rowTarget, month),
+				adjustments: input.rollover?.adjustments?.get(key),
+			}),
+		);
+	}
 
 	return input.months.map((month) => {
-		const monthActuals = actualsByMonth.get(month) ?? {
+		const monthActuals = actualsByMonth.get(month)?.summary ?? {
 			month,
 			...EMPTY_MONTH_ACTUALS,
 		};
-		const actualByCategory = new Map(
-			monthActuals.categories.map((c) => [c.categoryId, c.actual]),
-		);
 
 		const rows: ForecastMonthRow[] = [];
 		const hiddenActiveCategories: ForecastMonthRow[] = [];
@@ -180,11 +225,15 @@ export function computeForecastMonths(
 
 		for (const rowTarget of rowTargets) {
 			const planned = input.planned(rowTarget.target, month);
-			const actual = rowTarget.actualCategoryIds.reduce(
-				(sum, id) => sum + (actualByCategory.get(id) ?? 0),
-				0,
-			);
-			if (rowTarget.isHidden && actual === 0) continue;
+			const actual = actualOf(rowTarget, month);
+			const rollover = rolloverByTarget
+				.get(forecastPlanTargetKey(rowTarget.target))
+				?.get(month);
+			const rolloverActive = rollover?.active ?? false;
+			const hasRolloverBalance =
+				rolloverActive &&
+				(rollover?.priorRollover !== 0 || rollover?.remaining !== 0);
+			if (rowTarget.isHidden && actual === 0 && !hasRolloverBalance) continue;
 
 			const row: ForecastMonthRow = {
 				target: rowTarget.target,
@@ -195,7 +244,9 @@ export function computeForecastMonths(
 				flexBucket: rowTarget.flexBucket,
 				planned,
 				actual,
-				remaining: planned - actual,
+				rolloverActive,
+				priorRollover: rollover?.priorRollover ?? 0,
+				remaining: rollover?.remaining ?? planned - actual,
 			};
 			(rowTarget.isHidden ? hiddenActiveCategories : rows).push(row);
 			if (rowTarget.groupKind === "income") expectedIncome += planned;

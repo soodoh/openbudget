@@ -158,6 +158,45 @@ export interface FlexBucketResult {
 }
 
 /**
+ * A target's **Rollover** settings. Rollover applies from `startMonth`
+ * (carrying in the signed `startBalance`) until `disabledFromMonth`, exclusive;
+ * `enabled` is whether it is on now. Disabling keeps `startMonth` so earlier
+ * months keep their Remaining.
+ */
+export interface RolloverSettings {
+	enabled: boolean;
+	startMonth: Month | null;
+	startBalance: Minor;
+	disabledFromMonth: Month | null;
+}
+
+/**
+ * Turns **Rollover** on from `startMonth` with an optional signed starting
+ * balance (default 0), or off from `disabledFromMonth` (default: the current
+ * month in the budget's timezone). Re-enabling replaces the start and clears
+ * the disable.
+ */
+export const setRolloverInput = z.discriminatedUnion("enabled", [
+	z.object({
+		target: forecastPlanTargetSchema,
+		enabled: z.literal(true),
+		startMonth: forecastMonth,
+		startBalance: z.int().optional(),
+	}),
+	z.object({
+		target: forecastPlanTargetSchema,
+		enabled: z.literal(false),
+		disabledFromMonth: forecastMonth.optional(),
+	}),
+]);
+export type SetRolloverInput = z.infer<typeof setRolloverInput>;
+
+export interface RolloverResult {
+	target: ForecastPlanTarget;
+	settings: RolloverSettings;
+}
+
+/**
  * Switches an expense Category Group between `By Category` and `By Group`
  * (**Group-Level Budgeting**). Never changes the group's or its Categories'
  * Planned amounts or Flex Buckets.
@@ -184,7 +223,11 @@ export interface ForecastMonthRow {
 	flexBucket: FlexBucket | null;
 	planned: Minor;
 	actual: Minor;
-	/** `Planned − Actual` (prior Rollover carry is added once Rollover exists). */
+	/** The row's **Rollover** applies this month. */
+	rolloverActive: boolean;
+	/** Signed balance carried in from last month; 0 without Rollover. */
+	priorRollover: Minor;
+	/** `priorRollover + Planned − Actual`. */
 	remaining: Minor;
 }
 
@@ -211,7 +254,10 @@ export interface ForecastMonthSummary {
 	 * Budget row whose Actual is the total of the Flex-bucket rows.
 	 */
 	rows: ForecastMonthRow[];
-	/** Hidden Categories with non-zero Actual: counted in totals, kept out of `rows`. */
+	/**
+	 * Hidden Categories with non-zero Actual or an active Rollover balance:
+	 * counted in totals, kept out of `rows`.
+	 */
 	hiddenActiveCategories: ForecastMonthRow[];
 	/** Uncategorized Budget Account activity; `outflow` is positive. */
 	uncategorized: { inflow: Minor; outflow: Minor };

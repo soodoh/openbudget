@@ -21,6 +21,7 @@ import {
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
 import { computeForecastMonth } from "./forecast-planning-service";
+import { applyRolloverDefault } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
@@ -31,14 +32,17 @@ const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
  * expense Category or expense Category Group of the budget; callers own the
  * Forecast planning guard and the transaction. Category creation and Fresh
  * Start route bucket choices through here so bucket-dependent defaults stay in
- * one place. A group's bucket is stored whatever its Budgeting Scope and
- * applies while it is `By Group`.
+ * one place: a Category whose Rollover was never set gets the bucket's
+ * Rollover default from the current budget month (`now` pins "today"). A
+ * group's bucket is stored whatever its Budgeting Scope and applies while it
+ * is `By Group`.
  */
 export function assignFlexBucket(
 	tx: DbExecutor,
 	budgetId: string,
 	target: FlexBucketTarget,
 	bucket: FlexBucket,
+	now = new Date(),
 ): void {
 	if (target.kind === "category_group") {
 		requireForecastExpenseGroup(
@@ -72,6 +76,18 @@ export function assignFlexBucket(
 		.set({ flexBucket: bucket })
 		.where(eq(category.id, target.categoryId))
 		.run();
+	const timezone = tx
+		.select({ timezone: budget.timezone })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get()?.timezone;
+	applyRolloverDefault(
+		tx,
+		budgetId,
+		target,
+		bucket,
+		currentBudgetMonth(timezone ?? "UTC", now),
+	);
 }
 
 /** Forecast Mode settings: the Forecast Layout and Flex Buckets. */
@@ -118,10 +134,11 @@ export class ForecastSettingsService {
 		budgetId: string,
 		{ target, bucket }: SetFlexBucketInput,
 		actorRole: BudgetRole,
+		now = new Date(),
 	): FlexBucketResult {
 		return this.db.transaction((tx) => {
 			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
-			assignFlexBucket(tx, budgetId, target, bucket);
+			assignFlexBucket(tx, budgetId, target, bucket, now);
 			return { target, bucket };
 		});
 	}

@@ -22,15 +22,13 @@ import {
 	type ForecastEngineCategory,
 	type ForecastEngineGroup,
 } from "@/lib/planning/forecast-month-engine";
-import {
-	createPlannedResolver,
-	type ForecastPlannedChange,
-} from "@/lib/planning/forecast-plan-series";
+import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
 import {
 	type ForecastQuickFillPlan,
 	planForecastQuickFill,
 	QUICK_FILL_AVERAGE_MONTHS,
 } from "@/lib/planning/forecast-quick-fill";
+import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
 import { computeForecastActuals } from "./forecast-actual-service";
 import {
 	requireForecastExpenseGroup,
@@ -42,6 +40,7 @@ import {
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
+import { loadRolloverSettings } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import {
@@ -84,6 +83,34 @@ export function loadForecastStructure(
 }
 
 /**
+ * Contiguous months of the Forecast in `layout`, from `firstMonth` through
+ * `lastMonth`, without guards. Loads Actual back to the earliest Rollover
+ * start that the range depends on. Callers own the Forecast planning guard.
+ */
+export function computeForecastMonthRange(
+	db: DbExecutor,
+	budgetId: string,
+	layout: ForecastLayout,
+	firstMonth: Month,
+	lastMonth: Month,
+): ForecastMonthSummary[] {
+	const rolloverSettings = loadRolloverSettings(db, budgetId);
+	return computeForecastMonths({
+		months: monthRange(firstMonth, lastMonth),
+		layout,
+		...loadForecastStructure(db, budgetId),
+		planned: loadPlannedResolver(db, budgetId),
+		actuals: computeForecastActuals(
+			db,
+			budgetId,
+			rolloverSeriesStart(rolloverSettings.values(), firstMonth),
+			lastMonth,
+		),
+		rollover: { settings: rolloverSettings },
+	});
+}
+
+/**
  * One month of the Forecast in `layout`, without guards. Callers own the
  * Forecast planning guard.
  */
@@ -93,13 +120,13 @@ export function computeForecastMonth(
 	layout: ForecastLayout,
 	month: Month,
 ): ForecastMonthSummary {
-	const [summary] = computeForecastMonths({
-		months: [month],
+	const [summary] = computeForecastMonthRange(
+		db,
+		budgetId,
 		layout,
-		...loadForecastStructure(db, budgetId),
-		planned: loadPlannedResolver(db, budgetId),
-		actuals: computeForecastActuals(db, budgetId, month, month),
-	});
+		month,
+		month,
+	);
 	return summary;
 }
 
@@ -247,15 +274,13 @@ function planQuickFill(
 		}
 	}
 
-	const entries = loadForecastPlanEntries(tx, budgetId);
-	const start = addMonths(month, -QUICK_FILL_AVERAGE_MONTHS);
-	const summaries = computeForecastMonths({
-		months: monthRange(start, month),
-		layout: forecastLayout,
-		...structure,
-		planned: createPlannedResolver(entries),
-		actuals: computeForecastActuals(tx, budgetId, start, month),
-	});
+	const summaries = computeForecastMonthRange(
+		tx,
+		budgetId,
+		forecastLayout,
+		addMonths(month, -QUICK_FILL_AVERAGE_MONTHS),
+		month,
+	);
 	const scheduledNet =
 		input.source === "scheduled_transactions"
 			? scheduledCategoryNetInMonth(
@@ -273,7 +298,7 @@ function planQuickFill(
 		rows,
 		summaries,
 		scheduledNet,
-		entries,
+		entries: loadForecastPlanEntries(tx, budgetId),
 	});
 }
 

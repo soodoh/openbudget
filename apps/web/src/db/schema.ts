@@ -39,6 +39,30 @@ import { user } from "./auth-schema";
 // Re-export auth tables so drizzle can see everything
 export { account, session, user, verification } from "./auth-schema";
 
+/**
+ * Forecast Mode **Rollover** settings, shared by every table that can hold a
+ * Rollover (Categories now; `By Group` Category Groups later). A target is
+ * active from `rollover_start_month` until `rollover_disabled_from_month`
+ * (exclusive). `rollover_configured` stays false until someone sets Rollover
+ * explicitly, so Flex Bucket defaults only apply before that.
+ */
+function rolloverColumns() {
+	return {
+		rolloverEnabled: integer("rollover_enabled", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		rolloverConfigured: integer("rollover_configured", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		rolloverStartMonth: text("rollover_start_month"),
+		/** Signed minor units carried into the start month. */
+		rolloverStartBalance: integer("rollover_start_balance")
+			.notNull()
+			.default(0),
+		rolloverDisabledFromMonth: text("rollover_disabled_from_month"),
+	};
+}
+
 // --- Budget & Membership ---
 
 export const budget = sqliteTable("budget", {
@@ -184,6 +208,7 @@ export const category = sqliteTable(
 		flexBucket: text("flex_bucket", { enum: FLEX_BUCKETS })
 			.notNull()
 			.default("flex"),
+		...rolloverColumns(),
 		linkedAccountId: text("linked_account_id").references(
 			() => financialAccount.id,
 			{ onDelete: "set null" },
