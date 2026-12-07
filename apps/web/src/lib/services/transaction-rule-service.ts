@@ -148,6 +148,40 @@ function requireRuleReferences(
 	}
 }
 
+/**
+ * Flags the Budget's rules that name a member who just left it, as Reviewer
+ * or Member Attribution, so Needs Attention lists them until they are fixed.
+ */
+export function flagRulesNamingRemovedMember(
+	db: DbExecutor,
+	budgetId: string,
+	member: { userId: string; name: string },
+) {
+	const warning = `Member "${member.name}" was removed from this Budget.`;
+	for (const rule of db
+		.select()
+		.from(transactionRule)
+		.where(eq(transactionRule.budgetId, budgetId))
+		.all()) {
+		const names = listRuleReferences(rule).some(
+			(ref) =>
+				(ref.kind === "reviewer" || ref.kind === "memberAttribution") &&
+				ref.id === member.userId,
+		);
+		if (!names) continue;
+		db.update(transactionRule)
+			.set({
+				hasWarning: true,
+				warningMessage: rule.warningMessage
+					? `${rule.warningMessage} ${warning}`
+					: warning,
+				updatedAt: new Date(),
+			})
+			.where(eq(transactionRule.id, rule.id))
+			.run();
+	}
+}
+
 /** Stands in for an unsaved rule's ID during a preview. */
 const DRAFT_RULE_ID = "__draft__";
 /** Preview cards shown at most; `total` still counts every match. */

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
 import { MemberService } from "@/lib/services/member-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 
 describe("MemberService", () => {
@@ -104,5 +105,69 @@ describe("MemberService", () => {
 		expect(() => service.updateRole("b", "m", invalidRole)).toThrow(
 			expect.objectContaining({ status: 400 }),
 		);
+	});
+	it("flags the Transaction Rules that name a removed member as Reviewer or Member Attribution", () => {
+		const editor = service.addByEmail("b", {
+			email: "other@example.com",
+			role: "editor",
+		});
+		const rules = new TransactionRuleService(db);
+		const reviewRule = rules.create(
+			"b",
+			{
+				name: "Other reviews gifts",
+				conditions: [{ field: "memo", operator: "contains", value: "gift" }],
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: "v" },
+				},
+			},
+			"owner",
+		);
+		const ownerRule = rules.create(
+			"b",
+			{
+				name: "Owner reviews rent",
+				conditions: [{ field: "memo", operator: "contains", value: "rent" }],
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: "u" },
+				},
+			},
+			"owner",
+		);
+		db.insert(schema.transactionRule)
+			.values({
+				id: "attributed",
+				budgetId: "b",
+				name: "Other's card",
+				priority: 2,
+				conditions: [
+					{
+						field: "memberAttribution",
+						enabled: true,
+						operator: "is",
+						userIds: ["v"],
+					},
+				],
+				actions: {
+					classification: { type: "unchanged" },
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		service.remove("b", editor.id);
+
+		const byId = new Map(rules.list("b").map((rule) => [rule.id, rule]));
+		for (const id of [reviewRule.id, "attributed"]) {
+			expect(byId.get(id)).toMatchObject({
+				hasWarning: true,
+				warningMessage: 'Member "Other" was removed from this Budget.',
+			});
+		}
+		expect(byId.get(ownerRule.id)).toMatchObject({
+			hasWarning: false,
+			warningMessage: null,
+		});
 	});
 });

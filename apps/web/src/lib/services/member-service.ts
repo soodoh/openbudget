@@ -5,6 +5,7 @@ import { budgetMember, user } from "../../db/schema";
 import type { BudgetRole } from "../contracts/common";
 import type { AddMemberInput, BudgetMemberDto } from "../contracts/planning";
 import { generateId } from "../id";
+import { flagRulesNamingRemovedMember } from "./transaction-rule-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 const roles: BudgetRole[] = ["owner", "editor", "viewer"];
@@ -150,6 +151,15 @@ export class MemberService {
 						{ status: 409 },
 					);
 				tx.delete(budgetMember).where(eq(budgetMember.id, memberId)).run();
+				const removed = tx
+					.select({ name: user.name })
+					.from(user)
+					.where(eq(user.id, member.userId))
+					.get();
+				flagRulesNamingRemovedMember(tx, budgetId, {
+					userId: member.userId,
+					name: removed?.name ?? member.userId,
+				});
 			},
 			{ behavior: "immediate" },
 		);
