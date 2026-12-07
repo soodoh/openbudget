@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+	BUDGETING_SCOPES,
 	FLEX_BUCKETS,
 	type FlexBucket,
 	FORECAST_LAYOUTS,
@@ -97,15 +98,20 @@ export interface ForecastLayoutResult {
 	seededFlexBudget: { month: Month; amount: Minor } | null;
 }
 
-/** What can hold a **Flex Bucket** (By Group Category Groups join later). */
-export type FlexBucketTarget = { kind: "category"; categoryId: string };
+/**
+ * What can hold a **Flex Bucket**: an expense Category, or an expense Category
+ * Group whose own bucket applies while it is `By Group`.
+ */
+export type FlexBucketTarget =
+	| { kind: "category"; categoryId: string }
+	| { kind: "category_group"; groupId: string };
 
-export const flexBucketTargetSchema = z.object({
-	kind: z.literal("category"),
-	categoryId: z.string().min(1),
-});
+export const flexBucketTargetSchema = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("category"), categoryId: z.string().min(1) }),
+	z.object({ kind: z.literal("category_group"), groupId: z.string().min(1) }),
+]);
 
-/** Moves an expense Category into a **Flex Bucket**. */
+/** Moves an expense Category or Category Group into a **Flex Bucket**. */
 export const setFlexBucketInput = z.object({
 	target: flexBucketTargetSchema,
 	bucket: z.enum(FLEX_BUCKETS),
@@ -116,6 +122,57 @@ export interface FlexBucketResult {
 	target: FlexBucketTarget;
 	bucket: FlexBucket;
 }
+
+/**
+ * A target's **Rollover** settings. Rollover applies from `startMonth`
+ * (carrying in the signed `startBalance`) until `disabledFromMonth`, exclusive;
+ * `enabled` is whether it is on now. Disabling keeps `startMonth` so earlier
+ * months keep their Remaining.
+ */
+export interface RolloverSettings {
+	enabled: boolean;
+	startMonth: Month | null;
+	startBalance: Minor;
+	disabledFromMonth: Month | null;
+}
+
+/**
+ * Turns **Rollover** on from `startMonth` with an optional signed starting
+ * balance (default 0), or off from `disabledFromMonth` (default: the current
+ * month in the budget's timezone). Re-enabling replaces the start and clears
+ * the disable.
+ */
+export const setRolloverInput = z.discriminatedUnion("enabled", [
+	z.object({
+		target: forecastPlanTargetSchema,
+		enabled: z.literal(true),
+		startMonth: forecastMonth,
+		startBalance: z.int().optional(),
+	}),
+	z.object({
+		target: forecastPlanTargetSchema,
+		enabled: z.literal(false),
+		disabledFromMonth: forecastMonth.optional(),
+	}),
+]);
+export type SetRolloverInput = z.infer<typeof setRolloverInput>;
+
+export interface RolloverResult {
+	target: ForecastPlanTarget;
+	settings: RolloverSettings;
+}
+
+/**
+ * Switches an expense Category Group between `By Category` and `By Group`
+ * (**Group-Level Budgeting**). Never changes the group's or its Categories'
+ * Planned amounts or Flex Buckets.
+ */
+export const setBudgetingScopeInput = z.object({
+	groupId: z.string().min(1),
+	scope: z.enum(BUDGETING_SCOPES),
+});
+export type SetBudgetingScopeInput = z.infer<typeof setBudgetingScopeInput>;
+export type BudgetingScopeResult = SetBudgetingScopeInput;
 
 /**
  * A Zero-Based expense Category's suggested **Flex Bucket** for a Fresh Start
@@ -152,7 +209,11 @@ export interface ForecastMonthRow {
 	flexBucket: FlexBucket | null;
 	planned: Minor;
 	actual: Minor;
-	/** `Planned − Actual` (prior Rollover carry is added once Rollover exists). */
+	/** The row's **Rollover** applies this month. */
+	rolloverActive: boolean;
+	/** Signed balance carried in from last month; 0 without Rollover. */
+	priorRollover: Minor;
+	/** `priorRollover + Planned − Actual`. */
 	remaining: Minor;
 }
 
@@ -173,12 +234,16 @@ export interface ForecastMonthSummary {
 	month: Month;
 	layout: ForecastLayout;
 	/**
-	 * Category Layout: income and expense Category rows. Flex Layout: income
-	 * rows, Fixed then Non-Monthly expense rows, then one Flex Budget row whose
-	 * Actual is the total of the Flex-bucket Categories.
+	 * Category Layout: income and expense Category rows, with one
+	 * `category_group` row in place of a `By Group` group's Categories. Flex
+	 * Layout: income rows, Fixed then Non-Monthly expense rows, then one Flex
+	 * Budget row whose Actual is the total of the Flex-bucket rows.
 	 */
 	rows: ForecastMonthRow[];
-	/** Hidden Categories with non-zero Actual: counted in totals, kept out of `rows`. */
+	/**
+	 * Hidden Categories with non-zero Actual or an active Rollover balance:
+	 * counted in totals, kept out of `rows`.
+	 */
 	hiddenActiveCategories: ForecastMonthRow[];
 	/** Uncategorized Budget Account activity; `outflow` is positive. */
 	uncategorized: { inflow: Minor; outflow: Minor };

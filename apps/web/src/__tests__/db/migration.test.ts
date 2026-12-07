@@ -1531,3 +1531,38 @@ describe("Flex Layout migration", () => {
 		});
 	});
 });
+
+describe("Group-Level Budgeting migration", () => {
+	it("keeps existing Category Groups By Category with their Categories' Planned amounts", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const groupScope = journal.entries.find(({ tag }) =>
+			tag.endsWith("_group_budgeting_scope"),
+		);
+		if (!groupScope) throw new Error("Missing Group-Level Budgeting migration");
+		migrateThrough(sqlite, groupScope.idx - 1);
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+			INSERT INTO budget (id, name, mode, forecast_layout, created_by) VALUES ('bf', 'Forecast', 'forecast', 'category', 'u1');
+			INSERT INTO category_group (id, budget_id, name, kind) VALUES ('kids', 'bf', 'Kids', 'expense');
+			INSERT INTO category (id, group_id, name, flex_bucket) VALUES ('school', 'kids', 'School', 'fixed');
+			INSERT INTO forecast_plan_entry (id, budget_id, target_kind, target_key, category_id, entry_kind, month, amount)
+				VALUES ('p1', 'bf', 'category', 'category:school', 'school', 'from', '2026-01', 10000);
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+
+		expect(
+			new ForecastPlanningService(db).getMonth("bf", "2026-02").rows,
+		).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: "school" },
+				flexBucket: "fixed",
+				planned: 10000,
+			}),
+		]);
+	});
+});

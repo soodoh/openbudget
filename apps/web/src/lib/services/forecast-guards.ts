@@ -1,5 +1,5 @@
-import { eq } from "drizzle-orm";
-import { budget } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+import { budget, categoryGroup } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
 import { requireForecastMode } from "./budget-mode-guard";
 import {
@@ -39,4 +39,26 @@ export function requireForecastPlanning(
 		.get();
 	if (!row) throw new ServiceError(404, "Budget not found");
 	return row;
+}
+
+/**
+ * Validates that `groupId` is an expense Category Group of the budget, the
+ * only kind that can use Group-Level Budgeting: 404 when missing, 422 with
+ * `notExpenseMessage` for income and credit card payment groups.
+ */
+export function requireForecastExpenseGroup(
+	db: DbExecutor,
+	budgetId: string,
+	groupId: string,
+	notExpenseMessage: string,
+): void {
+	const group = db
+		.select({ kind: categoryGroup.kind })
+		.from(categoryGroup)
+		.where(
+			and(eq(categoryGroup.id, groupId), eq(categoryGroup.budgetId, budgetId)),
+		)
+		.get();
+	if (!group) throw new ServiceError(404, "Category Group not found");
+	if (group.kind !== "expense") throw new ServiceError(422, notExpenseMessage);
 }

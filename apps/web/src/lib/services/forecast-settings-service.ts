@@ -2,20 +2,26 @@ import { and, eq } from "drizzle-orm";
 import { budget, category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, FlexBucket, Minor } from "@/lib/contracts/common";
 import type {
+	BudgetingScopeResult,
 	FlexBucketResult,
 	FlexBucketTarget,
 	ForecastLayoutResult,
 	ForecastPlanTarget,
+	SetBudgetingScopeInput,
 	SetFlexBucketInput,
 	SetForecastLayoutInput,
 } from "@/lib/contracts/forecast";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
-import { requireForecastPlanning } from "./forecast-guards";
+import {
+	requireForecastExpenseGroup,
+	requireForecastPlanning,
+} from "./forecast-guards";
 import {
 	applyForecastPlannedChange,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
 import { computeForecastMonth } from "./forecast-planning-service";
+import { applyRolloverDefault } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
@@ -23,16 +29,34 @@ const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
 
 /**
  * The one place a **Flex Bucket** is written. Validates that the target is an
- * expense Category of the budget; callers own the Forecast planning guard and
- * the transaction. Category creation and Fresh Start route bucket choices
- * through here so bucket-dependent defaults stay in one place.
+ * expense Category or expense Category Group of the budget; callers own the
+ * Forecast planning guard and the transaction. Category creation and Fresh
+ * Start route bucket choices through here so bucket-dependent defaults stay in
+ * one place: a Category whose Rollover was never set gets the bucket's
+ * Rollover default from the current budget month (`now` pins "today"). A
+ * group's bucket is stored whatever its Budgeting Scope and applies while it
+ * is `By Group`.
  */
 export function assignFlexBucket(
 	tx: DbExecutor,
 	budgetId: string,
 	target: FlexBucketTarget,
 	bucket: FlexBucket,
+	now = new Date(),
 ): void {
+	if (target.kind === "category_group") {
+		requireForecastExpenseGroup(
+			tx,
+			budgetId,
+			target.groupId,
+			"Only expense Category Groups have a Flex Bucket",
+		);
+		tx.update(categoryGroup)
+			.set({ flexBucket: bucket })
+			.where(eq(categoryGroup.id, target.groupId))
+			.run();
+		return;
+	}
 	const row = tx
 		.select({ kind: categoryGroup.kind })
 		.from(category)
@@ -52,6 +76,18 @@ export function assignFlexBucket(
 		.set({ flexBucket: bucket })
 		.where(eq(category.id, target.categoryId))
 		.run();
+	const timezone = tx
+		.select({ timezone: budget.timezone })
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get()?.timezone;
+	applyRolloverDefault(
+		tx,
+		budgetId,
+		target,
+		bucket,
+		currentBudgetMonth(timezone ?? "UTC", now),
+	);
 }
 
 /** Forecast Mode settings: the Forecast Layout and Flex Buckets. */
@@ -98,11 +134,39 @@ export class ForecastSettingsService {
 		budgetId: string,
 		{ target, bucket }: SetFlexBucketInput,
 		actorRole: BudgetRole,
+		now = new Date(),
 	): FlexBucketResult {
 		return this.db.transaction((tx) => {
 			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
-			assignFlexBucket(tx, budgetId, target, bucket);
+			assignFlexBucket(tx, budgetId, target, bucket, now);
 			return { target, bucket };
+		});
+	}
+
+	/**
+	 * Switches an expense Category Group between `By Category` and `By Group`.
+	 * Only the scope changes: the group's own Planned and Flex Bucket and its
+	 * Categories' are kept, so switching back restores them exactly. Income
+	 * and credit card payment groups stay `By Category` (422).
+	 */
+	setBudgetingScope(
+		budgetId: string,
+		{ groupId, scope }: SetBudgetingScopeInput,
+		actorRole: BudgetRole,
+	): BudgetingScopeResult {
+		return this.db.transaction((tx) => {
+			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
+			requireForecastExpenseGroup(
+				tx,
+				budgetId,
+				groupId,
+				"Only expense Category Groups can be budgeted By Group",
+			);
+			tx.update(categoryGroup)
+				.set({ budgetingScope: scope })
+				.where(eq(categoryGroup.id, groupId))
+				.run();
+			return { groupId, scope };
 		});
 	}
 }
