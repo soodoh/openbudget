@@ -7,6 +7,7 @@ import { type BudgetRole, foldPayeeName } from "@/lib/contracts/common";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { usePayeeCatalog } from "@/lib/hooks/use-payees";
 import { cn } from "@/lib/utils";
+import { PayeeDuplicateSuggestions } from "./payee-duplicate-suggestions";
 import { PayeeInspector } from "./payee-inspector";
 import { MergePayeesButton } from "./payee-merge-dialog";
 import { PayeeSelectionToolbar } from "./payee-selection-toolbar";
@@ -63,6 +64,12 @@ export function PayeesSettings({
 						: "Review, rename and merge the payees used in this budget."}
 				</p>
 			</div>
+
+			<PayeeDuplicateSuggestions
+				budgetId={budgetId}
+				payees={payees}
+				readOnly={readOnly}
+			/>
 
 			<div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_22rem]">
 				<div className="space-y-3">
