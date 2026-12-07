@@ -655,3 +655,60 @@ export function monthRange(startMonth: Month, endMonth: Month): Month[] {
 	}
 	return months;
 }
+
+// --- Transaction Rules ---
+
+export const RULE_TEXT_OPERATORS = [
+	"contains",
+	"equals",
+	"starts_with",
+	"not_contains",
+	"not_equals",
+] as const;
+export type RuleTextOperator = (typeof RULE_TEXT_OPERATORS)[number];
+export const RULE_MEMBERSHIP_OPERATORS = ["is", "is_not"] as const;
+export type RuleMembershipOperator = (typeof RULE_MEMBERSHIP_OPERATORS)[number];
+export const RULE_CONTAINS_OPERATORS = ["contains", "not_contains"] as const;
+export type RuleContainsOperator = (typeof RULE_CONTAINS_OPERATORS)[number];
+export const RULE_AMOUNT_DIRECTIONS = ["outflow", "inflow", "any"] as const;
+export type RuleAmountDirection = (typeof RULE_AMOUNT_DIRECTIONS)[number];
+export const RULE_AMOUNT_COMPARISONS = ["=", ">", ">=", "<", "<="] as const;
+export type RuleAmountComparison = (typeof RULE_AMOUNT_COMPARISONS)[number];
+export const RULE_TAG_OPERATORS = ["has_any", "has_all", "has_none"] as const;
+export type RuleTagOperator = (typeof RULE_TAG_OPERATORS)[number];
+
+export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;
+export type RuleMemoMode = (typeof RULE_MEMO_MODES)[number];
+export const RULE_MEMO_MODE_LABELS: Record<RuleMemoMode, string> = {
+	replace: "Replace",
+	append: "Append",
+	set_if_empty: "Set only if empty",
+};
+
+export const AUTO_SPLIT_MODES = [
+	"percent",
+	"fixed",
+	"fixed_plus_percent_remainder",
+] as const;
+export type AutoSplitMode = (typeof AUTO_SPLIT_MODES)[number];
+
+/** One step's outcome in a Transaction Rule cascade trace. */
+export const RULE_TRACE_STATUSES = [
+	"matched",
+	"stopped_chain",
+	"already_split_guarded",
+	"halted",
+	"condition_not_met",
+	"disabled",
+	"protected_system",
+] as const;
+export type RuleTraceStatus = (typeof RULE_TRACE_STATUSES)[number];
+export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
+	matched: "Matched",
+	stopped_chain: "Stopped chain",
+	already_split_guarded: "Already-split guarded",
+	halted: "Halted by an earlier rule",
+	condition_not_met: "Condition not met",
+	disabled: "Disabled",
+	protected_system: "Protected system entry",
+};

@@ -24,6 +24,10 @@ import {
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
 } from "@/lib/contracts/common";
+import type {
+	RuleActions,
+	RuleCondition,
+} from "@/lib/contracts/transaction-rules";
 import { user } from "./auth-schema";
 
 // Re-export auth tables so drizzle can see everything
@@ -693,4 +697,44 @@ export const importMapping = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("import_mapping_budgetId_idx").on(table.budgetId)],
+);
+
+// --- Transaction Rules ---
+
+export const transactionRule = sqliteTable(
+	"transaction_rule",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		/** Cascade order: lower runs first. */
+		priority: integer("priority").notNull(),
+		enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+		stopProcessing: integer("stop_processing", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		conditions: text("conditions", { mode: "json" })
+			.$type<RuleCondition[]>()
+			.notNull(),
+		actions: text("actions", { mode: "json" }).$type<RuleActions>().notNull(),
+		hasWarning: integer("has_warning", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		warningMessage: text("warning_message"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("transaction_rule_budget_priority_idx").on(
+			table.budgetId,
+			table.priority,
+		),
+	],
 );
