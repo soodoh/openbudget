@@ -20,10 +20,11 @@ import {
 	transactionSplit,
 } from "@/db/schema";
 import {
+	BULK_PAYEE_ACTIONS,
 	type BudgetRole,
 	foldPayeeName,
 	isSystemPayeeName,
-	MAX_BULK_TRANSACTION_IDS,
+	MAX_BULK_PAYEE_IDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
 import {
@@ -167,8 +168,8 @@ const payeeUpdateInput = payeeInput.partial().extend({
 	isHidden: z.boolean().optional(),
 });
 const bulkPayeeInput = z.object({
-	action: z.enum(["hide", "delete"]),
-	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_TRANSACTION_IDS),
+	action: z.enum(BULK_PAYEE_ACTIONS),
+	payeeIds: z.array(z.string().min(1)).min(1).max(MAX_BULK_PAYEE_IDS),
 });
 export type CreatePayeeInput = z.input<typeof payeeInput>;
 export type UpdatePayeeInput = z.input<typeof payeeUpdateInput>;
@@ -202,15 +203,17 @@ function assertRenameAllowed(
 	if (isSystemPayeeName(existing.name)) {
 		throw new ServiceError(422, "System payees can't be renamed");
 	}
-	if (isSystemPayeeName(name)) {
-		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
-	}
 	const collision = findPayeeNameCollision(
 		db,
 		existing.budgetId,
 		name,
 		existing.id,
 	);
+	// A system name is reserved until that system payee exists; after that the
+	// rename collides with it like any other name, so it can be merged into.
+	if (!collision && isSystemPayeeName(name)) {
+		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
+	}
 	if (collision) {
 		const details: Omit<PayeeNameCollisionBody, "error"> = {
 			code: PAYEE_NAME_COLLISION,

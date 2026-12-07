@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Search } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type BudgetRole, foldPayeeName } from "@/lib/contracts/common";
 import type { PayeeListItem } from "@/lib/contracts/ledger";
 import { usePayeeCatalog } from "@/lib/hooks/use-payees";
 import { cn } from "@/lib/utils";
+import { PayeeBadges } from "./payee-badges";
 import { PayeeBulkActions } from "./payee-bulk-actions";
 import { PayeeDuplicateSuggestions } from "./payee-duplicate-suggestions";
 import { PayeeInspector } from "./payee-inspector";
@@ -23,7 +23,7 @@ export function PayeesSettings({
 	budgetId: string;
 	role: BudgetRole;
 }) {
-	const readOnly = role !== "owner" && role !== "editor";
+	const readOnly = role === "viewer";
 	const catalog = usePayeeCatalog(budgetId);
 	const [search, setSearch] = useState("");
 	const [hiddenOnly, setHiddenOnly] = useState(false);
@@ -102,14 +102,16 @@ export function PayeesSettings({
 							Hidden
 						</Button>
 					</div>
-					{!readOnly && payees.length > 0 && (
+					{payees.length > 0 && (
 						<PayeeSelectionToolbar
 							selectedCount={checked.length}
 							onClear={() => setCheckedIds(new Set())}
+							readOnly={readOnly}
 						>
 							<MergePayeesButton
 								budgetId={budgetId}
 								payees={checked}
+								readOnly={readOnly}
 								onMerged={(survivor) => {
 									setCheckedIds(new Set());
 									setSelectedId(survivor.id);
@@ -117,8 +119,9 @@ export function PayeesSettings({
 							/>
 							<PayeeBulkActions
 								budgetId={budgetId}
-								payees={visible}
+								payees={payees}
 								checked={checked}
+								readOnly={readOnly}
 								onSelect={(ids) => setCheckedIds(new Set(ids))}
 								onDone={() => setCheckedIds(new Set())}
 							/>
@@ -217,8 +220,7 @@ function PayeeRow({
 			>
 				{payee.name}
 			</button>
-			{payee.isSystem && <Badge variant="secondary">System</Badge>}
-			{payee.isHidden && <Badge variant="outline">Hidden</Badge>}
+			<PayeeBadges payee={payee} />
 			<span className="shrink-0 text-sm text-muted-foreground">
 				{payee.references.total === 0 ? (
 					uses

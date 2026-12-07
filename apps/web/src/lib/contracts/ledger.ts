@@ -1,6 +1,7 @@
 import type {
 	AccountBalanceSnapshotSource,
 	AccountType,
+	BulkPayeeAction,
 	Day,
 	EntryKind,
 	Minor,
@@ -80,20 +81,44 @@ export interface PayeeSummary {
 	isHidden: boolean;
 }
 
+/**
+ * Every kind of row that can point at a Payee, with its display labels. Adding
+ * a kind here makes the server's reference columns and the counts require it.
+ */
+export const PAYEE_REFERENCE_KIND_LABELS = {
+	transactions: { one: "transaction", other: "transactions" },
+	splits: { one: "split", other: "splits" },
+	scheduledTransactions: {
+		one: "scheduled transaction",
+		other: "scheduled transactions",
+	},
+	scheduledSplits: { one: "scheduled split", other: "scheduled splits" },
+} as const satisfies Record<string, { one: string; other: string }>;
+export type PayeeReferenceKind = keyof typeof PAYEE_REFERENCE_KIND_LABELS;
+export const PAYEE_REFERENCE_KIND_KEYS = Object.keys(
+	PAYEE_REFERENCE_KIND_LABELS,
+) as PayeeReferenceKind[];
+
 /** Rows that point at a Payee, per reference kind, plus their sum. */
-export interface PayeeReferenceCounts {
-	transactions: number;
-	splits: number;
-	scheduledTransactions: number;
-	scheduledSplits: number;
+export type PayeeReferenceCounts = Record<PayeeReferenceKind, number> & {
 	total: number;
-}
+};
 
 /** A row of the Settings > Payees catalog. */
 export interface PayeeListItem extends PayeeSummary {
 	/** System Payees are resolved by name by the ledger and cannot be renamed. */
 	isSystem: boolean;
 	references: PayeeReferenceCounts;
+}
+
+/**
+ * The Payees a picker offers: hidden ones are left out unless one is the
+ * current value, so an existing choice stays visible.
+ */
+export function selectablePayees<
+	T extends Pick<PayeeSummary, "id" | "isHidden">,
+>(payees: readonly T[], currentId: string | null | undefined): T[] {
+	return payees.filter(({ id, isHidden }) => !isHidden || id === currentId);
 }
 
 /**
@@ -330,7 +355,7 @@ export interface MergePayeesInput {
 
 /** Bulk Hide or Delete on the Payees checked in Settings > Payees. */
 export interface BulkPayeeInput {
-	action: "hide" | "delete";
+	action: BulkPayeeAction;
 	payeeIds: string[];
 }
 

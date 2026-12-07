@@ -78,8 +78,7 @@ export function PayeeRenameSection({
 					</Button>
 				</div>
 				<p className="text-xs text-muted-foreground">
-					Updates every transaction, split, and scheduled transaction that uses
-					this payee.
+					Updates every place this payee is used.
 				</p>
 				{collision ? (
 					<div

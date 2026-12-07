@@ -140,6 +140,26 @@ it("selects only the unused payees, never system payees", async () => {
 	await expect.element(page.getByText("1 selected")).toBeVisible();
 });
 
+it("selects every unused payee in the budget, not just the rows the search shows", async () => {
+	const oldDiner = makePayee({
+		id: "p-old-diner",
+		name: "Old Diner",
+		isHidden: true,
+	});
+	const { mutations } = stubPayeesApi([gym, oldCafe, oldDiner, opening]);
+	await renderPayeesSettings("owner");
+
+	await page.getByRole("searchbox", { name: "Search payees" }).fill("cafe");
+	await page.getByRole("button", { name: "Select Unused" }).click();
+
+	await expect.element(page.getByText("2 selected")).toBeVisible();
+	await page.getByRole("button", { name: "Hide", exact: true }).click();
+	expect(mutations).toHaveBeenCalledWith(`${payeesUrl}/bulk`, "POST", {
+		action: "hide",
+		payeeIds: [oldCafe.id, oldDiner.id],
+	});
+});
+
 it.each(["owner", "editor"] as const)(
 	"lets %s hide the selected payees",
 	async (role) => {

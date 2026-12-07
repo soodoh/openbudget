@@ -36,6 +36,7 @@ import {
 import { requireAccount } from "./account-service";
 import {
 	type LedgerDb,
+	PayeeService,
 	requireBudget,
 	requireCategories,
 	requireWriteRole,
@@ -317,6 +318,10 @@ export class ScheduledTransactionService {
 					posting,
 					"reviewed",
 				);
+				// Posting is a reviewed save, so it counts toward the Payee's habit.
+				if (!posting.destination && schedule.payeeId) {
+					new PayeeService(tx).relearnCategory(budgetId, schedule.payeeId);
+				}
 				return {
 					transactionId,
 					...advanceOccurrence(tx, schedule),
@@ -765,8 +770,8 @@ function writeOccurrence(
 			};
 		},
 	);
-	// Scheduled occurrences write directly to the ledger: no automatic Transaction Rules
-	// or payee auto-category learning on either leg.
+	// Scheduled occurrences write directly to the ledger: no automatic Transaction
+	// Rules or payee autofill on either leg. Callers decide whether to relearn.
 	tx.insert(transaction).values(entries).run();
 	if (postedSplits.length) {
 		tx.insert(transactionSplit)

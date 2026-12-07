@@ -1,30 +1,36 @@
 import { Link } from "@tanstack/react-router";
-import type {
-	PayeeListItem,
-	PayeeReferenceCounts,
+import {
+	PAYEE_REFERENCE_KIND_KEYS,
+	PAYEE_REFERENCE_KIND_LABELS,
+	type PayeeListItem,
+	type PayeeReferenceCounts,
 } from "@/lib/contracts/ledger";
 
-function plural(count: number, singular: string, pluralForm: string) {
+/** e.g. "1 payee", "3 payees". */
+export function formatCount(
+	count: number,
+	singular: string,
+	pluralForm: string,
+): string {
 	return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
 export function formatPayeeUses(count: number): string {
-	return plural(count, "use", "uses");
+	return formatCount(count, "use", "uses");
 }
 
-const BREAKDOWN: [keyof PayeeReferenceCounts, string, string][] = [
-	["transactions", "transaction", "transactions"],
-	["splits", "split", "splits"],
-	["scheduledTransactions", "scheduled transaction", "scheduled transactions"],
-	["scheduledSplits", "scheduled split", "scheduled splits"],
-];
+/** e.g. `"Gym", "Old Cafe"`. */
+export function quotePayeeNames(payees: { name: string }[]): string {
+	return payees.map(({ name }) => `"${name}"`).join(", ");
+}
 
 /** e.g. "3 transactions, 1 split"; empty when the Payee is unused. */
 export function formatPayeeUseBreakdown(counts: PayeeReferenceCounts): string {
-	return BREAKDOWN.filter(([key]) => counts[key] > 0)
-		.map(([key, singular, pluralForm]) =>
-			plural(counts[key], singular, pluralForm),
-		)
+	return PAYEE_REFERENCE_KIND_KEYS.filter((key) => counts[key] > 0)
+		.map((key) => {
+			const { one, other } = PAYEE_REFERENCE_KIND_LABELS[key];
+			return formatCount(counts[key], one, other);
+		})
 		.join(", ");
 }
 
