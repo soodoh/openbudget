@@ -209,7 +209,7 @@ describe("Transaction Rule retroactive apply", () => {
 		expect(ledger.getById("budget", rows.a).memo).toBe("Lunch with Sam");
 		expect(category(rows.b)).toBe(diningId);
 	});
-	it("Run All applies the whole cascade but not the Payee fallback", () => {
+	it("Run All applies the whole cascade and the Payee fallback; applying one rule skips the fallback", () => {
 		const lunchTagId = new TagService(db).create(
 			"budget",
 			{ name: "Lunch" },
@@ -249,23 +249,29 @@ describe("Transaction Rule retroactive apply", () => {
 			payeeId: blueBottleId,
 		}).id;
 
+		expect(apply.preview("budget", { ruleId }, "editor")).toMatchObject({
+			willUpdate: 1,
+			reconciledMatched: 1,
+		});
 		const preview = apply.preview("budget", { ruleId: null }, "editor");
-		expect(preview).toMatchObject({ willUpdate: 1, reconciledMatched: 1 });
-		const { batchId } = apply.apply(
+		expect(preview).toMatchObject({ willUpdate: 2, reconciledMatched: 1 });
+		const result = apply.apply(
 			"budget",
 			{ ruleId: null, previewVersion: preview.previewVersion },
 			"editor",
 		);
 
+		expect(result.updatedCount).toBe(preview.willUpdate);
 		const tagNames = (id: string) =>
 			ledger.getById("budget", id).tags.map((tag) => tag.name);
 		expect(category(rows.a)).toBe(diningId);
 		expect(tagNames(rows.a)).toEqual(["Lunch"]);
-		expect(category(coffee)).toBeNull();
+		expect(category(coffee)).toBe(groceriesId);
 
-		apply.undo("budget", { batchId: batchId ?? "" }, "editor");
+		apply.undo("budget", { batchId: result.batchId ?? "" }, "editor");
 		expect(category(rows.a)).toBeNull();
 		expect(tagNames(rows.a)).toEqual([]);
+		expect(category(coffee)).toBeNull();
 	});
 
 	it("keeps Undo only for the latest batch", () => {

@@ -57,7 +57,7 @@ interface PlannedRow {
 	date: string;
 	reconciled: boolean;
 	before: RuleSubject;
-	/** The cascade's result without the Payee fallback. */
+	/** The cascade's result; with the Payee fallback only for Run All. */
 	after: RuleSubject;
 }
 
@@ -68,11 +68,17 @@ interface ApplyPlan {
 }
 
 /**
- * The rules' own changes. Retroactive apply leaves the Payee fallback to
- * imports, so a row only changes when a rule changed it.
+ * What applying changes on the row, or null when nothing does. Run All ends
+ * with the Payee fallback, as an import does; applying one rule runs only
+ * that rule, so the fallback is left out and the row changes only when the
+ * rule changed it.
  */
-function ruleOutcome(row: RuleDryRunRow): RuleSubject | null {
-	const { before, after, steps, fallback } = row.evaluation;
+function ruleOutcome(
+	row: RuleDryRunRow,
+	withFallback: boolean,
+): RuleSubject | null {
+	const { before, after, steps, fallback, changed } = row.evaluation;
+	if (withFallback) return changed ? after : null;
 	if (!steps.some((step) => step.changes.length > 0)) return null;
 	return fallback.status === "applied"
 		? { ...after, categoryId: before.categoryId }
@@ -118,7 +124,7 @@ export class TransactionRuleApplyService {
 			rules: this.scopeRules(db, budgetId, ruleId),
 		});
 		const rows = dryRun.flatMap((row): PlannedRow[] => {
-			const after = ruleOutcome(row);
+			const after = ruleOutcome(row, ruleId === null);
 			return after
 				? [
 						{
