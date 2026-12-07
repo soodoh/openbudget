@@ -74,7 +74,8 @@ export function readFlexBucketSuggestions(
 /**
  * Forecast Mode's part of a Fresh Start. Zero-Based → Forecast: every carried
  * expense Category gets the member's chosen Flex Bucket, or its suggestion,
- * through `assignFlexBucket` so bucket defaults (such as Rollover) follow.
+ * through `assignFlexBucket` so bucket defaults follow: Rollover is on for
+ * Non-Monthly Categories from the Fresh Start month.
  */
 export function forecastFreshStartHooks(
 	input: Pick<FreshStartInput, "flexBuckets">,
@@ -88,6 +89,7 @@ export function forecastFreshStartHooks(
 			targetBudgetId,
 			sourceCategoryId,
 			targetCategoryId,
+			startMonth,
 		}) => {
 			if (sourceMode !== "zero_based") return;
 			buckets ??= new Map(
@@ -105,6 +107,10 @@ export function forecastFreshStartHooks(
 				targetBudgetId,
 				{ kind: "category", categoryId: targetCategoryId },
 				bucket,
+				// The new budget starts in `startMonth`, so bucket defaults such as
+				// Rollover start there too. Mid-month noon UTC falls in that month
+				// in every timezone.
+				new Date(`${startMonth}-15T12:00:00Z`),
 			);
 		},
 	};

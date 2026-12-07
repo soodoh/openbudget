@@ -306,6 +306,30 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 		]);
 	});
 
+	it("turns Rollover on for Non-Monthly Categories from the Fresh Start month", () => {
+		const created = budgets.freshStart(userId, sourceId, {
+			name: "Household Forecast",
+			month: "2025-03",
+			mode: "forecast",
+			flexBuckets: { dining: "non_monthly", rent: "flex" },
+		});
+
+		const month = new ForecastPlanningService(db).getMonth(
+			created.id,
+			"2025-03",
+		);
+		expect(
+			month.rows
+				.filter((row) => row.groupKind === "expense")
+				.map(({ name, rolloverActive }) => [name, rolloverActive]),
+		).toEqual([
+			["Car Payment", false],
+			["Insurance", true],
+			["Dining", true],
+			["Flex Budget", false],
+		]);
+	});
+
 	it("creates the Forecast budget with the chosen Flex Buckets and leaves the source unchanged", () => {
 		const suggestionsBefore = readFlexBucketSuggestions(db, sourceId);
 
