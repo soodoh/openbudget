@@ -41,25 +41,32 @@ export { account, session, user, verification } from "./auth-schema";
 
 /**
  * Forecast Mode **Rollover** settings, shared by every table that can hold a
- * Rollover (Categories now; `By Group` Category Groups later). A target is
- * active from `rollover_start_month` until `rollover_disabled_from_month`
- * (exclusive). `rollover_configured` stays false until someone sets Rollover
- * explicitly, so Flex Bucket defaults only apply before that.
+ * Rollover: Categories, Category Groups (used while `By Group`), and the
+ * budget (its Flex Budget, whose SQL columns take `sqlPrefix`). The TypeScript
+ * keys are the same on every table so one reader and writer serve them all. A
+ * target is active from `rollover_start_month` until
+ * `rollover_disabled_from_month` (exclusive). `rollover_configured` stays
+ * false until someone sets Rollover explicitly, so Flex Bucket defaults only
+ * apply before that.
  */
-function rolloverColumns() {
+function rolloverColumns(sqlPrefix = "") {
 	return {
-		rolloverEnabled: integer("rollover_enabled", { mode: "boolean" })
+		rolloverEnabled: integer(`${sqlPrefix}rollover_enabled`, {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(false),
-		rolloverConfigured: integer("rollover_configured", { mode: "boolean" })
+		rolloverConfigured: integer(`${sqlPrefix}rollover_configured`, {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(false),
-		rolloverStartMonth: text("rollover_start_month"),
+		rolloverStartMonth: text(`${sqlPrefix}rollover_start_month`),
 		/** Signed minor units carried into the start month. */
-		rolloverStartBalance: integer("rollover_start_balance")
+		rolloverStartBalance: integer(`${sqlPrefix}rollover_start_balance`)
 			.notNull()
 			.default(0),
-		rolloverDisabledFromMonth: text("rollover_disabled_from_month"),
+		rolloverDisabledFromMonth: text(`${sqlPrefix}rollover_disabled_from_month`),
 	};
 }
 
@@ -86,6 +93,8 @@ export const budget = sqliteTable("budget", {
 	})
 		.notNull()
 		.default(false),
+	/** Forecast Mode only: the Flex Budget's Rollover, applied in Flex Layout. */
+	...rolloverColumns("flex_budget_"),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -180,6 +189,8 @@ export const categoryGroup = sqliteTable(
 		flexBucket: text("flex_bucket", { enum: FLEX_BUCKETS })
 			.notNull()
 			.default("flex"),
+		/** The group's own Rollover, used while it is By Group. */
+		...rolloverColumns(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

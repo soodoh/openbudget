@@ -1,8 +1,12 @@
+import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { FlexBucket, Minor, Month } from "@/lib/contracts/common";
-import type { ForecastMonthRow } from "@/lib/contracts/forecast";
+import type {
+	ForecastMonthRow,
+	ForecastPlanTarget,
+} from "@/lib/contracts/forecast";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
@@ -384,6 +388,319 @@ describe("Forecast Rollover on Categories", () => {
 			rolloverActive: true,
 			priorRollover: 10000,
 			remaining: 40000,
+		});
+	});
+});
+
+describe("Forecast Rollover on By Group groups and the Flex Budget", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let planning: ForecastPlanningService;
+	let rollover: ForecastRolloverService;
+	let settings: ForecastSettingsService;
+	let budgetId: string;
+	let checkingId: string;
+	let diningId: string;
+	let kidsId: string;
+	let allowanceId: string;
+	let toysId: string;
+
+	const dining = (): ForecastPlanTarget => ({
+		kind: "category",
+		categoryId: diningId,
+	});
+	const kids = (): ForecastPlanTarget => ({
+		kind: "category_group",
+		groupId: kidsId,
+	});
+	const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
+
+	function spend(categoryId: string, date: string, amount: Minor): void {
+		db.insert(schema.transaction)
+			.values({
+				id: generateId(),
+				accountId: checkingId,
+				categoryId,
+				date,
+				amount,
+			})
+			.run();
+	}
+
+	function planFrom(target: ForecastPlanTarget, month: Month, amount: Minor) {
+		planning.setPlanned(
+			budgetId,
+			{ target, month, amount, applyToFuture: true },
+			"owner",
+		);
+	}
+
+	function rolloverOn(target: ForecastPlanTarget, startMonth: Month) {
+		return rollover.setRollover(
+			budgetId,
+			{ target, enabled: true, startMonth },
+			"editor",
+			NEW_YEAR,
+		);
+	}
+
+	const rowOf = (m: Month, name: string) =>
+		planning.getMonth(budgetId, m).rows.find((row) => row.name === name);
+
+	beforeEach(() => {
+		db = createTestDb();
+		planning = new ForecastPlanningService(db);
+		rollover = new ForecastRolloverService(db);
+		settings = new ForecastSettingsService(db);
+		const userId = generateId();
+		budgetId = generateId();
+		checkingId = generateId();
+		const livingId = generateId();
+		kidsId = generateId();
+		diningId = generateId();
+		allowanceId = generateId();
+		toysId = generateId();
+		db.insert(schema.user)
+			.values({
+				id: userId,
+				name: "Planner",
+				email: `${userId}@example.com`,
+				emailVerified: false,
+			})
+			.run();
+		db.insert(schema.budget)
+			.values({
+				id: budgetId,
+				name: "Forecast Budget",
+				mode: "forecast",
+				timezone: "America/Los_Angeles",
+				forecastLayout: "flex",
+				flexLayoutInitialized: true,
+				createdBy: userId,
+			})
+			.run();
+		db.insert(schema.financialAccount)
+			.values({
+				id: checkingId,
+				budgetId,
+				name: "Checking",
+				type: "checking",
+				onBudget: true,
+			})
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				{ id: livingId, budgetId, name: "Living", sortOrder: 0 },
+				{
+					id: kidsId,
+					budgetId,
+					name: "Kids",
+					sortOrder: 1,
+					budgetingScope: "by_group",
+				},
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: diningId, groupId: livingId, name: "Dining", sortOrder: 0 },
+				{ id: allowanceId, groupId: kidsId, name: "Allowance", sortOrder: 0 },
+				{ id: toysId, groupId: kidsId, name: "Toys", sortOrder: 1 },
+			])
+			.run();
+	});
+
+	it("runs the worked example: the Flex Budget carries Flex Budget minus all Flex Actual, apart from each row's own Rollover", () => {
+		planFrom(FLEX_BUDGET, "2026-11", 50000);
+		planFrom(dining(), "2026-11", 30000);
+		planFrom(kids(), "2026-11", 25000);
+		spend(diningId, "2026-11-08", -35000);
+		spend(allowanceId, "2026-11-10", -15000);
+		spend(toysId, "2026-11-20", -5000);
+		rolloverOn(dining(), "2026-11");
+		rolloverOn(kids(), "2026-11");
+		rolloverOn(FLEX_BUDGET, "2026-11");
+
+		expect(rolloverView(rowOf("2026-11", "Flex Budget"))).toEqual({
+			rolloverActive: true,
+			priorRollover: 0,
+			planned: 50000,
+			actual: 55000,
+			remaining: -5000,
+		});
+		expect(rolloverView(rowOf("2026-12", "Flex Budget"))).toEqual({
+			rolloverActive: true,
+			priorRollover: -5000,
+			planned: 50000,
+			actual: 0,
+			remaining: 45000,
+		});
+		expect(planning.getMonth(budgetId, "2026-12").totals).toMatchObject({
+			plannedExpenses: 50000,
+			leftToBudget: -50000,
+		});
+
+		settings.setLayout(budgetId, { layout: "category" }, "owner", NEW_YEAR);
+
+		expect(rolloverView(rowOf("2026-12", "Dining"))).toEqual({
+			rolloverActive: true,
+			priorRollover: -5000,
+			planned: 30000,
+			actual: 0,
+			remaining: 25000,
+		});
+		expect(rolloverView(rowOf("2026-12", "Kids"))).toEqual({
+			rolloverActive: true,
+			priorRollover: 5000,
+			planned: 25000,
+			actual: 0,
+			remaining: 30000,
+		});
+	});
+
+	it("disables the Flex Budget's Rollover from January without changing November and December", () => {
+		planFrom(FLEX_BUDGET, "2026-11", 50000);
+		spend(diningId, "2026-11-08", -35000);
+		spend(toysId, "2026-12-03", -60000);
+		rolloverOn(FLEX_BUDGET, "2026-11");
+
+		const disabled = rollover.setRollover(
+			budgetId,
+			{ target: FLEX_BUDGET, enabled: false, disabledFromMonth: "2027-01" },
+			"owner",
+			NEW_YEAR,
+		);
+
+		expect(disabled).toEqual({
+			target: FLEX_BUDGET,
+			settings: {
+				enabled: false,
+				startMonth: "2026-11",
+				startBalance: 0,
+				disabledFromMonth: "2027-01",
+			},
+		});
+		expect(rowOf("2026-11", "Flex Budget")).toMatchObject({
+			rolloverActive: true,
+			remaining: 15000,
+		});
+		expect(rowOf("2026-12", "Flex Budget")).toMatchObject({
+			rolloverActive: true,
+			priorRollover: 15000,
+			remaining: 5000,
+		});
+		expect(rowOf("2027-01", "Flex Budget")).toMatchObject({
+			rolloverActive: false,
+			priorRollover: 0,
+			remaining: 50000,
+		});
+	});
+
+	it("suspends the Categories' own Rollover while their group is By Group and restores it on switching back", () => {
+		const setScope = (scope: "by_category" | "by_group") =>
+			settings.setBudgetingScope(budgetId, { groupId: kidsId, scope }, "owner");
+		planFrom({ kind: "category", categoryId: allowanceId }, "2026-11", 2000);
+		planFrom(kids(), "2026-11", 25000);
+		rollover.setRollover(
+			budgetId,
+			{
+				target: { kind: "category", categoryId: allowanceId },
+				enabled: true,
+				startMonth: "2026-11",
+				startBalance: -1000,
+			},
+			"owner",
+			NEW_YEAR,
+		);
+		rolloverOn(kids(), "2026-12");
+		settings.setLayout(budgetId, { layout: "category" }, "owner", NEW_YEAR);
+
+		expect(rowOf("2026-12", "Kids")).toMatchObject({
+			rolloverActive: true,
+			priorRollover: 0,
+			remaining: 25000,
+		});
+		expect(rowOf("2026-12", "Allowance")).toBeUndefined();
+
+		setScope("by_category");
+		const december = planning.getMonth(budgetId, "2026-12");
+		expect(
+			december.rows.map(({ name, rolloverActive, priorRollover }) => ({
+				name,
+				rolloverActive,
+				priorRollover,
+			})),
+		).toEqual([
+			{ name: "Dining", rolloverActive: false, priorRollover: 0 },
+			{ name: "Allowance", rolloverActive: true, priorRollover: 1000 },
+			{ name: "Toys", rolloverActive: false, priorRollover: 0 },
+		]);
+
+		setScope("by_group");
+		expect(rowOf("2027-01", "Kids")).toMatchObject({
+			rolloverActive: true,
+			priorRollover: 25000,
+		});
+	});
+
+	it("lists a hidden By Group group with only a Rollover balance in hiddenActiveCategories, outside Left to Budget", () => {
+		db.update(schema.categoryGroup)
+			.set({ isHidden: true })
+			.where(eq(schema.categoryGroup.id, kidsId))
+			.run();
+		settings.setLayout(budgetId, { layout: "category" }, "owner", NEW_YEAR);
+		rollover.setRollover(
+			budgetId,
+			{
+				target: kids(),
+				enabled: true,
+				startMonth: "2026-11",
+				startBalance: 2000,
+			},
+			"owner",
+			NEW_YEAR,
+		);
+
+		const summary = planning.getMonth(budgetId, "2026-12");
+
+		expect(summary.rows.map((row) => row.name)).toEqual(["Dining"]);
+		expect(summary.hiddenActiveCategories).toEqual([
+			expect.objectContaining({
+				target: kids(),
+				name: "Kids",
+				planned: 0,
+				actual: 0,
+				rolloverActive: true,
+				priorRollover: 2000,
+				remaining: 2000,
+			}),
+		]);
+		expect(summary.totals.leftToBudget).toBe(0);
+	});
+
+	it("gives a By Group group the Flex Bucket Rollover default until its Rollover is set explicitly", () => {
+		const setBucket = (bucket: FlexBucket) =>
+			settings.setFlexBucket(
+				budgetId,
+				{ target: { kind: "category_group", groupId: kidsId }, bucket },
+				"owner",
+				NEW_YEAR,
+			);
+		planFrom(kids(), "2027-01", 10000);
+
+		setBucket("non_monthly");
+		expect(rowOf("2027-02", "Kids")).toMatchObject({
+			rolloverActive: true,
+			priorRollover: 10000,
+		});
+
+		setBucket("fixed");
+		expect(rowOf("2027-01", "Kids")?.rolloverActive).toBe(false);
+
+		rolloverOn(kids(), "2027-01");
+		setBucket("flex");
+		setBucket("fixed");
+		expect(rowOf("2027-02", "Kids")).toMatchObject({
+			rolloverActive: true,
+			priorRollover: 10000,
 		});
 	});
 });

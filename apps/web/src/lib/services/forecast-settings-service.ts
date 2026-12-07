@@ -32,10 +32,10 @@ const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
  * expense Category or expense Category Group of the budget; callers own the
  * Forecast planning guard and the transaction. Category creation and Fresh
  * Start route bucket choices through here so bucket-dependent defaults stay in
- * one place: a Category whose Rollover was never set gets the bucket's
- * Rollover default from the current budget month (`now` pins "today"). A
- * group's bucket is stored whatever its Budgeting Scope and applies while it
- * is `By Group`.
+ * one place: a Category or Category Group whose Rollover was never set gets
+ * the bucket's Rollover default from the current budget month (`now` pins
+ * "today"). A group's bucket and Rollover are stored whatever its Budgeting
+ * Scope and apply while it is `By Group`.
  */
 export function assignFlexBucket(
 	tx: DbExecutor,
@@ -55,27 +55,27 @@ export function assignFlexBucket(
 			.set({ flexBucket: bucket })
 			.where(eq(categoryGroup.id, target.groupId))
 			.run();
-		return;
+	} else {
+		const row = tx
+			.select({ kind: categoryGroup.kind })
+			.from(category)
+			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+			.where(
+				and(
+					eq(category.id, target.categoryId),
+					eq(categoryGroup.budgetId, budgetId),
+				),
+			)
+			.get();
+		if (!row) throw new ServiceError(404, "Category not found");
+		if (row.kind !== "expense") {
+			throw new ServiceError(422, "Only expense Categories have a Flex Bucket");
+		}
+		tx.update(category)
+			.set({ flexBucket: bucket })
+			.where(eq(category.id, target.categoryId))
+			.run();
 	}
-	const row = tx
-		.select({ kind: categoryGroup.kind })
-		.from(category)
-		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-		.where(
-			and(
-				eq(category.id, target.categoryId),
-				eq(categoryGroup.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!row) throw new ServiceError(404, "Category not found");
-	if (row.kind !== "expense") {
-		throw new ServiceError(422, "Only expense Categories have a Flex Bucket");
-	}
-	tx.update(category)
-		.set({ flexBucket: bucket })
-		.where(eq(category.id, target.categoryId))
-		.run();
 	const timezone = tx
 		.select({ timezone: budget.timezone })
 		.from(budget)

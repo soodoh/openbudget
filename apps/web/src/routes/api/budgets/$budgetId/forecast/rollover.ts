@@ -11,7 +11,10 @@ import {
 
 const rollover = new ForecastRolloverService(db);
 
-/** Turns a Category's signed Rollover on from a month, or off from a month. */
+/**
+ * Turns signed Rollover on from a month, or off from a month, for an expense
+ * Category, an expense Category Group, or the Flex Budget.
+ */
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/forecast/rollover",
 )({

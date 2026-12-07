@@ -212,9 +212,16 @@ export class BudgetService {
 	}
 
 	listForUser(userId: string): Array<
-		Omit<
+		Pick<
 			typeof budget.$inferSelect,
-			"referenceMonthlyIncome" | "forecastLayout" | "flexLayoutInitialized"
+			| "id"
+			| "name"
+			| "currency"
+			| "mode"
+			| "timezone"
+			| "createdBy"
+			| "createdAt"
+			| "updatedAt"
 		> & {
 			role: string;
 		}

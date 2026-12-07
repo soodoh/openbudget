@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { category, categoryGroup } from "@/db/schema";
+import { budget, category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, FlexBucket, Month } from "@/lib/contracts/common";
 import {
 	type ForecastPlanTarget,
@@ -13,7 +13,10 @@ import {
 	planRolloverChange,
 	planRolloverDefault,
 } from "@/lib/planning/forecast-rollover";
-import { requireForecastPlanning } from "./forecast-guards";
+import {
+	requireForecastExpenseGroup,
+	requireForecastPlanning,
+} from "./forecast-guards";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
@@ -23,107 +26,170 @@ interface StoredRollover {
 	configured: boolean;
 }
 
-const rolloverFields = {
-	enabled: category.rolloverEnabled,
-	configured: category.rolloverConfigured,
-	startMonth: category.rolloverStartMonth,
-	startBalance: category.rolloverStartBalance,
-	disabledFromMonth: category.rolloverDisabledFromMonth,
-};
+/** Tables holding `rolloverColumns()`: one per Rollover target kind. */
+type RolloverTable = typeof category | typeof categoryGroup | typeof budget;
 
-function toStored(row: {
+function rolloverFields(table: RolloverTable) {
+	return {
+		enabled: table.rolloverEnabled,
+		configured: table.rolloverConfigured,
+		startMonth: table.rolloverStartMonth,
+		startBalance: table.rolloverStartBalance,
+		disabledFromMonth: table.rolloverDisabledFromMonth,
+	};
+}
+
+interface StoredRolloverRow {
 	enabled: boolean;
 	configured: boolean;
 	startMonth: Month | null;
 	startBalance: number;
 	disabledFromMonth: Month | null;
-}): StoredRollover {
+}
+
+function toStored(row: StoredRolloverRow): StoredRollover {
 	const { configured, ...settings } = row;
 	return { settings, configured };
 }
 
 /**
  * Every Rollover-capable target of a budget with its settings, keyed by
- * `forecastPlanTargetKey`. Targets without Rollover ever set are left out.
+ * `forecastPlanTargetKey`: Categories, Category Groups, and the Flex Budget.
+ * Targets without Rollover ever set are left out. The month engine only
+ * applies a target's Rollover while that target is a row of the active layout,
+ * so a By Category group's or a By Group child's settings are kept but unused.
  */
 export function loadRolloverSettings(
 	db: DbExecutor,
 	budgetId: string,
 ): Map<string, RolloverSettings> {
-	const rows = db
-		.select({ categoryId: category.id, ...rolloverFields })
+	const result = new Map<string, RolloverSettings>();
+	const add = (target: ForecastPlanTarget, row: StoredRolloverRow) => {
+		const { settings } = toStored(row);
+		if (settings.startMonth === null) return;
+		result.set(forecastPlanTargetKey(target), settings);
+	};
+	const categories = db
+		.select({ categoryId: category.id, ...rolloverFields(category) })
 		.from(category)
 		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
 		.where(eq(categoryGroup.budgetId, budgetId))
 		.all();
-	const result = new Map<string, RolloverSettings>();
-	for (const { categoryId, ...row } of rows) {
-		const { settings } = toStored(row);
-		if (settings.startMonth === null) continue;
-		result.set(
-			forecastPlanTargetKey({ kind: "category", categoryId }),
-			settings,
-		);
+	for (const { categoryId, ...row } of categories) {
+		add({ kind: "category", categoryId }, row);
 	}
+	const groups = db
+		.select({ groupId: categoryGroup.id, ...rolloverFields(categoryGroup) })
+		.from(categoryGroup)
+		.where(eq(categoryGroup.budgetId, budgetId))
+		.all();
+	for (const { groupId, ...row } of groups) {
+		add({ kind: "category_group", groupId }, row);
+	}
+	const flexBudget = db
+		.select(rolloverFields(budget))
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (flexBudget) add({ kind: "flex_budget" }, flexBudget);
 	return result;
 }
 
 /**
- * Reads an expense Category's Rollover. 404 when the Category is not in the
- * budget, 422 for income or credit card payment Categories, which have none.
+ * Reads a target's Rollover. 404 when the Category or Category Group is not
+ * in the budget; 422 for income or credit card payment Categories and groups,
+ * which have none.
  */
 function readRollover(
 	tx: DbExecutor,
 	budgetId: string,
 	target: ForecastPlanTarget,
 ): StoredRollover {
-	if (target.kind !== "category") {
-		throw new ServiceError(422, "Only Category Rollover can be set");
+	switch (target.kind) {
+		case "category": {
+			const row = tx
+				.select({ groupKind: categoryGroup.kind, ...rolloverFields(category) })
+				.from(category)
+				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+				.where(
+					and(
+						eq(category.id, target.categoryId),
+						eq(categoryGroup.budgetId, budgetId),
+					),
+				)
+				.get();
+			if (!row) throw new ServiceError(404, "Category not found");
+			const { groupKind, ...stored } = row;
+			if (groupKind !== "expense") {
+				throw new ServiceError(422, "Only expense Categories have Rollover");
+			}
+			return toStored(stored);
+		}
+		case "category_group": {
+			requireForecastExpenseGroup(
+				tx,
+				budgetId,
+				target.groupId,
+				"Only expense Category Groups have Rollover",
+			);
+			const row = tx
+				.select(rolloverFields(categoryGroup))
+				.from(categoryGroup)
+				.where(eq(categoryGroup.id, target.groupId))
+				.get();
+			if (!row) throw new ServiceError(404, "Category Group not found");
+			return toStored(row);
+		}
+		case "flex_budget": {
+			const row = tx
+				.select(rolloverFields(budget))
+				.from(budget)
+				.where(eq(budget.id, budgetId))
+				.get();
+			if (!row) throw new ServiceError(404, "Budget not found");
+			return toStored(row);
+		}
 	}
-	const row = tx
-		.select({ groupKind: categoryGroup.kind, ...rolloverFields })
-		.from(category)
-		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-		.where(
-			and(
-				eq(category.id, target.categoryId),
-				eq(categoryGroup.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!row) throw new ServiceError(404, "Category not found");
-	const { groupKind, ...stored } = row;
-	if (groupKind !== "expense") {
-		throw new ServiceError(422, "Only expense Categories have Rollover");
-	}
-	return toStored(stored);
 }
 
 function writeRollover(
 	tx: DbExecutor,
+	budgetId: string,
 	target: ForecastPlanTarget,
 	{ settings, configured }: StoredRollover,
 ): void {
-	if (target.kind !== "category") {
-		throw new ServiceError(422, "Only Category Rollover can be set");
+	const values = {
+		rolloverEnabled: settings.enabled,
+		rolloverConfigured: configured,
+		rolloverStartMonth: settings.startMonth,
+		rolloverStartBalance: settings.startBalance,
+		rolloverDisabledFromMonth: settings.disabledFromMonth,
+	};
+	switch (target.kind) {
+		case "category":
+			tx.update(category)
+				.set(values)
+				.where(eq(category.id, target.categoryId))
+				.run();
+			return;
+		case "category_group":
+			tx.update(categoryGroup)
+				.set(values)
+				.where(eq(categoryGroup.id, target.groupId))
+				.run();
+			return;
+		case "flex_budget":
+			tx.update(budget).set(values).where(eq(budget.id, budgetId)).run();
+			return;
 	}
-	tx.update(category)
-		.set({
-			rolloverEnabled: settings.enabled,
-			rolloverConfigured: configured,
-			rolloverStartMonth: settings.startMonth,
-			rolloverStartBalance: settings.startBalance,
-			rolloverDisabledFromMonth: settings.disabledFromMonth,
-		})
-		.where(eq(category.id, target.categoryId))
-		.run();
 }
 
 /**
  * Applies the Flex Bucket's Rollover default (on for Non-Monthly, off for
  * Fixed and Flex) when the target's Rollover was never set explicitly.
- * Category creation and every Flex Bucket write call this with the budget's
- * current month; callers own guards and the transaction.
+ * Category creation and every Flex Bucket write (Categories and Category
+ * Groups) call this with the budget's current month; callers own guards and
+ * the transaction.
  */
 export function applyRolloverDefault(
 	tx: DbExecutor,
@@ -135,7 +201,9 @@ export function applyRolloverDefault(
 	const current = readRollover(tx, budgetId, target);
 	if (current.configured) return;
 	const next = planRolloverDefault(current.settings, bucket, currentMonth);
-	if (next) writeRollover(tx, target, { settings: next, configured: false });
+	if (next) {
+		writeRollover(tx, budgetId, target, { settings: next, configured: false });
+	}
 }
 
 /** Forecast Mode **Rollover** settings writes. */
@@ -145,7 +213,9 @@ export class ForecastRolloverService {
 	/**
 	 * Turns Rollover on from a start month with an optional signed starting
 	 * balance, or off from a month (default: the current month in the budget's
-	 * timezone) without changing earlier months.
+	 * timezone) without changing earlier months. Targets: expense Categories,
+	 * expense Category Groups (applied while `By Group`), and the Flex Budget
+	 * (Flex Layout only, like its Planned).
 	 */
 	setRollover(
 		budgetId: string,
@@ -154,9 +224,17 @@ export class ForecastRolloverService {
 		now = new Date(),
 	): RolloverResult {
 		return this.db.transaction((tx) => {
-			const { timezone } = requireForecastPlanning(tx, budgetId, {
-				writeAs: actorRole,
-			});
+			const { timezone, forecastLayout } = requireForecastPlanning(
+				tx,
+				budgetId,
+				{ writeAs: actorRole },
+			);
+			if (input.target.kind === "flex_budget" && forecastLayout !== "flex") {
+				throw new ServiceError(
+					422,
+					"The Flex Budget's Rollover can only be set in Flex Layout",
+				);
+			}
 			const current = readRollover(tx, budgetId, input.target);
 			if (!input.enabled && !current.settings.enabled) {
 				throw new ServiceError(422, "Rollover is already off");
@@ -166,7 +244,7 @@ export class ForecastRolloverService {
 				input,
 				currentBudgetMonth(timezone, now),
 			);
-			writeRollover(tx, input.target, { settings, configured: true });
+			writeRollover(tx, budgetId, input.target, { settings, configured: true });
 			return { target: input.target, settings };
 		});
 	}

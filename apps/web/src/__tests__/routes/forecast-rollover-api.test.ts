@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
@@ -95,7 +96,7 @@ describe("Forecast Rollover API", () => {
 				{ id: diningId, groupId: expenseGroupId, name: "Dining" },
 			])
 			.run();
-		return { budgetId, salaryId, diningId };
+		return { budgetId, salaryId, diningId, incomeGroupId, expenseGroupId };
 	}
 
 	async function loadRoutes() {
@@ -205,6 +206,56 @@ describe("Forecast Rollover API", () => {
 		expect(statuses).toEqual([422, 422, 422, 403]);
 		const rows = (await api.getMonth(forecast.budgetId, "2026-12")).rows;
 		expect(rows.every((row) => !row.rolloverActive)).toBe(true);
+	});
+
+	it("sets Rollover on an expense Category Group and, in Flex Layout, on the Flex Budget, with the same 422 and 403 guards", async () => {
+		const { budgetId, incomeGroupId, expenseGroupId } = seedBudget("forecast");
+		db.update(schema.categoryGroup)
+			.set({ budgetingScope: "by_group" })
+			.where(eq(schema.categoryGroup.id, expenseGroupId))
+			.run();
+		actorRole = "editor";
+		const api = await loadRoutes();
+		const enable = (target: unknown) =>
+			api.setRollover(budgetId, {
+				target,
+				enabled: true,
+				startMonth: "2026-11",
+				startBalance: 1500,
+			});
+		const living = { kind: "category_group", groupId: expenseGroupId };
+		const flexBudget = { kind: "flex_budget" };
+
+		const statuses = [
+			(await enable(living)).status,
+			(await enable({ kind: "category_group", groupId: incomeGroupId })).status,
+			(await enable(flexBudget)).status,
+		];
+		db.update(schema.budget)
+			.set({ forecastLayout: "flex", flexLayoutInitialized: true })
+			.where(eq(schema.budget.id, budgetId))
+			.run();
+		actorRole = "viewer";
+		statuses.push((await enable(flexBudget)).status);
+		actorRole = "editor";
+		statuses.push((await enable(flexBudget)).status);
+
+		expect(statuses).toEqual([200, 422, 422, 403, 200]);
+		const rows = (await api.getMonth(budgetId, "2026-12")).rows;
+		expect(
+			rows
+				.filter((row) => row.rolloverActive)
+				.map(({ name, priorRollover }) => ({ name, priorRollover })),
+		).toEqual([{ name: "Flex Budget", priorRollover: 1500 }]);
+		db.update(schema.budget)
+			.set({ forecastLayout: "category" })
+			.where(eq(schema.budget.id, budgetId))
+			.run();
+		expect(
+			(await api.getMonth(budgetId, "2026-12")).rows.find(
+				(row) => row.name === "Living",
+			),
+		).toMatchObject({ rolloverActive: true, priorRollover: 1500 });
 	});
 
 	it("rejects a malformed start month or a fractional starting balance with 400", async () => {
