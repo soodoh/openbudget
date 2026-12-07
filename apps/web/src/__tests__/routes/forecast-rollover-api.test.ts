@@ -108,13 +108,34 @@ describe("Forecast Rollover API", () => {
 				budgetRole: actorRole,
 			})),
 		}));
-		const [monthRoute, rolloverRoute] = await Promise.all([
-			import("@/routes/api/budgets/$budgetId/forecast/month"),
-			import("@/routes/api/budgets/$budgetId/forecast/rollover"),
-		]);
+		const [monthRoute, rolloverRoute, moveRoute, resetRoute] =
+			await Promise.all([
+				import("@/routes/api/budgets/$budgetId/forecast/month"),
+				import("@/routes/api/budgets/$budgetId/forecast/rollover"),
+				import("@/routes/api/budgets/$budgetId/forecast/rollover.move"),
+				import("@/routes/api/budgets/$budgetId/forecast/rollover.reset"),
+			]);
 		const getMonth = getHandler(monthRoute, "GET");
 		const putRollover = getHandler(rolloverRoute, "PUT");
+		const postMove = getHandler(moveRoute, "POST");
+		const postReset = getHandler(resetRoute, "POST");
 		return {
+			moveRollover: (budgetId: string, body: unknown) =>
+				call(
+					postMove,
+					`http://localhost/api/budgets/${budgetId}/forecast/rollover/move`,
+					"POST",
+					budgetId,
+					body,
+				),
+			resetRollover: (budgetId: string, body: unknown) =>
+				call(
+					postReset,
+					`http://localhost/api/budgets/${budgetId}/forecast/rollover/reset`,
+					"POST",
+					budgetId,
+					body,
+				),
 			setRollover: (budgetId: string, body: unknown) =>
 				call(
 					putRollover,
@@ -276,5 +297,153 @@ describe("Forecast Rollover API", () => {
 		});
 
 		expect([badMonth.status, badBalance.status]).toEqual([400, 400]);
+	});
+
+	async function seedMoveTargets(mode: BudgetMode) {
+		const seeded = seedBudget(mode);
+		const travelId = generateId();
+		db.insert(schema.category)
+			.values({ id: travelId, groupId: seeded.expenseGroupId, name: "Travel" })
+			.run();
+		const dining = { kind: "category", categoryId: seeded.diningId };
+		const travel = { kind: "category", categoryId: travelId };
+		if (mode === "forecast") {
+			const api = await loadRoutes();
+			for (const target of [dining, travel]) {
+				await api.setRollover(seeded.budgetId, {
+					target,
+					enabled: true,
+					startMonth: "2026-12",
+				});
+			}
+		}
+		return { ...seeded, dining, travel };
+	}
+
+	it("lets an Editor Move and Reset Rollover and reads the result in the month query", async () => {
+		const { budgetId, dining, travel } = await seedMoveTargets("forecast");
+		actorRole = "editor";
+		const api = await loadRoutes();
+
+		const moved = await api.moveRollover(budgetId, {
+			from: dining,
+			to: travel,
+			month: "2026-12",
+			amount: 5000,
+		});
+		const reset = await api.resetRollover(budgetId, {
+			target: dining,
+			month: "2027-02",
+			balance: -2000,
+		});
+
+		expect(moved.status).toBe(200);
+		expect(await moved.json()).toEqual({
+			from: dining,
+			to: travel,
+			month: "2026-12",
+			amount: 5000,
+		});
+		expect(reset.status).toBe(200);
+		expect(await reset.json()).toEqual({
+			target: dining,
+			month: "2027-02",
+			balance: -2000,
+		});
+		const remaining = async (month: string) =>
+			Object.fromEntries(
+				(await api.getMonth(budgetId, month)).rows.map((row) => [
+					row.name,
+					[row.priorRollover, row.remaining],
+				]),
+			);
+		expect(await remaining("2026-12")).toMatchObject({
+			Dining: [0, -5000],
+			Travel: [0, 5000],
+		});
+		expect(await remaining("2027-02")).toMatchObject({
+			Dining: [-2000, -2000],
+			Travel: [5000, 5000],
+		});
+	});
+
+	it("returns 422 on a Zero-Based Mode budget, for a target without active Rollover, and for a Move to the same target, 404 for an unknown Category, and 403 for a Viewer", async () => {
+		const zeroBased = await seedMoveTargets("zero_based");
+		const forecast = await seedMoveTargets("forecast");
+		const api = await loadRoutes();
+		const move = (
+			budgetId: string,
+			from: unknown,
+			to: unknown,
+			month = "2026-12",
+		) => api.moveRollover(budgetId, { from, to, month, amount: 5000 });
+		const reset = (budgetId: string, target: unknown, month = "2026-12") =>
+			api.resetRollover(budgetId, { target, month, balance: 0 });
+		const salary = { kind: "category", categoryId: forecast.salaryId };
+		const unknown = { kind: "category", categoryId: generateId() };
+
+		const statuses = [
+			(await move(zeroBased.budgetId, zeroBased.dining, zeroBased.travel))
+				.status,
+			(await reset(zeroBased.budgetId, zeroBased.dining)).status,
+			(await move(forecast.budgetId, forecast.dining, salary)).status,
+			(
+				await move(
+					forecast.budgetId,
+					forecast.dining,
+					forecast.travel,
+					"2026-11",
+				)
+			).status,
+			(await reset(forecast.budgetId, forecast.dining, "2026-11")).status,
+			(await move(forecast.budgetId, forecast.dining, forecast.dining)).status,
+			(await move(forecast.budgetId, forecast.dining, unknown)).status,
+			(await reset(forecast.budgetId, unknown)).status,
+		];
+		actorRole = "viewer";
+		statuses.push(
+			(await move(forecast.budgetId, forecast.dining, forecast.travel)).status,
+			(await reset(forecast.budgetId, forecast.dining)).status,
+		);
+
+		expect(statuses).toEqual([
+			422, 422, 422, 422, 422, 422, 404, 404, 403, 403,
+		]);
+		const rows = (await api.getMonth(forecast.budgetId, "2026-12")).rows;
+		expect(
+			Object.fromEntries(
+				rows.map(({ name, priorRollover, remaining }) => [
+					name,
+					[priorRollover, remaining],
+				]),
+			),
+		).toEqual({ Salary: [0, 0], Dining: [0, 0], Travel: [0, 0] });
+	});
+
+	it("rejects a zero or fractional Move amount, a fractional Reset balance, or a malformed month with 400", async () => {
+		const { budgetId, dining, travel } = await seedMoveTargets("forecast");
+		const api = await loadRoutes();
+		const move = { from: dining, to: travel, month: "2026-12" };
+
+		const statuses = [
+			(await api.moveRollover(budgetId, { ...move, amount: 0 })).status,
+			(await api.moveRollover(budgetId, { ...move, amount: 12.5 })).status,
+			(
+				await api.moveRollover(budgetId, {
+					...move,
+					month: "2026-13",
+					amount: 1,
+				})
+			).status,
+			(
+				await api.resetRollover(budgetId, {
+					target: dining,
+					month: "2026-12",
+					balance: 0.5,
+				})
+			).status,
+		];
+
+		expect(statuses).toEqual([400, 400, 400, 400]);
 	});
 });

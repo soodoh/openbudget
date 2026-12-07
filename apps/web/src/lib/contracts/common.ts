@@ -84,6 +84,14 @@ export type ForecastPlanTargetKind =
  */
 export const FORECAST_PLAN_ENTRY_KINDS = ["month", "from"] as const;
 export type ForecastPlanEntryKind = (typeof FORECAST_PLAN_ENTRY_KINDS)[number];
+/**
+ * A stored **Rollover** adjustment: one leg of a Move Rollover (a signed
+ * change to the target's Remaining) or a Reset Rollover (the prior Rollover
+ * from that month).
+ */
+export const FORECAST_ROLLOVER_ADJUSTMENT_KINDS = ["move", "reset"] as const;
+export type ForecastRolloverAdjustmentKind =
+	(typeof FORECAST_ROLLOVER_ADJUSTMENT_KINDS)[number];
 /** A **Forecast Layout**: a reversible, non-destructive planning view. */
 export const FORECAST_LAYOUTS = ["flex", "category"] as const;
 export type ForecastLayout = (typeof FORECAST_LAYOUTS)[number];

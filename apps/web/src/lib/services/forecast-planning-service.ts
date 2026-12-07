@@ -40,7 +40,10 @@ import {
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
-import { loadRolloverSettings } from "./forecast-rollover-settings";
+import {
+	loadRolloverAdjustments,
+	loadRolloverSettings,
+} from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import {
@@ -85,7 +88,8 @@ export function loadForecastStructure(
 /**
  * Contiguous months of the Forecast in `layout`, from `firstMonth` through
  * `lastMonth`, without guards. Loads Actual back to the earliest Rollover
- * start that the range depends on. Callers own the Forecast planning guard.
+ * start that the range depends on, and applies every Move and Reset Rollover.
+ * Callers own the Forecast planning guard.
  */
 export function computeForecastMonthRange(
 	db: DbExecutor,
@@ -106,7 +110,10 @@ export function computeForecastMonthRange(
 			rolloverSeriesStart(rolloverSettings.values(), firstMonth),
 			lastMonth,
 		),
-		rollover: { settings: rolloverSettings },
+		rollover: {
+			settings: rolloverSettings,
+			adjustments: loadRolloverAdjustments(db, budgetId),
+		},
 	});
 }
 

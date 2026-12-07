@@ -197,6 +197,35 @@ export interface RolloverResult {
 }
 
 /**
+ * Move Rollover: moves a signed `amount` in `month` from one **Rollover**
+ * target's Remaining to another's. Both targets need Rollover active in that
+ * month. Moves in the same month accumulate.
+ */
+export const moveRolloverInput = z.object({
+	from: forecastPlanTargetSchema,
+	to: forecastPlanTargetSchema,
+	month: forecastMonth,
+	amount: z
+		.int()
+		.refine((amount) => amount !== 0, "Expected a non-zero amount"),
+});
+export type MoveRolloverInput = z.infer<typeof moveRolloverInput>;
+export type MoveRolloverResult = MoveRolloverInput;
+
+/**
+ * Reset Rollover: from `month`, the target's prior **Rollover** is the signed
+ * `balance` (0 to clear it) whatever the previous month left. Rollover must
+ * be active in that month. A new Reset in the same month replaces the old one.
+ */
+export const resetRolloverInput = z.object({
+	target: forecastPlanTargetSchema,
+	month: forecastMonth,
+	balance: z.int(),
+});
+export type ResetRolloverInput = z.infer<typeof resetRolloverInput>;
+export type ResetRolloverResult = ResetRolloverInput;
+
+/**
  * Switches an expense Category Group between `By Category` and `By Group`
  * (**Group-Level Budgeting**). Never changes the group's or its Categories'
  * Planned amounts or Flex Buckets.
