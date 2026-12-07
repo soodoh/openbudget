@@ -260,6 +260,52 @@ describe("Register ⚡ Make Rule", () => {
 			.not.toBeInTheDocument();
 	});
 
+	it("offers a Quick Rule after an inline Tag edit on an imported row, but not after Hide or Review toggles", async () => {
+		const coffee = {
+			id: "t-coffee",
+			budgetId,
+			name: "Coffee",
+			color: "blue" as const,
+			isArchived: false,
+			sortOrder: 0,
+			usageCount: 0,
+			usage: { transactions: 0, splits: 0, scheduledTransactions: 0, total: 0 },
+		};
+		const { mutations } = stubRegisterPageApi("editor", [imported], {
+			tags: [coffee],
+		});
+		await renderRegister();
+		const makeRule = page.getByRole("button", { name: /Make Rule/ });
+
+		await page
+			.getByRole("button", { name: "Hide from reports: SQ *BLUE BOTTLE 0423" })
+			.click();
+		await page
+			.getByRole("button", {
+				name: "Flag transaction SQ *BLUE BOTTLE 0423 as needs review",
+			})
+			.click();
+		await expect
+			.poll(() => mutations.mock.calls.length)
+			.toBeGreaterThanOrEqual(2);
+		await expect.element(makeRule).not.toBeInTheDocument();
+
+		await page
+			.getByRole("button", { name: "Edit tags for SQ *BLUE BOTTLE 0423" })
+			.click();
+		await page.getByRole("option", { name: "Coffee", exact: true }).click();
+
+		await expect.element(makeRule).toBeVisible();
+		await makeRule.click();
+		const composer = page.getByRole("dialog", { name: "Quick Rule Composer" });
+		await expect
+			.element(composer.getByRole("switch", { name: /Tags \+/ }))
+			.toBeChecked();
+		await expect
+			.element(composer.getByRole("switch", { name: /Payee →/ }))
+			.not.toBeInTheDocument();
+	});
+
 	it("never shows Make Rule to Viewers", async () => {
 		stubRegisterApi("viewer", [imported]);
 		await renderRegister();

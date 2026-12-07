@@ -444,6 +444,9 @@ function TransactionRegisterInner({
 		updateTransaction.mutate(
 			{ transactionId: tx.id, tagIds: nextTagIds },
 			{
+				// A Tag is a Quick Rule field, unlike the Hide and Review toggles.
+				onSuccess: (saved) =>
+					setQuickRule(canEdit ? quickRuleSource(tx, saved) : null),
 				onError: (err) =>
 					setRowError(
 						err instanceof Error ? err.message : "Failed to update tags",
