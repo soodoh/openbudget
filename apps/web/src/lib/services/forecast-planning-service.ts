@@ -3,6 +3,7 @@ import { category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, Month } from "@/lib/contracts/common";
 import type {
 	ForecastMonthSummary,
+	ForecastPlannedPreview,
 	ForecastPlannedResult,
 	SetForecastPlannedInput,
 } from "@/lib/contracts/forecast";
@@ -11,11 +12,13 @@ import {
 	type ForecastEngineCategory,
 	type ForecastEngineGroup,
 } from "@/lib/planning/forecast-month-engine";
+import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
 import { computeForecastActuals } from "./forecast-actual-service";
 import { requireForecastPlanning } from "./forecast-guards";
 import {
+	applyForecastPlannedChange,
 	loadPlannedResolver,
-	setForecastMonthPlan,
+	planForecastPlannedEdit,
 } from "./forecast-plan-store";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
@@ -66,41 +69,86 @@ export class ForecastPlanningService {
 		return summary;
 	}
 
-	/** Sets Planned for a single month; every other month is unchanged. */
+	/**
+	 * What a Planned edit would overwrite, without saving: with
+	 * `applyToFuture`, the later custom months and later effective-from values
+	 * the apply would replace. Same guards as the write.
+	 */
+	previewPlanned(
+		budgetId: string,
+		input: SetForecastPlannedInput,
+		actorRole: BudgetRole,
+	): ForecastPlannedPreview {
+		return this.db.transaction((tx) => {
+			const { overwrittenMonths } = planPlannedEdit(
+				tx,
+				budgetId,
+				input,
+				actorRole,
+			);
+			return { overwrittenMonths };
+		});
+	}
+
+	/**
+	 * Sets Planned for a single month, or with `applyToFuture` from `month`
+	 * onward indefinitely, replacing every later custom value.
+	 */
 	setPlanned(
 		budgetId: string,
 		input: SetForecastPlannedInput,
 		actorRole: BudgetRole,
 	): ForecastPlannedResult {
 		return this.db.transaction((tx) => {
-			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
-			const { target, month, amount } = input;
-			if (target.kind !== "category") {
-				throw new ServiceError(
-					422,
-					"Only Category Planned amounts can be set in Category Layout",
-				);
-			}
-			const row = tx
-				.select({ kind: categoryGroup.kind })
-				.from(category)
-				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-				.where(
-					and(
-						eq(category.id, target.categoryId),
-						eq(categoryGroup.budgetId, budgetId),
-					),
-				)
-				.get();
-			if (!row) throw new ServiceError(404, "Category not found");
-			if (row.kind === "cc_payment") {
-				throw new ServiceError(
-					422,
-					"Credit card payment Categories have no Planned amount",
-				);
-			}
-			setForecastMonthPlan(tx, budgetId, target, month, amount);
-			return { target, month, planned: amount };
+			const change = planPlannedEdit(tx, budgetId, input, actorRole);
+			applyForecastPlannedChange(tx, budgetId, input.target, change);
+			return {
+				target: input.target,
+				month: input.month,
+				planned: input.amount,
+				applyToFuture: input.applyToFuture ?? false,
+				overwrittenMonths: change.overwrittenMonths,
+			};
 		});
 	}
+}
+
+/** Guards and validates a Planned edit, then derives its outcome. */
+function planPlannedEdit(
+	tx: DbExecutor,
+	budgetId: string,
+	input: SetForecastPlannedInput,
+	actorRole: BudgetRole,
+): ForecastPlannedChange {
+	requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
+	const { target, month, amount } = input;
+	if (target.kind !== "category") {
+		throw new ServiceError(
+			422,
+			"Only Category Planned amounts can be set in Category Layout",
+		);
+	}
+	const row = tx
+		.select({ kind: categoryGroup.kind })
+		.from(category)
+		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+		.where(
+			and(
+				eq(category.id, target.categoryId),
+				eq(categoryGroup.budgetId, budgetId),
+			),
+		)
+		.get();
+	if (!row) throw new ServiceError(404, "Category not found");
+	if (row.kind === "cc_payment") {
+		throw new ServiceError(
+			422,
+			"Credit card payment Categories have no Planned amount",
+		);
+	}
+	return planForecastPlannedEdit(tx, budgetId, target, {
+		month,
+		amount,
+		applyToFuture: input.applyToFuture ?? false,
+	});
 }

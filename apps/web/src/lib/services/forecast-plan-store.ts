@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { forecastPlanEntry } from "@/db/schema";
 import type { Minor, Month } from "@/lib/contracts/common";
 import {
@@ -9,18 +9,21 @@ import { generateId } from "@/lib/id";
 import {
 	createPlannedResolver,
 	type ForecastPlanEntry,
+	type ForecastPlannedChange,
 	type PlannedResolver,
+	planForecastPlannedChange,
 } from "@/lib/planning/forecast-plan-series";
 import type { DbExecutor } from "./payee-service";
 
 /**
- * Loads every stored Planned entry of a budget. Entries are sparse, and a
- * `from` entry before any queried range still decides Planned inside it, so
- * reads never filter by month.
+ * Loads every stored Planned entry of a budget, or of one `target`. Entries are
+ * sparse, and a `from` entry before any queried range still decides Planned
+ * inside it, so reads never filter by month.
  */
 export function loadForecastPlanEntries(
 	db: DbExecutor,
 	budgetId: string,
+	target?: ForecastPlanTarget,
 ): ForecastPlanEntry[] {
 	return db
 		.select({
@@ -30,7 +33,14 @@ export function loadForecastPlanEntries(
 			amount: forecastPlanEntry.amount,
 		})
 		.from(forecastPlanEntry)
-		.where(eq(forecastPlanEntry.budgetId, budgetId))
+		.where(
+			and(
+				eq(forecastPlanEntry.budgetId, budgetId),
+				target
+					? eq(forecastPlanEntry.targetKey, forecastPlanTargetKey(target))
+					: undefined,
+			),
+		)
 		.all();
 }
 
@@ -42,25 +52,55 @@ export function loadPlannedResolver(
 }
 
 /**
- * Sets a single-month Planned override for `target`. Other months are not
- * touched. Callers own guards and target validation.
+ * The outcome of a Planned edit for `target` against its stored entries,
+ * without writing. Preview reports it; `applyForecastPlannedChange` writes it.
  */
-export function setForecastMonthPlan(
+export function planForecastPlannedEdit(
+	db: DbExecutor,
+	budgetId: string,
+	target: ForecastPlanTarget,
+	change: { month: Month; amount: Minor; applyToFuture: boolean },
+): ForecastPlannedChange {
+	return planForecastPlannedChange(
+		loadForecastPlanEntries(db, budgetId, target),
+		change,
+	);
+}
+
+/**
+ * Writes a planned change for `target`: deletes the entries it clears, then
+ * upserts its month override or effective-from value. Call inside the write
+ * transaction; callers own guards and target validation.
+ */
+export function applyForecastPlannedChange(
 	tx: DbExecutor,
 	budgetId: string,
 	target: ForecastPlanTarget,
-	month: Month,
-	amount: Minor,
+	change: ForecastPlannedChange,
 ): void {
+	const targetKey = forecastPlanTargetKey(target);
+	for (const entry of change.deletes) {
+		tx.delete(forecastPlanEntry)
+			.where(
+				and(
+					eq(forecastPlanEntry.budgetId, budgetId),
+					eq(forecastPlanEntry.targetKey, targetKey),
+					eq(forecastPlanEntry.entryKind, entry.entryKind),
+					eq(forecastPlanEntry.month, entry.month),
+				),
+			)
+			.run();
+	}
+	const { entryKind, month, amount } = change.upsert;
 	tx.insert(forecastPlanEntry)
 		.values({
 			id: generateId(),
 			budgetId,
 			targetKind: target.kind,
-			targetKey: forecastPlanTargetKey(target),
+			targetKey,
 			categoryId: target.kind === "category" ? target.categoryId : null,
 			categoryGroupId: target.kind === "category_group" ? target.groupId : null,
-			entryKind: "month",
+			entryKind,
 			month,
 			amount,
 		})

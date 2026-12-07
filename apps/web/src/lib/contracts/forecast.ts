@@ -33,17 +33,44 @@ const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
 
 export const forecastMonthParams = z.object({ month: forecastMonth });
 
+/**
+ * A Planned edit for any plan target. Without `applyToFuture` only `month`
+ * changes; with it, `amount` becomes the effective value from `month` onward
+ * and replaces every later custom value. The preview endpoint takes the same
+ * body.
+ */
 export const setForecastPlannedInput = z.object({
 	target: forecastPlanTargetSchema,
 	month: forecastMonth,
 	amount: z.int().nonnegative(),
+	applyToFuture: z.boolean().optional(),
 });
 export type SetForecastPlannedInput = z.infer<typeof setForecastPlannedInput>;
 
-export interface ForecastPlannedResult {
+/**
+ * A later custom value an "Apply to future months" edit replaces: a single
+ * month override (`onward: false`), or a later effective-from value listed
+ * once by its start month (`onward: true`, for example `2026-09` onward).
+ */
+export interface ForecastOverwrittenMonth {
+	month: Month;
+	onward: boolean;
+}
+
+export interface ForecastOverwrittenMonths {
+	count: number;
+	months: ForecastOverwrittenMonth[];
+}
+
+export interface ForecastPlannedPreview {
+	overwrittenMonths: ForecastOverwrittenMonths;
+}
+
+export interface ForecastPlannedResult extends ForecastPlannedPreview {
 	target: ForecastPlanTarget;
 	month: Month;
 	planned: Minor;
+	applyToFuture: boolean;
 }
 
 /** One planned row of the Forecast month grid. */

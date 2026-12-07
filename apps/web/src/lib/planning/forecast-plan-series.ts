@@ -4,6 +4,7 @@ import type {
 	Month,
 } from "@/lib/contracts/common";
 import {
+	type ForecastOverwrittenMonths,
 	type ForecastPlanTarget,
 	forecastPlanTargetKey,
 } from "@/lib/contracts/forecast";
@@ -58,4 +59,57 @@ export function createPlannedResolver(
 	}
 	return (target, month) =>
 		resolvePlanned(byTarget.get(forecastPlanTargetKey(target)) ?? [], month);
+}
+
+/**
+ * The outcome of a Planned edit over one target's stored entries. Preview
+ * reports `overwrittenMonths`; apply deletes `deletes` and upserts `upsert`, so
+ * the preview never shows a change that apply won't write.
+ */
+export interface ForecastPlannedChange {
+	overwrittenMonths: ForecastOverwrittenMonths;
+	deletes: { entryKind: ForecastPlanEntryKind; month: Month }[];
+	upsert: { entryKind: ForecastPlanEntryKind; month: Month; amount: Minor };
+}
+
+/**
+ * A single-month edit upserts an override at `month` and touches nothing else.
+ * Applying to future months upserts an effective-from value at `month` and
+ * clears the override at `month` plus every later override and effective-from
+ * value, so every later month, in any year, reads the new value. Only the later
+ * entries count as overwritten; `entries` must belong to a single target.
+ */
+export function planForecastPlannedChange(
+	entries: readonly ForecastPlanEntry[],
+	change: { month: Month; amount: Minor; applyToFuture: boolean },
+): ForecastPlannedChange {
+	const { month, amount } = change;
+	if (!change.applyToFuture) {
+		return {
+			overwrittenMonths: { count: 0, months: [] },
+			deletes: [],
+			upsert: { entryKind: "month", month, amount },
+		};
+	}
+	const cleared = entries
+		.filter(
+			(entry) =>
+				entry.month > month ||
+				(entry.month === month && entry.entryKind === "month"),
+		)
+		.sort((a, b) => a.month.localeCompare(b.month));
+	const months = cleared
+		.filter((entry) => entry.month > month)
+		.map((entry) => ({
+			month: entry.month,
+			onward: entry.entryKind === "from",
+		}));
+	return {
+		overwrittenMonths: { count: months.length, months },
+		deletes: cleared.map((entry) => ({
+			entryKind: entry.entryKind,
+			month: entry.month,
+		})),
+		upsert: { entryKind: "from", month, amount },
+	};
 }

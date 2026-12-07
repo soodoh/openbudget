@@ -181,6 +181,101 @@ describe("ForecastPlanningService (Category Layout month query)", () => {
 		});
 	});
 
+	describe("Apply to future months", () => {
+		const groceries = () => ({
+			kind: "category" as const,
+			categoryId: coffeeId,
+		});
+		const groceriesPlanned = (month: Month) =>
+			service
+				.getMonth(budgetId, month)
+				.rows.find((row) => row.name === "Coffee")?.planned;
+
+		function applyToFuture(month: Month, amount: Minor) {
+			return service.setPlanned(
+				budgetId,
+				{ target: groceries(), month, amount, applyToFuture: true },
+				"editor",
+			);
+		}
+
+		it("previews the overwritten custom months, then applies $520 from May 2026 indefinitely", () => {
+			applyToFuture("2026-01", 50000);
+			setCategoryPlanned(coffeeId, "2026-03", 60000);
+			setCategoryPlanned(coffeeId, "2026-07", 65000);
+			setCategoryPlanned(coffeeId, "2026-12", 55000);
+			setCategoryPlanned(coffeeId, "2027-02", 70000);
+			const input = {
+				target: groceries(),
+				month: "2026-05",
+				amount: 52000,
+				applyToFuture: true,
+			};
+
+			const preview = service.previewPlanned(budgetId, input, "editor");
+
+			const overwrittenMonths = {
+				count: 3,
+				months: [
+					{ month: "2026-07", onward: false },
+					{ month: "2026-12", onward: false },
+					{ month: "2027-02", onward: false },
+				],
+			};
+			expect(preview).toEqual({ overwrittenMonths });
+			expect(service.setPlanned(budgetId, input, "editor")).toEqual({
+				target: groceries(),
+				month: "2026-05",
+				planned: 52000,
+				applyToFuture: true,
+				overwrittenMonths,
+			});
+			expect(groceriesPlanned("2026-03")).toBe(60000);
+			expect(groceriesPlanned("2026-04")).toBe(50000);
+			for (const month of [
+				"2026-05",
+				"2026-07",
+				"2026-12",
+				"2027-02",
+				"2035-01",
+			]) {
+				expect(groceriesPlanned(month)).toBe(52000);
+			}
+
+			setCategoryPlanned(coffeeId, "2026-06", 48000);
+
+			expect(groceriesPlanned("2026-06")).toBe(48000);
+			expect(groceriesPlanned("2026-07")).toBe(52000);
+		});
+
+		it("lists a later effective-from value once by its start month, then replaces it", () => {
+			applyToFuture("2026-01", 50000);
+			applyToFuture("2026-09", 60000);
+			const input = {
+				target: groceries(),
+				month: "2026-05",
+				amount: 52000,
+				applyToFuture: true,
+			};
+
+			const preview = service.previewPlanned(budgetId, input, "owner");
+
+			expect(preview).toEqual({
+				overwrittenMonths: {
+					count: 1,
+					months: [{ month: "2026-09", onward: true }],
+				},
+			});
+			expect(groceriesPlanned("2026-09")).toBe(60000);
+
+			service.setPlanned(budgetId, input, "owner");
+
+			expect(groceriesPlanned("2026-04")).toBe(50000);
+			expect(groceriesPlanned("2026-09")).toBe(52000);
+			expect(groceriesPlanned("2028-09")).toBe(52000);
+		});
+	});
+
 	it("changes only the edited month when Rent is set to $1,600 for March", () => {
 		for (const month of ["2026-02", "2026-03", "2026-04"]) {
 			setCategoryPlanned(rentId, month, 150000);
@@ -200,6 +295,8 @@ describe("ForecastPlanningService (Category Layout month query)", () => {
 			target: { kind: "category", categoryId: rentId },
 			month: "2026-03",
 			planned: 160000,
+			applyToFuture: false,
+			overwrittenMonths: { count: 0, months: [] },
 		});
 		const rentPlanned = (month: Month) =>
 			service.getMonth(budgetId, month).rows.find((row) => row.name === "Rent")
