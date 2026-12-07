@@ -212,7 +212,10 @@ export class BudgetService {
 	}
 
 	listForUser(userId: string): Array<
-		Omit<typeof budget.$inferSelect, "referenceMonthlyIncome"> & {
+		Omit<
+			typeof budget.$inferSelect,
+			"referenceMonthlyIncome" | "forecastLayout" | "flexLayoutInitialized"
+		> & {
 			role: string;
 		}
 	> {

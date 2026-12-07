@@ -75,6 +75,7 @@ describe("ForecastPlanningService (Category Layout month query)", () => {
 				name: "Forecast Budget",
 				currency: "USD",
 				mode: "forecast",
+				forecastLayout: "category",
 				createdBy: userId,
 				createdAt: now,
 				updatedAt: now,

@@ -1,0 +1,134 @@
+import { and, eq } from "drizzle-orm";
+import { budget, category, categoryGroup } from "@/db/schema";
+import type { BudgetRole, FlexBucket, Minor } from "@/lib/contracts/common";
+import type {
+	FlexBucketResult,
+	FlexBucketTarget,
+	ForecastLayoutResult,
+	ForecastPlanTarget,
+	SetFlexBucketInput,
+	SetForecastLayoutInput,
+} from "@/lib/contracts/forecast";
+import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import { requireForecastPlanning } from "./forecast-guards";
+import {
+	applyForecastPlannedChange,
+	planForecastPlannedEdit,
+} from "./forecast-plan-store";
+import { computeForecastMonth } from "./forecast-planning-service";
+import type { LedgerQueryDb } from "./ledger-line-items";
+import { type DbExecutor, ServiceError } from "./payee-service";
+
+const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
+
+/**
+ * The one place a **Flex Bucket** is written. Validates that the target is an
+ * expense Category of the budget; callers own the Forecast planning guard and
+ * the transaction. Category creation and Fresh Start route bucket choices
+ * through here so bucket-dependent defaults stay in one place.
+ */
+export function assignFlexBucket(
+	tx: DbExecutor,
+	budgetId: string,
+	target: FlexBucketTarget,
+	bucket: FlexBucket,
+): void {
+	const row = tx
+		.select({ kind: categoryGroup.kind })
+		.from(category)
+		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+		.where(
+			and(
+				eq(category.id, target.categoryId),
+				eq(categoryGroup.budgetId, budgetId),
+			),
+		)
+		.get();
+	if (!row) throw new ServiceError(404, "Category not found");
+	if (row.kind !== "expense") {
+		throw new ServiceError(422, "Only expense Categories have a Flex Bucket");
+	}
+	tx.update(category)
+		.set({ flexBucket: bucket })
+		.where(eq(category.id, target.categoryId))
+		.run();
+}
+
+/** Forecast Mode settings: the Forecast Layout and Flex Buckets. */
+export class ForecastSettingsService {
+	constructor(private readonly db: LedgerQueryDb) {}
+
+	/**
+	 * Switches the Forecast Layout in place without changing any Planned value.
+	 * The budget's first entry into Flex Layout seeds the Flex Budget with the
+	 * current month's Flex-bucket Category Planned total, applied to future
+	 * months; later switches never seed again.
+	 */
+	setLayout(
+		budgetId: string,
+		{ layout }: SetForecastLayoutInput,
+		actorRole: BudgetRole,
+		now = new Date(),
+	): ForecastLayoutResult {
+		return this.db.transaction((tx) => {
+			const current = requireForecastPlanning(tx, budgetId, {
+				writeAs: actorRole,
+			});
+			const seededFlexBudget =
+				layout === "flex" &&
+				current.forecastLayout === "category" &&
+				!current.flexLayoutInitialized
+					? seedFlexBudget(tx, budgetId, current.timezone, now)
+					: null;
+			tx.update(budget)
+				.set({
+					forecastLayout: layout,
+					flexLayoutInitialized:
+						current.flexLayoutInitialized ||
+						current.forecastLayout === "flex" ||
+						layout === "flex",
+				})
+				.where(eq(budget.id, budgetId))
+				.run();
+			return { layout, seededFlexBudget };
+		});
+	}
+
+	setFlexBucket(
+		budgetId: string,
+		{ target, bucket }: SetFlexBucketInput,
+		actorRole: BudgetRole,
+	): FlexBucketResult {
+		return this.db.transaction((tx) => {
+			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
+			assignFlexBucket(tx, budgetId, target, bucket);
+			return { target, bucket };
+		});
+	}
+}
+
+/**
+ * Seeds the Flex Budget from the current month onward with the total Planned
+ * of the Flex-bucket Categories as Category Layout counts it. Seeds nothing
+ * when that total is 0.
+ */
+function seedFlexBudget(
+	tx: DbExecutor,
+	budgetId: string,
+	timezone: string,
+	now: Date,
+): { month: string; amount: Minor } | null {
+	const month = currentBudgetMonth(timezone, now);
+	const summary = computeForecastMonth(tx, budgetId, "category", month);
+	const amount = [...summary.rows, ...summary.hiddenActiveCategories]
+		.filter((row) => row.groupKind === "expense" && row.flexBucket === "flex")
+		.reduce((sum, row) => sum + row.planned, 0);
+	if (amount === 0) return null;
+	const change = planForecastPlannedEdit(tx, budgetId, FLEX_BUDGET, {
+		month,
+		amount,
+		applyToFuture: true,
+	});
+	applyForecastPlannedChange(tx, budgetId, FLEX_BUDGET, change);
+	return { month, amount };
+}

@@ -15,6 +15,8 @@ import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
+import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { TargetService } from "@/lib/services/target-service";
 import journal from "../../../drizzle/meta/_journal.json";
@@ -1488,5 +1490,44 @@ describe("Payee is_hidden migration", () => {
 			{ id: "corner", name: "Corner Shop", isHidden: false },
 			{ id: "landlord", name: "Landlord", isHidden: false },
 		]);
+	});
+});
+
+describe("Flex Layout migration", () => {
+	it("puts existing Forecast Mode budgets in Flex Layout with Flex-bucket Categories and never seeds their Flex Budget", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const flexLayout = journal.entries.find(({ tag }) =>
+			tag.endsWith("_flex_layout"),
+		);
+		if (!flexLayout) throw new Error("Missing Flex Layout migration");
+		migrateThrough(sqlite, flexLayout.idx - 1);
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+			INSERT INTO budget (id, name, mode, created_by) VALUES ('bf', 'Forecast', 'forecast', 'u1');
+			INSERT INTO category_group (id, budget_id, name, kind) VALUES ('g1', 'bf', 'Living', 'expense');
+			INSERT INTO category (id, group_id, name) VALUES ('dining', 'g1', 'Dining');
+			INSERT INTO forecast_plan_entry (id, budget_id, target_kind, target_key, category_id, entry_kind, month, amount)
+				VALUES ('p1', 'bf', 'category', 'category:dining', 'dining', 'from', '2026-01', 30000);
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+		const settings = new ForecastSettingsService(db);
+		const now = new Date("2026-02-15T12:00:00Z");
+
+		expect(
+			new ForecastPlanningService(db).getMonth("bf", "2026-02"),
+		).toMatchObject({
+			layout: "flex",
+			rows: [{ name: "Flex Budget", planned: 0, flexBucket: "flex" }],
+		});
+		settings.setLayout("bf", { layout: "category" }, "owner", now);
+		expect(settings.setLayout("bf", { layout: "flex" }, "owner", now)).toEqual({
+			layout: "flex",
+			seededFlexBudget: null,
+		});
 	});
 });

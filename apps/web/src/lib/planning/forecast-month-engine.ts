@@ -1,4 +1,10 @@
-import type { CategoryGroupKind, Minor, Month } from "@/lib/contracts/common";
+import type {
+	CategoryGroupKind,
+	FlexBucket,
+	ForecastLayout,
+	Minor,
+	Month,
+} from "@/lib/contracts/common";
 import type {
 	ForecastMonthRow,
 	ForecastMonthSummary,
@@ -24,52 +30,88 @@ export interface ForecastEngineCategory {
 	groupId: string;
 	name: string;
 	isHidden: boolean;
+	/** Stored for every Category; only meaningful on expense Categories. */
+	flexBucket: FlexBucket;
 }
 
 /** A target that is a planned row in the active Forecast Layout. */
 export interface ForecastRowTarget {
 	target: ForecastPlanTarget;
 	name: string;
-	groupId: string;
-	groupName: string;
+	groupId: string | null;
+	groupName: string | null;
 	groupKind: "income" | "expense";
+	flexBucket: FlexBucket | null;
 	/** A Category is hidden when it or its Category Group is hidden. */
 	isHidden: boolean;
 	/** Categories whose Actual rolls up into this row. */
 	actualCategoryIds: string[];
 }
 
+export const FLEX_BUDGET_ROW_NAME = "Flex Budget";
+
+/** Flex Layout shows these buckets as Category rows, in this order. */
+const FLEX_LAYOUT_CATEGORY_BUCKETS: readonly FlexBucket[] = [
+	"fixed",
+	"non_monthly",
+];
+
 /**
  * The planned rows of the active layout. Category Layout: every income and
- * expense Category, in display order. Credit card payment groups never plan.
+ * expense Category, in display order. Flex Layout: income Categories, then
+ * Fixed and Non-Monthly expense Categories, then one Flex Budget row whose
+ * Actual is every Flex-bucket Category's. Credit card payment groups never
+ * plan.
  */
 export function buildForecastRows(
+	layout: ForecastLayout,
 	groups: readonly ForecastEngineGroup[],
 	categories: readonly ForecastEngineCategory[],
 ): ForecastRowTarget[] {
-	const rows: ForecastRowTarget[] = [];
+	const categoryRows: ForecastRowTarget[] = [];
 	for (const group of groups) {
 		if (group.kind === "cc_payment") continue;
 		const groupKind = group.kind;
 		for (const cat of categories) {
 			if (cat.groupId !== group.id) continue;
-			rows.push({
+			categoryRows.push({
 				target: { kind: "category", categoryId: cat.id },
 				name: cat.name,
 				groupId: group.id,
 				groupName: group.name,
 				groupKind,
+				flexBucket: groupKind === "expense" ? cat.flexBucket : null,
 				isHidden: group.isHidden || cat.isHidden,
 				actualCategoryIds: [cat.id],
 			});
 		}
 	}
-	return rows;
+	if (layout === "category") return categoryRows;
+
+	const inBucket = (bucket: FlexBucket) =>
+		categoryRows.filter((row) => row.flexBucket === bucket);
+	return [
+		...categoryRows.filter((row) => row.groupKind === "income"),
+		...FLEX_LAYOUT_CATEGORY_BUCKETS.flatMap(inBucket),
+		{
+			target: { kind: "flex_budget" },
+			name: FLEX_BUDGET_ROW_NAME,
+			groupId: null,
+			groupName: null,
+			groupKind: "expense",
+			flexBucket: "flex",
+			isHidden: false,
+			actualCategoryIds: inBucket("flex").flatMap(
+				(row) => row.actualCategoryIds,
+			),
+		},
+	];
 }
 
 export interface ForecastMonthsInput {
 	/** Contiguous months to compute, oldest first. */
 	months: readonly Month[];
+	layout: ForecastLayout;
 	groups: readonly ForecastEngineGroup[];
 	categories: readonly ForecastEngineCategory[];
 	planned: PlannedResolver;
@@ -86,15 +128,20 @@ const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
 };
 
 /**
- * Per-month Forecast calculation over a month range: rows with Planned,
- * Actual and Remaining, hidden Categories with Actual, uncategorized activity,
- * and header totals. Every Forecast read (month, yearly, carries, Fresh Start
- * balances) goes through this so they agree month for month.
+ * Per-month Forecast calculation over a month range in one Forecast Layout:
+ * rows with Planned, Actual and Remaining, hidden Categories with Actual,
+ * uncategorized activity, and header totals. Every Forecast read (month,
+ * yearly, carries, Fresh Start balances) goes through this so they agree month
+ * for month.
  */
 export function computeForecastMonths(
 	input: ForecastMonthsInput,
 ): ForecastMonthSummary[] {
-	const rowTargets = buildForecastRows(input.groups, input.categories);
+	const rowTargets = buildForecastRows(
+		input.layout,
+		input.groups,
+		input.categories,
+	);
 	const actualsByMonth = new Map(input.actuals.months.map((m) => [m.month, m]));
 
 	return input.months.map((month) => {
@@ -125,6 +172,7 @@ export function computeForecastMonths(
 				groupId: rowTarget.groupId,
 				groupName: rowTarget.groupName,
 				groupKind: rowTarget.groupKind,
+				flexBucket: rowTarget.flexBucket,
 				planned,
 				actual,
 				remaining: planned - actual,
@@ -139,6 +187,7 @@ export function computeForecastMonths(
 		const actualExpenses = monthActuals.totalExpenseActual;
 		return {
 			month,
+			layout: input.layout,
 			rows,
 			hiddenActiveCategories,
 			uncategorized: {

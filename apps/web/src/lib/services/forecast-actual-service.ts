@@ -7,6 +7,7 @@ import type {
 import { requireForecastMode } from "./budget-mode-guard";
 import {
 	type LedgerQueryDb,
+	type LedgerReadDb,
 	loadBudgetLedgerContext,
 	loadOnBudgetVisibleNormalLineItems,
 	validateMonthRange,
@@ -57,7 +58,7 @@ export class ForecastActualService {
  * code reuses this instead of re-deriving Actual from the ledger.
  */
 export function computeForecastActuals(
-	db: LedgerQueryDb,
+	db: LedgerReadDb,
 	budgetId: string,
 	startMonth: Month,
 	endMonth: Month,

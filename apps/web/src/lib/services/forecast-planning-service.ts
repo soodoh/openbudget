@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { category, categoryGroup } from "@/db/schema";
-import type { BudgetRole, Month } from "@/lib/contracts/common";
+import type { BudgetRole, ForecastLayout, Month } from "@/lib/contracts/common";
 import type {
 	ForecastMonthSummary,
 	ForecastPlannedPreview,
@@ -45,6 +45,7 @@ export function loadForecastStructure(
 			groupId: category.groupId,
 			name: category.name,
 			isHidden: category.isHidden,
+			flexBucket: category.flexBucket,
 		})
 		.from(category)
 		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
@@ -54,19 +55,35 @@ export function loadForecastStructure(
 	return { groups, categories };
 }
 
+/**
+ * One month of the Forecast in `layout`, without guards. Callers own the
+ * Forecast planning guard.
+ */
+export function computeForecastMonth(
+	db: DbExecutor,
+	budgetId: string,
+	layout: ForecastLayout,
+	month: Month,
+): ForecastMonthSummary {
+	const [summary] = computeForecastMonths({
+		months: [month],
+		layout,
+		...loadForecastStructure(db, budgetId),
+		planned: loadPlannedResolver(db, budgetId),
+		actuals: computeForecastActuals(db, budgetId, month, month),
+	});
+	return summary;
+}
+
 /** Forecast Mode planning: Planned writes and the month summary query. */
 export class ForecastPlanningService {
 	constructor(private readonly db: LedgerQueryDb) {}
 
 	getMonth(budgetId: string, month: Month): ForecastMonthSummary {
-		requireForecastPlanning(this.db, budgetId, { read: true });
-		const [summary] = computeForecastMonths({
-			months: [month],
-			...loadForecastStructure(this.db, budgetId),
-			planned: loadPlannedResolver(this.db, budgetId),
-			actuals: computeForecastActuals(this.db, budgetId, month, month),
+		const { forecastLayout } = requireForecastPlanning(this.db, budgetId, {
+			read: true,
 		});
-		return summary;
+		return computeForecastMonth(this.db, budgetId, forecastLayout, month);
 	}
 
 	/**
@@ -120,12 +137,24 @@ function planPlannedEdit(
 	input: SetForecastPlannedInput,
 	actorRole: BudgetRole,
 ): ForecastPlannedChange {
-	requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
+	const { forecastLayout } = requireForecastPlanning(tx, budgetId, {
+		writeAs: actorRole,
+	});
 	const { target, month, amount } = input;
+	const change = { month, amount, applyToFuture: input.applyToFuture ?? false };
+	if (target.kind === "flex_budget") {
+		if (forecastLayout !== "flex") {
+			throw new ServiceError(
+				422,
+				"The Flex Budget can only be set in Flex Layout",
+			);
+		}
+		return planForecastPlannedEdit(tx, budgetId, target, change);
+	}
 	if (target.kind !== "category") {
 		throw new ServiceError(
 			422,
-			"Only Category Planned amounts can be set in Category Layout",
+			"Only Category and Flex Budget Planned amounts can be set",
 		);
 	}
 	const row = tx
@@ -146,9 +175,5 @@ function planPlannedEdit(
 			"Credit card payment Categories have no Planned amount",
 		);
 	}
-	return planForecastPlannedEdit(tx, budgetId, target, {
-		month,
-		amount,
-		applyToFuture: input.applyToFuture ?? false,
-	});
+	return planForecastPlannedEdit(tx, budgetId, target, change);
 }

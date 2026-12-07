@@ -84,6 +84,21 @@ export type ForecastPlanTargetKind =
  */
 export const FORECAST_PLAN_ENTRY_KINDS = ["month", "from"] as const;
 export type ForecastPlanEntryKind = (typeof FORECAST_PLAN_ENTRY_KINDS)[number];
+/** A **Forecast Layout**: a reversible, non-destructive planning view. */
+export const FORECAST_LAYOUTS = ["flex", "category"] as const;
+export type ForecastLayout = (typeof FORECAST_LAYOUTS)[number];
+export const FORECAST_LAYOUT_LABELS: Record<ForecastLayout, string> = {
+	flex: "Flex Layout",
+	category: "Category Layout",
+};
+/** The **Flex Bucket** an expense Category is grouped into in Flex Layout. */
+export const FLEX_BUCKETS = ["fixed", "non_monthly", "flex"] as const;
+export type FlexBucket = (typeof FLEX_BUCKETS)[number];
+export const FLEX_BUCKET_LABELS: Record<FlexBucket, string> = {
+	fixed: "Fixed",
+	non_monthly: "Non-Monthly",
+	flex: "Flex",
+};
 export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Ready to Assign",
 	forecast: "Uncategorized",

@@ -14,6 +14,8 @@ import {
 	BUDGET_MOVE_KINDS,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
+	FLEX_BUCKETS,
+	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
@@ -45,6 +47,20 @@ export const budget = sqliteTable("budget", {
 	mode: text("mode", { enum: BUDGET_MODES }).notNull().default("zero_based"),
 	timezone: text("timezone").notNull().default("UTC"),
 	referenceMonthlyIncome: integer("reference_monthly_income"),
+	/** Forecast Mode only. */
+	forecastLayout: text("forecast_layout", { enum: FORECAST_LAYOUTS })
+		.notNull()
+		.default("flex"),
+	/**
+	 * Forecast Mode only: set once the budget has left or entered Flex Layout.
+	 * A budget that is in Flex Layout, or has this set, has had its first Flex
+	 * Layout entry, so switching to Flex Layout never seeds the Flex Budget.
+	 */
+	flexLayoutInitialized: integer("flex_layout_initialized", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(false),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -155,6 +171,10 @@ export const category = sqliteTable(
 			.notNull()
 			.default(false),
 		notes: text("notes"),
+		/** Forecast Mode expense Categories only; income Categories have none. */
+		flexBucket: text("flex_bucket", { enum: FLEX_BUCKETS })
+			.notNull()
+			.default("flex"),
 		linkedAccountId: text("linked_account_id").references(
 			() => financialAccount.id,
 			{ onDelete: "set null" },

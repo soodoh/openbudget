@@ -3,6 +3,7 @@ import type {
 	BudgetRole,
 	CategoryPlanStatus,
 	Day,
+	ForecastLayout,
 	LegacyDatedTargetType,
 	Minor,
 	Month,
@@ -160,6 +161,8 @@ export interface BudgetSummary {
 
 export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
 	referenceMonthlyIncome: Minor | null;
+	/** Meaningful only in Forecast Mode. */
+	forecastLayout: ForecastLayout;
 }
 
 export interface UpdateBudgetInput {

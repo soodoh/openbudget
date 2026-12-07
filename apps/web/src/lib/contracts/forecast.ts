@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { isValidMonth, type Minor, type Month } from "./common";
+import {
+	FLEX_BUCKETS,
+	type FlexBucket,
+	FORECAST_LAYOUTS,
+	type ForecastLayout,
+	isValidMonth,
+	type Minor,
+	type Month,
+} from "./common";
 
 /** A target that can hold a Forecast Mode **Planned** amount. */
 export type ForecastPlanTarget =
@@ -73,13 +81,55 @@ export interface ForecastPlannedResult extends ForecastPlannedPreview {
 	applyToFuture: boolean;
 }
 
+/** Switches the **Forecast Layout** in place; no data changes. */
+export const setForecastLayoutInput = z.object({
+	layout: z.enum(FORECAST_LAYOUTS),
+});
+export type SetForecastLayoutInput = z.infer<typeof setForecastLayoutInput>;
+
+export interface ForecastLayoutResult {
+	layout: ForecastLayout;
+	/**
+	 * Set when this switch was the budget's first entry into Flex Layout and
+	 * Flex-bucket Categories had Planned amounts: the Flex Budget was seeded
+	 * with their total from `month` onward.
+	 */
+	seededFlexBudget: { month: Month; amount: Minor } | null;
+}
+
+/** What can hold a **Flex Bucket** (By Group Category Groups join later). */
+export type FlexBucketTarget = { kind: "category"; categoryId: string };
+
+export const flexBucketTargetSchema = z.object({
+	kind: z.literal("category"),
+	categoryId: z.string().min(1),
+});
+
+/** Moves an expense Category into a **Flex Bucket**. */
+export const setFlexBucketInput = z.object({
+	target: flexBucketTargetSchema,
+	bucket: z.enum(FLEX_BUCKETS),
+});
+export type SetFlexBucketInput = z.infer<typeof setFlexBucketInput>;
+
+export interface FlexBucketResult {
+	target: FlexBucketTarget;
+	bucket: FlexBucket;
+}
+
 /** One planned row of the Forecast month grid. */
 export interface ForecastMonthRow {
 	target: ForecastPlanTarget;
 	name: string;
-	groupId: string;
-	groupName: string;
+	/** The row's Category Group; the Flex Budget row has none. */
+	groupId: string | null;
+	groupName: string | null;
 	groupKind: "income" | "expense";
+	/**
+	 * The expense row's **Flex Bucket** (`flex` for the Flex Budget row); null
+	 * for income rows.
+	 */
+	flexBucket: FlexBucket | null;
 	planned: Minor;
 	actual: Minor;
 	/** `Planned − Actual` (prior Rollover carry is added once Rollover exists). */
@@ -101,6 +151,12 @@ export interface ForecastMonthTotals {
 
 export interface ForecastMonthSummary {
 	month: Month;
+	layout: ForecastLayout;
+	/**
+	 * Category Layout: income and expense Category rows. Flex Layout: income
+	 * rows, Fixed then Non-Monthly expense rows, then one Flex Budget row whose
+	 * Actual is the total of the Flex-bucket Categories.
+	 */
 	rows: ForecastMonthRow[];
 	/** Hidden Categories with non-zero Actual: counted in totals, kept out of `rows`. */
 	hiddenActiveCategories: ForecastMonthRow[];
