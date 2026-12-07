@@ -1,8 +1,9 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import {
 	budgetMember,
 	category,
 	categoryGroup,
+	financialAccount,
 	payee,
 	tag,
 	transactionRule,
@@ -14,6 +15,7 @@ import {
 	foldPayeeName,
 	type Minor,
 	type ReviewStatus,
+	type RuleFallbackSkipReason,
 	type RuleTraceStatus,
 } from "@/lib/contracts/common";
 import type {
@@ -81,6 +83,17 @@ export interface RuleEngineCatalog {
 	tagIds: ReadonlySet<string>;
 	/** Owner and Editor members who can be a Reviewer. */
 	reviewerIds: ReadonlySet<string>;
+	/**
+	 * Open accounts, for Convert to Transfer targets and transfer Category
+	 * rules. A transfer whose other account is missing has no Category.
+	 */
+	accountsById: ReadonlyMap<string, RuleCatalogAccount>;
+}
+
+export interface RuleCatalogAccount {
+	id: string;
+	/** true is a Budget Account, false a Tracking Account. */
+	onBudget: boolean;
 }
 
 export function createRuleEngineCatalog(input: {
@@ -88,6 +101,7 @@ export function createRuleEngineCatalog(input: {
 	categoryIds: Iterable<string>;
 	tagIds: Iterable<string>;
 	reviewerIds: Iterable<string>;
+	accounts?: Iterable<RuleCatalogAccount>;
 }): RuleEngineCatalog {
 	const catalog: RuleEngineCatalog = {
 		payeesById: new Map(),
@@ -95,6 +109,9 @@ export function createRuleEngineCatalog(input: {
 		categoryIds: new Set(input.categoryIds),
 		tagIds: new Set(input.tagIds),
 		reviewerIds: new Set(input.reviewerIds),
+		accountsById: new Map(
+			[...(input.accounts ?? [])].map((account) => [account.id, account]),
+		),
 	};
 	for (const entry of input.payees) addCatalogPayee(catalog, entry);
 	return catalog;
@@ -128,6 +145,8 @@ export function resolveRulePayeeName(
 export type RuleFieldChange =
 	| { field: "payee"; before: string | null; after: string | null }
 	| { field: "category"; before: string | null; after: string | null }
+	/** Account ids of the transfer's other side. */
+	| { field: "transfer"; before: string | null; after: string | null }
 	| { field: "tags"; before: string[]; after: string[] }
 	| { field: "split"; before: null; after: RuleSplitLine[] }
 	| { field: "memo"; before: string | null; after: string | null }
@@ -138,7 +157,12 @@ export type RuleFieldChange =
 			after: { status: ReviewStatus; reviewerId: string | null };
 	  };
 
-export type RuleGuard = "already_split";
+/**
+ * Why a matched rule left the row's classification alone: it was already
+ * split, or it is a transfer leg that carries no Category (Budget↔Budget,
+ * Tracking↔Tracking, or the Tracking side of a cross-boundary transfer).
+ */
+export type RuleGuard = "already_split" | "transfer_category";
 
 export interface RuleTraceStep {
 	ruleId: string;
@@ -156,15 +180,7 @@ export interface RuleTraceStep {
 
 export type PayeeFallbackTrace =
 	| { status: "applied"; payeeId: string; categoryId: string }
-	| {
-			status: "skipped";
-			reason:
-				| "protected_system"
-				| "rule_classified"
-				| "already_classified"
-				| "no_payee"
-				| "no_auto_category";
-	  };
+	| { status: "skipped"; reason: RuleFallbackSkipReason };
 
 export interface RuleEvaluation {
 	before: RuleSubject;
@@ -238,9 +254,11 @@ export function evaluateTransactionRules(
 		matchedRuleIds.push(rule.id);
 		const status: RuleTraceStatus = rule.stopProcessing
 			? "stopped_chain"
-			: applied.guards.length > 0
+			: applied.guards.includes("already_split")
 				? "already_split_guarded"
-				: "matched";
+				: applied.guards.includes("transfer_category")
+					? "transfer_category_skipped"
+					: "matched";
 		steps.push({
 			...step(rule, status),
 			guards: applied.guards,
@@ -437,6 +455,11 @@ function applyRuleActions(
 	if (classification.type === "setCategory") {
 		if (row.isSplit) {
 			guards.push("already_split");
+		} else if (
+			row.transferAccountId !== null &&
+			!transferLegCarriesCategory(row, row.transferAccountId, catalog)
+		) {
+			guards.push("transfer_category");
 		} else if (catalog.categoryIds.has(classification.categoryId)) {
 			classified = true;
 			if (row.categoryId !== classification.categoryId) {
@@ -467,8 +490,18 @@ function applyRuleActions(
 			}
 		}
 	}
-	// convertToTransfer (#132) is rejected by the rules API until its ticket
-	// adds it here.
+	if (classification.type === "convertToTransfer") {
+		const converted = convertToTransfer(
+			row,
+			classification.targetAccountId,
+			catalog,
+		);
+		if (converted === "already_split") guards.push("already_split");
+		else if (converted) {
+			classified = true;
+			changes.push(...converted);
+		}
+	}
 
 	const tags = [...row.tagIds];
 	for (const tagId of actions.addTagIds) {
@@ -551,6 +584,52 @@ function autoSplitLines(
 			residual: index === allocation.residualIndex ? allocation.residual : 0,
 		};
 	});
+}
+
+/**
+ * Whether this leg of a transfer holds the Category: only the Budget Account
+ * side of a transfer between a Budget Account and a Tracking Account does.
+ */
+function transferLegCarriesCategory(
+	row: RuleSubject,
+	otherAccountId: string,
+	catalog: RuleEngineCatalog,
+): boolean {
+	const own = catalog.accountsById.get(row.accountId);
+	const other = catalog.accountsById.get(otherAccountId);
+	return Boolean(own && other && own.onBudget && !other.onBudget);
+}
+
+/**
+ * Makes the row a transfer to `targetAccountId`. A row that is already a
+ * transfer stays as it is (classified, so the Payee fallback leaves it), and
+ * a missing or closed target, or the row's own account, is skipped.
+ */
+function convertToTransfer(
+	row: RuleSubject,
+	targetAccountId: string,
+	catalog: RuleEngineCatalog,
+): RuleFieldChange[] | "already_split" | null {
+	if (row.isSplit) return "already_split";
+	if (row.transferAccountId !== null) return [];
+	if (
+		targetAccountId === row.accountId ||
+		!catalog.accountsById.has(targetAccountId)
+	) {
+		return null;
+	}
+	const changes: RuleFieldChange[] = [
+		{ field: "transfer", before: null, after: targetAccountId },
+	];
+	row.transferAccountId = targetAccountId;
+	if (
+		row.categoryId !== null &&
+		!transferLegCarriesCategory(row, targetAccountId, catalog)
+	) {
+		changes.push({ field: "category", before: row.categoryId, after: null });
+		row.categoryId = null;
+	}
+	return changes;
 }
 
 function samePayee(
@@ -663,6 +742,16 @@ export function loadBudgetRuleSet(
 			.all()
 			.filter((row) => row.role !== "viewer")
 			.map((row) => row.userId),
+		accounts: db
+			.select({ id: financialAccount.id, onBudget: financialAccount.onBudget })
+			.from(financialAccount)
+			.where(
+				and(
+					eq(financialAccount.budgetId, budgetId),
+					eq(financialAccount.closed, false),
+				),
+			)
+			.all(),
 	});
 	return {
 		rules,

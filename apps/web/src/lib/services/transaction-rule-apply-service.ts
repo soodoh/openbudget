@@ -46,6 +46,7 @@ import {
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
 import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
+import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -53,6 +54,7 @@ export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** A row a retroactive apply changes, with the rules' outcome. */
 interface PlannedRow {
 	transactionId: string;
+	date: string;
 	reconciled: boolean;
 	before: RuleSubject;
 	/** The cascade's result without the Payee fallback. */
@@ -121,6 +123,7 @@ export class TransactionRuleApplyService {
 				? [
 						{
 							transactionId: row.transactionId,
+							date: row.date,
 							reconciled: row.reconciled,
 							before: row.evaluation.before,
 							after,
@@ -278,13 +281,24 @@ export interface RuleApplyWriteContext {
  * Writes one row's rule outcome. Auto-Split (#131) and Convert to Transfer
  * (#132) extend this; they `touch` any counterpart before changing it and
  * `recordCreated` any row they insert, so Undo can restore the batch.
+ * Convert to Transfer links or creates the other side after the row's own
+ * fields are written.
  */
 function writeRuleOutcome(
 	db: DbExecutor,
 	{ budgetId, catalog, recorder }: RuleApplyWriteContext,
-	{ transactionId, after }: PlannedRow,
+	{ transactionId, date, before, after }: PlannedRow,
 ): void {
 	recorder.touch(transactionId);
+	// An earlier row in this batch may have linked this one as its transfer
+	// counterpart; its plan predates that, so it must not set a Category.
+	const linkedInBatch =
+		before.transferAccountId === null &&
+		db
+			.select({ id: transaction.transferTransactionId })
+			.from(transaction)
+			.where(eq(transaction.id, transactionId))
+			.get()?.id != null;
 	let payeeId = after.payee?.id ?? null;
 	if (after.payee && payeeId === null) {
 		// An earlier row in this batch may have created the Payee already.
@@ -301,7 +315,7 @@ function writeRuleOutcome(
 	db.update(transaction)
 		.set({
 			payeeId,
-			categoryId: after.categoryId,
+			...(linkedInBatch ? {} : { categoryId: after.categoryId }),
 			memo: after.memo,
 			isHidden: after.isHidden,
 			reviewStatus: after.reviewStatus,
@@ -321,5 +335,26 @@ function writeRuleOutcome(
 	// Set only on rows the rules split; already-split rows keep their lines.
 	if (after.splitLines) {
 		writeRuleSplitLines(db, transactionId, after.splitLines);
+	}
+	if (
+		!linkedInBatch &&
+		before.transferAccountId === null &&
+		after.transferAccountId !== null
+	) {
+		linkTransferCounterpart(
+			db,
+			{
+				id: transactionId,
+				accountId: after.accountId,
+				date,
+				amount: after.amount,
+				memo: after.memo,
+				reviewStatus: after.reviewStatus,
+				reviewerId: after.reviewerId,
+				isHidden: after.isHidden,
+			},
+			after.transferAccountId,
+			recorder,
+		);
 	}
 }

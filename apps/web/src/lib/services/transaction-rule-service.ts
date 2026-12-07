@@ -16,11 +16,17 @@ import {
 	type TransactionRuleDto,
 	type TransactionRulePreview,
 	type TransactionRulePreviewRow,
+	type TransactionXRay,
+	type TransactionXRayInput,
+	transactionXRayInput,
 	type UpdateTransactionRuleInput,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
-import { requireAccount } from "@/lib/services/account-service";
+import {
+	requireAccount,
+	requireOpenAccounts,
+} from "@/lib/services/account-service";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -34,7 +40,14 @@ import {
 	dryRunTransactionRules,
 	type RuleDryRunRow,
 } from "@/lib/services/rule-dry-run";
-import type { RuleSubject } from "@/lib/services/rule-engine-service";
+import {
+	loadBudgetRuleSet,
+	type RuleEngineCatalog,
+	type RuleEvaluation,
+	type RuleSubject,
+	resolveRulePayeeName,
+} from "@/lib/services/rule-engine-service";
+import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 
@@ -63,8 +76,6 @@ function toDto(row: RuleRow): TransactionRuleDto {
  */
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
 	const unavailable = [
-		actions.classification.type === "convertToTransfer" &&
-			"Convert to Transfer",
 		actions.linkGoalId !== undefined && "Link to Goal",
 		(actions.setMemberAttribution !== undefined ||
 			conditions.some((c) => c.field === "memberAttribution")) &&
@@ -135,6 +146,9 @@ function requireRuleReferences(
 	requirePayees(db, budgetId, payeeIds);
 	requireCategories(db, budgetId, categoryIds);
 	requireTags(db, budgetId, tagIds);
+	if (actions.classification.type === "convertToTransfer") {
+		requireOpenAccounts(db, budgetId, [actions.classification.targetAccountId]);
+	}
 	for (const accountId of new Set(accountIds)) {
 		requireAccount(db, budgetId, accountId);
 	}
@@ -151,6 +165,7 @@ const FIRED_STATUSES: ReadonlySet<string> = new Set([
 	"matched",
 	"stopped_chain",
 	"already_split_guarded",
+	"transfer_category_skipped",
 ]);
 
 function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
@@ -177,12 +192,21 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 }
 
 function previewRow(
+	db: DbExecutor,
 	row: RuleDryRunRow,
 	draftId: string,
 	savedDraftId: string | null,
 ): TransactionRulePreviewRow {
 	const { before, after, steps } = row.evaluation;
 	return {
+		transferCounterpart:
+			before.transferAccountId === null && after.transferAccountId !== null
+				? planTransferCounterpart(
+						db,
+						{ id: row.transactionId, date: row.date, amount: before.amount },
+						after.transferAccountId,
+					)
+				: null,
 		transactionId: row.transactionId,
 		date: row.date,
 		originalStatement: before.originalStatement,
@@ -203,6 +227,50 @@ function previewRow(
 					]
 				: [],
 		),
+	};
+}
+
+function xrayResult(
+	evaluation: RuleEvaluation,
+	catalog: RuleEngineCatalog,
+	row: Pick<TransactionXRay, "transactionId" | "date" | "reconciled">,
+): TransactionXRay {
+	const { before, after, steps, fallback } = evaluation;
+	const orderById = new Map(steps.map((step, index) => [step.ruleId, index]));
+	return {
+		...row,
+		originalStatement: before.originalStatement,
+		alreadySplit: before.isSplit,
+		entryKind: before.entryKind,
+		before: previewSnapshot(before),
+		after: previewSnapshot(after),
+		steps: steps.map((step, index) => ({
+			ruleId: step.ruleId,
+			ruleName: step.ruleName,
+			order: index + 1,
+			status: step.status,
+			haltedByRuleName: step.haltedByRuleName,
+			haltedByOrder:
+				step.haltedByRuleId === null
+					? null
+					: (orderById.get(step.haltedByRuleId) ?? 0) + 1,
+			guards: step.guards,
+			failedCondition:
+				step.failedConditionIndex === null
+					? null
+					: step.failedConditionIndex + 1,
+		})),
+		fallback:
+			fallback.status === "applied"
+				? {
+						status: "applied",
+						payeeName:
+							catalog.payeesById.get(fallback.payeeId)?.name ??
+							after.payee?.name ??
+							"",
+						categoryId: fallback.categoryId,
+					}
+				: fallback,
 	};
 }
 
@@ -315,8 +383,61 @@ export class TransactionRuleService {
 			total: matched.length,
 			rows: matched
 				.slice(0, PREVIEW_ROW_LIMIT)
-				.map((row) => previewRow(row, draftId, input.ruleId)),
+				.map((row) => previewRow(this.db, row, draftId, input.ruleId)),
 		};
+	}
+
+	/**
+	 * Transaction X-Ray: how the saved cascade treats one real ledger row or a
+	 * Custom Sandbox row, step by step. Nothing is saved, so Viewers can use it.
+	 */
+	xray(budgetId: string, request: TransactionXRayInput): TransactionXRay {
+		const input = ledgerInput(transactionXRayInput, request);
+		requireBudget(this.db, budgetId);
+		if (input.source === "transaction") {
+			const row = dryRunTransactionRules(this.db, budgetId).find(
+				(entry) => entry.transactionId === input.transactionId,
+			);
+			if (!row) throw new ServiceError(404, "Transaction not found");
+			const ruleSet = loadBudgetRuleSet(this.db, budgetId);
+			return xrayResult(row.evaluation, ruleSet.catalog, {
+				transactionId: row.transactionId,
+				date: row.date,
+				reconciled: row.reconciled,
+			});
+		}
+
+		const sandbox = input.transaction;
+		requireAccount(this.db, budgetId, sandbox.accountId);
+		requireCategories(
+			this.db,
+			budgetId,
+			sandbox.categoryId ? [sandbox.categoryId] : [],
+		);
+		requireTags(this.db, budgetId, sandbox.tagIds);
+		const ruleSet = loadBudgetRuleSet(this.db, budgetId);
+		const evaluation = ruleSet.evaluate({
+			accountId: sandbox.accountId,
+			amount: sandbox.amount,
+			originalStatement: sandbox.originalStatement || null,
+			payee: sandbox.payeeName
+				? resolveRulePayeeName(ruleSet.catalog, sandbox.payeeName)
+				: null,
+			categoryId: sandbox.alreadySplit ? null : sandbox.categoryId,
+			isSplit: sandbox.alreadySplit,
+			transferAccountId: null,
+			memo: sandbox.memo || null,
+			tagIds: [...new Set(sandbox.tagIds)],
+			isHidden: false,
+			reviewStatus: "needs_review",
+			reviewerId: null,
+			entryKind: sandbox.entryKind,
+		});
+		return xrayResult(evaluation, ruleSet.catalog, {
+			transactionId: null,
+			date: null,
+			reconciled: sandbox.reconciled,
+		});
 	}
 
 	/** Adds the rule at `position` in the cascade, or at the bottom. */

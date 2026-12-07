@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
 	AUTO_SPLIT_MODES,
+	ENTRY_KINDS,
+	type EntryKind,
 	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
@@ -9,10 +11,12 @@ import {
 	RULE_MEMO_MODES,
 	RULE_TAG_OPERATORS,
 	RULE_TEXT_OPERATORS,
+	type RuleFallbackSkipReason,
+	type RuleTraceStatus,
 } from "./common";
 
 export const TRANSACTION_RULE_NAME_MAX_LENGTH = 100;
-const RULE_TEXT_MAX_LENGTH = 200;
+export const RULE_TEXT_MAX_LENGTH = 200;
 
 const id = z.string().min(1);
 const ids = z.array(id).min(1);
@@ -131,11 +135,15 @@ export const autoSplitLineSchema = z.object({
 });
 export type AutoSplitLine = z.infer<typeof autoSplitLineSchema>;
 
-/** The mutually exclusive ways a rule can classify a row. */
+/**
+ * The mutually exclusive ways a rule can classify a row. Set Category and
+ * Convert to Transfer are strict, so a rule mixing their fields is rejected
+ * instead of having the extra one silently dropped.
+ */
 export const ruleClassificationSchema = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("unchanged") }),
-	z.object({ type: z.literal("setCategory"), categoryId: id }),
-	z.object({ type: z.literal("convertToTransfer"), targetAccountId: id }),
+	z.strictObject({ type: z.literal("setCategory"), categoryId: id }),
+	z.strictObject({ type: z.literal("convertToTransfer"), targetAccountId: id }),
 	z.object({
 		type: z.literal("autoSplit"),
 		mode: z.enum(AUTO_SPLIT_MODES),
@@ -313,6 +321,14 @@ export interface RulePreviewFiredRule {
 	stopped: boolean;
 }
 
+/**
+ * The other side of a row Convert to Transfer turns into a transfer: an
+ * existing row it links, or a counterpart it creates.
+ */
+export type TransferCounterpartPlan =
+	| { action: "link"; transactionId: string; date: string }
+	| { action: "create" };
+
 /** One existing ledger row the draft matches, Before → After. */
 export interface TransactionRulePreviewRow {
 	transactionId: string;
@@ -324,6 +340,8 @@ export interface TransactionRulePreviewRow {
 	before: RulePreviewSnapshot;
 	after: RulePreviewSnapshot;
 	firedRules: RulePreviewFiredRule[];
+	/** Set when the rules convert the row into a transfer. */
+	transferCounterpart: TransferCounterpartPlan | null;
 }
 
 export interface TransactionRulePreview {
@@ -423,4 +441,75 @@ export interface RuleApplyRowState {
 export interface RuleApplyBatchSnapshot {
 	rows: { before: RuleApplyRowState; afterVersion: string }[];
 	createdTransactions: { id: string; afterVersion: string }[];
+}
+
+/**
+ * A made-up transaction for Transaction X-Ray's Custom Sandbox. The Payee is a
+ * name, matched to the Budget's Payees the way an import would.
+ */
+export const xraySandboxTransactionSchema = z.object({
+	originalStatement: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	payeeName: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	/** Signed minor units; negative is an outflow. */
+	amount: z
+		.number()
+		.int()
+		.min(-Number.MAX_SAFE_INTEGER)
+		.max(Number.MAX_SAFE_INTEGER),
+	accountId: id,
+	categoryId: id.nullable(),
+	memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable(),
+	tagIds: z.array(id),
+	reconciled: z.boolean(),
+	alreadySplit: z.boolean(),
+	entryKind: z.enum(ENTRY_KINDS),
+});
+export type XRaySandboxTransaction = z.infer<
+	typeof xraySandboxTransactionSchema
+>;
+
+/** Explain a real ledger row, or a Custom Sandbox one, through the cascade. */
+export const transactionXRayInput = z.discriminatedUnion("source", [
+	z.object({ source: z.literal("transaction"), transactionId: id }),
+	z.object({
+		source: z.literal("sandbox"),
+		transaction: xraySandboxTransactionSchema,
+	}),
+]);
+export type TransactionXRayInput = z.input<typeof transactionXRayInput>;
+
+/** One rule's step in an X-Ray trace, #1 to #N. */
+export interface TransactionXRayStep {
+	ruleId: string;
+	ruleName: string;
+	/** 1-based cascade position. */
+	order: number;
+	status: RuleTraceStatus;
+	/** On `halted` steps: the stop gate that ended the cascade. */
+	haltedByRuleName: string | null;
+	haltedByOrder: number | null;
+	/** Safety guards a matched rule hit, e.g. an already-split row. */
+	guards: ("already_split" | "transfer_category")[];
+	/** On `condition_not_met` steps: 1-based position of the failing condition. */
+	failedCondition: number | null;
+}
+
+/** The terminal Payee Auto-Category step. */
+export type TransactionXRayFallback =
+	| { status: "applied"; payeeName: string; categoryId: string }
+	| { status: "skipped"; reason: RuleFallbackSkipReason };
+
+/** How the cascade treats one transaction, Before → After, step by step. */
+export interface TransactionXRay {
+	/** `null` for a Custom Sandbox transaction. */
+	transactionId: string | null;
+	date: string | null;
+	originalStatement: string | null;
+	reconciled: boolean;
+	alreadySplit: boolean;
+	entryKind: EntryKind;
+	before: RulePreviewSnapshot;
+	after: RulePreviewSnapshot;
+	steps: TransactionXRayStep[];
+	fallback: TransactionXRayFallback;
 }

@@ -57,6 +57,11 @@ export const queryKeys = {
 	/** Counts for a retroactive apply of one rule, or all rules (`null`). */
 	transactionRuleApplyPreview: (budgetId: string, ruleId: string | null) =>
 		[...transactionRules(budgetId), "apply-preview", ruleId] as const,
+	/** Every Transaction X-Ray; ledger edits and rule writes refresh them. */
+	transactionRuleXRays: (budgetId: string) =>
+		[...transactionRules(budgetId), "xray"] as const,
+	transactionRuleXRay: (budgetId: string, input: unknown) =>
+		[...transactionRules(budgetId), "xray", input] as const,
 };
 
 export async function invalidateBudgetFinancialQueries(
@@ -76,6 +81,7 @@ export async function invalidateBudgetFinancialQueries(
 		// Matches counts dry-run the rules over the ledger.
 		queryKeys.transactionRuleMatches(budgetId),
 		queryKeys.transactionRulePreviews(budgetId),
+		queryKeys.transactionRuleXRays(budgetId),
 	];
 	await Promise.all(
 		keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),

@@ -84,6 +84,10 @@ describe("architecture guardrails", () => {
 			"lib/services/account-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
 			"lib/services/budget-service.ts": 1,
+			// Convert to Transfer's created counterpart (import and retroactive
+			// apply): the other side of a row the rules already ran on, so no
+			// Transaction Rules and no Payee learning (it has no Payee).
+			"lib/services/rule-transfer-counterpart.ts": 1,
 		});
 	});
 });

@@ -265,6 +265,7 @@ const blueBottleRow = (
 				stopped: true,
 			},
 		],
+		transferCounterpart: null,
 		...overrides,
 	};
 };

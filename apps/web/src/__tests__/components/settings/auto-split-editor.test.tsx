@@ -202,6 +202,7 @@ it("shows each preview line's amount and marks the +1¢ rounding leftover", asyn
 		originalStatement: "COSTCO WHSE #123",
 		reconciled: false,
 		alreadySplit: false,
+		transferCounterpart: null,
 		before,
 		after: {
 			...before,

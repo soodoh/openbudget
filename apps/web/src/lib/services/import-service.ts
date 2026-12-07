@@ -28,6 +28,7 @@ import {
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
 import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
+import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -1197,6 +1198,22 @@ export class ImportService {
 					}
 					if (result.splitLines) {
 						writeRuleSplitLines(tx, transactionId, result.splitLines);
+					}
+					if (result.transferAccountId !== null) {
+						linkTransferCounterpart(
+							tx,
+							{
+								id: transactionId,
+								accountId: input.accountId,
+								date: row.date,
+								amount: row.amount,
+								memo: result.memo,
+								reviewStatus: result.reviewStatus,
+								reviewerId: result.reviewerId,
+								isHidden: result.isHidden,
+							},
+							result.transferAccountId,
+						);
 					}
 
 					importedCount++;

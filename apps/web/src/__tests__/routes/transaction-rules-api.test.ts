@@ -367,20 +367,80 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		expect(foreignLineRefs.status).toBe(404);
 	});
 
-	it.each([
-		[
-			"Convert to Transfer",
-			{ classification: { type: "convertToTransfer", targetAccountId: "x" } },
-		],
-	])("rejects a %s action with a validation error", async (_name, actions) => {
-		const api = await loadHandlers("owner");
-		const created = await api.create(ruleInput({ actions } as never));
-		expect(created.status).toBe(422);
-		expect((await created.json()).error).toMatch(/not available yet/i);
+	it.each([["Link to Goal", { linkGoalId: "goal" }]])(
+		"rejects a %s action with a validation error",
+		async (_name, actions) => {
+			const api = await loadHandlers("owner");
+			const created = await api.create(ruleInput({ actions } as never));
+			expect(created.status).toBe(422);
+			expect((await created.json()).error).toMatch(/not available yet/i);
 
-		const existing = await (await api.create(ruleInput())).json();
-		const updated = await api.update(existing.id, { actions });
-		expect(updated.status).toBe(422);
+			const existing = await (await api.create(ruleInput())).json();
+			const updated = await api.update(existing.id, { actions });
+			expect(updated.status).toBe(422);
+		},
+	);
+
+	describe("Convert to Transfer", () => {
+		beforeEach(() => {
+			for (const [id, closed] of [
+				["savings", false],
+				["old-savings", true],
+			] as const) {
+				db.insert(schema.financialAccount)
+					.values({ id, budgetId, name: id, type: "savings", closed })
+					.run();
+			}
+		});
+
+		const convertTo = (targetAccountId: string, extra = {}) =>
+			ruleInput({
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId,
+						...extra,
+					} as never,
+				},
+			});
+
+		it("saves a rule that converts to an open Account in the Budget", async () => {
+			const api = await loadHandlers("editor");
+			const created = await api.create(convertTo("savings"));
+			expect(created.status).toBe(201);
+			expect((await created.json()).actions.classification).toEqual({
+				type: "convertToTransfer",
+				targetAccountId: "savings",
+			});
+		});
+
+		it("rejects a rule that combines Convert to Transfer with Set Category", async () => {
+			const api = await loadHandlers("owner");
+			const created = await api.create(
+				convertTo("savings", { categoryId: groceriesId }),
+			);
+			expect(created.status).toBe(400);
+
+			const existing = await (await api.create(ruleInput())).json();
+			const updated = await api.update(existing.id, {
+				actions: {
+					classification: {
+						type: "setCategory",
+						categoryId: groceriesId,
+						targetAccountId: "savings",
+					},
+				},
+			});
+			expect(updated.status).toBe(400);
+		});
+
+		it.each([
+			["an Account outside the Budget", "elsewhere", 404],
+			["a closed Account", "old-savings", 409],
+		])("rejects a target that is %s", async (_name, targetId, status) => {
+			const api = await loadHandlers("owner");
+			expect((await api.create(convertTo(targetId))).status).toBe(status);
+		});
 	});
 
 	it.each([

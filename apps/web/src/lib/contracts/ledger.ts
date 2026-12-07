@@ -351,6 +351,8 @@ export interface ReconcileResult {
 export interface MergePayeesInput {
 	survivorId: string;
 	sourceIds: string[];
+	/** Also add a Transaction Rule renaming each source's statements to the survivor. */
+	createRenameRule?: boolean;
 }
 
 /** Bulk Hide or Delete on the Payees checked in Settings > Payees. */
