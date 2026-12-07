@@ -134,6 +134,8 @@ function RuleEditorBody({
 
 	const createRule = useCreateTransactionRule(budgetId);
 	const updateRule = useUpdateTransactionRule(budgetId);
+	/** A Prev/Next step waiting for the member to discard unsaved edits. */
+	const [pendingStep, setPendingStep] = useState<number | null>(null);
 	const position = saved ? index : 0;
 	const issues = useMemo(() => (draft ? ruleDraftIssues(draft) : []), [draft]);
 	const previewInput = useDebounced<PreviewTransactionRuleInput | null>(
@@ -166,10 +168,14 @@ function RuleEditorBody({
 		: true;
 	const update = (next: Partial<TransactionRuleDraft>) =>
 		setDraft({ ...draft, ...next });
-	const step = (offset: number) => {
+	const goTo = (offset: number) => {
 		if (!saved || rules.length === 0) return;
 		const next = rules[(index + offset + rules.length) % rules.length];
 		onTargetChange({ ruleId: next.id });
+	};
+	const step = (offset: number) => {
+		if (dirty && !readOnly) setPendingStep(offset);
+		else goTo(offset);
 	};
 	const saving = createRule.isPending || updateRule.isPending;
 	const error = createRule.error ?? updateRule.error;
@@ -287,6 +293,44 @@ function RuleEditorBody({
 						? "Viewers have read-only access to rules."
 						: "Changes preview live against existing transactions at this rule's place in the cascade."}
 				</SheetDescription>
+				{pendingStep !== null && (
+					<div
+						role="alertdialog"
+						aria-labelledby="rule-editor-discard-title"
+						aria-describedby="rule-editor-discard-description"
+						className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs dark:bg-amber-950/40"
+					>
+						<p id="rule-editor-discard-title" className="font-semibold">
+							Discard unsaved changes?
+						</p>
+						<p
+							id="rule-editor-discard-description"
+							className="text-muted-foreground"
+						>
+							Moving to another rule drops this rule's edits.
+						</p>
+						<div className="ml-auto flex gap-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								className="h-7 text-xs"
+								onClick={() => setPendingStep(null)}
+							>
+								Keep editing
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="destructive"
+								className="h-7 text-xs"
+								onClick={() => goTo(pendingStep)}
+							>
+								Discard changes
+							</Button>
+						</div>
+					</div>
+				)}
 			</SheetHeader>
 
 			<div className="grid min-h-0 flex-1 grid-cols-1 divide-y overflow-y-auto lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:divide-x lg:divide-y-0 lg:overflow-hidden">

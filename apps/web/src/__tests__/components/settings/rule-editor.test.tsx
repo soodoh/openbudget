@@ -153,6 +153,37 @@ it("steps through rules in priority order with Prev and Next", async () => {
 	await expect.element(position()).toHaveTextContent("#3 / 3");
 });
 
+it("asks before Prev or Next discards unsaved edits", async () => {
+	stubRulesApi([rename, coffee, hide]);
+	await renderRulesSettings("editor");
+
+	await page
+		.getByRole("button", { name: "Rename Blue Bottle", exact: true })
+		.click();
+	await nameInput().fill("Rename Blue Bottle (edited)");
+	await editor().getByRole("button", { name: "Next rule" }).click();
+
+	const confirm = editor().getByRole("alertdialog", {
+		name: "Discard unsaved changes?",
+	});
+	await expect.element(confirm).toBeVisible();
+	await expect.element(position()).toHaveTextContent("#1 / 3");
+	await confirm.getByRole("button", { name: "Keep editing" }).click();
+	await expect.element(confirm).not.toBeInTheDocument();
+	await expect.element(nameInput()).toHaveValue("Rename Blue Bottle (edited)");
+
+	await editor().getByRole("button", { name: "Previous rule" }).click();
+	await editor()
+		.getByRole("alertdialog", { name: "Discard unsaved changes?" })
+		.getByRole("button", { name: "Discard changes" })
+		.click();
+	await expect.element(position()).toHaveTextContent("#3 / 3");
+	await expect.element(nameInput()).toHaveValue("Hide transfers");
+	await editor().getByRole("button", { name: "Next rule" }).click();
+	await expect.element(position()).toHaveTextContent("#1 / 3");
+	await expect.element(nameInput()).toHaveValue("Rename Blue Bottle");
+});
+
 it("duplicates a rule directly below its source", async () => {
 	const { mutations } = stubRulesApi([rename, coffee, hide]);
 	await renderRulesSettings("editor");
