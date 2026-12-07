@@ -7,33 +7,38 @@ import {
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
-import type { PayeeReferenceCounts } from "@/lib/contracts/ledger";
+import {
+	PAYEE_REFERENCE_KIND_KEYS,
+	type PayeeReferenceCounts,
+	type PayeeReferenceKind,
+} from "@/lib/contracts/ledger";
 import type { DbExecutor } from "@/lib/services/payee-service";
 
-export type PayeeReferenceKind = Exclude<keyof PayeeReferenceCounts, "total">;
-
-/**
- * Every place a Payee can be referenced. Counting, merging and unused-payee
- * detection all iterate this list, so a new reference kind is added here only.
- */
-export const PAYEE_REFERENCE_KINDS = [
-	{ key: "transactions", table: transaction, column: transaction.payeeId },
-	{ key: "splits", table: transactionSplit, column: transactionSplit.payeeId },
-	{
-		key: "scheduledTransactions",
+/** The column each reference kind points at a Payee with; one per kind. */
+const PAYEE_REFERENCE_COLUMNS = {
+	transactions: { table: transaction, column: transaction.payeeId },
+	splits: { table: transactionSplit, column: transactionSplit.payeeId },
+	scheduledTransactions: {
 		table: scheduledTransaction,
 		column: scheduledTransaction.payeeId,
 	},
-	{
-		key: "scheduledSplits",
+	scheduledSplits: {
 		table: scheduledTransactionSplit,
 		column: scheduledTransactionSplit.payeeId,
 	},
-] as const satisfies readonly {
-	key: PayeeReferenceKind;
-	table: SQLiteTable;
-	column: SQLiteColumn;
-}[];
+} as const satisfies Record<
+	PayeeReferenceKind,
+	{ table: SQLiteTable; column: SQLiteColumn }
+>;
+
+/**
+ * Every place a Payee can be referenced. Counting, merging and unused-payee
+ * detection all iterate this list; the kinds come from the contracts.
+ */
+export const PAYEE_REFERENCE_KINDS = PAYEE_REFERENCE_KIND_KEYS.map((key) => ({
+	key,
+	...PAYEE_REFERENCE_COLUMNS[key],
+}));
 
 export function emptyPayeeReferenceCounts(): PayeeReferenceCounts {
 	const counts = { total: 0 } as PayeeReferenceCounts;

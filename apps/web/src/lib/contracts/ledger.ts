@@ -81,14 +81,28 @@ export interface PayeeSummary {
 	isHidden: boolean;
 }
 
+/**
+ * Every kind of row that can point at a Payee, with its display labels. Adding
+ * a kind here makes the server's reference columns and the counts require it.
+ */
+export const PAYEE_REFERENCE_KIND_LABELS = {
+	transactions: { one: "transaction", other: "transactions" },
+	splits: { one: "split", other: "splits" },
+	scheduledTransactions: {
+		one: "scheduled transaction",
+		other: "scheduled transactions",
+	},
+	scheduledSplits: { one: "scheduled split", other: "scheduled splits" },
+} as const satisfies Record<string, { one: string; other: string }>;
+export type PayeeReferenceKind = keyof typeof PAYEE_REFERENCE_KIND_LABELS;
+export const PAYEE_REFERENCE_KIND_KEYS = Object.keys(
+	PAYEE_REFERENCE_KIND_LABELS,
+) as PayeeReferenceKind[];
+
 /** Rows that point at a Payee, per reference kind, plus their sum. */
-export interface PayeeReferenceCounts {
-	transactions: number;
-	splits: number;
-	scheduledTransactions: number;
-	scheduledSplits: number;
+export type PayeeReferenceCounts = Record<PayeeReferenceKind, number> & {
 	total: number;
-}
+};
 
 /** A row of the Settings > Payees catalog. */
 export interface PayeeListItem extends PayeeSummary {
