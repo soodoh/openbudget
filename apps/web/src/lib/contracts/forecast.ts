@@ -4,7 +4,9 @@ import {
 	FLEX_BUCKETS,
 	type FlexBucket,
 	FORECAST_LAYOUTS,
+	FORECAST_QUICK_FILL_SOURCES,
 	type ForecastLayout,
+	type ForecastQuickFillSource,
 	isValidMonth,
 	type Minor,
 	type Month,
@@ -80,6 +82,38 @@ export interface ForecastPlannedResult extends ForecastPlannedPreview {
 	month: Month;
 	planned: Minor;
 	applyToFuture: boolean;
+}
+
+/**
+ * Quick-Fill: proposes each row's Planned for `month` from `source` and, on
+ * apply, saves them together. With `target`, fills that one planned row;
+ * without it, every planned row of the active Forecast Layout. The preview
+ * endpoint takes the same body.
+ */
+export const forecastQuickFillInput = z.object({
+	month: forecastMonth,
+	source: z.enum(FORECAST_QUICK_FILL_SOURCES),
+	target: forecastPlanTargetSchema.optional(),
+	applyToFuture: z.boolean().optional(),
+});
+export type ForecastQuickFillInput = z.infer<typeof forecastQuickFillInput>;
+
+/** One row of a Quick-Fill: its Planned before and after the fill. */
+export interface ForecastQuickFillRow {
+	target: ForecastPlanTarget;
+	name: string;
+	currentPlanned: Minor;
+	planned: Minor;
+	/** What "Apply to future months" replaces for this row (empty without it). */
+	overwrittenMonths: ForecastOverwrittenMonths;
+}
+
+/** The proposed values (preview) or the saved values (apply) of a Quick-Fill. */
+export interface ForecastQuickFillResult {
+	month: Month;
+	source: ForecastQuickFillSource;
+	applyToFuture: boolean;
+	rows: ForecastQuickFillRow[];
 }
 
 /** Switches the **Forecast Layout** in place; no data changes. */

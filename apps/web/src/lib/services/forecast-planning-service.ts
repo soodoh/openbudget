@@ -1,23 +1,33 @@
 import { and, asc, eq } from "drizzle-orm";
 import { category, categoryGroup } from "@/db/schema";
 import {
+	addMonths,
 	type BudgetRole,
 	type ForecastLayout,
 	type Month,
 	monthRange,
 } from "@/lib/contracts/common";
-import type {
-	ForecastMonthSummary,
-	ForecastPlannedPreview,
-	ForecastPlannedResult,
-	SetForecastPlannedInput,
+import {
+	type ForecastMonthSummary,
+	type ForecastPlannedPreview,
+	type ForecastPlannedResult,
+	type ForecastQuickFillInput,
+	type ForecastQuickFillResult,
+	forecastPlanTargetKey,
+	type SetForecastPlannedInput,
 } from "@/lib/contracts/forecast";
 import {
+	buildForecastRows,
 	computeForecastMonths,
 	type ForecastEngineCategory,
 	type ForecastEngineGroup,
 } from "@/lib/planning/forecast-month-engine";
 import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
+import {
+	type ForecastQuickFillPlan,
+	planForecastQuickFill,
+	QUICK_FILL_AVERAGE_MONTHS,
+} from "@/lib/planning/forecast-quick-fill";
 import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
 import { computeForecastActuals } from "./forecast-actual-service";
 import {
@@ -26,12 +36,17 @@ import {
 } from "./forecast-guards";
 import {
 	applyForecastPlannedChange,
+	loadForecastPlanEntries,
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
+import {
+	loadScheduledCategoryLines,
+	scheduledCategoryNetInMonth,
+} from "./scheduled-outflow-projections";
 
 /** Category Groups and Categories of a budget in display order. */
 export function loadForecastStructure(
@@ -168,6 +183,123 @@ export class ForecastPlanningService {
 			};
 		});
 	}
+
+	/**
+	 * The Planned values a Quick-Fill would set, without saving. Same guards
+	 * as the write.
+	 */
+	previewQuickFill(
+		budgetId: string,
+		input: ForecastQuickFillInput,
+		actorRole: BudgetRole,
+	): ForecastQuickFillResult {
+		return this.db.transaction((tx) =>
+			quickFillResult(input, planQuickFill(tx, budgetId, input, actorRole)),
+		);
+	}
+
+	/**
+	 * Fills Planned for one planned row, or every planned row of the active
+	 * Forecast Layout, from `source`, saving all rows in one transaction.
+	 */
+	quickFill(
+		budgetId: string,
+		input: ForecastQuickFillInput,
+		actorRole: BudgetRole,
+	): ForecastQuickFillResult {
+		return this.db.transaction((tx) => {
+			const plan = planQuickFill(tx, budgetId, input, actorRole);
+			for (const { row, change } of plan.rows) {
+				applyForecastPlannedChange(tx, budgetId, row.target, change);
+			}
+			return quickFillResult(input, plan);
+		});
+	}
+}
+
+function quickFillResult(
+	input: ForecastQuickFillInput,
+	plan: ForecastQuickFillPlan,
+): ForecastQuickFillResult {
+	return {
+		month: input.month,
+		source: input.source,
+		applyToFuture: input.applyToFuture ?? false,
+		rows: plan.rows.map(({ row }) => row),
+	};
+}
+
+/**
+ * Guards a Quick-Fill, resolves its rows (the visible planned rows of the
+ * active layout, or the one requested), then derives its outcome.
+ */
+function planQuickFill(
+	tx: DbExecutor,
+	budgetId: string,
+	input: ForecastQuickFillInput,
+	actorRole: BudgetRole,
+): ForecastQuickFillPlan {
+	const { forecastLayout } = requireForecastPlanning(tx, budgetId, {
+		writeAs: actorRole,
+	});
+	const structure = loadForecastStructure(tx, budgetId);
+	let rows = buildForecastRows(
+		forecastLayout,
+		structure.groups,
+		structure.categories,
+	).filter((row) => !row.isHidden);
+	const { target, month } = input;
+	if (target) {
+		if (
+			target.kind === "category" &&
+			!structure.categories.some((cat) => cat.id === target.categoryId)
+		) {
+			throw new ServiceError(404, "Category not found");
+		}
+		if (
+			target.kind === "category_group" &&
+			!structure.groups.some((group) => group.id === target.groupId)
+		) {
+			throw new ServiceError(404, "Category Group not found");
+		}
+		const targetKey = forecastPlanTargetKey(target);
+		rows = rows.filter(
+			(row) => forecastPlanTargetKey(row.target) === targetKey,
+		);
+		if (rows.length === 0) {
+			throw new ServiceError(
+				422,
+				"Quick-Fill only fills a planned row of the active Forecast Layout",
+			);
+		}
+	}
+
+	const summaries = computeForecastMonthRange(
+		tx,
+		budgetId,
+		forecastLayout,
+		addMonths(month, -QUICK_FILL_AVERAGE_MONTHS),
+		month,
+	);
+	const scheduledNet =
+		input.source === "scheduled_transactions"
+			? scheduledCategoryNetInMonth(
+					loadScheduledCategoryLines(tx, budgetId, {
+						throughMonth: month,
+						includeClosedAccounts: false,
+					}),
+					month,
+				)
+			: new Map<string, number>();
+	return planForecastQuickFill({
+		month,
+		source: input.source,
+		applyToFuture: input.applyToFuture ?? false,
+		rows,
+		summaries,
+		scheduledNet,
+		entries: loadForecastPlanEntries(tx, budgetId),
+	});
 }
 
 /** Guards and validates a Planned edit, then derives its outcome. */
