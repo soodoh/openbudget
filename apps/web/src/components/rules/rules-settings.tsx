@@ -14,7 +14,7 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, Plus, Search } from "lucide-react";
+import { ChevronLeft, Play, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,6 +47,7 @@ import {
 	ruleMatchesFilter,
 } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
+import { RuleApply, type RuleApplyScope } from "./rule-apply";
 import { newRuleDraft, type RuleEditorTarget } from "./rule-editor-draft";
 import { RuleEditorSheet } from "./rule-editor-sheet";
 import { RulesTableRow } from "./rules-table-row";
@@ -86,6 +87,7 @@ export function RulesSettings({
 	const [ruleToDelete, setRuleToDelete] = useState<TransactionRuleDto | null>(
 		null,
 	);
+	const [applyScope, setApplyScope] = useState<RuleApplyScope | null>(null);
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
 		useSensor(KeyboardSensor, {
@@ -146,15 +148,27 @@ export function RulesSettings({
 				<div className="flex items-center justify-between gap-2">
 					<h1 className="text-2xl font-semibold">Transaction Rules</h1>
 					{!readOnly && (
-						<Button
-							type="button"
-							size="sm"
-							className="gap-1"
-							onClick={() => setEditor({ draft: newRuleDraft() })}
-						>
-							<Plus aria-hidden="true" className="size-3.5" />
-							New Rule
-						</Button>
+						<div className="flex items-center gap-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								className="gap-1"
+								onClick={() => setApplyScope({ ruleId: null, name: null })}
+							>
+								<Play aria-hidden="true" className="size-3.5" />
+								Run All…
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								className="gap-1"
+								onClick={() => setEditor({ draft: newRuleDraft() })}
+							>
+								<Plus aria-hidden="true" className="size-3.5" />
+								New Rule
+							</Button>
+						</div>
 					)}
 				</div>
 				<p className="text-sm text-muted-foreground">
@@ -215,6 +229,14 @@ export function RulesSettings({
 				</p>
 			)}
 
+			{!readOnly && (
+				<RuleApply
+					budgetId={budgetId}
+					scope={applyScope}
+					onScopeChange={setApplyScope}
+				/>
+			)}
+
 			{mutationError && (
 				<p role="alert" className="text-sm text-destructive">
 					{mutationError.message}
@@ -270,6 +292,9 @@ export function RulesSettings({
 												})
 											}
 											onDelete={() => setRuleToDelete(rule)}
+											onApply={() =>
+												setApplyScope({ ruleId: rule.id, name: rule.name })
+											}
 											onOpen={() => setEditor({ ruleId: rule.id })}
 										/>
 									))}
@@ -319,6 +344,26 @@ export function RulesSettings({
 				rules={rules}
 				target={editor}
 				onTargetChange={setEditor}
+				renderFooterActions={({ ruleId, dirty, preview }) =>
+					ruleId && !dirty && !readOnly ? (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							className="gap-1"
+							onClick={() => {
+								setEditor(null);
+								setApplyScope({
+									ruleId,
+									name: rules.find((rule) => rule.id === ruleId)?.name ?? null,
+								});
+							}}
+						>
+							<Play aria-hidden="true" className="size-3.5" />
+							Apply to {preview?.total ?? "…"}…
+						</Button>
+					) : null
+				}
 			/>
 
 			<Dialog
