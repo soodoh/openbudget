@@ -672,6 +672,9 @@ export const RULE_CONTAINS_OPERATORS = ["contains", "not_contains"] as const;
 export type RuleContainsOperator = (typeof RULE_CONTAINS_OPERATORS)[number];
 export const RULE_AMOUNT_DIRECTIONS = ["outflow", "inflow", "any"] as const;
 export type RuleAmountDirection = (typeof RULE_AMOUNT_DIRECTIONS)[number];
+/** How an amount condition reads in a rule summary. */
+export const RULE_AMOUNT_DIRECTION_LABELS: Record<RuleAmountDirection, string> =
+	{ outflow: "Outflow", inflow: "Inflow", any: "Amount" };
 export const RULE_AMOUNT_COMPARISONS = ["=", ">", ">=", "<", "<="] as const;
 export type RuleAmountComparison = (typeof RULE_AMOUNT_COMPARISONS)[number];
 export const RULE_TAG_OPERATORS = ["has_any", "has_all", "has_none"] as const;
@@ -711,4 +714,52 @@ export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
 	condition_not_met: "Condition not met",
 	disabled: "Disabled",
 	protected_system: "Protected system entry",
+};
+
+export const RULE_OPERATOR_LABELS: Record<
+	| RuleTextOperator
+	| RuleMembershipOperator
+	| RuleTagOperator
+	| "is_uncategorized"
+	| "is_empty",
+	string
+> = {
+	contains: "contains",
+	equals: "is exactly",
+	starts_with: "starts with",
+	not_contains: "doesn't contain",
+	not_equals: "is not exactly",
+	is: "is",
+	is_not: "is not",
+	has_any: "has any of",
+	has_all: "has all of",
+	has_none: "has none of",
+	is_uncategorized: "is uncategorized",
+	is_empty: "is empty",
+};
+
+export const AUTO_SPLIT_MODE_LABELS: Record<AutoSplitMode, string> = {
+	percent: "Percent",
+	fixed: "Fixed amounts",
+	fixed_plus_percent_remainder: "Fixed + percent of remainder",
+};
+
+/** Settings > Rules quick filters. */
+export const TRANSACTION_RULE_FILTERS = [
+	"all",
+	"auto_splits",
+	"transfers",
+	"stop_gates",
+	"needs_attention",
+] as const;
+export type TransactionRuleFilter = (typeof TRANSACTION_RULE_FILTERS)[number];
+export const TRANSACTION_RULE_FILTER_LABELS: Record<
+	TransactionRuleFilter,
+	string
+> = {
+	all: "All",
+	auto_splits: "Auto-Splits",
+	transfers: "Transfers",
+	stop_gates: "Stop Gates",
+	needs_attention: "Needs Attention",
 };

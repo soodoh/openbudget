@@ -5,6 +5,8 @@ import type { TransactionListFilter } from "./ledger";
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
+const transactionRules = (budgetId: string) =>
+	["transaction-rules", budgetId] as const;
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
@@ -43,6 +45,10 @@ export const queryKeys = {
 	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
 		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
+	transactionRules,
+	/** Nested under `transactionRules` so rule writes refresh the counts too. */
+	transactionRuleMatches: (budgetId: string) =>
+		[...transactionRules(budgetId), "matches"] as const,
 };
 
 export async function invalidateBudgetFinancialQueries(
@@ -59,6 +65,8 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.targets(budgetId),
 		queryKeys.scheduledTransactions(budgetId),
 		queryKeys.reports(budgetId),
+		// Matches counts dry-run the rules over the ledger.
+		queryKeys.transactionRuleMatches(budgetId),
 	];
 	await Promise.all(
 		keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),

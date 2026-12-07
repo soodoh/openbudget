@@ -3,6 +3,7 @@ import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { PayeesSettingsLink } from "@/components/settings/payees-settings-link";
+import { RulesSettingsLink } from "@/components/settings/rules-settings-link";
 import { SharingSettings } from "@/components/settings/sharing-settings";
 import { TagsSettings } from "@/components/settings/tags-settings";
 import { useBudgets } from "@/lib/hooks/use-budgets";
@@ -36,6 +37,7 @@ export function BudgetSettings({
 			<GeneralSettings budget={budget} />
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />
+			<RulesSettingsLink budgetId={budget.id} />
 			{isOwner && <FreshStartSettings budget={budget} />}
 			<ExportSettings budgetId={budget.id} />
 			<SharingSettings
