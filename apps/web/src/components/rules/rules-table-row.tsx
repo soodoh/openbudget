@@ -22,6 +22,7 @@ export function RulesTableRow({
 	onToggleEnabled,
 	onToggleStop,
 	onDelete,
+	onOpen,
 }: {
 	rule: TransactionRuleDto;
 	/** 1-based cascade position. */
@@ -33,6 +34,8 @@ export function RulesTableRow({
 	onToggleEnabled: () => void;
 	onToggleStop: () => void;
 	onDelete: () => void;
+	/** Opens the rule in the editor (read-only for Viewers). */
+	onOpen: () => void;
 }) {
 	const {
 		attributes,
@@ -92,9 +95,13 @@ export function RulesTableRow({
 				className="px-3 py-2.5 text-left align-middle font-normal"
 			>
 				<div className="flex items-center gap-1.5">
-					<span data-rule-name className="font-semibold text-foreground">
-						{rule.name}
-					</span>
+					<button
+						type="button"
+						onClick={onOpen}
+						className="text-left font-semibold text-foreground hover:text-primary hover:underline"
+					>
+						<span data-rule-name>{rule.name}</span>
+					</button>
 					{!rule.enabled && (
 						<Badge variant="outline" className="text-[10px]">
 							Disabled

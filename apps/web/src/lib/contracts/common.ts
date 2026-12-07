@@ -680,6 +680,27 @@ export type RuleAmountComparison = (typeof RULE_AMOUNT_COMPARISONS)[number];
 export const RULE_TAG_OPERATORS = ["has_any", "has_all", "has_none"] as const;
 export type RuleTagOperator = (typeof RULE_TAG_OPERATORS)[number];
 
+/** IF criteria the rule editor offers, in menu order. */
+export const RULE_CONDITION_FIELDS = [
+	"originalStatement",
+	"payee",
+	"amount",
+	"account",
+	"category",
+	"memo",
+	"tags",
+] as const;
+export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
+	originalStatement: "Original Statement",
+	payee: "Payee",
+	amount: "Amount",
+	account: "Account",
+	category: "Category",
+	memo: "Memo",
+	tags: "Tags",
+};
+
 export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;
 export type RuleMemoMode = (typeof RULE_MEMO_MODES)[number];
 export const RULE_MEMO_MODE_LABELS: Record<RuleMemoMode, string> = {

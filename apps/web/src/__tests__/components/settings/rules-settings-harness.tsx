@@ -9,9 +9,14 @@ import {
 } from "@tanstack/react-router";
 import { vi } from "vitest";
 import { render } from "vitest-browser-react";
+import type { RuleEditorTarget } from "@/components/rules/rule-editor-draft";
 import { RulesSettings } from "@/components/rules/rules-settings";
-import type { BudgetRole } from "@/lib/contracts/common";
-import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
+import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import type {
+	PreviewTransactionRuleInput,
+	TransactionRuleDto,
+	TransactionRulePreview,
+} from "@/lib/contracts/transaction-rules";
 
 /**
  * The single fake API and render helper for `Settings > Rules` page tests.
@@ -76,14 +81,21 @@ const catalog = {
 };
 
 /**
- * A fake rules API that saves toggles, reorders, and deletes into its own list
- * and answers Matches counts from `matches`.
+ * A fake rules API that saves creates, toggles, reorders, and deletes into its
+ * own list, answers Matches counts from `matches`, and answers the editor's
+ * preview from `preview`.
  */
 export function stubRulesApi(
 	initial: TransactionRuleDto[],
 	matches: Record<string, number> = {},
+	{
+		preview = () => ({ total: 0, rows: [] }),
+	}: {
+		preview?: (body: PreviewTransactionRuleInput) => TransactionRulePreview;
+	} = {},
 ) {
 	let rules = initial;
+	let created = 0;
 	const mutations = vi.fn();
 	const ordered = () => rules.map((rule, priority) => ({ ...rule, priority }));
 	vi.stubGlobal(
@@ -110,6 +122,17 @@ export function stubRulesApi(
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			mutations(url, method, body);
 
+			if (method === "POST" && url === `${rulesUrl}/preview`) {
+				return Response.json(preview(body));
+			}
+			if (method === "POST" && url === rulesUrl) {
+				created += 1;
+				const { position, ...fields } = body;
+				const rule = makeRule({ id: `r-new-${created}`, ...fields });
+				rules = [...rules];
+				rules.splice(position ?? rules.length, 0, rule);
+				return Response.json(rule, { status: 201 });
+			}
 			if (method === "PUT" && url === `${rulesUrl}/reorder`) {
 				const ids: string[] = body.orderedIds;
 				rules = ids.flatMap((id) => rules.filter((rule) => rule.id === id));
@@ -132,7 +155,13 @@ export function stubRulesApi(
 	return { mutations };
 }
 
-export async function renderRulesSettings(role: BudgetRole) {
+export async function renderRulesSettings(
+	role: BudgetRole,
+	{
+		mode = "zero_based",
+		initialEditor,
+	}: { mode?: BudgetMode; initialEditor?: RuleEditorTarget } = {},
+) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -152,8 +181,9 @@ export async function renderRulesSettings(role: BudgetRole) {
 					<RulesSettings
 						budgetId={budgetId}
 						role={role}
-						mode="zero_based"
+						mode={mode}
 						currency="USD"
+						initialEditor={initialEditor}
 					/>
 				),
 			}),

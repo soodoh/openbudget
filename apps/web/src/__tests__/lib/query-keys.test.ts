@@ -30,6 +30,7 @@ describe("budget query keys", () => {
 			queryKeys.incomeExpense(budgetId, "2026-01", "2026-06"),
 			queryKeys.netWorth(budgetId, "2026-01", "2026-06"),
 			queryKeys.transactionRuleMatches(budgetId),
+			queryKeys.transactionRulePreview(budgetId, { position: 0 }),
 		];
 		const unaffected = [
 			queryKeys.transactionRules(budgetId),

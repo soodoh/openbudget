@@ -1,7 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import type {
+	CreateTransactionRuleInput,
+	PreviewTransactionRuleInput,
 	TransactionRuleDto,
+	TransactionRulePreview,
 	UpdateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { ledgerRequest } from "./use-accounts";
@@ -79,6 +87,34 @@ export function useDeleteTransactionRule(budgetId: string) {
 			"DELETE",
 		),
 	);
+}
+
+/** Saves a new rule; `position: 0` puts it at #1. */
+export function useCreateTransactionRule(budgetId: string) {
+	return useRuleMutation(budgetId, (input: CreateTransactionRuleInput) =>
+		ledgerRequest<TransactionRuleDto>(rulesUrl(budgetId), "POST", input),
+	);
+}
+
+/**
+ * The rule editor's live Before → After preview. Pass `null` while the draft
+ * is incomplete; the last preview stays on screen while the next one loads.
+ */
+export function useTransactionRulePreview(
+	budgetId: string,
+	input: PreviewTransactionRuleInput | null,
+) {
+	return useQuery({
+		queryKey: queryKeys.transactionRulePreview(budgetId, input),
+		queryFn: () =>
+			ledgerRequest<TransactionRulePreview>(
+				`${rulesUrl(budgetId)}/preview`,
+				"POST",
+				input,
+			),
+		enabled: Boolean(budgetId) && input !== null,
+		placeholderData: keepPreviousData,
+	});
 }
 
 /** Saves a new cascade order; the table shows it before the server answers. */

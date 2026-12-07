@@ -14,7 +14,7 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, Search } from "lucide-react";
+import { ChevronLeft, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,24 +47,33 @@ import {
 	ruleMatchesFilter,
 } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
+import { newRuleDraft, type RuleEditorTarget } from "./rule-editor-draft";
+import { RuleEditorSheet } from "./rule-editor-sheet";
 import { RulesTableRow } from "./rules-table-row";
 import { useRuleNames } from "./use-rule-names";
 
 /**
  * Settings > Rules: the Budget's Transaction Rules in cascade order. Owners and
- * Editors drag rows to change priority; Viewers get a read-only table.
+ * Editors drag rows to change priority and edit rules in the wide editor;
+ * Viewers get a read-only table and editor.
  */
 export function RulesSettings({
 	budgetId,
 	role,
 	mode,
 	currency,
+	initialEditor,
 }: {
 	budgetId: string;
 	role: BudgetRole;
 	mode: BudgetMode;
 	currency: string;
+	/** Opens the editor on load: a saved rule or a pre-filled new rule. */
+	initialEditor?: RuleEditorTarget;
 }) {
+	const [editor, setEditor] = useState<RuleEditorTarget | null>(
+		initialEditor ?? null,
+	);
 	const readOnly = role === "viewer";
 	const rulesQuery = useTransactionRules(budgetId);
 	const matches = useTransactionRuleMatches(budgetId).data;
@@ -134,7 +143,20 @@ export function RulesSettings({
 					<ChevronLeft aria-hidden="true" className="size-4" />
 					Budget Settings
 				</Link>
-				<h1 className="text-2xl font-semibold">Transaction Rules</h1>
+				<div className="flex items-center justify-between gap-2">
+					<h1 className="text-2xl font-semibold">Transaction Rules</h1>
+					{!readOnly && (
+						<Button
+							type="button"
+							size="sm"
+							className="gap-1"
+							onClick={() => setEditor({ draft: newRuleDraft() })}
+						>
+							<Plus aria-hidden="true" className="size-3.5" />
+							New Rule
+						</Button>
+					)}
+				</div>
 				<p className="text-sm text-muted-foreground">
 					{readOnly
 						? "Rules run top to bottom on imported transactions. Viewers have read-only access to rules."
@@ -248,6 +270,7 @@ export function RulesSettings({
 												})
 											}
 											onDelete={() => setRuleToDelete(rule)}
+											onOpen={() => setEditor({ ruleId: rule.id })}
 										/>
 									))}
 									{rulesQuery.isSuccess && visible.length === 0 && (
@@ -288,6 +311,15 @@ export function RulesSettings({
 					</DndContext>
 				</div>
 			</div>
+
+			<RuleEditorSheet
+				budgetId={budgetId}
+				names={names}
+				readOnly={readOnly}
+				rules={rules}
+				target={editor}
+				onTargetChange={setEditor}
+			/>
 
 			<Dialog
 				open={ruleToDelete !== null}

@@ -49,6 +49,11 @@ export const queryKeys = {
 	/** Nested under `transactionRules` so rule writes refresh the counts too. */
 	transactionRuleMatches: (budgetId: string) =>
 		[...transactionRules(budgetId), "matches"] as const,
+	/** Every rule editor preview; ledger edits and rule writes refresh them. */
+	transactionRulePreviews: (budgetId: string) =>
+		[...transactionRules(budgetId), "preview"] as const,
+	transactionRulePreview: (budgetId: string, input: unknown) =>
+		[...transactionRules(budgetId), "preview", input] as const,
 };
 
 export async function invalidateBudgetFinancialQueries(
@@ -67,6 +72,7 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.reports(budgetId),
 		// Matches counts dry-run the rules over the ledger.
 		queryKeys.transactionRuleMatches(budgetId),
+		queryKeys.transactionRulePreviews(budgetId),
 	];
 	await Promise.all(
 		keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
