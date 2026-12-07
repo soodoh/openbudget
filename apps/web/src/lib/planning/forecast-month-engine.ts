@@ -1,4 +1,5 @@
 import type {
+	BudgetingScope,
 	CategoryGroupKind,
 	FlexBucket,
 	ForecastLayout,
@@ -29,6 +30,10 @@ export interface ForecastEngineGroup {
 	name: string;
 	kind: CategoryGroupKind;
 	isHidden: boolean;
+	/** Only meaningful on expense groups; income groups plan By Category. */
+	budgetingScope: BudgetingScope;
+	/** The group's own Flex Bucket, used while it is By Group. */
+	flexBucket: FlexBucket;
 }
 
 /** Categories in display order within their group. */
@@ -64,11 +69,13 @@ const FLEX_LAYOUT_CATEGORY_BUCKETS: readonly FlexBucket[] = [
 ];
 
 /**
- * The planned rows of the active layout. Category Layout: every income and
- * expense Category, in display order. Flex Layout: income Categories, then
- * Fixed and Non-Monthly expense Categories, then one Flex Budget row whose
- * Actual is every Flex-bucket Category's. Credit card payment groups never
- * plan.
+ * The planned rows of the active layout. Category Layout: every income
+ * Category, and each expense Category Group's Categories, or one group row
+ * when the group is `By Group` (Group-Level Budgeting), in display order.
+ * Flex Layout: income Categories, then Fixed and Non-Monthly expense rows,
+ * then one Flex Budget row whose Actual is every Flex-bucket row's. A `By
+ * Group` row's Actual is its Categories' total; their own Planned and Flex
+ * Buckets are suspended. Credit card payment groups never plan.
  */
 export function buildForecastRows(
 	layout: ForecastLayout,
@@ -79,8 +86,21 @@ export function buildForecastRows(
 	for (const group of groups) {
 		if (group.kind === "cc_payment") continue;
 		const groupKind = group.kind;
-		for (const cat of categories) {
-			if (cat.groupId !== group.id) continue;
+		const children = categories.filter((cat) => cat.groupId === group.id);
+		if (groupKind === "expense" && group.budgetingScope === "by_group") {
+			categoryRows.push({
+				target: { kind: "category_group", groupId: group.id },
+				name: group.name,
+				groupId: group.id,
+				groupName: group.name,
+				groupKind,
+				flexBucket: group.flexBucket,
+				isHidden: group.isHidden,
+				actualCategoryIds: children.map((cat) => cat.id),
+			});
+			continue;
+		}
+		for (const cat of children) {
 			categoryRows.push({
 				target: { kind: "category", categoryId: cat.id },
 				name: cat.name,

@@ -20,7 +20,10 @@ import {
 import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
 import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
 import { computeForecastActuals } from "./forecast-actual-service";
-import { requireForecastPlanning } from "./forecast-guards";
+import {
+	requireForecastExpenseGroup,
+	requireForecastPlanning,
+} from "./forecast-guards";
 import {
 	applyForecastPlannedChange,
 	loadPlannedResolver,
@@ -41,6 +44,8 @@ export function loadForecastStructure(
 			name: categoryGroup.name,
 			kind: categoryGroup.kind,
 			isHidden: categoryGroup.isHidden,
+			budgetingScope: categoryGroup.budgetingScope,
+			flexBucket: categoryGroup.flexBucket,
 		})
 		.from(categoryGroup)
 		.where(eq(categoryGroup.budgetId, budgetId))
@@ -186,11 +191,14 @@ function planPlannedEdit(
 		}
 		return planForecastPlannedEdit(tx, budgetId, target, change);
 	}
-	if (target.kind !== "category") {
-		throw new ServiceError(
-			422,
-			"Only Category and Flex Budget Planned amounts can be set",
+	if (target.kind === "category_group") {
+		requireForecastExpenseGroup(
+			tx,
+			budgetId,
+			target.groupId,
+			"Only expense Category Groups have a group Planned amount",
 		);
+		return planForecastPlannedEdit(tx, budgetId, target, change);
 	}
 	const row = tx
 		.select({ kind: categoryGroup.kind })

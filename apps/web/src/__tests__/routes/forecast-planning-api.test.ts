@@ -79,6 +79,7 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		forecastLayout: ForecastLayout = "category",
 	): {
 		budgetId: string;
+		groupId: string;
 		rentId: string;
 	} {
 		const budgetId = generateId();
@@ -99,7 +100,7 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		db.insert(schema.category)
 			.values({ id: rentId, groupId, name: "Rent" })
 			.run();
-		return { budgetId, rentId };
+		return { budgetId, groupId, rentId };
 	}
 
 	async function loadRoutes() {
@@ -111,20 +112,36 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 				budgetRole: actorRole,
 			})),
 		}));
-		const [monthRoute, plansRoute, previewRoute, layoutRoute, bucketRoute] =
-			await Promise.all([
-				import("@/routes/api/budgets/$budgetId/forecast/month"),
-				import("@/routes/api/budgets/$budgetId/forecast/plans"),
-				import("@/routes/api/budgets/$budgetId/forecast/plans.preview"),
-				import("@/routes/api/budgets/$budgetId/forecast/layout"),
-				import("@/routes/api/budgets/$budgetId/forecast/flex-buckets"),
-			]);
+		const [
+			monthRoute,
+			plansRoute,
+			previewRoute,
+			layoutRoute,
+			bucketRoute,
+			scopeRoute,
+		] = await Promise.all([
+			import("@/routes/api/budgets/$budgetId/forecast/month"),
+			import("@/routes/api/budgets/$budgetId/forecast/plans"),
+			import("@/routes/api/budgets/$budgetId/forecast/plans.preview"),
+			import("@/routes/api/budgets/$budgetId/forecast/layout"),
+			import("@/routes/api/budgets/$budgetId/forecast/flex-buckets"),
+			import("@/routes/api/budgets/$budgetId/forecast/budgeting-scope"),
+		]);
 		const getMonth = getHandler(monthRoute, "GET");
 		const putPlan = getHandler(plansRoute, "PUT");
 		const postPreview = getHandler(previewRoute, "POST");
 		const putLayout = getHandler(layoutRoute, "PUT");
 		const putBucket = getHandler(bucketRoute, "PUT");
+		const putScope = getHandler(scopeRoute, "PUT");
 		return {
+			setBudgetingScope: (budgetId: string, body: unknown) =>
+				call(
+					putScope,
+					`http://localhost/api/budgets/${budgetId}/forecast/budgeting-scope`,
+					"PUT",
+					budgetId,
+					body,
+				),
 			setLayout: (budgetId: string, body: unknown) =>
 				call(
 					putLayout,
@@ -235,6 +252,116 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		expect(body.layout).toBe("flex");
 		expect(body.rows).toEqual([
 			expect.objectContaining({ name: "Flex Budget", planned: 0 }),
+		]);
+	});
+
+	it("lets an Editor budget a group By Group with its own Planned and Flex Bucket", async () => {
+		const { budgetId, groupId } = seedBudget("forecast", "flex");
+		actorRole = "editor";
+		const api = await loadRoutes();
+		const target = { kind: "category_group", groupId };
+		await api.setPlanned(budgetId, {
+			target,
+			month: "2026-05",
+			amount: 25000,
+		});
+		const edit = {
+			target,
+			month: "2026-03",
+			amount: 20000,
+			applyToFuture: true,
+		};
+
+		const scope = await api.setBudgetingScope(budgetId, {
+			groupId,
+			scope: "by_group",
+		});
+		const bucket = await api.setFlexBucket(budgetId, {
+			target,
+			bucket: "fixed",
+		});
+		const preview = await api.previewPlanned(budgetId, edit);
+		const put = await api.setPlanned(budgetId, edit);
+
+		expect(scope.status).toBe(200);
+		expect(await scope.json()).toEqual({ groupId, scope: "by_group" });
+		expect(bucket.status).toBe(200);
+		expect(await preview.json()).toEqual({
+			overwrittenMonths: {
+				count: 1,
+				months: [{ month: "2026-05", onward: false }],
+			},
+		});
+		expect(put.status).toBe(200);
+		const rows = async (month: string) =>
+			(
+				(await (
+					await api.getMonth(budgetId, month)
+				).json()) as ForecastMonthSummary
+			).rows.map(({ target, name, flexBucket, planned }) => ({
+				target,
+				name,
+				flexBucket,
+				planned,
+			}));
+		expect(await rows("2026-05")).toEqual([
+			{ target, name: "Living", flexBucket: "fixed", planned: 20000 },
+			{
+				target: { kind: "flex_budget" },
+				name: "Flex Budget",
+				flexBucket: "flex",
+				planned: 0,
+			},
+		]);
+	});
+
+	it("returns 422 for group budgeting writes on a Zero-Based Mode budget or an income group, and 403 for a Viewer", async () => {
+		const zeroBased = seedBudget("zero_based");
+		const forecast = seedBudget("forecast");
+		const incomeGroupId = generateId();
+		db.insert(schema.categoryGroup)
+			.values({
+				id: incomeGroupId,
+				budgetId: forecast.budgetId,
+				name: "Income",
+				kind: "income",
+			})
+			.run();
+		const api = await loadRoutes();
+		const writes = (budgetId: string, groupId: string) => {
+			const target = { kind: "category_group", groupId };
+			return [
+				api.setBudgetingScope(budgetId, { groupId, scope: "by_group" }),
+				api.setFlexBucket(budgetId, { target, bucket: "fixed" }),
+				api.setPlanned(budgetId, { target, month: "2026-03", amount: 100 }),
+			];
+		};
+
+		const unavailable = await Promise.all(
+			writes(zeroBased.budgetId, zeroBased.groupId),
+		);
+		const income = await Promise.all(writes(forecast.budgetId, incomeGroupId));
+		const badScope = await api.setBudgetingScope(forecast.budgetId, {
+			groupId: forecast.groupId,
+			scope: "by_tag",
+		});
+		actorRole = "viewer";
+		const forbidden = await Promise.all(
+			writes(forecast.budgetId, forecast.groupId),
+		);
+
+		expect(unavailable.map((res) => res.status)).toEqual([422, 422, 422]);
+		expect(income.map((res) => res.status)).toEqual([422, 422, 422]);
+		expect(badScope.status).toBe(400);
+		expect(forbidden.map((res) => res.status)).toEqual([403, 403, 403]);
+		const body = (await (
+			await api.getMonth(forecast.budgetId, "2026-03")
+		).json()) as ForecastMonthSummary;
+		expect(body.rows).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: forecast.rentId },
+				planned: 0,
+			}),
 		]);
 	});
 

@@ -99,6 +99,17 @@ export const FLEX_BUCKET_LABELS: Record<FlexBucket, string> = {
 	non_monthly: "Non-Monthly",
 	flex: "Flex",
 };
+/**
+ * How an expense Category Group plans in Forecast Mode: `by_group`
+ * (**Group-Level Budgeting**) plans the group as one unit with its own
+ * **Planned** amount and **Flex Bucket**, suspending its Categories' own.
+ */
+export const BUDGETING_SCOPES = ["by_category", "by_group"] as const;
+export type BudgetingScope = (typeof BUDGETING_SCOPES)[number];
+export const BUDGETING_SCOPE_LABELS: Record<BudgetingScope, string> = {
+	by_category: "By Category",
+	by_group: "By Group",
+};
 export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Ready to Assign",
 	forecast: "Uncategorized",

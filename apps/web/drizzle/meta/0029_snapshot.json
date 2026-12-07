@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4a49edcc-860b-415f-8355-c6ca245dcf4d",
+  "id": "95c3b251-cc4a-4fb8-941e-ed50d7c86844",
   "prevId": "45794200-ed34-45aa-b056-2b16a0bcfa77",
   "tables": {
     "account": {
@@ -592,44 +592,6 @@
           "autoincrement": false,
           "default": "'flex'"
         },
-        "rollover_enabled": {
-          "name": "rollover_enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "rollover_configured": {
-          "name": "rollover_configured",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "rollover_start_month": {
-          "name": "rollover_start_month",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rollover_start_balance": {
-          "name": "rollover_start_balance",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "rollover_disabled_from_month": {
-          "name": "rollover_disabled_from_month",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "linked_account_id": {
           "name": "linked_account_id",
           "type": "text",
@@ -749,6 +711,22 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "budgeting_scope": {
+          "name": "budgeting_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'by_category'"
+        },
+        "flex_bucket": {
+          "name": "flex_bucket",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'flex'"
         },
         "created_at": {
           "name": "created_at",
