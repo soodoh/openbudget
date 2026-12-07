@@ -12,6 +12,7 @@ import {
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
 	BUDGET_MOVE_KINDS,
+	BUDGETING_SCOPES,
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
@@ -147,6 +148,14 @@ export const categoryGroup = sqliteTable(
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		/** Forecast Mode expense groups only; income groups stay By Category. */
+		budgetingScope: text("budgeting_scope", { enum: BUDGETING_SCOPES })
+			.notNull()
+			.default("by_category"),
+		/** The group's own Flex Bucket, used while it is By Group. */
+		flexBucket: text("flex_bucket", { enum: FLEX_BUCKETS })
+			.notNull()
+			.default("flex"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
