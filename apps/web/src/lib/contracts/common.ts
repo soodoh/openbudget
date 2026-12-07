@@ -255,6 +255,13 @@ export function isSystemPayeeName(name: string): boolean {
 	return SYSTEM_PAYEE_FOLDED_NAMES.has(foldPayeeName(name));
 }
 
+export const PAYEE_AUTO_CATEGORY_MODES = [
+	"auto_learn",
+	"always",
+	"off",
+] as const;
+export type PayeeAutoCategoryMode = (typeof PAYEE_AUTO_CATEGORY_MODES)[number];
+
 export const REVIEW_STATUSES = ["needs_review", "reviewed"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {

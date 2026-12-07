@@ -44,6 +44,7 @@ const marketPayee: PayeeSummary = {
 	budgetId: "budget-1",
 	name: "Market",
 	autoCategoryId: null,
+	autoCategoryMode: "auto_learn",
 };
 
 const tax: TagSummary = {

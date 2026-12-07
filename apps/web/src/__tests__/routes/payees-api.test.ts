@@ -125,7 +125,13 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 		const plain = await api.list();
 		expect(plain.status).toBe(200);
 		expect(await plain.json()).toEqual([
-			{ id: entry.payeeId, budgetId, name: "Store", autoCategoryId: null },
+			{
+				id: entry.payeeId,
+				budgetId,
+				name: "Store",
+				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
+			},
 		]);
 
 		const withCounts = await api.list("?include=references");
@@ -136,6 +142,7 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 				budgetId,
 				name: "Store",
 				autoCategoryId: null,
+				autoCategoryMode: "auto_learn",
 				isSystem: false,
 				references: {
 					transactions: 1,

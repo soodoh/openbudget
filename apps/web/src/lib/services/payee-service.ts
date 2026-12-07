@@ -1,8 +1,24 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+	and,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	notExists,
+	sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import type * as schema from "@/db/schema";
-import { budget, category, categoryGroup, payee } from "@/db/schema";
+import {
+	budget,
+	category,
+	categoryGroup,
+	payee,
+	transaction,
+	transactionSplit,
+} from "@/db/schema";
 import {
 	type BudgetRole,
 	foldPayeeName,
@@ -128,6 +144,7 @@ const summary = {
 	budgetId: payee.budgetId,
 	name: payee.name,
 	autoCategoryId: payee.autoCategoryId,
+	autoCategoryMode: payee.autoCategoryMode,
 };
 const payeeInput = z.object({
 	name: z.string().trim().min(1),
@@ -304,12 +321,54 @@ export class PayeeService {
 		return payeeId === undefined && payeeName === undefined ? undefined : null;
 	}
 
-	learnCategory(budgetId: string, payeeId: string, categoryId: string) {
-		requireCategories(this.db, budgetId, [categoryId]);
+	/**
+	 * 2-of-3 habit learning: when at least two of the Payee's three most recent
+	 * countable transactions share a category, that category becomes its
+	 * autoCategoryId. Runs inside the caller's transaction.
+	 */
+	relearnCategory(budgetId: string, payeeId: string) {
+		const mode = this.db
+			.select({ mode: payee.autoCategoryMode })
+			.from(payee)
+			.where(this.scope(budgetId, payeeId))
+			.get()?.mode;
+		if (mode !== "auto_learn") return;
+		const recent = this.db
+			.select({ categoryId: transaction.categoryId })
+			.from(transaction)
+			.innerJoin(payee, eq(payee.id, transaction.payeeId))
+			.where(
+				and(
+					this.scope(budgetId, payeeId),
+					isNotNull(transaction.categoryId),
+					eq(transaction.reviewStatus, "reviewed"),
+					eq(transaction.entryKind, "normal"),
+					isNull(transaction.transferTransactionId),
+					notExists(
+						this.db
+							.select({ id: transactionSplit.id })
+							.from(transactionSplit)
+							.where(eq(transactionSplit.transactionId, transaction.id)),
+					),
+				),
+			)
+			.orderBy(
+				desc(transaction.date),
+				desc(transaction.createdAt),
+				desc(transaction.id),
+			)
+			.limit(3)
+			.all();
+		const counts = new Map<string, number>();
+		for (const { categoryId } of recent) {
+			if (categoryId) counts.set(categoryId, (counts.get(categoryId) ?? 0) + 1);
+		}
+		const habit = [...counts].find(([, count]) => count >= 2)?.[0];
+		if (!habit) return;
 		this.db
 			.update(payee)
-			.set({ autoCategoryId: categoryId })
-			.where(and(this.scope(budgetId, payeeId), isNull(payee.autoCategoryId)))
+			.set({ autoCategoryId: habit })
+			.where(this.scope(budgetId, payeeId))
 			.run();
 	}
 

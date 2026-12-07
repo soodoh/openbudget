@@ -1325,9 +1325,19 @@ function saveEntry(
 			replacementSplits,
 		);
 	}
-	const regularCreate = !current && !destination && !splits.length;
-	if (regularCreate && categoryId && payeeId)
-		payees.learnCategory(budgetId, payeeId, categoryId);
+	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
+	const payeeChanged = Boolean(current) && savedPayeeId !== current?.payeeId;
+	if (
+		!current ||
+		payeeChanged ||
+		link.categoryId !== current.categoryId ||
+		(nextReviewStatus === "reviewed" && current.reviewStatus !== "reviewed")
+	) {
+		if (savedPayeeId) payees.relearnCategory(budgetId, savedPayeeId);
+		// The edited transaction may have been one of the old Payee's habits.
+		if (payeeChanged && current?.payeeId)
+			payees.relearnCategory(budgetId, current.payeeId);
+	}
 	return entryId;
 }
 
@@ -1750,6 +1760,14 @@ export class TransactionService {
 					.set(change)
 					.where(inArray(transaction.id, ids))
 					.run();
+				if (
+					input.action === "set_review_status" &&
+					input.reviewStatus === "reviewed"
+				) {
+					const payees = new PayeeService(db);
+					for (const payeeId of new Set(rows.map((row) => row.payeeId)))
+						if (payeeId) payees.relearnCategory(budgetId, payeeId);
+				}
 			}
 			return result;
 		}, immediate);

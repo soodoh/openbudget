@@ -86,23 +86,6 @@ describe("PayeeService", () => {
 		expect(service.list("budget")).toEqual([saved]);
 	});
 
-	it("validates category ownership when learning directly and does not overwrite learned categories", () => {
-		const saved = service.findOrCreateByName("budget", "Store");
-		const learnForeign = () =>
-			service.learnCategory("budget", saved.id, "cat-other");
-		expect(learnForeign).toThrow(expect.objectContaining({ status: 404 }));
-		expect(service.getById("budget", saved.id)).toEqual(saved);
-		service.learnCategory("budget", saved.id, "cat-budget");
-		db.insert(category)
-			.values({ id: "second", groupId: "group-budget", name: "Second" })
-			.run();
-		service.learnCategory("budget", saved.id, "second");
-		expect(learnForeign).toThrow(expect.objectContaining({ status: 404 }));
-		expect(service.getById("budget", saved.id).autoCategoryId).toBe(
-			"cat-budget",
-		);
-	});
-
 	it("verifies payee and category ownership before updates or deletes", () => {
 		const saved = service.findOrCreateByName("budget", "Store");
 		expect(() =>

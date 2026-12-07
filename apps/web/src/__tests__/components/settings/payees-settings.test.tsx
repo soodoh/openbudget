@@ -23,6 +23,7 @@ function makePayee(
 	return {
 		budgetId,
 		autoCategoryId: null,
+		autoCategoryMode: "auto_learn",
 		isSystem: false,
 		references: {
 			transactions: 0,

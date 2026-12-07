@@ -15,6 +15,7 @@ import {
 	CATEGORY_GROUP_KINDS,
 	ENTRY_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
+	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
@@ -309,6 +310,11 @@ export const payee = sqliteTable(
 		autoCategoryId: text("auto_category_id").references(() => category.id, {
 			onDelete: "set null",
 		}),
+		autoCategoryMode: text("auto_category_mode", {
+			enum: PAYEE_AUTO_CATEGORY_MODES,
+		})
+			.notNull()
+			.default("auto_learn"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
