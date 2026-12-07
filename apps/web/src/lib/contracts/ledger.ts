@@ -76,6 +76,15 @@ export interface PayeeSummary {
 	autoCategoryId: string | null;
 }
 
+/** Rows that point at a Payee, per reference kind, plus their sum. */
+export interface PayeeReferenceCounts {
+	transactions: number;
+	splits: number;
+	scheduledTransactions: number;
+	scheduledSplits: number;
+	total: number;
+}
+
 export interface TagUsageCounts {
 	transactions: number;
 	splits: number;
