@@ -25,11 +25,13 @@ import {
 	isSystemPayeeName,
 	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
-import type {
-	PayeeListItem,
-	PayeeReferenceCounts,
-	PayeeSummary,
-	UpdateTransactionInput,
+import {
+	PAYEE_NAME_COLLISION,
+	type PayeeListItem,
+	type PayeeNameCollisionBody,
+	type PayeeReferenceCounts,
+	type PayeeSummary,
+	type UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import {
@@ -43,9 +45,11 @@ export type DbExecutor =
 	| Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
 
 export class ServiceError extends Error {
+	/** `details` are extra JSON fields for the error body, beside `error`. */
 	constructor(
 		readonly status: 400 | 403 | 404 | 409 | 413 | 422,
 		message: string,
+		readonly details?: Record<string, unknown>,
 	) {
 		super(message);
 		this.name = "ServiceError";
@@ -127,7 +131,10 @@ export async function ledgerResponse(
 	} catch (error) {
 		if (error instanceof Response) return error;
 		if (error instanceof ServiceError)
-			return Response.json({ error: error.message }, { status: error.status });
+			return Response.json(
+				{ ...error.details, error: error.message },
+				{ status: error.status },
+			);
 		throw error;
 	}
 }
@@ -189,8 +196,22 @@ function assertRenameAllowed(
 	if (isSystemPayeeName(name)) {
 		throw new ServiceError(422, `"${name}" is reserved for a system payee`);
 	}
-	if (findPayeeNameCollision(db, existing.budgetId, name, existing.id)) {
-		throw new ServiceError(409, `A payee named "${name}" already exists`);
+	const collision = findPayeeNameCollision(
+		db,
+		existing.budgetId,
+		name,
+		existing.id,
+	);
+	if (collision) {
+		const details: Omit<PayeeNameCollisionBody, "error"> = {
+			code: PAYEE_NAME_COLLISION,
+			existingPayee: { id: collision.id, name: collision.name },
+		};
+		throw new ServiceError(
+			409,
+			`A payee named "${name}" already exists`,
+			details,
+		);
 	}
 }
 

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { Badge } from "@/components/ui/badge";
-import type { PayeeListItem } from "@/lib/contracts/ledger";
+import type { PayeeListItem, PayeeSummary } from "@/lib/contracts/ledger";
 import { PayeeAutoCategorizationSection } from "./payee-auto-categorization-section";
 import { PayeeRenameSection } from "./payee-rename-section";
 import { PayeeUsageSection } from "./payee-usage-section";
@@ -14,9 +14,12 @@ import { PayeeUsageSection } from "./payee-usage-section";
 export function PayeeInspector({
 	payee,
 	readOnly,
+	onMerged,
 }: {
 	payee: PayeeListItem;
 	readOnly: boolean;
+	/** Called after this Payee is merged into another (rename collision). */
+	onMerged?: (survivor: PayeeSummary) => void;
 }) {
 	const headingId = useId();
 	return (
@@ -31,7 +34,12 @@ export function PayeeInspector({
 				{payee.isSystem && <Badge variant="secondary">System</Badge>}
 			</div>
 			<PayeeUsageSection payee={payee} />
-			<PayeeRenameSection key={payee.id} payee={payee} readOnly={readOnly} />
+			<PayeeRenameSection
+				key={payee.id}
+				payee={payee}
+				readOnly={readOnly}
+				onMerged={onMerged}
+			/>
 			<PayeeAutoCategorizationSection
 				key={`auto-category-${payee.id}`}
 				payee={payee}
