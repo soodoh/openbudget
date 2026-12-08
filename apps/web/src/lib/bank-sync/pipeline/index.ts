@@ -1,8 +1,10 @@
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
+import { adoptFileImportedRow } from "./adopt-file-imported-row";
 import { ingestNewRow } from "./ingest-new-row";
 import { matchExistingTransaction } from "./match-existing-transaction";
 import { skipAlreadySynced } from "./skip-already-synced";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
+import { skipTombstoned } from "./skip-tombstoned";
 import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
 
 export type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
@@ -18,11 +20,13 @@ export type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
  */
 export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	// slot: skip tombstoned externalTransactionId (#161)
+	skipTombstoned,
 
 	skipBeforeSyncStartDate,
 	skipAlreadySynced,
 
 	// slot: cross-source CSV/OFX dedup (#161)
+	adoptFileImportedRow,
 
 	// slot: resolve the matching Pending Transaction (#159)
 
