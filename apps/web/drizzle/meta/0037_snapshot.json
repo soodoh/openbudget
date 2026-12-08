@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9470e5e2-5b5c-43e1-a42b-66431391fe88",
+  "id": "118aee64-6ab8-4f63-aa4c-1e4f348fe8a6",
   "prevId": "2fa9a70b-71db-48ec-a6a7-be905d974755",
   "tables": {
     "account": {
@@ -272,14 +272,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "sync_warnings": {
-          "name": "sync_warnings",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
         },
         "created_at": {
           "name": "created_at",
@@ -2773,6 +2765,76 @@
           "tableTo": "user",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "synced_transaction_tombstone": {
+      "name": "synced_transaction_tombstone",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "external_transaction_id": {
+          "name": "external_transaction_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "synced_transaction_tombstone_unique": {
+          "name": "synced_transaction_tombstone_unique",
+          "columns": [
+            "account_id",
+            "provider",
+            "external_transaction_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "synced_transaction_tombstone_account_id_financial_account_id_fk": {
+          "name": "synced_transaction_tombstone_account_id_financial_account_id_fk",
+          "tableFrom": "synced_transaction_tombstone",
+          "tableTo": "financial_account",
+          "columnsFrom": [
+            "account_id"
           ],
           "columnsTo": [
             "id"
