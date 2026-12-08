@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { isImmutableToSync } from "@/lib/bank-sync/reconciliation";
 import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
@@ -250,5 +251,43 @@ describe("Bank Sync reconciliation safeguards", () => {
 
 		expect(rows()).toEqual(before);
 		expect(links.list("budget")[0].warnings).toEqual([]);
+	});
+});
+
+describe("isImmutableToSync", () => {
+	const reconciled = {
+		reconciled: true,
+		bankConnectionId: "connection",
+	} as const;
+
+	it("lets sync keep updating its own reconciled Balance Sync Adjustment", () => {
+		expect(
+			isImmutableToSync({
+				...reconciled,
+				entryKind: "adjustment",
+				externalTransactionId: "balance-sync:2025-12-07",
+			}),
+		).toBe(false);
+	});
+
+	it.each([
+		[
+			"a reconciled synced row",
+			{ entryKind: "normal", externalTransactionId: "TRN-1" },
+		],
+		[
+			"a synced row whose provider id looks like a Balance Sync Adjustment's",
+			{ entryKind: "normal", externalTransactionId: "balance-sync:2025-12-07" },
+		],
+		[
+			"the user's Reconciliation Balance Adjustment",
+			{ entryKind: "adjustment", externalTransactionId: null },
+		],
+		[
+			"a Starting Balance",
+			{ entryKind: "opening", externalTransactionId: null },
+		],
+	] as const)("keeps %s immutable", (_label, row) => {
+		expect(isImmutableToSync({ ...reconciled, ...row })).toBe(true);
 	});
 });

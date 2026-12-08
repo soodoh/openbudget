@@ -340,6 +340,7 @@ export class BankAccountLinkService {
 	 */
 	setSyncMode(
 		budgetId: string,
+		connectionId: string,
 		linkId: string,
 		actorRole: BudgetRole,
 		draft: UpdateBankAccountLinkInput,
@@ -362,6 +363,7 @@ export class BankAccountLinkService {
 					.where(
 						and(
 							eq(bankAccountLink.id, linkId),
+							eq(bankConnection.id, connectionId),
 							eq(bankConnection.budgetId, budgetId),
 						),
 					)

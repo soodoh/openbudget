@@ -383,6 +383,46 @@ describe("Balance Only Sync Mode", () => {
 		expect(bank.requests).toEqual([]);
 	});
 
+	it("updates only its own adjustment: the user's reconciled rows and Reconciliation Balance Adjustment stay as they are", async () => {
+		const houseId = createHouse(40_000_000);
+		reportBalance("HOUSE", 40_500_000);
+		await linkHouse(houseId);
+		accounts.reconcile("budget", {
+			accountId: houseId,
+			date: "2025-12-07",
+			statementBalance: 40_700_000,
+			createAdjustment: true,
+		});
+		const userRows = () =>
+			rowsIn(houseId).filter(
+				(row) => row.payeeName !== "Balance Sync Adjustment",
+			);
+		const before = userRows();
+		expect(before).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					payeeName: "Reconciliation Balance Adjustment",
+					amount: 200_000,
+					reconciled: true,
+				}),
+			]),
+		);
+
+		reportBalance("HOUSE", 40_800_000);
+		await syncNow();
+
+		expect(userRows()).toEqual(before);
+		expect(adjustmentsIn(houseId)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					payeeName: "Balance Sync Adjustment",
+					amount: 600_000,
+				}),
+			]),
+		);
+		expect(accounts.getById("budget", houseId).workingBalance).toBe(40_800_000);
+	});
+
 	describe("changing the Sync Mode later", () => {
 		it("lets an Owner switch a Tracking Account to Transactions + Balance, importing only rows after the switch", async () => {
 			const houseId = createHouse(40_000_000);
@@ -403,9 +443,15 @@ describe("Balance Only Sync Mode", () => {
 				}),
 			);
 
-			const updated = links.setSyncMode("budget", link.id, "owner", {
-				syncMode: "transactions_and_balance",
-			});
+			const updated = links.setSyncMode(
+				"budget",
+				"connection",
+				link.id,
+				"owner",
+				{
+					syncMode: "transactions_and_balance",
+				},
+			);
 			now = new Date("2025-12-08T15:00:00Z");
 			reportBalance("HOUSE", 39_998_000);
 			await syncNow();
@@ -425,13 +471,19 @@ describe("Balance Only Sync Mode", () => {
 		it("lets an Owner switch a Tracking Account back to Balance Only", async () => {
 			const houseId = createHouse(40_000_000);
 			const link = await linkHouse(houseId);
-			links.setSyncMode("budget", link.id, "owner", {
+			links.setSyncMode("budget", "connection", link.id, "owner", {
 				syncMode: "transactions_and_balance",
 			});
 
-			const updated = links.setSyncMode("budget", link.id, "owner", {
-				syncMode: "balance_only",
-			});
+			const updated = links.setSyncMode(
+				"budget",
+				"connection",
+				link.id,
+				"owner",
+				{
+					syncMode: "balance_only",
+				},
+			);
 			reportBalance("HOUSE", 40_200_000);
 			await syncNow();
 
@@ -457,7 +509,7 @@ describe("Balance Only Sync Mode", () => {
 			);
 
 			const error = await serviceError(() =>
-				links.setSyncMode("budget", created[0].id, "owner", {
+				links.setSyncMode("budget", "connection", created[0].id, "owner", {
 					syncMode: "balance_only",
 				}),
 			);
@@ -472,7 +524,7 @@ describe("Balance Only Sync Mode", () => {
 				const link = await linkHouse(createHouse());
 
 				const error = await serviceError(() =>
-					links.setSyncMode("budget", link.id, role, {
+					links.setSyncMode("budget", "connection", link.id, role, {
 						syncMode: "transactions_and_balance",
 					}),
 				);
@@ -484,7 +536,7 @@ describe("Balance Only Sync Mode", () => {
 
 		it("returns 404 for a link in another Budget", async () => {
 			const error = await serviceError(() =>
-				links.setSyncMode("other-budget", "missing", "owner", {
+				links.setSyncMode("other-budget", "connection", "missing", "owner", {
 					syncMode: "balance_only",
 				}),
 			);

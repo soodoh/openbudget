@@ -114,6 +114,10 @@ describe("Bank Connection routes", () => {
 				import(
 					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.sync"
 				),
+			link: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.links.$linkId"
+				),
 			syncLink: () =>
 				import(
 					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.links.$linkId.sync"
@@ -351,5 +355,68 @@ describe("Bank Connection routes", () => {
 			403, 400, 200,
 		]);
 		expect(await owner.json()).toMatchObject({ id, syncIntervalMinutes: 720 });
+	});
+
+	it("links a Tracking Account as Balance Only and lets only the Owner change its Sync Mode", async () => {
+		const { id } = await (await connect()).json();
+		const linked = await call(
+			"links",
+			"POST",
+			{ connectionId: id },
+			{
+				links: [
+					{
+						externalAccountId: "A",
+						target: { kind: "new", name: "Car", type: "vehicle" },
+					},
+				],
+			},
+		);
+		const [link] = (await linked.json()).links;
+		expect(link.syncMode).toBe("balance_only");
+		const change = (syncMode: string) =>
+			call(
+				"link",
+				"PATCH",
+				{ connectionId: id, linkId: link.id },
+				{ syncMode },
+			);
+
+		role = "editor";
+		const editor = await change("transactions_and_balance");
+		role = "owner";
+		const invalid = await change("everything");
+		const owner = await change("transactions_and_balance");
+
+		expect([editor.status, invalid.status, owner.status]).toEqual([
+			403, 400, 200,
+		]);
+		expect(await owner.json()).toMatchObject({
+			id: link.id,
+			syncMode: "transactions_and_balance",
+		});
+	});
+
+	it("rejects Balance Only for a Budget Account with 422", async () => {
+		const { id } = await (await connect()).json();
+		const linked = await call(
+			"links",
+			"POST",
+			{ connectionId: id },
+			{
+				links: [
+					{
+						externalAccountId: "A",
+						target: { kind: "new", name: "Checking", type: "checking" },
+						syncMode: "balance_only",
+					},
+				],
+			},
+		);
+
+		expect(linked.status).toBe(422);
+		expect(await linked.json()).toMatchObject({
+			error: expect.stringContaining("Tracking Accounts"),
+		});
 	});
 });
