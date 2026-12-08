@@ -62,6 +62,8 @@ export interface RegisterApiOptions {
 		current: TransactionDto,
 		body: Record<string, unknown>,
 	) => TransactionDto;
+	/** The rows that replace a matched row after Unmatch. */
+	unmatch?: (current: TransactionDto) => TransactionDto[];
 }
 
 function applyPatch(
@@ -98,6 +100,7 @@ export function stubRegisterApi(
 		tags = [],
 		preview = { total: 0, rows: [] },
 		saveTransaction,
+		unmatch,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
@@ -175,6 +178,19 @@ export function stubRegisterApi(
 					tx.id === saved.id ? saved : tx,
 				);
 				return Response.json(saved);
+			}
+			const unmatched = transactions.find(
+				(tx) => url === `${api}/bank-sync/transactions/${tx.id}/unmatch`,
+			);
+			if (method === "POST" && unmatched && unmatch) {
+				const [restored, imported] = unmatch(unmatched);
+				transactions = transactions.flatMap((tx) =>
+					tx.id === unmatched.id ? [restored, imported] : [tx],
+				);
+				return Response.json({
+					restoredId: restored.id,
+					importedId: imported.id,
+				});
 			}
 			if (method === "POST" && url === `${api}/rules`)
 				return Response.json(
