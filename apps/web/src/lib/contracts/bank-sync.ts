@@ -1,9 +1,11 @@
 import type {
+	AccountType,
 	BankConnectionStatus,
 	BankSyncProviderId,
 	BudgetRole,
 	Day,
 	Minor,
+	SyncMode,
 } from "./common";
 
 /** Why Bank Sync is off: the encryption key is unset or unusable. */
@@ -55,10 +57,64 @@ export interface BankConnectionDto {
 	updatedAt: string;
 }
 
+/** One external account mapped 1:1 to an OpenBudget account. */
+export interface BankAccountLinkDto {
+	id: string;
+	bankConnectionId: string;
+	accountId: string;
+	accountName: string;
+	externalAccountId: string;
+	syncMode: SyncMode;
+	/** Rows dated before this day are never imported. */
+	syncStartDate: Day;
+	/** The bank's balance on the latest sync, in minor units. */
+	lastSyncedBalance: Minor | null;
+	/** ISO timestamp of the latest sync that reported the balance. */
+	lastSyncedBalanceAt: string | null;
+}
+
 export interface BankSyncOverview {
 	status: BankSyncStatus;
 	permissions: BankSyncPermissions;
 	connections: BankConnectionDto[];
+	links: BankAccountLinkDto[];
+}
+
+/** Where an external account's transactions go. */
+export type BankAccountLinkTarget =
+	| { kind: "existing"; accountId: string }
+	| { kind: "new"; name: string; type: AccountType };
+
+export interface LinkBankAccountInput {
+	externalAccountId: string;
+	target: BankAccountLinkTarget;
+	/**
+	 * First day to import. Defaults to the day after the account's latest
+	 * transaction, or 90 days of history for an account without any.
+	 */
+	syncStartDate?: Day;
+}
+
+export interface LinkBankAccountsInput {
+	links: LinkBankAccountInput[];
+}
+
+/** What one sync did: imported row count and the connection's health. */
+export interface BankSyncRunDto {
+	ok: boolean;
+	/** User-facing failure message; never contains credentials. */
+	error: string | null;
+	importedCount: number;
+}
+
+export interface LinkBankAccountsResult {
+	links: BankAccountLinkDto[];
+	sync: BankSyncRunDto;
+}
+
+export interface SyncNowResult {
+	connection: BankConnectionDto;
+	sync: BankSyncRunDto;
 }
 
 export interface ConnectBankInput {

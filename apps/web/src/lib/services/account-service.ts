@@ -236,7 +236,50 @@ function hasTransactions(db: DbExecutor, accountId: string): boolean {
 	);
 }
 
-function postAccountBalance(
+/**
+ * Inserts an account at the end of the Budget's order inside the caller's
+ * open DB transaction, with its Credit Card Payment category when a Zero-Based
+ * Budget gets an on-budget credit card. Returns the new account id.
+ */
+export function insertAccount(
+	tx: DbExecutor,
+	budgetId: string,
+	values: {
+		name: string;
+		type: AccountType;
+		onBudget: boolean;
+		notes: string | null;
+	},
+): string {
+	const budgetRow = requireBudget(tx, budgetId);
+	const id = generateId();
+	const last = tx
+		.select({ order: max(financialAccount.sortOrder) })
+		.from(financialAccount)
+		.where(eq(financialAccount.budgetId, budgetId))
+		.get();
+	tx.insert(financialAccount)
+		.values({
+			id,
+			budgetId,
+			...values,
+			sortOrder: (last?.order ?? -1) + 1,
+		})
+		.run();
+	if (
+		budgetRow.mode === "zero_based" &&
+		values.type === "credit_card" &&
+		values.onBudget
+	)
+		createPaymentCategory(tx, budgetId, id, values.name);
+	return id;
+}
+
+/**
+ * Posts a Starting Balance (`opening`) or Reconciliation Balance Adjustment
+ * (`adjustment`) system row inside the caller's open DB transaction.
+ */
+export function postSystemBalanceEntry(
 	db: DbExecutor,
 	budgetId: string,
 	entry: {
@@ -333,28 +376,9 @@ export class AccountService {
 		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
-			const budgetRow = requireBudget(tx, budgetId);
-			const id = generateId();
-			const last = tx
-				.select({ order: max(financialAccount.sortOrder) })
-				.from(financialAccount)
-				.where(eq(financialAccount.budgetId, budgetId))
-				.get();
-			tx.insert(financialAccount)
-				.values({
-					id,
-					budgetId,
-					name,
-					type,
-					onBudget,
-					notes,
-					sortOrder: (last?.order ?? -1) + 1,
-				})
-				.run();
-			if (budgetRow.mode === "zero_based" && type === "credit_card" && onBudget)
-				createPaymentCategory(tx, budgetId, id, name);
+			const id = insertAccount(tx, budgetId, { name, type, onBudget, notes });
 			if (openingBalance !== 0) {
-				postAccountBalance(tx, budgetId, {
+				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
 					date: openingDate,
 					amount: openingBalance,
@@ -521,7 +545,7 @@ export class AccountService {
 							"Statement balance differs; enable createAdjustment to reconcile",
 						);
 					requireOpenAccount(account);
-					adjustmentTransactionId = postAccountBalance(db, budgetId, {
+					adjustmentTransactionId = postSystemBalanceEntry(db, budgetId, {
 						accountId,
 						date,
 						amount: difference,

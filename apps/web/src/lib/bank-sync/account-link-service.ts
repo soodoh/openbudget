@@ -1,0 +1,441 @@
+/**
+ * Mapping a Bank Connection's external accounts 1:1 to OpenBudget accounts
+ * (Link to Existing / Create New), the initial backfill, and Sync Now.
+ *
+ * Linking validates first, then fetches the history (no writes yet), then in
+ * one write transaction creates accounts and links, applies the rows through
+ * the posted-row pipeline and, for Create New, posts the Starting Balance that
+ * makes the cleared balance equal the bank's.
+ */
+import { and, asc, eq, inArray, max, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+	bankAccountLink,
+	bankConnection,
+	budget,
+	financialAccount,
+	transaction,
+} from "@/db/schema";
+import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
+import {
+	requireBankConnection,
+	toBankConnectionDto,
+} from "@/lib/bank-sync/bank-connection-service";
+import {
+	requireBankSyncOwner,
+	requireBankSyncRunner,
+} from "@/lib/bank-sync/permissions";
+import type { BankAccountLinkRow } from "@/lib/bank-sync/pipeline/types";
+import {
+	applySyncResult,
+	budgetToday,
+	fetchSyncRange,
+	openCredentials,
+	resolveSyncProvider,
+	runConnectionSync,
+	type SyncRunnerDeps,
+	toSyncRunResult,
+} from "@/lib/bank-sync/sync-runner";
+import type {
+	BankAccountLinkDto,
+	LinkBankAccountsInput,
+	LinkBankAccountsResult,
+	SyncNowResult,
+} from "@/lib/contracts/bank-sync";
+import {
+	ACCOUNT_TYPES,
+	addDays,
+	type BudgetRole,
+	type Day,
+	isTrackingAccountType,
+	isValidDay,
+} from "@/lib/contracts/common";
+import { getVault, type Vault } from "@/lib/crypto/vault";
+import { generateId } from "@/lib/id";
+import {
+	insertAccount,
+	postSystemBalanceEntry,
+} from "@/lib/services/account-service";
+import {
+	type DbExecutor,
+	type LedgerDb,
+	ledgerInput,
+	ServiceError,
+} from "@/lib/services/payee-service";
+
+/** History a link pulls when nothing earlier sets its Sync Start Date. */
+export const DEFAULT_BACKFILL_DAYS = 90;
+
+const day = z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date");
+export const linkBankAccountsInput: z.ZodType<LinkBankAccountsInput> = z.object(
+	{
+		links: z
+			.array(
+				z.object({
+					externalAccountId: z.string().min(1),
+					target: z.discriminatedUnion("kind", [
+						z.object({
+							kind: z.literal("existing"),
+							accountId: z.string().min(1),
+						}),
+						z.object({
+							kind: z.literal("new"),
+							name: z.string().trim().min(1, "Enter an account name"),
+							type: z.enum(ACCOUNT_TYPES),
+						}),
+					]),
+					syncStartDate: day.optional(),
+				}),
+			)
+			.min(1, "Choose at least one account to link"),
+	},
+);
+
+export interface BankAccountLinkServiceDeps
+	extends Partial<Omit<SyncRunnerDeps, "vault">> {
+	vault?: () => Vault;
+	now?: () => Date;
+}
+
+export function listBankAccountLinks(
+	db: DbExecutor,
+	budgetId: string,
+): BankAccountLinkDto[] {
+	return db
+		.select({ link: bankAccountLink, accountName: financialAccount.name })
+		.from(bankAccountLink)
+		.innerJoin(
+			bankConnection,
+			eq(bankConnection.id, bankAccountLink.bankConnectionId),
+		)
+		.innerJoin(
+			financialAccount,
+			eq(financialAccount.id, bankAccountLink.accountId),
+		)
+		.where(eq(bankConnection.budgetId, budgetId))
+		.orderBy(asc(financialAccount.sortOrder), asc(bankAccountLink.id))
+		.all()
+		.map(({ link, accountName }) => toBankAccountLinkDto(link, accountName));
+}
+
+function toBankAccountLinkDto(
+	link: BankAccountLinkRow,
+	accountName: string,
+): BankAccountLinkDto {
+	return {
+		id: link.id,
+		bankConnectionId: link.bankConnectionId,
+		accountId: link.accountId,
+		accountName,
+		externalAccountId: link.externalAccountId,
+		syncMode: link.syncMode,
+		syncStartDate: link.syncStartDate,
+		lastSyncedBalance: link.lastSyncedBalance,
+		lastSyncedBalanceAt: link.lastSyncedBalanceAt?.toISOString() ?? null,
+	};
+}
+
+/** Day after the account's latest transaction, reconciled or not. */
+function dayAfterLatestTransaction(db: DbExecutor, accountId: string) {
+	const row = db
+		.select({ latest: max(transaction.date) })
+		.from(transaction)
+		.where(eq(transaction.accountId, accountId))
+		.get();
+	return row?.latest ? addDays(row.latest, 1) : null;
+}
+
+interface PlannedLink {
+	id: string;
+	externalAccountId: string;
+	syncStartDate: Day;
+	target:
+		| { kind: "existing"; accountId: string }
+		| { kind: "new"; name: string; type: (typeof ACCOUNT_TYPES)[number] };
+}
+
+export class BankAccountLinkService {
+	constructor(
+		private readonly db: LedgerDb,
+		private readonly deps: BankAccountLinkServiceDeps = {},
+	) {}
+
+	private runnerDeps(): SyncRunnerDeps {
+		const vault = requireBankSyncEnabled((this.deps.vault ?? getVault)());
+		return {
+			vault: () => vault,
+			resolveProvider: this.deps.resolveProvider,
+			providerDeps: this.deps.providerDeps,
+		};
+	}
+
+	private now() {
+		return this.deps.now?.() ?? new Date();
+	}
+
+	list(budgetId: string): BankAccountLinkDto[] {
+		return listBankAccountLinks(this.db, budgetId);
+	}
+
+	/**
+	 * Owner only. Links each external account to an existing or new account
+	 * and imports its history from the Sync Start Date.
+	 */
+	async link(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+		draft: LinkBankAccountsInput,
+	): Promise<LinkBankAccountsResult> {
+		requireBankSyncOwner(actorRole);
+		const deps = this.runnerDeps();
+		const input = ledgerInput(linkBankAccountsInput, draft);
+		const connection = requireBankConnection(this.db, budgetId, connectionId);
+		const now = this.now();
+		const today = budgetToday(this.db, budgetId, now);
+		const planned = this.planLinks(budgetId, connection, input, today);
+
+		const opened = openCredentials(deps.vault(), connection);
+		if (!opened.ok) {
+			this.db
+				.update(bankConnection)
+				.set({ status: "reconnect_required", lastError: opened.error })
+				.where(eq(bankConnection.id, connection.id))
+				.run();
+			throw new ServiceError(409, opened.error);
+		}
+		const start = planned.map((link) => link.syncStartDate).sort()[0];
+		const outcome = await fetchSyncRange(
+			resolveSyncProvider(deps, connection.provider),
+			opened.credentials,
+			connection.syncState ?? null,
+			start <= today ? { start, end: today } : null,
+		);
+		if (!outcome.ok) {
+			this.db.transaction((tx) =>
+				applySyncResult(tx, { connection, linkIds: [], outcome, now }),
+			);
+			throw new ServiceError(
+				outcome.error.kind === "transient" ? 503 : 422,
+				outcome.error.message,
+			);
+		}
+
+		const counts = this.db.transaction(
+			(tx) => {
+				// Re-check inside the write: another request may have linked meanwhile.
+				this.requireUnlinked(tx, connection.id, planned);
+				const created = new Map<string, string>();
+				for (const link of planned) {
+					const accountId =
+						link.target.kind === "existing"
+							? link.target.accountId
+							: insertAccount(tx, budgetId, {
+									name: link.target.name,
+									type: link.target.type,
+									onBudget: !isTrackingAccountType(link.target.type),
+									notes: null,
+								});
+					if (link.target.kind === "new") created.set(link.id, accountId);
+					tx.insert(bankAccountLink)
+						.values({
+							id: link.id,
+							bankConnectionId: connection.id,
+							accountId,
+							externalAccountId: link.externalAccountId,
+							syncMode: "transactions_and_balance",
+							syncStartDate: link.syncStartDate,
+						})
+						.run();
+				}
+				const counts = applySyncResult(tx, {
+					connection,
+					linkIds: planned.map((link) => link.id),
+					outcome,
+					now,
+				});
+				for (const link of planned) {
+					const accountId = created.get(link.id);
+					if (accountId) {
+						postStartingBalance(tx, budgetId, accountId, link);
+					}
+				}
+				return counts;
+			},
+			{ behavior: "immediate" },
+		);
+
+		const ids = new Set(planned.map((link) => link.id));
+		return {
+			links: this.list(budgetId).filter((link) => ids.has(link.id)),
+			sync: toSyncRunResult(outcome, counts),
+		};
+	}
+
+	/** Owner or Editor. Pulls new rows for every link of the connection. */
+	async syncNow(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+	): Promise<SyncNowResult> {
+		requireBankSyncRunner(actorRole);
+		const deps = this.runnerDeps();
+		requireBankConnection(this.db, budgetId, connectionId);
+		const sync = await runConnectionSync(this.db, connectionId, {
+			now: this.now(),
+			deps,
+		});
+		const { outcomes: _outcomes, ...summary } = sync;
+		return {
+			connection: toBankConnectionDto(
+				requireBankConnection(this.db, budgetId, connectionId),
+			),
+			sync: summary,
+		};
+	}
+
+	private planLinks(
+		budgetId: string,
+		connection: {
+			id: string;
+			externalAccounts: { externalAccountId: string; currency: string }[];
+		},
+		input: LinkBankAccountsInput,
+		today: Day,
+	): PlannedLink[] {
+		const budgetRow = this.db
+			.select({ currency: budget.currency })
+			.from(budget)
+			.where(eq(budget.id, budgetId))
+			.get();
+		const externalIds = input.links.map((link) => link.externalAccountId);
+		if (new Set(externalIds).size !== externalIds.length) {
+			throw new ServiceError(422, "Each external account can be linked once");
+		}
+		const existingIds = input.links.flatMap((link) =>
+			link.target.kind === "existing" ? [link.target.accountId] : [],
+		);
+		if (new Set(existingIds).size !== existingIds.length) {
+			throw new ServiceError(
+				409,
+				"An account can be linked to only one external account",
+			);
+		}
+		const accounts = existingIds.length
+			? this.db
+					.select()
+					.from(financialAccount)
+					.where(
+						and(
+							eq(financialAccount.budgetId, budgetId),
+							inArray(financialAccount.id, existingIds),
+						),
+					)
+					.all()
+			: [];
+		if (accounts.length !== existingIds.length) {
+			throw new ServiceError(404, "Account not found");
+		}
+		if (accounts.some((account) => account.closed)) {
+			throw new ServiceError(409, "Cannot link a closed account");
+		}
+
+		const planned = input.links.map((link): PlannedLink => {
+			const external = connection.externalAccounts.find(
+				(entry) => entry.externalAccountId === link.externalAccountId,
+			);
+			if (!external) {
+				throw new ServiceError(
+					404,
+					"The bank no longer reports this account. Check the connection and try again.",
+				);
+			}
+			if (budgetRow && external.currency !== budgetRow.currency) {
+				throw new ServiceError(
+					422,
+					`This account is in ${external.currency}, but the budget uses ${budgetRow.currency}`,
+				);
+			}
+			const defaultStart =
+				(link.target.kind === "existing"
+					? dayAfterLatestTransaction(this.db, link.target.accountId)
+					: null) ?? addDays(today, -(DEFAULT_BACKFILL_DAYS - 1));
+			return {
+				id: generateId(),
+				externalAccountId: link.externalAccountId,
+				syncStartDate: link.syncStartDate ?? defaultStart,
+				target: link.target,
+			};
+		});
+		this.requireUnlinked(this.db, connection.id, planned);
+		return planned;
+	}
+
+	private requireUnlinked(
+		db: DbExecutor,
+		connectionId: string,
+		planned: readonly PlannedLink[],
+	) {
+		const accountIds = planned.flatMap((link) =>
+			link.target.kind === "existing" ? [link.target.accountId] : [],
+		);
+		const taken = db
+			.select({ id: bankAccountLink.id })
+			.from(bankAccountLink)
+			.where(
+				or(
+					inArray(bankAccountLink.accountId, accountIds),
+					and(
+						eq(bankAccountLink.bankConnectionId, connectionId),
+						inArray(
+							bankAccountLink.externalAccountId,
+							planned.map((link) => link.externalAccountId),
+						),
+					),
+				),
+			)
+			.get();
+		if (taken) {
+			throw new ServiceError(
+				409,
+				"This account or external account is already linked",
+			);
+		}
+	}
+}
+
+/**
+ * Create New: Starting Balance = bank balance − the imported cleared rows,
+ * dated the day before the Sync Start Date, so the cleared balance equals the
+ * bank's without double-counting.
+ */
+function postStartingBalance(
+	tx: DbExecutor,
+	budgetId: string,
+	accountId: string,
+	planned: PlannedLink,
+) {
+	const link = tx
+		.select({ balance: bankAccountLink.lastSyncedBalance })
+		.from(bankAccountLink)
+		.where(eq(bankAccountLink.id, planned.id))
+		.get();
+	if (link?.balance == null) return;
+	const cleared = tx
+		.select({
+			total: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+		})
+		.from(transaction)
+		.where(
+			and(eq(transaction.accountId, accountId), eq(transaction.cleared, true)),
+		)
+		.get();
+	const amount = link.balance - (cleared?.total ?? 0);
+	if (amount === 0) return;
+	postSystemBalanceEntry(tx, budgetId, {
+		accountId,
+		date: addDays(planned.syncStartDate, -1),
+		amount,
+		entryKind: "opening",
+	});
+}

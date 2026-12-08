@@ -106,6 +106,14 @@ describe("Bank Connection routes", () => {
 				import(
 					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.refresh"
 				),
+			links: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.links"
+				),
+			sync: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.sync"
+				),
 		};
 		const { Route } = (await modules[path]()) as {
 			Route: { options: { server: { handlers: Record<string, Handler> } } };
@@ -213,6 +221,61 @@ describe("Bank Connection routes", () => {
 		expect(restored.status).toBe(200);
 		expect(JSON.parse(restoredText)).toMatchObject({ id, status: "active" });
 		expect(restoredText).not.toContain("s3cret");
+	});
+
+	it("lets only the Owner map accounts, and Editor or Owner (not Viewer) Sync Now", async () => {
+		const { id } = await (await connect()).json();
+		const link = () =>
+			call(
+				"links",
+				"POST",
+				{ connectionId: id },
+				{
+					links: [
+						{
+							externalAccountId: "A",
+							target: { kind: "new", name: "Checking", type: "checking" },
+							syncStartDate: "2025-11-01",
+						},
+					],
+				},
+			);
+
+		role = "editor";
+		expect((await link()).status).toBe(403);
+
+		role = "owner";
+		const linked = await link();
+		const linkedText = await linked.text();
+		expect(linked.status).toBe(201);
+		expect(JSON.parse(linkedText)).toMatchObject({
+			links: [
+				{
+					externalAccountId: "A",
+					accountName: "Checking",
+					lastSyncedBalance: 1000,
+				},
+			],
+			sync: { ok: true },
+		});
+		expect((await (await call("index", "GET")).json()).links).toEqual([
+			expect.objectContaining({ externalAccountId: "A" }),
+		]);
+
+		role = "viewer";
+		expect((await call("sync", "POST", { connectionId: id })).status).toBe(403);
+
+		role = "editor";
+		const synced = await call("sync", "POST", { connectionId: id });
+		const syncedText = await synced.text();
+		expect(synced.status).toBe(200);
+		expect(JSON.parse(syncedText)).toMatchObject({
+			connection: { id, status: "active" },
+			sync: { ok: true, importedCount: 0 },
+		});
+		for (const text of [linkedText, syncedText]) {
+			expect(text).not.toContain("s3cret");
+		}
 	});
 
 	it("disconnects for the Owner only", async () => {

@@ -1,3 +1,4 @@
+import { listBankAccountLinks } from "@/lib/bank-sync/account-link-service";
 import { getBankSyncStatus } from "@/lib/bank-sync/availability";
 import { listBankConnections } from "@/lib/bank-sync/bank-connection-service";
 import {
@@ -19,5 +20,6 @@ export function getBankSyncOverview(
 		status: getBankSyncStatus(vault),
 		permissions: bankSyncPermissions(role),
 		connections: listBankConnections(db, budgetId),
+		links: listBankAccountLinks(db, budgetId),
 	};
 }

@@ -57,6 +57,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 			},
 			permissions: { canConfigure: true, canSync: true },
 			connections: [],
+			links: [],
 		});
 	});
 
