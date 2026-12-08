@@ -60,9 +60,10 @@ function toStored(row: StoredRolloverRow): StoredRollover {
 /**
  * Every Rollover-capable target of a budget with its settings, keyed by
  * `forecastPlanTargetKey`: Categories, Category Groups, and the Flex Budget.
- * Targets without Rollover ever set are left out. The month engine only
- * applies a target's Rollover while that target is a row of the active layout,
- * so a By Category group's or a By Group child's settings are kept but unused.
+ * Targets without Rollover ever set are left out. The month query only
+ * applies a target's Rollover while that target is a row of the active layout;
+ * a By Category group's or a By Group child's settings are kept, and only the
+ * Fresh Start balances step reads their own series.
  */
 export function loadRolloverSettings(
 	db: DbExecutor,
