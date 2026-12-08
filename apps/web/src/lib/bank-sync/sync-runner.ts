@@ -253,6 +253,7 @@ export function applySyncResult(
 	const ruleSet = loadBudgetRuleSet(tx, connection.budgetId);
 	const counts: Record<string, number> = {};
 	const ingestedIds: string[] = [];
+	const settledFileRowIds = new Set<string>();
 	const collectIngested = (settled: StageOutcome) => {
 		if (settled.done && settled.outcome === "ingested" && settled.transactionId)
 			ingestedIds.push(settled.transactionId);
@@ -268,6 +269,7 @@ export function applySyncResult(
 			connection: { id: connection.id, provider: connection.provider },
 			ruleSet,
 			now,
+			settledFileRowIds,
 		};
 		const rows = result.transactions.filter(
 			(row) => row.externalAccountId === link.externalAccountId,

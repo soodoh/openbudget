@@ -317,5 +317,51 @@ describe("Bank Sync tombstones and rows already imported from files", () => {
 			);
 			expect(rows()).toHaveLength(4);
 		});
+
+		it("treats a reconciled CSV row as already present without writing to it, and imports a second identical posting", async () => {
+			importCsv("2025-12-02,AMAZON MKTPLACE,-23.45");
+			const [csvRow] = imported();
+			ledger.bulkAction(
+				"budget",
+				{ transactionIds: [csvRow.id], action: "set_cleared", cleared: true },
+				"owner",
+			);
+			const accounts = new AccountService(db);
+			accounts.reconcile("budget", {
+				accountId,
+				date: "2025-12-02",
+				statementBalance: accounts.getById("budget", accountId).clearedBalance,
+			});
+			const reconciled = byId(csvRow.id);
+			expect(reconciled).toMatchObject({ reconciled: true });
+			posted({
+				externalTransactionId: "TRN-AMZ-1",
+				date: "2025-12-02",
+				amount: -2_345,
+				originalStatement: "AMAZON MKTPLACE",
+			});
+
+			await sync();
+			await sync();
+
+			expect(rows()).toHaveLength(1);
+			expect(byId(csvRow.id)).toEqual(reconciled);
+
+			posted({
+				externalTransactionId: "TRN-AMZ-2",
+				date: "2025-12-02",
+				amount: -2_345,
+				originalStatement: "AMAZON MKTPLACE",
+			});
+			await sync();
+			await sync();
+
+			expect(byId(csvRow.id)).toEqual(reconciled);
+			expect(
+				rows()
+					.filter((row) => row.id !== csvRow.id)
+					.map((row) => row.externalTransactionId),
+			).toEqual(["TRN-AMZ-2"]);
+		});
 	});
 });

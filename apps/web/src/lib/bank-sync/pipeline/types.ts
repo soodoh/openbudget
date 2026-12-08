@@ -18,6 +18,8 @@ export interface PostedRowContext {
 	/** Loaded once per sync; Payees created by rules are added to its catalog. */
 	ruleSet: BudgetRuleSet;
 	now: Date;
+	/** File-imported rows a posting already settled in this sync. */
+	settledFileRowIds: Set<string>;
 }
 
 /**
