@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BudgetRole } from "@/lib/contracts/common";
+import { createTestDb } from "../test-utils";
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 const budgetId = "budget-1";
@@ -16,7 +17,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 	});
 
 	async function getOverview(role: BudgetRole): Promise<Response> {
-		vi.doMock("@/db", () => ({ db: {} }));
+		vi.doMock("@/db", () => ({ db: createTestDb() }));
 		vi.doMock("@/lib/auth-middleware", () => ({
 			requireBudgetAccess: vi.fn(async () => ({
 				user: { id: "user-1" },
@@ -55,6 +56,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
 			},
 			permissions: { canConfigure: true, canSync: true },
+			connections: [],
 		});
 	});
 

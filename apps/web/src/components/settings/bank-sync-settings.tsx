@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, KeyRound, Landmark } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -9,10 +10,12 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import type {
-	BankSyncPermissions,
+	BankSyncOverview,
 	BankSyncStatus,
 } from "@/lib/contracts/bank-sync";
-import { useBankSyncOverview } from "@/lib/hooks/use-bank-sync";
+import { useBankSyncOverview, useConnectBank } from "@/lib/hooks/use-bank-sync";
+import { BankConnectionCard } from "./bank-connection-card";
+import { SetupTokenDialog } from "./setup-token-dialog";
 
 export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 	const { data: overview, isPending, isError } = useBankSyncOverview(budgetId);
@@ -41,7 +44,7 @@ export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 					Unable to load Bank Sync.
 				</p>
 			) : overview.status.enabled ? (
-				<BankConnectionsEmptyState permissions={overview.permissions} />
+				<BankConnections budgetId={budgetId} overview={overview} />
 			) : (
 				<BankSyncSetupNotice status={overview.status} />
 			)}
@@ -90,29 +93,76 @@ function BankSyncSetupNotice({
 	);
 }
 
-function BankConnectionsEmptyState({
-	permissions,
+function BankConnections({
+	budgetId,
+	overview,
 }: {
-	permissions: BankSyncPermissions;
+	budgetId: string;
+	overview: BankSyncOverview;
 }) {
+	const { connections, permissions } = overview;
 	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>
-					<h2>Bank Connections</h2>
-				</CardTitle>
-			</CardHeader>
-			<CardContent className="flex flex-col items-center gap-3 py-6 text-center">
-				<Landmark aria-hidden="true" className="size-8 text-muted-foreground" />
-				<p className="font-medium">No bank connections yet</p>
-				{permissions.canConfigure ? (
-					<Button type="button">Connect SimpleFIN</Button>
-				) : (
-					<p className="text-sm text-muted-foreground">
-						Only the budget Owner can connect banks.
-					</p>
-				)}
-			</CardContent>
-		</Card>
+		<div className="space-y-4">
+			{connections.length === 0 ? (
+				<Card>
+					<CardHeader>
+						<CardTitle>
+							<h2>Bank Connections</h2>
+						</CardTitle>
+					</CardHeader>
+					<CardContent className="flex flex-col items-center gap-3 py-6 text-center">
+						<Landmark
+							aria-hidden="true"
+							className="size-8 text-muted-foreground"
+						/>
+						<p className="font-medium">No bank connections yet</p>
+						{permissions.canConfigure ? (
+							<ConnectSimpleFinButton budgetId={budgetId} />
+						) : (
+							<p className="text-sm text-muted-foreground">
+								Only the budget Owner can connect banks.
+							</p>
+						)}
+					</CardContent>
+				</Card>
+			) : (
+				<>
+					{permissions.canConfigure && (
+						<div className="flex justify-end">
+							<ConnectSimpleFinButton budgetId={budgetId} />
+						</div>
+					)}
+					{connections.map((connection) => (
+						<BankConnectionCard
+							key={connection.id}
+							budgetId={budgetId}
+							connection={connection}
+							permissions={permissions}
+						/>
+					))}
+				</>
+			)}
+		</div>
+	);
+}
+
+function ConnectSimpleFinButton({ budgetId }: { budgetId: string }) {
+	const connect = useConnectBank(budgetId);
+	const [open, setOpen] = useState(false);
+	return (
+		<>
+			<Button type="button" onClick={() => setOpen(true)}>
+				Connect SimpleFIN
+			</Button>
+			<SetupTokenDialog
+				open={open}
+				onOpenChange={setOpen}
+				title="Connect SimpleFIN"
+				submitLabel="Connect"
+				onSubmit={(setupToken) =>
+					connect.mutateAsync({ provider: "simplefin", setupToken })
+				}
+			/>
+		</>
 	);
 }

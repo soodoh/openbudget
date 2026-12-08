@@ -882,3 +882,30 @@ export const TRANSACTION_RULE_FILTER_LABELS: Record<
 	stop_gates: "Stop Gates",
 	needs_attention: "Needs Attention",
 };
+
+// --- Bank Sync ---
+
+export const BANK_SYNC_PROVIDERS = ["simplefin", "teller", "plaid"] as const;
+export type BankSyncProviderId = (typeof BANK_SYNC_PROVIDERS)[number];
+export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
+	simplefin: "SimpleFIN",
+	teller: "Teller",
+	plaid: "Plaid",
+};
+
+export const BANK_CONNECTION_STATUSES = [
+	"active",
+	"reconnect_required",
+	"error",
+	"paused",
+] as const;
+export type BankConnectionStatus = (typeof BANK_CONNECTION_STATUSES)[number];
+export const BANK_CONNECTION_STATUS_LABELS: Record<
+	BankConnectionStatus,
+	string
+> = {
+	active: "Connected",
+	reconnect_required: "Reconnect required",
+	error: "Error",
+	paused: "Paused",
+};

@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
+import { createTestDb } from "../test-utils";
+
+const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
+const ACCESS_URL = "https://demo:s3cret@bridge.example.com/simplefin";
+const CLAIM_URL = "https://bridge.example.com/simplefin/claim/TOKEN";
+const SETUP_TOKEN = Buffer.from(CLAIM_URL).toString("base64");
+const budgetId = "budget-1";
+
+type Handler = (ctx: {
+	request: Request;
+	params: Record<string, string>;
+}) => Promise<Response>;
+
+/**
+ * Route handlers with mocked auth and a fake SimpleFIN bridge behind the
+ * real provider: outbound HTTP goes through a stubbed global `fetch`, and DNS
+ * through a mocked `node:dns/promises`, so nothing reaches the network.
+ */
+describe("Bank Connection routes", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let role: BudgetRole;
+	let accountsStatus: number;
+	const consoleError = vi.spyOn(console, "error");
+
+	beforeEach(() => {
+		vi.resetModules();
+		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", KEY);
+		db = createTestDb();
+		db.insert(schema.user)
+			.values({ id: "user-1", name: "Owner", email: "owner@example.com" })
+			.run();
+		db.insert(schema.budget)
+			.values({ id: budgetId, name: "Household", createdBy: "user-1" })
+			.run();
+		role = "owner";
+		accountsStatus = 200;
+		consoleError.mockClear();
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({
+			requireBudgetAccess: vi.fn(async () => ({
+				user: { id: "user-1" },
+				budgetRole: role,
+			})),
+		}));
+		vi.doMock("node:dns/promises", () => ({
+			lookup: vi.fn(async () => [{ address: "93.184.215.14", family: 4 }]),
+		}));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init: RequestInit) => {
+				if (init.method === "POST" && url === CLAIM_URL) {
+					return new Response(ACCESS_URL);
+				}
+				if (url.startsWith("https://bridge.example.com/simplefin/accounts")) {
+					if (accountsStatus !== 200) {
+						return new Response("", { status: accountsStatus });
+					}
+					return Response.json({
+						errlist: [{ code: "act.failed", msg: "Try again later" }],
+						connections: [{ conn_id: "C", name: "First Bank" }],
+						accounts: [
+							{
+								id: "A",
+								name: "Checking",
+								conn_id: "C",
+								currency: "USD",
+								balance: "10.00",
+								"balance-date": 1764547200,
+							},
+						],
+					});
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		vi.unstubAllGlobals();
+		vi.doUnmock("@/db");
+		vi.doUnmock("@/lib/auth-middleware");
+		vi.doUnmock("node:dns/promises");
+	});
+
+	async function handler(
+		path: string,
+		method: "GET" | "POST" | "DELETE",
+	): Promise<Handler> {
+		const modules: Record<string, () => Promise<{ Route: unknown }>> = {
+			index: () => import("@/routes/api/budgets/$budgetId/bank-sync/index"),
+			connections: () =>
+				import("@/routes/api/budgets/$budgetId/bank-sync/connections/index"),
+			connection: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId"
+				),
+			reconnect: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.reconnect"
+				),
+			refresh: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.refresh"
+				),
+		};
+		const { Route } = (await modules[path]()) as {
+			Route: { options: { server: { handlers: Record<string, Handler> } } };
+		};
+		return Route.options.server.handlers[method];
+	}
+
+	async function call(
+		path: string,
+		method: "GET" | "POST" | "DELETE",
+		params: Record<string, string> = {},
+		body?: unknown,
+	) {
+		const run = await handler(path, method);
+		return run({
+			request: new Request("http://localhost/api", {
+				method,
+				...(body === undefined
+					? {}
+					: {
+							body: JSON.stringify(body),
+							headers: { "content-type": "application/json" },
+						}),
+			}),
+			params: { budgetId, ...params },
+		});
+	}
+
+	const connect = (
+		body: unknown = { provider: "simplefin", setupToken: SETUP_TOKEN },
+	) => call("connections", "POST", {}, body);
+
+	it("connects SimpleFIN and lists the connection without credentials", async () => {
+		const created = await connect();
+		const createdText = await created.text();
+		const overview = await call("index", "GET");
+		const overviewText = await overview.text();
+
+		expect(created.status).toBe(201);
+		expect(JSON.parse(overviewText).connections).toEqual([
+			expect.objectContaining({
+				status: "active",
+				displayName: "SimpleFIN (bridge.example.com)",
+				externalAccounts: [expect.objectContaining({ name: "Checking" })],
+				providerErrors: [{ code: "act.failed", message: "Try again later" }],
+			}),
+		]);
+		for (const text of [createdText, overviewText]) {
+			expect(text).not.toContain("s3cret");
+			expect(text).not.toContain(SETUP_TOKEN);
+			expect(text).not.toContain("encryptedCredentials");
+		}
+		expect(JSON.stringify(consoleError.mock.calls)).not.toContain("s3cret");
+	});
+
+	it("rejects a missing Setup Token", async () => {
+		const response = await connect({ provider: "simplefin", setupToken: " " });
+
+		expect(response.status).toBe(400);
+	});
+
+	it.each(["editor", "viewer"] as const)(
+		"lets only the Owner connect, not %s",
+		async (actor) => {
+			role = actor;
+
+			const response = await connect();
+
+			expect(response.status).toBe(403);
+		},
+	);
+
+	it("reports Connect as unavailable when the encryption key is missing", async () => {
+		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", "");
+
+		const response = await connect();
+
+		expect(response.status).toBe(503);
+		expect(await response.json()).toMatchObject({
+			status: "disabled",
+			reason: "missing_key",
+			error: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
+		});
+	});
+
+	it("marks the connection reconnect_required on an auth failure and restores it with Reconnect", async () => {
+		const { id } = await (await connect()).json();
+		accountsStatus = 403;
+		role = "editor";
+
+		const checked = await call("refresh", "POST", { connectionId: id });
+		expect(checked.status).toBe(200);
+		expect((await checked.json()).status).toBe("reconnect_required");
+
+		role = "owner";
+		accountsStatus = 200;
+		const restored = await call(
+			"reconnect",
+			"POST",
+			{ connectionId: id },
+			{ setupToken: SETUP_TOKEN },
+		);
+		const restoredText = await restored.text();
+
+		expect(restored.status).toBe(200);
+		expect(JSON.parse(restoredText)).toMatchObject({ id, status: "active" });
+		expect(restoredText).not.toContain("s3cret");
+	});
+
+	it("disconnects for the Owner only", async () => {
+		const { id } = await (await connect()).json();
+		role = "editor";
+		expect(
+			(await call("connection", "DELETE", { connectionId: id })).status,
+		).toBe(403);
+
+		role = "owner";
+		const response = await call("connection", "DELETE", { connectionId: id });
+
+		expect(response.status).toBe(200);
+		expect((await (await call("index", "GET")).json()).connections).toEqual([]);
+	});
+});

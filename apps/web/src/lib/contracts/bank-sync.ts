@@ -1,4 +1,10 @@
-import type { BudgetRole } from "./common";
+import type {
+	BankConnectionStatus,
+	BankSyncProviderId,
+	BudgetRole,
+	Day,
+	Minor,
+} from "./common";
 
 /** Why Bank Sync is off: the encryption key is unset or unusable. */
 export type BankSyncDisabledReason = "missing_key" | "invalid_key";
@@ -15,9 +21,53 @@ export interface BankSyncPermissions {
 	canSync: boolean;
 }
 
+/** A provider-reported problem (SimpleFIN `errlist`), shown on the health card. */
+export interface ProviderErrorMessage {
+	code: string;
+	message: string;
+	externalAccountId?: string;
+}
+
+/** An account the provider last reported for a Bank Connection. */
+export interface BankExternalAccount {
+	externalAccountId: string;
+	name: string;
+	institution: string | null;
+	currency: string;
+	/** Minor units in `currency`. */
+	balance: Minor;
+	balanceDate: Day;
+}
+
+/**
+ * A Bank Connection as clients see it. Never carries credentials or the
+ * provider's opaque sync state.
+ */
+export interface BankConnectionDto {
+	id: string;
+	provider: BankSyncProviderId;
+	displayName: string;
+	status: BankConnectionStatus;
+	lastError: string | null;
+	externalAccounts: BankExternalAccount[];
+	providerErrors: ProviderErrorMessage[];
+	createdAt: string;
+	updatedAt: string;
+}
+
 export interface BankSyncOverview {
 	status: BankSyncStatus;
 	permissions: BankSyncPermissions;
+	connections: BankConnectionDto[];
+}
+
+export interface ConnectBankInput {
+	provider: BankSyncProviderId;
+	setupToken: string;
+}
+
+export interface ReconnectBankInput {
+	setupToken: string;
 }
 
 /**

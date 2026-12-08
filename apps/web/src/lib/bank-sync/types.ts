@@ -1,0 +1,103 @@
+/**
+ * The pluggable Bank Sync provider contract (ADR-0004). One adapter per
+ * provider; the sync pipeline sees only these shapes.
+ *
+ * Providers poll; there is no inbound webhook. Date-window providers
+ * (SimpleFIN, Teller) read `window`; cursor providers (Plaid) read and return
+ * an opaque `syncState`, which the Bank Connection stores verbatim and hands
+ * back on the next fetch.
+ */
+import type { ProviderErrorMessage } from "@/lib/contracts/bank-sync";
+import type { BankSyncProviderId, Day, Minor } from "@/lib/contracts/common";
+
+export type { ProviderErrorMessage };
+
+/** An account the provider reports for a Bank Connection. */
+export interface ProviderAccount {
+	externalAccountId: string;
+	name: string;
+	/** Institution name, when the provider reports one. */
+	institution: string | null;
+	/** ISO 4217 code, or the provider's identifier for custom currencies. */
+	currency: string;
+	/** Minor units in `currency`; negative for debts. */
+	balance: Minor;
+	availableBalance: Minor | null;
+	balanceDate: Day;
+}
+
+/** A provider transaction. Amount sign: negative outflow, positive inflow. */
+export interface ProviderTransaction {
+	externalTransactionId: string;
+	externalAccountId: string;
+	/** Posted date, or the transaction date for a pending row (UTC). */
+	date: Day;
+	amount: Minor;
+	/** The bank's raw description, stored as the Original Statement. */
+	originalStatement: string | null;
+	payeeName: string | null;
+	memo: string | null;
+	pending: boolean;
+}
+
+export interface FetchRequest {
+	/** Plaintext credentials, opened from the vault just for this call. */
+	credentials: string;
+	/** The opaque state the last fetch returned, or null on the first fetch. */
+	syncState: unknown;
+	/** Inclusive dates; at most `maxWindowDays` long when the provider sets it. */
+	window?: { start: Day; end: Day };
+	/** Limits the fetch to these external accounts. */
+	externalAccountIds?: string[];
+	/** Skip transactions and report accounts and balances only. */
+	balancesOnly?: boolean;
+}
+
+export interface FetchResult {
+	accounts: ProviderAccount[];
+	transactions: ProviderTransaction[];
+	/** Transactions the provider says were removed (cursor providers only). */
+	removedExternalTransactionIds?: string[];
+	/** Stored on the Bank Connection and passed to the next fetch. */
+	nextSyncState: unknown;
+	providerErrors: ProviderErrorMessage[];
+}
+
+export interface ConnectResult {
+	/** Secret to seal in the vault; never returned to clients or logged. */
+	credentials: string;
+	displayName: string;
+}
+
+export interface BankSyncProvider {
+	readonly id: BankSyncProviderId;
+	/** Longest date window one fetch may request. */
+	readonly maxWindowDays?: number;
+	/** Exchanges the user's setup input (e.g. a Setup Token) for credentials. */
+	connect(setupInput: string): Promise<ConnectResult>;
+	fetch(request: FetchRequest): Promise<FetchResult>;
+}
+
+export type BankSyncProviderErrorKind =
+	/** Setup input was rejected (bad or already-used token). */
+	| "setup"
+	/** Stored credentials no longer work: the connection needs Reconnect. */
+	| "auth"
+	/** Network failure, timeout, 5xx or rate limit: retry later. */
+	| "transient"
+	/** Anything else the provider refused or sent malformed. */
+	| "provider";
+
+/**
+ * Provider failures. Messages are written for users and must never include
+ * credentials or credential-bearing URLs.
+ */
+export class BankSyncProviderError extends Error {
+	constructor(
+		readonly kind: BankSyncProviderErrorKind,
+		message: string,
+	) {
+		super(message);
+		this.name = "BankSyncProviderError";
+	}
+}

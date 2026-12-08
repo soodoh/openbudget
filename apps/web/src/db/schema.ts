@@ -7,9 +7,15 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type {
+	BankExternalAccount,
+	ProviderErrorMessage,
+} from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	BANK_CONNECTION_STATUSES,
+	BANK_SYNC_PROVIDERS,
 	BUDGET_MODES,
 	BUDGET_MOVE_KINDS,
 	BUDGETING_SCOPES,
@@ -987,4 +993,47 @@ export const transactionRuleApplyBatch = sqliteTable(
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
+);
+
+// --- Bank Sync ---
+
+/**
+ * A Budget's authenticated link to a Bank Sync provider (ADR-0004).
+ * `encryptedCredentials` is a vault envelope and `syncState` is the
+ * provider's opaque cursor; neither ever leaves the server.
+ */
+export const bankConnection = sqliteTable(
+	"bank_connection",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		displayName: text("display_name").notNull(),
+		encryptedCredentials: text("encrypted_credentials").notNull(),
+		syncState: text("sync_state", { mode: "json" }).$type<unknown>(),
+		status: text("status", { enum: BANK_CONNECTION_STATUSES })
+			.notNull()
+			.default("active"),
+		lastError: text("last_error"),
+		/** Accounts the provider reported on the latest successful fetch. */
+		externalAccounts: text("external_accounts", { mode: "json" })
+			.$type<BankExternalAccount[]>()
+			.notNull()
+			.default([]),
+		/** Provider-reported problems (SimpleFIN `errlist`) from that fetch. */
+		providerErrors: text("provider_errors", { mode: "json" })
+			.$type<ProviderErrorMessage[]>()
+			.notNull()
+			.default([]),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [index("bank_connection_budget_id_idx").on(table.budgetId)],
 );

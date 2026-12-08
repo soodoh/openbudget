@@ -11,6 +11,7 @@ import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { BankSyncSettings } from "@/components/settings/bank-sync-settings";
 import {
+	type BankConnectionDto,
 	type BankSyncOverview,
 	type BankSyncStatus,
 	bankSyncPermissions,
@@ -24,6 +25,7 @@ import type { BudgetRole } from "@/lib/contracts/common";
 
 export const budgetId = "budget-1";
 export const bankSyncUrl = `/api/budgets/${budgetId}/bank-sync`;
+export const connectionsUrl = `${bankSyncUrl}/connections`;
 
 export const enabledStatus: BankSyncStatus = { enabled: true };
 export const missingKeyStatus: BankSyncStatus = {
@@ -40,23 +42,108 @@ export const invalidKeyStatus: BankSyncStatus = {
 	message: invalidKeyMessage,
 };
 
+export function makeConnection(
+	overrides: Partial<BankConnectionDto> = {},
+): BankConnectionDto {
+	return {
+		id: "connection-1",
+		provider: "simplefin",
+		displayName: "SimpleFIN (bridge.example.com)",
+		status: "active",
+		lastError: null,
+		externalAccounts: [
+			{
+				externalAccountId: "ACT-1",
+				name: "Everyday Checking",
+				institution: "First Bank",
+				currency: "USD",
+				balance: 123456,
+				balanceDate: "2025-12-01",
+			},
+		],
+		providerErrors: [],
+		createdAt: "2025-12-01T00:00:00.000Z",
+		updatedAt: "2025-12-01T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+/** A failure the fake API answers with, in the server's error body shape. */
+export interface FakeFailure {
+	status: number;
+	error: string;
+}
+
+export interface BankSyncApiOptions {
+	role: BudgetRole;
+	status: BankSyncStatus;
+	connections?: BankConnectionDto[];
+	/** What a successful connect creates (default: `makeConnection()`). */
+	connected?: BankConnectionDto;
+	connectFailure?: FakeFailure;
+	reconnectFailure?: FakeFailure;
+	/** What the health check reports for the connection. */
+	refreshed?: Partial<BankConnectionDto>;
+}
+
 export function stubBankSyncApi({
 	role,
 	status,
-}: {
-	role: BudgetRole;
-	status: BankSyncStatus;
-}) {
-	const overview: BankSyncOverview = {
-		status,
-		permissions: bankSyncPermissions(role),
+	connections = [],
+	connected = makeConnection(),
+	connectFailure,
+	reconnectFailure,
+	refreshed = {},
+}: BankSyncApiOptions) {
+	const state = { connections: [...connections] };
+	const fail = ({ status, error }: FakeFailure) =>
+		Response.json({ error }, { status });
+	const update = (id: string, patch: Partial<BankConnectionDto>) => {
+		state.connections = state.connections.map((connection) =>
+			connection.id === id ? { ...connection, ...patch } : connection,
+		);
+		return state.connections.find((connection) => connection.id === id);
 	};
-	const fetchMock = vi.fn(async (url: string) => {
-		if (url === bankSyncUrl) return Response.json(overview);
-		throw new Error(`Unexpected request ${url}`);
+	const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+		const method = init.method ?? "GET";
+		const connectionMatch = new RegExp(
+			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh)?$`,
+		).exec(url);
+		if (url === bankSyncUrl && method === "GET") {
+			const overview: BankSyncOverview = {
+				status,
+				permissions: bankSyncPermissions(role),
+				connections: state.connections,
+			};
+			return Response.json(overview);
+		}
+		if (url === connectionsUrl && method === "POST") {
+			if (connectFailure) return fail(connectFailure);
+			state.connections.push(connected);
+			return Response.json(connected, { status: 201 });
+		}
+		if (connectionMatch && method === "POST") {
+			const [, id, action] = connectionMatch;
+			if (action === "/reconnect") {
+				if (reconnectFailure) return fail(reconnectFailure);
+				return Response.json(update(id, { status: "active", lastError: null }));
+			}
+			return Response.json(update(id, refreshed));
+		}
+		if (connectionMatch && !connectionMatch[2] && method === "DELETE") {
+			state.connections = state.connections.filter(
+				(connection) => connection.id !== connectionMatch[1],
+			);
+			return Response.json({ ok: true });
+		}
+		throw new Error(`Unexpected request ${method} ${url}`);
 	});
 	vi.stubGlobal("fetch", fetchMock);
-	return { fetchMock };
+	const requests = (method: string, url: string) =>
+		fetchMock.mock.calls
+			.filter(([u, init]) => u === url && (init?.method ?? "GET") === method)
+			.map(([, init]) => (init?.body ? JSON.parse(String(init.body)) : null));
+	return { fetchMock, requests };
 }
 
 export async function renderBankSyncSettings() {
