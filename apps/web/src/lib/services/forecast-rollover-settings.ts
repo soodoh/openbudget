@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { budget, category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, FlexBucket, Month } from "@/lib/contracts/common";
 import {
@@ -15,6 +15,8 @@ import {
 	planRolloverDefault,
 } from "@/lib/planning/forecast-rollover";
 import {
+	requireFlexBudgetInFlexLayout,
+	requireForecastCategory,
 	requireForecastExpenseGroup,
 	requireForecastPlanning,
 } from "./forecast-guards";
@@ -110,23 +112,20 @@ function readRollover(
 ): StoredRollover {
 	switch (target.kind) {
 		case "category": {
+			requireForecastCategory(
+				tx,
+				budgetId,
+				target.categoryId,
+				["expense"],
+				"Only expense Categories have Rollover",
+			);
 			const row = tx
-				.select({ groupKind: categoryGroup.kind, ...rolloverFields(category) })
+				.select(rolloverFields(category))
 				.from(category)
-				.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-				.where(
-					and(
-						eq(category.id, target.categoryId),
-						eq(categoryGroup.budgetId, budgetId),
-					),
-				)
+				.where(eq(category.id, target.categoryId))
 				.get();
 			if (!row) throw new ServiceError(404, "Category not found");
-			const { groupKind, ...stored } = row;
-			if (groupKind !== "expense") {
-				throw new ServiceError(422, "Only expense Categories have Rollover");
-			}
-			return toStored(stored);
+			return toStored(row);
 		}
 		case "category_group": {
 			requireForecastExpenseGroup(
@@ -233,12 +232,11 @@ export class ForecastRolloverService {
 				budgetId,
 				{ writeAs: actorRole },
 			);
-			if (input.target.kind === "flex_budget" && forecastLayout !== "flex") {
-				throw new ServiceError(
-					422,
-					"The Flex Budget's Rollover can only be set in Flex Layout",
-				);
-			}
+			requireFlexBudgetInFlexLayout(
+				input.target,
+				forecastLayout,
+				"The Flex Budget's Rollover can only be set in Flex Layout",
+			);
 			const current = readRollover(tx, budgetId, input.target);
 			if (!input.enabled && !current.settings.enabled) {
 				throw new ServiceError(422, "Rollover is already off");

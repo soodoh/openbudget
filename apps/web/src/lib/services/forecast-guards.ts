@@ -1,6 +1,14 @@
 import { and, eq } from "drizzle-orm";
-import { budget, categoryGroup } from "@/db/schema";
-import type { BudgetRole } from "@/lib/contracts/common";
+import { budget, category, categoryGroup } from "@/db/schema";
+import type {
+	BudgetRole,
+	CategoryGroupKind,
+	ForecastLayout,
+} from "@/lib/contracts/common";
+import type {
+	ForecastPlanTarget,
+	PlanningGroupKind,
+} from "@/lib/contracts/forecast";
 import { requireForecastMode } from "./budget-mode-guard";
 import {
 	type DbExecutor,
@@ -61,4 +69,69 @@ export function requireForecastExpenseGroup(
 		.get();
 	if (!group) throw new ServiceError(404, "Category Group not found");
 	if (group.kind !== "expense") throw new ServiceError(422, notExpenseMessage);
+}
+
+/**
+ * Validates that `categoryId` is a Category of the budget whose Category Group
+ * kind is one of `kinds`: 404 when missing, 422 with `notAllowedMessage`
+ * otherwise. Expense-only settings (Flex Bucket, Rollover) pass `["expense"]`.
+ */
+export function requireForecastCategory(
+	db: DbExecutor,
+	budgetId: string,
+	categoryId: string,
+	kinds: readonly PlanningGroupKind[],
+	notAllowedMessage: string,
+): void {
+	const row = db
+		.select({ kind: categoryGroup.kind })
+		.from(category)
+		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+		.where(
+			and(eq(category.id, categoryId), eq(categoryGroup.budgetId, budgetId)),
+		)
+		.get();
+	if (!row) throw new ServiceError(404, "Category not found");
+	if (!(kinds as readonly CategoryGroupKind[]).includes(row.kind)) {
+		throw new ServiceError(422, notAllowedMessage);
+	}
+}
+
+/**
+ * The Flex Budget is only planned in Flex Layout: 422 with `message` for a
+ * Flex Budget target while the budget is in Category Layout.
+ */
+export function requireFlexBudgetInFlexLayout(
+	target: ForecastPlanTarget,
+	layout: ForecastLayout,
+	message: string,
+): void {
+	if (target.kind === "flex_budget" && layout !== "flex") {
+		throw new ServiceError(422, message);
+	}
+}
+
+/**
+ * Validates that a Category or Category Group target is in the budget's
+ * loaded structure (404 otherwise). The Flex Budget always exists.
+ */
+export function requireForecastTargetInStructure(
+	structure: {
+		groups: readonly { id: string }[];
+		categories: readonly { id: string }[];
+	},
+	target: ForecastPlanTarget,
+): void {
+	if (
+		target.kind === "category" &&
+		!structure.categories.some((cat) => cat.id === target.categoryId)
+	) {
+		throw new ServiceError(404, "Category not found");
+	}
+	if (
+		target.kind === "category_group" &&
+		!structure.groups.some((group) => group.id === target.groupId)
+	) {
+		throw new ServiceError(404, "Category Group not found");
+	}
 }

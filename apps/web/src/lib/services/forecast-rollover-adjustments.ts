@@ -9,7 +9,10 @@ import {
 } from "@/lib/contracts/forecast";
 import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
 import { rolloverAppliesIn } from "@/lib/planning/forecast-rollover";
-import { requireForecastPlanning } from "./forecast-guards";
+import {
+	requireForecastPlanning,
+	requireForecastTargetInStructure,
+} from "./forecast-guards";
 import { loadForecastStructure } from "./forecast-planning-service";
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import {
@@ -99,18 +102,7 @@ function activeRolloverCheck(
 		loadRolloverSettings(tx, budgetId),
 	);
 	return (target, month) => {
-		if (
-			target.kind === "category" &&
-			!structure.categories.some((cat) => cat.id === target.categoryId)
-		) {
-			throw new ServiceError(404, "Category not found");
-		}
-		if (
-			target.kind === "category_group" &&
-			!structure.groups.some((group) => group.id === target.groupId)
-		) {
-			throw new ServiceError(404, "Category Group not found");
-		}
+		requireForecastTargetInStructure(structure, target);
 		if (!applies(forecastPlanTargetKey(target), month)) {
 			throw new ServiceError(
 				422,

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { budget, category, categoryGroup } from "@/db/schema";
 import type { BudgetRole, FlexBucket, Minor } from "@/lib/contracts/common";
 import type {
@@ -13,6 +13,7 @@ import type {
 } from "@/lib/contracts/forecast";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import {
+	requireForecastCategory,
 	requireForecastExpenseGroup,
 	requireForecastPlanning,
 } from "./forecast-guards";
@@ -23,7 +24,7 @@ import {
 import { computeForecastMonth } from "./forecast-planning-service";
 import { applyRolloverDefault } from "./forecast-rollover-settings";
 import type { LedgerQueryDb } from "./ledger-line-items";
-import { type DbExecutor, ServiceError } from "./payee-service";
+import type { DbExecutor } from "./payee-service";
 
 const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
 
@@ -56,21 +57,13 @@ export function assignFlexBucket(
 			.where(eq(categoryGroup.id, target.groupId))
 			.run();
 	} else {
-		const row = tx
-			.select({ kind: categoryGroup.kind })
-			.from(category)
-			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-			.where(
-				and(
-					eq(category.id, target.categoryId),
-					eq(categoryGroup.budgetId, budgetId),
-				),
-			)
-			.get();
-		if (!row) throw new ServiceError(404, "Category not found");
-		if (row.kind !== "expense") {
-			throw new ServiceError(422, "Only expense Categories have a Flex Bucket");
-		}
+		requireForecastCategory(
+			tx,
+			budgetId,
+			target.categoryId,
+			["expense"],
+			"Only expense Categories have a Flex Bucket",
+		);
 		tx.update(category)
 			.set({ flexBucket: bucket })
 			.where(eq(category.id, target.categoryId))
@@ -160,7 +153,7 @@ export class ForecastSettingsService {
 				tx,
 				budgetId,
 				groupId,
-				"Only expense Category Groups can be budgeted By Group",
+				"Only expense Category Groups can plan By Group",
 			);
 			tx.update(categoryGroup)
 				.set({ budgetingScope: scope })

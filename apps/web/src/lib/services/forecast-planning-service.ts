@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { category, categoryGroup } from "@/db/schema";
 import {
 	addMonths,
@@ -35,8 +35,11 @@ import {
 import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
 import { computeForecastActuals } from "./forecast-actual-service";
 import {
+	requireFlexBudgetInFlexLayout,
+	requireForecastCategory,
 	requireForecastExpenseGroup,
 	requireForecastPlanning,
+	requireForecastTargetInStructure,
 } from "./forecast-guards";
 import {
 	applyForecastPlannedChange,
@@ -310,18 +313,7 @@ function planQuickFill(
 	).filter((row) => !row.isHidden);
 	const { target, month } = input;
 	if (target) {
-		if (
-			target.kind === "category" &&
-			!structure.categories.some((cat) => cat.id === target.categoryId)
-		) {
-			throw new ServiceError(404, "Category not found");
-		}
-		if (
-			target.kind === "category_group" &&
-			!structure.groups.some((group) => group.id === target.groupId)
-		) {
-			throw new ServiceError(404, "Category Group not found");
-		}
+		requireForecastTargetInStructure(structure, target);
 		const targetKey = forecastPlanTargetKey(target);
 		rows = rows.filter(
 			(row) => forecastPlanTargetKey(row.target) === targetKey,
@@ -374,15 +366,11 @@ function planPlannedEdit(
 	});
 	const { target, month, amount } = input;
 	const change = { month, amount, applyToFuture: input.applyToFuture ?? false };
-	if (target.kind === "flex_budget") {
-		if (forecastLayout !== "flex") {
-			throw new ServiceError(
-				422,
-				"The Flex Budget can only be set in Flex Layout",
-			);
-		}
-		return planForecastPlannedEdit(tx, budgetId, target, change);
-	}
+	requireFlexBudgetInFlexLayout(
+		target,
+		forecastLayout,
+		"The Flex Budget can only be set in Flex Layout",
+	);
 	if (target.kind === "category_group") {
 		requireForecastExpenseGroup(
 			tx,
@@ -390,23 +378,13 @@ function planPlannedEdit(
 			target.groupId,
 			"Only expense Category Groups have a group Planned amount",
 		);
-		return planForecastPlannedEdit(tx, budgetId, target, change);
 	}
-	const row = tx
-		.select({ kind: categoryGroup.kind })
-		.from(category)
-		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-		.where(
-			and(
-				eq(category.id, target.categoryId),
-				eq(categoryGroup.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!row) throw new ServiceError(404, "Category not found");
-	if (row.kind === "cc_payment") {
-		throw new ServiceError(
-			422,
+	if (target.kind === "category") {
+		requireForecastCategory(
+			tx,
+			budgetId,
+			target.categoryId,
+			["income", "expense"],
 			"Credit card payment Categories have no Planned amount",
 		);
 	}
