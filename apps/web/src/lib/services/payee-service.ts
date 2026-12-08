@@ -51,7 +51,7 @@ export type DbExecutor =
 export class ServiceError extends Error {
 	/** `details` are extra JSON fields for the error body, beside `error`. */
 	constructor(
-		readonly status: 400 | 403 | 404 | 409 | 413 | 422,
+		readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 503,
 		message: string,
 		readonly details?: Record<string, unknown>,
 	) {

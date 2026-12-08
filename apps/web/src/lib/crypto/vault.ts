@@ -81,9 +81,9 @@ interface VaultKey {
 }
 
 const HEX_KEY = /^[0-9a-f]{64}$/i;
-const BASE64_KEY = /^[A-Za-z0-9+/_-]{43}=?$/;
+const BASE64_KEY = /^[A-Za-z0-9+/]{43}=$/;
 
-/** Decodes a 32-byte key from hex or (URL-safe) base64; never echoes it. */
+/** Decodes a 32-byte key from hex or padded base64; never echoes it. */
 function decodeKey(value: string): VaultKey | undefined {
 	let bytes: Buffer | undefined;
 	if (HEX_KEY.test(value)) bytes = Buffer.from(value, "hex");
