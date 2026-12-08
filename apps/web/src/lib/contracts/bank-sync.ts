@@ -120,10 +120,20 @@ export interface LinkBankAccountInput {
 	 * transaction, or 90 days of history for an account without any.
 	 */
 	syncStartDate?: Day;
+	/**
+	 * Budget Accounts always sync `transactions_and_balance`; Tracking
+	 * Accounts default to `balance_only`.
+	 */
+	syncMode?: SyncMode;
 }
 
 export interface LinkBankAccountsInput {
 	links: LinkBankAccountInput[];
+}
+
+/** Owner only: change a link's Sync Mode later. */
+export interface UpdateBankAccountLinkInput {
+	syncMode: SyncMode;
 }
 
 /** What one sync did: imported row count and the connection's health. */

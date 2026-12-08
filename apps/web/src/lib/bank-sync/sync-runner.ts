@@ -15,6 +15,7 @@ import {
 	budget,
 	financialAccount,
 } from "@/db/schema";
+import { applyBalanceOnly } from "@/lib/bank-sync/balance-only";
 import {
 	type BankConnectionRow,
 	connectionHealth,
@@ -178,13 +179,19 @@ export function linkRangeStart(link: BankAccountLinkRow): Day {
 	return overlapStart;
 }
 
-/** The range covering every link's next sync, through the Budget's today. */
+/**
+ * The range covering every link's next sync, through the Budget's today.
+ * `Balance Only` links need no transactions, so they do not widen it.
+ */
 export function syncRangeFor(
 	links: readonly BankAccountLinkRow[],
 	today: Day,
 ): SyncRange {
-	if (links.length === 0) return null;
-	const start = links.map(linkRangeStart).sort()[0];
+	const starts = links
+		.filter((link) => link.syncMode !== "balance_only")
+		.map(linkRangeStart);
+	if (starts.length === 0) return null;
+	const start = starts.sort()[0];
 	return start <= today ? { start, end: today } : null;
 }
 
@@ -267,9 +274,18 @@ export function applySyncResult(
 					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
 				);
 				break;
-			// slot: Balance Only (#163)
-			case "balance_only":
+			case "balance_only": {
+				const bank = result.accounts.find(
+					(entry) => entry.externalAccountId === link.externalAccountId,
+				);
+				if (bank) {
+					linkCounts = applyBalanceOnly(ctx, {
+						balance: bank.balance,
+						today: budgetToday(tx, connection.budgetId, now),
+					});
+				}
 				break;
+			}
 		}
 		for (const [key, count] of Object.entries(linkCounts)) {
 			counts[key] = (counts[key] ?? 0) + count;

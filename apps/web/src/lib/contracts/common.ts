@@ -308,6 +308,7 @@ export function foldPayeeName(name: string): string {
 export const SYSTEM_PAYEE_NAMES = {
 	startingBalance: "Starting Balance",
 	reconciliationAdjustment: "Reconciliation Balance Adjustment",
+	balanceSyncAdjustment: "Balance Sync Adjustment",
 } as const;
 
 const SYSTEM_PAYEE_FOLDED_NAMES: ReadonlySet<string> = new Set(

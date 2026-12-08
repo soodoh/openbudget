@@ -35,6 +35,12 @@ export function latestReconciledDate(
 	return row?.latest ?? null;
 }
 
+/**
+ * `externalTransactionId` prefix of a Balance Sync Adjustment; the full id
+ * adds its day (`balance-sync:2025-12-07`), one per account per day.
+ */
+export const BALANCE_SYNC_ADJUSTMENT_ID_PREFIX = "balance-sync:";
+
 /** The fields the guard reads from a ledger row. */
 export interface SyncGuardedRow {
 	reconciled: boolean;
@@ -50,7 +56,13 @@ export interface SyncGuardedRow {
 const SYNC_OWNED_RECONCILED_ROWS: readonly ((
 	row: SyncGuardedRow,
 ) => boolean)[] = [
-	// slot: Balance Sync Adjustment (#163)
+	// Balance Sync Adjustment (#163): Balance Only sync posts it and keeps
+	// updating that day's row. Provider rows are never `adjustment` entries,
+	// and only sync sets `externalTransactionId`.
+	(row) =>
+		row.entryKind === "adjustment" &&
+		row.externalTransactionId?.startsWith(BALANCE_SYNC_ADJUSTMENT_ID_PREFIX) ===
+			true,
 ];
 
 /**

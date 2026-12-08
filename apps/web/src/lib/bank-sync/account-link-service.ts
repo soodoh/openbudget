@@ -41,14 +41,19 @@ import type {
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
 	SyncNowResult,
+	UpdateBankAccountLinkInput,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_TYPES,
+	type AccountType,
 	addDays,
 	type BudgetRole,
 	type Day,
 	isTrackingAccountType,
 	isValidDay,
+	type Minor,
+	SYNC_MODES,
+	type SyncMode,
 } from "@/lib/contracts/common";
 import { getVault, type Vault } from "@/lib/crypto/vault";
 import { generateId } from "@/lib/id";
@@ -85,11 +90,32 @@ export const linkBankAccountsInput: z.ZodType<LinkBankAccountsInput> = z.object(
 						}),
 					]),
 					syncStartDate: day.optional(),
+					syncMode: z.enum(SYNC_MODES).optional(),
 				}),
 			)
 			.min(1, "Choose at least one account to link"),
 	},
 );
+
+export const updateBankAccountLinkInput: z.ZodType<UpdateBankAccountLinkInput> =
+	z.object({ syncMode: z.enum(SYNC_MODES) });
+
+/**
+ * The link's Sync Mode: Budget Accounts always sync `Transactions +
+ * Balance`; Tracking Accounts default to `Balance Only`.
+ */
+function resolveSyncMode(type: AccountType, requested?: SyncMode): SyncMode {
+	if (!isTrackingAccountType(type)) {
+		if (requested === "balance_only") {
+			throw new ServiceError(
+				422,
+				"Balance Only is available only for Tracking Accounts",
+			);
+		}
+		return "transactions_and_balance";
+	}
+	return requested ?? "balance_only";
+}
 
 export interface BankAccountLinkServiceDeps
 	extends Partial<Omit<SyncRunnerDeps, "vault">> {
@@ -150,6 +176,7 @@ interface PlannedLink {
 	id: string;
 	externalAccountId: string;
 	syncStartDate: Day;
+	syncMode: SyncMode;
 	target:
 		| { kind: "existing"; accountId: string }
 		| { kind: "new"; name: string; type: (typeof ACCOUNT_TYPES)[number] };
@@ -205,12 +232,16 @@ export class BankAccountLinkService {
 				.run();
 			throw new ServiceError(409, opened.error);
 		}
-		const start = planned.map((link) => link.syncStartDate).sort()[0];
+		// Balance Only links import no history: they need balances only.
+		const [start] = planned
+			.filter((link) => link.syncMode !== "balance_only")
+			.map((link) => link.syncStartDate)
+			.sort();
 		const outcome = await fetchSyncRange(
 			resolveSyncProvider(deps, connection.provider),
 			opened.credentials,
 			connection.syncState ?? null,
-			start <= today ? { start, end: today } : null,
+			start && start <= today ? { start, end: today } : null,
 		);
 		if (!outcome.ok) {
 			this.db.transaction((tx) =>
@@ -244,23 +275,33 @@ export class BankAccountLinkService {
 							bankConnectionId: connection.id,
 							accountId,
 							externalAccountId: link.externalAccountId,
-							syncMode: "transactions_and_balance",
+							syncMode: link.syncMode,
 							syncStartDate: link.syncStartDate,
 						})
 						.run();
 				}
+				// A new account's Starting Balance carries the bank's balance:
+				// before the sync for Balance Only (so no adjustment is needed),
+				// after it otherwise (net of the imported cleared rows).
+				const postStartingBalances = (syncMode: SyncMode) => {
+					for (const link of planned) {
+						const accountId = created.get(link.id);
+						const bank = outcome.result.accounts.find(
+							(entry) => entry.externalAccountId === link.externalAccountId,
+						);
+						if (accountId && bank && link.syncMode === syncMode) {
+							postStartingBalance(tx, budgetId, accountId, link, bank.balance);
+						}
+					}
+				};
+				postStartingBalances("balance_only");
 				const counts = applySyncResult(tx, {
 					connection,
 					linkIds: planned.map((link) => link.id),
 					outcome,
 					now,
 				});
-				for (const link of planned) {
-					const accountId = created.get(link.id);
-					if (accountId) {
-						postStartingBalance(tx, budgetId, accountId, link);
-					}
-				}
+				postStartingBalances("transactions_and_balance");
 				return counts;
 			},
 			{ behavior: "immediate" },
@@ -271,6 +312,67 @@ export class BankAccountLinkService {
 			links: this.list(budgetId).filter((link) => ids.has(link.id)),
 			sync: toSyncRunResult(outcome, counts),
 		};
+	}
+
+	/**
+	 * Owner only. Changes a link's Sync Mode; `Balance Only` is for Tracking
+	 * Accounts. Leaving `Balance Only` imports only rows dated after today:
+	 * the Balance Sync Adjustments already account for earlier ones.
+	 */
+	setSyncMode(
+		budgetId: string,
+		linkId: string,
+		actorRole: BudgetRole,
+		draft: UpdateBankAccountLinkInput,
+	): BankAccountLinkDto {
+		requireBankSyncOwner(actorRole);
+		const { syncMode } = ledgerInput(updateBankAccountLinkInput, draft);
+		return this.db.transaction(
+			(tx) => {
+				const found = tx
+					.select({ link: bankAccountLink, account: financialAccount })
+					.from(bankAccountLink)
+					.innerJoin(
+						bankConnection,
+						eq(bankConnection.id, bankAccountLink.bankConnectionId),
+					)
+					.innerJoin(
+						financialAccount,
+						eq(financialAccount.id, bankAccountLink.accountId),
+					)
+					.where(
+						and(
+							eq(bankAccountLink.id, linkId),
+							eq(bankConnection.budgetId, budgetId),
+						),
+					)
+					.get();
+				if (!found) throw new ServiceError(404, "Linked account not found");
+				const { link, account } = found;
+				resolveSyncMode(account.type, syncMode);
+				if (link.syncMode === syncMode) {
+					return toBankAccountLinkDto(link, account.name);
+				}
+				const updated = tx
+					.update(bankAccountLink)
+					.set({
+						syncMode,
+						...(link.syncMode === "balance_only"
+							? {
+									syncStartDate: addDays(
+										budgetToday(tx, budgetId, this.now()),
+										1,
+									),
+								}
+							: {}),
+					})
+					.where(eq(bankAccountLink.id, link.id))
+					.returning()
+					.get();
+				return toBankAccountLinkDto(updated, account.name);
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	/** Owner or Editor. Pulls new rows for every link of the connection. */
@@ -361,10 +463,17 @@ export class BankAccountLinkService {
 				(link.target.kind === "existing"
 					? dayAfterLatestTransaction(this.db, link.target.accountId)
 					: null) ?? addDays(today, -(DEFAULT_BACKFILL_DAYS - 1));
+			const { target } = link;
+			const type =
+				target.kind === "new"
+					? target.type
+					: accounts.find((account) => account.id === target.accountId)?.type;
+			if (!type) throw new ServiceError(404, "Account not found");
 			return {
 				id: generateId(),
 				externalAccountId: link.externalAccountId,
 				syncStartDate: link.syncStartDate ?? defaultStart,
+				syncMode: resolveSyncMode(type, link.syncMode),
 				target: link.target,
 			};
 		});
@@ -415,13 +524,8 @@ function postStartingBalance(
 	budgetId: string,
 	accountId: string,
 	planned: PlannedLink,
+	bankBalance: Minor,
 ) {
-	const link = tx
-		.select({ balance: bankAccountLink.lastSyncedBalance })
-		.from(bankAccountLink)
-		.where(eq(bankAccountLink.id, planned.id))
-		.get();
-	if (link?.balance == null) return;
 	const cleared = tx
 		.select({
 			total: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
@@ -431,7 +535,7 @@ function postStartingBalance(
 			and(eq(transaction.accountId, accountId), eq(transaction.cleared, true)),
 		)
 		.get();
-	const amount = link.balance - (cleared?.total ?? 0);
+	const amount = bankBalance - (cleared?.total ?? 0);
 	if (amount === 0) return;
 	postSystemBalanceEntry(tx, budgetId, {
 		accountId,

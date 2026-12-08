@@ -277,22 +277,30 @@ export function insertAccount(
 
 /**
  * Posts a Starting Balance (`opening`) or Reconciliation Balance Adjustment
- * (`adjustment`) system row inside the caller's open DB transaction.
+ * (`adjustment`) system row inside the caller's open DB transaction. Bank
+ * Sync passes `sync` to post a Balance Sync Adjustment instead: it carries
+ * the synced-row identity that later syncs upsert it by.
  */
 export function postSystemBalanceEntry(
 	db: DbExecutor,
 	budgetId: string,
-	entry: {
+	{
+		sync,
+		...entry
+	}: {
 		accountId: string;
 		date: Day;
 		amount: Minor;
 		entryKind: "opening" | "adjustment";
+		sync?: { bankConnectionId: string; externalTransactionId: string };
 	},
 ) {
 	const reconciled = entry.entryKind === "adjustment";
-	const name = reconciled
-		? SYSTEM_PAYEE_NAMES.reconciliationAdjustment
-		: SYSTEM_PAYEE_NAMES.startingBalance;
+	const name = !reconciled
+		? SYSTEM_PAYEE_NAMES.startingBalance
+		: sync
+			? SYSTEM_PAYEE_NAMES.balanceSyncAdjustment
+			: SYSTEM_PAYEE_NAMES.reconciliationAdjustment;
 	const { id: payeeId } = new PayeeService(db).findOrCreateByName(
 		budgetId,
 		name,
@@ -301,6 +309,7 @@ export function postSystemBalanceEntry(
 	db.insert(transaction)
 		.values({
 			...entry,
+			...sync,
 			id,
 			payeeId,
 			categoryId: null,
