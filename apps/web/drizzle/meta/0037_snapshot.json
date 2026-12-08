@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "89c080d0-26b2-4cca-bc26-474ee38e142f",
+  "id": "118aee64-6ab8-4f63-aa4c-1e4f348fe8a6",
   "prevId": "2fa9a70b-71db-48ec-a6a7-be905d974755",
   "tables": {
     "account": {
@@ -2777,6 +2777,76 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "synced_transaction_tombstone": {
+      "name": "synced_transaction_tombstone",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "external_transaction_id": {
+          "name": "external_transaction_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "synced_transaction_tombstone_unique": {
+          "name": "synced_transaction_tombstone_unique",
+          "columns": [
+            "account_id",
+            "provider",
+            "external_transaction_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "synced_transaction_tombstone_account_id_financial_account_id_fk": {
+          "name": "synced_transaction_tombstone_account_id_financial_account_id_fk",
+          "tableFrom": "synced_transaction_tombstone",
+          "tableTo": "financial_account",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "tag": {
       "name": "tag",
       "columns": {
@@ -3256,21 +3326,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "transfer_pair_snapshot": {
-          "name": "transfer_pair_snapshot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "transfer_pair_unlinked": {
-          "name": "transfer_pair_unlinked",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "created_at": {
           "name": "created_at",

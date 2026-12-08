@@ -264,8 +264,15 @@
     {
       "idx": 37,
       "version": "6",
-      "when": 1796696291326,
-      "tag": "0037_transfer_pair_unlink",
+      "when": 1796696151577,
+      "tag": "0037_synced_transaction_tombstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796696506604,
+      "tag": "0038_transfer_pair_unlink",
       "breakpoints": true
     }
   ]

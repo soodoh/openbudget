@@ -1114,3 +1114,29 @@ export const bankAccountLink = sqliteTable(
 		),
 	],
 );
+
+/**
+ * A synced row the user deleted. Bank Sync never imports that provider id
+ * into the account again, however often overlapping windows report it.
+ */
+export const syncedTransactionTombstone = sqliteTable(
+	"synced_transaction_tombstone",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("synced_transaction_tombstone_unique").on(
+			table.accountId,
+			table.provider,
+			table.externalTransactionId,
+		),
+	],
+);

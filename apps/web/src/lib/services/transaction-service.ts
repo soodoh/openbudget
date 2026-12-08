@@ -24,6 +24,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import { writeSyncTombstones } from "@/lib/bank-sync/tombstones";
 import {
 	type BudgetRole,
 	canDuplicateEntryKind,
@@ -447,6 +448,7 @@ function deleteEntries(
 			.set({ amount })
 			.where(eq(transaction.id, parentId))
 			.run();
+	writeSyncTombstones(db, deleteIds);
 	db.delete(transaction)
 		.where(inArray(transaction.id, [...deleteIds]))
 		.run();
