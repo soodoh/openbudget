@@ -7,9 +7,10 @@ import {
 	type BankConnectionDto,
 	type BankExternalAccount,
 } from "@/lib/contracts/bank-sync";
-import { SYNC_MODE_LABELS, type SyncMode } from "@/lib/contracts/common";
+import { SYNC_MODE_LABELS } from "@/lib/contracts/common";
 import { useSetBankLinkSyncMode } from "@/lib/hooks/use-bank-sync";
 import { LinkBankAccountsDialog } from "./link-bank-accounts-dialog";
+import { SyncModeSelector } from "./sync-mode-selector";
 
 const dayFormatter = new Intl.DateTimeFormat("en-US", {
 	month: "short",
@@ -54,8 +55,7 @@ export function LinkSyncMode({
 	canConfigure: boolean;
 }) {
 	const setSyncMode = useSetBankLinkSyncMode(budgetId);
-	const modes = allowedSyncModes(link.accountType);
-	if (!canConfigure || modes.length === 1) {
+	if (!canConfigure || allowedSyncModes(link.accountType).length === 1) {
 		return (
 			<p className="text-xs text-muted-foreground">
 				{`Sync Mode: ${SYNC_MODE_LABELS[link.syncMode]}`}
@@ -64,24 +64,16 @@ export function LinkSyncMode({
 	}
 	return (
 		<div className="mt-1 space-y-1">
-			<select
-				aria-label={`Sync Mode for ${externalName}`}
-				className="h-7 rounded-md border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+			<SyncModeSelector
+				size="sm"
+				label={`Sync Mode for ${externalName}`}
+				accountType={link.accountType}
 				value={link.syncMode}
 				disabled={setSyncMode.isPending}
-				onChange={(event) =>
-					setSyncMode.mutate({
-						link,
-						input: { syncMode: event.target.value as SyncMode },
-					})
+				onChange={(syncMode) =>
+					setSyncMode.mutate({ link, input: { syncMode } })
 				}
-			>
-				{modes.map((mode) => (
-					<option key={mode} value={mode}>
-						{SYNC_MODE_LABELS[mode]}
-					</option>
-				))}
-			</select>
+			/>
 			{setSyncMode.error && (
 				<p role="alert" className="text-xs text-destructive">
 					{setSyncMode.error.message}

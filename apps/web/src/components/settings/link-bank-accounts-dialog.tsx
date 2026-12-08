@@ -13,17 +13,19 @@ import {
 	allowedSyncModes,
 	type BankConnectionDto,
 	type BankExternalAccount,
+	importsTransactions,
 	type LinkBankAccountInput,
+	syncModeDescription,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_TYPE_LABELS,
 	ACCOUNT_TYPES,
 	type AccountType,
-	SYNC_MODE_LABELS,
 	type SyncMode,
 } from "@/lib/contracts/common";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useLinkBankAccounts } from "@/lib/hooks/use-bank-sync";
+import { SyncModeSelector } from "./sync-mode-selector";
 
 const selectClass =
 	"h-8 w-full rounded-md border border-input bg-background px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60";
@@ -144,7 +146,7 @@ function LinkForm({
 					choice.kind === "existing"
 						? { kind: "existing", accountId: choice.accountId }
 						: { kind: "new", name: choice.name.trim(), type: choice.type },
-				...(syncStartDate && syncMode !== "balance_only"
+				...(syncStartDate && importsTransactions(syncMode)
 					? { syncStartDate }
 					: {}),
 				syncMode,
@@ -265,47 +267,36 @@ function LinkForm({
 						)}
 						{type && syncMode && (
 							<div className="space-y-1">
-								<select
-									aria-label={`Sync Mode for ${name}`}
-									className={selectClass}
+								<SyncModeSelector
+									label={`Sync Mode for ${name}`}
+									accountType={type}
 									value={syncMode}
-									disabled={allowedSyncModes(type).length === 1}
-									onChange={(event) =>
-										update(id, { syncMode: event.target.value as SyncMode })
-									}
-								>
-									{allowedSyncModes(type).map((mode) => (
-										<option key={mode} value={mode}>
-											{SYNC_MODE_LABELS[mode]}
-										</option>
-									))}
-								</select>
-								<p className="text-xs text-muted-foreground">
-									{syncMode === "balance_only"
-										? "Follows the bank's balance with one Balance Sync Adjustment a day. No transactions are imported."
-										: allowedSyncModes(type).length === 1
-											? "Budget Accounts always import transactions."
-											: "Imports transactions and keeps the bank's balance."}
-								</p>
-							</div>
-						)}
-						{choice.kind !== "skip" && syncMode !== "balance_only" && (
-							<div className="space-y-1">
-								<Input
-									type="date"
-									aria-label={`Sync Start Date for ${name}`}
-									value={syncStartDate}
-									onChange={(event) =>
-										update(id, { syncStartDate: event.target.value })
-									}
+									onChange={(mode) => update(id, { syncMode: mode })}
 								/>
 								<p className="text-xs text-muted-foreground">
-									{choice.kind === "existing"
-										? "Leave blank to start the day after the account's latest transaction. The Starting Balance is not changed."
-										: "Leave blank to import the last 90 days. The Starting Balance is set so the cleared balance matches the bank's."}
+									{syncModeDescription(syncMode, type)}
 								</p>
 							</div>
 						)}
+						{choice.kind !== "skip" &&
+							syncMode &&
+							importsTransactions(syncMode) && (
+								<div className="space-y-1">
+									<Input
+										type="date"
+										aria-label={`Sync Start Date for ${name}`}
+										value={syncStartDate}
+										onChange={(event) =>
+											update(id, { syncStartDate: event.target.value })
+										}
+									/>
+									<p className="text-xs text-muted-foreground">
+										{choice.kind === "existing"
+											? "Leave blank to start the day after the account's latest transaction. The Starting Balance is not changed."
+											: "Leave blank to import the last 90 days. The Starting Balance is set so the cleared balance matches the bank's."}
+									</p>
+								</div>
+							)}
 					</fieldset>
 				);
 			})}

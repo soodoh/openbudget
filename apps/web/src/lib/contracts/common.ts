@@ -958,6 +958,15 @@ export const SYNC_MODE_LABELS: Record<SyncMode, string> = {
 	transactions_and_balance: "Transactions + Balance",
 	balance_only: "Balance Only",
 };
+export const SYNC_MODE_DESCRIPTIONS: Record<SyncMode, string> = {
+	transactions_and_balance:
+		"Imports transactions and keeps the bank's balance.",
+	balance_only:
+		"Follows the bank's balance with one Balance Sync Adjustment a day. No transactions are imported.",
+};
+/** Shown instead when the account type allows only one Sync Mode. */
+export const FIXED_SYNC_MODE_DESCRIPTION =
+	"Budget Accounts always import transactions.";
 
 /**
  * How Bank Sync paired a ledger row: `matched` is a Transaction Match (the

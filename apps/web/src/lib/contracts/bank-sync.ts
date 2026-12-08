@@ -8,7 +8,11 @@ import type {
 	ReviewStatus,
 	SyncMode,
 } from "./common";
-import { isTrackingAccountType } from "./common";
+import {
+	FIXED_SYNC_MODE_DESCRIPTION,
+	isTrackingAccountType,
+	SYNC_MODE_DESCRIPTIONS,
+} from "./common";
 
 /** Sync frequencies the Owner can choose, in minutes between syncs. */
 export const SYNC_INTERVAL_OPTIONS = [180, 360, 720, 1440] as const;
@@ -211,6 +215,13 @@ export function allowedSyncModes(type: AccountType): readonly SyncMode[] {
 	return isTrackingAccountType(type)
 		? ["balance_only", "transactions_and_balance"]
 		: ["transactions_and_balance"];
+}
+
+/** What `mode` does for an account of `type`, for the Sync Mode picker. */
+export function syncModeDescription(mode: SyncMode, type: AccountType): string {
+	return allowedSyncModes(type).length === 1
+		? FIXED_SYNC_MODE_DESCRIPTION
+		: SYNC_MODE_DESCRIPTIONS[mode];
 }
 
 /** True for Sync Modes that import transactions (all but Balance Only). */
