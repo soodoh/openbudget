@@ -260,6 +260,13 @@
       "when": 1796695609429,
       "tag": "0036_transaction_match",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796696173304,
+      "tag": "0037_bank_sync_warnings",
+      "breakpoints": true
     }
   ]
 }

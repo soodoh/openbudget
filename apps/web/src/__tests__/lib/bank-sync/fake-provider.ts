@@ -24,6 +24,8 @@ export function fakeProvider({
 	const state = {
 		accounts: [...accounts],
 		transactions: [...transactions],
+		/** Ids every fetch reports as removed, like a cursor provider. */
+		removedExternalTransactionIds: [] as string[],
 		/** Set to make every fetch fail with this error. */
 		failWith: null as BankSyncProviderError | null,
 	};
@@ -48,6 +50,9 @@ export function fakeProvider({
 							(row) =>
 								!window || (row.date >= window.start && row.date <= window.end),
 						),
+				removedExternalTransactionIds: request.balancesOnly
+					? []
+					: state.removedExternalTransactionIds,
 				nextSyncState: { fetched: requests.length },
 				providerErrors: [],
 			};

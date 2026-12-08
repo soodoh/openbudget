@@ -29,6 +29,7 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
+import { applyRemovedRows } from "@/lib/bank-sync/removed-rows";
 import {
 	type BankSyncProvider,
 	BankSyncProviderError,
@@ -261,6 +262,10 @@ export function applySyncResult(
 		switch (link.syncMode) {
 			case "transactions_and_balance":
 				linkCounts = applyLinkedRows(ctx, rows);
+				Object.assign(
+					linkCounts,
+					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
+				);
 				break;
 			// slot: Balance Only (#163)
 			case "balance_only":

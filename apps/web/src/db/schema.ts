@@ -11,6 +11,7 @@ import {
 import type {
 	BankExternalAccount,
 	ProviderErrorMessage,
+	SyncWarning,
 	TransactionMatchSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
@@ -1087,6 +1088,11 @@ export const bankAccountLink = sqliteTable(
 		lastSyncedBalanceAt: integer("last_synced_balance_at", {
 			mode: "timestamp_ms",
 		}),
+		/** Provider changes sync refused to apply to reconciled rows. */
+		syncWarnings: text("sync_warnings", { mode: "json" })
+			.$type<SyncWarning[]>()
+			.notNull()
+			.default([]),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
