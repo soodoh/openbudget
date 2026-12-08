@@ -28,7 +28,6 @@ import {
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
-import { requireBankSyncRunner } from "@/lib/bank-sync/permissions";
 import type {
 	TransferPairSnapshot,
 	UnlinkTransferResult,
@@ -42,6 +41,7 @@ import {
 import {
 	type DbExecutor,
 	type LedgerDb,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
 
@@ -225,7 +225,7 @@ export function unlinkTransfer(
 	transactionId: string,
 	actorRole: BudgetRole,
 ): UnlinkTransferResult {
-	requireBankSyncRunner(actorRole);
+	requireWriteRole(actorRole, "Viewers cannot unlink transfers");
 	return db.transaction(
 		(tx) => {
 			const pairedRow = (id: string) =>

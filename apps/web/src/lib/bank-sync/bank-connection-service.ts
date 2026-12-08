@@ -10,10 +10,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankConnection } from "@/db/schema";
 import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
-import {
-	requireBankSyncOwner,
-	requireBankSyncRunner,
-} from "@/lib/bank-sync/permissions";
+import { requireBankSyncOwner } from "@/lib/bank-sync/permissions";
 import {
 	getBankSyncProvider,
 	type ProviderDeps,
@@ -43,6 +40,7 @@ import {
 	type LedgerDb,
 	ledgerInput,
 	requireBudget,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
 
@@ -277,7 +275,7 @@ export class BankConnectionService {
 		connectionId: string,
 		actorRole: BudgetRole,
 	): Promise<BankConnectionDto> {
-		requireBankSyncRunner(actorRole);
+		requireWriteRole(actorRole, "Viewers cannot check Bank Connections");
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
 		let credentials: string;

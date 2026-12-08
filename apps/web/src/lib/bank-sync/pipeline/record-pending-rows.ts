@@ -3,7 +3,11 @@ import { pendingTransaction } from "@/db/schema";
 import { PENDING_TRANSACTION_TTL_DAYS } from "@/lib/bank-sync/pending-transactions";
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { generateId } from "@/lib/id";
-import type { PostedRowContext } from "./types";
+import type {
+	OutcomeCounts,
+	PostedRowContext,
+	StageOutcomeKind,
+} from "./types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -17,9 +21,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function recordPendingRows(
 	ctx: PostedRowContext,
 	rows: readonly ProviderTransaction[],
-): Record<string, number> {
-	const counts: Record<string, number> = {};
-	const count = (outcome: string) => {
+): OutcomeCounts {
+	const counts: OutcomeCounts = {};
+	const count = (outcome: StageOutcomeKind) => {
 		counts[outcome] = (counts[outcome] ?? 0) + 1;
 	};
 	const expired = ctx.tx

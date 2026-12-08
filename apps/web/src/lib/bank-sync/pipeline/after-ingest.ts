@@ -1,5 +1,6 @@
 import type { DbExecutor } from "@/lib/services/payee-service";
 import { autoPairTransfers } from "./auto-pair-transfers";
+import { addOutcomeCounts, type OutcomeCounts } from "./types";
 
 /** What an after-ingest stage may read once a sync's rows are all applied. */
 export interface AfterIngestContext {
@@ -18,14 +19,10 @@ export interface AfterIngestContext {
 export type AfterIngestStage = (
 	ctx: AfterIngestContext,
 	ingestedIds: readonly string[],
-) => Record<string, number>;
+) => OutcomeCounts;
 
-/**
- * Ordered after-ingest stages. To add one, put it in its own file in this
- * folder and add one entry on the line below its slot comment.
- */
+/** Ordered after-ingest stages, each in its own file in this folder. */
 export const AFTER_INGEST_STAGES: readonly AfterIngestStage[] = [
-	// slot: transfer auto-pairing ±5 days (#160)
 	autoPairTransfers,
 ];
 
@@ -34,12 +31,10 @@ export function runAfterIngestStages(
 	ctx: AfterIngestContext,
 	ingestedIds: readonly string[],
 	stages: readonly AfterIngestStage[] = AFTER_INGEST_STAGES,
-): Record<string, number> {
-	const counts: Record<string, number> = {};
+): OutcomeCounts {
+	const counts: OutcomeCounts = {};
 	for (const stage of stages) {
-		for (const [key, count] of Object.entries(stage(ctx, ingestedIds))) {
-			counts[key] = (counts[key] ?? 0) + count;
-		}
+		addOutcomeCounts(counts, stage(ctx, ingestedIds));
 	}
 	return counts;
 }

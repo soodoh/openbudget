@@ -22,13 +22,47 @@ export interface PostedRowContext {
 	settledFileRowIds: Set<string>;
 }
 
+/** What became of one posted row: the stage that settled it says which. */
+export type PostedRowOutcome =
+	| "deleted_by_user"
+	| "before_sync_start_date"
+	| "reconciled_kept"
+	| "already_synced"
+	| "already_imported_from_file"
+	| "matched_entered_now"
+	| "matched"
+	| "before_reconciliation_cutoff"
+	| "ingested";
+
+/** Every outcome a sync counts: posted rows, Pending Transactions, balances. */
+export type StageOutcomeKind =
+	| PostedRowOutcome
+	| "pending_added"
+	| "pending_refreshed"
+	| "pending_expired"
+	| "balance_kept"
+	| "balance_unchanged"
+	| "balance_adjusted"
+	| "reconciled_removal_kept"
+	| "transfer_auto_paired";
+
+/** How many rows (or balances) ended in each outcome. */
+export type OutcomeCounts = Partial<Record<StageOutcomeKind, number>>;
+
+/** Adds `from`'s counts to `into`. */
+export function addOutcomeCounts(into: OutcomeCounts, from: OutcomeCounts) {
+	for (const kind of Object.keys(from) as StageOutcomeKind[]) {
+		into[kind] = (into[kind] ?? 0) + (from[kind] ?? 0);
+	}
+}
+
 /**
  * A stage either passes the row on (`done: false`) or settles it. `outcome`
  * names what happened (e.g. `"ingested"`); the runner counts outcomes.
  */
 export type StageOutcome =
 	| { done: false }
-	| { done: true; outcome: string; transactionId?: string };
+	| { done: true; outcome: PostedRowOutcome; transactionId?: string };
 
 /**
  * One step of the posted-row pipeline. Stages run in the order listed in

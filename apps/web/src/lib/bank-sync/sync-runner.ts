@@ -23,10 +23,12 @@ import {
 } from "@/lib/bank-sync/bank-connection-service";
 import { applyLinkedRows } from "@/lib/bank-sync/pipeline";
 import { runAfterIngestStages } from "@/lib/bank-sync/pipeline/after-ingest";
-import type {
-	BankAccountLinkRow,
-	PostedRowContext,
-	StageOutcome,
+import {
+	addOutcomeCounts,
+	type BankAccountLinkRow,
+	type OutcomeCounts,
+	type PostedRowContext,
+	type StageOutcome,
 } from "@/lib/bank-sync/pipeline/types";
 import {
 	getBankSyncProvider,
@@ -37,9 +39,13 @@ import {
 	type BankSyncProvider,
 	BankSyncProviderError,
 	type FetchResult,
+	findExternalAccount,
 	type ProviderErrorMessage,
 } from "@/lib/bank-sync/types";
-import type { BankSyncRunDto } from "@/lib/contracts/bank-sync";
+import {
+	type BankSyncRunDto,
+	importsTransactions,
+} from "@/lib/contracts/bank-sync";
 import {
 	addDays,
 	type BankSyncProviderId,
@@ -77,7 +83,7 @@ export function resolveSyncProvider(
 
 export interface SyncRunResult extends BankSyncRunDto {
 	/** Rows per pipeline outcome (`ingested`, `already_synced`, ...). */
-	outcomes: Record<string, number>;
+	outcomes: OutcomeCounts;
 }
 
 /** Inclusive dates to request; null means balances only. */
@@ -190,7 +196,7 @@ export function syncRangeFor(
 	today: Day,
 ): SyncRange {
 	const starts = links
-		.filter((link) => link.syncMode !== "balance_only")
+		.filter((link) => importsTransactions(link.syncMode))
 		.map(linkRangeStart);
 	if (starts.length === 0) return null;
 	const start = starts.sort()[0];
@@ -244,7 +250,7 @@ export function applySyncResult(
 		outcome: ProviderFetchOutcome;
 		now: Date;
 	},
-): Record<string, number> {
+): OutcomeCounts {
 	const current = tx
 		.select({ budgetId: bankConnection.budgetId })
 		.from(bankConnection)
@@ -290,7 +296,7 @@ export function applySyncResult(
 		);
 	}
 	const ruleSet = loadBudgetRuleSet(tx, connection.budgetId);
-	const counts: Record<string, number> = {};
+	const counts: OutcomeCounts = {};
 	const ingestedIds: string[] = [];
 	const settledFileRowIds = new Set<string>();
 	const collectIngested = (settled: StageOutcome) => {
@@ -313,7 +319,11 @@ export function applySyncResult(
 		const rows = result.transactions.filter(
 			(row) => row.externalAccountId === link.externalAccountId,
 		);
-		let linkCounts: Record<string, number> = {};
+		const reported = findExternalAccount(
+			result.accounts,
+			link.externalAccountId,
+		);
+		let linkCounts: OutcomeCounts = {};
 		switch (link.syncMode) {
 			case "transactions_and_balance":
 				linkCounts = applyLinkedRows(ctx, rows, collectIngested);
@@ -322,26 +332,17 @@ export function applySyncResult(
 					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
 				);
 				break;
-			case "balance_only": {
-				const bank = result.accounts.find(
-					(entry) => entry.externalAccountId === link.externalAccountId,
-				);
-				if (bank) {
+			case "balance_only":
+				if (reported) {
 					linkCounts = applyBalanceOnly(ctx, {
-						balance: bank.balance,
+						balance: reported.balance,
 						today: budgetToday(tx, connection.budgetId, now),
 					});
 				}
 				break;
-			}
 		}
-		for (const [key, count] of Object.entries(linkCounts)) {
-			counts[key] = (counts[key] ?? 0) + count;
-		}
+		addOutcomeCounts(counts, linkCounts);
 
-		const reported = result.accounts.find(
-			(entry) => entry.externalAccountId === link.externalAccountId,
-		);
 		if (reported) {
 			tx.update(bankAccountLink)
 				.set({
@@ -356,15 +357,13 @@ export function applySyncResult(
 		{ tx, budgetId: connection.budgetId, now },
 		ingestedIds,
 	);
-	for (const [key, count] of Object.entries(afterCounts)) {
-		counts[key] = (counts[key] ?? 0) + count;
-	}
+	addOutcomeCounts(counts, afterCounts);
 	return counts;
 }
 
 export function toSyncRunResult(
 	outcome: ProviderFetchOutcome | { ok: false; error: string },
-	outcomes: Record<string, number>,
+	outcomes: OutcomeCounts,
 ): SyncRunResult {
 	return {
 		ok: outcome.ok,

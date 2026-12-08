@@ -6,7 +6,10 @@
  */
 import { and, eq, sql } from "drizzle-orm";
 import { transaction } from "@/db/schema";
-import type { PostedRowContext } from "@/lib/bank-sync/pipeline/types";
+import type {
+	OutcomeCounts,
+	PostedRowContext,
+} from "@/lib/bank-sync/pipeline/types";
 import {
 	BALANCE_SYNC_ADJUSTMENT_ID_PREFIX,
 	isImmutableToSync,
@@ -24,7 +27,7 @@ import { postSystemBalanceEntry } from "@/lib/services/account-service";
 export function applyBalanceOnly(
 	ctx: PostedRowContext,
 	{ balance, today }: { balance: Minor; today: Day },
-): Record<string, number> {
+): OutcomeCounts {
 	const { tx, account } = ctx;
 	const externalTransactionId = `${BALANCE_SYNC_ADJUSTMENT_ID_PREFIX}${today}`;
 	const existing = tx

@@ -1,6 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { transaction } from "@/db/schema";
-import type { PostedRowContext } from "@/lib/bank-sync/pipeline/types";
+import type {
+	OutcomeCounts,
+	PostedRowContext,
+} from "@/lib/bank-sync/pipeline/types";
 import { isImmutableToSync } from "@/lib/bank-sync/reconciliation";
 import { recordSyncWarning } from "@/lib/bank-sync/sync-warnings";
 
@@ -12,7 +15,7 @@ import { recordSyncWarning } from "@/lib/bank-sync/sync-warnings";
 export function applyRemovedRows(
 	ctx: PostedRowContext,
 	externalTransactionIds: readonly string[],
-): Record<string, number> {
+): OutcomeCounts {
 	if (externalTransactionIds.length === 0) return {};
 	const removed = ctx.tx
 		.select({

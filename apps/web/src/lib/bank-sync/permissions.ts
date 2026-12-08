@@ -11,10 +11,3 @@ export function requireBankSyncOwner(role: BudgetRole): void {
 		);
 	}
 }
-
-/** Throws 403 unless the actor may trigger a manual sync. */
-export function requireBankSyncRunner(role: BudgetRole): void {
-	if (!bankSyncPermissions(role).canSync) {
-		throw new ServiceError(403, "Viewers cannot sync Bank Connections");
-	}
-}

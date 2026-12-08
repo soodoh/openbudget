@@ -3,12 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/db", () => ({ db: {} }));
 
 import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
-import {
-	requireBankSyncOwner,
-	requireBankSyncRunner,
-} from "@/lib/bank-sync/permissions";
+import { requireBankSyncOwner } from "@/lib/bank-sync/permissions";
 import { createVault } from "@/lib/crypto/vault";
-import { ledgerResponse } from "@/lib/services/payee-service";
+import { ledgerResponse, requireWriteRole } from "@/lib/services/payee-service";
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 
@@ -52,7 +49,7 @@ describe("Bank Sync action guards", () => {
 				return { ok: true };
 			});
 			const syncResponse = await ledgerResponse(() => {
-				requireBankSyncRunner(role);
+				requireWriteRole(role, "Viewers cannot sync Bank Connections");
 				return { ok: true };
 			});
 

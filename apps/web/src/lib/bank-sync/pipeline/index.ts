@@ -9,39 +9,35 @@ import { skipAlreadySynced } from "./skip-already-synced";
 import { skipBeforeReconciliationCutoff } from "./skip-before-reconciliation-cutoff";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
 import { skipTombstoned } from "./skip-tombstoned";
-import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
+import type {
+	OutcomeCounts,
+	PostedRowContext,
+	PostedRowStage,
+	StageOutcome,
+} from "./types";
 
-export type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
+export type {
+	OutcomeCounts,
+	PostedRowContext,
+	PostedRowStage,
+	StageOutcome,
+} from "./types";
 
 /**
  * The ordered per-row pipeline for posted rows of a `Transactions + Balance`
  * link. The first stage that settles a row stops the rest; `ingestNewRow`
- * always settles, so it stays last.
- *
- * To add a stage: put it in its own file in this folder and add one entry on
- * the line below its slot comment (keep the comment so parallel additions
- * stay in separate hunks).
+ * always settles, so it stays last. Each stage lives in its own file in this
+ * folder.
  */
 export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
-	// slot: skip tombstoned externalTransactionId (#161)
 	skipTombstoned,
-
 	skipBeforeSyncStartDate,
 	keepReconciledRow,
 	skipAlreadySynced,
-
-	// slot: cross-source CSV/OFX dedup (#161)
 	adoptFileImportedRow,
-
-	// slot: resolve the matching Pending Transaction (#159)
 	resolvePendingTransaction,
-
-	// slot: Transaction Match ±10 days (#158)
 	matchExistingTransaction,
-
-	// slot: 3-day pre-reconciliation cutoff, unmatched rows only (#162)
 	skipBeforeReconciliationCutoff,
-
 	ingestNewRow,
 ];
 
@@ -68,15 +64,15 @@ export function applyLinkedRows(
 	ctx: PostedRowContext,
 	rows: readonly ProviderTransaction[],
 	onSettled?: (result: Settled) => void,
-): Record<string, number> {
-	const counts: Record<string, number> = {};
+): OutcomeCounts {
+	const counts: OutcomeCounts = {};
 	const ordered = [...rows].sort(
 		(a, b) =>
 			a.date.localeCompare(b.date) ||
 			a.externalTransactionId.localeCompare(b.externalTransactionId),
 	);
 	// Pending Transactions take their own path, first, so a posting in the
-	// same sync can resolve them (#159).
+	// same sync can resolve them.
 	Object.assign(
 		counts,
 		recordPendingRows(

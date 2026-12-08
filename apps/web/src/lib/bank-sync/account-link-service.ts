@@ -22,10 +22,7 @@ import {
 	toBankConnectionDto,
 } from "@/lib/bank-sync/bank-connection-service";
 import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
-import {
-	requireBankSyncOwner,
-	requireBankSyncRunner,
-} from "@/lib/bank-sync/permissions";
+import { requireBankSyncOwner } from "@/lib/bank-sync/permissions";
 import type { BankAccountLinkRow } from "@/lib/bank-sync/pipeline/types";
 import {
 	applySyncResult,
@@ -43,6 +40,7 @@ import {
 	startManualSync,
 } from "@/lib/bank-sync/sync-scheduler";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
+import { findExternalAccount } from "@/lib/bank-sync/types";
 import {
 	allowedSyncModes,
 	type BankAccountLinkDto,
@@ -74,6 +72,7 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
 
@@ -242,7 +241,7 @@ export class BankAccountLinkService {
 		}
 		// Balance Only links import no history: they need balances only.
 		const [start] = planned
-			.filter((link) => link.syncMode !== "balance_only")
+			.filter((link) => importsTransactions(link.syncMode))
 			.map((link) => link.syncStartDate)
 			.sort();
 		const outcome = await fetchSyncRange(
@@ -297,8 +296,9 @@ export class BankAccountLinkService {
 					const postStartingBalances = (syncMode: SyncMode) => {
 						for (const link of planned) {
 							const accountId = created.get(link.id);
-							const bank = outcome.result.accounts.find(
-								(entry) => entry.externalAccountId === link.externalAccountId,
+							const bank = findExternalAccount(
+								outcome.result.accounts,
+								link.externalAccountId,
 							);
 							if (accountId && bank && link.syncMode === syncMode) {
 								postStartingBalance(
@@ -396,7 +396,7 @@ export class BankAccountLinkService {
 					.update(bankAccountLink)
 					.set({
 						syncMode,
-						...(link.syncMode === "balance_only"
+						...(!importsTransactions(link.syncMode)
 							? {
 									syncStartDate: addDays(
 										budgetToday(tx, budgetId, this.now()),
@@ -429,7 +429,7 @@ export class BankAccountLinkService {
 		result: SyncNowResult;
 		completion: Promise<ConnectionSyncOutcome | null>;
 	}> {
-		requireBankSyncRunner(actorRole);
+		requireWriteRole(actorRole, "Viewers cannot sync Bank Connections");
 		const deps = this.runnerDeps();
 		requireBankConnection(this.db, budgetId, connectionId);
 		if (linkId) this.requireLink(connectionId, linkId);
@@ -512,8 +512,9 @@ export class BankAccountLinkService {
 		}
 
 		const planned = input.links.map((link): PlannedLink => {
-			const external = connection.externalAccounts.find(
-				(entry) => entry.externalAccountId === link.externalAccountId,
+			const external = findExternalAccount(
+				connection.externalAccounts,
+				link.externalAccountId,
 			);
 			if (!external) {
 				throw new ServiceError(

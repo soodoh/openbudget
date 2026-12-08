@@ -40,6 +40,16 @@ export interface ProviderTransaction {
 	pending: boolean;
 }
 
+/** The provider account with `externalAccountId`, if it was reported. */
+export function findExternalAccount<T extends { externalAccountId: string }>(
+	accounts: readonly T[],
+	externalAccountId: string,
+): T | undefined {
+	return accounts.find(
+		(account) => account.externalAccountId === externalAccountId,
+	);
+}
+
 export interface FetchRequest {
 	/** Plaintext credentials, opened from the vault just for this call. */
 	credentials: string;

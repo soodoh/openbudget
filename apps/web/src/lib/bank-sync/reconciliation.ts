@@ -56,7 +56,7 @@ export interface SyncGuardedRow {
 const SYNC_OWNED_RECONCILED_ROWS: readonly ((
 	row: SyncGuardedRow,
 ) => boolean)[] = [
-	// Balance Sync Adjustment (#163): Balance Only sync posts it and keeps
+	// Balance Sync Adjustment: Balance Only sync posts it and keeps
 	// updating that day's row. Provider rows are never `adjustment` entries,
 	// and only sync sets `externalTransactionId`.
 	(row) =>

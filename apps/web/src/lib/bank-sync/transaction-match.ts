@@ -9,7 +9,6 @@
  */
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { financialAccount, transaction } from "@/db/schema";
-import { requireBankSyncRunner } from "@/lib/bank-sync/permissions";
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import type {
 	TransactionMatchSnapshot,
@@ -19,6 +18,7 @@ import { addDays, type BudgetRole, type Day } from "@/lib/contracts/common";
 import {
 	type DbExecutor,
 	type LedgerDb,
+	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
 import { ingestPostedRow } from "@/lib/services/posted-row-ingestion";
@@ -145,7 +145,7 @@ export function unmatchTransaction(
 	transactionId: string,
 	actorRole: BudgetRole,
 ): UnmatchTransactionResult {
-	requireBankSyncRunner(actorRole);
+	requireWriteRole(actorRole, "Viewers cannot unmatch transactions");
 	return db.transaction(
 		(tx) => {
 			const entry = tx
