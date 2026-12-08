@@ -1,17 +1,6 @@
-import type { BankSyncPermissions } from "@/lib/contracts/bank-sync";
+import { bankSyncPermissions } from "@/lib/contracts/bank-sync";
 import type { BudgetRole } from "@/lib/contracts/common";
 import { ServiceError } from "@/lib/services/payee-service";
-
-/**
- * Bank Sync RBAC: only Owner configures Bank Connections; Editor can view
- * status and trigger manual syncs; Viewer is read-only.
- */
-export function bankSyncPermissions(role: BudgetRole): BankSyncPermissions {
-	return {
-		canConfigure: role === "owner",
-		canSync: role === "owner" || role === "editor",
-	};
-}
 
 /** Throws 403 unless the actor may add, configure, reconnect or unlink. */
 export function requireBankSyncOwner(role: BudgetRole): void {

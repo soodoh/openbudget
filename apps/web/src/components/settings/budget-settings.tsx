@@ -1,3 +1,4 @@
+import { BankSyncSettingsLink } from "@/components/settings/bank-sync-settings-link";
 import { DeleteBudgetSettings } from "@/components/settings/delete-budget-settings";
 import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
@@ -38,6 +39,7 @@ export function BudgetSettings({
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />
 			<RulesSettingsLink budgetId={budget.id} />
+			<BankSyncSettingsLink budgetId={budget.id} />
 			{isOwner && <FreshStartSettings budget={budget} />}
 			<ExportSettings budgetId={budget.id} />
 			<SharingSettings
