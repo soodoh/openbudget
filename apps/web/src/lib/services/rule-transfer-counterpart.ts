@@ -1,6 +1,10 @@
 import { and, eq, gte, inArray, isNull, lte, ne, notExists } from "drizzle-orm";
 import { financialAccount, transaction, transactionSplit } from "@/db/schema";
-import type { ReviewStatus } from "@/lib/contracts/common";
+import {
+	addDays,
+	dayDistance,
+	type ReviewStatus,
+} from "@/lib/contracts/common";
 import type { TransferCounterpartPlan } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
 import type { DbExecutor } from "@/lib/services/payee-service";
@@ -26,18 +30,6 @@ export interface TransferWriteObserver {
 	recordCreated(transactionId: string): void;
 }
 
-function shiftDate(date: string, days: number): string {
-	const at = new Date(`${date}T00:00:00Z`);
-	at.setUTCDate(at.getUTCDate() + days);
-	return at.toISOString().slice(0, 10);
-}
-
-function dayDistance(a: string, b: string): number {
-	return Math.abs(
-		(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000,
-	);
-}
-
 /**
  * An existing row in `targetAccountId` that can be the other side: not a
  * transfer or split already, the opposite-signed amount of the same size,
@@ -60,11 +52,11 @@ export function findTransferCounterpart(
 				isNull(transaction.transferTransactionId),
 				gte(
 					transaction.date,
-					shiftDate(source.date, -TRANSFER_COUNTERPART_WINDOW_DAYS),
+					addDays(source.date, -TRANSFER_COUNTERPART_WINDOW_DAYS),
 				),
 				lte(
 					transaction.date,
-					shiftDate(source.date, TRANSFER_COUNTERPART_WINDOW_DAYS),
+					addDays(source.date, TRANSFER_COUNTERPART_WINDOW_DAYS),
 				),
 				notExists(
 					db

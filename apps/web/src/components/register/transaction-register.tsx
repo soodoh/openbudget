@@ -22,6 +22,7 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { BankSyncBadges } from "@/components/register/bank-sync-badges";
 import {
 	MakeRuleButton,
 	QuickRuleComposer,
@@ -84,6 +85,7 @@ import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { PayeeFilterChip } from "./payee-filter-chip";
+import { PendingSection } from "./pending-section";
 import { ReconcileDialog } from "./reconcile-dialog";
 import { getCurrentMonth } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
@@ -565,6 +567,13 @@ function TransactionRegisterInner({
 				/>
 			)}
 
+			<PendingSection
+				budgetId={budgetId}
+				accountId={accountId}
+				currency={currency}
+				readOnly={!canEditAmounts}
+			/>
+
 			{focusedTransactionId && accountId ? (
 				<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
 					<span>Showing parent split</span>
@@ -917,6 +926,12 @@ function TransactionRegisterInner({
 																		: "No Payee")}
 															</span>
 														)}
+														<BankSyncBadges
+															budgetId={budgetId}
+															transaction={tx}
+															readOnly={rowReadOnly}
+															onError={setRowError}
+														/>
 														{tx.reviewStatus === "needs_review" && (
 															<NeedsReviewBadge transactionId={tx.id} />
 														)}

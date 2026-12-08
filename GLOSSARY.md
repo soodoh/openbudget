@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:

@@ -2,11 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ReconcileDialog } from "@/components/register/reconcile-dialog";
+import type { BankAccountLinkDto } from "@/lib/contracts/bank-sync";
 import type { AccountSummary, ReconcilePreview } from "@/lib/contracts/ledger";
 
-const { reconcileMutate, previewQueryImpl } = vi.hoisted(() => ({
+const { reconcileMutate, previewQueryImpl, bankLinks } = vi.hoisted(() => ({
 	reconcileMutate: vi.fn(),
 	previewQueryImpl: vi.fn(),
+	bankLinks: { current: [] as BankAccountLinkDto[] },
+}));
+
+vi.mock("@/lib/hooks/use-bank-sync", () => ({
+	useBankAccountLinks: () => ({ data: bankLinks.current }),
 }));
 
 vi.mock("@/lib/hooks/use-accounts", () => ({
@@ -45,6 +51,7 @@ const account: AccountSummary = {
 };
 
 beforeEach(() => {
+	bankLinks.current = [];
 	reconcileMutate.mockReset();
 	previewQueryImpl.mockReset();
 	previewQueryImpl.mockImplementation(
@@ -205,5 +212,75 @@ describe("ReconcileDialog", () => {
 		await expect
 			.element(page.getByRole("button", { name: "Reconcile Now" }))
 			.toBeDisabled();
+	});
+
+	const linkedChecking = (
+		overrides: Partial<BankAccountLinkDto> = {},
+	): BankAccountLinkDto => ({
+		id: "link-1",
+		bankConnectionId: "connection-1",
+		accountId: "acc-checking",
+		accountName: "Checking",
+		accountType: "checking",
+		externalAccountId: "ACT-1",
+		syncMode: "transactions_and_balance",
+		syncStartDate: "2025-11-01",
+		lastSyncedBalance: 123456,
+		lastSyncedBalanceAt: "2025-12-05T12:00:00.000Z",
+		warnings: [],
+		...overrides,
+	});
+	const syncedBalanceChip = () =>
+		page.getByRole("button", { name: /Use synced bank balance/ });
+
+	it("fills the statement balance from the synced bank balance in one click", async () => {
+		bankLinks.current = [linkedChecking()];
+		await render(
+			<ReconcileDialog
+				budgetId="budget-1"
+				account={account}
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await expect.element(syncedBalanceChip()).toMatchTextContent("$1,234.56");
+		await expect.element(syncedBalanceChip()).toMatchTextContent("Dec 5, 2025");
+		await syncedBalanceChip().click();
+
+		await expect
+			.element(page.getByLabelText("Statement Balance (USD)"))
+			.toHaveValue("1234.56");
+		await expect
+			.element(page.getByTestId("reconcile-statement"))
+			.toHaveTextContent("$1,234.56");
+		await expect
+			.element(page.getByTestId("reconcile-difference"))
+			.toHaveTextContent("$234.56");
+	});
+
+	it.each([
+		["unlinked accounts", [linkedChecking({ accountId: "acc-other" })]],
+		[
+			"linked accounts without a synced balance yet",
+			[linkedChecking({ lastSyncedBalance: null, lastSyncedBalanceAt: null })],
+		],
+	])("shows no synced balance chip for %s", async (_case, links) => {
+		bankLinks.current = links;
+		await render(
+			<ReconcileDialog
+				budgetId="budget-1"
+				account={account}
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("reconcile-cleared"))
+			.toHaveTextContent("$1,000.00");
+		await expect.element(syncedBalanceChip()).not.toBeInTheDocument();
 	});
 });

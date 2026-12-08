@@ -11,6 +11,7 @@ import type * as React from "react";
 import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
+import type { PendingTransactionDto } from "@/lib/contracts/bank-sync";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { TagSummary, TransactionDto } from "@/lib/contracts/ledger";
 import type {
@@ -62,6 +63,14 @@ export interface RegisterApiOptions {
 		current: TransactionDto,
 		body: Record<string, unknown>,
 	) => TransactionDto;
+	/** The rows that replace a matched row after Unmatch. */
+	unmatch?: (current: TransactionDto) => TransactionDto[];
+	/** The rows (by id) that replace an auto-paired transfer after Unlink. */
+	unlink?: (current: TransactionDto) => TransactionDto[];
+	/** Pending Transactions the Pending section lists. */
+	pending?: PendingTransactionDto[];
+	/** The ledger row Enter Now creates; the pending row then leaves the list. */
+	enterNow?: (pending: PendingTransactionDto) => TransactionDto;
 }
 
 function applyPatch(
@@ -98,9 +107,14 @@ export function stubRegisterApi(
 		tags = [],
 		preview = { total: 0, rows: [] },
 		saveTransaction,
+		unmatch,
+		unlink,
+		pending = [],
+		enterNow,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
+	let pendingRows = pending;
 	const mutations = vi.fn();
 	const previews: PreviewTransactionRuleInput[] = [];
 	const api = registerApi;
@@ -157,6 +171,8 @@ export function stubRegisterApi(
 				if (url === `${api}/tags`) return Response.json(tags);
 				if (url === `${api}/payees`) return Response.json([]);
 				if (url === `${api}/scheduled-transactions`) return Response.json([]);
+				if (url === `${api}/bank-sync/pending`)
+					return Response.json(pendingRows);
 			}
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			if (method === "POST" && url === `${api}/rules/preview`) {
@@ -175,6 +191,36 @@ export function stubRegisterApi(
 					tx.id === saved.id ? saved : tx,
 				);
 				return Response.json(saved);
+			}
+			const unmatched = transactions.find(
+				(tx) => url === `${api}/bank-sync/transactions/${tx.id}/unmatch`,
+			);
+			if (method === "POST" && unmatched && unmatch) {
+				const [restored, imported] = unmatch(unmatched);
+				transactions = transactions.flatMap((tx) =>
+					tx.id === unmatched.id ? [restored, imported] : [tx],
+				);
+				return Response.json({
+					restoredId: restored.id,
+					importedId: imported.id,
+				});
+			}
+			const unlinked = transactions.find(
+				(tx) => url === `${api}/bank-sync/transactions/${tx.id}/unlink`,
+			);
+			if (method === "POST" && unlinked && unlink) {
+				const replaced = new Map(unlink(unlinked).map((tx) => [tx.id, tx]));
+				transactions = transactions.map((tx) => replaced.get(tx.id) ?? tx);
+				return Response.json({ transactionIds: [...replaced.keys()] });
+			}
+			const entered = pendingRows.find(
+				(row) => url === `${api}/bank-sync/pending/${row.id}/enter`,
+			);
+			if (method === "POST" && entered && enterNow) {
+				const created = enterNow(entered);
+				pendingRows = pendingRows.filter((row) => row.id !== entered.id);
+				transactions = [created, ...transactions];
+				return Response.json(created);
 			}
 			if (method === "POST" && url === `${api}/rules`)
 				return Response.json(

@@ -239,6 +239,62 @@
       "when": 1796687821263,
       "tag": "0033_rollover_earlier_periods",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796694102730,
+      "tag": "0034_bank_connection",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796694697135,
+      "tag": "0035_bank_account_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796695609429,
+      "tag": "0036_transaction_match",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796696151577,
+      "tag": "0037_synced_transaction_tombstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796696436529,
+      "tag": "0038_bank_sync_warnings",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796696591794,
+      "tag": "0039_transfer_pair_unlink",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796696696538,
+      "tag": "0040_bank_sync_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796696908455,
+      "tag": "0041_pending_transaction",
+      "breakpoints": true
     }
   ]
 }

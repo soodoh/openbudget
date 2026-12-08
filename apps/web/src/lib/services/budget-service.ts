@@ -18,6 +18,10 @@ import {
 	transaction,
 } from "../../db/schema";
 import {
+	isBankSyncRunning,
+	moveBankConnections,
+} from "../bank-sync/fresh-start-move";
+import {
 	DEFAULT_FORECAST_INCOME_GROUP,
 	getBudgetTemplate,
 	STARTER_TAGS,
@@ -85,6 +89,8 @@ export interface FreshStartHooks {
 
 export interface BudgetServiceOptions {
 	freshStartHooks?: readonly FreshStartHooks[];
+	/** The clock Fresh Start checks Bank Sync leases against. */
+	now?: () => Date;
 }
 
 const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
@@ -92,7 +98,7 @@ const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 export class BudgetServiceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 403 | 404 | 422,
+		readonly status: 400 | 403 | 404 | 409 | 422,
 	) {
 		super(message);
 	}
@@ -130,12 +136,14 @@ function insertBudget(
 
 export class BudgetService {
 	private readonly freshStartHooks: readonly FreshStartHooks[];
+	private readonly now: () => Date;
 
 	constructor(
 		private db: Db,
 		options?: BudgetServiceOptions,
 	) {
 		this.freshStartHooks = options?.freshStartHooks ?? [];
+		this.now = options?.now ?? (() => new Date());
 	}
 
 	create(
@@ -324,6 +332,7 @@ export class BudgetService {
 			mode,
 			flexBuckets,
 			rolloverStartingBalances,
+			moveBankConnections: moveConnections = false,
 		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
@@ -352,6 +361,15 @@ export class BudgetService {
 				.where(eq(budget.id, sourceBudgetId))
 				.get();
 			if (!source) throw new BudgetServiceError("Forbidden", 403);
+			if (
+				moveConnections &&
+				isBankSyncRunning(tx, sourceBudgetId, this.now())
+			) {
+				throw new BudgetServiceError(
+					"A Bank Connection is syncing. Try Fresh Start again in a few minutes.",
+					409,
+				);
+			}
 
 			const sourceMode = source.mode;
 			const targetMode: BudgetMode = mode ?? sourceMode;
@@ -863,6 +881,14 @@ export class BudgetService {
 			}
 
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
+			if (moveConnections) {
+				moveBankConnections(tx, {
+					sourceBudgetId,
+					targetBudgetId: created.id,
+					accountIds,
+					startDate,
+				});
+			}
 			cloneTransactionRules(tx, {
 				sourceBudgetId,
 				targetBudgetId: created.id,

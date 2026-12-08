@@ -8,6 +8,7 @@ import {
 	scheduledTransactionSplit,
 	transaction,
 } from "@/db/schema";
+import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	ACCOUNT_TYPES,
 	type AccountType,
@@ -236,20 +237,71 @@ function hasTransactions(db: DbExecutor, accountId: string): boolean {
 	);
 }
 
-function postAccountBalance(
+/**
+ * Inserts an account at the end of the Budget's order inside the caller's
+ * open DB transaction, with its Credit Card Payment category when a Zero-Based
+ * Budget gets an on-budget credit card. Returns the new account id.
+ */
+export function insertAccount(
+	tx: DbExecutor,
+	budgetId: string,
+	values: {
+		name: string;
+		type: AccountType;
+		onBudget: boolean;
+		notes: string | null;
+	},
+): string {
+	const budgetRow = requireBudget(tx, budgetId);
+	const id = generateId();
+	const last = tx
+		.select({ order: max(financialAccount.sortOrder) })
+		.from(financialAccount)
+		.where(eq(financialAccount.budgetId, budgetId))
+		.get();
+	tx.insert(financialAccount)
+		.values({
+			id,
+			budgetId,
+			...values,
+			sortOrder: (last?.order ?? -1) + 1,
+		})
+		.run();
+	if (
+		budgetRow.mode === "zero_based" &&
+		values.type === "credit_card" &&
+		values.onBudget
+	)
+		createPaymentCategory(tx, budgetId, id, values.name);
+	return id;
+}
+
+/**
+ * Posts a Starting Balance (`opening`) or Reconciliation Balance Adjustment
+ * (`adjustment`) system row inside the caller's open DB transaction. Bank
+ * Sync passes `sync` to post a Balance Sync Adjustment instead: it carries
+ * the synced-row identity that later syncs upsert it by.
+ */
+export function postSystemBalanceEntry(
 	db: DbExecutor,
 	budgetId: string,
-	entry: {
+	{
+		sync,
+		...entry
+	}: {
 		accountId: string;
 		date: Day;
 		amount: Minor;
 		entryKind: "opening" | "adjustment";
+		sync?: { bankConnectionId: string; externalTransactionId: string };
 	},
 ) {
 	const reconciled = entry.entryKind === "adjustment";
-	const name = reconciled
-		? SYSTEM_PAYEE_NAMES.reconciliationAdjustment
-		: SYSTEM_PAYEE_NAMES.startingBalance;
+	const name = !reconciled
+		? SYSTEM_PAYEE_NAMES.startingBalance
+		: sync
+			? SYSTEM_PAYEE_NAMES.balanceSyncAdjustment
+			: SYSTEM_PAYEE_NAMES.reconciliationAdjustment;
 	const { id: payeeId } = new PayeeService(db).findOrCreateByName(
 		budgetId,
 		name,
@@ -258,6 +310,7 @@ function postAccountBalance(
 	db.insert(transaction)
 		.values({
 			...entry,
+			...sync,
 			id,
 			payeeId,
 			categoryId: null,
@@ -333,28 +386,9 @@ export class AccountService {
 		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
-			const budgetRow = requireBudget(tx, budgetId);
-			const id = generateId();
-			const last = tx
-				.select({ order: max(financialAccount.sortOrder) })
-				.from(financialAccount)
-				.where(eq(financialAccount.budgetId, budgetId))
-				.get();
-			tx.insert(financialAccount)
-				.values({
-					id,
-					budgetId,
-					name,
-					type,
-					onBudget,
-					notes,
-					sortOrder: (last?.order ?? -1) + 1,
-				})
-				.run();
-			if (budgetRow.mode === "zero_based" && type === "credit_card" && onBudget)
-				createPaymentCategory(tx, budgetId, id, name);
+			const id = insertAccount(tx, budgetId, { name, type, onBudget, notes });
 			if (openingBalance !== 0) {
-				postAccountBalance(tx, budgetId, {
+				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
 					date: openingDate,
 					amount: openingBalance,
@@ -417,6 +451,10 @@ export class AccountService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
+				// A closed account no longer syncs, so its Pending Transactions go.
+				if (input.closed && !current.closed) {
+					discardPendingTransactions(tx, { accountId });
+				}
 				if (classificationChanged && !isTrackingSubtypeSwitch) {
 					const link = eq(category.linkedAccountId, accountId);
 					if (
@@ -521,7 +559,7 @@ export class AccountService {
 							"Statement balance differs; enable createAdjustment to reconcile",
 						);
 					requireOpenAccount(account);
-					adjustmentTransactionId = postAccountBalance(db, budgetId, {
+					adjustmentTransactionId = postSystemBalanceEntry(db, budgetId, {
 						accountId,
 						date,
 						amount: difference,

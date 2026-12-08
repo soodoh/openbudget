@@ -27,6 +27,7 @@ import {
 	parseImportDate,
 } from "@/lib/services/import-service";
 import {
+	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
 	requireWriteRole,
@@ -57,6 +58,30 @@ function toSnapshotDto(
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};
+}
+
+/**
+ * Writes the account's snapshot for `date`, replacing any earlier one for
+ * that day, inside the caller's open DB transaction.
+ */
+export function writeAccountBalanceSnapshot(
+	tx: DbExecutor,
+	accountId: string,
+	{
+		date,
+		balance,
+		source,
+	}: { date: Day; balance: Minor; source: AccountBalanceSnapshotSource },
+) {
+	return tx
+		.insert(accountBalanceSnapshot)
+		.values({ id: generateId(), accountId, date, balance, source })
+		.onConflictDoUpdate({
+			target: [accountBalanceSnapshot.accountId, accountBalanceSnapshot.date],
+			set: { balance, source, updatedAt: new Date() },
+		})
+		.returning()
+		.get();
 }
 
 function normalizeHeader(header: string): string {
@@ -91,29 +116,7 @@ export class AccountBalanceSnapshotService {
 		return this.db.transaction(
 			(tx) => {
 				requireAccount(tx, budgetId, accountId);
-				const row = tx
-					.insert(accountBalanceSnapshot)
-					.values({
-						id: generateId(),
-						accountId,
-						date: input.date,
-						balance: input.balance,
-						source: input.source,
-					})
-					.onConflictDoUpdate({
-						target: [
-							accountBalanceSnapshot.accountId,
-							accountBalanceSnapshot.date,
-						],
-						set: {
-							balance: input.balance,
-							source: input.source,
-							updatedAt: new Date(),
-						},
-					})
-					.returning()
-					.get();
-				return toSnapshotDto(row);
+				return toSnapshotDto(writeAccountBalanceSnapshot(tx, accountId, input));
 			},
 			{ behavior: "immediate" },
 		);

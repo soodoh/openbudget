@@ -6,9 +6,7 @@ import {
 	budget,
 	financialAccount,
 	importMapping,
-	payee,
 	transaction,
-	transactionTag,
 } from "@/db/schema";
 import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
 import type {
@@ -23,12 +21,9 @@ import type {
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
-	addCatalogPayee,
-	loadBudgetRuleSet,
-	resolveRulePayeeName,
-} from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
-import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
+	ingestPostedRows,
+	type PostedRow,
+} from "@/lib/services/posted-row-ingestion";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -1099,15 +1094,9 @@ export class ImportService {
 					existingImportIds,
 				);
 
-				// Transaction Rules and the Payee fallback run on newly ingested
-				// rows only; duplicates were skipped above, so a re-import never
-				// runs them again.
-				const ruleSet = loadBudgetRuleSet(tx, budgetId);
-
-				let importedCount = 0;
 				let duplicateCount = 0;
 				let invalidCount = 0;
-				const now = new Date();
+				const newRows: PostedRow[] = [];
 
 				for (const row of rows) {
 					if (row.status === "invalid") {
@@ -1126,98 +1115,25 @@ export class ImportService {
 						invalidCount++;
 						continue;
 					}
-
-					const trimmedName = row.payeeName?.trim();
-					const evaluation = ruleSet.evaluate({
-						accountId: input.accountId,
+					newRows.push({
+						date: row.date,
 						amount: row.amount,
 						originalStatement: row.originalStatement,
-						payee: trimmedName
-							? resolveRulePayeeName(ruleSet.catalog, trimmedName)
-							: null,
-						categoryId: null,
-						isSplit: false,
-						transferAccountId: null,
+						payeeName: row.payeeName,
 						memo: row.memo,
-						tagIds: [],
-						isHidden: false,
-						reviewStatus: "needs_review",
-						reviewerId: null,
-						entryKind: "normal",
+						externalId: row.importId,
 					});
-					const result = evaluation.after;
-
-					// The Payee is created only once the cascade settles, so a raw
-					// statement a rule renamed never becomes a Payee.
-					let payeeId = result.payee?.id ?? null;
-					if (result.payee && payeeId === null) {
-						payeeId = generateId();
-						tx.insert(payee)
-							.values({
-								id: payeeId,
-								budgetId,
-								name: result.payee.name,
-								autoCategoryId: null,
-								createdAt: now,
-								updatedAt: now,
-							})
-							.run();
-						addCatalogPayee(ruleSet.catalog, {
-							id: payeeId,
-							name: result.payee.name,
-							autoCategoryId: null,
-						});
-					}
-
-					const transactionId = generateId();
-					tx.insert(transaction)
-						.values({
-							id: transactionId,
-							accountId: input.accountId,
-							date: row.date,
-							amount: row.amount,
-							payeeId,
-							categoryId: result.categoryId,
-							memo: result.memo,
-							originalStatement: row.originalStatement,
-							cleared: false,
-							reconciled: false,
-							reviewStatus: result.reviewStatus,
-							reviewerId: result.reviewerId,
-							isHidden: result.isHidden,
-							entryKind: "normal",
-							importId: row.importId,
-							createdAt: now,
-							updatedAt: now,
-						})
-						.run();
-					if (result.tagIds.length > 0) {
-						tx.insert(transactionTag)
-							.values(result.tagIds.map((tagId) => ({ transactionId, tagId })))
-							.run();
-					}
-					if (result.splitLines) {
-						writeRuleSplitLines(tx, transactionId, result.splitLines);
-					}
-					if (result.transferAccountId !== null) {
-						linkTransferCounterpart(
-							tx,
-							{
-								id: transactionId,
-								accountId: input.accountId,
-								date: row.date,
-								amount: row.amount,
-								memo: result.memo,
-								reviewStatus: result.reviewStatus,
-								reviewerId: result.reviewerId,
-								isHidden: result.isHidden,
-							},
-							result.transferAccountId,
-						);
-					}
-
-					importedCount++;
 				}
+
+				// Transaction Rules and the Payee fallback run on newly ingested
+				// rows only; duplicates were skipped above, so a re-import never
+				// runs them again.
+				const importedCount = ingestPostedRows(
+					tx,
+					{ id: input.accountId, budgetId },
+					newRows,
+					{ cleared: false },
+				).length;
 
 				return {
 					importedCount,

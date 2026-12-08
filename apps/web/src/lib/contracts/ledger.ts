@@ -9,6 +9,7 @@ import type {
 	ReviewStatus,
 	TagColor,
 	TagFilterMode,
+	TransactionMatchState,
 } from "./common";
 
 export interface AccountSummary {
@@ -232,6 +233,14 @@ export interface TransactionDto {
 	};
 	scheduledTransactionId: string | null;
 	importId: string | null;
+	/** The Bank Connection that imported the row, while it still exists. */
+	bankConnectionId?: string | null;
+	/** The provider's id for a synced row. */
+	externalTransactionId?: string | null;
+	/** `matched` shows the Matched badge with Unmatch. */
+	matchState?: TransactionMatchState;
+	/** Set on a row promoted from a Pending Transaction with Enter Now. */
+	matchedFromPendingId?: string | null;
 	entryKind: EntryKind;
 	tags: TagReference[];
 	splits: TransactionSplitDto[];

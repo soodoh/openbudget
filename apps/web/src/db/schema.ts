@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+	type AnySQLiteColumn,
 	index,
 	integer,
 	primaryKey,
@@ -8,8 +9,19 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import {
+	type BankExternalAccount,
+	DEFAULT_SYNC_INTERVAL_MINUTES,
+	type ProviderErrorMessage,
+	SYNC_JITTER_MAX_MINUTES,
+	type SyncWarning,
+	type TransactionMatchSnapshot,
+	type TransferPairSnapshot,
+} from "@/lib/contracts/bank-sync";
+import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	BANK_CONNECTION_STATUSES,
+	BANK_SYNC_PROVIDERS,
 	BUDGET_MODES,
 	BUDGET_MOVE_KINDS,
 	BUDGETING_SCOPES,
@@ -24,10 +36,12 @@ import {
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
+	SYNC_MODES,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
+	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
 import type {
@@ -625,10 +639,40 @@ export const transaction = sqliteTable(
 		}),
 		reviewNote: text("review_note"),
 		importId: text("import_id"),
+		/** The Bank Connection that imported this row; kept when it is removed. */
+		bankConnectionId: text("bank_connection_id").references(
+			(): AnySQLiteColumn => bankConnection.id,
+			{ onDelete: "set null" },
+		),
+		/** The provider's id for a synced row; unique per account. */
+		externalTransactionId: text("external_transaction_id"),
 		entryKind: text("entry_kind", { enum: ENTRY_KINDS })
 			.notNull()
 			.default("normal"),
 		isHidden: integer("is_hidden", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		/** How Bank Sync paired this row (Transaction Match, transfer). */
+		matchState: text("match_state", { enum: TRANSACTION_MATCH_STATES })
+			.notNull()
+			.default("none"),
+		/**
+		 * The Pending Transaction this row was promoted from (Enter Now). Kept
+		 * after the pending row resolves, so the posting matches it first.
+		 */
+		matchedFromPendingId: text("matched_from_pending_id"),
+		/** What Unmatch restores; set while `matchState` is `matched`. */
+		matchedPreviousSnapshot: text("matched_previous_snapshot", {
+			mode: "json",
+		}).$type<TransactionMatchSnapshot>(),
+		/** What Unlink restores; set while `matchState` is `transfer_auto_paired`. */
+		transferPairSnapshot: text("transfer_pair_snapshot", {
+			mode: "json",
+		}).$type<TransferPairSnapshot>(),
+		/** Set by Unlink: transfer auto-pairing never pairs this row again. */
+		transferPairUnlinked: integer("transfer_pair_unlinked", {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -653,6 +697,11 @@ export const transaction = sqliteTable(
 			table.accountId,
 			table.importId,
 		),
+		uniqueIndex("transaction_account_external_id_unique").on(
+			table.accountId,
+			table.externalTransactionId,
+		),
+		index("transaction_bank_connection_id_idx").on(table.bankConnectionId),
 	],
 );
 
@@ -987,4 +1036,185 @@ export const transactionRuleApplyBatch = sqliteTable(
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
+);
+
+// --- Bank Sync ---
+
+/**
+ * A Budget's authenticated link to a Bank Sync provider (ADR-0004).
+ * `encryptedCredentials` is a vault envelope and `syncState` is the
+ * provider's opaque cursor; neither ever leaves the server.
+ */
+export const bankConnection = sqliteTable(
+	"bank_connection",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		displayName: text("display_name").notNull(),
+		encryptedCredentials: text("encrypted_credentials").notNull(),
+		syncState: text("sync_state", { mode: "json" }).$type<unknown>(),
+		status: text("status", { enum: BANK_CONNECTION_STATUSES })
+			.notNull()
+			.default("active"),
+		lastError: text("last_error"),
+		/** Accounts the provider reported on the latest successful fetch. */
+		externalAccounts: text("external_accounts", { mode: "json" })
+			.$type<BankExternalAccount[]>()
+			.notNull()
+			.default([]),
+		/** Provider-reported problems (SimpleFIN `errlist`) from that fetch. */
+		providerErrors: text("provider_errors", { mode: "json" })
+			.$type<ProviderErrorMessage[]>()
+			.notNull()
+			.default([]),
+		/** Minutes between scheduled syncs (Owner-configurable). */
+		syncIntervalMinutes: integer("sync_interval_minutes")
+			.notNull()
+			.default(DEFAULT_SYNC_INTERVAL_MINUTES),
+		/**
+		 * A random offset fixed per connection, added to every scheduled sync so
+		 * connections created together do not all poll at the same moment.
+		 */
+		jitterOffsetMinutes: integer("jitter_offset_minutes")
+			.notNull()
+			.default(0)
+			.$defaultFn(() => Math.floor(Math.random() * SYNC_JITTER_MAX_MINUTES)),
+		/** When the scheduler next syncs it; null means as soon as it can. */
+		nextSyncAt: integer("next_sync_at", { mode: "timestamp_ms" }),
+		/** Lease held by the run syncing it now; expired leases are free. */
+		lockedUntil: integer("locked_until", { mode: "timestamp_ms" }),
+		/** Start of the latest successful sync of every linked account. */
+		lastSyncedAt: integer("last_synced_at", { mode: "timestamp_ms" }),
+		/** Start of the latest Sync Now, for its cooldown. */
+		lastManualSyncAt: integer("last_manual_sync_at", { mode: "timestamp_ms" }),
+		/** Failed syncs since the last success; drives the retry backoff. */
+		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [index("bank_connection_budget_id_idx").on(table.budgetId)],
+);
+
+/**
+ * Maps one external account of a Bank Connection to one OpenBudget account.
+ * An account has at most one link and an external account maps to at most
+ * one account. Rows dated before `syncStartDate` are never imported.
+ */
+export const bankAccountLink = sqliteTable(
+	"bank_account_link",
+	{
+		id: text("id").primaryKey(),
+		bankConnectionId: text("bank_connection_id")
+			.notNull()
+			.references(() => bankConnection.id, { onDelete: "cascade" }),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		externalAccountId: text("external_account_id").notNull(),
+		syncMode: text("sync_mode", { enum: SYNC_MODES })
+			.notNull()
+			.default("transactions_and_balance"),
+		syncStartDate: text("sync_start_date").notNull(),
+		/** The bank's reported balance on the latest sync, in minor units. */
+		lastSyncedBalance: integer("last_synced_balance"),
+		lastSyncedBalanceAt: integer("last_synced_balance_at", {
+			mode: "timestamp_ms",
+		}),
+		/** Provider changes sync refused to apply to reconciled rows. */
+		syncWarnings: text("sync_warnings", { mode: "json" })
+			.$type<SyncWarning[]>()
+			.notNull()
+			.default([]),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("bank_account_link_account_id_unique").on(table.accountId),
+		uniqueIndex("bank_account_link_external_account_unique").on(
+			table.bankConnectionId,
+			table.externalAccountId,
+		),
+	],
+);
+
+/**
+ * A synced row the user deleted. Bank Sync never imports that provider id
+ * into the account again, however often overlapping windows report it.
+ */
+export const syncedTransactionTombstone = sqliteTable(
+	"synced_transaction_tombstone",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("synced_transaction_tombstone_unique").on(
+			table.accountId,
+			table.provider,
+			table.externalTransactionId,
+		),
+	],
+);
+
+/**
+ * An unsettled authorization from a Bank Connection, shown in the Register's
+ * Pending section only: never a ledger row, so it changes no balance, Ready to
+ * Assign, Actual or Report. It resolves when its posted row arrives and
+ * expires at `expiresAt` (14 days after the bank last reported it).
+ * Disconnecting the connection removes it.
+ */
+export const pendingTransaction = sqliteTable(
+	"pending_transaction",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		bankConnectionId: text("bank_connection_id")
+			.notNull()
+			.references(() => bankConnection.id, { onDelete: "cascade" }),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		date: text("date").notNull(),
+		amount: integer("amount").notNull(),
+		originalStatement: text("original_statement"),
+		payeeName: text("payee_name"),
+		firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("pending_transaction_account_external_id_unique").on(
+			table.accountId,
+			table.externalTransactionId,
+		),
+		index("pending_transaction_bank_connection_id_idx").on(
+			table.bankConnectionId,
+		),
+	],
 );

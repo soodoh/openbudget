@@ -24,6 +24,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import { writeSyncTombstones } from "@/lib/bank-sync/tombstones";
 import {
 	type BudgetRole,
 	canDuplicateEntryKind,
@@ -447,6 +448,7 @@ function deleteEntries(
 			.set({ amount })
 			.where(eq(transaction.id, parentId))
 			.run();
+	writeSyncTombstones(db, deleteIds);
 	db.delete(transaction)
 		.where(inArray(transaction.id, [...deleteIds]))
 		.run();
@@ -535,23 +537,32 @@ function requireUniqueMoveImports(
 	rows: Entry[],
 	destinationAccountId: string,
 ) {
-	const references = rows.flatMap((row) => row.importId ?? []);
-	if (!references.length) return;
 	const conflict =
 		"Moving these transactions would duplicate an import reference in the destination account";
-	if (new Set(references).size !== references.length)
-		throw new ServiceError(409, conflict);
-	const existing = db
-		.select({ id: transaction.id })
-		.from(transaction)
-		.where(
-			and(
-				eq(transaction.accountId, destinationAccountId),
-				inArray(transaction.importId, references),
-			),
-		)
-		.get();
-	if (existing) throw new ServiceError(409, conflict);
+	// File-import ids and Bank Sync ids are each unique per account.
+	const keys = [
+		[transaction.importId, rows.flatMap((row) => row.importId ?? [])],
+		[
+			transaction.externalTransactionId,
+			rows.flatMap((row) => row.externalTransactionId ?? []),
+		],
+	] as const;
+	for (const [column, references] of keys) {
+		if (!references.length) continue;
+		if (new Set(references).size !== references.length)
+			throw new ServiceError(409, conflict);
+		const existing = db
+			.select({ id: transaction.id })
+			.from(transaction)
+			.where(
+				and(
+					eq(transaction.accountId, destinationAccountId),
+					inArray(column, references),
+				),
+			)
+			.get();
+		if (existing) throw new ServiceError(409, conflict);
+	}
 }
 
 function moveEntries(
@@ -856,13 +867,24 @@ function toDtos(
 	const parents = new Map(
 		parentLinks.map(({ counterpartId, ...parent }) => [counterpartId, parent]),
 	);
-	return rows.map(({ createdAt: _created, updatedAt, ...row }) => ({
-		...row,
-		reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
-		splitTransferParent: parents.get(row.id),
-		tags: tagMap.get(row.id) ?? [],
-		splits: splitMap.get(row.id) ?? [],
-	}));
+	return rows.map(
+		({
+			createdAt: _created,
+			updatedAt,
+			// Server-only: what Unmatch restores.
+			matchedPreviousSnapshot: _matchSnapshot,
+			// Server-only: what Unlink restores, and its no-re-pair marker.
+			transferPairSnapshot: _pairSnapshot,
+			transferPairUnlinked: _pairUnlinked,
+			...row
+		}) => ({
+			...row,
+			reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
+			splitTransferParent: parents.get(row.id),
+			tags: tagMap.get(row.id) ?? [],
+			splits: splitMap.get(row.id) ?? [],
+		}),
+	);
 }
 
 function writeEntry(
@@ -1341,6 +1363,19 @@ function saveEntry(
 	return entryId;
 }
 
+/**
+ * The register's create inside the caller's write transaction (same hooks as
+ * `TransactionService.create`; the caller checks the actor's role).
+ */
+export function createTransactionEntry(
+	db: DbExecutor,
+	budgetId: string,
+	draft: Ledger.CreateTransactionInput,
+): Ledger.TransactionDto {
+	const entryId = saveEntry(db, budgetId, ledgerInput(createInput, draft));
+	return toDtos(db, budgetId, [requireEntry(db, budgetId, entryId)])[0];
+}
+
 function setBulkCategory(
 	db: DbExecutor,
 	budgetId: string,
@@ -1548,11 +1583,10 @@ export class TransactionService {
 		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
 		requireWriteRole(actorRole);
-		const input = ledgerInput(createInput, draft);
-		return this.db.transaction((db) => {
-			const entryId = saveEntry(db, budgetId, input);
-			return toDtos(db, budgetId, [requireEntry(db, budgetId, entryId)])[0];
-		}, immediate);
+		return this.db.transaction(
+			(db) => createTransactionEntry(db, budgetId, draft),
+			immediate,
+		);
 	}
 
 	update(

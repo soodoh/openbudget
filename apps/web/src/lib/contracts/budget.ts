@@ -191,4 +191,10 @@ export interface FreshStartInput {
 	 * at 0.
 	 */
 	rolloverStartingBalances?: Partial<Record<string, Minor>>;
+	/**
+	 * Move each **Bank Connection** and its account links to the copied
+	 * accounts, so only the new Budget syncs. Off by default: the copies start
+	 * unlinked and the source Budget keeps syncing.
+	 */
+	moveBankConnections?: boolean;
 }
