@@ -85,6 +85,7 @@ import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
 import { PayeeFilterChip } from "./payee-filter-chip";
+import { PendingSection } from "./pending-section";
 import { ReconcileDialog } from "./reconcile-dialog";
 import { getCurrentMonth } from "./register-constants";
 import { type RegisterFilterState, RegisterToolbar } from "./register-toolbar";
@@ -565,6 +566,13 @@ function TransactionRegisterInner({
 					readOnly={!canEditAmounts}
 				/>
 			)}
+
+			<PendingSection
+				budgetId={budgetId}
+				accountId={accountId}
+				currency={currency}
+				readOnly={!canEditAmounts}
+			/>
 
 			{focusedTransactionId && accountId ? (
 				<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">

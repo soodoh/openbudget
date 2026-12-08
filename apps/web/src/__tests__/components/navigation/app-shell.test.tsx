@@ -284,6 +284,7 @@ it("lets a Viewer star either account kind, collapse Starred, and open each Regi
 			case "/api/budgets/a/tags":
 			case "/api/budgets/a/payees":
 			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/bank-sync/pending":
 			case "/api/budgets/a/scheduled-transactions":
 			case "/api/budgets/a/accounts/brokerage/snapshots":
 				return Response.json([]);
@@ -401,6 +402,7 @@ it("lets a Viewer add or remove a non-color cue on the Needs Review badge", asyn
 			case "/api/budgets/a/tags":
 			case "/api/budgets/a/payees":
 			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/bank-sync/pending":
 			case "/api/budgets/a/scheduled-transactions":
 				return Response.json([]);
 			default:
@@ -512,6 +514,7 @@ it("locks an open Register editor and masks balances and split amounts without b
 			case "/api/budgets/a/tags":
 			case "/api/budgets/a/payees":
 			case "/api/budgets/a/imports/mappings":
+			case "/api/budgets/a/bank-sync/pending":
 				return Response.json([]);
 			case "/api/budgets/a/scheduled-transactions":
 				return Response.json([schedule]);
@@ -702,6 +705,7 @@ function stubSplitTransferRegister(
 			case `${base}/tags`:
 			case `${base}/payees`:
 			case `${base}/imports/mappings`:
+			case `${base}/bank-sync/pending`:
 			case `${base}/scheduled-transactions`:
 			case `${base}/accounts/brokerage/snapshots`:
 				return Response.json([]);

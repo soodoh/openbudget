@@ -254,3 +254,23 @@ export interface UnmatchTransactionResult {
 	/** The import, now its own cleared Needs Review row. */
 	importedId: string;
 }
+
+/**
+ * A Pending Transaction as the Register's Pending section shows it. Not a
+ * ledger row: it changes no balance until it posts or the user clicks Enter
+ * Now.
+ */
+export interface PendingTransactionDto {
+	id: string;
+	accountId: string;
+	accountName: string;
+	date: Day;
+	/** Minor units; negative is an outflow. */
+	amount: Minor;
+	originalStatement: string | null;
+	payeeName: string | null;
+	/** ISO timestamp of the first sync that reported it. */
+	firstSeenAt: string;
+	/** ISO timestamp it is removed at unless the bank reports it again. */
+	expiresAt: string;
+}

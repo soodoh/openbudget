@@ -29,6 +29,9 @@ export const queryKeys = {
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
 	bankSync: (budgetId: string) => ["bank-sync", budgetId] as const,
+	/** Nested under `bankSync` so a sync refreshes the Pending section too. */
+	pendingTransactions: (budgetId: string) =>
+		["bank-sync", budgetId, "pending"] as const,
 	starredAccounts: (userId: string, budgetId: string) =>
 		["starred-accounts", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>

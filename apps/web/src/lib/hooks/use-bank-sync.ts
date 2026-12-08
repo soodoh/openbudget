@@ -5,11 +5,13 @@ import type {
 	ConnectBankInput,
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
+	PendingTransactionDto,
 	SyncNowResult,
 	UnlinkTransferResult,
 	UnmatchTransactionResult,
 	UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
+import type { TransactionDto } from "@/lib/contracts/ledger";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -46,6 +48,9 @@ function useBankSyncOverviewQuery<T = BankSyncOverview>(
 			);
 			if (anySyncing(before) && !anySyncing(overview)) {
 				void invalidateBudgetFinancialQueries(client, budgetId);
+				void client.invalidateQueries({
+					queryKey: queryKeys.pendingTransactions(budgetId),
+				});
 			}
 			return overview;
 		},
@@ -190,6 +195,28 @@ export function useUnmatchTransaction(budgetId: string) {
 	return useBankSyncLedgerMutation(budgetId, (transactionId: string) =>
 		ledgerRequest<UnmatchTransactionResult>(
 			`${bankSyncUrl(budgetId)}/transactions/${encodeURIComponent(transactionId)}/unmatch`,
+			"POST",
+		),
+	);
+}
+
+/** The Budget's Pending Transactions, for the Register's Pending section. */
+export function usePendingTransactions(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.pendingTransactions(budgetId),
+		queryFn: () =>
+			ledgerRequest<PendingTransactionDto[]>(
+				`${bankSyncUrl(budgetId)}/pending`,
+			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+/** Enter Now: promotes a Pending Transaction into an uncleared transaction. */
+export function useEnterPendingTransaction(budgetId: string) {
+	return useBankSyncLedgerMutation(budgetId, (pendingId: string) =>
+		ledgerRequest<TransactionDto>(
+			`${bankSyncUrl(budgetId)}/pending/${encodeURIComponent(pendingId)}/enter`,
 			"POST",
 		),
 	);

@@ -239,6 +239,8 @@ export interface TransactionDto {
 	externalTransactionId?: string | null;
 	/** `matched` shows the Matched badge with Unmatch. */
 	matchState?: TransactionMatchState;
+	/** Set on a row promoted from a Pending Transaction with Enter Now. */
+	matchedFromPendingId?: string | null;
 	entryKind: EntryKind;
 	tags: TagReference[];
 	splits: TransactionSplitDto[];
