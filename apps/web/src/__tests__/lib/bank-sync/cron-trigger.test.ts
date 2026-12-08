@@ -38,7 +38,7 @@ describe("Bank Sync cron trigger", () => {
 		const { runs } = await runCronSync(setup.db, {
 			authorization: `Bearer ${SECRET}`,
 			env,
-			now,
+			clock: () => now,
 			deps: setup.deps,
 		});
 
@@ -65,7 +65,7 @@ describe("Bank Sync cron trigger", () => {
 				runCronSync(setup.db, {
 					authorization,
 					env: callerEnv,
-					now,
+					clock: () => now,
 					deps: setup.deps,
 				}),
 			);

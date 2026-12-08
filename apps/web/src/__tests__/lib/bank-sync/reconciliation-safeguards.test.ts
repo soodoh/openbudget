@@ -88,7 +88,7 @@ describe("Bank Sync reconciliation safeguards", () => {
 			.transactions.filter((row) => row.entryKind === "normal");
 	const sync = () =>
 		syncConnection(db, "connection", {
-			now: NOW,
+			clock: () => NOW,
 			deps: { vault: () => vault, resolveProvider: () => bank.provider },
 		});
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>

@@ -207,25 +207,54 @@ export function budgetToday(db: DbExecutor, budgetId: string, now: Date): Day {
 }
 
 /**
+ * Thrown inside a sync's write transaction when what the fetch was made for
+ * changed meanwhile (the connection moved to another Budget, a link now
+ * points at another account, or another run took over the lease). The
+ * transaction rolls back, so nothing fetched is written.
+ */
+export class StaleSyncError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "StaleSyncError";
+	}
+}
+
+/** The link fields a fetch was planned against. */
+export type FetchedLink = Pick<BankAccountLinkRow, "id" | "accountId">;
+
+/**
  * Writes a fetch outcome inside the caller's transaction: connection health
  * and provider state, then each requested link's rows and reported balance.
  * Links whose account is closed are left alone. Returns counted outcomes.
+ * Throws `StaleSyncError` when the connection's Budget or a link's account
+ * changed since the fetch.
  */
 export function applySyncResult(
 	tx: DbExecutor,
 	{
 		connection,
-		linkIds,
+		links,
 		outcome,
 		now,
 	}: {
+		/** The connection as read before the fetch. */
 		connection: BankConnectionRow;
-		/** Links to apply; others (and links removed meanwhile) are skipped. */
-		linkIds: readonly string[];
+		/** Links to apply, as read before the fetch; removed ones are skipped. */
+		links: readonly FetchedLink[];
 		outcome: ProviderFetchOutcome;
 		now: Date;
 	},
 ): Record<string, number> {
+	const current = tx
+		.select({ budgetId: bankConnection.budgetId })
+		.from(bankConnection)
+		.where(eq(bankConnection.id, connection.id))
+		.get();
+	if (current?.budgetId !== connection.budgetId) {
+		throw new StaleSyncError(
+			"The Bank Connection moved to another budget during the sync. It will sync again.",
+		);
+	}
 	tx.update(bankConnection)
 		.set({
 			...connectionHealth(outcome),
@@ -233,8 +262,11 @@ export function applySyncResult(
 		})
 		.where(eq(bankConnection.id, connection.id))
 		.run();
-	if (!outcome.ok || linkIds.length === 0) return {};
+	if (!outcome.ok || links.length === 0) return {};
 	const { result } = outcome;
+	const fetchedAccountIds = new Map(
+		links.map((link) => [link.id, link.accountId]),
+	);
 
 	const linked = tx
 		.select({ link: bankAccountLink, account: financialAccount })
@@ -246,10 +278,17 @@ export function applySyncResult(
 		.where(
 			and(
 				eq(bankAccountLink.bankConnectionId, connection.id),
-				inArray(bankAccountLink.id, [...linkIds]),
+				inArray(bankAccountLink.id, [...fetchedAccountIds.keys()]),
 			),
 		)
 		.all();
+	if (
+		linked.some(({ link }) => fetchedAccountIds.get(link.id) !== link.accountId)
+	) {
+		throw new StaleSyncError(
+			"A linked account changed during the sync. It will sync again.",
+		);
+	}
 	const ruleSet = loadBudgetRuleSet(tx, connection.budgetId);
 	const counts: Record<string, number> = {};
 	const ingestedIds: string[] = [];
@@ -340,19 +379,46 @@ export function toSyncRunResult(
 }
 
 /**
+ * True while `lease` is still the connection's lease: no other run took it
+ * over after it expired. Read inside the write transaction, so no other run
+ * can take it before the write commits.
+ */
+function holdsLease(
+	tx: DbExecutor,
+	connectionId: string,
+	lease: Date,
+): boolean {
+	const row = tx
+		.select({ lockedUntil: bankConnection.lockedUntil })
+		.from(bankConnection)
+		.where(eq(bankConnection.id, connectionId))
+		.get();
+	return row?.lockedUntil?.getTime() === lease.getTime();
+}
+
+/**
  * Syncs the links of one Bank Connection (all of them, or just `linkIds`).
  * Safe to repeat: known rows are skipped. A provider failure is recorded on
  * the connection and returned, not thrown. Callers hold the connection's
- * sync lease (`sync-scheduler.ts`), so runs never overlap.
+ * sync lease (`sync-scheduler.ts`), so runs never overlap: the write checks
+ * that the lease is still theirs and writes nothing otherwise. `clock` is
+ * read when the run starts and again when it writes.
  */
 export async function runConnectionSync(
 	db: LedgerDb,
 	connectionId: string,
 	{
-		now,
+		clock,
 		deps,
 		linkIds,
-	}: { now: Date; deps: SyncRunnerDeps; linkIds?: readonly string[] },
+		lease,
+	}: {
+		clock: () => Date;
+		deps: SyncRunnerDeps;
+		linkIds?: readonly string[];
+		/** The caller's lease; the write is skipped once it is lost. */
+		lease?: Date;
+	},
 ): Promise<SyncRunResult> {
 	const connection = db
 		.select()
@@ -379,22 +445,36 @@ export async function runConnectionSync(
 		.where(eq(bankAccountLink.bankConnectionId, connection.id))
 		.all()
 		.filter((link) => !linkIds || linkIds.includes(link.id));
-	const range = syncRangeFor(links, budgetToday(db, connection.budgetId, now));
+	const range = syncRangeFor(
+		links,
+		budgetToday(db, connection.budgetId, clock()),
+	);
 	const outcome = await fetchSyncRange(
 		resolveSyncProvider(deps, connection.provider),
 		opened.credentials,
 		connection.syncState ?? null,
 		range,
 	);
-	const outcomes = db.transaction(
-		(tx) =>
-			applySyncResult(tx, {
-				connection,
-				linkIds: links.map((link) => link.id),
-				outcome,
-				now,
-			}),
-		{ behavior: "immediate" },
-	);
-	return toSyncRunResult(outcome, outcomes);
+	try {
+		const outcomes = db.transaction(
+			(tx) => {
+				if (lease && !holdsLease(tx, connection.id, lease)) {
+					throw new StaleSyncError(
+						"Another sync took over this Bank Connection. It will sync again.",
+					);
+				}
+				return applySyncResult(tx, {
+					connection,
+					links,
+					outcome,
+					now: clock(),
+				});
+			},
+			{ behavior: "immediate" },
+		);
+		return toSyncRunResult(outcome, outcomes);
+	} catch (error) {
+		if (!(error instanceof StaleSyncError)) throw error;
+		return toSyncRunResult({ ok: false, error: error.message }, {});
+	}
 }

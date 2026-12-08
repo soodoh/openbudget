@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
 import { listBankConnections } from "@/lib/bank-sync/bank-connection-service";
+import { listPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -32,7 +33,7 @@ describe("Fresh Start and Bank Connections", () => {
 		db.insert(schema.user)
 			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
 			.run();
-		budgets = new BudgetService(db);
+		budgets = new BudgetService(db, { now: () => now });
 		sourceId = budgets.create("owner", { name: "Budget A" }).id;
 		vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
 		db.insert(schema.bankConnection)
@@ -248,6 +249,107 @@ describe("Fresh Start and Bank Connections", () => {
 			accountName: "Checking",
 		});
 		expect(moved[0].accountId).not.toBe(sourceChecking);
+	});
+
+	it("removes the moved connection's Pending Transactions, so the old Budget cannot enter them", async () => {
+		const sourceChecking = await linkChecking();
+		now = new Date("2025-11-26T12:00:00Z");
+		bank.state.transactions.push(
+			providerTransaction({
+				externalTransactionId: "PENDING-1",
+				date: "2025-11-26",
+				amount: -1_500,
+				pending: true,
+			}),
+		);
+		await syncNow(sourceId);
+		expect(
+			listPendingTransactions(db, sourceId, { accountId: sourceChecking, now }),
+		).toHaveLength(1);
+
+		budgets.freshStart("owner", sourceId, {
+			name: "Budget B",
+			month: "2025-12",
+			moveBankConnections: true,
+		});
+
+		expect(listPendingTransactions(db, sourceId, { now })).toEqual([]);
+		expect(db.select().from(schema.pendingTransaction).all()).toEqual([]);
+	});
+
+	it("refuses to move the connections while a sync is running, and moves nothing", async () => {
+		const sourceChecking = await linkChecking();
+		let release = () => {};
+		bank.state.holdUntil = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		now = new Date("2025-11-26T12:00:00Z");
+		const running = syncNow(sourceId);
+
+		expect(() =>
+			budgets.freshStart("owner", sourceId, {
+				name: "Budget B",
+				month: "2025-12",
+				moveBankConnections: true,
+			}),
+		).toThrowError(expect.objectContaining({ status: 409 }));
+		release();
+		await running;
+
+		expect(budgets.listForUser("owner").map((row) => row.name)).toEqual([
+			"Budget A",
+		]);
+		expect(links.list(sourceId)).toMatchObject([
+			{ bankConnectionId: "connection", accountId: sourceChecking },
+		]);
+	});
+
+	it("a sync whose fetch began before the move writes nothing, and the next sync imports into the new Budget", async () => {
+		const sourceChecking = await linkChecking();
+		bankPosts({
+			externalTransactionId: "TRN-3",
+			date: "2025-12-02",
+			amount: -3_000,
+		});
+		let release = () => {};
+		bank.state.holdUntil = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		now = new Date("2025-12-03T12:00:00Z");
+		const running = syncNow(sourceId);
+		// The fetch outlives its lease, so Fresh Start is allowed to move.
+		now = new Date("2025-12-03T12:16:00Z");
+		const fresh = budgets.freshStart("owner", sourceId, {
+			name: "Budget B",
+			month: "2025-12",
+			moveBankConnections: true,
+		});
+		const [moved] = links.list(fresh.id);
+		bank.state.holdUntil = null;
+		release();
+		const stale = await running;
+
+		expect(stale?.status).toBe("failed");
+		expect(rowsIn(sourceId, sourceChecking)).toHaveLength(3);
+		expect(rowsIn(fresh.id, moved.accountId)).toEqual([
+			expect.objectContaining({ entryKind: "opening" }),
+		]);
+
+		now = new Date("2025-12-03T12:30:00Z");
+		await syncNow(fresh.id);
+
+		expect(
+			rowsIn(fresh.id, moved.accountId).map((row) => [
+				row.entryKind,
+				row.externalTransactionId,
+			]),
+		).toEqual(
+			expect.arrayContaining([
+				["opening", null],
+				["normal", "TRN-3"],
+			]),
+		);
+		expect(rowsIn(sourceId, sourceChecking)).toHaveLength(3);
 	});
 
 	it("leaves the copies unlinked by default, and the old Budget keeps syncing", async () => {

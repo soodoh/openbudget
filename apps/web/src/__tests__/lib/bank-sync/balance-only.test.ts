@@ -125,7 +125,7 @@ describe("Balance Only Sync Mode", () => {
 		rowsIn(accountId).filter((row) => row.entryKind === "adjustment");
 	const syncNow = async () => {
 		const outcome = await syncConnection(db, "connection", {
-			now,
+			clock: () => now,
 			deps: { vault: () => vault, resolveProvider: () => bank.provider },
 		});
 		if (outcome.status !== "synced") throw new Error("Expected a sync");
@@ -329,10 +329,12 @@ describe("Balance Only Sync Mode", () => {
 		).toEqual(["adjustment", "opening"]);
 		expect(accounts.getById("budget", houseId).workingBalance).toBe(40_100_000);
 		expect(
-			listPendingTransactions(db, "budget").map(({ accountId, amount }) => ({
-				accountId,
-				amount,
-			})),
+			listPendingTransactions(db, "budget", { now }).map(
+				({ accountId, amount }) => ({
+					accountId,
+					amount,
+				}),
+			),
 		).toEqual([{ accountId: checking?.accountId, amount: -500 }]);
 	});
 
@@ -512,6 +514,33 @@ describe("Balance Only Sync Mode", () => {
 			expect(adjustmentsIn(houseId)).toEqual([
 				expect.objectContaining({ amount: 200_000, date: "2025-12-07" }),
 			]);
+		});
+
+		it("switching back to Balance Only removes the account's Pending Transactions", async () => {
+			const houseId = createHouse(40_000_000);
+			reportBalance("HOUSE", 40_000_000);
+			const link = await linkHouse(houseId);
+			links.setSyncMode("budget", "connection", link.id, "owner", {
+				syncMode: "transactions_and_balance",
+			});
+			now = new Date("2025-12-08T15:00:00Z");
+			bank.state.transactions.push(
+				providerTransaction({
+					externalTransactionId: "HOUSE-PENDING",
+					externalAccountId: "HOUSE",
+					date: "2025-12-08",
+					amount: -2_000,
+					pending: true,
+				}),
+			);
+			await syncNow();
+			expect(listPendingTransactions(db, "budget", { now })).toHaveLength(1);
+
+			links.setSyncMode("budget", "connection", link.id, "owner", {
+				syncMode: "balance_only",
+			});
+
+			expect(db.select().from(schema.pendingTransaction).all()).toEqual([]);
 		});
 
 		it("rejects Balance Only for a Budget Account", async () => {

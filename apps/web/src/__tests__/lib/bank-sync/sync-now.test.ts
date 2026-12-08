@@ -139,7 +139,7 @@ describe("Sync Now", () => {
 		});
 		setup.setConnection({ nextSyncAt: clock });
 		const scheduled = syncDueConnections(setup.db, {
-			now: clock,
+			clock: () => clock,
 			deps: setup.deps,
 		});
 

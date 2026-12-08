@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { BankConnectionService } from "@/lib/bank-sync/bank-connection-service";
+import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import {
+	BankConnectionService,
+	listBankConnections,
+} from "@/lib/bank-sync/bank-connection-service";
 import {
 	acquireSyncLease,
 	SCHEDULER_TICK_MS,
@@ -57,8 +61,8 @@ describe("Bank Sync scheduler", () => {
 		setConnection({ nextSyncAt: at("2025-12-02T05:00:00Z") });
 
 		const [scheduled, cron] = await Promise.all([
-			syncDueConnections(db, { now, deps: deps() }),
-			syncDueConnections(db, { now, deps: deps() }),
+			syncDueConnections(db, { clock: () => now, deps: deps() }),
+			syncDueConnections(db, { clock: () => now, deps: deps() }),
 		]);
 
 		expect([...scheduled, ...cron].map((run) => run.status).sort()).toEqual([
@@ -77,13 +81,17 @@ describe("Bank Sync scheduler", () => {
 		expect(acquireSyncLease(db, "connection", crashedAt)).not.toBeNull();
 
 		const meanwhile = await syncDueConnections(db, {
-			now: new Date(crashedAt.getTime() + minutes(SYNC_LEASE_MINUTES - 1)),
+			clock: () =>
+				new Date(crashedAt.getTime() + minutes(SYNC_LEASE_MINUTES - 1)),
 			deps: deps(),
 		});
 		const later = new Date(
 			crashedAt.getTime() + minutes(SYNC_LEASE_MINUTES + 1),
 		);
-		const after = await syncDueConnections(db, { now: later, deps: deps() });
+		const after = await syncDueConnections(db, {
+			clock: () => later,
+			deps: deps(),
+		});
 
 		expect(meanwhile.map((run) => run.status)).toEqual(["skipped_locked"]);
 		expect(after.map((run) => run.status)).toEqual(["synced"]);
@@ -95,7 +103,7 @@ describe("Bank Sync scheduler", () => {
 
 	it("counts the first link's backfill as a sync, so the next one waits a full interval", async () => {
 		const soon = await syncDueConnections(db, {
-			now: new Date(LINKED_AT.getTime() + minutes(60)),
+			clock: () => new Date(LINKED_AT.getTime() + minutes(60)),
 			deps: deps(),
 		});
 
@@ -111,9 +119,9 @@ describe("Bank Sync scheduler", () => {
 		setConnection({ nextSyncAt: null, syncIntervalMinutes: 720 });
 		const now = at("2025-12-02T06:00:00Z");
 
-		await syncDueConnections(db, { now, deps: deps() });
+		await syncDueConnections(db, { clock: () => now, deps: deps() });
 		const early = await syncDueConnections(db, {
-			now: at("2025-12-02T18:06:00Z"),
+			clock: () => at("2025-12-02T18:06:00Z"),
 			deps: deps(),
 		});
 
@@ -131,7 +139,10 @@ describe("Bank Sync scheduler", () => {
 		setConnection({ nextSyncAt: now });
 		const delays: number[] = [];
 		for (let attempt = 0; attempt < 9; attempt++) {
-			const [run] = await syncDueConnections(db, { now, deps: deps() });
+			const [run] = await syncDueConnections(db, {
+				clock: () => now,
+				deps: deps(),
+			});
 			expect(run.status).toBe("failed");
 			const next = new Date(connection().nextSyncAt ?? "");
 			delays.push((next.getTime() - now.getTime()) / minutes(1));
@@ -145,7 +156,7 @@ describe("Bank Sync scheduler", () => {
 		});
 
 		bank.state.failWith = null;
-		await syncDueConnections(db, { now, deps: deps() });
+		await syncDueConnections(db, { clock: () => now, deps: deps() });
 		expect(connection()).toMatchObject({
 			status: "active",
 			lastSyncedAt: now.toISOString(),
@@ -153,7 +164,7 @@ describe("Bank Sync scheduler", () => {
 		});
 		bank.state.failWith = new BankSyncProviderError("transient", "Down again");
 		const afterSuccess = new Date(now.getTime() + minutes(367));
-		await syncDueConnections(db, { now: afterSuccess, deps: deps() });
+		await syncDueConnections(db, { clock: () => afterSuccess, deps: deps() });
 		expect(connection().nextSyncAt).toBe(
 			new Date(afterSuccess.getTime() + minutes(15)).toISOString(),
 		);
@@ -167,10 +178,13 @@ describe("Bank Sync scheduler", () => {
 		const now = at("2025-12-02T06:00:00Z");
 		setConnection({ nextSyncAt: now });
 
-		const [run] = await syncDueConnections(db, { now, deps: deps() });
+		const [run] = await syncDueConnections(db, {
+			clock: () => now,
+			deps: deps(),
+		});
 		const requests = bank.requests.length;
 		const weekLater = await syncDueConnections(db, {
-			now: at("2025-12-09T06:00:00Z"),
+			clock: () => at("2025-12-09T06:00:00Z"),
 			deps: deps(),
 		});
 
@@ -184,7 +198,7 @@ describe("Bank Sync scheduler", () => {
 		setConnection({ nextSyncAt: null });
 
 		const runs = await syncDueConnections(db, {
-			now: at("2025-12-02T06:00:00Z"),
+			clock: () => at("2025-12-02T06:00:00Z"),
 			deps: { ...deps(), vault: () => createVault({}) },
 		});
 
@@ -257,12 +271,182 @@ describe("Bank Sync scheduler", () => {
 		});
 	});
 
+	describe("long runs", () => {
+		/**
+		 * Runs `during(credentials)` inside each provider fetch, before the
+		 * fake answers, so a test can move the clock or hold one fetch open.
+		 */
+		const slowDeps = (
+			during: (credentials: string) => Promise<void> | void,
+		) => ({
+			...deps(),
+			resolveProvider: () => ({
+				...bank.provider,
+				fetch: async (request: Parameters<typeof bank.provider.fetch>[0]) => {
+					await during(request.credentials);
+					return bank.provider.fetch(request);
+				},
+			}),
+		});
+
+		async function addSecondConnection() {
+			bank.state.accounts.push({
+				...bank.state.accounts[0],
+				externalAccountId: "ACT-2",
+				name: "ACT-2",
+			});
+			db.insert(schema.bankConnection)
+				.values({
+					id: "connection-2",
+					budgetId: "budget",
+					provider: "simplefin",
+					displayName: "SimpleFIN (second.example.com)",
+					encryptedCredentials: setup.vault.seal(
+						"https://u:p@second.example.com/sf",
+					),
+					jitterOffsetMinutes: 7,
+					externalAccounts: [
+						{
+							externalAccountId: "ACT-2",
+							name: "ACT-2",
+							institution: null,
+							currency: "USD",
+							balance: 0,
+							balanceDate: "2025-12-01",
+						},
+					],
+				})
+				.run();
+			await new BankAccountLinkService(db, {
+				...deps(),
+				now: () => LINKED_AT,
+			}).link("budget", "connection-2", "owner", {
+				links: [
+					{
+						externalAccountId: "ACT-2",
+						target: { kind: "new", name: "Second", type: "checking" },
+						syncStartDate: "2025-11-01",
+					},
+				],
+			});
+			bank.requests.length = 0;
+		}
+
+		it("takes each connection's lease when its turn comes, so a long tick never hands out an expired lease, and schedules from when each run ends", async () => {
+			await addSecondConnection();
+			const start = at("2025-12-02T06:00:00Z");
+			let clock = start;
+			const later = (minutes: number) =>
+				new Date(start.getTime() + minutes * 60_000);
+			db.update(schema.bankConnection).set({ nextSyncAt: start }).run();
+			let secondStarted = () => {};
+			const secondFetching = new Promise<void>((resolve) => {
+				secondStarted = resolve;
+			});
+			let releaseSecond = () => {};
+			const secondHeld = new Promise<void>((resolve) => {
+				releaseSecond = resolve;
+			});
+
+			const tick = syncDueConnections(db, {
+				clock: () => clock,
+				deps: slowDeps(async (credentials) => {
+					if (credentials.includes("second.example.com")) {
+						secondStarted();
+						await secondHeld;
+					} else {
+						clock = later(20);
+					}
+				}),
+			});
+			await secondFetching;
+			clock = later(21);
+			const cron = await syncDueConnections(db, {
+				clock: () => clock,
+				deps: deps(),
+			});
+			clock = later(23);
+			releaseSecond();
+			const runs = await tick;
+
+			expect(cron).toEqual([
+				{ connectionId: "connection-2", status: "skipped_locked" },
+			]);
+			expect(runs.map((run) => [run.connectionId, run.status])).toEqual([
+				["connection", "synced"],
+				["connection-2", "synced"],
+			]);
+			const connections = listBankConnections(db, "budget");
+			expect(
+				connections.map(({ id, lastSyncedAt, nextSyncAt }) => ({
+					id,
+					lastSyncedAt,
+					nextSyncAt,
+				})),
+			).toEqual([
+				{
+					id: "connection",
+					lastSyncedAt: later(20).toISOString(),
+					nextSyncAt: later(20 + 367).toISOString(),
+				},
+				{
+					id: "connection-2",
+					lastSyncedAt: later(23).toISOString(),
+					nextSyncAt: later(23 + 367).toISOString(),
+				},
+			]);
+		});
+
+		it("writes nothing from a run that outlived its lease once another run took over", async () => {
+			const start = at("2025-12-02T06:00:00Z");
+			let clock = start;
+			setConnection({ nextSyncAt: start });
+			let releaseFirst = () => {};
+			const firstHeld = new Promise<void>((resolve) => {
+				releaseFirst = resolve;
+			});
+			let fetches = 0;
+			let firstStarted = () => {};
+			const firstFetching = new Promise<void>((resolve) => {
+				firstStarted = resolve;
+			});
+			const slow = syncDueConnections(db, {
+				clock: () => clock,
+				deps: slowDeps(async () => {
+					fetches += 1;
+					if (fetches === 1) {
+						firstStarted();
+						await firstHeld;
+					}
+				}),
+			});
+			await firstFetching;
+
+			clock = new Date(start.getTime() + minutes(SYNC_LEASE_MINUTES + 1));
+			const takeover = await syncDueConnections(db, {
+				clock: () => clock,
+				deps: deps(),
+			});
+			const takenOverAt = clock;
+			clock = new Date(start.getTime() + minutes(SYNC_LEASE_MINUTES + 2));
+			releaseFirst();
+			const [stale] = await slow;
+
+			expect(takeover.map((run) => run.status)).toEqual(["synced"]);
+			expect(stale.status).toBe("failed");
+			expect(connection()).toMatchObject({
+				syncing: false,
+				lastSyncedAt: takenOverAt.toISOString(),
+			});
+		});
+	});
+
 	it("does not sync a connection with no linked accounts", async () => {
 		db.delete(schema.bankAccountLink).run();
 		setConnection({ nextSyncAt: null });
 
 		const runs = await syncDueConnections(db, {
-			now: at("2025-12-02T06:00:00Z"),
+			clock: () => at("2025-12-02T06:00:00Z"),
 			deps: deps(),
 		});
 

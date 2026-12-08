@@ -8,6 +8,7 @@ import {
 	scheduledTransactionSplit,
 	transaction,
 } from "@/db/schema";
+import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	ACCOUNT_TYPES,
 	type AccountType,
@@ -450,6 +451,10 @@ export class AccountService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
+				// A closed account no longer syncs, so its Pending Transactions go.
+				if (input.closed && !current.closed) {
+					discardPendingTransactions(tx, { accountId });
+				}
 				if (classificationChanged && !isTrackingSubtypeSwitch) {
 					const link = eq(category.linkedAccountId, accountId);
 					if (

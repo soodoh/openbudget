@@ -6,7 +6,10 @@ import {
 	enterPendingTransaction,
 	listPendingTransactions,
 } from "@/lib/bank-sync/pending-transactions";
-import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
+import {
+	syncConnection,
+	syncDueConnections,
+} from "@/lib/bank-sync/sync-scheduler";
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
@@ -92,7 +95,7 @@ describe("Pending Transactions", () => {
 
 	const sync = () =>
 		syncConnection(db, "connection", {
-			now,
+			clock: () => now,
 			deps: { vault: () => vault, resolveProvider: () => bank.provider },
 		});
 	const at = (iso: string) => {
@@ -102,7 +105,13 @@ describe("Pending Transactions", () => {
 	const bankReports = (...rows: Partial<ProviderTransaction>[]) => {
 		bank.state.transactions = rows.map((row) => providerTransaction(row));
 	};
-	const pending = () => listPendingTransactions(db, "budget", { accountId });
+	const pending = () =>
+		listPendingTransactions(db, "budget", { accountId, now });
+	const enter = (
+		id: string,
+		role: "owner" | "editor" | "viewer",
+		budgetId = "budget",
+	) => enterPendingTransaction(db, budgetId, id, role, { now });
 	const rows = () =>
 		ledger
 			.list("budget", { accountId })
@@ -229,12 +238,7 @@ describe("Pending Transactions", () => {
 		});
 		await sync();
 
-		const entered = enterPendingTransaction(
-			db,
-			"budget",
-			pending()[0].id,
-			"editor",
-		);
+		const entered = enter(pending()[0].id, "editor");
 		ledger.update("budget", entered.id, { categoryId: coffee.id }, "editor");
 		expect(pending()).toEqual([]);
 		expect(balance()).toBe(startingBalance - 4_210);
@@ -312,12 +316,7 @@ describe("Pending Transactions", () => {
 			pending: true,
 		});
 		await sync();
-		const entered = enterPendingTransaction(
-			db,
-			"budget",
-			pending()[0].id,
-			"owner",
-		);
+		const entered = enter(pending()[0].id, "owner");
 		at("2025-12-05T12:00:00Z");
 		await sync();
 		expect(pending()).toEqual([]);
@@ -359,15 +358,15 @@ describe("Pending Transactions", () => {
 		await sync();
 		const [{ id }] = pending();
 
-		expect(() =>
-			enterPendingTransaction(db, "budget", id, "viewer"),
-		).toThrowError(expect.objectContaining({ status: 403 }));
-		expect(() =>
-			enterPendingTransaction(db, "other-budget", id, "owner"),
-		).toThrowError(expect.objectContaining({ status: 404 }));
+		expect(() => enter(id, "viewer")).toThrowError(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(() => enter(id, "owner", "other-budget")).toThrowError(
+			expect.objectContaining({ status: 404 }),
+		);
 		expect(rows()).toEqual([]);
 
-		const entered = enterPendingTransaction(db, "budget", id, "editor");
+		const entered = enter(id, "editor");
 		expect(entered).toMatchObject({
 			date: "2025-12-01",
 			amount: -4_210,
@@ -378,10 +377,58 @@ describe("Pending Transactions", () => {
 			matchedFromPendingId: id,
 		});
 		expect(rows()).toEqual([expect.objectContaining({ id: entered.id })]);
-		expect(() =>
-			enterPendingTransaction(db, "budget", id, "owner"),
-		).toThrowError(expect.objectContaining({ status: 409 }));
+		expect(() => enter(id, "owner")).toThrowError(
+			expect.objectContaining({ status: 409 }),
+		);
 		expect(rows()).toHaveLength(1);
+	});
+
+	it("never lists or enters a Pending Transaction past its expiry, and the scheduler removes it even when its connection does not sync", async () => {
+		bankReports(
+			{ externalTransactionId: "P1", date: "2025-12-01", pending: true },
+			{ externalTransactionId: "P2", date: "2025-12-01", pending: true },
+		);
+		await sync();
+		const [{ id }] = pending();
+		db.update(schema.bankConnection)
+			.set({ status: "reconnect_required" })
+			.run();
+
+		at("2025-12-15T11:59:00Z");
+		expect(pending()).toHaveLength(2);
+		at("2025-12-15T12:00:00Z");
+		expect(pending()).toEqual([]);
+		expect(() => enter(id, "owner")).toThrowError(
+			expect.objectContaining({ status: 409 }),
+		);
+		expect(rows()).toEqual([]);
+
+		const runs = await syncDueConnections(db, {
+			clock: () => now,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
+
+		expect(runs).toEqual([]);
+		expect(db.select().from(schema.pendingTransaction).all()).toEqual([]);
+	});
+
+	it("closing the account removes its Pending Transactions", async () => {
+		bankReports({
+			externalTransactionId: "P1",
+			date: "2025-12-01",
+			pending: true,
+		});
+		await sync();
+		expect(pending()).toHaveLength(1);
+
+		new AccountService(db).update(
+			"budget",
+			accountId,
+			{ closed: true },
+			"owner",
+		);
+
+		expect(db.select().from(schema.pendingTransaction).all()).toEqual([]);
 	});
 
 	it("Disconnect removes the connection's Pending Transactions and leaves the Entered-Now row", async () => {
@@ -390,12 +437,7 @@ describe("Pending Transactions", () => {
 			{ externalTransactionId: "P2", date: "2025-12-01", pending: true },
 		);
 		await sync();
-		const entered = enterPendingTransaction(
-			db,
-			"budget",
-			pending()[0].id,
-			"owner",
-		);
+		const entered = enter(pending()[0].id, "owner");
 
 		new BankConnectionService(db, { vault: () => vault }).disconnect(
 			"budget",

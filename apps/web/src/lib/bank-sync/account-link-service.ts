@@ -21,6 +21,7 @@ import {
 	requireBankConnection,
 	toBankConnectionDto,
 } from "@/lib/bank-sync/bank-connection-service";
+import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	requireBankSyncOwner,
 	requireBankSyncRunner,
@@ -29,9 +30,11 @@ import type { BankAccountLinkRow } from "@/lib/bank-sync/pipeline/types";
 import {
 	applySyncResult,
 	budgetToday,
+	type FetchedLink,
 	fetchSyncRange,
 	openCredentials,
 	resolveSyncProvider,
+	StaleSyncError,
 	type SyncRunnerDeps,
 	toSyncRunResult,
 } from "@/lib/bank-sync/sync-runner";
@@ -43,6 +46,7 @@ import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	allowedSyncModes,
 	type BankAccountLinkDto,
+	importsTransactions,
 	type LinkBankAccountsInput,
 	type LinkBankAccountsResult,
 	type SyncNowResult,
@@ -249,7 +253,7 @@ export class BankAccountLinkService {
 		);
 		if (!outcome.ok) {
 			this.db.transaction((tx) =>
-				applySyncResult(tx, { connection, linkIds: [], outcome, now }),
+				applySyncResult(tx, { connection, links: [], outcome, now }),
 			);
 			throw new ServiceError(
 				outcome.error.kind === "transient" ? 503 : 422,
@@ -257,73 +261,83 @@ export class BankAccountLinkService {
 			);
 		}
 
-		const counts = this.db.transaction(
-			(tx) => {
-				// Re-check inside the write: another request may have linked meanwhile.
-				this.requireUnlinked(tx, connection.id, planned);
-				const created = new Map<string, string>();
-				for (const link of planned) {
-					const accountId =
-						link.target.kind === "existing"
-							? link.target.accountId
-							: insertAccount(tx, budgetId, {
-									name: link.target.name,
-									type: link.target.type,
-									onBudget: !isTrackingAccountType(link.target.type),
-									notes: null,
-								});
-					if (link.target.kind === "new") created.set(link.id, accountId);
-					tx.insert(bankAccountLink)
-						.values({
-							id: link.id,
-							bankConnectionId: connection.id,
-							accountId,
-							externalAccountId: link.externalAccountId,
-							syncMode: link.syncMode,
-							syncStartDate: link.syncStartDate,
-						})
-						.run();
-				}
-				// A new account's Starting Balance carries the bank's balance:
-				// before the sync for Balance Only (so no adjustment is needed),
-				// after it otherwise (net of the imported cleared rows).
-				const postStartingBalances = (syncMode: SyncMode) => {
+		const counts = staleSyncAsConflict(() =>
+			this.db.transaction(
+				(tx) => {
+					// Re-check inside the write: another request may have linked meanwhile.
+					this.requireUnlinked(tx, connection.id, planned);
+					const created = new Map<string, string>();
+					const fetchedLinks: FetchedLink[] = [];
 					for (const link of planned) {
-						const accountId = created.get(link.id);
-						const bank = outcome.result.accounts.find(
-							(entry) => entry.externalAccountId === link.externalAccountId,
-						);
-						if (accountId && bank && link.syncMode === syncMode) {
-							postStartingBalance(tx, budgetId, accountId, link, bank.balance);
-						}
+						const accountId =
+							link.target.kind === "existing"
+								? link.target.accountId
+								: insertAccount(tx, budgetId, {
+										name: link.target.name,
+										type: link.target.type,
+										onBudget: !isTrackingAccountType(link.target.type),
+										notes: null,
+									});
+						if (link.target.kind === "new") created.set(link.id, accountId);
+						fetchedLinks.push({ id: link.id, accountId });
+						tx.insert(bankAccountLink)
+							.values({
+								id: link.id,
+								bankConnectionId: connection.id,
+								accountId,
+								externalAccountId: link.externalAccountId,
+								syncMode: link.syncMode,
+								syncStartDate: link.syncStartDate,
+							})
+							.run();
 					}
-				};
-				postStartingBalances("balance_only");
-				const counts = applySyncResult(tx, {
-					connection,
-					linkIds: planned.map((link) => link.id),
-					outcome,
-					now,
-				});
-				postStartingBalances("transactions_and_balance");
-				// The first links' backfill is the connection's first full sync.
-				if (!connection.lastSyncedAt) {
-					tx.update(bankConnection)
-						.set({
-							lastSyncedAt: now,
-							nextSyncAt: nextScheduledSyncAt(now, connection),
-						})
-						.where(
-							and(
-								eq(bankConnection.id, connection.id),
-								isNull(bankConnection.lastSyncedAt),
-							),
-						)
-						.run();
-				}
-				return counts;
-			},
-			{ behavior: "immediate" },
+					// A new account's Starting Balance carries the bank's balance:
+					// before the sync for Balance Only (so no adjustment is needed),
+					// after it otherwise (net of the imported cleared rows).
+					const postStartingBalances = (syncMode: SyncMode) => {
+						for (const link of planned) {
+							const accountId = created.get(link.id);
+							const bank = outcome.result.accounts.find(
+								(entry) => entry.externalAccountId === link.externalAccountId,
+							);
+							if (accountId && bank && link.syncMode === syncMode) {
+								postStartingBalance(
+									tx,
+									budgetId,
+									accountId,
+									link,
+									bank.balance,
+								);
+							}
+						}
+					};
+					postStartingBalances("balance_only");
+					const counts = applySyncResult(tx, {
+						connection,
+						links: fetchedLinks,
+						outcome,
+						now,
+					});
+					postStartingBalances("transactions_and_balance");
+					// The first links' backfill is the connection's first full sync.
+					if (!connection.lastSyncedAt) {
+						tx.update(bankConnection)
+							.set({
+								lastSyncedAt: now,
+								nextSyncAt: nextScheduledSyncAt(now, connection),
+							})
+							.where(
+								and(
+									eq(bankConnection.id, connection.id),
+									isNull(bankConnection.lastSyncedAt),
+								),
+							)
+							.run();
+					}
+					return counts;
+				},
+				{ behavior: "immediate" },
+			),
 		);
 
 		const ids = new Set(planned.map((link) => link.id));
@@ -374,6 +388,10 @@ export class BankAccountLinkService {
 				if (link.syncMode === syncMode) {
 					return toBankAccountLinkDto(link, account);
 				}
+				// Balance Only records no Pending Transactions.
+				if (!importsTransactions(syncMode)) {
+					discardPendingTransactions(tx, { accountId: link.accountId });
+				}
 				const updated = tx
 					.update(bankAccountLink)
 					.set({
@@ -417,7 +435,7 @@ export class BankAccountLinkService {
 		if (linkId) this.requireLink(connectionId, linkId);
 		const now = this.now();
 		const { started, completion } = startManualSync(this.db, connectionId, {
-			now,
+			clock: () => this.now(),
 			deps,
 			linkIds: linkId ? [linkId] : undefined,
 		});
@@ -561,6 +579,18 @@ export class BankAccountLinkService {
 				"This account or external account is already linked",
 			);
 		}
+	}
+}
+
+/** A link whose connection changed during its backfill fetch: try again. */
+function staleSyncAsConflict<T>(write: () => T): T {
+	try {
+		return write();
+	} catch (error) {
+		if (error instanceof StaleSyncError) {
+			throw new ServiceError(409, error.message);
+		}
+		throw error;
 	}
 }
 

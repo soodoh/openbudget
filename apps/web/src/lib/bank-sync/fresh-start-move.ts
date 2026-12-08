@@ -4,8 +4,9 @@
  * schedule stay on the row) and its links follow the copied accounts, so only
  * the new Budget polls the bank.
  */
-import { and, eq, inArray, isNotNull, max } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, max } from "drizzle-orm";
 import { bankAccountLink, bankConnection, transaction } from "@/db/schema";
+import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import { addDays, type Day } from "@/lib/contracts/common";
 import type { DbExecutor } from "@/lib/services/payee-service";
 
@@ -44,9 +45,35 @@ function movedSyncStartDate(
 }
 
 /**
+ * True while a run holds the sync lease of one of the Budget's Bank
+ * Connections. Fresh Start refuses to move connections then, so a sync never
+ * writes rows fetched for the old Budget into the new one.
+ */
+export function isBankSyncRunning(
+	tx: DbExecutor,
+	budgetId: string,
+	now: Date,
+): boolean {
+	return (
+		tx
+			.select({ id: bankConnection.id })
+			.from(bankConnection)
+			.where(
+				and(
+					eq(bankConnection.budgetId, budgetId),
+					gt(bankConnection.lockedUntil, now),
+				),
+			)
+			.get() !== undefined
+	);
+}
+
+/**
  * Moves every Bank Connection of the source Budget to the target Budget and
  * points each link at the copied account. Links whose account was not copied
- * (a closed account) are dropped. Runs inside the Fresh Start transaction.
+ * (a closed account) are dropped, and the connections' Pending Transactions
+ * are removed: the old Budget's accounts no longer sync. Runs inside the
+ * Fresh Start transaction.
  */
 export function moveBankConnections(
 	tx: DbExecutor,
@@ -64,6 +91,7 @@ export function moveBankConnections(
 		.set({ budgetId: targetBudgetId })
 		.where(inArray(bankConnection.id, connectionIds))
 		.run();
+	discardPendingTransactions(tx, { bankConnectionIds: connectionIds });
 
 	const links = tx
 		.select()

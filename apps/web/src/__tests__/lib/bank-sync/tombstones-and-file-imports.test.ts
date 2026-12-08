@@ -87,7 +87,7 @@ describe("Bank Sync tombstones and rows already imported from files", () => {
 	const byId = (id: string) => rows().find((row) => row.id === id);
 	const sync = () =>
 		syncConnection(db, "connection", {
-			now: NOW,
+			clock: () => NOW,
 			deps: { vault: () => vault, resolveProvider: () => bank.provider },
 		});
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>

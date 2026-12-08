@@ -90,7 +90,7 @@ async function linkedBudget(
 		accountIds,
 		sync: () =>
 			syncConnection(db, connectionId, {
-				now: NOW,
+				clock: () => NOW,
 				deps: { vault: () => vault, resolveProvider: () => bank.provider },
 			}),
 		post: (row: Partial<ProviderTransaction>) =>

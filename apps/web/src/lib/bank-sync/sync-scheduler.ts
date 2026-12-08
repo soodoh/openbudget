@@ -10,6 +10,7 @@
  */
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { bankAccountLink, bankConnection } from "@/db/schema";
+import { removeExpiredPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	runConnectionSync,
 	type SyncRunnerDeps,
@@ -73,12 +74,13 @@ export async function syncConnection(
 	db: LedgerDb,
 	connectionId: string,
 	{
-		now,
+		clock,
 		deps,
 		linkIds,
 		lease,
 	}: {
-		now: Date;
+		/** Read when the lease is taken, when the run writes and when it ends. */
+		clock: () => Date;
 		deps: SyncRunnerDeps;
 		/** Sync only these links; the connection's schedule is left alone. */
 		linkIds?: readonly string[];
@@ -86,11 +88,16 @@ export async function syncConnection(
 		lease?: Date;
 	},
 ): Promise<ConnectionSyncOutcome> {
-	const held = lease ?? acquireSyncLease(db, connectionId, now);
+	const held = lease ?? acquireSyncLease(db, connectionId, clock());
 	if (!held) return { connectionId, status: "skipped_locked" };
 	let result: SyncRunResult;
 	try {
-		result = await runConnectionSync(db, connectionId, { now, deps, linkIds });
+		result = await runConnectionSync(db, connectionId, {
+			clock,
+			deps,
+			linkIds,
+			lease: held,
+		});
 	} catch (error) {
 		console.error(
 			`Bank Sync failed for Bank Connection ${connectionId}`,
@@ -101,11 +108,19 @@ export async function syncConnection(
 			{},
 		);
 	}
-	finishSync(db, connectionId, { lease: held, now, ok: result.ok, linkIds });
+	finishSync(db, connectionId, {
+		lease: held,
+		now: clock(),
+		ok: result.ok,
+		linkIds,
+	});
 	return { connectionId, status: result.ok ? "synced" : "failed", result };
 }
 
-/** Records the run on the connection and releases the lease, if still ours. */
+/**
+ * Records the run on the connection, as of `now` (when it ended), and
+ * releases the lease, if still ours.
+ */
 function finishSync(
 	db: LedgerDb,
 	connectionId: string,
@@ -173,11 +188,12 @@ export function startManualSync(
 	db: LedgerDb,
 	connectionId: string,
 	{
-		now,
+		clock,
 		deps,
 		linkIds,
-	}: { now: Date; deps: SyncRunnerDeps; linkIds?: readonly string[] },
+	}: { clock: () => Date; deps: SyncRunnerDeps; linkIds?: readonly string[] },
 ): { started: boolean; completion: Promise<ConnectionSyncOutcome | null> } {
+	const now = clock();
 	const lease = db.transaction(
 		(tx) => {
 			const row = tx
@@ -205,7 +221,7 @@ export function startManualSync(
 	return {
 		started: true,
 		completion: syncConnection(db, connectionId, {
-			now,
+			clock,
 			deps,
 			linkIds,
 			lease,
@@ -225,12 +241,18 @@ const SCHEDULABLE_STATUSES = ["active", "error"] as const;
 /**
  * Syncs every due connection, one at a time: the scheduler's tick and the
  * cron trigger both call this. Connections without linked accounts, or
- * waiting for Reconnect, are not due.
+ * waiting for Reconnect, are not due. First removes expired Pending
+ * Transactions, including those of accounts that no longer sync.
+ *
+ * `clock` is read again for each connection, so a lease taken late in a long
+ * tick still runs its full length from when it was taken.
  */
 export async function syncDueConnections(
 	db: LedgerDb,
-	{ now, deps }: { now: Date; deps: SyncRunnerDeps },
+	{ clock, deps }: { clock: () => Date; deps: SyncRunnerDeps },
 ): Promise<ConnectionSyncOutcome[]> {
+	const now = clock();
+	removeExpiredPendingTransactions(db, now);
 	if (!deps.vault().status.enabled) return [];
 	const due = db
 		.selectDistinct({
@@ -255,7 +277,7 @@ export async function syncDueConnections(
 		.all();
 	const outcomes: ConnectionSyncOutcome[] = [];
 	for (const { id } of due) {
-		outcomes.push(await syncConnection(db, id, { now, deps }));
+		outcomes.push(await syncConnection(db, id, { clock, deps }));
 	}
 	return outcomes;
 }
@@ -278,7 +300,7 @@ export function startBankSyncScheduler(
 	const timer = setInterval(() => {
 		if (running) return;
 		running = true;
-		syncDueConnections(db, { now: new Date(), deps })
+		syncDueConnections(db, { clock: () => new Date(), deps })
 			.catch((error: unknown) => {
 				console.error("Bank Sync scheduler tick failed", describeError(error));
 			})

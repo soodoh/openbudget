@@ -46,18 +46,18 @@ export async function runCronSync(
 	{
 		authorization,
 		env,
-		now = new Date(),
+		clock = () => new Date(),
 		deps = { vault: getVault },
 	}: {
 		authorization: string | null;
 		env: Record<string, string | undefined>;
-		now?: Date;
+		clock?: () => Date;
 		deps?: SyncRunnerDeps;
 	},
 ): Promise<{ runs: CronSyncRun[] }> {
 	requireCronSecret(authorization, env);
 	requireBankSyncEnabled(deps.vault());
-	const outcomes = await syncDueConnections(db, { now, deps });
+	const outcomes = await syncDueConnections(db, { clock, deps });
 	return {
 		runs: outcomes.map((outcome): CronSyncRun => {
 			if (outcome.status === "skipped_locked") return outcome;

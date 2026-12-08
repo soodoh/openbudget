@@ -213,6 +213,11 @@ export function allowedSyncModes(type: AccountType): readonly SyncMode[] {
 		: ["transactions_and_balance"];
 }
 
+/** True for Sync Modes that import transactions (all but Balance Only). */
+export function importsTransactions(mode: SyncMode): boolean {
+	return mode !== "balance_only";
+}
+
 /**
  * Bank Sync RBAC: only Owner configures Bank Connections; Editor can view
  * status and trigger manual syncs; Viewer is read-only.
