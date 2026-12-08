@@ -17,6 +17,7 @@ import {
 	target,
 	transaction,
 } from "../../db/schema";
+import { moveBankConnections } from "../bank-sync/fresh-start-move";
 import {
 	DEFAULT_FORECAST_INCOME_GROUP,
 	getBudgetTemplate,
@@ -324,6 +325,7 @@ export class BudgetService {
 			mode,
 			flexBuckets,
 			rolloverStartingBalances,
+			moveBankConnections: moveConnections = false,
 		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
@@ -863,6 +865,14 @@ export class BudgetService {
 			}
 
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
+			if (moveConnections) {
+				moveBankConnections(tx, {
+					sourceBudgetId,
+					targetBudgetId: created.id,
+					accountIds,
+					startDate,
+				});
+			}
 			cloneTransactionRules(tx, {
 				sourceBudgetId,
 				targetBudgetId: created.id,

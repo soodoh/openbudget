@@ -16,6 +16,7 @@ import {
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
 import { BudgetSettings } from "@/components/settings/budget-settings";
+import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type {
@@ -172,6 +173,107 @@ it("requests a fresh copy without changing the original and opens the new budget
 	);
 	expect(router.state.location.pathname).toBe("/budgets/fresh");
 	expect(client.getQueryData(["budgets"])).toEqual([original, fresh]);
+});
+
+it("moves Bank Connections to the new budget only when the Owner checks the box", async () => {
+	const fresh: BudgetSummary = { ...original, id: "fresh", name: "Moved" };
+	const overview: BankSyncOverview = {
+		status: { enabled: true },
+		permissions: { canConfigure: true, canSync: true },
+		connections: [
+			{
+				id: "connection",
+				provider: "simplefin",
+				displayName: "SimpleFIN (bridge.example.com)",
+				status: "active",
+				lastError: null,
+				externalAccounts: [],
+				providerErrors: [],
+				createdAt: "2026-06-01T00:00:00.000Z",
+				updatedAt: "2026-06-01T00:00:00.000Z",
+			},
+		],
+		links: [],
+	};
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json([original]);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && !init?.method) return Response.json([]);
+			if (url === "/api/budgets/original/bank-sync" && init?.method === "GET")
+				return Response.json(overview);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				return Response.json(fresh, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	const move = dialog.getByRole("checkbox", {
+		name: "Move bank connections to the new budget",
+	});
+	await expect.element(move).not.toBeChecked();
+	await expect
+		.element(dialog.getByText(/Household keeps its Bank Connections/))
+		.toBeVisible();
+	await move.click();
+	await expect
+		.element(dialog.getByText(/only the new budget syncs/))
+		.toBeVisible();
+	await dialog.getByLabelText("Start Month").fill("2026-06");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: "Household Fresh Start",
+		month: "2026-06",
+		mode: "zero_based",
+		moveBankConnections: true,
+	});
+});
+
+it("offers no Bank Connection move when the budget has none", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json([original]);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && !init?.method) return Response.json([]);
+			if (url === "/api/budgets/original/bank-sync" && init?.method === "GET")
+				return Response.json({
+					status: { enabled: true },
+					permissions: { canConfigure: true, canSync: true },
+					connections: [],
+					links: [],
+				} satisfies BankSyncOverview);
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	await expect
+		.element(dialog.getByRole("button", { name: "Create Fresh Budget" }))
+		.toBeVisible();
+	await expect
+		.element(
+			dialog.getByRole("checkbox", {
+				name: "Move bank connections to the new budget",
+			}),
+		)
+		.not.toBeInTheDocument();
 });
 
 it("previews same-mode and cross-mode conversions when converting from Zero-Based Mode to Forecast Mode", async () => {
