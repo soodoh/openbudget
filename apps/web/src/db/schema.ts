@@ -12,6 +12,7 @@ import type {
 	BankExternalAccount,
 	ProviderErrorMessage,
 	TransactionMatchSnapshot,
+	TransferPairSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
@@ -656,6 +657,16 @@ export const transaction = sqliteTable(
 		matchedPreviousSnapshot: text("matched_previous_snapshot", {
 			mode: "json",
 		}).$type<TransactionMatchSnapshot>(),
+		/** What Unlink restores; set while `matchState` is `transfer_auto_paired`. */
+		transferPairSnapshot: text("transfer_pair_snapshot", {
+			mode: "json",
+		}).$type<TransferPairSnapshot>(),
+		/** Set by Unlink: transfer auto-pairing never pairs this row again. */
+		transferPairUnlinked: integer("transfer_pair_unlinked", {
+			mode: "boolean",
+		})
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

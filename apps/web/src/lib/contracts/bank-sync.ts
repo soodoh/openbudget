@@ -161,6 +161,20 @@ export interface TransactionMatchSnapshot {
 	};
 }
 
+/**
+ * Stored on each side of an auto-paired transfer
+ * (`transaction.transferPairSnapshot`) so Unlink can restore what pairing
+ * cleared. Server-only: never sent to clients.
+ */
+export interface TransferPairSnapshot {
+	categoryId: string | null;
+}
+
+export interface UnlinkTransferResult {
+	/** The row Unlink was asked for, then its former counterpart. */
+	transactionIds: [string, string];
+}
+
 export interface UnmatchTransactionResult {
 	/** The user's entry, restored to its state before the match. */
 	restoredId: string;
