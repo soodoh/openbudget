@@ -19,6 +19,7 @@ const freshStartInput = z.object({
 	mode: z.enum(BUDGET_MODES).optional(),
 	flexBuckets: freshStartFlexBucketsSchema.optional(),
 	rolloverStartingBalances: freshStartRolloverBalancesSchema.optional(),
+	moveBankConnections: z.boolean().optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId/fresh-start")({

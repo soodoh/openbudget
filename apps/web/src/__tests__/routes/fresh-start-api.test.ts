@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { listBankConnections } from "@/lib/bank-sync/bank-connection-service";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
@@ -498,5 +499,65 @@ describe("/api/budgets/$budgetId/fresh-start route", () => {
 			["Dining", -2500],
 			["Flex Budget", 0],
 		]);
+	});
+
+	it("moves Bank Connections to the new budget only when an Owner opts in", async () => {
+		const source = new BudgetService(db).create(ownerId, {
+			name: "Synced Budget",
+		});
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId: source.id,
+				userId: editorId,
+				role: "editor",
+			})
+			.run();
+		db.insert(schema.bankConnection)
+			.values({
+				id: "api-connection",
+				budgetId: source.id,
+				provider: "simplefin",
+				displayName: "SimpleFIN",
+				encryptedCredentials: "sealed",
+			})
+			.run();
+		const connectionsOf = (budgetId: string) =>
+			listBankConnections(db, budgetId).map(({ id }) => id);
+		const post = await loadFreshStartHandler();
+
+		activeUserId = editorId;
+		const editorRes = await callFreshStart(post, source.id, {
+			name: "Editor Attempt",
+			month: "2026-04",
+			moveBankConnections: true,
+		});
+		expect(editorRes.status).toBe(403);
+		expect(connectionsOf(source.id)).toEqual(["api-connection"]);
+
+		activeUserId = ownerId;
+		const badRes = await callFreshStart(post, source.id, {
+			name: "Bad Flag",
+			month: "2026-04",
+			moveBankConnections: "yes",
+		});
+		expect(badRes.status).toBe(400);
+
+		const keptRes = await callFreshStart(post, source.id, {
+			name: "Kept",
+			month: "2026-04",
+		});
+		expect(keptRes.status).toBe(201);
+		expect(connectionsOf(source.id)).toEqual(["api-connection"]);
+
+		const movedRes = await callFreshStart(post, source.id, {
+			name: "Moved",
+			month: "2026-04",
+			moveBankConnections: true,
+		});
+		expect(movedRes.status).toBe(201);
+		const moved = (await movedRes.json()) as { id: string };
+		expect(connectionsOf(moved.id)).toEqual(["api-connection"]);
+		expect(connectionsOf(source.id)).toEqual([]);
 	});
 });
