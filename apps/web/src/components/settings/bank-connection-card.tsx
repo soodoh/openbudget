@@ -40,6 +40,7 @@ import {
 	LinkAccountsButton,
 	SyncNowButton,
 } from "./bank-account-links";
+import { BankSyncWarnings } from "./bank-sync-warnings";
 import { SetupTokenDialog } from "./setup-token-dialog";
 
 /**
@@ -92,6 +93,10 @@ export function BankConnectionCard({
 				<ExternalAccounts
 					accounts={connection.externalAccounts}
 					links={ownLinks}
+				/>
+				<BankSyncWarnings
+					links={ownLinks}
+					accounts={connection.externalAccounts}
 				/>
 				{connection.providerErrors.length > 0 && (
 					<section className="space-y-1.5">

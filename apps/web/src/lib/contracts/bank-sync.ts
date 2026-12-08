@@ -72,6 +72,32 @@ export interface BankAccountLinkDto {
 	lastSyncedBalance: Minor | null;
 	/** ISO timestamp of the latest sync that reported the balance. */
 	lastSyncedBalanceAt: string | null;
+	/** Provider changes sync refused to apply, shown on the health card. */
+	warnings: SyncWarning[];
+}
+
+/**
+ * A provider update or removal that targeted a reconciled row. Sync leaves
+ * the row as it is and records this on the account's link instead. One
+ * warning per row and kind; a repeat replaces the earlier one.
+ */
+export type SyncWarning =
+	| (ReconciledRowWarning & {
+			kind: "reconciled_changed";
+			/** What the provider reports now. */
+			providerDate: Day;
+			providerAmount: Minor;
+	  })
+	| (ReconciledRowWarning & { kind: "reconciled_removed" });
+
+interface ReconciledRowWarning {
+	transactionId: string;
+	externalTransactionId: string;
+	/** The row as the ledger keeps it. */
+	date: Day;
+	amount: Minor;
+	/** ISO timestamp of the sync that recorded it. */
+	at: string;
 }
 
 export interface BankSyncOverview {

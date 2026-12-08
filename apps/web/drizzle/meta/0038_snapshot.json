@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f50e9d09-b6e9-4b1d-8334-a1f94ec54e62",
+  "id": "6aaaa194-246e-4d62-8711-f70de9c306a3",
   "prevId": "118aee64-6ab8-4f63-aa4c-1e4f348fe8a6",
   "tables": {
     "account": {
@@ -272,6 +272,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "sync_warnings": {
+          "name": "sync_warnings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         },
         "created_at": {
           "name": "created_at",
@@ -3326,21 +3334,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "transfer_pair_snapshot": {
-          "name": "transfer_pair_snapshot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "transfer_pair_unlinked": {
-          "name": "transfer_pair_unlinked",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "created_at": {
           "name": "created_at",

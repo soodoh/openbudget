@@ -21,6 +21,7 @@ import {
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { cn } from "@/lib/utils";
 import { getTodayDay } from "./register-constants";
+import { SyncedBalanceChip } from "./synced-balance-chip";
 
 interface ReconcileDialogProps {
 	budgetId: string;
@@ -168,6 +169,16 @@ export function ReconcileDialog({
 				)}
 
 				<div className="space-y-4">
+					<SyncedBalanceChip
+						budgetId={budgetId}
+						accountId={account.id}
+						currency={currency}
+						onUse={(balance) => {
+							setStatementInput(formatMinorForInput(balance, currency));
+							setCreateAdjustment(false);
+							setError(null);
+						}}
+					/>
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div className="space-y-1.5">
 							<Label htmlFor="reconcile-balance">

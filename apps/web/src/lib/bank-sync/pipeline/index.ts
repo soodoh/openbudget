@@ -1,8 +1,10 @@
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { adoptFileImportedRow } from "./adopt-file-imported-row";
 import { ingestNewRow } from "./ingest-new-row";
+import { keepReconciledRow } from "./keep-reconciled-row";
 import { matchExistingTransaction } from "./match-existing-transaction";
 import { skipAlreadySynced } from "./skip-already-synced";
+import { skipBeforeReconciliationCutoff } from "./skip-before-reconciliation-cutoff";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
 import { skipTombstoned } from "./skip-tombstoned";
 import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
@@ -23,6 +25,7 @@ export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	skipTombstoned,
 
 	skipBeforeSyncStartDate,
+	keepReconciledRow,
 	skipAlreadySynced,
 
 	// slot: cross-source CSV/OFX dedup (#161)
@@ -34,6 +37,7 @@ export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	matchExistingTransaction,
 
 	// slot: 3-day pre-reconciliation cutoff, unmatched rows only (#162)
+	skipBeforeReconciliationCutoff,
 
 	ingestNewRow,
 ];

@@ -1,0 +1,1 @@
+ALTER TABLE `bank_account_link` ADD `sync_warnings` text DEFAULT '[]' NOT NULL;
