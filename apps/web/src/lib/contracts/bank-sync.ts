@@ -9,6 +9,21 @@ import type {
 	SyncMode,
 } from "./common";
 
+/** Sync frequencies the Owner can choose, in minutes between syncs. */
+export const SYNC_INTERVAL_OPTIONS = [180, 360, 720, 1440] as const;
+export type SyncIntervalMinutes = (typeof SYNC_INTERVAL_OPTIONS)[number];
+export const SYNC_INTERVAL_LABELS: Record<SyncIntervalMinutes, string> = {
+	180: "Every 3 hours",
+	360: "Every 6 hours",
+	720: "Every 12 hours",
+	1440: "Once a day",
+};
+export const DEFAULT_SYNC_INTERVAL_MINUTES: SyncIntervalMinutes = 360;
+/** Each connection's fixed random offset is below this many minutes. */
+export const SYNC_JITTER_MAX_MINUTES = 30;
+/** Minimum time between two Sync Now requests for one Bank Connection. */
+export const SYNC_NOW_COOLDOWN_SECONDS = 5 * 60;
+
 /** Why Bank Sync is off: the encryption key is unset or unusable. */
 export type BankSyncDisabledReason = "missing_key" | "invalid_key";
 
@@ -54,6 +69,14 @@ export interface BankConnectionDto {
 	lastError: string | null;
 	externalAccounts: BankExternalAccount[];
 	providerErrors: ProviderErrorMessage[];
+	/** Minutes between scheduled syncs. */
+	syncIntervalMinutes: number;
+	/** ISO start of the latest successful sync of every linked account. */
+	lastSyncedAt: string | null;
+	/** ISO time of the next scheduled sync; null when one is due now. */
+	nextSyncAt: string | null;
+	/** A sync of this connection is running now. */
+	syncing: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -72,6 +95,32 @@ export interface BankAccountLinkDto {
 	lastSyncedBalance: Minor | null;
 	/** ISO timestamp of the latest sync that reported the balance. */
 	lastSyncedBalanceAt: string | null;
+	/** Provider changes sync refused to apply, shown on the health card. */
+	warnings: SyncWarning[];
+}
+
+/**
+ * A provider update or removal that targeted a reconciled row. Sync leaves
+ * the row as it is and records this on the account's link instead. One
+ * warning per row and kind; a repeat replaces the earlier one.
+ */
+export type SyncWarning =
+	| (ReconciledRowWarning & {
+			kind: "reconciled_changed";
+			/** What the provider reports now. */
+			providerDate: Day;
+			providerAmount: Minor;
+	  })
+	| (ReconciledRowWarning & { kind: "reconciled_removed" });
+
+interface ReconciledRowWarning {
+	transactionId: string;
+	externalTransactionId: string;
+	/** The row as the ledger keeps it. */
+	date: Day;
+	amount: Minor;
+	/** ISO timestamp of the sync that recorded it. */
+	at: string;
 }
 
 export interface BankSyncOverview {
@@ -113,9 +162,23 @@ export interface LinkBankAccountsResult {
 	sync: BankSyncRunDto;
 }
 
+/**
+ * Sync Now answers at once; the sync runs in the background. `started` is
+ * false when a sync of the connection was already running.
+ */
 export interface SyncNowResult {
 	connection: BankConnectionDto;
-	sync: BankSyncRunDto;
+	started: boolean;
+}
+
+/** Body of a `429` Sync Now answer, beside its `Retry-After` header. */
+export interface SyncNowCooldown {
+	error: string;
+	retryAfterSeconds: number;
+}
+
+export interface UpdateBankConnectionScheduleInput {
+	syncIntervalMinutes: SyncIntervalMinutes;
 }
 
 export interface ConnectBankInput {
@@ -159,6 +222,20 @@ export interface TransactionMatchSnapshot {
 		payeeName: string | null;
 		memo: string | null;
 	};
+}
+
+/**
+ * Stored on each side of an auto-paired transfer
+ * (`transaction.transferPairSnapshot`) so Unlink can restore what pairing
+ * cleared. Server-only: never sent to clients.
+ */
+export interface TransferPairSnapshot {
+	categoryId: string | null;
+}
+
+export interface UnlinkTransferResult {
+	/** The row Unlink was asked for, then its former counterpart. */
+	transactionIds: [string, string];
 }
 
 export interface UnmatchTransactionResult {

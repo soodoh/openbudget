@@ -8,10 +8,14 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import type {
-	BankExternalAccount,
-	ProviderErrorMessage,
-	TransactionMatchSnapshot,
+import {
+	type BankExternalAccount,
+	DEFAULT_SYNC_INTERVAL_MINUTES,
+	type ProviderErrorMessage,
+	SYNC_JITTER_MAX_MINUTES,
+	type SyncWarning,
+	type TransactionMatchSnapshot,
+	type TransferPairSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
@@ -661,6 +665,16 @@ export const transaction = sqliteTable(
 		matchedPreviousSnapshot: text("matched_previous_snapshot", {
 			mode: "json",
 		}).$type<TransactionMatchSnapshot>(),
+		/** What Unlink restores; set while `matchState` is `transfer_auto_paired`. */
+		transferPairSnapshot: text("transfer_pair_snapshot", {
+			mode: "json",
+		}).$type<TransferPairSnapshot>(),
+		/** Set by Unlink: transfer auto-pairing never pairs this row again. */
+		transferPairUnlinked: integer("transfer_pair_unlinked", {
+			mode: "boolean",
+		})
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1056,6 +1070,28 @@ export const bankConnection = sqliteTable(
 			.$type<ProviderErrorMessage[]>()
 			.notNull()
 			.default([]),
+		/** Minutes between scheduled syncs (Owner-configurable). */
+		syncIntervalMinutes: integer("sync_interval_minutes")
+			.notNull()
+			.default(DEFAULT_SYNC_INTERVAL_MINUTES),
+		/**
+		 * A random offset fixed per connection, added to every scheduled sync so
+		 * connections created together do not all poll at the same moment.
+		 */
+		jitterOffsetMinutes: integer("jitter_offset_minutes")
+			.notNull()
+			.default(0)
+			.$defaultFn(() => Math.floor(Math.random() * SYNC_JITTER_MAX_MINUTES)),
+		/** When the scheduler next syncs it; null means as soon as it can. */
+		nextSyncAt: integer("next_sync_at", { mode: "timestamp_ms" }),
+		/** Lease held by the run syncing it now; expired leases are free. */
+		lockedUntil: integer("locked_until", { mode: "timestamp_ms" }),
+		/** Start of the latest successful sync of every linked account. */
+		lastSyncedAt: integer("last_synced_at", { mode: "timestamp_ms" }),
+		/** Start of the latest Sync Now, for its cooldown. */
+		lastManualSyncAt: integer("last_manual_sync_at", { mode: "timestamp_ms" }),
+		/** Failed syncs since the last success; drives the retry backoff. */
+		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1092,6 +1128,11 @@ export const bankAccountLink = sqliteTable(
 		lastSyncedBalanceAt: integer("last_synced_balance_at", {
 			mode: "timestamp_ms",
 		}),
+		/** Provider changes sync refused to apply to reconciled rows. */
+		syncWarnings: text("sync_warnings", { mode: "json" })
+			.$type<SyncWarning[]>()
+			.notNull()
+			.default([]),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1105,6 +1146,32 @@ export const bankAccountLink = sqliteTable(
 		uniqueIndex("bank_account_link_external_account_unique").on(
 			table.bankConnectionId,
 			table.externalAccountId,
+		),
+	],
+);
+
+/**
+ * A synced row the user deleted. Bank Sync never imports that provider id
+ * into the account again, however often overlapping windows report it.
+ */
+export const syncedTransactionTombstone = sqliteTable(
+	"synced_transaction_tombstone",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("synced_transaction_tombstone_unique").on(
+			table.accountId,
+			table.provider,
+			table.externalTransactionId,
 		),
 	],
 );

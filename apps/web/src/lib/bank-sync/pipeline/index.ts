@@ -1,10 +1,14 @@
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
+import { adoptFileImportedRow } from "./adopt-file-imported-row";
 import { ingestNewRow } from "./ingest-new-row";
+import { keepReconciledRow } from "./keep-reconciled-row";
 import { matchExistingTransaction } from "./match-existing-transaction";
 import { recordPendingRows } from "./record-pending-rows";
 import { resolvePendingTransaction } from "./resolve-pending-transaction";
 import { skipAlreadySynced } from "./skip-already-synced";
+import { skipBeforeReconciliationCutoff } from "./skip-before-reconciliation-cutoff";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
+import { skipTombstoned } from "./skip-tombstoned";
 import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
 
 export type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
@@ -20,11 +24,14 @@ export type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
  */
 export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	// slot: skip tombstoned externalTransactionId (#161)
+	skipTombstoned,
 
 	skipBeforeSyncStartDate,
+	keepReconciledRow,
 	skipAlreadySynced,
 
 	// slot: cross-source CSV/OFX dedup (#161)
+	adoptFileImportedRow,
 
 	// slot: resolve the matching Pending Transaction (#159)
 	resolvePendingTransaction,
@@ -33,6 +40,7 @@ export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	matchExistingTransaction,
 
 	// slot: 3-day pre-reconciliation cutoff, unmatched rows only (#162)
+	skipBeforeReconciliationCutoff,
 
 	ingestNewRow,
 ];
@@ -54,11 +62,12 @@ export function runPostedRowStages(
 
 /**
  * Applies one linked account's provider rows in date order and returns how
- * many rows ended in each outcome.
+ * many rows ended in each outcome. `onSettled` sees each posted row's result.
  */
 export function applyLinkedRows(
 	ctx: PostedRowContext,
 	rows: readonly ProviderTransaction[],
+	onSettled?: (result: Settled) => void,
 ): Record<string, number> {
 	const counts: Record<string, number> = {};
 	const ordered = [...rows].sort(
@@ -77,7 +86,9 @@ export function applyLinkedRows(
 	);
 	for (const row of ordered) {
 		if (row.pending) continue;
-		const { outcome } = runPostedRowStages(ctx, row);
+		const settled = runPostedRowStages(ctx, row);
+		onSettled?.(settled);
+		const { outcome } = settled;
 		counts[outcome] = (counts[outcome] ?? 0) + 1;
 	}
 	return counts;

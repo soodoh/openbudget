@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e48c69f2-b589-4738-8428-b78078b74655",
+  "id": "118aee64-6ab8-4f63-aa4c-1e4f348fe8a6",
   "prevId": "2fa9a70b-71db-48ec-a6a7-be905d974755",
   "tables": {
     "account": {
@@ -2171,145 +2171,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "pending_transaction": {
-      "name": "pending_transaction",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bank_connection_id": {
-          "name": "bank_connection_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "external_transaction_id": {
-          "name": "external_transaction_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "date": {
-          "name": "date",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "amount": {
-          "name": "amount",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "original_statement": {
-          "name": "original_statement",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "payee_name": {
-          "name": "payee_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "first_seen_at": {
-          "name": "first_seen_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "pending_transaction_account_external_id_unique": {
-          "name": "pending_transaction_account_external_id_unique",
-          "columns": [
-            "account_id",
-            "external_transaction_id"
-          ],
-          "isUnique": true
-        },
-        "pending_transaction_bank_connection_id_idx": {
-          "name": "pending_transaction_bank_connection_id_idx",
-          "columns": [
-            "bank_connection_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "pending_transaction_account_id_financial_account_id_fk": {
-          "name": "pending_transaction_account_id_financial_account_id_fk",
-          "tableFrom": "pending_transaction",
-          "tableTo": "financial_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "pending_transaction_bank_connection_id_bank_connection_id_fk": {
-          "name": "pending_transaction_bank_connection_id_bank_connection_id_fk",
-          "tableFrom": "pending_transaction",
-          "tableTo": "bank_connection",
-          "columnsFrom": [
-            "bank_connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "scheduled_transaction": {
       "name": "scheduled_transaction",
       "columns": {
@@ -2916,6 +2777,76 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "synced_transaction_tombstone": {
+      "name": "synced_transaction_tombstone",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "external_transaction_id": {
+          "name": "external_transaction_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "synced_transaction_tombstone_unique": {
+          "name": "synced_transaction_tombstone_unique",
+          "columns": [
+            "account_id",
+            "provider",
+            "external_transaction_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "synced_transaction_tombstone_account_id_financial_account_id_fk": {
+          "name": "synced_transaction_tombstone_account_id_financial_account_id_fk",
+          "tableFrom": "synced_transaction_tombstone",
+          "tableTo": "financial_account",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "tag": {
       "name": "tag",
       "columns": {
@@ -3388,13 +3319,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'none'"
-        },
-        "matched_from_pending_id": {
-          "name": "matched_from_pending_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "matched_previous_snapshot": {
           "name": "matched_previous_snapshot",

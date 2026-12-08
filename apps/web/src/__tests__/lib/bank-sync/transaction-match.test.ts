@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { unmatchTransaction } from "@/lib/bank-sync/transaction-match";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
@@ -89,7 +90,11 @@ describe("Transaction Match", () => {
 		ledger
 			.list("budget", { accountId })
 			.transactions.filter((row) => row.entryKind === "normal");
-	const sync = () => links.syncNow("budget", "connection", "editor");
+	const sync = () =>
+		syncConnection(db, "connection", {
+			now: NOW,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
 	const category = (name: string) => {
 		const group = categories.createGroup("budget", { name: `${name} group` });
 		return categories.createCategory("budget", group.id, { name });

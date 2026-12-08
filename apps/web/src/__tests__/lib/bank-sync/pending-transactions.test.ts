@@ -6,6 +6,7 @@ import {
 	enterPendingTransaction,
 	listPendingTransactions,
 } from "@/lib/bank-sync/pending-transactions";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
@@ -89,7 +90,11 @@ describe("Pending Transactions", () => {
 		});
 	});
 
-	const sync = () => links.syncNow("budget", "connection", "editor");
+	const sync = () =>
+		syncConnection(db, "connection", {
+			now,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
 	const at = (iso: string) => {
 		now = new Date(iso);
 	};

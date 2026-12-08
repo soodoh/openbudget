@@ -18,15 +18,18 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
+import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	type BankSyncProvider,
 	BankSyncProviderError,
 	type FetchResult,
 } from "@/lib/bank-sync/types";
-import type {
-	BankConnectionDto,
-	ConnectBankInput,
-	ReconnectBankInput,
+import {
+	type BankConnectionDto,
+	type ConnectBankInput,
+	type ReconnectBankInput,
+	SYNC_INTERVAL_OPTIONS,
+	type UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
 import {
 	BANK_SYNC_PROVIDERS,
@@ -38,6 +41,7 @@ import { generateId } from "@/lib/id";
 import {
 	type DbExecutor,
 	type LedgerDb,
+	ledgerInput,
 	requireBudget,
 	ServiceError,
 } from "@/lib/services/payee-service";
@@ -52,6 +56,13 @@ export const connectBankInput: z.ZodType<ConnectBankInput> = z.object({
 export const reconnectBankInput: z.ZodType<ReconnectBankInput> = z.object({
 	setupToken,
 });
+export const updateScheduleInput: z.ZodType<UpdateBankConnectionScheduleInput> =
+	z.object({
+		syncIntervalMinutes: z.union(
+			SYNC_INTERVAL_OPTIONS.map((minutes) => z.literal(minutes)),
+			{ error: "Choose one of the offered sync frequencies" },
+		),
+	});
 
 export interface BankConnectionServiceDeps {
 	vault?: () => Vault;
@@ -59,7 +70,10 @@ export interface BankConnectionServiceDeps {
 }
 
 /** The only mapper from a stored Bank Connection to the client shape. */
-export function toBankConnectionDto(row: BankConnectionRow): BankConnectionDto {
+export function toBankConnectionDto(
+	row: BankConnectionRow,
+	now: Date = new Date(),
+): BankConnectionDto {
 	return {
 		id: row.id,
 		provider: row.provider,
@@ -68,6 +82,10 @@ export function toBankConnectionDto(row: BankConnectionRow): BankConnectionDto {
 		lastError: row.lastError,
 		externalAccounts: row.externalAccounts,
 		providerErrors: row.providerErrors,
+		syncIntervalMinutes: row.syncIntervalMinutes,
+		lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
+		nextSyncAt: row.nextSyncAt?.toISOString() ?? null,
+		syncing: row.lockedUntil !== null && row.lockedUntil > now,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};
@@ -83,7 +101,7 @@ export function listBankConnections(
 		.where(eq(bankConnection.budgetId, budgetId))
 		.orderBy(asc(bankConnection.createdAt), asc(bankConnection.id))
 		.all()
-		.map(toBankConnectionDto);
+		.map((row) => toBankConnectionDto(row));
 }
 
 export function requireBankConnection(
@@ -279,6 +297,35 @@ export class BankConnectionService {
 			existing.syncState ?? null,
 		);
 		return this.save(budgetId, connectionId, connectionHealth(outcome));
+	}
+
+	/**
+	 * Owner only. Changes how often the connection syncs and moves its next
+	 * scheduled sync to the last sync plus the new interval (a connection
+	 * retrying after failures keeps its retry time).
+	 */
+	updateSchedule(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+		draft: UpdateBankConnectionScheduleInput,
+	): BankConnectionDto {
+		requireBankSyncOwner(actorRole);
+		const { syncIntervalMinutes } = ledgerInput(updateScheduleInput, draft);
+		const existing = requireBankConnection(this.db, budgetId, connectionId);
+		const reschedule =
+			existing.lastSyncedAt && existing.consecutiveFailures === 0;
+		return this.save(budgetId, connectionId, {
+			syncIntervalMinutes,
+			...(reschedule && existing.lastSyncedAt
+				? {
+						nextSyncAt: nextScheduledSyncAt(existing.lastSyncedAt, {
+							syncIntervalMinutes,
+							jitterOffsetMinutes: existing.jitterOffsetMinutes,
+						}),
+					}
+				: {}),
+		});
 	}
 
 	/** Removes the connection; ledger transactions are never touched. */

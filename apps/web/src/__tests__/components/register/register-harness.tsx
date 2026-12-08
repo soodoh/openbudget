@@ -65,6 +65,8 @@ export interface RegisterApiOptions {
 	) => TransactionDto;
 	/** The rows that replace a matched row after Unmatch. */
 	unmatch?: (current: TransactionDto) => TransactionDto[];
+	/** The rows (by id) that replace an auto-paired transfer after Unlink. */
+	unlink?: (current: TransactionDto) => TransactionDto[];
 	/** Pending Transactions the Pending section lists. */
 	pending?: PendingTransactionDto[];
 	/** The ledger row Enter Now creates; the pending row then leaves the list. */
@@ -106,6 +108,7 @@ export function stubRegisterApi(
 		preview = { total: 0, rows: [] },
 		saveTransaction,
 		unmatch,
+		unlink,
 		pending = [],
 		enterNow,
 	}: RegisterApiOptions = {},
@@ -201,6 +204,14 @@ export function stubRegisterApi(
 					restoredId: restored.id,
 					importedId: imported.id,
 				});
+			}
+			const unlinked = transactions.find(
+				(tx) => url === `${api}/bank-sync/transactions/${tx.id}/unlink`,
+			);
+			if (method === "POST" && unlinked && unlink) {
+				const replaced = new Map(unlink(unlinked).map((tx) => [tx.id, tx]));
+				transactions = transactions.map((tx) => replaced.get(tx.id) ?? tx);
+				return Response.json({ transactionIds: [...replaced.keys()] });
 			}
 			const entered = pendingRows.find(
 				(row) => url === `${api}/bank-sync/pending/${row.id}/enter`,

@@ -92,6 +92,9 @@ describe("Fresh Start and Bank Connections", () => {
 
 	const rowsIn = (budgetId: string, accountId: string) =>
 		ledger.list(budgetId, { accountId }).transactions;
+	/** Sync Now through the connection's (current) Budget, until it ends. */
+	const syncNow = async (budgetId: string) =>
+		(await links.syncNow(budgetId, "connection", "owner")).completion;
 
 	async function linkChecking() {
 		const { links: created } = await links.link(
@@ -150,7 +153,7 @@ describe("Fresh Start and Bank Connections", () => {
 			amount: -3_000,
 			originalStatement: "COFFEE",
 		});
-		await links.syncNow(fresh.id, "connection", "owner");
+		await syncNow(fresh.id);
 
 		const freshRows = rowsIn(fresh.id, moved.accountId);
 		expect(freshRows.map((row) => [row.entryKind, row.amount])).toEqual(
@@ -188,9 +191,9 @@ describe("Fresh Start and Bank Connections", () => {
 			date: "2025-12-02",
 			amount: -3_000,
 		});
-		const { sync } = await links.syncNow(fresh.id, "connection", "owner");
+		const run = await syncNow(fresh.id);
 
-		expect(sync.ok).toBe(true);
+		expect(run?.status).toBe("synced");
 		expect(bank.credentialsSeen.at(-1)).toBe(ACCESS_URL);
 		expect(bank.requests[stateBeforeMove].syncState).toEqual({
 			fetched: stateBeforeMove,
@@ -207,8 +210,9 @@ describe("Fresh Start and Bank Connections", () => {
 			97_000,
 		);
 
-		// A repeat sync stays idempotent.
-		await links.syncNow(fresh.id, "connection", "owner");
+		// A repeat sync, after the Sync Now cooldown, stays idempotent.
+		now = new Date("2025-12-03T12:10:00Z");
+		await syncNow(fresh.id);
 		expect(rowsIn(fresh.id, moved.accountId)).toHaveLength(2);
 	});
 
@@ -266,7 +270,7 @@ describe("Fresh Start and Bank Connections", () => {
 			date: "2025-12-02",
 			amount: -3_000,
 		});
-		await links.syncNow(sourceId, "connection", "owner");
+		await syncNow(sourceId);
 
 		expect(accounts.getById(sourceId, sourceChecking).clearedBalance).toBe(
 			97_000,

@@ -1,4 +1,4 @@
-import { Link2, RefreshCcw } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type {
@@ -6,7 +6,6 @@ import type {
 	BankConnectionDto,
 	BankExternalAccount,
 } from "@/lib/contracts/bank-sync";
-import { useSyncBankConnection } from "@/lib/hooks/use-bank-sync";
 import { LinkBankAccountsDialog } from "./link-bank-accounts-dialog";
 
 const dayFormatter = new Intl.DateTimeFormat("en-US", {
@@ -70,50 +69,6 @@ export function LinkAccountsButton({
 				open={open}
 				onOpenChange={setOpen}
 			/>
-		</>
-	);
-}
-
-/** Owner or Editor: runs the connection's sync now and reports the result. */
-export function SyncNowButton({
-	budgetId,
-	connectionId,
-}: {
-	budgetId: string;
-	connectionId: string;
-}) {
-	const sync = useSyncBankConnection(budgetId);
-	const run = sync.data?.sync;
-	const message = sync.error
-		? sync.error.message
-		: run && !run.ok
-			? run.error
-			: run
-				? `Imported ${run.importedCount} new ${run.importedCount === 1 ? "transaction" : "transactions"}.`
-				: null;
-	return (
-		<>
-			<Button
-				type="button"
-				variant="outline"
-				disabled={sync.isPending}
-				onClick={() => sync.mutate(connectionId)}
-			>
-				<RefreshCcw aria-hidden="true" />
-				{sync.isPending ? "Syncing…" : "Sync Now"}
-			</Button>
-			{message && (
-				<p
-					role="status"
-					className={
-						sync.error || (run && !run.ok)
-							? "basis-full text-sm text-destructive"
-							: "basis-full text-sm text-muted-foreground"
-					}
-				>
-					{message}
-				</p>
-			)}
 		</>
 	);
 }

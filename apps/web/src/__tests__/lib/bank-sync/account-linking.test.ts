@@ -119,7 +119,7 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 			lastSyncedBalanceAt: NOW.toISOString(),
 		});
 
-		await service.syncNow("budget", "connection", "editor");
+		await (await service.syncNow("budget", "connection", "editor")).completion;
 
 		expect(accounts.getById("budget", accountId).clearedBalance).toBe(100_000);
 		expect(rowsIn(accountId)).toHaveLength(3);
@@ -336,17 +336,22 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 				date: "2025-12-01",
 			}),
 		);
+		let clock = new Date("2025-12-03T12:00:00Z");
 		const later = new BankAccountLinkService(db, {
 			vault: () => vault,
 			resolveProvider: () => bank.provider,
-			now: () => new Date("2025-12-03T12:00:00Z"),
+			now: () => clock,
 		});
-		const first = await later.syncNow("budget", "connection", "owner");
-		const second = await later.syncNow("budget", "connection", "owner");
+		const first = await (await later.syncNow("budget", "connection", "owner"))
+			.completion;
+		// After the Sync Now cooldown.
+		clock = new Date("2025-12-03T12:10:00Z");
+		const second = await (await later.syncNow("budget", "connection", "owner"))
+			.completion;
 
 		expect(syncedIds()).toEqual(["TRN-1", "TRN-2"]);
-		expect(first.sync).toMatchObject({ ok: true, importedCount: 1 });
-		expect(second.sync).toMatchObject({ ok: true, importedCount: 0 });
+		expect(first).toMatchObject({ result: { ok: true, importedCount: 1 } });
+		expect(second).toMatchObject({ result: { ok: true, importedCount: 0 } });
 		// The overlap re-reads days before the last sync.
 		expect(bank.requests.at(-1)?.window?.start).toBe("2025-11-19");
 	});
@@ -413,7 +418,7 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 		await linkNewChecking();
 		await expect(
 			service.syncNow("budget", "connection", "editor"),
-		).resolves.toMatchObject({ sync: { ok: true } });
+		).resolves.toMatchObject({ result: { started: true } });
 	});
 
 	it("records a provider failure on the connection and imports nothing", async () => {
@@ -424,17 +429,30 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 			"SimpleFIN rejected the saved credentials. Reconnect SimpleFIN with a new Setup Token.",
 		);
 
-		const result = await service.syncNow("budget", "connection", "owner");
+		const { completion } = await service.syncNow(
+			"budget",
+			"connection",
+			"owner",
+		);
+		const run = await completion;
 
-		expect(result.sync).toEqual({
-			ok: false,
-			error:
-				"SimpleFIN rejected the saved credentials. Reconnect SimpleFIN with a new Setup Token.",
-			importedCount: 0,
+		expect(run).toMatchObject({
+			status: "failed",
+			result: {
+				ok: false,
+				error:
+					"SimpleFIN rejected the saved credentials. Reconnect SimpleFIN with a new Setup Token.",
+				importedCount: 0,
+			},
 		});
-		expect(result.connection.status).toBe("reconnect_required");
+		const connection = listBankConnections(db, "budget")[0];
+		expect(connection).toMatchObject({
+			status: "reconnect_required",
+			lastError:
+				"SimpleFIN rejected the saved credentials. Reconnect SimpleFIN with a new Setup Token.",
+		});
 		expect(rowsIn(accountId)).toEqual(before);
-		expect(JSON.stringify(result)).not.toContain("u:p@");
+		expect(JSON.stringify(connection)).not.toContain("u:p@");
 	});
 
 	it("rejects moving a synced row into an account that already holds the same external transaction", async () => {
