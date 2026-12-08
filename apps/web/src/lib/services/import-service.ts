@@ -1132,6 +1132,7 @@ export class ImportService {
 					tx,
 					{ id: input.accountId, budgetId },
 					newRows,
+					{ cleared: false },
 				).length;
 
 				return {

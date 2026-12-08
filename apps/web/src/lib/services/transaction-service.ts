@@ -535,23 +535,32 @@ function requireUniqueMoveImports(
 	rows: Entry[],
 	destinationAccountId: string,
 ) {
-	const references = rows.flatMap((row) => row.importId ?? []);
-	if (!references.length) return;
 	const conflict =
 		"Moving these transactions would duplicate an import reference in the destination account";
-	if (new Set(references).size !== references.length)
-		throw new ServiceError(409, conflict);
-	const existing = db
-		.select({ id: transaction.id })
-		.from(transaction)
-		.where(
-			and(
-				eq(transaction.accountId, destinationAccountId),
-				inArray(transaction.importId, references),
-			),
-		)
-		.get();
-	if (existing) throw new ServiceError(409, conflict);
+	// File-import ids and Bank Sync ids are each unique per account.
+	const keys = [
+		[transaction.importId, rows.flatMap((row) => row.importId ?? [])],
+		[
+			transaction.externalTransactionId,
+			rows.flatMap((row) => row.externalTransactionId ?? []),
+		],
+	] as const;
+	for (const [column, references] of keys) {
+		if (!references.length) continue;
+		if (new Set(references).size !== references.length)
+			throw new ServiceError(409, conflict);
+		const existing = db
+			.select({ id: transaction.id })
+			.from(transaction)
+			.where(
+				and(
+					eq(transaction.accountId, destinationAccountId),
+					inArray(column, references),
+				),
+			)
+			.get();
+		if (existing) throw new ServiceError(409, conflict);
+	}
 }
 
 function moveEntries(

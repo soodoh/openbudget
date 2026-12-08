@@ -232,6 +232,10 @@ export interface TransactionDto {
 	};
 	scheduledTransactionId: string | null;
 	importId: string | null;
+	/** The Bank Connection that imported the row, while it still exists. */
+	bankConnectionId?: string | null;
+	/** The provider's id for a synced row. */
+	externalTransactionId?: string | null;
 	entryKind: EntryKind;
 	tags: TagReference[];
 	splits: TransactionSplitDto[];

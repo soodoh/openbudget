@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { CategoryService } from "@/lib/services/category-service";
 import {
+	type IngestionOptions,
 	ingestPostedRows,
 	type PostedRow,
 } from "@/lib/services/posted-row-ingestion";
@@ -59,11 +60,41 @@ describe("ingestPostedRows", () => {
 		};
 	}
 
-	function ingest(rows: PostedRow[]) {
-		return db.transaction((tx) => ingestPostedRows(tx, checking, rows), {
-			behavior: "immediate",
-		});
+	function ingest(
+		rows: PostedRow[],
+		options: IngestionOptions = { cleared: false },
+	) {
+		return db.transaction(
+			(tx) => ingestPostedRows(tx, checking, rows, options),
+			{ behavior: "immediate" },
+		);
 	}
+
+	it("lands Bank Sync rows cleared with their external id and Bank Connection, not as a file import", () => {
+		db.insert(schema.bankConnection)
+			.values({
+				id: "connection",
+				budgetId: "budget",
+				provider: "simplefin",
+				displayName: "SimpleFIN",
+				encryptedCredentials: "{}",
+			})
+			.run();
+
+		const [id] = ingest(
+			[row({ originalStatement: "COFFEE", externalId: "TRN-1" })],
+			{ cleared: true, bankConnectionId: "connection" },
+		);
+
+		expect(ledger.getById("budget", id)).toMatchObject({
+			cleared: true,
+			reviewStatus: "needs_review",
+			originalStatement: "COFFEE",
+			importId: null,
+			externalTransactionId: "TRN-1",
+			bankConnectionId: "connection",
+		});
+	});
 
 	const rowsIn = (accountId: string) =>
 		ledger.list("budget", { accountId }).transactions;

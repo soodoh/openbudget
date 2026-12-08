@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+	type AnySQLiteColumn,
 	index,
 	integer,
 	primaryKey,
@@ -30,6 +31,7 @@ import {
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
+	SYNC_MODES,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
@@ -631,6 +633,13 @@ export const transaction = sqliteTable(
 		}),
 		reviewNote: text("review_note"),
 		importId: text("import_id"),
+		/** The Bank Connection that imported this row; kept when it is removed. */
+		bankConnectionId: text("bank_connection_id").references(
+			(): AnySQLiteColumn => bankConnection.id,
+			{ onDelete: "set null" },
+		),
+		/** The provider's id for a synced row; unique per account. */
+		externalTransactionId: text("external_transaction_id"),
 		entryKind: text("entry_kind", { enum: ENTRY_KINDS })
 			.notNull()
 			.default("normal"),
@@ -659,6 +668,11 @@ export const transaction = sqliteTable(
 			table.accountId,
 			table.importId,
 		),
+		uniqueIndex("transaction_account_external_id_unique").on(
+			table.accountId,
+			table.externalTransactionId,
+		),
+		index("transaction_bank_connection_id_idx").on(table.bankConnectionId),
 	],
 );
 
@@ -1036,4 +1050,46 @@ export const bankConnection = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("bank_connection_budget_id_idx").on(table.budgetId)],
+);
+
+/**
+ * Maps one external account of a Bank Connection to one OpenBudget account.
+ * An account has at most one link and an external account maps to at most
+ * one account. Rows dated before `syncStartDate` are never imported.
+ */
+export const bankAccountLink = sqliteTable(
+	"bank_account_link",
+	{
+		id: text("id").primaryKey(),
+		bankConnectionId: text("bank_connection_id")
+			.notNull()
+			.references(() => bankConnection.id, { onDelete: "cascade" }),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		externalAccountId: text("external_account_id").notNull(),
+		syncMode: text("sync_mode", { enum: SYNC_MODES })
+			.notNull()
+			.default("transactions_and_balance"),
+		syncStartDate: text("sync_start_date").notNull(),
+		/** The bank's reported balance on the latest sync, in minor units. */
+		lastSyncedBalance: integer("last_synced_balance"),
+		lastSyncedBalanceAt: integer("last_synced_balance_at", {
+			mode: "timestamp_ms",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("bank_account_link_account_id_unique").on(table.accountId),
+		uniqueIndex("bank_account_link_external_account_unique").on(
+			table.bankConnectionId,
+			table.externalAccountId,
+		),
+	],
 );

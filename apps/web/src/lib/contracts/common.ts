@@ -523,6 +523,47 @@ export function isValidDay(value: unknown): value is Day {
 	);
 }
 
+const MS_PER_DAY = 86_400_000;
+
+function dayToUtcMs(day: Day): number {
+	return Date.parse(`${day}T00:00:00Z`);
+}
+
+/** The day `days` after `day` (negative goes back), in UTC calendar days. */
+export function addDays(day: Day, days: number): Day {
+	return new Date(dayToUtcMs(day) + days * MS_PER_DAY)
+		.toISOString()
+		.slice(0, 10);
+}
+
+/** Absolute number of calendar days between two days. */
+export function dayDistance(a: Day, b: Day): number {
+	return Math.abs(Math.round((dayToUtcMs(a) - dayToUtcMs(b)) / MS_PER_DAY));
+}
+
+/**
+ * Splits the inclusive range `start`..`end` into contiguous inclusive windows
+ * of at most `maxDays` days, with no gaps or overlaps. Empty when start > end.
+ */
+export function chunkDayRange(
+	start: Day,
+	end: Day,
+	maxDays: number,
+): { start: Day; end: Day }[] {
+	if (!Number.isInteger(maxDays) || maxDays < 1) {
+		throw new RangeError("maxDays must be a positive integer");
+	}
+	const windows: { start: Day; end: Day }[] = [];
+	let cursor = start;
+	while (cursor <= end) {
+		const windowEnd = addDays(cursor, maxDays - 1);
+		const clipped = windowEnd < end ? windowEnd : end;
+		windows.push({ start: cursor, end: clipped });
+		cursor = addDays(clipped, 1);
+	}
+	return windows;
+}
+
 export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
@@ -908,4 +949,11 @@ export const BANK_CONNECTION_STATUS_LABELS: Record<
 	reconnect_required: "Reconnect required",
 	error: "Error",
 	paused: "Paused",
+};
+
+export const SYNC_MODES = ["transactions_and_balance", "balance_only"] as const;
+export type SyncMode = (typeof SYNC_MODES)[number];
+export const SYNC_MODE_LABELS: Record<SyncMode, string> = {
+	transactions_and_balance: "Transactions + Balance",
+	balance_only: "Balance Only",
 };
