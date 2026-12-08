@@ -2,7 +2,9 @@
 set -euo pipefail
 
 BASE="${1:-main}"
+HEAD_REF="${2:-HEAD}"
 git rev-parse --verify "$BASE" >/dev/null
+git rev-parse --verify "$HEAD_REF" >/dev/null
 
 OUT_DIR="$(mktemp -d /tmp/code-review.XXXXXX)"
 
@@ -12,16 +14,16 @@ EXCLUDES=(
 	':(exclude)**/src/routeTree.gen.ts'
 )
 
-git diff --stat "${BASE}...HEAD" > "${OUT_DIR}/stat.txt"
+git diff --stat "${BASE}...${HEAD_REF}" > "${OUT_DIR}/stat.txt"
 
-git diff "${BASE}...HEAD" -- . \
+git diff "${BASE}...${HEAD_REF}" -- . \
 	"${EXCLUDES[@]}" \
 	':(exclude)**/__tests__/**' \
 	':(exclude)**/*.test.ts' \
 	':(exclude)**/*.test.tsx' \
 	> "${OUT_DIR}/prod.diff"
 
-git diff "${BASE}...HEAD" -- \
+git diff "${BASE}...${HEAD_REF}" -- \
 	'**/__tests__/**' \
 	'**/*.test.ts' \
 	'**/*.test.tsx' \

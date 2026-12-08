@@ -9,8 +9,10 @@ Repo conventions layered on `/implement-spec` and on any skill run by a backgrou
   - `2`: the integration branch moved since the ticket last merged it, so a real merge is needed.
   - `3`: the ticket was built on the wrong base. Send it back to its implementer to reset onto the integration branch and redo the work.
   - `4`: the ticket worktree has uncommitted changes. Send it back to its implementer to commit them.
+- **Spec divergences:** settle a divergence an implementer reports before starting any ticket that depends on it.
 
 ## Implementer subagent
 
 - **Worktree base:** an `isolation: worktree` checkout starts from the main checkout's HEAD, usually `main`. Make the first command `git reset --hard <integration-branch>`, before reading or editing anything.
+- **Spec wins:** where the ticket narrows or contradicts its parent spec, implement the spec and list the divergence in your report.
 - **Test seams without a user:** when a skill (such as `tdd`) asks you to confirm test seams with the user and you are a subagent that cannot ask, take the seams from the ticket's acceptance criteria plus [behavior coverage](../../apps/web/TESTING.md#behavior-coverage). List the seams you chose, one line each, in your report, then proceed.

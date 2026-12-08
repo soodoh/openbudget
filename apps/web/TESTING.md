@@ -80,3 +80,6 @@ Vitest failure screenshots and other generated artifacts are written under
   no longer visible.
 - **Linked Register rows:** When an edit should affect only selected rows, select
   one side of a linked pair and verify the unselected counterpart stays unchanged.
+- **Invariants:** When a requirement says _lossless_, _never alters_, or _without
+  changing prior months_, assert it after every later operation that can touch
+  the target, including layout and scope switches added by sibling tickets.
