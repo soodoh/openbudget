@@ -26,6 +26,8 @@ export function fakeProvider({
 		transactions: [...transactions],
 		/** Set to make every fetch fail with this error. */
 		failWith: null as BankSyncProviderError | null,
+		/** Set to hold every fetch until this promise settles. */
+		holdUntil: null as Promise<void> | null,
 	};
 	const requests: Omit<FetchRequest, "credentials">[] = [];
 	const credentialsSeen: string[] = [];
@@ -38,6 +40,7 @@ export function fakeProvider({
 		async fetch({ credentials, ...request }): Promise<FetchResult> {
 			requests.push(request);
 			credentialsSeen.push(credentials);
+			if (state.holdUntil) await state.holdUntil;
 			if (state.failWith) throw state.failWith;
 			const { window } = request;
 			return {

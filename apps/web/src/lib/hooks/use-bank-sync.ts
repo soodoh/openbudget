@@ -6,6 +6,7 @@ import type {
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
 	SyncNowResult,
+	UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
 import {
 	invalidateBudgetFinancialQueries,
@@ -18,13 +19,44 @@ export const bankSyncUrl = (budgetId: string) =>
 const connectionUrl = (budgetId: string, connectionId: string) =>
 	`${bankSyncUrl(budgetId)}/connections/${encodeURIComponent(connectionId)}`;
 
+/** How often the overview refreshes while a background sync runs. */
+export const SYNC_PROGRESS_POLL_MS = 2_000;
+
+const anySyncing = (overview: BankSyncOverview | undefined) =>
+	overview?.connections.some((connection) => connection.syncing) ?? false;
+
+/**
+ * The overview query. It polls while a background sync runs, and when a sync
+ * ends it refreshes the ledger queries the sync may have changed.
+ */
+function useBankSyncOverviewQuery<T = BankSyncOverview>(
+	budgetId: string,
+	select?: (overview: BankSyncOverview) => T,
+) {
+	const client = useQueryClient();
+	const queryKey = queryKeys.bankSync(budgetId);
+	return useQuery({
+		queryKey,
+		queryFn: async () => {
+			const before = client.getQueryData<BankSyncOverview>(queryKey);
+			const overview = await ledgerRequest<BankSyncOverview>(
+				bankSyncUrl(budgetId),
+			);
+			if (anySyncing(before) && !anySyncing(overview)) {
+				void invalidateBudgetFinancialQueries(client, budgetId);
+			}
+			return overview;
+		},
+		enabled: Boolean(budgetId),
+		refetchInterval: (query) =>
+			anySyncing(query.state.data) ? SYNC_PROGRESS_POLL_MS : false,
+		select,
+	});
+}
+
 /** Bank Sync status and the signed-in member's Bank Sync permissions. */
 export function useBankSyncOverview(budgetId: string) {
-	return useQuery({
-		queryKey: queryKeys.bankSync(budgetId),
-		queryFn: () => ledgerRequest<BankSyncOverview>(bankSyncUrl(budgetId)),
-		enabled: Boolean(budgetId),
-	});
+	return useBankSyncOverviewQuery(budgetId);
 }
 
 /** A Bank Sync mutation that refreshes everything under `queryKeys.bankSync`. */
@@ -79,12 +111,7 @@ export function useRefreshBankConnection(budgetId: string) {
 
 /** Linked accounts of the Budget, read from the Bank Sync overview. */
 export function useBankAccountLinks(budgetId: string) {
-	return useQuery({
-		queryKey: queryKeys.bankSync(budgetId),
-		queryFn: () => ledgerRequest<BankSyncOverview>(bankSyncUrl(budgetId)),
-		enabled: Boolean(budgetId),
-		select: (overview) => overview.links,
-	});
+	return useBankSyncOverviewQuery(budgetId, (overview) => overview.links);
 }
 
 /** A Bank Sync mutation that also writes ledger rows. */
@@ -121,12 +148,38 @@ export function useLinkBankAccounts(budgetId: string) {
 	);
 }
 
+/**
+ * Sync Now for a connection, or for one linked account with `linkId`. The
+ * server answers at once; the overview then polls until the sync ends. A
+ * refusal within the cooldown is a `429` `LedgerRequestError` whose body
+ * carries `retryAfterSeconds`.
+ */
 export function useSyncBankConnection(budgetId: string) {
-	return useBankSyncLedgerMutation(budgetId, (connectionId: string) =>
-		ledgerRequest<SyncNowResult>(
-			`${connectionUrl(budgetId, connectionId)}/sync`,
-			"POST",
-		),
+	return useBankSyncMutation(
+		budgetId,
+		({ connectionId, linkId }: { connectionId: string; linkId?: string }) =>
+			ledgerRequest<SyncNowResult>(
+				linkId
+					? `${connectionUrl(budgetId, connectionId)}/links/${encodeURIComponent(linkId)}/sync`
+					: `${connectionUrl(budgetId, connectionId)}/sync`,
+				"POST",
+			),
+	);
+}
+
+/** Owner only: how often the connection syncs. */
+export function useUpdateBankConnectionSchedule(budgetId: string) {
+	return useBankSyncMutation(
+		budgetId,
+		({
+			connectionId,
+			...input
+		}: UpdateBankConnectionScheduleInput & { connectionId: string }) =>
+			ledgerRequest<BankConnectionDto>(
+				connectionUrl(budgetId, connectionId),
+				"PATCH",
+				input,
+			),
 	);
 }
 

@@ -88,7 +88,7 @@ describe("Bank Connection routes", () => {
 
 	async function handler(
 		path: string,
-		method: "GET" | "POST" | "DELETE",
+		method: "GET" | "POST" | "PATCH" | "DELETE",
 	): Promise<Handler> {
 		const modules: Record<string, () => Promise<{ Route: unknown }>> = {
 			index: () => import("@/routes/api/budgets/$budgetId/bank-sync/index"),
@@ -114,6 +114,10 @@ describe("Bank Connection routes", () => {
 				import(
 					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.sync"
 				),
+			syncLink: () =>
+				import(
+					"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.links.$linkId.sync"
+				),
 		};
 		const { Route } = (await modules[path]()) as {
 			Route: { options: { server: { handlers: Record<string, Handler> } } };
@@ -123,7 +127,7 @@ describe("Bank Connection routes", () => {
 
 	async function call(
 		path: string,
-		method: "GET" | "POST" | "DELETE",
+		method: "GET" | "POST" | "PATCH" | "DELETE",
 		params: Record<string, string> = {},
 		body?: unknown,
 	) {
@@ -268,14 +272,49 @@ describe("Bank Connection routes", () => {
 		role = "editor";
 		const synced = await call("sync", "POST", { connectionId: id });
 		const syncedText = await synced.text();
-		expect(synced.status).toBe(200);
+		expect(synced.status).toBe(202);
 		expect(JSON.parse(syncedText)).toMatchObject({
-			connection: { id, status: "active" },
-			sync: { ok: true, importedCount: 0 },
+			connection: { id, status: "active", syncing: true },
+			started: true,
 		});
 		for (const text of [linkedText, syncedText]) {
 			expect(text).not.toContain("s3cret");
 		}
+	});
+
+	it("answers a second Sync Now within 5 minutes, for the connection or one account, with 429 and Retry-After", async () => {
+		const { id } = await (await connect()).json();
+		const linked = await call(
+			"links",
+			"POST",
+			{ connectionId: id },
+			{
+				links: [
+					{
+						externalAccountId: "A",
+						target: { kind: "new", name: "Checking", type: "checking" },
+						syncStartDate: "2025-11-01",
+					},
+				],
+			},
+		);
+		const [{ id: linkId }] = (await linked.json()).links;
+
+		role = "viewer";
+		expect(
+			(await call("syncLink", "POST", { connectionId: id, linkId })).status,
+		).toBe(403);
+		role = "editor";
+		const first = await call("syncLink", "POST", { connectionId: id, linkId });
+		const again = await call("sync", "POST", { connectionId: id });
+
+		expect(first.status).toBe(202);
+		expect(again.status).toBe(429);
+		expect(again.headers.get("Retry-After")).toBe("300");
+		expect(await again.json()).toEqual({
+			error: "Sync Now is available again in 5 minutes.",
+			retryAfterSeconds: 300,
+		});
 	});
 
 	it("disconnects for the Owner only", async () => {
@@ -290,5 +329,27 @@ describe("Bank Connection routes", () => {
 
 		expect(response.status).toBe(200);
 		expect((await (await call("index", "GET")).json()).connections).toEqual([]);
+	});
+
+	it("changes the sync frequency for the Owner only", async () => {
+		const { id } = await (await connect()).json();
+		const change = (syncIntervalMinutes: number) =>
+			call(
+				"connection",
+				"PATCH",
+				{ connectionId: id },
+				{ syncIntervalMinutes },
+			);
+
+		role = "editor";
+		const editor = await change(720);
+		role = "owner";
+		const invalid = await change(1);
+		const owner = await change(720);
+
+		expect([editor.status, invalid.status, owner.status]).toEqual([
+			403, 400, 200,
+		]);
+		expect(await owner.json()).toMatchObject({ id, syncIntervalMinutes: 720 });
 	});
 });

@@ -8,6 +8,21 @@ import type {
 	SyncMode,
 } from "./common";
 
+/** Sync frequencies the Owner can choose, in minutes between syncs. */
+export const SYNC_INTERVAL_OPTIONS = [180, 360, 720, 1440] as const;
+export type SyncIntervalMinutes = (typeof SYNC_INTERVAL_OPTIONS)[number];
+export const SYNC_INTERVAL_LABELS: Record<SyncIntervalMinutes, string> = {
+	180: "Every 3 hours",
+	360: "Every 6 hours",
+	720: "Every 12 hours",
+	1440: "Once a day",
+};
+export const DEFAULT_SYNC_INTERVAL_MINUTES: SyncIntervalMinutes = 360;
+/** Each connection's fixed random offset is below this many minutes. */
+export const SYNC_JITTER_MAX_MINUTES = 30;
+/** Minimum time between two Sync Now requests for one Bank Connection. */
+export const SYNC_NOW_COOLDOWN_SECONDS = 5 * 60;
+
 /** Why Bank Sync is off: the encryption key is unset or unusable. */
 export type BankSyncDisabledReason = "missing_key" | "invalid_key";
 
@@ -53,6 +68,14 @@ export interface BankConnectionDto {
 	lastError: string | null;
 	externalAccounts: BankExternalAccount[];
 	providerErrors: ProviderErrorMessage[];
+	/** Minutes between scheduled syncs. */
+	syncIntervalMinutes: number;
+	/** ISO start of the latest successful sync of every linked account. */
+	lastSyncedAt: string | null;
+	/** ISO time of the next scheduled sync; null when one is due now. */
+	nextSyncAt: string | null;
+	/** A sync of this connection is running now. */
+	syncing: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -112,9 +135,23 @@ export interface LinkBankAccountsResult {
 	sync: BankSyncRunDto;
 }
 
+/**
+ * Sync Now answers at once; the sync runs in the background. `started` is
+ * false when a sync of the connection was already running.
+ */
 export interface SyncNowResult {
 	connection: BankConnectionDto;
-	sync: BankSyncRunDto;
+	started: boolean;
+}
+
+/** Body of a `429` Sync Now answer, beside its `Retry-After` header. */
+export interface SyncNowCooldown {
+	error: string;
+	retryAfterSeconds: number;
+}
+
+export interface UpdateBankConnectionScheduleInput {
+	syncIntervalMinutes: SyncIntervalMinutes;
 }
 
 export interface ConnectBankInput {

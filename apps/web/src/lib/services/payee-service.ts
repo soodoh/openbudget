@@ -49,11 +49,15 @@ export type DbExecutor =
 	| Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
 
 export class ServiceError extends Error {
-	/** `details` are extra JSON fields for the error body, beside `error`. */
+	/**
+	 * `details` are extra JSON fields for the error body, beside `error`;
+	 * `headers` are extra response headers (such as `Retry-After`).
+	 */
 	constructor(
-		readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 503,
+		readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 503,
 		message: string,
 		readonly details?: Record<string, unknown>,
+		readonly headers?: Record<string, string>,
 	) {
 		super(message);
 		this.name = "ServiceError";
@@ -137,7 +141,7 @@ export async function ledgerResponse(
 		if (error instanceof ServiceError)
 			return Response.json(
 				{ ...error.details, error: error.message },
-				{ status: error.status },
+				{ status: error.status, headers: error.headers },
 			);
 		throw error;
 	}
