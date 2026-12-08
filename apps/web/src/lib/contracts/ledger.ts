@@ -9,6 +9,7 @@ import type {
 	ReviewStatus,
 	TagColor,
 	TagFilterMode,
+	TransactionMatchState,
 } from "./common";
 
 export interface AccountSummary {
@@ -236,6 +237,8 @@ export interface TransactionDto {
 	bankConnectionId?: string | null;
 	/** The provider's id for a synced row. */
 	externalTransactionId?: string | null;
+	/** `matched` shows the Matched badge with Unmatch. */
+	matchState?: TransactionMatchState;
 	entryKind: EntryKind;
 	tags: TagReference[];
 	splits: TransactionSplitDto[];

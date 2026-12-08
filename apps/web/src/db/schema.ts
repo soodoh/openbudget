@@ -11,6 +11,7 @@ import {
 import type {
 	BankExternalAccount,
 	ProviderErrorMessage,
+	TransactionMatchSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
@@ -36,6 +37,7 @@ import {
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
+	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
 import type {
@@ -646,6 +648,14 @@ export const transaction = sqliteTable(
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		/** How Bank Sync paired this row (Transaction Match, transfer). */
+		matchState: text("match_state", { enum: TRANSACTION_MATCH_STATES })
+			.notNull()
+			.default("none"),
+		/** What Unmatch restores; set while `matchState` is `matched`. */
+		matchedPreviousSnapshot: text("matched_previous_snapshot", {
+			mode: "json",
+		}).$type<TransactionMatchSnapshot>(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

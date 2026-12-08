@@ -5,6 +5,7 @@ import type {
 	BudgetRole,
 	Day,
 	Minor,
+	ReviewStatus,
 	SyncMode,
 } from "./common";
 
@@ -135,4 +136,34 @@ export function bankSyncPermissions(role: BudgetRole): BankSyncPermissions {
 		canConfigure: role === "owner",
 		canSync: role === "owner" || role === "editor",
 	};
+}
+
+/**
+ * Stored on a matched row (`transaction.matchedPreviousSnapshot`) so Unmatch
+ * can put the user's entry back and recreate the import as its own row.
+ * Server-only: never sent to clients.
+ */
+export interface TransactionMatchSnapshot {
+	/** The entry's fields as they were before the match overwrote them. */
+	previous: {
+		cleared: boolean;
+		originalStatement: string | null;
+		reviewStatus: ReviewStatus;
+	};
+	/** The posted row the entry adopted. */
+	imported: {
+		externalTransactionId: string;
+		date: Day;
+		amount: Minor;
+		originalStatement: string | null;
+		payeeName: string | null;
+		memo: string | null;
+	};
+}
+
+export interface UnmatchTransactionResult {
+	/** The user's entry, restored to its state before the match. */
+	restoredId: string;
+	/** The import, now its own cleared Needs Review row. */
+	importedId: string;
 }

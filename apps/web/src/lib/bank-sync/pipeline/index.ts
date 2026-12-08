@@ -1,5 +1,6 @@
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { ingestNewRow } from "./ingest-new-row";
+import { matchExistingTransaction } from "./match-existing-transaction";
 import { skipAlreadySynced } from "./skip-already-synced";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
 import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
@@ -26,6 +27,7 @@ export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	// slot: resolve the matching Pending Transaction (#159)
 
 	// slot: Transaction Match ±10 days (#158)
+	matchExistingTransaction,
 
 	// slot: 3-day pre-reconciliation cutoff, unmatched rows only (#162)
 

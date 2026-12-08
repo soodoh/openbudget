@@ -865,13 +865,21 @@ function toDtos(
 	const parents = new Map(
 		parentLinks.map(({ counterpartId, ...parent }) => [counterpartId, parent]),
 	);
-	return rows.map(({ createdAt: _created, updatedAt, ...row }) => ({
-		...row,
-		reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
-		splitTransferParent: parents.get(row.id),
-		tags: tagMap.get(row.id) ?? [],
-		splits: splitMap.get(row.id) ?? [],
-	}));
+	return rows.map(
+		({
+			createdAt: _created,
+			updatedAt,
+			// Server-only: what Unmatch restores.
+			matchedPreviousSnapshot: _matchSnapshot,
+			...row
+		}) => ({
+			...row,
+			reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
+			splitTransferParent: parents.get(row.id),
+			tags: tagMap.get(row.id) ?? [],
+			splits: splitMap.get(row.id) ?? [],
+		}),
+	);
 }
 
 function writeEntry(

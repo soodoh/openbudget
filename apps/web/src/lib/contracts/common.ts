@@ -957,3 +957,15 @@ export const SYNC_MODE_LABELS: Record<SyncMode, string> = {
 	transactions_and_balance: "Transactions + Balance",
 	balance_only: "Balance Only",
 };
+
+/**
+ * How Bank Sync paired a ledger row: `matched` is a Transaction Match (the
+ * user's entry adopted a posted import), `transfer_auto_paired` two synced
+ * rows paired as a transfer.
+ */
+export const TRANSACTION_MATCH_STATES = [
+	"none",
+	"matched",
+	"transfer_auto_paired",
+] as const;
+export type TransactionMatchState = (typeof TRANSACTION_MATCH_STATES)[number];
