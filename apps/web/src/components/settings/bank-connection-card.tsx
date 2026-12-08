@@ -38,6 +38,7 @@ import {
 import {
 	BankAccountLinkStatus,
 	LinkAccountsButton,
+	LinkSyncMode,
 } from "./bank-account-links";
 import {
 	ConnectionSchedule,
@@ -105,9 +106,11 @@ export function BankConnectionCard({
 					hasLinks={ownLinks.length > 0}
 				/>
 				<ExternalAccounts
+					budgetId={budgetId}
 					accounts={connection.externalAccounts}
 					links={ownLinks}
 					sync={permissions.canSync ? sync : null}
+					canConfigure={permissions.canConfigure}
 				/>
 				<BankSyncWarnings
 					links={ownLinks}
@@ -225,11 +228,16 @@ function ConnectionProblem({
 }
 
 function ExternalAccounts({
+	budgetId,
 	accounts,
 	links,
 	sync,
+	canConfigure,
 }: {
+	budgetId: string;
 	accounts: BankExternalAccount[];
+	/** Owner only: change a linked account's Sync Mode. */
+	canConfigure: boolean;
 	links: BankAccountLinkDto[];
 	/** Per-account Sync Now, for members who may sync. */
 	sync: SyncNowController | null;
@@ -271,6 +279,14 @@ function ExternalAccounts({
 									</p>
 								)}
 								<BankAccountLinkStatus link={link} />
+								{link && (
+									<LinkSyncMode
+										budgetId={budgetId}
+										link={link}
+										externalName={account.name}
+										canConfigure={canConfigure}
+									/>
+								)}
 							</div>
 							<div className="flex items-center gap-1">
 								<span className="tabular-nums">{format(account)}</span>

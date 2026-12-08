@@ -40,12 +40,13 @@ import {
 	startManualSync,
 } from "@/lib/bank-sync/sync-scheduler";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
-import type {
-	BankAccountLinkDto,
-	LinkBankAccountsInput,
-	LinkBankAccountsResult,
-	SyncNowResult,
-	UpdateBankAccountLinkInput,
+import {
+	allowedSyncModes,
+	type BankAccountLinkDto,
+	type LinkBankAccountsInput,
+	type LinkBankAccountsResult,
+	type SyncNowResult,
+	type UpdateBankAccountLinkInput,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_TYPES,
@@ -104,21 +105,16 @@ export const linkBankAccountsInput: z.ZodType<LinkBankAccountsInput> = z.object(
 export const updateBankAccountLinkInput: z.ZodType<UpdateBankAccountLinkInput> =
 	z.object({ syncMode: z.enum(SYNC_MODES) });
 
-/**
- * The link's Sync Mode: Budget Accounts always sync `Transactions +
- * Balance`; Tracking Accounts default to `Balance Only`.
- */
+/** The link's Sync Mode: `requested`, or the account type's default. */
 function resolveSyncMode(type: AccountType, requested?: SyncMode): SyncMode {
-	if (!isTrackingAccountType(type)) {
-		if (requested === "balance_only") {
-			throw new ServiceError(
-				422,
-				"Balance Only is available only for Tracking Accounts",
-			);
-		}
-		return "transactions_and_balance";
+	const allowed = allowedSyncModes(type);
+	if (requested && !allowed.includes(requested)) {
+		throw new ServiceError(
+			422,
+			"Balance Only is available only for Tracking Accounts",
+		);
 	}
-	return requested ?? "balance_only";
+	return requested ?? allowed[0];
 }
 
 export interface BankAccountLinkServiceDeps
@@ -132,7 +128,10 @@ export function listBankAccountLinks(
 	budgetId: string,
 ): BankAccountLinkDto[] {
 	return db
-		.select({ link: bankAccountLink, accountName: financialAccount.name })
+		.select({
+			link: bankAccountLink,
+			account: { name: financialAccount.name, type: financialAccount.type },
+		})
 		.from(bankAccountLink)
 		.innerJoin(
 			bankConnection,
@@ -145,18 +144,19 @@ export function listBankAccountLinks(
 		.where(eq(bankConnection.budgetId, budgetId))
 		.orderBy(asc(financialAccount.sortOrder), asc(bankAccountLink.id))
 		.all()
-		.map(({ link, accountName }) => toBankAccountLinkDto(link, accountName));
+		.map(({ link, account }) => toBankAccountLinkDto(link, account));
 }
 
 function toBankAccountLinkDto(
 	link: BankAccountLinkRow,
-	accountName: string,
+	account: { name: string; type: AccountType },
 ): BankAccountLinkDto {
 	return {
 		id: link.id,
 		bankConnectionId: link.bankConnectionId,
 		accountId: link.accountId,
-		accountName,
+		accountName: account.name,
+		accountType: account.type,
 		externalAccountId: link.externalAccountId,
 		syncMode: link.syncMode,
 		syncStartDate: link.syncStartDate,
@@ -372,7 +372,7 @@ export class BankAccountLinkService {
 				const { link, account } = found;
 				resolveSyncMode(account.type, syncMode);
 				if (link.syncMode === syncMode) {
-					return toBankAccountLinkDto(link, account.name);
+					return toBankAccountLinkDto(link, account);
 				}
 				const updated = tx
 					.update(bankAccountLink)
@@ -390,7 +390,7 @@ export class BankAccountLinkService {
 					.where(eq(bankAccountLink.id, link.id))
 					.returning()
 					.get();
-				return toBankAccountLinkDto(updated, account.name);
+				return toBankAccountLinkDto(updated, account);
 			},
 			{ behavior: "immediate" },
 		);

@@ -18,7 +18,7 @@ import {
 	bankSyncPermissions,
 	type LinkBankAccountsInput,
 } from "@/lib/contracts/bank-sync";
-import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetRole, SyncMode } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 
 /**
@@ -103,6 +103,7 @@ export function makeLink(
 		bankConnectionId: "connection-1",
 		accountId: "account-1",
 		accountName: "Joint Checking",
+		accountType: "checking",
 		externalAccountId: "ACT-1",
 		syncMode: "transactions_and_balance",
 		syncStartDate: "2025-12-01",
@@ -178,7 +179,7 @@ export function stubBankSyncApi({
 	const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		const connectionMatch = new RegExp(
-			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync|/links/[^/]+/sync)?$`,
+			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync|/links/[^/]+/sync|/links/[^/]+)?$`,
 		).exec(url);
 		if (url === bankSyncUrl && method === "GET") {
 			const overview: BankSyncOverview = {
@@ -213,6 +214,12 @@ export function stubBankSyncApi({
 								? (accounts.find((account) => account.id === target.accountId)
 										?.name ?? "")
 								: target.name,
+						accountType:
+							target.kind === "existing"
+								? (accounts.find((account) => account.id === target.accountId)
+										?.type ?? "checking")
+								: target.type,
+						syncMode: entry.syncMode ?? "transactions_and_balance",
 						syncStartDate: entry.syncStartDate ?? "2025-12-01",
 					}),
 				);
@@ -235,6 +242,14 @@ export function stubBankSyncApi({
 				return Response.json(update(id, { status: "active", lastError: null }));
 			}
 			return Response.json(update(id, refreshed));
+		}
+		if (connectionMatch?.[2]?.startsWith("/links/") && method === "PATCH") {
+			const linkId = connectionMatch[2].slice("/links/".length);
+			const input = JSON.parse(String(init.body)) as { syncMode: SyncMode };
+			state.links = state.links.map((link) =>
+				link.id === linkId ? { ...link, ...input } : link,
+			);
+			return Response.json(state.links.find((link) => link.id === linkId));
 		}
 		if (connectionMatch && !connectionMatch[2] && method === "PATCH") {
 			const input = JSON.parse(String(init.body)) as {

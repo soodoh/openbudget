@@ -221,6 +221,7 @@ describe("ReconcileDialog", () => {
 		bankConnectionId: "connection-1",
 		accountId: "acc-checking",
 		accountName: "Checking",
+		accountType: "checking",
 		externalAccountId: "ACT-1",
 		syncMode: "transactions_and_balance",
 		syncStartDate: "2025-11-01",

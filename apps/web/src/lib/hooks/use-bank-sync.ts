@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+	BankAccountLinkDto,
 	BankConnectionDto,
 	BankSyncOverview,
 	ConnectBankInput,
@@ -9,6 +10,7 @@ import type {
 	SyncNowResult,
 	UnlinkTransferResult,
 	UnmatchTransactionResult,
+	UpdateBankAccountLinkInput,
 	UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
 import type { TransactionDto } from "@/lib/contracts/ledger";
@@ -228,6 +230,25 @@ export function useUnlinkTransfer(budgetId: string) {
 			`${bankSyncUrl(budgetId)}/transactions/${encodeURIComponent(transactionId)}/unlink`,
 			"POST",
 		),
+	);
+}
+
+/** Owner only: change a linked account's Sync Mode. */
+export function useSetBankLinkSyncMode(budgetId: string) {
+	return useBankSyncMutation(
+		budgetId,
+		({
+			link,
+			input,
+		}: {
+			link: Pick<BankAccountLinkDto, "id" | "bankConnectionId">;
+			input: UpdateBankAccountLinkInput;
+		}) =>
+			ledgerRequest<BankAccountLinkDto>(
+				`${connectionUrl(budgetId, link.bankConnectionId)}/links/${encodeURIComponent(link.id)}`,
+				"PATCH",
+				input,
+			),
 	);
 }
 

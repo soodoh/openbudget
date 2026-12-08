@@ -8,6 +8,7 @@ import type {
 	ReviewStatus,
 	SyncMode,
 } from "./common";
+import { isTrackingAccountType } from "./common";
 
 /** Sync frequencies the Owner can choose, in minutes between syncs. */
 export const SYNC_INTERVAL_OPTIONS = [180, 360, 720, 1440] as const;
@@ -87,6 +88,8 @@ export interface BankAccountLinkDto {
 	bankConnectionId: string;
 	accountId: string;
 	accountName: string;
+	/** Decides the Sync Modes on offer: Balance Only is for Tracking Accounts. */
+	accountType: AccountType;
 	externalAccountId: string;
 	syncMode: SyncMode;
 	/** Rows dated before this day are never imported. */
@@ -198,6 +201,16 @@ export interface ConnectBankInput {
 
 export interface ReconnectBankInput {
 	setupToken: string;
+}
+
+/**
+ * The Sync Modes an account may use, default first: Budget Accounts always
+ * sync `Transactions + Balance`; Tracking Accounts default to `Balance Only`.
+ */
+export function allowedSyncModes(type: AccountType): readonly SyncMode[] {
+	return isTrackingAccountType(type)
+		? ["balance_only", "transactions_and_balance"]
+		: ["transactions_and_balance"];
 }
 
 /**

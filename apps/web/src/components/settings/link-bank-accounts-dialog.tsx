@@ -9,15 +9,18 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type {
-	BankConnectionDto,
-	BankExternalAccount,
-	LinkBankAccountInput,
+import {
+	allowedSyncModes,
+	type BankConnectionDto,
+	type BankExternalAccount,
+	type LinkBankAccountInput,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_TYPE_LABELS,
 	ACCOUNT_TYPES,
 	type AccountType,
+	SYNC_MODE_LABELS,
+	type SyncMode,
 } from "@/lib/contracts/common";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useLinkBankAccounts } from "@/lib/hooks/use-bank-sync";
@@ -33,12 +36,14 @@ type Choice =
 interface Draft {
 	choice: Choice;
 	syncStartDate: string;
+	/** The Owner's pick; null keeps the account type's default. */
+	syncMode: SyncMode | null;
 }
 
 /**
  * The account mapping wizard (Owner only): for each unlinked external
- * account, Link to Existing or Create New, with a Sync Start Date. Only
- * `Transactions + Balance` is offered.
+ * account, Link to Existing or Create New, with its Sync Mode and, when it
+ * imports transactions, a Sync Start Date.
  */
 export function LinkBankAccountsDialog({
 	budgetId,
@@ -99,7 +104,7 @@ function LinkForm({
 		Object.fromEntries(
 			unlinked.map((account) => [
 				account.externalAccountId,
-				{ choice: { kind: "skip" }, syncStartDate: "" },
+				{ choice: { kind: "skip" }, syncStartDate: "", syncMode: null },
 			]),
 		),
 	);
@@ -112,10 +117,25 @@ function LinkForm({
 		),
 	);
 
+	/** The chosen account's type, once there is one. */
+	const typeOf = (choice: Choice): AccountType | undefined =>
+		choice.kind === "new"
+			? choice.type
+			: choice.kind === "existing"
+				? accounts.find((account) => account.id === choice.accountId)?.type
+				: undefined;
+	const syncModeOf = ({ choice, syncMode }: Draft): SyncMode | undefined => {
+		const type = typeOf(choice);
+		if (!type) return undefined;
+		const allowed = allowedSyncModes(type);
+		return syncMode && allowed.includes(syncMode) ? syncMode : allowed[0];
+	};
+
 	const input: LinkBankAccountInput[] = unlinked.flatMap((external) => {
-		const { choice, syncStartDate } = drafts[external.externalAccountId];
-		if (choice.kind === "skip") return [];
-		if (choice.kind === "existing" && !choice.accountId) return [];
+		const draft = drafts[external.externalAccountId];
+		const { choice, syncStartDate } = draft;
+		const syncMode = syncModeOf(draft);
+		if (choice.kind === "skip" || !syncMode) return [];
 		if (choice.kind === "new" && !choice.name.trim()) return [];
 		return [
 			{
@@ -124,7 +144,10 @@ function LinkForm({
 					choice.kind === "existing"
 						? { kind: "existing", accountId: choice.accountId }
 						: { kind: "new", name: choice.name.trim(), type: choice.type },
-				...(syncStartDate ? { syncStartDate } : {}),
+				...(syncStartDate && syncMode !== "balance_only"
+					? { syncStartDate }
+					: {}),
+				syncMode,
 			},
 		];
 	});
@@ -157,6 +180,8 @@ function LinkForm({
 				const id = external.externalAccountId;
 				const { choice, syncStartDate } = drafts[id];
 				const name = external.name;
+				const type = typeOf(choice);
+				const syncMode = syncModeOf(drafts[id]);
 				return (
 					<fieldset key={id} className="space-y-2 rounded-lg border p-3">
 						<legend className="px-1 text-sm font-medium">{name}</legend>
@@ -238,7 +263,33 @@ function LinkForm({
 								</select>
 							</div>
 						)}
-						{choice.kind !== "skip" && (
+						{type && syncMode && (
+							<div className="space-y-1">
+								<select
+									aria-label={`Sync Mode for ${name}`}
+									className={selectClass}
+									value={syncMode}
+									disabled={allowedSyncModes(type).length === 1}
+									onChange={(event) =>
+										update(id, { syncMode: event.target.value as SyncMode })
+									}
+								>
+									{allowedSyncModes(type).map((mode) => (
+										<option key={mode} value={mode}>
+											{SYNC_MODE_LABELS[mode]}
+										</option>
+									))}
+								</select>
+								<p className="text-xs text-muted-foreground">
+									{syncMode === "balance_only"
+										? "Follows the bank's balance with one Balance Sync Adjustment a day. No transactions are imported."
+										: allowedSyncModes(type).length === 1
+											? "Budget Accounts always import transactions."
+											: "Imports transactions and keeps the bank's balance."}
+								</p>
+							</div>
+						)}
+						{choice.kind !== "skip" && syncMode !== "balance_only" && (
 							<div className="space-y-1">
 								<Input
 									type="date"
