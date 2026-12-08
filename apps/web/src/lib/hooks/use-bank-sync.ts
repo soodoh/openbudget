@@ -3,8 +3,14 @@ import type {
 	BankConnectionDto,
 	BankSyncOverview,
 	ConnectBankInput,
+	LinkBankAccountsInput,
+	LinkBankAccountsResult,
+	SyncNowResult,
 } from "@/lib/contracts/bank-sync";
-import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "@/lib/contracts/query-keys";
 import { ledgerRequest } from "@/lib/hooks/use-accounts";
 
 export const bankSyncUrl = (budgetId: string) =>
@@ -66,6 +72,59 @@ export function useRefreshBankConnection(budgetId: string) {
 	return useBankSyncMutation(budgetId, (connectionId: string) =>
 		ledgerRequest<BankConnectionDto>(
 			`${connectionUrl(budgetId, connectionId)}/refresh`,
+			"POST",
+		),
+	);
+}
+
+/** Linked accounts of the Budget, read from the Bank Sync overview. */
+export function useBankAccountLinks(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.bankSync(budgetId),
+		queryFn: () => ledgerRequest<BankSyncOverview>(bankSyncUrl(budgetId)),
+		enabled: Boolean(budgetId),
+		select: (overview) => overview.links,
+	});
+}
+
+/** A Bank Sync mutation that also writes ledger rows. */
+function useBankSyncLedgerMutation<T, Input>(
+	budgetId: string,
+	mutationFn: (input: Input) => Promise<T>,
+) {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn,
+		onSuccess: () =>
+			Promise.all([
+				client.invalidateQueries({ queryKey: queryKeys.bankSync(budgetId) }),
+				invalidateBudgetFinancialQueries(client, budgetId),
+			]),
+	});
+}
+
+export function useLinkBankAccounts(budgetId: string) {
+	return useBankSyncLedgerMutation(
+		budgetId,
+		({
+			connectionId,
+			input,
+		}: {
+			connectionId: string;
+			input: LinkBankAccountsInput;
+		}) =>
+			ledgerRequest<LinkBankAccountsResult>(
+				`${connectionUrl(budgetId, connectionId)}/links`,
+				"POST",
+				input,
+			),
+	);
+}
+
+export function useSyncBankConnection(budgetId: string) {
+	return useBankSyncLedgerMutation(budgetId, (connectionId: string) =>
+		ledgerRequest<SyncNowResult>(
+			`${connectionUrl(budgetId, connectionId)}/sync`,
 			"POST",
 		),
 	);

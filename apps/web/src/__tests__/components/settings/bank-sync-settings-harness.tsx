@@ -11,12 +11,16 @@ import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { BankSyncSettings } from "@/components/settings/bank-sync-settings";
 import {
+	type BankAccountLinkDto,
 	type BankConnectionDto,
 	type BankSyncOverview,
+	type BankSyncRunDto,
 	type BankSyncStatus,
 	bankSyncPermissions,
+	type LinkBankAccountsInput,
 } from "@/lib/contracts/bank-sync";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type { AccountSummary } from "@/lib/contracts/ledger";
 
 /**
  * The single fake Bank Sync API and render helper for `Settings > Bank Sync`
@@ -68,6 +72,43 @@ export function makeConnection(
 	};
 }
 
+export function makeAccount(
+	overrides: Partial<AccountSummary> = {},
+): AccountSummary {
+	return {
+		id: "account-1",
+		budgetId,
+		name: "Joint Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		notes: null,
+		sortOrder: 0,
+		workingBalance: 0,
+		clearedBalance: 0,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+		...overrides,
+	};
+}
+
+export function makeLink(
+	overrides: Partial<BankAccountLinkDto> = {},
+): BankAccountLinkDto {
+	return {
+		id: "link-1",
+		bankConnectionId: "connection-1",
+		accountId: "account-1",
+		accountName: "Joint Checking",
+		externalAccountId: "ACT-1",
+		syncMode: "transactions_and_balance",
+		syncStartDate: "2025-12-01",
+		lastSyncedBalance: 123456,
+		lastSyncedBalanceAt: "2025-12-01T12:00:00.000Z",
+		...overrides,
+	};
+}
+
 /** A failure the fake API answers with, in the server's error body shape. */
 export interface FakeFailure {
 	status: number;
@@ -84,6 +125,12 @@ export interface BankSyncApiOptions {
 	reconnectFailure?: FakeFailure;
 	/** What the health check reports for the connection. */
 	refreshed?: Partial<BankConnectionDto>;
+	links?: BankAccountLinkDto[];
+	/** Budget accounts offered for Link to Existing. */
+	accounts?: AccountSummary[];
+	linkFailure?: FakeFailure;
+	/** What Sync Now reports. */
+	syncRun?: BankSyncRunDto;
 }
 
 export function stubBankSyncApi({
@@ -94,8 +141,12 @@ export function stubBankSyncApi({
 	connectFailure,
 	reconnectFailure,
 	refreshed = {},
+	links = [],
+	accounts = [],
+	linkFailure,
+	syncRun = { ok: true, error: null, importedCount: 0 },
 }: BankSyncApiOptions) {
-	const state = { connections: [...connections] };
+	const state = { connections: [...connections], links: [...links] };
 	const fail = ({ status, error }: FakeFailure) =>
 		Response.json({ error }, { status });
 	const update = (id: string, patch: Partial<BankConnectionDto>) => {
@@ -107,13 +158,14 @@ export function stubBankSyncApi({
 	const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		const connectionMatch = new RegExp(
-			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh)?$`,
+			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync)?$`,
 		).exec(url);
 		if (url === bankSyncUrl && method === "GET") {
 			const overview: BankSyncOverview = {
 				status,
 				permissions: bankSyncPermissions(role),
 				connections: state.connections,
+				links: state.links,
 			};
 			return Response.json(overview);
 		}
@@ -124,6 +176,38 @@ export function stubBankSyncApi({
 		}
 		if (connectionMatch && method === "POST") {
 			const [, id, action] = connectionMatch;
+			if (action === "/links") {
+				if (linkFailure) return fail(linkFailure);
+				const input = JSON.parse(String(init.body)) as LinkBankAccountsInput;
+				const created = input.links.map(({ target, ...entry }, index) =>
+					makeLink({
+						id: `link-new-${state.links.length + index}`,
+						bankConnectionId: id,
+						externalAccountId: entry.externalAccountId,
+						accountId:
+							target.kind === "existing"
+								? target.accountId
+								: `new-${entry.externalAccountId}`,
+						accountName:
+							target.kind === "existing"
+								? (accounts.find((account) => account.id === target.accountId)
+										?.name ?? "")
+								: target.name,
+						syncStartDate: entry.syncStartDate ?? "2025-12-01",
+					}),
+				);
+				state.links.push(...created);
+				return Response.json(
+					{ links: created, sync: { ok: true, error: null, importedCount: 2 } },
+					{ status: 201 },
+				);
+			}
+			if (action === "/sync") {
+				return Response.json({
+					connection: state.connections.find((entry) => entry.id === id),
+					sync: syncRun,
+				});
+			}
 			if (action === "/reconnect") {
 				if (reconnectFailure) return fail(reconnectFailure);
 				return Response.json(update(id, { status: "active", lastError: null }));
@@ -135,6 +219,9 @@ export function stubBankSyncApi({
 				(connection) => connection.id !== connectionMatch[1],
 			);
 			return Response.json({ ok: true });
+		}
+		if (url === `/api/budgets/${budgetId}/accounts` && method === "GET") {
+			return Response.json(accounts);
 		}
 		throw new Error(`Unexpected request ${method} ${url}`);
 	});

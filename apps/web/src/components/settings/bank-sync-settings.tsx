@@ -138,6 +138,7 @@ function BankConnections({
 							budgetId={budgetId}
 							connection={connection}
 							permissions={permissions}
+							links={overview.links}
 						/>
 					))}
 				</>

@@ -19,6 +19,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import type {
+	BankAccountLinkDto,
 	BankConnectionDto,
 	BankExternalAccount,
 	BankSyncPermissions,
@@ -34,6 +35,11 @@ import {
 	useReconnectBank,
 	useRefreshBankConnection,
 } from "@/lib/hooks/use-bank-sync";
+import {
+	BankAccountLinkStatus,
+	LinkAccountsButton,
+	SyncNowButton,
+} from "./bank-account-links";
 import { SetupTokenDialog } from "./setup-token-dialog";
 
 /**
@@ -45,11 +51,17 @@ export function BankConnectionCard({
 	budgetId,
 	connection,
 	permissions,
+	links,
 }: {
 	budgetId: string;
 	connection: BankConnectionDto;
 	permissions: BankSyncPermissions;
+	/** Every link in the Budget; this card shows its own connection's. */
+	links: BankAccountLinkDto[];
 }) {
+	const ownLinks = links.filter(
+		(link) => link.bankConnectionId === connection.id,
+	);
 	const refresh = useRefreshBankConnection(budgetId);
 	const provider = BANK_SYNC_PROVIDER_LABELS[connection.provider];
 
@@ -77,7 +89,10 @@ export function BankConnectionCard({
 					connection={connection}
 					permissions={permissions}
 				/>
-				<ExternalAccounts accounts={connection.externalAccounts} />
+				<ExternalAccounts
+					accounts={connection.externalAccounts}
+					links={ownLinks}
+				/>
 				{connection.providerErrors.length > 0 && (
 					<section className="space-y-1.5">
 						<h3 className="text-sm font-medium">Messages from {provider}</h3>
@@ -102,6 +117,16 @@ export function BankConnectionCard({
 				)}
 				{(permissions.canSync || permissions.canConfigure) && (
 					<div className="flex flex-wrap gap-2">
+						{permissions.canConfigure && (
+							<LinkAccountsButton
+								budgetId={budgetId}
+								connection={connection}
+								links={links}
+							/>
+						)}
+						{permissions.canSync && ownLinks.length > 0 && (
+							<SyncNowButton budgetId={budgetId} connectionId={connection.id} />
+						)}
 						{permissions.canSync && (
 							<Button
 								type="button"
@@ -178,7 +203,13 @@ function ConnectionProblem({
 	return null;
 }
 
-function ExternalAccounts({ accounts }: { accounts: BankExternalAccount[] }) {
+function ExternalAccounts({
+	accounts,
+	links,
+}: {
+	accounts: BankExternalAccount[];
+	links: BankAccountLinkDto[];
+}) {
 	const formatAmount = useFormatAmount();
 	const format = (account: BankExternalAccount) => {
 		try {
@@ -211,6 +242,12 @@ function ExternalAccounts({ accounts }: { accounts: BankExternalAccount[] }) {
 									{account.institution}
 								</p>
 							)}
+							<BankAccountLinkStatus
+								link={links.find(
+									(link) =>
+										link.externalAccountId === account.externalAccountId,
+								)}
+							/>
 						</div>
 						<span className="tabular-nums">{format(account)}</span>
 					</li>
