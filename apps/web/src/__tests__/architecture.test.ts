@@ -76,10 +76,11 @@ describe("architecture guardrails", () => {
 			// Posting a scheduled occurrence (auto-post or Enter Now): Payee
 			// learning; no autofill and never Transaction Rules.
 			"lib/services/scheduled-transaction-service.ts": 1,
-			// File import: Transaction Rules cascade, then the Payee fallback, on
-			// newly ingested rows only (duplicates are skipped, so re-imports never
-			// rerun them). Rows land Needs Review, so no learning.
-			"lib/services/import-service.ts": 1,
+			// Posted-row ingestion (file import, later Bank Sync): Transaction Rules
+			// cascade, then the Payee fallback, on newly ingested rows only (callers
+			// skip duplicates, so re-ingests never rerun them). Rows land Needs
+			// Review, so no learning.
+			"lib/services/posted-row-ingestion.ts": 1,
 			// Starting Balance and Reconciliation Balance Adjustment: system rows, no hooks.
 			"lib/services/account-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
