@@ -18,6 +18,10 @@ import {
 import { BudgetSettings } from "@/components/settings/budget-settings";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type {
+	FlexBucketSuggestion,
+	FreshStartRolloverBalance,
+} from "@/lib/contracts/forecast";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
@@ -166,37 +170,24 @@ it("requests a fresh copy without changing the original and opens the new budget
 });
 
 it("previews same-mode and cross-mode conversions when converting from Zero-Based Mode to Forecast Mode", async () => {
-	const converted: BudgetSummary = {
-		id: "fresh-forecast",
-		name: "Household Forecast",
-		currency: "USD",
-		mode: "forecast",
-		timezone: "UTC",
-		role: "owner",
-	};
-	const budgets = [original];
-	const mutations = vi.fn();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (!init?.method && url === "/api/budgets")
-				return Response.json(budgets);
+				return Response.json([original]);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
 			if (
-				url === "/api/budgets/original/fresh-start" &&
-				init?.method === "POST"
-			) {
-				mutations(JSON.parse(String(init.body)));
-				budgets.push(converted);
-				return Response.json(converted, { status: 201 });
-			}
+				!init?.method &&
+				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
+			)
+				return Response.json([]);
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
 
-	const { router } = await renderSettings();
+	await renderSettings();
 	await page.getByRole("button", { name: "Fresh Start" }).click();
 	const dialog = page.getByRole("dialog");
 
@@ -236,10 +227,109 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 		.element(preview.getByText(/stay archived in Household/i))
 		.toBeVisible();
 
+	await expect
+		.element(preview.getByText(/Suggests a Flex Bucket/i))
+		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Next" }))
+		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Create Fresh Budget" }))
+		.not.toBeInTheDocument();
+});
+
+it("reviews suggested Flex Buckets before a Zero-Based to Forecast Fresh Start and submits the edited choices", async () => {
+	const converted: BudgetSummary = {
+		id: "fresh-forecast",
+		name: "Household Forecast",
+		currency: "USD",
+		mode: "forecast",
+		timezone: "UTC",
+		role: "owner",
+	};
+	const suggestions: FlexBucketSuggestion[] = [
+		{
+			categoryId: "rent",
+			name: "Rent",
+			groupName: "Bills",
+			suggestedBucket: "fixed",
+		},
+		{
+			categoryId: "insurance",
+			name: "Insurance",
+			groupName: "Bills",
+			suggestedBucket: "non_monthly",
+		},
+		{
+			categoryId: "car-payment",
+			name: "Car Payment",
+			groupName: "Bills",
+			suggestedBucket: "fixed",
+		},
+		{
+			categoryId: "dining",
+			name: "Dining",
+			groupName: "Everyday",
+			suggestedBucket: "flex",
+		},
+	];
+	const budgets = [original];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
+			if (
+				!init?.method &&
+				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
+			)
+				return Response.json(suggestions);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(converted);
+				return Response.json(converted, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
 	await dialog.getByLabelText("New Budget Name").fill(converted.name);
 	await dialog.getByLabelText("Start Month").fill("2026-07");
-	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+	await dialog.getByRole("radio", { name: /Forecast Mode/ }).click();
+	await dialog.getByRole("button", { name: "Next" }).click();
 
+	const review = dialog.getByRole("region", { name: "Flex Buckets" });
+	const bucketFor = (name: string) =>
+		review.getByRole("combobox", { name: `Flex Bucket for ${name}` });
+	const shownBucket = (name: string) =>
+		expect.poll(() => bucketFor(name).element().textContent);
+	await shownBucket("Rent").toMatch(/^Fixed\b/);
+	await shownBucket("Insurance").toMatch(/^Non-Monthly\b/);
+	await shownBucket("Car Payment").toMatch(/^Fixed\b/);
+	await shownBucket("Dining").toMatch(/^Flex\b/);
+
+	await bucketFor("Dining").click();
+	await page.getByRole("option", { name: "Non-Monthly" }).click();
+	await shownBucket("Dining").toMatch(/^Non-Monthly\b/);
+
+	await dialog.getByRole("button", { name: "Back" }).click();
+	await expect
+		.element(dialog.getByLabelText("New Budget Name"))
+		.toHaveValue(converted.name);
+	await dialog.getByRole("button", { name: "Next" }).click();
+	await shownBucket("Dining").toMatch(/^Non-Monthly\b/);
+
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 	await expect
 		.element(page.getByRole("heading", { name: "Plan" }))
 		.toBeVisible();
@@ -247,6 +337,114 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 		name: converted.name,
 		month: "2026-07",
 		mode: "forecast",
+		flexBuckets: {
+			rent: "fixed",
+			insurance: "non_monthly",
+			"car-payment": "fixed",
+			dining: "non_monthly",
+		},
+	});
+	expect(router.state.location.pathname).toBe("/budgets/fresh-forecast");
+});
+
+it("reviews starting Rollover balances before a Forecast to Forecast Fresh Start, fills current balances, and submits the edits", async () => {
+	const forecastOriginal: BudgetSummary = { ...original, mode: "forecast" };
+	const fresh: BudgetSummary = {
+		...forecastOriginal,
+		id: "fresh-forecast",
+		name: "Household 2027",
+	};
+	const balances: FreshStartRolloverBalance[] = [
+		{
+			target: { kind: "category", categoryId: "travel" },
+			name: "Travel",
+			groupName: "Living",
+			currentBalance: 120000,
+		},
+		{
+			target: { kind: "category", categoryId: "dining" },
+			name: "Dining",
+			groupName: "Living",
+			currentBalance: -4000,
+		},
+		{
+			target: { kind: "category_group", groupId: "kids" },
+			name: "Kids",
+			groupName: "Kids",
+			currentBalance: 7500,
+		},
+		{
+			target: { kind: "flex_budget" },
+			name: "Flex Budget",
+			groupName: null,
+			currentBalance: 3000,
+		},
+	];
+	const budgets = [forecastOriginal];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
+			if (
+				!init?.method &&
+				url ===
+					"/api/budgets/original/fresh-start/rollover-balances?month=2026-12"
+			)
+				return Response.json(balances);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(fresh);
+				return Response.json(fresh, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("New Budget Name").fill(fresh.name);
+	await dialog.getByLabelText("Start Month").fill("2026-12");
+	await dialog.getByRole("button", { name: "Next" }).click();
+
+	const review = dialog.getByRole("region", { name: "Rollover balances" });
+	const balanceFor = (name: string) =>
+		review.getByRole("textbox", { name: `Starting balance for ${name}` });
+	for (const name of ["Travel", "Dining", "Kids", "Flex Budget"]) {
+		await expect.element(balanceFor(name)).toHaveValue("0.00");
+	}
+	await expect.element(review.getByText(/Current: \$1,200\.00/)).toBeVisible();
+	await expect.element(review.getByText(/Current: -\$40\.00/)).toBeVisible();
+
+	await review.getByRole("button", { name: "Use current balances" }).click();
+	await expect.element(balanceFor("Travel")).toHaveValue("1200.00");
+	await expect.element(balanceFor("Dining")).toHaveValue("-40.00");
+	await expect.element(balanceFor("Kids")).toHaveValue("75.00");
+	await expect.element(balanceFor("Flex Budget")).toHaveValue("30.00");
+	await balanceFor("Dining").fill("0");
+
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: fresh.name,
+		month: "2026-12",
+		mode: "forecast",
+		rolloverStartingBalances: {
+			"category:travel": 120000,
+			"category:dining": 0,
+			"category_group:kids": 7500,
+			flex_budget: 3000,
+		},
 	});
 	expect(router.state.location.pathname).toBe("/budgets/fresh-forecast");
 });
@@ -301,14 +499,20 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 
 	const preview = dialog.getByRole("region", { name: "Conversion preview" });
 
-	// Same-mode Forecast preview
+	// Same-mode Forecast preview, followed by the Rollover balances step
 	await expect
 		.element(preview.getByText(/Income Category Groups and Categories/i))
 		.toBeVisible();
+	await expect
+		.element(dialog.getByRole("button", { name: "Next" }))
+		.toBeVisible();
 
-	// Switch to Zero-Based Mode -> cross-mode preview
+	// Switch to Zero-Based Mode -> cross-mode preview with no review step
 	await zeroBasedRadio.click();
 	await expect.element(zeroBasedRadio).toBeChecked();
+	await expect
+		.element(dialog.getByRole("button", { name: "Next" }))
+		.not.toBeInTheDocument();
 	await expect
 		.element(preview.getByText(/Drops Income Category Groups/i))
 		.toBeVisible();

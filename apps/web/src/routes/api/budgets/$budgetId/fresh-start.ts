@@ -4,6 +4,10 @@ import { db } from "../../../../db";
 import { requireBudgetAccess } from "../../../../lib/auth-middleware";
 import { BUDGET_MODES, isValidMonth } from "../../../../lib/contracts/common";
 import {
+	freshStartFlexBucketsSchema,
+	freshStartRolloverBalancesSchema,
+} from "../../../../lib/contracts/forecast";
+import {
 	BudgetService,
 	BudgetServiceError,
 } from "../../../../lib/services/budget-service";
@@ -13,6 +17,8 @@ const freshStartInput = z.object({
 	name: z.string().trim().min(1),
 	month: z.string().refine(isValidMonth),
 	mode: z.enum(BUDGET_MODES).optional(),
+	flexBuckets: freshStartFlexBucketsSchema.optional(),
+	rolloverStartingBalances: freshStartRolloverBalancesSchema.optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId/fresh-start")({

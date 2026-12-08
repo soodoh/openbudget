@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { MoneyInput } from "@/components/money-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -20,7 +21,7 @@ import type {
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
-import { IdListPicker, MoneyInput, selectClass } from "./rule-editor-fields";
+import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 export type AutoSplitClassification = Extract<
 	RuleClassification,

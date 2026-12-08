@@ -29,6 +29,10 @@ import {
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
+/** A database or an open transaction; enough for the read helpers here. */
+export type LedgerReadDb =
+	| LedgerQueryDb
+	| Parameters<Parameters<LedgerQueryDb["transaction"]>[0]>[0];
 
 export function validateMonthRange(
 	startMonth: string,
@@ -60,7 +64,7 @@ export interface LedgerCategoryMeta {
 }
 
 export function loadBudgetLedgerContext(
-	db: LedgerQueryDb,
+	db: LedgerReadDb,
 	budgetId: string,
 ): {
 	mode: BudgetMode;
@@ -99,7 +103,7 @@ export function loadBudgetLedgerContext(
 }
 
 export function linksToTrackingAccount(
-	db: LedgerQueryDb,
+	db: LedgerReadDb,
 	transferId: SQLWrapper,
 ) {
 	const linked = alias(transaction, "linked_transaction");
@@ -130,7 +134,7 @@ export function linksToTrackingAccount(
  * per ADR-0002.
  */
 export function loadOnBudgetVisibleNormalLineItems(
-	db: LedgerQueryDb,
+	db: LedgerReadDb,
 	budgetId: string,
 	startMonth: Month,
 	endMonth: Month,

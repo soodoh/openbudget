@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
 
@@ -10,6 +11,15 @@ const transactionRules = (budgetId: string) =>
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
+	/** Read-before-confirm data for one Fresh Start review step. */
+	freshStartReview: (
+		budgetId: string,
+		step: FreshStartReviewStepId,
+		startMonth?: Month,
+	) =>
+		startMonth === undefined
+			? (["fresh-start-review", budgetId, step] as const)
+			: (["fresh-start-review", budgetId, step, startMonth] as const),
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,

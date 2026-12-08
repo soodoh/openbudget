@@ -6,7 +6,11 @@ import type {
 	FreshStartInput,
 	UpdateBudgetInput,
 } from "../contracts/budget";
-import type { BudgetMode } from "../contracts/common";
+import type { BudgetMode, Month } from "../contracts/common";
+import type {
+	FlexBucketSuggestion,
+	FreshStartRolloverBalance,
+} from "../contracts/forecast";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -85,6 +89,47 @@ export function useDeleteBudget(budgetId: string) {
 				invalidateBudgetFinancialQueries(queryClient, budgetId),
 			]);
 		},
+	});
+}
+
+/** Suggested Flex Buckets for a Zero-Based → Forecast Fresh Start. */
+export function useFlexBucketSuggestions(budgetId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: queryKeys.freshStartReview(budgetId, "flex-buckets"),
+		queryFn: async () => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/fresh-start/flex-bucket-suggestions`,
+			);
+			if (!res.ok) throw new Error("Failed to load Flex Bucket suggestions");
+			return res.json() as Promise<FlexBucketSuggestion[]>;
+		},
+		enabled,
+	});
+}
+
+/**
+ * Every Rollover a Forecast → Forecast Fresh Start from `startMonth` carries
+ * over, with its current balance.
+ */
+export function useFreshStartRolloverBalances(
+	budgetId: string,
+	startMonth: Month,
+	enabled: boolean,
+) {
+	return useQuery({
+		queryKey: queryKeys.freshStartReview(
+			budgetId,
+			"rollover-balances",
+			startMonth,
+		),
+		queryFn: async () => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/fresh-start/rollover-balances?month=${startMonth}`,
+			);
+			if (!res.ok) throw new Error("Failed to load Rollover balances");
+			return res.json() as Promise<FreshStartRolloverBalance[]>;
+		},
+		enabled,
 	});
 }
 

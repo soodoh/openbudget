@@ -70,6 +70,64 @@ export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Zero-Based Mode",
 	forecast: "Forecast Mode",
 };
+/** Targets that can hold a Forecast Mode **Planned** amount. */
+export const FORECAST_PLAN_TARGET_KINDS = [
+	"category",
+	"category_group",
+	"flex_budget",
+] as const;
+export type ForecastPlanTargetKind =
+	(typeof FORECAST_PLAN_TARGET_KINDS)[number];
+/**
+ * How a stored **Planned** entry applies: `month` is an explicit single-month
+ * override; `from` is an indefinite effective-from value.
+ */
+export const FORECAST_PLAN_ENTRY_KINDS = ["month", "from"] as const;
+export type ForecastPlanEntryKind = (typeof FORECAST_PLAN_ENTRY_KINDS)[number];
+/** A **Forecast Layout**: a reversible, non-destructive planning view. */
+export const FORECAST_LAYOUTS = ["flex", "category"] as const;
+export type ForecastLayout = (typeof FORECAST_LAYOUTS)[number];
+export const FORECAST_LAYOUT_LABELS: Record<ForecastLayout, string> = {
+	flex: "Flex Layout",
+	category: "Category Layout",
+};
+/** The **Flex Bucket** an expense Category is grouped into in Flex Layout. */
+export const FLEX_BUCKETS = ["fixed", "non_monthly", "flex"] as const;
+export type FlexBucket = (typeof FLEX_BUCKETS)[number];
+export const FLEX_BUCKET_LABELS: Record<FlexBucket, string> = {
+	fixed: "Fixed",
+	non_monthly: "Non-Monthly",
+	flex: "Flex",
+};
+/**
+ * How an expense Category Group plans in Forecast Mode: `by_group`
+ * (**Group-Level Budgeting**) plans the group as one unit with its own
+ * **Planned** amount and **Flex Bucket**, suspending its Categories' own.
+ */
+export const BUDGETING_SCOPES = ["by_category", "by_group"] as const;
+export type BudgetingScope = (typeof BUDGETING_SCOPES)[number];
+export const BUDGETING_SCOPE_LABELS: Record<BudgetingScope, string> = {
+	by_category: "By Category",
+	by_group: "By Group",
+};
+/** Where a Quick-Fill takes each row's proposed **Planned** amount from. */
+export const FORECAST_QUICK_FILL_SOURCES = [
+	"last_month_planned",
+	"last_month_actual",
+	"three_month_average_actual",
+	"scheduled_transactions",
+] as const;
+export type ForecastQuickFillSource =
+	(typeof FORECAST_QUICK_FILL_SOURCES)[number];
+export const FORECAST_QUICK_FILL_SOURCE_LABELS: Record<
+	ForecastQuickFillSource,
+	string
+> = {
+	last_month_planned: "Last month's Planned",
+	last_month_actual: "Last month's Actual",
+	three_month_average_actual: "3-month average Actual",
+	scheduled_transactions: "Scheduled Transactions",
+};
 export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Ready to Assign",
 	forecast: "Uncategorized",

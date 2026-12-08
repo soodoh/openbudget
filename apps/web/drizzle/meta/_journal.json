@@ -190,6 +190,55 @@
       "when": 1796673871205,
       "tag": "0026_transaction_rule_apply_batch",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1796684194627,
+      "tag": "0027_forecast_plan_entry",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1796684814614,
+      "tag": "0028_flex_layout",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796685318353,
+      "tag": "0029_group_budgeting_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1796685767253,
+      "tag": "0030_category_rollover",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796685974972,
+      "tag": "0031_group_flex_rollover",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796687660166,
+      "tag": "0032_rollover_adjustment",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796687821263,
+      "tag": "0033_rollover_earlier_periods",
+      "breakpoints": true
     }
   ]
 }

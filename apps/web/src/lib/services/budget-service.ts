@@ -42,6 +42,7 @@ import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
+import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole } from "./payee-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
@@ -212,7 +213,17 @@ export class BudgetService {
 	}
 
 	listForUser(userId: string): Array<
-		Omit<typeof budget.$inferSelect, "referenceMonthlyIncome"> & {
+		Pick<
+			typeof budget.$inferSelect,
+			| "id"
+			| "name"
+			| "currency"
+			| "mode"
+			| "timezone"
+			| "createdBy"
+			| "createdAt"
+			| "updatedAt"
+		> & {
 			role: string;
 		}
 	> {
@@ -307,7 +318,13 @@ export class BudgetService {
 	freshStart(
 		userId: string,
 		sourceBudgetId: string,
-		{ name, month, mode }: FreshStartInput,
+		{
+			name,
+			month,
+			mode,
+			flexBuckets,
+			rolloverStartingBalances,
+		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
 		if (!isValidMonth(month))
@@ -856,9 +873,11 @@ export class BudgetService {
 				tagIds,
 			});
 
-			const allHooks = hooks
-				? [...this.freshStartHooks, hooks]
-				: this.freshStartHooks;
+			const allHooks = [
+				forecastFreshStartHooks({ flexBuckets, rolloverStartingBalances }),
+				...this.freshStartHooks,
+				...(hooks ? [hooks] : []),
+			];
 			if (allHooks.length > 0) {
 				const hookContext: FreshStartHookContext = {
 					tx,

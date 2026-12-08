@@ -14,9 +14,12 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	type FlexBucket,
 	isValidCategoryGroupKind,
 } from "../contracts/common";
 import { generateId } from "../id";
+import { currentBudgetMonth } from "../planning/budget-month";
+import { assignFlexBucket } from "./forecast-settings-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
@@ -32,7 +35,7 @@ export class CategoryServiceError extends Error {
 
 function requireBudget(db: Reader, budgetId: string) {
 	const row = db
-		.select({ id: budget.id, mode: budget.mode })
+		.select({ id: budget.id, mode: budget.mode, timezone: budget.timezone })
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get();
@@ -198,15 +201,32 @@ export class CategoryService {
 		});
 	}
 
+	/**
+	 * Creates a Category at the end of its group. In Forecast Mode an expense
+	 * Category takes `flexBucket` (default Flex) through `assignFlexBucket`,
+	 * which also applies the bucket's Rollover default.
+	 */
 	createCategory(
 		budgetId: string,
 		groupId: string,
-		input: { name: string; linkedAccountId?: string | null },
+		input: {
+			name: string;
+			linkedAccountId?: string | null;
+			flexBucket?: FlexBucket;
+		},
+		now = new Date(),
 	): typeof category.$inferSelect {
 		return this.db.transaction((tx) => {
-			const { mode } = requireBudget(tx, budgetId);
+			const { mode, timezone } = requireBudget(tx, budgetId);
 			const group = requireGroup(tx, budgetId, groupId);
 			assertGroupKindAllowedForMode(mode, group.kind);
+			const hasFlexBucket = mode === "forecast" && group.kind === "expense";
+			if (input.flexBucket !== undefined && !hasFlexBucket) {
+				throw new CategoryServiceError(
+					"Only Forecast Mode expense Categories have a Flex Bucket",
+					422,
+				);
+			}
 			assertLinkedAccountAllowed(
 				tx,
 				budgetId,
@@ -219,17 +239,32 @@ export class CategoryService {
 				.from(category)
 				.where(eq(category.groupId, groupId))
 				.get();
-			return tx
-				.insert(category)
+			const id = generateId();
+			tx.insert(category)
 				.values({
-					id: generateId(),
+					id,
 					groupId,
 					name: input.name,
 					linkedAccountId: input.linkedAccountId ?? null,
 					sortOrder: (maxOrder?.value ?? -1) + 1,
 				})
-				.returning()
+				.run();
+			if (hasFlexBucket) {
+				assignFlexBucket(
+					tx,
+					budgetId,
+					{ kind: "category", categoryId: id },
+					input.flexBucket ?? "flex",
+					currentBudgetMonth(timezone, now),
+				);
+			}
+			const created = tx
+				.select()
+				.from(category)
+				.where(eq(category.id, id))
 				.get();
+			if (!created) throw new Error("Created Category is missing");
+			return created;
 		});
 	}
 

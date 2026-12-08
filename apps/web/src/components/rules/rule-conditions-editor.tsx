@@ -1,4 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
+import { MoneyInput } from "@/components/money-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,7 +19,7 @@ import {
 	type RuleConditionOperator,
 	withOperator,
 } from "./rule-editor-draft";
-import { IdListPicker, MoneyInput, selectClass } from "./rule-editor-fields";
+import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 function operatorLabel(operator: RuleConditionOperator) {
 	return operator in RULE_OPERATOR_LABELS

@@ -3,6 +3,8 @@ import type {
 	BudgetRole,
 	CategoryPlanStatus,
 	Day,
+	FlexBucket,
+	ForecastLayout,
 	LegacyDatedTargetType,
 	Minor,
 	Month,
@@ -160,6 +162,8 @@ export interface BudgetSummary {
 
 export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
 	referenceMonthlyIncome: Minor | null;
+	/** Meaningful only in Forecast Mode. */
+	forecastLayout: ForecastLayout;
 }
 
 export interface UpdateBudgetInput {
@@ -169,8 +173,22 @@ export interface UpdateBudgetInput {
 	referenceMonthlyIncome?: Minor | null;
 }
 
+/** A Fresh Start review step shown after its details, before confirming. */
+export type FreshStartReviewStepId = "flex-buckets" | "rollover-balances";
+
 export interface FreshStartInput {
 	name: string;
 	month: Month;
 	mode?: BudgetMode;
+	/**
+	 * Zero-Based → Forecast only: the chosen **Flex Bucket** per source expense
+	 * Category id. Categories left out get their suggested bucket.
+	 */
+	flexBuckets?: Partial<Record<string, FlexBucket>>;
+	/**
+	 * Forecast → Forecast only: the signed starting **Rollover** balance per
+	 * source target, keyed by `forecastPlanTargetKey`. Targets left out start
+	 * at 0.
+	 */
+	rolloverStartingBalances?: Partial<Record<string, Minor>>;
 }
