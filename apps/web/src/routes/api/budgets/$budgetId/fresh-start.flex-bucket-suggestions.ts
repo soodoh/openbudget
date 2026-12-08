@@ -14,8 +14,10 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params: { budgetId } }) => {
-				await requireBudgetAccess(request, budgetId, "owner");
-				return ledgerResponse(() => readFlexBucketSuggestions(db, budgetId));
+				const { budgetRole } = await requireBudgetAccess(request, budgetId);
+				return ledgerResponse(() =>
+					readFlexBucketSuggestions(db, budgetId, budgetRole),
+				);
 			},
 		},
 	},

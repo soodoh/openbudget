@@ -143,7 +143,7 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 	});
 
 	it("suggests Fixed for a monthly scheduled outflow, Non-Monthly for a yearly Target, Fixed when both, and Flex otherwise", () => {
-		expect(readFlexBucketSuggestions(db, sourceId)).toEqual([
+		expect(readFlexBucketSuggestions(db, sourceId, "owner")).toEqual([
 			{
 				categoryId: "rent",
 				name: "Rent",
@@ -259,7 +259,7 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 			.run();
 
 		expect(
-			readFlexBucketSuggestions(db, sourceId)
+			readFlexBucketSuggestions(db, sourceId, "owner")
 				.filter(({ groupName }) => groupName === "Everyday")
 				.map(({ name, suggestedBucket }) => [name, suggestedBucket]),
 		).toEqual([
@@ -278,9 +278,17 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 			name: "Forecast",
 			mode: "forecast",
 		});
-		expect(() => readFlexBucketSuggestions(db, forecast.id)).toThrow(
+		expect(() => readFlexBucketSuggestions(db, forecast.id, "owner")).toThrow(
 			expect.objectContaining({ status: 422 }),
 		);
+	});
+
+	it("lets only an Owner read Flex Bucket suggestions", () => {
+		for (const role of ["editor", "viewer"] as const) {
+			expect(() => readFlexBucketSuggestions(db, sourceId, role)).toThrow(
+				expect.objectContaining({ status: 403 }),
+			);
+		}
 	});
 
 	it("gives Categories without a choice their suggested Flex Bucket", () => {
@@ -331,7 +339,7 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 	});
 
 	it("creates the Forecast budget with the chosen Flex Buckets and leaves the source unchanged", () => {
-		const suggestionsBefore = readFlexBucketSuggestions(db, sourceId);
+		const suggestionsBefore = readFlexBucketSuggestions(db, sourceId, "owner");
 
 		const created = budgets.freshStart(userId, sourceId, {
 			name: "Household Forecast",
@@ -355,6 +363,8 @@ describe("Zero-Based → Forecast Fresh Start Flex Buckets", () => {
 			{ name: "Dining", flexBucket: "non_monthly" },
 			{ name: "Flex Budget", flexBucket: "flex" },
 		]);
-		expect(readFlexBucketSuggestions(db, sourceId)).toEqual(suggestionsBefore);
+		expect(readFlexBucketSuggestions(db, sourceId, "owner")).toEqual(
+			suggestionsBefore,
+		);
 	});
 });

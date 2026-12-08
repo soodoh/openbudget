@@ -3,6 +3,7 @@ import { budget, category, categoryGroup, target } from "@/db/schema";
 import type { FreshStartInput } from "@/lib/contracts/budget";
 import {
 	addMonths,
+	type BudgetRole,
 	type FlexBucket,
 	type Minor,
 	type Month,
@@ -13,23 +14,38 @@ import {
 	type FreshStartRolloverBalance,
 	forecastPlanTargetKey,
 } from "@/lib/contracts/forecast";
+import { computeRolloverBalances } from "@/lib/planning/forecast-month-engine";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import type { FreshStartHookContext, FreshStartHooks } from "./budget-service";
 import { requireForecastPlanning } from "./forecast-guards";
-import { computeForecastMonth } from "./forecast-planning-service";
-import { loadRolloverSettings } from "./forecast-rollover-settings";
+import { loadForecastMonthsInput } from "./forecast-planning-service";
 import { assignFlexBucket } from "./forecast-settings-service";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import { loadScheduledCategoryLines } from "./scheduled-outflow-projections";
 
+/** Only a budget's Owner can start, or prepare, a Fresh Start (403). */
+function requireFreshStartOwner(actorRole: BudgetRole): void {
+	if (actorRole !== "owner") throw new ServiceError(403, "Forbidden");
+}
+
 /**
  * The suggested **Flex Bucket** for every expense Category a Zero-Based →
- * Forecast Fresh Start carries over, in budget order. Fixed: an active monthly
- * Scheduled Transaction outflow. Non-Monthly: a yearly or custom Target, or a
- * Target that keeps a balance. Flex: everything else. Fixed wins over
- * Non-Monthly. 422 unless the budget is in Zero-Based Mode.
+ * Forecast Fresh Start carries over, in budget order, read by the budget's
+ * Owner (403 otherwise). Fixed: an active monthly Scheduled Transaction
+ * outflow. Non-Monthly: a yearly or custom Target, or a Target that keeps a
+ * balance. Flex: everything else. Fixed wins over Non-Monthly. 422 unless the
+ * budget is in Zero-Based Mode.
  */
 export function readFlexBucketSuggestions(
+	db: DbExecutor,
+	sourceBudgetId: string,
+	actorRole: BudgetRole,
+): FlexBucketSuggestion[] {
+	requireFreshStartOwner(actorRole);
+	return flexBucketSuggestions(db, sourceBudgetId);
+}
+
+function flexBucketSuggestions(
 	db: DbExecutor,
 	sourceBudgetId: string,
 ): FlexBucketSuggestion[] {
@@ -85,35 +101,34 @@ export function readFlexBucketSuggestions(
 }
 
 /**
- * Every target whose **Rollover** applies in the source budget's active
- * Forecast Layout and is on, in row order, with its current balance: its
- * Remaining in the month before `startMonth`. These are the rows of a Forecast
- * → Forecast Fresh Start's Rollover balances step. 422 unless the budget is in
- * Forecast Mode.
+ * Every target whose **Rollover** is on in the source budget, with its current
+ * balance: its Remaining in the month before `startMonth`. These are the rows
+ * of a Forecast → Forecast Fresh Start's Rollover balances step, read by the
+ * budget's Owner (403 otherwise). The active Forecast Layout's rows come first,
+ * hidden ones included, as the month query computes them; then targets that
+ * are not rows of it (Flex-bucket Categories in Flex Layout, Categories under
+ * a By Group group, a By Category group, the Flex Budget in Category Layout),
+ * from their own Rollover series. 422 unless the budget is in Forecast Mode.
  */
 export function readRolloverStartingBalances(
 	db: DbExecutor,
 	sourceBudgetId: string,
 	startMonth: Month,
+	actorRole: BudgetRole,
 ): FreshStartRolloverBalance[] {
+	requireFreshStartOwner(actorRole);
 	const { forecastLayout } = requireForecastPlanning(db, sourceBudgetId, {
 		read: true,
 	});
-	const settings = loadRolloverSettings(db, sourceBudgetId);
-	const { rows, hiddenActiveCategories } = computeForecastMonth(
-		db,
-		sourceBudgetId,
-		forecastLayout,
-		addMonths(startMonth, -1),
-	);
-	return [...rows, ...hiddenActiveCategories]
-		.filter((row) => settings.get(forecastPlanTargetKey(row.target))?.enabled)
-		.map(({ target, name, groupName, remaining }) => ({
-			target,
-			name,
-			groupName,
-			currentBalance: remaining,
-		}));
+	const month = addMonths(startMonth, -1);
+	return computeRolloverBalances(
+		loadForecastMonthsInput(db, sourceBudgetId, forecastLayout, month, month),
+	).map(({ target: { target, name, groupName }, remaining }) => ({
+		target,
+		name,
+		groupName,
+		currentBalance: remaining,
+	}));
 }
 
 /** A source target's Rollover columns that a Fresh Start reads. */
@@ -260,7 +275,7 @@ export function forecastFreshStartHooks(
 		}) => {
 			if (sourceMode !== "zero_based") return;
 			buckets ??= new Map(
-				readFlexBucketSuggestions(tx, sourceBudgetId).map(
+				flexBucketSuggestions(tx, sourceBudgetId).map(
 					({ categoryId, suggestedBucket }) => [
 						categoryId,
 						input.flexBuckets?.[categoryId] ?? suggestedBucket,

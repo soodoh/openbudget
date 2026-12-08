@@ -24,6 +24,7 @@ import {
 	computeForecastMonths,
 	type ForecastEngineCategory,
 	type ForecastEngineGroup,
+	type ForecastMonthsInput,
 } from "@/lib/planning/forecast-month-engine";
 import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
 import {
@@ -87,20 +88,19 @@ export function loadForecastStructure(
 }
 
 /**
- * Contiguous months of the Forecast in `layout`, from `firstMonth` through
- * `lastMonth`, without guards. Loads Actual back to the earliest Rollover
- * start that the range depends on, and applies every Move and Reset Rollover.
- * Callers own the Forecast planning guard.
+ * The month engine's input for contiguous months of the Forecast in `layout`,
+ * from `firstMonth` through `lastMonth`: Actual back to the earliest Rollover
+ * start that the range depends on, and every Move and Reset Rollover.
  */
-export function computeForecastMonthRange(
+export function loadForecastMonthsInput(
 	db: DbExecutor,
 	budgetId: string,
 	layout: ForecastLayout,
 	firstMonth: Month,
 	lastMonth: Month,
-): ForecastMonthSummary[] {
+): ForecastMonthsInput {
 	const rolloverSettings = loadRolloverSettings(db, budgetId);
-	return computeForecastMonths({
+	return {
 		months: monthRange(firstMonth, lastMonth),
 		layout,
 		...loadForecastStructure(db, budgetId),
@@ -115,7 +115,23 @@ export function computeForecastMonthRange(
 			settings: rolloverSettings,
 			adjustments: loadRolloverAdjustments(db, budgetId),
 		},
-	});
+	};
+}
+
+/**
+ * Contiguous months of the Forecast in `layout`, from `firstMonth` through
+ * `lastMonth`, without guards. Callers own the Forecast planning guard.
+ */
+export function computeForecastMonthRange(
+	db: DbExecutor,
+	budgetId: string,
+	layout: ForecastLayout,
+	firstMonth: Month,
+	lastMonth: Month,
+): ForecastMonthSummary[] {
+	return computeForecastMonths(
+		loadForecastMonthsInput(db, budgetId, layout, firstMonth, lastMonth),
+	);
 }
 
 /**

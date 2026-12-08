@@ -11,6 +11,7 @@ import {
 	type ForecastMonthSummary,
 	type ForecastRowIdentity,
 	forecastPlanTargetKey,
+	type PlanningGroupKind,
 	type RolloverSettings,
 } from "@/lib/contracts/forecast";
 import type {
@@ -83,33 +84,13 @@ export function buildForecastRows(
 	const categoryRows: ForecastRowTarget[] = [];
 	for (const group of groups) {
 		if (group.kind === "cc_payment") continue;
-		const groupKind = group.kind;
 		const children = categories.filter((cat) => cat.groupId === group.id);
-		if (groupKind === "expense" && group.budgetingScope === "by_group") {
-			categoryRows.push({
-				target: { kind: "category_group", groupId: group.id },
-				name: group.name,
-				groupId: group.id,
-				groupName: group.name,
-				groupKind,
-				flexBucket: group.flexBucket,
-				isHidden: group.isHidden,
-				actualCategoryIds: children.map((cat) => cat.id),
-				children,
-			});
+		if (group.kind === "expense" && group.budgetingScope === "by_group") {
+			categoryRows.push(groupRowTarget(group, children));
 			continue;
 		}
 		for (const cat of children) {
-			categoryRows.push({
-				target: { kind: "category", categoryId: cat.id },
-				name: cat.name,
-				groupId: group.id,
-				groupName: group.name,
-				groupKind,
-				flexBucket: groupKind === "expense" ? cat.flexBucket : null,
-				isHidden: group.isHidden || cat.isHidden,
-				actualCategoryIds: [cat.id],
-			});
+			categoryRows.push(categoryRowTarget({ ...group, kind: group.kind }, cat));
 		}
 	}
 	if (layout === "category") return categoryRows;
@@ -131,6 +112,73 @@ export function buildForecastRows(
 				(row) => row.actualCategoryIds,
 			),
 		},
+	];
+}
+
+/** An expense Category Group as a `By Group` row. */
+function groupRowTarget(
+	group: ForecastEngineGroup,
+	children: ForecastEngineCategory[],
+): ForecastRowTarget {
+	return {
+		target: { kind: "category_group", groupId: group.id },
+		name: group.name,
+		groupId: group.id,
+		groupName: group.name,
+		groupKind: "expense",
+		flexBucket: group.flexBucket,
+		isHidden: group.isHidden,
+		actualCategoryIds: children.map((cat) => cat.id),
+		children,
+	};
+}
+
+/** A Category as its own row; income Categories have no Flex Bucket. */
+function categoryRowTarget(
+	group: ForecastEngineGroup & { kind: PlanningGroupKind },
+	cat: ForecastEngineCategory,
+): ForecastRowTarget {
+	return {
+		target: { kind: "category", categoryId: cat.id },
+		name: cat.name,
+		groupId: group.id,
+		groupName: group.name,
+		groupKind: group.kind,
+		flexBucket: group.kind === "expense" ? cat.flexBucket : null,
+		isHidden: group.isHidden || cat.isHidden,
+		actualCategoryIds: [cat.id],
+	};
+}
+
+/**
+ * Every target that can hold Rollover, in display order: the rows of the
+ * active layout first, then the expense Categories and Category Groups and
+ * the Flex Budget that are not rows of it, whose Rollover is kept but
+ * suspended (a By Category group, a By Group group's Categories, Flex-bucket
+ * Categories and the Flex Budget's counterpart in the other layout).
+ */
+function rolloverTargets(
+	rows: readonly ForecastRowTarget[],
+	groups: readonly ForecastEngineGroup[],
+	categories: readonly ForecastEngineCategory[],
+): ForecastRowTarget[] {
+	const rowKeys = new Set(rows.map((row) => forecastPlanTargetKey(row.target)));
+	const candidates: ForecastRowTarget[] = [];
+	for (const group of groups) {
+		if (group.kind !== "expense") continue;
+		const children = categories.filter((cat) => cat.groupId === group.id);
+		candidates.push(groupRowTarget(group, children));
+		for (const cat of children) {
+			candidates.push(categoryRowTarget({ ...group, kind: "expense" }, cat));
+		}
+	}
+	const flexBudget = buildForecastRows("flex", groups, categories).at(-1);
+	if (flexBudget) candidates.push(flexBudget);
+	return [
+		...rows,
+		...candidates.filter(
+			(row) => !rowKeys.has(forecastPlanTargetKey(row.target)),
+		),
 	];
 }
 
@@ -169,16 +217,9 @@ const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
  * yearly, carries, Fresh Start balances) goes through this so they agree month
  * for month.
  */
-export function computeForecastMonths(
-	input: ForecastMonthsInput,
-): ForecastMonthSummary[] {
-	const rowTargets = buildForecastRows(
-		input.layout,
-		input.groups,
-		input.categories,
-	);
+function forecastActualsLookup(actuals: ForecastActualsQueryResult) {
 	const actualsByMonth = new Map(
-		input.actuals.months.map((m) => [
+		actuals.months.map((m) => [
 			m.month,
 			{
 				summary: m,
@@ -188,26 +229,43 @@ export function computeForecastMonths(
 	);
 	const categoryActual = (categoryId: string, month: Month): Minor =>
 		actualsByMonth.get(month)?.byCategory.get(categoryId) ?? 0;
-	const actualOf = (rowTarget: ForecastRowTarget, month: Month): Minor =>
-		rowTarget.actualCategoryIds.reduce(
-			(sum, id) => sum + categoryActual(id, month),
-			0,
-		);
-	const rolloverSettings =
+	return {
+		summaryOf: (month: Month) => actualsByMonth.get(month)?.summary,
+		categoryActual,
+		actualOf: (rowTarget: ForecastRowTarget, month: Month): Minor =>
+			rowTarget.actualCategoryIds.reduce(
+				(sum, id) => sum + categoryActual(id, month),
+				0,
+			),
+	};
+}
+
+/**
+ * The Rollover series of each of `targets` that has Rollover settings, keyed
+ * by `forecastPlanTargetKey`. Moves apply only between rows of the active
+ * layout (`rows`), so a target that is not a row gets its Resets only.
+ */
+function rolloverSeriesByTarget(
+	input: ForecastMonthsInput,
+	rows: readonly ForecastRowTarget[],
+	targets: readonly ForecastRowTarget[],
+	actualOf: (rowTarget: ForecastRowTarget, month: Month) => Minor,
+): Map<string, Map<Month, RolloverMonth>> {
+	const settingsByTarget =
 		input.rollover?.settings ?? new Map<string, RolloverSettings>();
 	const adjustmentsByTarget = rolloverAdjustmentsByTarget(
 		input.rollover?.adjustments ?? { moves: [], resets: new Map() },
 		rolloverAppliesIn(
-			new Set(rowTargets.map((row) => forecastPlanTargetKey(row.target))),
-			rolloverSettings,
+			new Set(rows.map((row) => forecastPlanTargetKey(row.target))),
+			settingsByTarget,
 		),
 	);
-	const rolloverByTarget = new Map<string, Map<Month, RolloverMonth>>();
-	for (const rowTarget of rowTargets) {
+	const result = new Map<string, Map<Month, RolloverMonth>>();
+	for (const rowTarget of targets) {
 		const key = forecastPlanTargetKey(rowTarget.target);
-		const settings = rolloverSettings.get(key);
+		const settings = settingsByTarget.get(key);
 		if (!settings) continue;
-		rolloverByTarget.set(
+		result.set(
 			key,
 			computeRolloverSeries({
 				months: input.months,
@@ -218,9 +276,66 @@ export function computeForecastMonths(
 			}),
 		);
 	}
+	return result;
+}
+
+/** A Rollover target that is on, with its Remaining in a month. */
+export interface ForecastRolloverBalance {
+	target: ForecastRowTarget;
+	remaining: Minor;
+}
+
+/**
+ * Every target whose Rollover is on, with its Remaining in the last of
+ * `input.months`, in display order: the active layout's rows (hidden ones
+ * included, with or without activity) as the month query computes them, then
+ * targets that are not rows of the layout, from their own Rollover series
+ * (their Resets apply; Moves only apply between rows).
+ */
+export function computeRolloverBalances(
+	input: ForecastMonthsInput,
+): ForecastRolloverBalance[] {
+	const month = input.months.at(-1);
+	if (month === undefined) return [];
+	const rows = buildForecastRows(input.layout, input.groups, input.categories);
+	const targets = rolloverTargets(rows, input.groups, input.categories);
+	const { actualOf } = forecastActualsLookup(input.actuals);
+	const series = rolloverSeriesByTarget(input, rows, targets, actualOf);
+	return targets
+		.filter(
+			(target) =>
+				input.rollover?.settings.get(forecastPlanTargetKey(target.target))
+					?.enabled,
+		)
+		.map((target) => ({
+			target,
+			remaining:
+				series.get(forecastPlanTargetKey(target.target))?.get(month)
+					?.remaining ??
+				input.planned(target.target, month) - actualOf(target, month),
+		}));
+}
+
+export function computeForecastMonths(
+	input: ForecastMonthsInput,
+): ForecastMonthSummary[] {
+	const rowTargets = buildForecastRows(
+		input.layout,
+		input.groups,
+		input.categories,
+	);
+	const { summaryOf, categoryActual, actualOf } = forecastActualsLookup(
+		input.actuals,
+	);
+	const rolloverByTarget = rolloverSeriesByTarget(
+		input,
+		rowTargets,
+		rowTargets,
+		actualOf,
+	);
 
 	return input.months.map((month) => {
-		const monthActuals = actualsByMonth.get(month)?.summary ?? {
+		const monthActuals = summaryOf(month) ?? {
 			month,
 			...EMPTY_MONTH_ACTUALS,
 		};

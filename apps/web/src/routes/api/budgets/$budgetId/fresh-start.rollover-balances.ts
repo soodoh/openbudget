@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import { isValidMonth } from "@/lib/contracts/common";
+import { forecastMonthParams } from "@/lib/contracts/forecast";
 import { readRolloverStartingBalances } from "@/lib/services/forecast-fresh-start";
-import { ledgerResponse, ServiceError } from "@/lib/services/payee-service";
+import { ledgerInput, ledgerResponse } from "@/lib/services/payee-service";
 
 /**
  * Every Rollover a Forecast → Forecast Fresh Start starting in `month` carries
@@ -15,12 +15,13 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params: { budgetId } }) => {
-				await requireBudgetAccess(request, budgetId, "owner");
-				const month = new URL(request.url).searchParams.get("month");
+				const { budgetRole } = await requireBudgetAccess(request, budgetId);
+				const url = new URL(request.url);
 				return ledgerResponse(() => {
-					if (!month || !isValidMonth(month))
-						throw new ServiceError(400, "A valid start month is required");
-					return readRolloverStartingBalances(db, budgetId, month);
+					const { month } = ledgerInput(forecastMonthParams, {
+						month: url.searchParams.get("month"),
+					});
+					return readRolloverStartingBalances(db, budgetId, month, budgetRole);
 				});
 			},
 		},

@@ -151,9 +151,32 @@ describe("Forecast → Forecast Fresh Start keeps planning settings and Rollover
 		}
 	});
 
-	it("reads each applied Rollover's current balance as the Remaining in the month before the Fresh Start month", () => {
-		// Flex Layout order: Fixed rows, then Non-Monthly, then the Flex Budget.
-		expect(readRolloverStartingBalances(db, sourceId, "2026-12")).toEqual([
+	it("lists every target with Rollover on, with its Remaining in the month before the Fresh Start month", () => {
+		db.insert(schema.category)
+			.values({
+				id: "gifts",
+				groupId: "living",
+				name: "Gifts",
+				sortOrder: 3,
+				flexBucket: "non_monthly",
+				isHidden: true,
+			})
+			.run();
+		const gifts: ForecastPlanTarget = { kind: "category", categoryId: "gifts" };
+		const allowance: ForecastPlanTarget = {
+			kind: "category",
+			categoryId: "allowance",
+		};
+		rolloverOn(gifts, "2026-11");
+		rolloverOn(allowance, "2026-11");
+
+		// Rows of the active Flex Layout first (Fixed, then Non-Monthly with the
+		// hidden $0 Gifts, then the Flex Budget), then targets that are not
+		// rows, from their own Rollover: Groceries is part of the Flex Budget
+		// and Allowance is suspended under Kids (By Group).
+		expect(
+			readRolloverStartingBalances(db, sourceId, "2026-12", "owner"),
+		).toEqual([
 			{
 				target: dining,
 				name: "Dining",
@@ -166,6 +189,7 @@ describe("Forecast → Forecast Fresh Start keeps planning settings and Rollover
 				groupName: "Living",
 				currentBalance: 120000,
 			},
+			{ target: gifts, name: "Gifts", groupName: "Living", currentBalance: 0 },
 			{ target: kids, name: "Kids", groupName: "Kids", currentBalance: 7500 },
 			{
 				target: FLEX_BUDGET,
@@ -173,12 +197,37 @@ describe("Forecast → Forecast Fresh Start keeps planning settings and Rollover
 				groupName: null,
 				currentBalance: 3000,
 			},
+			{
+				target: groceries,
+				name: "Groceries",
+				groupName: "Living",
+				currentBalance: -47000,
+			},
+			{
+				target: allowance,
+				name: "Allowance",
+				groupName: "Kids",
+				currentBalance: -12500,
+			},
 		]);
+	});
+
+	it("lets only an Owner read the Rollover balances", () => {
+		for (const role of ["editor", "viewer"] as const) {
+			expect(() =>
+				readRolloverStartingBalances(db, sourceId, "2026-12", role),
+			).toThrow(expect.objectContaining({ status: 403 }));
+		}
 	});
 
 	it("runs the worked example: current balances with Dining changed to $0 become the new budget's first prior carries", () => {
 		const sourceNovember = planning.getMonth(sourceId, "2026-11");
-		const current = readRolloverStartingBalances(db, sourceId, "2026-12");
+		const current = readRolloverStartingBalances(
+			db,
+			sourceId,
+			"2026-12",
+			"owner",
+		);
 		const chosen: Record<string, Minor> = Object.fromEntries(
 			current.map(({ target, currentBalance }) => [
 				forecastPlanTargetKey(target),
