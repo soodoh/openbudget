@@ -4,9 +4,11 @@
  * address of every hop is checked against private, loopback, link-local,
  * CGNAT, multicast, reserved and cloud-metadata ranges before a request is sent.
  *
- * Known gap: `fetch` resolves the hostname again when it connects, so a DNS
- * server that answers differently on the second lookup (DNS rebinding) is not
- * covered. Pinning the address would need a custom TLS connector.
+ * The request then goes to one of exactly those checked addresses: the URL
+ * carries the address, and the hostname travels only in the `Host` header and
+ * as the TLS server name (SNI and certificate check, Bun's `tls.serverName`).
+ * `fetch` never resolves the hostname again, so a DNS server that answers
+ * differently on a second lookup (DNS rebinding) cannot redirect it.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -20,7 +22,7 @@ export interface LookupAddress {
 export type LookupFn = (hostname: string) => Promise<LookupAddress[]>;
 
 export interface SafeFetchDeps {
-	fetch?: (input: string, init: RequestInit) => Promise<Response>;
+	fetch?: (input: string, init: BunFetchRequestInit) => Promise<Response>;
 	lookup?: LookupFn;
 }
 
@@ -143,6 +145,17 @@ export async function assertPublicHttpsUrl(
 	url: string | URL,
 	lookup: LookupFn = defaultLookup,
 ): Promise<URL> {
+	return (await resolvePublicHttpsUrl(url, lookup)).url;
+}
+
+/**
+ * `assertPublicHttpsUrl`, also returning the checked addresses to connect
+ * to: none when the host is itself an IP address.
+ */
+async function resolvePublicHttpsUrl(
+	url: string | URL,
+	lookup: LookupFn,
+): Promise<{ url: URL; addresses: string[] }> {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -159,7 +172,7 @@ export async function assertPublicHttpsUrl(
 		);
 	if (isIP(host)) {
 		if (!isPublicIpAddress(host)) throw notAllowed();
-		return parsed;
+		return { url: parsed, addresses: [] };
 	}
 	let addresses: LookupAddress[];
 	try {
@@ -173,7 +186,7 @@ export async function assertPublicHttpsUrl(
 	if (addresses.some(({ address }) => !isPublicIpAddress(address))) {
 		throw notAllowed();
 	}
-	return parsed;
+	return { url: parsed, addresses: addresses.map(({ address }) => address) };
 }
 
 function withTimeout(signal: AbortSignal | null | undefined): AbortSignal {
@@ -182,10 +195,45 @@ function withTimeout(signal: AbortSignal | null | undefined): AbortSignal {
 }
 
 /**
+ * Requests `target` from one of its checked `addresses`, in order, moving on
+ * when one cannot be reached. The hostname (and a non-default port) goes in
+ * `Host` and as the TLS server name; the environment's proxy is bypassed, as
+ * it would be judged against the address rather than the hostname.
+ */
+async function fetchPinned(
+	doFetch: NonNullable<SafeFetchDeps["fetch"]>,
+	target: URL,
+	addresses: readonly string[],
+	init: BunFetchRequestInit,
+): Promise<Response> {
+	if (addresses.length === 0) return doFetch(target.toString(), init);
+	let lastError: unknown;
+	for (const address of addresses) {
+		const pinned = new URL(target);
+		pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+		const headers = new Headers(init.headers);
+		headers.set("host", target.host);
+		try {
+			return await doFetch(pinned.toString(), {
+				...init,
+				headers,
+				tls: { ...init.tls, serverName: target.hostname },
+				proxy: false,
+			});
+		} catch (error) {
+			if (init.signal?.aborted) throw error;
+			lastError = error;
+		}
+	}
+	throw lastError;
+}
+
+/**
  * `fetch` for user-supplied servers. Moves `user:pass@` into a Basic
  * `Authorization` header (so the URL with credentials never reaches `fetch`),
- * follows at most a few redirects itself, re-validating each hop and dropping
- * credentials once the origin changes, and times out after 30 seconds.
+ * connects only to addresses it checked, follows at most a few redirects
+ * itself, re-validating and re-pinning each hop and dropping credentials once
+ * the origin changes, and times out after 30 seconds.
  */
 export async function safeFetch(
 	url: string,
@@ -194,7 +242,7 @@ export async function safeFetch(
 ): Promise<Response> {
 	const doFetch = deps.fetch ?? fetch;
 	const lookup = deps.lookup ?? defaultLookup;
-	let target = await assertPublicHttpsUrl(url, lookup);
+	let { url: target, addresses } = await resolvePublicHttpsUrl(url, lookup);
 	const origin = target.origin;
 	const headers = new Headers(init.headers);
 	if (target.username || target.password) {
@@ -209,7 +257,7 @@ export async function safeFetch(
 	for (let hop = 0; ; hop++) {
 		target.username = "";
 		target.password = "";
-		const response = await doFetch(target.toString(), {
+		const response = await fetchPinned(doFetch, target, addresses, {
 			...init,
 			method,
 			body,
@@ -224,7 +272,10 @@ export async function safeFetch(
 		if (hop >= MAX_REDIRECTS) {
 			throw new UnsafeUrlError("The server redirected too many times");
 		}
-		target = await assertPublicHttpsUrl(new URL(location, target), lookup);
+		({ url: target, addresses } = await resolvePublicHttpsUrl(
+			new URL(location, target),
+			lookup,
+		));
 		if (target.origin !== origin) headers.delete("authorization");
 		if (
 			response.status === 303 ||

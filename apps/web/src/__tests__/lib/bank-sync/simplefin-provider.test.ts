@@ -13,6 +13,14 @@ const publicLookup: LookupFn = async () => [
 
 type FetchCall = [string, RequestInit];
 
+/** The URL a request asked for: it dials the checked address, naming the host in Host. */
+function requestedUrl([pinnedUrl, init]: FetchCall): URL {
+	const url = new URL(pinnedUrl);
+	expect(url.hostname).toBe("93.184.215.14");
+	url.host = new Headers(init.headers).get("host") ?? url.host;
+	return url;
+}
+
 function provider(
 	respond: (url: string, init: RequestInit) => Response | Promise<Response>,
 	lookup: LookupFn = publicLookup,
@@ -94,9 +102,9 @@ describe("SimpleFIN Setup Token exchange", () => {
 
 		expect(result.credentials).toBe(ACCESS_URL);
 		expect(result.displayName).toBe("SimpleFIN (bridge.example.com)");
-		const [url, init] = fetch.mock.calls[0] as FetchCall;
-		expect(url).toBe(CLAIM_URL);
-		expect(init.method).toBe("POST");
+		const call = fetch.mock.calls[0] as FetchCall;
+		expect(requestedUrl(call).toString()).toBe(CLAIM_URL);
+		expect(call[1].method).toBe("POST");
 	});
 
 	it("accepts a token with surrounding whitespace", async () => {
@@ -187,8 +195,9 @@ describe("SimpleFIN v2 accounts fetch", () => {
 			externalAccountIds: ["ACT-1", "ACT-2"],
 		});
 
-		const [rawUrl, init] = fetch.mock.calls[0] as FetchCall;
-		const url = new URL(rawUrl);
+		const call = fetch.mock.calls[0] as FetchCall;
+		const [, init] = call;
+		const url = requestedUrl(call);
 		expect(`${url.origin}${url.pathname}`).toBe(
 			"https://bridge.example.com/simplefin/accounts",
 		);

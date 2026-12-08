@@ -50,7 +50,11 @@ describe("Bank Connection routes", () => {
 		}));
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async (url: string, init: RequestInit) => {
+			vi.fn(async (pinnedUrl: string, init: RequestInit) => {
+				// Requests dial the checked address and name the bridge in Host.
+				const requested = new URL(pinnedUrl);
+				requested.host = new Headers(init.headers).get("host") ?? "";
+				const url = requested.toString();
 				if (init.method === "POST" && url === CLAIM_URL) {
 					return new Response(ACCESS_URL);
 				}

@@ -58,11 +58,14 @@ function fakeBridge() {
 	const bridge = {
 		validCredentials: new Set([ACCESS_URL, NEW_ACCESS_URL]),
 		accountsResponse: (): Response => Response.json(accountSet),
-		fetch: vi.fn(async (url: string, init: RequestInit) => {
+		fetch: vi.fn(async (pinnedUrl: string, init: RequestInit) => {
+			// Requests reach the checked address; the bridge reads its name from Host.
+			const url = new URL(pinnedUrl);
+			url.host = new Headers(init.headers).get("host") ?? url.host;
 			if (init.method === "POST") {
-				const access = claims.get(url);
+				const access = claims.get(url.toString());
 				if (!access) return new Response("", { status: 403 });
-				claims.delete(url);
+				claims.delete(url.toString());
 				return new Response(access);
 			}
 			const auth = new Headers(init.headers).get("authorization") ?? "";

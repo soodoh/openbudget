@@ -111,7 +111,71 @@ describe("assertPublicHttpsUrl", () => {
 	});
 });
 
+type PinnedInit = RequestInit & {
+	tls?: { serverName?: string };
+	proxy?: unknown;
+};
+
 describe("safeFetch", () => {
+	it("connects to the address it validated, naming the host in Host and for TLS", async () => {
+		const fetch = vi.fn(async () => new Response("ok"));
+		// A rebinding DNS server: public when checked, loopback afterwards.
+		const lookup = vi
+			.fn<LookupFn>()
+			.mockResolvedValueOnce([{ address: PUBLIC_IP, family: 4 }])
+			.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+
+		await safeFetch(
+			"https://bridge.example.com/simplefin/accounts?version=2",
+			{ method: "GET" },
+			{ fetch, lookup },
+		);
+
+		expect(fetch).toHaveBeenCalledTimes(1);
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, PinnedInit];
+		expect(url).toBe(`https://${PUBLIC_IP}/simplefin/accounts?version=2`);
+		expect(new Headers(init.headers).get("host")).toBe("bridge.example.com");
+		expect(init.tls?.serverName).toBe("bridge.example.com");
+		expect(init.proxy).toBe(false);
+		expect(lookup).toHaveBeenCalledTimes(1);
+	});
+
+	it("pins IPv6 addresses and keeps a non-default port in the Host header", async () => {
+		const fetch = vi.fn(async () => new Response("ok"));
+
+		await safeFetch(
+			"https://bridge.example.com:8443/simplefin",
+			{},
+			{ fetch, lookup: resolvesTo("2606:4700:4700::1111") },
+		);
+
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, PinnedInit];
+		expect(url).toBe("https://[2606:4700:4700::1111]:8443/simplefin");
+		expect(new Headers(init.headers).get("host")).toBe(
+			"bridge.example.com:8443",
+		);
+		expect(init.tls?.serverName).toBe("bridge.example.com");
+	});
+
+	it("tries the next validated address when one cannot be reached", async () => {
+		const fetch = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("Unable to connect"))
+			.mockResolvedValueOnce(new Response("ok"));
+
+		const response = await safeFetch(
+			"https://bridge.example.com/",
+			{},
+			{ fetch, lookup: resolvesTo(PUBLIC_IP, "93.184.215.15") },
+		);
+
+		expect(await response.text()).toBe("ok");
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+			`https://${PUBLIC_IP}/`,
+			"https://93.184.215.15/",
+		]);
+	});
+
 	it("sends Basic Auth from the URL as a header, never in the URL", async () => {
 		const fetch = vi.fn(async () => new Response("ok"));
 
@@ -122,7 +186,7 @@ describe("safeFetch", () => {
 		);
 
 		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toBe("https://bridge.example.com/simplefin/accounts");
+		expect(url).toBe(`https://${PUBLIC_IP}/simplefin/accounts`);
 		expect(new Headers(init.headers).get("authorization")).toBe(
 			`Basic ${Buffer.from("user:p@ss").toString("base64")}`,
 		);
@@ -169,7 +233,8 @@ describe("safeFetch", () => {
 
 		expect(await response.text()).toBe("done");
 		const [url, init] = fetch.mock.calls[1] as [string, RequestInit];
-		expect(url).toBe("https://other.example.com/next");
+		expect(url).toBe(`https://${PUBLIC_IP}/next`);
+		expect(new Headers(init.headers).get("host")).toBe("other.example.com");
 		expect(new Headers(init.headers).has("authorization")).toBe(false);
 	});
 
