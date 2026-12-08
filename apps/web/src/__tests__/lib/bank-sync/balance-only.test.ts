@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { listPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountBalanceSnapshotService } from "@/lib/services/account-balance-snapshot-service";
@@ -263,7 +264,7 @@ describe("Balance Only Sync Mode", () => {
 		expect(bank.requests.every((request) => request.balancesOnly)).toBe(true);
 	});
 
-	it("syncs a Budget Account's transactions and a Tracking Account's balance on one connection", async () => {
+	it("syncs a Budget Account's transactions and a Tracking Account's balance on one connection, with no posted or Pending Transactions for the Tracking Account", async () => {
 		const houseId = createHouse(40_000_000);
 		reportBalance("HOUSE", 40_100_000);
 		reportBalance("CHK", -1_000);
@@ -279,6 +280,20 @@ describe("Balance Only Sync Mode", () => {
 				externalAccountId: "HOUSE",
 				date: "2025-12-05",
 				amount: -3_000,
+			}),
+			providerTransaction({
+				externalTransactionId: "CHK-PENDING",
+				externalAccountId: "CHK",
+				date: "2025-12-06",
+				amount: -500,
+				pending: true,
+			}),
+			providerTransaction({
+				externalTransactionId: "HOUSE-PENDING",
+				externalAccountId: "HOUSE",
+				date: "2025-12-06",
+				amount: -700,
+				pending: true,
 			}),
 		);
 
@@ -313,6 +328,12 @@ describe("Balance Only Sync Mode", () => {
 				.sort(),
 		).toEqual(["adjustment", "opening"]);
 		expect(accounts.getById("budget", houseId).workingBalance).toBe(40_100_000);
+		expect(
+			listPendingTransactions(db, "budget").map(({ accountId, amount }) => ({
+				accountId,
+				amount,
+			})),
+		).toEqual([{ accountId: checking?.accountId, amount: -500 }]);
 	});
 
 	it("Create New gives a Tracking Account its Starting Balance from the bank, with no adjustment", async () => {
