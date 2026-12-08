@@ -873,6 +873,9 @@ function toDtos(
 			updatedAt,
 			// Server-only: what Unmatch restores.
 			matchedPreviousSnapshot: _matchSnapshot,
+			// Server-only: what Unlink restores, and its no-re-pair marker.
+			transferPairSnapshot: _pairSnapshot,
+			transferPairUnlinked: _pairUnlinked,
 			...row
 		}) => ({
 			...row,

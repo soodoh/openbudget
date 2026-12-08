@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -84,7 +85,11 @@ describe("Bank Sync reconciliation safeguards", () => {
 		ledger
 			.list("budget", { accountId })
 			.transactions.filter((row) => row.entryKind === "normal");
-	const sync = () => links.syncNow("budget", "connection", "editor");
+	const sync = () =>
+		syncConnection(db, "connection", {
+			now: NOW,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>
 		bank.state.transactions.push(providerTransaction(overrides));
 	/** Reconciles every cleared row through `date` at the current balance. */

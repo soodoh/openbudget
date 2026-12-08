@@ -7,7 +7,7 @@
  * the posted-row pipeline and, for Create New, posts the Starting Balance that
  * makes the cleared balance equal the bank's.
  */
-import { and, asc, eq, inArray, max, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
 	bankAccountLink,
@@ -32,10 +32,14 @@ import {
 	fetchSyncRange,
 	openCredentials,
 	resolveSyncProvider,
-	runConnectionSync,
 	type SyncRunnerDeps,
 	toSyncRunResult,
 } from "@/lib/bank-sync/sync-runner";
+import {
+	type ConnectionSyncOutcome,
+	startManualSync,
+} from "@/lib/bank-sync/sync-scheduler";
+import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import type {
 	BankAccountLinkDto,
 	LinkBankAccountsInput,
@@ -302,6 +306,21 @@ export class BankAccountLinkService {
 					now,
 				});
 				postStartingBalances("transactions_and_balance");
+				// The first links' backfill is the connection's first full sync.
+				if (!connection.lastSyncedAt) {
+					tx.update(bankConnection)
+						.set({
+							lastSyncedAt: now,
+							nextSyncAt: nextScheduledSyncAt(now, connection),
+						})
+						.where(
+							and(
+								eq(bankConnection.id, connection.id),
+								isNull(bankConnection.lastSyncedAt),
+							),
+						)
+						.run();
+				}
 				return counts;
 			},
 			{ behavior: "immediate" },
@@ -375,26 +394,55 @@ export class BankAccountLinkService {
 		);
 	}
 
-	/** Owner or Editor. Pulls new rows for every link of the connection. */
+	/**
+	 * Sync Now (Owner or Editor), for the whole connection or one linked
+	 * account. Starts the sync in the background and answers at once; the
+	 * route returns `result`, and `completion` settles when the sync ends.
+	 * Throws 429 within the connection's Sync Now cooldown.
+	 */
 	async syncNow(
 		budgetId: string,
 		connectionId: string,
 		actorRole: BudgetRole,
-	): Promise<SyncNowResult> {
+		{ linkId }: { linkId?: string } = {},
+	): Promise<{
+		result: SyncNowResult;
+		completion: Promise<ConnectionSyncOutcome | null>;
+	}> {
 		requireBankSyncRunner(actorRole);
 		const deps = this.runnerDeps();
 		requireBankConnection(this.db, budgetId, connectionId);
-		const sync = await runConnectionSync(this.db, connectionId, {
-			now: this.now(),
+		if (linkId) this.requireLink(connectionId, linkId);
+		const now = this.now();
+		const { started, completion } = startManualSync(this.db, connectionId, {
+			now,
 			deps,
+			linkIds: linkId ? [linkId] : undefined,
 		});
-		const { outcomes: _outcomes, ...summary } = sync;
 		return {
-			connection: toBankConnectionDto(
-				requireBankConnection(this.db, budgetId, connectionId),
-			),
-			sync: summary,
+			result: {
+				connection: toBankConnectionDto(
+					requireBankConnection(this.db, budgetId, connectionId),
+					now,
+				),
+				started,
+			},
+			completion,
 		};
+	}
+
+	private requireLink(connectionId: string, linkId: string) {
+		const link = this.db
+			.select({ id: bankAccountLink.id })
+			.from(bankAccountLink)
+			.where(
+				and(
+					eq(bankAccountLink.id, linkId),
+					eq(bankAccountLink.bankConnectionId, connectionId),
+				),
+			)
+			.get();
+		if (!link) throw new ServiceError(404, "Linked account not found");
 	}
 
 	private planLinks(

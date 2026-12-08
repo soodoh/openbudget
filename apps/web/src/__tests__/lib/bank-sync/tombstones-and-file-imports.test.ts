@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
 import { ImportService } from "@/lib/services/import-service";
@@ -84,7 +85,11 @@ describe("Bank Sync tombstones and rows already imported from files", () => {
 			.list("budget", { accountId })
 			.transactions.filter((row) => row.entryKind === "normal");
 	const byId = (id: string) => rows().find((row) => row.id === id);
-	const sync = () => links.syncNow("budget", "connection", "editor");
+	const sync = () =>
+		syncConnection(db, "connection", {
+			now: NOW,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>
 		bank.state.transactions.push(providerTransaction(overrides));
 	const importCsv = (...lines: string[]) =>

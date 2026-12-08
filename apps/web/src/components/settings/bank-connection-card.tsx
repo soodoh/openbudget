@@ -38,8 +38,15 @@ import {
 import {
 	BankAccountLinkStatus,
 	LinkAccountsButton,
-	SyncNowButton,
 } from "./bank-account-links";
+import {
+	ConnectionSchedule,
+	SyncAccountButton,
+	SyncNowButton,
+	type SyncNowController,
+	SyncNowMessage,
+	useSyncNow,
+} from "./bank-connection-sync";
 import { BankSyncWarnings } from "./bank-sync-warnings";
 import { SetupTokenDialog } from "./setup-token-dialog";
 
@@ -64,6 +71,7 @@ export function BankConnectionCard({
 		(link) => link.bankConnectionId === connection.id,
 	);
 	const refresh = useRefreshBankConnection(budgetId);
+	const sync = useSyncNow(budgetId, connection.id);
 	const provider = BANK_SYNC_PROVIDER_LABELS[connection.provider];
 
 	return (
@@ -90,9 +98,16 @@ export function BankConnectionCard({
 					connection={connection}
 					permissions={permissions}
 				/>
+				<ConnectionSchedule
+					budgetId={budgetId}
+					connection={connection}
+					canConfigure={permissions.canConfigure}
+					hasLinks={ownLinks.length > 0}
+				/>
 				<ExternalAccounts
 					accounts={connection.externalAccounts}
 					links={ownLinks}
+					sync={permissions.canSync ? sync : null}
 				/>
 				<BankSyncWarnings
 					links={ownLinks}
@@ -130,7 +145,7 @@ export function BankConnectionCard({
 							/>
 						)}
 						{permissions.canSync && ownLinks.length > 0 && (
-							<SyncNowButton budgetId={budgetId} connectionId={connection.id} />
+							<SyncNowButton sync={sync} />
 						)}
 						{permissions.canSync && (
 							<Button
@@ -146,6 +161,7 @@ export function BankConnectionCard({
 						{permissions.canConfigure && (
 							<DisconnectButton budgetId={budgetId} connection={connection} />
 						)}
+						<SyncNowMessage sync={sync} />
 					</div>
 				)}
 			</CardContent>
@@ -211,9 +227,12 @@ function ConnectionProblem({
 function ExternalAccounts({
 	accounts,
 	links,
+	sync,
 }: {
 	accounts: BankExternalAccount[];
 	links: BankAccountLinkDto[];
+	/** Per-account Sync Now, for members who may sync. */
+	sync: SyncNowController | null;
 }) {
 	const formatAmount = useFormatAmount();
 	const format = (account: BankExternalAccount) => {
@@ -235,28 +254,31 @@ function ExternalAccounts({
 		<section className="space-y-1.5">
 			<h3 className="text-sm font-medium">Accounts at this connection</h3>
 			<ul className="divide-y rounded-lg border text-sm">
-				{accounts.map((account) => (
-					<li
-						key={account.externalAccountId}
-						className="flex items-center justify-between gap-3 px-3 py-2"
-					>
-						<div>
-							<p className="font-medium">{account.name}</p>
-							{account.institution && (
-								<p className="text-xs text-muted-foreground">
-									{account.institution}
-								</p>
-							)}
-							<BankAccountLinkStatus
-								link={links.find(
-									(link) =>
-										link.externalAccountId === account.externalAccountId,
+				{accounts.map((account) => {
+					const link = links.find(
+						(entry) => entry.externalAccountId === account.externalAccountId,
+					);
+					return (
+						<li
+							key={account.externalAccountId}
+							className="flex items-center justify-between gap-3 px-3 py-2"
+						>
+							<div>
+								<p className="font-medium">{account.name}</p>
+								{account.institution && (
+									<p className="text-xs text-muted-foreground">
+										{account.institution}
+									</p>
 								)}
-							/>
-						</div>
-						<span className="tabular-nums">{format(account)}</span>
-					</li>
-				))}
+								<BankAccountLinkStatus link={link} />
+							</div>
+							<div className="flex items-center gap-1">
+								<span className="tabular-nums">{format(account)}</span>
+								{sync && link && <SyncAccountButton sync={sync} link={link} />}
+							</div>
+						</li>
+					);
+				})}
 			</ul>
 		</section>
 	);

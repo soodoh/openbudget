@@ -1,6 +1,6 @@
 /**
- * The idempotent Bank Sync runner. Link backfill and Sync Now call it; the
- * scheduler wraps it later.
+ * The idempotent Bank Sync runner. Link backfill uses its pieces; Sync Now,
+ * the scheduler and the cron trigger reach it through `sync-scheduler.ts`.
  *
  * Shape: (1) read the connection and links and open the vault, (2) make every
  * provider request, in windows of at most 90 days, before any write, (3)
@@ -22,9 +22,11 @@ import {
 	type ProviderFetchOutcome,
 } from "@/lib/bank-sync/bank-connection-service";
 import { applyLinkedRows } from "@/lib/bank-sync/pipeline";
+import { runAfterIngestStages } from "@/lib/bank-sync/pipeline/after-ingest";
 import type {
 	BankAccountLinkRow,
 	PostedRowContext,
+	StageOutcome,
 } from "@/lib/bank-sync/pipeline/types";
 import {
 	getBankSyncProvider,
@@ -250,6 +252,11 @@ export function applySyncResult(
 		.all();
 	const ruleSet = loadBudgetRuleSet(tx, connection.budgetId);
 	const counts: Record<string, number> = {};
+	const ingestedIds: string[] = [];
+	const collectIngested = (settled: StageOutcome) => {
+		if (settled.done && settled.outcome === "ingested" && settled.transactionId)
+			ingestedIds.push(settled.transactionId);
+	};
 
 	for (const { link, account } of linked) {
 		if (account.closed) continue;
@@ -268,7 +275,7 @@ export function applySyncResult(
 		let linkCounts: Record<string, number> = {};
 		switch (link.syncMode) {
 			case "transactions_and_balance":
-				linkCounts = applyLinkedRows(ctx, rows);
+				linkCounts = applyLinkedRows(ctx, rows, collectIngested);
 				Object.assign(
 					linkCounts,
 					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
@@ -304,6 +311,13 @@ export function applySyncResult(
 				.run();
 		}
 	}
+	const afterCounts = runAfterIngestStages(
+		{ tx, budgetId: connection.budgetId, now },
+		ingestedIds,
+	);
+	for (const [key, count] of Object.entries(afterCounts)) {
+		counts[key] = (counts[key] ?? 0) + count;
+	}
 	return counts;
 }
 
@@ -324,14 +338,19 @@ export function toSyncRunResult(
 }
 
 /**
- * Syncs every link of one Bank Connection: the single entry point Sync Now
- * (and later the scheduler) calls. Safe to repeat: known rows are skipped.
- * A provider failure is recorded on the connection and returned, not thrown.
+ * Syncs the links of one Bank Connection (all of them, or just `linkIds`).
+ * Safe to repeat: known rows are skipped. A provider failure is recorded on
+ * the connection and returned, not thrown. Callers hold the connection's
+ * sync lease (`sync-scheduler.ts`), so runs never overlap.
  */
 export async function runConnectionSync(
 	db: LedgerDb,
 	connectionId: string,
-	{ now, deps }: { now: Date; deps: SyncRunnerDeps },
+	{
+		now,
+		deps,
+		linkIds,
+	}: { now: Date; deps: SyncRunnerDeps; linkIds?: readonly string[] },
 ): Promise<SyncRunResult> {
 	const connection = db
 		.select()
@@ -356,7 +375,8 @@ export async function runConnectionSync(
 		.select()
 		.from(bankAccountLink)
 		.where(eq(bankAccountLink.bankConnectionId, connection.id))
-		.all();
+		.all()
+		.filter((link) => !linkIds || linkIds.includes(link.id));
 	const range = syncRangeFor(links, budgetToday(db, connection.budgetId, now));
 	const outcome = await fetchSyncRange(
 		resolveSyncProvider(deps, connection.provider),

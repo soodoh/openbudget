@@ -8,11 +8,14 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import type {
-	BankExternalAccount,
-	ProviderErrorMessage,
-	SyncWarning,
-	TransactionMatchSnapshot,
+import {
+	type BankExternalAccount,
+	DEFAULT_SYNC_INTERVAL_MINUTES,
+	type ProviderErrorMessage,
+	SYNC_JITTER_MAX_MINUTES,
+	type SyncWarning,
+	type TransactionMatchSnapshot,
+	type TransferPairSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
@@ -657,6 +660,16 @@ export const transaction = sqliteTable(
 		matchedPreviousSnapshot: text("matched_previous_snapshot", {
 			mode: "json",
 		}).$type<TransactionMatchSnapshot>(),
+		/** What Unlink restores; set while `matchState` is `transfer_auto_paired`. */
+		transferPairSnapshot: text("transfer_pair_snapshot", {
+			mode: "json",
+		}).$type<TransferPairSnapshot>(),
+		/** Set by Unlink: transfer auto-pairing never pairs this row again. */
+		transferPairUnlinked: integer("transfer_pair_unlinked", {
+			mode: "boolean",
+		})
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1052,6 +1065,28 @@ export const bankConnection = sqliteTable(
 			.$type<ProviderErrorMessage[]>()
 			.notNull()
 			.default([]),
+		/** Minutes between scheduled syncs (Owner-configurable). */
+		syncIntervalMinutes: integer("sync_interval_minutes")
+			.notNull()
+			.default(DEFAULT_SYNC_INTERVAL_MINUTES),
+		/**
+		 * A random offset fixed per connection, added to every scheduled sync so
+		 * connections created together do not all poll at the same moment.
+		 */
+		jitterOffsetMinutes: integer("jitter_offset_minutes")
+			.notNull()
+			.default(0)
+			.$defaultFn(() => Math.floor(Math.random() * SYNC_JITTER_MAX_MINUTES)),
+		/** When the scheduler next syncs it; null means as soon as it can. */
+		nextSyncAt: integer("next_sync_at", { mode: "timestamp_ms" }),
+		/** Lease held by the run syncing it now; expired leases are free. */
+		lockedUntil: integer("locked_until", { mode: "timestamp_ms" }),
+		/** Start of the latest successful sync of every linked account. */
+		lastSyncedAt: integer("last_synced_at", { mode: "timestamp_ms" }),
+		/** Start of the latest Sync Now, for its cooldown. */
+		lastManualSyncAt: integer("last_manual_sync_at", { mode: "timestamp_ms" }),
+		/** Failed syncs since the last success; drives the retry backoff. */
+		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

@@ -14,7 +14,6 @@ import {
 	type BankAccountLinkDto,
 	type BankConnectionDto,
 	type BankSyncOverview,
-	type BankSyncRunDto,
 	type BankSyncStatus,
 	bankSyncPermissions,
 	type LinkBankAccountsInput,
@@ -66,6 +65,10 @@ export function makeConnection(
 			},
 		],
 		providerErrors: [],
+		syncIntervalMinutes: 360,
+		lastSyncedAt: null,
+		nextSyncAt: null,
+		syncing: false,
 		createdAt: "2025-12-01T00:00:00.000Z",
 		updatedAt: "2025-12-01T00:00:00.000Z",
 		...overrides,
@@ -114,6 +117,8 @@ export function makeLink(
 export interface FakeFailure {
 	status: number;
 	error: string;
+	/** For a `429`: sent as `Retry-After` and in the body. */
+	retryAfterSeconds?: number;
 }
 
 export interface BankSyncApiOptions {
@@ -130,8 +135,12 @@ export interface BankSyncApiOptions {
 	/** Budget accounts offered for Link to Existing. */
 	accounts?: AccountSummary[];
 	linkFailure?: FakeFailure;
-	/** What Sync Now reports. */
-	syncRun?: BankSyncRunDto;
+	/** Sync Now's answer when refused (e.g. a 429 cooldown). */
+	syncFailure?: FakeFailure;
+	/** False when a sync of the connection was already running. */
+	syncStarted?: boolean;
+	/** What a frequency change reports besides the new interval. */
+	rescheduled?: Partial<BankConnectionDto>;
 }
 
 export function stubBankSyncApi({
@@ -145,11 +154,21 @@ export function stubBankSyncApi({
 	links = [],
 	accounts = [],
 	linkFailure,
-	syncRun = { ok: true, error: null, importedCount: 0 },
+	syncFailure,
+	syncStarted = true,
+	rescheduled = {},
 }: BankSyncApiOptions) {
 	const state = { connections: [...connections], links: [...links] };
-	const fail = ({ status, error }: FakeFailure) =>
-		Response.json({ error }, { status });
+	const fail = ({ status, error, retryAfterSeconds }: FakeFailure) =>
+		retryAfterSeconds === undefined
+			? Response.json({ error }, { status })
+			: Response.json(
+					{ error, retryAfterSeconds },
+					{
+						status,
+						headers: { "Retry-After": String(retryAfterSeconds) },
+					},
+				);
 	const update = (id: string, patch: Partial<BankConnectionDto>) => {
 		state.connections = state.connections.map((connection) =>
 			connection.id === id ? { ...connection, ...patch } : connection,
@@ -159,7 +178,7 @@ export function stubBankSyncApi({
 	const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		const connectionMatch = new RegExp(
-			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync)?$`,
+			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync|/links/[^/]+/sync)?$`,
 		).exec(url);
 		if (url === bankSyncUrl && method === "GET") {
 			const overview: BankSyncOverview = {
@@ -203,17 +222,27 @@ export function stubBankSyncApi({
 					{ status: 201 },
 				);
 			}
-			if (action === "/sync") {
-				return Response.json({
-					connection: state.connections.find((entry) => entry.id === id),
-					sync: syncRun,
-				});
+			if (action?.endsWith("/sync")) {
+				if (syncFailure) return fail(syncFailure);
+				const connection = update(id, { syncing: true });
+				return Response.json(
+					{ connection, started: syncStarted },
+					{ status: 202 },
+				);
 			}
 			if (action === "/reconnect") {
 				if (reconnectFailure) return fail(reconnectFailure);
 				return Response.json(update(id, { status: "active", lastError: null }));
 			}
 			return Response.json(update(id, refreshed));
+		}
+		if (connectionMatch && !connectionMatch[2] && method === "PATCH") {
+			const input = JSON.parse(String(init.body)) as {
+				syncIntervalMinutes: number;
+			};
+			return Response.json(
+				update(connectionMatch[1], { ...input, ...rescheduled }),
+			);
 		}
 		if (connectionMatch && !connectionMatch[2] && method === "DELETE") {
 			state.connections = state.connections.filter(
@@ -231,7 +260,10 @@ export function stubBankSyncApi({
 		fetchMock.mock.calls
 			.filter(([u, init]) => u === url && (init?.method ?? "GET") === method)
 			.map(([, init]) => (init?.body ? JSON.parse(String(init.body)) : null));
-	return { fetchMock, requests };
+	/** The background sync ends: the next overview read shows `patch`. */
+	const finishSync = (id: string, patch: Partial<BankConnectionDto> = {}) =>
+		update(id, { syncing: false, ...patch });
+	return { fetchMock, requests, finishSync };
 }
 
 export async function renderBankSyncSettings() {

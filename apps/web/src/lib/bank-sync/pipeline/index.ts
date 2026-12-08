@@ -59,11 +59,12 @@ export function runPostedRowStages(
 
 /**
  * Applies one linked account's provider rows in date order and returns how
- * many rows ended in each outcome.
+ * many rows ended in each outcome. `onSettled` sees each posted row's result.
  */
 export function applyLinkedRows(
 	ctx: PostedRowContext,
 	rows: readonly ProviderTransaction[],
+	onSettled?: (result: Settled) => void,
 ): Record<string, number> {
 	const counts: Record<string, number> = {};
 	const ordered = [...rows].sort(
@@ -77,7 +78,9 @@ export function applyLinkedRows(
 			counts.pending_ignored = (counts.pending_ignored ?? 0) + 1;
 			continue;
 		}
-		const { outcome } = runPostedRowStages(ctx, row);
+		const settled = runPostedRowStages(ctx, row);
+		onSettled?.(settled);
+		const { outcome } = settled;
 		counts[outcome] = (counts[outcome] ?? 0) + 1;
 	}
 	return counts;

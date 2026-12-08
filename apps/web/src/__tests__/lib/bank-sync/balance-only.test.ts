@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountBalanceSnapshotService } from "@/lib/services/account-balance-snapshot-service";
 import { AccountService } from "@/lib/services/account-service";
@@ -121,7 +122,14 @@ describe("Balance Only Sync Mode", () => {
 		ledger.list("budget", { accountId }).transactions;
 	const adjustmentsIn = (accountId: string) =>
 		rowsIn(accountId).filter((row) => row.entryKind === "adjustment");
-	const syncNow = () => links.syncNow("budget", "connection", "editor");
+	const syncNow = async () => {
+		const outcome = await syncConnection(db, "connection", {
+			now,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
+		if (outcome.status !== "synced") throw new Error("Expected a sync");
+		return outcome.result;
+	};
 
 	it("worked example: repeated syncs on one day keep one reconciled Balance Sync Adjustment and one snapshot, both following the bank", async () => {
 		const houseId = createHouse(40_000_000);
@@ -247,7 +255,8 @@ describe("Balance Only Sync Mode", () => {
 			}),
 		);
 
-		const { sync } = await linkHouse(houseId).then(() => syncNow());
+		await linkHouse(houseId);
+		const sync = await syncNow();
 
 		expect(sync.importedCount).toBe(0);
 		expect(rowsIn(houseId).map((row) => row.entryKind)).toEqual(["opening"]);

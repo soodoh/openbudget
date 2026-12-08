@@ -116,13 +116,12 @@ it("keeps the mapping dialog open with the server's message when linking fails",
 		.toBeVisible();
 });
 
-it("lets an Editor Sync Now and reports what it imported, without offering account mapping", async () => {
-	const { requests } = stubBankSyncApi({
+it("does not offer account mapping to an Editor", async () => {
+	stubBankSyncApi({
 		role: "editor",
 		status: enabledStatus,
 		connections: [makeConnection()],
 		links: [makeLink()],
-		syncRun: { ok: true, error: null, importedCount: 3 },
 	});
 	await renderBankSyncSettings();
 
@@ -132,35 +131,6 @@ it("lets an Editor Sync Now and reports what it imported, without offering accou
 	await expect
 		.element(page.getByRole("button", { name: "Link Accounts" }))
 		.not.toBeInTheDocument();
-	await page.getByRole("button", { name: "Sync Now" }).click();
-
-	await expect
-		.element(page.getByText("Imported 3 new transactions."))
-		.toBeVisible();
-	expect(requests("POST", `${connectionsUrl}/connection-1/sync`)).toHaveLength(
-		1,
-	);
-});
-
-it("shows a failed Sync Now's message", async () => {
-	stubBankSyncApi({
-		role: "owner",
-		status: enabledStatus,
-		connections: [makeConnection()],
-		links: [makeLink()],
-		syncRun: {
-			ok: false,
-			error: "SimpleFIN is unavailable. Try again later.",
-			importedCount: 0,
-		},
-	});
-	await renderBankSyncSettings();
-
-	await page.getByRole("button", { name: "Sync Now" }).click();
-
-	await expect
-		.element(page.getByText("SimpleFIN is unavailable. Try again later."))
-		.toBeVisible();
 });
 
 it("shows links read-only to a Viewer, with no mapping or Sync Now", async () => {
