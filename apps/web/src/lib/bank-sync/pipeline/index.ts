@@ -1,6 +1,8 @@
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
 import { ingestNewRow } from "./ingest-new-row";
 import { matchExistingTransaction } from "./match-existing-transaction";
+import { recordPendingRows } from "./record-pending-rows";
+import { resolvePendingTransaction } from "./resolve-pending-transaction";
 import { skipAlreadySynced } from "./skip-already-synced";
 import { skipBeforeSyncStartDate } from "./skip-before-sync-start-date";
 import type { PostedRowContext, PostedRowStage, StageOutcome } from "./types";
@@ -25,6 +27,7 @@ export const POSTED_ROW_STAGES: readonly PostedRowStage[] = [
 	// slot: cross-source CSV/OFX dedup (#161)
 
 	// slot: resolve the matching Pending Transaction (#159)
+	resolvePendingTransaction,
 
 	// slot: Transaction Match ±10 days (#158)
 	matchExistingTransaction,
@@ -63,12 +66,17 @@ export function applyLinkedRows(
 			a.date.localeCompare(b.date) ||
 			a.externalTransactionId.localeCompare(b.externalTransactionId),
 	);
+	// Pending Transactions take their own path, first, so a posting in the
+	// same sync can resolve them (#159).
+	Object.assign(
+		counts,
+		recordPendingRows(
+			ctx,
+			ordered.filter((row) => row.pending),
+		),
+	);
 	for (const row of ordered) {
-		// slot: Pending Transactions take their own path (#159)
-		if (row.pending) {
-			counts.pending_ignored = (counts.pending_ignored ?? 0) + 1;
-			continue;
-		}
+		if (row.pending) continue;
 		const { outcome } = runPostedRowStages(ctx, row);
 		counts[outcome] = (counts[outcome] ?? 0) + 1;
 	}

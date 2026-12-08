@@ -5,9 +5,11 @@ import type {
 	ConnectBankInput,
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
+	PendingTransactionDto,
 	SyncNowResult,
 	UnmatchTransactionResult,
 } from "@/lib/contracts/bank-sync";
+import type { TransactionDto } from "@/lib/contracts/ledger";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -136,6 +138,28 @@ export function useUnmatchTransaction(budgetId: string) {
 	return useBankSyncLedgerMutation(budgetId, (transactionId: string) =>
 		ledgerRequest<UnmatchTransactionResult>(
 			`${bankSyncUrl(budgetId)}/transactions/${encodeURIComponent(transactionId)}/unmatch`,
+			"POST",
+		),
+	);
+}
+
+/** The Budget's Pending Transactions, for the Register's Pending section. */
+export function usePendingTransactions(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.pendingTransactions(budgetId),
+		queryFn: () =>
+			ledgerRequest<PendingTransactionDto[]>(
+				`${bankSyncUrl(budgetId)}/pending`,
+			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+/** Enter Now: promotes a Pending Transaction into an uncleared transaction. */
+export function useEnterPendingTransaction(budgetId: string) {
+	return useBankSyncLedgerMutation(budgetId, (pendingId: string) =>
+		ledgerRequest<TransactionDto>(
+			`${bankSyncUrl(budgetId)}/pending/${encodeURIComponent(pendingId)}/enter`,
 			"POST",
 		),
 	);

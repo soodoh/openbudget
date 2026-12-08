@@ -1358,6 +1358,19 @@ function saveEntry(
 	return entryId;
 }
 
+/**
+ * The register's create inside the caller's write transaction (same hooks as
+ * `TransactionService.create`; the caller checks the actor's role).
+ */
+export function createTransactionEntry(
+	db: DbExecutor,
+	budgetId: string,
+	draft: Ledger.CreateTransactionInput,
+): Ledger.TransactionDto {
+	const entryId = saveEntry(db, budgetId, ledgerInput(createInput, draft));
+	return toDtos(db, budgetId, [requireEntry(db, budgetId, entryId)])[0];
+}
+
 function setBulkCategory(
 	db: DbExecutor,
 	budgetId: string,
@@ -1565,11 +1578,10 @@ export class TransactionService {
 		actorRole: BudgetRole = "editor",
 	): Ledger.TransactionDto {
 		requireWriteRole(actorRole);
-		const input = ledgerInput(createInput, draft);
-		return this.db.transaction((db) => {
-			const entryId = saveEntry(db, budgetId, input);
-			return toDtos(db, budgetId, [requireEntry(db, budgetId, entryId)])[0];
-		}, immediate);
+		return this.db.transaction(
+			(db) => createTransactionEntry(db, budgetId, draft),
+			immediate,
+		);
 	}
 
 	update(

@@ -652,6 +652,11 @@ export const transaction = sqliteTable(
 		matchState: text("match_state", { enum: TRANSACTION_MATCH_STATES })
 			.notNull()
 			.default("none"),
+		/**
+		 * The Pending Transaction this row was promoted from (Enter Now). Kept
+		 * after the pending row resolves, so the posting matches it first.
+		 */
+		matchedFromPendingId: text("matched_from_pending_id"),
 		/** What Unmatch restores; set while `matchState` is `matched`. */
 		matchedPreviousSnapshot: text("matched_previous_snapshot", {
 			mode: "json",
@@ -1100,6 +1105,49 @@ export const bankAccountLink = sqliteTable(
 		uniqueIndex("bank_account_link_external_account_unique").on(
 			table.bankConnectionId,
 			table.externalAccountId,
+		),
+	],
+);
+
+/**
+ * An unsettled authorization from a Bank Connection, shown in the Register's
+ * Pending section only: never a ledger row, so it changes no balance, Ready to
+ * Assign, Actual or Report. It resolves when its posted row arrives and
+ * expires at `expiresAt` (14 days after the bank last reported it).
+ * Disconnecting the connection removes it.
+ */
+export const pendingTransaction = sqliteTable(
+	"pending_transaction",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		bankConnectionId: text("bank_connection_id")
+			.notNull()
+			.references(() => bankConnection.id, { onDelete: "cascade" }),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		date: text("date").notNull(),
+		amount: integer("amount").notNull(),
+		originalStatement: text("original_statement"),
+		payeeName: text("payee_name"),
+		firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("pending_transaction_account_external_id_unique").on(
+			table.accountId,
+			table.externalTransactionId,
+		),
+		index("pending_transaction_bank_connection_id_idx").on(
+			table.bankConnectionId,
 		),
 	],
 );

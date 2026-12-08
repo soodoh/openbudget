@@ -267,6 +267,11 @@ vi.mock("@/lib/hooks/use-scheduled-transactions", () => ({
 	useSkipScheduledOccurrence: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+vi.mock("@/lib/hooks/use-bank-sync", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/hooks/use-bank-sync")>()),
+	usePendingTransactions: () => ({ data: [] }),
+}));
+
 vi.mock("@/lib/hooks/use-imports", () => ({
 	useImportMappings: () => ({ data: [] }),
 	useCreateImportMapping: () => ({ mutate: vi.fn(), isPending: false }),
