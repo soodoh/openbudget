@@ -20,10 +20,24 @@ export function chosenRolloverBalances(
 	balances: readonly FreshStartRolloverBalance[],
 	choices: Partial<Record<string, Minor>>,
 ): Record<string, Minor> {
+	return balancesByTarget(balances, (_, key) => choices[key] ?? 0);
+}
+
+/** Each carried Rollover's current balance, keyed by source target. */
+export function currentRolloverBalances(
+	balances: readonly FreshStartRolloverBalance[],
+): Record<string, Minor> {
+	return balancesByTarget(balances, ({ currentBalance }) => currentBalance);
+}
+
+function balancesByTarget(
+	balances: readonly FreshStartRolloverBalance[],
+	pick: (balance: FreshStartRolloverBalance, key: string) => Minor,
+): Record<string, Minor> {
 	return Object.fromEntries(
-		balances.map(({ target }) => {
-			const key = forecastPlanTargetKey(target);
-			return [key, choices[key] ?? 0];
+		balances.map((balance) => {
+			const key = forecastPlanTargetKey(balance.target);
+			return [key, pick(balance, key)];
 		}),
 	);
 }

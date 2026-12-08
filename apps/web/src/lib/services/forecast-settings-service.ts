@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm";
 import { budget, category, categoryGroup } from "@/db/schema";
-import type { BudgetRole, FlexBucket, Minor } from "@/lib/contracts/common";
+import type {
+	BudgetRole,
+	FlexBucket,
+	Minor,
+	Month,
+} from "@/lib/contracts/common";
 import type {
 	BudgetingScopeResult,
 	FlexBucketResult,
@@ -34,16 +39,16 @@ const FLEX_BUDGET: ForecastPlanTarget = { kind: "flex_budget" };
  * Forecast planning guard and the transaction. Category creation and Fresh
  * Start route bucket choices through here so bucket-dependent defaults stay in
  * one place: a Category or Category Group whose Rollover was never set gets
- * the bucket's Rollover default from the current budget month (`now` pins
- * "today"). A group's bucket and Rollover are stored whatever its Budgeting
- * Scope and apply while it is `By Group`.
+ * the bucket's Rollover default from `currentMonth` (the budget's current
+ * month, or a Fresh Start's first month). A group's bucket and Rollover are
+ * stored whatever its Budgeting Scope and apply while it is `By Group`.
  */
 export function assignFlexBucket(
 	tx: DbExecutor,
 	budgetId: string,
 	target: FlexBucketTarget,
 	bucket: FlexBucket,
-	now = new Date(),
+	currentMonth: Month,
 ): void {
 	if (target.kind === "category_group") {
 		requireForecastExpenseGroup(
@@ -69,18 +74,7 @@ export function assignFlexBucket(
 			.where(eq(category.id, target.categoryId))
 			.run();
 	}
-	const timezone = tx
-		.select({ timezone: budget.timezone })
-		.from(budget)
-		.where(eq(budget.id, budgetId))
-		.get()?.timezone;
-	applyRolloverDefault(
-		tx,
-		budgetId,
-		target,
-		bucket,
-		currentBudgetMonth(timezone ?? "UTC", now),
-	);
+	applyRolloverDefault(tx, budgetId, target, bucket, currentMonth);
 }
 
 /** Forecast Mode settings: the Forecast Layout and Flex Buckets. */
@@ -130,8 +124,16 @@ export class ForecastSettingsService {
 		now = new Date(),
 	): FlexBucketResult {
 		return this.db.transaction((tx) => {
-			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
-			assignFlexBucket(tx, budgetId, target, bucket, now);
+			const { timezone } = requireForecastPlanning(tx, budgetId, {
+				writeAs: actorRole,
+			});
+			assignFlexBucket(
+				tx,
+				budgetId,
+				target,
+				bucket,
+				currentBudgetMonth(timezone, now),
+			);
 			return { target, bucket };
 		});
 	}

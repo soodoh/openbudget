@@ -290,9 +290,8 @@ export function forecastFreshStartHooks(
 				{ kind: "category", categoryId: targetCategoryId },
 				bucket,
 				// The new budget starts in `startMonth`, so bucket defaults such as
-				// Rollover start there too. Mid-month noon UTC falls in that month
-				// in every timezone.
-				new Date(`${startMonth}-15T12:00:00Z`),
+				// Rollover start there too.
+				startMonth,
 			);
 		},
 		afterClone: (context) => {

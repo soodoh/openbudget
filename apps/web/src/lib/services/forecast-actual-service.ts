@@ -1,4 +1,5 @@
 import { type Month, monthFromDay, monthRange } from "@/lib/contracts/common";
+import type { PlanningGroupKind } from "@/lib/contracts/forecast";
 import type {
 	ForecastActualsQueryResult,
 	ForecastCategoryActual,
@@ -110,7 +111,7 @@ export function computeForecastActuals(
 	}
 
 	const forecastCategories = categories.filter(
-		(cat): cat is typeof cat & { groupKind: "income" | "expense" } =>
+		(cat): cat is typeof cat & { groupKind: PlanningGroupKind } =>
 			cat.groupKind === "income" || cat.groupKind === "expense",
 	);
 

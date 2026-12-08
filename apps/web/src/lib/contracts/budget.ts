@@ -173,6 +173,9 @@ export interface UpdateBudgetInput {
 	referenceMonthlyIncome?: Minor | null;
 }
 
+/** A Fresh Start review step shown after its details, before confirming. */
+export type FreshStartReviewStepId = "flex-buckets" | "rollover-balances";
+
 export interface FreshStartInput {
 	name: string;
 	month: Month;

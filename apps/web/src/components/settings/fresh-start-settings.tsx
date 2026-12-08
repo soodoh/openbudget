@@ -7,6 +7,7 @@ import {
 } from "@/components/settings/fresh-start-flex-buckets-step";
 import {
 	chosenRolloverBalances,
+	currentRolloverBalances,
 	FreshStartRolloverBalancesStep,
 } from "@/components/settings/fresh-start-rollover-balances-step";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { BudgetSummary, FreshStartInput } from "@/lib/contracts/budget";
+import type {
+	BudgetSummary,
+	FreshStartInput,
+	FreshStartReviewStepId,
+} from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -36,15 +41,11 @@ import {
 	isValidMonth,
 	type Minor,
 } from "@/lib/contracts/common";
-import { forecastPlanTargetKey } from "@/lib/contracts/forecast";
 import {
 	useFlexBucketSuggestions,
 	useFreshStartBudget,
 	useFreshStartRolloverBalances,
 } from "@/lib/hooks/use-budgets";
-
-/** A review step shown after the Fresh Start details, before confirming. */
-type FreshStartReviewStepId = "flex-buckets" | "rollover-balances";
 
 /** The review steps a Fresh Start from `sourceMode` into `targetMode` shows. */
 function freshStartReviewSteps(
@@ -265,14 +266,7 @@ function FreshStartForm({
 					}
 					onUseCurrent={() =>
 						setRolloverBalanceChoices(
-							Object.fromEntries(
-								(rolloverBalances.data ?? []).map(
-									({ target, currentBalance }) => [
-										forecastPlanTargetKey(target),
-										currentBalance,
-									],
-								),
-							),
+							currentRolloverBalances(rolloverBalances.data ?? []),
 						)
 					}
 					currency={budget.currency}

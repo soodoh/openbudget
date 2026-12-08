@@ -18,6 +18,7 @@ import {
 	isValidCategoryGroupKind,
 } from "../contracts/common";
 import { generateId } from "../id";
+import { currentBudgetMonth } from "../planning/budget-month";
 import { assignFlexBucket } from "./forecast-settings-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -34,7 +35,7 @@ export class CategoryServiceError extends Error {
 
 function requireBudget(db: Reader, budgetId: string) {
 	const row = db
-		.select({ id: budget.id, mode: budget.mode })
+		.select({ id: budget.id, mode: budget.mode, timezone: budget.timezone })
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get();
@@ -216,7 +217,7 @@ export class CategoryService {
 		now = new Date(),
 	): typeof category.$inferSelect {
 		return this.db.transaction((tx) => {
-			const { mode } = requireBudget(tx, budgetId);
+			const { mode, timezone } = requireBudget(tx, budgetId);
 			const group = requireGroup(tx, budgetId, groupId);
 			assertGroupKindAllowedForMode(mode, group.kind);
 			const hasFlexBucket = mode === "forecast" && group.kind === "expense";
@@ -254,7 +255,7 @@ export class CategoryService {
 					budgetId,
 					{ kind: "category", categoryId: id },
 					input.flexBucket ?? "flex",
-					now,
+					currentBudgetMonth(timezone, now),
 				);
 			}
 			const created = tx

@@ -22,9 +22,18 @@ export type ForecastPlanTarget =
 	| { kind: "category_group"; groupId: string }
 	| { kind: "flex_budget" };
 
+const categoryTargetSchema = z.object({
+	kind: z.literal("category"),
+	categoryId: z.string().min(1),
+});
+const categoryGroupTargetSchema = z.object({
+	kind: z.literal("category_group"),
+	groupId: z.string().min(1),
+});
+
 export const forecastPlanTargetSchema = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("category"), categoryId: z.string().min(1) }),
-	z.object({ kind: z.literal("category_group"), groupId: z.string().min(1) }),
+	categoryTargetSchema,
+	categoryGroupTargetSchema,
 	z.object({ kind: z.literal("flex_budget") }),
 ]);
 
@@ -140,13 +149,15 @@ export interface ForecastLayoutResult {
  * What can hold a **Flex Bucket**: an expense Category, or an expense Category
  * Group whose own bucket applies while it is `By Group`.
  */
-export type FlexBucketTarget =
-	| { kind: "category"; categoryId: string }
-	| { kind: "category_group"; groupId: string };
+export type FlexBucketTarget = Exclude<
+	ForecastPlanTarget,
+	{ kind: "flex_budget" }
+>;
 
+/** `forecastPlanTargetSchema` without the Flex Budget. */
 export const flexBucketTargetSchema = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("category"), categoryId: z.string().min(1) }),
-	z.object({ kind: z.literal("category_group"), groupId: z.string().min(1) }),
+	categoryTargetSchema,
+	categoryGroupTargetSchema,
 ]);
 
 /** Moves an expense Category or Category Group into a **Flex Bucket**. */
