@@ -64,6 +64,8 @@ export interface RegisterApiOptions {
 	) => TransactionDto;
 	/** The rows that replace a matched row after Unmatch. */
 	unmatch?: (current: TransactionDto) => TransactionDto[];
+	/** The rows (by id) that replace an auto-paired transfer after Unlink. */
+	unlink?: (current: TransactionDto) => TransactionDto[];
 }
 
 function applyPatch(
@@ -101,6 +103,7 @@ export function stubRegisterApi(
 		preview = { total: 0, rows: [] },
 		saveTransaction,
 		unmatch,
+		unlink,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
@@ -191,6 +194,14 @@ export function stubRegisterApi(
 					restoredId: restored.id,
 					importedId: imported.id,
 				});
+			}
+			const unlinked = transactions.find(
+				(tx) => url === `${api}/bank-sync/transactions/${tx.id}/unlink`,
+			);
+			if (method === "POST" && unlinked && unlink) {
+				const replaced = new Map(unlink(unlinked).map((tx) => [tx.id, tx]));
+				transactions = transactions.map((tx) => replaced.get(tx.id) ?? tx);
+				return Response.json({ transactionIds: [...replaced.keys()] });
 			}
 			if (method === "POST" && url === `${api}/rules`)
 				return Response.json(

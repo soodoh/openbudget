@@ -84,3 +84,68 @@ describe("Register Transaction Match badge", () => {
 			.not.toBeInTheDocument();
 	});
 });
+
+const autoPaired = makeTransaction({
+	id: "tx-visa-payment",
+	date: "2025-12-02",
+	amount: -50_000,
+	originalStatement: "VISA PAYMENT",
+	cleared: true,
+	reviewStatus: "needs_review",
+	externalTransactionId: "CHK-PAY",
+	transferTransactionId: "tx-visa-side",
+	matchState: "transfer_auto_paired",
+});
+const unlinked = makeTransaction({
+	...autoPaired,
+	payeeName: "VISA PAYMENT",
+	categoryId: "c-card",
+	categoryName: "Card payment",
+	transferTransactionId: null,
+	matchState: "none",
+});
+
+describe("Register auto-paired transfer badge", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("shows Auto-paired with Unlink for an Editor, and Unlink leaves an independent row after refresh", async () => {
+		const { mutations } = stubRegisterApi("editor", [autoPaired], {
+			unlink: () => [unlinked],
+		});
+		renderRegister();
+
+		await expect
+			.element(page.getByTestId("auto-paired-badge-tx-visa-payment"))
+			.toHaveTextContent("Auto-paired");
+		await page.getByRole("button", { name: "Unlink Transfer" }).click();
+
+		expect(mutations).toHaveBeenCalledWith(
+			`${api}/bank-sync/transactions/tx-visa-payment/unlink`,
+			"POST",
+			undefined,
+		);
+		await expect
+			.element(page.getByTestId("auto-paired-badge-tx-visa-payment"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId("original-statement-trigger-tx-visa-payment"))
+			.toHaveTextContent("VISA PAYMENT");
+		await expect
+			.element(page.getByRole("button", { name: "Unlink Transfer" }))
+			.not.toBeInTheDocument();
+	});
+
+	it("shows the Auto-paired badge to a Viewer without Unlink", async () => {
+		stubRegisterApi("viewer", [autoPaired]);
+		renderRegister();
+
+		await expect
+			.element(page.getByTestId("auto-paired-badge-tx-visa-payment"))
+			.toHaveTextContent("Auto-paired");
+		await expect
+			.element(page.getByRole("button", { name: "Unlink Transfer" }))
+			.not.toBeInTheDocument();
+	});
+});
