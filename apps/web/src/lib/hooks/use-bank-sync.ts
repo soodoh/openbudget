@@ -6,6 +6,8 @@ import type {
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
 	SyncNowResult,
+	UnlinkTransferResult,
+	UnmatchTransactionResult,
 	UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
 import {
@@ -180,6 +182,25 @@ export function useUpdateBankConnectionSchedule(budgetId: string) {
 				"PATCH",
 				input,
 			),
+	);
+}
+
+/** Unmatch: splits a Transaction Match back into the entry and the import. */
+export function useUnmatchTransaction(budgetId: string) {
+	return useBankSyncLedgerMutation(budgetId, (transactionId: string) =>
+		ledgerRequest<UnmatchTransactionResult>(
+			`${bankSyncUrl(budgetId)}/transactions/${encodeURIComponent(transactionId)}/unmatch`,
+			"POST",
+		),
+	);
+}
+
+export function useUnlinkTransfer(budgetId: string) {
+	return useBankSyncLedgerMutation(budgetId, (transactionId: string) =>
+		ledgerRequest<UnlinkTransferResult>(
+			`${bankSyncUrl(budgetId)}/transactions/${encodeURIComponent(transactionId)}/unlink`,
+			"POST",
+		),
 	);
 }
 

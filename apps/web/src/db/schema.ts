@@ -13,6 +13,9 @@ import {
 	DEFAULT_SYNC_INTERVAL_MINUTES,
 	type ProviderErrorMessage,
 	SYNC_JITTER_MAX_MINUTES,
+	type SyncWarning,
+	type TransactionMatchSnapshot,
+	type TransferPairSnapshot,
 } from "@/lib/contracts/bank-sync";
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
@@ -38,6 +41,7 @@ import {
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
+	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
 import type {
@@ -648,6 +652,24 @@ export const transaction = sqliteTable(
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		/** How Bank Sync paired this row (Transaction Match, transfer). */
+		matchState: text("match_state", { enum: TRANSACTION_MATCH_STATES })
+			.notNull()
+			.default("none"),
+		/** What Unmatch restores; set while `matchState` is `matched`. */
+		matchedPreviousSnapshot: text("matched_previous_snapshot", {
+			mode: "json",
+		}).$type<TransactionMatchSnapshot>(),
+		/** What Unlink restores; set while `matchState` is `transfer_auto_paired`. */
+		transferPairSnapshot: text("transfer_pair_snapshot", {
+			mode: "json",
+		}).$type<TransferPairSnapshot>(),
+		/** Set by Unlink: transfer auto-pairing never pairs this row again. */
+		transferPairUnlinked: integer("transfer_pair_unlinked", {
+			mode: "boolean",
+		})
+			.notNull()
+			.default(false),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1101,6 +1123,11 @@ export const bankAccountLink = sqliteTable(
 		lastSyncedBalanceAt: integer("last_synced_balance_at", {
 			mode: "timestamp_ms",
 		}),
+		/** Provider changes sync refused to apply to reconciled rows. */
+		syncWarnings: text("sync_warnings", { mode: "json" })
+			.$type<SyncWarning[]>()
+			.notNull()
+			.default([]),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1114,6 +1141,32 @@ export const bankAccountLink = sqliteTable(
 		uniqueIndex("bank_account_link_external_account_unique").on(
 			table.bankConnectionId,
 			table.externalAccountId,
+		),
+	],
+);
+
+/**
+ * A synced row the user deleted. Bank Sync never imports that provider id
+ * into the account again, however often overlapping windows report it.
+ */
+export const syncedTransactionTombstone = sqliteTable(
+	"synced_transaction_tombstone",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: BANK_SYNC_PROVIDERS }).notNull(),
+		externalTransactionId: text("external_transaction_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("synced_transaction_tombstone_unique").on(
+			table.accountId,
+			table.provider,
+			table.externalTransactionId,
 		),
 	],
 );

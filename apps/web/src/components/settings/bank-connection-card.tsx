@@ -47,6 +47,7 @@ import {
 	SyncNowMessage,
 	useSyncNow,
 } from "./bank-connection-sync";
+import { BankSyncWarnings } from "./bank-sync-warnings";
 import { SetupTokenDialog } from "./setup-token-dialog";
 
 /**
@@ -107,6 +108,10 @@ export function BankConnectionCard({
 					accounts={connection.externalAccounts}
 					links={ownLinks}
 					sync={permissions.canSync ? sync : null}
+				/>
+				<BankSyncWarnings
+					links={ownLinks}
+					accounts={connection.externalAccounts}
 				/>
 				{connection.providerErrors.length > 0 && (
 					<section className="space-y-1.5">

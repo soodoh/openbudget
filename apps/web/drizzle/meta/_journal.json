@@ -257,8 +257,36 @@
     {
       "idx": 36,
       "version": "6",
-      "when": 1796695639327,
-      "tag": "0036_bank_sync_schedule",
+      "when": 1796695609429,
+      "tag": "0036_transaction_match",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796696151577,
+      "tag": "0037_synced_transaction_tombstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796696436529,
+      "tag": "0038_bank_sync_warnings",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796696591794,
+      "tag": "0039_transfer_pair_unlink",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796696696538,
+      "tag": "0040_bank_sync_schedule",
       "breakpoints": true
     }
   ]

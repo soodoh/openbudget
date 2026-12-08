@@ -36,9 +36,10 @@ export interface IngestionOptions {
 	/**
 	 * Set for Bank Sync: the row's `externalId` is stored as its
 	 * `externalTransactionId` with this Bank Connection. Without it the
-	 * `externalId` is a file import's `importId`.
+	 * `externalId` is a file import's `importId`. Null keeps a synced row
+	 * whose Bank Connection was removed (Unmatch after Disconnect).
 	 */
-	bankConnectionId?: string;
+	bankConnectionId?: string | null;
 }
 
 /**

@@ -21,14 +21,17 @@ import {
 	type ProviderFetchOutcome,
 } from "@/lib/bank-sync/bank-connection-service";
 import { applyLinkedRows } from "@/lib/bank-sync/pipeline";
+import { runAfterIngestStages } from "@/lib/bank-sync/pipeline/after-ingest";
 import type {
 	BankAccountLinkRow,
 	PostedRowContext,
+	StageOutcome,
 } from "@/lib/bank-sync/pipeline/types";
 import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
+import { applyRemovedRows } from "@/lib/bank-sync/removed-rows";
 import {
 	type BankSyncProvider,
 	BankSyncProviderError,
@@ -242,6 +245,11 @@ export function applySyncResult(
 		.all();
 	const ruleSet = loadBudgetRuleSet(tx, connection.budgetId);
 	const counts: Record<string, number> = {};
+	const ingestedIds: string[] = [];
+	const collectIngested = (settled: StageOutcome) => {
+		if (settled.done && settled.outcome === "ingested" && settled.transactionId)
+			ingestedIds.push(settled.transactionId);
+	};
 
 	for (const { link, account } of linked) {
 		if (account.closed) continue;
@@ -260,7 +268,11 @@ export function applySyncResult(
 		let linkCounts: Record<string, number> = {};
 		switch (link.syncMode) {
 			case "transactions_and_balance":
-				linkCounts = applyLinkedRows(ctx, rows);
+				linkCounts = applyLinkedRows(ctx, rows, collectIngested);
+				Object.assign(
+					linkCounts,
+					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
+				);
 				break;
 			// slot: Balance Only (#163)
 			case "balance_only":
@@ -282,6 +294,13 @@ export function applySyncResult(
 				.where(eq(bankAccountLink.id, link.id))
 				.run();
 		}
+	}
+	const afterCounts = runAfterIngestStages(
+		{ tx, budgetId: connection.budgetId, now },
+		ingestedIds,
+	);
+	for (const [key, count] of Object.entries(afterCounts)) {
+		counts[key] = (counts[key] ?? 0) + count;
 	}
 	return counts;
 }

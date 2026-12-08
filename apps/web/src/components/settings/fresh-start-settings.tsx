@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { BankConnectionDto } from "@/lib/contracts/bank-sync";
 import type {
 	BudgetSummary,
 	FreshStartInput,
@@ -41,6 +42,7 @@ import {
 	isValidMonth,
 	type Minor,
 } from "@/lib/contracts/common";
+import { useBankSyncOverview } from "@/lib/hooks/use-bank-sync";
 import {
 	useFlexBucketSuggestions,
 	useFreshStartBudget,
@@ -174,6 +176,8 @@ function FreshStartForm({
 		return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 	});
 	const [targetMode, setTargetMode] = useState<BudgetMode>(budget.mode);
+	const bankConnections = useBankSyncOverview(budget.id).data?.connections;
+	const [moveBankConnections, setMoveBankConnections] = useState(false);
 	const [flexBucketChoices, setFlexBucketChoices] = useState<
 		Partial<Record<string, FlexBucket>>
 	>({});
@@ -218,6 +222,9 @@ function FreshStartForm({
 			month,
 			mode: targetMode,
 		};
+		if (moveBankConnections && bankConnections?.length) {
+			input.moveBankConnections = true;
+		}
 		if (reviewsFlexBuckets && flexBucketSuggestions.data) {
 			input.flexBuckets = chosenFlexBuckets(
 				flexBucketSuggestions.data,
@@ -285,6 +292,14 @@ function FreshStartForm({
 					onTargetModeChange={setTargetMode}
 					preview={preview}
 					isCrossMode={isCrossMode}
+				/>
+			)}
+			{stepIndex === 0 && bankConnections && bankConnections.length > 0 && (
+				<MoveBankConnectionsOption
+					budgetName={budget.name}
+					connections={bankConnections}
+					checked={moveBankConnections}
+					onCheckedChange={setMoveBankConnections}
 				/>
 			)}
 			{freshStart.error && (
@@ -394,5 +409,37 @@ function FreshStartDetails({
 				</div>
 			</section>
 		</>
+	);
+}
+
+function MoveBankConnectionsOption({
+	budgetName,
+	connections,
+	checked,
+	onCheckedChange,
+}: {
+	budgetName: string;
+	connections: readonly BankConnectionDto[];
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+}) {
+	const names = connections.map((connection) => connection.displayName);
+	return (
+		<div className="space-y-1">
+			<Label className="flex items-center gap-2">
+				<input
+					type="checkbox"
+					className="size-4 accent-primary"
+					checked={checked}
+					onChange={(event) => onCheckedChange(event.target.checked)}
+				/>
+				Move bank connections to the new budget
+			</Label>
+			<p className="text-sm text-muted-foreground">
+				{checked
+					? `${names.join(", ")} and their linked open accounts move to the copied accounts, so only the new budget syncs. Links to closed accounts are removed, and rows already in the opening balances are not imported again.`
+					: `Accounts are copied unlinked, and ${budgetName} keeps its Bank Connections and keeps syncing.`}
+			</p>
+		</div>
 	);
 }

@@ -136,6 +136,7 @@ function toBankAccountLinkDto(
 		syncStartDate: link.syncStartDate,
 		lastSyncedBalance: link.lastSyncedBalance,
 		lastSyncedBalanceAt: link.lastSyncedBalanceAt?.toISOString() ?? null,
+		warnings: link.syncWarnings,
 	};
 }
 

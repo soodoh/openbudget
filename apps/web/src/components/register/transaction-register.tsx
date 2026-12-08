@@ -22,6 +22,7 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { BankSyncBadges } from "@/components/register/bank-sync-badges";
 import {
 	MakeRuleButton,
 	QuickRuleComposer,
@@ -917,6 +918,12 @@ function TransactionRegisterInner({
 																		: "No Payee")}
 															</span>
 														)}
+														<BankSyncBadges
+															budgetId={budgetId}
+															transaction={tx}
+															readOnly={rowReadOnly}
+															onError={setRowError}
+														/>
 														{tx.reviewStatus === "needs_review" && (
 															<NeedsReviewBadge transactionId={tx.id} />
 														)}

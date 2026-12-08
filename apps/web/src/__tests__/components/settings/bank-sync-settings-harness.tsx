@@ -108,6 +108,7 @@ export function makeLink(
 		syncStartDate: "2025-12-01",
 		lastSyncedBalance: 123456,
 		lastSyncedBalanceAt: "2025-12-01T12:00:00.000Z",
+		warnings: [],
 		...overrides,
 	};
 }

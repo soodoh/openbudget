@@ -1,0 +1,397 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
+import { unmatchTransaction } from "@/lib/bank-sync/transaction-match";
+import { createVault, type Vault } from "@/lib/crypto/vault";
+import { AccountService } from "@/lib/services/account-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TagService } from "@/lib/services/tag-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
+import { TransactionService } from "@/lib/services/transaction-service";
+import { createTestDb } from "../../test-utils";
+import {
+	fakeProvider,
+	providerAccount,
+	providerTransaction,
+} from "./fake-provider";
+
+const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
+const NOW = new Date("2025-12-05T12:00:00Z");
+
+describe("Transaction Match", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let vault: Vault;
+	let bank: ReturnType<typeof fakeProvider>;
+	let links: BankAccountLinkService;
+	let ledger: TransactionService;
+	let categories: CategoryService;
+	let accountId: string;
+
+	beforeEach(async () => {
+		db = createTestDb();
+		db.insert(schema.user)
+			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
+			.run();
+		db.insert(schema.budget)
+			.values({ id: "budget", name: "Household", createdBy: "owner" })
+			.run();
+		vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		db.insert(schema.bankConnection)
+			.values({
+				id: "connection",
+				budgetId: "budget",
+				provider: "simplefin",
+				displayName: "SimpleFIN (bridge.example.com)",
+				encryptedCredentials: vault.seal("https://u:p@bridge.example.com/sf"),
+				externalAccounts: [
+					{
+						externalAccountId: "ACT-1",
+						name: "Everyday Checking",
+						institution: "First Bank",
+						currency: "USD",
+						balance: 0,
+						balanceDate: "2025-12-01",
+					},
+				],
+			})
+			.run();
+		bank = fakeProvider({ accounts: [providerAccount()] });
+		links = new BankAccountLinkService(db, {
+			vault: () => vault,
+			resolveProvider: () => bank.provider,
+			now: () => NOW,
+		});
+		ledger = new TransactionService(db);
+		categories = new CategoryService(db);
+		accountId = new AccountService(db).create(
+			"budget",
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 100_000,
+				openingDate: "2025-11-01",
+			},
+			"owner",
+		).id;
+		await links.link("budget", "connection", "owner", {
+			links: [
+				{
+					externalAccountId: "ACT-1",
+					target: { kind: "existing", accountId },
+					syncStartDate: "2025-11-15",
+				},
+			],
+		});
+	});
+
+	const rows = () =>
+		ledger
+			.list("budget", { accountId })
+			.transactions.filter((row) => row.entryKind === "normal");
+	const sync = () =>
+		syncConnection(db, "connection", {
+			now: NOW,
+			deps: { vault: () => vault, resolveProvider: () => bank.provider },
+		});
+	const category = (name: string) => {
+		const group = categories.createGroup("budget", { name: `${name} group` });
+		return categories.createCategory("budget", group.id, { name });
+	};
+	const enter = (input: {
+		date: string;
+		amount: number;
+		payeeName?: string;
+		categoryId?: string;
+		tagIds?: string[];
+		cleared?: boolean;
+	}) => ledger.create("budget", { accountId, ...input }, "owner");
+
+	/** The ticket's worked example, up to the sync. */
+	function starbucksExample() {
+		const diningOut = category("Dining Out");
+		const coffee = category("Coffee");
+		const work = new TagService(db).create("budget", { name: "work" }, "owner");
+		new TransactionRuleService(db).create(
+			"budget",
+			{
+				name: "Starbucks",
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "STARBUCKS",
+					},
+				],
+				actions: {
+					classification: { type: "setCategory", categoryId: diningOut.id },
+				},
+			},
+			"owner",
+		);
+		const entered = enter({
+			date: "2025-12-01",
+			amount: -500,
+			payeeName: "Starbucks",
+			categoryId: coffee.id,
+			tagIds: [work.id],
+		});
+		bank.state.transactions.push(
+			providerTransaction({
+				externalTransactionId: "TRN-SB",
+				date: "2025-12-02",
+				amount: -500,
+				originalStatement: "STARBUCKS #123",
+			}),
+		);
+		return { diningOut, coffee, work, entered };
+	}
+
+	it("pairs a posted row with the user's entry, keeping their categorization and skipping Transaction Rules", async () => {
+		const { coffee, work, entered } = starbucksExample();
+
+		await sync();
+
+		expect(rows()).toHaveLength(1);
+		expect(rows()[0]).toMatchObject({
+			id: entered.id,
+			date: "2025-12-01",
+			amount: -500,
+			payeeName: "Starbucks",
+			categoryId: coffee.id,
+			tags: [expect.objectContaining({ id: work.id })],
+			cleared: true,
+			originalStatement: "STARBUCKS #123",
+			reviewStatus: "needs_review",
+			matchState: "matched",
+			externalTransactionId: "TRN-SB",
+			bankConnectionId: "connection",
+		});
+		expect(rows()[0]).not.toHaveProperty("matchedPreviousSnapshot");
+	});
+
+	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>
+		bank.state.transactions.push(providerTransaction(overrides));
+	const byId = (id: string) => rows().find((row) => row.id === id);
+
+	it("Unmatch restores the entry exactly and turns the import into its own row that later syncs leave alone", async () => {
+		const { diningOut, entered } = starbucksExample();
+		const before = ledger.getById("budget", entered.id);
+		await sync();
+
+		const result = unmatchTransaction(db, "budget", entered.id, "editor");
+
+		expect(result.restoredId).toBe(entered.id);
+		expect(byId(entered.id)).toEqual(before);
+		expect(byId(result.importedId)).toMatchObject({
+			date: "2025-12-02",
+			amount: -500,
+			categoryId: diningOut.id,
+			originalStatement: "STARBUCKS #123",
+			cleared: true,
+			reviewStatus: "needs_review",
+			matchState: "none",
+			externalTransactionId: "TRN-SB",
+			bankConnectionId: "connection",
+		});
+		expect(rows()).toHaveLength(2);
+
+		await sync();
+
+		expect(byId(entered.id)).toEqual(before);
+		expect(rows()).toHaveLength(2);
+		expect(
+			rows().filter((row) => row.externalTransactionId === "TRN-SB"),
+		).toHaveLength(1);
+	});
+
+	it("lets Owner and Editor Unmatch but not Viewers, and only matched, unreconciled rows", async () => {
+		const { entered } = starbucksExample();
+		const plain = enter({ date: "2025-11-20", amount: -999 });
+		await sync();
+
+		expect(() =>
+			unmatchTransaction(db, "budget", entered.id, "viewer"),
+		).toThrowError(expect.objectContaining({ status: 403 }));
+		expect(() =>
+			unmatchTransaction(db, "budget", plain.id, "owner"),
+		).toThrowError(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			unmatchTransaction(db, "other-budget", entered.id, "owner"),
+		).toThrowError(expect.objectContaining({ status: 404 }));
+		expect(byId(entered.id)).toMatchObject({ matchState: "matched" });
+
+		new AccountService(db).reconcile("budget", {
+			accountId,
+			date: "2025-12-05",
+			statementBalance: 100_000 - 500,
+		});
+		expect(() =>
+			unmatchTransaction(db, "budget", entered.id, "owner"),
+		).toThrowError(expect.objectContaining({ status: 409 }));
+		expect(byId(entered.id)).toMatchObject({
+			matchState: "matched",
+			reconciled: true,
+		});
+	});
+
+	it("matches the closest of several candidates within ±10 days and nothing at 11 days", async () => {
+		const threeBefore = enter({ date: "2025-11-29", amount: -2_000 });
+		const oneAfter = enter({ date: "2025-12-03", amount: -2_000 });
+		const elevenBefore = enter({ date: "2025-11-21", amount: -3_000 });
+		const tenAfter = enter({ date: "2025-12-04", amount: -4_000 });
+		posted({ externalTransactionId: "A", date: "2025-12-02", amount: -2_000 });
+		posted({ externalTransactionId: "B", date: "2025-12-02", amount: -3_000 });
+		posted({ externalTransactionId: "C", date: "2025-11-24", amount: -4_000 });
+
+		await sync();
+
+		expect(byId(oneAfter.id)).toMatchObject({
+			matchState: "matched",
+			externalTransactionId: "A",
+		});
+		expect(byId(threeBefore.id)).toMatchObject({
+			matchState: "none",
+			cleared: false,
+		});
+		expect(byId(elevenBefore.id)).toMatchObject({
+			matchState: "none",
+			cleared: false,
+		});
+		expect(byId(tenAfter.id)).toMatchObject({
+			matchState: "matched",
+			externalTransactionId: "C",
+		});
+		expect(
+			rows().find((row) => row.externalTransactionId === "B"),
+		).toMatchObject({ matchState: "none", cleared: true });
+		expect(rows()).toHaveLength(5);
+	});
+
+	it("never matches reconciled, cleared, already-imported or different-amount rows", async () => {
+		const reconciled = enter({
+			date: "2025-12-01",
+			amount: -1_100,
+			cleared: true,
+		});
+		new AccountService(db).reconcile("budget", {
+			accountId,
+			date: "2025-12-01",
+			statementBalance: 100_000 - 1_100,
+		});
+		const cleared = enter({
+			date: "2025-12-01",
+			amount: -1_200,
+			cleared: true,
+		});
+		posted({
+			externalTransactionId: "OLD",
+			date: "2025-12-01",
+			amount: -1_300,
+		});
+		await sync();
+		const imported = rows().find((row) => row.externalTransactionId === "OLD");
+		const otherAmount = enter({ date: "2025-12-01", amount: -1_401 });
+		bank.state.transactions.length = 0;
+		posted({ externalTransactionId: "R", date: "2025-12-01", amount: -1_100 });
+		posted({ externalTransactionId: "C", date: "2025-12-01", amount: -1_200 });
+		posted({ externalTransactionId: "I", date: "2025-12-02", amount: -1_300 });
+		posted({ externalTransactionId: "D", date: "2025-12-01", amount: -1_400 });
+
+		await sync();
+
+		for (const { id } of [reconciled, cleared, otherAmount]) {
+			expect(byId(id)).toMatchObject({
+				matchState: "none",
+				externalTransactionId: null,
+			});
+		}
+		expect(byId(imported?.id ?? "")).toMatchObject({
+			matchState: "none",
+			externalTransactionId: "OLD",
+		});
+		expect(
+			rows()
+				.filter((row) =>
+					["R", "C", "I", "D"].includes(row.externalTransactionId ?? ""),
+				)
+				.map((row) => row.matchState),
+		).toEqual(["none", "none", "none", "none"]);
+		expect(rows()).toHaveLength(8);
+	});
+
+	it("keeps a matched split transaction's split lines and their Tags", async () => {
+		const groceries = category("Groceries");
+		const household = category("Household");
+		const gift = new TagService(db).create("budget", { name: "gift" }, "owner");
+		const entered = ledger.create(
+			"budget",
+			{
+				accountId,
+				date: "2025-12-01",
+				amount: -6_000,
+				payeeName: "Target",
+				splits: [
+					{ categoryId: groceries.id, amount: -4_000, memo: "food" },
+					{ categoryId: household.id, amount: -2_000, tagIds: [gift.id] },
+				],
+			},
+			"owner",
+		);
+		posted({
+			externalTransactionId: "T",
+			date: "2025-12-01",
+			amount: -6_000,
+			originalStatement: "TARGET 0042",
+		});
+
+		await sync();
+
+		expect(rows()).toHaveLength(1);
+		expect(byId(entered.id)).toMatchObject({
+			matchState: "matched",
+			categoryId: null,
+			payeeName: "Target",
+			originalStatement: "TARGET 0042",
+			splits: entered.splits,
+		});
+	});
+
+	it("matches an auto-posted Scheduled Transaction", async () => {
+		const schedules = new ScheduledTransactionService(db);
+		const rent = schedules.create(
+			"budget",
+			{
+				accountId,
+				memo: "December rent",
+				frequency: "monthly",
+				nextDate: "2025-12-01",
+				autoPost: false,
+				amount: -150_000,
+			},
+			"owner",
+		);
+		const { transactionId } = schedules.postOccurrence(
+			"budget",
+			rent.id,
+			"2025-12-01",
+			"owner",
+		);
+		posted({
+			externalTransactionId: "RENT",
+			date: "2025-12-03",
+			amount: -150_000,
+		});
+
+		await sync();
+
+		expect(rows()).toHaveLength(1);
+		expect(byId(transactionId)).toMatchObject({
+			matchState: "matched",
+			memo: "December rent",
+			scheduledTransactionId: rent.id,
+			cleared: true,
+		});
+	});
+});

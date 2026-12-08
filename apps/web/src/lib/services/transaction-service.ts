@@ -24,6 +24,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import { writeSyncTombstones } from "@/lib/bank-sync/tombstones";
 import {
 	type BudgetRole,
 	canDuplicateEntryKind,
@@ -447,6 +448,7 @@ function deleteEntries(
 			.set({ amount })
 			.where(eq(transaction.id, parentId))
 			.run();
+	writeSyncTombstones(db, deleteIds);
 	db.delete(transaction)
 		.where(inArray(transaction.id, [...deleteIds]))
 		.run();
@@ -865,13 +867,24 @@ function toDtos(
 	const parents = new Map(
 		parentLinks.map(({ counterpartId, ...parent }) => [counterpartId, parent]),
 	);
-	return rows.map(({ createdAt: _created, updatedAt, ...row }) => ({
-		...row,
-		reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
-		splitTransferParent: parents.get(row.id),
-		tags: tagMap.get(row.id) ?? [],
-		splits: splitMap.get(row.id) ?? [],
-	}));
+	return rows.map(
+		({
+			createdAt: _created,
+			updatedAt,
+			// Server-only: what Unmatch restores.
+			matchedPreviousSnapshot: _matchSnapshot,
+			// Server-only: what Unlink restores, and its no-re-pair marker.
+			transferPairSnapshot: _pairSnapshot,
+			transferPairUnlinked: _pairUnlinked,
+			...row
+		}) => ({
+			...row,
+			reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
+			splitTransferParent: parents.get(row.id),
+			tags: tagMap.get(row.id) ?? [],
+			splits: splitMap.get(row.id) ?? [],
+		}),
+	);
 }
 
 function writeEntry(
