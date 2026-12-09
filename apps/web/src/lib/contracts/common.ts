@@ -357,6 +357,15 @@ export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
 	needs_review: "Needs Review",
 	reviewed: "Reviewed",
 };
+/** The only file types an Attachment may hold, detected from its bytes. */
+export const ATTACHMENT_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+	"image/heic",
+	"application/pdf",
+] as const;
+export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
 export const TAG_COLORS = [
 	"red",
 	"orange",
