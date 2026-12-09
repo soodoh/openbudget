@@ -99,7 +99,7 @@ function rolloverColumns(sqlPrefix = "") {
 /**
  * The **Budget Revision** at which a syncable row last changed (ADR-0008).
  * SQLite triggers stamp it, and bump `budget.revision`, on every write; see
- * `drizzle/0042_budget_revision.sql`. Never write it from application code. A
+ * `drizzle/0043_budget_revision.sql`. Never write it from application code. A
  * statement's `RETURNING` reports the value from before the trigger ran, so
  * re-read the row to see it. Rebuilding one of these tables drops its triggers,
  * so a migration that does must create them again.
