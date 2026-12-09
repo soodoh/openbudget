@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
+import { SYNC_ENTITY_TYPES, type SyncEntityType } from "@/lib/contracts/common";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -45,18 +46,7 @@ function tombstonesOf(db: Db, budgetId: string) {
 		.all();
 }
 
-const ENTITY_TABLES = [
-	"financial_account",
-	"category_group",
-	"category",
-	"monthly_budget",
-	"forecast_plan_entry",
-	"target",
-	"payee",
-	"tag",
-	"transaction",
-	"scheduled_transaction",
-] as const;
+const ENTITY_TABLES = SYNC_ENTITY_TYPES;
 
 /** One row of every syncable entity, written with plain SQL like any caller. */
 function seedEveryEntity(db: Db, budgetId: string, p: string) {
@@ -78,7 +68,7 @@ function seedEveryEntity(db: Db, budgetId: string, p: string) {
 	`);
 }
 
-const ENTITY_ID_SUFFIX: Record<(typeof ENTITY_TABLES)[number], string> = {
+const ENTITY_ID_SUFFIX: Record<SyncEntityType, string> = {
 	financial_account: "account",
 	category_group: "group",
 	category: "category",
@@ -99,16 +89,6 @@ function updatedRevisionOf(db: Db, table: string, id: string): number {
 		.get(id);
 	if (!row) throw new Error(`${table} ${id} not found`);
 	return row.updated_revision;
-}
-
-function transactionRevision(db: Db, id: string): number {
-	const row = db
-		.select({ updatedRevision: schema.transaction.updatedRevision })
-		.from(schema.transaction)
-		.where(eq(schema.transaction.id, id))
-		.get();
-	if (!row) throw new Error(`Transaction ${id} not found`);
-	return row.updatedRevision;
 }
 
 describe("Budget Revision", () => {
@@ -176,13 +156,15 @@ describe("Budget Revision", () => {
 			expect(deletedRevision).toBeLessThanOrEqual(revisionOf(db, budgetId));
 		}
 
-		const groceriesBefore = transactionRevision(db, groceries.id);
+		const groceriesBefore = updatedRevisionOf(db, "transaction", groceries.id);
 		ledger.update(budgetId, rentPayment.id, { tagIds: [urgent.id] });
 
-		expect(transactionRevision(db, rentPayment.id)).toBe(
+		expect(updatedRevisionOf(db, "transaction", rentPayment.id)).toBe(
 			revisionOf(db, budgetId),
 		);
-		expect(transactionRevision(db, groceries.id)).toBe(groceriesBefore);
+		expect(updatedRevisionOf(db, "transaction", groceries.id)).toBe(
+			groceriesBefore,
+		);
 	});
 
 	it.each(ENTITY_TABLES)(
@@ -377,7 +359,9 @@ describe("Budget Revision", () => {
 		if (!posted) throw new Error("The tick posted nothing");
 		const after = revisionOf(db, "b1");
 		expect(after).toBeGreaterThan(before);
-		expect(transactionRevision(db, posted.id)).toBeGreaterThan(before);
+		expect(updatedRevisionOf(db, "transaction", posted.id)).toBeGreaterThan(
+			before,
+		);
 		expect(
 			updatedRevisionOf(db, "scheduled_transaction", "a-scheduled_transaction"),
 		).toBe(after);
@@ -408,6 +392,8 @@ describe("Budget Revision", () => {
 			.get();
 		if (!imported) throw new Error("Bank Sync imported nothing");
 		expect(revisionOf(setup.db, "budget")).toBeGreaterThan(before);
-		expect(transactionRevision(setup.db, imported.id)).toBeGreaterThan(before);
+		expect(
+			updatedRevisionOf(setup.db, "transaction", imported.id),
+		).toBeGreaterThan(before);
 	});
 });

@@ -45,9 +45,9 @@ type ExportedTarget = typeof target.$inferSelect & { type: TargetType | null };
  * data, so exports leave it out.
  */
 type SyncState = "revision" | "minRetainedRevision" | "updatedRevision";
-type Exported<T> = Omit<T, SyncState>;
+type WithoutSyncState<T> = Omit<T, SyncState>;
 
-function withoutSyncState<T extends object>(row: T): Exported<T> {
+function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
 	const {
 		revision: _revision,
 		minRetainedRevision: _minRetained,
@@ -58,19 +58,19 @@ function withoutSyncState<T extends object>(row: T): Exported<T> {
 }
 
 export interface BudgetExportSnapshot {
-	budget: Exported<typeof budget.$inferSelect>;
-	accounts: Array<Exported<typeof financialAccount.$inferSelect>>;
-	groups: Array<Exported<typeof categoryGroup.$inferSelect>>;
-	categories: Array<Exported<typeof category.$inferSelect>>;
-	targets: Array<Exported<ExportedTarget>>;
-	payees: Array<Exported<typeof payee.$inferSelect>>;
-	tags: Array<Exported<typeof tag.$inferSelect>>;
-	transactions: Array<Exported<typeof transaction.$inferSelect>>;
+	budget: WithoutSyncState<typeof budget.$inferSelect>;
+	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
+	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
+	targets: Array<WithoutSyncState<ExportedTarget>>;
+	payees: Array<WithoutSyncState<typeof payee.$inferSelect>>;
+	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
+	transactions: Array<WithoutSyncState<typeof transaction.$inferSelect>>;
 	transactionTags: Array<typeof transactionTag.$inferSelect>;
 	splits: Array<typeof transactionSplit.$inferSelect>;
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<
-		Exported<typeof scheduledTransaction.$inferSelect>
+		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
 	>;
 	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
 	scheduledTransactionSplits: Array<
@@ -79,7 +79,7 @@ export interface BudgetExportSnapshot {
 	scheduledTransactionSplitTags: Array<
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
-	monthlyBudgets: Array<Exported<typeof monthlyBudget.$inferSelect>>;
+	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
