@@ -55,6 +55,22 @@ export class UserSettingsService {
 		});
 	}
 
+	/** The user's public profile, as `GET /api/v1/user` returns it. */
+	getProfile(userId: string) {
+		return (
+			this.db
+				.select({
+					id: user.id,
+					name: user.name,
+					email: user.email,
+					image: user.image,
+				})
+				.from(user)
+				.where(eq(user.id, userId))
+				.get() ?? null
+		);
+	}
+
 	getDisplayPreferences(userId: string) {
 		return (
 			this.db

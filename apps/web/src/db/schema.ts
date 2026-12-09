@@ -33,6 +33,8 @@ import {
 	FORECAST_PLAN_TARGET_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
+	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
+	PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
@@ -1216,5 +1218,55 @@ export const pendingTransaction = sqliteTable(
 		index("pending_transaction_bank_connection_id_idx").on(
 			table.bankConnectionId,
 		),
+	],
+);
+
+// --- Personal Access Tokens (ADR-0008) ---
+
+/**
+ * A user-owned bearer credential for `/api/v1`. The raw `ob_pat_…` secret is
+ * shown once on creation and never stored: only its SHA-256 hex digest and a
+ * short display prefix are kept.
+ */
+export const personalAccessToken = sqliteTable(
+	"personal_access_token",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		tokenPrefix: text("token_prefix").notNull(),
+		tokenHash: text("token_hash").notNull().unique(),
+		capability: text("capability", {
+			enum: PERSONAL_ACCESS_TOKEN_CAPABILITIES,
+		}).notNull(),
+		scopeMode: text("scope_mode", {
+			enum: PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
+		}).notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+		lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [index("personal_access_token_user_id_idx").on(table.userId)],
+);
+
+/** The **Budgets** a `selected_budgets` **Personal Access Token** reaches. */
+export const personalAccessTokenBudget = sqliteTable(
+	"personal_access_token_budget",
+	{
+		tokenId: text("token_id")
+			.notNull()
+			.references(() => personalAccessToken.id, { onDelete: "cascade" }),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.tokenId, table.budgetId] }),
+		index("personal_access_token_budget_budget_id_idx").on(table.budgetId),
 	],
 );
