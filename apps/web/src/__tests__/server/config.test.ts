@@ -385,6 +385,104 @@ describe("loadConfig", () => {
 		);
 	});
 
+	describe("Public API limits", () => {
+		it("defaults to 300 requests per minute and no CORS origins", () => {
+			expect(load(baseEnv())).toMatchObject({
+				apiRateLimitPerMin: 300,
+				apiCorsOrigins: [],
+			});
+		});
+
+		it("reads the limit, where 0 turns the limiter off", () => {
+			expect(
+				load({ ...baseEnv(), OPENBUDGET_API_RATE_LIMIT_PER_MIN: "60" })
+					.apiRateLimitPerMin,
+			).toBe(60);
+			expect(
+				load({ ...baseEnv(), OPENBUDGET_API_RATE_LIMIT_PER_MIN: "0" })
+					.apiRateLimitPerMin,
+			).toBe(0);
+		});
+
+		it("accepts the maximum limit and refuses one above it", () => {
+			expect(
+				load({ ...baseEnv(), OPENBUDGET_API_RATE_LIMIT_PER_MIN: "10000" })
+					.apiRateLimitPerMin,
+			).toBe(10_000);
+			expect(
+				issuesOf({
+					...baseEnv(),
+					OPENBUDGET_API_RATE_LIMIT_PER_MIN: "10001",
+				}),
+			).toEqual([
+				{
+					variable: "OPENBUDGET_API_RATE_LIMIT_PER_MIN",
+					message: expect.stringContaining("up to 10000"),
+				},
+			]);
+		});
+
+		it("keeps the OPENBUDGET_ORIGIN path hint, which the CORS list does not carry", () => {
+			const [originIssue] = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_ORIGIN: "http://localhost:3000/app",
+			});
+			expect(originIssue?.message).toContain("(OpenBudget is served at '/')");
+			const [corsIssue] = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_API_CORS_ORIGINS: "https://app.example.com/path",
+			});
+			expect(corsIssue?.message).not.toContain("OpenBudget is served");
+		});
+
+		it("names the rejected entry in a CORS origin list", () => {
+			const issues = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_API_CORS_ORIGINS:
+					"https://a.example.com,ftp://b.example.com,https://c.example.com",
+			});
+			expect(issues).toHaveLength(1);
+			expect(issues[0]?.message).toContain('"ftp://b.example.com"');
+		});
+
+		it.each(["-1", "1.5", "ten", "1e3", "9007199254740993", "3000000"])(
+			"refuses a rate limit of %s",
+			(value) => {
+				expect(
+					issuesOf({
+						...baseEnv(),
+						OPENBUDGET_API_RATE_LIMIT_PER_MIN: value,
+					}).map((issue) => issue.variable),
+				).toEqual(["OPENBUDGET_API_RATE_LIMIT_PER_MIN"]);
+			},
+		);
+
+		it("reads a comma-separated origin list, normalized and de-duplicated", () => {
+			expect(
+				load({
+					...baseEnv(),
+					OPENBUDGET_API_CORS_ORIGINS:
+						" https://app.example.com , http://localhost:5173/,https://app.example.com ",
+				}).apiCorsOrigins,
+			).toEqual(["https://app.example.com", "http://localhost:5173"]);
+		});
+
+		it.each([
+			"*",
+			"app.example.com",
+			"https://app.example.com/path",
+			"ftp://app.example.com",
+			"https://app.example.com,",
+			"https://user:pass@app.example.com",
+		])("refuses the CORS origin list %j", (value) => {
+			expect(
+				issuesOf({ ...baseEnv(), OPENBUDGET_API_CORS_ORIGINS: value }).map(
+					(issue) => issue.variable,
+				),
+			).toEqual(["OPENBUDGET_API_CORS_ORIGINS"]);
+		});
+	});
+
 	describe("data directory", () => {
 		it("refuses a relative OPENBUDGET_DATA_DIR", () => {
 			expect(

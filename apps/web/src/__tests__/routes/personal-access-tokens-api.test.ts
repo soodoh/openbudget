@@ -7,6 +7,7 @@ import type {
 } from "@/lib/contracts/personal-access-tokens";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 const SESSION_COOKIE = "better-auth.session_token=signed-in";
@@ -68,6 +69,7 @@ describe("Personal Access Token routes", () => {
 		vi.useRealTimers();
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
+		vi.doUnmock("@/server/config");
 	});
 
 	async function loadRoutes() {
@@ -80,6 +82,7 @@ describe("Personal Access Token routes", () => {
 					}
 				: null,
 		);
+		mockConfig();
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 		const [tokensRoute, tokenRoute, userRoute] = await Promise.all([

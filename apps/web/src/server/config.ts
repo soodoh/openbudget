@@ -43,6 +43,10 @@ export interface AppConfig {
 	readonly syncSchedulerEnabled: boolean;
 	/** 0 turns the Scheduled Transaction tick off. */
 	readonly scheduledTransactionTickIntervalMs: number;
+	/** Requests per minute per Personal Access Token on `/api/v1`; 0 is no limit. */
+	readonly apiRateLimitPerMin: number;
+	/** Origins `/api/v1` answers CORS for, normalized; empty means none. */
+	readonly apiCorsOrigins: readonly string[];
 	readonly secrets: SecretStore;
 	/** Deprecated variable names in use; logged once at startup. */
 	readonly warnings: readonly string[];
@@ -204,6 +208,8 @@ function parseOrigin(
 	raw: string | undefined,
 	variable: string,
 	issues: ConfigIssue[],
+	/** Appended to the "origin only" message, before its full stop. */
+	pathHint = "",
 ): string | null {
 	if (!raw) {
 		issues.push({
@@ -240,8 +246,7 @@ function parseOrigin(
 	if (parsed.pathname !== "/" || raw.includes("?") || raw.includes("#")) {
 		issues.push({
 			variable,
-			message:
-				"Must be an origin only: no path, query string, or fragment (OpenBudget is served at '/').",
+			message: `Must be an origin only: no path, query string, or fragment${pathHint}.`,
 		});
 		return null;
 	}
@@ -268,8 +273,8 @@ function parseTickInterval(
 	issues: ConfigIssue[],
 ): number {
 	if (raw === undefined) return 0;
-	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
-	if (!Number.isSafeInteger(parsed) || parsed > MAX_TICK_INTERVAL_MS) {
+	const parsed = parseBoundedInteger(raw, MAX_TICK_INTERVAL_MS);
+	if (parsed === null) {
 		issues.push({
 			variable,
 			message: `Must be 0 (off) or a whole number of milliseconds up to ${MAX_TICK_INTERVAL_MS}.`,
@@ -277,6 +282,65 @@ function parseTickInterval(
 		return 0;
 	}
 	return parsed;
+}
+
+/** A whole number from 0 to `max`, or null when `raw` is anything else. */
+function parseBoundedInteger(raw: string, max: number): number | null {
+	if (!/^\d+$/.test(raw)) return null;
+	const parsed = Number.parseInt(raw, 10);
+	return Number.isSafeInteger(parsed) && parsed <= max ? parsed : null;
+}
+
+const DEFAULT_API_RATE_LIMIT_PER_MIN = 300;
+/** The limiter keeps one timestamp per counted request, so the limit bounds memory. */
+const MAX_API_RATE_LIMIT_PER_MIN = 10_000;
+
+function parseRateLimit(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): number {
+	if (raw === undefined) return DEFAULT_API_RATE_LIMIT_PER_MIN;
+	const parsed = parseBoundedInteger(raw, MAX_API_RATE_LIMIT_PER_MIN);
+	if (parsed === null) {
+		issues.push({
+			variable,
+			message: `Must be 0 (no limit) or a whole number of requests per minute per token, up to ${MAX_API_RATE_LIMIT_PER_MIN}. Default: ${DEFAULT_API_RATE_LIMIT_PER_MIN}.`,
+		});
+		return DEFAULT_API_RATE_LIMIT_PER_MIN;
+	}
+	return parsed;
+}
+
+/** A comma-separated list of origins, each normalized; `*` is not accepted. */
+function parseOriginList(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): readonly string[] {
+	if (raw === undefined) return [];
+	const origins = new Set<string>();
+	for (const item of raw.split(",")) {
+		const entry = item.trim();
+		if (entry === "") {
+			issues.push({
+				variable,
+				message:
+					"Must be origins separated by single commas, e.g. https://app.example.com,http://localhost:5173.",
+			});
+			continue;
+		}
+		const entryIssues: ConfigIssue[] = [];
+		const origin = parseOrigin(entry, variable, entryIssues);
+		for (const issue of entryIssues) {
+			issues.push({
+				variable,
+				message: `${JSON.stringify(entry)}: ${issue.message}`,
+			});
+		}
+		if (origin !== null) origins.add(origin);
+	}
+	return Object.freeze([...origins]);
 }
 
 /** Opens a secret file after the checks every secret file must pass. */
@@ -604,7 +668,12 @@ export function loadConfig(
 		issues,
 		warnings,
 	);
-	const origin = parseOrigin(originRaw, "OPENBUDGET_ORIGIN", issues);
+	const origin = parseOrigin(
+		originRaw,
+		"OPENBUDGET_ORIGIN",
+		issues,
+		" (OpenBudget is served at '/')",
+	);
 
 	const location = readDataLocation(env, cwd, issues, warnings);
 	if (location) {
@@ -676,6 +745,17 @@ export function loadConfig(
 		issues,
 	);
 
+	const apiRateLimitPerMin = parseRateLimit(
+		"OPENBUDGET_API_RATE_LIMIT_PER_MIN",
+		getTrimmedEnv(env, "OPENBUDGET_API_RATE_LIMIT_PER_MIN"),
+		issues,
+	);
+	const apiCorsOrigins = parseOriginList(
+		"OPENBUDGET_API_CORS_ORIGINS",
+		getTrimmedEnv(env, "OPENBUDGET_API_CORS_ORIGINS"),
+		issues,
+	);
+
 	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
 		throw new InstanceConfigError(issues);
 	}
@@ -688,6 +768,8 @@ export function loadConfig(
 		github: github.config,
 		syncSchedulerEnabled,
 		scheduledTransactionTickIntervalMs,
+		apiRateLimitPerMin,
+		apiCorsOrigins,
 		secrets: createSecretStore({
 			betterAuthSecret,
 			googleClientSecret: google.secret,
