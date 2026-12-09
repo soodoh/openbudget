@@ -212,6 +212,41 @@ describe("RecurringService", () => {
 				{ dueDate: "2026-04-05", status: "upcoming", resolution: null },
 			]);
 		});
+
+		it("never lets an earlier occurrence's linked row resolve a later occurrence", () => {
+			const bill = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-01-05",
+				amount: -5_500,
+			});
+			const ledger = new TransactionService(db);
+			const jan = schedules.postOccurrence("budget", bill, "2026-01-05");
+			const feb = schedules.postOccurrence("budget", bill, "2026-02-05");
+			ledger.update("budget", jan.transactionId, { cleared: true });
+			ledger.update("budget", feb.transactionId, {
+				amount: -5_800,
+				cleared: true,
+			});
+
+			expect(month("2026-01").occurrences).toMatchObject([
+				{
+					status: "paid_as_expected",
+					resolution: { transactionId: jan.transactionId },
+				},
+			]);
+			expect(month("2026-02").occurrences).toMatchObject([
+				{
+					status: "paid_amount_changed",
+					delta: -300,
+					resolution: { transactionId: feb.transactionId },
+				},
+			]);
+
+			ledger.delete("budget", feb.transactionId);
+			expect(month("2026-02").occurrences).toMatchObject([
+				{ status: "missed", resolution: null },
+			]);
+		});
 	});
 
 	function resolved(result = month()) {
@@ -334,6 +369,27 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("never counts an unconfirmed Payee row: a past occurrence is Missed, and a confirmed row wins", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({
+				date: "2026-03-10",
+				amount: -299,
+				reviewStatus: "needs_review",
+			});
+			expect(month().occurrences).toMatchObject([
+				{ status: "missed", awaitingConfirmation: false, resolution: null },
+			]);
+
+			const confirmed = ledgerRow({
+				date: "2026-03-13",
+				amount: -299,
+				cleared: true,
+			});
+			expect(resolved()).toMatchObject([
+				{ status: "paid_as_expected", transactionId: confirmed },
+			]);
+		});
+
 		it("ignores Pending Transactions", () => {
 			schedule({ nextDate: "2026-03-10", amount: -299 });
 			db.insert(schema.bankConnection)
@@ -412,7 +468,7 @@ describe("RecurringService", () => {
 	});
 
 	describe("Transaction Match", () => {
-		function matchedRow(date: string, amount: number, payeeId = "landlord") {
+		function matchedRow(date: string, amount: number, payeeId = "apple") {
 			return ledgerRow({
 				date,
 				amount,
@@ -424,7 +480,7 @@ describe("RecurringService", () => {
 			});
 		}
 
-		it("resolves an occurrence to a matched row in the schedule's account with its amount, before any Payee row", () => {
+		it("resolves an occurrence to its Payee's matched row up to 10 days away, before any Payee row", () => {
 			schedule({ nextDate: "2026-03-10", amount: -299 });
 			ledgerRow({ date: "2026-03-10", amount: -299, cleared: true });
 			const matched = matchedRow("2026-03-19", -299);
@@ -438,13 +494,16 @@ describe("RecurringService", () => {
 			]);
 		});
 
-		it("needs the exact amount, the same account and at most 10 days", () => {
+		it("needs the same Payee, the exact amount, the same account and at most 10 days", () => {
+			// 9 days out: inside the Transaction Match window, outside the Payee one.
 			schedule({ payeeId: "employer", nextDate: "2026-03-10", amount: -299 });
-			matchedRow("2026-03-10", -300);
-			matchedRow("2026-03-21", -299);
+			matchedRow("2026-03-19", -299, "apple");
+			matchedRow("2026-03-19", -300, "employer");
+			matchedRow("2026-03-21", -299, "employer");
 			ledgerRow({
 				accountId: "savings",
-				date: "2026-03-10",
+				payeeId: "employer",
+				date: "2026-03-19",
 				amount: -299,
 				cleared: true,
 				matchState: "matched",

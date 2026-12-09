@@ -16,7 +16,7 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 					error?: string;
 				} | null;
 				throw new Error(
-					data?.error || "Failed to fetch recurring transactions",
+					data?.error || "Failed to fetch Scheduled Transaction occurrences",
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;

@@ -6,7 +6,6 @@ import {
 	type Month,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
-	type ScheduleFrequency,
 	type ScheduleStatus,
 } from "./common";
 
@@ -28,13 +27,10 @@ export interface RecurringOccurrenceDto {
 	scheduleId: string;
 	dueDate: Day;
 	scheduleStatus: ScheduleStatus;
-	frequency: ScheduleFrequency;
-	autoPost: boolean;
 	accountName: string;
 	transferAccountName: string | null;
 	payeeName: string | null;
 	categoryName: string | null;
-	memo: string | null;
 	/** The schedule's amount, signed from its account's point of view. */
 	expectedAmount: Minor;
 	status: RecurringOccurrenceStatus;
@@ -43,6 +39,21 @@ export interface RecurringOccurrenceDto {
 	/** Paid amount minus expected amount; set only for `paid_amount_changed`. */
 	delta: Minor | null;
 	resolution: RecurringResolutionDto | null;
+}
+
+/** How an occurrence is named in the List: its Payee, or the transfer. */
+export function recurringOccurrenceName({
+	payeeName,
+	transferAccountName,
+	expectedAmount,
+}: Pick<
+	RecurringOccurrenceDto,
+	"payeeName" | "transferAccountName" | "expectedAmount"
+>): string {
+	if (transferAccountName) {
+		return `Transfer ${expectedAmount > 0 ? "from" : "to"} ${transferAccountName}`;
+	}
+	return payeeName ?? "No Payee";
 }
 
 export interface RecurringMonthDto {

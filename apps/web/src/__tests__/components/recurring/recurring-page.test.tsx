@@ -23,13 +23,10 @@ function occurrence(
 		scheduleId: "schedule",
 		dueDate: "2026-03-03",
 		scheduleStatus: "active",
-		frequency: "monthly",
-		autoPost: true,
 		accountName: "Checking",
 		transferAccountName: null,
 		payeeName: "Apple",
 		categoryName: "Subscriptions",
-		memo: null,
 		expectedAmount: -299,
 		status: "upcoming",
 		awaitingConfirmation: false,
@@ -96,6 +93,7 @@ function monthOf(month: Month): RecurringMonthDto {
 			}),
 			occurrence({
 				scheduleId: "savings",
+				scheduleStatus: "paused",
 				dueDate: `${month}-20`,
 				payeeName: null,
 				categoryName: null,
@@ -177,7 +175,7 @@ it("lists the viewed month's occurrences in date order with an icon on every sta
 		.toMatchTextContent(/-\$55\.00.*Changed by -\$3\.00/);
 	await expect
 		.element(row("savings", `${month}-20`))
-		.toMatchTextContent(/Transfer to Savings.*-\$200\.00/);
+		.toMatchTextContent(/Transfer to Savings.*Checking · Paused.*-\$200\.00/);
 });
 
 it("navigates between months and requests each viewed month", async () => {
@@ -225,7 +223,7 @@ it("shows an empty month and a failed load", async () => {
 	);
 
 	await expect
-		.element(page.getByText("No recurring transactions this month."))
+		.element(page.getByText("No Scheduled Transactions are due this month."))
 		.toBeVisible();
 	await page.getByRole("button", { name: "Next month" }).click();
 	await expect

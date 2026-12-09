@@ -5,21 +5,13 @@ import {
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
-import type { Month } from "@/lib/contracts/common";
-import type { RecurringOccurrenceDto } from "@/lib/contracts/recurring";
+import { type Month, SCHEDULE_STATUS_LABELS } from "@/lib/contracts/common";
+import {
+	type RecurringOccurrenceDto,
+	recurringOccurrenceName,
+} from "@/lib/contracts/recurring";
 import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import { useRecurringMonth } from "@/lib/hooks/use-recurring";
-
-function occurrenceName({
-	payeeName,
-	transferAccountName,
-	expectedAmount,
-}: RecurringOccurrenceDto): string {
-	if (transferAccountName) {
-		return `Transfer ${expectedAmount > 0 ? "from" : "to"} ${transferAccountName}`;
-	}
-	return payeeName ?? "No payee";
-}
 
 function formatDueDate(day: string): string {
 	return new Intl.DateTimeFormat("en-US", {
@@ -65,7 +57,7 @@ export function RecurringPage({
 				</p>
 			) : data.occurrences.length === 0 ? (
 				<p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-					No recurring transactions this month.
+					No Scheduled Transactions are due this month.
 				</p>
 			) : (
 				<ol
@@ -95,9 +87,14 @@ function OccurrenceRow({
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
 	const { delta } = occurrence;
-	const details = [occurrence.accountName, occurrence.categoryName].filter(
-		Boolean,
-	);
+	// Paused and Ended schedules appear only for their linked history.
+	const details = [
+		occurrence.accountName,
+		occurrence.categoryName,
+		occurrence.scheduleStatus === "active"
+			? null
+			: SCHEDULE_STATUS_LABELS[occurrence.scheduleStatus],
+	].filter(Boolean);
 	return (
 		<li
 			data-testid={`recurring-occurrence-${occurrence.scheduleId}-${occurrence.dueDate}`}
@@ -110,7 +107,9 @@ function OccurrenceRow({
 				{formatDueDate(occurrence.dueDate)}
 			</time>
 			<div className="min-w-0 flex-1">
-				<p className="truncate font-medium">{occurrenceName(occurrence)}</p>
+				<p className="truncate font-medium">
+					{recurringOccurrenceName(occurrence)}
+				</p>
 				<p className="truncate text-xs text-muted-foreground">
 					{details.join(" · ")}
 				</p>

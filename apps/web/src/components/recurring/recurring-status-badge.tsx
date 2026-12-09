@@ -16,6 +16,9 @@ import { cn } from "@/lib/utils";
 
 type BadgeKind = RecurringOccurrenceStatus | "awaiting_confirmation";
 
+const DUE_CLASS =
+	"border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-300";
+
 const BADGES: Record<
 	BadgeKind,
 	{ label: string; Icon: LucideIcon; icon: string; className: string }
@@ -38,13 +41,13 @@ const BADGES: Record<
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.upcoming,
 		Icon: CalendarClock,
 		icon: "upcoming",
-		className: "border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-300",
+		className: DUE_CLASS,
 	},
 	awaiting_confirmation: {
 		label: RECURRING_AWAITING_CONFIRMATION_LABEL,
 		Icon: Hourglass,
 		icon: "awaiting-confirmation",
-		className: "border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-300",
+		className: DUE_CLASS,
 	},
 	missed: {
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.missed,

@@ -16,11 +16,13 @@ import {
 	dayDistance,
 	lastDayOfMonth,
 	type Month,
+	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 } from "../contracts/common";
-import type {
-	RecurringMonthDto,
-	RecurringOccurrenceDto,
+import {
+	type RecurringMonthDto,
+	type RecurringOccurrenceDto,
+	recurringOccurrenceName,
 } from "../contracts/recurring";
 import {
 	expandOccurrencesInMonth,
@@ -39,13 +41,15 @@ const RESOLUTION_WINDOW_DAYS = Math.max(
 const transferAccount = alias(financialAccount, "recurring_transfer_account");
 
 type ScheduleRow = ReturnType<typeof loadSchedules>[number];
-type LedgerRow = ReturnType<typeof loadLedgerRows>[number];
+type LoadedLedgerRow = ReturnType<typeof loadLedgerRows>[number];
+type LedgerRow = LoadedLedgerRow & {
+	/** For a linked row: the recorded occurrence it was posted for. */
+	postedFor: Day | null;
+};
 
 interface Occurrence {
 	schedule: ScheduleRow;
 	dueDate: Day;
-	/** Already posted: only a recorded occurrence can own a linked row. */
-	recorded: boolean;
 	resolution: { row: LedgerRow; via: RecurringResolutionSource } | null;
 }
 
@@ -61,13 +65,11 @@ function loadSchedules(db: DbExecutor, budgetId: string) {
 			nextDate: scheduledTransaction.nextDate,
 			endDate: scheduledTransaction.endDate,
 			anchorDay: scheduledTransaction.anchorDay,
-			autoPost: scheduledTransaction.autoPost,
 			status: scheduledTransaction.status,
 			amount: scheduledTransaction.amount,
 			payeeId: scheduledTransaction.payeeId,
 			payeeName: payee.name,
 			categoryName: category.name,
-			memo: scheduledTransaction.memo,
 		})
 		.from(scheduledTransaction)
 		.innerJoin(
@@ -85,30 +87,33 @@ function loadSchedules(db: DbExecutor, budgetId: string) {
 		.all();
 }
 
-/** Occurrence dates already posted (recorded), whatever the schedule's status. */
+/**
+ * Every occurrence date already posted (recorded) for the schedules, whatever
+ * their status, by schedule.
+ */
 function loadRecordedOccurrences(
 	db: DbExecutor,
 	scheduleIds: string[],
-	from: Day,
-	through: Day,
-) {
-	if (scheduleIds.length === 0) return [];
-	return db
+): Map<string, Day[]> {
+	const bySchedule = new Map<string, Day[]>();
+	if (scheduleIds.length === 0) return bySchedule;
+	const rows = db
 		.select({
 			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
-			dueDate: scheduledTransactionOccurrence.occurrenceDate,
+			date: scheduledTransactionOccurrence.occurrenceDate,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
-			and(
-				inArray(
-					scheduledTransactionOccurrence.scheduledTransactionId,
-					scheduleIds,
-				),
-				between(scheduledTransactionOccurrence.occurrenceDate, from, through),
+			inArray(
+				scheduledTransactionOccurrence.scheduledTransactionId,
+				scheduleIds,
 			),
 		)
 		.all();
+	for (const { scheduleId, date } of rows) {
+		bySchedule.set(scheduleId, [...(bySchedule.get(scheduleId) ?? []), date]);
+	}
+	return bySchedule;
 }
 
 const ledgerColumns = {
@@ -160,10 +165,58 @@ function loadLedgerRows(
 	return [...linked, ...unlinked];
 }
 
-function displayName(schedule: ScheduleRow): string {
-	return (
-		schedule.payeeName ?? schedule.transferAccountName ?? schedule.accountName
+function nearest(dates: Day[], date: Day): Day | undefined {
+	return dates.reduce<Day | undefined>(
+		(best, candidate) =>
+			best === undefined ||
+			dayDistance(candidate, date) < dayDistance(best, date) ||
+			(dayDistance(candidate, date) === dayDistance(best, date) &&
+				candidate < best)
+				? candidate
+				: best,
+		undefined,
 	);
+}
+
+/**
+ * Ties each linked row in its schedule's account to the one recorded
+ * occurrence it was posted for, independent of the viewed month: the
+ * occurrence on its date, or else (its date was edited) the nearest one
+ * without a row on its own date. So an old occurrence's row never pays a
+ * later one.
+ */
+function withPostedFor(
+	rows: LoadedLedgerRow[],
+	schedules: Map<string, ScheduleRow>,
+	recorded: Map<string, Day[]>,
+): LedgerRow[] {
+	const isLinked = (row: LoadedLedgerRow) =>
+		row.scheduledTransactionId !== null &&
+		schedules.get(row.scheduledTransactionId)?.accountId === row.accountId;
+	const onOwnDate = new Set(
+		rows
+			.filter(isLinked)
+			.map((row) => `${row.scheduledTransactionId}|${row.date}`),
+	);
+	return rows.map((row) => {
+		if (!isLinked(row) || row.scheduledTransactionId === null) {
+			return { ...row, postedFor: null };
+		}
+		const scheduleId = row.scheduledTransactionId;
+		const dates = recorded.get(scheduleId) ?? [];
+		if (dates.includes(row.date)) return { ...row, postedFor: row.date };
+		const open = dates.filter(
+			(date) => !onOwnDate.has(`${scheduleId}|${date}`),
+		);
+		return {
+			...row,
+			postedFor: nearest(open, row.date) ?? nearest(dates, row.date) ?? null,
+		};
+	});
+}
+
+function isConfirmed(row: LedgerRow): boolean {
+	return row.cleared || row.reviewStatus === "reviewed";
 }
 
 interface ResolutionTier {
@@ -173,23 +226,25 @@ interface ResolutionTier {
 
 /**
  * Resolution order. Paused and Ended schedules only keep the rows linked to
- * them; only Active schedules look further.
+ * them; only Active schedules look further, and only at confirmed rows (an
+ * unconfirmed one would not change the status anyway).
  */
 const RESOLUTION_TIERS: ResolutionTier[] = [
 	{
 		via: "schedule",
-		accepts: ({ schedule, recorded }, row) =>
-			recorded &&
-			row.scheduledTransactionId === schedule.id &&
-			row.accountId === schedule.accountId,
+		accepts: ({ schedule, dueDate }, row) =>
+			row.scheduledTransactionId === schedule.id && row.postedFor === dueDate,
 	},
 	{
-		// A bank row adopted by the user's own unlinked entry in the account.
+		// A bank row adopted by the user's own unlinked entry for the Payee.
 		via: "transaction_match",
 		accepts: ({ schedule, dueDate }, row) =>
 			schedule.status === "active" &&
+			isConfirmed(row) &&
 			row.scheduledTransactionId === null &&
 			row.matchState === "matched" &&
+			row.entryKind === "normal" &&
+			row.payeeId === schedule.payeeId &&
 			row.accountId === schedule.accountId &&
 			row.amount === schedule.amount &&
 			dayDistance(row.date, dueDate) <= TRANSACTION_MATCH_WINDOW_DAYS,
@@ -198,6 +253,7 @@ const RESOLUTION_TIERS: ResolutionTier[] = [
 		via: "payee",
 		accepts: ({ schedule, dueDate }, row) =>
 			schedule.status === "active" &&
+			isConfirmed(row) &&
 			schedule.payeeId !== null &&
 			row.scheduledTransactionId === null &&
 			row.entryKind === "normal" &&
@@ -281,39 +337,36 @@ export class RecurringService {
 
 		const schedules = loadSchedules(this.db, budgetId);
 		const scheduleIds = schedules.map(({ id }) => id);
+		const scheduleById = new Map(schedules.map((row) => [row.id, row]));
+		const recorded = loadRecordedOccurrences(this.db, scheduleIds);
 		const occurrences = new Map<string, Occurrence>();
-		const add = (schedule: ScheduleRow, dueDate: Day, recorded: boolean) => {
+		const add = (schedule: ScheduleRow, dueDate: Day) => {
 			const key = `${schedule.id}|${dueDate}`;
-			const existing = occurrences.get(key);
-			if (existing) existing.recorded ||= recorded;
-			else
-				occurrences.set(key, { schedule, dueDate, recorded, resolution: null });
+			if (dueDate >= from && dueDate <= through && !occurrences.has(key)) {
+				occurrences.set(key, { schedule, dueDate, resolution: null });
+			}
 		};
 		for (const schedule of schedules) {
 			for (const nearMonth of neighbouringMonths(month)) {
 				for (const dueDate of expandOccurrencesInMonth(schedule, nearMonth)) {
-					if (dueDate >= from && dueDate <= through)
-						add(schedule, dueDate, false);
+					add(schedule, dueDate);
 				}
 			}
-		}
-		const scheduleById = new Map(schedules.map((row) => [row.id, row]));
-		for (const { scheduleId, dueDate } of loadRecordedOccurrences(
-			this.db,
-			scheduleIds,
-			from,
-			through,
-		)) {
-			const schedule = scheduleById.get(scheduleId);
-			if (schedule) add(schedule, dueDate, true);
+			for (const dueDate of recorded.get(schedule.id) ?? []) {
+				add(schedule, dueDate);
+			}
 		}
 
-		const rows = loadLedgerRows(
-			this.db,
-			budgetId,
-			scheduleIds,
-			addDays(from, -RESOLUTION_WINDOW_DAYS),
-			addDays(through, RESOLUTION_WINDOW_DAYS),
+		const rows = withPostedFor(
+			loadLedgerRows(
+				this.db,
+				budgetId,
+				scheduleIds,
+				addDays(from, -RESOLUTION_WINDOW_DAYS),
+				addDays(through, RESOLUTION_WINDOW_DAYS),
+			),
+			scheduleById,
+			recorded,
 		);
 		const candidates = [...occurrences.values()];
 		const claimed = new Set<string>();
@@ -332,15 +385,32 @@ export class RecurringService {
 						// Paused and Ended schedules show only their linked history.
 						(schedule.status === "active" || resolution?.via === "schedule"),
 				)
+				.map((occurrence) => toDto(occurrence, today))
 				.sort(
 					(a, b) =>
 						a.dueDate.localeCompare(b.dueDate) ||
-						displayName(a.schedule).localeCompare(displayName(b.schedule)) ||
-						a.schedule.id.localeCompare(b.schedule.id),
-				)
-				.map((occurrence) => toDto(occurrence, today)),
+						recurringOccurrenceName(a).localeCompare(
+							recurringOccurrenceName(b),
+						) ||
+						a.scheduleId.localeCompare(b.scheduleId),
+				),
 		};
 	}
+}
+
+function occurrenceStatus(
+	row: LedgerRow | undefined,
+	expectedAmount: number,
+	dueDate: Day,
+	today: Day,
+): RecurringOccurrenceStatus {
+	if (!row) return dueDate < today ? "missed" : "upcoming";
+	// An unconfirmed linked row (an auto-post still in the Review Queue) is
+	// never Paid, and never Missed either: it is Due / Awaiting confirmation.
+	if (!isConfirmed(row)) return "upcoming";
+	return row.amount === expectedAmount
+		? "paid_as_expected"
+		: "paid_amount_changed";
 }
 
 function toDto(
@@ -348,35 +418,22 @@ function toDto(
 	today: Day,
 ): RecurringOccurrenceDto {
 	const row = resolution?.row;
-	const confirmed = row
-		? row.cleared || row.reviewStatus === "reviewed"
-		: false;
-	const delta = row && confirmed ? row.amount - schedule.amount : 0;
+	const status = occurrenceStatus(row, schedule.amount, dueDate, today);
 	return {
 		scheduleId: schedule.id,
 		dueDate,
 		scheduleStatus: schedule.status,
-		frequency: schedule.frequency,
-		autoPost: schedule.autoPost,
 		accountName: schedule.accountName,
 		transferAccountName: schedule.transferAccountName,
 		payeeName: schedule.payeeName,
 		categoryName: schedule.categoryName,
-		memo: schedule.memo,
 		expectedAmount: schedule.amount,
-		status: !row
-			? dueDate < today
-				? "missed"
-				: "upcoming"
-			: !confirmed
-				? "upcoming"
-				: delta === 0
-					? "paid_as_expected"
-					: "paid_amount_changed",
-		// An unconfirmed row (such as an auto-post still in the Review Queue)
-		// is never Paid, and never Missed either.
-		awaitingConfirmation: row !== undefined && !confirmed,
-		delta: delta === 0 ? null : delta,
+		status,
+		awaitingConfirmation: row !== undefined && !isConfirmed(row),
+		delta:
+			row && status === "paid_amount_changed"
+				? row.amount - schedule.amount
+				: null,
 		resolution:
 			resolution && row
 				? {
