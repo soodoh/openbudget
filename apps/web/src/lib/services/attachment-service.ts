@@ -1,15 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, asc, count, eq } from "drizzle-orm";
-import {
-	financialAccount,
-	transaction,
-	transactionAttachment,
-} from "@/db/schema";
+import { transactionAttachment } from "@/db/schema";
 import { detectAttachmentType } from "@/lib/attachments/file-type";
-import {
-	attachmentContentDisposition,
-	sanitizeAttachmentFilename,
-} from "@/lib/attachments/filename";
+import { sanitizeAttachmentFilename } from "@/lib/attachments/filename";
 import type { AttachmentUpload } from "@/lib/attachments/upload-request";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
@@ -20,10 +13,12 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import { requireEntry } from "@/lib/services/transaction-service";
 import {
 	type AttachmentStorage,
 	attachmentStorageKey,
 	createAttachmentStorage,
+	type StoredObject,
 } from "@/lib/storage/attachment-storage";
 import type { AppConfig, AttachmentConfig } from "@/server/config";
 
@@ -63,25 +58,6 @@ function toSummary(row: AttachmentRow): AttachmentSummary {
 	};
 }
 
-function requireTransaction(
-	db: DbExecutor,
-	budgetId: string,
-	transactionId: string,
-): void {
-	const row = db
-		.select({ id: transaction.id })
-		.from(transaction)
-		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
-		.where(
-			and(
-				eq(transaction.id, transactionId),
-				eq(financialAccount.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!row) throw new ServiceError(404, "Transaction not found");
-}
-
 /**
  * Transaction Attachments (ADR-0003): metadata in `transaction_attachment`,
  * files in `AttachmentStorage`. Every lookup is scoped to the Budget, so an
@@ -95,7 +71,7 @@ export class AttachmentService {
 	) {}
 
 	list(budgetId: string, transactionId: string): AttachmentSummary[] {
-		requireTransaction(this.db, budgetId, transactionId);
+		requireEntry(this.db, budgetId, transactionId);
 		return this.db
 			.select()
 			.from(transactionAttachment)
@@ -124,7 +100,7 @@ export class AttachmentService {
 		actor: AttachmentActor,
 	): Promise<AttachmentSummary> {
 		requireWriteRole(actor.role);
-		requireTransaction(this.db, budgetId, transactionId);
+		requireEntry(this.db, budgetId, transactionId);
 		const { bytes } = upload;
 		if (bytes.length === 0) {
 			throw new ServiceError(400, "The file is empty.");
@@ -138,7 +114,7 @@ export class AttachmentService {
 		}
 		const mimeType = detectAttachmentType(bytes);
 		if (!mimeType) throw new ServiceError(415, UNSUPPORTED_TYPE);
-		this.requireRoom(this.db, budgetId, transactionId);
+		this.requireBelowAttachmentLimit(this.db, budgetId, transactionId);
 
 		const id = generateId();
 		const storageKey = attachmentStorageKey(budgetId, id);
@@ -147,8 +123,8 @@ export class AttachmentService {
 			const row = this.db.transaction(
 				(tx) => {
 					// Rechecked here: the transaction or room may be gone after the write.
-					requireTransaction(tx, budgetId, transactionId);
-					this.requireRoom(tx, budgetId, transactionId);
+					requireEntry(tx, budgetId, transactionId);
+					this.requireBelowAttachmentLimit(tx, budgetId, transactionId);
 					return tx
 						.insert(transactionAttachment)
 						.values({
@@ -174,8 +150,11 @@ export class AttachmentService {
 		}
 	}
 
-	/** The Attachment and a download `Response` for its file. */
-	async download(budgetId: string, attachmentId: string): Promise<Response> {
+	/** The Attachment and its stored file, for a download. */
+	async open(
+		budgetId: string,
+		attachmentId: string,
+	): Promise<{ attachment: AttachmentSummary; file: StoredObject }> {
 		const row = this.db
 			.select()
 			.from(transactionAttachment)
@@ -187,21 +166,12 @@ export class AttachmentService {
 			)
 			.get();
 		if (!row) throw new ServiceError(404, "Attachment not found");
-		const object = await this.storage.get(row.storageKey);
-		if (!object) throw new ServiceError(404, "Attachment file not found");
-		return new Response(object.body, {
-			headers: {
-				"Content-Type": row.mimeType,
-				"Content-Length": String(object.sizeBytes),
-				"Content-Disposition": attachmentContentDisposition(row.filename),
-				"X-Content-Type-Options": "nosniff",
-				"Cache-Control": "private, no-store",
-				"Content-Security-Policy": "default-src 'none'; sandbox",
-			},
-		});
+		const file = await this.storage.get(row.storageKey);
+		if (!file) throw new ServiceError(404, "Attachment file not found");
+		return { attachment: toSummary(row), file };
 	}
 
-	private requireRoom(
+	private requireBelowAttachmentLimit(
 		db: DbExecutor,
 		budgetId: string,
 		transactionId: string,

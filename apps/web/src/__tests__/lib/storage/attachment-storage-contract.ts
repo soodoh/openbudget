@@ -57,12 +57,12 @@ export function describeAttachmentStorageContract(
 			const before = Date.now();
 			await storage.put(
 				"budget-a/att-1",
-				bytesOf("receipt bytes"),
+				bytesOf("scanned bytes"),
 				"image/png",
 			);
 
 			expect(await read(storage, "budget-a/att-1")).toEqual({
-				text: "receipt bytes",
+				text: "scanned bytes",
 				sizeBytes: 13,
 			});
 			const listed = await storage.listKeys("");

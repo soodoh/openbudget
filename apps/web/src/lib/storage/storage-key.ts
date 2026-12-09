@@ -13,11 +13,8 @@ export class InvalidStorageKeyError extends Error {
  * `/`-separated ID segments, so no key can name a path outside the store.
  */
 export function parseStorageKey(key: string): string[] {
-	const segments = key.split("/");
-	if (!segments.every((segment) => SEGMENT.test(segment))) {
-		throw new InvalidStorageKeyError(key);
-	}
-	return segments;
+	if (!isStorageKey(key)) throw new InvalidStorageKeyError(key);
+	return key.split("/");
 }
 
 export function isStorageKey(key: string): boolean {
