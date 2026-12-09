@@ -404,7 +404,48 @@ describe("loadConfig", () => {
 			).toBe(0);
 		});
 
-		it.each(["-1", "1.5", "ten", "1e3", "9007199254740993"])(
+		it("accepts the maximum limit and refuses one above it", () => {
+			expect(
+				load({ ...baseEnv(), OPENBUDGET_API_RATE_LIMIT_PER_MIN: "10000" })
+					.apiRateLimitPerMin,
+			).toBe(10_000);
+			expect(
+				issuesOf({
+					...baseEnv(),
+					OPENBUDGET_API_RATE_LIMIT_PER_MIN: "10001",
+				}),
+			).toEqual([
+				{
+					variable: "OPENBUDGET_API_RATE_LIMIT_PER_MIN",
+					message: expect.stringContaining("up to 10000"),
+				},
+			]);
+		});
+
+		it("keeps the OPENBUDGET_ORIGIN path hint, which the CORS list does not carry", () => {
+			const [originIssue] = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_ORIGIN: "http://localhost:3000/app",
+			});
+			expect(originIssue?.message).toContain("(OpenBudget is served at '/')");
+			const [corsIssue] = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_API_CORS_ORIGINS: "https://app.example.com/path",
+			});
+			expect(corsIssue?.message).not.toContain("OpenBudget is served");
+		});
+
+		it("names the rejected entry in a CORS origin list", () => {
+			const issues = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_API_CORS_ORIGINS:
+					"https://a.example.com,ftp://b.example.com,https://c.example.com",
+			});
+			expect(issues).toHaveLength(1);
+			expect(issues[0]?.message).toContain('"ftp://b.example.com"');
+		});
+
+		it.each(["-1", "1.5", "ten", "1e3", "9007199254740993", "3000000"])(
 			"refuses a rate limit of %s",
 			(value) => {
 				expect(

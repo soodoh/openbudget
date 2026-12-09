@@ -137,7 +137,7 @@ curl -X POST -H "Authorization: Bearer $(cat secrets/bank_sync_cron_secret)" htt
 
 ### Public API limits and CORS
 
-`/api/v1` rate-limits each Personal Access Token on its own, over a sliding 60 seconds. `OPENBUDGET_API_RATE_LIMIT_PER_MIN` sets the limit: `300` by default, and `0` turns the limiter off, which suits a trusted LAN. A request over the limit gets `429 Too Many Requests` with a `Retry-After` header (seconds until the token's oldest counted request leaves the window). Every `/api/v1` response from a limited token also carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. Counts live in memory, so a restart clears them. Requests that fail authentication are not counted against any token.
+`/api/v1` rate-limits each Personal Access Token on its own, over a sliding 60 seconds. `OPENBUDGET_API_RATE_LIMIT_PER_MIN` sets the limit: `300` by default, and `0` turns the limiter off, which suits a trusted LAN. The most it accepts is `10000`. A request over the limit gets `429 Too Many Requests` with a `Retry-After` header (seconds until the token's oldest counted request leaves the window). Every `/api/v1` response from a limited token also carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. Counts live in memory, so a restart clears them. Requests that fail authentication are not counted against any token.
 
 Browsers block a web app on another origin from calling `/api/v1` unless the server allows it. `OPENBUDGET_API_CORS_ORIGINS` is a comma-separated list of origins, each as `scheme://host[:port]` with no path, for example `https://app.example.com,http://localhost:5173`. `/api/v1` answers preflight requests and adds `Access-Control-Allow-Origin` only for origins on the list; `*` is not accepted. The list is empty by default, so no browser origin is allowed. It never applies to the routes the OpenBudget web app itself uses, and it does not make session cookies work on `/api/v1`: companions always send `Authorization: Bearer ob_pat_…`.
 
@@ -190,22 +190,22 @@ Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and re
 
 ## Configuration reference
 
-| Variable                                            | Secret file | Replaces (deprecated or refused)                                      | Default                   |
-| --------------------------------------------------- | ----------- | --------------------------------------------------------------------- | ------------------------- |
-| `OPENBUDGET_ORIGIN`                                 | no          | `BETTER_AUTH_URL`                                                     | required                  |
-| `OPENBUDGET_DATA_DIR`                               | no          | `DATABASE_URL` (the file is now always `sqlite.db` in this directory) | `/data` in the image      |
-| `OPENBUDGET_BETTER_AUTH_SECRET_FILE`                | yes         | `BETTER_AUTH_SECRET` (refused)                                        | required                  |
-| `OPENBUDGET_GOOGLE_CLIENT_ID`                       | no          | `GOOGLE_CLIENT_ID`                                                    | unset: Google sign-in off |
-| `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`              | yes         | `GOOGLE_CLIENT_SECRET` (refused)                                      | unset: Google sign-in off |
-| `OPENBUDGET_GITHUB_CLIENT_ID`                       | no          | `GITHUB_CLIENT_ID`                                                    | unset: GitHub sign-in off |
-| `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`              | yes         | `GITHUB_CLIENT_SECRET` (refused)                                      | unset: GitHub sign-in off |
-| `OPENBUDGET_ENCRYPTION_KEY_FILE`                    | yes         | `OPENBUDGET_ENCRYPTION_KEY` (refused)                                 | unset: Bank Sync off      |
-| `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE`          | yes         | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (refused)                       | none                      |
-| `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`             | yes         | `BANK_SYNC_CRON_SECRET` (refused)                                     | unset: cron trigger off   |
-| `OPENBUDGET_SYNC_SCHEDULER_ENABLED`                 | no          | `SYNC_SCHEDULER_ENABLED`                                              | `true`                    |
-| `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                 |
-| `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit)     |
-| `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed   |
+| Variable                                            | Secret file | Replaces (deprecated or refused)                                      | Default                            |
+| --------------------------------------------------- | ----------- | --------------------------------------------------------------------- | ---------------------------------- |
+| `OPENBUDGET_ORIGIN`                                 | no          | `BETTER_AUTH_URL`                                                     | required                           |
+| `OPENBUDGET_DATA_DIR`                               | no          | `DATABASE_URL` (the file is now always `sqlite.db` in this directory) | `/data` in the image               |
+| `OPENBUDGET_BETTER_AUTH_SECRET_FILE`                | yes         | `BETTER_AUTH_SECRET` (refused)                                        | required                           |
+| `OPENBUDGET_GOOGLE_CLIENT_ID`                       | no          | `GOOGLE_CLIENT_ID`                                                    | unset: Google sign-in off          |
+| `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`              | yes         | `GOOGLE_CLIENT_SECRET` (refused)                                      | unset: Google sign-in off          |
+| `OPENBUDGET_GITHUB_CLIENT_ID`                       | no          | `GITHUB_CLIENT_ID`                                                    | unset: GitHub sign-in off          |
+| `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`              | yes         | `GITHUB_CLIENT_SECRET` (refused)                                      | unset: GitHub sign-in off          |
+| `OPENBUDGET_ENCRYPTION_KEY_FILE`                    | yes         | `OPENBUDGET_ENCRYPTION_KEY` (refused)                                 | unset: Bank Sync off               |
+| `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE`          | yes         | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (refused)                       | none                               |
+| `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`             | yes         | `BANK_SYNC_CRON_SECRET` (refused)                                     | unset: cron trigger off            |
+| `OPENBUDGET_SYNC_SCHEDULER_ENABLED`                 | no          | `SYNC_SCHEDULER_ENABLED`                                              | `true`                             |
+| `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                          |
+| `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit; max `10000`) |
+| `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed            |
 
 A deprecated name that disagrees with its new name refuses startup. `HOST` and `PORT` keep their usual meaning.
 

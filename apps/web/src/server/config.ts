@@ -208,6 +208,8 @@ function parseOrigin(
 	raw: string | undefined,
 	variable: string,
 	issues: ConfigIssue[],
+	/** Appended to the "origin only" message, before its full stop. */
+	pathHint = "",
 ): string | null {
 	if (!raw) {
 		issues.push({
@@ -244,7 +246,7 @@ function parseOrigin(
 	if (parsed.pathname !== "/" || raw.includes("?") || raw.includes("#")) {
 		issues.push({
 			variable,
-			message: "Must be an origin only: no path, query string, or fragment.",
+			message: `Must be an origin only: no path, query string, or fragment${pathHint}.`,
 		});
 		return null;
 	}
@@ -271,8 +273,8 @@ function parseTickInterval(
 	issues: ConfigIssue[],
 ): number {
 	if (raw === undefined) return 0;
-	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
-	if (!Number.isSafeInteger(parsed) || parsed > MAX_TICK_INTERVAL_MS) {
+	const parsed = parseBoundedInteger(raw, MAX_TICK_INTERVAL_MS);
+	if (parsed === null) {
 		issues.push({
 			variable,
 			message: `Must be 0 (off) or a whole number of milliseconds up to ${MAX_TICK_INTERVAL_MS}.`,
@@ -282,7 +284,16 @@ function parseTickInterval(
 	return parsed;
 }
 
+/** A whole number from 0 to `max`, or null when `raw` is anything else. */
+function parseBoundedInteger(raw: string, max: number): number | null {
+	if (!/^\d+$/.test(raw)) return null;
+	const parsed = Number.parseInt(raw, 10);
+	return Number.isSafeInteger(parsed) && parsed <= max ? parsed : null;
+}
+
 const DEFAULT_API_RATE_LIMIT_PER_MIN = 300;
+/** The limiter keeps one timestamp per counted request, so the limit bounds memory. */
+const MAX_API_RATE_LIMIT_PER_MIN = 10_000;
 
 function parseRateLimit(
 	variable: string,
@@ -290,11 +301,11 @@ function parseRateLimit(
 	issues: ConfigIssue[],
 ): number {
 	if (raw === undefined) return DEFAULT_API_RATE_LIMIT_PER_MIN;
-	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
-	if (!Number.isSafeInteger(parsed)) {
+	const parsed = parseBoundedInteger(raw, MAX_API_RATE_LIMIT_PER_MIN);
+	if (parsed === null) {
 		issues.push({
 			variable,
-			message: `Must be 0 (no limit) or a whole number of requests per minute per token. Default: ${DEFAULT_API_RATE_LIMIT_PER_MIN}.`,
+			message: `Must be 0 (no limit) or a whole number of requests per minute per token, up to ${MAX_API_RATE_LIMIT_PER_MIN}. Default: ${DEFAULT_API_RATE_LIMIT_PER_MIN}.`,
 		});
 		return DEFAULT_API_RATE_LIMIT_PER_MIN;
 	}
@@ -319,7 +330,14 @@ function parseOriginList(
 			});
 			continue;
 		}
-		const origin = parseOrigin(entry, variable, issues);
+		const entryIssues: ConfigIssue[] = [];
+		const origin = parseOrigin(entry, variable, entryIssues);
+		for (const issue of entryIssues) {
+			issues.push({
+				variable,
+				message: `${JSON.stringify(entry)}: ${issue.message}`,
+			});
+		}
 		if (origin !== null) origins.add(origin);
 	}
 	return Object.freeze([...origins]);
@@ -650,7 +668,12 @@ export function loadConfig(
 		issues,
 		warnings,
 	);
-	const origin = parseOrigin(originRaw, "OPENBUDGET_ORIGIN", issues);
+	const origin = parseOrigin(
+		originRaw,
+		"OPENBUDGET_ORIGIN",
+		issues,
+		" (OpenBudget is served at '/')",
+	);
 
 	const location = readDataLocation(env, cwd, issues, warnings);
 	if (location) {
