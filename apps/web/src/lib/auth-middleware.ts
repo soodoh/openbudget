@@ -38,12 +38,15 @@ export async function requireSession(request: Request): Promise<Session> {
 	return session;
 }
 
-/** The bearer credential a request carries, if it uses the Bearer scheme. */
-function bearerCredential(request: Request): string | undefined {
-	const match = /^Bearer\s+(\S+)\s*$/i.exec(
-		request.headers.get("authorization") ?? "",
+/**
+ * What follows `Bearer` in the request's Authorization header (possibly empty
+ * or malformed), or `null` when the request doesn't use the Bearer scheme.
+ */
+function bearerAuthorization(request: Request): string | null {
+	const match = /^Bearer(?:\s+(.*))?$/i.exec(
+		request.headers.get("authorization")?.trim() ?? "",
 	);
-	return match?.[1];
+	return match ? (match[1] ?? "") : null;
 }
 
 /**
@@ -54,7 +57,7 @@ function bearerCredential(request: Request): string | undefined {
 export async function requireInteractiveSession(
 	request: Request,
 ): Promise<Session> {
-	if (/^Bearer\b/i.test(request.headers.get("authorization") ?? "")) {
+	if (bearerAuthorization(request) !== null) {
 		throw Response.json(
 			{ error: "Personal Access Tokens cannot be used here; sign in instead" },
 			{ status: 401 },
@@ -71,11 +74,11 @@ export async function requireInteractiveSession(
 export function requirePersonalAccessToken(
 	request: Request,
 ): AuthenticatedPersonalAccessToken {
-	const secret = bearerCredential(request);
+	const secret = bearerAuthorization(request);
 	const token =
-		secret === undefined
-			? null
-			: new PersonalAccessTokenService(db).authenticate(secret);
+		secret && !/\s/.test(secret)
+			? new PersonalAccessTokenService(db).authenticate(secret)
+			: null;
 	if (!token) {
 		throw Response.json(
 			{ error: "Unauthorized" },

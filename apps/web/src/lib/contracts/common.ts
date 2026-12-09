@@ -1007,10 +1007,10 @@ export const PERSONAL_ACCESS_TOKEN_SCOPE_MODE_LABELS: Record<
 	string
 > = {
 	all_budgets: "All my budgets",
-	selected_budgets: "Selected budgets",
+	selected_budgets: "Specific budgets",
 };
 
-/** Lifetimes offered when creating a **Personal Access Token**, in days (`null`: never expires). */
+/** Lifetimes offered when creating a **Personal Access Token**. */
 export const PERSONAL_ACCESS_TOKEN_EXPIRIES = [
 	"30d",
 	"90d",
@@ -1019,6 +1019,7 @@ export const PERSONAL_ACCESS_TOKEN_EXPIRIES = [
 ] as const;
 export type PersonalAccessTokenExpiry =
 	(typeof PERSONAL_ACCESS_TOKEN_EXPIRIES)[number];
+/** Each lifetime in days (`null`: never expires). */
 export const PERSONAL_ACCESS_TOKEN_EXPIRY_DAYS: Record<
 	PersonalAccessTokenExpiry,
 	number | null

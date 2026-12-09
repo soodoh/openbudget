@@ -24,6 +24,7 @@ import {
 	PERSONAL_ACCESS_TOKEN_EXPIRIES,
 	PERSONAL_ACCESS_TOKEN_EXPIRY_LABELS,
 	PERSONAL_ACCESS_TOKEN_SCOPE_MODE_LABELS,
+	PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
 	type PersonalAccessTokenCapability,
 	type PersonalAccessTokenExpiry,
 	type PersonalAccessTokenScopeMode,
@@ -266,13 +267,10 @@ function CreateTokenForm({
 			<RadioGroup
 				legend="Scope"
 				name={`${id}-scope`}
-				options={[
-					{
-						value: "all_budgets" as const,
-						label: PERSONAL_ACCESS_TOKEN_SCOPE_MODE_LABELS.all_budgets,
-					},
-					{ value: "selected_budgets" as const, label: "Specific budgets" },
-				]}
+				options={PERSONAL_ACCESS_TOKEN_SCOPE_MODES.map((value) => ({
+					value,
+					label: PERSONAL_ACCESS_TOKEN_SCOPE_MODE_LABELS[value],
+				}))}
 				value={scopeMode}
 				onChange={setScopeMode}
 			/>

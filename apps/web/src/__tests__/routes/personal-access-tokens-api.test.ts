@@ -250,6 +250,7 @@ describe("Personal Access Token routes", () => {
 			{ authorization: "Basic dXNlcjpwYXNz" },
 			{ authorization: "Bearer" },
 			{ authorization: `Token ${expiring.secret}` },
+			{ authorization: `Bearer ${expiring.secret} ${expiring.secret}` },
 			bearer("ob_pat_doesnotexist"),
 			bearer(revoked.secret),
 		];

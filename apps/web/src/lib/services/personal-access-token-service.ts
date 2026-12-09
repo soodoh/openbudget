@@ -35,7 +35,11 @@ function hashSecret(secret: string): string {
 
 type TokenRow = typeof personalAccessToken.$inferSelect;
 
-/** The token behind an authenticated `/api/v1` request. */
+/**
+ * The token behind an authenticated `/api/v1` request. Budget endpoints cap
+ * `capability` and `budgetIds` by the owner's live **Budget Role** (ADR-0008);
+ * `tokenId`/`tokenName` attribute API mutations to the token.
+ */
 export interface AuthenticatedPersonalAccessToken {
 	tokenId: string;
 	tokenName: string;
