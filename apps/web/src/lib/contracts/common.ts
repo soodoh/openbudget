@@ -1,7 +1,8 @@
 export type Minor = number;
 export type Month = string;
 export type Day = string;
-export type BudgetRole = "owner" | "editor" | "viewer";
+export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
+export type BudgetRole = (typeof BUDGET_ROLES)[number];
 
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];

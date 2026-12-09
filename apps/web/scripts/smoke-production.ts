@@ -182,6 +182,35 @@ async function checkPersonalAccessTokens(owner: SmokeClient, email: string) {
 	// /api/v1 never accepts the session cookie in place of a token.
 	await owner("/api/v1/user", "GET", undefined, 401);
 
+	const budgets = await bearerStatus("/api/v1/budgets", secret);
+	assert.equal(budgets.status, 200, "GET /api/v1/budgets with a bearer token");
+	const listed = JSON.parse(budgets.body).data as Array<{
+		currency: string;
+		minor_unit_exponent: number;
+	}>;
+	assert.ok(listed.length > 0, "the token lists its owner's Budgets");
+	for (const budget of listed) {
+		assert.equal(typeof budget.currency, "string");
+		assert.equal(typeof budget.minor_unit_exponent, "number");
+	}
+
+	// The OpenAPI document and its explorer are public, and the explorer's
+	// bundled Swagger UI files survive the production build.
+	const spec = await fetch(`${baseURL}/api/v1/openapi.json`);
+	assert.equal(spec.status, 200, "GET /api/v1/openapi.json");
+	assert.match((await spec.json()).openapi, /^3\.1\./);
+	const docs = await fetch(`${baseURL}/api/v1/docs`);
+	assert.equal(docs.status, 200, "GET /api/v1/docs");
+	assert.match(await docs.text(), /swagger-ui-bundle\.js/);
+	for (const [asset, marker] of [
+		["swagger-ui.css", ".swagger-ui"],
+		["swagger-ui-bundle.js", "SwaggerUIBundle"],
+	]) {
+		const file = await fetch(`${baseURL}/api/v1/docs/${asset}`);
+		assert.equal(file.status, 200, `GET /api/v1/docs/${asset}`);
+		assert.ok((await file.text()).includes(marker), `${asset} is bundled`);
+	}
+
 	for (const [path, method] of [
 		[tokensPath, "GET"],
 		[tokensPath, "POST"],

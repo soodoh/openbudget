@@ -1,0 +1,130 @@
+import { Validator } from "@seriousme/openapi-schema-validator";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { dataEnvelope, defineBudgetEndpoint } from "@/lib/api-v1/endpoint";
+import { buildOpenApiDocument } from "@/lib/api-v1/openapi";
+import { API_V1_ENDPOINTS } from "@/lib/api-v1/registry";
+
+// biome-ignore lint/suspicious/noExplicitAny: walking an arbitrary JSON document
+type Json = Record<string, any>;
+
+async function expectValidOpenApi31(document: unknown) {
+	const validator = new Validator();
+	const result = await validator.validate(
+		document as Parameters<Validator["validate"]>[0],
+	);
+	expect(result.errors ?? []).toEqual([]);
+	expect(result.valid).toBe(true);
+	expect(validator.version).toBe("3.1");
+}
+
+describe("/api/v1 OpenAPI document", () => {
+	it("is a valid OpenAPI 3.1 document describing the registered endpoints", async () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		await expectValidOpenApi31(document);
+
+		expect(document.openapi).toMatch(/^3\.1\./);
+		expect(Object.keys(document.paths).sort()).toEqual([
+			"/budgets",
+			"/budgets/{budgetId}",
+			"/user",
+		]);
+		expect(document.servers).toEqual([{ url: "/api/v1" }]);
+		expect(document.security).toEqual([{ bearerAuth: [] }]);
+		expect(document.components.securitySchemes.bearerAuth).toMatchObject({
+			type: "http",
+			scheme: "bearer",
+		});
+
+		const getBudget = document.paths["/budgets/{budgetId}"].get;
+		expect(getBudget.operationId).toBe("getBudget");
+		expect(getBudget.parameters).toEqual([
+			{
+				name: "budgetId",
+				in: "path",
+				required: true,
+				schema: { type: "string", minLength: 1 },
+			},
+		]);
+		expect(
+			getBudget.responses["200"].content["application/json"].schema,
+		).toEqual({
+			type: "object",
+			properties: { data: { $ref: "#/components/schemas/Budget" } },
+			required: ["data"],
+			additionalProperties: false,
+		});
+		expect(
+			getBudget.responses["404"].content["application/json"].schema,
+		).toEqual({ $ref: "#/components/schemas/Error" });
+
+		const budget = document.components.schemas.Budget;
+		expect(budget.required).toEqual(
+			expect.arrayContaining(["currency", "minor_unit_exponent"]),
+		);
+		expect(budget.properties.minor_unit_exponent).toMatchObject({
+			type: "integer",
+			minimum: 0,
+			maximum: 3,
+		});
+		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
+	});
+
+	it("lists a newly registered endpoint with its request and response schemas", async () => {
+		const createNote = defineBudgetEndpoint(
+			{
+				method: "POST",
+				path: "/budgets/{budgetId}/notes",
+				operationId: "createNote",
+				summary: "Create a note",
+				tag: "Notes",
+				access: "write",
+				query: z.object({
+					dry_run: z.enum(["true", "false"]).optional(),
+					tag: z.string(),
+				}),
+				body: z.object({ text: z.string().min(1).default("hi") }),
+				response: dataEnvelope(z.object({ id: z.string() })),
+				successStatus: 201,
+			},
+			() => ({ data: { id: "n" } }),
+		);
+		const document = buildOpenApiDocument([
+			...API_V1_ENDPOINTS,
+			createNote,
+		]) as Json;
+		await expectValidOpenApi31(document);
+
+		const operation = document.paths["/budgets/{budgetId}/notes"].post;
+		expect(operation.tags).toEqual(["Notes"]);
+		expect(operation.parameters).toEqual([
+			expect.objectContaining({ name: "budgetId", in: "path", required: true }),
+			{
+				name: "dry_run",
+				in: "query",
+				required: false,
+				schema: { type: "string", enum: ["true", "false"] },
+			},
+			{ name: "tag", in: "query", required: true, schema: { type: "string" } },
+		]);
+		// Request bodies describe what the client may send: unknown keys are
+		// ignored rather than refused, and defaulted fields are optional.
+		expect(operation.requestBody).toEqual({
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						properties: {
+							text: { type: "string", minLength: 1, default: "hi" },
+						},
+					},
+				},
+			},
+		});
+		expect(Object.keys(operation.responses)).toEqual(
+			expect.arrayContaining(["201", "400", "401", "403", "404"]),
+		);
+		expect(operation.description).toMatch(/read_write/);
+	});
+});

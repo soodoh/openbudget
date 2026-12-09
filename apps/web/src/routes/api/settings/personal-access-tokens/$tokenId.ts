@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireInteractiveSession } from "@/lib/auth-middleware";
+import { requireSession } from "@/lib/auth-middleware";
 import { ledgerResponse } from "@/lib/services/payee-service";
 import { PersonalAccessTokenService } from "@/lib/services/personal-access-token-service";
 
@@ -13,7 +13,7 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			DELETE: async ({ request, params: { tokenId } }) => {
-				const { user } = await requireInteractiveSession(request);
+				const { user } = await requireSession(request);
 				return ledgerResponse(() => {
 					tokens.revoke(user.id, tokenId);
 					return { ok: true };
