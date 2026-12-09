@@ -4,6 +4,7 @@ import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
+import { RecurringService } from "./recurring-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
 
@@ -40,6 +41,11 @@ export class BudgetLoadService {
 	loadSchedules(budgetId: string) {
 		this.schedules.catchUp(budgetId);
 		return this.schedules.list(budgetId);
+	}
+
+	loadRecurringMonth(budgetId: string, month: Month) {
+		this.schedules.catchUp(budgetId);
+		return new RecurringService(this.db).getMonth(budgetId, month);
 	}
 
 	loadAccounts(budgetId: string) {

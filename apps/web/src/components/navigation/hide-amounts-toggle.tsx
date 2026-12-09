@@ -61,7 +61,8 @@ export function HideAmountsToggle({
 				<Icon aria-hidden="true" />
 			</TooltipTrigger>
 			<TooltipContent>
-				{pressed ? "Show" : "Hide"} amounts in Plan, Accounts, and Reflect
+				{pressed ? "Show" : "Hide"} amounts in Plan, Recurring, Accounts, and
+				Reflect
 				{" (Alt+Shift+H)"}
 			</TooltipContent>
 		</Tooltip>

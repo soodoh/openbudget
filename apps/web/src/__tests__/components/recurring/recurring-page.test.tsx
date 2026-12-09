@@ -1,0 +1,234 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import {
+	AmountsWorkspace,
+	stubAmountsWorkspaceFetch,
+} from "@/__tests__/components/amounts-workspace";
+import { getCurrentMonth } from "@/components/budget/month-navigator";
+import { RecurringPage } from "@/components/recurring/recurring-page";
+import { addMonths, type Month } from "@/lib/contracts/common";
+import type {
+	RecurringMonthDto,
+	RecurringOccurrenceDto,
+} from "@/lib/contracts/recurring";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function occurrence(
+	overrides: Partial<RecurringOccurrenceDto>,
+): RecurringOccurrenceDto {
+	return {
+		scheduleId: "schedule",
+		dueDate: "2026-03-03",
+		scheduleStatus: "active",
+		frequency: "monthly",
+		autoPost: true,
+		accountName: "Checking",
+		transferAccountName: null,
+		payeeName: "Apple",
+		categoryName: "Subscriptions",
+		memo: null,
+		expectedAmount: -299,
+		status: "upcoming",
+		awaitingConfirmation: false,
+		delta: null,
+		resolution: null,
+		...overrides,
+	};
+}
+
+function monthOf(month: Month): RecurringMonthDto {
+	return {
+		month,
+		today: `${month}-15`,
+		occurrences: [
+			occurrence({
+				scheduleId: "music",
+				dueDate: `${month}-03`,
+				status: "paid_as_expected",
+				resolution: {
+					transactionId: "t1",
+					accountId: "checking",
+					date: `${month}-04`,
+					amount: -299,
+					via: "payee",
+				},
+			}),
+			occurrence({
+				scheduleId: "power",
+				dueDate: `${month}-05`,
+				payeeName: "City Power",
+				categoryName: "Utilities",
+				expectedAmount: -5_500,
+				status: "paid_amount_changed",
+				delta: -300,
+				resolution: {
+					transactionId: "t2",
+					accountId: "checking",
+					date: `${month}-05`,
+					amount: -5_800,
+					via: "schedule",
+				},
+			}),
+			occurrence({
+				scheduleId: "gym",
+				dueDate: `${month}-08`,
+				payeeName: "Gym",
+				expectedAmount: -4_000,
+				status: "missed",
+			}),
+			occurrence({
+				scheduleId: "rent",
+				dueDate: `${month}-10`,
+				payeeName: "Landlord",
+				expectedAmount: -150_000,
+				status: "upcoming",
+				awaitingConfirmation: true,
+				resolution: {
+					transactionId: "t3",
+					accountId: "checking",
+					date: `${month}-10`,
+					amount: -150_000,
+					via: "schedule",
+				},
+			}),
+			occurrence({
+				scheduleId: "savings",
+				dueDate: `${month}-20`,
+				payeeName: null,
+				categoryName: null,
+				transferAccountName: "Savings",
+				expectedAmount: -20_000,
+				status: "upcoming",
+			}),
+		],
+	};
+}
+
+async function renderPage(
+	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
+		Response.json(monthOf(month)),
+) {
+	const requests = vi.fn(async (url: string) => {
+		const [path, query] = url.split("?");
+		if (path === "/api/budgets/budget/recurring") {
+			return fetchMonth(new URLSearchParams(query).get("month") as Month);
+		}
+		throw new Error(`Unexpected request ${url}`);
+	});
+	stubAmountsWorkspaceFetch(requests);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	await render(
+		<QueryClientProvider client={client}>
+			<AmountsWorkspace>
+				<RecurringPage budgetId="budget" currency="USD" />
+			</AmountsWorkspace>
+		</QueryClientProvider>,
+	);
+	return requests;
+}
+
+function row(scheduleId: string, dueDate: string) {
+	return page.getByTestId(`recurring-occurrence-${scheduleId}-${dueDate}`);
+}
+
+it("lists the viewed month's occurrences in date order with an icon on every status badge", async () => {
+	await renderPage();
+	const month = getCurrentMonth();
+	const list = page.getByRole("list", { name: "Scheduled occurrences" });
+
+	await expect.element(list).toBeVisible();
+	const items = list.getByRole("listitem");
+	await expect.poll(() => items.elements().length).toBe(5);
+	expect(items.elements().map((item) => item.dataset.testid)).toEqual([
+		`recurring-occurrence-music-${month}-03`,
+		`recurring-occurrence-power-${month}-05`,
+		`recurring-occurrence-gym-${month}-08`,
+		`recurring-occurrence-rent-${month}-10`,
+		`recurring-occurrence-savings-${month}-20`,
+	]);
+
+	const badges = [
+		["music", "03", "Paid as expected", "paid-as-expected"],
+		["power", "05", "Paid (amount changed)", "paid-amount-changed"],
+		["gym", "08", "Missed / Past due", "missed"],
+		["rent", "10", "Due / Awaiting confirmation", "awaiting-confirmation"],
+		["savings", "20", "Upcoming / Due", "upcoming"],
+	] as const;
+	for (const [id, day, label, icon] of badges) {
+		const badge = row(id, `${month}-${day}`).getByTestId(
+			"recurring-status-badge",
+		);
+		await expect.element(badge).toHaveTextContent(label);
+		await expect
+			.element(badge.getByTestId("recurring-status-icon"))
+			.toHaveAttribute("data-icon", icon);
+	}
+
+	await expect
+		.element(row("music", `${month}-03`))
+		.toMatchTextContent(/Apple.*Checking.*Subscriptions.*-\$2\.99/);
+	await expect
+		.element(row("power", `${month}-05`))
+		.toMatchTextContent(/-\$55\.00.*Changed by -\$3\.00/);
+	await expect
+		.element(row("savings", `${month}-20`))
+		.toMatchTextContent(/Transfer to Savings.*-\$200\.00/);
+});
+
+it("navigates between months and requests each viewed month", async () => {
+	const requests = await renderPage();
+	const month = getCurrentMonth();
+	await expect.element(row("music", `${month}-03`)).toBeVisible();
+
+	await page.getByRole("button", { name: "Next month" }).click();
+	const next = addMonths(month, 1);
+	await expect.element(row("music", `${next}-03`)).toBeVisible();
+	await page.getByRole("button", { name: "Previous month" }).click();
+	await page.getByRole("button", { name: "Previous month" }).click();
+	const previous = addMonths(month, -1);
+	await expect.element(row("music", `${previous}-03`)).toBeVisible();
+
+	expect(new Set(requests.mock.calls.map(([url]) => url))).toEqual(
+		new Set(
+			[month, next, previous].map(
+				(m) => `/api/budgets/budget/recurring?month=${m}`,
+			),
+		),
+	);
+});
+
+it("masks every amount and delta under Hide Amounts", async () => {
+	await renderPage();
+	const month = getCurrentMonth();
+	const list = page.getByRole("list", { name: "Scheduled occurrences" });
+	await expect.element(row("power", `${month}-05`)).toMatchTextContent("$");
+
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	await expect
+		.element(row("power", `${month}-05`))
+		.toMatchTextContent(/••••••.*Changed by ••••••/);
+	await expect.element(list).not.toMatchTextContent("$");
+	await expect.element(list).not.toMatchTextContent(/\d\.\d\d/);
+});
+
+it("shows an empty month and a failed load", async () => {
+	await renderPage(async (month) =>
+		month === getCurrentMonth()
+			? Response.json({ month, today: `${month}-01`, occurrences: [] })
+			: Response.json({ error: "Budget not found" }, { status: 404 }),
+	);
+
+	await expect
+		.element(page.getByText("No recurring transactions this month."))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Next month" }).click();
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Budget not found");
+});

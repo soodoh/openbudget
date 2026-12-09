@@ -443,6 +443,43 @@ export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	paused: "Paused",
 	ended: "Ended",
 };
+/**
+ * The confirmation-gated status of one Scheduled Transaction occurrence on
+ * the Recurring page (ADR-0006). Paid only once the resolved ledger row is
+ * cleared or reviewed.
+ */
+export const RECURRING_OCCURRENCE_STATUSES = [
+	"paid_as_expected",
+	"paid_amount_changed",
+	"upcoming",
+	"missed",
+] as const;
+export type RecurringOccurrenceStatus =
+	(typeof RECURRING_OCCURRENCE_STATUSES)[number];
+export const RECURRING_OCCURRENCE_STATUS_LABELS: Record<
+	RecurringOccurrenceStatus,
+	string
+> = {
+	paid_as_expected: "Paid as expected",
+	paid_amount_changed: "Paid (amount changed)",
+	upcoming: "Upcoming / Due",
+	missed: "Missed / Past due",
+};
+/** `upcoming` while its resolved ledger row is still unconfirmed. */
+export const RECURRING_AWAITING_CONFIRMATION_LABEL =
+	"Due / Awaiting confirmation";
+/**
+ * How an occurrence found its ledger row, in resolution order: the row's own
+ * `scheduledTransactionId`, a Transaction Match, then a same-sign Payee row
+ * within ±7 days of the due date.
+ */
+export const RECURRING_RESOLUTION_SOURCES = [
+	"schedule",
+	"transaction_match",
+	"payee",
+] as const;
+export type RecurringResolutionSource =
+	(typeof RECURRING_RESOLUTION_SOURCES)[number];
 export const LEGACY_DATED_TARGET_TYPES = [
 	"balance_by_date",
 	"debt_payoff",
