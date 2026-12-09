@@ -10,7 +10,7 @@
 			"**",
 			"!**/src/routeTree.gen.ts",
 			"!**/drizzle/meta",
-			"!!.changeset/*.md",
+			"!!**/.changeset/*.md",
 			"!!.agents",
 			"!!.claude",
 			"!!skills-lock.json"
