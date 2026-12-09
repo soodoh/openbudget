@@ -50,6 +50,7 @@ export default defineConfig(({ command, mode }) => {
 				plugins: [
 					"./src/server/scheduled-transaction-tick.ts",
 					"./src/server/bank-sync-scheduler.ts",
+					"./src/server/sync-tombstone-pruning.ts",
 				],
 				rolldownConfig: {
 					onwarn: suppressVendorUseClientWarning,

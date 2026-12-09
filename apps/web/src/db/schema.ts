@@ -38,6 +38,7 @@ import {
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
+	SYNC_ENTITY_TYPES,
 	SYNC_MODES,
 	TAG_COLORS,
 	TARGET_CADENCES,
@@ -96,6 +97,18 @@ function rolloverColumns(sqlPrefix = "") {
 }
 
 /**
+ * The **Budget Revision** at which a syncable row last changed (ADR-0008).
+ * SQLite triggers stamp it, and bump `budget.revision`, on every write; see
+ * `drizzle/0043_budget_revision.sql`. Never write it from application code. A
+ * statement's `RETURNING` reports the value from before the trigger ran, so
+ * re-read the row to see it. Rebuilding one of these tables drops its triggers,
+ * so a migration that does must create them again.
+ */
+function updatedRevision() {
+	return integer("updated_revision").notNull().default(0);
+}
+
+/**
  * Which Forecast Mode plan target a row belongs to (see `ForecastPlanTarget`).
  * `target_key` is `forecastPlanTargetKey(target)` and identifies it; the
  * nullable FK columns only cascade deletes from the owning Category or
@@ -142,6 +155,16 @@ export const budget = sqliteTable("budget", {
 		.default(false),
 	/** Forecast Mode only: the Flex Budget's Rollover, applied in Flex Layout. */
 	...rolloverColumns("flex_budget_"),
+	/**
+	 * **Budget Revision**: bumped by triggers on every syncable change, so it
+	 * only increases. See `updatedRevision`.
+	 */
+	revision: integer("revision").notNull().default(0),
+	/**
+	 * Delta Sync cursors below this are expired: tombstones up to it were
+	 * pruned (`pruneSyncTombstones`).
+	 */
+	minRetainedRevision: integer("min_retained_revision").notNull().default(0),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -238,6 +261,7 @@ export const categoryGroup = sqliteTable(
 			.default("flex"),
 		/** The group's own Rollover, used while it is By Group. */
 		...rolloverColumns(),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -271,6 +295,7 @@ export const category = sqliteTable(
 			() => financialAccount.id,
 			{ onDelete: "set null" },
 		),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -332,6 +357,7 @@ export const monthlyBudget = sqliteTable(
 			.references(() => category.id, { onDelete: "cascade" }),
 		month: text("month").notNull(),
 		assigned: integer("assigned").notNull().default(0),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -366,6 +392,7 @@ export const forecastPlanEntry = sqliteTable(
 		}).notNull(),
 		month: text("month").notNull(),
 		amount: integer("amount").notNull(),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -493,6 +520,7 @@ export const financialAccount = sqliteTable(
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
 		notes: text("notes"),
 		sortOrder: integer("sort_order").notNull().default(0),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -567,6 +595,7 @@ export const payee = sqliteTable(
 		isHidden: integer("is_hidden", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -591,6 +620,7 @@ export const tag = sqliteTable(
 			.notNull()
 			.default(false),
 		sortOrder: integer("sort_order").notNull().default(0),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -677,6 +707,7 @@ export const transaction = sqliteTable(
 		})
 			.notNull()
 			.default(false),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -770,6 +801,7 @@ export const scheduledTransaction = sqliteTable(
 			onDelete: "set null",
 		}),
 		memo: text("memo"),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -920,6 +952,7 @@ export const target = sqliteTable(
 		nextResetDate: text("next_reset_date"),
 		legacyType: text("legacy_type", { enum: LEGACY_DATED_TARGET_TYPES }),
 		monthlyContribution: integer("monthly_contribution"),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1268,5 +1301,34 @@ export const personalAccessTokenBudget = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.tokenId, table.budgetId] }),
 		index("personal_access_token_budget_budget_id_idx").on(table.budgetId),
+	],
+);
+
+/**
+ * A syncable entity deleted at `deletedRevision`, so Delta Sync can report it
+ * (ADR-0008). Triggers write these; `pruneSyncTombstones` removes them after
+ * 90 days. Not to be confused with `synced_transaction_tombstone`, which
+ * stops Bank Sync re-importing a row.
+ */
+export const syncTombstone = sqliteTable(
+	"sync_tombstone",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		entityType: text("entity_type", { enum: SYNC_ENTITY_TYPES }).notNull(),
+		entityId: text("entity_id").notNull(),
+		deletedRevision: integer("deleted_revision").notNull(),
+		deletedAt: integer("deleted_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("sync_tombstone_budget_revision_idx").on(
+			table.budgetId,
+			table.deletedRevision,
+		),
+		index("sync_tombstone_deleted_at_idx").on(table.deletedAt),
 	],
 );

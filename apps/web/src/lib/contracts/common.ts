@@ -1038,3 +1038,21 @@ export const PERSONAL_ACCESS_TOKEN_EXPIRY_LABELS: Record<
 	"1y": "1 year",
 	never: "Never",
 };
+
+/**
+ * Entities a **Budget Revision** tracks (ADR-0008). Each is named after its
+ * table; a `sync_tombstone` row records which one was deleted.
+ */
+export const SYNC_ENTITY_TYPES = [
+	"financial_account",
+	"category_group",
+	"category",
+	"monthly_budget",
+	"forecast_plan_entry",
+	"target",
+	"payee",
+	"tag",
+	"transaction",
+	"scheduled_transaction",
+] as const;
+export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];

@@ -40,19 +40,38 @@ export class ExportServiceError extends Error {
 
 type ExportedTarget = typeof target.$inferSelect & { type: TargetType | null };
 
+/**
+ * Delta Sync state (ADR-0008) belongs to this instance, not to the Budget's
+ * data, so exports leave it out.
+ */
+type SyncState = "revision" | "minRetainedRevision" | "updatedRevision";
+type WithoutSyncState<T> = Omit<T, SyncState>;
+
+function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
+	const {
+		revision: _revision,
+		minRetainedRevision: _minRetained,
+		updatedRevision: _updated,
+		...data
+	} = row as T & Partial<Record<SyncState, number>>;
+	return data;
+}
+
 export interface BudgetExportSnapshot {
-	budget: typeof budget.$inferSelect;
-	accounts: Array<typeof financialAccount.$inferSelect>;
-	groups: Array<typeof categoryGroup.$inferSelect>;
-	categories: Array<typeof category.$inferSelect>;
-	targets: ExportedTarget[];
-	payees: Array<typeof payee.$inferSelect>;
-	tags: Array<typeof tag.$inferSelect>;
-	transactions: Array<typeof transaction.$inferSelect>;
+	budget: WithoutSyncState<typeof budget.$inferSelect>;
+	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
+	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
+	targets: Array<WithoutSyncState<ExportedTarget>>;
+	payees: Array<WithoutSyncState<typeof payee.$inferSelect>>;
+	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
+	transactions: Array<WithoutSyncState<typeof transaction.$inferSelect>>;
 	transactionTags: Array<typeof transactionTag.$inferSelect>;
 	splits: Array<typeof transactionSplit.$inferSelect>;
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
-	scheduledTransactions: Array<typeof scheduledTransaction.$inferSelect>;
+	scheduledTransactions: Array<
+		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
+	>;
 	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
 	scheduledTransactionSplits: Array<
 		typeof scheduledTransactionSplit.$inferSelect
@@ -60,7 +79,7 @@ export interface BudgetExportSnapshot {
 	scheduledTransactionSplitTags: Array<
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
-	monthlyBudgets: Array<typeof monthlyBudget.$inferSelect>;
+	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -579,22 +598,22 @@ export class ExportService {
 		}
 
 		return {
-			budget: budgetRow,
-			accounts,
-			groups,
-			categories,
-			targets,
-			payees,
-			tags,
-			transactions,
+			budget: withoutSyncState(budgetRow),
+			accounts: accounts.map(withoutSyncState),
+			groups: groups.map(withoutSyncState),
+			categories: categories.map(withoutSyncState),
+			targets: targets.map(withoutSyncState),
+			payees: payees.map(withoutSyncState),
+			tags: tags.map(withoutSyncState),
+			transactions: transactions.map(withoutSyncState),
 			transactionTags,
 			splits,
 			transactionSplitTags,
-			scheduledTransactions,
+			scheduledTransactions: scheduledTransactions.map(withoutSyncState),
 			scheduledTransactionTags,
 			scheduledTransactionSplits,
 			scheduledTransactionSplitTags,
-			monthlyBudgets,
+			monthlyBudgets: monthlyBudgets.map(withoutSyncState),
 		};
 	}
 }

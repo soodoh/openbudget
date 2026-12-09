@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -601,6 +602,63 @@ describe("ExportService", () => {
 			const snapshot = service.exportJson(budgetId);
 			expect(snapshot.transactions).toHaveLength(totalRows);
 			expect(snapshot.splits).toHaveLength(totalRows);
+		});
+
+		it("leaves out Delta Sync revisions, so a write that is undone leaves the export unchanged", () => {
+			db.insert(schema.target)
+				.values({
+					id: generateId(),
+					categoryId,
+					cadence: "monthly",
+					rolloverBehavior: "set_aside",
+					amount: 600,
+				})
+				.run();
+			db.insert(schema.monthlyBudget)
+				.values({ id: generateId(), categoryId, month: "2026-01", assigned: 1 })
+				.run();
+			db.insert(schema.tag)
+				.values({ id: generateId(), budgetId, name: "Home" })
+				.run();
+			db.insert(schema.transaction)
+				.values({ id: generateId(), accountId, date: "2026-01-02", amount: -1 })
+				.run();
+			db.insert(schema.scheduledTransaction)
+				.values({
+					id: generateId(),
+					accountId,
+					frequency: "monthly",
+					nextDate: "2026-02-02",
+					amount: -1,
+				})
+				.run();
+			const before = service.exportJson(budgetId);
+			const temporary = generateId();
+			db.insert(schema.payee)
+				.values({ id: temporary, budgetId, name: "Temporary" })
+				.run();
+			db.delete(schema.payee).where(eq(schema.payee.id, temporary)).run();
+
+			const after = service.exportJson(budgetId);
+
+			expect(after).toEqual(before);
+			expect(after.budget).not.toHaveProperty("revision");
+			expect(after.budget).not.toHaveProperty("minRetainedRevision");
+			for (const rows of [
+				after.accounts,
+				after.groups,
+				after.categories,
+				after.targets,
+				after.payees,
+				after.tags,
+				after.transactions,
+				after.scheduledTransactions,
+				after.monthlyBudgets,
+			]) {
+				expect(rows.length).toBeGreaterThan(0);
+				for (const row of rows)
+					expect(row).not.toHaveProperty("updatedRevision");
+			}
 		});
 
 		it("throws 404 when budget does not exist", () => {

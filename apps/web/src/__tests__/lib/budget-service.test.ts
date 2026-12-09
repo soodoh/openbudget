@@ -347,6 +347,7 @@ describe("BudgetService", () => {
 			])
 			.run();
 
+		const sourceBefore = service.getById(original.id);
 		const copy = service.freshStart(userId, original.id, {
 			name: "New Budget",
 			month: "2026-04",
@@ -435,7 +436,7 @@ describe("BudgetService", () => {
 		expect(
 			new BudgetGridService(db).getGridData(copy.id, "2026-04").readyToAssign,
 		).toBe(15000);
-		expect(service.getById(original.id)).toEqual(original);
+		expect(service.getById(original.id)).toEqual(sourceBefore);
 		expect(db.select().from(schema.monthlyBudget).all()).toHaveLength(1);
 		expect(
 			db
@@ -484,6 +485,7 @@ describe("BudgetService", () => {
 				},
 			])
 			.run();
+		const budgetsBefore = db.select().from(schema.budget).all();
 		expect(() =>
 			service.freshStart("editor", original.id, {
 				name: "Copy",
@@ -509,7 +511,7 @@ describe("BudgetService", () => {
 				mode: "hybrid" as never,
 			}),
 		).toThrow(expect.objectContaining({ status: 400 }));
-		expect(db.select().from(schema.budget).all()).toEqual([original]);
+		expect(db.select().from(schema.budget).all()).toEqual(budgetsBefore);
 	});
 
 	it("zero_based → zero_based freshStart preserves timezone, payees, active scheduled transactions, import mappings, CC payment categories, and targets while leaving source untouched", () => {
@@ -1296,6 +1298,7 @@ describe("BudgetService", () => {
 			.run();
 
 		// Omit mode to confirm default preserves source mode ("forecast")
+		const sourceBefore = service.getById(original.id);
 		const copy = service.freshStart(userId, original.id, {
 			name: "Forecast Fresh",
 			month: "2026-04",
@@ -1397,7 +1400,7 @@ describe("BudgetService", () => {
 		expect(copiedMappings[0].name).toBe("Monzo CSV");
 
 		// Source untouched
-		expect(service.getById(original.id)).toEqual(original);
+		expect(service.getById(original.id)).toEqual(sourceBefore);
 		expect(
 			db
 				.select()
