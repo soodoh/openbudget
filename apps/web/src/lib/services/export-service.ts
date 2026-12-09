@@ -20,9 +20,13 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import { isValidMonth } from "@/lib/contracts/common";
-import { CSV_EXPORTS_DISABLED_MESSAGE } from "@/lib/contracts/export";
+import {
+	BACKUP_FORMAT_VERSION,
+	EXPORTS_DISABLED_MESSAGE,
+} from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
+import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
 
@@ -57,15 +61,39 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
 	return data;
 }
 
-export interface BudgetExportSnapshot {
-	budget: WithoutSyncState<typeof budget.$inferSelect>;
+/**
+ * Columns that tie a row to the source instance's users or Bank Connections.
+ * A backup is portable, so they are removed from every exported row.
+ */
+type UserLinkColumn = "createdBy" | "reviewerId";
+type BankLinkColumn =
+	| "bankConnectionId"
+	| "externalTransactionId"
+	| "matchState"
+	| "matchedFromPendingId"
+	| "matchedPreviousSnapshot"
+	| "transferPairSnapshot";
+
+type BackupBudget = WithoutSyncState<
+	Omit<typeof budget.$inferSelect, UserLinkColumn>
+>;
+type BackupTransaction = WithoutSyncState<
+	Omit<typeof transaction.$inferSelect, UserLinkColumn | BankLinkColumn>
+>;
+
+/** The versioned, portable, metadata-only JSON backup. */
+export interface BudgetBackup {
+	formatVersion: typeof BACKUP_FORMAT_VERSION;
+	exportedAt: string;
+	appVersion: string;
+	budget: BackupBudget;
 	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
 	payees: Array<WithoutSyncState<typeof payee.$inferSelect>>;
 	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
-	transactions: Array<WithoutSyncState<typeof transaction.$inferSelect>>;
+	transactions: BackupTransaction[];
 	transactionTags: Array<typeof transactionTag.$inferSelect>;
 	splits: Array<typeof transactionSplit.$inferSelect>;
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
@@ -80,6 +108,27 @@ export interface BudgetExportSnapshot {
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
 	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
+}
+
+function scrubBudget(row: typeof budget.$inferSelect): BackupBudget {
+	const { createdBy: _createdBy, ...rest } = row;
+	return withoutSyncState(rest);
+}
+
+function scrubTransaction(
+	row: typeof transaction.$inferSelect,
+): BackupTransaction {
+	const {
+		reviewerId: _reviewerId,
+		bankConnectionId: _bankConnectionId,
+		externalTransactionId: _externalTransactionId,
+		matchState: _matchState,
+		matchedFromPendingId: _matchedFromPendingId,
+		matchedPreviousSnapshot: _matchedPreviousSnapshot,
+		transferPairSnapshot: _transferPairSnapshot,
+		...rest
+	} = row;
+	return withoutSyncState(rest);
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -162,9 +211,9 @@ export class ExportService {
 		this.userSettings = new UserSettingsService(db);
 	}
 
-	private requireCsvExportsEnabled(userId: string): void {
+	private requireExportsEnabled(userId: string): void {
 		if (this.userSettings.getHideAmounts(userId)) {
-			throw new ExportServiceError(403, CSV_EXPORTS_DISABLED_MESSAGE);
+			throw new ExportServiceError(403, EXPORTS_DISABLED_MESSAGE);
 		}
 	}
 
@@ -181,7 +230,7 @@ export class ExportService {
 	}
 
 	exportTransactionsCsv(budgetId: string, userId: string): string {
-		this.requireCsvExportsEnabled(userId);
+		this.requireExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 
 		const accounts = this.db
@@ -376,7 +425,7 @@ export class ExportService {
 		userId: string,
 		month?: string,
 	): string {
-		this.requireCsvExportsEnabled(userId);
+		this.requireExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 		if (month !== undefined && !isValidMonth(month)) {
 			throw new ExportServiceError(400, "Invalid month (expected YYYY-MM)");
@@ -422,7 +471,8 @@ export class ExportService {
 		return lines.join("\r\n");
 	}
 
-	exportJson(budgetId: string): BudgetExportSnapshot {
+	exportJson(budgetId: string, userId: string): BudgetBackup {
+		this.requireExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 
 		const accounts = this.db
@@ -598,14 +648,17 @@ export class ExportService {
 		}
 
 		return {
-			budget: withoutSyncState(budgetRow),
+			formatVersion: BACKUP_FORMAT_VERSION,
+			exportedAt: new Date().toISOString(),
+			appVersion,
+			budget: scrubBudget(budgetRow),
 			accounts: accounts.map(withoutSyncState),
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),
 			payees: payees.map(withoutSyncState),
 			tags: tags.map(withoutSyncState),
-			transactions: transactions.map(withoutSyncState),
+			transactions: transactions.map(scrubTransaction),
 			transactionTags,
 			splits,
 			transactionSplitTags,

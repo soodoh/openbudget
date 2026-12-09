@@ -8,10 +8,10 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import {
-	CSV_EXPORTS_DISABLED_MESSAGE,
+	BACKUP_EXCLUSIONS,
+	EXPORTS_DISABLED_MESSAGE,
 	type ExportFormat,
 	exportFormats,
-	isCsvExport,
 } from "@/lib/contracts/export";
 import { useHideAmounts } from "@/lib/hide-amounts";
 import { useExportBudget } from "@/lib/hooks/use-exports";
@@ -19,8 +19,14 @@ import { useExportBudget } from "@/lib/hooks/use-exports";
 const downloads: Record<ExportFormat, string> = {
 	csv: "Transactions (CSV)",
 	"assignments-csv": "Budget Assignments (CSV)",
-	json: "Full Budget Snapshot (JSON)",
+	json: "Backup (JSON)",
 };
+
+function formatList(items: readonly string[]): string {
+	return items.length < 2
+		? items.join("")
+		: `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
 
 export function ExportSettings({ budgetId }: { budgetId: string }) {
 	const exportBudget = useExportBudget(budgetId);
@@ -41,9 +47,7 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 						<Button
 							key={format}
 							variant="outline"
-							disabled={
-								exportBudget.isPending || (hideAmounts && isCsvExport(format))
-							}
+							disabled={exportBudget.isPending || hideAmounts}
 							onClick={() => exportBudget.mutate({ format })}
 						>
 							<Download />
@@ -54,9 +58,13 @@ export function ExportSettings({ budgetId }: { budgetId: string }) {
 						</Button>
 					))}
 				</div>
+				<p className="text-sm text-muted-foreground">
+					The JSON file is a metadata-only backup of this Budget. It leaves out{" "}
+					{formatList(BACKUP_EXCLUSIONS)}.
+				</p>
 				{hideAmounts && (
 					<p className="text-sm text-muted-foreground">
-						{CSV_EXPORTS_DISABLED_MESSAGE}
+						{EXPORTS_DISABLED_MESSAGE}
 					</p>
 				)}
 				{exportBudget.error && (

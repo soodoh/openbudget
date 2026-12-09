@@ -832,9 +832,7 @@ it.each(["viewer", "editor"] as const)(
 			.element(page.getByRole("combobox", { name: /Role for Casey/ }))
 			.not.toBeInTheDocument();
 		await expect
-			.element(
-				page.getByRole("button", { name: "Full Budget Snapshot (JSON)" }),
-			)
+			.element(page.getByRole("button", { name: "Backup (JSON)" }))
 			.toBeEnabled();
 		const name = page.getByLabelText("Budget Name");
 		const currency = page.getByRole("combobox", { name: "Currency" });
@@ -940,9 +938,7 @@ it("downloads each export format with its server-provided filename", async () =>
 		await page
 			.getByRole("button", { name: "Budget Assignments (CSV)" })
 			.click();
-		await page
-			.getByRole("button", { name: "Full Budget Snapshot (JSON)" })
-			.click();
+		await page.getByRole("button", { name: "Backup (JSON)" }).click();
 		await expect
 			.poll(() => downloads.mock.calls.map(([filename]) => filename))
 			.toEqual([
@@ -960,7 +956,22 @@ it("downloads each export format with its server-provided filename", async () =>
 	}
 });
 
-it("disables only CSV download buttons while Hide Amounts is enabled", async () => {
+it("describes the JSON backup as metadata-only and names what it leaves out", async () => {
+	stubAmountsWorkspaceFetch(async (url) => {
+		if (url === "/api/budgets") return Response.json([original]);
+		if (url === memberUrl) return Response.json([owner]);
+		if (url === tagsUrl) return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	await renderSettings();
+	await expect
+		.element(page.getByText(/metadata-only backup/i))
+		.toMatchTextContent(
+			/secrets, Bank Connections, memberships and binary Attachments/,
+		);
+});
+
+it("disables every download button while Hide Amounts is enabled", async () => {
 	stubAmountsWorkspaceFetch(async (url) => {
 		if (url === "/api/budgets") return Response.json([original]);
 		if (url === memberUrl) return Response.json([owner]);
@@ -974,16 +985,17 @@ it("disables only CSV download buttons while Hide Amounts is enabled", async () 
 		name: "Budget Assignments (CSV)",
 	});
 	const snapshot = page.getByRole("button", {
-		name: "Full Budget Snapshot (JSON)",
+		name: "Backup (JSON)",
 	});
 	await expect.element(transactions).toBeEnabled();
 	await toggle.click();
 	await expect.element(transactions).toBeDisabled();
 	await expect.element(assignments).toBeDisabled();
-	await expect.element(snapshot).toBeEnabled();
+	await expect.element(snapshot).toBeDisabled();
 	await toggle.click();
 	await expect.element(transactions).toBeEnabled();
 	await expect.element(assignments).toBeEnabled();
+	await expect.element(snapshot).toBeEnabled();
 });
 
 it.each([

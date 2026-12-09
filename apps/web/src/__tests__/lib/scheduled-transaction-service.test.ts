@@ -448,7 +448,7 @@ describe("ScheduledTransactionService", () => {
 		expect(
 			service.list("budget")[0].splits.map(({ categoryId }) => categoryId),
 		).toEqual([replacement.id, replacement.id]);
-		expect(new ExportService(db).exportJson("budget")).toMatchObject({
+		expect(new ExportService(db).exportJson("budget", "owner")).toMatchObject({
 			scheduledTransactionSplits: expect.arrayContaining([
 				expect.objectContaining({
 					id: schedule.splits[0].id,

@@ -11,5 +11,16 @@ export function isCsvExport(
 	return csvExportFormats.some((csvFormat) => csvFormat === format);
 }
 
-export const CSV_EXPORTS_DISABLED_MESSAGE =
-	"CSV exports are disabled while Hide Amounts is on.";
+/** The OpenBudget JSON backup format this version writes. */
+export const BACKUP_FORMAT_VERSION = 2;
+
+export const EXPORTS_DISABLED_MESSAGE =
+	"CSV and JSON exports are disabled while Hide Amounts is on.";
+
+/** What the JSON backup deliberately leaves out, as shown in the Export dialog. */
+export const BACKUP_EXCLUSIONS = [
+	"secrets",
+	"Bank Connections",
+	"memberships",
+	"binary Attachments",
+] as const;

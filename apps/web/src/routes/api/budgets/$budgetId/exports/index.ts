@@ -65,11 +65,12 @@ export const Route = createFileRoute("/api/budgets/$budgetId/exports/")({
 						});
 					}
 
-					const snapshot = exportService.exportJson(params.budgetId);
-					return new Response(JSON.stringify(snapshot, null, 2), {
+					const backup = exportService.exportJson(params.budgetId, user.id);
+					return new Response(JSON.stringify(backup, null, 2), {
 						headers: {
 							"Content-Type": "application/json; charset=utf-8",
 							"Content-Disposition": `attachment; filename="budget-${safeId}.json"`,
+							"Cache-Control": "no-store",
 						},
 					});
 				} catch (err) {
