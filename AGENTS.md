@@ -12,6 +12,10 @@ Default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-f
 
 Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
 
+### Automation
+
+Claude Code agents run in GitHub Actions from [`soodoh/agent-workflows`](https://github.com/soodoh/agent-workflows); `.github/workflows/agents.yml` is the only part that lives here. Labelling an issue `needs-triage` or `ready-for-agent` starts an agent, agent and Renovate PRs merge once the required `agent-review` check passes, and a PR that changes `.github/` always waits for the owner. When running there, also follow that repo's `prompts/unattended.md`.
+
 ### Register mutation tests
 
 Before proposing test seams for Register mutations, read the [behavior coverage guide](apps/web/TESTING.md#behavior-coverage).
