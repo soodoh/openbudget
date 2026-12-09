@@ -244,8 +244,7 @@ function parseOrigin(
 	if (parsed.pathname !== "/" || raw.includes("?") || raw.includes("#")) {
 		issues.push({
 			variable,
-			message:
-				"Must be an origin only: no path, query string, or fragment (OpenBudget is served at '/').",
+			message: "Must be an origin only: no path, query string, or fragment.",
 		});
 		return null;
 	}

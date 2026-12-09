@@ -176,11 +176,18 @@ describe("/api/v1 rate limiting and CORS", () => {
 		});
 
 		it("never limits, and adds no headers, when the limit is 0", async () => {
-			const api = await setup({ apiRateLimitPerMin: 0 });
+			const api = await setup({
+				apiRateLimitPerMin: 0,
+				apiCorsOrigins: [APP],
+			});
 			const t = api.createToken();
 			for (let i = 0; i < 25; i += 1) {
-				const response = await api.getUser(t);
+				const response = await api.getUser(t, { origin: APP });
 				expect(response.status).toBe(200);
+				expect(response.headers.get("access-control-allow-origin")).toBe(APP);
+				expect(
+					response.headers.get("access-control-expose-headers"),
+				).toBeNull();
 				expect(response.headers.get("ratelimit-limit")).toBeNull();
 				expect(response.headers.get("ratelimit-remaining")).toBeNull();
 				expect(response.headers.get("ratelimit-reset")).toBeNull();

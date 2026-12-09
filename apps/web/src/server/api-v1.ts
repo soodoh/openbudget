@@ -20,6 +20,10 @@ type RouteContext = Pick<ApiV1Context, "request" | "params">;
 const HTTP_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"] as const;
 type HttpMethod = (typeof HTTP_METHODS)[number];
 
+type ServerHandlers = Partial<
+	Record<HttpMethod | "OPTIONS", (context: RouteContext) => Promise<Response>>
+>;
+
 const PREFLIGHT_MAX_AGE_SECONDS = "600";
 const EXPOSED_HEADERS =
 	"RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After";
@@ -83,11 +87,11 @@ async function handle(
 	}
 	const origin = allowedOrigin(request);
 	if (origin) {
-		headers = {
-			...headers,
-			"Access-Control-Allow-Origin": origin,
-			"Access-Control-Expose-Headers": EXPOSED_HEADERS,
-		};
+		headers = { ...headers, "Access-Control-Allow-Origin": origin };
+		// Only name the rate-limit headers when the limiter sends them.
+		if (headers["RateLimit-Limit"]) {
+			headers["Access-Control-Expose-Headers"] = EXPOSED_HEADERS;
+		}
 	}
 	return withHeaders(response, headers, getConfig().apiCorsOrigins.length > 0);
 }
@@ -120,13 +124,9 @@ function preflight(
  */
 export function apiV1Handlers(
 	handlers: Partial<Record<HttpMethod, ApiV1Handler>>,
-): Partial<
-	Record<HttpMethod | "OPTIONS", (context: RouteContext) => Promise<Response>>
-> {
+): ServerHandlers {
 	const methods = HTTP_METHODS.filter((method) => handlers[method]);
-	const routes: Partial<
-		Record<HttpMethod | "OPTIONS", (context: RouteContext) => Promise<Response>>
-	> = {
+	const routes: ServerHandlers = {
 		OPTIONS: async (context) => preflight(methods, context),
 	};
 	for (const method of methods) {
