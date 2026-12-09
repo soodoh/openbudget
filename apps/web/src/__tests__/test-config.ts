@@ -6,6 +6,8 @@ export interface TestConfigOverrides {
 	previousEncryptionKeys?: readonly string[];
 	bankSyncCronSecret?: string | null;
 	syncSchedulerEnabled?: boolean;
+	apiRateLimitPerMin?: number;
+	apiCorsOrigins?: readonly string[];
 }
 
 /** An instance configuration built in memory: no env, no secret files. */
@@ -18,6 +20,8 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 		github: null,
 		syncSchedulerEnabled: overrides.syncSchedulerEnabled ?? true,
 		scheduledTransactionTickIntervalMs: 0,
+		apiRateLimitPerMin: overrides.apiRateLimitPerMin ?? 300,
+		apiCorsOrigins: overrides.apiCorsOrigins ?? [],
 		secrets: createSecretStore({
 			betterAuthSecret: "test-better-auth-secret-0123456789abcdef",
 			googleClientSecret: null,

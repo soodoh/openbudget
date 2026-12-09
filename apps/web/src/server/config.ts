@@ -43,6 +43,10 @@ export interface AppConfig {
 	readonly syncSchedulerEnabled: boolean;
 	/** 0 turns the Scheduled Transaction tick off. */
 	readonly scheduledTransactionTickIntervalMs: number;
+	/** Requests per minute per Personal Access Token on `/api/v1`; 0 is no limit. */
+	readonly apiRateLimitPerMin: number;
+	/** Origins `/api/v1` answers CORS for, normalized; empty means none. */
+	readonly apiCorsOrigins: readonly string[];
 	readonly secrets: SecretStore;
 	/** Deprecated variable names in use; logged once at startup. */
 	readonly warnings: readonly string[];
@@ -277,6 +281,49 @@ function parseTickInterval(
 		return 0;
 	}
 	return parsed;
+}
+
+const DEFAULT_API_RATE_LIMIT_PER_MIN = 300;
+
+function parseRateLimit(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): number {
+	if (raw === undefined) return DEFAULT_API_RATE_LIMIT_PER_MIN;
+	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+	if (!Number.isSafeInteger(parsed)) {
+		issues.push({
+			variable,
+			message: `Must be 0 (no limit) or a whole number of requests per minute per token. Default: ${DEFAULT_API_RATE_LIMIT_PER_MIN}.`,
+		});
+		return DEFAULT_API_RATE_LIMIT_PER_MIN;
+	}
+	return parsed;
+}
+
+/** A comma-separated list of origins, each normalized; `*` is not accepted. */
+function parseOriginList(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): readonly string[] {
+	if (raw === undefined) return [];
+	const origins = new Set<string>();
+	for (const item of raw.split(",")) {
+		const entry = item.trim();
+		if (entry === "") {
+			issues.push({
+				variable,
+				message:
+					"Must be origins separated by single commas, e.g. https://app.example.com,http://localhost:5173.",
+			});
+			continue;
+		}
+		const origin = parseOrigin(entry, variable, issues);
+		if (origin !== null) origins.add(origin);
+	}
+	return Object.freeze([...origins]);
 }
 
 /** Opens a secret file after the checks every secret file must pass. */
@@ -676,6 +723,17 @@ export function loadConfig(
 		issues,
 	);
 
+	const apiRateLimitPerMin = parseRateLimit(
+		"OPENBUDGET_API_RATE_LIMIT_PER_MIN",
+		getTrimmedEnv(env, "OPENBUDGET_API_RATE_LIMIT_PER_MIN"),
+		issues,
+	);
+	const apiCorsOrigins = parseOriginList(
+		"OPENBUDGET_API_CORS_ORIGINS",
+		getTrimmedEnv(env, "OPENBUDGET_API_CORS_ORIGINS"),
+		issues,
+	);
+
 	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
 		throw new InstanceConfigError(issues);
 	}
@@ -688,6 +746,8 @@ export function loadConfig(
 		github: github.config,
 		syncSchedulerEnabled,
 		scheduledTransactionTickIntervalMs,
+		apiRateLimitPerMin,
+		apiCorsOrigins,
 		secrets: createSecretStore({
 			betterAuthSecret,
 			googleClientSecret: google.secret,
