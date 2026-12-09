@@ -44,6 +44,8 @@ export class BudgetLoadService {
 	}
 
 	loadRecurringMonth(budgetId: string, month: Month) {
+		// The Recurring page itself never writes, but like every other load it
+		// first runs the catch-up, which may auto-post due occurrences.
 		this.schedules.catchUp(budgetId);
 		return new RecurringService(this.db).getMonth(budgetId, month);
 	}

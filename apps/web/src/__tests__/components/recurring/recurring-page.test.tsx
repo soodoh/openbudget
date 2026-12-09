@@ -6,15 +6,24 @@ import {
 	AmountsWorkspace,
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
-import { getCurrentMonth } from "@/components/budget/month-navigator";
 import { RecurringPage } from "@/components/recurring/recurring-page";
-import { addMonths, type Month } from "@/lib/contracts/common";
+import { addMonths, type Month, monthFromDay } from "@/lib/contracts/common";
 import type {
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+const TIMEZONE = "UTC";
+
+function getCurrentMonth(timezone = TIMEZONE): Month {
+	return monthFromDay(getTodayInTimezone(timezone));
+}
 
 function occurrence(
 	overrides: Partial<RecurringOccurrenceDto>,
@@ -108,6 +117,7 @@ function monthOf(month: Month): RecurringMonthDto {
 async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
+	timezone = TIMEZONE,
 ) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -123,7 +133,7 @@ async function renderPage(
 	await render(
 		<QueryClientProvider client={client}>
 			<AmountsWorkspace>
-				<RecurringPage budgetId="budget" currency="USD" />
+				<RecurringPage budgetId="budget" currency="USD" timezone={timezone} />
 			</AmountsWorkspace>
 		</QueryClientProvider>,
 	);
@@ -230,3 +240,21 @@ it("shows an empty month and a failed load", async () => {
 		.element(page.getByRole("alert"))
 		.toHaveTextContent("Budget not found");
 });
+
+it.each([
+	["Pacific/Kiritimati", "2026-04"],
+	["Pacific/Pago_Pago", "2026-03"],
+])(
+	"opens on the current month in the budget's timezone (%s)",
+	async (timezone, expected) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		// 8pm UTC on March 31: already April 1 at UTC+14, still March 31 at UTC-11.
+		vi.setSystemTime(new Date("2026-03-31T20:00:00Z"));
+		const requests = await renderPage(undefined, timezone);
+
+		await expect.element(row("music", `${expected}-03`)).toBeVisible();
+		expect(requests.mock.calls.map(([url]) => url)).toEqual([
+			`/api/budgets/budget/recurring?month=${expected}`,
+		]);
+	},
+);

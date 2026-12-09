@@ -22,6 +22,7 @@ function RecurringRoute(): React.ReactElement {
 			key={budget.id}
 			budgetId={budget.id}
 			currency={budget.currency}
+			timezone={budget.timezone}
 		/>
 	);
 }

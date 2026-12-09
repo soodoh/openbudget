@@ -7,6 +7,7 @@ import {
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 	type ScheduleStatus,
+	scheduledTransactionName,
 } from "./common";
 
 export const recurringMonthParams = z.object({
@@ -50,10 +51,11 @@ export function recurringOccurrenceName({
 	RecurringOccurrenceDto,
 	"payeeName" | "transferAccountName" | "expectedAmount"
 >): string {
-	if (transferAccountName) {
-		return `Transfer ${expectedAmount > 0 ? "from" : "to"} ${transferAccountName}`;
-	}
-	return payeeName ?? "No Payee";
+	return scheduledTransactionName({
+		transferAccountName,
+		payeeName,
+		amount: expectedAmount,
+	});
 }
 
 export interface RecurringMonthDto {

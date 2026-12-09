@@ -21,38 +21,38 @@ const DUE_CLASS =
 
 const BADGES: Record<
 	BadgeKind,
-	{ label: string; Icon: LucideIcon; icon: string; className: string }
+	{ label: string; Icon: LucideIcon; iconId: string; className: string }
 > = {
 	paid_as_expected: {
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.paid_as_expected,
 		Icon: CircleCheck,
-		icon: "paid-as-expected",
+		iconId: "paid-as-expected",
 		className:
 			"border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
 	},
 	paid_amount_changed: {
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.paid_amount_changed,
 		Icon: CircleAlert,
-		icon: "paid-amount-changed",
+		iconId: "paid-amount-changed",
 		className:
 			"border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
 	},
 	upcoming: {
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.upcoming,
 		Icon: CalendarClock,
-		icon: "upcoming",
+		iconId: "upcoming",
 		className: DUE_CLASS,
 	},
 	awaiting_confirmation: {
 		label: RECURRING_AWAITING_CONFIRMATION_LABEL,
 		Icon: Hourglass,
-		icon: "awaiting-confirmation",
+		iconId: "awaiting-confirmation",
 		className: DUE_CLASS,
 	},
 	missed: {
 		label: RECURRING_OCCURRENCE_STATUS_LABELS.missed,
 		Icon: CircleX,
-		icon: "missed",
+		iconId: "missed",
 		className: "border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-300",
 	},
 };
@@ -68,7 +68,7 @@ export function RecurringStatusBadge({
 	status: RecurringOccurrenceStatus;
 	awaitingConfirmation: boolean;
 }) {
-	const { label, Icon, icon, className } =
+	const { label, Icon, iconId, className } =
 		BADGES[awaitingConfirmation ? "awaiting_confirmation" : status];
 	return (
 		<Badge
@@ -79,7 +79,7 @@ export function RecurringStatusBadge({
 			<Icon
 				aria-hidden="true"
 				data-testid="recurring-status-icon"
-				data-icon={icon}
+				data-icon={iconId}
 			/>
 			{label}
 		</Badge>

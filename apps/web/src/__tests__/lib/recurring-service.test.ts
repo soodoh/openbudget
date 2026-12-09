@@ -435,6 +435,63 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("pairs rows so that as many occurrences as possible resolve, not greedily by nearest date", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-01",
+				amount: -2_000,
+			});
+			// Nearest-first would give the 5th's row to the 8th (3 days beats 4)
+			// and leave the 1st with nothing.
+			const fifth = ledgerRow({ date: "2026-03-05", amount: -2_000 });
+			const ninth = ledgerRow({ date: "2026-03-09", amount: -2_500 });
+
+			expect(resolved().slice(0, 2)).toEqual([
+				{
+					scheduleId: weekly,
+					dueDate: "2026-03-01",
+					status: "paid_as_expected",
+					transactionId: fifth,
+					via: "payee",
+				},
+				{
+					scheduleId: weekly,
+					dueDate: "2026-03-08",
+					status: "paid_amount_changed",
+					transactionId: ninth,
+					via: "payee",
+				},
+			]);
+		});
+
+		it("ignores hidden rows", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ date: "2026-03-10", amount: -299, isHidden: true });
+			ledgerRow({
+				date: "2026-03-10",
+				amount: -299,
+				isHidden: true,
+				cleared: true,
+				matchState: "matched",
+			});
+
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
+		});
+
+		it("never resolves a schedule without a Payee to a row without one", () => {
+			schedule({ payeeId: null, nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ payeeId: null, date: "2026-03-10", amount: -299 });
+			ledgerRow({
+				payeeId: null,
+				date: "2026-03-10",
+				amount: -299,
+				cleared: true,
+				matchState: "matched",
+			});
+
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
+		});
+
 		it("resolves a row near a month boundary to the same occurrence from either month", () => {
 			schedule({ frequency: "weekly", nextDate: "2026-02-26", amount: -500 });
 			const row = ledgerRow({ date: "2026-03-01", amount: -500 });
@@ -480,10 +537,10 @@ describe("RecurringService", () => {
 			});
 		}
 
-		it("resolves an occurrence to its Payee's matched row up to 10 days away, before any Payee row", () => {
+		it("resolves an occurrence to its Payee's matched row before any nearer Payee row", () => {
 			schedule({ nextDate: "2026-03-10", amount: -299 });
 			ledgerRow({ date: "2026-03-10", amount: -299, cleared: true });
-			const matched = matchedRow("2026-03-19", -299);
+			const matched = matchedRow("2026-03-17", -299);
 
 			expect(resolved()).toMatchObject([
 				{
@@ -494,22 +551,24 @@ describe("RecurringService", () => {
 			]);
 		});
 
-		it("needs the same Payee, the exact amount, the same account and at most 10 days", () => {
-			// 9 days out: inside the Transaction Match window, outside the Payee one.
+		it("needs the same Payee, the exact amount, the same account and at most 7 days", () => {
 			schedule({ payeeId: "employer", nextDate: "2026-03-10", amount: -299 });
-			matchedRow("2026-03-19", -299, "apple");
-			matchedRow("2026-03-19", -300, "employer");
-			matchedRow("2026-03-21", -299, "employer");
-			ledgerRow({
+			matchedRow("2026-03-17", -299, "apple");
+			matchedRow("2026-03-17", -300, "employer");
+			matchedRow("2026-03-18", -299, "employer");
+			// Only the Payee tier, which spans accounts, takes this one.
+			const savings = ledgerRow({
 				accountId: "savings",
 				payeeId: "employer",
-				date: "2026-03-19",
+				date: "2026-03-17",
 				amount: -299,
 				cleared: true,
 				matchState: "matched",
 			});
 
-			expect(resolved()).toMatchObject([{ status: "missed" }]);
+			expect(resolved()).toMatchObject([
+				{ status: "paid_as_expected", transactionId: savings, via: "payee" },
+			]);
 		});
 	});
 

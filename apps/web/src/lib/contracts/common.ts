@@ -444,6 +444,24 @@ export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	ended: "Ended",
 };
 /**
+ * How a Scheduled Transaction is named in lists: the transfer it makes, else
+ * its Payee. `amount` is signed from the schedule's account's point of view.
+ */
+export function scheduledTransactionName({
+	transferAccountName,
+	payeeName,
+	amount,
+}: {
+	transferAccountName: string | null;
+	payeeName: string | null;
+	amount: number;
+}): string {
+	if (transferAccountName) {
+		return `Transfer ${amount > 0 ? "from" : "to"} ${transferAccountName}`;
+	}
+	return payeeName ?? "No Payee";
+}
+/**
  * The confirmation-gated status of one Scheduled Transaction occurrence on
  * the Recurring page (ADR-0006). Paid only once the resolved ledger row is
  * cleared or reviewed.

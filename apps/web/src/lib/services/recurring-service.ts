@@ -1,4 +1,4 @@
-import { and, asc, between, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import { and, asc, between, eq, inArray, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -8,7 +8,6 @@ import {
 	scheduledTransactionOccurrence,
 	transaction,
 } from "@/db/schema";
-import { TRANSACTION_MATCH_WINDOW_DAYS } from "../bank-sync/transaction-match";
 import {
 	addDays,
 	addMonths,
@@ -30,13 +29,11 @@ import {
 } from "../planning/occurrences";
 import { type DbExecutor, requireBudget } from "./payee-service";
 
-/** A same-sign Payee row resolves an occurrence due at most this many days away. */
-export const RECURRING_PAYEE_MATCH_WINDOW_DAYS = 7;
-/** The widest resolution window across every tier. */
-const RESOLUTION_WINDOW_DAYS = Math.max(
-	RECURRING_PAYEE_MATCH_WINDOW_DAYS,
-	TRANSACTION_MATCH_WINDOW_DAYS,
-);
+/**
+ * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
+ * most this many days away.
+ */
+export const RECURRING_MATCH_WINDOW_DAYS = 7;
 
 const transferAccount = alias(financialAccount, "recurring_transfer_account");
 
@@ -46,6 +43,11 @@ type LedgerRow = LoadedLedgerRow & {
 	/** For a linked row: the recorded occurrence it was posted for. */
 	postedFor: Day | null;
 };
+
+/** Identifies one occurrence of a schedule. */
+function occurrenceKey(scheduleId: string, dueDate: Day): string {
+	return `${scheduleId}|${dueDate}`;
+}
 
 interface Occurrence {
 	schedule: ScheduleRow;
@@ -111,7 +113,9 @@ function loadRecordedOccurrences(
 		)
 		.all();
 	for (const { scheduleId, date } of rows) {
-		bySchedule.set(scheduleId, [...(bySchedule.get(scheduleId) ?? []), date]);
+		const dates = bySchedule.get(scheduleId);
+		if (dates) dates.push(date);
+		else bySchedule.set(scheduleId, [date]);
 	}
 	return bySchedule;
 }
@@ -127,6 +131,7 @@ const ledgerColumns = {
 	scheduledTransactionId: transaction.scheduledTransactionId,
 	matchState: transaction.matchState,
 	entryKind: transaction.entryKind,
+	isHidden: transaction.isHidden,
 };
 
 /**
@@ -142,7 +147,7 @@ function loadLedgerRows(
 	from: Day,
 	through: Day,
 ) {
-	const select = (where: SQL) =>
+	const select = (...where: Parameters<typeof and>) =>
 		db
 			.select(ledgerColumns)
 			.from(transaction)
@@ -150,17 +155,15 @@ function loadLedgerRows(
 				financialAccount,
 				eq(financialAccount.id, transaction.accountId),
 			)
-			.where(and(eq(financialAccount.budgetId, budgetId), where))
+			.where(and(eq(financialAccount.budgetId, budgetId), ...where))
 			.all();
 	const linked =
 		scheduleIds.length === 0
 			? []
 			: select(inArray(transaction.scheduledTransactionId, scheduleIds));
 	const unlinked = select(
-		and(
-			isNull(transaction.scheduledTransactionId),
-			between(transaction.date, from, through),
-		) as SQL,
+		isNull(transaction.scheduledTransactionId),
+		between(transaction.date, from, through),
 	);
 	return [...linked, ...unlinked];
 }
@@ -196,7 +199,7 @@ function withPostedFor(
 	const onOwnDate = new Set(
 		rows
 			.filter(isLinked)
-			.map((row) => `${row.scheduledTransactionId}|${row.date}`),
+			.map((row) => occurrenceKey(row.scheduledTransactionId ?? "", row.date)),
 	);
 	return rows.map((row) => {
 		if (!isLinked(row) || row.scheduledTransactionId === null) {
@@ -206,7 +209,7 @@ function withPostedFor(
 		const dates = recorded.get(scheduleId) ?? [];
 		if (dates.includes(row.date)) return { ...row, postedFor: row.date };
 		const open = dates.filter(
-			(date) => !onOwnDate.has(`${scheduleId}|${date}`),
+			(date) => !onOwnDate.has(occurrenceKey(scheduleId, date)),
 		);
 		return {
 			...row,
@@ -217,6 +220,19 @@ function withPostedFor(
 
 function isConfirmed(row: LedgerRow): boolean {
 	return row.cleared || row.reviewStatus === "reviewed";
+}
+
+/** What the unlinked tiers (Transaction Match, Payee) ask of every row. */
+function isUnlinkedCandidate(schedule: ScheduleRow, row: LedgerRow): boolean {
+	return (
+		schedule.status === "active" &&
+		schedule.payeeId !== null &&
+		row.payeeId === schedule.payeeId &&
+		row.scheduledTransactionId === null &&
+		row.entryKind === "normal" &&
+		!row.isHidden &&
+		isConfirmed(row)
+	);
 }
 
 interface ResolutionTier {
@@ -239,35 +255,28 @@ const RESOLUTION_TIERS: ResolutionTier[] = [
 		// A bank row adopted by the user's own unlinked entry for the Payee.
 		via: "transaction_match",
 		accepts: ({ schedule, dueDate }, row) =>
-			schedule.status === "active" &&
-			isConfirmed(row) &&
-			row.scheduledTransactionId === null &&
+			isUnlinkedCandidate(schedule, row) &&
 			row.matchState === "matched" &&
-			row.entryKind === "normal" &&
-			row.payeeId === schedule.payeeId &&
 			row.accountId === schedule.accountId &&
 			row.amount === schedule.amount &&
-			dayDistance(row.date, dueDate) <= TRANSACTION_MATCH_WINDOW_DAYS,
+			dayDistance(row.date, dueDate) <= RECURRING_MATCH_WINDOW_DAYS,
 	},
 	{
 		via: "payee",
 		accepts: ({ schedule, dueDate }, row) =>
-			schedule.status === "active" &&
-			isConfirmed(row) &&
-			schedule.payeeId !== null &&
-			row.scheduledTransactionId === null &&
-			row.entryKind === "normal" &&
-			row.payeeId === schedule.payeeId &&
+			isUnlinkedCandidate(schedule, row) &&
 			Math.sign(row.amount) === Math.sign(schedule.amount) &&
 			row.amount !== 0 &&
-			dayDistance(row.date, dueDate) <= RECURRING_PAYEE_MATCH_WINDOW_DAYS,
+			dayDistance(row.date, dueDate) <= RECURRING_MATCH_WINDOW_DAYS,
 	},
 ];
 
 /**
- * Pairs still-unresolved occurrences with unclaimed rows the tier accepts,
- * best pair first: the expected amount, then the nearest date. Each row
- * resolves at most one occurrence.
+ * Pairs still-unresolved occurrences with unclaimed rows the tier accepts.
+ * Each row resolves at most one occurrence. Resolves as many occurrences as
+ * possible, then prefers rows with the expected amount, then the nearest
+ * dates: a nearer row never leaves another occurrence unresolved when a
+ * different pairing would resolve both.
  */
 function resolveTier(
 	occurrences: Occurrence[],
@@ -275,30 +284,106 @@ function resolveTier(
 	tier: ResolutionTier,
 	claimed: Set<string>,
 ): void {
-	const pairs: { occurrence: Occurrence; row: LedgerRow }[] = [];
-	for (const occurrence of occurrences) {
-		if (occurrence.resolution) continue;
-		for (const row of rows) {
-			if (!claimed.has(row.id) && tier.accepts(occurrence, row)) {
-				pairs.push({ occurrence, row });
+	const open = occurrences.filter(({ resolution }) => !resolution);
+	const free = rows.filter(({ id }) => !claimed.has(id));
+	const edges = open.map((occurrence) =>
+		free.flatMap((row, index) =>
+			tier.accepts(occurrence, row) ? [{ index, occurrence, row }] : [],
+		),
+	);
+	const distances = edges
+		.flat()
+		.map(({ occurrence, row }) => dayDistance(row.date, occurrence.dueDate));
+	// Any amount mismatch costs more than every date distance together.
+	const mismatch =
+		1 + Math.max(0, ...distances) * Math.min(open.length, free.length);
+	const cost = edges.map((list) =>
+		list.map(
+			({ occurrence, row }) =>
+				(row.amount === occurrence.schedule.amount ? 0 : mismatch) +
+				dayDistance(row.date, occurrence.dueDate),
+		),
+	);
+	const assignment = minCostMaximumMatching(
+		edges.map((list) => list.map(({ index }) => index)),
+		cost,
+		free.length,
+	);
+	assignment.forEach((rowIndex, occurrenceIndex) => {
+		if (rowIndex === null) return;
+		const row = free[rowIndex];
+		open[occurrenceIndex].resolution = { row, via: tier.via };
+		claimed.add(row.id);
+	});
+}
+
+/**
+ * Among the matchings of left nodes to right nodes with the most pairs, one
+ * with the least total cost (successive shortest augmenting paths). `adjacent`
+ * lists each left node's right nodes, and `cost` their costs. Returns each left
+ * node's right node, or null. Ties resolve by input order.
+ */
+function minCostMaximumMatching(
+	adjacent: number[][],
+	cost: number[][],
+	rightCount: number,
+): (number | null)[] {
+	const leftOf: (number | null)[] = Array(rightCount).fill(null);
+	const rightOf: (number | null)[] = adjacent.map(() => null);
+	const edgeCost = (left: number, right: number) =>
+		cost[left][adjacent[left].indexOf(right)];
+	for (;;) {
+		// Bellman-Ford from every unmatched left node over the residual graph:
+		// unmatched edges forward at their cost, matched ones back at minus it.
+		const leftDistance = rightOf.map((right) =>
+			right === null ? 0 : Number.POSITIVE_INFINITY,
+		);
+		const rightDistance: number[] = Array(rightCount).fill(
+			Number.POSITIVE_INFINITY,
+		);
+		const via: (number | null)[] = Array(rightCount).fill(null);
+		for (let changed = true; changed; ) {
+			changed = false;
+			adjacent.forEach((rights, left) => {
+				if (leftDistance[left] === Number.POSITIVE_INFINITY) return;
+				rights.forEach((right, index) => {
+					if (rightOf[left] === right) return;
+					const distance = leftDistance[left] + cost[left][index];
+					if (distance < rightDistance[right]) {
+						rightDistance[right] = distance;
+						via[right] = left;
+						changed = true;
+					}
+				});
+			});
+			leftOf.forEach((left, right) => {
+				if (left === null) return;
+				const distance = rightDistance[right] - edgeCost(left, right);
+				if (distance < leftDistance[left]) {
+					leftDistance[left] = distance;
+					changed = true;
+				}
+			});
+		}
+		let end: number | null = null;
+		for (let right = 0; right < rightCount; right++) {
+			if (
+				leftOf[right] === null &&
+				rightDistance[right] < Number.POSITIVE_INFINITY &&
+				(end === null || rightDistance[right] < rightDistance[end])
+			) {
+				end = right;
 			}
 		}
-	}
-	pairs.sort(
-		(a, b) =>
-			Number(a.row.amount !== a.occurrence.schedule.amount) -
-				Number(b.row.amount !== b.occurrence.schedule.amount) ||
-			dayDistance(a.row.date, a.occurrence.dueDate) -
-				dayDistance(b.row.date, b.occurrence.dueDate) ||
-			a.occurrence.dueDate.localeCompare(b.occurrence.dueDate) ||
-			a.row.date.localeCompare(b.row.date) ||
-			a.occurrence.schedule.id.localeCompare(b.occurrence.schedule.id) ||
-			a.row.id.localeCompare(b.row.id),
-	);
-	for (const { occurrence, row } of pairs) {
-		if (occurrence.resolution || claimed.has(row.id)) continue;
-		occurrence.resolution = { row, via: tier.via };
-		claimed.add(row.id);
+		if (end === null) return rightOf;
+		// Augment: flip every edge on the path back to an unmatched left node.
+		for (let right: number | null = end; right !== null; ) {
+			const left = via[right] as number;
+			const previous = rightOf[left];
+			rightOf[left] = right;
+			leftOf[right] = left;
+			right = previous;
+		}
 	}
 }
 
@@ -332,8 +417,8 @@ export class RecurringService {
 		const last = lastDayOfMonth(month);
 		// Occurrences just outside the month compete for the same rows, so a
 		// row near a month boundary resolves the same occurrence in either view.
-		const from = addDays(first, -RESOLUTION_WINDOW_DAYS);
-		const through = addDays(last, RESOLUTION_WINDOW_DAYS);
+		const from = addDays(first, -RECURRING_MATCH_WINDOW_DAYS);
+		const through = addDays(last, RECURRING_MATCH_WINDOW_DAYS);
 
 		const schedules = loadSchedules(this.db, budgetId);
 		const scheduleIds = schedules.map(({ id }) => id);
@@ -341,7 +426,7 @@ export class RecurringService {
 		const recorded = loadRecordedOccurrences(this.db, scheduleIds);
 		const occurrences = new Map<string, Occurrence>();
 		const add = (schedule: ScheduleRow, dueDate: Day) => {
-			const key = `${schedule.id}|${dueDate}`;
+			const key = occurrenceKey(schedule.id, dueDate);
 			if (dueDate >= from && dueDate <= through && !occurrences.has(key)) {
 				occurrences.set(key, { schedule, dueDate, resolution: null });
 			}
@@ -362,13 +447,21 @@ export class RecurringService {
 				this.db,
 				budgetId,
 				scheduleIds,
-				addDays(from, -RESOLUTION_WINDOW_DAYS),
-				addDays(through, RESOLUTION_WINDOW_DAYS),
+				addDays(from, -RECURRING_MATCH_WINDOW_DAYS),
+				addDays(through, RECURRING_MATCH_WINDOW_DAYS),
 			),
 			scheduleById,
 			recorded,
 		);
-		const candidates = [...occurrences.values()];
+		// A stable order, so equally good pairings always resolve the same way.
+		const candidates = [...occurrences.values()].sort(
+			(a, b) =>
+				a.dueDate.localeCompare(b.dueDate) ||
+				a.schedule.id.localeCompare(b.schedule.id),
+		);
+		rows.sort(
+			(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
+		);
 		const claimed = new Set<string>();
 		for (const tier of RESOLUTION_TIERS) {
 			resolveTier(candidates, rows, tier, claimed);
@@ -405,8 +498,11 @@ function occurrenceStatus(
 	today: Day,
 ): RecurringOccurrenceStatus {
 	if (!row) return dueDate < today ? "missed" : "upcoming";
-	// An unconfirmed linked row (an auto-post still in the Review Queue) is
-	// never Paid, and never Missed either: it is Due / Awaiting confirmation.
+	// Only a linked row can be unconfirmed here (the other tiers take only
+	// confirmed rows). It is an auto-post still in the Review Queue, or a post
+	// flagged back into it: nothing records which, and either way the
+	// occurrence was posted and only awaits confirmation. So it is never Paid,
+	// and never Missed either: it is Due / Awaiting confirmation.
 	if (!isConfirmed(row)) return "upcoming";
 	return row.amount === expectedAmount
 		? "paid_as_expected"

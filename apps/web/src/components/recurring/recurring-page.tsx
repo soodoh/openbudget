@@ -1,17 +1,21 @@
 import { useState } from "react";
 import {
 	formatMonth,
-	getCurrentMonth,
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
-import { type Month, SCHEDULE_STATUS_LABELS } from "@/lib/contracts/common";
+import {
+	type Month,
+	monthFromDay,
+	SCHEDULE_STATUS_LABELS,
+} from "@/lib/contracts/common";
 import {
 	type RecurringOccurrenceDto,
 	recurringOccurrenceName,
 } from "@/lib/contracts/recurring";
 import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import { useRecurringMonth } from "@/lib/hooks/use-recurring";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
 function formatDueDate(day: string): string {
 	return new Intl.DateTimeFormat("en-US", {
@@ -29,11 +33,16 @@ function formatDueDate(day: string): string {
 export function RecurringPage({
 	budgetId,
 	currency,
+	timezone,
 }: {
 	budgetId: string;
 	currency: string;
+	/** The budget's timezone: the page opens on its current month. */
+	timezone: string;
 }) {
-	const [month, setMonth] = useState<Month>(getCurrentMonth);
+	const [month, setMonth] = useState<Month>(() =>
+		monthFromDay(getTodayInTimezone(timezone)),
+	);
 	const { data, error } = useRecurringMonth(budgetId, month);
 
 	return (
