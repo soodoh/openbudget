@@ -241,6 +241,68 @@ describe("/api/v1 endpoint guards", () => {
 		expect(renamed).not.toHaveBeenCalled();
 	});
 
+	it("answers 400 for a malformed path encoding", async () => {
+		const budget = joinBudget("editor");
+		const response = await call(
+			token("read_write"),
+			"POST",
+			`/budgets/${budget.id}/notes/%E0`,
+			{ name: "x" },
+		);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: { code: "invalid_request" },
+		});
+	});
+
+	it("routes to the most specific path template whatever the registration order", async () => {
+		const budget = joinBudget("viewer");
+		const byId = defineBudgetEndpoint(
+			{
+				method: "GET",
+				path: "/budgets/{budgetId}/months/{month}",
+				operationId: "getMonth",
+				summary: "Get a month",
+				tag: "Months",
+				access: "read",
+				params: z.object({ budgetId: z.string(), month: z.string() }),
+				response: z.object({ which: z.string() }),
+			},
+			({ params }) => ({ which: params.month }),
+		);
+		const current = defineBudgetEndpoint(
+			{
+				method: "GET",
+				path: "/budgets/{budgetId}/months/current",
+				operationId: "getCurrentMonth",
+				summary: "Get the current month",
+				tag: "Months",
+				access: "read",
+				response: z.object({ which: z.string() }),
+			},
+			() => ({ which: "current endpoint" }),
+		);
+		const secret = token("read");
+		const get = (path: string) =>
+			handleApiV1Request(
+				db,
+				[byId, current],
+				new Request(`http://localhost/api/v1${path}`, {
+					headers: { authorization: `Bearer ${secret}` },
+				}),
+			);
+		expect(
+			await (await get(`/budgets/${budget.id}/months/current`)).json(),
+		).toEqual({
+			which: "current endpoint",
+		});
+		expect(
+			await (await get(`/budgets/${budget.id}/months/2026-12`)).json(),
+		).toEqual({
+			which: "2026-12",
+		});
+	});
+
 	it("rejects an endpoint whose params schema doesn't match its path", () => {
 		expect(() =>
 			defineBudgetEndpoint(

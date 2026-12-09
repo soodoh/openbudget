@@ -7,6 +7,7 @@ import {
 	personalAccessTokenBudget,
 } from "@/db/schema";
 import {
+	type BudgetRole,
 	PERSONAL_ACCESS_TOKEN_EXPIRY_DAYS,
 	type PersonalAccessTokenCapability,
 	type PersonalAccessTokenScopeMode,
@@ -48,6 +49,12 @@ export interface AuthenticatedPersonalAccessToken {
 	scopeMode: PersonalAccessTokenScopeMode;
 	/** The selected **Budgets** (empty for `all_budgets`). */
 	budgetIds: string[];
+}
+
+/** A Budget a token can reach, with its owner's live **Budget Role** there. */
+export interface ReachableBudget {
+	budgetId: string;
+	role: BudgetRole;
 }
 
 /**
@@ -175,6 +182,24 @@ export class PersonalAccessTokenService {
 				.all()
 				.map(({ budgetId }) => budgetId),
 		};
+	}
+
+	/**
+	 * Every Budget the token can reach right now: its scope intersected with
+	 * the owner's current memberships, each with the owner's live **Budget
+	 * Role**. Read on every request, so removing or demoting a member takes
+	 * effect immediately (ADR-0008).
+	 */
+	reachableBudgets(token: AuthenticatedPersonalAccessToken): ReachableBudget[] {
+		const memberships = this.db
+			.select({ budgetId: budgetMember.budgetId, role: budgetMember.role })
+			.from(budgetMember)
+			.where(eq(budgetMember.userId, token.userId))
+			.all()
+			.map(({ budgetId, role }) => ({ budgetId, role: role as BudgetRole }));
+		if (token.scopeMode === "all_budgets") return memberships;
+		const scoped = new Set(token.budgetIds);
+		return memberships.filter(({ budgetId }) => scoped.has(budgetId));
 	}
 
 	private summarize(rows: TokenRow[]): PersonalAccessTokenSummary[] {

@@ -1,8 +1,12 @@
-import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { budget } from "@/db/schema";
-import { BUDGET_MODES, BUDGET_ROLES } from "@/lib/contracts/common";
+import type { budget } from "@/db/schema";
+import {
+	BUDGET_MODES,
+	BUDGET_ROLES,
+	type BudgetRole,
+} from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
+import { BudgetService } from "@/lib/services/budget-service";
 import { apiV1Component } from "../components";
 import {
 	ApiV1Error,
@@ -39,7 +43,7 @@ type BudgetRow = Pick<
 
 function toApiBudget(
 	row: BudgetRow,
-	role: z.input<typeof apiV1BudgetSchema>["role"],
+	role: BudgetRole,
 ): z.input<typeof apiV1BudgetSchema> {
 	return {
 		id: row.id,
@@ -66,20 +70,18 @@ export const listBudgets = defineUserEndpoint(
 		access: "read",
 		response: dataEnvelope(z.array(apiV1BudgetSchema)),
 	},
-	({ db, accessibleBudgets }) => {
+	({ db, token, accessibleBudgets }) => {
 		const roles = new Map(
 			accessibleBudgets().map(({ budgetId, role }) => [budgetId, role]),
 		);
-		if (!roles.size) return { data: [] };
-		const rows = db
-			.select()
-			.from(budget)
-			.where(inArray(budget.id, [...roles.keys()]))
-			.orderBy(budget.name, budget.id)
-			.all();
-		return {
-			data: rows.map((row) => toApiBudget(row, roles.get(row.id) ?? "viewer")),
-		};
+		const data = new BudgetService(db)
+			.listForUser(token.userId)
+			.flatMap((row) => {
+				const role = roles.get(row.id);
+				return role ? [toApiBudget(row, role)] : [];
+			})
+			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+		return { data };
 	},
 );
 
@@ -94,7 +96,7 @@ export const getBudget = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1BudgetSchema),
 	},
 	({ db, budget: access }) => {
-		const row = db.select().from(budget).where(eq(budget.id, access.id)).get();
+		const row = new BudgetService(db).getById(access.id);
 		if (!row) throw new ApiV1Error(404, "not_found", "Budget not found");
 		return { data: toApiBudget(row, access.role) };
 	},

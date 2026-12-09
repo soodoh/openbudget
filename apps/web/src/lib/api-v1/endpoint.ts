@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { LedgerDb } from "@/lib/services/payee-service";
-import type { AuthenticatedPersonalAccessToken } from "@/lib/services/personal-access-token-service";
+import type {
+	AuthenticatedPersonalAccessToken,
+	ReachableBudget,
+} from "@/lib/services/personal-access-token-service";
 import { apiV1Component } from "./components";
 
 /**
@@ -31,7 +34,7 @@ export interface ApiV1Context<Params, Query, Body, Budget> {
 	 * Every Budget this token can reach right now: its scope intersected with
 	 * the owner's current memberships, with live roles.
 	 */
-	accessibleBudgets(): Array<{ budgetId: string; role: BudgetRole }>;
+	accessibleBudgets(): ReachableBudget[];
 }
 
 type ZodObjectAny = z.ZodObject<z.ZodRawShape>;
@@ -93,24 +96,35 @@ export interface ApiV1Endpoint {
 	body?: z.ZodType;
 	response: z.ZodType;
 	successStatus: 200 | 201;
+	/** Matches a path below `/api/v1`, capturing each `{param}` by name. */
+	pattern: RegExp;
 	handler: (
 		context: ApiV1Context<unknown, unknown, unknown, unknown>,
 	) => unknown;
 }
 
-const PATH_PARAMETER = /\{([^}]+)\}/g;
-
-function pathParameterNames(path: string): string[] {
-	return [...path.matchAll(PATH_PARAMETER)].map(([, name]) => name);
+/** The `{param}` names in a path, and a pattern capturing each by name. */
+function parsePath(path: string): { names: string[]; pattern: RegExp } {
+	const names: string[] = [];
+	const source = path
+		.split(/\{([^}]+)\}/)
+		.map((part, index) => {
+			if (index % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			names.push(part);
+			return `(?<${part}>[^/]+)`;
+		})
+		.join("");
+	return { names, pattern: new RegExp(`^${source}/?$`) };
 }
 
-function define(
+function defineEndpoint(
 	scope: ApiV1Endpoint["scope"],
 	fields: EndpointFields<ZodObjectAny, ZodObjectAny, z.ZodType, z.ZodType>,
 	handler: ApiV1Endpoint["handler"],
 ): ApiV1Endpoint {
 	const declared = Object.keys(fields.params?.shape ?? {}).sort();
-	const inPath = pathParameterNames(fields.path).sort();
+	const { names, pattern } = parsePath(fields.path);
+	const inPath = [...names].sort();
 	if (declared.join() !== inPath.join()) {
 		throw new Error(
 			`${fields.operationId}: params schema must declare exactly the path parameters ${inPath.join(", ") || "(none)"}`,
@@ -125,6 +139,7 @@ function define(
 		...fields,
 		scope,
 		successStatus: fields.successStatus ?? 200,
+		pattern,
 		handler,
 	};
 }
@@ -151,7 +166,7 @@ export function defineUserEndpoint<
 		null
 	>,
 ): ApiV1Endpoint {
-	return define(
+	return defineEndpoint(
 		"user",
 		fields as EndpointFields<ZodObjectAny, ZodObjectAny, z.ZodType, z.ZodType>,
 		handler as ApiV1Endpoint["handler"],
@@ -173,7 +188,7 @@ export function defineBudgetEndpoint<
 	fields: EndpointFields<Params, Query, Body, Response>,
 	handler: Handler<Params, Query, Body, Response, ApiV1BudgetAccess>,
 ): ApiV1Endpoint {
-	return define(
+	return defineEndpoint(
 		"budget",
 		{
 			...(fields as EndpointFields<

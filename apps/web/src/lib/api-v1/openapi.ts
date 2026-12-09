@@ -8,12 +8,16 @@ const COMPONENT_REF = "#/components/schemas/";
 /** Registry ids for endpoint response schemas, inlined into their operation. */
 const INLINE_PREFIX = "__inline_";
 
-function clean({ $schema, $id, ...schema }: JsonSchema): JsonSchema {
+function withoutSchemaHeader({
+	$schema,
+	$id,
+	...schema
+}: JsonSchema): JsonSchema {
 	return schema;
 }
 
 function inputSchema(schema: z.ZodType): JsonSchema {
-	return clean(
+	return withoutSchemaHeader(
 		z.toJSONSchema(schema, { io: "input", unrepresentable: "throw" }),
 	);
 }
@@ -52,8 +56,9 @@ function responseSchemas(endpoints: readonly ApiV1Endpoint[]) {
 	const components: Record<string, JsonSchema> = {};
 	const inline = new Map<string, JsonSchema>();
 	for (const [id, schema] of Object.entries(schemas)) {
-		if (id.startsWith(INLINE_PREFIX)) inline.set(id, clean(schema));
-		else components[id] = clean(schema);
+		if (id.startsWith(INLINE_PREFIX))
+			inline.set(id, withoutSchemaHeader(schema));
+		else components[id] = withoutSchemaHeader(schema);
 	}
 	const responseOf = (endpoint: ApiV1Endpoint): JsonSchema => {
 		const id = idOf.get(endpoint.response) ?? "";

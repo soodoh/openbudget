@@ -1,6 +1,4 @@
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { budgetMember } from "@/db/schema";
 import { bearerAuthorization } from "@/lib/bearer-authorization";
 import type { BudgetRole } from "@/lib/contracts/common";
 import {
@@ -12,7 +10,11 @@ import {
 	type AuthenticatedPersonalAccessToken,
 	PersonalAccessTokenService,
 } from "@/lib/services/personal-access-token-service";
-import { type ApiV1Endpoint, ApiV1Error } from "./endpoint";
+import {
+	type ApiV1BudgetAccess,
+	type ApiV1Endpoint,
+	ApiV1Error,
+} from "./endpoint";
 
 export const API_V1_PREFIX = "/api/v1";
 
@@ -27,26 +29,6 @@ const SERVICE_ERROR_CODES: Record<ServiceError["status"], string> = {
 	429: "rate_limited",
 	503: "service_unavailable",
 };
-
-/**
- * Every Budget the token can reach right now: its scope intersected with the
- * owner's current memberships, each with the owner's live **Budget Role**.
- * Read on every request, so removing a member takes effect immediately.
- */
-export function accessibleBudgets(
-	db: LedgerDb,
-	token: AuthenticatedPersonalAccessToken,
-): Array<{ budgetId: string; role: BudgetRole }> {
-	const memberships = db
-		.select({ budgetId: budgetMember.budgetId, role: budgetMember.role })
-		.from(budgetMember)
-		.where(eq(budgetMember.userId, token.userId))
-		.all()
-		.map(({ budgetId, role }) => ({ budgetId, role: role as BudgetRole }));
-	if (token.scopeMode === "all_budgets") return memberships;
-	const scoped = new Set(token.budgetIds);
-	return memberships.filter(({ budgetId }) => scoped.has(budgetId));
-}
 
 function authenticate(
 	db: LedgerDb,
@@ -68,36 +50,56 @@ function authenticate(
 	return token;
 }
 
-function pathPattern(path: string): RegExp {
-	const source = path
-		.split(/(\{[^}]+\})/)
-		.map((part) =>
-			/^\{[^}]+\}$/.test(part)
-				? `(?<${part.slice(1, -1)}>[^/]+)`
-				: part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-		)
-		.join("");
-	return new RegExp(`^${source}/?$`);
+function decodeParam(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		throw new ApiV1Error(400, "invalid_request", "path: malformed encoding");
+	}
 }
 
-function matchPath(
+/**
+ * The endpoint for this method and path. Where several path templates match,
+ * the one with the fewest parameters wins, so `/budgets/{budgetId}/months/current`
+ * beats `/budgets/{budgetId}/months/{month}` whatever the registration order.
+ */
+function route(
 	endpoints: readonly ApiV1Endpoint[],
+	method: string,
 	path: string,
-): { endpoints: ApiV1Endpoint[]; params: Record<string, string> } | null {
-	for (const endpoint of endpoints) {
-		const match = pathPattern(endpoint.path).exec(path);
-		if (!match) continue;
-		return {
-			endpoints: endpoints.filter(({ path: other }) => other === endpoint.path),
-			params: Object.fromEntries(
-				Object.entries(match.groups ?? {}).map(([key, value]) => [
-					key,
-					decodeURIComponent(value),
-				]),
-			),
-		};
+): { endpoint: ApiV1Endpoint; params: Record<string, string> } {
+	const matches = endpoints
+		.flatMap((endpoint) => {
+			const match = endpoint.pattern.exec(path);
+			return match ? [{ endpoint, groups: match.groups ?? {} }] : [];
+		})
+		.sort(
+			(a, b) => Object.keys(a.groups).length - Object.keys(b.groups).length,
+		);
+	if (!matches.length) {
+		throw new ApiV1Error(404, "not_found", `No endpoint at ${path}`);
 	}
-	return null;
+	const match = matches.find(({ endpoint }) => endpoint.method === method);
+	if (!match) {
+		const allowed = [
+			...new Set(matches.map(({ endpoint }) => endpoint.method)),
+		];
+		throw new ApiV1Error(
+			405,
+			"method_not_allowed",
+			`${method} is not supported here`,
+			{ Allow: allowed.join(", ") },
+		);
+	}
+	return {
+		endpoint: match.endpoint,
+		params: Object.fromEntries(
+			Object.entries(match.groups).map(([key, value]) => [
+				key,
+				decodeParam(value),
+			]),
+		),
+	};
 }
 
 function parseInput<T>(schema: z.ZodType<T>, value: unknown, where: string): T {
@@ -150,7 +152,7 @@ function authorizeWrite(
 	}
 }
 
-async function run(
+async function dispatch(
 	db: LedgerDb,
 	endpoints: readonly ApiV1Endpoint[],
 	request: Request,
@@ -159,33 +161,23 @@ async function run(
 	const path = url.pathname.slice(API_V1_PREFIX.length) || "/";
 	const token = authenticate(db, request);
 
-	const matched = matchPath(endpoints, path);
-	if (!matched) {
-		throw new ApiV1Error(404, "not_found", `No endpoint at ${path}`);
-	}
-	const endpoint = matched.endpoints.find(
-		({ method }) => method === request.method,
-	);
-	if (!endpoint) {
-		throw new ApiV1Error(
-			405,
-			"method_not_allowed",
-			`${request.method} is not supported here`,
-			{ Allow: matched.endpoints.map(({ method }) => method).join(", ") },
-		);
-	}
+	const matched = route(endpoints, request.method, path);
+	const endpoint = matched.endpoint;
 
 	const params = parseInput(
 		endpoint.params ?? z.object({}),
 		matched.params,
 		"path",
 	) as Record<string, unknown>;
-	const reachable = () => accessibleBudgets(db, token);
+	const loadAccessibleBudgets = () =>
+		new PersonalAccessTokenService(db).reachableBudgets(token);
 
-	let budget: { id: string; role: BudgetRole } | null = null;
+	let budget: ApiV1BudgetAccess | null = null;
 	if (endpoint.scope === "budget") {
 		const budgetId = String(params.budgetId);
-		const access = reachable().find((entry) => entry.budgetId === budgetId);
+		const access = loadAccessibleBudgets().find(
+			(entry) => entry.budgetId === budgetId,
+		);
 		// Out of scope, not a member (any more) or nonexistent look the same.
 		if (!access) throw new ApiV1Error(404, "not_found", "Budget not found");
 		budget = { id: budgetId, role: access.role };
@@ -206,7 +198,7 @@ async function run(
 		query,
 		body,
 		budget,
-		accessibleBudgets: reachable,
+		accessibleBudgets: loadAccessibleBudgets,
 	});
 	return Response.json(endpoint.response.parse(result), {
 		status: endpoint.successStatus,
@@ -225,7 +217,7 @@ export async function handleApiV1Request(
 	request: Request,
 ): Promise<Response> {
 	try {
-		return await run(db, endpoints, request);
+		return await dispatch(db, endpoints, request);
 	} catch (error) {
 		if (error instanceof ApiV1Error) return error.toResponse();
 		if (error instanceof ServiceError) {
