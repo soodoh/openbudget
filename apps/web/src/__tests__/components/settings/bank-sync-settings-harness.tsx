@@ -35,10 +35,10 @@ export const missingKeyStatus: BankSyncStatus = {
 	enabled: false,
 	reason: "missing_key",
 	message:
-		"Set OPENBUDGET_ENCRYPTION_KEY to a 32-byte key to enable Bank Sync. Generate one with `openssl rand -base64 32`.",
+		"Set OPENBUDGET_ENCRYPTION_KEY_FILE to a file holding a 32-byte key to enable Bank Sync. Generate one with `openssl rand -base64 32`.",
 };
 export const invalidKeyMessage =
-	"OPENBUDGET_ENCRYPTION_KEY must be base64 or hex that decodes to exactly 32 bytes. Generate one with `openssl rand -base64 32`.";
+	"OPENBUDGET_ENCRYPTION_KEY_FILE must hold keys in base64 or hex that decode to exactly 32 bytes. Generate one with `openssl rand -base64 32`.";
 export const invalidKeyStatus: BankSyncStatus = {
 	enabled: false,
 	reason: "invalid_key",

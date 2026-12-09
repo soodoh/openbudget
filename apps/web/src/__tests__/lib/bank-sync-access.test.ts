@@ -11,9 +11,7 @@ const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 
 describe("Bank Sync action guards", () => {
 	it("returns a usable vault when Bank Sync is enabled", () => {
-		const vault = requireBankSyncEnabled(
-			createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY }),
-		);
+		const vault = requireBankSyncEnabled(createVault({ key: KEY }));
 
 		expect(vault.open(vault.seal("token"))).toBe("token");
 	});
@@ -25,14 +23,14 @@ describe("Bank Sync action guards", () => {
 		"answers a clean disabled status when the key is %s",
 		async (_label, key, reason) => {
 			const response = await ledgerResponse(() =>
-				requireBankSyncEnabled(createVault({ OPENBUDGET_ENCRYPTION_KEY: key })),
+				requireBankSyncEnabled(createVault({ key: key })),
 			);
 
 			expect(response.status).toBe(503);
 			expect(await response.json()).toEqual({
 				status: "disabled",
 				reason,
-				error: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
+				error: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY_FILE"),
 			});
 		},
 	);

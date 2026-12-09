@@ -8,7 +8,7 @@ import {
 import {
 	acquireSyncLease,
 	SCHEDULER_TICK_MS,
-	startBankSyncSchedulerFromEnv,
+	startBankSyncSchedulerIfEnabled,
 	syncDueConnections,
 } from "@/lib/bank-sync/sync-scheduler";
 import { SYNC_LEASE_MINUTES } from "@/lib/bank-sync/sync-timing";
@@ -240,7 +240,7 @@ describe("Bank Sync scheduler", () => {
 			vi.setSystemTime(at("2025-12-02T06:00:00Z"));
 			setConnection({ nextSyncAt: at("2025-12-02T06:00:30Z") });
 
-			const stop = startBankSyncSchedulerFromEnv(db, {}, deps());
+			const stop = startBankSyncSchedulerIfEnabled(db, true, deps());
 			try {
 				await vi.advanceTimersByTimeAsync(SCHEDULER_TICK_MS);
 				expect(bank.requests).toHaveLength(1);
@@ -254,15 +254,11 @@ describe("Bank Sync scheduler", () => {
 			expect(bank.requests).toHaveLength(1);
 		});
 
-		it("starts no loop when SYNC_SCHEDULER_ENABLED=false", async () => {
+		it("starts no loop when the instance turns the scheduler off", async () => {
 			vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
 			setConnection({ nextSyncAt: null });
 
-			const stop = startBankSyncSchedulerFromEnv(
-				db,
-				{ SYNC_SCHEDULER_ENABLED: "false" },
-				deps(),
-			);
+			const stop = startBankSyncSchedulerIfEnabled(db, false, deps());
 			await vi.advanceTimersByTimeAsync(SCHEDULER_TICK_MS * 10);
 
 			expect(stop).toBeNull();

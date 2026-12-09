@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
 	"vcs": {
 		"enabled": true,
 		"clientKind": "git",
@@ -32,6 +32,7 @@
 		"rules": {
 			"preset": "recommended",
 			"style": {
+				"noProcessEnv": "error",
 				"noRestrictedImports": {
 					"level": "error",
 					"options": {
@@ -46,6 +47,27 @@
 			}
 		}
 	},
+	"overrides": [
+		{
+			"includes": [
+				"apps/web/src/server/config.ts",
+				"apps/web/scripts/**",
+				"apps/web/vite.config.ts",
+				"apps/web/vitest.config.ts",
+				"apps/web/playwright.config.ts",
+				"apps/web/drizzle.config.ts",
+				"**/*.test.ts",
+				"**/*.test.tsx"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noProcessEnv": "off"
+					}
+				}
+			}
+		}
+	],
 	"css": {
 		"parser": {
 			"tailwindDirectives": true

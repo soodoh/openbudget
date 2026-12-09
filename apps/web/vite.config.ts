@@ -4,6 +4,7 @@ import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
 import type { Rolldown } from "vite";
 import { defineConfig, loadEnv } from "vite";
+import { prepareDevEnvironment } from "./scripts/dev-secrets.ts";
 
 const suppressVendorUseClientWarning: Rolldown.WarningHandlerWithDefault = (
 	warning,
@@ -22,10 +23,13 @@ const suppressVendorUseClientWarning: Rolldown.WarningHandlerWithDefault = (
 	defaultHandler(warning);
 };
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
 	const env = loadEnv(mode, process.cwd(), "");
 	for (const key of Object.keys(env)) {
 		process.env[key] ??= env[key];
+	}
+	if (command === "serve") {
+		prepareDevEnvironment(process.env, import.meta.dirname);
 	}
 	return {
 		resolve: { tsconfigPaths: true },

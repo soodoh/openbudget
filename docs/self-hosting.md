@@ -1,0 +1,208 @@
+# Self-hosting OpenBudget
+
+This guide runs one OpenBudget instance with Docker Compose. The reference file is [`deploy/compose.yaml`](../deploy/compose.yaml); CI runs that exact file in its container smoke test.
+
+- [What you run](#what-you-run)
+- [Deployment directory](#deployment-directory)
+- [Secrets](#secrets)
+- [First start](#first-start)
+- [Optional features](#optional-features)
+- [Data volume and backups](#data-volume-and-backups)
+- [Probes and logs](#probes-and-logs)
+- [Upgrading](#upgrading)
+- [Configuration reference](#configuration-reference)
+- [Verification checklist](#verification-checklist)
+
+## What you run
+
+One container, `ghcr.io/soodoh/openbudget` (linux/amd64 and linux/arm64), running as the non-root user UID/GID `1000:1000`. It keeps its SQLite database in one volume mounted at `/data`, and reads every secret from a read-only file. It serves plain HTTP on port 3000, which the reference file publishes on `127.0.0.1` only. To reach it from other machines, put a reverse proxy in front that terminates TLS, or change the port mapping in a `compose.local.yaml`.
+
+You need a host with Docker Engine and Docker Compose v2.
+
+## Deployment directory
+
+Keep everything for one instance in one directory, for example `/srv/openbudget`, and run every command below from it.
+
+```text
+/srv/openbudget/
+  compose.yaml         from deploy/ of the release you install
+  compose.local.yaml   optional: your own additions (sign-in providers, Bank Sync)
+  .env                 non-secret settings
+  secrets/             secret files, readable only by UID 1000
+```
+
+Create `.env`. Compose reads it automatically; none of its values are secret.
+
+```sh
+OPENBUDGET_ORIGIN=https://budget.example.com
+OPENBUDGET_IMAGE=ghcr.io/soodoh/openbudget:X.Y.Z
+```
+
+- `OPENBUDGET_ORIGIN` is required: the URL users open, with no path. `http://` works too, for example `http://localhost:3000`.
+- `OPENBUDGET_IMAGE` defaults to `ghcr.io/soodoh/openbudget:latest`. Pin a release version instead so upgrades happen when you choose.
+- `OPENBUDGET_HTTP_PORT` (default `3000`) and `OPENBUDGET_SECRETS_DIR` (default `./secrets`) are optional.
+
+Never put a secret in `.env`, `compose.local.yaml`, or any environment variable. OpenBudget refuses to start when it sees a raw secret variable such as `BETTER_AUTH_SECRET`, and names the `*_FILE` variable to use instead.
+
+## Secrets
+
+| File in `secrets/`         | Needed for                       | Variable                                   | Rotating it                                                                                          |
+| -------------------------- | -------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `better_auth_secret`       | always                           | `OPENBUDGET_BETTER_AUTH_SECRET_FILE`       | Replace the file and recreate the container. Every user is signed out.                               |
+| `google_client_secret`     | Google sign-in                   | `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`     | Rotate it in the Google console, replace the file, recreate the container.                           |
+| `github_client_secret`     | GitHub sign-in                   | `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`     | Rotate it in GitHub, replace the file, recreate the container.                                       |
+| `encryption_key`           | Bank Sync                        | `OPENBUDGET_ENCRYPTION_KEY_FILE`           | Add the old key as a line of `encryption_previous_keys`, put a new key here, recreate the container. |
+| `encryption_previous_keys` | Bank Sync key rotation           | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE` | Keep retired keys here while saved credentials may still be sealed under them.                       |
+| `bank_sync_cron_secret`    | the external Bank Sync cron call | `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`    | Replace the file, recreate the container, and update the cron job.                                   |
+
+### Generate
+
+Every secret file holds one line, with no surrounding spaces. The one exception is `encryption_previous_keys`, which holds one key per line. Trailing newlines are ignored.
+
+```sh
+mkdir -p secrets
+openssl rand -base64 48 | tr -d '\n' > secrets/better_auth_secret      # at least 32 characters
+openssl rand -base64 32 | tr -d '\n' > secrets/encryption_key          # Bank Sync: exactly 32 bytes, base64 or hex
+openssl rand -base64 48 | tr -d '\n' > secrets/bank_sync_cron_secret   # cron trigger: at least 32 characters
+```
+
+Google and GitHub client secrets come from their consoles; paste each into its file.
+
+The encryption key is the only way to open saved bank credentials. Keep an encrypted copy of `secrets/` off the host.
+
+### Permissions
+
+The container reads the files as UID 1000:
+
+```sh
+sudo chown 1000:1000 secrets/*
+sudo chmod 0400 secrets/*
+```
+
+A file the container cannot read, an empty file, or a value that breaks the rules above refuses startup with a message naming the variable. Setting an optional secret wrongly never turns its feature off silently: fix the file, or remove the variable to turn the feature off.
+
+## First start
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps        # wait for openbudget to show (healthy)
+docker compose logs openbudget
+```
+
+The log shows `[openbudget] Configuration valid (...)`. If the configuration is wrong, the container exits with `[openbudget] Startup aborted (fail-closed):` followed by every problem it found. Then open the origin and register the first account.
+
+## Optional features
+
+Settings that go into the container need a `compose.local.yaml` next to `compose.yaml`. Add it to `.env` with `COMPOSE_FILE=compose.yaml:compose.local.yaml`. Keep only the blocks you use:
+
+```yaml
+# compose.local.yaml
+services:
+  openbudget:
+    environment:
+      # Google sign-in: both the client ID and the secret file, or neither.
+      OPENBUDGET_GOOGLE_CLIENT_ID: your-client-id.apps.googleusercontent.com
+      OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google_client_secret
+      # GitHub sign-in, likewise.
+      OPENBUDGET_GITHUB_CLIENT_ID: your-github-client-id
+      OPENBUDGET_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_client_secret
+      # Bank Sync.
+      OPENBUDGET_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      # Scheduled Transaction catch-up across all budgets, every 60 seconds (0 or unset: off).
+      OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "60000"
+    secrets:
+      - google_client_secret
+      - github_client_secret
+      - encryption_key
+
+secrets:
+  google_client_secret:
+    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/google_client_secret
+  github_client_secret:
+    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/github_client_secret
+  encryption_key:
+    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/encryption_key
+```
+
+Bank Sync syncs on an in-process schedule. To drive it from an external cron job instead, set `OPENBUDGET_SYNC_SCHEDULER_ENABLED: "false"`, mount `bank_sync_cron_secret` at `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`, and have cron call:
+
+```sh
+curl -X POST -H "Authorization: Bearer $(cat secrets/bank_sync_cron_secret)" https://budget.example.com/api/bank-sync/run
+```
+
+## Data volume and backups
+
+The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.
+
+To back up, stop the container and copy the volume:
+
+```sh
+docker compose stop openbudget
+docker run --rm -v openbudget_openbudget-data:/data -v "$PWD":/backup alpine tar czf /backup/openbudget-data.tgz -C /data .
+docker compose start openbudget
+```
+
+## Probes and logs
+
+| Path            | Answers                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------- |
+| `/health/live`  | `200 {"status":"ok"}` while the process serves HTTP.                                                 |
+| `/health/ready` | `200 {"status":"ok"}` once the database is open and migrated; `503 {"status":"unavailable"}` before. |
+
+Both answer `GET` and `HEAD` with `cache-control: no-store`. The image's `HEALTHCHECK` polls `/health/ready`. Logs go to stdout and stderr (`docker compose logs openbudget`) and never contain secret values.
+
+## Upgrading
+
+Back up first (see above), then pull and recreate:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Migrations run at startup. Read the release notes in [the changelog](../apps/web/CHANGELOG.md) before each upgrade.
+
+### From an image before 0.3
+
+Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and read secrets from environment variables. The new image refuses to start until all three are changed, and prints the step it is missing. It never moves or re-owns data by itself.
+
+1. Stop the old container and back up its data volume.
+2. Move every secret into a file, keeping its current value, and point the matching `*_FILE` variable at it. Keeping `OPENBUDGET_ENCRYPTION_KEY` unchanged is what keeps saved bank credentials readable (see [Secrets](#secrets) and the [configuration reference](#configuration-reference)). Remove `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_SECRET`, `OPENBUDGET_ENCRYPTION_KEY`, `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (now one key per line), and `BANK_SYNC_CRON_SECRET` from the environment.
+3. Mount the existing volume at `/data` instead of `/app/apps/web/data`, and remove `DATABASE_URL`. In Compose, use the volume as the `openbudget-data` volume (for example `external: true` with `name:` set to its name).
+4. Give the volume to UID 1000, once:
+
+   ```sh
+   docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data
+   ```
+
+5. Rename the remaining variables (old names still work for now, with a warning in the log) and start the new image.
+
+## Configuration reference
+
+| Variable                                            | Secret file | Replaces (deprecated or refused)                                      | Default                   |
+| --------------------------------------------------- | ----------- | --------------------------------------------------------------------- | ------------------------- |
+| `OPENBUDGET_ORIGIN`                                 | no          | `BETTER_AUTH_URL`                                                     | required                  |
+| `OPENBUDGET_DATA_DIR`                               | no          | `DATABASE_URL` (the file is now always `sqlite.db` in this directory) | `/data` in the image      |
+| `OPENBUDGET_BETTER_AUTH_SECRET_FILE`                | yes         | `BETTER_AUTH_SECRET` (refused)                                        | required                  |
+| `OPENBUDGET_GOOGLE_CLIENT_ID`                       | no          | `GOOGLE_CLIENT_ID`                                                    | unset: Google sign-in off |
+| `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`              | yes         | `GOOGLE_CLIENT_SECRET` (refused)                                      | unset: Google sign-in off |
+| `OPENBUDGET_GITHUB_CLIENT_ID`                       | no          | `GITHUB_CLIENT_ID`                                                    | unset: GitHub sign-in off |
+| `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`              | yes         | `GITHUB_CLIENT_SECRET` (refused)                                      | unset: GitHub sign-in off |
+| `OPENBUDGET_ENCRYPTION_KEY_FILE`                    | yes         | `OPENBUDGET_ENCRYPTION_KEY` (refused)                                 | unset: Bank Sync off      |
+| `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE`          | yes         | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (refused)                       | none                      |
+| `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`             | yes         | `BANK_SYNC_CRON_SECRET` (refused)                                     | unset: cron trigger off   |
+| `OPENBUDGET_SYNC_SCHEDULER_ENABLED`                 | no          | `SYNC_SCHEDULER_ENABLED`                                              | `true`                    |
+| `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                 |
+
+A deprecated name that disagrees with its new name refuses startup. `HOST` and `PORT` keep their usual meaning.
+
+## Verification checklist
+
+- [ ] `docker compose ps` shows `openbudget` as `(healthy)`.
+- [ ] `curl -s http://127.0.0.1:3000/health/ready` prints `{"status":"ok"}`.
+- [ ] The log shows `Configuration valid` and no deprecation warnings.
+- [ ] `docker compose exec openbudget id -u` prints `1000`.
+- [ ] `ls -ln secrets/` shows every file owned by `1000` with mode `-r--------`.
+- [ ] You can sign in at the origin, and your budgets are there after an upgrade.
+- [ ] A backup of the data volume and an encrypted copy of `secrets/` exist off the host.

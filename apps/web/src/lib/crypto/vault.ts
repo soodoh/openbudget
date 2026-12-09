@@ -1,27 +1,25 @@
 /**
  * Encrypted credential vault for Bank Connection secrets (ADR-0004).
  *
- * AES-256-GCM keyed only by `OPENBUDGET_ENCRYPTION_KEY`, never by
- * `BETTER_AUTH_SECRET`. Each sealed value is a versioned JSON envelope that
- * names its key by `kid`, so a retired key listed in
- * `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` still opens older values while new
- * values are always sealed under the current key.
+ * AES-256-GCM keyed only by the Bank Sync encryption key (the file that
+ * `OPENBUDGET_ENCRYPTION_KEY_FILE` names), never by the Better Auth secret.
+ * Each sealed value is a versioned JSON envelope that names its key by `kid`,
+ * so a retired key listed in `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE` still
+ * opens older values while new values are always sealed under the current key.
  */
-import {
-	createCipheriv,
-	createDecipheriv,
-	createHash,
-	randomBytes,
-} from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { getConfig } from "@/server/config";
+import { decodeVaultKey, type VaultKey } from "./vault-key";
 
-export const ENCRYPTION_KEY_ENV = "OPENBUDGET_ENCRYPTION_KEY";
-export const PREVIOUS_ENCRYPTION_KEYS_ENV =
-	"OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS";
+export const ENCRYPTION_KEY_FILE_ENV = "OPENBUDGET_ENCRYPTION_KEY_FILE";
+export const PREVIOUS_ENCRYPTION_KEYS_FILE_ENV =
+	"OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE";
 
-export interface VaultEnv {
-	OPENBUDGET_ENCRYPTION_KEY?: string;
-	/** Comma-separated retired keys, used only to open older values. */
-	OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS?: string;
+export interface VaultKeys {
+	/** The current key: new values are sealed under it. */
+	key?: string | null;
+	/** Retired keys, used only to open older values. */
+	previousKeys?: readonly string[];
 }
 
 export type VaultDisabledReason = "missing_key" | "invalid_key";
@@ -47,7 +45,7 @@ export type VaultErrorCode =
 	| "decrypt_failed";
 
 const ERROR_MESSAGES: Record<VaultErrorCode, string> = {
-	disabled: `Bank Sync is disabled because ${ENCRYPTION_KEY_ENV} is not configured`,
+	disabled: `Bank Sync is disabled because ${ENCRYPTION_KEY_FILE_ENV} is not configured`,
 	malformed_envelope: "Encrypted value is malformed",
 	unknown_key: "Encrypted value was sealed with an unknown encryption key",
 	decrypt_failed: "Encrypted value could not be decrypted",
@@ -63,7 +61,6 @@ export class VaultError extends Error {
 
 const ENVELOPE_VERSION = 1;
 const ALGORITHM = "aes-256-gcm";
-const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
@@ -75,30 +72,8 @@ interface Envelope {
 	ct: string;
 }
 
-interface VaultKey {
-	id: string;
-	bytes: Buffer;
-}
-
-const HEX_KEY = /^[0-9a-f]{64}$/i;
-const BASE64_KEY = /^[A-Za-z0-9+/]{43}=$/;
-
-/** Decodes a 32-byte key from hex or padded base64; never echoes it. */
-function decodeKey(value: string): VaultKey | undefined {
-	let bytes: Buffer | undefined;
-	if (HEX_KEY.test(value)) bytes = Buffer.from(value, "hex");
-	else if (BASE64_KEY.test(value)) bytes = Buffer.from(value, "base64");
-	if (bytes?.length !== KEY_BYTES) return undefined;
-	const id = createHash("sha256")
-		.update("openbudget-vault-key-id:")
-		.update(bytes)
-		.digest("hex")
-		.slice(0, 16);
-	return { id, bytes };
-}
-
 function invalidKeyMessage(envName: string): string {
-	return `${envName} must be base64 or hex that decodes to exactly 32 bytes. Generate one with \`openssl rand -base64 32\`.`;
+	return `${envName} must hold keys in base64 or hex that decode to exactly 32 bytes. Generate one with \`openssl rand -base64 32\`.`;
 }
 
 type Keyring =
@@ -109,44 +84,40 @@ type Keyring =
 	  }
 	| { status: Extract<VaultStatus, { enabled: false }> };
 
-function loadKeyring(env: VaultEnv): Keyring {
-	const currentValue = env.OPENBUDGET_ENCRYPTION_KEY?.trim();
+function loadKeyring({ key, previousKeys = [] }: VaultKeys): Keyring {
+	const currentValue = key?.trim();
 	if (!currentValue) {
 		return {
 			status: {
 				enabled: false,
 				reason: "missing_key",
-				message: `Set ${ENCRYPTION_KEY_ENV} to a 32-byte key to enable Bank Sync. Generate one with \`openssl rand -base64 32\`.`,
+				message: `Set ${ENCRYPTION_KEY_FILE_ENV} to a file holding a 32-byte key to enable Bank Sync. Generate one with \`openssl rand -base64 32\`.`,
 			},
 		};
 	}
-	const current = decodeKey(currentValue);
+	const current = decodeVaultKey(currentValue);
 	if (!current) {
 		return {
 			status: {
 				enabled: false,
 				reason: "invalid_key",
-				message: invalidKeyMessage(ENCRYPTION_KEY_ENV),
+				message: invalidKeyMessage(ENCRYPTION_KEY_FILE_ENV),
 			},
 		};
 	}
 	const keys = new Map([[current.id, current]]);
-	const previousValues = (env.OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS ?? "")
-		.split(",")
-		.map((value) => value.trim())
-		.filter(Boolean);
-	for (const value of previousValues) {
-		const key = decodeKey(value);
-		if (!key) {
+	for (const value of previousKeys) {
+		const retired = decodeVaultKey(value.trim());
+		if (!retired) {
 			return {
 				status: {
 					enabled: false,
 					reason: "invalid_key",
-					message: invalidKeyMessage(PREVIOUS_ENCRYPTION_KEYS_ENV),
+					message: invalidKeyMessage(PREVIOUS_ENCRYPTION_KEYS_FILE_ENV),
 				},
 			};
 		}
-		if (!keys.has(key.id)) keys.set(key.id, key);
+		if (!keys.has(retired.id)) keys.set(retired.id, retired);
 	}
 	return { status: { enabled: true }, current, keys };
 }
@@ -174,8 +145,8 @@ function parseEnvelope(sealed: string): Envelope {
 	return envelope as unknown as Envelope;
 }
 
-export function createVault(env: VaultEnv): Vault {
-	const keyring = loadKeyring(env);
+export function createVault(keys: VaultKeys): Vault {
+	const keyring = loadKeyring(keys);
 	const requireKeys = () => {
 		if (!("current" in keyring)) throw new VaultError("disabled");
 		return keyring;
@@ -229,11 +200,11 @@ export function createVault(env: VaultEnv): Vault {
 	return vault;
 }
 
-/** The vault configured by this process's environment, read on each call. */
+/** The vault configured by this instance's encryption key files. */
 export function getVault(): Vault {
-	const env = process.env as Record<string, string | undefined>;
+	const { secrets } = getConfig();
 	return createVault({
-		OPENBUDGET_ENCRYPTION_KEY: env[ENCRYPTION_KEY_ENV],
-		OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS: env[PREVIOUS_ENCRYPTION_KEYS_ENV],
+		key: secrets.getEncryptionKey(),
+		previousKeys: secrets.getPreviousEncryptionKeys(),
 	});
 }

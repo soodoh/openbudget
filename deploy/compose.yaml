@@ -1,0 +1,47 @@
+# OpenBudget reference Compose deployment.
+#
+# One non-root container (UID/GID 1000:1000), one named data volume at /data, and the
+# secrets as read-only Compose secret files. CI runs this exact file in the container
+# smoke test (apps/web/scripts/container-smoke/). Guide: docs/self-hosting.md.
+#
+# Before `docker compose up -d`:
+#   1. Set OPENBUDGET_ORIGIN (and any other inputs below) in a `.env` file next to this file.
+#   2. Create the secret file, readable by UID 1000 and by nobody else:
+#        mkdir -p secrets
+#        openssl rand -base64 48 | tr -d '\n' > secrets/better_auth_secret
+#        sudo chown 1000:1000 secrets/* && sudo chmod 0400 secrets/*
+#   3. The port is published on 127.0.0.1 only. To serve other machines, put a reverse proxy
+#      in front (recommended, for TLS) or change the `ports` mapping in a compose.local.yaml.
+#
+# Optional features (Google/GitHub sign-in, Bank Sync) add variables and secrets in a
+# compose.local.yaml; see docs/self-hosting.md.
+#
+# Inputs (Compose interpolation; none of them are secret):
+#   OPENBUDGET_ORIGIN        required  the URL users open, e.g. https://budget.example.com
+#   OPENBUDGET_IMAGE         optional  image reference (default ghcr.io/soodoh/openbudget:latest)
+#   OPENBUDGET_HTTP_PORT     optional  loopback host port (default 3000)
+#   OPENBUDGET_SECRETS_DIR   optional  directory holding the secret files (default ./secrets)
+
+name: openbudget
+
+services:
+  openbudget:
+    image: ${OPENBUDGET_IMAGE:-ghcr.io/soodoh/openbudget:latest}
+    restart: unless-stopped
+    # The image already runs as 1000:1000; never override `user`.
+    environment:
+      OPENBUDGET_ORIGIN: ${OPENBUDGET_ORIGIN:?set OPENBUDGET_ORIGIN to the URL users open}
+      OPENBUDGET_BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
+    secrets:
+      - better_auth_secret
+    volumes:
+      - openbudget-data:/data
+    ports:
+      - "127.0.0.1:${OPENBUDGET_HTTP_PORT:-3000}:3000"
+
+volumes:
+  openbudget-data:
+
+secrets:
+  better_auth_secret:
+    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/better_auth_secret

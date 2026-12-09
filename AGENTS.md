@@ -28,3 +28,8 @@ For committed work, say whether it is local-only, pushed to a branch, or in a PR
 
 - Reviewing a committed range: run `scripts/review-diff.sh <base> [head]` (head defaults to `HEAD`) to materialize `stat.txt`, `index.txt`, `prod.diff`, and `tests.diff`.
 - Resequencing a Drizzle migration after merging an updated base branch: run `scripts/resequence-drizzle-migration.sh <base-ref> <migration-name>`.
+
+### Instance configuration
+
+- `apps/web/src/server/config.ts` is the only reader of `process.env` (Biome `noProcessEnv`). Add settings there as `OPENBUDGET_*`; secrets are files named by `*_FILE` variables, never env values. In tests, inject config with `mockConfig` / `testConfig` from `apps/web/src/__tests__/test-config.ts` instead of stubbing env.
+- Changing `Dockerfile`, `deploy/compose.yaml`, or startup: run `bun run smoke:container` (needs Docker). Operator docs: `docs/self-hosting.md`.

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
@@ -27,7 +28,7 @@ describe("Bank Connection routes", () => {
 
 	beforeEach(() => {
 		vi.resetModules();
-		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", KEY);
+		mockConfig({ encryptionKey: KEY });
 		db = createTestDb();
 		db.insert(schema.user)
 			.values({ id: "user-1", name: "Owner", email: "owner@example.com" })
@@ -83,7 +84,7 @@ describe("Bank Connection routes", () => {
 	});
 
 	afterEach(() => {
-		vi.unstubAllEnvs();
+		vi.doUnmock("@/server/config");
 		vi.unstubAllGlobals();
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth-middleware");
@@ -199,7 +200,7 @@ describe("Bank Connection routes", () => {
 	);
 
 	it("reports Connect as unavailable when the encryption key is missing", async () => {
-		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", "");
+		mockConfig({ encryptionKey: null });
 
 		const response = await connect();
 
@@ -207,7 +208,7 @@ describe("Bank Connection routes", () => {
 		expect(await response.json()).toMatchObject({
 			status: "disabled",
 			reason: "missing_key",
-			error: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
+			error: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY_FILE"),
 		});
 	});
 

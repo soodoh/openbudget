@@ -1,0 +1,732 @@
+/**
+ * Instance configuration: the only module that reads `process.env`.
+ *
+ * `loadConfig` collects every problem before it throws one
+ * `InstanceConfigError`, so an operator fixes them all in one pass. Secrets
+ * are read only from files named by `OPENBUDGET_*_FILE` variables and live in
+ * a store that prints as `[REDACTED]`.
+ */
+import {
+	accessSync,
+	constants,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	statSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { decodeVaultKey } from "../lib/crypto/vault-key";
+
+export interface OAuthProviderConfig {
+	readonly clientId: string;
+}
+
+export interface SecretStore {
+	getBetterAuthSecret(): string;
+	getGoogleClientSecret(): string | null;
+	getGithubClientSecret(): string | null;
+	/** The Bank Sync encryption key, or null when Bank Sync is off. */
+	getEncryptionKey(): string | null;
+	getPreviousEncryptionKeys(): readonly string[];
+	/** The Bank Sync cron trigger's bearer secret, or null when it is off. */
+	getBankSyncCronSecret(): string | null;
+	toJSON(): string;
+}
+
+export interface AppConfig {
+	readonly origin: string;
+	readonly dataDir: string;
+	readonly databasePath: string;
+	/** Set only when both the client ID and the client secret file are. */
+	readonly google: OAuthProviderConfig | null;
+	readonly github: OAuthProviderConfig | null;
+	readonly syncSchedulerEnabled: boolean;
+	/** 0 turns the Scheduled Transaction tick off. */
+	readonly scheduledTransactionTickIntervalMs: number;
+	readonly secrets: SecretStore;
+	/** Deprecated variable names in use; logged once at startup. */
+	readonly warnings: readonly string[];
+}
+
+export interface ConfigIssue {
+	readonly variable: string;
+	readonly message: string;
+}
+
+export class InstanceConfigError extends Error {
+	readonly issues: readonly ConfigIssue[];
+
+	constructor(issues: readonly ConfigIssue[]) {
+		const lines = issues.map(
+			(issue) => `- ${issue.variable}: ${issue.message}`,
+		);
+		super(`Invalid OpenBudget configuration:\n${lines.join("\n")}`);
+		this.name = "InstanceConfigError";
+		this.issues = issues;
+	}
+}
+
+export interface LoadConfigOptions {
+	/** Resolves the default data directory and a relative `DATABASE_URL`. */
+	readonly cwd?: string;
+	/** Where images before 0.3 kept the database; checked so upgrades never start empty. */
+	readonly legacyDataDir?: string | null;
+}
+
+export const DATABASE_FILE_NAME = "sqlite.db";
+export const LEGACY_DATA_DIR = "/app/apps/web/data";
+const MIN_CRYPTO_SECRET_LENGTH = 32;
+const MAX_SECRET_FILE_BYTES = 64 * 1024;
+const MAX_TICK_INTERVAL_MS = 2_147_483_647;
+const CHOWN_COMMAND =
+	"docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data";
+
+const FORBIDDEN_RAW_SECRET_ENV_VARS: readonly {
+	readonly rawVar: string;
+	readonly fileVar: string;
+}[] = [
+	{
+		rawVar: "OPENBUDGET_BETTER_AUTH_SECRET",
+		fileVar: "OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+	},
+	{
+		rawVar: "BETTER_AUTH_SECRET",
+		fileVar: "OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+	},
+	// Better Auth reads these two itself when they are set.
+	{
+		rawVar: "BETTER_AUTH_SECRETS",
+		fileVar: "OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+	},
+	{ rawVar: "AUTH_SECRET", fileVar: "OPENBUDGET_BETTER_AUTH_SECRET_FILE" },
+	{
+		rawVar: "OPENBUDGET_GOOGLE_CLIENT_SECRET",
+		fileVar: "OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE",
+	},
+	{
+		rawVar: "GOOGLE_CLIENT_SECRET",
+		fileVar: "OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE",
+	},
+	{
+		rawVar: "OPENBUDGET_GITHUB_CLIENT_SECRET",
+		fileVar: "OPENBUDGET_GITHUB_CLIENT_SECRET_FILE",
+	},
+	{
+		rawVar: "GITHUB_CLIENT_SECRET",
+		fileVar: "OPENBUDGET_GITHUB_CLIENT_SECRET_FILE",
+	},
+	{
+		rawVar: "OPENBUDGET_ENCRYPTION_KEY",
+		fileVar: "OPENBUDGET_ENCRYPTION_KEY_FILE",
+	},
+	{
+		rawVar: "OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS",
+		fileVar: "OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE",
+	},
+	{
+		rawVar: "OPENBUDGET_BANK_SYNC_CRON_SECRET",
+		fileVar: "OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE",
+	},
+	{
+		rawVar: "BANK_SYNC_CRON_SECRET",
+		fileVar: "OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE",
+	},
+];
+
+const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
+
+interface SecretValues {
+	betterAuthSecret: string;
+	googleClientSecret: string | null;
+	githubClientSecret: string | null;
+	encryptionKey: string | null;
+	previousEncryptionKeys: readonly string[];
+	bankSyncCronSecret: string | null;
+}
+
+/** A secret holder that prints as `[REDACTED]` through JSON and `util.inspect`. */
+export function createSecretStore(values: SecretValues): SecretStore {
+	const previousKeys = Object.freeze([...values.previousEncryptionKeys]);
+	const store: SecretStore & { [INSPECT_CUSTOM](): string } = {
+		getBetterAuthSecret: () => values.betterAuthSecret,
+		getGoogleClientSecret: () => values.googleClientSecret,
+		getGithubClientSecret: () => values.githubClientSecret,
+		getEncryptionKey: () => values.encryptionKey,
+		getPreviousEncryptionKeys: () => previousKeys,
+		getBankSyncCronSecret: () => values.bankSyncCronSecret,
+		toJSON: () => "[REDACTED]",
+		[INSPECT_CUSTOM]: () => "[REDACTED]",
+	};
+	return Object.freeze(store);
+}
+
+type Env = Record<string, string | undefined>;
+
+function getTrimmedEnv(env: Env, name: string): string | undefined {
+	const trimmed = env[name]?.trim();
+	return trimmed ? trimmed : undefined;
+}
+
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+/**
+ * Reads a non-secret setting under its `OPENBUDGET_*` name, falling back to
+ * its deprecated name with a warning. Both set to different values is an issue.
+ */
+function readSetting(
+	env: Env,
+	name: string,
+	legacyName: string,
+	issues: ConfigIssue[],
+	warnings: string[],
+): string | undefined {
+	const value = getTrimmedEnv(env, name);
+	const legacy = getTrimmedEnv(env, legacyName);
+	if (legacy === undefined) return value;
+	if (value !== undefined && value !== legacy) {
+		issues.push({
+			variable: legacyName,
+			message: `Conflicts with ${name}. ${legacyName} is deprecated: remove it and keep ${name}.`,
+		});
+		return value;
+	}
+	warnings.push(`${legacyName} is deprecated; rename it to ${name}.`);
+	return legacy;
+}
+
+function parseOrigin(
+	raw: string | undefined,
+	variable: string,
+	issues: ConfigIssue[],
+): string | null {
+	if (!raw) {
+		issues.push({
+			variable,
+			message:
+				"Required: the URL users open OpenBudget at, e.g. https://budget.example.com or http://localhost:3000.",
+		});
+		return null;
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		issues.push({
+			variable,
+			message: "Must be a valid http:// or https:// origin URL.",
+		});
+		return null;
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+		issues.push({
+			variable,
+			message: "Must use the http:// or https:// scheme.",
+		});
+		return null;
+	}
+	if (parsed.username || parsed.password) {
+		issues.push({
+			variable,
+			message: "Must not include a username or password.",
+		});
+		return null;
+	}
+	if (parsed.pathname !== "/" || raw.includes("?") || raw.includes("#")) {
+		issues.push({
+			variable,
+			message:
+				"Must be an origin only: no path, query string, or fragment (OpenBudget is served at '/').",
+		});
+		return null;
+	}
+	return parsed.origin;
+}
+
+function parseBoolean(
+	variable: string,
+	raw: string | undefined,
+	defaultValue: boolean,
+	issues: ConfigIssue[],
+): boolean {
+	if (raw === undefined) return defaultValue;
+	const normalized = raw.toLowerCase();
+	if (normalized === "true") return true;
+	if (normalized === "false") return false;
+	issues.push({ variable, message: 'Must be "true" or "false".' });
+	return defaultValue;
+}
+
+function parseTickInterval(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): number {
+	if (raw === undefined) return 0;
+	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+	if (!Number.isSafeInteger(parsed) || parsed > MAX_TICK_INTERVAL_MS) {
+		issues.push({
+			variable,
+			message: `Must be 0 (off) or a whole number of milliseconds up to ${MAX_TICK_INTERVAL_MS}.`,
+		});
+		return 0;
+	}
+	return parsed;
+}
+
+/** Opens a secret file after the checks every secret file must pass. */
+function readSecretFileContent(
+	variable: string,
+	filePath: string,
+	issues: ConfigIssue[],
+): string | null {
+	if (!isAbsolute(filePath)) {
+		issues.push({
+			variable,
+			message: "Secret file path must be an absolute path.",
+		});
+		return null;
+	}
+	let stat: ReturnType<typeof statSync>;
+	try {
+		stat = statSync(filePath);
+	} catch {
+		issues.push({
+			variable,
+			message:
+				"Secret file is missing or cannot be accessed by the runtime UID/GID.",
+		});
+		return null;
+	}
+	if (!stat.isFile()) {
+		issues.push({
+			variable,
+			message: "Secret file path must point to a regular file.",
+		});
+		return null;
+	}
+	if ((stat.mode & 0o444) === 0) {
+		issues.push({
+			variable,
+			message: "Secret file is not readable (no read permission bits set).",
+		});
+		return null;
+	}
+	if (stat.size > MAX_SECRET_FILE_BYTES) {
+		issues.push({
+			variable,
+			message: `Secret file exceeds maximum allowed size (${MAX_SECRET_FILE_BYTES} bytes).`,
+		});
+		return null;
+	}
+	let content: string;
+	try {
+		content = readFileSync(filePath, "utf8");
+	} catch {
+		issues.push({
+			variable,
+			message: "Secret file could not be read by the runtime UID/GID.",
+		});
+		return null;
+	}
+	// Strip only the trailing newlines that editors and secret mounts append.
+	const value = content.replace(/(?:\r?\n)+$/, "");
+	if (value.trim().length === 0) {
+		issues.push({
+			variable,
+			message: "Secret file is empty or contains only whitespace.",
+		});
+		return null;
+	}
+	return value;
+}
+
+/** A single-line secret: no surrounding whitespace, no control characters. */
+function readSecretFromFile(
+	variable: string,
+	filePath: string,
+	options: { minLength: number },
+	issues: ConfigIssue[],
+): string | null {
+	const value = readSecretFileContent(variable, filePath, issues);
+	if (value === null) return null;
+	if (value !== value.trim()) {
+		issues.push({
+			variable,
+			message: "Secret file must not have leading or trailing whitespace.",
+		});
+		return null;
+	}
+	if (hasControlChars(value)) {
+		issues.push({
+			variable,
+			message:
+				"Secret file must contain a single-line value with no control characters.",
+		});
+		return null;
+	}
+	if (value.length < options.minLength) {
+		issues.push({
+			variable,
+			message: `Secret value is too short (minimum ${options.minLength} characters required).`,
+		});
+		return null;
+	}
+	return value;
+}
+
+function readOptionalSecret(
+	env: Env,
+	variable: string,
+	options: { minLength: number },
+	issues: ConfigIssue[],
+): string | null {
+	const filePath = getTrimmedEnv(env, variable);
+	if (filePath === undefined) return null;
+	return readSecretFromFile(variable, filePath, options, issues);
+}
+
+const INVALID_VAULT_KEY =
+	"must be base64 or hex that decodes to exactly 32 bytes. Generate one with `openssl rand -base64 32`.";
+
+function readEncryptionKey(env: Env, issues: ConfigIssue[]): string | null {
+	const variable = "OPENBUDGET_ENCRYPTION_KEY_FILE";
+	const key = readOptionalSecret(
+		env,
+		variable,
+		{ minLength: MIN_CRYPTO_SECRET_LENGTH },
+		issues,
+	);
+	if (key !== null && !decodeVaultKey(key)) {
+		issues.push({ variable, message: `The key ${INVALID_VAULT_KEY}` });
+		return null;
+	}
+	return key;
+}
+
+/**
+ * Retired Bank Sync keys, one per line: the one secret file that may hold
+ * several lines. Blank lines are skipped; every other line must be a key.
+ */
+function readPreviousEncryptionKeys(
+	env: Env,
+	hasCurrentKeyFile: boolean,
+	issues: ConfigIssue[],
+): string[] {
+	const variable = "OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE";
+	const filePath = getTrimmedEnv(env, variable);
+	if (filePath === undefined) return [];
+	if (!hasCurrentKeyFile) {
+		issues.push({
+			variable,
+			message:
+				"Set OPENBUDGET_ENCRYPTION_KEY_FILE too: retired keys only open values next to a current key.",
+		});
+	}
+	const content = readSecretFileContent(variable, filePath, issues);
+	if (content === null) return [];
+	const keys: string[] = [];
+	const lines = content.split(/\r?\n/);
+	for (const [index, line] of lines.entries()) {
+		if (line.length === 0) continue;
+		if (line !== line.trim() || hasControlChars(line)) {
+			issues.push({
+				variable,
+				message: `Line ${index + 1} must hold one key with no surrounding whitespace or control characters.`,
+			});
+			return [];
+		}
+		if (!decodeVaultKey(line)) {
+			issues.push({
+				variable,
+				message: `The key on line ${index + 1} ${INVALID_VAULT_KEY}`,
+			});
+			return [];
+		}
+		keys.push(line);
+	}
+	return keys;
+}
+
+/** A sign-in provider turns on only when its client ID and secret file are both set. */
+function readOAuthProvider(
+	env: Env,
+	provider: "GOOGLE" | "GITHUB",
+	issues: ConfigIssue[],
+	warnings: string[],
+): { config: OAuthProviderConfig | null; secret: string | null } {
+	const idVar = `OPENBUDGET_${provider}_CLIENT_ID`;
+	const secretVar = `OPENBUDGET_${provider}_CLIENT_SECRET_FILE`;
+	const clientId = readSetting(
+		env,
+		idVar,
+		`${provider}_CLIENT_ID`,
+		issues,
+		warnings,
+	);
+	const secretFile = getTrimmedEnv(env, secretVar);
+	if (clientId === undefined && secretFile === undefined) {
+		return { config: null, secret: null };
+	}
+	if (clientId === undefined) {
+		issues.push({
+			variable: idVar,
+			message: `Required when ${secretVar} is set; unset both to turn this sign-in provider off.`,
+		});
+	} else if (hasControlChars(clientId)) {
+		issues.push({
+			variable: idVar,
+			message: "Must not hold control characters.",
+		});
+	}
+	if (secretFile === undefined) {
+		issues.push({
+			variable: secretVar,
+			message: `Required when ${idVar} is set; unset both to turn this sign-in provider off.`,
+		});
+		return { config: null, secret: null };
+	}
+	const secret = readSecretFromFile(
+		secretVar,
+		secretFile,
+		{ minLength: 1 },
+		issues,
+	);
+	if (clientId === undefined || secret === null) {
+		return { config: null, secret: null };
+	}
+	return { config: { clientId }, secret };
+}
+
+function readDataLocation(
+	env: Env,
+	cwd: string,
+	issues: ConfigIssue[],
+	warnings: string[],
+): { dataDir: string; databasePath: string } | null {
+	const rawDataDir = env.OPENBUDGET_DATA_DIR?.trim();
+	let dataDir = resolve(cwd, "data");
+	if (env.OPENBUDGET_DATA_DIR !== undefined) {
+		if (!rawDataDir || !isAbsolute(rawDataDir)) {
+			issues.push({
+				variable: "OPENBUDGET_DATA_DIR",
+				message: "Must be a non-empty absolute directory path.",
+			});
+			return null;
+		}
+		dataDir = resolve(rawDataDir);
+	}
+	const databasePath = join(dataDir, DATABASE_FILE_NAME);
+	const legacyUrl = getTrimmedEnv(env, "DATABASE_URL");
+	if (legacyUrl === undefined) return { dataDir, databasePath };
+
+	const legacyPath = resolve(cwd, legacyUrl);
+	if (rawDataDir && legacyPath !== databasePath) {
+		issues.push({
+			variable: "DATABASE_URL",
+			message: `Deprecated, and conflicts with OPENBUDGET_DATA_DIR: the database is ${databasePath}. Remove DATABASE_URL.`,
+		});
+		return { dataDir, databasePath };
+	}
+	warnings.push(
+		"DATABASE_URL is deprecated; set OPENBUDGET_DATA_DIR to the directory that holds sqlite.db instead.",
+	);
+	return { dataDir: dirname(legacyPath), databasePath: legacyPath };
+}
+
+function uidLabel(): string {
+	const uid = process.getuid?.();
+	return uid === undefined ? "" : ` (UID ${uid})`;
+}
+
+/**
+ * The data directory must exist (it is created when missing) and be writable.
+ * An empty one next to a database in the pre-0.3 location means the volume is
+ * still mounted at the old path: refuse instead of starting a new, empty budget.
+ */
+function checkDataDir(
+	dataDir: string,
+	databasePath: string,
+	legacyDataDir: string | null,
+	issues: ConfigIssue[],
+): void {
+	const variable = "OPENBUDGET_DATA_DIR";
+	try {
+		mkdirSync(dataDir, { recursive: true });
+		accessSync(dataDir, constants.W_OK | constants.X_OK);
+	} catch {
+		issues.push({
+			variable,
+			message: `Data directory "${dataDir}" is not writable by the OpenBudget process${uidLabel()}. The container runs as UID 1000: give the volume to it once with \`${CHOWN_COMMAND}\`.`,
+		});
+		return;
+	}
+	if (!legacyDataDir || resolve(legacyDataDir) === dataDir) return;
+	const legacyDatabase = join(legacyDataDir, DATABASE_FILE_NAME);
+	if (existsSync(legacyDatabase) && !existsSync(databasePath)) {
+		issues.push({
+			variable,
+			message: `Found a database from an older image at ${legacyDatabase}, but ${dataDir} has none. OpenBudget never moves data itself. Mount the same volume at /data instead of ${legacyDataDir}, give it to UID 1000 once with \`${CHOWN_COMMAND}\`, then start again.`,
+		});
+	}
+}
+
+export function loadConfig(
+	env: Env = process.env,
+	options: LoadConfigOptions = {},
+): AppConfig {
+	const issues: ConfigIssue[] = [];
+	const warnings: string[] = [];
+	const cwd = options.cwd ?? process.cwd();
+	const legacyDataDir =
+		options.legacyDataDir === undefined
+			? LEGACY_DATA_DIR
+			: options.legacyDataDir;
+
+	for (const { rawVar, fileVar } of FORBIDDEN_RAW_SECRET_ENV_VARS) {
+		if (env[rawVar]) {
+			issues.push({
+				variable: rawVar,
+				message: `Raw secrets in environment variables are forbidden; put the value in a read-only file and point ${fileVar} to it instead.`,
+			});
+		}
+	}
+
+	const originRaw = readSetting(
+		env,
+		"OPENBUDGET_ORIGIN",
+		"BETTER_AUTH_URL",
+		issues,
+		warnings,
+	);
+	const origin = parseOrigin(originRaw, "OPENBUDGET_ORIGIN", issues);
+
+	const location = readDataLocation(env, cwd, issues, warnings);
+	if (location) {
+		checkDataDir(
+			location.dataDir,
+			location.databasePath,
+			legacyDataDir,
+			issues,
+		);
+	}
+
+	const betterAuthSecretFile = getTrimmedEnv(
+		env,
+		"OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+	);
+	let betterAuthSecret: string | null = null;
+	if (betterAuthSecretFile === undefined) {
+		issues.push({
+			variable: "OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+			message:
+				"Required: the path of a file holding a random secret of at least 32 characters (`openssl rand -base64 48`).",
+		});
+	} else {
+		betterAuthSecret = readSecretFromFile(
+			"OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+			betterAuthSecretFile,
+			{ minLength: MIN_CRYPTO_SECRET_LENGTH },
+			issues,
+		);
+	}
+
+	const google = readOAuthProvider(env, "GOOGLE", issues, warnings);
+	const github = readOAuthProvider(env, "GITHUB", issues, warnings);
+
+	const encryptionKey = readEncryptionKey(env, issues);
+	const previousEncryptionKeys = readPreviousEncryptionKeys(
+		env,
+		getTrimmedEnv(env, "OPENBUDGET_ENCRYPTION_KEY_FILE") !== undefined,
+		issues,
+	);
+	const bankSyncCronSecret = readOptionalSecret(
+		env,
+		"OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE",
+		{ minLength: MIN_CRYPTO_SECRET_LENGTH },
+		issues,
+	);
+
+	const syncSchedulerEnabled = parseBoolean(
+		"OPENBUDGET_SYNC_SCHEDULER_ENABLED",
+		readSetting(
+			env,
+			"OPENBUDGET_SYNC_SCHEDULER_ENABLED",
+			"SYNC_SCHEDULER_ENABLED",
+			issues,
+			warnings,
+		),
+		true,
+		issues,
+	);
+	const scheduledTransactionTickIntervalMs = parseTickInterval(
+		"OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS",
+		readSetting(
+			env,
+			"OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS",
+			"SCHEDULED_TRANSACTION_TICK_INTERVAL_MS",
+			issues,
+			warnings,
+		),
+		issues,
+	);
+
+	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
+		throw new InstanceConfigError(issues);
+	}
+
+	return Object.freeze({
+		origin,
+		dataDir: location.dataDir,
+		databasePath: location.databasePath,
+		google: google.config,
+		github: github.config,
+		syncSchedulerEnabled,
+		scheduledTransactionTickIntervalMs,
+		secrets: createSecretStore({
+			betterAuthSecret,
+			googleClientSecret: google.secret,
+			githubClientSecret: github.secret,
+			encryptionKey,
+			previousEncryptionKeys,
+			bankSyncCronSecret,
+		}),
+		warnings: Object.freeze(warnings),
+	});
+}
+
+/** The prefix every fail-closed startup error is printed with. */
+export const STARTUP_ABORTED = "[openbudget] Startup aborted (fail-closed):";
+
+// The server bundle carries this module in more than one chunk (SSR routes and Nitro
+// plugins), so the loaded configuration is shared through a global, logged once.
+const INSTANCE_CONFIG = Symbol.for("openbudget.instanceConfig");
+const configHolder = globalThis as { [INSTANCE_CONFIG]?: AppConfig };
+
+/**
+ * This process's configuration, loaded from `process.env` on first use.
+ * Deprecation warnings are logged once; an invalid configuration is logged
+ * and thrown, so the server never runs on a partial one.
+ */
+export function getConfig(): AppConfig {
+	const cached = configHolder[INSTANCE_CONFIG];
+	if (cached) return cached;
+	let config: AppConfig;
+	try {
+		config = loadConfig(process.env);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		console.error(`${STARTUP_ABORTED}\n${message}`);
+		throw error;
+	}
+	for (const warning of config.warnings) {
+		console.warn(`[openbudget] ${warning}`);
+	}
+	configHolder[INSTANCE_CONFIG] = config;
+	return config;
+}

@@ -39,7 +39,7 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 		db.insert(schema.budget)
 			.values({ id: "budget", name: "Household", createdBy: "owner" })
 			.run();
-		vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		vault = createVault({ key: KEY });
 		db.insert(schema.bankConnection)
 			.values({
 				id: "connection",

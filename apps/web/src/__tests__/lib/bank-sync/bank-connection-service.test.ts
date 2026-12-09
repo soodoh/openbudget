@@ -99,7 +99,7 @@ describe("BankConnectionService", () => {
 		db.insert(schema.budget)
 			.values({ id: "other", name: "Other", createdBy: "owner" })
 			.run();
-		vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		vault = createVault({ key: KEY });
 		bridge = fakeBridge();
 		service = new BankConnectionService(db, {
 			vault: () => vault,
@@ -195,7 +195,7 @@ describe("BankConnectionService", () => {
 			const error = await serviceError(connectFirst);
 
 			expect(error.status).toBe(503);
-			expect(error.message).toContain("OPENBUDGET_ENCRYPTION_KEY");
+			expect(error.message).toContain("OPENBUDGET_ENCRYPTION_KEY_FILE");
 			expect(bridge.fetch).not.toHaveBeenCalled();
 		});
 

@@ -19,7 +19,7 @@ const SECRET = "https://user:s3cret-token@bridge.example.com/simplefin";
 
 describe("credential vault", () => {
 	it("opens what it sealed", () => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A });
+		const vault = createVault({ key: KEY_A });
 
 		const sealed = vault.seal(SECRET);
 
@@ -28,7 +28,7 @@ describe("credential vault", () => {
 	});
 
 	it("rejects tampered ciphertext", () => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A });
+		const vault = createVault({ key: KEY_A });
 		const envelope = JSON.parse(vault.seal(SECRET));
 		const ct = Buffer.from(envelope.ct, "base64");
 		ct[0] ^= 0xff;
@@ -40,21 +40,18 @@ describe("credential vault", () => {
 	});
 
 	it("rejects a value sealed under a different key", () => {
-		const sealed = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }).seal(
-			SECRET,
-		);
-		const other = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_B });
+		const sealed = createVault({ key: KEY_A }).seal(SECRET);
+		const other = createVault({ key: KEY_B });
 
 		expect(openError(other, sealed)).toMatchObject({ code: "unknown_key" });
 	});
 
 	describe("key rotation", () => {
-		const sealedUnderA = () =>
-			createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }).seal(SECRET);
+		const sealedUnderA = () => createVault({ key: KEY_A }).seal(SECRET);
 		const rotated = () =>
 			createVault({
-				OPENBUDGET_ENCRYPTION_KEY: KEY_B,
-				OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS: ` ${KEY_A} `,
+				key: KEY_B,
+				previousKeys: [` ${KEY_A} `],
 			});
 
 		it("still opens a value sealed under a previous key", () => {
@@ -64,8 +61,8 @@ describe("credential vault", () => {
 		it("re-seals under the new current key", () => {
 			const resealed = rotated().reseal(sealedUnderA());
 
-			const newKeyOnly = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_B });
-			const oldKeyOnly = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A });
+			const newKeyOnly = createVault({ key: KEY_B });
+			const oldKeyOnly = createVault({ key: KEY_A });
 			expect(newKeyOnly.open(resealed)).toBe(SECRET);
 			expect(openError(oldKeyOnly, resealed)).toMatchObject({
 				code: "unknown_key",
@@ -75,7 +72,7 @@ describe("credential vault", () => {
 		it("seals new values under the new current key", () => {
 			const sealed = rotated().seal(SECRET);
 
-			const newKeyOnly = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_B });
+			const newKeyOnly = createVault({ key: KEY_B });
 			expect(newKeyOnly.open(sealed)).toBe(SECRET);
 		});
 	});
@@ -84,12 +81,12 @@ describe("credential vault", () => {
 		it("is enabled with a valid base64 or hex key", () => {
 			const hexKey = Buffer.from(KEY_B, "base64").toString("hex");
 
-			expect(createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }).status).toEqual({
+			expect(createVault({ key: KEY_A }).status).toEqual({
 				enabled: true,
 			});
-			const hexVault = createVault({ OPENBUDGET_ENCRYPTION_KEY: hexKey });
+			const hexVault = createVault({ key: hexKey });
 			expect(hexVault.status).toEqual({ enabled: true });
-			const base64Vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_B });
+			const base64Vault = createVault({ key: KEY_B });
 			expect(hexVault.open(base64Vault.seal(SECRET))).toBe(SECRET);
 		});
 
@@ -97,12 +94,12 @@ describe("credential vault", () => {
 			["unset", undefined],
 			["blank", "   "],
 		])("is disabled when the key is %s", (_label, key) => {
-			const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: key });
+			const vault = createVault({ key: key });
 
 			expect(vault.status).toEqual({
 				enabled: false,
 				reason: "missing_key",
-				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
+				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY_FILE"),
 			});
 			expect(() => vault.seal(SECRET)).toThrow(VaultError);
 			expect(() => vault.open("{}")).toThrow(VaultError);
@@ -113,7 +110,7 @@ describe("credential vault", () => {
 			["too long", Buffer.alloc(48, 7).toString("base64")],
 			["not base64 or hex", "this-is-not-a-valid-encryption-key-at-all!!"],
 		])("is disabled with a reason when the key is %s", (_label, key) => {
-			const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: key });
+			const vault = createVault({ key: key });
 
 			expect(vault.status).toEqual({
 				enabled: false,
@@ -126,14 +123,16 @@ describe("credential vault", () => {
 
 		it("is disabled when a previous key is invalid", () => {
 			const vault = createVault({
-				OPENBUDGET_ENCRYPTION_KEY: KEY_A,
-				OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS: `${KEY_B},short`,
+				key: KEY_A,
+				previousKeys: [KEY_B, "short"],
 			});
 
 			expect(vault.status).toEqual({
 				enabled: false,
 				reason: "invalid_key",
-				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS"),
+				message: expect.stringContaining(
+					"OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE",
+				),
 			});
 		});
 	});
@@ -142,16 +141,14 @@ describe("credential vault", () => {
 		const logged = (["log", "info", "warn", "error", "debug"] as const).map(
 			(method) => vi.spyOn(console, method).mockImplementation(() => {}),
 		);
-		const sealed = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }).seal(
-			SECRET,
-		);
+		const sealed = createVault({ key: KEY_A }).seal(SECRET);
 		const envelope = JSON.parse(sealed);
 		const tampered = JSON.stringify({ ...envelope, tag: envelope.iv });
 		const failures = [
-			openError(createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }), tampered),
-			openError(createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_B }), sealed),
+			openError(createVault({ key: KEY_A }), tampered),
+			openError(createVault({ key: KEY_B }), sealed),
 			openError(createVault({}), sealed),
-			openError(createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A }), SECRET),
+			openError(createVault({ key: KEY_A }), SECRET),
 		];
 
 		for (const error of failures) {
@@ -171,7 +168,7 @@ describe("credential vault", () => {
 		["an unknown version", JSON.stringify({ v: 99 })],
 		["missing fields", JSON.stringify({ v: 1 })],
 	])("rejects a malformed envelope (%s)", (_label, sealed) => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY_A });
+		const vault = createVault({ key: KEY_A });
 
 		expect(openError(vault, sealed)).toMatchObject({
 			code: "malformed_envelope",

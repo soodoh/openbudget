@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BudgetRole } from "@/lib/contracts/common";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
@@ -11,7 +12,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 	});
 
 	afterEach(() => {
-		vi.unstubAllEnvs();
+		vi.doUnmock("@/server/config");
 		vi.doUnmock("@/lib/auth-middleware");
 		vi.doUnmock("@/db");
 	});
@@ -44,7 +45,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 	}
 
 	it("reports Bank Sync as disabled with setup instructions when the key is unset", async () => {
-		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", "");
+		mockConfig({ encryptionKey: null });
 
 		const response = await getOverview("owner");
 
@@ -53,7 +54,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 			status: {
 				enabled: false,
 				reason: "missing_key",
-				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY"),
+				message: expect.stringContaining("OPENBUDGET_ENCRYPTION_KEY_FILE"),
 			},
 			permissions: { canConfigure: true, canSync: true },
 			connections: [],
@@ -63,7 +64,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 
 	it("reports an invalid key as disabled without echoing the key", async () => {
 		const badKey = "correct horse battery staple";
-		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", badKey);
+		mockConfig({ encryptionKey: badKey });
 
 		const response = await getOverview("owner");
 		const text = await response.text();
@@ -77,7 +78,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 	});
 
 	it("reports Bank Sync as enabled without exposing key material", async () => {
-		vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", KEY);
+		mockConfig({ encryptionKey: KEY });
 
 		const response = await getOverview("owner");
 		const text = await response.text();
@@ -94,7 +95,7 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 	] as const)(
 		"lets %s open Bank Sync with role-based permissions",
 		async (role, permissions) => {
-			vi.stubEnv("OPENBUDGET_ENCRYPTION_KEY", KEY);
+			mockConfig({ encryptionKey: KEY });
 
 			const response = await getOverview(role);
 

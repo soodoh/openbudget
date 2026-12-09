@@ -35,7 +35,7 @@ describe("Fresh Start and Bank Connections", () => {
 			.run();
 		budgets = new BudgetService(db, { now: () => now });
 		sourceId = budgets.create("owner", { name: "Budget A" }).id;
-		vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		vault = createVault({ key: KEY });
 		db.insert(schema.bankConnection)
 			.values({
 				id: "connection",
