@@ -75,18 +75,20 @@ function BankSyncSetupNotice({
 				</p>
 				<ol className="list-decimal space-y-2 pl-5">
 					<li>
-						Generate a key: <code>openssl rand -base64 32</code>
+						Generate a key into a file only the server can read:{" "}
+						<code>openssl rand -base64 32</code>
 					</li>
 					<li>
-						Add it to the server environment:{" "}
-						<code>OPENBUDGET_ENCRYPTION_KEY=&lt;your key&gt;</code>
+						Point the server at that file:{" "}
+						<code>OPENBUDGET_ENCRYPTION_KEY_FILE=&lt;path to the file&gt;</code>
 					</li>
 					<li>Restart OpenBudget.</li>
 				</ol>
 				<p className="text-muted-foreground">
 					Keep the key backed up. Saved bank credentials cannot be opened
-					without it. To rotate it, move the old key to{" "}
-					<code>OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS</code> and set the new one.
+					without it. To rotate it, add the old key as a line of the file{" "}
+					<code>OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE</code> names and put
+					the new one in the key file.
 				</p>
 			</CardContent>
 		</Card>

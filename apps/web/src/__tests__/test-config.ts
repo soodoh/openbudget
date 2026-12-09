@@ -1,0 +1,42 @@
+import { vi } from "vitest";
+import { type AppConfig, createSecretStore } from "@/server/config";
+
+export interface TestConfigOverrides {
+	encryptionKey?: string | null;
+	previousEncryptionKeys?: readonly string[];
+	bankSyncCronSecret?: string | null;
+	syncSchedulerEnabled?: boolean;
+}
+
+/** An instance configuration built in memory: no env, no secret files. */
+export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
+	return {
+		origin: "http://localhost:3000",
+		dataDir: "/tmp/openbudget-test",
+		databasePath: ":memory:",
+		google: null,
+		github: null,
+		syncSchedulerEnabled: overrides.syncSchedulerEnabled ?? true,
+		scheduledTransactionTickIntervalMs: 0,
+		secrets: createSecretStore({
+			betterAuthSecret: "test-better-auth-secret-0123456789abcdef",
+			googleClientSecret: null,
+			githubClientSecret: null,
+			encryptionKey: overrides.encryptionKey ?? null,
+			previousEncryptionKeys: overrides.previousEncryptionKeys ?? [],
+			bankSyncCronSecret: overrides.bankSyncCronSecret ?? null,
+		}),
+		warnings: [],
+	};
+}
+
+/**
+ * Makes `getConfig()` return `testConfig(overrides)` for modules imported after
+ * this call; pair it with `vi.resetModules()` and `vi.doUnmock("@/server/config")`.
+ */
+export function mockConfig(overrides: TestConfigOverrides = {}): void {
+	vi.doMock("@/server/config", async (importOriginal) => ({
+		...(await importOriginal<typeof import("@/server/config")>()),
+		getConfig: () => testConfig(overrides),
+	}));
+}

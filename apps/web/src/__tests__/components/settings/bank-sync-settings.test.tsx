@@ -22,7 +22,9 @@ it.each(["owner", "editor", "viewer"] as const)(
 			.element(page.getByRole("heading", { name: "Bank Sync is not set up" }))
 			.toBeVisible();
 		await expect
-			.element(page.getByText("OPENBUDGET_ENCRYPTION_KEY=<your key>"))
+			.element(
+				page.getByText("OPENBUDGET_ENCRYPTION_KEY_FILE=<path to the file>"),
+			)
 			.toBeVisible();
 		await expect
 			.element(page.getByText("openssl rand -base64 32").first())

@@ -12,9 +12,9 @@ case ${1:-} in
 		# Keep this path list in sync with CI's push trigger so releases are unchanged.
 		status=0
 		git diff --quiet --no-ext-diff --no-renames "$2...$3" -- \
-			.nvmrc Dockerfile .dockerignore apps/web/ scripts/ package.json \
+			.nvmrc Dockerfile .dockerignore apps/web/ deploy/ scripts/ package.json \
 			bun.lock turbo.json biome.json .changeset/ .github/workflows/ci.yml \
-			.github/workflows/release.yml .github/workflows/docker-publish.yml || status=$?
+			.github/workflows/release.yml || status=$?
 		case "$status" in
 			0) printf 'false\n' ;;
 			1) printf 'true\n' ;;

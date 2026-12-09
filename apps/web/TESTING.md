@@ -49,12 +49,18 @@ cd apps/web && bun run test:run src/__tests__/components/register/transaction-re
   Await interactions and `expect.element(...)` assertions; use
   `toMatchTextContent` for substring matching (`toHaveTextContent` matches exactly).
 - **Production smoke check:** `bun run test:smoke` builds the application and
-  checks SSR and APIs against a disposable database. It is separate from Vitest.
+  checks SSR, APIs, and health probes against a disposable database and
+  generated secret files, starting it through `scripts/start.ts`. It is
+  separate from Vitest.
   Use this seam for behavior that depends on real sessions, persisted user
   settings after reload, or authenticated SSR. Sign in and assert through HTTP;
   use two independent sessions for member-isolation cases. Route tests that
   invoke handlers with mocked auth can cover handler behavior, but do not verify
   session wiring or what a reload renders.
+- **Container smoke check:** `bun run smoke:container` (repository root, needs
+  Docker) builds the image, or uses `OPENBUDGET_SMOKE_IMAGE`, and runs it
+  through `deploy/compose.yaml` to check probes, UID 1000, read-only secrets,
+  and fail-closed startup.
 - **Playwright E2E:** `playwright.config.ts` and `test:e2e` scripts are reserved
   for full-application tests in `e2e/`; no E2E tests currently exist. Vitest's
   component tests do not use this config or start the application server.

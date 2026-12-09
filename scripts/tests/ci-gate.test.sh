@@ -30,6 +30,14 @@ git rm -q apps/web/existing.ts
 git commit -qm 'remove web code'
 [[ $(bash "$gate" pr-scope main web) == true ]]
 
+git switch -q main
+git switch -qc deploy
+mkdir -p deploy
+printf 'services: {}\n' > deploy/compose.yaml
+git add deploy/compose.yaml
+git commit -qm 'change the reference deployment'
+[[ $(bash "$gate" pr-scope main deploy) == true ]]
+
 expect_failure() {
 	local diagnostic=$1
 	shift
@@ -42,13 +50,14 @@ expect_failure() {
 }
 
 expect_failure 'could not determine which paths changed' pr-scope main missing
-bash "$gate" verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped
-bash "$gate" verify success true Lint=success Typecheck=success Tests=success Smoke=success
+bash "$gate" verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped Container=skipped
+bash "$gate" verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=success
 expect_failure 'scope job did not succeed' verify failure '' Lint=skipped
 expect_failure 'did not report whether web CI is needed' verify success '' Lint=skipped
 for result in failure cancelled skipped ''; do
 	expect_failure 'Tests must be success' verify success true Lint=success Typecheck=success "Tests=$result" Smoke=success
 done
 expect_failure 'Smoke must be skipped' verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=failure
+expect_failure 'Container must be success' verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=failure
 
 printf 'CI gate tests passed.\n'

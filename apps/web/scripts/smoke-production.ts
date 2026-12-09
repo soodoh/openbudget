@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
@@ -34,17 +35,35 @@ const listener = Bun.serve({ port: 0, fetch: () => new Response() });
 const port = listener.port;
 listener.stop(true);
 const baseURL = `http://localhost:${port}`;
-const server = Bun.spawn(["bun", "run", ".output/server/index.mjs"], {
+
+/** Writes a random read-only secret file, as an operator would. */
+async function secretFile(name: string, value: string): Promise<string> {
+	const path = join(directory, name);
+	await writeFile(path, `${value}\n`, { mode: 0o600 });
+	await chmod(path, 0o400);
+	return path;
+}
+
+// Never let the developer's own instance settings or secrets reach the server.
+const INSTANCE_ENV =
+	/^(OPENBUDGET_|BETTER_AUTH_|AUTH_SECRET$|DATABASE_URL$|GOOGLE_CLIENT_|GITHUB_CLIENT_|BANK_SYNC_|SYNC_SCHEDULER_|SCHEDULED_TRANSACTION_)/;
+const inheritedEnv = Object.fromEntries(
+	Object.entries(process.env).filter(([name]) => !INSTANCE_ENV.test(name)),
+);
+const server = Bun.spawn(["bun", "scripts/start.ts"], {
 	cwd: new URL("..", import.meta.url).pathname,
 	env: {
-		...process.env,
+		...inheritedEnv,
 		NODE_ENV: "production",
 		HOST: "127.0.0.1",
 		PORT: String(port),
-		DATABASE_URL: join(directory, "sqlite.db"),
-		SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "100",
-		BETTER_AUTH_URL: baseURL,
-		BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+		OPENBUDGET_ORIGIN: baseURL,
+		OPENBUDGET_DATA_DIR: join(directory, "data"),
+		OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "100",
+		OPENBUDGET_BETTER_AUTH_SECRET_FILE: await secretFile(
+			"better_auth_secret",
+			randomBytes(48).toString("base64url"),
+		),
 	},
 	stdout: "ignore",
 	stderr: "inherit",
@@ -753,6 +772,13 @@ try {
 		await Bun.sleep(100);
 	}
 	assert.ok(ready, "Production server did not become ready");
+
+	for (const probe of ["/health/live", "/health/ready"]) {
+		const response = await fetch(`${baseURL}${probe}`);
+		assert.equal(response.status, 200, probe);
+		assert.equal(response.headers.get("cache-control"), "no-store", probe);
+		assert.deepEqual(await response.json(), { status: "ok" }, probe);
+	}
 
 	const owner = client();
 	await owner("/api/budgets", "GET", undefined, 401);

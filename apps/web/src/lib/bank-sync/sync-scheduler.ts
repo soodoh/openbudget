@@ -313,22 +313,15 @@ export function startBankSyncScheduler(
 }
 
 /**
- * Starts the in-process scheduler unless `SYNC_SCHEDULER_ENABLED=false`
- * (deployments that call the cron trigger instead). On by default; it idles
- * while Bank Sync is disabled. Returns the stop function, or null.
+ * Starts the in-process scheduler unless the instance turned it off with
+ * `OPENBUDGET_SYNC_SCHEDULER_ENABLED=false` (deployments that call the cron
+ * trigger instead). It idles while Bank Sync is disabled. Returns the stop
+ * function, or null.
  */
-export function startBankSyncSchedulerFromEnv(
+export function startBankSyncSchedulerIfEnabled(
 	db: LedgerDb,
-	env: Record<string, string | undefined>,
+	enabled: boolean,
 	deps: SyncRunnerDeps,
 ): (() => void) | null {
-	const setting = env.SYNC_SCHEDULER_ENABLED?.trim().toLowerCase();
-	if (setting === "false") return null;
-	if (setting !== undefined && setting !== "" && setting !== "true") {
-		console.error(
-			"SYNC_SCHEDULER_ENABLED must be true or false; the Bank Sync scheduler is off",
-		);
-		return null;
-	}
-	return startBankSyncScheduler(db, { deps });
+	return enabled ? startBankSyncScheduler(db, { deps }) : null;
 }

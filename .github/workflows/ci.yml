@@ -11,6 +11,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "apps/web/**"
+      - "deploy/**"
       - "scripts/**"
       - "package.json"
       - "bun.lock"
@@ -19,10 +20,10 @@ on:
       - ".changeset/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
-      - ".github/workflows/docker-publish.yml"
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -73,6 +74,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -102,6 +105,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -125,6 +130,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -145,15 +152,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  smoke-docker:
-    name: Production Smoke and Docker
+  smoke:
+    name: Production Smoke
     needs: scope
     if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
-    env:
-      SMOKE_BASE_URL: http://127.0.0.1:3100
-      BETTER_AUTH_URL: http://127.0.0.1:3100
-      BETTER_AUTH_SECRET: 2c0f9f7d8b6944f4b0d5e7a9c1b3e6d8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -165,12 +168,30 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Writes its own random secret files; no secret value lives in this workflow.
       - name: Run production smoke test
         run: bunx turbo run test:smoke --filter=web
+
+  container:
+    name: Container Smoke
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -181,47 +202,21 @@ jobs:
           context: .
           file: Dockerfile
           load: true
-          tags: openbudget:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          push: false
+          tags: openbudget:ci-smoke
+          cache-from: type=gha,scope=container-smoke
+          cache-to: type=gha,mode=max,scope=container-smoke
 
-      - name: Start Docker container
-        run: |
-          docker run --detach \
-            --name openbudget-ci \
-            --publish 3100:3000 \
-            --env BETTER_AUTH_URL \
-            --env BETTER_AUTH_SECRET \
-            openbudget:ci
-
-      - name: Verify Docker container serves application
-        run: |
-          timeout 120 bash -c 'until curl --fail --silent "$SMOKE_BASE_URL/login" | grep -qi "Sign in"; do docker logs --tail 50 openbudget-ci; sleep 2; done'
-          STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "$SMOKE_BASE_URL/api/budgets")
-          if [[ "$STATUS" != "401" ]]; then
-            echo "Expected 401 from /api/budgets without auth, got $STATUS"
-            exit 1
-          fi
-
-      - name: Capture Docker logs
-        if: failure()
-        run: docker logs openbudget-ci > docker-openbudget.log 2>&1 || true
-
-      - name: Upload Docker logs
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: docker-openbudget-logs
-          path: docker-openbudget.log
-          if-no-files-found: ignore
-
-      - name: Stop Docker container
-        if: always()
-        run: docker rm --force openbudget-ci || true
+      # Runs the image through deploy/compose.yaml with secrets generated per run: probes,
+      # UID/GID 1000, read-only secret mounts, fail-closed startup, and no secrets in logs.
+      - name: Container smoke test
+        env:
+          OPENBUDGET_SMOKE_IMAGE: openbudget:ci-smoke
+        run: bun run smoke:container
 
   gate:
     name: CI gate
-    needs: [scope, lint, typecheck, tests, smoke-docker]
+    needs: [scope, lint, typecheck, tests, smoke, container]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -237,7 +232,8 @@ jobs:
           LINT: ${{ needs.lint.result }}
           TYPECHECK: ${{ needs.typecheck.result }}
           TESTS: ${{ needs.tests.result }}
-          SMOKE_DOCKER: ${{ needs.smoke-docker.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          CONTAINER: ${{ needs.container.result }}
         run: |
           bash scripts/ci-gate.sh verify "$SCOPE_RESULT" "$WEB_CI" \
-            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke and Docker=$SMOKE_DOCKER"
+            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke=$SMOKE" "Container=$CONTAINER"

@@ -28,7 +28,7 @@ export async function linkedConnection({
 	db.insert(schema.budget)
 		.values({ id: "budget", name: "Household", createdBy: "owner" })
 		.run();
-	const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+	const vault = createVault({ key: KEY });
 	const bank = fakeProvider({
 		accounts: externalAccountIds.map((externalAccountId) =>
 			providerAccount({ externalAccountId, name: externalAccountId }),

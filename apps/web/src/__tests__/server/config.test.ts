@@ -1,0 +1,431 @@
+import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspect } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	type ConfigIssue,
+	InstanceConfigError,
+	type LoadConfigOptions,
+	loadConfig,
+} from "@/server/config";
+
+const KEY_A = randomBytes(32).toString("base64");
+const KEY_B = randomBytes(32).toString("hex");
+const isRoot = process.getuid?.() === 0;
+
+let root: string;
+let dataDir: string;
+let betterAuthSecret: string;
+let betterAuthSecretFile: string;
+
+function secretFile(name: string, content: string, mode = 0o400): string {
+	const path = join(root, "secrets", name);
+	writeFileSync(path, content, { mode: 0o600 });
+	chmodSync(path, mode);
+	return path;
+}
+
+function baseEnv(): Record<string, string> {
+	return {
+		OPENBUDGET_ORIGIN: "http://localhost:3000",
+		OPENBUDGET_DATA_DIR: dataDir,
+		OPENBUDGET_BETTER_AUTH_SECRET_FILE: betterAuthSecretFile,
+	};
+}
+
+function load(
+	env: Record<string, string | undefined>,
+	options: LoadConfigOptions = {},
+) {
+	return loadConfig(env, { cwd: root, legacyDataDir: null, ...options });
+}
+
+function issuesOf(
+	env: Record<string, string | undefined>,
+	options?: LoadConfigOptions,
+): ConfigIssue[] {
+	try {
+		load(env, options);
+	} catch (error) {
+		if (error instanceof InstanceConfigError) return [...error.issues];
+		throw error;
+	}
+	throw new Error("Expected an InstanceConfigError");
+}
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "openbudget-config-"));
+	mkdirSync(join(root, "secrets"));
+	dataDir = join(root, "data");
+	betterAuthSecret = randomBytes(48).toString("base64url");
+	betterAuthSecretFile = secretFile(
+		"better_auth_secret",
+		`${betterAuthSecret}\n`,
+	);
+});
+
+afterEach(() => {
+	chmodSync(join(root, "secrets"), 0o700);
+	rmSync(root, { recursive: true, force: true });
+});
+
+describe("loadConfig", () => {
+	it("loads a minimal configuration with every optional feature off", () => {
+		const config = load(baseEnv());
+
+		expect(config).toMatchObject({
+			origin: "http://localhost:3000",
+			dataDir,
+			databasePath: join(dataDir, "sqlite.db"),
+			google: null,
+			github: null,
+			syncSchedulerEnabled: true,
+			scheduledTransactionTickIntervalMs: 0,
+			warnings: [],
+		});
+		expect(config.secrets.getBetterAuthSecret()).toBe(betterAuthSecret);
+		expect(config.secrets.getEncryptionKey()).toBeNull();
+		expect(config.secrets.getBankSyncCronSecret()).toBeNull();
+	});
+
+	it("never prints secret values", () => {
+		const config = load(baseEnv());
+
+		expect(JSON.stringify(config)).not.toContain(betterAuthSecret);
+		expect(inspect(config, { depth: 10 })).not.toContain(betterAuthSecret);
+		expect(JSON.stringify(config.secrets)).toBe('"[REDACTED]"');
+	});
+
+	it("reports every issue at once in one error", () => {
+		expect(() => load({})).toThrow(
+			"Invalid OpenBudget configuration:\n- OPENBUDGET_ORIGIN: Required",
+		);
+		expect(issuesOf({}).map((issue) => issue.variable)).toEqual([
+			"OPENBUDGET_ORIGIN",
+			"OPENBUDGET_BETTER_AUTH_SECRET_FILE",
+		]);
+	});
+
+	it.each([
+		["BETTER_AUTH_SECRET", "OPENBUDGET_BETTER_AUTH_SECRET_FILE"],
+		["OPENBUDGET_BETTER_AUTH_SECRET", "OPENBUDGET_BETTER_AUTH_SECRET_FILE"],
+		["GOOGLE_CLIENT_SECRET", "OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE"],
+		["GITHUB_CLIENT_SECRET", "OPENBUDGET_GITHUB_CLIENT_SECRET_FILE"],
+		["OPENBUDGET_ENCRYPTION_KEY", "OPENBUDGET_ENCRYPTION_KEY_FILE"],
+		[
+			"OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS",
+			"OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE",
+		],
+		["BANK_SYNC_CRON_SECRET", "OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE"],
+	])("refuses the raw secret %s and points to %s", (rawVar, fileVar) => {
+		const value = "raw-secret-value-that-must-never-be-printed";
+		let message = "";
+		try {
+			load({ ...baseEnv(), [rawVar]: value });
+		} catch (error) {
+			message = error instanceof Error ? error.message : "";
+		}
+
+		expect(message).toContain(`- ${rawVar}: Raw secrets`);
+		expect(message).toContain(fileVar);
+		expect(message).not.toContain(value);
+	});
+
+	describe("secret files", () => {
+		const variable = "OPENBUDGET_BETTER_AUTH_SECRET_FILE";
+
+		it.each([
+			[
+				"a relative path",
+				() => "secrets/better_auth_secret",
+				"must be an absolute path",
+			],
+			[
+				"a missing file",
+				() => join(root, "nope"),
+				"missing or cannot be accessed",
+			],
+			["a directory", () => join(root, "secrets"), "regular file"],
+			["an empty file", () => secretFile("empty", "\n"), "empty"],
+			[
+				"a short secret",
+				() => secretFile("short", "Sh0rt-s3cret"),
+				"minimum 32 characters",
+			],
+			[
+				"surrounding whitespace",
+				() => secretFile("spaced", ` ${"x".repeat(40)}`),
+				"leading or trailing whitespace",
+			],
+			[
+				"several lines",
+				() => secretFile("lines", `${"x".repeat(40)}\n${"y".repeat(40)}`),
+				"single-line value",
+			],
+			[
+				"no read permission",
+				() => secretFile("unreadable", "x".repeat(40), 0o000),
+				"not readable",
+			],
+		])("rejects %s", (_case, path, message) => {
+			const issues = issuesOf({ ...baseEnv(), [variable]: path() });
+
+			expect(issues).toEqual([
+				{ variable, message: expect.stringContaining(message) },
+			]);
+		});
+
+		it("strips trailing newlines only", () => {
+			const value = "z".repeat(40);
+			const config = load({
+				...baseEnv(),
+				[variable]: secretFile("crlf", `${value}\r\n\r\n`),
+			});
+
+			expect(config.secrets.getBetterAuthSecret()).toBe(value);
+		});
+	});
+
+	describe("deprecated names", () => {
+		it("uses an old name alone and warns once naming the new one", () => {
+			const { OPENBUDGET_ORIGIN: _origin, ...env } = baseEnv();
+			const config = load({
+				...env,
+				BETTER_AUTH_URL: "https://budget.example.com/",
+				SYNC_SCHEDULER_ENABLED: "false",
+				SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "60000",
+			});
+
+			expect(config.origin).toBe("https://budget.example.com");
+			expect(config.syncSchedulerEnabled).toBe(false);
+			expect(config.scheduledTransactionTickIntervalMs).toBe(60000);
+			expect(config.warnings).toEqual([
+				"BETTER_AUTH_URL is deprecated; rename it to OPENBUDGET_ORIGIN.",
+				"SYNC_SCHEDULER_ENABLED is deprecated; rename it to OPENBUDGET_SYNC_SCHEDULER_ENABLED.",
+				"SCHEDULED_TRANSACTION_TICK_INTERVAL_MS is deprecated; rename it to OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS.",
+			]);
+		});
+
+		it("refuses an old name that disagrees with the new one", () => {
+			expect(
+				issuesOf({ ...baseEnv(), BETTER_AUTH_URL: "http://other:3000" }),
+			).toEqual([
+				{
+					variable: "BETTER_AUTH_URL",
+					message: expect.stringContaining("Conflicts with OPENBUDGET_ORIGIN"),
+				},
+			]);
+		});
+
+		it("uses DATABASE_URL as the database path when no data directory is set", () => {
+			const { OPENBUDGET_DATA_DIR: _dir, ...env } = baseEnv();
+			const config = load({ ...env, DATABASE_URL: "./legacy/budget.db" });
+
+			expect(config.databasePath).toBe(join(root, "legacy/budget.db"));
+			expect(config.dataDir).toBe(join(root, "legacy"));
+			expect(config.warnings[0]).toContain("DATABASE_URL is deprecated");
+		});
+
+		it("refuses DATABASE_URL outside OPENBUDGET_DATA_DIR", () => {
+			expect(
+				issuesOf({
+					...baseEnv(),
+					DATABASE_URL: "/app/apps/web/data/sqlite.db",
+				}),
+			).toEqual([
+				{
+					variable: "DATABASE_URL",
+					message: expect.stringContaining(
+						"conflicts with OPENBUDGET_DATA_DIR",
+					),
+				},
+			]);
+		});
+	});
+
+	describe("origin", () => {
+		it.each([
+			"ftp://budget.example.com",
+			"https://user:pass@budget.example.com",
+			"https://budget.example.com/budget",
+			"https://budget.example.com/?x=1",
+			"not a url",
+		])("refuses %s", (origin) => {
+			expect(
+				issuesOf({ ...baseEnv(), OPENBUDGET_ORIGIN: origin }).map(
+					(issue) => issue.variable,
+				),
+			).toEqual(["OPENBUDGET_ORIGIN"]);
+		});
+	});
+
+	describe("sign-in providers", () => {
+		it("turns a provider on only with both its client ID and secret file", () => {
+			const config = load({
+				...baseEnv(),
+				OPENBUDGET_GOOGLE_CLIENT_ID: "google-id",
+				OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE: secretFile("google", "g"),
+			});
+
+			expect(config.google).toEqual({ clientId: "google-id" });
+			expect(config.secrets.getGoogleClientSecret()).toBe("g");
+			expect(config.github).toBeNull();
+		});
+
+		it("refuses half a credential set", () => {
+			expect(
+				issuesOf({
+					...baseEnv(),
+					GITHUB_CLIENT_ID: "github-id",
+					OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE: secretFile("google", "g"),
+				}).map((issue) => issue.variable),
+			).toEqual([
+				"OPENBUDGET_GOOGLE_CLIENT_ID",
+				"OPENBUDGET_GITHUB_CLIENT_SECRET_FILE",
+			]);
+		});
+	});
+
+	describe("Bank Sync", () => {
+		it("loads the encryption key, retired keys (one per line), and the cron secret", () => {
+			const cronSecret = randomBytes(48).toString("base64url");
+			const config = load({
+				...baseEnv(),
+				OPENBUDGET_ENCRYPTION_KEY_FILE: secretFile("key", `${KEY_A}\n`),
+				OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE: secretFile(
+					"previous",
+					`${KEY_B}\n\n${KEY_A}\n`,
+				),
+				OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE: secretFile("cron", cronSecret),
+			});
+
+			expect(config.secrets.getEncryptionKey()).toBe(KEY_A);
+			expect(config.secrets.getPreviousEncryptionKeys()).toEqual([
+				KEY_B,
+				KEY_A,
+			]);
+			expect(config.secrets.getBankSyncCronSecret()).toBe(cronSecret);
+		});
+
+		it("fails closed on an invalid key instead of turning Bank Sync off", () => {
+			const notAKey = "x".repeat(44);
+			const issues = issuesOf({
+				...baseEnv(),
+				OPENBUDGET_ENCRYPTION_KEY_FILE: secretFile("key", notAKey),
+			});
+
+			expect(issues).toEqual([
+				{
+					variable: "OPENBUDGET_ENCRYPTION_KEY_FILE",
+					message: expect.stringContaining("decodes to exactly 32 bytes"),
+				},
+			]);
+			expect(JSON.stringify(issues)).not.toContain(notAKey);
+		});
+
+		it("refuses retired keys without a current key, and bad lines", () => {
+			expect(
+				issuesOf({
+					...baseEnv(),
+					OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE: secretFile(
+						"previous",
+						`${KEY_A}\nshort\n`,
+					),
+				}),
+			).toEqual([
+				{
+					variable: "OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE",
+					message: expect.stringContaining(
+						"Set OPENBUDGET_ENCRYPTION_KEY_FILE",
+					),
+				},
+				{
+					variable: "OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE",
+					message: expect.stringContaining("line 2"),
+				},
+			]);
+		});
+
+		it("refuses a short cron secret", () => {
+			expect(
+				issuesOf({
+					...baseEnv(),
+					OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE: secretFile("cron", "short"),
+				}),
+			).toEqual([
+				{
+					variable: "OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE",
+					message: expect.stringContaining("minimum 32 characters"),
+				},
+			]);
+		});
+
+		it.each([
+			["OPENBUDGET_SYNC_SCHEDULER_ENABLED", "yes"],
+			["OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS", "-1"],
+			["OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS", "2147483648"],
+			["OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS", "1.5"],
+		])(
+			"refuses %s=%s instead of logging and carrying on",
+			(variable, value) => {
+				expect(
+					issuesOf({ ...baseEnv(), [variable]: value }).map(
+						(issue) => issue.variable,
+					),
+				).toEqual([variable]);
+			},
+		);
+	});
+
+	describe("data directory", () => {
+		it("refuses a relative OPENBUDGET_DATA_DIR", () => {
+			expect(
+				issuesOf({ ...baseEnv(), OPENBUDGET_DATA_DIR: "data" }).map(
+					(issue) => issue.variable,
+				),
+			).toEqual(["OPENBUDGET_DATA_DIR"]);
+		});
+
+		it.skipIf(isRoot)(
+			"refuses a data directory it cannot write, with the chown command",
+			() => {
+				mkdirSync(dataDir, { mode: 0o500 });
+				try {
+					expect(issuesOf(baseEnv())).toEqual([
+						{
+							variable: "OPENBUDGET_DATA_DIR",
+							message: expect.stringContaining("chown -R 1000:1000 /data"),
+						},
+					]);
+				} finally {
+					chmodSync(dataDir, 0o700);
+				}
+			},
+		);
+
+		it("refuses to start empty while the old layout still holds a database", () => {
+			const legacyDataDir = join(root, "legacy");
+			mkdirSync(legacyDataDir);
+			writeFileSync(join(legacyDataDir, "sqlite.db"), "");
+
+			expect(issuesOf(baseEnv(), { legacyDataDir })).toEqual([
+				{
+					variable: "OPENBUDGET_DATA_DIR",
+					message: expect.stringContaining("Mount the same volume at /data"),
+				},
+			]);
+
+			mkdirSync(dataDir, { recursive: true });
+			writeFileSync(join(dataDir, "sqlite.db"), "");
+			expect(load(baseEnv(), { legacyDataDir }).dataDir).toBe(dataDir);
+		});
+	});
+});

@@ -4,8 +4,7 @@ import { ServiceError } from "@/lib/services/payee-service";
 import { providerTransaction } from "./fake-provider";
 import { linkedConnection } from "./linked-connection";
 
-const SECRET = "cron-secret-0123456789abcdef";
-const env = { BANK_SYNC_CRON_SECRET: SECRET, SYNC_SCHEDULER_ENABLED: "false" };
+const SECRET = "cron-secret-0123456789abcdef-0123456789";
 const now = new Date("2025-12-02T06:00:00Z");
 
 async function rejection(action: () => Promise<unknown>) {
@@ -37,7 +36,7 @@ describe("Bank Sync cron trigger", () => {
 	it("syncs due connections for an authenticated caller while the in-process scheduler is off", async () => {
 		const { runs } = await runCronSync(setup.db, {
 			authorization: `Bearer ${SECRET}`,
-			env,
+			cronSecret: SECRET,
 			clock: () => now,
 			deps: setup.deps,
 		});
@@ -55,16 +54,16 @@ describe("Bank Sync cron trigger", () => {
 	});
 
 	it.each([
-		["no credentials", null, env],
-		["a wrong secret", "Bearer not-the-secret", env],
-		["no configured secret", `Bearer ${SECRET}`, {}],
+		["no credentials", null, SECRET],
+		["a wrong secret", "Bearer not-the-secret", SECRET],
+		["no configured secret", `Bearer ${SECRET}`, null],
 	])(
 		"rejects a caller with %s and syncs nothing",
-		async (_case, authorization, callerEnv) => {
+		async (_case, authorization, cronSecret) => {
 			const error = await rejection(() =>
 				runCronSync(setup.db, {
 					authorization,
-					env: callerEnv,
+					cronSecret,
 					clock: () => now,
 					deps: setup.deps,
 				}),

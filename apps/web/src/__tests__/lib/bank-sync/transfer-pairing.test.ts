@@ -110,7 +110,7 @@ describe("Transfer auto-pairing", () => {
 		db.insert(schema.user)
 			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
 			.run();
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		const vault = createVault({ key: KEY });
 		household = await linkedBudget(db, vault, "budget", [
 			{ externalAccountId: "CHK", name: "Checking", type: "checking" },
 			{ externalAccountId: "VISA", name: "Visa", type: "credit_card" },
@@ -279,7 +279,7 @@ describe("Transfer auto-pairing", () => {
 	});
 
 	it("never pairs across Budgets or rows of the same sign", async () => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		const vault = createVault({ key: KEY });
 		const other = await linkedBudget(db, vault, "other-budget", [
 			{ externalAccountId: "OTHER-VISA", name: "Visa", type: "credit_card" },
 		]);
@@ -318,7 +318,7 @@ describe("Transfer auto-pairing", () => {
 	});
 
 	it("pairs with a row an earlier sync of another Bank Connection imported", async () => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		const vault = createVault({ key: KEY });
 		db.insert(schema.bankConnection)
 			.values({
 				id: "card-connection",
@@ -395,7 +395,7 @@ describe("Transfer auto-pairing", () => {
 	});
 
 	it("pairs a Budget Account with a Tracking Account only when the Budget side has a Category to keep", async () => {
-		const vault = createVault({ OPENBUDGET_ENCRYPTION_KEY: KEY });
+		const vault = createVault({ key: KEY });
 		const loans = await linkedBudget(db, vault, "loans", [
 			{ externalAccountId: "L-CHK", name: "Checking", type: "checking" },
 			{ externalAccountId: "L-CAR", name: "Car loan", type: "other_liability" },
