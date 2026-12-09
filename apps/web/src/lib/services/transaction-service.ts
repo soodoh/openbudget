@@ -876,6 +876,8 @@ function toDtos(
 			// Server-only: what Unlink restores, and its no-re-pair marker.
 			transferPairSnapshot: _pairSnapshot,
 			transferPairUnlinked: _pairUnlinked,
+			// Delta Sync metadata (ADR-0008), not part of the Register's row.
+			updatedRevision: _revision,
 			...row
 		}) => ({
 			...row,
