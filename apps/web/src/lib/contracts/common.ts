@@ -979,3 +979,61 @@ export const TRANSACTION_MATCH_STATES = [
 	"transfer_auto_paired",
 ] as const;
 export type TransactionMatchState = (typeof TRANSACTION_MATCH_STATES)[number];
+
+/** What a **Personal Access Token** may do, before its owner's live **Budget Role** caps it. */
+export const PERSONAL_ACCESS_TOKEN_CAPABILITIES = [
+	"read",
+	"read_write",
+] as const;
+export type PersonalAccessTokenCapability =
+	(typeof PERSONAL_ACCESS_TOKEN_CAPABILITIES)[number];
+export const PERSONAL_ACCESS_TOKEN_CAPABILITY_LABELS: Record<
+	PersonalAccessTokenCapability,
+	string
+> = {
+	read: "Read only",
+	read_write: "Read & Write",
+};
+
+/** Which **Budgets** a **Personal Access Token** reaches. */
+export const PERSONAL_ACCESS_TOKEN_SCOPE_MODES = [
+	"all_budgets",
+	"selected_budgets",
+] as const;
+export type PersonalAccessTokenScopeMode =
+	(typeof PERSONAL_ACCESS_TOKEN_SCOPE_MODES)[number];
+export const PERSONAL_ACCESS_TOKEN_SCOPE_MODE_LABELS: Record<
+	PersonalAccessTokenScopeMode,
+	string
+> = {
+	all_budgets: "All my budgets",
+	selected_budgets: "Selected budgets",
+};
+
+/** Lifetimes offered when creating a **Personal Access Token**, in days (`null`: never expires). */
+export const PERSONAL_ACCESS_TOKEN_EXPIRIES = [
+	"30d",
+	"90d",
+	"1y",
+	"never",
+] as const;
+export type PersonalAccessTokenExpiry =
+	(typeof PERSONAL_ACCESS_TOKEN_EXPIRIES)[number];
+export const PERSONAL_ACCESS_TOKEN_EXPIRY_DAYS: Record<
+	PersonalAccessTokenExpiry,
+	number | null
+> = {
+	"30d": 30,
+	"90d": 90,
+	"1y": 365,
+	never: null,
+};
+export const PERSONAL_ACCESS_TOKEN_EXPIRY_LABELS: Record<
+	PersonalAccessTokenExpiry,
+	string
+> = {
+	"30d": "30 days",
+	"90d": "90 days",
+	"1y": "1 year",
+	never: "Never",
+};

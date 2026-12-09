@@ -11,6 +11,8 @@ const transactionRules = (budgetId: string) =>
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
+	/** The signed-in user's Personal Access Tokens (Account Settings). */
+	personalAccessTokens: () => ["personal-access-tokens"] as const,
 	/** Read-before-confirm data for one Fresh Start review step. */
 	freshStartReview: (
 		budgetId: string,

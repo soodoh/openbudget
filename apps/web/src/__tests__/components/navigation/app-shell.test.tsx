@@ -144,6 +144,10 @@ async function renderShell(width = 1280, withRegister = false) {
 	const router = createRouter({
 		routeTree: root.addChildren([
 			createRoute({ getParentRoute: () => root, path: "/" }),
+			createRoute({
+				getParentRoute: () => root,
+				path: "account/personal-access-tokens",
+			}),
 			budget.addChildren([
 				createRoute({ getParentRoute: () => budget, path: "/" }),
 				createRoute({ getParentRoute: () => budget, path: "reflect" }),
@@ -248,6 +252,24 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	await page.getByRole("menuitem", { name: "All Budgets" }).click();
 	await expect.element(breadcrumb).toMatchTextContent(/OpenBudget\s*Budgets/);
 	expect(router.state.location.pathname).toBe("/");
+});
+
+it("opens Account Settings from the user menu and names it in the breadcrumb", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell();
+	await page.getByRole("button", { name: /Test User/ }).click();
+	await page.getByRole("menuitem", { name: "Account Settings" }).click();
+
+	await expect
+		.poll(() => router.state.location.pathname)
+		.toBe("/account/personal-access-tokens");
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/OpenBudget\s*Account Settings/);
 });
 
 it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {

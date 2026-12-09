@@ -69,9 +69,13 @@ export function AppShell({
 		initialDifferentiateWithoutColor,
 	);
 	const { budgetId, accountId } = useParams({ strict: false });
-	const section = useRouterState({
-		select: ({ location }) => location.pathname.split("/")[3] ?? "",
+	const pathname = useRouterState({
+		select: ({ location }) => location.pathname,
 	});
+	const section = pathname.split("/")[3] ?? "";
+	const outsideBudgetPage = pathname.startsWith("/account/")
+		? "Account Settings"
+		: "Budgets";
 	const { data: budgets = [] } = useBudgets();
 	const budget = budgets.find((item) => item.id === budgetId);
 	const { data, isPending, isError } = useAccounts(budget?.id ?? "");
@@ -136,7 +140,7 @@ export function AppShell({
 								aria-current="page"
 								className="min-w-0 truncate max-w-[45vw] font-medium"
 							>
-								{budgetId ? currentPage : "Budgets"}
+								{budgetId ? currentPage : outsideBudgetPage}
 							</span>
 						</nav>
 						{budget && <Badge variant="outline">{budget.currency}</Badge>}

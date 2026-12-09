@@ -200,9 +200,12 @@ export function AppSidebar({
 								sideOffset={4}
 								className="w-[--anchor-width] min-w-56"
 							>
-								<DropdownMenuItem disabled>
+								<DropdownMenuItem
+									render={<Link to="/account/personal-access-tokens" />}
+									onClick={() => setOpenMobile(false)}
+								>
 									<Settings />
-									Settings
+									Account Settings
 								</DropdownMenuItem>
 								<DropdownMenuSeparator />
 								<DropdownMenuItem onClick={handleSignOut}>

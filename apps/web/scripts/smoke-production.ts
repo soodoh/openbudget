@@ -10,6 +10,7 @@ import type {
 	TransactionDto,
 	TransactionListResponse,
 } from "../src/lib/contracts/ledger";
+import type { CreatedPersonalAccessToken } from "../src/lib/contracts/personal-access-tokens";
 import type {
 	AutoAssignPreview,
 	BudgetMemberDto,
@@ -124,6 +125,68 @@ function categoryStructure(grid: GridData) {
 		name,
 		categories: categories.map((category) => category.name),
 	}));
+}
+
+/** Sends a request with only a bearer token: no session cookie. */
+async function bearerStatus(path: string, secret: string, method = "GET") {
+	const response = await fetch(`${baseURL}${path}`, {
+		method,
+		headers: {
+			Authorization: `Bearer ${secret}`,
+			"Content-Type": "application/json",
+			Origin: baseURL,
+		},
+		body:
+			method === "POST"
+				? JSON.stringify({
+						name: "Minted by a token",
+						capability: "read_write",
+						scopeMode: "all_budgets",
+						expiry: "never",
+					})
+				: undefined,
+	});
+	return { status: response.status, body: await response.text() };
+}
+
+/** Personal Access Tokens: managed by session only, accepted only by /api/v1. */
+async function checkPersonalAccessTokens(owner: SmokeClient, email: string) {
+	const tokensPath = "/api/settings/personal-access-tokens";
+	const { secret, token } = await owner<CreatedPersonalAccessToken>(
+		tokensPath,
+		"POST",
+		{
+			name: "Smoke token",
+			capability: "read_write",
+			scopeMode: "all_budgets",
+			expiry: "30d",
+		},
+		201,
+	);
+	assert.match(secret, /^ob_pat_/);
+	assert.ok(!(await owner.text(tokensPath)).includes(secret));
+
+	const me = await bearerStatus("/api/v1/user", secret);
+	assert.equal(me.status, 200, "GET /api/v1/user with a bearer token");
+	assert.equal(JSON.parse(me.body).data.email, email);
+	// /api/v1 never accepts the session cookie in place of a token.
+	await owner("/api/v1/user", "GET", undefined, 401);
+
+	for (const [path, method] of [
+		[tokensPath, "GET"],
+		[tokensPath, "POST"],
+		[`${tokensPath}/${token.id}`, "DELETE"],
+	] as const) {
+		assert.equal(
+			(await bearerStatus(path, secret, method)).status,
+			401,
+			`${method} ${path} refuses bearer auth`,
+		);
+	}
+
+	await owner(`${tokensPath}/${token.id}`, "DELETE");
+	assert.equal((await bearerStatus("/api/v1/user", secret)).status, 401);
+	assert.deepEqual(await owner(tokensPath), []);
 }
 
 async function checkStandardBudget(
@@ -918,8 +981,9 @@ try {
 	);
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
+	await checkPersonalAccessTokens(owner, email);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, and Fresh Start.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
 	);
 } finally {
 	server.kill();

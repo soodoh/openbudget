@@ -2,6 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { budgetMember } from "../db/schema";
 import { auth } from "./auth";
+import {
+	type AuthenticatedPersonalAccessToken,
+	PersonalAccessTokenService,
+} from "./services/personal-access-token-service";
 
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 
@@ -32,6 +36,53 @@ export async function requireSession(request: Request): Promise<Session> {
 		throw Response.json({ error: "Unauthorized" }, { status: 401 });
 	}
 	return session;
+}
+
+/** The bearer credential a request carries, if it uses the Bearer scheme. */
+function bearerCredential(request: Request): string | undefined {
+	const match = /^Bearer\s+(\S+)\s*$/i.exec(
+		request.headers.get("authorization") ?? "",
+	);
+	return match?.[1];
+}
+
+/**
+ * For routes that must stay session-only, such as managing **Personal Access
+ * Tokens** (ADR-0008): refuses any request that presents a bearer token, even
+ * alongside a valid session cookie.
+ */
+export async function requireInteractiveSession(
+	request: Request,
+): Promise<Session> {
+	if (/^Bearer\b/i.test(request.headers.get("authorization") ?? "")) {
+		throw Response.json(
+			{ error: "Personal Access Tokens cannot be used here; sign in instead" },
+			{ status: 401 },
+		);
+	}
+	return requireSession(request);
+}
+
+/**
+ * Authenticates an `/api/v1` request by its `Authorization: Bearer ob_pat_…`
+ * token. Session cookies are ignored. Throws `401` for a missing, malformed,
+ * unknown, expired or revoked token, and records the token's use otherwise.
+ */
+export function requirePersonalAccessToken(
+	request: Request,
+): AuthenticatedPersonalAccessToken {
+	const secret = bearerCredential(request);
+	const token =
+		secret === undefined
+			? null
+			: new PersonalAccessTokenService(db).authenticate(secret);
+	if (!token) {
+		throw Response.json(
+			{ error: "Unauthorized" },
+			{ status: 401, headers: { "WWW-Authenticate": "Bearer" } },
+		);
+	}
+	return token;
 }
 
 export async function requireBudgetAccess(
