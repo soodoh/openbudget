@@ -53,6 +53,22 @@ export function forecastPlanTargetKey(target: ForecastPlanTarget): string {
 	}
 }
 
+/** Whether two plan targets are the same row; a Move Rollover needs two different ones. */
+export function isSameForecastPlanTarget(
+	a: ForecastPlanTarget,
+	b: ForecastPlanTarget,
+): boolean {
+	return forecastPlanTargetKey(a) === forecastPlanTargetKey(b);
+}
+
+/**
+ * Whether a Category Group of `kind` can be a plan target (Planned, Rollover,
+ * Move and Reset Rollover, Group-Level Budgeting): only expense groups.
+ */
+export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
+	return kind === "expense";
+}
+
 const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
 
 export const forecastMonthParams = z.object({ month: forecastMonth });

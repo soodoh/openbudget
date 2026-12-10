@@ -11,6 +11,8 @@ import {
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
+	FORECAST_PLAN_ENTRY_KINDS,
+	FORECAST_PLAN_TARGET_KINDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	TAG_COLORS,
@@ -71,6 +73,9 @@ const SECTION_TABLES: Record<
 	scheduledTransactionSplits: schema.scheduledTransactionSplit,
 	scheduledTransactionSplitTags: schema.scheduledTransactionSplitTag,
 	monthlyBudgets: schema.monthlyBudget,
+	forecastPlanEntries: schema.forecastPlanEntry,
+	forecastRolloverMoves: schema.forecastRolloverMove,
+	forecastRolloverResets: schema.forecastRolloverReset,
 	syncedTransactionTombstones: schema.syncedTransactionTombstone,
 };
 
@@ -182,6 +187,43 @@ function exportFullBackup(): BudgetBackup {
 			accountId,
 			provider: "simplefin",
 			externalTransactionId: "tombstoned",
+		})
+		.run();
+	const categoryTarget = {
+		targetKind: "category" as const,
+		targetKey: `category:${categoryId}`,
+		categoryId,
+	};
+	db.insert(schema.forecastPlanEntry)
+		.values({
+			id: generateId(),
+			budgetId,
+			...categoryTarget,
+			entryKind: "from",
+			month: "2026-03",
+			amount: 600,
+		})
+		.run();
+	db.insert(schema.forecastRolloverMove)
+		.values({
+			id: generateId(),
+			budgetId,
+			fromTargetKind: "flex_budget",
+			fromTargetKey: "flex_budget",
+			toTargetKind: "category",
+			toTargetKey: categoryTarget.targetKey,
+			toCategoryId: categoryId,
+			month: "2026-03",
+			amount: 100,
+		})
+		.run();
+	db.insert(schema.forecastRolloverReset)
+		.values({
+			id: generateId(),
+			budgetId,
+			...categoryTarget,
+			month: "2026-04",
+			balance: 0,
 		})
 		.run();
 
@@ -344,6 +386,8 @@ describe("backup format contract", () => {
 			ENTRY_KINDS,
 			FLEX_BUCKETS,
 			FORECAST_LAYOUTS,
+			FORECAST_PLAN_ENTRY_KINDS,
+			FORECAST_PLAN_TARGET_KINDS,
 			PAYEE_AUTO_CATEGORY_MODES,
 			REVIEW_STATUSES,
 			TAG_COLORS,

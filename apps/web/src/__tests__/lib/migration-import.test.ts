@@ -2,6 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
 	MigrationImportError,
@@ -12,7 +13,7 @@ import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { ExportService } from "@/lib/services/export-service";
 import { TransactionService } from "@/lib/services/transaction-service";
-import { createTestDb } from "../test-utils";
+import { createTestDb, rowCounts } from "../test-utils";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -34,23 +35,6 @@ function insertUser(db: Db, name: string): string {
 		})
 		.run();
 	return id;
-}
-
-/** Every user table's row count, keyed by table name. */
-function rowCounts(db: Db): Record<string, number> {
-	const tables = db.$client
-		.query(
-			"select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '__drizzle%'",
-		)
-		.all() as Array<{ name: string }>;
-	return Object.fromEntries(
-		tables.map(({ name }) => {
-			const [{ count }] = db.$client
-				.query(`select count(*) as count from "${name}"`)
-				.all() as Array<{ count: number }>;
-			return [name, count];
-		}),
-	);
 }
 
 function balances(
@@ -519,6 +503,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(true);
 		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([]);
 		expect(preview.budget).toMatchObject({
 			name: "Household",
 			mode: "zero_based",
@@ -806,6 +791,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		const contents = backupOf(budgetId);
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([]);
 		expect(preview.canCommit).toBe(true);
 		expect(preview.modeSummary).toBe(
 			"Forecast Mode (Category Layout), as in the imported file. To switch modes later, use Fresh Start.",
@@ -903,10 +889,12 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			expect(rowCounts(db)).toEqual(before);
 		}
 
-		it("with a formatVersion above 2", () => {
+		it("with a formatVersion above the current one", () => {
 			const source = seedWorkedExample(db, ownerId);
 			const backup = JSON.parse(backupOf(source.budget.id));
-			blocked(JSON.stringify({ ...backup, formatVersion: 3 }));
+			blocked(
+				JSON.stringify({ ...backup, formatVersion: BACKUP_FORMAT_VERSION + 1 }),
+			);
 		});
 
 		it("with a section this build doesn't recognize", () => {
@@ -918,13 +906,16 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 
 	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
 		function refused(
-			mutate: (group: { kind: string }, budget: { mode: string }) => void,
+			mutate: (
+				group: { kind: string },
+				backup: { budget: { mode: string }; monthlyBudgets: unknown[] },
+			) => void,
 			reason: string,
 		) {
 			const source = seedWorkedExample(db, ownerId);
 			const backup = JSON.parse(backupOf(source.budget.id));
 			const group = backup.groups[0];
-			mutate(group, backup.budget);
+			mutate(group, backup);
 			const contents = JSON.stringify(backup);
 			const message = `Category Group "${group.name}": ${reason}`;
 
@@ -946,8 +937,10 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 
 		it("a Credit Card Payment group in a Forecast backup", () => {
-			refused((group, budget) => {
-				budget.mode = "forecast";
+			refused((group, backup) => {
+				backup.budget.mode = "forecast";
+				// Assigned is Zero-Based only; drop it so only the group kind is refused.
+				backup.monthlyBudgets = [];
 				group.kind = "cc_payment";
 			}, "Credit Card Payment category groups are not allowed in Forecast Mode");
 		});

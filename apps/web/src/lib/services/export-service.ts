@@ -6,6 +6,9 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	forecastPlanEntry,
+	forecastRolloverMove,
+	forecastRolloverReset,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -109,6 +112,12 @@ export interface BudgetBackup {
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
 	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
+	/** Forecast Mode **Planned** entries (Categories, groups, Flex Budget). */
+	forecastPlanEntries: Array<
+		WithoutSyncState<typeof forecastPlanEntry.$inferSelect>
+	>;
+	forecastRolloverMoves: Array<typeof forecastRolloverMove.$inferSelect>;
+	forecastRolloverResets: Array<typeof forecastRolloverReset.$inferSelect>;
 	syncedTransactionTombstones: Array<
 		typeof syncedTransactionTombstone.$inferSelect
 	>;
@@ -666,6 +675,36 @@ export class ExportService {
 			);
 		}
 
+		const forecastPlanEntries = this.db
+			.select()
+			.from(forecastPlanEntry)
+			.where(eq(forecastPlanEntry.budgetId, budgetId))
+			.orderBy(
+				asc(forecastPlanEntry.targetKey),
+				asc(forecastPlanEntry.month),
+				asc(forecastPlanEntry.entryKind),
+			)
+			.all();
+		const forecastRolloverMoves = this.db
+			.select()
+			.from(forecastRolloverMove)
+			.where(eq(forecastRolloverMove.budgetId, budgetId))
+			.orderBy(
+				asc(forecastRolloverMove.month),
+				asc(forecastRolloverMove.createdAt),
+				asc(forecastRolloverMove.id),
+			)
+			.all();
+		const forecastRolloverResets = this.db
+			.select()
+			.from(forecastRolloverReset)
+			.where(eq(forecastRolloverReset.budgetId, budgetId))
+			.orderBy(
+				asc(forecastRolloverReset.targetKey),
+				asc(forecastRolloverReset.month),
+			)
+			.all();
+
 		return {
 			formatVersion: BACKUP_FORMAT_VERSION,
 			exportedAt: new Date().toISOString(),
@@ -686,6 +725,9 @@ export class ExportService {
 			scheduledTransactionSplits,
 			scheduledTransactionSplitTags,
 			monthlyBudgets: monthlyBudgets.map(withoutSyncState),
+			forecastPlanEntries: forecastPlanEntries.map(withoutSyncState),
+			forecastRolloverMoves,
+			forecastRolloverResets,
 			syncedTransactionTombstones,
 		};
 	}

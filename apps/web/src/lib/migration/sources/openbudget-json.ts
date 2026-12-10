@@ -8,6 +8,8 @@ import {
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
+	FORECAST_PLAN_ENTRY_KINDS,
+	FORECAST_PLAN_TARGET_KINDS,
 	isValidMonth,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -21,12 +23,20 @@ import {
 } from "@/lib/contracts/migration";
 import type {
 	NormalizedBudgetImport,
+	NormalizedPlanTarget,
 	NormalizedRollover,
 } from "../normalized-import";
 import type {
 	MigrationParseResult,
 	MigrationSourceAdapter,
 } from "../source-adapter";
+
+/** Sections formatVersion 3 added: Forecast Mode planning state. */
+const FORECAST_PLANNING_SECTIONS = [
+	"forecastPlanEntries",
+	"forecastRolloverMoves",
+	"forecastRolloverResets",
+] as const;
 
 /**
  * Sections this build understands. A section missing here means the file came
@@ -48,8 +58,18 @@ const RESTORED_SECTIONS = [
 	"splits",
 	"transactionSplitTags",
 	"monthlyBudgets",
+	...FORECAST_PLANNING_SECTIONS,
 	"syncedTransactionTombstones",
 ] as const;
+
+const FORECAST_PLANNING_SECTION_LABELS: Record<
+	(typeof FORECAST_PLANNING_SECTIONS)[number],
+	string
+> = {
+	forecastPlanEntries: "Planned amounts",
+	forecastRolloverMoves: "Move Rollovers",
+	forecastRolloverResets: "Reset Rollovers",
+};
 
 const DEFERRED_SECTIONS = {
 	targets: (n: number) =>
@@ -108,6 +128,16 @@ const rollover = {
 	rolloverStartBalance: z.number().int().default(0),
 	rolloverDisabledFromMonth: optionalMonth.default(null),
 	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default([]),
+};
+
+/**
+ * A plan target's columns (`planTargetColumns`). `targetKey` embeds the
+ * source's ids, so the target is rebuilt from the kind and the owning id.
+ */
+const planTarget = {
+	targetKind: z.enum(FORECAST_PLAN_TARGET_KINDS),
+	categoryId: id.nullable().default(null),
+	categoryGroupId: id.nullable().default(null),
 };
 
 const backupSchema = z.object({
@@ -223,6 +253,29 @@ const backupSchema = z.object({
 	monthlyBudgets: z.array(
 		z.object({ categoryId: id, month: z.string(), assigned: minor }),
 	),
+	forecastPlanEntries: z.array(
+		z.object({
+			...planTarget,
+			entryKind: z.enum(FORECAST_PLAN_ENTRY_KINDS),
+			month: z.string(),
+			amount: minor,
+		}),
+	),
+	forecastRolloverMoves: z.array(
+		z.object({
+			fromTargetKind: planTarget.targetKind,
+			fromCategoryId: planTarget.categoryId,
+			fromCategoryGroupId: planTarget.categoryGroupId,
+			toTargetKind: planTarget.targetKind,
+			toCategoryId: planTarget.categoryId,
+			toCategoryGroupId: planTarget.categoryGroupId,
+			month: z.string(),
+			amount: minor,
+		}),
+	),
+	forecastRolloverResets: z.array(
+		z.object({ ...planTarget, month: z.string(), balance: minor }),
+	),
 	syncedTransactionTombstones: z
 		.array(
 			z.object({
@@ -247,6 +300,25 @@ function pickRollover(row: NormalizedRollover): NormalizedRollover {
 		rolloverDisabledFromMonth: row.rolloverDisabledFromMonth,
 		rolloverEarlierPeriods: row.rolloverEarlierPeriods,
 	};
+}
+
+/**
+ * The target a row's plan-target columns name. A Category or group target
+ * without its id keeps an empty ref, which validation reports as missing.
+ */
+function toPlanTarget(row: {
+	targetKind: (typeof FORECAST_PLAN_TARGET_KINDS)[number];
+	categoryId: string | null;
+	categoryGroupId: string | null;
+}): NormalizedPlanTarget {
+	switch (row.targetKind) {
+		case "category":
+			return { kind: "category", categoryRef: row.categoryId ?? "" };
+		case "category_group":
+			return { kind: "category_group", groupRef: row.categoryGroupId ?? "" };
+		case "flex_budget":
+			return { kind: "flex_budget" };
+	}
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -371,6 +443,31 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			month: m.month,
 			assigned: m.assigned,
 		})),
+		plannedEntries: backup.forecastPlanEntries.map((p) => ({
+			target: toPlanTarget(p),
+			entryKind: p.entryKind,
+			month: p.month,
+			amount: p.amount,
+		})),
+		rolloverMoves: backup.forecastRolloverMoves.map((m) => ({
+			from: toPlanTarget({
+				targetKind: m.fromTargetKind,
+				categoryId: m.fromCategoryId,
+				categoryGroupId: m.fromCategoryGroupId,
+			}),
+			to: toPlanTarget({
+				targetKind: m.toTargetKind,
+				categoryId: m.toCategoryId,
+				categoryGroupId: m.toCategoryGroupId,
+			}),
+			month: m.month,
+			amount: m.amount,
+		})),
+		rolloverResets: backup.forecastRolloverResets.map((r) => ({
+			target: toPlanTarget(r),
+			month: r.month,
+			balance: r.balance,
+		})),
 		syncedTransactionTombstones: backup.syncedTransactionTombstones.map(
 			(t) => ({
 				accountRef: t.accountId,
@@ -379,6 +476,39 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			}),
 		),
 	};
+}
+
+/** The oldest backup this build restores (OpenBudget 0.7). */
+const OLDEST_FORMAT_VERSION = 2;
+
+/**
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.13) as version 3. Version
+ * 2 had no Forecast planning sections, so they restore empty; the caller
+ * rejects a version 2 file that has them. The next bump chains this through
+ * an `upgradeFromVersion3` rather than editing the version it writes.
+ */
+function upgradeFromVersion2(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		...Object.fromEntries(
+			FORECAST_PLANNING_SECTIONS.map((section) => [section, []]),
+		),
+		formatVersion: 3,
+	};
+}
+
+/** A Forecast budget restored without its planning shows other Remaining. */
+function planningNotRestoredWarnings(backup: Backup): MigrationWarning[] {
+	if (backup.budget.mode !== "forecast") return [];
+	return [
+		{
+			code: "forecast_planning_not_restored",
+			message:
+				"This backup was made before OpenBudget saved Forecast planning, so Planned amounts, Move Rollovers and Reset Rollovers aren't restored. Set Planned again in the new Budget.",
+		},
+	];
 }
 
 function deferredWarnings(raw: Record<string, unknown>): MigrationWarning[] {
@@ -423,7 +553,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		return { ok: false, errors: ["This backup's formatVersion is invalid."] };
 	if (formatVersion > BACKUP_FORMAT_VERSION)
 		return { ok: false, errors: [NEWER_BACKUP_MESSAGE] };
-	if (formatVersion < BACKUP_FORMAT_VERSION)
+	if (formatVersion < OLDEST_FORMAT_VERSION)
 		return {
 			ok: false,
 			errors: [`Backup formatVersion ${formatVersion} isn't supported.`],
@@ -431,18 +561,32 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (Object.keys(record).some((key) => !KNOWN_SECTIONS.has(key)))
 		return { ok: false, errors: [NEWER_BACKUP_MESSAGE] };
 
-	const parsed = backupSchema.safeParse(record);
+	const fromVersion2 = formatVersion === 2;
+	const unexpected = FORECAST_PLANNING_SECTIONS.filter((s) => s in record);
+	if (fromVersion2 && unexpected.length > 0)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion 2 backups can't have ${new Intl.ListFormat("en", { type: "conjunction" }).format(unexpected.map((s) => FORECAST_PLANNING_SECTION_LABELS[s]))}.`,
+			],
+		};
+	const parsed = backupSchema.safeParse(
+		fromVersion2 ? upgradeFromVersion2(record) : record,
+	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
 	return {
 		ok: true,
 		data: normalize(parsed.data),
-		warnings: deferredWarnings(record),
+		warnings: [
+			...(fromVersion2 ? planningNotRestoredWarnings(parsed.data) : []),
+			...deferredWarnings(record),
+		],
 	};
 }
 
 /**
- * Restores an OpenBudget **Budget Backup** (`formatVersion: 2`, written by
+ * Restores an OpenBudget **Budget Backup** (`formatVersion` 2 or 3, written by
  * `ExportService.exportBackup`). The restored Budget keeps the backup's own
  * **Budget Mode** (ADR-0001): switching goes through Fresh Start.
  */

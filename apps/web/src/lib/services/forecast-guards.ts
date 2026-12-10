@@ -5,9 +5,10 @@ import type {
 	CategoryGroupKind,
 	ForecastLayout,
 } from "@/lib/contracts/common";
-import type {
-	ForecastPlanTarget,
-	PlanningGroupKind,
+import {
+	type ForecastPlanTarget,
+	isForecastExpenseGroup,
+	type PlanningGroupKind,
 } from "@/lib/contracts/forecast";
 import { requireForecastMode } from "./budget-mode-guard";
 import {
@@ -68,7 +69,8 @@ export function requireForecastExpenseGroup(
 		)
 		.get();
 	if (!group) throw new ServiceError(404, "Category Group not found");
-	if (group.kind !== "expense") throw new ServiceError(422, notExpenseMessage);
+	if (!isForecastExpenseGroup(group.kind))
+		throw new ServiceError(422, notExpenseMessage);
 }
 
 /**

@@ -9,6 +9,7 @@ import type {
 	EntryKind,
 	FlexBucket,
 	ForecastLayout,
+	ForecastPlanEntryKind,
 	Minor,
 	Month,
 	PayeeAutoCategoryMode,
@@ -16,7 +17,10 @@ import type {
 	TagColor,
 	TransactionMatchState,
 } from "@/lib/contracts/common";
-import type { RolloverPeriod } from "@/lib/contracts/forecast";
+import type {
+	ForecastPlanTarget,
+	RolloverPeriod,
+} from "@/lib/contracts/forecast";
 
 /**
  * The source-independent **Migration Import** IR. Every source adapter
@@ -44,6 +48,12 @@ export interface NormalizedBudgetImport {
 	transactions: NormalizedTransaction[];
 	/** Monthly **Assigned** (Zero-Based Mode), one per Category and month. */
 	assignments: NormalizedAssignment[];
+	/** Forecast Mode **Planned** entries: sparse, as the planning store keeps them. */
+	plannedEntries: NormalizedPlannedEntry[];
+	/** Forecast Mode **Move Rollover** history. */
+	rolloverMoves: NormalizedRolloverMove[];
+	/** Forecast Mode **Reset Rollover** history. */
+	rolloverResets: NormalizedRolloverReset[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 }
@@ -178,6 +188,62 @@ export interface NormalizedAssignment {
 	categoryRef: string;
 	month: Month;
 	assigned: Minor;
+}
+
+/**
+ * A Forecast Mode plan target (`ForecastPlanTarget`) by ref: a Category, a
+ * `By Group` Category Group, or the Budget's Flex Budget.
+ */
+export type NormalizedPlanTarget =
+	| { kind: "category"; categoryRef: string }
+	| { kind: "category_group"; groupRef: string }
+	| { kind: "flex_budget" };
+
+/**
+ * `target` as a `ForecastPlanTarget`, its Category or group ref mapped
+ * through `resolve` (to a new id on commit, or checked by validation).
+ */
+export function resolvePlanTarget(
+	target: NormalizedPlanTarget,
+	resolve: { category(ref: string): string; group(ref: string): string },
+): ForecastPlanTarget {
+	switch (target.kind) {
+		case "category":
+			return {
+				kind: "category",
+				categoryId: resolve.category(target.categoryRef),
+			};
+		case "category_group":
+			return {
+				kind: "category_group",
+				groupId: resolve.group(target.groupRef),
+			};
+		case "flex_budget":
+			return { kind: "flex_budget" };
+	}
+}
+
+export interface NormalizedPlannedEntry {
+	target: NormalizedPlanTarget;
+	/** `month` overrides one month; `from` applies until the next `from`. */
+	entryKind: ForecastPlanEntryKind;
+	month: Month;
+	amount: Minor;
+}
+
+export interface NormalizedRolloverMove {
+	from: NormalizedPlanTarget;
+	to: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: taken from `from`'s Remaining, given to `to`'s. */
+	amount: Minor;
+}
+
+export interface NormalizedRolloverReset {
+	target: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: the target's prior Rollover from `month`. */
+	balance: Minor;
 }
 
 export interface NormalizedSyncedTransactionTombstone {

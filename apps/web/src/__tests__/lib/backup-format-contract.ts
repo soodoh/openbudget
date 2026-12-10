@@ -451,6 +451,68 @@ const FORMAT_2 = {
 	},
 } satisfies BackupFormatContract;
 
+const PLAN_TARGET_KINDS = ["category", "category_group", "flex_budget"];
+
+/**
+ * The contract of backup `formatVersion` 3: version 2 plus Forecast Mode
+ * planning state (Planned, Move Rollover, Reset Rollover). Frozen: never edit
+ * this constant.
+ */
+const FORMAT_3 = {
+	...FORMAT_2,
+	forecastPlanEntries: {
+		fields: [
+			"amount",
+			"budgetId",
+			"categoryGroupId",
+			"categoryId",
+			"createdAt",
+			"entryKind",
+			"id",
+			"month",
+			"targetKey",
+			"targetKind",
+			"updatedAt",
+		],
+		enums: { entryKind: ["from", "month"], targetKind: PLAN_TARGET_KINDS },
+	},
+	forecastRolloverMoves: {
+		fields: [
+			"amount",
+			"budgetId",
+			"createdAt",
+			"fromCategoryGroupId",
+			"fromCategoryId",
+			"fromTargetKey",
+			"fromTargetKind",
+			"id",
+			"month",
+			"toCategoryGroupId",
+			"toCategoryId",
+			"toTargetKey",
+			"toTargetKind",
+		],
+		enums: {
+			fromTargetKind: PLAN_TARGET_KINDS,
+			toTargetKind: PLAN_TARGET_KINDS,
+		},
+	},
+	forecastRolloverResets: {
+		fields: [
+			"balance",
+			"budgetId",
+			"categoryGroupId",
+			"categoryId",
+			"createdAt",
+			"id",
+			"month",
+			"targetKey",
+			"targetKind",
+		],
+		enums: { targetKind: PLAN_TARGET_KINDS },
+	},
+} satisfies BackupFormatContract;
+
 /**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
@@ -463,6 +525,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	Record<number, BackupFormatContract>
 > = {
 	2: FORMAT_2,
+	3: FORMAT_3,
 };
 
 /** `value` as JSON with every object's keys sorted, so key order never shows. */
@@ -493,6 +556,7 @@ export function fingerprintBackupContract(
  */
 export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	2: "53e14811f710f02d532898860428be4e6b00e82e38805054a3c036a83afb7c00",
+	3: "46379afad9ad779e410463911c025959a094281dace0ded8b5627f95a02bd822",
 };
 
 /**

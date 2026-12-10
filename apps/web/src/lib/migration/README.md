@@ -8,15 +8,15 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                          | Role                                                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
-| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
-| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold.                                                  |
-| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
-| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
-| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
+| File                          | Role                                                                                                                                                                                                                             |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                                                                                           |
+| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                                                                                        |
+| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                                                                                        |
+| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold. Also the Budget Mode gate (group kinds, Assigned vs Forecast planning) and the Forecast planning service rules. |
+| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                                                                                         |
+| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back.                                                                |
+| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                                                                                         |
 
 Routes: `POST /api/budgets/import/preview` (writes nothing) and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
@@ -61,8 +61,8 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion: 2` files written by
-`ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
+`sources/openbudget-json.ts` reads `formatVersion` 2 and 3 files written by
+`ExportService.exportBackup`. A `formatVersion` above 3, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped. Sections it knows but doesn't
 restore yet (Targets, Scheduled Transactions) produce a warning instead.
@@ -72,9 +72,19 @@ restore yet (Targets, Scheduled Transactions) produce a warning instead.
 it doesn't know reports a damaged backup, so **any change to a section's fields
 or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
-new field or value, and keep a branch for each older version. (Today the adapter
-reads only the current version and refuses older ones, so the first bump adds
-that second branch.)
+new field or value, and keep a branch for each older version.
+
+| `formatVersion` | Written by          | Adds                                                                                        |
+| --------------- | ------------------- | ------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13 | The versioned envelope and the core ledger                                                  |
+| 3               | OpenBudget 0.14+    | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+
+`upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
+planning sections. When that Budget is in Forecast Mode the preview warns, since
+its Remaining won't match. A version 2 file that already has one of those
+sections is reported as damaged, not silently emptied. A plan target's
+`targetKey` embeds source ids, so the adapter rebuilds each target from its kind
+and owning id, and the commit derives a new key from the new ids.
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum

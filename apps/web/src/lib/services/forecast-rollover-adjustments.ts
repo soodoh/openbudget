@@ -2,6 +2,7 @@ import type { BudgetRole, ForecastLayout, Month } from "@/lib/contracts/common";
 import {
 	type ForecastPlanTarget,
 	forecastPlanTargetKey,
+	isSameForecastPlanTarget,
 	type MoveRolloverInput,
 	type MoveRolloverResult,
 	type ResetRolloverInput,
@@ -45,7 +46,7 @@ export class ForecastRolloverAdjustmentService {
 				writeAs: actorRole,
 			});
 			const { from, to, month, amount } = input;
-			if (forecastPlanTargetKey(from) === forecastPlanTargetKey(to)) {
+			if (isSameForecastPlanTarget(from, to)) {
 				throw new ServiceError(
 					422,
 					"Move Rollover needs two different targets",

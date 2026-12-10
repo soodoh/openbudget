@@ -1,13 +1,24 @@
 import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
 	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
 	isValidTimezone,
 } from "@/lib/contracts/common";
+import {
+	forecastPlanTargetKey,
+	isForecastExpenseGroup,
+	isSameForecastPlanTarget,
+	moveRolloverInput,
+	setForecastPlannedInput,
+} from "@/lib/contracts/forecast";
 import { isSupportedCurrency } from "@/lib/currency";
-import type {
-	NormalizedBudgetImport,
-	NormalizedTransaction,
+import {
+	type NormalizedBudgetImport,
+	type NormalizedPlanTarget,
+	type NormalizedTransaction,
+	resolvePlanTarget,
 } from "./normalized-import";
 
 const MAX_REPORTED_ERRORS = 20;
@@ -145,21 +156,103 @@ export function validateNormalizedImport(
 		}
 	}
 
+	const requireMonth = (month: string, owner: string) => {
+		if (!isValidMonth(month)) fail(`${owner} has an invalid month ${month}.`);
+	};
+	/**
+	 * The Budget Mode gate the owning services apply: a section only one mode
+	 * uses must be empty in a backup of the other mode. Returns whether the
+	 * section's rows belong, so their own checks run only then.
+	 */
+	const modeAllows = (
+		rows: readonly unknown[],
+		mode: BudgetMode,
+		what: string,
+	) => {
+		if (data.budget.mode === mode) return true;
+		if (rows.length > 0)
+			fail(
+				`This ${BUDGET_MODE_LABELS[data.budget.mode]} Budget has ${what}, which only ${BUDGET_MODE_LABELS[mode]} uses.`,
+			);
+		return false;
+	};
+
 	const assigned = new Set<string>();
-	for (const a of data.assignments) {
-		requireRef(
-			categories,
-			a.categoryRef,
-			`Assigned for ${a.month}`,
-			"Category",
-		);
-		if (!isValidMonth(a.month))
-			fail(`Assigned has an invalid month ${a.month}.`);
-		const key = `${a.categoryRef}\u0000${a.month}`;
-		if (assigned.has(key))
-			fail(`A Category has two Assigned values for ${a.month}.`);
-		assigned.add(key);
-	}
+	if (modeAllows(data.assignments, "zero_based", "Assigned amounts"))
+		for (const a of data.assignments) {
+			requireRef(
+				categories,
+				a.categoryRef,
+				`Assigned for ${a.month}`,
+				"Category",
+			);
+			requireMonth(a.month, "Assigned");
+			const key = `${a.categoryRef}\u0000${a.month}`;
+			if (assigned.has(key))
+				fail(`A Category has two Assigned values for ${a.month}.`);
+			assigned.add(key);
+		}
+
+	/**
+	 * Reports a target whose Category or group is missing, or whose group
+	 * isn't an expense group; returns the target.
+	 */
+	const checkedTarget = (target: NormalizedPlanTarget, owner: string) =>
+		resolvePlanTarget(target, {
+			category: (ref) => {
+				requireRef(categories, ref, owner, "Category");
+				return ref;
+			},
+			group: (ref) => {
+				const group = groups.get(ref);
+				if (!group) requireRef(groups, ref, owner, "Category Group");
+				else if (!isForecastExpenseGroup(group.kind))
+					fail(
+						`${owner} refers to Category Group "${group.name}", which isn't an expense group.`,
+					);
+				return ref;
+			},
+		});
+	const checkedTargetKey = (target: NormalizedPlanTarget, owner: string) =>
+		forecastPlanTargetKey(checkedTarget(target, owner));
+
+	const planned = new Set<string>();
+	if (modeAllows(data.plannedEntries, "forecast", "Planned amounts"))
+		for (const entry of data.plannedEntries) {
+			const owner = `Planned for ${entry.month}`;
+			const key = `${checkedTargetKey(entry.target, owner)}\u0000${entry.entryKind}\u0000${entry.month}`;
+			requireMonth(entry.month, "Planned");
+			if (!setForecastPlannedInput.shape.amount.safeParse(entry.amount).success)
+				fail(`${owner} is negative (${entry.amount}).`);
+			if (planned.has(key))
+				fail(
+					`A Category, Category Group or the Flex Budget has Planned stored twice for ${entry.month}.`,
+				);
+			planned.add(key);
+		}
+	if (modeAllows(data.rolloverMoves, "forecast", "Move Rollovers"))
+		for (const move of data.rolloverMoves) {
+			const owner = `A Move Rollover in ${move.month}`;
+			const from = checkedTarget(move.from, owner);
+			const to = checkedTarget(move.to, owner);
+			requireMonth(move.month, "A Move Rollover");
+			if (!moveRolloverInput.shape.amount.safeParse(move.amount).success)
+				fail(`${owner} moves an amount of 0.`);
+			if (isSameForecastPlanTarget(from, to))
+				fail(`${owner} moves Rollover from a target to itself.`);
+		}
+	const resets = new Set<string>();
+	if (modeAllows(data.rolloverResets, "forecast", "Reset Rollovers"))
+		for (const reset of data.rolloverResets) {
+			const owner = `A Reset Rollover in ${reset.month}`;
+			const key = `${checkedTargetKey(reset.target, owner)}\u0000${reset.month}`;
+			requireMonth(reset.month, "A Reset Rollover");
+			if (resets.has(key))
+				fail(
+					`A Category, Category Group or the Flex Budget has two Reset Rollovers in ${reset.month}.`,
+				);
+			resets.add(key);
+		}
 
 	const tombstones = new Set<string>();
 	for (const t of data.syncedTransactionTombstones) {
