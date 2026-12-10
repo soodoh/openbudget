@@ -64,10 +64,21 @@ that second branch.)
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum
 values with the frozen contract for the current version in
-`__tests__/lib/backup-format-contract.ts`. When it fails, bump
-`BACKUP_FORMAT_VERSION`, update the adapter, and add the new version's entry to
-`BACKUP_FORMAT_CONTRACTS`. Never edit an existing version's entry: older files
-keep that shape.
+`__tests__/lib/backup-format-contract.ts`.
+
+The guard also covers the fields inside JSON columns (`rolloverEarlierPeriods`,
+`matchedPreviousSnapshot`, `transferPairSnapshot`). Their nested paths and enum
+values come from the adapter's exported Zod schemas, and a type check in the
+contract test ties each schema to the type the exporter writes. So a change to
+`TransactionMatchSnapshot`, `TransferPairSnapshot` or `RolloverPeriod` first
+shows up as a type error in the contract test; update the adapter schema to
+match, and the guard then fails until `BACKUP_FORMAT_VERSION` is bumped. A new
+JSON column on an exported table fails the test until it is covered or listed
+as an exception with a reason.
+
+When the guard fails, bump `BACKUP_FORMAT_VERSION`, update the adapter, and add
+the new version's entry to `BACKUP_FORMAT_CONTRACTS`. Never edit an existing
+version's entry: older files keep that shape.
 
 The backup stores no account balances, so for this source the preview's
 balance check compares the backup's own rows with what will be written.

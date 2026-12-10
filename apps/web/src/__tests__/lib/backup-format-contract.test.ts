@@ -1,6 +1,7 @@
 import { getTableColumns } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { z } from "zod";
 import * as schema from "@/db/schema";
 import {
 	ACCOUNT_TYPES,
@@ -19,6 +20,11 @@ import {
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
+	backupMatchSnapshotSchema,
+	backupRolloverPeriodSchema,
+	backupTransferPairSnapshotSchema,
+} from "@/lib/migration/sources/openbudget-json";
+import {
 	type BudgetBackup,
 	ExportService,
 } from "@/lib/services/export-service";
@@ -28,6 +34,12 @@ import {
 	type BackupFormatContract,
 	backupContractProblems,
 } from "./backup-format-contract";
+
+/** The fields inside a section's JSON columns, built up while walking schemas. */
+interface NestedContract {
+	fields: string[];
+	enums: Record<string, readonly string[]>;
+}
 
 const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
 type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
@@ -187,11 +199,98 @@ function enumValuesFor(
 	return column?.enumValues;
 }
 
-/** What the exporter writes today, read from a real export. */
+/**
+ * The adapter schema for each JSON column a backup section carries, by section
+ * then field. A new JSON column must be added here or to
+ * `UNFROZEN_JSON_COLUMNS`.
+ */
+const JSON_COLUMN_SCHEMAS: Record<string, Record<string, z.ZodType>> = {
+	budget: { rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema) },
+	groups: { rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema) },
+	categories: { rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema) },
+	transactions: {
+		matchedPreviousSnapshot: backupMatchSnapshotSchema,
+		transferPairSnapshot: backupTransferPairSnapshotSchema,
+	},
+};
+
+/**
+ * JSON columns in an exported table that the contract deliberately doesn't
+ * freeze, as `section.field` with the reason. Empty today.
+ */
+const UNFROZEN_JSON_COLUMNS: Record<string, string> = {};
+
+/** Drizzle's column type for `text(..., { mode: "json" })`. */
+const JSON_COLUMN_TYPE = "SQLiteTextJson";
+
+/** The JSON columns of every exported section's table, as `section.field`. */
+function exportedJsonColumns(): string[] {
+	return Object.entries(SECTION_TABLES).flatMap(([section, table]) =>
+		Object.entries(getTableColumns(table))
+			.filter(([, column]) => column.columnType === JSON_COLUMN_TYPE)
+			.map(([field]) => `${section}.${field}`),
+	);
+}
+
+/**
+ * Every leaf path of a Zod schema (object keys joined by ".", array items
+ * marked "[]"), and the values of each enum leaf. A node it can't walk (a
+ * union, a record) throws, so a schema can't be frozen under-specified.
+ */
+function walkSchema(node: z.ZodType, path: string, out: NestedContract): void {
+	if (node instanceof z.ZodObject) {
+		for (const [key, child] of Object.entries(
+			node.shape as Record<string, z.ZodType>,
+		))
+			walkSchema(child, path ? `${path}.${key}` : key, out);
+	} else if (node instanceof z.ZodArray) {
+		walkSchema(node.element as z.ZodType, `${path}[]`, out);
+	} else if (
+		node instanceof z.ZodNullable ||
+		node instanceof z.ZodOptional ||
+		node instanceof z.ZodDefault
+	) {
+		walkSchema(node.unwrap() as z.ZodType, path, out);
+	} else if (node instanceof z.ZodEnum) {
+		out.fields.push(path);
+		out.enums[path] = node.options.map(String).sort();
+	} else if (
+		node instanceof z.ZodString ||
+		node instanceof z.ZodNumber ||
+		node instanceof z.ZodBoolean
+	) {
+		out.fields.push(path);
+	} else {
+		throw new Error(
+			`walkSchema can't walk the ${node.constructor.name} at "${path}": teach it how, so the contract records what is inside`,
+		);
+	}
+}
+
+/** The fields inside one section's JSON columns, from the adapter's schemas. */
+function nestedContractFor(section: string): NestedContract | undefined {
+	const columns = JSON_COLUMN_SCHEMAS[section];
+	if (!columns) return undefined;
+	const nested: NestedContract = { fields: [], enums: {} };
+	for (const [field, node] of Object.entries(columns))
+		walkSchema(node, field, nested);
+	nested.fields.sort();
+	return nested;
+}
+
+/**
+ * What the exporter writes today: the row fields and column enums from a real
+ * export, and the fields inside JSON columns from the adapter's schemas (the
+ * type check below ties those schemas to the exporter's types).
+ */
 function currentContract(backup: BudgetBackup): BackupFormatContract {
 	const contract: Record<
 		string,
-		{ fields: string[]; enums: Record<string, readonly string[]> }
+		{
+			fields: string[];
+			enums: Record<string, readonly string[]>;
+			nested?: NestedContract;
+		}
 	> = {};
 	for (const [section, table] of Object.entries(SECTION_TABLES)) {
 		const value = backup[section as keyof typeof SECTION_TABLES];
@@ -206,7 +305,8 @@ function currentContract(backup: BudgetBackup): BackupFormatContract {
 			const values = enumValuesFor(section, table, field);
 			if (values) enums[field] = [...values].sort();
 		}
-		contract[section] = { fields, enums };
+		const nested = nestedContractFor(section);
+		contract[section] = nested ? { fields, enums, nested } : { fields, enums };
 	}
 	return contract;
 }
@@ -250,6 +350,53 @@ describe("backup format contract", () => {
 			expect(recorded, `${name} is missing from the frozen contract`).toContain(
 				[...values].sort().join(),
 			);
+	});
+
+	it("freezes or explicitly excepts every JSON column the exporter writes", () => {
+		const covered = Object.entries(JSON_COLUMN_SCHEMAS).flatMap(
+			([section, columns]) =>
+				Object.keys(columns).map((field) => `${section}.${field}`),
+		);
+		const excepted = Object.keys(UNFROZEN_JSON_COLUMNS);
+		const exported = exportedJsonColumns();
+		for (const column of exported)
+			expect(
+				[...covered, ...excepted],
+				`${column} is a JSON column in the backup: add its adapter schema to JSON_COLUMN_SCHEMAS (and the type check below), or list it in UNFROZEN_JSON_COLUMNS with a reason`,
+			).toContain(column);
+		for (const column of [...covered, ...excepted])
+			expect(
+				exported,
+				`${column} is listed but is not a JSON column of an exported table`,
+			).toContain(column);
+		for (const [column, reason] of Object.entries(UNFROZEN_JSON_COLUMNS))
+			expect(reason.trim(), `${column} needs a reason`).not.toBe("");
+	});
+
+	it("pins each adapter JSON schema to the type the exporter writes", () => {
+		type Row<S extends keyof BudgetBackup> =
+			BudgetBackup[S] extends Array<infer R> ? R : BudgetBackup[S];
+		type Periods<S extends "budget" | "groups" | "categories"> =
+			Row<S> extends { rolloverEarlierPeriods: infer P } ? P : never;
+		// A writer-side type change fails `tsc` here until the adapter schema
+		// matches; the contract comparison below then demands the version bump.
+		expectTypeOf<z.infer<typeof backupMatchSnapshotSchema>>().toEqualTypeOf<
+			NonNullable<Row<"transactions">["matchedPreviousSnapshot"]>
+		>();
+		expectTypeOf<
+			z.infer<typeof backupTransferPairSnapshotSchema>
+		>().toEqualTypeOf<
+			NonNullable<Row<"transactions">["transferPairSnapshot"]>
+		>();
+		expectTypeOf<
+			Array<z.infer<typeof backupRolloverPeriodSchema>>
+		>().toEqualTypeOf<Periods<"budget">>();
+		expectTypeOf<
+			Array<z.infer<typeof backupRolloverPeriodSchema>>
+		>().toEqualTypeOf<Periods<"groups">>();
+		expectTypeOf<
+			Array<z.infer<typeof backupRolloverPeriodSchema>>
+		>().toEqualTypeOf<Periods<"categories">>();
 	});
 
 	it("matches what the exporter writes for the current BACKUP_FORMAT_VERSION", () => {
@@ -330,6 +477,105 @@ describe("backup format contract", () => {
 				},
 			});
 			expect(problem).toContain('"savings" was removed from accounts.type');
+		});
+
+		describe("fields inside JSON columns", () => {
+			const nestedFrozen = {
+				fields: [
+					"matchedPreviousSnapshot.imported.amount",
+					"matchedPreviousSnapshot.previous.reviewStatus",
+				],
+				enums: {
+					"matchedPreviousSnapshot.previous.reviewStatus": [
+						"needs_review",
+						"reviewed",
+					],
+				},
+			};
+			const withNested: BackupFormatContract = {
+				transactions: {
+					fields: ["id", "matchedPreviousSnapshot"],
+					enums: {},
+					nested: nestedFrozen,
+				},
+			};
+
+			it("accepts identical nested paths", () => {
+				expect(
+					backupContractProblems(withNested, structuredClone(withNested)),
+				).toEqual([]);
+			});
+
+			it("names the section and full nested path when one is gained", () => {
+				const [problem, ...rest] = backupContractProblems(withNested, {
+					transactions: {
+						...withNested.transactions,
+						nested: {
+							...nestedFrozen,
+							fields: [
+								"matchedPreviousSnapshot.imported.amount",
+								"matchedPreviousSnapshot.imported.pending",
+								"matchedPreviousSnapshot.previous.reviewStatus",
+							],
+						},
+					},
+				});
+				expect(rest).toEqual([]);
+				expect(problem).toContain(
+					'Section "transactions" gained the field "matchedPreviousSnapshot.imported.pending"',
+				);
+				expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
+			});
+
+			it("names the section and full nested path when one is lost", () => {
+				const [problem, ...rest] = backupContractProblems(withNested, {
+					transactions: {
+						...withNested.transactions,
+						nested: {
+							...nestedFrozen,
+							fields: ["matchedPreviousSnapshot.previous.reviewStatus"],
+						},
+					},
+				});
+				expect(rest).toEqual([]);
+				expect(problem).toContain(
+					'Section "transactions" lost the field "matchedPreviousSnapshot.imported.amount"',
+				);
+			});
+
+			it("names the nested path when a nested enum gains a value", () => {
+				const [problem, ...rest] = backupContractProblems(withNested, {
+					transactions: {
+						...withNested.transactions,
+						nested: {
+							...nestedFrozen,
+							enums: {
+								"matchedPreviousSnapshot.previous.reviewStatus": [
+									"needs_review",
+									"reviewed",
+									"snoozed",
+								],
+							},
+						},
+					},
+				});
+				expect(rest).toEqual([]);
+				expect(problem).toContain(
+					'"snoozed" was added to transactions.matchedPreviousSnapshot.previous.reviewStatus',
+				);
+				expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
+			});
+
+			it("reports nested paths a frozen entry never recorded", () => {
+				const { nested: _nested, ...bare } = withNested.transactions;
+				const problems = backupContractProblems(
+					{ transactions: bare },
+					withNested,
+				);
+				expect(problems.join("\n")).toContain(
+					'gained the field "matchedPreviousSnapshot.imported.amount"',
+				);
+			});
 		});
 
 		it("flags a section that is added or removed", () => {
