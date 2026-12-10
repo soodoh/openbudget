@@ -270,4 +270,120 @@ describe("Register Attachments panel", () => {
 			open.mockRestore();
 		}
 	});
+
+	it("previews JPEG, PNG and WebP, but offers Open for HEIC, which most browsers cannot draw", async () => {
+		stubRegisterApi("editor", [tx], {
+			attachments: {
+				"tx-1": [
+					makeAttachment({
+						id: "att-jpeg",
+						filename: "a.jpg",
+						mimeType: "image/jpeg",
+					}),
+					makeAttachment({
+						id: "att-png",
+						filename: "b.png",
+						mimeType: "image/png",
+					}),
+					makeAttachment({
+						id: "att-webp",
+						filename: "c.webp",
+						mimeType: "image/webp",
+					}),
+					makeAttachment({
+						id: "att-heic",
+						filename: "IMG_0001.heic",
+						mimeType: "image/heic",
+					}),
+				],
+			},
+		});
+		renderRegister();
+		const panel = await openPanel();
+
+		for (const name of ["a.jpg", "b.png", "c.webp"]) {
+			await expect
+				.element(panel.getByRole("button", { name: `Preview ${name}` }))
+				.toBeVisible();
+			await expect
+				.element(panel.getByRole("button", { name: `Open ${name}` }))
+				.not.toBeInTheDocument();
+		}
+		await expect
+			.element(panel.getByRole("button", { name: "Open IMG_0001.heic" }))
+			.toBeVisible();
+		await expect
+			.element(panel.getByRole("button", { name: "Preview IMG_0001.heic" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(panel.getByRole("link", { name: "Download IMG_0001.heic" }))
+			.toBeVisible();
+
+		const tab = { location: { href: "" }, close: vi.fn() };
+		const open = vi
+			.spyOn(window, "open")
+			.mockImplementation(() => tab as unknown as Window);
+		try {
+			await panel.getByRole("button", { name: "Open IMG_0001.heic" }).click();
+			await vi.waitFor(() => expect(tab.location.href).toMatch(/^blob:/));
+			expect(tab.close).not.toHaveBeenCalled();
+		} finally {
+			open.mockRestore();
+		}
+	});
+
+	it.each([
+		{
+			name: "shows the server's error",
+			failure: { status: 404, body: { error: "Attachment file not found" } },
+			message: "invoice.pdf: Attachment file not found",
+		},
+		{
+			name: "falls back to the status when the body is not JSON",
+			failure: { status: 502, body: "Bad Gateway" },
+			message: "invoice.pdf: could not open the file (502).",
+		},
+		{
+			name: "falls back to the status when there is no body",
+			failure: { status: 500 },
+			message: "invoice.pdf: could not open the file (500).",
+		},
+		{
+			name: "falls back to the status when error is not a string",
+			failure: { status: 400, body: { error: { code: 7 } } },
+			message: "invoice.pdf: could not open the file (400).",
+		},
+	])(
+		"when Open fails, $name and closes the pre-opened tab",
+		async ({ failure, message }) => {
+			stubRegisterApi("editor", [tx], {
+				attachments: {
+					"tx-1": [
+						makeAttachment({
+							id: "att-pdf",
+							filename: "invoice.pdf",
+							mimeType: "application/pdf",
+						}),
+					],
+				},
+				failAttachmentFile: () => failure,
+			});
+			renderRegister();
+			const panel = await openPanel();
+			const tab = { location: { href: "" }, close: vi.fn() };
+			const open = vi
+				.spyOn(window, "open")
+				.mockImplementation(() => tab as unknown as Window);
+			try {
+				await panel.getByRole("button", { name: "Open invoice.pdf" }).click();
+				await expect
+					.element(panel.getByTestId("attachments-errors"))
+					.toHaveTextContent(message);
+				expect(tab.close).toHaveBeenCalledOnce();
+				expect(tab.location.href).toBe("");
+			} finally {
+				open.mockRestore();
+			}
+		},
+	);
 });
