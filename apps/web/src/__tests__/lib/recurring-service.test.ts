@@ -213,6 +213,32 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("ties two edited linked rows to different occurrences, even when both lie nearer the same one", () => {
+			const bill = schedule({ frequency: "weekly", nextDate: "2026-03-01" });
+			const ledger = new TransactionService(db);
+			const first = schedules.postOccurrence("budget", bill, "2026-03-01");
+			const second = schedules.postOccurrence("budget", bill, "2026-03-08");
+			ledger.update("budget", first.transactionId, { date: "2026-03-05" });
+			ledger.update("budget", second.transactionId, { date: "2026-03-06" });
+
+			expect(resolved().slice(0, 2)).toEqual([
+				{
+					scheduleId: bill,
+					dueDate: "2026-03-01",
+					status: "paid_as_expected",
+					transactionId: expect.any(String),
+					via: "schedule",
+				},
+				{
+					scheduleId: bill,
+					dueDate: "2026-03-08",
+					status: "paid_as_expected",
+					transactionId: expect.any(String),
+					via: "schedule",
+				},
+			]);
+		});
+
 		it("ignores a hidden linked row", () => {
 			const bill = schedule({ nextDate: "2026-03-05" });
 			const { transactionId } = schedules.postOccurrence(
@@ -394,6 +420,45 @@ describe("RecurringService", () => {
 					via: "payee",
 				},
 			]);
+		});
+
+		it("never lets a row that pays an occurrence just past the month's edge exactly pay another schedule's occurrence in the month", () => {
+			// March lists occurrences through Apr 7, so Apr 8 is out of view.
+			const music = schedule({ nextDate: "2026-04-08", amount: -1_000 });
+			const cloud = schedule({ nextDate: "2026-03-31", amount: -1_500 });
+			const row = ledgerRow({ date: "2026-04-02", amount: -1_000 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-31",
+					status: "upcoming",
+					transactionId: null,
+					via: null,
+				},
+			]);
+			expect(resolved(month("2026-04"))[0]).toEqual({
+				scheduleId: music,
+				dueDate: "2026-04-08",
+				status: "paid_as_expected",
+				transactionId: row,
+				via: "payee",
+			});
+		});
+
+		it("never lets a row that pays an occurrence just before the month's edge exactly pay another schedule's occurrence in the month", () => {
+			// March lists occurrences from Feb 22, so Feb 21 is out of view.
+			schedule({ nextDate: "2026-02-21", amount: -1_000 });
+			const cloud = schedule({ nextDate: "2026-03-01", amount: -1_500 });
+			ledgerRow({ date: "2026-02-27", amount: -1_000 });
+
+			expect(resolved()).toContainEqual({
+				scheduleId: cloud,
+				dueDate: "2026-03-01",
+				status: "missed",
+				transactionId: null,
+				via: null,
+			});
 		});
 
 		it("shows Paid (amount changed) for a confirmed same-sign Payee row with another amount", () => {

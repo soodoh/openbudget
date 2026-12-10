@@ -176,10 +176,12 @@ function nearest(dates: Day[], date: Day): Day | undefined {
 /**
  * Ties each linked row in its schedule's account to the one recorded
  * occurrence it was posted for, independent of the viewed month: the
- * occurrence on its date, or else (its date was edited) the nearest one
- * without a row on its own date. So an old occurrence's row never pays a
- * later one. Only rows near the viewed month are loaded, so a recorded
- * occurrence far outside it counts as without a row on its own date.
+ * occurrence on its date or, for rows whose date was edited, one without a row
+ * on its own date. A schedule's edited rows share those occurrences out
+ * together, nearest dates first, so two of them never take the same one while
+ * another stays free. So an old occurrence's row never pays a later one. Only
+ * rows near the viewed month are loaded, so a recorded occurrence far outside
+ * it counts as without a row on its own date.
  */
 function withPostedFor(
 	rows: LoadedLedgerRow[],
@@ -194,21 +196,46 @@ function withPostedFor(
 			.filter(isLinked)
 			.map((row) => occurrenceKey(row.scheduledTransactionId ?? "", row.date)),
 	);
-	return rows.map((row) => {
-		if (!isLinked(row) || row.scheduledTransactionId === null) {
-			return { ...row, postedFor: null };
-		}
+	const postedFor = new Map<string, Day | null>();
+	const edited = new Map<string, LoadedLedgerRow[]>();
+	for (const row of rows) {
 		const scheduleId = row.scheduledTransactionId;
+		if (!isLinked(row) || scheduleId === null) continue;
+		if (recorded.get(scheduleId)?.includes(row.date)) {
+			postedFor.set(row.id, row.date);
+		} else {
+			edited.set(scheduleId, [...(edited.get(scheduleId) ?? []), row]);
+		}
+	}
+	for (const [scheduleId, scheduleRows] of edited) {
+		scheduleRows.sort(
+			(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
+		);
 		const dates = recorded.get(scheduleId) ?? [];
-		if (dates.includes(row.date)) return { ...row, postedFor: row.date };
 		const open = dates.filter(
 			(date) => !onOwnDate.has(occurrenceKey(scheduleId, date)),
 		);
-		return {
-			...row,
-			postedFor: nearest(open, row.date) ?? nearest(dates, row.date) ?? null,
-		};
-	});
+		const assignment = minCostMaximumMatching(
+			scheduleRows.map(() => open.map((_, index) => index)),
+			scheduleRows.map((row) =>
+				open.map((date) => dayDistance(date, row.date)),
+			),
+			open.length,
+		);
+		scheduleRows.forEach((row, index) => {
+			const openIndex = assignment[index];
+			postedFor.set(
+				row.id,
+				openIndex === null
+					? (nearest(dates, row.date) ?? null)
+					: open[openIndex],
+			);
+		});
+	}
+	return rows.map((row) => ({
+		...row,
+		postedFor: postedFor.get(row.id) ?? null,
+	}));
 }
 
 function isConfirmed(row: LedgerRow): boolean {
@@ -265,17 +292,19 @@ const RESOLUTION_TIERS: ResolutionTier[] = [
 
 /**
  * Pairs still-unresolved occurrences with unclaimed rows the tier accepts.
- * Each row resolves at most one occurrence.
+ * Each row resolves at most one occurrence. `reachable` holds every occurrence
+ * a loaded row could reach, including those too far from the month to compete.
  *
  * Between schedules, an exact amount wins: a row with the expected amount of
- * an occurrence of one schedule never pays another schedule's occurrence as an
- * amount change. Within those pairs, resolves as many occurrences as possible,
+ * any reachable occurrence of one schedule never pays another schedule's
+ * occurrence as an amount change. Within those pairs, resolves as many occurrences as possible,
  * then prefers rows with the expected amount, then the nearest dates: a nearer
  * row never leaves another of its schedule's occurrences unresolved when a
  * different pairing would resolve both.
  */
 function resolveTier(
 	occurrences: Occurrence[],
+	reachable: Occurrence[],
 	rows: LedgerRow[],
 	tier: ResolutionTier,
 	claimed: Set<string>,
@@ -285,11 +314,11 @@ function resolveTier(
 	const isExact = (occurrence: Occurrence, row: LedgerRow) =>
 		row.amount === occurrence.schedule.amount && tier.accepts(occurrence, row);
 	// The schedules each row pays exactly, whether or not that occurrence is
-	// still open.
+	// still open, or even competes in this view.
 	const exactFor = free.map(
 		(row) =>
 			new Set(
-				occurrences
+				reachable
 					.filter((occurrence) => isExact(occurrence, row))
 					.map(({ schedule }) => schedule.id),
 			),
@@ -431,16 +460,30 @@ export class RecurringService {
 		// row near a month boundary resolves the same occurrence in either view.
 		const from = addDays(first, -RECURRING_MATCH_WINDOW_DAYS);
 		const through = addDays(last, RECURRING_MATCH_WINDOW_DAYS);
+		// The rows those occurrences can reach, and every occurrence those rows
+		// can reach: the exact-amount rule must see an occurrence a row pays
+		// exactly even when it is too far from the month to compete.
+		const rowsFrom = addDays(from, -RECURRING_MATCH_WINDOW_DAYS);
+		const rowsThrough = addDays(through, RECURRING_MATCH_WINDOW_DAYS);
+		const reachFrom = addDays(rowsFrom, -RECURRING_MATCH_WINDOW_DAYS);
+		const reachThrough = addDays(rowsThrough, RECURRING_MATCH_WINDOW_DAYS);
+		// (Four weeks either side, so the neighbouring months below cover it.)
 
 		const schedules = loadSchedules(this.db, budgetId);
 		const scheduleIds = schedules.map(({ id }) => id);
 		const scheduleById = new Map(schedules.map((row) => [row.id, row]));
 		const recorded = loadRecordedOccurrences(this.db, scheduleIds);
 		const occurrences = new Map<string, Occurrence>();
+		const reachable = new Map<string, Occurrence>();
 		const add = (schedule: ScheduleRow, dueDate: Day) => {
 			const key = occurrenceKey(schedule.id, dueDate);
-			if (dueDate >= from && dueDate <= through && !occurrences.has(key)) {
-				occurrences.set(key, { schedule, dueDate, resolution: null });
+			if (dueDate < reachFrom || dueDate > reachThrough || reachable.has(key)) {
+				return;
+			}
+			const occurrence: Occurrence = { schedule, dueDate, resolution: null };
+			reachable.set(key, occurrence);
+			if (dueDate >= from && dueDate <= through) {
+				occurrences.set(key, occurrence);
 			}
 		};
 		for (const schedule of schedules) {
@@ -455,12 +498,7 @@ export class RecurringService {
 		}
 
 		const rows = withPostedFor(
-			loadLedgerRows(
-				this.db,
-				budgetId,
-				addDays(from, -RECURRING_MATCH_WINDOW_DAYS),
-				addDays(through, RECURRING_MATCH_WINDOW_DAYS),
-			),
+			loadLedgerRows(this.db, budgetId, rowsFrom, rowsThrough),
 			scheduleById,
 			recorded,
 		);
@@ -475,7 +513,7 @@ export class RecurringService {
 		);
 		const claimed = new Set<string>();
 		for (const tier of RESOLUTION_TIERS) {
-			resolveTier(candidates, rows, tier, claimed);
+			resolveTier(candidates, [...reachable.values()], rows, tier, claimed);
 		}
 
 		return {
