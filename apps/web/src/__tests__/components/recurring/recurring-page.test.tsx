@@ -1068,7 +1068,9 @@ it("falls back to a valid day on the month strip after changing month", async ()
 	// The strip never unmounted, so it still holds the 20th of the old month.
 	// That day is gone; the strip opens on the new month's first day with an
 	// occurrence.
-	await expect.element(page.getByText(/^Loading /)).not.toBeInTheDocument();
+	// Checked straight after the click, not retried: a Loading state that came
+	// and went would already have unmounted the strip.
+	expect(page.getByText(`Loading ${formatMonth(next)}…`).query()).toBeNull();
 	await expect
 		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
 		.toHaveAttribute("aria-pressed", "true");
