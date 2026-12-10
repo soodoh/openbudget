@@ -420,6 +420,67 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
+	describe("blocks a Move or Reset Rollover on a Category that isn't an expense Category", () => {
+		/** The seeded backup and its income Category, "Salary". */
+		function seededBackup() {
+			const { budgetId } = seedForecastBudget(db, ownerId);
+			const backup = JSON.parse(backupOf(budgetId));
+			const salary = backup.categories.find(
+				(c: { name: string }) => c.name === "Salary",
+			);
+			return { backup, salary };
+		}
+
+		it("a Move whose from Category is an income Category", () => {
+			const { backup, salary } = seededBackup();
+			const move = backup.forecastRolloverMoves.find(
+				(m: { fromTargetKind: string }) => m.fromTargetKind === "category",
+			);
+			move.fromCategoryId = salary.id;
+
+			blocked(JSON.stringify(backup), [
+				`A Move Rollover in ${move.month} refers to Category "Salary", which isn't an expense Category.`,
+			]);
+		});
+
+		it("a Move whose to Category is an income Category", () => {
+			const { backup, salary } = seededBackup();
+			const move = backup.forecastRolloverMoves.find(
+				(m: { toTargetKind: string }) => m.toTargetKind === "category",
+			);
+			move.toCategoryId = salary.id;
+
+			blocked(JSON.stringify(backup), [
+				`A Move Rollover in ${move.month} refers to Category "Salary", which isn't an expense Category.`,
+			]);
+		});
+
+		it("a Reset on an income Category", () => {
+			const { backup, salary } = seededBackup();
+			const reset = backup.forecastRolloverResets.find(
+				(r: { targetKind: string }) => r.targetKind === "category",
+			);
+			reset.categoryId = salary.id;
+
+			blocked(JSON.stringify(backup), [
+				`A Reset Rollover in ${reset.month} refers to Category "Salary", which isn't an expense Category.`,
+			]);
+		});
+
+		it("but Planned still restores on an income Category", () => {
+			const { backup, salary } = seededBackup();
+			expect(
+				backup.forecastPlanEntries.some(
+					(e: { categoryId: string }) => e.categoryId === salary.id,
+				),
+			).toBe(true);
+
+			expect(
+				service.preview({ source: SOURCE, contents: JSON.stringify(backup) }),
+			).toMatchObject({ canCommit: true, errors: [] });
+		});
+	});
+
 	/** The preview and the commit both refuse `contents`; nothing is written. */
 	function blocked(contents: string, errors: string[]) {
 		const preview = service.preview({ source: SOURCE, contents });

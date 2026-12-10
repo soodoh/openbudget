@@ -1,6 +1,7 @@
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
+	type CategoryGroupKind,
 	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
@@ -29,6 +30,12 @@ import {
 } from "./normalized-import";
 
 const MAX_REPORTED_ERRORS = 20;
+
+/** A Category Group kind rule for plan targets, with the wording of its refusal. */
+interface CategoryKindRule {
+	isAllowedKind: (kind: CategoryGroupKind) => boolean;
+	describeRefusal: (categoryName: string) => string;
+}
 
 /**
  * Checks the IR's internal consistency before anything is written: refs are
@@ -283,12 +290,26 @@ export function validateNormalizedImport(
 
 	/**
 	 * Reports a target whose Category or group is missing, or whose group
-	 * isn't an expense group; returns the target.
+	 * isn't an expense group; returns the target. `categoryKindRule` also
+	 * restricts which Category Group kinds a Category target may be in.
 	 */
-	const checkedTarget = (target: NormalizedPlanTarget, owner: string) =>
+	const checkedTarget = (
+		target: NormalizedPlanTarget,
+		owner: string,
+		categoryKindRule?: CategoryKindRule,
+	) =>
 		resolvePlanTarget(target, {
 			category: (ref) => {
 				requireRef(categories, ref, owner, "Category");
+				const cat = categories.get(ref);
+				const kind = cat && groups.get(cat.groupRef)?.kind;
+				if (
+					cat &&
+					kind &&
+					categoryKindRule &&
+					!categoryKindRule.isAllowedKind(kind)
+				)
+					fail(`${owner} ${categoryKindRule.describeRefusal(cat.name)}`);
 				return ref;
 			},
 			group: (ref) => {
@@ -301,8 +322,17 @@ export function validateNormalizedImport(
 				return ref;
 			},
 		});
-	const checkedTargetKey = (target: NormalizedPlanTarget, owner: string) =>
-		forecastPlanTargetKey(checkedTarget(target, owner));
+	const checkedTargetKey = (
+		target: NormalizedPlanTarget,
+		owner: string,
+		categoryKindRule?: CategoryKindRule,
+	) => forecastPlanTargetKey(checkedTarget(target, owner, categoryKindRule));
+	/** The Category kind rule the Rollover services apply to a Move or Reset. */
+	const rolloverCategoryRule: CategoryKindRule = {
+		isAllowedKind: isForecastExpenseGroup,
+		describeRefusal: (name: string) =>
+			`refers to Category "${name}", which isn't an expense Category.`,
+	};
 
 	const planned = new Set<string>();
 	if (modeAllows(data.plannedEntries, "forecast", "Planned amounts"))
@@ -321,8 +351,8 @@ export function validateNormalizedImport(
 	if (modeAllows(data.rolloverMoves, "forecast", "Move Rollovers"))
 		for (const move of data.rolloverMoves) {
 			const owner = `A Move Rollover in ${move.month}`;
-			const from = checkedTarget(move.from, owner);
-			const to = checkedTarget(move.to, owner);
+			const from = checkedTarget(move.from, owner, rolloverCategoryRule);
+			const to = checkedTarget(move.to, owner, rolloverCategoryRule);
 			requireMonth(move.month, "A Move Rollover");
 			if (!moveRolloverInput.shape.amount.safeParse(move.amount).success)
 				fail(`${owner} moves an amount of 0.`);
@@ -333,7 +363,7 @@ export function validateNormalizedImport(
 	if (modeAllows(data.rolloverResets, "forecast", "Reset Rollovers"))
 		for (const reset of data.rolloverResets) {
 			const owner = `A Reset Rollover in ${reset.month}`;
-			const key = `${checkedTargetKey(reset.target, owner)}\u0000${reset.month}`;
+			const key = `${checkedTargetKey(reset.target, owner, rolloverCategoryRule)}\u0000${reset.month}`;
 			requireMonth(reset.month, "A Reset Rollover");
 			if (resets.has(key))
 				fail(
