@@ -19,7 +19,7 @@ import type {
 	TargetDto,
 } from "../src/lib/contracts/planning";
 import type { BudgetMoveBatch } from "../src/lib/contracts/recent-moves";
-import type { BudgetExportSnapshot } from "../src/lib/services/export-service";
+import type { BudgetBackup } from "../src/lib/services/export-service";
 import type { PostOccurrenceResult } from "../src/lib/services/scheduled-transaction-service";
 
 type BudgetDetails = Pick<BudgetSummary, "id" | "name" | "currency">;
@@ -27,6 +27,14 @@ type Session = { user: { email: string } };
 
 const month = "2026-11";
 const hideAmountsPath = "/api/settings/hide-amounts";
+
+/** Backups differ between downloads only in when they were taken. */
+function withoutExportedAt(
+	backup: BudgetBackup,
+): Omit<BudgetBackup, "exportedAt"> {
+	const { exportedAt: _exportedAt, ...rest } = backup;
+	return rest;
+}
 const differentiateWithoutColorPath =
 	"/api/settings/differentiate-without-color";
 
@@ -524,8 +532,12 @@ async function checkStandardBudget(
 		jsonExport.headers.get("content-disposition"),
 		`attachment; filename="budget-${budget.id}.json"`,
 	);
-	const original = (await jsonExport.json()) as BudgetExportSnapshot;
+	const original = (await jsonExport.json()) as BudgetBackup;
+	assert.equal(original.formatVersion, 2);
+	assert.match(original.appVersion, /^\d+\.\d+\.\d+/);
+	assert.ok(!Number.isNaN(Date.parse(original.exportedAt)));
 	assert.equal(original.budget.id, budget.id);
+	assert.ok(!("createdBy" in original.budget));
 	assert.equal(original.accounts.length, 2);
 	assert.equal(
 		original.transactions.filter(({ importId }) => importId !== null).length,
@@ -633,14 +645,28 @@ async function checkStandardBudget(
 		const denied = await viewer.request(csvPath, "GET", undefined, 403);
 		assert.equal(denied.headers.get("content-disposition"), null);
 		assert.deepEqual(await denied.json(), {
-			error: "CSV exports are disabled while Hide Amounts is on.",
+			error: "CSV and JSON exports are disabled while Hide Amounts is on.",
 		});
 		assert.equal(await owner.text(csvPath), body);
 	}
-	assert.deepEqual(await viewer(jsonExportPath), original);
+	{
+		const denied = await viewer.request(jsonExportPath, "GET", undefined, 403);
+		assert.equal(denied.headers.get("content-disposition"), null);
+		assert.deepEqual(await denied.json(), {
+			error: "CSV and JSON exports are disabled while Hide Amounts is on.",
+		});
+	}
+	assert.deepEqual(
+		withoutExportedAt(await owner<BudgetBackup>(jsonExportPath)),
+		withoutExportedAt(original),
+	);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
+	assert.deepEqual(
+		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
+		withoutExportedAt(original),
+	);
 	for (const [csvPath, body] of csvExports) {
 		assert.equal(await viewer.text(csvPath), body);
 	}
@@ -739,9 +765,10 @@ async function checkStandardBudget(
 		),
 		"Fresh Start budget is listed for the owner",
 	);
+	await owner.request(jsonExportPath, "GET", undefined, 403);
 	assert.deepEqual(
-		await owner(jsonExportPath),
-		original,
+		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
+		withoutExportedAt(original),
 		"Fresh Start leaves the original budget data untouched",
 	);
 	assert.deepEqual(await owner(membersPath), originalMembers);
