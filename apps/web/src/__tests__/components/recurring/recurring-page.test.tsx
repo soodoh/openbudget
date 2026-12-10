@@ -423,13 +423,15 @@ function monthRequests(requests: ReturnType<typeof vi.fn>): number {
 	).length;
 }
 
-it("shows Viewers no Skip or Link actions", async () => {
+it("shows Viewers no Enter Now, Skip or Link actions", async () => {
 	await renderPage();
 	const month = getCurrentMonth();
 	await expect.element(row("gym", `${month}-08`)).toBeVisible();
 
 	await expect
-		.element(page.getByRole("button", { name: /^(Skip|Link)/ }).first())
+		.element(
+			page.getByRole("button", { name: /^(Enter Now|Skip|Link)/ }).first(),
+		)
 		.not.toBeInTheDocument();
 });
 
@@ -497,6 +499,87 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 	expect(JSON.parse(String(skip?.[1]?.body))).toEqual({
 		occurrenceDate: `${month}-08`,
 	});
+});
+
+it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skipped, or Paused one", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					...monthOf(m).occurrences,
+					occurrence({
+						scheduleId: "gym",
+						dueDate: `${m}-22`,
+						payeeName: "Gym",
+						status: "skipped",
+					}),
+				],
+			}),
+		TIMEZONE,
+		{
+			readOnly: false,
+			write: async () =>
+				Response.json({ transactionId: "new", nextDate: null }),
+		},
+	);
+
+	await expect
+		.element(
+			row("gym", `${month}-08`).getByRole("button", { name: /^Enter Now/ }),
+		)
+		.toBeVisible();
+	// Paid (by Payee match or by its own post), awaiting confirmation, on a
+	// Paused schedule, or skipped: nothing to enter.
+	for (const [id, day] of [
+		["music", "03"],
+		["power", "05"],
+		["rent", "10"],
+		["savings", "20"],
+		["gym", "22"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`).getByRole("button", { name: /^Enter Now/ }),
+			)
+			.not.toBeInTheDocument();
+	}
+	const before = monthRequests(requests);
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Enter Now Gym on/ })
+		.click();
+
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+	const post = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/post"),
+	);
+	expect(post?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/post");
+	expect(post?.[1]).toMatchObject({ method: "POST" });
+	expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-08`,
+	});
+});
+
+it("shows the error when Enter Now is rejected", async () => {
+	const month = getCurrentMonth();
+	await renderPage(undefined, TIMEZONE, {
+		readOnly: false,
+		write: async () =>
+			Response.json(
+				{ error: "Scheduled occurrence has already been posted" },
+				{ status: 409 },
+			),
+	});
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Enter Now/ })
+		.click();
+
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Scheduled occurrence has already been posted");
 });
 
 it("lets an Editor Link a same-Payee transaction from the candidates", async () => {

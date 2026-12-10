@@ -6,6 +6,7 @@ import {
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
 	formatDueDate,
+	type OccurrenceActions,
 	OccurrenceRow,
 } from "@/components/recurring/recurring-occurrence-row";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,10 @@ import {
 	useRecurringLinkCandidates,
 	useRecurringMonth,
 } from "@/lib/hooks/use-recurring";
-import { useSkipScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
+import {
+	usePostScheduledOccurrence,
+	useSkipScheduledOccurrence,
+} from "@/lib/hooks/use-scheduled-transactions";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
 /**
@@ -50,6 +54,18 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 	);
 }
 
+/**
+ * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
+ * future, that nothing yet resolves and that was not skipped.
+ */
+function canEnter(occurrence: RecurringOccurrenceDto): boolean {
+	return (
+		occurrence.scheduleStatus === "active" &&
+		occurrence.status !== "skipped" &&
+		occurrence.resolution === null
+	);
+}
+
 type RecurringView = "calendar" | "list";
 
 const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
@@ -60,8 +76,8 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 /**
  * The top-level Recurring page: every Scheduled Transaction occurrence in
  * the viewed month, with its confirmation-gated status, narrowed by type pill
- * and totalled in a summary strip, as a Calendar or a List. Owners and Editors can Skip an occurrence
- * or Link an existing transaction to it; Viewers only read.
+ * and totalled in a summary strip, as a Calendar or a List. Owners and Editors can Enter Now, Skip, or
+ * Link an existing transaction to an occurrence; Viewers only read.
  */
 export function RecurringPage({
 	budgetId,
@@ -73,7 +89,7 @@ export function RecurringPage({
 	currency: string;
 	/** The budget's timezone: the page opens on its current month. */
 	timezone: string;
-	/** Viewer: hides Skip and Link. */
+	/** Viewer: hides Enter Now, Skip and Link. */
 	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>
@@ -86,20 +102,36 @@ export function RecurringPage({
 		? filterRecurringOccurrences(data.occurrences, filter)
 		: [];
 	const skip = useSkipScheduledOccurrence(budgetId);
+	const enter = usePostScheduledOccurrence(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
-	const actionError = skip.error;
-	const actionsFor = (occurrence: RecurringOccurrenceDto) =>
-		!readOnly && canOverride(occurrence)
-			? {
-					pending: skip.isPending,
-					onSkip: () =>
-						skip.mutate({
-							scheduleId: occurrence.scheduleId,
-							occurrenceDate: occurrence.dueDate,
-						}),
-					onLink: () => setLinking(occurrence),
-				}
-			: null;
+	const actionError = enter.error ?? skip.error;
+	const actionsFor = (
+		occurrence: RecurringOccurrenceDto,
+	): OccurrenceActions | null => {
+		if (readOnly) return null;
+		const target = {
+			scheduleId: occurrence.scheduleId,
+			occurrenceDate: occurrence.dueDate,
+		};
+		const overridable = canOverride(occurrence);
+		const actions: OccurrenceActions = {
+			pending: skip.isPending || enter.isPending,
+			onEnter: canEnter(occurrence)
+				? () => {
+						skip.reset();
+						enter.mutate(target);
+					}
+				: null,
+			onSkip: overridable
+				? () => {
+						enter.reset();
+						skip.mutate(target);
+					}
+				: null,
+			onLink: overridable ? () => setLinking(occurrence) : null,
+		};
+		return actions.onEnter || actions.onSkip || actions.onLink ? actions : null;
+	};
 
 	return (
 		<div className="mx-auto max-w-4xl space-y-5">

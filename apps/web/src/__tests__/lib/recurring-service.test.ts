@@ -1329,4 +1329,128 @@ describe("RecurringService", () => {
 			).toThrow("Schedule not found");
 		});
 	});
+
+	describe("Enter Now on any occurrence", () => {
+		it("enters a Missed past occurrence on its own date without moving nextDate", () => {
+			const rent = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-02-20",
+				amount: -5_500,
+			});
+			const first = schedules.postOccurrence("budget", rent, "2026-02-20");
+			expect(first.nextDate).toBe("2026-03-20");
+			// The posted row is gone, so last month's occurrence is Missed again.
+			new TransactionService(db).delete("budget", first.transactionId);
+			expect(month("2026-02").occurrences[0]).toMatchObject({
+				dueDate: "2026-02-20",
+				status: "missed",
+			});
+
+			const result = schedules.postOccurrence(
+				"budget",
+				rent,
+				"2026-02-20",
+				"editor",
+			);
+
+			expect(result).toMatchObject({
+				nextDate: "2026-03-20",
+				completed: false,
+			});
+			expect(postedRows(rent)).toMatchObject([
+				{
+					id: result.transactionId,
+					date: "2026-02-20",
+					amount: -5_500,
+					payeeId: "landlord",
+					reviewStatus: "reviewed",
+				},
+			]);
+			expect(month("2026-02").occurrences).toMatchObject([
+				{
+					dueDate: "2026-02-20",
+					status: "paid_as_expected",
+					resolution: { transactionId: result.transactionId, via: "schedule" },
+				},
+			]);
+			expect(month("2026-03").occurrences).toMatchObject([
+				{ dueDate: "2026-03-20", status: "upcoming", resolution: null },
+			]);
+			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-20");
+		});
+
+		it("rejects a second Enter Now on the same occurrence and creates no duplicate", () => {
+			const rent = schedule({ nextDate: "2026-03-03" });
+			schedules.postOccurrence("budget", rent, "2026-03-03");
+			schedules.postOccurrence("budget", rent, "2026-04-03");
+
+			for (const date of ["2026-03-03", "2026-04-03"]) {
+				expect(() => schedules.postOccurrence("budget", rent, date)).toThrow(
+					expect.objectContaining({
+						status: 409,
+						message: "Scheduled occurrence has already been posted",
+					}),
+				);
+			}
+			expect(postedRows(rent)).toHaveLength(2);
+		});
+
+		it("is unavailable on a skipped or linked occurrence", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-16", amount: -299 });
+			schedules.skipOccurrence("budget", weekly, "2026-03-09");
+			schedules.linkOccurrence("budget", weekly, "2026-03-16", row, "editor");
+
+			for (const date of ["2026-03-09", "2026-03-16"]) {
+				expect(() => schedules.postOccurrence("budget", weekly, date)).toThrow(
+					expect.objectContaining({ status: 409 }),
+				);
+			}
+			expect(postedRows(weekly)).toEqual([]);
+		});
+
+		it("rejects dates that are not occurrences of the schedule", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			for (const date of ["2026-03-04", "2026-02-03"]) {
+				expect(() => schedules.postOccurrence("budget", bill, date)).toThrow(
+					expect.objectContaining({ status: 409 }),
+				);
+			}
+			expect(postedRows(bill)).toEqual([]);
+		});
+
+		it("enters a later occurrence early, and nextDate then steps over it", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const nextDate = () => schedules.list("budget")[0].nextDate;
+
+			expect(
+				schedules.postOccurrence("budget", weekly, "2026-03-16"),
+			).toMatchObject({ nextDate: "2026-03-02", completed: false });
+			expect(nextDate()).toBe("2026-03-02");
+			expect(
+				schedules.postOccurrence("budget", weekly, "2026-03-02"),
+			).toMatchObject({ nextDate: "2026-03-09" });
+			expect(
+				schedules.postOccurrence("budget", weekly, "2026-03-09"),
+			).toMatchObject({ nextDate: "2026-03-23" });
+			expect(
+				postedRows(weekly)
+					.map(({ date }) => date)
+					.sort(),
+			).toEqual(["2026-03-02", "2026-03-09", "2026-03-16"]);
+		});
+
+		it("rejects a Viewer and a paused schedule", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			expect(() =>
+				schedules.postOccurrence("budget", bill, "2026-03-03", "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+
+			schedules.update("budget", bill, { status: "paused" });
+			expect(() =>
+				schedules.postOccurrence("budget", bill, "2026-03-03"),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(postedRows(bill)).toEqual([]);
+		});
+	});
 });
