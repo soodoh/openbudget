@@ -22,7 +22,8 @@ case ${1:-} in
 		esac
 		;;
 	verify)
-		[[ $# -ge 4 ]] || fail 'usage: ci-gate.sh verify <scope result> <web CI needed> <job=result> ...'
+		# Jobs before -- follow the web scope; jobs after it run on every PR and must succeed.
+		[[ $# -ge 4 ]] || fail 'usage: ci-gate.sh verify <scope result> <web CI needed> <job=result> ... [-- <job=result> ...]'
 		[[ $2 == success ]] || fail "scope job did not succeed (got $2)"
 		case "$3" in
 			true) expected=success ;;
@@ -31,6 +32,10 @@ case ${1:-} in
 		esac
 		shift 3
 		for job in "$@"; do
+			if [[ $job == -- ]]; then
+				expected=success
+				continue
+			fi
 			result=${job#*=}
 			[[ $result == "$expected" ]] || fail "${job%%=*} must be $expected (got ${result:-missing})"
 		done

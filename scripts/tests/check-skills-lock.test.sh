@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+check="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check-skills-lock.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# lock <root> <name=hash>... writes a version 2 skills-lock.json.
+lock() {
+	local root=$1 entries=() entry
+	shift
+	for entry in "$@"; do
+		entries+=("$(jq -n --arg name "${entry%%=*}" --arg hash "${entry#*=}" \
+			'{($name): {computedHash: $hash, source: "example/skills", sourceType: "github"}}')")
+	done
+	printf '%s\n' "${entries[@]}" | jq -s '{skills: (add // {}), version: 2}' > "$root/skills-lock.json"
+}
+
+# skill <root> <name> [<path>=<content>]... creates a vendored skill folder.
+skill() {
+	local root=$1 name=$2 file
+	shift 2
+	mkdir -p "$root/.agents/skills/$name"
+	for file in "$@"; do
+		mkdir -p "$(dirname "$root/.agents/skills/$name/${file%%=*}")"
+		printf '%b' "${file#*=}" > "$root/.agents/skills/$name/${file%%=*}"
+	done
+}
+
+expect_failure() {
+	local root=$1
+	shift
+	if bash "$check" "$root" >"$tmp/stdout" 2>"$tmp/stderr"; then
+		printf 'expected the check to fail in %s\n' "$root" >&2
+		exit 1
+	fi
+	local diagnostic
+	for diagnostic in "$@"; do
+		grep -Fq -- "$diagnostic" "$tmp/stderr" || {
+			printf 'missing diagnostic: %s\n' "$diagnostic" >&2
+			cat "$tmp/stderr" >&2
+			exit 1
+		}
+	done
+}
+
+# The skills CLI README's test vectors (Lock File Content Hash).
+empty=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+hi=93c36952d8843b33e68ae970ebabcc03e1687c9bb0dd1ecaf357060318952f55
+two=b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24
+
+clean="$tmp/clean"
+mkdir -p "$clean"
+skill "$clean" empty
+skill "$clean" hi 'SKILL.md=# hi\n'
+skill "$clean" two 'SKILL.md=a\n' 'docs/b.md=b\n'
+lock "$clean" "empty=$empty" "hi=$hi" "two=$two"
+bash "$check" "$clean" >/dev/null
+
+# Files the installer never copies, and CRLF line endings, leave the hash unchanged.
+ignored="$tmp/ignored"
+mkdir -p "$ignored"
+skill "$ignored" two 'SKILL.md=a\r\n' 'docs/b.md=b\n' 'metadata.json={}\n' 'docs/metadata.json={}\n' \
+	'.git/HEAD=ref\n' '__pycache__/x.pyc=\x00\n' 'docs/__pypackages__/x=y\n'
+lock "$ignored" "two=$two"
+bash "$check" "$ignored" >/dev/null
+
+# A binary file (one containing NUL) keeps its CRLF bytes.
+binary="$tmp/binary"
+mkdir -p "$binary"
+skill "$binary" two 'SKILL.md=a\r\n\x00' 'docs/b.md=b\n'
+lock "$binary" "two=$two"
+expect_failure "$binary" "two: files differ from computedHash $two"
+
+edited="$tmp/edited"
+cp -R "$clean" "$edited"
+printf 'local override\n' >> "$edited/.agents/skills/hi/SKILL.md"
+expect_failure "$edited" "hi: files differ from computedHash $hi"
+
+added="$tmp/added"
+cp -R "$clean" "$added"
+skill "$added" homegrown 'SKILL.md=# mine\n'
+expect_failure "$added" 'homegrown: folder has no entry in skills-lock.json'
+
+removed="$tmp/removed"
+cp -R "$clean" "$removed"
+rm -rf "$removed/.agents/skills/two"
+expect_failure "$removed" 'two: locked in skills-lock.json but its folder is missing'
+
+# Every problem is reported, not just the first.
+several="$tmp/several"
+cp -R "$edited" "$several"
+skill "$several" homegrown 'SKILL.md=# mine\n'
+rm -rf "$several/.agents/skills/two"
+expect_failure "$several" 'hi: files differ' 'homegrown: folder has no entry' 'two: locked in skills-lock.json'
+
+old="$tmp/old"
+cp -R "$clean" "$old"
+jq '.version = 1' "$clean/skills-lock.json" > "$old/skills-lock.json"
+expect_failure "$old" 'expected skills-lock.json version 2 (got 1)'
+
+missing_lock="$tmp/missing-lock"
+mkdir -p "$missing_lock"
+skill "$missing_lock" hi 'SKILL.md=# hi\n'
+expect_failure "$missing_lock" 'cannot read skills-lock.json'
+
+printf 'Skills lock tests passed.\n'

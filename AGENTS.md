@@ -1,5 +1,11 @@
 ## Agent skills
 
+Skills in `.agents/skills/` (`.claude/skills/` symlinks there) are vendored and pinned in `skills-lock.json`; `scripts/check-skills-lock.sh` fails CI on any edit. Put local changes to a skill in `docs/agents/`.
+
+### Skill overrides
+
+Running `/implement` or `/to-tickets`: read `docs/agents/skill-overrides.md` first; its rules win over the skill's.
+
 ### Issue tracker
 
 Issues and specs are tracked as GitHub Issues in `soodoh/openbudget` via the `gh` CLI. See `docs/agents/issue-tracker.md`. Before editing for a standalone issue, run its [branch preflight](docs/agents/issue-tracker.md#branch-preflight).

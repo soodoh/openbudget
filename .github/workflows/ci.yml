@@ -58,6 +58,19 @@ jobs:
           fi
           printf 'web=%s\n' "$web" >> "$GITHUB_OUTPUT"
 
+  skills:
+    name: Vendored Skills
+    # Runs on every PR, whatever the web scope, so skill-only PRs are checked too.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check vendored skills against skills-lock.json
+        run: bash scripts/check-skills-lock.sh
+
   lint:
     name: Lint
     needs: scope
@@ -216,7 +229,7 @@ jobs:
 
   gate:
     name: CI gate
-    needs: [scope, lint, typecheck, tests, smoke, container]
+    needs: [scope, skills, lint, typecheck, tests, smoke, container]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -234,6 +247,8 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           SMOKE: ${{ needs.smoke.result }}
           CONTAINER: ${{ needs.container.result }}
+          SKILLS: ${{ needs.skills.result }}
         run: |
           bash scripts/ci-gate.sh verify "$SCOPE_RESULT" "$WEB_CI" \
-            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke=$SMOKE" "Container=$CONTAINER"
+            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke=$SMOKE" "Container=$CONTAINER" \
+            -- "Skills=$SKILLS"
