@@ -6,9 +6,9 @@ import {
 	ledgerInput,
 	ledgerResponse,
 } from "../../../../../lib/services/payee-service";
-import { RecurringService } from "../../../../../lib/services/recurring-service";
+import { ScheduledTransactionService } from "../../../../../lib/services/scheduled-transaction-service";
 
-const service = new RecurringService(db);
+const service = new ScheduledTransactionService(db);
 
 /** The transactions an Editor may Link to one occurrence. */
 export const Route = createFileRoute(

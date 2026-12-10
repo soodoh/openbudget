@@ -10,13 +10,7 @@ import type {
 	RecurringMonthDto,
 } from "../contracts/recurring";
 import type { LinkOccurrenceResult } from "../services/scheduled-transaction-service";
-
-async function readError(res: Response, fallback: string): Promise<Error> {
-	const data = (await res.json().catch(() => null)) as {
-		error?: string;
-	} | null;
-	return new Error(data?.error || fallback);
-}
+import { readErrorMessage } from "./read-error-message";
 
 export function useRecurringMonth(budgetId: string, month: Month) {
 	return useQuery({
@@ -27,9 +21,11 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 				`/api/budgets/${budgetId}/recurring?${params.toString()}`,
 			);
 			if (!res.ok) {
-				throw await readError(
-					res,
-					"Failed to fetch Scheduled Transaction occurrences",
+				throw new Error(
+					await readErrorMessage(
+						res,
+						"Failed to fetch Scheduled Transaction occurrences",
+					),
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;
@@ -58,7 +54,9 @@ export function useRecurringLinkCandidates(
 				`/api/budgets/${budgetId}/scheduled-transactions/${target.scheduleId}/link-candidates?${params.toString()}`,
 			);
 			if (!res.ok) {
-				throw await readError(res, "Failed to fetch transactions to link");
+				throw new Error(
+					await readErrorMessage(res, "Failed to fetch transactions to link"),
+				);
 			}
 			return res.json() as Promise<RecurringLinkCandidateDto[]>;
 		},
@@ -81,7 +79,9 @@ export function useLinkScheduledOccurrence(budgetId: string) {
 				},
 			);
 			if (!res.ok) {
-				throw await readError(res, "Failed to link the transaction");
+				throw new Error(
+					await readErrorMessage(res, "Failed to link the transaction"),
+				);
 			}
 			return res.json() as Promise<LinkOccurrenceResult>;
 		},

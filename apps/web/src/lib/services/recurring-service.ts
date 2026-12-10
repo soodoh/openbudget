@@ -1,15 +1,4 @@
-import {
-	and,
-	asc,
-	between,
-	eq,
-	inArray,
-	isNull,
-	ne,
-	notExists,
-	or,
-	type SQL,
-} from "drizzle-orm";
+import { and, asc, between, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -22,18 +11,15 @@ import {
 import {
 	addDays,
 	addMonths,
-	type BudgetRole,
 	type Day,
 	dayDistance,
 	lastDayOfMonth,
 	type Month,
-	monthFromDay,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 	type ScheduledOccurrenceStatus,
 } from "../contracts/common";
 import {
-	type RecurringLinkCandidateDto,
 	type RecurringMonthDto,
 	type RecurringOccurrenceDto,
 	recurringOccurrenceName,
@@ -41,116 +27,15 @@ import {
 import {
 	expandOccurrencesInMonth,
 	getTodayInTimezone,
+	isStaleOverride,
 } from "../planning/occurrences";
-import {
-	type DbExecutor,
-	requireBudget,
-	requireWriteRole,
-	ServiceError,
-} from "./payee-service";
+import { type DbExecutor, requireBudget } from "./payee-service";
 
 /**
  * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
  * most this many days away.
  */
 export const RECURRING_MATCH_WINDOW_DAYS = 7;
-
-/** Link offers transactions dated at most this many days from the due date. */
-export const RECURRING_LINK_WINDOW_DAYS = 31;
-
-interface LinkTarget {
-	scheduleId: string;
-	payeeId: string | null;
-	occurrenceDate: Day;
-}
-
-/**
- * The ledger transactions a user may Link to an occurrence: visible, ordinary
- * rows for the schedule's Payee, not posted from any schedule and not linked
- * to any other occurrence.
- */
-function selectLinkable(
-	db: DbExecutor,
-	budgetId: string,
-	{ scheduleId, payeeId, occurrenceDate }: LinkTarget & { payeeId: string },
-	filter: SQL,
-) {
-	const linked = scheduledTransactionOccurrence;
-	return db
-		.select({
-			...ledgerColumns,
-			accountName: financialAccount.name,
-			memo: transaction.memo,
-		})
-		.from(transaction)
-		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				eq(transaction.isHidden, false),
-				eq(transaction.entryKind, "normal"),
-				isNull(transaction.scheduledTransactionId),
-				eq(transaction.payeeId, payeeId),
-				notExists(
-					db
-						.select({ id: linked.linkedTransactionId })
-						.from(linked)
-						.where(
-							and(
-								eq(linked.linkedTransactionId, transaction.id),
-								or(
-									ne(linked.scheduledTransactionId, scheduleId),
-									ne(linked.occurrenceDate, occurrenceDate),
-								),
-							),
-						),
-				),
-				filter,
-			),
-		);
-}
-
-/** Throws unless the transaction may be linked to the schedule's occurrence. */
-export function requireLinkableTransaction(
-	db: DbExecutor,
-	budgetId: string,
-	target: LinkTarget,
-	transactionId: string,
-): void {
-	const { payeeId } = target;
-	if (payeeId === null) {
-		throw new ServiceError(
-			400,
-			"Only a Scheduled Transaction with a Payee can link a transaction",
-		);
-	}
-	if (
-		selectLinkable(
-			db,
-			budgetId,
-			{ ...target, payeeId },
-			eq(transaction.id, transactionId),
-		).get()
-	) {
-		return;
-	}
-	const exists = db
-		.select({ id: transaction.id })
-		.from(transaction)
-		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
-		.where(
-			and(
-				eq(transaction.id, transactionId),
-				eq(financialAccount.budgetId, budgetId),
-			),
-		)
-		.get();
-	if (!exists) throw new ServiceError(404, "Transaction not found");
-	throw new ServiceError(
-		409,
-		"Link a transaction for this Payee that is not posted from a schedule or linked to another occurrence",
-	);
-}
 
 const transferAccount = alias(financialAccount, "recurring_transfer_account");
 
@@ -319,11 +204,7 @@ function withoutStaleOverrides(
 					({ date, status }) =>
 						status === "posted" ||
 						!schedule ||
-						schedule.status !== "active" ||
-						date < schedule.nextDate ||
-						expandOccurrencesInMonth(schedule, monthFromDay(date)).includes(
-							date,
-						),
+						!isStaleOverride(schedule, date),
 				),
 			];
 		}),
@@ -797,67 +678,6 @@ export class RecurringService {
 						a.scheduleId.localeCompare(b.scheduleId),
 				),
 		};
-	}
-
-	/**
-	 * The transactions the user may Link to one occurrence of a schedule,
-	 * nearest the due date first.
-	 */
-	linkCandidates(
-		budgetId: string,
-		scheduleId: string,
-		occurrenceDate: Day,
-		actorRole: BudgetRole,
-	): RecurringLinkCandidateDto[] {
-		requireWriteRole(actorRole);
-		const schedule = this.db
-			.select({
-				id: scheduledTransaction.id,
-				payeeId: scheduledTransaction.payeeId,
-			})
-			.from(scheduledTransaction)
-			.innerJoin(
-				financialAccount,
-				eq(financialAccount.id, scheduledTransaction.accountId),
-			)
-			.where(
-				and(
-					eq(scheduledTransaction.id, scheduleId),
-					eq(financialAccount.budgetId, budgetId),
-				),
-			)
-			.get();
-		if (!schedule) throw new ServiceError(404, "Schedule not found");
-		const { payeeId } = schedule;
-		if (payeeId === null) return [];
-		return selectLinkable(
-			this.db,
-			budgetId,
-			{ scheduleId, payeeId, occurrenceDate },
-			between(
-				transaction.date,
-				addDays(occurrenceDate, -RECURRING_LINK_WINDOW_DAYS),
-				addDays(occurrenceDate, RECURRING_LINK_WINDOW_DAYS),
-			),
-		)
-			.all()
-			.sort(
-				(a, b) =>
-					dayDistance(a.date, occurrenceDate) -
-						dayDistance(b.date, occurrenceDate) ||
-					a.date.localeCompare(b.date) ||
-					a.id.localeCompare(b.id),
-			)
-			.map((row) => ({
-				transactionId: row.id,
-				accountId: row.accountId,
-				accountName: row.accountName,
-				date: row.date,
-				amount: row.amount,
-				memo: row.memo,
-				cleared: row.cleared,
-				reviewStatus: row.reviewStatus,
-			}));
 	}
 }
 

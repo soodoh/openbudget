@@ -208,6 +208,14 @@ _Avoid_: Receipt, document, photo
 A planned future or repeating ledger template (bill, income, or transfer) with a cadence, lifecycle state (`Active`, `Paused`, or `Ended`), and optional automatic posting that powers both the account register and the Recurring calendar.
 _Avoid_: Recurring bill, subscription, reminder
 
+**Occurrence Link**:
+A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution.
+_Avoid_: Match, manual match, pairing
+
+**Skipped Occurrence**:
+An occurrence of a **Scheduled Transaction** the user chose not to pay: it never posts, never counts as Missed, and stays visible as Skipped.
+_Avoid_: Dismissed, cancelled occurrence
+
 ### Reporting & Overview
 
 **Cash Flow Report**:
