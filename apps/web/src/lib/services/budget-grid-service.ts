@@ -45,6 +45,7 @@ import { requireZeroBasedMode as assertZeroBasedMode } from "./budget-mode-guard
 import { requireCategoryInBudget } from "./category-service";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
+import { ServiceError } from "./payee-service";
 import { startBudgetMoveBatch } from "./recent-moves-service";
 import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
@@ -52,12 +53,11 @@ export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class BudgetGridError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 404 | 409 | 422 = 400,
-	) {
-		super(message);
+export class BudgetGridError extends ServiceError {
+	declare readonly status: 400 | 404 | 409 | 422;
+
+	constructor(message: string, status: 400 | 404 | 409 | 422 = 400) {
+		super(status, message);
 	}
 }
 

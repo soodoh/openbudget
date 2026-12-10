@@ -46,7 +46,7 @@ import { generateId } from "../id";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
-import { requireWriteRole } from "./payee-service";
+import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -94,12 +94,11 @@ export interface BudgetServiceOptions {
 
 const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 
-export class BudgetServiceError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 403 | 404 | 409 | 422,
-	) {
-		super(message);
+export class BudgetServiceError extends ServiceError {
+	declare readonly status: 400 | 403 | 404 | 409 | 422;
+
+	constructor(message: string, status: 400 | 403 | 404 | 409 | 422) {
+		super(status, message);
 	}
 }
 

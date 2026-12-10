@@ -13,14 +13,14 @@ import {
 	loadOnBudgetVisibleNormalLineItems,
 	validateMonthRange,
 } from "./ledger-line-items";
+import { ServiceError } from "./payee-service";
 
-export class ForecastActualServiceError extends Error {
-	readonly status: 400 | 404 | 422;
+export class ForecastActualServiceError extends ServiceError {
+	declare readonly status: 400 | 404 | 422;
 
 	constructor(status: 400 | 404 | 422, message: string) {
-		super(message);
+		super(status, message);
 		this.name = "ForecastActualServiceError";
-		this.status = status;
 	}
 }
 

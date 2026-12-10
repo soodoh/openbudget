@@ -10,10 +10,22 @@ import {
 } from "@/lib/api-v1/endpoint";
 import { API_V1_ENDPOINTS } from "@/lib/api-v1/registry";
 import { generateId } from "@/lib/id";
-import { BudgetService } from "@/lib/services/budget-service";
+import {
+	AssignmentConflictError,
+	BudgetGridError,
+} from "@/lib/services/budget-grid-service";
+import {
+	BudgetService,
+	BudgetServiceError,
+} from "@/lib/services/budget-service";
+import { CategoryServiceError } from "@/lib/services/category-service";
+import { ExportServiceError } from "@/lib/services/export-service";
+import { ForecastActualServiceError } from "@/lib/services/forecast-actual-service";
+import { ImportServiceError } from "@/lib/services/import-service";
 import { MemberService } from "@/lib/services/member-service";
 import { ServiceError } from "@/lib/services/payee-service";
 import { PersonalAccessTokenService } from "@/lib/services/personal-access-token-service";
+import { ReportServiceError } from "@/lib/services/report-service";
 import { createTestDb } from "../test-utils";
 
 describe("/api/v1 endpoint guards", () => {
@@ -391,6 +403,86 @@ describe("/api/v1 endpoint guards", () => {
 			},
 		});
 	});
+
+	it.each([
+		[
+			"ReportServiceError",
+			() => new ReportServiceError(400, "bad range"),
+			400,
+			"invalid_request",
+		],
+		[
+			"CategoryServiceError",
+			() => new CategoryServiceError("Category not found", 404),
+			404,
+			"not_found",
+		],
+		[
+			"ImportServiceError",
+			() => new ImportServiceError(422, "bad rows"),
+			422,
+			"unprocessable_entity",
+		],
+		[
+			"ForecastActualServiceError",
+			() => new ForecastActualServiceError(404, "No such month"),
+			404,
+			"not_found",
+		],
+		[
+			"ExportServiceError",
+			() => new ExportServiceError(404, "No budget"),
+			404,
+			"not_found",
+		],
+		[
+			"BudgetServiceError",
+			() => new BudgetServiceError("Not allowed", 403),
+			403,
+			"forbidden",
+		],
+		[
+			"BudgetGridError",
+			() => new BudgetGridError("Not found", 404),
+			404,
+			"not_found",
+		],
+		[
+			"AssignmentConflictError",
+			() => new AssignmentConflictError("c1"),
+			409,
+			"conflict",
+		],
+	] as const)(
+		"maps a %s that escapes a handler to its 4xx instead of a 500",
+		async (_name, makeError, status, code) => {
+			const failing = defineUserEndpoint(
+				{
+					method: "GET",
+					path: "/failing",
+					operationId: "failing",
+					summary: "Fails",
+					tag: "Broken",
+					access: "read",
+					response: z.object({}),
+				},
+				() => {
+					throw makeError();
+				},
+			);
+			const response = await handleApiV1Request(
+				db,
+				[failing],
+				new Request("http://localhost/api/v1/failing", {
+					headers: { authorization: `Bearer ${token("read")}` },
+				}),
+			);
+			expect(response.status).toBe(status);
+			expect(await response.json()).toEqual({
+				error: { code, message: makeError().message },
+			});
+		},
+	);
 
 	it.each(["POST", "PATCH", "PUT", "DELETE"] as const)(
 		"rejects a %s endpoint that doesn't declare access: write",
