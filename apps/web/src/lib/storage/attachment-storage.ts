@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { AppConfig } from "@/server/config";
+import { createBunS3ObjectClient } from "./bun-s3-object-client";
 import { LocalAttachmentStorage } from "./local-attachment-storage";
+import { S3AttachmentStorage } from "./s3-attachment-storage";
 
 export {
 	attachmentStorageKey,
@@ -41,5 +43,17 @@ export interface AttachmentStorage {
 
 /** The driver the instance configuration selects. */
 export function createAttachmentStorage(config: AppConfig): AttachmentStorage {
+	const { attachments } = config;
+	if (attachments.storageDriver === "s3") {
+		const secretAccessKey = config.secrets.getS3SecretAccessKey();
+		if (!secretAccessKey) {
+			throw new Error(
+				"The s3 storage driver is missing its secret access key.",
+			);
+		}
+		return new S3AttachmentStorage(
+			createBunS3ObjectClient(attachments.s3, secretAccessKey),
+		);
+	}
 	return new LocalAttachmentStorage(join(config.dataDir, "attachments"));
 }

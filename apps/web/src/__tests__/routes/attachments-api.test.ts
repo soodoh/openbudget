@@ -109,7 +109,12 @@ describe("Attachment routes", () => {
 		rmSync(dataDir, { recursive: true, force: true });
 	});
 
-	async function loadRoutes(attachments: Partial<AttachmentConfig> = {}) {
+	async function loadRoutes(
+		attachments: Pick<
+			Partial<AttachmentConfig>,
+			"maxBytes" | "maxPerTransaction"
+		> = {},
+	) {
 		mockConfig({ dataDir, attachments });
 		const [collection, download] = await Promise.all([
 			import(

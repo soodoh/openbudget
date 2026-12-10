@@ -18,8 +18,9 @@ import type {
 } from "./attachment-storage";
 import {
 	InvalidStorageKeyError,
-	isStorageKey,
+	isListedKey,
 	parseStorageKey,
+	sortByKey,
 } from "./storage-key";
 
 /** The hidden name `put` writes to before renaming the file into place. */
@@ -158,7 +159,7 @@ export class LocalAttachmentStorage implements AttachmentStorage {
 				}
 				if (!entry.isFile()) continue;
 				const key = relative(this.root, path).split(sep).join("/");
-				if (!key.startsWith(prefix) || !isStorageKey(key)) continue;
+				if (!isListedKey(key, prefix)) continue;
 				try {
 					keys.push({ key, lastModified: (await stat(path)).mtime });
 				} catch (error) {
@@ -167,6 +168,6 @@ export class LocalAttachmentStorage implements AttachmentStorage {
 			}
 		};
 		await walk(this.root);
-		return keys.sort((a, b) => a.key.localeCompare(b.key));
+		return sortByKey(keys);
 	}
 }
