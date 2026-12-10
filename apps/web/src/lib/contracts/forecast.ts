@@ -257,16 +257,11 @@ export const BUDGETING_SCOPE_NOT_CONFIGURED: BudgetingScope = "by_category";
 
 export function isRolloverNotConfigured(rollover: RolloverColumns): boolean {
 	return (
-		rollover.rolloverEnabled === ROLLOVER_NOT_CONFIGURED.rolloverEnabled &&
-		rollover.rolloverConfigured ===
-			ROLLOVER_NOT_CONFIGURED.rolloverConfigured &&
-		rollover.rolloverStartMonth ===
-			ROLLOVER_NOT_CONFIGURED.rolloverStartMonth &&
-		rollover.rolloverStartBalance ===
-			ROLLOVER_NOT_CONFIGURED.rolloverStartBalance &&
-		rollover.rolloverDisabledFromMonth ===
-			ROLLOVER_NOT_CONFIGURED.rolloverDisabledFromMonth &&
-		rollover.rolloverEarlierPeriods.length === 0
+		Object.keys(ROLLOVER_NOT_CONFIGURED) as (keyof RolloverColumns)[]
+	).every(
+		(key) =>
+			JSON.stringify(rollover[key]) ===
+			JSON.stringify(ROLLOVER_NOT_CONFIGURED[key]),
 	);
 }
 

@@ -97,39 +97,33 @@ export function validateNormalizedImport(
 			fail(`${owner} refers to a missing ${kind} (${ref}).`);
 	};
 
-	for (const group of data.categoryGroups) {
-		const refusal = categoryGroupKindRefusal(data.budget.mode, group.kind);
-		if (refusal !== null) fail(`Category Group "${group.name}": ${refusal}`);
-		const owner = `Category Group "${group.name}"`;
-		const mode = data.budget.mode;
-		for (const modeRefusal of [
+	const failRefusals = (owner: string, refusals: (string | null)[]) => {
+		for (const refusal of refusals)
+			if (refusal !== null) fail(`${owner}: ${refusal}`);
+	};
+	const mode = data.budget.mode;
+
+	for (const group of data.categoryGroups)
+		failRefusals(`Category Group "${group.name}"`, [
+			categoryGroupKindRefusal(mode, group.kind),
 			budgetingScopeModeRefusal(mode, group.budgetingScope),
 			flexBucketModeRefusal(mode, group.flexBucket),
 			rolloverModeRefusal(mode, group.rollover),
-		])
-			if (modeRefusal !== null) fail(`${owner}: ${modeRefusal}`);
-	}
-	{
-		const refusal = rolloverModeRefusal(
-			data.budget.mode,
-			data.budget.flexBudgetRollover,
-		);
-		if (refusal !== null) fail(`The Flex Budget: ${refusal}`);
-	}
+		]);
+	failRefusals("The Flex Budget", [
+		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
+	]);
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
 		const owner = `Category "${cat.name}"`;
 		requireRef(groups, cat.groupRef, owner, "Category Group");
 		requireRef(accounts, cat.linkedAccountRef, owner, "account");
-		for (const modeRefusal of [
-			cat.linkedAccountRef === null
-				? null
-				: linkedAccountModeRefusal(data.budget.mode),
-			flexBucketModeRefusal(data.budget.mode, cat.flexBucket),
-			rolloverModeRefusal(data.budget.mode, cat.rollover),
-		])
-			if (modeRefusal !== null) fail(`${owner}: ${modeRefusal}`);
+		failRefusals(owner, [
+			cat.linkedAccountRef === null ? null : linkedAccountModeRefusal(mode),
+			flexBucketModeRefusal(mode, cat.flexBucket),
+			rolloverModeRefusal(mode, cat.rollover),
+		]);
 		if (cat.linkedAccountRef !== null) {
 			if (linkedAccounts.has(cat.linkedAccountRef))
 				fail(

@@ -27,6 +27,11 @@ import {
 } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import {
+	BUDGETING_SCOPE_NOT_CONFIGURED,
+	FLEX_BUCKET_NOT_CONFIGURED,
+	ROLLOVER_NOT_CONFIGURED,
+} from "@/lib/contracts/forecast";
+import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
 } from "@/lib/contracts/migration";
@@ -141,12 +146,21 @@ export const backupTransferPairSnapshotSchema = z.object({
 });
 
 const rollover = {
-	rolloverEnabled: z.boolean().default(false),
-	rolloverConfigured: z.boolean().default(false),
-	rolloverStartMonth: optionalMonth.default(null),
-	rolloverStartBalance: z.number().int().default(0),
-	rolloverDisabledFromMonth: optionalMonth.default(null),
-	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default([]),
+	rolloverEnabled: z.boolean().default(ROLLOVER_NOT_CONFIGURED.rolloverEnabled),
+	rolloverConfigured: z
+		.boolean()
+		.default(ROLLOVER_NOT_CONFIGURED.rolloverConfigured),
+	rolloverStartMonth: optionalMonth.default(
+		ROLLOVER_NOT_CONFIGURED.rolloverStartMonth,
+	),
+	rolloverStartBalance: z
+		.number()
+		.int()
+		.default(ROLLOVER_NOT_CONFIGURED.rolloverStartBalance),
+	rolloverDisabledFromMonth: optionalMonth.default(
+		ROLLOVER_NOT_CONFIGURED.rolloverDisabledFromMonth,
+	),
+	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default(() => []),
 };
 const day = z.string().refine(isValidDay, "Expected YYYY-MM-DD");
 
@@ -191,8 +205,10 @@ const backupSchema = z.object({
 			kind: z.enum(CATEGORY_GROUP_KINDS).default("expense"),
 			sortOrder: z.number().int().default(0),
 			isHidden: z.boolean().default(false),
-			budgetingScope: z.enum(BUDGETING_SCOPES).default("by_category"),
-			flexBucket: z.enum(FLEX_BUCKETS).default("flex"),
+			budgetingScope: z
+				.enum(BUDGETING_SCOPES)
+				.default(BUDGETING_SCOPE_NOT_CONFIGURED),
+			flexBucket: z.enum(FLEX_BUCKETS).default(FLEX_BUCKET_NOT_CONFIGURED),
 			...rollover,
 		}),
 	),
@@ -204,7 +220,7 @@ const backupSchema = z.object({
 			sortOrder: z.number().int().default(0),
 			isHidden: z.boolean().default(false),
 			notes: text,
-			flexBucket: z.enum(FLEX_BUCKETS).default("flex"),
+			flexBucket: z.enum(FLEX_BUCKETS).default(FLEX_BUCKET_NOT_CONFIGURED),
 			linkedAccountId: id.nullable().default(null),
 			...rollover,
 		}),
