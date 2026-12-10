@@ -84,10 +84,9 @@ A new validation rule is tested on the IR itself: add failing rows to
 (`makeNormalizedImport({ mode: "forecast", categoryGroups: [...] })`). The
 builder returns the full `NormalizedBudgetImport`, so adding a required field
 to the budget, a new section, or a row type with a `make*` builder is a type
-error there until it gets a default. Planned entries, Move/Reset Rollovers,
-Targets, Target Snoozes, Scheduled Transactions, Account Balance Snapshots and
-tombstones have no row builder yet, so a new field on those row types isn't a
-type error; add a builder when a test needs one. Keep an end-to-end
+error there until it gets a default. Synced-transaction tombstones have no row
+builder yet, so a new field on that row type isn't a type error; add a builder
+when a test needs one. Keep an end-to-end
 case through `MigrationImportService` only where the adapter's mapping is part
 of the behavior.
 
