@@ -8,7 +8,7 @@ import {
 import { type Day, lastDayOfMonth, type Month } from "../contracts/common";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
-import { loadResolvedOverrideDates } from "./scheduled-occurrence-overrides";
+import { loadResolvedOccurrenceDates } from "./scheduled-occurrence-overrides";
 
 const NO_DATES: ReadonlySet<Day> = new Set();
 
@@ -24,13 +24,13 @@ export interface ScheduledCategoryLine {
 	amount: number;
 	schedule: typeof scheduledTransaction.$inferSelect;
 	/**
-	 * Dates of the schedule resolved by a Skip or a Link to a live transaction.
+	 * Dates of the schedule already posted or resolved by a Skip or live Link.
 	 * Those occurrences are not projected.
 	 */
 	resolvedDates: ReadonlySet<Day>;
 }
 
-/** The schedule's occurrences in `month` that no Skip or live Link resolves. */
+/** The schedule's occurrences in `month` not already posted, skipped or live-linked. */
 function projectedOccurrencesInMonth(
 	{ schedule, resolvedDates }: ScheduledCategoryLine,
 	month: Month,
@@ -99,7 +99,7 @@ export function loadScheduledCategoryLines(
 			),
 		)
 		.all();
-	const resolvedDates = loadResolvedOverrideDates(db, [
+	const resolvedDates = loadResolvedOccurrenceDates(db, [
 		...new Set(rows.map(({ schedule }) => schedule.id)),
 	]);
 	const lines: ScheduledCategoryLine[] = [];
@@ -126,7 +126,7 @@ export function loadScheduledCategoryLines(
 /**
  * Net signed scheduled amount per Category in `month`: each line's amount
  * times its schedule's upcoming occurrences in that month, leaving out
- * those resolved by a Skip or a Link to a live transaction.
+ * those already posted or resolved by a Skip or live Link.
  */
 export function scheduledCategoryNetInMonth(
 	lines: readonly ScheduledCategoryLine[],

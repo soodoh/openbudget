@@ -1418,4 +1418,241 @@ describe("RecurringService", () => {
 			).toThrow("Schedule not found");
 		});
 	});
+
+	describe("undoing a Skip or Link", () => {
+		const LATER = new Date("2026-03-20T12:00:00Z");
+
+		function statuses(now = LATER) {
+			return month("2026-03", now).occurrences.map(
+				({ dueDate, status, override }) => [dueDate, status, override],
+			);
+		}
+
+		function nextDateOf(id: string) {
+			return schedules.list("budget").find((row) => row.id === id)?.nextDate;
+		}
+
+		it("Undo skip on a future occurrence restores its automatic status and keeps nextDate", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-23", "editor");
+			expect(statuses(NOW)).toContainEqual([
+				"2026-03-23",
+				"skipped",
+				"skipped",
+			]);
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-23",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+
+			expect(statuses(NOW)).toContainEqual(["2026-03-23", "upcoming", null]);
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+		});
+
+		it("Unlink frees the linked transaction to resolve an occurrence automatically again (#194 worked example)", () => {
+			const biweekly = schedule({
+				frequency: "biweekly",
+				nextDate: "2026-03-01",
+				amount: -4_000,
+			});
+			const row = ledgerRow({
+				date: "2026-03-08",
+				amount: -4_000,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", biweekly, "2026-03-15", row, "editor");
+			expect(statuses()).toEqual([
+				["2026-03-01", "missed", null],
+				["2026-03-15", "paid_as_expected", "linked"],
+				["2026-03-29", "upcoming", null],
+			]);
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					biweekly,
+					"2026-03-15",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-01", completed: false });
+
+			expect(statuses()).toEqual([
+				["2026-03-01", "paid_as_expected", null],
+				["2026-03-15", "missed", null],
+				["2026-03-29", "upcoming", null],
+			]);
+			expect(nextDateOf(biweekly)).toBe("2026-03-01");
+		});
+
+		it("Unlink works on a Link whose transaction was deleted", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({ date: "2026-03-04", amount: -299 });
+			schedules.linkOccurrence("budget", bill, "2026-03-03", row, "editor");
+			new TransactionService(db).delete("budget", row);
+			expect(statuses(NOW)).toEqual([["2026-03-03", "missed", "linked"]]);
+
+			schedules.undoOccurrenceOverride("budget", bill, "2026-03-03", "editor");
+
+			expect(statuses(NOW)).toEqual([["2026-03-03", "missed", null]]);
+		});
+
+		it("undoing a Skip of the next occurrence moves nextDate back; posting it advances nextDate to where the Skip left it", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-09", "editor");
+			expect(
+				schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toEqual({ nextDate: "2026-03-16", completed: false });
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "missed", null]);
+
+			expect(
+				schedules.postOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toMatchObject({ nextDate: "2026-03-16", completed: false });
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-02",
+			]);
+		});
+
+		it("unlinking the occurrence before nextDate makes it the next occurrence again", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-03", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-02", row, "editor");
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+			// It can be linked again.
+			expect(
+				schedules.linkOccurrence("budget", weekly, "2026-03-02", row, "editor"),
+			).toEqual({ nextDate: "2026-03-09", completed: false });
+		});
+
+		it("re-skipping an undone occurrence steps nextDate over a later occurrence already posted", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.postOccurrence("budget", weekly, "2026-03-09", "editor");
+			expect(nextDateOf(weekly)).toBe("2026-03-16");
+
+			schedules.undoOccurrenceOverride(
+				"budget",
+				weekly,
+				"2026-03-02",
+				"editor",
+			);
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+
+			expect(
+				schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toEqual({ nextDate: "2026-03-16", completed: false });
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-09",
+			]);
+		});
+
+		it("auto-post catch-up after undoing a past Skip posts that occurrence once and nothing already recorded", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				autoPost: true,
+			});
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.skipOccurrence("budget", weekly, "2026-03-16", "editor");
+			schedules.catchUp("budget", new Date("2026-03-10T12:00:00Z"));
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-09",
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-23");
+
+			schedules.undoOccurrenceOverride(
+				"budget",
+				weekly,
+				"2026-03-02",
+				"editor",
+			);
+			schedules.catchUp("budget", new Date("2026-03-20T12:00:00Z"));
+
+			expect(
+				postedRows(weekly)
+					.map(({ date, reviewStatus }) => [date, reviewStatus])
+					.sort(),
+			).toEqual([
+				["2026-03-02", "needs_review"],
+				["2026-03-09", "needs_review"],
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-23");
+		});
+
+		it("rejects undo with 409 when there is no Skip or Link, keeping a posted occurrence", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.postOccurrence("budget", weekly, "2026-03-02", "editor");
+			for (const date of ["2026-03-02", "2026-03-09", "2026-03-04"]) {
+				expect(() =>
+					schedules.undoOccurrenceOverride("budget", weekly, date, "editor"),
+				).toThrow(expect.objectContaining({ status: 409 }));
+			}
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-02",
+			]);
+			expect(statuses(NOW)[0]).toEqual([
+				"2026-03-02",
+				"paid_as_expected",
+				null,
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+
+		it("rejects undo with 409 on a schedule that isn't Active, keeping its Skip", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.update("budget", weekly, { status: "paused" });
+
+			expect(() =>
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			schedules.update("budget", weekly, { status: "active" });
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "skipped", "skipped"]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+
+		it("rejects undo from a Viewer", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+
+			expect(() =>
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"viewer",
+				),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "skipped", "skipped"]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+	});
 });

@@ -18,10 +18,21 @@ export const resolvedByOverride = or(
 );
 
 /**
- * The dates resolved by a Skip or live Link, per schedule id, in one query.
- * With `after`, only dates later than it. Schedules with none are absent.
+ * An occurrence already recorded as posted, or resolved by an override. A
+ * posted one can lie on or after `nextDate` once an undo moves `nextDate` back
+ * before it; it must neither be posted again nor projected.
  */
-export function loadResolvedOverrideDates(
+const resolvedOccurrence = or(
+	eq(scheduledTransactionOccurrence.status, "posted"),
+	resolvedByOverride,
+);
+
+/**
+ * The dates already posted or resolved by a Skip or live Link, per schedule
+ * id, in one query. With `after`, only dates later than it. Schedules with
+ * none are absent.
+ */
+export function loadResolvedOccurrenceDates(
 	db: DbExecutor,
 	scheduleIds: readonly string[],
 	options: { after?: Day } = {},
@@ -43,7 +54,7 @@ export function loadResolvedOverrideDates(
 				options.after === undefined
 					? undefined
 					: gt(scheduledTransactionOccurrence.occurrenceDate, options.after),
-				resolvedByOverride,
+				resolvedOccurrence,
 			),
 		)
 		.all();

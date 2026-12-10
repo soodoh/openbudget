@@ -67,7 +67,7 @@ import {
 import { hasPostedLedgerRow } from "./recurring-service";
 import {
 	liveLink,
-	loadResolvedOverrideDates,
+	loadResolvedOccurrenceDates,
 	resolvedByOverride,
 } from "./scheduled-occurrence-overrides";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
@@ -90,6 +90,7 @@ type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
 export type LinkOccurrenceResult = OccurrenceResult;
+export type UndoOccurrenceOverrideResult = OccurrenceResult;
 
 function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
@@ -382,6 +383,56 @@ export class ScheduledTransactionService {
 					status: "skipped",
 					linkedTransactionId: null,
 				});
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * Undo skip / Unlink: deletes the occurrence's Skip or Link so it resolves
+	 * automatically again. Undoing one before `nextDate` moves `nextDate` back
+	 * to it, making it the schedule's next unresolved occurrence again; a later
+	 * advance steps over every occurrence already recorded.
+	 */
+	undoOccurrenceOverride(
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: Day,
+		actorRole: BudgetRole,
+	): UndoOccurrenceOverrideResult {
+		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				const removed = tx
+					.delete(scheduledTransactionOccurrence)
+					.where(
+						and(
+							eq(
+								scheduledTransactionOccurrence.scheduledTransactionId,
+								schedule.id,
+							),
+							eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+							ne(scheduledTransactionOccurrence.status, "posted"),
+						),
+					)
+					.returning({ date: scheduledTransactionOccurrence.occurrenceDate })
+					.all();
+				if (removed.length === 0) {
+					throw new ServiceError(
+						409,
+						"That occurrence is not skipped or linked. Refresh and try again.",
+					);
+				}
+				if (occurrenceDate >= schedule.nextDate) {
+					return { nextDate: schedule.nextDate, completed: false };
+				}
+				tx.update(scheduledTransaction)
+					.set({ nextDate: occurrenceDate })
+					.where(eq(scheduledTransaction.id, schedule.id))
+					.run();
+				return { nextDate: occurrenceDate, completed: false };
 			},
 			{ behavior: "immediate" },
 		);
@@ -1156,10 +1207,11 @@ function advanceOccurrence(
 		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
 	>,
 ): OccurrenceResult {
-	// Occurrences already skipped or linked on the Recurring page are resolved:
-	// the next one is the first after them.
-	const overridden =
-		loadResolvedOverrideDates(db, [schedule.id], {
+	// Occurrences already posted, skipped or live-linked are resolved: the next
+	// one is the first after them. A posted one lies ahead only once an undo
+	// (or an edit) moved `nextDate` back before it.
+	const recorded =
+		loadResolvedOccurrenceDates(db, [schedule.id], {
 			after: schedule.nextDate,
 		}).get(schedule.id) ?? new Set<Day>();
 	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
@@ -1173,7 +1225,7 @@ function advanceOccurrence(
 		);
 	} while (
 		nextDate !== null &&
-		overridden.has(nextDate) &&
+		recorded.has(nextDate) &&
 		(schedule.endDate === null || nextDate <= schedule.endDate)
 	);
 	if (

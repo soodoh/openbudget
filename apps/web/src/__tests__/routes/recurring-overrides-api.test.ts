@@ -76,7 +76,7 @@ describe("Recurring Skip and Link API", () => {
 	});
 
 	async function call(
-		route: "link" | "link-candidates" | "skip",
+		route: "link" | "link-candidates" | "skip" | "undo",
 		init: { method: "GET" | "POST"; query?: string; body?: unknown },
 	): Promise<Response> {
 		vi.doMock("@/db", () => ({ db }));
@@ -183,6 +183,65 @@ describe("Recurring Skip and Link API", () => {
 		expect(
 			db.select().from(schema.scheduledTransactionOccurrence).all(),
 		).toEqual([]);
+	});
+
+	it("lets an Editor undo a Skip and an Unlink; a second undo is a 409", async () => {
+		await call("link", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15", transactionId: rowId },
+		});
+		await call("skip", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-01" },
+		});
+
+		const unlink = await call("undo", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15" },
+		});
+		expect(unlink.status).toBe(200);
+		expect(await unlink.json()).toEqual({
+			nextDate: "2026-03-15",
+			completed: false,
+		});
+		const undoSkip = await call("undo", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-01" },
+		});
+		expect(undoSkip.status).toBe(200);
+		expect(await undoSkip.json()).toEqual({
+			nextDate: "2026-03-01",
+			completed: false,
+		});
+		expect(statuses()).toEqual([
+			["2026-03-01", "paid_as_expected"],
+			["2026-03-15", "missed"],
+			["2026-03-29", "upcoming"],
+		]);
+
+		const again = await call("undo", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-01" },
+		});
+		expect(again.status).toBe(409);
+	});
+
+	it("rejects undo from a Viewer and keeps the Skip", async () => {
+		await call("skip", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15" },
+		});
+		const before = statuses();
+		actorRole = "viewer";
+
+		const res = await call("undo", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15" },
+		});
+
+		expect(res.status).toBe(403);
+		expect(statuses()).toEqual(before);
+		expect(before).toContainEqual(["2026-03-15", "skipped"]);
 	});
 
 	it("rejects malformed requests with 400", async () => {
