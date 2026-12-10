@@ -119,6 +119,24 @@ describe("BudgetService", () => {
 		expect(service.getById(id)).toMatchObject(income);
 	});
 
+	it("refuses a Reference Monthly Income outside Zero-Based Mode, and on a missing Budget", () => {
+		const { id } = service.create(userId, { name: "Plans", mode: "forecast" });
+		for (const referenceMonthlyIncome of [235000, null]) {
+			expect(() =>
+				service.update(id, { referenceMonthlyIncome }, "owner"),
+			).toThrow(
+				expect.objectContaining({
+					status: 422,
+					message:
+						"Reference Monthly Income is only available in Zero-Based Mode",
+				}),
+			);
+		}
+		expect(() =>
+			service.update("missing", { referenceMonthlyIncome: 1 }, "owner"),
+		).toThrow(expect.objectContaining({ status: 404 }));
+	});
+
 	it("carries Reference Monthly Income only into a Zero-Based Fresh Start", () => {
 		const source = service.create(userId, {
 			name: "Original",

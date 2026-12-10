@@ -287,8 +287,9 @@ export function flexBucketModeRefusal(
 
 /**
  * Why a `mode` Budget can't hold this **Forecast Layout**, or null. Only
- * Forecast Budgets set a layout (`ForecastSettingsService.setLayout`); a
- * Zero-Based Budget always stores the default, `flex`.
+ * Forecast Budgets can set one (`ForecastSettingsService.setLayout` is gated
+ * to Forecast Mode); a Zero-Based Budget always stores the default, `flex`.
+ * Migration Import's blocking preview error; no service writes it in Zero-Based.
  */
 export function forecastLayoutModeRefusal(
 	mode: BudgetMode,
@@ -301,8 +302,8 @@ export function forecastLayoutModeRefusal(
 
 /**
  * Why a `mode` Budget can't have its Flex Layout initialized, or null. A
- * Zero-Based Budget always stores `false`; only Forecast Mode's first entry
- * into Flex Layout sets it.
+ * Zero-Based Budget always stores `false`; only `setLayout`, which is gated to
+ * Forecast Mode, sets it. Migration Import's blocking preview error.
  */
 export function flexLayoutInitializedModeRefusal(
 	mode: BudgetMode,
