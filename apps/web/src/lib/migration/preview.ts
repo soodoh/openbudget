@@ -109,6 +109,8 @@ export function buildMigrationPreview({
 				plainTransfers / 2 +
 				splits.filter(({ transferRef }) => transferRef !== null).length,
 			assignedMonths: new Set(data.assignments.map(({ month }) => month)).size,
+			targets: data.targets.length,
+			targetSnoozes: data.targetSnoozes.length,
 		},
 		accounts,
 	};

@@ -1,6 +1,11 @@
 import type { TargetDefinition, TargetSpec } from "../contracts/budget";
 import { type Month, monthFromDay, type TargetType } from "../contracts/common";
-import type { UpsertTargetInput } from "../contracts/planning";
+import {
+	checksStartMonth,
+	startsAfterDueMonth,
+	type UpsertTargetInput,
+	upsertTargetInput,
+} from "../contracts/planning";
 import { resetAfterDueMonth } from "./dated-target-cycle";
 
 const legacyMonthlyTypes = {
@@ -89,4 +94,37 @@ export function toTargetSpec({
 				? legacyMonthlyTypes[rolloverBehavior]
 				: null),
 	};
+}
+
+/**
+ * What `upsert` was given to make a stored Target: the shape each cadence's
+ * input schema reads. A Legacy Dated Target came from a `type` input.
+ */
+function inputFromDefinition(definition: TargetDefinition): unknown {
+	if (definition.legacyType !== null)
+		return {
+			type: definition.legacyType,
+			amount: definition.amount,
+			targetDate: definition.targetDate,
+			monthlyContribution: definition.monthlyContribution,
+		};
+	return { ...definition, startMonth: definition.startMonth ?? undefined };
+}
+
+/**
+ * Whether a stored Target is one `TargetService.upsert` accepts: the
+ * per-cadence input rules plus the start month never passing the due month.
+ * Restoring a backup applies the same rules as the app.
+ */
+export function isAcceptedTargetDefinition(
+	definition: TargetDefinition,
+): boolean {
+	const parsed = upsertTargetInput.safeParse(inputFromDefinition(definition));
+	if (!parsed.success) return false;
+	const input = parsed.data;
+	return !(
+		checksStartMonth(input) &&
+		input.startMonth !== undefined &&
+		startsAfterDueMonth(input.startMonth, input.targetDate)
+	);
 }

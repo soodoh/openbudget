@@ -514,6 +514,18 @@ const FORMAT_3 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 4: version 3 plus Target Snoozes.
+ * Frozen: never edit this constant.
+ */
+const FORMAT_4 = {
+	...FORMAT_3,
+	targetSnoozes: {
+		fields: ["categoryId", "createdAt", "id", "month", "updatedAt"],
+		enums: {},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -526,6 +538,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 > = {
 	2: FORMAT_2,
 	3: FORMAT_3,
+	4: FORMAT_4,
 };
 
 /** `value` as JSON with every object's keys sorted, so key order never shows. */
@@ -557,6 +570,7 @@ export function fingerprintBackupContract(
 export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	2: "53e14811f710f02d532898860428be4e6b00e82e38805054a3c036a83afb7c00",
 	3: "46379afad9ad779e410463911c025959a094281dace0ded8b5627f95a02bd822",
+	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
 };
 
 /**

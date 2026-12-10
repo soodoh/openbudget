@@ -1,4 +1,5 @@
 import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
+import type { TargetDefinition } from "@/lib/contracts/budget";
 import type {
 	AccountType,
 	BankSyncProviderId,
@@ -54,6 +55,10 @@ export interface NormalizedBudgetImport {
 	rolloverMoves: NormalizedRolloverMove[];
 	/** Forecast Mode **Reset Rollover** history. */
 	rolloverResets: NormalizedRolloverReset[];
+	/** Zero-Based Mode **Targets**, at most one per Category. */
+	targets: NormalizedTarget[];
+	/** **Target Snoozes**: a Target's Category and the month it is snoozed. */
+	targetSnoozes: NormalizedTargetSnooze[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 }
@@ -244,6 +249,16 @@ export interface NormalizedRolloverReset {
 	month: Month;
 	/** Signed: the target's prior Rollover from `month`. */
 	balance: Minor;
+}
+
+/** A **Target**'s definition on the Category it belongs to. */
+export interface NormalizedTarget extends TargetDefinition {
+	categoryRef: string;
+}
+
+export interface NormalizedTargetSnooze {
+	categoryRef: string;
+	month: Month;
 }
 
 export interface NormalizedSyncedTransactionTombstone {

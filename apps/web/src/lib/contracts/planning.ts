@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AssignmentChange, TargetSpec } from "./budget";
 import {
+	type AccountType,
 	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
 	type BudgetRole,
@@ -12,6 +13,7 @@ import {
 	isValidMonth,
 	type Minor,
 	type Month,
+	monthFromDay,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
@@ -92,6 +94,34 @@ export const upsertTargetInput = z.union([
 	legacyTargetInput,
 ]);
 export type UpsertTargetInput = z.infer<typeof upsertTargetInput>;
+
+/**
+ * Whether saving this input checks the start month against the due month: a
+ * Yearly or Custom Target, except a card payoff one.
+ */
+export function checksStartMonth(
+	input: UpsertTargetInput,
+): input is DatedTargetInput {
+	return (
+		"cadence" in input &&
+		(input.cadence === "yearly" ||
+			(input.cadence === "custom" &&
+				input.rolloverBehavior !== "cc_payoff_by_date"))
+	);
+}
+
+/** Whether a Yearly or Custom Target would start after the month it is due. */
+export function startsAfterDueMonth(startMonth: Month, targetDate: Day) {
+	return startMonth > monthFromDay(targetDate);
+}
+
+/** A card payoff Target needs a Credit Card Payment Category on an on-budget card. */
+export function canFundCardPayoff(account: {
+	type: AccountType;
+	onBudget: boolean;
+}) {
+	return account.onBudget && account.type === "credit_card";
+}
 
 export type { AutoAssignStrategy } from "./common";
 

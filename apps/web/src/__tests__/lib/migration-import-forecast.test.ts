@@ -511,6 +511,7 @@ describe("Migration Import: Forecast planning state", () => {
 			forecastPlanEntries: _planned,
 			forecastRolloverMoves: _moves,
 			forecastRolloverResets: _resets,
+			targetSnoozes: _snoozes,
 			...older
 		} = JSON.parse(backupOf(budgetId));
 		const contents = JSON.stringify({ ...older, formatVersion: 2 });
@@ -564,13 +565,15 @@ describe("Migration Import: Forecast planning state", () => {
 
 	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
-		const { forecastRolloverResets: _resets, ...damaged } = JSON.parse(
-			backupOf(budgetId),
-		);
+		const {
+			forecastRolloverResets: _resets,
+			targetSnoozes: _snoozes,
+			...damaged
+		} = JSON.parse(backupOf(budgetId));
 
 		const preview = service.preview({
 			source: SOURCE,
-			contents: JSON.stringify(damaged),
+			contents: JSON.stringify({ ...damaged, formatVersion: 3 }),
 		});
 
 		expect(preview.canCommit).toBe(false);

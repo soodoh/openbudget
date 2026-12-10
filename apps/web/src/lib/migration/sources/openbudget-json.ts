@@ -10,10 +10,15 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	isValidDay,
 	isValidMonth,
+	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	TAG_COLORS,
+	TARGET_CADENCES,
+	TARGET_INTERVAL_UNITS,
+	TARGET_ROLLOVER_BEHAVIORS,
 	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
@@ -21,6 +26,7 @@ import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
 } from "@/lib/contracts/migration";
+import { canFundCardPayoff } from "@/lib/contracts/planning";
 import type {
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
@@ -59,8 +65,13 @@ const RESTORED_SECTIONS = [
 	"transactionSplitTags",
 	"monthlyBudgets",
 	...FORECAST_PLANNING_SECTIONS,
+	"targets",
+	"targetSnoozes",
 	"syncedTransactionTombstones",
 ] as const;
+
+/** Sections formatVersion 4 added: Target Snoozes. */
+const TARGET_SNOOZE_SECTIONS = ["targetSnoozes"] as const;
 
 const FORECAST_PLANNING_SECTION_LABELS: Record<
 	(typeof FORECAST_PLANNING_SECTIONS)[number],
@@ -72,8 +83,6 @@ const FORECAST_PLANNING_SECTION_LABELS: Record<
 };
 
 const DEFERRED_SECTIONS = {
-	targets: (n: number) =>
-		`${n} ${n === 1 ? "Target isn't" : "Targets aren't"} restored yet. Set ${n === 1 ? "it" : "them"} up again in the new Budget.`,
 	scheduledTransactions: (n: number) =>
 		`${n} ${n === 1 ? "Scheduled Transaction isn't" : "Scheduled Transactions aren't"} restored yet. Set ${n === 1 ? "it" : "them"} up again in the new Budget.`,
 	scheduledTransactionTags: null,
@@ -129,6 +138,7 @@ const rollover = {
 	rolloverDisabledFromMonth: optionalMonth.default(null),
 	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default([]),
 };
+const day = z.string().refine(isValidDay, "Expected YYYY-MM-DD");
 
 /**
  * A plan target's columns (`planTargetColumns`). `targetKey` embeds the
@@ -285,7 +295,26 @@ const backupSchema = z.object({
 			}),
 		)
 		.default([]),
-	targets: z.array(z.unknown()).default([]),
+	targets: z
+		.array(
+			z.object({
+				categoryId: id,
+				cadence: z.enum(TARGET_CADENCES),
+				rolloverBehavior: z.enum(TARGET_ROLLOVER_BEHAVIORS),
+				amount: minor,
+				dayOfWeek: z.number().int().nullable().default(null),
+				dayOfMonth: z.number().int().nullable().default(null),
+				intervalCount: z.number().int().nullable().default(null),
+				intervalUnit: z.enum(TARGET_INTERVAL_UNITS).nullable().default(null),
+				targetDate: day.nullable().default(null),
+				startMonth: optionalMonth.default(null),
+				nextResetDate: day.nullable().default(null),
+				legacyType: z.enum(LEGACY_DATED_TARGET_TYPES).nullable().default(null),
+				monthlyContribution: minor.nullable().default(null),
+			}),
+		)
+		.default([]),
+	targetSnoozes: z.array(z.object({ categoryId: id, month })),
 	scheduledTransactions: z.array(z.unknown()).default([]),
 });
 
@@ -468,6 +497,14 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			month: r.month,
 			balance: r.balance,
 		})),
+		targets: backup.targets.map(({ categoryId, ...definition }) => ({
+			categoryRef: categoryId,
+			...definition,
+		})),
+		targetSnoozes: backup.targetSnoozes.map(({ categoryId, month }) => ({
+			categoryRef: categoryId,
+			month,
+		})),
 		syncedTransactionTombstones: backup.syncedTransactionTombstones.map(
 			(t) => ({
 				accountRef: t.accountId,
@@ -484,8 +521,8 @@ const OLDEST_FORMAT_VERSION = 2;
 /**
  * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.13) as version 3. Version
  * 2 had no Forecast planning sections, so they restore empty; the caller
- * rejects a version 2 file that has them. The next bump chains this through
- * an `upgradeFromVersion3` rather than editing the version it writes.
+ * rejects a version 2 file that has them. `upgradeFromVersion3` then carries it
+ * on to the version this build writes.
  */
 function upgradeFromVersion2(
 	record: Record<string, unknown>,
@@ -496,6 +533,56 @@ function upgradeFromVersion2(
 			FORECAST_PLANNING_SECTIONS.map((section) => [section, []]),
 		),
 		formatVersion: 3,
+	};
+}
+
+/**
+ * Reads a formatVersion 3 file as version 4. Version 3 had no Target Snoozes
+ * section, so it restores with none; the caller rejects a version 3 file that
+ * has one. The next bump chains this through an `upgradeFromVersion4`.
+ */
+function upgradeFromVersion3(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, targetSnoozes: [], formatVersion: 4 };
+}
+
+/**
+ * The app can leave a card payoff Target behind when its Category stops paying
+ * a credit card (the account is deleted, or changes type with no
+ * transactions). Its planning ignores such a Target, so restore drops it,
+ * and its Snoozes, with a warning rather than refusing the backup.
+ */
+function dropStalePayoffTargets(backup: Backup): {
+	backup: Backup;
+	warnings: MigrationWarning[];
+} {
+	const accounts = new Map(backup.accounts.map((a) => [a.id, a]));
+	const categories = new Map(backup.categories.map((c) => [c.id, c]));
+	const stale = new Set<string>();
+	for (const { categoryId, rolloverBehavior } of backup.targets) {
+		if (rolloverBehavior !== "cc_payoff_by_date") continue;
+		const linked = categories.get(categoryId)?.linkedAccountId;
+		const card = linked ? accounts.get(linked) : undefined;
+		if (categories.has(categoryId) && !(card && canFundCardPayoff(card)))
+			stale.add(categoryId);
+	}
+	if (stale.size === 0) return { backup, warnings: [] };
+	const names = [...stale].map((id) => `"${categories.get(id)?.name}"`);
+	return {
+		backup: {
+			...backup,
+			targets: backup.targets.filter((t) => !stale.has(t.categoryId)),
+			targetSnoozes: backup.targetSnoozes.filter(
+				(t) => !stale.has(t.categoryId),
+			),
+		},
+		warnings: [
+			{
+				code: "stale_payoff_targets_dropped",
+				message: `${stale.size === 1 ? "A card payoff Target wasn't" : `${stale.size} card payoff Targets weren't`} restored: ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} no longer ${stale.size === 1 ? "pays" : "pay"} a credit card.`,
+			},
+		],
 	};
 }
 
@@ -570,23 +657,38 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion 2 backups can't have ${new Intl.ListFormat("en", { type: "conjunction" }).format(unexpected.map((s) => FORECAST_PLANNING_SECTION_LABELS[s]))}.`,
 			],
 		};
+	if (formatVersion < 4 && TARGET_SNOOZE_SECTIONS.some((s) => s in record))
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Target Snoozes.`,
+			],
+		};
 	const parsed = backupSchema.safeParse(
-		fromVersion2 ? upgradeFromVersion2(record) : record,
+		formatVersion === 2
+			? upgradeFromVersion3(upgradeFromVersion2(record))
+			: formatVersion === 3
+				? upgradeFromVersion3(record)
+				: record,
 	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
+	const { backup, warnings: payoffWarnings } = dropStalePayoffTargets(
+		parsed.data,
+	);
 	return {
 		ok: true,
-		data: normalize(parsed.data),
+		data: normalize(backup),
 		warnings: [
-			...(fromVersion2 ? planningNotRestoredWarnings(parsed.data) : []),
+			...(formatVersion === 2 ? planningNotRestoredWarnings(backup) : []),
+			...payoffWarnings,
 			...deferredWarnings(record),
 		],
 	};
 }
 
 /**
- * Restores an OpenBudget **Budget Backup** (`formatVersion` 2 or 3, written by
+ * Restores an OpenBudget **Budget Backup** (`formatVersion` 2, 3 or 4, written by
  * `ExportService.exportBackup`). The restored Budget keeps the backup's own
  * **Budget Mode** (ADR-0001): switching goes through Fresh Start.
  */

@@ -18,6 +18,7 @@ import {
 	syncedTransactionTombstone,
 	tag,
 	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
@@ -95,6 +96,7 @@ export interface BudgetBackup {
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
+	targetSnoozes: Array<typeof targetSnooze.$inferSelect>;
 	payees: Array<WithoutSyncState<typeof payee.$inferSelect>>;
 	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
 	transactions: BackupTransaction[];
@@ -518,6 +520,7 @@ export class ExportService {
 
 		const categoryIds = categories.map((c) => c.id);
 		const targets: ExportedTarget[] = [];
+		const targetSnoozes: Array<typeof targetSnooze.$inferSelect> = [];
 		const monthlyBudgets: Array<typeof monthlyBudget.$inferSelect> = [];
 		for (const chunk of chunkArray(categoryIds)) {
 			appendRows(
@@ -528,6 +531,15 @@ export class ExportService {
 					.where(inArray(target.categoryId, chunk))
 					.all()
 					.map((row) => ({ ...row, type: toTargetSpec(row).type })),
+			);
+			appendRows(
+				targetSnoozes,
+				this.db
+					.select()
+					.from(targetSnooze)
+					.where(inArray(targetSnooze.categoryId, chunk))
+					.orderBy(asc(targetSnooze.month))
+					.all(),
 			);
 			appendRows(
 				monthlyBudgets,
@@ -714,6 +726,7 @@ export class ExportService {
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),
+			targetSnoozes,
 			payees: payees.map(withoutSyncState),
 			tags: tags.map(withoutSyncState),
 			transactions: transactions.map(scrubTransaction),
