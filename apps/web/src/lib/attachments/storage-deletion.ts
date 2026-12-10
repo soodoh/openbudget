@@ -72,3 +72,18 @@ export async function deleteQueuedAttachmentFiles(
 		console.error("Draining the Attachment deletion queue failed", error);
 	}
 }
+
+/**
+ * Runs a synchronous ledger write that may delete Attachments (directly or by
+ * FK cascade), then deletes their queued files. Routes wrap such writes in this
+ * so every delete path drains the same way; the write's result is returned
+ * unchanged, and a write that throws drains nothing.
+ */
+export async function withAttachmentCleanup<T>(
+	db: LedgerDb,
+	write: () => T,
+): Promise<T> {
+	const result = write();
+	await deleteQueuedAttachmentFiles(db);
+	return result;
+}

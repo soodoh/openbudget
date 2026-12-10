@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
+import { withAttachmentCleanup } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type { BulkTransactionInput } from "@/lib/contracts/ledger";
 import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
@@ -20,13 +20,10 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					const result = service.bulkAction(
-						params.budgetId,
-						(await readLedgerJson(request)) as BulkTransactionInput,
-						access.budgetRole,
+					const input = (await readLedgerJson(request)) as BulkTransactionInput;
+					return withAttachmentCleanup(db, () =>
+						service.bulkAction(params.budgetId, input, access.budgetRole),
 					);
-					await deleteQueuedAttachmentFiles(db);
-					return result;
 				}),
 		},
 	},

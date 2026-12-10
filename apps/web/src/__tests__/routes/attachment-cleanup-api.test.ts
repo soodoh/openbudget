@@ -197,6 +197,95 @@ describe("Attachment storage cleanup on transaction-removing routes", () => {
 		expect(existsSync(ownFile)).toBe(true);
 	});
 
+	function splitTransfer() {
+		const groupId = crypto.randomUUID();
+		const categoryId = crypto.randomUUID();
+		db.insert(schema.categoryGroup)
+			.values({ id: groupId, budgetId, name: "Expenses" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: categoryId, groupId, name: "Groceries" })
+			.run();
+		const parent = ledger.create(budgetId, {
+			accountId: checking,
+			date: "2026-03-10",
+			amount: -10_000,
+			splits: [
+				{ categoryId, amount: -4_000, memo: "Food" },
+				{ categoryId, amount: -6_000, transferAccountId: savings },
+			],
+		});
+		const transferLine = parent.splits.find(
+			(line) => line.transferTransactionId,
+		);
+		if (!transferLine?.transferTransactionId)
+			throw new Error("expected a split transfer counterpart");
+		const foodLine = parent.splits.find((line) => !line.transferTransactionId);
+		if (!foodLine) throw new Error("expected a category split line");
+		return {
+			parent,
+			foodLine,
+			transferLine,
+			counterpart: transferLine.transferTransactionId,
+		};
+	}
+
+	it("editing splits to drop a transfer line removes the counterpart's files", async () => {
+		const { parent, foodLine, counterpart } = splitTransfer();
+		const counterpartFile = await attach(counterpart);
+		const parentFile = await attach(parent.id);
+
+		const response = await call(
+			transactionRoute(),
+			"PATCH",
+			{ budgetId, transactionId: parent.id },
+			{
+				splits: [
+					{
+						id: foodLine.id,
+						categoryId: foodLine.categoryId,
+						amount: -10_000,
+						memo: "Food",
+					},
+				],
+			},
+		);
+
+		expect(response.status).toBe(200);
+		expect(ledger.list(budgetId, { accountId: savings }).transactions).toEqual(
+			[],
+		);
+		expect(existsSync(counterpartFile)).toBe(false);
+		expect(existsSync(parentFile)).toBe(true);
+	});
+
+	it("deleting a confirmed split-transfer counterpart removes its files and keeps the parent's", async () => {
+		const { parent, transferLine, counterpart } = splitTransfer();
+		const counterpartFile = await attach(counterpart);
+		const parentFile = await attach(parent.id);
+
+		const response = await call(
+			transactionRoute(),
+			"DELETE",
+			{ budgetId, transactionId: counterpart },
+			{
+				confirmedSplitRemovals: [
+					{
+						splitId: transferLine.id,
+						amount: -6_000,
+						deletesParent: false,
+						parentAccountId: parent.accountId,
+						parentDate: parent.date,
+					},
+				],
+			},
+		);
+
+		expect(response.status).toBe(200);
+		expect(existsSync(counterpartFile)).toBe(false);
+		expect(existsSync(parentFile)).toBe(true);
+	});
+
 	it("an account with transactions cannot be deleted, so its Attachments' files stay", async () => {
 		// Accounts with history are closed, never deleted; the FK cascade from an
 		// account delete is covered in attachment-storage-deletion.test.ts.

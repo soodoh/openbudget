@@ -30,6 +30,7 @@ import {
 	type LedgerDb,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import type { AttachmentStorage } from "@/lib/storage/attachment-storage";
 
 /**
  * Takes the connection's sync lease unless another run holds an unexpired
@@ -79,6 +80,7 @@ export async function syncConnection(
 		deps,
 		linkIds,
 		lease,
+		attachmentStorage,
 	}: {
 		/** Read when the lease is taken, when the run writes and when it ends. */
 		clock: () => Date;
@@ -87,6 +89,11 @@ export async function syncConnection(
 		linkIds?: readonly string[];
 		/** A lease the caller already took with `acquireSyncLease`. */
 		lease?: Date;
+		/**
+		 * Where Attachment files are deleted after a sync removes their rows.
+		 * Defaults to the instance's configured driver.
+		 */
+		attachmentStorage?: AttachmentStorage;
 	},
 ): Promise<ConnectionSyncOutcome> {
 	const held = lease ?? acquireSyncLease(db, connectionId, clock());
@@ -116,7 +123,7 @@ export async function syncConnection(
 		linkIds,
 	});
 	// A Balance Only sync can delete an adjustment that has Attachments.
-	await deleteQueuedAttachmentFiles(db, deps.attachmentStorage?.());
+	await deleteQueuedAttachmentFiles(db, attachmentStorage);
 	return { connectionId, status: result.ok ? "synced" : "failed", result };
 }
 

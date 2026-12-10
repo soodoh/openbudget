@@ -246,8 +246,8 @@ describe("Balance Only Sync Mode", () => {
 				deps: {
 					vault: () => vault,
 					resolveProvider: () => bank.provider,
-					attachmentStorage: () => storage,
 				},
+				attachmentStorage: storage,
 			});
 
 			expect(outcome.status).toBe("synced");

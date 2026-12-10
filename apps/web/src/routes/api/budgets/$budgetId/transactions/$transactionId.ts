@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
+import { withAttachmentCleanup } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type {
 	DeleteTransactionInput,
@@ -28,15 +28,19 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					const updated = service.update(
-						params.budgetId,
-						params.transactionId,
-						(await readLedgerJson(request)) as UpdateTransactionInput,
-						access.budgetRole,
+					const input = (await readLedgerJson(
+						request,
+					)) as UpdateTransactionInput;
+					// Unpairing a transfer, or dropping a split transfer line, deletes
+					// the counterpart.
+					return withAttachmentCleanup(db, () =>
+						service.update(
+							params.budgetId,
+							params.transactionId,
+							input,
+							access.budgetRole,
+						),
 					);
-					// Unpairing a transfer deletes its counterpart.
-					await deleteQueuedAttachmentFiles(db);
-					return updated;
 				}),
 			DELETE: ({ request, params }) =>
 				ledgerResponse(async () => {
@@ -45,15 +49,17 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					service.delete(
-						params.budgetId,
-						params.transactionId,
-						access.budgetRole,
-						request.body
-							? ((await readLedgerJson(request)) as DeleteTransactionInput)
-							: undefined,
+					const input = request.body
+						? ((await readLedgerJson(request)) as DeleteTransactionInput)
+						: undefined;
+					await withAttachmentCleanup(db, () =>
+						service.delete(
+							params.budgetId,
+							params.transactionId,
+							access.budgetRole,
+							input,
+						),
 					);
-					await deleteQueuedAttachmentFiles(db);
 					return { ok: true };
 				}),
 		},
