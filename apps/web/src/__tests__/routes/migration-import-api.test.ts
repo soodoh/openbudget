@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { MAX_MIGRATION_IMPORT_BYTES } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
@@ -129,7 +130,10 @@ describe("/api/budgets/import routes", () => {
 
 	it("refuses to commit a backup from a newer OpenBudget with 422", async () => {
 		const { preview, commit } = await loadHandlers();
-		const newer = JSON.stringify({ ...JSON.parse(backup), formatVersion: 3 });
+		const newer = JSON.stringify({
+			...JSON.parse(backup),
+			formatVersion: BACKUP_FORMAT_VERSION + 1,
+		});
 		const before = budgetCount();
 
 		const previewed = await preview(

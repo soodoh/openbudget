@@ -2,6 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
 	MigrationImportError,
@@ -903,10 +904,12 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			expect(rowCounts(db)).toEqual(before);
 		}
 
-		it("with a formatVersion above 2", () => {
+		it("with a formatVersion above the current one", () => {
 			const source = seedWorkedExample(db, ownerId);
 			const backup = JSON.parse(backupOf(source.budget.id));
-			blocked(JSON.stringify({ ...backup, formatVersion: 3 }));
+			blocked(
+				JSON.stringify({ ...backup, formatVersion: BACKUP_FORMAT_VERSION + 1 }),
+			);
 		});
 
 		it("with a section this build doesn't recognize", () => {

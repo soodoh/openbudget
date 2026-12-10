@@ -61,8 +61,8 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion: 2` files written by
-`ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
+`sources/openbudget-json.ts` reads `formatVersion` 2 and 3 files written by
+`ExportService.exportBackup`. A `formatVersion` above 3, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped. Sections it knows but doesn't
 restore yet (Targets, Scheduled Transactions) produce a warning instead.
@@ -72,9 +72,18 @@ restore yet (Targets, Scheduled Transactions) produce a warning instead.
 it doesn't know reports a damaged backup, so **any change to a section's fields
 or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
-new field or value, and keep a branch for each older version. (Today the adapter
-reads only the current version and refuses older ones, so the first bump adds
-that second branch.)
+new field or value, and keep a branch for each older version.
+
+| `formatVersion` | Written by         | Adds                                                                                        |
+| --------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.10 | The versioned envelope and the core ledger                                                  |
+| 3               | OpenBudget 0.11+   | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+
+`upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
+planning sections, and warns when the Budget is in Forecast Mode, since its
+Remaining won't match. A plan target's `targetKey` embeds source ids, so the
+adapter rebuilds each target from its kind and owning id, and the commit
+derives a new key from the new ids.
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum

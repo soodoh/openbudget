@@ -560,12 +560,12 @@ describe("ExportService", () => {
 		});
 
 		describe("versioned backup envelope", () => {
-			it("wraps the budget data in formatVersion 2 with exportedAt and appVersion", () => {
+			it("wraps the budget data in formatVersion 3 with exportedAt and appVersion", () => {
 				const before = Date.now();
 				const backup = service.exportBackup(budgetId, userId);
 				const after = Date.now();
 
-				expect(backup.formatVersion).toBe(2);
+				expect(backup.formatVersion).toBe(3);
 				expect(backup.appVersion).toMatch(/^\d+\.\d+\.\d+/);
 				expect(new Date(backup.exportedAt).getTime()).toBeGreaterThanOrEqual(
 					before,
@@ -607,7 +607,7 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(3);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -622,7 +622,7 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(3);
 				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);

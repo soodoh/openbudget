@@ -350,7 +350,7 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
-	it("restores a backup made before Forecast planning state was exported", () => {
+	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const {
 			forecastPlanEntries: _planned,
@@ -358,7 +358,7 @@ describe("Migration Import: Forecast planning state", () => {
 			forecastRolloverResets: _resets,
 			...older
 		} = JSON.parse(backupOf(budgetId));
-		const contents = JSON.stringify(older);
+		const contents = JSON.stringify({ ...older, formatVersion: 2 });
 
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(true);
@@ -379,5 +379,22 @@ describe("Migration Import: Forecast planning state", () => {
 			(m) => m.month === "2026-04",
 		);
 		expect(april?.rows.every((row) => row.planned === 0)).toBe(true);
+	});
+
+	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const { forecastRolloverResets: _resets, ...damaged } = JSON.parse(
+			backupOf(budgetId),
+		);
+
+		const preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(damaged),
+		});
+
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual([
+			"This backup is damaged: forecastRolloverResets is invalid (Invalid input: expected array, received undefined).",
+		]);
 	});
 });
