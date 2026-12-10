@@ -201,18 +201,21 @@ describe("ReportService", () => {
 		];
 
 		it.each(reports)("%s accepts 60 months and rejects 61", (_name, run) => {
-			expect(() => run("2020-01", "2024-12")).not.toThrow();
+			expect(run("2020-01", "2024-12")).toMatchObject({
+				startMonth: "2020-01",
+				endMonth: "2024-12",
+			});
 			for (const [start, end] of [
 				["2020-01", "2025-01"],
 				["0001-01", "9999-12"],
 			]) {
+				const thrown = () => run(start, end);
+				expect(thrown).toThrow(ReportServiceError);
+				expect(thrown).toThrow(/60 months/);
 				try {
-					run(start, end);
-					expect.unreachable("Should have thrown 400");
+					thrown();
 				} catch (err) {
-					expect(err).toBeInstanceOf(ReportServiceError);
 					expect((err as ReportServiceError).status).toBe(400);
-					expect((err as ReportServiceError).message).toContain("60 months");
 				}
 			}
 		});

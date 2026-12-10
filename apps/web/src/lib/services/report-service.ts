@@ -36,6 +36,15 @@ export class ReportServiceError extends ServiceError {
 	}
 }
 
+function validateReportRange(startMonth: Month, endMonth: Month): void {
+	validateMonthRange(
+		startMonth,
+		endMonth,
+		(status, message) => new ReportServiceError(status, message),
+		MAX_REPORT_MONTHS,
+	);
+}
+
 type LineRole = "income" | "expense" | "excluded";
 
 function classifyReportLine(
@@ -74,12 +83,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): SpendingBreakdownReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-			MAX_REPORT_MONTHS,
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const lines = loadOnBudgetVisibleNormalLineItems(
@@ -136,12 +140,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): IncomeExpenseReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-			MAX_REPORT_MONTHS,
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const months = monthRange(startMonth, endMonth);
@@ -196,12 +195,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): NetWorthReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-			MAX_REPORT_MONTHS,
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const months = monthRange(startMonth, endMonth);
 		const endDay = lastDayOfMonth(endMonth);
