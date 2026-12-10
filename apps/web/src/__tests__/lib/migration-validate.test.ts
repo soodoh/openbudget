@@ -406,6 +406,37 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("sections only one Budget Mode uses", () => {
+		it("rejects Assigned amounts in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				assignments: [
+					{ categoryRef: "category-1", month: "2025-01", assigned: 100 },
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
+			]);
+		});
+
+		it("rejects Planned amounts in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				plannedEntries: [
+					{
+						target: { kind: "category", categoryRef: "category-1" },
+						entryKind: "month",
+						month: "2025-01",
+						amount: 100,
+					},
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
+			]);
+		});
+	});
+
 	describe("error cap", () => {
 		it("reports the first 20 problems and counts the rest", () => {
 			const data = makeNormalizedImport({
