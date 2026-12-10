@@ -7,9 +7,12 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	focusedView,
+	focusedViewCategory,
 	forecastPlanEntry,
 	forecastRolloverMove,
 	forecastRolloverReset,
+	importMapping,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -22,6 +25,7 @@ import {
 	target,
 	targetSnooze,
 	transaction,
+	transactionRule,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
@@ -33,6 +37,7 @@ import {
 } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
+import { mapRuleReferences } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
@@ -128,6 +133,13 @@ export interface BudgetBackup {
 	syncedTransactionTombstones: Array<
 		typeof syncedTransactionTombstone.$inferSelect
 	>;
+	/** In cascade order (`priority`), without Reviewers (see `scrubRule`). */
+	transactionRules: Array<typeof transactionRule.$inferSelect>;
+	/** Saved Focused Views, in their `sortOrder`. */
+	focusedViews: Array<typeof focusedView.$inferSelect>;
+	focusedViewCategories: Array<typeof focusedViewCategory.$inferSelect>;
+	/** Saved CSV/OFX column mappings; they name file columns, not rows. */
+	importMappings: Array<typeof importMapping.$inferSelect>;
 }
 
 function withoutColumns<T extends object, K extends keyof T>(
@@ -149,6 +161,21 @@ function scrubTransaction(
 	row: typeof transaction.$inferSelect,
 ): BackupTransaction {
 	return withoutSyncState(withoutColumns(row, DROPPED_TRANSACTION_COLUMNS));
+}
+
+/**
+ * A rule's Needs Review Reviewer is a user of the source instance, so it
+ * becomes Anyone, as a transaction's `reviewerId` is dropped.
+ */
+function scrubRule(
+	row: typeof transactionRule.$inferSelect,
+): typeof transactionRule.$inferSelect {
+	return {
+		...row,
+		...mapRuleReferences(row, (reference) =>
+			reference.kind === "reviewer" ? null : reference.id,
+		),
+	};
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -764,6 +791,42 @@ export class ExportService {
 			)
 			.all();
 
+		const transactionRules = this.db
+			.select()
+			.from(transactionRule)
+			.where(eq(transactionRule.budgetId, budgetId))
+			.orderBy(asc(transactionRule.priority), asc(transactionRule.id))
+			.all();
+		const focusedViews = this.db
+			.select()
+			.from(focusedView)
+			.where(eq(focusedView.budgetId, budgetId))
+			.orderBy(asc(focusedView.sortOrder), asc(focusedView.id))
+			.all();
+		const focusedViewCategories: Array<
+			typeof focusedViewCategory.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(focusedViews.map(({ id }) => id))) {
+			appendRows(
+				focusedViewCategories,
+				this.db
+					.select()
+					.from(focusedViewCategory)
+					.where(inArray(focusedViewCategory.focusedViewId, chunk))
+					.orderBy(
+						asc(focusedViewCategory.focusedViewId),
+						asc(focusedViewCategory.categoryId),
+					)
+					.all(),
+			);
+		}
+		const importMappings = this.db
+			.select()
+			.from(importMapping)
+			.where(eq(importMapping.budgetId, budgetId))
+			.orderBy(asc(importMapping.name), asc(importMapping.createdAt))
+			.all();
+
 		return {
 			formatVersion: BACKUP_FORMAT_VERSION,
 			exportedAt: new Date().toISOString(),
@@ -791,6 +854,10 @@ export class ExportService {
 			forecastRolloverMoves,
 			forecastRolloverResets,
 			syncedTransactionTombstones,
+			transactionRules: transactionRules.map(scrubRule),
+			focusedViews,
+			focusedViewCategories,
+			importMappings,
 		};
 	}
 }

@@ -118,7 +118,7 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -156,6 +156,7 @@ new field or value, and keep a branch for each older version.
 | 3               | OpenBudget 0.14+                               | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
 | 4               | The release that includes this change          | Target Snoozes: `targetSnoozes`                                                                             |
 | 5               | The release that includes the schedule restore | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| 6               | The release that includes the rules restore    | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since
@@ -175,6 +176,10 @@ already has either section is reported as damaged. Its schedules still restore,
 but without a record of which occurrences already posted, so the preview warns
 (`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
 not on which sections the file has.
+
+`upgradeFromVersion5` then reads a version 5 file as version 6 with no
+Transaction Rules, Focused Views or import mappings. A file older than version
+6 that already has one of those sections is reported as damaged.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -235,6 +240,24 @@ empty one and the preview warns that nothing is recorded as posted. **Account
 Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
 with their `createdAt`. A schedule section row
 whose parent is missing blocks the import rather than being dropped.
+
+**Transaction Rules** come back in cascade order, with their enabled, stop
+and Needs Attention flags. Their `conditions` and `actions` name Payees,
+Categories, Tags and Accounts by id inside JSON, so the commit maps each one
+through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
+restored row. A Needs Review Reviewer is a user of the source instance: the
+export writes it as Anyone, and the commit maps any that remain to Anyone.
+Validation applies the rules API's own checks (`createTransactionRuleInput`,
+`unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
+columns with the API's schemas, which the contract test freezes like the other
+JSON columns. Deleting a Payee, Category, Tag or account leaves rules naming
+it, and the backup has no row to map that id to, so restore drops such a rule
+and the preview warns (`transaction_rules_dropped`).
+
+Saved **Focused Views** come back in their order, with their Categories
+mapped to the restored ones. Import mappings name columns in the user's file,
+not rows, so they come back as they are; restore checks them with
+`importMappingProblem` (`lib/contracts/planning.ts`), as `ImportService` does.
 
 ### Legacy unversioned exports
 

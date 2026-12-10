@@ -992,7 +992,48 @@ describe("ExportService", () => {
 					})
 					.run();
 
+				db.insert(schema.transactionRule)
+					.values({
+						id: generateId(),
+						budgetId,
+						name: "Needs review",
+						priority: 0,
+						conditions: [
+							{
+								field: "originalStatement",
+								enabled: true,
+								operator: "contains",
+								value: "TAX",
+							},
+						],
+						actions: {
+							classification: { type: "unchanged" },
+							addTagIds: [tagId],
+							removeTagIds: [],
+							setReviewStatus: { status: "needs_review", reviewerId },
+						},
+					})
+					.run();
+				const focusedViewId = generateId();
+				db.insert(schema.focusedView)
+					.values({ id: focusedViewId, budgetId, name: "View", sortOrder: 0 })
+					.run();
+				db.insert(schema.focusedViewCategory)
+					.values({ focusedViewId, categoryId })
+					.run();
+				db.insert(schema.importMapping)
+					.values({
+						id: generateId(),
+						budgetId,
+						name: "Bank CSV",
+						fileType: "csv",
+						columnMap: { date: "Date" },
+					})
+					.run();
+
 				const backup = service.exportBackup(budgetId, userId);
+				// A rule's Reviewer sits inside its JSON actions, not in a column.
+				expect(JSON.stringify(backup)).not.toContain(reviewerId);
 				const forbidden = new Set([
 					"createdBy",
 					"reviewerId",
@@ -1011,7 +1052,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(22);
+				expect(tables).toHaveLength(26);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);

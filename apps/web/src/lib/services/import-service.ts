@@ -9,14 +9,16 @@ import {
 	transaction,
 } from "@/db/schema";
 import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
-import type {
-	ImportColumnMap,
-	ImportCommitInput,
-	ImportCommitResponse,
-	ImportFileType,
-	ImportMappingDto,
-	ImportPreviewResponse,
-	ImportRowPreview,
+import {
+	type ImportColumnMap,
+	type ImportCommitInput,
+	type ImportCommitResponse,
+	type ImportFileType,
+	type ImportMappingDto,
+	type ImportPreviewResponse,
+	type ImportRowPreview,
+	importMappingProblem,
+	isImportFileType,
 } from "@/lib/contracts/planning";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
@@ -129,10 +131,6 @@ interface ParsedCandidateRow {
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
-}
-
-function isValidFileType(value: unknown): value is ImportFileType {
-	return value === "csv" || value === "ofx";
 }
 
 function normalizeHeader(header: string): string {
@@ -623,26 +621,8 @@ export class ImportService {
 		if (!name) {
 			throw new ImportServiceError(400, "Mapping name is required");
 		}
-		if (!isValidFileType(input.fileType)) {
-			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
-		}
-		if (
-			!input.columnMap ||
-			typeof input.columnMap !== "object" ||
-			Array.isArray(input.columnMap)
-		) {
-			throw new ImportServiceError(400, "columnMap must be an object");
-		}
-		if (
-			input.fileType === "csv" &&
-			(typeof input.columnMap.date !== "string" ||
-				input.columnMap.date.trim().length === 0)
-		) {
-			throw new ImportServiceError(
-				400,
-				"columnMap.date is required for CSV mappings",
-			);
-		}
+		const problem = importMappingProblem(input);
+		if (problem) throw new ImportServiceError(400, problem);
 
 		const id = generateId();
 		const now = new Date();
@@ -708,7 +688,7 @@ export class ImportService {
 		currencyCode: string,
 		columnMap?: ImportColumnMap,
 	): { columns: string[]; candidates: ParsedCandidateRow[] } {
-		if (!isValidFileType(fileType)) {
+		if (!isImportFileType(fileType)) {
 			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
 		}
 		if (typeof contents !== "string") {

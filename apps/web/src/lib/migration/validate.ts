@@ -1,3 +1,4 @@
+import { autoSplitRuleIssues } from "@/lib/auto-split";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -9,6 +10,7 @@ import {
 	linkedAccountModeRefusal,
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
+import { saveFocusedViewInput } from "@/lib/contracts/focused-views";
 import {
 	budgetingScopeModeRefusal,
 	canHoldForecastPlanned,
@@ -22,11 +24,17 @@ import {
 } from "@/lib/contracts/forecast";
 import {
 	canFundCardPayoff,
+	importMappingProblem,
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "@/lib/contracts/planning";
+import {
+	createTransactionRuleInput,
+	unavailableRuleFeature,
+} from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
+import { listRuleReferences } from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
@@ -452,6 +460,53 @@ export function validateNormalizedImport(
 		const key = `${t.accountRef}\u0000${t.provider}\u0000${t.externalTransactionId}`;
 		if (!tombstones.has(key)) tombstones.add(key);
 		else fail(`A synced-transaction tombstone appears twice.`);
+	}
+
+	/** The rows each kind of rule reference must name. */
+	const ruleTargets = {
+		payee: [payees, "Payee"],
+		category: [categories, "Category"],
+		tag: [tags, "Tag"],
+		account: [accounts, "account"],
+	} as const;
+	for (const rule of data.transactionRules) {
+		const owner = `Transaction Rule "${rule.name}"`;
+		const { conditions, actions } = rule;
+		// The rules API's own checks: the create schema, shipped features only,
+		// and an Auto-Split that adds up.
+		const parsed = createTransactionRuleInput.safeParse(rule);
+		if (!parsed.success)
+			fail(
+				`${owner} isn't one OpenBudget accepts (${parsed.error.issues[0]?.message}).`,
+			);
+		const unavailable = unavailableRuleFeature(conditions, actions);
+		if (unavailable)
+			fail(`${owner} uses ${unavailable}, which isn't available yet.`);
+		const [autoSplitError] = autoSplitRuleIssues(
+			conditions,
+			actions.classification,
+		).errors;
+		if (autoSplitError) fail(`${owner}: ${autoSplitError}`);
+		for (const { kind, id } of listRuleReferences(rule)) {
+			if (kind === "reviewer" || kind === "memberAttribution") continue;
+			const [rows, label] = ruleTargets[kind];
+			requireRef(rows, id, owner, label);
+		}
+	}
+
+	for (const view of data.focusedViews) {
+		const owner = `Focused View "${view.name}"`;
+		if (!saveFocusedViewInput.shape.name.safeParse(view.name).success)
+			fail(`${owner} has an invalid name.`);
+		for (const ref of view.categoryRefs)
+			requireRef(categories, ref, owner, "Category");
+	}
+
+	for (const mapping of data.importMappings) {
+		const owner = `Import mapping "${mapping.name}"`;
+		if (mapping.name.trim() === "") fail("An import mapping has no name.");
+		const problem = importMappingProblem(mapping);
+		if (problem) fail(`${owner}: ${problem}.`);
 	}
 
 	if (errors.length <= MAX_REPORTED_ERRORS) return errors;
