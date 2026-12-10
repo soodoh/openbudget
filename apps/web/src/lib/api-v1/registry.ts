@@ -1,0 +1,17 @@
+import type { ApiV1Endpoint } from "./endpoint";
+import { getBudget, listBudgets } from "./endpoints/budgets";
+import { getUser } from "./endpoints/user";
+
+/**
+ * Every `/api/v1` operation. Adding an endpoint here routes it, applies the
+ * token guards and lists it in `/api/v1/openapi.json`.
+ *
+ * Never register Personal Access Token management, Budget member, invite or
+ * ownership management, Budget deletion, or Bank Connection and
+ * `MarketDataProvider` credentials (ADR-0008): those stay session-only.
+ */
+export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
+	getUser,
+	listBudgets,
+	getBudget,
+];

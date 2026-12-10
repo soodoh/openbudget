@@ -88,7 +88,7 @@ describe("Personal Access Token routes", () => {
 		const [tokensRoute, tokenRoute, userRoute] = await Promise.all([
 			import("@/routes/api/settings/personal-access-tokens/index"),
 			import("@/routes/api/settings/personal-access-tokens/$tokenId"),
-			import("@/routes/api/v1/user"),
+			import("@/routes/api/v1/$"),
 		]);
 		const tokens = handlersOf(tokensRoute.Route);
 		const token = handlersOf(tokenRoute.Route);

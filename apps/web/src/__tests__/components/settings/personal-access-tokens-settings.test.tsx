@@ -231,3 +231,15 @@ it("revokes a token in one click", async () => {
 		.element(page.getByRole("row", { name: /Importer/ }))
 		.toBeVisible();
 });
+
+it("links to the interactive API docs and the OpenAPI document", async () => {
+	stubTokensApi([]);
+	await renderSettings();
+
+	await expect
+		.element(page.getByRole("link", { name: "API docs" }))
+		.toHaveAttribute("href", "/api/v1/docs");
+	await expect
+		.element(page.getByRole("link", { name: "OpenAPI 3.1 document" }))
+		.toHaveAttribute("href", "/api/v1/openapi.json");
+});

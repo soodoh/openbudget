@@ -74,6 +74,18 @@ export function PersonalAccessTokensSettings() {
 						<code>/api/v1</code>) as you. They can never manage tokens, members,
 						or Bank Connections.
 					</CardDescription>
+					<p className="text-sm">
+						<a className="underline underline-offset-4" href="/api/v1/docs">
+							API docs
+						</a>
+						{" · "}
+						<a
+							className="underline underline-offset-4"
+							href="/api/v1/openapi.json"
+						>
+							OpenAPI 3.1 document
+						</a>
+					</p>
 				</div>
 				<Button onClick={() => setCreateOpen(true)}>
 					<Plus /> Create token

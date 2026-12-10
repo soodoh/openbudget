@@ -7,6 +7,7 @@ import {
 	personalAccessTokenBudget,
 } from "@/db/schema";
 import {
+	type BudgetRole,
 	PERSONAL_ACCESS_TOKEN_EXPIRY_DAYS,
 	type PersonalAccessTokenCapability,
 	type PersonalAccessTokenScopeMode,
@@ -49,6 +50,18 @@ export interface AuthenticatedPersonalAccessToken {
 	/** The selected **Budgets** (empty for `all_budgets`). */
 	budgetIds: string[];
 }
+
+/** A Budget a token can reach, with its owner's live **Budget Role** there. */
+export interface ReachableBudget {
+	budgetId: string;
+	role: BudgetRole;
+}
+
+/** A Budget a token can reach, with the owner's live **Budget Role** in it. */
+export type ReachableBudgetDetails = Pick<
+	typeof budget.$inferSelect,
+	"id" | "name" | "mode" | "currency" | "timezone" | "createdAt" | "updatedAt"
+> & { role: BudgetRole };
 
 /**
  * Creates, lists and revokes a user's **Personal Access Tokens**. Callers must
@@ -175,6 +188,56 @@ export class PersonalAccessTokenService {
 				.all()
 				.map(({ budgetId }) => budgetId),
 		};
+	}
+
+	/**
+	 * Every Budget the token can reach right now: its scope intersected with
+	 * the owner's current memberships, each with the owner's live **Budget
+	 * Role**. Read on every request, so removing or demoting a member takes
+	 * effect immediately (ADR-0008).
+	 */
+	reachableBudgets(token: AuthenticatedPersonalAccessToken): ReachableBudget[] {
+		const memberships = this.db
+			.select({ budgetId: budgetMember.budgetId, role: budgetMember.role })
+			.from(budgetMember)
+			.where(eq(budgetMember.userId, token.userId))
+			.all()
+			.map(({ budgetId, role }) => ({ budgetId, role: role as BudgetRole }));
+		if (token.scopeMode === "all_budgets") return memberships;
+		const scoped = new Set(token.budgetIds);
+		return memberships.filter(({ budgetId }) => scoped.has(budgetId));
+	}
+
+	/**
+	 * The Budgets behind `reachableBudgets`, each with the owner's live role,
+	 * ordered by name.
+	 */
+	listReachableBudgets(
+		token: AuthenticatedPersonalAccessToken,
+	): ReachableBudgetDetails[] {
+		const reachable = this.reachableBudgets(token);
+		if (!reachable.length) return [];
+		const roles = new Map(
+			reachable.map(({ budgetId, role }) => [budgetId, role]),
+		);
+		return this.db
+			.select({
+				id: budget.id,
+				name: budget.name,
+				mode: budget.mode,
+				currency: budget.currency,
+				timezone: budget.timezone,
+				createdAt: budget.createdAt,
+				updatedAt: budget.updatedAt,
+			})
+			.from(budget)
+			.where(inArray(budget.id, [...roles.keys()]))
+			.all()
+			.flatMap((row) => {
+				const role = roles.get(row.id);
+				return role ? [{ ...row, role }] : [];
+			})
+			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 	}
 
 	private summarize(rows: TokenRow[]): PersonalAccessTokenSummary[] {

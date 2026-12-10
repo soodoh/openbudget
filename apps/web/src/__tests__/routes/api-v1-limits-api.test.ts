@@ -83,7 +83,7 @@ describe("/api/v1 rate limiting and CORS", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 		const [userRoute, tokensRoute] = await Promise.all([
-			import("@/routes/api/v1/user"),
+			import("@/routes/api/v1/$"),
 			import("@/routes/api/settings/personal-access-tokens/index"),
 		]);
 		const user = handlersOf(userRoute.Route);
@@ -154,7 +154,12 @@ describe("/api/v1 rate limiting and CORS", () => {
 			expect(fourth.headers.get("ratelimit-limit")).toBe("3");
 			expect(fourth.headers.get("ratelimit-remaining")).toBe("0");
 			expect(fourth.headers.get("ratelimit-reset")).toBe("30");
-			expect(await fourth.json()).toEqual({ error: "Too Many Requests" });
+			expect(await fourth.json()).toEqual({
+				error: {
+					code: "rate_limited",
+					message: expect.stringContaining("too many requests"),
+				},
+			});
 
 			// Token U, owned by the same user, has its own window.
 			const other = await api.getUser(u);
@@ -172,6 +177,28 @@ describe("/api/v1 rate limiting and CORS", () => {
 			const slid = await api.getUser(t);
 			expect(slid.status).toBe(200);
 			expect(slid.headers.get("ratelimit-remaining")).toBe("0");
+			expect((await api.getUser(t)).status).toBe(429);
+		});
+
+		it("shares one allowance across every endpoint and marks error responses", async () => {
+			const api = await setup({ apiRateLimitPerMin: 2 });
+			const t = api.createToken();
+			const get = (path: string) =>
+				call(
+					api.user.GET,
+					new Request(`http://localhost/api/v1${path}`, {
+						headers: { authorization: `Bearer ${t}` },
+					}),
+				);
+
+			const budgets = await get("/budgets");
+			expect(budgets.status).toBe(200);
+			expect(budgets.headers.get("ratelimit-remaining")).toBe("1");
+
+			const missing = await get("/no-such-endpoint");
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("ratelimit-remaining")).toBe("0");
+
 			expect((await api.getUser(t)).status).toBe(429);
 		});
 
@@ -253,6 +280,35 @@ describe("/api/v1 rate limiting and CORS", () => {
 			const unauthorized = await api.getUser("ob_pat_nope", { origin: APP });
 			expect(unauthorized.status).toBe(401);
 			expect(unauthorized.headers.get("access-control-allow-origin")).toBe(APP);
+		});
+
+		it("keeps the CORS and rate-limit headers on an unexpected server error", async () => {
+			const api = await setup({ apiCorsOrigins: [APP], apiRateLimitPerMin: 5 });
+			const { UserSettingsService } = await import(
+				"@/lib/services/user-settings-service"
+			);
+			vi.spyOn(UserSettingsService.prototype, "getProfile").mockImplementation(
+				() => {
+					throw new Error("SQLITE_IOERR: disk I/O error");
+				},
+			);
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const failed = await api.getUser(api.createToken(), { origin: APP });
+				expect(failed.status).toBe(500);
+				expect(await failed.json()).toEqual({
+					error: {
+						code: "internal_error",
+						message: "Something went wrong on the server",
+					},
+				});
+				expect(failed.headers.get("access-control-allow-origin")).toBe(APP);
+				expect(failed.headers.get("ratelimit-remaining")).toBe("4");
+				expect(errors).toHaveBeenCalled();
+			} finally {
+				errors.mockRestore();
+				vi.restoreAllMocks();
+			}
 		});
 
 		it("gives other origins, and requests without an origin, no CORS headers", async () => {

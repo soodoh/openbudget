@@ -1,27 +1,20 @@
 /**
- * The shared edge of every `/api/v1` route: CORS for allowlisted origins,
- * Personal Access Token authentication, and the per-token rate limit. Internal
- * session routes never go through here, so they get none of it.
+ * The shared HTTP edge of `/api/v1`: CORS for allowlisted origins and the
+ * per-token rate limit. Internal session routes never go through here, so they
+ * get none of it.
  */
-import { requirePersonalAccessToken } from "@/lib/auth-middleware";
+import type { ApiV1RateLimit } from "@/lib/api-v1/dispatch";
+import { API_V1_METHODS, type ApiV1Method } from "@/lib/api-v1/endpoint";
 import type { AuthenticatedPersonalAccessToken } from "@/lib/services/personal-access-token-service";
 import { getConfig } from "./config";
 import { SlidingWindowLimiter } from "./sliding-window-limiter";
 
-export interface ApiV1Context {
-	request: Request;
-	params: Record<string, string>;
-	token: AuthenticatedPersonalAccessToken;
-}
+type RequestHandler = (request: Request) => Promise<Response>;
+type RouteContext = { request: Request };
 
-type ApiV1Handler = (context: ApiV1Context) => Response | Promise<Response>;
-type RouteContext = Pick<ApiV1Context, "request" | "params">;
-
-const HTTP_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"] as const;
-type HttpMethod = (typeof HTTP_METHODS)[number];
-
-type ServerHandlers = Partial<
-	Record<HttpMethod | "OPTIONS", (context: RouteContext) => Promise<Response>>
+type ServerHandlers = Record<
+	ApiV1Method | "OPTIONS",
+	(context: RouteContext) => Promise<Response>
 >;
 
 const PREFLIGHT_MAX_AGE_SECONDS = "600";
@@ -52,10 +45,14 @@ function withHeaders(
 	});
 }
 
-function rateLimit(token: AuthenticatedPersonalAccessToken): {
-	headers: Record<string, string>;
-	refused: boolean;
-} {
+/**
+ * Spends one request from the token's allowance under the instance's
+ * `OPENBUDGET_API_RATE_LIMIT_PER_MIN` sliding window. A limit of 0 never
+ * refuses and sends no headers.
+ */
+export function rateLimitApiV1Token(
+	token: AuthenticatedPersonalAccessToken,
+): ApiV1RateLimit {
 	const limit = getConfig().apiRateLimitPerMin;
 	if (limit === 0) return { headers: {}, refused: false };
 	const result = limiter.take(token.tokenId, limit, Date.now());
@@ -68,38 +65,24 @@ function rateLimit(token: AuthenticatedPersonalAccessToken): {
 	return { headers, refused: !result.allowed };
 }
 
-async function handle(
-	handler: ApiV1Handler,
-	{ request, params }: RouteContext,
+async function withCors(
+	handle: RequestHandler,
+	request: Request,
 ): Promise<Response> {
-	let response: Response;
-	let headers: Record<string, string> = {};
-	try {
-		const token = requirePersonalAccessToken(request);
-		const limited = rateLimit(token);
-		headers = limited.headers;
-		response = limited.refused
-			? Response.json({ error: "Too Many Requests" }, { status: 429 })
-			: await handler({ request, params, token });
-	} catch (thrown) {
-		if (!(thrown instanceof Response)) throw thrown;
-		response = thrown;
-	}
+	const response = await handle(request);
 	const origin = allowedOrigin(request);
+	const headers: Record<string, string> = {};
 	if (origin) {
-		headers = { ...headers, "Access-Control-Allow-Origin": origin };
+		headers["Access-Control-Allow-Origin"] = origin;
 		// Only name the rate-limit headers when the limiter sends them.
-		if (headers["RateLimit-Limit"]) {
+		if (response.headers.has("RateLimit-Limit")) {
 			headers["Access-Control-Expose-Headers"] = EXPOSED_HEADERS;
 		}
 	}
 	return withHeaders(response, headers, getConfig().apiCorsOrigins.length > 0);
 }
 
-function preflight(
-	methods: readonly HttpMethod[],
-	{ request }: RouteContext,
-): Response {
+function preflight({ request }: RouteContext): Response {
 	const origin = allowedOrigin(request);
 	const response = new Response(null, { status: 204 });
 	return withHeaders(
@@ -107,7 +90,9 @@ function preflight(
 		origin
 			? {
 					"Access-Control-Allow-Origin": origin,
-					"Access-Control-Allow-Methods": [...methods, "OPTIONS"].join(", "),
+					"Access-Control-Allow-Methods": [...API_V1_METHODS, "OPTIONS"].join(
+						", ",
+					),
 					"Access-Control-Allow-Headers": "Authorization, Content-Type",
 					"Access-Control-Max-Age": PREFLIGHT_MAX_AGE_SECONDS,
 				}
@@ -117,21 +102,16 @@ function preflight(
 }
 
 /**
- * The server handlers of an `/api/v1` route, one per HTTP method given, plus
- * the `OPTIONS` preflight. Each handler runs only for a valid Personal Access
- * Token that is within its rate limit; every response, errors included, carries
- * CORS headers for an allowlisted `Origin` and the token's `RateLimit-*` state.
+ * The server handlers of the `/api/v1` route: every HTTP method goes to
+ * `handle`, plus an unauthenticated `OPTIONS` preflight. Every response,
+ * errors included, carries CORS headers for an allowlisted `Origin`.
  */
-export function apiV1Handlers(
-	handlers: Partial<Record<HttpMethod, ApiV1Handler>>,
-): ServerHandlers {
-	const methods = HTTP_METHODS.filter((method) => handlers[method]);
-	const routes: ServerHandlers = {
-		OPTIONS: async (context) => preflight(methods, context),
-	};
-	for (const method of methods) {
-		const handler = handlers[method];
-		if (handler) routes[method] = (context) => handle(handler, context);
+export function apiV1Handlers(handle: RequestHandler): ServerHandlers {
+	const routes = {
+		OPTIONS: async (context: RouteContext) => preflight(context),
+	} as ServerHandlers;
+	for (const method of API_V1_METHODS) {
+		routes[method] = ({ request }) => withCors(handle, request);
 	}
 	return routes;
 }
