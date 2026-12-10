@@ -31,6 +31,7 @@ import type {
 	FreshStartInput,
 	UpdateBudgetInput,
 } from "../contracts/budget";
+import { referenceMonthlyIncomeModeRefusal } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
@@ -43,7 +44,7 @@ import {
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
-import { requireZeroBasedMode } from "./budget-mode-guard";
+import { requireModeAllows } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole, ServiceError } from "./payee-service";
@@ -295,9 +296,7 @@ export class BudgetService {
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
 		const { referenceMonthlyIncome } = input;
 		if (referenceMonthlyIncome !== undefined) {
-			requireZeroBasedMode(this.db, budgetId, {
-				message:
-					"Reference Monthly Income is only available in Zero-Based Mode",
+			requireModeAllows(this.db, budgetId, referenceMonthlyIncomeModeRefusal, {
 				createError: (message, status) =>
 					new BudgetServiceError(message, status),
 			});

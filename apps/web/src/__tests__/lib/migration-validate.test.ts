@@ -1402,6 +1402,72 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("Budget settings against the Budget Mode", () => {
+		it("refuses a Reference Monthly Income in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: 500_000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+			]);
+		});
+
+		it("refuses a Forecast Layout other than Flex in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: false },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Category Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("refuses an initialized Flex Layout in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "flex", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("reports every setting the Budget Mode can't hold", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toHaveLength(2);
+		});
+
+		it.each([
+			[
+				"a Reference Monthly Income in Zero-Based Mode",
+				"zero_based",
+				{
+					referenceMonthlyIncome: 500_000,
+					forecastLayout: "flex",
+					flexLayoutInitialized: false,
+				},
+			],
+			[
+				"Category Layout with Flex Layout initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "category", flexLayoutInitialized: true },
+			],
+			[
+				"Flex Layout not yet initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "flex", flexLayoutInitialized: false },
+			],
+		] as const)("accepts %s", (_label, mode, budget) => {
+			expect(
+				validateNormalizedImport(makeNormalizedImport({ mode, budget })),
+			).toEqual([]);
+		});
+	});
+
 	describe("error cap", () => {
 		it("reports the first 20 problems and counts the rest", () => {
 			const data = makeNormalizedImport({
