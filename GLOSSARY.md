@@ -217,7 +217,7 @@ An occurrence of a **Scheduled Transaction** the user chose not to pay: it never
 _Avoid_: Dismissed, cancelled occurrence
 
 **Detected Recurring**:
-A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket.
+A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket.
 _Avoid_: Suggestion, auto-detected bill, subscription
 
 ### Reporting & Overview

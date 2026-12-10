@@ -1,17 +1,28 @@
-import { and, asc, between, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import {
+	and,
+	asc,
+	between,
+	eq,
+	isNotNull,
+	isNull,
+	ne,
+	notExists,
+} from "drizzle-orm";
 import {
 	category,
 	financialAccount,
 	payee,
 	scheduledTransaction,
 	transaction,
+	transactionSplit,
 } from "@/db/schema";
 import {
 	addMonths,
+	clampDayToMonth,
 	type Day,
+	DETECTED_RECURRING_FREQUENCIES,
 	type DetectedRecurringFrequency,
 	dayDistance,
-	lastDayOfMonth,
 	monthFromDay,
 } from "../contracts/common";
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
@@ -19,91 +30,107 @@ import { getTodayInTimezone } from "../planning/occurrences";
 import { type DbExecutor, requireBudget } from "./payee-service";
 
 /** A stream needs at least this many transactions to be proposed. */
-export const MIN_DETECTED_OCCURRENCES = 3;
+const MIN_DETECTED_TRANSACTIONS = 3;
 
 /** How far back detection reads for every cadence but yearly. */
-export const DETECTION_LOOKBACK_MONTHS = 18;
+const DETECTION_LOOKBACK_MONTHS = 18;
 
 /**
- * Three yearly transactions span two years, more than the 18-month window,
- * so yearly streams read back two years and a month.
+ * Three yearly transactions, and up to a year until the next one is due,
+ * span more than three years: so yearly streams read back 38 months, and a
+ * steady one stays proposed from its third transaction on.
  */
-export const YEARLY_DETECTION_LOOKBACK_MONTHS = 25;
+const YEARLY_DETECTION_LOOKBACK_MONTHS = 38;
 
 /**
  * A stream's amounts vary narrowly when the largest is at most this fraction
  * above the smallest (by magnitude); only then is `autoPost` suggested.
  */
-export const NARROW_AMOUNT_VARIANCE = 0.05;
-
-interface Cadence {
-	frequency: DetectedRecurringFrequency;
-	/** Every gap between consecutive transactions falls within these days. */
-	minGap: number;
-	maxGap: number;
-	lookbackMonths: number;
-}
+const NARROW_AMOUNT_VARIANCE = 0.05;
 
 /**
- * The gap ranges are disjoint, so a stream fits at most one cadence. Each
- * allows for weekends and month lengths moving a charge a few days.
+ * Every gap between consecutive transactions, and from the latest one to
+ * today, falls within `minGap`..`maxGap` days. The ranges are disjoint, so a
+ * stream fits at most one cadence, and each allows for weekends and month
+ * lengths moving a charge a few days.
  */
-const CADENCES: readonly Cadence[] = [
-	{
-		frequency: "weekly",
-		minGap: 5,
-		maxGap: 9,
-		lookbackMonths: DETECTION_LOOKBACK_MONTHS,
-	},
-	{
-		frequency: "biweekly",
+const CADENCES: Record<
+	DetectedRecurringFrequency,
+	{ minGap: number; maxGap: number; lookbackMonths: number }
+> = {
+	weekly: { minGap: 5, maxGap: 9, lookbackMonths: DETECTION_LOOKBACK_MONTHS },
+	biweekly: {
 		minGap: 12,
 		maxGap: 16,
 		lookbackMonths: DETECTION_LOOKBACK_MONTHS,
 	},
-	{
-		frequency: "monthly",
+	monthly: {
 		minGap: 26,
 		maxGap: 35,
 		lookbackMonths: DETECTION_LOOKBACK_MONTHS,
 	},
-	{
-		frequency: "every_3_months",
+	every_3_months: {
 		minGap: 80,
 		maxGap: 101,
 		lookbackMonths: DETECTION_LOOKBACK_MONTHS,
 	},
-	{
-		frequency: "yearly",
+	yearly: {
 		minGap: 351,
 		maxGap: 380,
 		lookbackMonths: YEARLY_DETECTION_LOOKBACK_MONTHS,
 	},
-];
+};
 
 type DetectionRow = ReturnType<typeof loadDetectionRows>[number];
 
+/** Which of a Payee's transactions a stream holds. */
+type AmountBucket =
+	| { kind: "exact"; amount: number }
+	/** The Payee's transactions of this sign left over by its exact streams. */
+	| { kind: "varying"; sign: number };
+
 interface Stream {
-	payeeId: string;
 	frequency: DetectedRecurringFrequency;
-	/** The exact amount, or `-*` / `+*` for the Payee's varying stream. */
-	bucket: string;
+	bucket: AmountBucket;
 	/** Oldest first. */
 	rows: DetectionRow[];
 }
 
+/** The fingerprint's amount bucket: the exact amount, or `-*` / `+*`. */
+function bucketKey(bucket: AmountBucket): string {
+	if (bucket.kind === "exact") return String(bucket.amount);
+	return bucket.sign < 0 ? "-*" : "+*";
+}
+
 /** The same day `months` months earlier, clamped to that month's last day. */
 function monthsBefore(day: Day, months: number): Day {
-	const month = addMonths(monthFromDay(day), -months);
-	const sameDay = `${month}-${day.slice(8)}`;
-	const last = lastDayOfMonth(month);
-	return sameDay > last ? last : sameDay;
+	return clampDayToMonth(
+		addMonths(monthFromDay(day), -months),
+		Number(day.slice(8)),
+	);
+}
+
+/** Payee names match whatever their case or spacing. */
+function normalisePayeeName(name: string): string {
+	return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
+	const groups = new Map<K, T[]>();
+	for (const item of items) {
+		const key = keyOf(item);
+		const group = groups.get(key);
+		if (group) group.push(item);
+		else groups.set(key, [item]);
+	}
+	return groups;
 }
 
 /**
  * The ledger rows detection reads: visible, normal (not opening or
- * adjustment), non-transfer, non-zero rows with a Payee, dated in the window
- * up to today. Rows a schedule posted are already scheduled, so they stay out.
+ * adjustment), non-zero rows with a Payee, dated in the window up to today.
+ * Transfers stay out, including split ones, and so do rows a schedule posted,
+ * which are already scheduled.
  */
 function loadDetectionRows(
 	db: DbExecutor,
@@ -136,6 +163,17 @@ function loadDetectionRows(
 				isNull(transaction.scheduledTransactionId),
 				ne(transaction.amount, 0),
 				between(transaction.date, from, today),
+				notExists(
+					db
+						.select({ id: transactionSplit.id })
+						.from(transactionSplit)
+						.where(
+							and(
+								eq(transactionSplit.transactionId, transaction.id),
+								isNotNull(transactionSplit.transferTransactionId),
+							),
+						),
+				),
 			),
 		)
 		.orderBy(asc(transaction.date), asc(transaction.id))
@@ -145,19 +183,16 @@ function loadDetectionRows(
 /** Every Payee schedule in the budget, whatever its status. */
 function loadPayeeSchedules(db: DbExecutor, budgetId: string) {
 	return db
-		.select({
-			payeeId: scheduledTransaction.payeeId,
-			amount: scheduledTransaction.amount,
-		})
+		.select({ payeeName: payee.name, amount: scheduledTransaction.amount })
 		.from(scheduledTransaction)
 		.innerJoin(
 			financialAccount,
 			eq(financialAccount.id, scheduledTransaction.accountId),
 		)
+		.innerJoin(payee, eq(payee.id, scheduledTransaction.payeeId))
 		.where(
 			and(
 				eq(financialAccount.budgetId, budgetId),
-				isNotNull(scheduledTransaction.payeeId),
 				isNull(scheduledTransaction.transferAccountId),
 			),
 		)
@@ -167,22 +202,27 @@ function loadPayeeSchedules(db: DbExecutor, budgetId: string) {
 
 /**
  * The cadence `rows` (oldest first) follow, and the rows in its window: at
- * least three, every consecutive gap within the cadence's range. A row off
- * the cadence, or a missed period, means no consistent cadence.
+ * least three, every consecutive gap within the cadence's range, and the next
+ * one not yet overdue today. A row off the cadence, or a missed period, means
+ * no consistent cadence.
  */
 function findCadence(
 	rows: DetectionRow[],
 	today: Day,
-): { frequency: DetectedRecurringFrequency; rows: DetectionRow[] } | null {
-	for (const { frequency, minGap, maxGap, lookbackMonths } of CADENCES) {
+): Omit<Stream, "bucket"> | null {
+	for (const frequency of DETECTED_RECURRING_FREQUENCIES) {
+		const { minGap, maxGap, lookbackMonths } = CADENCES[frequency];
 		const from = monthsBefore(today, lookbackMonths);
 		const inWindow = rows.filter(({ date }) => date >= from);
-		if (inWindow.length < MIN_DETECTED_OCCURRENCES) continue;
-		const consistent = inWindow.every((row, index) => {
-			if (index === 0) return true;
-			const gap = dayDistance(inWindow[index - 1].date, row.date);
-			return gap >= minGap && gap <= maxGap;
-		});
+		if (inWindow.length < MIN_DETECTED_TRANSACTIONS) continue;
+		const latest = inWindow[inWindow.length - 1];
+		const consistent =
+			dayDistance(latest.date, today) <= maxGap &&
+			inWindow.every((row, index) => {
+				if (index === 0) return true;
+				const gap = dayDistance(inWindow[index - 1].date, row.date);
+				return gap >= minGap && gap <= maxGap;
+			});
 		if (consistent) return { frequency, rows: inWindow };
 	}
 	return null;
@@ -194,75 +234,61 @@ function findCadence(
  * Payee are found apart. The rows left over, if they follow a cadence
  * together, form one more stream of varying amounts (such as a utility bill).
  */
-function findStreams(
-	payeeId: string,
-	sign: string,
-	rows: DetectionRow[],
-	today: Day,
-): Stream[] {
-	const byAmount = new Map<number, DetectionRow[]>();
-	for (const row of rows) {
-		byAmount.set(row.amount, [...(byAmount.get(row.amount) ?? []), row]);
-	}
+function findStreams(sign: number, rows: DetectionRow[], today: Day): Stream[] {
 	const streams: Stream[] = [];
 	const leftover: DetectionRow[] = [];
-	for (const [amount, list] of [...byAmount].sort(([a], [b]) => a - b)) {
+	const byAmount = [...groupBy(rows, ({ amount }) => amount)].sort(
+		([a], [b]) => a - b,
+	);
+	for (const [amount, list] of byAmount) {
 		const found = findCadence(list, today);
-		if (found) {
-			streams.push({ payeeId, ...found, bucket: String(amount) });
-		} else {
-			leftover.push(...list);
-		}
+		if (found) streams.push({ ...found, bucket: { kind: "exact", amount } });
+		else leftover.push(...list);
 	}
 	leftover.sort(
 		(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
 	);
 	const varying = findCadence(leftover, today);
-	if (varying) streams.push({ payeeId, ...varying, bucket: `${sign}*` });
+	if (varying) streams.push({ ...varying, bucket: { kind: "varying", sign } });
 	return streams;
 }
 
 /**
- * Drops the streams a schedule for their Payee already covers: a schedule
- * with a stream's exact amount covers that stream, and any other schedule of
- * the same sign covers the Payee's varying stream.
+ * Drops the streams a schedule for their Payee already covers. A schedule
+ * covers the stream of its exact amount; one whose amount no exact stream
+ * has covers the varying stream when its amount lies within that stream's.
  */
 function withoutScheduled(
 	streams: Stream[],
-	schedules: { payeeId: string | null; amount: number }[],
-	sign: number,
+	scheduleAmounts: number[],
 ): Stream[] {
-	const sameSign = schedules.filter(({ amount }) => Math.sign(amount) === sign);
-	const exactBuckets = new Set(
-		streams.filter(({ bucket }) => !bucket.endsWith("*")).map((s) => s.bucket),
+	const exactAmounts = new Set(
+		streams.flatMap(({ bucket }) =>
+			bucket.kind === "exact" ? [bucket.amount] : [],
+		),
 	);
-	return streams.filter(({ bucket }) =>
-		bucket.endsWith("*")
-			? !sameSign.some(({ amount }) => !exactBuckets.has(String(amount)))
-			: !sameSign.some(({ amount }) => String(amount) === bucket),
-	);
+	return streams.filter(({ bucket, rows }) => {
+		if (bucket.kind === "exact") {
+			return !scheduleAmounts.includes(bucket.amount);
+		}
+		const amounts = rows.map(({ amount }) => amount);
+		const [min, max] = [Math.min(...amounts), Math.max(...amounts)];
+		return !scheduleAmounts.some(
+			(amount) => !exactAmounts.has(amount) && amount >= min && amount <= max,
+		);
+	});
 }
 
-/** Payee names match whatever their case or spacing. */
-function normalisePayeeName(name: string): string {
-	return name.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function toCandidate({
-	frequency,
-	bucket,
-	rows,
-}: Stream): DetectedRecurringCandidateDto {
+function toCandidate(
+	payeeKey: string,
+	{ frequency, bucket, rows }: Stream,
+): DetectedRecurringCandidateDto {
 	const latest = rows[rows.length - 1];
 	const amounts = rows.map(({ amount }) => amount);
 	const magnitudes = amounts.map(Math.abs);
 	const smallest = Math.min(...magnitudes);
 	return {
-		patternKey: JSON.stringify([
-			normalisePayeeName(latest.payeeName),
-			frequency,
-			bucket,
-		]),
+		patternKey: JSON.stringify([payeeKey, frequency, bucketKey(bucket)]),
 		payeeId: latest.payeeId,
 		payeeName: latest.payeeName,
 		frequency,
@@ -275,7 +301,7 @@ function toCandidate({
 		accountName: latest.accountName,
 		categoryId: latest.categoryId,
 		categoryName: latest.categoryName,
-		occurrences: rows.map(({ id, date, amount }) => ({
+		history: rows.map(({ id, date, amount }) => ({
 			transactionId: id,
 			date,
 			amount,
@@ -286,7 +312,8 @@ function toCandidate({
 /**
  * Deterministic local cadence detection for the Recurring page's Detected
  * Recurring tab (ADR-0006): the same ledger always yields the same
- * candidates, and nothing leaves the server. Never writes.
+ * candidates, and nothing leaves the server. Payees are told apart by
+ * normalised name, as the fingerprint does. Never writes.
  */
 export class RecurringDetectionService {
 	constructor(private readonly db: DbExecutor) {}
@@ -301,26 +328,30 @@ export class RecurringDetectionService {
 			today,
 		);
 		const schedules = loadPayeeSchedules(this.db, budgetId);
-		const groups = new Map<string, DetectionRow[]>();
-		for (const row of rows) {
-			const key = `${row.payeeId}|${Math.sign(row.amount)}`;
-			groups.set(key, [...(groups.get(key) ?? []), row]);
-		}
+		const groups = groupBy(
+			rows,
+			(row) => `${Math.sign(row.amount)}|${normalisePayeeName(row.payeeName)}`,
+		);
 		const candidates = [...groups.values()].flatMap((group) => {
-			const { payeeId, amount } = group[0];
-			const sign = Math.sign(amount);
+			const payeeKey = normalisePayeeName(group[0].payeeName);
+			const sign = Math.sign(group[0].amount);
+			const scheduleAmounts = schedules
+				.filter(
+					(schedule) =>
+						normalisePayeeName(schedule.payeeName) === payeeKey &&
+						Math.sign(schedule.amount) === sign,
+				)
+				.map(({ amount }) => amount);
 			return withoutScheduled(
-				findStreams(payeeId, sign < 0 ? "-" : "+", group, today),
-				schedules.filter((schedule) => schedule.payeeId === payeeId),
-				sign,
-			).map(toCandidate);
+				findStreams(sign, group, today),
+				scheduleAmounts,
+			).map((stream) => toCandidate(payeeKey, stream));
 		});
 		return candidates.sort(
 			(a, b) =>
 				normalisePayeeName(a.payeeName).localeCompare(
 					normalisePayeeName(b.payeeName),
 				) ||
-				a.payeeId.localeCompare(b.payeeId) ||
 				Math.abs(a.amount) - Math.abs(b.amount) ||
 				a.patternKey.localeCompare(b.patternKey),
 		);

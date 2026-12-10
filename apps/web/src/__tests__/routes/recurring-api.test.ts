@@ -64,7 +64,14 @@ describe("Recurring month API", () => {
 		return budgetId;
 	}
 
-	async function getMonth(budgetId: string, query: string): Promise<Response> {
+	/** Imports a route module once the mocks are in place, and calls its GET. */
+	async function get(
+		route: () => Promise<{
+			Route: { options: { server?: { handlers?: unknown } } };
+		}>,
+		budgetId: string,
+		path: string,
+	): Promise<Response> {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({
 			requireSession: vi.fn(async () => ({ user: { id: userId } })),
@@ -73,22 +80,25 @@ describe("Recurring month API", () => {
 				budgetRole: actorRole,
 			})),
 		}));
-		const routeModule = await import(
-			"@/routes/api/budgets/$budgetId/recurring"
-		);
-		const handlers = routeModule.Route.options.server?.handlers as
+		const handlers = (await route()).Route.options.server?.handlers as
 			| Record<string, RouteHandler>
 			| undefined;
 		const handler = handlers?.GET;
 		if (!handler) throw new Error("Missing GET route handler");
 		const res = await handler({
-			request: new Request(
-				`http://localhost/api/budgets/${budgetId}/recurring${query}`,
-			),
+			request: new Request(`http://localhost/api/budgets/${budgetId}/${path}`),
 			params: { budgetId },
 		});
 		if (!(res instanceof Response)) throw new Error("Expected Response");
 		return res;
+	}
+
+	function getMonth(budgetId: string, query: string): Promise<Response> {
+		return get(
+			() => import("@/routes/api/budgets/$budgetId/recurring"),
+			budgetId,
+			`recurring${query}`,
+		);
 	}
 
 	it.each(["zero_based", "forecast"] as const)(
@@ -145,30 +155,11 @@ describe("Recurring month API", () => {
 					})
 					.run();
 			}
-			vi.doMock("@/db", () => ({ db }));
-			vi.doMock("@/lib/auth-middleware", () => ({
-				requireSession: vi.fn(async () => ({ user: { id: userId } })),
-				requireBudgetAccess: vi.fn(async () => ({
-					user: { id: userId },
-					budgetRole: actorRole,
-				})),
-			}));
-			const routeModule = await import(
-				"@/routes/api/budgets/$budgetId/recurring.detected"
+			const res = await get(
+				() => import("@/routes/api/budgets/$budgetId/recurring.detected"),
+				budgetId,
+				"recurring/detected",
 			);
-			const handler = (
-				routeModule.Route.options.server?.handlers as
-					| Record<string, RouteHandler>
-					| undefined
-			)?.GET;
-			if (!handler) throw new Error("Missing GET route handler");
-			const res = await handler({
-				request: new Request(
-					`http://localhost/api/budgets/${budgetId}/recurring/detected`,
-				),
-				params: { budgetId },
-			});
-			if (!(res instanceof Response)) throw new Error("Expected Response");
 
 			expect(res.status).toBe(200);
 			const body = (await res.json()) as DetectedRecurringCandidateDto[];
@@ -178,7 +169,7 @@ describe("Recurring month API", () => {
 					payeeId,
 					frequency: "monthly",
 					suggestedAutoPost: true,
-					occurrences: [
+					history: [
 						{ date: "2026-01-03" },
 						{ date: "2026-02-03" },
 						{ date: "2026-03-03" },

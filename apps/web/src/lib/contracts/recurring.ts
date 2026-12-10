@@ -183,7 +183,7 @@ export function summarizeRecurringOccurrences(
 }
 
 /** One ledger transaction of a Detected Recurring candidate's history. */
-export interface DetectedRecurringOccurrenceDto {
+export interface DetectedRecurringTransactionDto {
 	transactionId: string;
 	date: Day;
 	amount: Minor;
@@ -198,7 +198,7 @@ export interface DetectedRecurringCandidateDto {
 	/**
 	 * The pattern's fingerprint: normalised Payee name, cadence, and amount
 	 * bucket (the exact amount, or `-*` / `+*` for a Payee's stream of varying
-	 * amounts). Stable while the pattern continues.
+	 * amounts), as a JSON array. Stable while the pattern continues.
 	 */
 	patternKey: string;
 	payeeId: string;
@@ -215,7 +215,7 @@ export interface DetectedRecurringCandidateDto {
 	categoryId: string | null;
 	categoryName: string | null;
 	/** The transactions that form the pattern, oldest first. */
-	occurrences: DetectedRecurringOccurrenceDto[];
+	history: DetectedRecurringTransactionDto[];
 }
 
 export interface RecurringMonthDto {

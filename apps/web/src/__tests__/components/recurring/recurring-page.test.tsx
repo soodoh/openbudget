@@ -139,7 +139,7 @@ function candidate(
 		accountName: "Checking",
 		categoryId: "subscriptions",
 		categoryName: "Subscriptions",
-		occurrences: [
+		history: [
 			{ transactionId: "a1", date: "2025-12-03", amount: -299 },
 			{ transactionId: "a2", date: "2026-01-03", amount: -299 },
 			{ transactionId: "a3", date: "2026-02-03", amount: -299 },
@@ -162,7 +162,7 @@ const DETECTED: DetectedRecurringCandidateDto[] = [
 		suggestedAutoPost: false,
 		categoryId: null,
 		categoryName: null,
-		occurrences: [
+		history: [
 			{ transactionId: "p1", date: "2026-01-06", amount: -9_830 },
 			{ transactionId: "p2", date: "2026-02-05", amount: -12_004 },
 			{ transactionId: "p3", date: "2026-03-05", amount: -4_512 },
@@ -1162,7 +1162,7 @@ describe("Detected Recurring tab", () => {
 					candidate({
 						patternKey: "weekly",
 						frequency: "weekly",
-						occurrences: weekly,
+						history: weekly,
 					}),
 				]),
 		});

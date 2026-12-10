@@ -79,14 +79,14 @@ function DetectedCandidate({
 }) {
 	const formatAmount = useFormatAmount();
 	const [showAll, setShowAll] = useState(false);
-	const { payeeName, minAmount, maxAmount, occurrences } = candidate;
+	const { payeeName, minAmount, maxAmount, history } = candidate;
 	// The smaller amount first, whatever the sign.
 	const [low, high] =
 		Math.abs(minAmount) <= Math.abs(maxAmount)
 			? [minAmount, maxAmount]
 			: [maxAmount, minAmount];
-	const newestFirst = [...occurrences].reverse();
-	const history = showAll ? newestFirst : newestFirst.slice(0, HISTORY_PREVIEW);
+	const newestFirst = [...history].reverse();
+	const shown = showAll ? newestFirst : newestFirst.slice(0, HISTORY_PREVIEW);
 	const details = [candidate.accountName, candidate.categoryName].filter(
 		Boolean,
 	);
@@ -109,8 +109,8 @@ function DetectedCandidate({
 							: `${formatAmount(low, currency)} to ${formatAmount(high, currency)}`}
 					</p>
 					<p className="text-xs text-muted-foreground">
-						{SCHEDULE_FREQUENCY_LABELS[candidate.frequency]} ·{" "}
-						{occurrences.length} transactions
+						{SCHEDULE_FREQUENCY_LABELS[candidate.frequency]} · {history.length}{" "}
+						transactions
 					</p>
 				</div>
 			</div>
@@ -123,7 +123,7 @@ function DetectedCandidate({
 				aria-label={`${payeeName} history`}
 				className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2"
 			>
-				{history.map(({ transactionId, date, amount }) => (
+				{shown.map(({ transactionId, date, amount }) => (
 					<li key={transactionId} className="flex justify-between gap-3">
 						<time dateTime={date} className="text-muted-foreground">
 							{formatHistoryDate(date)}
@@ -134,14 +134,14 @@ function DetectedCandidate({
 					</li>
 				))}
 			</ul>
-			{occurrences.length > HISTORY_PREVIEW && (
+			{history.length > HISTORY_PREVIEW && (
 				<Button
 					type="button"
 					size="sm"
 					variant="ghost"
 					onClick={() => setShowAll((value) => !value)}
 				>
-					{showAll ? "Show fewer" : `Show all ${occurrences.length}`}
+					{showAll ? "Show fewer" : `Show all ${history.length}`}
 				</Button>
 			)}
 		</li>

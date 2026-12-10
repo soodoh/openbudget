@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { addMonths } from "@/lib/contracts/common";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { RecurringDetectionService } from "@/lib/services/recurring-detection-service";
@@ -140,7 +141,7 @@ describe("RecurringDetectionService", () => {
 					accountName: "Checking",
 					categoryId: "subscriptions",
 					categoryName: "Subscriptions",
-					occurrences: [
+					history: [
 						{
 							transactionId: expect.any(String),
 							date: "2025-12-03",
@@ -176,7 +177,7 @@ describe("RecurringDetectionService", () => {
 					accountName: "Checking",
 					categoryId: null,
 					categoryName: null,
-					occurrences: [
+					history: [
 						{
 							transactionId: expect.any(String),
 							date: "2026-01-10",
@@ -221,7 +222,7 @@ describe("RecurringDetectionService", () => {
 			expect(detect()).toEqual([]);
 		});
 
-		it("ignores transfers, opening and adjustment rows, hidden rows, and other budgets", () => {
+		it("ignores transfers (split ones too), opening and adjustment rows, hidden rows, and other budgets", () => {
 			const dates = ["2026-01-10", "2026-02-10", "2026-03-10"];
 			for (const date of dates) {
 				const counterpart = ledgerRow({
@@ -237,6 +238,27 @@ describe("RecurringDetectionService", () => {
 				db.update(schema.transaction)
 					.set({ transferTransactionId: outflow })
 					.where(eq(schema.transaction.id, counterpart))
+					.run();
+			}
+			for (const date of dates) {
+				const parent = ledgerRow({ date, amount: -4_999 });
+				// The transfer leg points back at its split parent.
+				const counterpart = ledgerRow({
+					accountId: "savings",
+					date,
+					amount: 2_000,
+					transferTransactionId: parent,
+				});
+				db.insert(schema.transactionSplit)
+					.values([
+						{ id: generateId(), transactionId: parent, amount: -2_999 },
+						{
+							id: generateId(),
+							transactionId: parent,
+							amount: -2_000,
+							transferTransactionId: counterpart,
+						},
+					])
 					.run();
 			}
 			rows(dates, { amount: -1_999, entryKind: "opening" });
@@ -286,7 +308,7 @@ describe("RecurringDetectionService", () => {
 					suggestedAutoPost: false,
 				}),
 			]);
-			expect(detect()[0].occurrences.map(({ date }) => date)).toEqual(
+			expect(detect()[0].history.map(({ date }) => date)).toEqual(
 				bills.map(([date]) => date),
 			);
 		});
@@ -335,39 +357,69 @@ describe("RecurringDetectionService", () => {
 		])("detects a %s cadence", (frequency, dates) => {
 			rows(dates, { payeeId: "employer", amount: 100_000 });
 			expect(detect()).toMatchObject([
-				{ frequency, occurrences: dates.map((date) => ({ date })) },
+				{ frequency, history: dates.map((date) => ({ date })) },
 			]);
 		});
 
 		it("reads back 18 months, proposing only the transactions in that window", () => {
 			// 18 months before 2026-03-15 is 2024-09-15.
-			rows(["2024-09-14", "2024-10-14", "2024-11-14"], { amount: -999 });
-			expect(detect()).toEqual([]);
-			rows(["2024-12-14"], { amount: -999 });
-			expect(detect()).toMatchObject([
-				{
-					frequency: "monthly",
-					occurrences: [
-						{ date: "2024-10-14" },
-						{ date: "2024-11-14" },
-						{ date: "2024-12-14" },
-					],
-				},
-			]);
+			const dates = Array.from(
+				{ length: 20 },
+				(_, index) => `${addMonths("2024-08", index)}-14`,
+			);
+			rows(dates, { amount: -999 });
+			const [candidate] = detect();
+			expect(candidate.history.map(({ date }) => date)).toEqual(dates.slice(2));
+			expect(candidate.history[0].date).toBe("2024-10-14");
 		});
 
-		it("reads back 25 months for a yearly stream", () => {
-			// 25 months before 2026-03-15 is 2024-02-15.
-			rows(["2024-02-14", "2025-02-14", "2026-02-14"], {
+		it("keeps a steady yearly stream proposed until its next transaction is overdue", () => {
+			rows(["2024-01-15", "2025-01-15", "2026-01-15"], {
 				payeeId: "employer",
 				amount: 50_000,
 			});
-			expect(detect()).toEqual([]);
-			rows(["2024-02-20", "2025-02-20", "2026-02-20"], {
-				payeeId: "employer",
-				amount: 60_000,
-			});
-			expect(detect()).toMatchObject([{ frequency: "yearly", amount: 60_000 }]);
+			for (const now of ["2026-03-15", "2026-12-09", "2027-01-30"]) {
+				expect(detect(new Date(`${now}T12:00:00Z`))).toMatchObject([
+					{ frequency: "yearly", history: [{}, {}, {}] },
+				]);
+			}
+			expect(detect(new Date("2027-01-31T12:00:00Z"))).toEqual([]);
+		});
+
+		it("stops proposing a stream once its next transaction is overdue", () => {
+			// Monthly allows up to 35 days: the 2026-03-03 charge's successor is
+			// overdue from 2026-04-08.
+			seedApple();
+			expect(detect(new Date("2026-04-07T12:00:00Z"))).toHaveLength(2);
+			expect(
+				detect(new Date("2026-04-08T12:00:00Z")).map(
+					({ patternKey }) => patternKey,
+				),
+			).toEqual(['["apple","monthly","-999"]']);
+		});
+
+		it("drops an old price once a subscription's price changes", () => {
+			rows(["2025-10-05", "2025-11-05", "2025-12-05"], { amount: -1_549 });
+			rows(["2026-01-05", "2026-02-05", "2026-03-05"], { amount: -1_799 });
+			expect(detect().map(({ patternKey }) => patternKey)).toEqual([
+				'["apple","monthly","-1799"]',
+			]);
+		});
+
+		it("treats Payees whose names differ only by case or spacing as one", () => {
+			db.insert(schema.payee)
+				.values({ id: "apple-lower", budgetId: "budget", name: " apple" })
+				.run();
+			rows(["2026-01-03", "2026-02-03"], { amount: -299 });
+			rows(["2026-03-03"], { payeeId: "apple-lower", amount: -299 });
+			expect(detect()).toMatchObject([
+				{
+					patternKey: '["apple","monthly","-299"]',
+					payeeId: "apple-lower",
+					payeeName: " apple",
+					history: [{}, {}, {}],
+				},
+			]);
 		});
 
 		it("is deterministic: the same ledger yields the same candidates", () => {
@@ -425,11 +477,20 @@ describe("RecurringDetectionService", () => {
 			expect(detect()).toHaveLength(2);
 		});
 
-		it("leaves out a varying stream its Payee's schedule of the same sign covers", () => {
+		it("leaves out a varying stream when its Payee's schedule amount lies within the stream's", () => {
 			rows(["2026-01-05"], { payeeId: "power", amount: -4_500 });
 			rows(["2026-02-05"], { payeeId: "power", amount: -9_000 });
 			rows(["2026-03-05"], { payeeId: "power", amount: -12_000 });
-			schedule({ payeeId: "power", amount: -8_000, nextDate: "2026-04-05" });
+			const id = schedule({
+				payeeId: "power",
+				amount: -15_000,
+				nextDate: "2026-04-05",
+			});
+			expect(detect()).toHaveLength(1);
+			db.update(schema.scheduledTransaction)
+				.set({ amount: -8_000 })
+				.where(eq(schema.scheduledTransaction.id, id))
+				.run();
 			expect(detect()).toEqual([]);
 		});
 
