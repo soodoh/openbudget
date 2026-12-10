@@ -190,6 +190,34 @@ describe("ReportService", () => {
 		});
 	});
 
+	describe("range cap", () => {
+		const reports: Array<[string, (start: string, end: string) => unknown]> = [
+			[
+				"getSpendingBreakdown",
+				(s, e) => service.getSpendingBreakdown(budgetId, s, e),
+			],
+			["getIncomeExpense", (s, e) => service.getIncomeExpense(budgetId, s, e)],
+			["getNetWorth", (s, e) => service.getNetWorth(budgetId, s, e)],
+		];
+
+		it.each(reports)("%s accepts 60 months and rejects 61", (_name, run) => {
+			expect(() => run("2020-01", "2024-12")).not.toThrow();
+			for (const [start, end] of [
+				["2020-01", "2025-01"],
+				["0001-01", "9999-12"],
+			]) {
+				try {
+					run(start, end);
+					expect.unreachable("Should have thrown 400");
+				} catch (err) {
+					expect(err).toBeInstanceOf(ReportServiceError);
+					expect((err as ReportServiceError).status).toBe(400);
+					expect((err as ReportServiceError).message).toContain("60 months");
+				}
+			}
+		});
+	});
+
 	describe("getSpendingBreakdown", () => {
 		it("excludes transfers, opening/adjustment entries, off-budget accounts, and split parents without double-counting", () => {
 			const now = new Date();

@@ -5,6 +5,7 @@ import { financialAccount, transaction } from "@/db/schema";
 import {
 	type BudgetMode,
 	lastDayOfMonth,
+	MAX_REPORT_MONTHS,
 	type Month,
 	monthFromDay,
 	monthRange,
@@ -77,6 +78,7 @@ export class ReportService {
 			startMonth,
 			endMonth,
 			(status, message) => new ReportServiceError(status, message),
+			MAX_REPORT_MONTHS,
 		);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
@@ -138,6 +140,7 @@ export class ReportService {
 			startMonth,
 			endMonth,
 			(status, message) => new ReportServiceError(status, message),
+			MAX_REPORT_MONTHS,
 		);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
@@ -197,6 +200,7 @@ export class ReportService {
 			startMonth,
 			endMonth,
 			(status, message) => new ReportServiceError(status, message),
+			MAX_REPORT_MONTHS,
 		);
 
 		const months = monthRange(startMonth, endMonth);

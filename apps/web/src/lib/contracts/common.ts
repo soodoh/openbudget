@@ -878,6 +878,22 @@ export function monthRange(startMonth: Month, endMonth: Month): Month[] {
 	return months;
 }
 
+/** Longest month range a report accepts, counting both end months. */
+export const MAX_REPORT_MONTHS = 60;
+
+/** Number of months from `startMonth` to `endMonth`, counting both. */
+export function monthSpan(startMonth: Month, endMonth: Month): number {
+	if (!isValidMonth(startMonth) || !isValidMonth(endMonth)) {
+		throw new RangeError("Expected valid start and end months");
+	}
+	return (
+		(Number(endMonth.slice(0, 4)) - Number(startMonth.slice(0, 4))) * 12 +
+		Number(endMonth.slice(5)) -
+		Number(startMonth.slice(5)) +
+		1
+	);
+}
+
 // --- Transaction Rules ---
 
 export const RULE_TEXT_OPERATORS = [

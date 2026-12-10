@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { isValidMonth } from "@/lib/contracts/common";
+import {
+	isValidMonth,
+	MAX_REPORT_MONTHS,
+	monthSpan,
+} from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
 import { ReportService } from "@/lib/services/report-service";
@@ -17,13 +21,24 @@ const monthRangeQuery = z
 			.string()
 			.refine(isValidMonth, "expected YYYY-MM")
 			.describe(
-				"Last month of the report, as `YYYY-MM`. Not before `start_month`.",
+				`Last month of the report, as \`YYYY-MM\`. Not before \`start_month\`, and at most ${MAX_REPORT_MONTHS} months after it (both months count).`,
 			),
 	})
 	.refine((query) => query.start_month <= query.end_month, {
 		path: ["end_month"],
 		message: "must not be before start_month",
-	});
+	})
+	.refine(
+		(query) =>
+			!isValidMonth(query.start_month) ||
+			!isValidMonth(query.end_month) ||
+			query.start_month > query.end_month ||
+			monthSpan(query.start_month, query.end_month) <= MAX_REPORT_MONTHS,
+		{
+			path: ["end_month"],
+			message: `must be within ${MAX_REPORT_MONTHS} months of start_month`,
+		},
+	);
 
 const minorUnits = (description: string) => z.int().describe(description);
 

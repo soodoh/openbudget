@@ -26,6 +26,7 @@ import {
 	isValidMonth,
 	lastDayOfMonth,
 	type Month,
+	monthSpan,
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
@@ -38,6 +39,7 @@ export function validateMonthRange(
 	startMonth: string,
 	endMonth: string,
 	createError: (status: 400, message: string) => Error,
+	maxMonths?: number,
 ): void {
 	if (!isValidMonth(startMonth)) {
 		throw createError(400, "Invalid startMonth (expected YYYY-MM)");
@@ -47,6 +49,9 @@ export function validateMonthRange(
 	}
 	if (startMonth > endMonth) {
 		throw createError(400, "startMonth must be less than or equal to endMonth");
+	}
+	if (maxMonths !== undefined && monthSpan(startMonth, endMonth) > maxMonths) {
+		throw createError(400, `Range must be ${maxMonths} months or fewer`);
 	}
 }
 
