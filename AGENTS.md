@@ -4,7 +4,7 @@ Skills in `.agents/skills/` (`.claude/skills/` symlinks there) are vendored and 
 
 ### Skill overrides
 
-Running `/implement` or `/to-tickets`: read `docs/agents/skill-overrides.md` first; its rules win over the skill's.
+Running `/implement`, `/to-tickets` or `/pr`: read `docs/agents/skill-overrides.md` first; its rules win over the skill's.
 
 ### Issue tracker
 
