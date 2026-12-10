@@ -4,7 +4,7 @@ import type {
 	StoredKey,
 	StoredObject,
 } from "./attachment-storage";
-import { isStorageKey, parseStorageKey } from "./storage-key";
+import { isListedKey, parseStorageKey, sortByKey } from "./storage-key";
 
 /** One page of a bucket listing. */
 export interface S3ListPage {
@@ -82,12 +82,12 @@ export class S3AttachmentStorage implements AttachmentStorage {
 		do {
 			const page = await this.client.list(prefix, token);
 			for (const object of page.objects) {
-				if (object.key.startsWith(prefix) && isStorageKey(object.key)) {
+				if (isListedKey(object.key, prefix)) {
 					keys.push({ key: object.key, lastModified: object.lastModified });
 				}
 			}
 			token = page.nextContinuationToken;
 		} while (token);
-		return keys.sort((a, b) => a.key.localeCompare(b.key));
+		return sortByKey(keys);
 	}
 }

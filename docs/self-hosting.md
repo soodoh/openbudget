@@ -116,24 +116,26 @@ services:
       # the origins of browser-based companion apps allowed to call it.
       OPENBUDGET_API_RATE_LIMIT_PER_MIN: "300"
       OPENBUDGET_API_CORS_ORIGINS: https://app.example.com,http://localhost:5173
-      # Attachments in an S3-compatible bucket instead of the data volume; see
-      # "Storing Attachments in S3" for every setting.
-      OPENBUDGET_STORAGE_DRIVER: s3
-      OPENBUDGET_S3_ENDPOINT: https://minio.example.com:9000
-      OPENBUDGET_S3_REGION: us-east-1
-      OPENBUDGET_S3_BUCKET: openbudget-attachments
-      OPENBUDGET_S3_ACCESS_KEY_ID: your-access-key-id
-      OPENBUDGET_S3_FORCE_PATH_STYLE: "true"
-      OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
+      # Optional: keep Attachments in an S3-compatible bucket instead of the data
+      # volume (see "Storing Attachments in S3"). Uncomment all of these lines,
+      # the `s3_secret_access_key` entries below, and fill in your own values;
+      # left as is, Attachments stay on the data volume.
+      # OPENBUDGET_STORAGE_DRIVER: s3
+      # OPENBUDGET_S3_ENDPOINT: https://minio.example.com:9000
+      # OPENBUDGET_S3_REGION: us-east-1
+      # OPENBUDGET_S3_BUCKET: openbudget-attachments
+      # OPENBUDGET_S3_ACCESS_KEY_ID: your-access-key-id
+      # OPENBUDGET_S3_FORCE_PATH_STYLE: "true"
+      # OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
     secrets:
       - google_client_secret
       - github_client_secret
       - encryption_key
-      - s3_secret_access_key
+      # - s3_secret_access_key
 
 secrets:
-  s3_secret_access_key:
-    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/s3_secret_access_key
+  # s3_secret_access_key:
+  #   file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/s3_secret_access_key
   google_client_secret:
     file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/google_client_secret
   github_client_secret:
@@ -185,9 +187,9 @@ The `s3` driver keeps Attachment files in a bucket on AWS S3 or any S3-compatibl
 - `OPENBUDGET_S3_BUCKET`: the bucket name.
 - `OPENBUDGET_S3_REGION`: the bucket's region. Stores that ignore regions still need one: use `auto` for R2 and `us-east-1` for MinIO.
 - `OPENBUDGET_S3_ACCESS_KEY_ID`: the key's ID. It identifies the key and is not secret, so it is a plain setting.
-- `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`: the path of a file holding the key's secret. Like every secret, it never goes in an environment variable: a raw `OPENBUDGET_S3_SECRET_ACCESS_KEY` or `S3_SECRET_ACCESS_KEY` refuses startup.
-- `OPENBUDGET_S3_ENDPOINT`: the store's `http://` or `https://` URL with no path, for example `https://minio.example.com:9000` or `https://<account ID>.r2.cloudflarestorage.com`. Leave it unset for AWS S3.
-- `OPENBUDGET_S3_FORCE_PATH_STYLE`: `true` or `false` (default `false`). `false` puts the bucket in the hostname (`<bucket>.<endpoint host>`); `true` puts it in the URL path, which MinIO and most self-hosted stores need.
+- `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`: the path of a file holding the key's secret. Like every secret, it never goes in an environment variable: a raw `OPENBUDGET_S3_SECRET_ACCESS_KEY` or `S3_SECRET_ACCESS_KEY` refuses startup. Temporary credentials are not supported: an `S3_SESSION_TOKEN` or `AWS_SESSION_TOKEN` in the environment refuses startup while `s3` is selected.
+- `OPENBUDGET_S3_ENDPOINT`: the store's `http://` or `https://` address with no path (a path refuses startup), for example `https://minio.example.com:9000` or `https://<account ID>.r2.cloudflarestorage.com`. Leave it unset for AWS S3.
+- `OPENBUDGET_S3_FORCE_PATH_STYLE`: `true` or `false` (default `false`). `false` puts the bucket in the hostname (`<bucket>.<endpoint host>`); `true` puts it in the URL path, which MinIO and most self-hosted stores need. Where the hostname form cannot work, OpenBudget uses the path form even with `false`: an endpoint that is an IP address or a single name without dots (`http://minio:9000`, `http://localhost:9000`), and a bucket name that is not one lowercase DNS label (for example one with dots or `_`).
 
 With `s3` selected, OpenBudget refuses to start and names every missing or invalid setting. It does not contact the bucket at startup, so check the first upload after you switch. Store the secret as `secrets/s3_secret_access_key` and mount it as in the `compose.local.yaml` example under [Optional features](#optional-features).
 

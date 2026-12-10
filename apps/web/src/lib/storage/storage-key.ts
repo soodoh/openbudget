@@ -21,6 +21,18 @@ export function isStorageKey(key: string): boolean {
 	return key.split("/").every((segment) => SEGMENT.test(segment));
 }
 
+/** Whether a listing entry belongs in `listKeys(prefix)`: under the prefix and a key the app wrote. */
+export function isListedKey(key: string, prefix: string): boolean {
+	return key.startsWith(prefix) && isStorageKey(key);
+}
+
+/** Orders listing entries by key, the order every driver's `listKeys` returns. */
+export function sortByKey<T extends { readonly key: string }>(
+	entries: T[],
+): T[] {
+	return entries.sort((a, b) => a.key.localeCompare(b.key));
+}
+
 /** Where an Attachment's file lives: `<budgetId>/<attachmentId>`. */
 export function attachmentStorageKey(
 	budgetId: string,

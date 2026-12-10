@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import {
 	type AppConfig,
 	type AttachmentConfig,
+	type AttachmentStorageConfig,
 	createSecretStore,
 	DEFAULT_ATTACHMENT_MAX_BYTES,
 	DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
@@ -16,11 +17,20 @@ export interface TestConfigOverrides {
 	apiRateLimitPerMin?: number;
 	apiCorsOrigins?: readonly string[];
 	dataDir?: string;
-	attachments?: Partial<AttachmentConfig>;
+	attachments?: Pick<
+		Partial<AttachmentConfig>,
+		"maxBytes" | "maxPerTransaction"
+	> &
+		(AttachmentStorageConfig | { storageDriver?: undefined });
 }
 
 /** An instance configuration built in memory: no env, no secret files. */
 export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
+	const chosen = overrides.attachments;
+	const storage: AttachmentStorageConfig =
+		chosen?.storageDriver === "s3"
+			? { storageDriver: "s3", s3: chosen.s3 }
+			: { storageDriver: "local" };
 	return {
 		origin: "http://localhost:3000",
 		dataDir: overrides.dataDir ?? "/tmp/openbudget-test",
@@ -32,10 +42,11 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 		apiRateLimitPerMin: overrides.apiRateLimitPerMin ?? 300,
 		apiCorsOrigins: overrides.apiCorsOrigins ?? [],
 		attachments: {
-			storageDriver: "local",
-			maxBytes: DEFAULT_ATTACHMENT_MAX_BYTES,
-			maxPerTransaction: DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
-			...overrides.attachments,
+			...storage,
+			maxBytes: overrides.attachments?.maxBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES,
+			maxPerTransaction:
+				overrides.attachments?.maxPerTransaction ??
+				DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
 		},
 		secrets: createSecretStore({
 			betterAuthSecret: "test-better-auth-secret-0123456789abcdef",

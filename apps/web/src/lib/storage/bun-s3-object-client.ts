@@ -10,7 +10,30 @@ function isMissing(error: unknown): boolean {
 	return code === "NoSuchKey" || code === "NotFound" || status === 404;
 }
 
-/** Where Bun's client sends requests, and whether the bucket is in the hostname. */
+/** A bucket name that is one valid DNS label: no dots, uppercase or `_`. */
+const HOSTNAME_BUCKET = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const IPV4_HOST = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * Whether `<bucket>.<host>` can resolve and match a TLS certificate. A dotted
+ * bucket adds labels a `*.s3.<region>.amazonaws.com` certificate doesn't
+ * cover, and an IP address or a single-label host such as a Docker service
+ * name or `localhost` has no subdomains.
+ */
+function canAddressByHostname(bucket: string, host: string): boolean {
+	return (
+		HOSTNAME_BUCKET.test(bucket) &&
+		host.includes(".") &&
+		!host.startsWith("[") &&
+		!IPV4_HOST.test(host)
+	);
+}
+
+/**
+ * Where Bun's client sends requests, and whether the bucket is in the
+ * hostname. `forcePathStyle` is honored, and path style is used anyway where
+ * hostname addressing cannot work.
+ */
 export function s3Addressing(config: S3StorageConfig): {
 	endpoint: string;
 	virtualHostedStyle: boolean;
@@ -18,9 +41,14 @@ export function s3Addressing(config: S3StorageConfig): {
 	// Bun addresses by path when no endpoint is set, so AWS is spelled out.
 	const endpoint =
 		config.endpoint ?? `https://s3.${config.region}.amazonaws.com`;
-	if (config.forcePathStyle) return { endpoint, virtualHostedStyle: false };
-	// Bun ignores `bucket` in this mode, so the bucket joins the hostname.
 	const url = new URL(endpoint);
+	if (
+		config.forcePathStyle ||
+		!canAddressByHostname(config.bucket, url.hostname)
+	) {
+		return { endpoint, virtualHostedStyle: false };
+	}
+	// Bun ignores `bucket` in this mode, so the bucket joins the hostname.
 	url.hostname = `${config.bucket}.${url.hostname}`;
 	return {
 		endpoint: url.toString().replace(/\/+$/, ""),

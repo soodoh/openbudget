@@ -43,14 +43,16 @@ export interface AttachmentStorage {
 
 /** The driver the instance configuration selects. */
 export function createAttachmentStorage(config: AppConfig): AttachmentStorage {
-	const { storageDriver, s3 } = config.attachments;
-	if (storageDriver === "s3") {
+	const { attachments } = config;
+	if (attachments.storageDriver === "s3") {
 		const secretAccessKey = config.secrets.getS3SecretAccessKey();
-		if (!s3 || !secretAccessKey) {
-			throw new Error("The s3 storage driver is missing its configuration.");
+		if (!secretAccessKey) {
+			throw new Error(
+				"The s3 storage driver is missing its secret access key.",
+			);
 		}
 		return new S3AttachmentStorage(
-			createBunS3ObjectClient(s3, secretAccessKey),
+			createBunS3ObjectClient(attachments.s3, secretAccessKey),
 		);
 	}
 	return new LocalAttachmentStorage(join(config.dataDir, "attachments"));

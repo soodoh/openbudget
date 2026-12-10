@@ -549,12 +549,15 @@ describe("loadConfig", () => {
 			it("needs no endpoint (AWS S3) and addresses buckets by hostname by default", () => {
 				const { OPENBUDGET_S3_ENDPOINT: _endpoint, ...env } = s3Env();
 
-				expect(load(env).attachments.s3).toEqual({
-					endpoint: undefined,
-					region: "us-east-1",
-					bucket: "receipts",
-					accessKeyId: "AKIAEXAMPLE",
-					forcePathStyle: false,
+				expect(load(env).attachments).toMatchObject({
+					storageDriver: "s3",
+					s3: {
+						endpoint: undefined,
+						region: "us-east-1",
+						bucket: "receipts",
+						accessKeyId: "AKIAEXAMPLE",
+						forcePathStyle: false,
+					},
 				});
 			});
 
@@ -615,6 +618,8 @@ describe("loadConfig", () => {
 				["OPENBUDGET_S3_ENDPOINT", "minio.example.com"],
 				["OPENBUDGET_S3_ENDPOINT", "ftp://minio.example.com"],
 				["OPENBUDGET_S3_ENDPOINT", "https://key:pass@minio.example.com"],
+				["OPENBUDGET_S3_ENDPOINT", "https://minio.example.com/base"],
+				["OPENBUDGET_S3_ENDPOINT", "https://minio.example.com/?x=1"],
 				["OPENBUDGET_S3_BUCKET", "my/bucket"],
 				["OPENBUDGET_S3_FORCE_PATH_STYLE", "yes"],
 			])("refuses %s=%s", (variable, value) => {
@@ -623,6 +628,24 @@ describe("loadConfig", () => {
 						(issue) => issue.variable,
 					),
 				).toEqual([variable]);
+			});
+
+			it.each([["S3_SESSION_TOKEN"], ["AWS_SESSION_TOKEN"]])(
+				"refuses %s while s3 is selected",
+				(variable) => {
+					expect(
+						issuesOf({ ...s3Env(), [variable]: "token" }).map(
+							(issue) => issue.variable,
+						),
+					).toEqual([variable]);
+				},
+			);
+
+			it("accepts a session token variable on the local driver", () => {
+				expect(
+					load({ ...baseEnv(), AWS_SESSION_TOKEN: "token" }).attachments
+						.storageDriver,
+				).toBe("local");
 			});
 
 			it("refuses an empty secret file", () => {
@@ -642,7 +665,7 @@ describe("loadConfig", () => {
 				});
 
 				expect(config.attachments.storageDriver).toBe("local");
-				expect(config.attachments.s3).toBeUndefined();
+				expect(config.attachments).not.toHaveProperty("s3");
 				expect(config.secrets.getS3SecretAccessKey()).toBeNull();
 			});
 		});

@@ -147,6 +147,36 @@ describe("s3Addressing", () => {
 			{ endpoint: "http://minio.local:9000", forcePathStyle: true },
 			{ endpoint: "http://minio.local:9000", virtual: false },
 		],
+		[
+			"an IPv4 endpoint by path even by default",
+			{ endpoint: "http://127.0.0.1:9000", forcePathStyle: false },
+			{ endpoint: "http://127.0.0.1:9000", virtual: false },
+		],
+		[
+			"an IPv6 endpoint by path even by default",
+			{ endpoint: "http://[::1]:9000", forcePathStyle: false },
+			{ endpoint: "http://[::1]:9000", virtual: false },
+		],
+		[
+			"a service-name endpoint by path even by default",
+			{ endpoint: "http://minio:9000", forcePathStyle: false },
+			{ endpoint: "http://minio:9000", virtual: false },
+		],
+		[
+			"a dotted bucket on AWS by path even by default",
+			{ endpoint: undefined, forcePathStyle: false, bucket: "my.receipts" },
+			{ endpoint: "https://s3.eu-west-1.amazonaws.com", virtual: false },
+		],
+		[
+			"an uppercase bucket by path even by default",
+			{ endpoint: undefined, forcePathStyle: false, bucket: "Receipts" },
+			{ endpoint: "https://s3.eu-west-1.amazonaws.com", virtual: false },
+		],
+		[
+			"a bucket with an underscore by path even by default",
+			{ endpoint: undefined, forcePathStyle: false, bucket: "my_receipts" },
+			{ endpoint: "https://s3.eu-west-1.amazonaws.com", virtual: false },
+		],
 	])("addresses %s", (_name, settings, expected) => {
 		expect(s3Addressing({ ...base, ...settings })).toEqual({
 			endpoint: expected.endpoint,

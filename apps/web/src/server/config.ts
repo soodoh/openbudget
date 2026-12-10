@@ -46,14 +46,16 @@ export interface S3StorageConfig {
 	readonly forcePathStyle: boolean;
 }
 
-export interface AttachmentConfig {
-	readonly storageDriver: "local" | "s3";
-	/** Set only when `storageDriver` is `s3`. */
-	readonly s3?: S3StorageConfig;
+/** Where Attachment files live: the `s3` driver cannot exist without its settings. */
+export type AttachmentStorageConfig =
+	| { readonly storageDriver: "local" }
+	| { readonly storageDriver: "s3"; readonly s3: S3StorageConfig };
+
+export type AttachmentConfig = AttachmentStorageConfig & {
 	/** The largest file one upload may hold. */
 	readonly maxBytes: number;
 	readonly maxPerTransaction: number;
-}
+};
 
 export interface AppConfig {
 	readonly origin: string;
@@ -169,6 +171,9 @@ const FORBIDDEN_RAW_SECRET_ENV_VARS: readonly {
 		rawVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY",
 		fileVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
 	},
+	// Bun's S3 client reads this one itself when it is set. `AWS_SECRET_ACCESS_KEY`
+	// is not refused: the client is always given the configured secret, which wins,
+	// and hosts commonly carry AWS credentials for unrelated tools.
 	{
 		rawVar: "S3_SECRET_ACCESS_KEY",
 		fileVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
@@ -443,10 +448,17 @@ function parseS3Endpoint(
 		});
 		return undefined;
 	}
-	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+	if (
+		parsed.username ||
+		parsed.password ||
+		parsed.pathname !== "/" ||
+		parsed.search ||
+		parsed.hash
+	) {
 		issues.push({
 			variable,
-			message: "Must not include a username, password, query or fragment.",
+			message:
+				"Must be the store's address only: no username, password, path, query or fragment.",
 		});
 		return undefined;
 	}
@@ -459,6 +471,17 @@ function readS3Storage(
 	issues: ConfigIssue[],
 ): { s3: S3StorageConfig | undefined; secret: string | null } {
 	const secretVar = "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE";
+	// Bun's S3 client adds a session token from these when one is set, even
+	// with every other credential passed explicitly, and the store then
+	// rejects requests signed with a key that token doesn't belong to.
+	for (const variable of ["S3_SESSION_TOKEN", "AWS_SESSION_TOKEN"]) {
+		if (env[variable]) {
+			issues.push({
+				variable,
+				message: `Not supported with OPENBUDGET_STORAGE_DRIVER "s3": OpenBudget signs requests with the configured key only, so unset it.`,
+			});
+		}
+	}
 	const endpoint = parseS3Endpoint(
 		"OPENBUDGET_S3_ENDPOINT",
 		getTrimmedEnv(env, "OPENBUDGET_S3_ENDPOINT"),
@@ -515,11 +538,14 @@ function readAttachmentConfig(
 	if (rawDriver !== "local" && rawDriver !== "s3") {
 		issues.push({ variable: driverVar, message: 'Must be "local" or "s3".' });
 	}
-	const storageDriver = rawDriver === "s3" ? "s3" : "local";
-	const s3 = storageDriver === "s3" ? readS3Storage(env, issues) : undefined;
+	const s3 = rawDriver === "s3" ? readS3Storage(env, issues) : undefined;
+	// Without its settings the s3 driver has already reported issues, and
+	// loading fails before this config is used.
+	const storage: AttachmentStorageConfig = s3?.s3
+		? { storageDriver: "s3", s3: s3.s3 }
+		: { storageDriver: "local" };
 	const attachments: AttachmentConfig = {
-		storageDriver,
-		...(s3?.s3 ? { s3: s3.s3 } : {}),
+		...storage,
 		maxBytes: parsePositiveInteger(
 			"OPENBUDGET_ATTACHMENT_MAX_BYTES",
 			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_MAX_BYTES"),
