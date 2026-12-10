@@ -232,6 +232,7 @@ function rowValues(row: ForecastMonthRow) {
 		rolloverActive: row.rolloverActive,
 		rolloverCarry: row.rolloverCarry,
 		remaining: row.remaining,
+		children: row.children?.map(({ categoryId: _id, ...child }) => child),
 	};
 }
 
@@ -300,6 +301,13 @@ describe("Migration Import: Forecast planning state", () => {
 		const restoredFlex = forecastGrid(db, restored.id);
 		expect(restoredFlex.every((m) => m.layout === "flex")).toBe(true);
 		expect(restoredFlex).toEqual(sourceFlex);
+		// The `By Group` row's Categories are compared too.
+		expect(
+			restoredFlex[0]?.rows.find((row) => row.name === "Household")?.children,
+		).toEqual([
+			expect.objectContaining({ name: "Utilities" }),
+			expect.objectContaining({ name: "Supplies" }),
+		]);
 		// Worked example: Household starts at −20.00, plans 300.00 a month,
 		// spends 100.00 in January and 250.00 in March, and gets the 30.00
 		// Move from Dining in March and the 25.00 Move from Groceries in April
@@ -375,6 +383,80 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
+	it("blocks a damaged backup whose Planned, Move or Reset breaks a planning service rule", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const backup = JSON.parse(backupOf(budgetId));
+		const income = backup.groups.find(
+			(g: { kind: string }) => g.kind === "income",
+		);
+		const [negative] = backup.forecastPlanEntries;
+		negative.amount = -1;
+		const groupEntry = backup.forecastPlanEntries.find(
+			(e: { targetKind: string }) => e.targetKind === "category_group",
+		);
+		groupEntry.categoryGroupId = income.id;
+		const [zeroMove] = backup.forecastRolloverMoves;
+		zeroMove.amount = 0;
+		const groupReset = backup.forecastRolloverResets.find(
+			(r: { targetKind: string }) => r.targetKind === "category_group",
+		);
+		groupReset.categoryGroupId = income.id;
+
+		const preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(backup),
+		});
+
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual([
+			`Planned for ${negative.month} is negative (-1).`,
+			`Planned for ${groupEntry.month} refers to Category Group "Income", which isn't an expense group.`,
+			`A Move Rollover in ${zeroMove.month} moves an amount of 0.`,
+			`A Reset Rollover in ${groupReset.month} refers to Category Group "Income", which isn't an expense group.`,
+		]);
+	});
+
+	it("blocks a backup whose mode-specific rows don't match its Budget Mode", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const backup = JSON.parse(backupOf(budgetId));
+
+		const zeroBased = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify({
+				...backup,
+				budget: { ...backup.budget, mode: "zero_based" },
+			}),
+		});
+		expect(zeroBased.canCommit).toBe(false);
+		expect(zeroBased.errors).toEqual([
+			"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
+			"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
+			"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
+		]);
+
+		const [category] = backup.categories;
+		const forecast = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify({
+				...backup,
+				monthlyBudgets: [
+					{
+						id: "assigned",
+						categoryId: category.id,
+						month: "2026-03",
+						assigned: 10_000,
+						createdAt: backup.exportedAt,
+						updatedAt: backup.exportedAt,
+					},
+				],
+			}),
+		});
+		expect(forecast.canCommit).toBe(false);
+		expect(forecast.errors).toEqual([
+			"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
+		]);
+	});
+
 	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const {
@@ -413,6 +495,23 @@ describe("Migration Import: Forecast planning state", () => {
 		expect(
 			service.preview({ source: SOURCE, contents: zeroBased }).warnings,
 		).toEqual([]);
+	});
+
+	it("blocks a formatVersion 2 backup that has a Forecast planning section", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const { forecastRolloverMoves: _moves, ...older } = JSON.parse(
+			backupOf(budgetId),
+		);
+
+		const preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify({ ...older, formatVersion: 2 }),
+		});
+
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual([
+			"This backup is damaged: formatVersion 2 had no forecastPlanEntries, forecastRolloverResets sections.",
+		]);
 	});
 
 	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {

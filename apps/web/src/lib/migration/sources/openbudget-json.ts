@@ -475,8 +475,10 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 const OLDEST_FORMAT_VERSION = 2;
 
 /**
- * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.9) as version 3. Version
- * 2 had no Forecast planning sections, so they restore empty.
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.10) as version 3. Version
+ * 2 had no Forecast planning sections, so they restore empty; the caller
+ * rejects a version 2 file that has them. The next bump chains this through
+ * an `upgradeFromVersion3` rather than editing the version it writes.
  */
 function upgradeFromVersion2(
 	record: Record<string, unknown>,
@@ -553,6 +555,14 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		return { ok: false, errors: [NEWER_BACKUP_MESSAGE] };
 
 	const fromVersion2 = formatVersion === 2;
+	const unexpected = FORECAST_PLANNING_SECTIONS.filter((s) => s in record);
+	if (fromVersion2 && unexpected.length > 0)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion 2 had no ${unexpected.join(", ")} section${unexpected.length === 1 ? "" : "s"}.`,
+			],
+		};
 	const parsed = backupSchema.safeParse(
 		fromVersion2 ? upgradeFromVersion2(record) : record,
 	);

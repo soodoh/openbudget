@@ -74,16 +74,17 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by         | Adds                                                                                        |
-| --------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `formatVersion` | Written by          | Adds                                                                                        |
+| --------------- | ------------------- | ------------------------------------------------------------------------------------------- |
 | 2               | OpenBudget 0.7–0.10 | The versioned envelope and the core ledger                                                  |
-| 3               | OpenBudget 0.11+   | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+| 3               | OpenBudget 0.11+    | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since
-its Remaining won't match. A plan target's `targetKey` embeds source ids, so the
-adapter rebuilds each target from its kind and owning id, and the commit
-derives a new key from the new ids.
+its Remaining won't match. A version 2 file that already has one of those
+sections is reported as damaged, not silently emptied. A plan target's
+`targetKey` embeds source ids, so the adapter rebuilds each target from its kind
+and owning id, and the commit derives a new key from the new ids.
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum

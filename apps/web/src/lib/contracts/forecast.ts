@@ -61,6 +61,14 @@ export function isSameForecastPlanTarget(
 	return forecastPlanTargetKey(a) === forecastPlanTargetKey(b);
 }
 
+/**
+ * Whether a Category Group of `kind` can be a plan target (Planned, Rollover,
+ * Move and Reset Rollover, Group-Level Budgeting): only expense groups.
+ */
+export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
+	return kind === "expense";
+}
+
 const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
 
 export const forecastMonthParams = z.object({ month: forecastMonth });
