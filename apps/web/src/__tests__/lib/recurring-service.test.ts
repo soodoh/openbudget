@@ -213,6 +213,42 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("ignores a hidden linked row", () => {
+			const bill = schedule({ nextDate: "2026-03-05" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-05",
+			);
+			db.update(schema.transaction)
+				.set({ isHidden: true, cleared: true })
+				.where(eq(schema.transaction.id, transactionId))
+				.run();
+
+			expect(month().occurrences).toMatchObject([
+				{ scheduleId: bill, status: "missed", resolution: null },
+			]);
+		});
+
+		it("loads linked rows only near the month: one edited more than two weeks past it no longer resolves", () => {
+			const bill = schedule({ nextDate: "2026-03-05" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-05",
+			);
+			const ledger = new TransactionService(db);
+			ledger.update("budget", transactionId, { date: "2026-04-14" });
+			expect(month().occurrences).toMatchObject([
+				{ status: "paid_as_expected", resolution: { transactionId } },
+			]);
+
+			ledger.update("budget", transactionId, { date: "2026-04-15" });
+			expect(month().occurrences).toMatchObject([
+				{ status: "missed", resolution: null },
+			]);
+		});
+
 		it("never lets an earlier occurrence's linked row resolve a later occurrence", () => {
 			const bill = schedule({
 				payeeId: "landlord",
@@ -330,6 +366,32 @@ describe("RecurringService", () => {
 					scheduleId: cloud,
 					status: "paid_as_expected",
 					transactionId: cloudRow,
+				},
+			]);
+		});
+
+		it("never trades a row that pays one schedule exactly to another schedule to resolve more occurrences", () => {
+			const music = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const cloud = schedule({ nextDate: "2026-03-10", amount: -999 });
+			// The 3rd can only reach the $9.99 row: the $2.99 one is 12 days away.
+			// Pairing them would resolve both occurrences, as amount changes.
+			const cloudRow = ledgerRow({ date: "2026-03-09", amount: -999 });
+			ledgerRow({ date: "2026-03-15", amount: -299 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: music,
+					dueDate: "2026-03-03",
+					status: "missed",
+					transactionId: null,
+					via: null,
+				},
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-10",
+					status: "paid_as_expected",
+					transactionId: cloudRow,
+					via: "payee",
 				},
 			]);
 		});

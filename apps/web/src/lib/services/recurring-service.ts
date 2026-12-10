@@ -1,4 +1,4 @@
-import { and, asc, between, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, between, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -131,41 +131,33 @@ const ledgerColumns = {
 	scheduledTransactionId: transaction.scheduledTransactionId,
 	matchState: transaction.matchState,
 	entryKind: transaction.entryKind,
-	isHidden: transaction.isHidden,
 };
 
 /**
- * Ledger rows that can resolve an occurrence: every row linked to one of the
- * schedules (its date may since have been edited), plus unlinked rows dated
- * near the occurrences. Pending Transactions live outside the ledger, so they
- * never resolve one.
+ * Ledger rows that can resolve an occurrence: the visible rows dated from
+ * `from` through `through`, linked or not. Hidden rows stay out, as they do
+ * everywhere in the ledger, and Pending Transactions live outside it, so
+ * neither resolves one. A linked row whose date was edited out of the range no
+ * longer resolves its occurrence.
  */
 function loadLedgerRows(
 	db: DbExecutor,
 	budgetId: string,
-	scheduleIds: string[],
 	from: Day,
 	through: Day,
 ) {
-	const select = (...where: Parameters<typeof and>) =>
-		db
-			.select(ledgerColumns)
-			.from(transaction)
-			.innerJoin(
-				financialAccount,
-				eq(financialAccount.id, transaction.accountId),
-			)
-			.where(and(eq(financialAccount.budgetId, budgetId), ...where))
-			.all();
-	const linked =
-		scheduleIds.length === 0
-			? []
-			: select(inArray(transaction.scheduledTransactionId, scheduleIds));
-	const unlinked = select(
-		isNull(transaction.scheduledTransactionId),
-		between(transaction.date, from, through),
-	);
-	return [...linked, ...unlinked];
+	return db
+		.select(ledgerColumns)
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				eq(transaction.isHidden, false),
+				between(transaction.date, from, through),
+			),
+		)
+		.all();
 }
 
 function nearest(dates: Day[], date: Day): Day | undefined {
@@ -186,7 +178,8 @@ function nearest(dates: Day[], date: Day): Day | undefined {
  * occurrence it was posted for, independent of the viewed month: the
  * occurrence on its date, or else (its date was edited) the nearest one
  * without a row on its own date. So an old occurrence's row never pays a
- * later one.
+ * later one. Only rows near the viewed month are loaded, so a recorded
+ * occurrence far outside it counts as without a row on its own date.
  */
 function withPostedFor(
 	rows: LoadedLedgerRow[],
@@ -230,7 +223,6 @@ function isUnlinkedCandidate(schedule: ScheduleRow, row: LedgerRow): boolean {
 		row.payeeId === schedule.payeeId &&
 		row.scheduledTransactionId === null &&
 		row.entryKind === "normal" &&
-		!row.isHidden &&
 		isConfirmed(row)
 	);
 }
@@ -273,9 +265,13 @@ const RESOLUTION_TIERS: ResolutionTier[] = [
 
 /**
  * Pairs still-unresolved occurrences with unclaimed rows the tier accepts.
- * Each row resolves at most one occurrence. Resolves as many occurrences as
- * possible, then prefers rows with the expected amount, then the nearest
- * dates: a nearer row never leaves another occurrence unresolved when a
+ * Each row resolves at most one occurrence.
+ *
+ * Between schedules, an exact amount wins: a row with the expected amount of
+ * an occurrence of one schedule never pays another schedule's occurrence as an
+ * amount change. Within those pairs, resolves as many occurrences as possible,
+ * then prefers rows with the expected amount, then the nearest dates: a nearer
+ * row never leaves another of its schedule's occurrences unresolved when a
  * different pairing would resolve both.
  */
 function resolveTier(
@@ -286,9 +282,25 @@ function resolveTier(
 ): void {
 	const open = occurrences.filter(({ resolution }) => !resolution);
 	const free = rows.filter(({ id }) => !claimed.has(id));
+	const isExact = (occurrence: Occurrence, row: LedgerRow) =>
+		row.amount === occurrence.schedule.amount && tier.accepts(occurrence, row);
+	// The schedules each row pays exactly, whether or not that occurrence is
+	// still open.
+	const exactFor = free.map(
+		(row) =>
+			new Set(
+				occurrences
+					.filter((occurrence) => isExact(occurrence, row))
+					.map(({ schedule }) => schedule.id),
+			),
+	);
+	const pairs = (occurrence: Occurrence, row: LedgerRow, index: number) =>
+		tier.accepts(occurrence, row) &&
+		(row.amount === occurrence.schedule.amount ||
+			[...exactFor[index]].every((id) => id === occurrence.schedule.id));
 	const edges = open.map((occurrence) =>
 		free.flatMap((row, index) =>
-			tier.accepts(occurrence, row) ? [{ index, occurrence, row }] : [],
+			pairs(occurrence, row, index) ? [{ index, occurrence, row }] : [],
 		),
 	);
 	const distances = edges
@@ -446,7 +458,6 @@ export class RecurringService {
 			loadLedgerRows(
 				this.db,
 				budgetId,
-				scheduleIds,
 				addDays(from, -RECURRING_MATCH_WINDOW_DAYS),
 				addDays(through, RECURRING_MATCH_WINDOW_DAYS),
 			),
