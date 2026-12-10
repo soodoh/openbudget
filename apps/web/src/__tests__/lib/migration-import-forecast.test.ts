@@ -481,6 +481,38 @@ describe("Migration Import: Forecast planning state", () => {
 		});
 	});
 
+	it("blocks a damaged backup whose Planned is on a Credit Card Payment Category", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const backup = JSON.parse(backupOf(budgetId));
+		const [income] = backup.groups.filter(
+			(g: { kind: string }) => g.kind === "income",
+		);
+		backup.groups.push({
+			...income,
+			id: "cc-group",
+			name: "Credit Cards",
+			kind: "cc_payment",
+		});
+		const [template] = backup.categories;
+		backup.categories.push({
+			...template,
+			id: "cc-category",
+			groupId: "cc-group",
+			name: "Visa",
+		});
+		const entry = backup.forecastPlanEntries.find(
+			(e: { targetKind: string }) => e.targetKind === "category",
+		);
+		entry.categoryId = "cc-category";
+
+		// A Forecast Budget can't hold a Credit Card Payment Category Group at all, so
+		// the group is refused too; the Planned row is reported on its own.
+		blocked(JSON.stringify(backup), [
+			'Category Group "Credit Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
+			`Planned for ${entry.month} refers to Category "Visa", which is a Credit Card Payment Category.`,
+		]);
+	});
+
 	/** The preview and the commit both refuse `contents`; nothing is written. */
 	function blocked(contents: string, errors: string[]) {
 		const preview = service.preview({ source: SOURCE, contents });
