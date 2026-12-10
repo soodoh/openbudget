@@ -322,6 +322,7 @@ function monthWithSchedules(
 				categoryName: "Subscriptions",
 				expectedAmount: -299,
 				status: "upcoming",
+				override: null,
 				awaitingConfirmation: false,
 				delta: null,
 				resolution:

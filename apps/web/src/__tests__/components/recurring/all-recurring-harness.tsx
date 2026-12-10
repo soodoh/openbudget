@@ -56,6 +56,7 @@ export function historyEntry(
 		categoryName: "Subscriptions",
 		expectedAmount: -299,
 		status: "paid_as_expected",
+		override: null,
 		awaitingConfirmation: false,
 		delta: null,
 		resolution: {

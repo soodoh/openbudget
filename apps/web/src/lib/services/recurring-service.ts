@@ -754,7 +754,7 @@ export class RecurringService {
 				history.set(date, {
 					schedule,
 					dueDate: date,
-					skipped: false,
+					override: "linked",
 					resolution: { row, via: "link" },
 				});
 			}
@@ -779,7 +779,7 @@ export class RecurringService {
 			history.set(row.postedFor, {
 				schedule,
 				dueDate: row.postedFor,
-				skipped: false,
+				override: null,
 				resolution: { row, via: "schedule" },
 			});
 		}
