@@ -6,11 +6,13 @@ import {
 	Unlink,
 } from "lucide-react";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
+import { ScheduleLifecycleActions } from "@/components/recurring/schedule-lifecycle-actions";
 import { Button } from "@/components/ui/button";
 import {
 	RECURRING_OVERRIDE_UNDO_LABELS,
 	type RecurringOccurrenceOverride,
 	SCHEDULE_STATUS_LABELS,
+	type ScheduleStatus,
 } from "@/lib/contracts/common";
 import {
 	type RecurringOccurrenceDto,
@@ -27,13 +29,20 @@ export function formatDueDate(day: string): string {
 	}).format(new Date(`${day}T00:00:00Z`));
 }
 
-/** Each handler is null when its action doesn't apply to the occurrence. */
+/**
+ * What an Editor can do from one occurrence. Each handler is null when its
+ * action doesn't apply. Skip, Link and Undo act on the occurrence; Pause,
+ * Resume and End act on its schedule, as in the register and the All
+ * Recurring tab.
+ */
 export interface OccurrenceActions {
 	pending: boolean;
 	onSkip: (() => void) | null;
 	onLink: (() => void) | null;
 	/** Undo skip or Unlink, by the occurrence's override. */
 	onUndo: (() => void) | null;
+	/** Pause, Resume or End the occurrence's schedule. */
+	onStatus: ((status: ScheduleStatus) => void) | null;
 }
 
 /** One occurrence in the List, and in the Calendar's mobile day agenda. */
@@ -95,7 +104,7 @@ export function OccurrenceRow({
 				)}
 			</div>
 			{actions && (
-				<div className="flex shrink-0 gap-1">
+				<div className="flex shrink-0 flex-wrap gap-1">
 					{actions.onUndo && occurrence.override && (
 						<UndoOverrideButton
 							override={occurrence.override}
@@ -126,6 +135,14 @@ export function OccurrenceRow({
 							<FastForward aria-hidden="true" />
 							Skip
 						</Button>
+					)}
+					{actions.onStatus && (
+						<ScheduleLifecycleActions
+							status={occurrence.scheduleStatus}
+							name={name}
+							disabled={actions.pending}
+							onStatus={actions.onStatus}
+						/>
 					)}
 				</div>
 			)}

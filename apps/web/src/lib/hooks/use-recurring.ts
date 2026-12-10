@@ -9,6 +9,7 @@ import type {
 	LinkScheduledOccurrenceInput,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
+	RecurringOccurrenceDto,
 } from "../contracts/recurring";
 import type {
 	LinkOccurrenceResult,
@@ -33,6 +34,27 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;
+		},
+	});
+}
+
+/** A schedule's posted and linked occurrences. */
+export function useRecurringScheduleHistory(
+	budgetId: string,
+	scheduleId: string,
+) {
+	return useQuery({
+		queryKey: queryKeys.recurringScheduleHistory(budgetId, scheduleId),
+		queryFn: async () => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/scheduled-transactions/${scheduleId}/history`,
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to fetch the schedule's history"),
+				);
+			}
+			return res.json() as Promise<RecurringOccurrenceDto[]>;
 		},
 	});
 }
