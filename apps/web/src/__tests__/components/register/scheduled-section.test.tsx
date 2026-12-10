@@ -684,6 +684,7 @@ describe("ScheduledSection", () => {
 				.click();
 
 			const transfer = page.getByLabelText("Split 2 category");
+			await expect.element(transfer).toMatchTextContent("Uncategorized");
 			await transfer.click();
 			await expect
 				.element(
