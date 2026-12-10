@@ -2,7 +2,10 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
-import type { RecurringMonthDto } from "@/lib/contracts/recurring";
+import type {
+	DetectedRecurringCandidateDto,
+	RecurringMonthDto,
+} from "@/lib/contracts/recurring";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
 
@@ -120,4 +123,68 @@ describe("Recurring month API", () => {
 			expect((await getMonth(budgetId, query)).status).toBe(400);
 		}
 	});
+
+	it.each(["zero_based", "forecast"] as const)(
+		"lets a Viewer read Detected Recurring candidates in %s mode",
+		async (mode) => {
+			actorRole = "viewer";
+			const budgetId = seedBudget(mode);
+			const account = db.select().from(schema.financialAccount).get();
+			const payeeId = generateId();
+			db.insert(schema.payee)
+				.values({ id: payeeId, budgetId, name: "Apple" })
+				.run();
+			for (const date of ["2026-01-03", "2026-02-03", "2026-03-03"]) {
+				db.insert(schema.transaction)
+					.values({
+						id: generateId(),
+						accountId: account?.id ?? "",
+						payeeId,
+						date,
+						amount: -299,
+					})
+					.run();
+			}
+			vi.doMock("@/db", () => ({ db }));
+			vi.doMock("@/lib/auth-middleware", () => ({
+				requireSession: vi.fn(async () => ({ user: { id: userId } })),
+				requireBudgetAccess: vi.fn(async () => ({
+					user: { id: userId },
+					budgetRole: actorRole,
+				})),
+			}));
+			const routeModule = await import(
+				"@/routes/api/budgets/$budgetId/recurring.detected"
+			);
+			const handler = (
+				routeModule.Route.options.server?.handlers as
+					| Record<string, RouteHandler>
+					| undefined
+			)?.GET;
+			if (!handler) throw new Error("Missing GET route handler");
+			const res = await handler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/recurring/detected`,
+				),
+				params: { budgetId },
+			});
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as DetectedRecurringCandidateDto[];
+			expect(body).toMatchObject([
+				{
+					patternKey: '["apple","monthly","-299"]',
+					payeeId,
+					frequency: "monthly",
+					suggestedAutoPost: true,
+					occurrences: [
+						{ date: "2026-01-03" },
+						{ date: "2026-02-03" },
+						{ date: "2026-03-03" },
+					],
+				},
+			]);
+		},
+	);
 });

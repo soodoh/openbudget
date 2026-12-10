@@ -456,6 +456,19 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	every_other_year: "Every Other Year",
 	custom_days: "Custom Days",
 };
+/**
+ * The cadences local detection proposes for a Detected Recurring candidate:
+ * weekly, biweekly, monthly, quarterly and yearly.
+ */
+export const DETECTED_RECURRING_FREQUENCIES = [
+	"weekly",
+	"biweekly",
+	"monthly",
+	"every_3_months",
+	"yearly",
+] as const satisfies readonly ScheduleFrequency[];
+export type DetectedRecurringFrequency =
+	(typeof DETECTED_RECURRING_FREQUENCIES)[number];
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
 /**
