@@ -17,7 +17,7 @@ const ROLE_RANK: Record<BudgetRole, number> = {
 	owner: 2,
 };
 
-describe("Recurring Skip and Link API", () => {
+describe("Recurring Enter Now, Skip and Link API", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
 	let actorRole: BudgetRole;
 	const budgetId = "budget";
@@ -76,7 +76,7 @@ describe("Recurring Skip and Link API", () => {
 	});
 
 	async function call(
-		route: "link" | "link-candidates" | "skip",
+		route: "link" | "link-candidates" | "post" | "skip",
 		init: { method: "GET" | "POST"; query?: string; body?: unknown },
 	): Promise<Response> {
 		vi.doMock("@/db", () => ({ db }));
@@ -159,7 +159,40 @@ describe("Recurring Skip and Link API", () => {
 		]);
 	});
 
-	it("rejects every Skip and Link request from a Viewer and records nothing", async () => {
+	it("lets an Editor Enter Now a Missed occurrence without moving nextDate, once", async () => {
+		const enter = await call("post", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15" },
+		});
+		expect(enter.status).toBe(200);
+		expect(await enter.json()).toMatchObject({
+			nextDate: "2026-03-01",
+			completed: false,
+		});
+		expect(
+			db
+				.select()
+				.from(schema.transaction)
+				.all()
+				.filter(({ scheduledTransactionId }) => scheduledTransactionId)
+				.map(({ date, amount, reviewStatus }) => [date, amount, reviewStatus]),
+		).toEqual([["2026-03-15", -4_000, "reviewed"]]);
+
+		const again = await call("post", {
+			method: "POST",
+			body: { occurrenceDate: "2026-03-15" },
+		});
+		expect(again.status).toBe(409);
+		expect(
+			db
+				.select()
+				.from(schema.transaction)
+				.all()
+				.filter(({ scheduledTransactionId }) => scheduledTransactionId),
+		).toHaveLength(1);
+	});
+
+	it("rejects every Enter Now, Skip and Link request from a Viewer and records nothing", async () => {
 		actorRole = "viewer";
 		const before = statuses();
 
@@ -175,6 +208,10 @@ describe("Recurring Skip and Link API", () => {
 			await call("skip", {
 				method: "POST",
 				body: { occurrenceDate: "2026-03-01" },
+			}),
+			await call("post", {
+				method: "POST",
+				body: { occurrenceDate: "2026-03-15" },
 			}),
 		]) {
 			expect(res.status).toBe(403);

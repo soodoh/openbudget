@@ -1,4 +1,4 @@
-import { FastForward, Link2 } from "lucide-react";
+import { FastForward, Link2, Play } from "lucide-react";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
 import { Button } from "@/components/ui/button";
 import { SCHEDULE_STATUS_LABELS } from "@/lib/contracts/common";
@@ -19,8 +19,10 @@ export function formatDueDate(day: string): string {
 
 export interface OccurrenceActions {
 	pending: boolean;
-	onSkip: () => void;
-	onLink: () => void;
+	/** Null when the occurrence can't be entered, skipped or linked. */
+	onEnter: (() => void) | null;
+	onSkip: (() => void) | null;
+	onLink: (() => void) | null;
 }
 
 /** One occurrence in the List, and in the Calendar's mobile day agenda. */
@@ -83,7 +85,19 @@ export function OccurrenceRow({
 			</div>
 			{actions && (
 				<div className="flex shrink-0 gap-1">
-					{linkable && (
+					{actions.onEnter && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Enter Now ${name} on ${when}`}
+							disabled={actions.pending}
+							onClick={actions.onEnter}
+						>
+							<Play aria-hidden="true" />
+							Enter Now
+						</Button>
+					)}
+					{actions.onLink && linkable && (
 						<Button
 							variant="ghost"
 							size="sm"
@@ -94,16 +108,18 @@ export function OccurrenceRow({
 							Link
 						</Button>
 					)}
-					<Button
-						variant="ghost"
-						size="sm"
-						aria-label={`Skip ${name} on ${when}`}
-						disabled={actions.pending}
-						onClick={actions.onSkip}
-					>
-						<FastForward aria-hidden="true" />
-						Skip
-					</Button>
+					{actions.onSkip && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Skip ${name} on ${when}`}
+							disabled={actions.pending}
+							onClick={actions.onSkip}
+						>
+							<FastForward aria-hidden="true" />
+							Skip
+						</Button>
+					)}
 				</div>
 			)}
 		</li>
