@@ -27,6 +27,7 @@ import {
 	isCrossBoundaryTransfer,
 	type Minor,
 	TRANSACTION_HIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -563,7 +564,7 @@ export function TransactionFormRow({
 			? "Category not needed"
 			: categoryId
 				? (findCategoryName(groups, categoryId) ?? "Unknown Category")
-				: "Ready to Assign";
+				: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
 
 	const selectedAccountLabel =
 		accounts.find((a) => a.id === accountId)?.name ?? "Select account";
@@ -881,7 +882,9 @@ export function TransactionFormRow({
 							<SelectValue>{selectedCategoryLabel}</SelectValue>
 						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value={RTA_VALUE}>Ready to Assign</SelectItem>
+							<SelectItem value={RTA_VALUE}>
+								{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
+							</SelectItem>
 							{!isTransfer && !isReconciled && (
 								<SelectItem value={SPLIT_VALUE}>Split Transaction</SelectItem>
 							)}

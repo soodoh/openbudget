@@ -53,6 +53,7 @@ import {
 	type TagFilterMode,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -556,7 +557,7 @@ export function RegisterToolbar({
 									})
 								}
 							>
-								Ready to Assign
+								{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							{groups

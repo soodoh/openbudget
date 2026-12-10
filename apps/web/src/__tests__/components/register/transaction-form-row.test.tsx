@@ -763,3 +763,34 @@ describe("TransactionFormRow hidden payees", () => {
 		expect(createMutate.mock.calls[0][0].payeeName).toBeUndefined();
 	});
 });
+
+describe("TransactionFormRow uncategorized label", () => {
+	it.each([
+		{ mode: "zero_based", label: "Ready to Assign" },
+		{ mode: "forecast", label: "Uncategorized" },
+	] as const)(
+		"shows '$label' on the Category trigger and no-category option in $mode mode",
+		async ({ mode, label }) => {
+			await render(
+				<TransactionFormRow
+					budgetId="budget-1"
+					budgetMode={mode}
+					accounts={accounts}
+					groups={groups}
+					currency="USD"
+					defaultAccountId="acc-checking"
+					mode="create"
+					onCancel={vi.fn()}
+				/>,
+			);
+
+			const trigger = page.getByLabelText("Category");
+			await expect.element(trigger).toMatchTextContent(label);
+
+			await trigger.click();
+			await expect
+				.element(page.getByRole("option", { name: label, exact: true }))
+				.toBeVisible();
+		},
+	);
+});
