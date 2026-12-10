@@ -50,8 +50,24 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 `ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped. Sections it knows but doesn't
-restore yet (Targets, Scheduled Transactions) produce a warning instead. Inside
-a row, fields it doesn't know are ignored: a spec that adds a column to an
-existing section should also bump `formatVersion` if older builds must refuse
-it. The backup stores no account balances, so for this source the preview's
+restore yet (Targets, Scheduled Transactions) produce a warning instead.
+
+`formatVersion` is the only compatibility signal; the adapter doesn't compare
+`appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
+it doesn't know reports a damaged backup, so **any change to a section's fields
+or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
+A bump must keep earlier `formatVersion` files restorable: teach the adapter the
+new field or value, and keep a branch for each older version. (Today the adapter
+reads only the current version and refuses older ones, so the first bump adds
+that second branch.)
+
+`__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
+backup with a row in every section and compares each section's fields and enum
+values with the frozen contract for the current version in
+`__tests__/lib/backup-format-contract.ts`. When it fails, bump
+`BACKUP_FORMAT_VERSION`, update the adapter, and add the new version's entry to
+`BACKUP_FORMAT_CONTRACTS`. Never edit an existing version's entry: older files
+keep that shape.
+
+The backup stores no account balances, so for this source the preview's
 balance check compares the backup's own rows with what will be written.

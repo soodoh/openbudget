@@ -1,0 +1,352 @@
+import { getTableColumns } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import {
+	ACCOUNT_TYPES,
+	BUDGET_MODES,
+	BUDGETING_SCOPES,
+	CATEGORY_GROUP_KINDS,
+	ENTRY_KINDS,
+	FLEX_BUCKETS,
+	FORECAST_LAYOUTS,
+	PAYEE_AUTO_CATEGORY_MODES,
+	REVIEW_STATUSES,
+	TAG_COLORS,
+	TARGET_TYPES,
+	TRANSACTION_MATCH_STATES,
+} from "@/lib/contracts/common";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+import { generateId } from "@/lib/id";
+import {
+	type BudgetBackup,
+	ExportService,
+} from "@/lib/services/export-service";
+import { createTestDb } from "../test-utils";
+import {
+	BACKUP_FORMAT_CONTRACTS,
+	type BackupFormatContract,
+	backupContractProblems,
+} from "./backup-format-contract";
+
+const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
+type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
+
+/**
+ * The table each section is read from. Typed against `BudgetBackup`, so a new
+ * section can't be added to the backup without being named here.
+ */
+const SECTION_TABLES: Record<
+	Exclude<keyof BudgetBackup, EnvelopeKey>,
+	SQLiteTable
+> = {
+	budget: schema.budget,
+	accounts: schema.financialAccount,
+	groups: schema.categoryGroup,
+	categories: schema.category,
+	targets: schema.target,
+	payees: schema.payee,
+	tags: schema.tag,
+	transactions: schema.transaction,
+	transactionTags: schema.transactionTag,
+	splits: schema.transactionSplit,
+	transactionSplitTags: schema.transactionSplitTag,
+	scheduledTransactions: schema.scheduledTransaction,
+	scheduledTransactionTags: schema.scheduledTransactionTag,
+	scheduledTransactionSplits: schema.scheduledTransactionSplit,
+	scheduledTransactionSplitTags: schema.scheduledTransactionSplitTag,
+	monthlyBudgets: schema.monthlyBudget,
+	syncedTransactionTombstones: schema.syncedTransactionTombstone,
+};
+
+/** A backup with at least one row in every section, so no section is judged by an empty array. */
+function exportFullBackup(): BudgetBackup {
+	const db = createTestDb();
+	const userId = generateId();
+	const budgetId = generateId();
+	const accountId = generateId();
+	const groupId = generateId();
+	const categoryId = generateId();
+	const payeeId = generateId();
+	const tagId = generateId();
+	const txId = generateId();
+	const splitId = generateId();
+	const scheduleId = generateId();
+	const scheduleSplitId = generateId();
+
+	db.insert(schema.user)
+		.values({
+			id: userId,
+			name: "Backup User",
+			email: "backup@example.com",
+			emailVerified: false,
+		})
+		.run();
+	db.insert(schema.budget)
+		.values({
+			id: budgetId,
+			name: "Budget",
+			currency: "USD",
+			createdBy: userId,
+		})
+		.run();
+	db.insert(schema.financialAccount)
+		.values({
+			id: accountId,
+			budgetId,
+			name: "Checking",
+			type: "checking",
+			onBudget: true,
+			sortOrder: 0,
+		})
+		.run();
+	db.insert(schema.categoryGroup)
+		.values({ id: groupId, budgetId, name: "Group", sortOrder: 0 })
+		.run();
+	db.insert(schema.category)
+		.values({ id: categoryId, groupId, name: "Category", sortOrder: 0 })
+		.run();
+	db.insert(schema.payee)
+		.values({ id: payeeId, budgetId, name: "Payee" })
+		.run();
+	db.insert(schema.tag)
+		.values({ id: tagId, budgetId, name: "Tag", sortOrder: 0 })
+		.run();
+	db.insert(schema.target)
+		.values({
+			id: generateId(),
+			categoryId,
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 600,
+		})
+		.run();
+	db.insert(schema.monthlyBudget)
+		.values({ id: generateId(), categoryId, month: "2026-03", assigned: 600 })
+		.run();
+	db.insert(schema.transaction)
+		.values({
+			id: txId,
+			accountId,
+			date: "2026-03-15",
+			amount: -1,
+			payeeId,
+		})
+		.run();
+	db.insert(schema.transactionTag).values({ transactionId: txId, tagId }).run();
+	db.insert(schema.transactionSplit)
+		.values({ id: splitId, transactionId: txId, categoryId, amount: -1 })
+		.run();
+	db.insert(schema.transactionSplitTag).values({ splitId, tagId }).run();
+	db.insert(schema.scheduledTransaction)
+		.values({
+			id: scheduleId,
+			accountId,
+			frequency: "monthly",
+			nextDate: "2026-04-01",
+			amount: -1,
+		})
+		.run();
+	db.insert(schema.scheduledTransactionTag)
+		.values({ scheduledTransactionId: scheduleId, tagId })
+		.run();
+	db.insert(schema.scheduledTransactionSplit)
+		.values({
+			id: scheduleSplitId,
+			scheduledTransactionId: scheduleId,
+			categoryId,
+			amount: -1,
+		})
+		.run();
+	db.insert(schema.scheduledTransactionSplitTag)
+		.values({ splitId: scheduleSplitId, tagId })
+		.run();
+	db.insert(schema.syncedTransactionTombstone)
+		.values({
+			id: generateId(),
+			accountId,
+			provider: "simplefin",
+			externalTransactionId: "tombstoned",
+		})
+		.run();
+
+	return new ExportService(db).exportBackup(budgetId, userId);
+}
+
+/** The enum values a column restricts its field to, if any. */
+function enumValuesFor(
+	section: string,
+	table: SQLiteTable,
+	field: string,
+): readonly string[] | undefined {
+	// A Target's `type` is derived on export, not a column.
+	if (section === "targets" && field === "type") return TARGET_TYPES;
+	const column = (
+		getTableColumns(table) as Record<string, { enumValues?: string[] }>
+	)[field];
+	return column?.enumValues;
+}
+
+/** What the exporter writes today, read from a real export. */
+function currentContract(backup: BudgetBackup): BackupFormatContract {
+	const contract: Record<
+		string,
+		{ fields: string[]; enums: Record<string, readonly string[]> }
+	> = {};
+	for (const [section, table] of Object.entries(SECTION_TABLES)) {
+		const value = backup[section as keyof typeof SECTION_TABLES];
+		const rows: object[] = Array.isArray(value) ? value : [value];
+		expect(
+			rows,
+			`the seed has no row for section "${section}"`,
+		).not.toHaveLength(0);
+		const fields = [...new Set(rows.flatMap((row) => Object.keys(row)))].sort();
+		const enums: Record<string, readonly string[]> = {};
+		for (const field of fields) {
+			const values = enumValuesFor(section, table, field);
+			if (values) enums[field] = [...values].sort();
+		}
+		contract[section] = { fields, enums };
+	}
+	return contract;
+}
+
+describe("backup format contract", () => {
+	it("freezes a contract for every formatVersion up to the current one", () => {
+		for (let version = 2; version <= BACKUP_FORMAT_VERSION; version++)
+			expect(
+				BACKUP_FORMAT_CONTRACTS[version],
+				`version ${version}`,
+			).toBeDefined();
+	});
+
+	it("covers every section the exporter writes", () => {
+		const backup = exportFullBackup();
+		const sections = Object.keys(backup).filter(
+			(key) => !(ENVELOPE_KEYS as readonly string[]).includes(key),
+		);
+		expect(sections.sort()).toEqual(Object.keys(SECTION_TABLES).sort());
+	});
+
+	it("records every enum the OpenBudget JSON adapter validates", () => {
+		const frozen = BACKUP_FORMAT_CONTRACTS[BACKUP_FORMAT_VERSION];
+		const recorded = Object.values(frozen).flatMap((section) =>
+			Object.values(section.enums).map((values) => [...values].sort().join()),
+		);
+		const validated = {
+			ACCOUNT_TYPES,
+			BUDGET_MODES,
+			BUDGETING_SCOPES,
+			CATEGORY_GROUP_KINDS,
+			ENTRY_KINDS,
+			FLEX_BUCKETS,
+			FORECAST_LAYOUTS,
+			PAYEE_AUTO_CATEGORY_MODES,
+			REVIEW_STATUSES,
+			TAG_COLORS,
+			TRANSACTION_MATCH_STATES,
+		};
+		for (const [name, values] of Object.entries(validated))
+			expect(recorded, `${name} is missing from the frozen contract`).toContain(
+				[...values].sort().join(),
+			);
+	});
+
+	it("matches what the exporter writes for the current BACKUP_FORMAT_VERSION", () => {
+		const problems = backupContractProblems(
+			BACKUP_FORMAT_CONTRACTS[BACKUP_FORMAT_VERSION],
+			currentContract(exportFullBackup()),
+		);
+		if (problems.length > 0)
+			throw new Error(
+				`The Budget Backup changed without a new formatVersion:\n- ${problems.join("\n- ")}`,
+			);
+	});
+
+	describe("backupContractProblems", () => {
+		const frozen: BackupFormatContract = {
+			accounts: {
+				fields: ["id", "name", "type"],
+				enums: { type: ["checking", "savings"] },
+			},
+			payees: { fields: ["id", "name"], enums: {} },
+		};
+
+		it("accepts an identical contract", () => {
+			expect(backupContractProblems(frozen, structuredClone(frozen))).toEqual(
+				[],
+			);
+		});
+
+		it("names the section and field when a section gains one", () => {
+			const [problem, ...rest] = backupContractProblems(frozen, {
+				...frozen,
+				accounts: {
+					fields: ["id", "interestRate", "name", "type"],
+					enums: frozen.accounts.enums,
+				},
+			});
+			expect(rest).toEqual([]);
+			expect(problem).toContain(
+				'Section "accounts" gained the field "interestRate"',
+			);
+			expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
+			expect(problem).toContain("OpenBudget JSON adapter");
+			expect(problem).toContain("update the frozen contract");
+			expect(problem).toContain("BACKUP_FORMAT_CONTRACTS");
+		});
+
+		it("names the section and field when a section loses one", () => {
+			const [problem] = backupContractProblems(frozen, {
+				...frozen,
+				payees: { fields: ["id"], enums: {} },
+			});
+			expect(problem).toContain('Section "payees" lost the field "name"');
+			expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
+		});
+
+		it("names the enum and value when a validated enum gains one", () => {
+			const [problem, ...rest] = backupContractProblems(frozen, {
+				...frozen,
+				accounts: {
+					fields: frozen.accounts.fields,
+					enums: { type: ["checking", "loan", "savings"] },
+				},
+			});
+			expect(rest).toEqual([]);
+			expect(problem).toContain('"loan" was added to accounts.type');
+			expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
+			expect(problem).toContain("OpenBudget JSON adapter");
+			expect(problem).toContain("update the frozen contract");
+			expect(problem).toContain("BACKUP_FORMAT_CONTRACTS");
+		});
+
+		it("flags an enum value that disappears", () => {
+			const [problem] = backupContractProblems(frozen, {
+				...frozen,
+				accounts: {
+					fields: frozen.accounts.fields,
+					enums: { type: ["checking"] },
+				},
+			});
+			expect(problem).toContain('"savings" was removed from accounts.type');
+		});
+
+		it("flags a section that is added or removed", () => {
+			const { payees: _payees, ...withoutPayees } = frozen;
+			expect(backupContractProblems(frozen, withoutPayees)[0]).toContain(
+				'section "payees" was removed from the export',
+			);
+			expect(backupContractProblems(withoutPayees, frozen)[0]).toContain(
+				'section "payees" was added to the export',
+			);
+		});
+
+		it("asks for a new entry when the version has no frozen contract", () => {
+			const [problem] = backupContractProblems(undefined, frozen, 3);
+			expect(problem).toContain(
+				"no frozen contract for backup formatVersion 3",
+			);
+		});
+	});
+});
