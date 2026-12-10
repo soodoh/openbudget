@@ -25,6 +25,10 @@ const config: UserConfig = {
 	],
 	rules: {
 		"scope-kebab-alphanumeric": [2, "always"],
+		// Squash merges discard commit bodies and footers, so their line-length
+		// limits protect nothing. Header rules still apply.
+		"body-max-line-length": [0],
+		"footer-max-line-length": [0],
 	},
 };
 
