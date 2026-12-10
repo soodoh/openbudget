@@ -79,7 +79,8 @@ that second branch.)
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum
 values with the frozen contract for the current version in
-`__tests__/lib/backup-format-contract.ts`.
+`__tests__/lib/backup-format-contract.ts`. A second test hashes every version's
+entry and compares it with the stored fingerprint.
 
 The guard also covers the fields inside JSON columns (`rolloverEarlierPeriods`,
 `matchedPreviousSnapshot`, `transferPairSnapshot`). Their nested paths and enum

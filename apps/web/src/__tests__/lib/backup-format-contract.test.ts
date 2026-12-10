@@ -507,6 +507,7 @@ describe("backup format contract", () => {
 			expect(problem).toContain("formatVersion 2");
 			expect(problem).toContain("never change once merged");
 			expect(problem).toContain("add a new version");
+			expect(problem).toContain("FORMAT_3");
 		});
 
 		it("prints the computed hash when a version has no stored fingerprint", () => {

@@ -508,6 +508,10 @@ export function fingerprintProblems(
 	const versions = new Set(
 		[...Object.keys(contracts), ...Object.keys(fingerprints)].map(Number),
 	);
+	const latest = Math.max(
+		...Object.keys(contracts).map(Number),
+		...Object.keys(fingerprints).map(Number),
+	);
 	for (const version of [...versions].sort((a, b) => a - b)) {
 		const contract = contracts[version];
 		const stored = fingerprints[version];
@@ -524,7 +528,7 @@ export function fingerprintProblems(
 			);
 		} else if (stored !== computed) {
 			problems.push(
-				`The frozen contract for formatVersion ${version} changed (fingerprint ${computed}, expected ${stored}). Entries never change once merged, because older backup files keep that shape: revert the edit, and if the backup format needs to change, add a new version instead (${addVersionSteps(version + 1)}).`,
+				`The frozen contract for formatVersion ${version} changed (fingerprint ${computed}, expected ${stored}). Entries never change once merged, because older backup files keep that shape: revert the edit, and if the backup format needs to change, add a new version instead (${addVersionSteps(latest + 1)}).`,
 			);
 		}
 	}
