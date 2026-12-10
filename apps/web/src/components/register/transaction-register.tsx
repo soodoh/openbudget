@@ -13,6 +13,7 @@ import {
 	Flag,
 	Lock,
 	MessageSquare,
+	Paperclip,
 	Pencil,
 	Plus,
 	Scale,
@@ -82,6 +83,7 @@ import {
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { AccountBalanceHistory } from "./account-balance-history";
+import { AttachmentsSheet } from "./attachments-sheet";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
@@ -197,6 +199,8 @@ function TransactionRegisterInner({
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 	const [rowError, setRowError] = useState<string | null>(null);
 	const [rowToDelete, setRowToDelete] = useState<TransactionDto | null>(null);
+	/** The row whose Attachments panel is open. */
+	const [attachmentsRowId, setAttachmentsRowId] = useState<string | null>(null);
 
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
 	const [isReconciling, setIsReconciling] = useState(false);
@@ -315,6 +319,10 @@ function TransactionRegisterInner({
 		}
 		return merged;
 	}, [txPages]);
+
+	const attachmentsRow = attachmentsRowId
+		? visibleTransactions.find((tx) => tx.id === attachmentsRowId)
+		: undefined;
 
 	const hiddenCount = txPages?.pages[0]?.hiddenCount ?? 0;
 
@@ -625,6 +633,15 @@ function TransactionRegisterInner({
 						setQuickRuleOpen(false);
 						setQuickRule(null);
 					}}
+				/>
+			)}
+
+			{attachmentsRow && (
+				<AttachmentsSheet
+					budgetId={budgetId}
+					transaction={attachmentsRow}
+					canEdit={canEdit}
+					onClose={() => setAttachmentsRowId(null)}
 				/>
 			)}
 
@@ -1149,6 +1166,16 @@ function TransactionRegisterInner({
 															</TooltipContent>
 														</Tooltip>
 													)}
+
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-xs"
+														aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
+														onClick={() => setAttachmentsRowId(tx.id)}
+													>
+														<Paperclip className="size-3.5" />
+													</Button>
 
 													<Button
 														type="button"
