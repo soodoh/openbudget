@@ -63,7 +63,8 @@ export function isSameForecastPlanTarget(
 
 /**
  * Whether a Category Group of `kind` can be a plan target (Planned, Rollover,
- * Move and Reset Rollover, Group-Level Budgeting): only expense groups.
+ * Move and Reset Rollover, Group-Level Budgeting): only expense groups. Also
+ * the Category rule for Flex Bucket and Rollover in `requireForecastCategory`.
  */
 export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
 	return kind === "expense";

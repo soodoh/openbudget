@@ -108,7 +108,7 @@ Snoozes in a Forecast Budget is refused. A card payoff Target whose Category no
 longer pays a credit card is the one case the app itself leaves behind, so
 restore drops it and its Snoozes with a warning.
 
-Planned rows follow the same rule: `canHoldForecastPlanned`
+Restore applies the planning service's Planned rule the same way: `canHoldForecastPlanned`
 (`lib/contracts/forecast.ts`) is shared by `ForecastPlanningService` and
 restore, so a Planned amount on a Credit Card Payment Category is refused.
 

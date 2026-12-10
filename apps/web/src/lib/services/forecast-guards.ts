@@ -77,8 +77,7 @@ export function requireForecastExpenseGroup(
  * kind satisfies `isAllowedKind`: 404 when missing, 422 with
  * `notAllowedMessage` otherwise. Pass a rule from `lib/contracts/forecast.ts`
  * (`isForecastExpenseGroup` for Flex Bucket and Rollover, `canHoldForecastPlanned`
- * for Planned) so Migration Import validation can apply the same one. Import
- * validation applies it to Planned only so far; Flex Bucket and Rollover are #248.
+ * for Planned) so Migration Import validation can apply the same one.
  */
 export function requireForecastCategory(
 	db: DbExecutor,

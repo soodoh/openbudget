@@ -505,7 +505,7 @@ describe("Migration Import: Forecast planning state", () => {
 		);
 		entry.categoryId = "cc-category";
 
-		// A Forecast budget can't hold a credit card payment group at all, so
+		// A Forecast Budget can't hold a Credit Card Payment Category Group at all, so
 		// the group is refused too; the Planned row is reported on its own.
 		blocked(JSON.stringify(backup), [
 			'Category Group "Credit Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
