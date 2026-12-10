@@ -209,11 +209,11 @@ A planned future or repeating ledger template (bill, income, or transfer) with a
 _Avoid_: Recurring bill, subscription, reminder
 
 **Occurrence Link**:
-A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution.
+A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence, and an occurrence with a live Link can't be posted. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution.
 _Avoid_: Match, manual match, pairing
 
 **Skipped Occurrence**:
-An occurrence of a **Scheduled Transaction** the user chose not to pay: it never posts, never counts as Missed, and stays visible as Skipped.
+An occurrence of a **Scheduled Transaction** the user chose not to pay: it never auto-posts, never counts as Missed, and stays visible as Skipped, even after its schedule is Paused or Ended. Posting it by hand replaces the Skip.
 _Avoid_: Dismissed, cancelled occurrence
 
 ### Reporting & Overview

@@ -1,7 +1,10 @@
-import { and, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
+import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { scheduledTransactionOccurrence } from "@/db/schema";
 import type { Day } from "../contracts/common";
 import type { DbExecutor } from "./payee-service";
+
+/** A Link whose transaction still exists pays its occurrence. */
+export const liveLink = sql`(${scheduledTransactionOccurrence.status} = 'linked' and ${scheduledTransactionOccurrence.linkedTransactionId} is not null)`;
 
 /**
  * A Skip, or a Link whose transaction still exists, resolves its occurrence.
@@ -11,10 +14,7 @@ import type { DbExecutor } from "./payee-service";
  */
 export const resolvedByOverride = or(
 	eq(scheduledTransactionOccurrence.status, "skipped"),
-	and(
-		eq(scheduledTransactionOccurrence.status, "linked"),
-		isNotNull(scheduledTransactionOccurrence.linkedTransactionId),
-	),
+	liveLink,
 );
 
 /**

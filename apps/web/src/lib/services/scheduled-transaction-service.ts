@@ -8,6 +8,7 @@ import {
 	isNull,
 	lte,
 	ne,
+	not,
 	or,
 	type SQL,
 	sql,
@@ -65,6 +66,7 @@ import {
 } from "./payee-service";
 import { hasPostedLedgerRow } from "./recurring-service";
 import {
+	liveLink,
 	loadResolvedOverrideDates,
 	resolvedByOverride,
 } from "./scheduled-occurrence-overrides";
@@ -338,9 +340,12 @@ export class ScheduledTransactionService {
 				requireOccurrenceDate(schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
 				if (!recordOccurrence(tx, schedule)) {
+					// A Skip is taken over, so a surviving override is a live Link.
 					throw new ServiceError(
 						409,
-						"Scheduled occurrence has already been posted",
+						isOverridden(tx, schedule)
+							? "Scheduled occurrence is already linked to a transaction"
+							: "Scheduled occurrence has already been posted",
 					);
 				}
 				const transactionId = writeOccurrence(
@@ -1012,8 +1017,9 @@ function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
 
 /**
  * Records `nextDate` as posted, storing the original occurrence date
- * independently of editable ledger entries. Posting takes over a Skip or Link
- * recorded for it; only an occurrence already posted returns false.
+ * independently of editable ledger entries. Posting takes over a Skip, or a
+ * Link whose transaction was deleted; an occurrence already posted, or paid by
+ * a live Link, returns false.
  */
 function recordOccurrence(db: Db, { id, nextDate }: ScheduleRow): boolean {
 	return (
@@ -1026,7 +1032,10 @@ function recordOccurrence(db: Db, { id, nextDate }: ScheduleRow): boolean {
 					scheduledTransactionOccurrence.occurrenceDate,
 				],
 				set: { status: "posted", linkedTransactionId: null },
-				setWhere: ne(scheduledTransactionOccurrence.status, "posted"),
+				setWhere: and(
+					ne(scheduledTransactionOccurrence.status, "posted"),
+					not(liveLink),
+				),
 			})
 			.returning({
 				occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
