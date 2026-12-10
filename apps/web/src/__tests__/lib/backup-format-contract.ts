@@ -14,10 +14,13 @@ export interface BackupSectionContract {
 	 * `rolloverEarlierPeriods[].startMonth`). Only leaves are listed. `enums`
 	 * is keyed by the same paths.
 	 */
-	nested?: {
-		fields: readonly string[];
-		enums: Readonly<Record<string, readonly string[]>>;
-	};
+	nested?: BackupNestedContract;
+}
+
+/** The fields and enum values inside a section's JSON columns. */
+export interface BackupNestedContract {
+	fields: readonly string[];
+	enums: Readonly<Record<string, readonly string[]>>;
 }
 
 /** The sections of a backup file, keyed by section name. */
@@ -90,7 +93,11 @@ export function backupContractProblems(
 	return problems;
 }
 
-/** The items of `rolloverEarlierPeriods`, on the Budget, Groups and Categories. */
+/**
+ * The items of `rolloverEarlierPeriods`, on the Budget, Groups and Categories.
+ * Frozen with version 2: a later version defines its own entry, never edits
+ * this one.
+ */
 const ROLLOVER_PERIODS = {
 	fields: [
 		"rolloverEarlierPeriods[].endMonth",

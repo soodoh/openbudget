@@ -35,6 +35,12 @@ import {
 	backupContractProblems,
 } from "./backup-format-contract";
 
+/** The fields inside a section's JSON columns, built up while walking schemas. */
+interface NestedContract {
+	fields: string[];
+	enums: Record<string, readonly string[]>;
+}
+
 const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
 type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
 
@@ -228,54 +234,62 @@ function exportedJsonColumns(): string[] {
 
 /**
  * Every leaf path of a Zod schema (object keys joined by ".", array items
- * marked "[]"), and the values of each enum leaf.
+ * marked "[]"), and the values of each enum leaf. A node it can't walk (a
+ * union, a record) throws, so a schema can't be frozen under-specified.
  */
-function walkSchema(
-	schema: z.ZodType,
-	path: string,
-	out: { fields: string[]; enums: Record<string, readonly string[]> },
-): void {
-	if (schema instanceof z.ZodObject) {
+function walkSchema(node: z.ZodType, path: string, out: NestedContract): void {
+	if (node instanceof z.ZodObject) {
 		for (const [key, child] of Object.entries(
-			schema.shape as Record<string, z.ZodType>,
+			node.shape as Record<string, z.ZodType>,
 		))
 			walkSchema(child, path ? `${path}.${key}` : key, out);
-	} else if (schema instanceof z.ZodArray) {
-		walkSchema(schema.element as z.ZodType, `${path}[]`, out);
+	} else if (node instanceof z.ZodArray) {
+		walkSchema(node.element as z.ZodType, `${path}[]`, out);
 	} else if (
-		schema instanceof z.ZodNullable ||
-		schema instanceof z.ZodOptional ||
-		schema instanceof z.ZodDefault
+		node instanceof z.ZodNullable ||
+		node instanceof z.ZodOptional ||
+		node instanceof z.ZodDefault
 	) {
-		walkSchema(schema.unwrap() as z.ZodType, path, out);
-	} else {
+		walkSchema(node.unwrap() as z.ZodType, path, out);
+	} else if (node instanceof z.ZodEnum) {
 		out.fields.push(path);
-		if (schema instanceof z.ZodEnum)
-			out.enums[path] = schema.options.map(String).sort();
+		out.enums[path] = node.options.map(String).sort();
+	} else if (
+		node instanceof z.ZodString ||
+		node instanceof z.ZodNumber ||
+		node instanceof z.ZodBoolean
+	) {
+		out.fields.push(path);
+	} else {
+		throw new Error(
+			`walkSchema can't walk the ${node.constructor.name} at "${path}": teach it how, so the contract records what is inside`,
+		);
 	}
 }
 
 /** The fields inside one section's JSON columns, from the adapter's schemas. */
-function nestedContractFor(
-	section: string,
-): { fields: string[]; enums: Record<string, readonly string[]> } | undefined {
+function nestedContractFor(section: string): NestedContract | undefined {
 	const columns = JSON_COLUMN_SCHEMAS[section];
 	if (!columns) return undefined;
-	const nested = { fields: [] as string[], enums: {} };
-	for (const [field, schema] of Object.entries(columns))
-		walkSchema(schema, field, nested);
+	const nested: NestedContract = { fields: [], enums: {} };
+	for (const [field, node] of Object.entries(columns))
+		walkSchema(node, field, nested);
 	nested.fields.sort();
 	return nested;
 }
 
-/** What the exporter writes today, read from a real export. */
+/**
+ * What the exporter writes today: the row fields and column enums from a real
+ * export, and the fields inside JSON columns from the adapter's schemas (the
+ * type check below ties those schemas to the exporter's types).
+ */
 function currentContract(backup: BudgetBackup): BackupFormatContract {
 	const contract: Record<
 		string,
 		{
 			fields: string[];
 			enums: Record<string, readonly string[]>;
-			nested?: { fields: string[]; enums: Record<string, readonly string[]> };
+			nested?: NestedContract;
 		}
 	> = {};
 	for (const [section, table] of Object.entries(SECTION_TABLES)) {
