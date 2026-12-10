@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
 import { listPendingTransactions } from "@/lib/bank-sync/pending-transactions";
@@ -13,12 +13,19 @@ import { AttachmentService } from "@/lib/services/attachment-service";
 import { ServiceError } from "@/lib/services/payee-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { LocalAttachmentStorage } from "@/lib/storage/local-attachment-storage";
+import { testConfig } from "../../test-config";
 import { createTestDb } from "../../test-utils";
 import {
 	fakeProvider,
 	providerAccount,
 	providerTransaction,
 } from "./fake-provider";
+
+// Syncs drain the Attachment deletion queue, which reads the instance config.
+vi.mock("@/server/config", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/server/config")>()),
+	getConfig: () => testConfig(),
+}));
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 const DEC_7 = new Date("2025-12-07T15:00:00Z");

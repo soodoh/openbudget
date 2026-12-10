@@ -345,7 +345,8 @@ export function makeNormalizedImport(
 			mode,
 			timezone: "UTC",
 			referenceMonthlyIncome: null,
-			forecastLayout: "category",
+			// What a fresh Budget of either mode stores; Zero-Based always does.
+			forecastLayout: "flex",
 			flexLayoutInitialized: false,
 			flexBudgetRollover: makeRollover(),
 			...budget,

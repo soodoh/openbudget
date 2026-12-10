@@ -8,6 +8,7 @@ import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 type Handler = (context: {
@@ -66,6 +67,7 @@ describe("/api/budgets/$budgetId/rules apply and undo routes", () => {
 	afterEach(() => {
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth-middleware");
+		vi.doUnmock("@/server/config");
 	});
 
 	async function loadHandlers(role: BudgetRole) {
@@ -79,6 +81,7 @@ describe("/api/budgets/$budgetId/rules apply and undo routes", () => {
 			},
 		);
 		vi.doMock("@/db", () => ({ db }));
+		mockConfig();
 		vi.doMock("@/lib/auth-middleware", () => ({ requireBudgetAccess }));
 		const routes = await Promise.all([
 			import("@/routes/api/budgets/$budgetId/rules/apply-preview"),

@@ -1,10 +1,17 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
 import { syncDueConnections } from "@/lib/bank-sync/sync-scheduler";
 import { ServiceError } from "@/lib/services/payee-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { testConfig } from "../../test-config";
 import { providerTransaction } from "./fake-provider";
 import { linkedConnection } from "./linked-connection";
+
+// Syncs drain the Attachment deletion queue, which reads the instance config.
+vi.mock("@/server/config", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/server/config")>()),
+	getConfig: () => testConfig(),
+}));
 
 const LINKED_AT = new Date("2025-12-01T12:00:00Z");
 const at = (iso: string) => new Date(iso);

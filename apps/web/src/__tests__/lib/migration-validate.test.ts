@@ -84,6 +84,40 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("Reference Monthly Income value", () => {
+		// The OpenBudget JSON adapter already rejects non-integers at parse time;
+		// validation is source-independent, so it checks the value itself.
+		it.each([-5000, -1, 2 ** 53, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+			"rejects %s",
+			(referenceMonthlyIncome) => {
+				const data = makeNormalizedImport({
+					budget: { referenceMonthlyIncome },
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"The Budget: Reference Monthly Income must be a nonnegative integer amount",
+				]);
+			},
+		);
+
+		it.each([null, 0, 500_000, Number.MAX_SAFE_INTEGER])("accepts %s", (v) => {
+			const data = makeNormalizedImport({
+				budget: { referenceMonthlyIncome: v },
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("reports it apart from the Budget Mode gate", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: -5000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+				"The Budget: Reference Monthly Income must be a nonnegative integer amount",
+			]);
+		});
+	});
+
 	describe("refs", () => {
 		it("rejects two accounts that share a ref", () => {
 			const data = makeNormalizedImport({
@@ -1399,6 +1433,72 @@ describe("validateNormalizedImport", () => {
 			expect(validateNormalizedImport(data)).toEqual([
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
 			]);
+		});
+	});
+
+	describe("Budget settings against the Budget Mode", () => {
+		it("refuses a Reference Monthly Income in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: 500_000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+			]);
+		});
+
+		it("refuses a Forecast Layout other than Flex in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: false },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Category Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("refuses an initialized Flex Layout in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "flex", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("reports every setting the Budget Mode can't hold", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toHaveLength(2);
+		});
+
+		it.each([
+			[
+				"a Reference Monthly Income in Zero-Based Mode",
+				"zero_based",
+				{
+					referenceMonthlyIncome: 500_000,
+					forecastLayout: "flex",
+					flexLayoutInitialized: false,
+				},
+			],
+			[
+				"Category Layout with Flex Layout initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "category", flexLayoutInitialized: true },
+			],
+			[
+				"Flex Layout not yet initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "flex", flexLayoutInitialized: false },
+			],
+		] as const)("accepts %s", (_label, mode, budget) => {
+			expect(
+				validateNormalizedImport(makeNormalizedImport({ mode, budget })),
+			).toEqual([]);
 		});
 	});
 

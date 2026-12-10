@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
 import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
@@ -10,12 +10,19 @@ import { ScheduledTransactionService } from "@/lib/services/scheduled-transactio
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { testConfig } from "../../test-config";
 import { createTestDb } from "../../test-utils";
 import {
 	fakeProvider,
 	providerAccount,
 	providerTransaction,
 } from "./fake-provider";
+
+// Syncs drain the Attachment deletion queue, which reads the instance config.
+vi.mock("@/server/config", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/server/config")>()),
+	getConfig: () => testConfig(),
+}));
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 const NOW = new Date("2025-12-05T12:00:00Z");
