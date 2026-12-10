@@ -4,9 +4,7 @@ import {
 	between,
 	eq,
 	exists,
-	gt,
 	inArray,
-	isNotNull,
 	isNull,
 	lte,
 	ne,
@@ -66,6 +64,10 @@ import {
 	ServiceError,
 } from "./payee-service";
 import { hasPostedLedgerRow } from "./recurring-service";
+import {
+	loadResolvedOverrideDates,
+	resolvedByOverride,
+} from "./scheduled-occurrence-overrides";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -991,15 +993,6 @@ function prepareOccurrence(tx: Db, budgetId: string, schedule: ScheduleRow) {
 	return { account, destination, categoryAccountId, splits, attachedTags };
 }
 
-/** A Skip, or a Link whose transaction still exists, resolves its occurrence. */
-const resolvedByOverride = or(
-	eq(scheduledTransactionOccurrence.status, "skipped"),
-	and(
-		eq(scheduledTransactionOccurrence.status, "linked"),
-		isNotNull(scheduledTransactionOccurrence.linkedTransactionId),
-	),
-);
-
 /** Whether a Skip or a live Link resolves the schedule's `nextDate`. */
 function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
 	return (
@@ -1156,23 +1149,10 @@ function advanceOccurrence(
 ): OccurrenceResult {
 	// Occurrences already skipped or linked on the Recurring page are resolved:
 	// the next one is the first after them.
-	const overridden = new Set(
-		db
-			.select({ date: scheduledTransactionOccurrence.occurrenceDate })
-			.from(scheduledTransactionOccurrence)
-			.where(
-				and(
-					eq(
-						scheduledTransactionOccurrence.scheduledTransactionId,
-						schedule.id,
-					),
-					gt(scheduledTransactionOccurrence.occurrenceDate, schedule.nextDate),
-					resolvedByOverride,
-				),
-			)
-			.all()
-			.map(({ date }) => date),
-	);
+	const overridden =
+		loadResolvedOverrideDates(db, [schedule.id], {
+			after: schedule.nextDate,
+		}).get(schedule.id) ?? new Set<Day>();
 	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
 	let nextDate: Day | null = schedule.nextDate;
 	do {

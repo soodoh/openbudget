@@ -131,7 +131,7 @@ describe("Quick-Fill Planned amounts", () => {
 			amount: Minor;
 		},
 		splits: { categoryId: string; amount: Minor }[] = [],
-	): void {
+	): string {
 		const id = generateId();
 		db.insert(schema.scheduledTransaction)
 			.values({ id, accountId: checkingId, frequency: "monthly", ...values })
@@ -141,6 +141,7 @@ describe("Quick-Fill Planned amounts", () => {
 				.values({ id: generateId(), scheduledTransactionId: id, ...split })
 				.run();
 		}
+		return id;
 	}
 
 	function fill(
@@ -219,6 +220,33 @@ describe("Quick-Fill Planned amounts", () => {
 			});
 		},
 	);
+
+	it("leaves a skipped occurrence out of the scheduled_transactions fill but keeps the next month's", () => {
+		seedBudget();
+		const id = schedule({
+			nextDate: "2027-03-15",
+			amount: -5000,
+			categoryId: groceriesId,
+		});
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values({
+				scheduledTransactionId: id,
+				occurrenceDate: "2027-04-15",
+				status: "skipped",
+			})
+			.run();
+
+		const filledIn = (month: Month) =>
+			planning
+				.previewQuickFill(
+					budgetId,
+					fill("scheduled_transactions", { month, target: groceries }),
+					"editor",
+				)
+				.rows.map(({ planned }) => planned);
+		expect(filledIn(APRIL)).toEqual([0]);
+		expect(filledIn("2027-05")).toEqual([5000]);
+	});
 
 	it("runs the By Group worked example: a bulk last month's Actual fill sets Kids to $160 and leaves its Categories' Planned unchanged", () => {
 		seedBudget();
