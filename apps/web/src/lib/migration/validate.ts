@@ -25,6 +25,7 @@ import {
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "@/lib/contracts/planning";
+import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -223,6 +224,16 @@ export function validateNormalizedImport(
 		return false;
 	};
 
+	/** How many linked occurrences, in any schedule, Link each transaction. */
+	const linkCounts = new Map<string, number>();
+	for (const { occurrences } of data.scheduledTransactions)
+		for (const { status, linkedTransactionRef } of occurrences)
+			if (status === "linked" && linkedTransactionRef !== null)
+				linkCounts.set(
+					linkedTransactionRef,
+					(linkCounts.get(linkedTransactionRef) ?? 0) + 1,
+				);
+
 	for (const schedule of data.scheduledTransactions) {
 		const owner = `Scheduled Transaction ${schedule.ref}`;
 		if (!isValidDay(schedule.nextDate))
@@ -266,6 +277,17 @@ export function validateNormalizedImport(
 				`${owner}'s occurrence on ${date}`,
 				"transaction",
 			);
+			const linked =
+				linkedTransactionRef === null
+					? undefined
+					: transactions.get(linkedTransactionRef);
+			if (!linked) continue;
+			const linkProblem = occurrenceLinkProblem({
+				postedFromSchedule: linked.scheduleRef !== null,
+				heldByAnotherLink: (linkCounts.get(linked.ref) ?? 0) > 1,
+			});
+			if (linkProblem)
+				fail(`${owner}'s occurrence on ${date}: ${linkProblem}.`);
 		}
 		if (
 			new Set(schedule.occurrences.map(({ date }) => date)).size !==
