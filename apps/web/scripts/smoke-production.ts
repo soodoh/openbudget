@@ -210,6 +210,19 @@ async function checkPersonalAccessTokens(owner: SmokeClient, email: string) {
 		assert.equal(file.status, 200, `GET /api/v1/docs/${asset}`);
 		assert.ok((await file.text()).includes(marker), `${asset} is bundled`);
 	}
+	// With a trailing slash, the page's relative asset URLs still resolve.
+	const slashed = await fetch(`${baseURL}/api/v1/docs/`);
+	assert.equal(slashed.status, 200, "GET /api/v1/docs/");
+	for (const [, ref] of (await slashed.text()).matchAll(
+		/(?:src|href)="([^"]+)"/g,
+	)) {
+		const url = new URL(ref, slashed.url);
+		assert.equal(
+			(await fetch(url)).status,
+			200,
+			`${url.pathname} from /api/v1/docs/`,
+		);
+	}
 
 	for (const [path, method] of [
 		[tokensPath, "GET"],

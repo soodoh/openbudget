@@ -10,6 +10,7 @@ export const getUser = defineUserEndpoint(
 		summary: "Get the token owner",
 		tag: "User",
 		access: "read",
+		errors: { 404: "The token owner's account no longer exists" },
 		response: dataEnvelope(
 			z.object({
 				id: z.string(),

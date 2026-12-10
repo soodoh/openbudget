@@ -135,7 +135,7 @@ describe("Personal Access Tokens never reach workspace administration (ADR-0008)
 	});
 
 	it.each(sessionRoutes)(
-		"%s refuses an Owner's read_write bearer token, even beside a valid session cookie",
+		"%s refuses an Owner's read_write Personal Access Token, even beside a valid session cookie",
 		async (file) => {
 			const { Route } = await import(
 				/* @vite-ignore */ `@/routes/${file.replace(/\.ts$/, "")}`
@@ -189,6 +189,31 @@ describe("Personal Access Tokens never reach workspace administration (ADR-0008)
 			).toEqual([tokenId]);
 		},
 	);
+
+	it("ignores a bearer value that isn't a Personal Access Token and lets the session cookie decide", async () => {
+		const { Route } = await import(
+			"@/routes/api/settings/personal-access-tokens/index"
+		);
+		const handlers = Route.options.server?.handlers as unknown as Record<
+			string,
+			Handler
+		>;
+		const list = (headers: Record<string, string>) =>
+			respond(
+				handlers.GET,
+				new Request("http://localhost/api/settings/personal-access-tokens", {
+					headers,
+				}),
+				{},
+			);
+		const proxyBearer = { authorization: "Bearer proxy-forward-auth-token" };
+
+		const withCookie = await list({ ...proxyBearer, cookie: SESSION_COOKIE });
+		expect(withCookie?.status).toBe(200);
+		const listed = ((await withCookie?.json()) ?? []) as { id: string }[];
+		expect(listed.map(({ id }) => id)).toEqual([tokenId]);
+		expect((await list(proxyBearer))?.status).toBe(401);
+	});
 
 	it("exposes no admin operation on /api/v1", () => {
 		const forbidden =

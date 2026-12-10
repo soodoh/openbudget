@@ -12,6 +12,7 @@ import { API_V1_ENDPOINTS } from "@/lib/api-v1/registry";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { MemberService } from "@/lib/services/member-service";
+import { ServiceError } from "@/lib/services/payee-service";
 import { PersonalAccessTokenService } from "@/lib/services/personal-access-token-service";
 import { createTestDb } from "../test-utils";
 
@@ -302,6 +303,115 @@ describe("/api/v1 endpoint guards", () => {
 			which: "2026-12",
 		});
 	});
+
+	it("answers an unexpected failure with a 500 in the v1 envelope, keeping the rate-limit headers", async () => {
+		const failing = (handler: () => unknown, operationId: string) =>
+			defineUserEndpoint(
+				{
+					method: "GET",
+					path: `/${operationId}`,
+					operationId,
+					summary: "Fails",
+					tag: "Broken",
+					access: "read",
+					response: z.object({ ok: z.boolean() }),
+				},
+				handler as () => { ok: boolean },
+			);
+		const endpoints = [
+			// The handler's output fails its own response schema.
+			failing(() => ({ ok: "yes" }), "badResponse"),
+			failing(() => {
+				throw new Error("SQLITE_BUSY: database is locked");
+			}, "databaseDown"),
+		];
+		const secret = token("read");
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			for (const path of ["/badResponse", "/databaseDown"]) {
+				const response = await handleApiV1Request(
+					db,
+					endpoints,
+					new Request(`http://localhost/api/v1${path}`, {
+						headers: { authorization: `Bearer ${secret}` },
+					}),
+					{
+						rateLimit: () => ({
+							headers: { "RateLimit-Limit": "300" },
+							refused: false,
+						}),
+					},
+				);
+				expect(response.status, path).toBe(500);
+				expect(response.headers.get("RateLimit-Limit"), path).toBe("300");
+				const body = await response.json();
+				expect(body).toEqual({
+					error: {
+						code: "internal_error",
+						message: "Something went wrong on the server",
+					},
+				});
+			}
+			expect(errors).toHaveBeenCalledTimes(2);
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
+	it("passes a service error's details through inside the v1 error", async () => {
+		const conflicting = defineUserEndpoint(
+			{
+				method: "GET",
+				path: "/conflict",
+				operationId: "conflict",
+				summary: "Conflicts",
+				tag: "Broken",
+				access: "read",
+				response: z.object({}),
+			},
+			() => {
+				throw new ServiceError(409, "Name already taken", {
+					existing_id: "p1",
+				});
+			},
+		);
+		const response = await handleApiV1Request(
+			db,
+			[conflicting],
+			new Request("http://localhost/api/v1/conflict", {
+				headers: { authorization: `Bearer ${token("read")}` },
+			}),
+		);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({
+			error: {
+				code: "conflict",
+				message: "Name already taken",
+				existing_id: "p1",
+			},
+		});
+	});
+
+	it.each(["POST", "PATCH", "PUT", "DELETE"] as const)(
+		"rejects a %s endpoint that doesn't declare access: write",
+		(method) => {
+			const fields = {
+				method,
+				path: "/budgets/{budgetId}",
+				operationId: "sneakyWrite",
+				summary: "Sneaky",
+				tag: "Budgets",
+				access: "read",
+				response: z.object({}),
+			} as const;
+			expect(() => defineBudgetEndpoint(fields, () => ({}))).toThrow(
+				/access: "write"/,
+			);
+			expect(() =>
+				defineUserEndpoint({ ...fields, path: "/user" }, () => ({})),
+			).toThrow(/access: "write"/);
+		},
+	);
 
 	it("rejects an endpoint whose params schema doesn't match its path", () => {
 		expect(() =>

@@ -25,6 +25,7 @@ const SERVICE_ERROR_CODES: Record<ServiceError["status"], string> = {
 	404: "not_found",
 	409: "conflict",
 	413: "payload_too_large",
+	415: "unsupported_media_type",
 	422: "unprocessable_entity",
 	429: "rate_limited",
 	503: "service_unavailable",
@@ -228,9 +229,18 @@ function toResponse(error: unknown): Response {
 			SERVICE_ERROR_CODES[error.status],
 			error.message,
 			error.headers,
+			error.details,
 		).toResponse();
 	}
-	throw error;
+	// A bug or an outage, such as a response that fails its own schema or a
+	// database error: answer in the v1 envelope so the caller still gets the
+	// rate-limit and CORS headers, and keep the cause out of the body.
+	console.error("Unexpected /api/v1 error", error);
+	return new ApiV1Error(
+		500,
+		"internal_error",
+		"Something went wrong on the server",
+	).toResponse();
 }
 
 /**

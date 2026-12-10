@@ -135,6 +135,9 @@ function operation(
 			"The Budget doesn't exist, is outside the token's scope, or its owner is no longer a member",
 		);
 	}
+	for (const [status, description] of Object.entries(endpoint.errors ?? {})) {
+		responses[status] ??= errorResponse(description);
+	}
 	responses[429] = errorResponse(
 		"The token is over the instance's rate limit; retry after `Retry-After` seconds",
 	);

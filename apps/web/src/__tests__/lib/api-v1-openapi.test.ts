@@ -58,6 +58,23 @@ describe("/api/v1 OpenAPI document", () => {
 			getBudget.responses["404"].content["application/json"].schema,
 		).toEqual({ $ref: "#/components/schemas/Error" });
 
+		// Errors a handler throws itself are documented beside the guards' ones.
+		const getUser = document.paths["/user"].get;
+		expect(Object.keys(getUser.responses).sort()).toEqual([
+			"200",
+			"401",
+			"404",
+			"429",
+		]);
+		expect(getUser.responses["404"]).toMatchObject({
+			description: expect.stringMatching(/no longer exists/),
+			content: {
+				"application/json": {
+					schema: { $ref: "#/components/schemas/Error" },
+				},
+			},
+		});
+
 		const budget = document.components.schemas.Budget;
 		expect(budget.required).toEqual(
 			expect.arrayContaining(["currency", "minor_unit_exponent"]),

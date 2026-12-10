@@ -4,6 +4,7 @@
  * get none of it.
  */
 import type { ApiV1RateLimit } from "@/lib/api-v1/dispatch";
+import { API_V1_METHODS, type ApiV1Method } from "@/lib/api-v1/endpoint";
 import type { AuthenticatedPersonalAccessToken } from "@/lib/services/personal-access-token-service";
 import { getConfig } from "./config";
 import { SlidingWindowLimiter } from "./sliding-window-limiter";
@@ -11,11 +12,8 @@ import { SlidingWindowLimiter } from "./sliding-window-limiter";
 type RequestHandler = (request: Request) => Promise<Response>;
 type RouteContext = { request: Request };
 
-const HTTP_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"] as const;
-type HttpMethod = (typeof HTTP_METHODS)[number];
-
 type ServerHandlers = Record<
-	HttpMethod | "OPTIONS",
+	ApiV1Method | "OPTIONS",
 	(context: RouteContext) => Promise<Response>
 >;
 
@@ -92,7 +90,7 @@ function preflight({ request }: RouteContext): Response {
 		origin
 			? {
 					"Access-Control-Allow-Origin": origin,
-					"Access-Control-Allow-Methods": [...HTTP_METHODS, "OPTIONS"].join(
+					"Access-Control-Allow-Methods": [...API_V1_METHODS, "OPTIONS"].join(
 						", ",
 					),
 					"Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -112,7 +110,7 @@ export function apiV1Handlers(handle: RequestHandler): ServerHandlers {
 	const routes = {
 		OPTIONS: async (context: RouteContext) => preflight(context),
 	} as ServerHandlers;
-	for (const method of HTTP_METHODS) {
+	for (const method of API_V1_METHODS) {
 		routes[method] = ({ request }) => withCors(handle, request);
 	}
 	return routes;

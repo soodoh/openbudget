@@ -62,6 +62,19 @@ describe("/api/v1 docs", () => {
 		const specUrl = /url:\s*"([^"]+)"/.exec(served["init.js"])?.[1] ?? "";
 		expect(new URL(specUrl, pageUrl).pathname).toBe("/api/v1/openapi.json");
 
+		// With a trailing slash the relative URLs would miss, so the page sends
+		// the browser to the slashless URL, keeping any proxy prefix.
+		for (const slashed of [
+			"http://localhost/api/v1/docs/",
+			"http://localhost/budget/api/v1/docs/",
+		]) {
+			const redirect = await get(page, slashed);
+			expect(redirect.status).toBe(308);
+			expect(
+				new URL(redirect.headers.get("location") ?? "", slashed).href,
+			).toBe(slashed.slice(0, -1));
+		}
+
 		const missing = await get(assets, "http://localhost/api/v1/docs/x", {
 			asset: "constructor",
 		});

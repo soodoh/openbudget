@@ -3,6 +3,7 @@ import { db } from "../db";
 import { budgetMember } from "../db/schema";
 import { auth } from "./auth";
 import { bearerAuthorization } from "./bearer-authorization";
+import { PERSONAL_ACCESS_TOKEN_SECRET_PREFIX } from "./contracts/personal-access-tokens";
 
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 
@@ -29,12 +30,17 @@ export async function getSession(
 
 /**
  * The signed-in session behind an internal `/api/...` route. Refuses any
- * request that presents a bearer token, even alongside a valid session
- * cookie: **Personal Access Tokens** reach only `/api/v1`, so a leaked token
- * can never reach workspace administration (ADR-0008).
+ * request that presents a **Personal Access Token** as its bearer value, even
+ * alongside a valid session cookie: tokens reach only `/api/v1`, so a leaked
+ * token can never reach workspace administration (ADR-0008). Any other bearer
+ * value (say, one a reverse proxy adds) is ignored; the session cookie decides.
  */
 export async function requireSession(request: Request): Promise<Session> {
-	if (bearerAuthorization(request) !== null) {
+	if (
+		bearerAuthorization(request)?.startsWith(
+			PERSONAL_ACCESS_TOKEN_SECRET_PREFIX,
+		)
+	) {
 		throw Response.json(
 			{ error: "Personal Access Tokens work only on /api/v1; sign in instead" },
 			{ status: 401 },

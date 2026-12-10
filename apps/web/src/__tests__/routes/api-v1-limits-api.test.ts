@@ -282,6 +282,35 @@ describe("/api/v1 rate limiting and CORS", () => {
 			expect(unauthorized.headers.get("access-control-allow-origin")).toBe(APP);
 		});
 
+		it("keeps the CORS and rate-limit headers on an unexpected server error", async () => {
+			const api = await setup({ apiCorsOrigins: [APP], apiRateLimitPerMin: 5 });
+			const { UserSettingsService } = await import(
+				"@/lib/services/user-settings-service"
+			);
+			vi.spyOn(UserSettingsService.prototype, "getProfile").mockImplementation(
+				() => {
+					throw new Error("SQLITE_IOERR: disk I/O error");
+				},
+			);
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const failed = await api.getUser(api.createToken(), { origin: APP });
+				expect(failed.status).toBe(500);
+				expect(await failed.json()).toEqual({
+					error: {
+						code: "internal_error",
+						message: "Something went wrong on the server",
+					},
+				});
+				expect(failed.headers.get("access-control-allow-origin")).toBe(APP);
+				expect(failed.headers.get("ratelimit-remaining")).toBe("4");
+				expect(errors).toHaveBeenCalled();
+			} finally {
+				errors.mockRestore();
+				vi.restoreAllMocks();
+			}
+		});
+
 		it("gives other origins, and requests without an origin, no CORS headers", async () => {
 			const api = await setup({ apiCorsOrigins: [APP] });
 			const t = api.createToken();

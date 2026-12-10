@@ -13,7 +13,20 @@ import { apiV1Component } from "./components";
  */
 export type ApiV1Access = "read" | "write";
 
-export type ApiV1Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export const API_V1_METHODS = [
+	"GET",
+	"POST",
+	"PATCH",
+	"PUT",
+	"DELETE",
+] as const;
+
+export type ApiV1Method = (typeof API_V1_METHODS)[number];
+
+/** Descriptions of error responses, by HTTP status. */
+export type ApiV1ErrorResponses = Partial<
+	Record<400 | 403 | 404 | 409 | 422, string>
+>;
 
 /** The Budget a Budget-scoped request reached, as checked on this request. */
 export interface ApiV1BudgetAccess {
@@ -60,6 +73,11 @@ interface EndpointFields<
 	response: Response;
 	/** Defaults to `200`. */
 	successStatus?: 200 | 201;
+	/**
+	 * Error responses the handler itself can return, by status, beyond those
+	 * the guards add, so the OpenAPI document lists them.
+	 */
+	errors?: ApiV1ErrorResponses;
 }
 
 type Handler<
@@ -96,6 +114,7 @@ export interface ApiV1Endpoint {
 	body?: z.ZodType;
 	response: z.ZodType;
 	successStatus: 200 | 201;
+	errors?: ApiV1ErrorResponses;
 	/** Matches a path below `/api/v1`, capturing each `{param}` by name. */
 	pattern: RegExp;
 	handler: (
@@ -128,6 +147,11 @@ function defineEndpoint(
 	if (declared.join() !== inPath.join()) {
 		throw new Error(
 			`${fields.operationId}: params schema must declare exactly the path parameters ${inPath.join(", ") || "(none)"}`,
+		);
+	}
+	if (fields.method !== "GET" && fields.access !== "write") {
+		throw new Error(
+			`${fields.operationId}: ${fields.method} endpoints change data, so they must declare access: "write"`,
 		);
 	}
 	if (scope === "budget" && !fields.path.startsWith("/budgets/{budgetId}")) {
@@ -211,20 +235,29 @@ export function dataEnvelope<T extends z.ZodType>(data: T) {
 export const apiV1ErrorSchema = apiV1Component(
 	"Error",
 	z.object({
-		error: z.object({
-			code: z.string().describe("Stable, machine-readable error code"),
-			message: z.string().describe("Human-readable explanation"),
-		}),
+		error: z
+			.object({
+				code: z.string().describe("Stable, machine-readable error code"),
+				message: z.string().describe("Human-readable explanation"),
+			})
+			.catchall(z.unknown())
+			.describe(
+				"Some errors add fields that explain them, beside `code` and `message`",
+			),
 	}),
 );
 
-/** Thrown by endpoint handlers (and the guards) to answer with a v1 error. */
+/**
+ * Thrown by endpoint handlers (and the guards) to answer with a v1 error.
+ * `details` are extra fields inside `error`, beside `code` and `message`.
+ */
 export class ApiV1Error extends Error {
 	constructor(
 		readonly status: number,
 		readonly code: string,
 		message: string,
 		readonly headers?: Record<string, string>,
+		readonly details?: Record<string, unknown>,
 	) {
 		super(message);
 		this.name = "ApiV1Error";
@@ -232,7 +265,7 @@ export class ApiV1Error extends Error {
 
 	toResponse(): Response {
 		return Response.json(
-			{ error: { code: this.code, message: this.message } },
+			{ error: { ...this.details, code: this.code, message: this.message } },
 			{ status: this.status, headers: this.headers },
 		);
 	}

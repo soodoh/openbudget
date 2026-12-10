@@ -7,6 +7,7 @@ import {
 } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
+import { PersonalAccessTokenService } from "@/lib/services/personal-access-token-service";
 import { apiV1Component } from "../components";
 import {
 	ApiV1Error,
@@ -70,19 +71,11 @@ export const listBudgets = defineUserEndpoint(
 		access: "read",
 		response: dataEnvelope(z.array(apiV1BudgetSchema)),
 	},
-	({ db, token, accessibleBudgets }) => {
-		const roles = new Map(
-			accessibleBudgets().map(({ budgetId, role }) => [budgetId, role]),
-		);
-		const data = new BudgetService(db)
-			.listForUser(token.userId)
-			.flatMap((row) => {
-				const role = roles.get(row.id);
-				return role ? [toApiBudget(row, role)] : [];
-			})
-			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-		return { data };
-	},
+	({ db, token }) => ({
+		data: new PersonalAccessTokenService(db)
+			.listReachableBudgets(token)
+			.map((row) => toApiBudget(row, row.role)),
+	}),
 );
 
 export const getBudget = defineBudgetEndpoint(
