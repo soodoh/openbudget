@@ -6,6 +6,9 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	forecastPlanEntry,
+	forecastRolloverMove,
+	forecastRolloverReset,
 	monthlyBudget,
 	payee,
 	syncedTransactionTombstone,
@@ -15,10 +18,15 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import type { ForecastPlanTarget } from "@/lib/contracts/forecast";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
-import type { NormalizedBudgetImport } from "./normalized-import";
+import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
+import type {
+	NormalizedBudgetImport,
+	NormalizedPlanTarget,
+} from "./normalized-import";
 import { importedBalances, validateNormalizedImport } from "./validate";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -255,6 +263,73 @@ export function commitNormalizedImport(
 					categoryId: categoryId(a.categoryRef),
 					month: a.month,
 					assigned: a.assigned,
+				})),
+			);
+
+			// A plan target's key embeds its Category or group id, so it is
+			// rebuilt from the new ids rather than copied.
+			const planTarget = (target: NormalizedPlanTarget) =>
+				planTargetColumnValues(
+					((): ForecastPlanTarget => {
+						switch (target.kind) {
+							case "category":
+								return {
+									kind: "category",
+									categoryId: categoryId(target.categoryRef),
+								};
+							case "category_group":
+								return {
+									kind: "category_group",
+									groupId: groupId(target.groupRef),
+								};
+							case "flex_budget":
+								return { kind: "flex_budget" };
+						}
+					})(),
+				);
+			insertAll(
+				tx,
+				forecastPlanEntry,
+				data.plannedEntries.map((entry) => ({
+					id: generateId(),
+					budgetId,
+					...planTarget(entry.target),
+					entryKind: entry.entryKind,
+					month: entry.month,
+					amount: entry.amount,
+				})),
+			);
+			insertAll(
+				tx,
+				forecastRolloverMove,
+				data.rolloverMoves.map((move) => {
+					const from = planTarget(move.from);
+					const to = planTarget(move.to);
+					return {
+						id: generateId(),
+						budgetId,
+						fromTargetKind: from.targetKind,
+						fromTargetKey: from.targetKey,
+						fromCategoryId: from.categoryId,
+						fromCategoryGroupId: from.categoryGroupId,
+						toTargetKind: to.targetKind,
+						toTargetKey: to.targetKey,
+						toCategoryId: to.categoryId,
+						toCategoryGroupId: to.categoryGroupId,
+						month: move.month,
+						amount: move.amount,
+					};
+				}),
+			);
+			insertAll(
+				tx,
+				forecastRolloverReset,
+				data.rolloverResets.map((reset) => ({
+					id: generateId(),
+					budgetId,
+					...planTarget(reset.target),
+					month: reset.month,
+					balance: reset.balance,
 				})),
 			);
 			insertAll(

@@ -9,6 +9,7 @@ import type {
 	EntryKind,
 	FlexBucket,
 	ForecastLayout,
+	ForecastPlanEntryKind,
 	Minor,
 	Month,
 	PayeeAutoCategoryMode,
@@ -44,6 +45,12 @@ export interface NormalizedBudgetImport {
 	transactions: NormalizedTransaction[];
 	/** Monthly **Assigned** (Zero-Based Mode), one per Category and month. */
 	assignments: NormalizedAssignment[];
+	/** Forecast Mode **Planned** entries: sparse, as the planning store keeps them. */
+	plannedEntries: NormalizedPlannedEntry[];
+	/** Forecast Mode **Move Rollover** history. */
+	rolloverMoves: NormalizedRolloverMove[];
+	/** Forecast Mode **Reset Rollover** history. */
+	rolloverResets: NormalizedRolloverReset[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 }
@@ -178,6 +185,38 @@ export interface NormalizedAssignment {
 	categoryRef: string;
 	month: Month;
 	assigned: Minor;
+}
+
+/**
+ * A Forecast Mode plan target (`ForecastPlanTarget`) by ref: a Category, a
+ * `By Group` Category Group, or the Budget's Flex Budget.
+ */
+export type NormalizedPlanTarget =
+	| { kind: "category"; categoryRef: string }
+	| { kind: "category_group"; groupRef: string }
+	| { kind: "flex_budget" };
+
+export interface NormalizedPlannedEntry {
+	target: NormalizedPlanTarget;
+	/** `month` overrides one month; `from` applies until the next `from`. */
+	entryKind: ForecastPlanEntryKind;
+	month: Month;
+	amount: Minor;
+}
+
+export interface NormalizedRolloverMove {
+	from: NormalizedPlanTarget;
+	to: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: taken from `from`'s Remaining, given to `to`'s. */
+	amount: Minor;
+}
+
+export interface NormalizedRolloverReset {
+	target: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: the target's prior Rollover from `month`. */
+	balance: Minor;
 }
 
 export interface NormalizedSyncedTransactionTombstone {

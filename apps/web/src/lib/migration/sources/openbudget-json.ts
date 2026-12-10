@@ -8,6 +8,8 @@ import {
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
+	FORECAST_PLAN_ENTRY_KINDS,
+	FORECAST_PLAN_TARGET_KINDS,
 	isValidMonth,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -21,6 +23,7 @@ import {
 } from "@/lib/contracts/migration";
 import type {
 	NormalizedBudgetImport,
+	NormalizedPlanTarget,
 	NormalizedRollover,
 } from "../normalized-import";
 import type {
@@ -48,6 +51,9 @@ const RESTORED_SECTIONS = [
 	"splits",
 	"transactionSplitTags",
 	"monthlyBudgets",
+	"forecastPlanEntries",
+	"forecastRolloverMoves",
+	"forecastRolloverResets",
 	"syncedTransactionTombstones",
 ] as const;
 
@@ -108,6 +114,16 @@ const rollover = {
 	rolloverStartBalance: z.number().int().default(0),
 	rolloverDisabledFromMonth: optionalMonth.default(null),
 	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default([]),
+};
+
+/**
+ * A plan target's columns (`planTargetColumns`). `targetKey` embeds the
+ * source's ids, so the target is rebuilt from the kind and the owning id.
+ */
+const planTarget = {
+	targetKind: z.enum(FORECAST_PLAN_TARGET_KINDS),
+	categoryId: id.nullable().default(null),
+	categoryGroupId: id.nullable().default(null),
 };
 
 const backupSchema = z.object({
@@ -223,6 +239,34 @@ const backupSchema = z.object({
 	monthlyBudgets: z.array(
 		z.object({ categoryId: id, month: z.string(), assigned: minor }),
 	),
+	// Absent from backups made before Forecast planning state was exported.
+	forecastPlanEntries: z
+		.array(
+			z.object({
+				...planTarget,
+				entryKind: z.enum(FORECAST_PLAN_ENTRY_KINDS),
+				month: z.string(),
+				amount: minor,
+			}),
+		)
+		.default([]),
+	forecastRolloverMoves: z
+		.array(
+			z.object({
+				fromTargetKind: planTarget.targetKind,
+				fromCategoryId: planTarget.categoryId,
+				fromCategoryGroupId: planTarget.categoryGroupId,
+				toTargetKind: planTarget.targetKind,
+				toCategoryId: planTarget.categoryId,
+				toCategoryGroupId: planTarget.categoryGroupId,
+				month: z.string(),
+				amount: minor,
+			}),
+		)
+		.default([]),
+	forecastRolloverResets: z
+		.array(z.object({ ...planTarget, month: z.string(), balance: minor }))
+		.default([]),
 	syncedTransactionTombstones: z
 		.array(
 			z.object({
@@ -247,6 +291,25 @@ function pickRollover(row: NormalizedRollover): NormalizedRollover {
 		rolloverDisabledFromMonth: row.rolloverDisabledFromMonth,
 		rolloverEarlierPeriods: row.rolloverEarlierPeriods,
 	};
+}
+
+/**
+ * The target a row's plan-target columns name. A Category or group target
+ * without its id keeps an empty ref, which validation reports as missing.
+ */
+function toPlanTarget(row: {
+	targetKind: (typeof FORECAST_PLAN_TARGET_KINDS)[number];
+	categoryId: string | null;
+	categoryGroupId: string | null;
+}): NormalizedPlanTarget {
+	switch (row.targetKind) {
+		case "category":
+			return { kind: "category", categoryRef: row.categoryId ?? "" };
+		case "category_group":
+			return { kind: "category_group", groupRef: row.categoryGroupId ?? "" };
+		case "flex_budget":
+			return { kind: "flex_budget" };
+	}
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -370,6 +433,31 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			categoryRef: m.categoryId,
 			month: m.month,
 			assigned: m.assigned,
+		})),
+		plannedEntries: backup.forecastPlanEntries.map((p) => ({
+			target: toPlanTarget(p),
+			entryKind: p.entryKind,
+			month: p.month,
+			amount: p.amount,
+		})),
+		rolloverMoves: backup.forecastRolloverMoves.map((m) => ({
+			from: toPlanTarget({
+				targetKind: m.fromTargetKind,
+				categoryId: m.fromCategoryId,
+				categoryGroupId: m.fromCategoryGroupId,
+			}),
+			to: toPlanTarget({
+				targetKind: m.toTargetKind,
+				categoryId: m.toCategoryId,
+				categoryGroupId: m.toCategoryGroupId,
+			}),
+			month: m.month,
+			amount: m.amount,
+		})),
+		rolloverResets: backup.forecastRolloverResets.map((r) => ({
+			target: toPlanTarget(r),
+			month: r.month,
+			balance: r.balance,
 		})),
 		syncedTransactionTombstones: backup.syncedTransactionTombstones.map(
 			(t) => ({
