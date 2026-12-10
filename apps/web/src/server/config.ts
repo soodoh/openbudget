@@ -184,7 +184,7 @@ interface SecretValues {
 	encryptionKey: string | null;
 	previousEncryptionKeys: readonly string[];
 	bankSyncCronSecret: string | null;
-	s3SecretAccessKey?: string | null;
+	s3SecretAccessKey: string | null;
 }
 
 /** A secret holder that prints as `[REDACTED]` through JSON and `util.inspect`. */
@@ -197,7 +197,7 @@ export function createSecretStore(values: SecretValues): SecretStore {
 		getEncryptionKey: () => values.encryptionKey,
 		getPreviousEncryptionKeys: () => previousKeys,
 		getBankSyncCronSecret: () => values.bankSyncCronSecret,
-		getS3SecretAccessKey: () => values.s3SecretAccessKey ?? null,
+		getS3SecretAccessKey: () => values.s3SecretAccessKey,
 		toJSON: () => "[REDACTED]",
 		[INSPECT_CUSTOM]: () => "[REDACTED]",
 	};

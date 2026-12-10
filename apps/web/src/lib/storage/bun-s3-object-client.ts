@@ -11,20 +11,16 @@ function isMissing(error: unknown): boolean {
 }
 
 /** Where Bun's client sends requests, and whether the bucket is in the hostname. */
-function addressing(config: S3StorageConfig): {
-	endpoint: string | undefined;
+export function s3Addressing(config: S3StorageConfig): {
+	endpoint: string;
 	virtualHostedStyle: boolean;
 } {
-	if (config.forcePathStyle) {
-		return {
-			endpoint: config.endpoint ?? `https://s3.${config.region}.amazonaws.com`,
-			virtualHostedStyle: false,
-		};
-	}
-	if (!config.endpoint)
-		return { endpoint: undefined, virtualHostedStyle: false };
+	// Bun addresses by path when no endpoint is set, so AWS is spelled out.
+	const endpoint =
+		config.endpoint ?? `https://s3.${config.region}.amazonaws.com`;
+	if (config.forcePathStyle) return { endpoint, virtualHostedStyle: false };
 	// Bun ignores `bucket` in this mode, so the bucket joins the hostname.
-	const url = new URL(config.endpoint);
+	const url = new URL(endpoint);
 	url.hostname = `${config.bucket}.${url.hostname}`;
 	return {
 		endpoint: url.toString().replace(/\/+$/, ""),
@@ -40,7 +36,7 @@ export function createBunS3ObjectClient(
 	config: S3StorageConfig,
 	secretAccessKey: string,
 ): S3ObjectClient {
-	const { endpoint, virtualHostedStyle } = addressing(config);
+	const { endpoint, virtualHostedStyle } = s3Addressing(config);
 	const client = new Bun.S3Client({
 		accessKeyId: config.accessKeyId,
 		secretAccessKey,
@@ -82,9 +78,10 @@ export function createBunS3ObjectClient(
 			return {
 				objects: (page.contents ?? []).map((object) => ({
 					key: object.key,
+					// Unknown means recent: the orphan sweep spares recent objects.
 					lastModified: object.lastModified
 						? new Date(object.lastModified)
-						: new Date(0),
+						: new Date(),
 				})),
 				nextContinuationToken: page.isTruncated
 					? page.nextContinuationToken

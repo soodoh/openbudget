@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createBunS3ObjectClient } from "@/lib/storage/bun-s3-object-client";
+import {
+	createBunS3ObjectClient,
+	s3Addressing,
+} from "@/lib/storage/bun-s3-object-client";
 import { S3AttachmentStorage } from "@/lib/storage/s3-attachment-storage";
 import { describeAttachmentStorageContract } from "./attachment-storage-contract";
 
@@ -114,6 +117,42 @@ describeAttachmentStorageContract("s3 over HTTP", async () => {
 		storage: new S3AttachmentStorage(client),
 		cleanup: async () => {},
 	};
+});
+
+describe("s3Addressing", () => {
+	const base = {
+		region: "eu-west-1",
+		bucket: "bkt",
+		accessKeyId: "id",
+	};
+
+	it.each([
+		[
+			"AWS by hostname by default",
+			{ endpoint: undefined, forcePathStyle: false },
+			{ endpoint: "https://bkt.s3.eu-west-1.amazonaws.com", virtual: true },
+		],
+		[
+			"AWS by path when forced",
+			{ endpoint: undefined, forcePathStyle: true },
+			{ endpoint: "https://s3.eu-west-1.amazonaws.com", virtual: false },
+		],
+		[
+			"a custom endpoint by hostname",
+			{ endpoint: "https://minio.example.com:9000", forcePathStyle: false },
+			{ endpoint: "https://bkt.minio.example.com:9000", virtual: true },
+		],
+		[
+			"a custom endpoint by path when forced",
+			{ endpoint: "http://minio.local:9000", forcePathStyle: true },
+			{ endpoint: "http://minio.local:9000", virtual: false },
+		],
+	])("addresses %s", (_name, settings, expected) => {
+		expect(s3Addressing({ ...base, ...settings })).toEqual({
+			endpoint: expected.endpoint,
+			virtualHostedStyle: expected.virtual,
+		});
+	});
 });
 
 describe("Bun S3 object client", () => {
