@@ -1,5 +1,15 @@
 # web
 
+## 0.20.0
+
+### Minor Changes
+
+- 1f1098d: Older OpenBudget JSON exports that have no `formatVersion` now restore through the import wizard instead of being refused.
+  - A v0.2.0 export restores as a Zero-Based Mode Budget. Flag colors become Tags, unapproved transactions become `needs_review` (starting balances stay reviewed), and `tracking` accounts become typed, off-budget Tracking Accounts. The preview reads "Legacy backup (v0.2.0)".
+  - An export from v0.3.0 or later that predates `formatVersion` keeps its own Budget Mode, so a Forecast Mode budget restores as Forecast Mode. The preview labels it a legacy backup.
+  - Targets and Scheduled Transactions in these files restore the same way as in a current backup. Their posting history, Forecast planning and Target Snoozes weren't exported then, so the preview warns where that matters.
+- 102da47: Undo a Skip or Link on a Recurring occurrence: a skipped occurrence offers Undo skip and a linked one offers Unlink, which return it to automatic resolution. Undoing one before the schedule's next date moves the next date back to it, so it can be posted, skipped or linked again (or auto-posted by catch-up). Advancing the next date now also steps over occurrences already posted. Viewers see no undo actions.
+
 ## 0.19.2
 
 ### Patch Changes
