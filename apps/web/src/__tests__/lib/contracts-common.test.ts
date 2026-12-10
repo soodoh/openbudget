@@ -357,7 +357,7 @@ describe("Budget settings by Budget Mode", () => {
 			);
 		}
 		expect(forecastLayoutModeRefusal("zero_based", "category")).toBe(
-			"Forecast Layout is only allowed in Forecast Mode",
+			"Category Layout is only allowed in Forecast Mode",
 		);
 	});
 
@@ -371,7 +371,7 @@ describe("Budget settings by Budget Mode", () => {
 			).toBe(!initialized);
 		}
 		expect(flexLayoutInitializedModeRefusal("zero_based", true)).toBe(
-			"Flex Layout Initialized is only allowed in Forecast Mode",
+			"An initialized Flex Layout is only allowed in Forecast Mode",
 		);
 	});
 });

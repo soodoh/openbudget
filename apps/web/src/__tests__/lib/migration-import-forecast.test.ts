@@ -605,12 +605,12 @@ describe("Migration Import: Forecast planning state", () => {
 			[
 				"a Forecast Layout other than Flex",
 				{ forecastLayout: "category" },
-				"The Budget: Forecast Layout is only allowed in Forecast Mode",
+				"The Budget: Category Layout is only allowed in Forecast Mode",
 			],
 			[
 				"an initialized Flex Layout",
 				{ flexLayoutInitialized: true },
-				"The Budget: Flex Layout Initialized is only allowed in Forecast Mode",
+				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
 			],
 		])("%s in a Zero-Based budget", (_label, settings, error) => {
 			const backup = JSON.parse(zeroBasedWith("forecastPlanEntries"));

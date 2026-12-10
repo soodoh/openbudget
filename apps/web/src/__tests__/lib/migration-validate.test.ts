@@ -1131,7 +1131,7 @@ describe("validateNormalizedImport", () => {
 				budget: { forecastLayout: "category", flexLayoutInitialized: false },
 			});
 			expect(validateNormalizedImport(data)).toEqual([
-				"The Budget: Forecast Layout is only allowed in Forecast Mode",
+				"The Budget: Category Layout is only allowed in Forecast Mode",
 			]);
 		});
 
@@ -1141,7 +1141,7 @@ describe("validateNormalizedImport", () => {
 				budget: { forecastLayout: "flex", flexLayoutInitialized: true },
 			});
 			expect(validateNormalizedImport(data)).toEqual([
-				"The Budget: Flex Layout Initialized is only allowed in Forecast Mode",
+				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
 			]);
 		});
 

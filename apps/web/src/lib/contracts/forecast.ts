@@ -296,7 +296,7 @@ export function forecastLayoutModeRefusal(
 	layout: ForecastLayout,
 ): string | null {
 	return mode === "zero_based" && layout !== "flex"
-		? "Forecast Layout is only allowed in Forecast Mode"
+		? "Category Layout is only allowed in Forecast Mode"
 		: null;
 }
 
@@ -310,7 +310,7 @@ export function flexLayoutInitializedModeRefusal(
 	flexLayoutInitialized: boolean,
 ): string | null {
 	return mode === "zero_based" && flexLayoutInitialized
-		? "Flex Layout Initialized is only allowed in Forecast Mode"
+		? "An initialized Flex Layout is only allowed in Forecast Mode"
 		: null;
 }
 

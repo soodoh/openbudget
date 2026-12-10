@@ -44,6 +44,7 @@ import {
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
+import { requireModeAllows } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole, ServiceError } from "./payee-service";
@@ -295,14 +296,10 @@ export class BudgetService {
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
 		const { referenceMonthlyIncome } = input;
 		if (referenceMonthlyIncome !== undefined) {
-			const row = this.db
-				.select({ mode: budget.mode })
-				.from(budget)
-				.where(eq(budget.id, budgetId))
-				.get();
-			if (!row) throw new BudgetServiceError("Budget not found", 404);
-			const refusal = referenceMonthlyIncomeModeRefusal(row.mode);
-			if (refusal !== null) throw new BudgetServiceError(refusal, 422);
+			requireModeAllows(this.db, budgetId, referenceMonthlyIncomeModeRefusal, {
+				createError: (message, status) =>
+					new BudgetServiceError(message, status),
+			});
 			if (
 				referenceMonthlyIncome !== null &&
 				(!isValidMinor(referenceMonthlyIncome) || referenceMonthlyIncome < 0)
