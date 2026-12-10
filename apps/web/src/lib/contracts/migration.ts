@@ -90,6 +90,8 @@ export interface MigrationPreviewCounts {
 	assignedMonths: number;
 	targets: number;
 	targetSnoozes: number;
+	scheduledTransactions: number;
+	balanceSnapshots: number;
 }
 
 /**

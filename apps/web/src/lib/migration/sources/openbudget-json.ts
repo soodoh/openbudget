@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 	BANK_SYNC_PROVIDERS,
 	BUDGET_MODES,
@@ -15,6 +16,8 @@ import {
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
@@ -47,7 +50,6 @@ const FORECAST_PLANNING_SECTIONS = [
 /**
  * Sections this build understands. A section missing here means the file came
  * from a newer OpenBudget, so the import is blocked rather than losing data.
- * `deferred` sections are understood but not restored yet; the preview warns.
  */
 const RESTORED_SECTIONS = [
 	"formatVersion",
@@ -55,6 +57,7 @@ const RESTORED_SECTIONS = [
 	"appVersion",
 	"budget",
 	"accounts",
+	"accountBalanceSnapshots",
 	"groups",
 	"categories",
 	"payees",
@@ -68,10 +71,27 @@ const RESTORED_SECTIONS = [
 	"targets",
 	"targetSnoozes",
 	"syncedTransactionTombstones",
+	"scheduledTransactions",
+	"scheduledTransactionOccurrences",
+	"scheduledTransactionTags",
+	"scheduledTransactionSplits",
+	"scheduledTransactionSplitTags",
 ] as const;
 
 /** Sections formatVersion 4 added: Target Snoozes. */
 const TARGET_SNOOZE_SECTIONS = ["targetSnoozes"] as const;
+
+/**
+ * Sections the release that includes this change added: the Scheduled
+ * Transaction posting history and Account Balance Snapshots.
+ */
+const SCHEDULE_HISTORY_SECTIONS = [
+	"scheduledTransactionOccurrences",
+	"accountBalanceSnapshots",
+] as const;
+
+/** The first formatVersion that carries `SCHEDULE_HISTORY_SECTIONS`. */
+const SCHEDULE_HISTORY_FORMAT_VERSION = 5;
 
 const FORECAST_PLANNING_SECTION_LABELS: Record<
 	(typeof FORECAST_PLANNING_SECTIONS)[number],
@@ -82,18 +102,7 @@ const FORECAST_PLANNING_SECTION_LABELS: Record<
 	forecastRolloverResets: "Reset Rollovers",
 };
 
-const DEFERRED_SECTIONS = {
-	scheduledTransactions: (n: number) =>
-		`${n} ${n === 1 ? "Scheduled Transaction isn't" : "Scheduled Transactions aren't"} restored yet. Set ${n === 1 ? "it" : "them"} up again in the new Budget.`,
-	scheduledTransactionTags: null,
-	scheduledTransactionSplits: null,
-	scheduledTransactionSplitTags: null,
-} as const;
-
-const KNOWN_SECTIONS = new Set<string>([
-	...RESTORED_SECTIONS,
-	...Object.keys(DEFERRED_SECTIONS),
-]);
+const KNOWN_SECTIONS = new Set<string>(RESTORED_SECTIONS);
 
 const month = z.string().refine(isValidMonth, "Expected YYYY-MM");
 const optionalMonth = month.nullable();
@@ -151,7 +160,7 @@ const planTarget = {
 };
 
 const backupSchema = z.object({
-	formatVersion: z.literal(BACKUP_FORMAT_VERSION),
+	formatVersion: z.number().int(),
 	appVersion: z.string().nullable().default(null),
 	budget: z.object({
 		name: z.string().min(1),
@@ -230,6 +239,7 @@ const backupSchema = z.object({
 			cleared: z.boolean().default(false),
 			reconciled: z.boolean().default(false),
 			transferTransactionId: id.nullable().default(null),
+			scheduledTransactionId: id.nullable().default(null),
 			reviewStatus: z.enum(REVIEW_STATUSES).default("reviewed"),
 			reviewNote: text,
 			importId: text,
@@ -315,8 +325,57 @@ const backupSchema = z.object({
 		)
 		.default([]),
 	targetSnoozes: z.array(z.object({ categoryId: id, month })),
-	scheduledTransactions: z.array(z.unknown()).default([]),
-});
+	accountBalanceSnapshots: z.array(
+		z.object({
+			accountId: id,
+			date: z.string(),
+			balance: minor,
+			source: z.enum(ACCOUNT_BALANCE_SNAPSHOT_SOURCES).default("manual"),
+			createdAt: z.iso.datetime().nullable().default(null),
+		}),
+	),
+	scheduledTransactions: z
+		.array(
+			z.object(
+				id,
+				accountId: id,
+				transferAccountId: id.nullable().default(null),
+				frequency: z.enum(SCHEDULE_FREQUENCIES),
+				intervalDays: z.number().int().nullable().default(null),
+				nextDate: z.string(),
+				endDate: z.string().nullable().default(null),
+				anchorDay: z.number().int().nullable().default(null),
+				autoPost: z.boolean().default(true),
+				status: z.enum(SCHEDULE_STATUSES).default("active"),
+				amount: minor,
+				payeeId: id.nullable().default(null),
+				categoryId: id.nullable().default(null),
+				memo: text,
+				createdAt: z.iso.datetime().nullable().default(null),
+			}),
+		)
+		.default([]),
+	scheduledTransactionOccurrences: z
+		.array(z.object(scheduledTransactionId: id, occurrenceDate: z.string() ))
+		.default([]),
+	scheduledTransactionTags: z
+		.array(z.object(scheduledTransactionId: id, tagId: id ))
+		.default([]),
+	scheduledTransactionSplits: z
+		.array(
+			z.object(
+				id,
+				scheduledTransactionId: id,
+				categoryId: id.nullable().default(null),
+				payeeId: id.nullable().default(null),
+				transferAccountId: id.nullable().default(null),
+				amount: minor,
+				memo: text,),
+		)
+		.default([]),
+	scheduledTransactionSplitTags: z
+		.array(z.object(splitId: id, tagId: id ))
+		.default([]),
 
 type Backup = z.infer<typeof backupSchema>;
 
@@ -373,6 +432,22 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 	);
 	const tagsBySplit = groupBy(backup.transactionSplitTags, (r) => r.splitId);
 	const splitsByTransaction = groupBy(backup.splits, (r) => r.transactionId);
+	const tagsBySchedule = groupBy(
+		backup.scheduledTransactionTags,
+		(r) => r.scheduledTransactionId,
+	);
+	const tagsByScheduleSplit = groupBy(
+		backup.scheduledTransactionSplitTags,
+		(r) => r.splitId,
+	);
+	const splitsBySchedule = groupBy(
+		backup.scheduledTransactionSplits,
+		(r) => r.scheduledTransactionId,
+	);
+	const occurrencesBySchedule = groupBy(
+		backup.scheduledTransactionOccurrences,
+		(r) => r.scheduledTransactionId,
+	);
 	const { budget } = backup;
 
 	return {
@@ -455,6 +530,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 				categoryRef: t.transferPairSnapshot.categoryId,
 			},
 			transferPairUnlinked: t.transferPairUnlinked,
+			scheduleRef: t.scheduledTransactionId,
 			createdAt: t.createdAt === null ? null : new Date(t.createdAt),
 			tagRefs: (tagsByTransaction.get(t.id) ?? []).map(({ tagId }) => tagId),
 			splits: (splitsByTransaction.get(t.id) ?? []).map((s) => ({
@@ -466,6 +542,46 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 				memo: s.memo,
 				tagRefs: (tagsBySplit.get(s.id) ?? []).map(({ tagId }) => tagId),
 			})),
+		})),
+		scheduledTransactions: backup.scheduledTransactions.map((s) => ({
+			ref: s.id,
+			accountRef: s.accountId,
+			transferAccountRef: s.transferAccountId,
+			frequency: s.frequency,
+			intervalDays: s.intervalDays,
+			nextDate: s.nextDate,
+			endDate: s.endDate,
+			anchorDay: s.anchorDay,
+			autoPost: s.autoPost,
+			status: s.status,
+			amount: s.amount,
+			payeeRef: s.payeeId,
+			categoryRef: s.categoryId,
+			memo: s.memo,
+			createdAt: s.createdAt === null ? null : new Date(s.createdAt),
+			tagRefs: (tagsBySchedule.get(s.id) ?? []).map(({ tagId }) => tagId),
+			splits: (splitsBySchedule.get(s.id) ?? []).map((line) => ({
+				ref: line.id,
+				categoryRef: line.categoryId,
+				payeeRef: line.payeeId,
+				transferAccountRef: line.transferAccountId,
+				amount: line.amount,
+				memo: line.memo,
+				tagRefs: (tagsByScheduleSplit.get(line.id) ?? []).map(
+					({ tagId }) => tagId,
+				),
+			})),
+			postedOccurrenceDates: (occurrencesBySchedule.get(s.id) ?? []).map(
+				({ occurrenceDate }) => occurrenceDate,
+			),
+		})),
+		balanceSnapshots: backup.accountBalanceSnapshots.map((snapshot) => ({
+			accountRef: snapshot.accountId,
+			date: snapshot.date,
+			balance: snapshot.balance,
+			source: snapshot.source,
+			createdAt:
+				snapshot.createdAt === null ? null : new Date(snapshot.createdAt),
 		})),
 		assignments: backup.monthlyBudgets.map((m) => ({
 			categoryRef: m.categoryId,
@@ -539,12 +655,30 @@ function upgradeFromVersion2(
 /**
  * Reads a formatVersion 3 file as version 4. Version 3 had no Target Snoozes
  * section, so it restores with none; the caller rejects a version 3 file that
- * has one. The next bump chains this through an `upgradeFromVersion4`.
+ * has one. `upgradeFromVersion4` carries it on to the version this build
+ * writes.
  */
 function upgradeFromVersion3(
 	record: Record<string, unknown>,
 ): Record<string, unknown> {
 	return { ...record, targetSnoozes: [], formatVersion: 4 };
+}
+
+/**
+ * Reads a formatVersion 4 file as version 5. Version 4 had no Scheduled
+ * Transaction posting history and no Account Balance Snapshots, so both restore
+ * empty; the caller rejects an older file that has them. The next bump chains
+ * this through an `upgradeFromVersion5`.
+ */
+function upgradeFromVersion4(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		scheduledTransactionOccurrences: [],
+		accountBalanceSnapshots: [],
+		formatVersion: 5,
+	};
 }
 
 /**
@@ -598,17 +732,49 @@ function planningNotRestoredWarnings(backup: Backup): MigrationWarning[] {
 	];
 }
 
-function deferredWarnings(raw: Record<string, unknown>): MigrationWarning[] {
-	const warnings: MigrationWarning[] = [];
-	for (const [section, message] of Object.entries(DEFERRED_SECTIONS)) {
-		const rows = raw[section];
-		if (message && Array.isArray(rows) && rows.length > 0)
-			warnings.push({
-				code: `${section}_not_restored`,
-				message: message(rows.length),
-			});
-	}
-	return warnings;
+/**
+ * A file older than the posting history has no record of which Scheduled
+ * Transaction occurrences already posted, so its schedules come back without
+ * one.
+ */
+function missingPostingHistoryWarnings(
+	backup: Backup,
+	formatVersion: number,
+): MigrationWarning[] {
+	const count = backup.scheduledTransactions.length;
+	if (count === 0 || formatVersion >= SCHEDULE_HISTORY_FORMAT_VERSION)
+		return [];
+	return [
+		{
+			code: "scheduledTransactionOccurrences_missing",
+			message: `This backup predates the posting history, so ${count === 1 ? "its Scheduled Transaction is" : `its ${count} Scheduled Transactions are`} restored without a record of what already posted. If you move a next date back onto a date that already posted, it will post again.`,
+		},
+	];
+}
+
+/**
+ * Rows of the schedule sections whose parent is missing. `normalize` nests rows
+ * under their parent, so an orphan would otherwise vanish without a trace.
+ */
+function orphanedScheduleRows(backup: Backup): string[] {
+	const schedules = new Set(backup.scheduledTransactions.map(({ id }) => id));
+	const lines = new Set(backup.scheduledTransactionSplits.map(({ id }) => id));
+	const problems: string[] = [];
+	for (const { scheduledTransactionId } of [
+		...backup.scheduledTransactionOccurrences,
+		...backup.scheduledTransactionTags,
+		...backup.scheduledTransactionSplits,
+	])
+		if (!schedules.has(scheduledTransactionId))
+			problems.push(
+				`A Scheduled Transaction row refers to a missing Scheduled Transaction (${scheduledTransactionId}).`,
+			);
+	for (const { splitId } of backup.scheduledTransactionSplitTags)
+		if (!lines.has(splitId))
+			problems.push(
+				`A Scheduled Transaction split Tag refers to a missing split line (${splitId}).`,
+			);
+	return problems;
 }
 
 /** The first schema problem, phrased for the preview. */
@@ -664,15 +830,29 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have Target Snoozes.`,
 			],
 		};
+	if (
+		formatVersion < SCHEDULE_HISTORY_FORMAT_VERSION &&
+		SCHEDULE_HISTORY_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.`,
+			],
+		};
 	const parsed = backupSchema.safeParse(
 		formatVersion === 2
-			? upgradeFromVersion3(upgradeFromVersion2(record))
+			? upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record)))
 			: formatVersion === 3
-				? upgradeFromVersion3(record)
-				: record,
+				? upgradeFromVersion4(upgradeFromVersion3(record))
+				: formatVersion === 4
+					? upgradeFromVersion4(record)
+					: record,
 	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
+	const orphans = orphanedScheduleRows(parsed.data);
+	if (orphans.length > 0) return { ok: false, errors: orphans };
 	const { backup, warnings: payoffWarnings } = dropStalePayoffTargets(
 		parsed.data,
 	);
@@ -682,13 +862,13 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		warnings: [
 			...(formatVersion === 2 ? planningNotRestoredWarnings(backup) : []),
 			...payoffWarnings,
-			...deferredWarnings(record),
+			...missingPostingHistoryWarnings(backup, formatVersion),
 		],
 	};
 }
 
 /**
- * Restores an OpenBudget **Budget Backup** (`formatVersion` 2, 3 or 4, written by
+ * Restores an OpenBudget **Budget Backup** (`formatVersion` 2 to 5, written by
  * `ExportService.exportBackup`). The restored Budget keeps the backup's own
  * **Budget Mode** (ADR-0001): switching goes through Fresh Start.
  */

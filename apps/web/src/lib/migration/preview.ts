@@ -111,6 +111,8 @@ export function buildMigrationPreview({
 			assignedMonths: new Set(data.assignments.map(({ month }) => month)).size,
 			targets: data.targets.length,
 			targetSnoozes: data.targetSnoozes.length,
+			scheduledTransactions: data.scheduledTransactions.length,
+			balanceSnapshots: data.balanceSnapshots.length,
 		},
 		accounts,
 	};

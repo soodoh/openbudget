@@ -526,6 +526,31 @@ const FORMAT_4 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 5: version 4 plus the sections a
+ * restore needs to bring Scheduled Transactions' posting history and Account
+ * Balance Snapshots back. Frozen: never edit this constant.
+ */
+const FORMAT_5 = {
+	...FORMAT_4,
+	accountBalanceSnapshots: {
+		fields: [
+			"accountId",
+			"balance",
+			"createdAt",
+			"date",
+			"id",
+			"source",
+			"updatedAt",
+		],
+		enums: { source: ["csv", "manual", "migration", "sync", "valuation"] },
+	},
+	scheduledTransactionOccurrences: {
+		fields: ["occurrenceDate", "scheduledTransactionId"],
+		enums: {},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -539,6 +564,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	2: FORMAT_2,
 	3: FORMAT_3,
 	4: FORMAT_4,
+	5: FORMAT_5,
 };
 
 /** `value` as JSON with every object's keys sorted, so key order never shows. */

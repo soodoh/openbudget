@@ -44,6 +44,10 @@ import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "../contracts/planning";
+import {
+	scheduleDateProblem,
+	scheduleSplitProblem,
+} from "../contracts/planning";
 import type { RecurringLinkCandidateDto } from "../contracts/recurring";
 import { generateId } from "../id";
 import {
@@ -731,23 +735,15 @@ function validateSplits(
 	schedule: ScheduleValues,
 	splits: SplitValues[],
 ) {
-	if (splits.length === 0) return;
-	if (schedule.categoryId !== null)
-		throw new ServiceError(
-			400,
-			"A split schedule cannot have a parent category",
-		);
-	if (schedule.transferAccountId !== null)
-		throw new ServiceError(
-			400,
-			"A split schedule cannot have a top-level transfer",
-		);
-	const total = splits.reduce((sum, split) => sum + BigInt(split.amount), 0n);
-	if (total !== BigInt(schedule.amount))
-		throw new ServiceError(
-			400,
-			"Split amounts must sum to the scheduled amount",
-		);
+	const problem = scheduleSplitProblem(
+		{
+			amount: schedule.amount,
+			hasCategory: schedule.categoryId !== null,
+			hasTransfer: schedule.transferAccountId !== null,
+		},
+		splits.map(({ amount }) => amount),
+	);
+	if (problem) throw new ServiceError(400, problem);
 	for (const split of splits) {
 		const { destination, categoryAccountId } = verifyReferences(db, budgetId, {
 			...split,
@@ -898,21 +894,9 @@ function overrideOccurrence(
 		: { nextDate: schedule.nextDate, completed: false };
 }
 
-function validateScheduleDates({
-	frequency,
-	intervalDays,
-	endDate,
-	nextDate,
-}: ScheduleValues): void {
-	if (frequency === "custom_days" && intervalDays === null) {
-		throw new ServiceError(400, "Custom schedules require interval days");
-	}
-	if (endDate !== null && endDate < nextDate) {
-		throw new ServiceError(
-			400,
-			"End date must be on or after the next occurrence",
-		);
-	}
+function validateScheduleDates(values: ScheduleValues): void {
+	const problem = scheduleDateProblem(values);
+	if (problem) throw new ServiceError(400, problem);
 }
 
 type ScheduleReferences = Pick<

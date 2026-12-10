@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
 	ExportService,
@@ -572,12 +573,12 @@ describe("ExportService", () => {
 		});
 
 		describe("versioned backup envelope", () => {
-			it("wraps the budget data in formatVersion 4 with exportedAt and appVersion", () => {
+			it("wraps the budget data in the current formatVersion with exportedAt and appVersion", () => {
 				const before = Date.now();
 				const backup = service.exportBackup(budgetId, userId);
 				const after = Date.now();
 
-				expect(backup.formatVersion).toBe(4);
+				expect(backup.formatVersion).toBe(BACKUP_FORMAT_VERSION);
 				expect(backup.appVersion).toMatch(/^\d+\.\d+\.\d+/);
 				expect(new Date(backup.exportedAt).getTime()).toBeGreaterThanOrEqual(
 					before,
@@ -619,7 +620,7 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(4);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(BACKUP_FORMAT_VERSION);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -634,7 +635,7 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(4);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(BACKUP_FORMAT_VERSION);
 				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);
@@ -913,6 +914,20 @@ describe("ExportService", () => {
 						amount: -1,
 					})
 					.run();
+				db.insert(schema.scheduledTransactionOccurrence)
+					.values({
+						scheduledTransactionId: scheduleId,
+						occurrenceDate: "2026-03-01",
+					})
+					.run();
+				db.insert(schema.accountBalanceSnapshot)
+					.values({
+						id: generateId(),
+						accountId,
+						date: "2026-03-01",
+						balance: 1,
+					})
+					.run();
 				db.insert(schema.scheduledTransactionTag)
 					.values({ scheduledTransactionId: scheduleId, tagId })
 					.run();
@@ -992,7 +1007,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(20);
+				expect(tables).toHaveLength(22);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);
