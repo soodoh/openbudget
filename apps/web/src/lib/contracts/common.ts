@@ -703,13 +703,6 @@ export function categoryGroupKindRefusal(
 	return null;
 }
 
-export function isCategoryGroupKindAllowedForMode(
-	mode: BudgetMode,
-	kind: CategoryGroupKind,
-): boolean {
-	return categoryGroupKindRefusal(mode, kind) === null;
-}
-
 export function isValidReviewStatus(value: unknown): value is ReviewStatus {
 	return (
 		typeof value === "string" &&

@@ -6,7 +6,6 @@ import {
 	categoryGroupKindRefusal,
 	compareMonths,
 	detectBrowserTimezone,
-	isCategoryGroupKindAllowedForMode,
 	isValidBudgetMode,
 	isValidCategoryGroupKind,
 	isValidDay,
@@ -89,7 +88,7 @@ describe("contract validators", () => {
 		const refused = new Set(["zero_based:income", "forecast:cc_payment"]);
 		for (const mode of BUDGET_MODES) {
 			for (const kind of CATEGORY_GROUP_KINDS) {
-				expect(isCategoryGroupKindAllowedForMode(mode, kind)).toBe(
+				expect(categoryGroupKindRefusal(mode, kind) === null).toBe(
 					!refused.has(`${mode}:${kind}`),
 				);
 			}
