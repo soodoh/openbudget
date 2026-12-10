@@ -1,4 +1,4 @@
-// Preloaded by `[test]` in apps/web/bunfig.toml, which only `bun test` reads.
+// Preloaded by the `[test]` section of apps/web/bunfig.toml (read only by `bun test`).
 // Bun's own runner picks up the Vitest files here and fails in ways that look
 // like real regressions, so refuse before it runs any of them. The root
 // `smoke:container` script runs `bun test` from the repo root, where Bun
