@@ -1,11 +1,11 @@
 # Skill overrides
 
-Repo conventions layered on vendored skills. Where a rule here differs from the skill, the rule here wins. Overrides for `/implement-spec` and subagents live in [spec-implementation.md](spec-implementation.md).
+Repo conventions layered on vendored skills. Where a rule here differs from the skill, the rule here wins.
 
 ## `/implement`
 
 1. **Parent spec:** if a ticket names a parent spec, read the sections that define requirements for the ticket before agreeing on test seams or editing.
-2. **During implementation:** run typechecking and the affected test files, then commit your work to the current branch. The full suite runs once, in step 4.
+2. **During implementation:** run typechecking and the affected test files, then commit your work to the current branch. Save the full suite for after review (step 4).
 3. **Review:** give code-review's Spec reviewer the ticket and any applicable parent-spec excerpts. Commit any fixes on top.
 4. **Full suite:** run the full test suite on the final reviewed commit before pushing or handing off.
 

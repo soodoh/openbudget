@@ -13,17 +13,29 @@ fail() {
 	exit 1
 }
 
+if command -v sha256sum >/dev/null; then
+	sha256() { sha256sum | cut -d' ' -f1; }
+else
+	sha256() { shasum -a 256 | cut -d' ' -f1; }
+fi
+
 # Hashes a skill folder as the skills CLI does for a version 2 lock
 # (README, "Lock File Content Hash"): per file, sorted by path bytes, feed
 # path NUL length NUL content into one SHA-256. Text files get CRLF -> LF.
+# A symlink counts as its target; links that are broken, loop, point into a
+# .git folder, or point outside the repository are left out.
 skill_hash() {
-	local dir=$1 path length
+	local dir=$1 limit path target length
+	limit=$(cd "$root" && pwd -P)
 	(
 		cd "$dir"
-		find -L . \( -name .git -o -name __pycache__ -o -name __pypackages__ \) -prune \
-			-o -type f ! -name metadata.json -print0 | LC_ALL=C sort -z |
+		# find -L skips broken links, and reports loops on stderr with a non-zero exit.
+		{ find -L . \( -name .git -o -name __pycache__ -o -name __pypackages__ \) -prune \
+			-o -type f ! -name metadata.json -print0 2>/dev/null || true; } | LC_ALL=C sort -z |
 			while IFS= read -r -d '' path; do
 				path=${path#./}
+				target=$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0])' "$path")
+				[[ $target == "$limit"/* && $target != */.git/* ]] || continue
 				if tr -d '\000' < "$path" | cmp -s - "$path"; then
 					length=$(perl -0777 -pe 's/\r\n/\n/g' "$path" | wc -c)
 					printf '%s\0%d\0' "$path" "$length"
@@ -33,12 +45,13 @@ skill_hash() {
 					cat "$path"
 				fi
 			done
-	) | sha256sum | cut -d' ' -f1
+	) | sha256
 }
 
 jq -e . "$lock" >/dev/null 2>&1 || fail "cannot read skills-lock.json at $lock"
 version=$(jq -r '.version' "$lock")
 [[ $version == 2 ]] || fail "expected skills-lock.json version 2 (got $version)"
+jq -e '.skills | type == "object"' "$lock" >/dev/null || fail 'skills-lock.json has no skills object'
 
 problems=()
 while IFS=$'\t' read -r name expected; do
@@ -49,13 +62,13 @@ while IFS=$'\t' read -r name expected; do
 	actual=$(skill_hash "$skills/$name")
 	[[ $actual == "$expected" ]] ||
 		problems+=("$name: files differ from computedHash $expected (got $actual)")
-done < <(jq -r '.skills // {} | to_entries[] | [.key, .value.computedHash] | @tsv' "$lock")
+done < <(jq -r '.skills | to_entries[] | [.key, .value.computedHash] | @tsv' "$lock")
 
 if [[ -d $skills ]]; then
 	for dir in "$skills"/*/; do
 		[[ -d $dir ]] || continue
 		name=$(basename "$dir")
-		jq -e --arg name "$name" '.skills // {} | has($name)' "$lock" >/dev/null ||
+		jq -e --arg name "$name" '.skills | has($name)' "$lock" >/dev/null ||
 			problems+=("$name: folder has no entry in skills-lock.json")
 	done
 fi

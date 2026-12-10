@@ -73,6 +73,23 @@ skill "$binary" raw 'SKILL.md=a\r\n\x00'
 lock "$binary" "raw=0d48c7d8136ab86484f2f0bcfb9a6b5ff6e81c134fbfa685952cea0d26a80816"
 bash "$check" "$binary" >/dev/null
 
+# A symlink counts as its target, unless it is broken, loops, points into a
+# .git folder, or points outside the repository.
+links="$tmp/links"
+mkdir -p "$links/shared" "$links/.git"
+printf 'b\n' > "$links/shared/b.md"
+printf 'secret\n' > "$links/.git/config"
+printf 'outside\n' > "$tmp/outside.md"
+skill "$links" two 'SKILL.md=a\n'
+mkdir -p "$links/.agents/skills/two/docs"
+ln -s ../../../../shared/b.md "$links/.agents/skills/two/docs/b.md"
+ln -s ../../../.git/config "$links/.agents/skills/two/git.md"
+ln -s "$tmp/outside.md" "$links/.agents/skills/two/outside.md"
+ln -s missing.md "$links/.agents/skills/two/broken.md"
+ln -s . "$links/.agents/skills/two/loop"
+lock "$links" "two=$two"
+bash "$check" "$links" >/dev/null
+
 edited="$tmp/edited"
 cp -R "$clean" "$edited"
 printf 'local override\n' >> "$edited/.agents/skills/hi/SKILL.md"
@@ -94,6 +111,11 @@ cp -R "$edited" "$several"
 skill "$several" homegrown 'SKILL.md=# mine\n'
 rm -rf "$several/.agents/skills/two"
 expect_failure "$several" 'hi: files differ' 'homegrown: folder has no entry' 'two: locked in skills-lock.json'
+
+not_object="$tmp/not-object"
+cp -R "$clean" "$not_object"
+jq '.skills = []' "$clean/skills-lock.json" > "$not_object/skills-lock.json"
+expect_failure "$not_object" 'skills-lock.json has no skills object'
 
 old="$tmp/old"
 cp -R "$clean" "$old"
