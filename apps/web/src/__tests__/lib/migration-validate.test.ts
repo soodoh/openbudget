@@ -24,13 +24,17 @@ import {
 } from "./normalized-import-builder";
 
 /**
- * `validateNormalizedImport` called directly on a hand-built IR. Every check
- * family has failing rows here (settings, refs, Category Group kind,
- * transfers, splits, unique indexes, dates, tombstones, Scheduled
- * Transactions, Account Balance Snapshots, Assigned, Planned, Move/Reset
- * Rollovers, Targets and Target Snoozes, with the Budget Mode gates); a new
- * rule adds rows in the same style. Adapter mapping and the commit are
- * covered end to end in `migration-import*.test.ts`.
+ * `validateNormalizedImport` called directly on a hand-built IR. Failing rows
+ * here cover settings, refs, Category Group kind, transfers, splits, unique
+ * indexes, dates, tombstones, Scheduled Transactions, Account Balance
+ * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets and Target
+ * Snoozes, with the Budget Mode gates; a new rule adds rows in the same style.
+ *
+ * Not covered here, only end to end in `migration-import*.test.ts`: the Budget
+ * Mode metadata refusals (scope, Flex Bucket, Rollover and linked Account
+ * modes) and the Planned (Credit Card Payment Category) and Move/Reset
+ * Rollover (expense Category) Category-kind rules. Adapter mapping and the
+ * commit are also covered there.
  */
 
 const MODES: BudgetMode[] = ["zero_based", "forecast"];
@@ -1102,14 +1106,7 @@ describe("validateNormalizedImport", () => {
 		it("rejects Planned amounts in a Zero-Based Mode Budget", () => {
 			const data = makeNormalizedImport({
 				mode: "zero_based",
-				plannedEntries: [
-					{
-						target: { kind: "category", categoryRef: "category-1" },
-						entryKind: "month",
-						month: "2025-01",
-						amount: 100,
-					},
-				],
+				plannedEntries: [makePlannedEntry()],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
