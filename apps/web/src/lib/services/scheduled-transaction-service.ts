@@ -391,8 +391,9 @@ export class ScheduledTransactionService {
 	/**
 	 * Undo skip / Unlink: deletes the occurrence's Skip or Link so it resolves
 	 * automatically again. Undoing one before `nextDate` moves `nextDate` back
-	 * to it, making it the schedule's next unresolved occurrence again; a later
-	 * advance steps over every occurrence already recorded.
+	 * to it, making it the schedule's next unresolved occurrence again, unless
+	 * a cadence edit since left it off the schedule; a later advance steps over
+	 * every occurrence already recorded.
 	 */
 	undoOccurrenceOverride(
 		budgetId: string,
@@ -425,7 +426,10 @@ export class ScheduledTransactionService {
 						"That occurrence is not skipped or linked. Refresh and try again.",
 					);
 				}
-				if (occurrenceDate >= schedule.nextDate) {
+				if (
+					occurrenceDate >= schedule.nextDate ||
+					!leadsToNextDate(schedule, occurrenceDate)
+				) {
 					return { nextDate: schedule.nextDate, completed: false };
 				}
 				tx.update(scheduledTransaction)
@@ -868,6 +872,25 @@ function requireOccurrenceDate(
 			"The next occurrence has changed. Refresh and try again.",
 		);
 	}
+}
+
+/**
+ * Whether stepping the schedule's current cadence forward from `date` lands
+ * on its `nextDate`. A Skip or Link recorded before a cadence edit does not, so
+ * undoing it must not move `nextDate` back onto the old cadence.
+ */
+function leadsToNextDate(schedule: ScheduleRow, date: Day): boolean {
+	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
+	let day: Day | null = date;
+	while (day !== null && day < schedule.nextDate) {
+		day = advanceScheduledDate(
+			day,
+			schedule.frequency,
+			schedule.intervalDays,
+			anchorDay,
+		);
+	}
+	return day === schedule.nextDate;
 }
 
 /** A Skip, or a Link to an existing ledger transaction. */

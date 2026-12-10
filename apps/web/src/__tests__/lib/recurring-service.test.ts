@@ -1639,6 +1639,32 @@ describe("RecurringService", () => {
 			expect(nextDateOf(weekly)).toBe("2026-03-09");
 		});
 
+		it("undoing a Skip from before a cadence edit keeps nextDate on the new cadence", () => {
+			// Mondays, then edited to Tuesdays after the 2nd was skipped.
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.update("budget", weekly, {
+				nextDate: "2026-03-10",
+				expectedNextDate: "2026-03-09",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-10", completed: false });
+			expect(nextDateOf(weekly)).toBe("2026-03-10");
+			expect(statuses(NOW).map(([date]) => date)).toEqual([
+				"2026-03-10",
+				"2026-03-17",
+				"2026-03-24",
+				"2026-03-31",
+			]);
+		});
+
 		it("rejects undo from a Viewer", () => {
 			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
 			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
