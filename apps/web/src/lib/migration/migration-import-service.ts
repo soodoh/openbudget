@@ -58,6 +58,7 @@ export function stageMigrationImport(
 		source,
 		data: parsed.data,
 		warnings: parsed.warnings,
+		format: parsed.format ?? null,
 		errors: validateNormalizedImport(parsed.data),
 	};
 }

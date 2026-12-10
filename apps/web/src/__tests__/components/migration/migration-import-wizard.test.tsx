@@ -15,6 +15,7 @@ const preview: MigrationPreview = {
 	source: "openbudget_json",
 	canCommit: true,
 	errors: [],
+	sourceFormat: null,
 	warnings: [
 		{
 			code: "targets_not_restored",
@@ -176,6 +177,7 @@ it("shows the newer-OpenBudget error and blocks the restore", async () => {
 			"This backup was made by a newer version of OpenBudget. Update OpenBudget, then try again.",
 		],
 		warnings: [],
+		sourceFormat: null,
 		budget: null,
 		modeSummary: null,
 		counts: null,
@@ -196,4 +198,25 @@ it("shows the newer-OpenBudget error and blocks the restore", async () => {
 		.element(page.getByRole("button", { name: "Choose File" }))
 		.toBeVisible();
 	expect(onCommitted).not.toHaveBeenCalled();
+});
+
+it("names the legacy format an unversioned export was read as", async () => {
+	stubApi({ ...preview, sourceFormat: "Legacy backup (v0.2.0)" });
+	await renderWizard();
+
+	await uploadBackup();
+
+	await expect.element(page.getByText("Legacy backup (v0.2.0)")).toBeVisible();
+});
+
+it("shows no format label for a current backup", async () => {
+	stubApi(preview);
+	await renderWizard();
+
+	await uploadBackup();
+
+	await expect
+		.element(page.getByText(/Zero-Based Mode, as in the imported file/))
+		.toBeVisible();
+	await expect.element(page.getByText(/Legacy backup/)).not.toBeInTheDocument();
 });
