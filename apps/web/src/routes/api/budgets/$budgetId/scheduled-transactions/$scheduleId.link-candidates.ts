@@ -18,7 +18,11 @@ export const Route = createFileRoute(
 		handlers: {
 			GET: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "editor");
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
 					const { occurrenceDate } = ledgerInput(scheduledOccurrenceInput, {
 						occurrenceDate: new URL(request.url).searchParams.get(
 							"occurrenceDate",
@@ -28,6 +32,7 @@ export const Route = createFileRoute(
 						params.budgetId,
 						params.scheduleId,
 						occurrenceDate,
+						access.budgetRole,
 					);
 				}),
 		},

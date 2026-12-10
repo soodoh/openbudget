@@ -67,14 +67,14 @@ export function RecurringPage({
 	budgetId,
 	currency,
 	timezone,
-	canEdit,
+	readOnly,
 }: {
 	budgetId: string;
 	currency: string;
 	/** The budget's timezone: the page opens on its current month. */
 	timezone: string;
-	/** Owner or Editor: shows Skip and Link. */
-	canEdit: boolean;
+	/** Viewer: hides Skip and Link. */
+	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>
 		monthFromDay(getTodayInTimezone(timezone)),
@@ -151,7 +151,7 @@ export function RecurringPage({
 									occurrence={occurrence}
 									currency={currency}
 									actions={
-										canEdit && canOverride(occurrence)
+										!readOnly && canOverride(occurrence)
 											? {
 													pending: skip.isPending,
 													onSkip: () =>
@@ -169,7 +169,7 @@ export function RecurringPage({
 					)}
 				</>
 			)}
-			{canEdit && (
+			{!readOnly && (
 				<LinkTransactionDialog
 					budgetId={budgetId}
 					currency={currency}

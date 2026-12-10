@@ -5,8 +5,9 @@ import {
 	exists,
 	gt,
 	inArray,
+	isNotNull,
 	lte,
-	ne,
+	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
@@ -56,7 +57,10 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { requireLinkableTransaction } from "./recurring-service";
+import {
+	hasPostedLedgerRow,
+	requireLinkableTransaction,
+} from "./recurring-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -387,7 +391,11 @@ export class ScheduledTransactionService {
 				requireLinkableTransaction(
 					tx,
 					budgetId,
-					{ ...schedule, occurrenceDate },
+					{
+						scheduleId: schedule.id,
+						payeeId: schedule.payeeId,
+						occurrenceDate,
+					},
 					transactionId,
 				);
 				return overrideOccurrence(tx, schedule, occurrenceDate, {
@@ -624,8 +632,8 @@ function requireOccurrenceDate(
 
 /**
  * Records a Skip or Link for any occurrence of the schedule: one already
- * recorded, or one due on or after `nextDate`. An occurrence whose posted
- * ledger row is still on its date can't be overridden. Overriding the next
+ * recorded, or one due on or after `nextDate`. An occurrence its posted
+ * ledger row still resolves can't be overridden. Overriding the next
  * occurrence advances `nextDate`.
  */
 function overrideOccurrence(
@@ -663,16 +671,7 @@ function overrideOccurrence(
 	}
 	if (
 		recorded?.status === "posted" &&
-		db
-			.select({ id: transaction.id })
-			.from(transaction)
-			.where(
-				and(
-					eq(transaction.scheduledTransactionId, schedule.id),
-					eq(transaction.date, occurrenceDate),
-				),
-			)
-			.get()
+		hasPostedLedgerRow(db, schedule, occurrenceDate)
 	) {
 		throw new ServiceError(409, "Scheduled occurrence has already been posted");
 	}
@@ -943,7 +942,14 @@ function advanceOccurrence(
 						schedule.id,
 					),
 					gt(scheduledTransactionOccurrence.occurrenceDate, schedule.nextDate),
-					ne(scheduledTransactionOccurrence.status, "posted"),
+					// A Link whose transaction was deleted resolves nothing.
+					or(
+						eq(scheduledTransactionOccurrence.status, "skipped"),
+						and(
+							eq(scheduledTransactionOccurrence.status, "linked"),
+							isNotNull(scheduledTransactionOccurrence.linkedTransactionId),
+						),
+					),
 				),
 			)
 			.all()

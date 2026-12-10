@@ -120,10 +120,10 @@ async function renderPage(
 		Response.json(monthOf(month)),
 	timezone = TIMEZONE,
 	{
-		canEdit = false,
+		readOnly = true,
 		write = async () => Response.json({ nextDate: null, completed: false }),
 	}: {
-		canEdit?: boolean;
+		readOnly?: boolean;
 		write?: (url: string, init?: RequestInit) => Promise<Response>;
 	} = {},
 ) {
@@ -148,7 +148,7 @@ async function renderPage(
 					budgetId="budget"
 					currency="USD"
 					timezone={timezone}
-					canEdit={canEdit}
+					readOnly={readOnly}
 				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
@@ -444,7 +444,7 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 				],
 			}),
 		TIMEZONE,
-		{ canEdit: true },
+		{ readOnly: false },
 	);
 	const date = (day: string) =>
 		new Intl.DateTimeFormat("en-US", {
@@ -514,7 +514,7 @@ it("lets an Editor Link a same-Payee transaction from the candidates", async () 
 		},
 	];
 	const requests = await renderPage(undefined, TIMEZONE, {
-		canEdit: true,
+		readOnly: false,
 		write: async (url) =>
 			url.includes("/link-candidates?")
 				? Response.json(candidates)
@@ -560,7 +560,7 @@ it("lets an Editor Link a same-Payee transaction from the candidates", async () 
 it("keeps the Link dialog open with the error when linking fails", async () => {
 	const month = getCurrentMonth();
 	await renderPage(undefined, TIMEZONE, {
-		canEdit: true,
+		readOnly: false,
 		write: async (url) =>
 			url.includes("/link-candidates?")
 				? Response.json([

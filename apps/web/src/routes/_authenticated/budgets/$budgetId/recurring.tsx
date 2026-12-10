@@ -23,7 +23,7 @@ function RecurringRoute(): React.ReactElement {
 			budgetId={budget.id}
 			currency={budget.currency}
 			timezone={budget.timezone}
-			canEdit={budget.role === "owner" || budget.role === "editor"}
+			readOnly={budget.role === "viewer"}
 		/>
 	);
 }

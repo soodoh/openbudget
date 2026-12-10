@@ -1114,8 +1114,73 @@ describe("RecurringService", () => {
 			expect(() =>
 				schedules.linkOccurrence("budget", bill, "2026-03-03", row, "viewer"),
 			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(() =>
+				recurring.linkCandidates("budget", bill, "2026-03-03", "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
 			expect(month().occurrences[0].resolution?.via).toBe("payee");
 			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-03");
+		});
+
+		it("never overrides an occurrence its posted row still resolves, even after the row is re-dated", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+				"editor",
+			);
+			new TransactionService(db).update("budget", transactionId, {
+				date: "2026-03-06",
+			});
+
+			expect(() =>
+				schedules.skipOccurrence("budget", bill, "2026-03-03"),
+			).toThrow("Scheduled occurrence has already been posted");
+			expect(month().occurrences[0]).toMatchObject({
+				dueDate: "2026-03-03",
+				resolution: { transactionId, via: "schedule" },
+			});
+		});
+
+		it("lets nextDate stop on an occurrence again once its linked transaction is deleted", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-10", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-09", row, "editor");
+			new TransactionService(db).delete("budget", row);
+
+			expect(schedules.skipOccurrence("budget", weekly, "2026-03-02")).toEqual({
+				nextDate: "2026-03-09",
+				completed: false,
+			});
+		});
+
+		it("drops future Skips and Links that a cadence edit leaves off the schedule, freeing the linked row", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({
+				date: "2026-03-20",
+				amount: -299,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", bill, "2026-04-03", row, "editor");
+			schedules.skipOccurrence("budget", bill, "2026-05-03");
+
+			schedules.update("budget", bill, {
+				nextDate: "2026-03-20",
+				expectedNextDate: "2026-03-03",
+			});
+
+			expect(month("2026-04").occurrences).toMatchObject([
+				{ dueDate: "2026-04-20", status: "upcoming", resolution: null },
+			]);
+			expect(month("2026-05").occurrences).toMatchObject([
+				{ dueDate: "2026-05-20", status: "upcoming" },
+			]);
+			expect(month().occurrences).toMatchObject([
+				{
+					dueDate: "2026-03-20",
+					resolution: { transactionId: row, via: "payee" },
+				},
+			]);
 		});
 
 		it("offers same-Payee Link candidates nearest the due date first", () => {
@@ -1130,23 +1195,23 @@ describe("RecurringService", () => {
 
 			expect(
 				recurring
-					.linkCandidates("budget", bill, "2026-03-03")
+					.linkCandidates("budget", bill, "2026-03-03", "editor")
 					.map(({ transactionId }) => transactionId),
 			).toEqual([near, before]);
-			expect(recurring.linkCandidates("budget", bill, "2026-03-03")[0]).toEqual(
-				{
-					transactionId: near,
-					accountId: "checking",
-					accountName: "Checking",
-					date: "2026-03-04",
-					amount: -299,
-					memo: null,
-					cleared: false,
-					reviewStatus: "reviewed",
-				},
-			);
+			expect(
+				recurring.linkCandidates("budget", bill, "2026-03-03", "editor")[0],
+			).toEqual({
+				transactionId: near,
+				accountId: "checking",
+				accountName: "Checking",
+				date: "2026-03-04",
+				amount: -299,
+				memo: null,
+				cleared: false,
+				reviewStatus: "reviewed",
+			});
 			expect(() =>
-				recurring.linkCandidates("other", bill, "2026-03-03"),
+				recurring.linkCandidates("other", bill, "2026-03-03", "editor"),
 			).toThrow("Schedule not found");
 		});
 	});

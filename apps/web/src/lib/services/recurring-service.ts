@@ -22,10 +22,12 @@ import {
 import {
 	addDays,
 	addMonths,
+	type BudgetRole,
 	type Day,
 	dayDistance,
 	lastDayOfMonth,
 	type Month,
+	monthFromDay,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 	type ScheduledOccurrenceStatus,
@@ -40,7 +42,12 @@ import {
 	expandOccurrencesInMonth,
 	getTodayInTimezone,
 } from "../planning/occurrences";
-import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
+import {
+	type DbExecutor,
+	requireBudget,
+	requireWriteRole,
+	ServiceError,
+} from "./payee-service";
 
 /**
  * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
@@ -52,8 +59,7 @@ export const RECURRING_MATCH_WINDOW_DAYS = 7;
 export const RECURRING_LINK_WINDOW_DAYS = 31;
 
 interface LinkTarget {
-	/** The schedule. */
-	id: string;
+	scheduleId: string;
 	payeeId: string | null;
 	occurrenceDate: Day;
 }
@@ -66,7 +72,7 @@ interface LinkTarget {
 function selectLinkable(
 	db: DbExecutor,
 	budgetId: string,
-	{ id, payeeId, occurrenceDate }: LinkTarget & { payeeId: string },
+	{ scheduleId, payeeId, occurrenceDate }: LinkTarget & { payeeId: string },
 	filter: SQL,
 ) {
 	const linked = scheduledTransactionOccurrence;
@@ -93,7 +99,7 @@ function selectLinkable(
 							and(
 								eq(linked.linkedTransactionId, transaction.id),
 								or(
-									ne(linked.scheduledTransactionId, id),
+									ne(linked.scheduledTransactionId, scheduleId),
 									ne(linked.occurrenceDate, occurrenceDate),
 								),
 							),
@@ -295,6 +301,73 @@ function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 		.all();
 }
 
+/**
+ * Drops an Active schedule's Skips and Links due on or after `nextDate` that
+ * are no longer occurrences of it (its cadence was edited since), so they
+ * neither show nor hold their linked transaction.
+ */
+function withoutStaleOverrides(
+	recorded: Map<string, RecordedOccurrence[]>,
+	schedules: Map<string, ScheduleRow>,
+): Map<string, RecordedOccurrence[]> {
+	return new Map(
+		[...recorded].map(([scheduleId, list]) => {
+			const schedule = schedules.get(scheduleId);
+			return [
+				scheduleId,
+				list.filter(
+					({ date, status }) =>
+						status === "posted" ||
+						!schedule ||
+						schedule.status !== "active" ||
+						date < schedule.nextDate ||
+						expandOccurrencesInMonth(schedule, monthFromDay(date)).includes(
+							date,
+						),
+				),
+			];
+		}),
+	);
+}
+
+/**
+ * Whether the occurrence's own posted ledger row still resolves it: the row
+ * the schedule posted for it, even if its date was edited since.
+ */
+export function hasPostedLedgerRow(
+	db: DbExecutor,
+	schedule: { id: string; accountId: string },
+	occurrenceDate: Day,
+): boolean {
+	const posted = db
+		.select({ date: scheduledTransactionOccurrence.occurrenceDate })
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
+				eq(scheduledTransactionOccurrence.status, "posted"),
+			),
+		)
+		.all()
+		.map(({ date }) => date);
+	if (!posted.includes(occurrenceDate)) return false;
+	const rows = db
+		.select(ledgerColumns)
+		.from(transaction)
+		.where(
+			and(
+				eq(transaction.scheduledTransactionId, schedule.id),
+				eq(transaction.isHidden, false),
+			),
+		)
+		.all();
+	return withPostedFor(
+		rows,
+		new Map([[schedule.id, schedule]]),
+		new Map([[schedule.id, posted]]),
+	).some(({ postedFor }) => postedFor === occurrenceDate);
+}
+
 function nearest(dates: Day[], date: Day): Day | undefined {
 	return dates.reduce<Day | undefined>(
 		(best, candidate) =>
@@ -320,7 +393,7 @@ function nearest(dates: Day[], date: Day): Day | undefined {
  */
 function withPostedFor(
 	rows: LoadedLedgerRow[],
-	schedules: Map<string, ScheduleRow>,
+	schedules: Map<string, Pick<ScheduleRow, "accountId">>,
 	recorded: Map<string, Day[]>,
 ): LedgerRow[] {
 	const isLinked = (row: LoadedLedgerRow) =>
@@ -609,7 +682,10 @@ export class RecurringService {
 		const schedules = loadSchedules(this.db, budgetId);
 		const scheduleIds = schedules.map(({ id }) => id);
 		const scheduleById = new Map(schedules.map((row) => [row.id, row]));
-		const recorded = loadRecordedOccurrences(this.db, scheduleIds);
+		const recorded = withoutStaleOverrides(
+			loadRecordedOccurrences(this.db, scheduleIds),
+			scheduleById,
+		);
 		const posted = new Map(
 			[...recorded].map(([scheduleId, list]) => [
 				scheduleId,
@@ -731,7 +807,9 @@ export class RecurringService {
 		budgetId: string,
 		scheduleId: string,
 		occurrenceDate: Day,
+		actorRole: BudgetRole,
 	): RecurringLinkCandidateDto[] {
+		requireWriteRole(actorRole);
 		const schedule = this.db
 			.select({
 				id: scheduledTransaction.id,
@@ -755,7 +833,7 @@ export class RecurringService {
 		return selectLinkable(
 			this.db,
 			budgetId,
-			{ id: scheduleId, payeeId, occurrenceDate },
+			{ scheduleId, payeeId, occurrenceDate },
 			between(
 				transaction.date,
 				addDays(occurrenceDate, -RECURRING_LINK_WINDOW_DAYS),
