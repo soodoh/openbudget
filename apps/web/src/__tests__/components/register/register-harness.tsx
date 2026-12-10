@@ -151,6 +151,7 @@ export function stubRegisterApi(
 	const mutations = vi.fn();
 	const attachmentUploads: File[] = [];
 	const attachmentDeletes: string[] = [];
+	const transactionListRequests: string[] = [];
 	const previews: PreviewTransactionRuleInput[] = [];
 	const api = registerApi;
 	vi.stubGlobal(
@@ -186,12 +187,30 @@ export function stubRegisterApi(
 							linkedCategoryId: null,
 						},
 					]);
-				if (url.startsWith(`${api}/transactions?`))
+				if (url.startsWith(`${api}/transactions?`)) {
+					const params = new URL(url, "http://localhost").searchParams;
+					transactionListRequests.push(url);
+					const tagIds = params.getAll("tagIds");
+					const counted = transactions
+						.map((tx) => ({
+							...tx,
+							attachmentCount:
+								attachmentsByTransaction.get(tx.id)?.length ??
+								tx.attachmentCount,
+						}))
+						.filter(
+							(tx) =>
+								(params.get("hasAttachments") !== "true" ||
+									(tx.attachmentCount ?? 0) > 0) &&
+								(tagIds.length === 0 ||
+									tx.tags.some((tag) => tagIds.includes(tag.id))),
+						);
 					return Response.json({
-						transactions,
+						transactions: counted,
 						nextCursor: null,
 						hiddenCount: 0,
 					});
+				}
 				if (url.startsWith(`${api}/grid?`))
 					return Response.json({
 						currency: "USD",
@@ -314,7 +333,13 @@ export function stubRegisterApi(
 			throw new Error(`Unexpected request ${method} ${url}`);
 		}),
 	);
-	return { mutations, previews, attachmentUploads, attachmentDeletes };
+	return {
+		mutations,
+		previews,
+		attachmentUploads,
+		attachmentDeletes,
+		transactionListRequests,
+	};
 }
 
 export interface RenderRegisterOptions {

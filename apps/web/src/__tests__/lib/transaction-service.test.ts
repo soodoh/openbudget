@@ -8,6 +8,7 @@ import {
 	categoryGroup,
 	payee,
 	transaction,
+	transactionAttachment,
 	user,
 } from "@/db/schema";
 import type {
@@ -1901,5 +1902,88 @@ describe("TransactionService", () => {
 			splitByCat(service.getById("budget", txSplit.id), "cat-budget")?.tags,
 		).toEqual([]);
 		expect(service.getById("budget", txOnlyTax.id).tags).toEqual([]);
+	});
+	describe("Attachment counts and the Has Attachments filter", () => {
+		function attach(transactionId: string, count: number) {
+			for (let n = 0; n < count; n++) {
+				const attachmentId = `${transactionId}-att-${n}`;
+				db.insert(transactionAttachment)
+					.values({
+						id: attachmentId,
+						budgetId: "budget",
+						transactionId,
+						filename: `${attachmentId}.png`,
+						mimeType: "image/png",
+						sizeBytes: 8,
+						storageKey: `budget/${attachmentId}`,
+						sha256: attachmentId,
+					})
+					.run();
+			}
+		}
+
+		it("counts each row's Attachments in the list response, zero for none", () => {
+			const none = create({ date: "2026-02-01" });
+			const one = create({ date: "2026-02-02" });
+			const three = create({ date: "2026-02-03" });
+			attach(one.id, 1);
+			attach(three.id, 3);
+
+			const counts = Object.fromEntries(
+				service
+					.list("budget")
+					.transactions.map((row) => [row.id, row.attachmentCount]),
+			);
+			expect(counts).toEqual({ [none.id]: 0, [one.id]: 1, [three.id]: 3 });
+			expect(service.getById("budget", three.id).attachmentCount).toBe(3);
+		});
+
+		it("loads every count in one extra query, not one per row", () => {
+			for (let n = 0; n < 10; n++) attach(create().id, 1 + (n % 2));
+			const prepare = vi.spyOn(db.$client, "prepare");
+			service.list("budget");
+			const countQueries = prepare.mock.calls.filter(([text]) =>
+				String(text).includes('"transaction_attachment"'),
+			);
+			prepare.mockRestore();
+			expect(countQueries).toHaveLength(1);
+		});
+
+		it("combines the filter with the Tag filter, and drops a row once its last Attachment is gone", () => {
+			const tags = new TagService(db);
+			const work = tags.create("budget", { name: "Work", color: "teal" });
+			const taggedWith = create({ tagIds: [work.id], date: "2026-02-01" });
+			const taggedWithout = create({ tagIds: [work.id], date: "2026-02-02" });
+			const plainWith = create({ date: "2026-02-03" });
+			create({ date: "2026-02-04" });
+			attach(taggedWith.id, 2);
+			attach(plainWith.id, 1);
+
+			const ids = (filter: TransactionListFilter) =>
+				service.list("budget", filter).transactions.map((row) => row.id);
+			expect(ids({ hasAttachments: true })).toEqual([
+				plainWith.id,
+				taggedWith.id,
+			]);
+			expect(ids({ hasAttachments: true, tagIds: [work.id] })).toEqual([
+				taggedWith.id,
+			]);
+			expect(ids({ tagIds: [work.id] })).toEqual([
+				taggedWithout.id,
+				taggedWith.id,
+			]);
+
+			db.delete(transactionAttachment)
+				.where(eq(transactionAttachment.transactionId, taggedWith.id))
+				.run();
+			expect(ids({ hasAttachments: true, tagIds: [work.id] })).toEqual([]);
+			expect(ids({ hasAttachments: false })).toHaveLength(3);
+		});
+
+		it("scopes counts to the budget", () => {
+			const row = create();
+			attach(row.id, 1);
+			expect(service.list("other").transactions).toEqual([]);
+		});
 	});
 });

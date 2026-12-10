@@ -256,6 +256,8 @@ export interface TransactionDto {
 	/** Set on a row promoted from a Pending Transaction with Enter Now. */
 	matchedFromPendingId?: string | null;
 	entryKind: EntryKind;
+	/** How many Attachments the row has; the Register's paperclip badge. */
+	attachmentCount?: number;
 	tags: TagReference[];
 	splits: TransactionSplitDto[];
 }
@@ -296,6 +298,8 @@ export interface TransactionListFilter {
 	isHidden?: boolean;
 	tagIds?: string[];
 	tagFilterMode?: TagFilterMode;
+	/** `true` keeps rows with at least one Attachment, `false` those with none. */
+	hasAttachments?: boolean;
 	search?: string;
 	cursor?: string;
 	limit?: number;
