@@ -665,13 +665,13 @@ export class RecurringService {
 			today,
 			occurrences: candidates
 				.filter(
-					({ schedule, dueDate, skipped, resolution }) =>
+					({ schedule, dueDate, override, resolution }) =>
 						dueDate >= first &&
 						dueDate <= last &&
 						// Paused and Ended schedules show only their linked history
 						// and recorded Skips.
 						(schedule.status === "active" ||
-							skipped ||
+							override === "skipped" ||
 							resolution?.via === "schedule" ||
 							resolution?.via === "link"),
 				)
