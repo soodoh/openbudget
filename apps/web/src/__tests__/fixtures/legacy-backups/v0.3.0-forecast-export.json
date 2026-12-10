@@ -5,7 +5,7 @@
 		"currency": "USD",
 		"mode": "forecast",
 		"timezone": "America/Denver",
-		"referenceMonthlyIncome": 600000,
+		"referenceMonthlyIncome": null,
 		"forecastLayout": "category",
 		"flexLayoutInitialized": true,
 		"createdBy": "u1",
