@@ -1,6 +1,7 @@
 import type { BudgetMode } from "@/lib/contracts/common";
 import type {
 	NormalizedAccount,
+	NormalizedAssignment,
 	NormalizedBudget,
 	NormalizedBudgetImport,
 	NormalizedCategory,
@@ -14,8 +15,12 @@ import type {
 
 /**
  * Test-only builders for the Migration Import IR. Every builder returns the
- * full IR type, so a PR that adds a required IR field gets a type error here
- * and has to give that field a default.
+ * full IR type, so adding a required field to the budget, a new top-level
+ * section, or a field on a row type that has a `make*` builder here is a type
+ * error, and the PR has to give it a default. Sections that default to `[]`
+ * and have no row builder (planned entries, rollover moves and resets,
+ * targets, snoozes, scheduled transactions, balance snapshots, tombstones)
+ * don't get that check on their row types.
  */
 
 /** A Rollover that is switched off, as a Category without Rollover has it. */
@@ -150,6 +155,17 @@ export function makeTransaction(
 		createdAt: null,
 		tagRefs: [],
 		splits: [],
+		...overrides,
+	};
+}
+
+export function makeAssignment(
+	overrides: Partial<NormalizedAssignment> = {},
+): NormalizedAssignment {
+	return {
+		categoryRef: "category-1",
+		month: "2025-01",
+		assigned: 100,
 		...overrides,
 	};
 }

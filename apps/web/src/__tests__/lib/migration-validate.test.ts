@@ -3,6 +3,7 @@ import type { BudgetMode } from "@/lib/contracts/common";
 import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
 	makeAccount,
+	makeAssignment,
 	makeCategory,
 	makeCategoryGroup,
 	makeNormalizedImport,
@@ -20,6 +21,12 @@ import {
  */
 
 const MODES: BudgetMode[] = ["zero_based", "forecast"];
+
+/** `count` transactions t0, t1, … that each fail the date check. */
+const transactionsWithBadDates = (count: number) =>
+	Array.from({ length: count }, (_, i) =>
+		makeTransaction({ ref: `t${i}`, date: "not-a-date" }),
+	);
 
 describe("validateNormalizedImport", () => {
 	describe("baseline", () => {
@@ -132,34 +139,36 @@ describe("validateNormalizedImport", () => {
 	});
 
 	describe("Category Group kind against the Budget Mode", () => {
-		it("refuses an income group in Zero-Based Mode", () => {
+		it("refuses an income Category Group in Zero-Based Mode", () => {
 			const data = makeNormalizedImport({
 				mode: "zero_based",
 				categoryGroups: [makeCategoryGroup({ name: "Pay", kind: "income" })],
 			});
-			const errors = validateNormalizedImport(data);
-			expect(errors).toHaveLength(1);
-			expect(errors[0]).toContain('Category Group "Pay"');
-			expect(errors[0]).toContain("not allowed in Zero-Based Mode");
+			expect(validateNormalizedImport(data)).toEqual([
+				'Category Group "Pay": Income category groups are not allowed in Zero-Based Mode',
+			]);
 		});
 
-		it("refuses a Credit Card Payment group in Forecast Mode", () => {
+		it("refuses a Credit Card Payment Category Group in Forecast Mode", () => {
 			const data = makeNormalizedImport({
 				mode: "forecast",
 				categoryGroups: [
 					makeCategoryGroup({ name: "Cards", kind: "cc_payment" }),
 				],
 			});
-			const errors = validateNormalizedImport(data);
-			expect(errors).toHaveLength(1);
-			expect(errors[0]).toContain('Category Group "Cards"');
-			expect(errors[0]).toContain("not allowed in Forecast Mode");
+			expect(validateNormalizedImport(data)).toEqual([
+				'Category Group "Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
+			]);
 		});
 
 		it.each([
-			["forecast", "income"],
-			["zero_based", "cc_payment"],
-		] as const)("accepts a %s-mode %s group", (mode, kind) => {
+			["an income Category Group in Forecast Mode", "forecast", "income"],
+			[
+				"a Credit Card Payment Category Group in Zero-Based Mode",
+				"zero_based",
+				"cc_payment",
+			],
+		] as const)("accepts %s", (_label, mode, kind) => {
 			const data = makeNormalizedImport({
 				mode,
 				categoryGroups: [makeCategoryGroup({ kind })],
@@ -337,9 +346,7 @@ describe("validateNormalizedImport", () => {
 
 		it("rejects an invalid Assigned month", () => {
 			const data = makeNormalizedImport({
-				assignments: [
-					{ categoryRef: "category-1", month: "2025-13", assigned: 100 },
-				],
+				assignments: [makeAssignment({ month: "2025-13" })],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"Assigned has an invalid month 2025-13.",
@@ -348,10 +355,7 @@ describe("validateNormalizedImport", () => {
 
 		it("rejects two Assigned values for one Category and month", () => {
 			const data = makeNormalizedImport({
-				assignments: [
-					{ categoryRef: "category-1", month: "2025-01", assigned: 100 },
-					{ categoryRef: "category-1", month: "2025-01", assigned: 200 },
-				],
+				assignments: [makeAssignment(), makeAssignment({ assigned: 200 })],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"A Category has two Assigned values for 2025-01.",
@@ -360,9 +364,7 @@ describe("validateNormalizedImport", () => {
 
 		it("rejects Assigned for a missing Category", () => {
 			const data = makeNormalizedImport({
-				assignments: [
-					{ categoryRef: "missing", month: "2025-01", assigned: 100 },
-				],
+				assignments: [makeAssignment({ categoryRef: "missing" })],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"Assigned for 2025-01 refers to a missing Category (missing).",
@@ -410,9 +412,7 @@ describe("validateNormalizedImport", () => {
 		it("rejects Assigned amounts in a Forecast Mode Budget", () => {
 			const data = makeNormalizedImport({
 				mode: "forecast",
-				assignments: [
-					{ categoryRef: "category-1", month: "2025-01", assigned: 100 },
-				],
+				assignments: [makeAssignment()],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
@@ -440,9 +440,7 @@ describe("validateNormalizedImport", () => {
 	describe("error cap", () => {
 		it("reports the first 20 problems and counts the rest", () => {
 			const data = makeNormalizedImport({
-				transactions: Array.from({ length: 25 }, (_, i) =>
-					makeTransaction({ ref: `t${i}`, date: "not-a-date" }),
-				),
+				transactions: transactionsWithBadDates(25),
 			});
 			const errors = validateNormalizedImport(data);
 			expect(errors).toHaveLength(21);
@@ -455,9 +453,7 @@ describe("validateNormalizedImport", () => {
 
 		it("doesn't add the summary line at exactly 20 problems", () => {
 			const data = makeNormalizedImport({
-				transactions: Array.from({ length: 20 }, (_, i) =>
-					makeTransaction({ ref: `t${i}`, date: "not-a-date" }),
-				),
+				transactions: transactionsWithBadDates(20),
 			});
 			const errors = validateNormalizedImport(data);
 			expect(errors).toHaveLength(20);
