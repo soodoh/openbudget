@@ -38,7 +38,10 @@ import {
 	BACKUP_CONTRACT_FINGERPRINTS,
 	BACKUP_FORMAT_CONTRACTS,
 	type BackupFormatContract,
+	backupAtVersion,
 	backupContractProblems,
+	ENVELOPE_KEYS,
+	type EnvelopeKey,
 	fingerprintBackupContract,
 	fingerprintProblems,
 } from "./backup-format-contract";
@@ -48,9 +51,6 @@ interface NestedContract {
 	fields: string[];
 	enums: Record<string, readonly string[]>;
 }
-
-const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
-type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
 
 /**
  * The table each section is read from. Typed against `BudgetBackup`, so a new
@@ -381,6 +381,53 @@ describe("backup format contract", () => {
 				BACKUP_FORMAT_CONTRACTS[version],
 				`version ${version}`,
 			).toBeDefined();
+	});
+
+	describe("backupAtVersion", () => {
+		const versions = Object.keys(BACKUP_FORMAT_CONTRACTS).map(Number);
+
+		it.each(versions)(
+			"keeps the envelope and exactly the sections of formatVersion %i",
+			(version) => {
+				const full = exportFullBackup() as unknown as Record<string, unknown>;
+				const before = structuredClone(full);
+
+				const older = backupAtVersion(full, version);
+
+				expect(Object.keys(older).sort()).toEqual(
+					[
+						...ENVELOPE_KEYS,
+						...Object.keys(BACKUP_FORMAT_CONTRACTS[version]),
+					].sort(),
+				);
+				expect(older.formatVersion).toBe(version);
+				expect(older.exportedAt).toBe(full.exportedAt);
+				expect(older.appVersion).toBe(full.appVersion);
+				for (const section of Object.keys(BACKUP_FORMAT_CONTRACTS[version]))
+					expect(older[section]).toEqual(full[section]);
+				expect(full).toEqual(before);
+			},
+		);
+
+		it("returns a copy, so editing it leaves the input alone", () => {
+			const full = exportFullBackup() as unknown as Record<string, unknown>;
+			const older = backupAtVersion(full, 2);
+			older.formatVersion = 99;
+			delete older.budget;
+
+			expect(full.formatVersion).toBe(BACKUP_FORMAT_VERSION);
+			expect(full.budget).toBeDefined();
+		});
+
+		it("throws for a version with no frozen contract", () => {
+			const full = exportFullBackup() as unknown as Record<string, unknown>;
+			expect(() => backupAtVersion(full, BACKUP_FORMAT_VERSION + 1)).toThrow(
+				`No frozen contract for backup formatVersion ${BACKUP_FORMAT_VERSION + 1}`,
+			);
+			expect(() => backupAtVersion(full, 1)).toThrow(
+				"No frozen contract for backup formatVersion 1",
+			);
+		});
 	});
 
 	it("covers every section the exporter writes", () => {

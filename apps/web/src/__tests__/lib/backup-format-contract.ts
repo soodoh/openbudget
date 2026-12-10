@@ -572,6 +572,44 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	5: FORMAT_5,
 };
 
+/**
+ * The top-level keys of a Budget Backup that describe the file rather than the
+ * budget. Every other key is a section.
+ */
+export const ENVELOPE_KEYS = [
+	"formatVersion",
+	"exportedAt",
+	"appVersion",
+] as const;
+export type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
+
+/**
+ * `backup`, a parsed current Budget Backup, as a `formatVersion` `version` file:
+ * the envelope plus only the sections `BACKUP_FORMAT_CONTRACTS[version]`
+ * promised, with `formatVersion` set to `version`. Doesn't change `backup`.
+ *
+ * Build every older-version restore fixture with this, then make at most one
+ * deliberate change for a damaged file, so a new version never means editing
+ * the fixtures. Throws for a version with no frozen contract.
+ */
+export function backupAtVersion(
+	backup: Record<string, unknown>,
+	version: number,
+): Record<string, unknown> {
+	const contract = BACKUP_FORMAT_CONTRACTS[version];
+	if (!contract)
+		throw new Error(
+			`No frozen contract for backup formatVersion ${version}, so a fixture can't be built at it. Known versions: ${Object.keys(BACKUP_FORMAT_CONTRACTS).join(", ")}.`,
+		);
+	const kept = new Set<string>([...ENVELOPE_KEYS, ...Object.keys(contract)]);
+	return {
+		...Object.fromEntries(
+			Object.entries(backup).filter(([key]) => kept.has(key)),
+		),
+		formatVersion: version,
+	};
+}
+
 /** `value` as JSON with every object's keys sorted, so key order never shows. */
 function canonicalJson(value: unknown): string {
 	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;

@@ -19,6 +19,7 @@ import { ScheduledTransactionService } from "@/lib/services/scheduled-transactio
 import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
+import { backupAtVersion } from "./backup-format-contract";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -1048,29 +1049,14 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			);
 		});
 
-		it.each([
-			[
-				2,
-				[
-					"forecastPlanEntries",
-					"forecastRolloverMoves",
-					"forecastRolloverResets",
-				],
-			],
-			[3, []],
-		])(
+		it.each([2, 3])(
 			"still restores a formatVersion %i backup, which has Targets but no Snoozes",
-			(version, planning) => {
+			(version) => {
 				const source = seedPlanningExtras(db, ownerId);
-				const backup = JSON.parse(backupOf(source.budget.id));
-				backup.formatVersion = version;
-				for (const section of [
-					"targetSnoozes",
-					"scheduledTransactionOccurrences",
-					"accountBalanceSnapshots",
-					...planning,
-				])
-					delete backup[section];
+				const backup = backupAtVersion(
+					JSON.parse(backupOf(source.budget.id)),
+					version,
+				);
 
 				const restored = service.commit(restorerId, {
 					source: SOURCE,
@@ -1090,15 +1076,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			"blocks a formatVersion %i backup that has a Target Snoozes section",
 			(version) => {
 				const source = seedPlanningExtras(db, ownerId);
-				const backup = JSON.parse(backupOf(source.budget.id));
-				backup.formatVersion = version;
-				if (version === 2)
-					for (const section of [
-						"forecastPlanEntries",
-						"forecastRolloverMoves",
-						"forecastRolloverResets",
-					])
-						delete backup[section];
+				const full = JSON.parse(backupOf(source.budget.id));
+				const backup = backupAtVersion(full, version);
+				backup.targetSnoozes = full.targetSnoozes;
 
 				const preview = service.preview({
 					source: SOURCE,
@@ -2276,34 +2256,13 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 	});
 
 	describe("a backup older than the posting history", () => {
-		const OLDER_SECTIONS: Record<number, string[]> = {
-			2: [
-				"forecastPlanEntries",
-				"forecastRolloverMoves",
-				"forecastRolloverResets",
-				"targetSnoozes",
-			],
-			3: ["targetSnoozes"],
-			4: [],
-		};
-
-		function olderBackup(budgetId: string, version: number) {
-			const backup = JSON.parse(backupOf(budgetId));
-			backup.formatVersion = version;
-			for (const section of [
-				...OLDER_SECTIONS[version],
-				"scheduledTransactionOccurrences",
-				"accountBalanceSnapshots",
-			])
-				delete backup[section];
-			return backup;
-		}
-
 		it.each([2, 3, 4])(
 			"still restores a formatVersion %i backup, with its schedules but no posting history",
 			(version) => {
 				const { budget } = seedPostedMarchRent();
-				const contents = JSON.stringify(olderBackup(budget.id, version));
+				const contents = JSON.stringify(
+					backupAtVersion(JSON.parse(backupOf(budget.id)), version),
+				);
 
 				const preview = service.preview({ source: SOURCE, contents });
 				expect(preview.canCommit).toBe(true);
@@ -2327,7 +2286,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 		it("doesn't warn about a missing posting history when there are no schedules", () => {
 			const source = seedWorkedExample(db, ownerId);
-			const backup = olderBackup(source.budget.id, 4);
+			const backup = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 4);
 			backup.scheduledTransactions = [];
 
 			const preview = service.preview({
@@ -2346,7 +2305,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			(section) => {
 				const { budget } = seedPostedMarchRent();
 				const full = JSON.parse(backupOf(budget.id));
-				const backup = olderBackup(budget.id, 4);
+				const backup = backupAtVersion(full, 4);
 				backup[section] = full[section];
 
 				const preview = service.preview({
