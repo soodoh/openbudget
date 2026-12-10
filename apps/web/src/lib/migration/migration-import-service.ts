@@ -48,16 +48,24 @@ export function stageMigrationImport(
 			source,
 			data: null,
 			warnings: [],
+			sourceFormat: null,
 			errors: [`${label} imports are coming soon.`],
 		};
 	}
 	const parsed = adapter.parse(contents);
 	if (!parsed.ok)
-		return { source, data: null, warnings: [], errors: parsed.errors };
+		return {
+			source,
+			data: null,
+			warnings: [],
+			sourceFormat: null,
+			errors: parsed.errors,
+		};
 	return {
 		source,
 		data: parsed.data,
 		warnings: parsed.warnings,
+		sourceFormat: parsed.sourceFormat,
 		errors: validateNormalizedImport(parsed.data),
 	};
 }

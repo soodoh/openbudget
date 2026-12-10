@@ -9,7 +9,13 @@ import type { NormalizedBudgetImport } from "./normalized-import";
  * can't be imported at all. Errors block the commit and show in the preview.
  */
 export type MigrationParseResult =
-	| { ok: true; data: NormalizedBudgetImport; warnings: MigrationWarning[] }
+	| {
+			ok: true;
+			data: NormalizedBudgetImport;
+			warnings: MigrationWarning[];
+			/** How the file was read when it isn't in the source's current format, else null. */
+			sourceFormat: string | null;
+	  }
 	| { ok: false; errors: string[] };
 
 /**

@@ -103,6 +103,11 @@ export interface MigrationPreview {
 	canCommit: boolean;
 	errors: string[];
 	warnings: MigrationWarning[];
+	/**
+	 * How the source read the file when that isn't the current format, such as
+	 * "Legacy backup (v0.2.0)". Null for a file in the current format.
+	 */
+	sourceFormat: string | null;
 	budget: {
 		name: string;
 		currency: string;

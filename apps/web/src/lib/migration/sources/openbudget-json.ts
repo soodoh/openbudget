@@ -11,18 +11,22 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	isTargetType,
 	isValidDay,
 	isValidMonth,
 	LEGACY_DATED_TARGET_TYPES,
+	LEGACY_TARGET_TYPE_DEFINITIONS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	SCHEDULED_OCCURRENCE_STATUSES,
+	TAG_COLOR_LABELS,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
+	type TagColor,
 	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
@@ -707,6 +711,212 @@ function upgradeFromVersion4(
 }
 
 /**
+ * Sections an unversioned export (before `formatVersion`, OpenBudget 0.2 to
+ * 0.6) can have. v0.2.0 wrote the first group; v0.3.0 added the second when
+ * Tags and split Tags arrived.
+ */
+const LEGACY_V02_SECTIONS = [
+	"budget",
+	"accounts",
+	"groups",
+	"categories",
+	"targets",
+	"payees",
+	"transactions",
+	"splits",
+	"scheduledTransactions",
+	"monthlyBudgets",
+] as const;
+const LEGACY_V03_SECTIONS = [
+	...LEGACY_V02_SECTIONS,
+	"tags",
+	"transactionTags",
+	"transactionSplitTags",
+	"scheduledTransactionTags",
+	"scheduledTransactionSplits",
+	"scheduledTransactionSplitTags",
+] as const;
+
+const LEGACY_V02_LABEL = "Legacy backup (v0.2.0)";
+const LEGACY_LABEL = "Legacy backup";
+const NOT_A_BACKUP_MESSAGE = "This file isn't an OpenBudget backup.";
+
+/** The six flag colors v0.2.0 transactions carried, in migration 0009's order. */
+const LEGACY_FLAG_COLORS = [
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"blue",
+	"purple",
+] as const satisfies readonly TagColor[];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Maps the rows of a section, or returns it as it is when it isn't a list of
+ * objects, so the schema reports the damage instead of the upgrade hiding it.
+ */
+function mapRows(
+	rows: unknown,
+	map: (row: Record<string, unknown>) => Record<string, unknown>,
+): unknown {
+	if (!Array.isArray(rows) || !rows.every(isRecord)) return rows;
+	return rows.map(map);
+}
+
+function rowList(rows: unknown): Record<string, unknown>[] {
+	return Array.isArray(rows) ? rows.filter(isRecord) : [];
+}
+
+/**
+ * Migration 0015: a v0.2.0 Target has a `type` and gets the cadence, rollover
+ * behavior and legacy type the unified Target stores.
+ */
+function upgradeLegacyTarget(row: Record<string, unknown>) {
+	const { type, ...rest } = row;
+	if (typeof type !== "string" || "cadence" in row) return row;
+	// A type this build never had stays as the rollover behavior, so the schema
+	// reports the damaged value.
+	if (!isTargetType(type)) return { ...rest, rolloverBehavior: type };
+	return { ...rest, ...LEGACY_TARGET_TYPE_DEFINITIONS[type] };
+}
+
+/** The flag color migration 0009 turns into a Tag, or null for any other. */
+function legacyFlagColor(flagColor: unknown) {
+	if (typeof flagColor !== "string") return null;
+	const color = flagColor.trim().toLowerCase();
+	return LEGACY_FLAG_COLORS.find((known) => known === color) ?? null;
+}
+
+/**
+ * Reads a v0.2.0 export (no `formatVersion`, no `budget.mode`) as version 2,
+ * applying what migrations 0002, 0006 to 0010 and 0015 did to a database:
+ * - the Budget is Zero-Based Mode with the default timezone;
+ * - a `tracking` account becomes `other_liability` when its transactions add up
+ *   below zero, else `other_asset`, and is off budget;
+ * - a Category Group named "Credit Card Payments", or holding a Category linked
+ *   to an account, is a Credit Card Payment group;
+ * - `flagColor` becomes a Tag per color, attached to the flagged transaction;
+ * - an unapproved normal transaction `needs_review`, any other is `reviewed`;
+ * - a Target gets the unified cadence and rollover behavior;
+ * - a Scheduled Transaction's `anchorDay` is its next date's day.
+ */
+function upgradeFromVersion1(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	const balances = new Map<unknown, number>();
+	for (const { accountId, amount } of rowList(record.transactions))
+		if (typeof amount === "number")
+			balances.set(accountId, (balances.get(accountId) ?? 0) + amount);
+	const paymentGroups = new Set<unknown>(
+		rowList(record.categories)
+			.filter((c) => c.linkedAccountId != null)
+			.map((c) => c.groupId),
+	);
+
+	const flagged: { transactionId: unknown; color: string }[] = [];
+	const transactions = mapRows(record.transactions, (row) => {
+		const { flagColor, approved, ...rest } = row;
+		const color = legacyFlagColor(flagColor);
+		if (color) flagged.push({ transactionId: row.id, color });
+		return {
+			...rest,
+			reviewStatus:
+				approved === false && (row.entryKind ?? "normal") === "normal"
+					? "needs_review"
+					: "reviewed",
+		};
+	});
+	const colors = LEGACY_FLAG_COLORS.filter((color) =>
+		flagged.some((f) => f.color === color),
+	);
+	const tagId = (color: string) => `legacy-flag-${color}`;
+
+	return {
+		...record,
+		budget: isRecord(record.budget)
+			? { timezone: "UTC", ...record.budget, mode: "zero_based" }
+			: record.budget,
+		accounts: mapRows(record.accounts, (row) => {
+			if (row.type !== "tracking") return row;
+			return {
+				...row,
+				type:
+					(balances.get(row.id) ?? 0) < 0 ? "other_liability" : "other_asset",
+				onBudget: false,
+			};
+		}),
+		groups: mapRows(record.groups, (row) =>
+			typeof row.name === "string" &&
+			(row.name.toLowerCase() === "credit card payments" ||
+				paymentGroups.has(row.id))
+				? { ...row, kind: "cc_payment" }
+				: row,
+		),
+		targets: mapRows(record.targets, upgradeLegacyTarget),
+		scheduledTransactions: mapRows(record.scheduledTransactions, (row) =>
+			typeof row.nextDate === "string" && !("anchorDay" in row)
+				? { ...row, anchorDay: Number(row.nextDate.slice(8, 10)) }
+				: row,
+		),
+		transactions,
+		tags: colors.map((color, sortOrder) => ({
+			id: tagId(color),
+			name: TAG_COLOR_LABELS[color],
+			color,
+			isArchived: false,
+			sortOrder,
+		})),
+		transactionTags: flagged.map(({ transactionId, color }) => ({
+			transactionId,
+			tagId: tagId(color),
+		})),
+		transactionSplitTags: [],
+		scheduledTransactionTags: [],
+		scheduledTransactionSplits: [],
+		scheduledTransactionSplitTags: [],
+		formatVersion: 2,
+	};
+}
+
+type LegacyRead =
+	| { ok: true; record: Record<string, unknown>; sourceFormat: string }
+	| { ok: false; errors: string[] };
+
+/**
+ * Reads a file with no `formatVersion`. The shape decides how: a file without
+ * `budget.mode` is v0.2.0, treated as `formatVersion` 1 and restored as a
+ * Zero-Based Budget; one with it (v0.3.0 up to the versioned exporter) keeps
+ * its own Budget Mode and already has Tags and `reviewStatus`, so it only gets
+ * the missing envelope, as a version 2 file.
+ */
+function readLegacyBackup(record: Record<string, unknown>): LegacyRead {
+	const { budget } = record;
+	if (!isRecord(budget) || !Array.isArray(record.accounts))
+		return { ok: false, errors: [NOT_A_BACKUP_MESSAGE] };
+	const v02 = budget.mode === undefined;
+	const sections: readonly string[] = v02
+		? LEGACY_V02_SECTIONS
+		: LEGACY_V03_SECTIONS;
+	if (Object.keys(record).some((key) => !sections.includes(key)))
+		return { ok: false, errors: [NOT_A_BACKUP_MESSAGE] };
+	return v02
+		? {
+				ok: true,
+				record: upgradeFromVersion1(record),
+				sourceFormat: LEGACY_V02_LABEL,
+			}
+		: {
+				ok: true,
+				record: { ...record, formatVersion: 2 },
+				sourceFormat: LEGACY_LABEL,
+			};
+}
+
+/**
  * The app can leave a card payoff Target behind when its Category stops paying
  * a credit card (the account is deleted, or changes type with no
  * transactions). Its planning ignores such a Target, so restore drops it,
@@ -816,17 +1026,15 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	} catch {
 		return { ok: false, errors: ["This file isn't valid JSON."] };
 	}
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-		return { ok: false, errors: ["This file isn't an OpenBudget backup."] };
-	const record = raw as Record<string, unknown>;
+	if (!isRecord(raw)) return { ok: false, errors: [NOT_A_BACKUP_MESSAGE] };
+	let record = raw;
+	let sourceFormat: string | null = null;
+	if (record.formatVersion === undefined) {
+		const legacy = readLegacyBackup(record);
+		if (!legacy.ok) return legacy;
+		({ record, sourceFormat } = legacy);
+	}
 	const { formatVersion } = record;
-	if (formatVersion === undefined)
-		return {
-			ok: false,
-			errors: [
-				"This backup has no formatVersion. Restoring backups from OpenBudget 0.3 and earlier isn't supported yet.",
-			],
-		};
 	if (typeof formatVersion !== "number" || !Number.isInteger(formatVersion))
 		return { ok: false, errors: ["This backup's formatVersion is invalid."] };
 	if (formatVersion > BACKUP_FORMAT_VERSION)
@@ -889,13 +1097,16 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 			...payoffWarnings,
 			...missingPostingHistoryWarnings(backup, formatVersion),
 		],
+		sourceFormat,
 	};
 }
 
 /**
- * Restores an OpenBudget **Budget Backup** (`formatVersion` 2 to 5, written by
- * `ExportService.exportBackup`). The restored Budget keeps the backup's own
- * **Budget Mode** (ADR-0001): switching goes through Fresh Start.
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 5, written by
+ * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
+ * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
+ * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes
+ * through Fresh Start.
  */
 export const openBudgetJsonAdapter: MigrationSourceAdapter = {
 	id: "openbudget_json",
