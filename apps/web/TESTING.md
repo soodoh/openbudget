@@ -55,7 +55,8 @@ Run Vitest through these scripts. Starting it another way (`bunx vitest`,
 - **Production smoke check:** `bun run test:smoke` builds the application and
   checks SSR, APIs, and health probes against a disposable database and
   generated secret files, starting it through `scripts/start.ts`. It is
-  separate from Vitest.
+  separate from Vitest. The build logs at `warn` level, and `bun run check:agent`
+  runs this check last.
   Use this seam for behavior that depends on real sessions, persisted user
   settings after reload, or authenticated SSR. Sign in and assert through HTTP;
   use two independent sessions for member-isolation cases. Route tests that

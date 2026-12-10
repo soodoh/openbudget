@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import { BACKUP_FORMAT_VERSION } from "../src/lib/contracts/export";
 import type { SavedFocusedView } from "../src/lib/contracts/focused-views";
 import type {
 	AccountSummary,
@@ -534,7 +535,7 @@ async function checkStandardBudget(
 		`attachment; filename="budget-${budget.id}.json"`,
 	);
 	const original = (await jsonExport.json()) as BudgetBackup;
-	assert.equal(original.formatVersion, 2);
+	assert.equal(original.formatVersion, BACKUP_FORMAT_VERSION);
 	assert.match(original.appVersion, /^\d+\.\d+\.\d+/);
 	assert.ok(!Number.isNaN(Date.parse(original.exportedAt)));
 	assert.equal(original.budget.id, budget.id);

@@ -12,7 +12,7 @@
 		"db:check": "drizzle-kit check && bun run scripts/check-db-drift.ts",
 		"test": "bun --bun vitest",
 		"test:run": "bun --bun vitest run",
-		"test:smoke": "bun run build && bun run scripts/smoke-production.ts",
+		"test:smoke": "bun --bun vite build --logLevel warn && bun run scripts/smoke-production.ts",
 		"typecheck": "bun run build && tsc --noEmit",
 		"test:e2e": "playwright test",
 		"test:e2e:ui": "playwright test --ui"
