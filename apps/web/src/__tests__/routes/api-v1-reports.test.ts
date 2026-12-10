@@ -395,6 +395,31 @@ describe("/api/v1 reports", () => {
 		}
 	});
 
+	it("accepts a 60-month range and refuses 61 months, naming end_month", async () => {
+		const call = await loadApi();
+		const budgetId = seedBudget();
+		const token = createToken();
+		for (const report of ["spending", "income-expense", "net-worth"]) {
+			const base = `/budgets/${budgetId}/reports/${report}`;
+			expect(
+				(await call(token, `${base}?start_month=2020-01&end_month=2024-12`))
+					.status,
+			).toBe(200);
+			const response = await call(
+				token,
+				`${base}?start_month=2020-01&end_month=2025-01`,
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toEqual({
+				error: {
+					code: "invalid_request",
+					message:
+						"query.end_month: range must cover at most 60 months, counting start_month and end_month",
+				},
+			});
+		}
+	});
+
 	it("names the public end_month field when the range is reversed", async () => {
 		const call = await loadApi();
 		const budgetId = seedBudget();
