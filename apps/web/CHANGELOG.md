@@ -1,5 +1,15 @@
 # web
 
+## 0.19.0
+
+### Minor Changes
+
+- cde8131: Add a Calendar / List switch to the Recurring page. The Recurring calendar is a monthly day grid with a status chip (same icons and colours as the List) on each due date, honouring the type filter pills and the summary strip, and masking amounts under Hide Amounts. On narrow screens it collapses to a month strip with a day agenda for the selected day.
+
+### Patch Changes
+
+- 9fbd771: Show "Ready to Assign" instead of "Uncategorized" for a scheduled split line with no Category in Zero-Based Mode, matching the Register split editor. Transfer lines and Forecast Mode keep "Uncategorized".
+
 ## 0.18.3
 
 ### Patch Changes
