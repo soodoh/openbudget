@@ -12,6 +12,7 @@ import {
 	scheduledTransactionSplit,
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
+	syncedTransactionTombstone,
 	tag,
 	target,
 	transaction,
@@ -63,22 +64,25 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
 
 /**
  * Columns that tie a row to the source instance's users or Bank Connections.
- * A backup is portable, so they are removed from every exported row.
+ * A backup is portable, so they are removed from the rows that carry them.
+ * Bank Sync history (external ids, match and pair snapshots) is kept: the app
+ * still reads it after a restore. Add a column here to drop it; the types and
+ * the removal both follow this list.
  */
-type UserLinkColumn = "createdBy" | "reviewerId";
-type BankLinkColumn =
-	| "bankConnectionId"
-	| "externalTransactionId"
-	| "matchState"
-	| "matchedFromPendingId"
-	| "matchedPreviousSnapshot"
-	| "transferPairSnapshot";
+export const DROPPED_BUDGET_COLUMNS = ["createdBy"] as const;
+export const DROPPED_TRANSACTION_COLUMNS = [
+	"reviewerId",
+	"bankConnectionId",
+] as const;
 
 type BackupBudget = WithoutSyncState<
-	Omit<typeof budget.$inferSelect, UserLinkColumn>
+	Omit<typeof budget.$inferSelect, (typeof DROPPED_BUDGET_COLUMNS)[number]>
 >;
 type BackupTransaction = WithoutSyncState<
-	Omit<typeof transaction.$inferSelect, UserLinkColumn | BankLinkColumn>
+	Omit<
+		typeof transaction.$inferSelect,
+		(typeof DROPPED_TRANSACTION_COLUMNS)[number]
+	>
 >;
 
 /** The versioned, portable, metadata-only JSON backup. */
@@ -108,27 +112,30 @@ export interface BudgetBackup {
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
 	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
+	syncedTransactionTombstones: Array<
+		typeof syncedTransactionTombstone.$inferSelect
+	>;
+}
+
+function withoutColumns<T extends object, K extends keyof T>(
+	row: T,
+	columns: readonly K[],
+): Omit<T, K> {
+	const copy = { ...row };
+	for (const column of columns) {
+		delete copy[column];
+	}
+	return copy;
 }
 
 function scrubBudget(row: typeof budget.$inferSelect): BackupBudget {
-	const { createdBy: _createdBy, ...rest } = row;
-	return withoutSyncState(rest);
+	return withoutSyncState(withoutColumns(row, DROPPED_BUDGET_COLUMNS));
 }
 
 function scrubTransaction(
 	row: typeof transaction.$inferSelect,
 ): BackupTransaction {
-	const {
-		reviewerId: _reviewerId,
-		bankConnectionId: _bankConnectionId,
-		externalTransactionId: _externalTransactionId,
-		matchState: _matchState,
-		matchedFromPendingId: _matchedFromPendingId,
-		matchedPreviousSnapshot: _matchedPreviousSnapshot,
-		transferPairSnapshot: _transferPairSnapshot,
-		...rest
-	} = row;
-	return withoutSyncState(rest);
+	return withoutSyncState(withoutColumns(row, DROPPED_TRANSACTION_COLUMNS));
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -647,6 +654,21 @@ export class ExportService {
 			);
 		}
 
+		const syncedTransactionTombstones: Array<
+			typeof syncedTransactionTombstone.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				syncedTransactionTombstones,
+				this.db
+					.select()
+					.from(syncedTransactionTombstone)
+					.where(inArray(syncedTransactionTombstone.accountId, chunk))
+					.orderBy(asc(syncedTransactionTombstone.id))
+					.all(),
+			);
+		}
+
 		return {
 			formatVersion: BACKUP_FORMAT_VERSION,
 			exportedAt: new Date().toISOString(),
@@ -667,6 +689,7 @@ export class ExportService {
 			scheduledTransactionSplits,
 			scheduledTransactionSplitTags,
 			monthlyBudgets: monthlyBudgets.map(withoutSyncState),
+			syncedTransactionTombstones,
 		};
 	}
 }

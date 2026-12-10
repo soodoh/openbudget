@@ -11,5 +11,5 @@ Transaction **Attachments** (images and PDFs) are stored outside the SQLite data
 ## Consequences
 
 - Zero-config self-hosted deployments work immediately with no extra services, storing attachments alongside `sqlite.db` on the mounted data volume while keeping the database lean.
-- Backups must include the attachments directory (or configured S3 bucket) alongside `sqlite.db`; JSON budget snapshots remain lightweight and metadata-only unless an explicit archive export is requested.
+- Instance backups of the data volume must include the attachments directory (or configured S3 bucket) alongside `sqlite.db`; **Budget Backups** (JSON) remain lightweight and metadata-only unless an explicit archive export is requested.
 - Deletion of an **Attachment**, transaction, or **Budget** must cascade cleanup to the backing storage driver, paired with an idempotent orphan-sweep task to handle crashed writes or interrupted deletes.

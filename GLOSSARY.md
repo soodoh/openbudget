@@ -261,8 +261,12 @@ _Avoid_: Assignee, approver
 ### Ecosystem & Migration
 
 **Migration Import**:
-A guided, atomic import from an external budgeting platform (YNAB or Monarch Money) or an OpenBudget backup snapshot that creates a new **Budget** rather than merging into an existing one.
+A guided, atomic import from an external budgeting platform (YNAB or Monarch Money) or a **Budget Backup** that creates a new **Budget** rather than merging into an existing one.
 _Avoid_: Bulk import, onboarding sync, restore merge
+
+**Budget Backup**:
+A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume.
+_Avoid_: Snapshot, JSON snapshot, full budget snapshot
 
 **Personal Access Token**:
 A user-owned bearer credential scoped to one or more **Budgets** and a `read` or `read-write` capability, bounded by the user's live **Budget Role** and excluded from workspace administration.
