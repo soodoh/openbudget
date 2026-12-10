@@ -475,6 +475,17 @@ export const RECURRING_OCCURRENCE_STATUSES = [
 ] as const;
 export type RecurringOccurrenceStatus =
 	(typeof RECURRING_OCCURRENCE_STATUSES)[number];
+/** What a Scheduled Transaction occurrence is, for the Recurring type pills. */
+export type RecurringType = "expense" | "income" | "transfer";
+
+export const RECURRING_TYPE_FILTERS = [
+	{ id: "all", label: "All" },
+	{ id: "expense", label: "Bills / Expenses" },
+	{ id: "income", label: "Income" },
+	{ id: "transfer", label: "Transfers" },
+] as const;
+export type RecurringTypeFilter = (typeof RECURRING_TYPE_FILTERS)[number]["id"];
+
 export const RECURRING_OCCURRENCE_STATUS_LABELS: Record<
 	RecurringOccurrenceStatus,
 	string

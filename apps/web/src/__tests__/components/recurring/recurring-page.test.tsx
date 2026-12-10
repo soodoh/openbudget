@@ -258,3 +258,139 @@ it.each([
 		]);
 	},
 );
+
+function workedExampleMonth(month: Month): RecurringMonthDto {
+	return {
+		month,
+		today: `${month}-15`,
+		occurrences: [
+			occurrence({
+				scheduleId: "bill",
+				dueDate: `${month}-03`,
+				payeeName: "Phone",
+				expectedAmount: -5_500,
+				status: "paid_as_expected",
+			}),
+			occurrence({
+				scheduleId: "paycheck",
+				dueDate: `${month}-20`,
+				payeeName: "Employer",
+				expectedAmount: 200_000,
+				status: "upcoming",
+			}),
+			occurrence({
+				scheduleId: "savings",
+				dueDate: `${month}-08`,
+				payeeName: null,
+				transferAccountName: "Savings",
+				expectedAmount: -50_000,
+				status: "missed",
+			}),
+		].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+	};
+}
+
+function summary() {
+	const read = (name: string) => page.getByTestId(`recurring-summary-${name}`);
+	return {
+		upcoming: read("upcoming"),
+		paid: read("paid"),
+		missed: read("missed"),
+		net: read("net"),
+	};
+}
+
+function pill(name: string) {
+	return page.getByRole("button", { name, exact: true });
+}
+
+it("filters the List by type with pills and totals only the filtered occurrences", async () => {
+	await renderPage(async (month) => Response.json(workedExampleMonth(month)));
+	const month = getCurrentMonth();
+	const items = page
+		.getByRole("list", { name: "Scheduled occurrences" })
+		.getByRole("listitem");
+	const totals = summary();
+
+	await expect.element(pill("All")).toHaveAttribute("aria-pressed", "true");
+	await expect.poll(() => items.elements().length).toBe(3);
+	await expect.element(totals.upcoming).toHaveTextContent("1");
+	await expect.element(totals.paid).toHaveTextContent("1");
+	await expect.element(totals.missed).toHaveTextContent("1");
+	await expect.element(totals.net).toHaveTextContent("+$1,445.00");
+
+	await pill("Income").click();
+	await expect.element(pill("Income")).toHaveAttribute("aria-pressed", "true");
+	await expect.element(pill("All")).toHaveAttribute("aria-pressed", "false");
+	await expect.poll(() => items.elements().length).toBe(1);
+	await expect.element(row("paycheck", `${month}-20`)).toBeVisible();
+	await expect.element(totals.upcoming).toHaveTextContent("1");
+	await expect.element(totals.paid).toHaveTextContent("0");
+	await expect.element(totals.missed).toHaveTextContent("0");
+	await expect.element(totals.net).toHaveTextContent("+$2,000.00");
+
+	await pill("Bills / Expenses").click();
+	await expect.poll(() => items.elements().length).toBe(1);
+	await expect.element(row("bill", `${month}-03`)).toBeVisible();
+	await expect.element(totals.paid).toHaveTextContent("1");
+	await expect.element(totals.upcoming).toHaveTextContent("0");
+	await expect.element(totals.net).toHaveTextContent("-$55.00");
+
+	await pill("Transfers").click();
+	await expect.poll(() => items.elements().length).toBe(1);
+	await expect.element(row("savings", `${month}-08`)).toBeVisible();
+	await expect.element(totals.missed).toHaveTextContent("1");
+	await expect.element(totals.net).toHaveTextContent("-$500.00");
+});
+
+it("counts both Paid states as Paid and Due / Awaiting confirmation as Upcoming", async () => {
+	await renderPage();
+
+	const totals = summary();
+	await expect.element(totals.paid).toHaveTextContent("2");
+	await expect.element(totals.upcoming).toHaveTextContent("2");
+	await expect.element(totals.missed).toHaveTextContent("1");
+	await expect.element(totals.net).toHaveTextContent("-$1,797.99");
+
+	await pill("Bills / Expenses").click();
+	await expect.element(totals.upcoming).toHaveTextContent("1");
+	await expect.element(totals.net).toHaveTextContent("-$1,597.99");
+});
+
+it("shows an empty state, with zero totals, when no occurrence matches the pill", async () => {
+	await renderPage(async (month) =>
+		Response.json({
+			...workedExampleMonth(month),
+			occurrences: workedExampleMonth(month).occurrences.filter(
+				(o) => o.scheduleId === "bill",
+			),
+		}),
+	);
+	await expect.element(summary().paid).toHaveTextContent("1");
+
+	await pill("Income").click();
+
+	await expect
+		.element(
+			page.getByText(
+				"No Scheduled Transactions of this type are due this month.",
+			),
+		)
+		.toBeVisible();
+	await expect.element(summary().paid).toHaveTextContent("0");
+	await expect.element(summary().net).toHaveTextContent("$0.00");
+});
+
+it("masks the net total but not the counts under Hide Amounts", async () => {
+	await renderPage(async (month) => Response.json(workedExampleMonth(month)));
+	const totals = summary();
+	await expect.element(totals.net).toHaveTextContent("+$1,445.00");
+
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	await expect.element(totals.net).toHaveTextContent("••••••");
+	await expect.element(totals.net).not.toMatchTextContent(/\d|\$|\+/);
+	await expect.element(totals.upcoming).toHaveTextContent("1");
+	await expect.element(totals.paid).toHaveTextContent("1");
+	await expect.element(totals.missed).toHaveTextContent("1");
+});
