@@ -44,7 +44,10 @@ import {
 	ruleActionsSchema,
 	ruleConditionSchema,
 } from "@/lib/contracts/transaction-rules";
-import { listRuleReferences } from "@/lib/transaction-rule-references";
+import {
+	isRowReference,
+	listRuleReferences,
+} from "@/lib/transaction-rule-references";
 import type {
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
@@ -60,6 +63,17 @@ const FORECAST_PLANNING_SECTIONS = [
 	"forecastPlanEntries",
 	"forecastRolloverMoves",
 	"forecastRolloverResets",
+] as const;
+
+/**
+ * Sections formatVersion 6 added: Transaction Rules, saved Focused Views and
+ * import mappings.
+ */
+const RULES_AND_VIEWS_SECTIONS = [
+	"transactionRules",
+	"focusedViews",
+	"focusedViewCategories",
+	"importMappings",
 ] as const;
 
 /**
@@ -91,10 +105,7 @@ const RESTORED_SECTIONS = [
 	"scheduledTransactionTags",
 	"scheduledTransactionSplits",
 	"scheduledTransactionSplitTags",
-	"transactionRules",
-	"focusedViews",
-	"focusedViewCategories",
-	"importMappings",
+	...RULES_AND_VIEWS_SECTIONS,
 ] as const;
 
 /** Sections formatVersion 4 added: Target Snoozes. */
@@ -111,17 +122,6 @@ const SCHEDULE_HISTORY_SECTIONS = [
 
 /** The first formatVersion that carries `SCHEDULE_HISTORY_SECTIONS`. */
 const SCHEDULE_HISTORY_FORMAT_VERSION = 5;
-
-/**
- * Sections formatVersion 6 added: Transaction Rules, saved Focused Views and
- * import mappings.
- */
-const RULES_AND_VIEWS_SECTIONS = [
-	"transactionRules",
-	"focusedViews",
-	"focusedViewCategories",
-	"importMappings",
-] as const;
 
 /** The first formatVersion that carries `RULES_AND_VIEWS_SECTIONS`. */
 const RULES_AND_VIEWS_FORMAT_VERSION = 6;
@@ -1024,7 +1024,8 @@ function upgradeFromVersion5(
 
 /**
  * Deleting a Payee, Category, Tag or account leaves the Transaction Rules that
- * named it pointing at nothing, and a backup has no row to map that id to.
+ * named it pointing at nothing, as does a Fresh Start that couldn't carry one
+ * over, and a backup has no row to map that id to.
  * Restore drops such a rule with a warning, so it neither carries a source id
  * nor quietly does something else.
  */
@@ -1039,12 +1040,9 @@ function dropRulesWithMissingReferences(backup: Backup): {
 		account: new Set(backup.accounts.map(({ id }) => id)),
 	};
 	const dropped = backup.transactionRules.filter((rule) =>
-		listRuleReferences(rule).some(
-			({ kind, id }) =>
-				kind !== "reviewer" &&
-				kind !== "memberAttribution" &&
-				!known[kind].has(id),
-		),
+		listRuleReferences(rule)
+			.filter(isRowReference)
+			.some(({ kind, id }) => !known[kind].has(id)),
 	);
 	if (dropped.length === 0) return { backup, warnings: [] };
 	const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
@@ -1061,7 +1059,7 @@ function dropRulesWithMissingReferences(backup: Backup): {
 		warnings: [
 			{
 				code: "transaction_rules_dropped",
-				message: `${one ? "A Transaction Rule wasn't" : `${dropped.length} Transaction Rules weren't`} restored: ${names} ${one ? "names" : "name"} a Payee, Category, Tag or account that was deleted before the backup. Create ${one ? "it" : "them"} again in the new Budget.`,
+				message: `${one ? "A Transaction Rule wasn't" : `${dropped.length} Transaction Rules weren't`} restored: ${names} ${one ? "names" : "name"} a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create ${one ? "it" : "them"} again in the new Budget.`,
 			},
 		],
 	};

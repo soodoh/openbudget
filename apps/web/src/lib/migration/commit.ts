@@ -458,7 +458,7 @@ export function commitNormalizedImport(
 			// A rule names its Payees, Categories, Tags and Accounts by id inside
 			// JSON, so each is mapped to the new row. A Reviewer is a user of the
 			// source, so it becomes Anyone.
-			const ruleIds = {
+			const restoredIdByKind = {
 				payee: payeeId,
 				category: categoryId,
 				tag: tagId,
@@ -476,7 +476,9 @@ export function commitNormalizedImport(
 					priority,
 					enabled: rule.enabled,
 					stopProcessing: rule.stopProcessing,
-					...mapRuleReferences(rule, ({ kind, id }) => ruleIds[kind](id)),
+					...mapRuleReferences(rule, ({ kind, id }) =>
+						restoredIdByKind[kind](id),
+					),
 					hasWarning: rule.hasWarning,
 					warningMessage: rule.warningMessage,
 				})),

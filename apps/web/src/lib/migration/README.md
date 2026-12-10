@@ -250,9 +250,12 @@ export writes it as Anyone, and the commit maps any that remain to Anyone.
 Validation applies the rules API's own checks (`createTransactionRuleInput`,
 `unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
 columns with the API's schemas, which the contract test freezes like the other
-JSON columns. Deleting a Payee, Category, Tag or account leaves rules naming
-it, and the backup has no row to map that id to, so restore drops such a rule
-and the preview warns (`transaction_rules_dropped`).
+JSON columns. A transfer rule whose target account has since closed still
+restores: the API checks the account is open only when the rule is saved.
+Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
+Fresh Start that couldn't carry one over, and the backup has no row to map
+that id to. Restore drops such a rule rather than keep a source id, and the
+preview warns (`transaction_rules_dropped`).
 
 Saved **Focused Views** come back in their order, with their Categories
 mapped to the restored ones. Import mappings name columns in the user's file,

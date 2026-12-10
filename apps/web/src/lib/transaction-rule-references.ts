@@ -19,6 +19,21 @@ export type RuleReferenceKind =
  */
 export type RuleReferenceSite = "condition" | "action" | "splitLine";
 
+/** The kinds that name a row of the Budget, rather than a user. */
+export type RuleRowReferenceKind = Exclude<
+	RuleReferenceKind,
+	"reviewer" | "memberAttribution"
+>;
+
+/** Whether the reference names a Payee, Category, Tag or Account row. */
+export function isRowReference(
+	reference: RuleReference,
+): reference is RuleReference & { kind: RuleRowReferenceKind } {
+	return (
+		reference.kind !== "reviewer" && reference.kind !== "memberAttribution"
+	);
+}
+
 export interface RuleReference {
 	kind: RuleReferenceKind;
 	id: string;

@@ -297,10 +297,13 @@ export function isImportFileType(value: unknown): value is ImportFileType {
  * `ImportService.createMapping` and Migration Import validation.
  */
 export function importMappingProblem(mapping: {
+	name: unknown;
 	fileType: unknown;
 	columnMap: unknown;
 }): string | null {
-	const { fileType, columnMap } = mapping;
+	const { name, fileType, columnMap } = mapping;
+	if (typeof name !== "string" || name.trim() === "")
+		return "Mapping name is required";
 	if (!isImportFileType(fileType)) return "fileType must be 'csv' or 'ofx'";
 	if (!columnMap || typeof columnMap !== "object" || Array.isArray(columnMap))
 		return "columnMap must be an object";

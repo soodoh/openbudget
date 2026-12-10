@@ -34,7 +34,10 @@ import {
 } from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
-import { listRuleReferences } from "@/lib/transaction-rule-references";
+import {
+	isRowReference,
+	listRuleReferences,
+} from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
@@ -487,8 +490,9 @@ export function validateNormalizedImport(
 			actions.classification,
 		).errors;
 		if (autoSplitError) fail(`${owner}: ${autoSplitError}`);
-		for (const { kind, id } of listRuleReferences(rule)) {
-			if (kind === "reviewer" || kind === "memberAttribution") continue;
+		for (const { kind, id } of listRuleReferences(rule).filter(
+			isRowReference,
+		)) {
 			const [rows, label] = ruleTargets[kind];
 			requireRef(rows, id, owner, label);
 		}
@@ -496,17 +500,21 @@ export function validateNormalizedImport(
 
 	for (const view of data.focusedViews) {
 		const owner = `Focused View "${view.name}"`;
-		if (!saveFocusedViewInput.shape.name.safeParse(view.name).success)
-			fail(`${owner} has an invalid name.`);
+		const parsed = saveFocusedViewInput.safeParse({
+			name: view.name,
+			categoryIds: view.categoryRefs,
+		});
+		if (!parsed.success)
+			fail(
+				`${owner} isn't one OpenBudget accepts (${parsed.error.issues[0]?.message}).`,
+			);
 		for (const ref of view.categoryRefs)
 			requireRef(categories, ref, owner, "Category");
 	}
 
 	for (const mapping of data.importMappings) {
-		const owner = `Import mapping "${mapping.name}"`;
-		if (mapping.name.trim() === "") fail("An import mapping has no name.");
 		const problem = importMappingProblem(mapping);
-		if (problem) fail(`${owner}: ${problem}.`);
+		if (problem) fail(`Import mapping "${mapping.name}": ${problem}.`);
 	}
 
 	if (errors.length <= MAX_REPORTED_ERRORS) return errors;

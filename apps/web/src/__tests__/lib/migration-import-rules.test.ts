@@ -561,8 +561,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		expect(preview.warnings).toEqual([
 			{
 				code: "transaction_rules_dropped",
-				message:
-					'A Transaction Rule wasn\'t restored: "Stale" names a Payee, Category, Tag or account that was deleted before the backup. Create it again in the new Budget.',
+				message: `A Transaction Rule wasn't restored: "Stale" names a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create it again in the new Budget.`,
 			},
 		]);
 		expect(preview.counts?.transactionRules).toBe(1);

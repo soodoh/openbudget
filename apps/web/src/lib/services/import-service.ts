@@ -617,12 +617,9 @@ export class ImportService {
 			throw new ImportServiceError(404, "Budget not found");
 		}
 
-		const name = typeof input.name === "string" ? input.name.trim() : "";
-		if (!name) {
-			throw new ImportServiceError(400, "Mapping name is required");
-		}
 		const problem = importMappingProblem(input);
 		if (problem) throw new ImportServiceError(400, problem);
+		const name = input.name.trim();
 
 		const id = generateId();
 		const now = new Date();
