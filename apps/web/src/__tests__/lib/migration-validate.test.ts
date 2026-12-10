@@ -84,6 +84,40 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("Reference Monthly Income value", () => {
+		// The OpenBudget JSON adapter already rejects non-integers at parse time;
+		// validation is source-independent, so it checks the value itself.
+		it.each([-5000, -1, 2 ** 53, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+			"rejects %s",
+			(referenceMonthlyIncome) => {
+				const data = makeNormalizedImport({
+					budget: { referenceMonthlyIncome },
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"The Budget: Reference Monthly Income must be a nonnegative integer amount",
+				]);
+			},
+		);
+
+		it.each([null, 0, 500_000, Number.MAX_SAFE_INTEGER])("accepts %s", (v) => {
+			const data = makeNormalizedImport({
+				budget: { referenceMonthlyIncome: v },
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("reports it apart from the Budget Mode gate", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: -5000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+				"The Budget: Reference Monthly Income must be a nonnegative integer amount",
+			]);
+		});
+	});
+
 	describe("refs", () => {
 		it("rejects two accounts that share a ref", () => {
 			const data = makeNormalizedImport({

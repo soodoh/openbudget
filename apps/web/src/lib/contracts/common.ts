@@ -743,6 +743,21 @@ export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+/**
+ * Whether `value` can be a Budget's **Reference Monthly Income**: unset
+ * (`null`) or a nonnegative Minor amount. The one rule behind both
+ * `BudgetService.update`'s 400 and Migration Import's blocking preview error;
+ * both report {@link REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE}.
+ */
+export function isValidReferenceMonthlyIncome(
+	value: unknown,
+): value is Minor | null {
+	return value === null || (isValidMinor(value) && value >= 0);
+}
+
+export const REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE =
+	"Reference Monthly Income must be a nonnegative integer amount";
+
 const FALLBACK_TIMEZONES = [
 	"UTC",
 	"America/New_York",

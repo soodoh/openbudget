@@ -37,10 +37,11 @@ import {
 	type BudgetRole,
 	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
-	isValidMinor,
 	isValidMonth,
+	isValidReferenceMonthlyIncome,
 	isValidTimezone,
 	type Month,
+	REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
@@ -300,12 +301,9 @@ export class BudgetService {
 				createError: (message, status) =>
 					new BudgetServiceError(message, status),
 			});
-			if (
-				referenceMonthlyIncome !== null &&
-				(!isValidMinor(referenceMonthlyIncome) || referenceMonthlyIncome < 0)
-			)
+			if (!isValidReferenceMonthlyIncome(referenceMonthlyIncome))
 				throw new BudgetServiceError(
-					"Reference Monthly Income must be a nonnegative integer amount",
+					REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 					400,
 				);
 			changes.referenceMonthlyIncome = referenceMonthlyIncome;
