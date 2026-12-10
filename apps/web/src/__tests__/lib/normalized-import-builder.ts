@@ -2,14 +2,23 @@ import type { BudgetMode } from "@/lib/contracts/common";
 import type {
 	NormalizedAccount,
 	NormalizedAssignment,
+	NormalizedBalanceSnapshot,
 	NormalizedBudget,
 	NormalizedBudgetImport,
 	NormalizedCategory,
 	NormalizedCategoryGroup,
 	NormalizedPayee,
+	NormalizedPlannedEntry,
 	NormalizedRollover,
+	NormalizedRolloverMove,
+	NormalizedRolloverReset,
+	NormalizedScheduledSplit,
+	NormalizedScheduledTransaction,
+	NormalizedScheduleOccurrence,
 	NormalizedSplit,
 	NormalizedTag,
+	NormalizedTarget,
+	NormalizedTargetSnooze,
 	NormalizedTransaction,
 } from "@/lib/migration/normalized-import";
 
@@ -17,10 +26,14 @@ import type {
  * Test-only builders for the Migration Import IR. Every builder returns the
  * full IR type, so adding a required field to the budget, a new top-level
  * section, or a field on a row type that has a `make*` builder here is a type
- * error, and the PR has to give it a default. Sections that default to `[]`
- * and have no row builder (planned entries, rollover moves and resets,
- * targets, snoozes, scheduled transactions, balance snapshots, tombstones)
- * don't get that check on their row types.
+ * error, and the PR has to give it a default. The one section that defaults to
+ * `[]` and has no row builder (synced-transaction tombstones) doesn't get that
+ * check on its row type.
+ *
+ * Row defaults point at the default account (`account-1`) and Category
+ * (`category-1`) of `makeNormalizedImport`. A row that needs more (a Forecast
+ * expense group, a card account, a Credit Card Payment Category) is given
+ * those by the test through `accounts`, `categoryGroups` and `categories`.
  */
 
 /** A Rollover that is switched off, as a Category without Rollover has it. */
@@ -166,6 +179,142 @@ export function makeAssignment(
 		categoryRef: "category-1",
 		month: "2025-01",
 		assigned: 100,
+		...overrides,
+	};
+}
+
+export function makeScheduleOccurrence(
+	overrides: Partial<NormalizedScheduleOccurrence> = {},
+): NormalizedScheduleOccurrence {
+	return {
+		date: "2025-01-01",
+		status: "posted",
+		linkedTransactionRef: null,
+		...overrides,
+	};
+}
+
+export function makeScheduledSplit(
+	overrides: Partial<NormalizedScheduledSplit> = {},
+): NormalizedScheduledSplit {
+	return {
+		ref: "scheduled-split-1",
+		categoryRef: "category-1",
+		payeeRef: null,
+		transferAccountRef: null,
+		amount: -1000,
+		memo: null,
+		tagRefs: [],
+		...overrides,
+	};
+}
+
+/** An active monthly schedule with no splits and no recorded occurrences. */
+export function makeScheduledTransaction(
+	overrides: Partial<NormalizedScheduledTransaction> = {},
+): NormalizedScheduledTransaction {
+	return {
+		ref: "schedule-1",
+		accountRef: "account-1",
+		transferAccountRef: null,
+		frequency: "monthly",
+		intervalDays: null,
+		nextDate: "2025-02-01",
+		endDate: null,
+		anchorDay: null,
+		autoPost: false,
+		status: "active",
+		amount: -1000,
+		payeeRef: null,
+		categoryRef: "category-1",
+		memo: null,
+		createdAt: null,
+		tagRefs: [],
+		splits: [],
+		occurrences: [],
+		...overrides,
+	};
+}
+
+export function makeBalanceSnapshot(
+	overrides: Partial<NormalizedBalanceSnapshot> = {},
+): NormalizedBalanceSnapshot {
+	return {
+		accountRef: "account-1",
+		date: "2025-01-31",
+		balance: 10_000,
+		source: "manual",
+		createdAt: null,
+		...overrides,
+	};
+}
+
+/** A one-month Planned override on the default Category (Forecast Mode). */
+export function makePlannedEntry(
+	overrides: Partial<NormalizedPlannedEntry> = {},
+): NormalizedPlannedEntry {
+	return {
+		target: { kind: "category", categoryRef: "category-1" },
+		entryKind: "month",
+		month: "2025-01",
+		amount: 100,
+		...overrides,
+	};
+}
+
+/** Moves Rollover from the default Category to the Flex Budget (Forecast Mode). */
+export function makeRolloverMove(
+	overrides: Partial<NormalizedRolloverMove> = {},
+): NormalizedRolloverMove {
+	return {
+		from: { kind: "category", categoryRef: "category-1" },
+		to: { kind: "flex_budget" },
+		month: "2025-01",
+		amount: 100,
+		...overrides,
+	};
+}
+
+/** Resets the default Category's Rollover (Forecast Mode). */
+export function makeRolloverReset(
+	overrides: Partial<NormalizedRolloverReset> = {},
+): NormalizedRolloverReset {
+	return {
+		target: { kind: "category", categoryRef: "category-1" },
+		month: "2025-01",
+		balance: 0,
+		...overrides,
+	};
+}
+
+/** A monthly "set aside" Target on the default Category (Zero-Based Mode). */
+export function makeTarget(
+	overrides: Partial<NormalizedTarget> = {},
+): NormalizedTarget {
+	return {
+		categoryRef: "category-1",
+		cadence: "monthly",
+		rolloverBehavior: "set_aside",
+		amount: 500,
+		dayOfWeek: null,
+		dayOfMonth: null,
+		intervalCount: null,
+		intervalUnit: null,
+		targetDate: null,
+		startMonth: null,
+		nextResetDate: null,
+		legacyType: null,
+		monthlyContribution: null,
+		...overrides,
+	};
+}
+
+export function makeTargetSnooze(
+	overrides: Partial<NormalizedTargetSnooze> = {},
+): NormalizedTargetSnooze {
+	return {
+		categoryRef: "category-1",
+		month: "2025-01",
 		...overrides,
 	};
 }

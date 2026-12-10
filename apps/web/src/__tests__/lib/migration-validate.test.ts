@@ -4,23 +4,37 @@ import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
 	makeAccount,
 	makeAssignment,
+	makeBalanceSnapshot,
 	makeCategory,
 	makeCategoryGroup,
 	makeNormalizedImport,
 	makePayee,
+	makePlannedEntry,
+	makeRolloverMove,
+	makeRolloverReset,
+	makeScheduledSplit,
+	makeScheduledTransaction,
+	makeScheduleOccurrence,
 	makeSplit,
 	makeTag,
+	makeTarget,
+	makeTargetSnooze,
 	makeTransaction,
+	type NormalizedImportOverrides,
 } from "./normalized-import-builder";
 
 /**
- * `validateNormalizedImport` called directly on a hand-built IR. The older
- * check families (settings, refs, Category Group kind, transfers, splits,
- * unique indexes, dates, tombstones) and the Assigned and Planned mode gates
- * have failing rows here; a new rule adds rows in the same style. Planned
- * rows, Move/Reset Rollovers, Targets, Target Snoozes, Scheduled Transactions
- * and Account Balance Snapshots are still covered only end to end in
- * `migration-import*.test.ts`, as are adapter mapping and the commit.
+ * `validateNormalizedImport` called directly on a hand-built IR. Failing rows
+ * here cover settings, refs, Category Group kind, transfers, splits, unique
+ * indexes, dates, tombstones, Scheduled Transactions, Account Balance
+ * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets and Target
+ * Snoozes, with the Budget Mode gates; a new rule adds rows in the same style.
+ *
+ * Not covered here, only end to end in `migration-import*.test.ts`: the Budget
+ * Mode metadata refusals (scope, Flex Bucket, Rollover and linked Account
+ * modes) and the Planned (Credit Card Payment Category) and Move/Reset
+ * Rollover (expense Category) Category-kind rules. Adapter mapping and the
+ * commit are also covered there.
  */
 
 const MODES: BudgetMode[] = ["zero_based", "forecast"];
@@ -413,6 +427,671 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("Scheduled Transactions", () => {
+		const OWNER = "Scheduled Transaction schedule-1";
+		const withSchedule = (
+			schedule: Parameters<typeof makeScheduledTransaction>[0],
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				scheduledTransactions: [makeScheduledTransaction(schedule)],
+				...extra,
+			});
+
+		it.each(MODES)(
+			"accepts a schedule built from the defaults in %s mode",
+			(mode) => {
+				expect(validateNormalizedImport(withSchedule({}, { mode }))).toEqual(
+					[],
+				);
+			},
+		);
+
+		it("accepts a split schedule, a transfer schedule and a linked occurrence", () => {
+			const data = makeNormalizedImport({
+				accounts: [makeAccount(), makeAccount({ ref: "account-2" })],
+				transactions: [makeTransaction()],
+				scheduledTransactions: [
+					makeScheduledTransaction({
+						ref: "split",
+						categoryRef: null,
+						splits: [
+							makeScheduledSplit({ ref: "s1", amount: -600 }),
+							makeScheduledSplit({ ref: "s2", amount: -400 }),
+						],
+						occurrences: [
+							makeScheduleOccurrence({
+								status: "linked",
+								linkedTransactionRef: "transaction-1",
+							}),
+						],
+					}),
+					makeScheduledTransaction({
+						ref: "transfer",
+						transferAccountRef: "account-2",
+						categoryRef: null,
+					}),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		describe("dates", () => {
+			it("rejects an invalid next date", () => {
+				expect(
+					validateNormalizedImport(withSchedule({ nextDate: "2025-02-30" })),
+				).toEqual([`${OWNER} has an invalid next date 2025-02-30.`]);
+			});
+
+			it("rejects an invalid end date", () => {
+				expect(
+					validateNormalizedImport(withSchedule({ endDate: "2025-13-01" })),
+				).toEqual([`${OWNER} has an invalid end date 2025-13-01.`]);
+			});
+
+			it("rejects an end date before the next date", () => {
+				expect(
+					validateNormalizedImport(
+						withSchedule({ nextDate: "2025-02-01", endDate: "2025-01-31" }),
+					),
+				).toEqual([
+					`${OWNER}: End date must be on or after the next occurrence.`,
+				]);
+			});
+
+			it("rejects a custom_days schedule without interval days", () => {
+				expect(
+					validateNormalizedImport(
+						withSchedule({ frequency: "custom_days", intervalDays: null }),
+					),
+				).toEqual([`${OWNER}: Custom schedules require interval days.`]);
+			});
+
+			it("accepts a custom_days schedule with interval days", () => {
+				expect(
+					validateNormalizedImport(
+						withSchedule({ frequency: "custom_days", intervalDays: 10 }),
+					),
+				).toEqual([]);
+			});
+
+			it.each([0, 32])("rejects the anchor day %i", (anchorDay) => {
+				expect(validateNormalizedImport(withSchedule({ anchorDay }))).toEqual([
+					`${OWNER} has an invalid anchor day ${anchorDay}.`,
+				]);
+			});
+
+			it.each([1, 31])("accepts the anchor day %i", (anchorDay) => {
+				expect(validateNormalizedImport(withSchedule({ anchorDay }))).toEqual(
+					[],
+				);
+			});
+		});
+
+		describe("split lines", () => {
+			it("rejects split lines that don't add up to the amount", () => {
+				const data = withSchedule({
+					amount: -1000,
+					categoryRef: null,
+					splits: [
+						makeScheduledSplit({ ref: "s1", amount: -600 }),
+						makeScheduledSplit({ ref: "s2", amount: -300 }),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}: Split amounts must sum to the scheduled amount.`,
+				]);
+			});
+
+			it("rejects a split schedule that also has a Category", () => {
+				const data = withSchedule({
+					categoryRef: "category-1",
+					splits: [makeScheduledSplit()],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}: A split schedule cannot have a parent category.`,
+				]);
+			});
+
+			it("rejects a split schedule that also has a transfer", () => {
+				const data = withSchedule(
+					{
+						categoryRef: null,
+						transferAccountRef: "account-2",
+						splits: [makeScheduledSplit()],
+					},
+					{ accounts: [makeAccount(), makeAccount({ ref: "account-2" })] },
+				);
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}: A split schedule cannot have a top-level transfer.`,
+				]);
+			});
+
+			it.each<[string, Parameters<typeof makeScheduledSplit>[0]]>([
+				["Payee", { payeeRef: "missing" }],
+				["Category", { categoryRef: "missing" }],
+				["account", { transferAccountRef: "missing" }],
+				["Tag", { tagRefs: ["missing"] }],
+			])("rejects a split line with a missing %s", (kind, line) => {
+				const data = withSchedule({
+					categoryRef: null,
+					splits: [makeScheduledSplit(line)],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`Scheduled Transaction split line scheduled-split-1 refers to a missing ${kind} (missing).`,
+				]);
+			});
+
+			it("rejects a split line that transfers to its schedule's own account", () => {
+				const data = withSchedule({
+					categoryRef: null,
+					splits: [makeScheduledSplit({ transferAccountRef: "account-1" })],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"Scheduled Transaction split line scheduled-split-1 transfers to its schedule's own account.",
+				]);
+			});
+
+			it("rejects two split lines that share a ref across schedules", () => {
+				const data = makeNormalizedImport({
+					scheduledTransactions: [
+						makeScheduledTransaction({
+							ref: "a",
+							categoryRef: null,
+							splits: [makeScheduledSplit()],
+						}),
+						makeScheduledTransaction({
+							ref: "b",
+							categoryRef: null,
+							splits: [makeScheduledSplit()],
+						}),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"Two Scheduled Transaction split lines share the id scheduled-split-1.",
+				]);
+			});
+		});
+
+		describe("refs", () => {
+			it.each<[string, Parameters<typeof makeScheduledTransaction>[0]]>([
+				["account", { accountRef: "missing" }],
+				["account", { transferAccountRef: "missing" }],
+				["Payee", { payeeRef: "missing" }],
+				["Category", { categoryRef: "missing" }],
+				["Tag", { tagRefs: ["missing"] }],
+			])("rejects a schedule with a missing %s", (kind, overrides) => {
+				expect(validateNormalizedImport(withSchedule(overrides))).toEqual([
+					`${OWNER} refers to a missing ${kind} (missing).`,
+				]);
+			});
+
+			it("rejects a schedule that transfers to its own account", () => {
+				expect(
+					validateNormalizedImport(
+						withSchedule({
+							transferAccountRef: "account-1",
+							categoryRef: null,
+						}),
+					),
+				).toEqual([`${OWNER} transfers to its own account.`]);
+			});
+
+			it("rejects two schedules that share a ref", () => {
+				const data = makeNormalizedImport({
+					scheduledTransactions: [
+						makeScheduledTransaction(),
+						makeScheduledTransaction(),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"Two Scheduled Transactions share the id schedule-1.",
+				]);
+			});
+		});
+
+		describe("occurrences", () => {
+			it("rejects an occurrence on an invalid date", () => {
+				const data = withSchedule({
+					occurrences: [makeScheduleOccurrence({ date: "2025-02-30" })],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} has an occurrence on an invalid date 2025-02-30.`,
+				]);
+			});
+
+			it.each(["posted", "skipped"] as const)(
+				"rejects a %s occurrence that has a linked transaction",
+				(status) => {
+					const data = withSchedule(
+						{
+							occurrences: [
+								makeScheduleOccurrence({
+									status,
+									linkedTransactionRef: "transaction-1",
+								}),
+							],
+						},
+						{ transactions: [makeTransaction()] },
+					);
+					expect(validateNormalizedImport(data)).toEqual([
+						`${OWNER}'s ${status} occurrence on 2025-01-01 has a linked transaction.`,
+					]);
+				},
+			);
+
+			it("rejects a linked occurrence whose transaction doesn't exist", () => {
+				const data = withSchedule({
+					occurrences: [
+						makeScheduleOccurrence({
+							status: "linked",
+							linkedTransactionRef: "missing",
+						}),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}'s occurrence on 2025-01-01 refers to a missing transaction (missing).`,
+				]);
+			});
+
+			it("accepts a linked occurrence whose transaction was deleted (null ref)", () => {
+				const data = withSchedule({
+					occurrences: [makeScheduleOccurrence({ status: "linked" })],
+				});
+				expect(validateNormalizedImport(data)).toEqual([]);
+			});
+
+			it("rejects the same occurrence date twice", () => {
+				const data = withSchedule({
+					occurrences: [
+						makeScheduleOccurrence(),
+						makeScheduleOccurrence({ status: "skipped" }),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} records the same occurrence date twice.`,
+				]);
+			});
+		});
+	});
+
+	describe("Account Balance Snapshots", () => {
+		it("accepts a snapshot built from the defaults", () => {
+			const data = makeNormalizedImport({
+				balanceSnapshots: [makeBalanceSnapshot()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects a snapshot for a missing account", () => {
+			const data = makeNormalizedImport({
+				balanceSnapshots: [makeBalanceSnapshot({ accountRef: "missing" })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"An Account Balance Snapshot refers to a missing account (missing).",
+			]);
+		});
+
+		it("rejects a snapshot with an invalid date", () => {
+			const data = makeNormalizedImport({
+				balanceSnapshots: [makeBalanceSnapshot({ date: "2025-02-30" })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"An Account Balance Snapshot has an invalid date 2025-02-30.",
+			]);
+		});
+
+		it("rejects two snapshots for one account on one date", () => {
+			const data = makeNormalizedImport({
+				balanceSnapshots: [
+					makeBalanceSnapshot(),
+					makeBalanceSnapshot({ balance: 20_000, source: "csv" }),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"An account has two Account Balance Snapshots for 2025-01-31.",
+			]);
+		});
+
+		it("accepts the same date on different accounts", () => {
+			const data = makeNormalizedImport({
+				accounts: [makeAccount(), makeAccount({ ref: "account-2" })],
+				balanceSnapshots: [
+					makeBalanceSnapshot(),
+					makeBalanceSnapshot({ accountRef: "account-2" }),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+	});
+
+	describe("Planned", () => {
+		const forecast = (
+			plannedEntries: Parameters<typeof makePlannedEntry>[0][],
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				mode: "forecast",
+				plannedEntries: plannedEntries.map(makePlannedEntry),
+				...extra,
+			});
+
+		it("accepts Planned on a Category, an expense Category Group and the Flex Budget", () => {
+			const data = forecast([
+				{},
+				{ target: { kind: "category_group", groupRef: "group-1" } },
+				{ target: { kind: "flex_budget" }, entryKind: "from" },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects Planned for a missing Category", () => {
+			const data = forecast([
+				{ target: { kind: "category", categoryRef: "missing" } },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				"Planned for 2025-01 refers to a missing Category (missing).",
+			]);
+		});
+
+		it("rejects Planned for a missing Category Group", () => {
+			const data = forecast([
+				{ target: { kind: "category_group", groupRef: "missing" } },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				"Planned for 2025-01 refers to a missing Category Group (missing).",
+			]);
+		});
+
+		it("rejects Planned on a Category Group that isn't an expense group", () => {
+			const data = forecast(
+				[{ target: { kind: "category_group", groupRef: "income-1" } }],
+				{
+					categoryGroups: [
+						makeCategoryGroup(),
+						makeCategoryGroup({ ref: "income-1", name: "Pay", kind: "income" }),
+					],
+				},
+			);
+			expect(validateNormalizedImport(data)).toEqual([
+				'Planned for 2025-01 refers to Category Group "Pay", which isn\'t an expense group.',
+			]);
+		});
+
+		it("rejects an invalid month", () => {
+			expect(
+				validateNormalizedImport(forecast([{ month: "2025-13" }])),
+			).toEqual(["Planned has an invalid month 2025-13."]);
+		});
+
+		it("rejects a negative amount", () => {
+			expect(validateNormalizedImport(forecast([{ amount: -1 }]))).toEqual([
+				"Planned for 2025-01 is negative (-1).",
+			]);
+		});
+
+		it("accepts a Planned amount of 0", () => {
+			expect(validateNormalizedImport(forecast([{ amount: 0 }]))).toEqual([]);
+		});
+
+		it("rejects Planned stored twice for one target, entry kind and month", () => {
+			const data = forecast([{}, { amount: 200 }]);
+			expect(validateNormalizedImport(data)).toEqual([
+				"A Category, Category Group or the Flex Budget has Planned stored twice for 2025-01.",
+			]);
+		});
+
+		it("accepts Planned on one target in different entry kinds or months", () => {
+			const data = forecast([{}, { entryKind: "from" }, { month: "2025-02" }]);
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+	});
+
+	describe("Move Rollovers", () => {
+		const forecast = (
+			rolloverMoves: Parameters<typeof makeRolloverMove>[0][],
+		) =>
+			makeNormalizedImport({
+				mode: "forecast",
+				rolloverMoves: rolloverMoves.map(makeRolloverMove),
+			});
+		const MOVE = "A Move Rollover in 2025-01";
+
+		it("accepts a Move from a Category to the Flex Budget, and a negative amount", () => {
+			expect(
+				validateNormalizedImport(
+					forecast([{}, { amount: -100, month: "2025-02" }]),
+				),
+			).toEqual([]);
+		});
+
+		it("rejects a Move from a missing target", () => {
+			const data = forecast([
+				{ from: { kind: "category", categoryRef: "missing" } },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				`${MOVE} refers to a missing Category (missing).`,
+			]);
+		});
+
+		it("rejects a Move to a missing target", () => {
+			const data = forecast([
+				{ to: { kind: "category_group", groupRef: "missing" } },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				`${MOVE} refers to a missing Category Group (missing).`,
+			]);
+		});
+
+		it("rejects an invalid month", () => {
+			expect(
+				validateNormalizedImport(forecast([{ month: "2025-13" }])),
+			).toEqual(["A Move Rollover has an invalid month 2025-13."]);
+		});
+
+		it("rejects an amount of 0", () => {
+			expect(validateNormalizedImport(forecast([{ amount: 0 }]))).toEqual([
+				`${MOVE} moves an amount of 0.`,
+			]);
+		});
+
+		it("rejects a Move from a target to itself", () => {
+			const data = forecast([
+				{
+					from: { kind: "category", categoryRef: "category-1" },
+					to: { kind: "category", categoryRef: "category-1" },
+				},
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				`${MOVE} moves Rollover from a target to itself.`,
+			]);
+		});
+
+		it("rejects Move Rollovers in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				rolloverMoves: [makeRolloverMove()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
+			]);
+		});
+	});
+
+	describe("Reset Rollovers", () => {
+		const forecast = (
+			rolloverResets: Parameters<typeof makeRolloverReset>[0][],
+		) =>
+			makeNormalizedImport({
+				mode: "forecast",
+				rolloverResets: rolloverResets.map(makeRolloverReset),
+			});
+
+		it("accepts a Reset, and the same target in different months", () => {
+			expect(
+				validateNormalizedImport(forecast([{}, { month: "2025-02" }])),
+			).toEqual([]);
+		});
+
+		it("rejects a Reset for a missing target", () => {
+			const data = forecast([
+				{ target: { kind: "category", categoryRef: "missing" } },
+			]);
+			expect(validateNormalizedImport(data)).toEqual([
+				"A Reset Rollover in 2025-01 refers to a missing Category (missing).",
+			]);
+		});
+
+		it("rejects an invalid month", () => {
+			expect(
+				validateNormalizedImport(forecast([{ month: "2025-13" }])),
+			).toEqual(["A Reset Rollover has an invalid month 2025-13."]);
+		});
+
+		it("rejects two Resets for one target in one month", () => {
+			const data = forecast([{}, { balance: 500 }]);
+			expect(validateNormalizedImport(data)).toEqual([
+				"A Category, Category Group or the Flex Budget has two Reset Rollovers in 2025-01.",
+			]);
+		});
+
+		it("rejects Reset Rollovers in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				rolloverResets: [makeRolloverReset()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
+			]);
+		});
+	});
+
+	describe("Targets", () => {
+		const zeroBased = (
+			targets: Parameters<typeof makeTarget>[0][],
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				mode: "zero_based",
+				targets: targets.map(makeTarget),
+				...extra,
+			});
+		const cardPayoff = {
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			amount: 0,
+			targetDate: "2025-12-15",
+		} as const;
+
+		it("accepts a Target built from the defaults", () => {
+			expect(validateNormalizedImport(zeroBased([{}]))).toEqual([]);
+		});
+
+		it("rejects a Target on a missing Category", () => {
+			expect(
+				validateNormalizedImport(zeroBased([{ categoryRef: "missing" }])),
+			).toEqual(["A Target refers to a missing Category (missing)."]);
+		});
+
+		it("rejects a definition OpenBudget doesn't accept", () => {
+			expect(validateNormalizedImport(zeroBased([{ amount: -1 }]))).toEqual([
+				'The Monthly Target on Category "Rent" isn\'t one OpenBudget accepts.',
+			]);
+		});
+
+		it("rejects a card payoff Target on a Category that isn't a Credit Card Payment Category", () => {
+			expect(validateNormalizedImport(zeroBased([cardPayoff]))).toEqual([
+				'The Custom Target on Category "Rent" needs a Credit Card Payment Category.',
+			]);
+		});
+
+		it("accepts a card payoff Target on a Category linked to a card", () => {
+			const data = zeroBased([cardPayoff], {
+				accounts: [
+					makeAccount(),
+					makeAccount({ ref: "card-1", name: "Visa", type: "credit_card" }),
+				],
+				categories: [makeCategory({ linkedAccountRef: "card-1" })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects two Targets on one Category", () => {
+			expect(
+				validateNormalizedImport(zeroBased([{}, { amount: 700 }])),
+			).toEqual(['Category "Rent" has two Targets.']);
+		});
+
+		it("rejects Targets in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				targets: [makeTarget()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Forecast Mode Budget has Targets, which only Zero-Based Mode uses.",
+			]);
+		});
+	});
+
+	describe("Target Snoozes", () => {
+		const zeroBased = (
+			targetSnoozes: Parameters<typeof makeTargetSnooze>[0][],
+			targets = [makeTarget()],
+		) =>
+			makeNormalizedImport({
+				mode: "zero_based",
+				targets,
+				targetSnoozes: targetSnoozes.map(makeTargetSnooze),
+			});
+
+		it("accepts a Snooze on a Category with a Target", () => {
+			expect(validateNormalizedImport(zeroBased([{}]))).toEqual([]);
+		});
+
+		it("accepts the same Category snoozed in different months", () => {
+			expect(
+				validateNormalizedImport(zeroBased([{}, { month: "2025-02" }])),
+			).toEqual([]);
+		});
+
+		it("rejects a Snooze for a missing Category", () => {
+			expect(
+				validateNormalizedImport(zeroBased([{ categoryRef: "missing" }])),
+			).toEqual([
+				"A Target Snooze for 2025-01 refers to a missing Category (missing).",
+				"A Target Snooze for 2025-01 refers to a Category without a Target (missing).",
+			]);
+		});
+
+		it("rejects an invalid month", () => {
+			expect(
+				validateNormalizedImport(zeroBased([{ month: "2025-13" }])),
+			).toEqual(["A Target Snooze for 2025-13 has an invalid month 2025-13."]);
+		});
+
+		it("rejects a Snooze on a Category without a Target", () => {
+			expect(validateNormalizedImport(zeroBased([{}], []))).toEqual([
+				"A Target Snooze for 2025-01 refers to a Category without a Target (category-1).",
+			]);
+		});
+
+		it("rejects a Category snoozed twice for one month", () => {
+			expect(validateNormalizedImport(zeroBased([{}, {}]))).toEqual([
+				"A Target is snoozed twice for 2025-01 (category-1).",
+			]);
+		});
+
+		it("rejects Target Snoozes in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				targetSnoozes: [makeTargetSnooze()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"This Forecast Mode Budget has Target Snoozes, which only Zero-Based Mode uses.",
+			]);
+		});
+	});
+
 	describe("sections only one Budget Mode uses", () => {
 		it("rejects Assigned amounts in a Forecast Mode Budget", () => {
 			const data = makeNormalizedImport({
@@ -427,14 +1106,7 @@ describe("validateNormalizedImport", () => {
 		it("rejects Planned amounts in a Zero-Based Mode Budget", () => {
 			const data = makeNormalizedImport({
 				mode: "zero_based",
-				plannedEntries: [
-					{
-						target: { kind: "category", categoryRef: "category-1" },
-						entryKind: "month",
-						month: "2025-01",
-						amount: 100,
-					},
-				],
+				plannedEntries: [makePlannedEntry()],
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
