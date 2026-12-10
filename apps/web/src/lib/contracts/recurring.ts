@@ -37,7 +37,10 @@ export type LinkScheduledOccurrenceInput = z.infer<
 export function occurrenceLinkProblem(transaction: {
 	/** It was posted from a Scheduled Transaction. */
 	postedFromSchedule: boolean;
-	/** Another occurrence's Link already holds it. */
+	/**
+	 * Another occurrence's Link holds it. The Link action ignores a stale Link
+	 * (it holds nothing); an import counts any other stored occurrence.
+	 */
 	heldByAnotherLink: boolean;
 }): string | null {
 	if (transaction.postedFromSchedule)

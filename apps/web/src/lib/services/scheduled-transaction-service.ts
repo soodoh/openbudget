@@ -643,7 +643,7 @@ function requireLinkableTransaction(
 	) {
 		return;
 	}
-	const found = db
+	const row = db
 		.select({ scheduledTransactionId: transaction.scheduledTransactionId })
 		.from(transaction)
 		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
@@ -654,11 +654,11 @@ function requireLinkableTransaction(
 			),
 		)
 		.get();
-	if (!found) throw new ServiceError(404, "Transaction not found");
+	if (!row) throw new ServiceError(404, "Transaction not found");
 	throw new ServiceError(
 		409,
 		occurrenceLinkProblem({
-			postedFromSchedule: found.scheduledTransactionId !== null,
+			postedFromSchedule: row.scheduledTransactionId !== null,
 			heldByAnotherLink: otherLinks(db, target, [transactionId]).some(
 				(link) => !link.stale,
 			),

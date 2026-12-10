@@ -1057,8 +1057,8 @@ describe("RecurringService", () => {
 			for (const [transactionId, problem] of [
 				[taken, "another occurrence's Link"],
 				[posted, "posted from a Scheduled Transaction"],
-				[otherPayee, "Payee"],
-				[hidden, "Payee"],
+				[otherPayee, "visible, ordinary transaction for this Payee"],
+				[hidden, "visible, ordinary transaction for this Payee"],
 			]) {
 				expect(() =>
 					schedules.linkOccurrence(
