@@ -68,8 +68,11 @@ source.
   - Snoozes: a Target exists, and one per Target and month.
 - Scheduled Transactions: dates (`isValidDay`), the custom interval and date
   range (`scheduleDateProblem`), an anchor day of 1–31, splits
-  (`scheduleSplitProblem`), refs, occurrences, and no transfer to their own
-  account.
+  (`scheduleSplitProblem`), refs, occurrences, no Occurrence Link to a
+  transaction posted from a schedule or already Linked by another occurrence
+  (`occurrenceLinkProblem`; the Link action ignores a stale Link, an import
+  counts any other linked occurrence; they agree on app-made data because
+  `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
 
 ## Adding a source (YNAB, Monarch)

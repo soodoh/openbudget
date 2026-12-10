@@ -2484,6 +2484,148 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		expect(scheduleView(restored.id)).toEqual(scheduleView(budget.id));
 	});
 
+	describe("Occurrence Links the app would never have saved", () => {
+		function seedLinkedMay() {
+			const seeded = seedPostedMarchRent();
+			const [schedule] = schedules.list(seeded.budget.id);
+			const bankRow = generateId();
+			db.insert(schema.transaction)
+				.values({
+					id: bankRow,
+					accountId: seeded.checking.id,
+					date: "2026-05-02",
+					amount: -150_000,
+					payeeId: seeded.landlordId,
+					memo: "Landlord, from the bank",
+				})
+				.run();
+			schedules.linkOccurrence(
+				seeded.budget.id,
+				schedule.id,
+				"2026-05-01",
+				bankRow,
+				"editor",
+			);
+			return { ...seeded, schedule, bankRow };
+		}
+
+		function damaged(
+			budgetId: string,
+			// biome-ignore lint/suspicious/noExplicitAny: the test edits arbitrary backup JSON
+			change: (backup: any) => void,
+		) {
+			const backup = JSON.parse(backupOf(budgetId));
+			change(backup);
+			return JSON.stringify(backup);
+		}
+
+		function expectBlocked(contents: string, problem: string) {
+			const before = rowCounts(db);
+			const preview = service.preview({ source: SOURCE, contents });
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors).not.toEqual([]);
+			for (const error of preview.errors) expect(error).toContain(problem);
+			expect(() =>
+				service.commit(restorerId, {
+					source: SOURCE,
+					contents,
+					name: "Damaged",
+				}),
+			).toThrow(
+				expect.objectContaining({
+					name: "MigrationImportError",
+					status: 422,
+					message: expect.stringContaining(problem),
+				}),
+			);
+			expect(rowCounts(db)).toEqual(before);
+		}
+
+		const linkedRow = (backup: {
+			scheduledTransactionOccurrences: unknown[];
+		}) =>
+			(
+				backup.scheduledTransactionOccurrences as Record<string, unknown>[]
+			).find((row) => row.status === "linked") as Record<string, unknown>;
+
+		it("blocks two occurrences of one schedule that Link the same transaction", () => {
+			const { budget } = seedLinkedMay();
+			const contents = damaged(budget.id, (backup) => {
+				backup.scheduledTransactionOccurrences.push({
+					...linkedRow(backup),
+					occurrenceDate: "2026-06-01",
+				});
+			});
+
+			expectBlocked(contents, "another occurrence's Link");
+		});
+
+		it("blocks occurrences of two schedules that Link the same transaction", () => {
+			const { budget, checking, landlordId } = seedLinkedMay();
+			const other = schedules.create(budget.id, {
+				accountId: checking.id,
+				frequency: "monthly",
+				nextDate: "2026-07-01",
+				amount: -150_000,
+				payeeId: landlordId,
+				memo: "Rent, second unit",
+			});
+			const contents = damaged(budget.id, (backup) => {
+				backup.scheduledTransactionOccurrences.push({
+					...linkedRow(backup),
+					scheduledTransactionId: other.id,
+				});
+			});
+
+			expectBlocked(contents, "another occurrence's Link");
+		});
+
+		it("blocks a Link to a transaction posted from a Scheduled Transaction", () => {
+			const { budget } = seedLinkedMay();
+			const [posted] = rentTransactions(budget.id);
+			const contents = damaged(budget.id, (backup) => {
+				linkedRow(backup).linkedTransactionId = posted.id;
+			});
+
+			expectBlocked(contents, "posted from a Scheduled Transaction");
+		});
+
+		it("restores a linked occurrence whose transaction was deleted", () => {
+			const { budget } = seedLinkedMay();
+			const contents = damaged(budget.id, (backup) => {
+				linkedRow(backup).linkedTransactionId = null;
+			});
+
+			expect(service.preview({ source: SOURCE, contents })).toMatchObject({
+				canCommit: true,
+				errors: [],
+			});
+			const restored = service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const [row] = schedules.list(restored.id);
+			expect(
+				db
+					.select({
+						status: schema.scheduledTransactionOccurrence.status,
+						linkedTransactionId:
+							schema.scheduledTransactionOccurrence.linkedTransactionId,
+					})
+					.from(schema.scheduledTransactionOccurrence)
+					.where(
+						eq(
+							schema.scheduledTransactionOccurrence.scheduledTransactionId,
+							row.id,
+						),
+					)
+					.all()
+					.filter(({ status }) => status === "linked"),
+			).toEqual([{ status: "linked", linkedTransactionId: null }]);
+		});
+	});
+
 	it("blocks a schedule or split line that transfers to its own account", () => {
 		const { budget, checking, rentCategoryId } = seedRentBudget();
 		schedules.create(budget.id, {

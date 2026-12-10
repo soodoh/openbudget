@@ -33,20 +33,36 @@ export interface TransactionRuleCloneContext {
 	tagIds: ReadonlyMap<string, string>;
 }
 
+/** A kind whose lost references the warning names (not Reviewer). */
+type LostReferenceKind = Exclude<RuleReferenceKind, "reviewer">;
+
 /**
  * How a lost reference is named in the rule's warning. A lost Reviewer is not
  * listed: the rule assigns Anyone instead, which the new Budget allows.
  */
-const LOST_REFERENCE_LABELS: Record<
-	Exclude<RuleReferenceKind, "reviewer">,
-	string
-> = {
+const LOST_REFERENCE_LABELS: Record<LostReferenceKind, string> = {
 	account: "Account",
 	category: "Category",
 	payee: "Payee",
 	tag: "Tag",
 	memberAttribution: "Member Attribution",
 };
+
+/**
+ * A lost reference as the warning names it: by its name when the source
+ * Budget still has the row, else generically, because a deleted row's id means
+ * nothing to the reader.
+ */
+function lostReferenceLabel(
+	kind: LostReferenceKind,
+	name: string | undefined,
+): string {
+	const label = LOST_REFERENCE_LABELS[kind];
+	if (name !== undefined) return `${label} "${name}"`;
+	return kind === "memberAttribution"
+		? `${label} to a deleted user`
+		: `a deleted ${label}`;
+}
 
 /** The new Budget's ID for a source reference, or undefined when it was not carried over. */
 function carriedOverId(
@@ -85,9 +101,7 @@ function remapRule(
 		const mapped = carriedOverId(context, reference);
 		if (mapped !== undefined) return mapped;
 		if (reference.kind === "reviewer") return null;
-		lost.add(
-			`${LOST_REFERENCE_LABELS[reference.kind]} "${names.get(reference.id) ?? reference.id}"`,
-		);
+		lost.add(lostReferenceLabel(reference.kind, names.get(reference.id)));
 		return reference.site === "condition" ? reference.id : null;
 	});
 	return { ...remapped, lost };

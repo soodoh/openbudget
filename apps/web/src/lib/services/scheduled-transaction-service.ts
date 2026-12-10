@@ -5,7 +5,6 @@ import {
 	eq,
 	exists,
 	inArray,
-	isNull,
 	lte,
 	ne,
 	not,
@@ -47,7 +46,10 @@ import {
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "../contracts/planning";
-import type { RecurringLinkCandidateDto } from "../contracts/recurring";
+import {
+	occurrenceLinkProblem,
+	type RecurringLinkCandidateDto,
+} from "../contracts/recurring";
 import { generateId } from "../id";
 import {
 	advanceScheduledDate,
@@ -518,16 +520,15 @@ interface LinkTarget {
 }
 
 /**
- * The ledger transactions a user may Link to an occurrence: visible, ordinary
- * rows for the schedule's Payee, not posted from any schedule and not held by
- * another occurrence's Link.
+ * Visible, ordinary rows for the schedule's Payee, each with the reason
+ * `occurrenceLinkProblem` gives for refusing it as a Link target, or null.
  */
-function selectLinkable(
+function classifyLinkable(
 	db: Db,
 	budgetId: string,
 	target: LinkTarget,
 	filter: SQL,
-): RecurringLinkCandidateDto[] {
+): { candidate: RecurringLinkCandidateDto; problem: string | null }[] {
 	const rows = db
 		.select({
 			transactionId: transaction.id,
@@ -538,6 +539,7 @@ function selectLinkable(
 			memo: transaction.memo,
 			cleared: transaction.cleared,
 			reviewStatus: transaction.reviewStatus,
+			scheduledTransactionId: transaction.scheduledTransactionId,
 		})
 		.from(transaction)
 		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
@@ -546,7 +548,6 @@ function selectLinkable(
 				eq(financialAccount.budgetId, budgetId),
 				eq(transaction.isHidden, false),
 				eq(transaction.entryKind, "normal"),
-				isNull(transaction.scheduledTransactionId),
 				eq(transaction.payeeId, target.payeeId),
 				filter,
 			),
@@ -561,7 +562,28 @@ function selectLinkable(
 			.filter((link) => !link.stale)
 			.map(({ transactionId }) => transactionId),
 	);
-	return rows.filter(({ transactionId }) => !held.has(transactionId));
+	return rows.map(({ scheduledTransactionId, ...candidate }) => ({
+		candidate,
+		problem: occurrenceLinkProblem({
+			postedFromSchedule: scheduledTransactionId !== null,
+			heldByAnotherLink: held.has(candidate.transactionId),
+		}),
+	}));
+}
+
+/**
+ * The ledger transactions a user may Link to an occurrence: those
+ * `occurrenceLinkProblem` accepts.
+ */
+function selectLinkable(
+	db: Db,
+	budgetId: string,
+	target: LinkTarget,
+	filter: SQL,
+): RecurringLinkCandidateDto[] {
+	return classifyLinkable(db, budgetId, target, filter).flatMap(
+		({ candidate, problem }) => (problem === null ? [candidate] : []),
+	);
 }
 
 /**
@@ -630,17 +652,17 @@ function requireLinkableTransaction(
 			"Only a Scheduled Transaction with a Payee can link a transaction",
 		);
 	}
-	if (
-		selectLinkable(
-			db,
-			budgetId,
-			{ ...target, payeeId },
-			eq(transaction.id, transactionId),
-		).length > 0
-	) {
-		return;
+	const [classified] = classifyLinkable(
+		db,
+		budgetId,
+		{ ...target, payeeId },
+		eq(transaction.id, transactionId),
+	);
+	if (classified) {
+		if (classified.problem === null) return;
+		throw new ServiceError(409, classified.problem);
 	}
-	const exists = db
+	const row = db
 		.select({ id: transaction.id })
 		.from(transaction)
 		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
@@ -651,10 +673,10 @@ function requireLinkableTransaction(
 			),
 		)
 		.get();
-	if (!exists) throw new ServiceError(404, "Transaction not found");
+	if (!row) throw new ServiceError(404, "Transaction not found");
 	throw new ServiceError(
 		409,
-		"Link a transaction for this Payee that is not posted from a schedule or linked to another occurrence",
+		"Link a visible, ordinary transaction for this Payee",
 	);
 }
 
