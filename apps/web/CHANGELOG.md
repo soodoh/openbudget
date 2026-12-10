@@ -1,5 +1,11 @@
 # web
 
+## 0.19.1
+
+### Patch Changes
+
+- 72ac534: Fix scheduled-outflow projections (Targets, Auto-Assign, and Forecast Quick Fill from scheduled transactions) still counting a future Recurring occurrence that was skipped or linked to an existing transaction. A linked occurrence is projected again if its transaction is deleted.
+
 ## 0.19.0
 
 ### Minor Changes
