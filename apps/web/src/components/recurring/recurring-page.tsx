@@ -1,10 +1,13 @@
-import { FastForward, Link2 } from "lucide-react";
 import { useState } from "react";
 import {
 	formatMonth,
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
-import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
+import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
+import {
+	formatDueDate,
+	OccurrenceRow,
+} from "@/components/recurring/recurring-occurrence-row";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -18,7 +21,6 @@ import {
 	monthFromDay,
 	RECURRING_TYPE_FILTERS,
 	type RecurringTypeFilter,
-	SCHEDULE_STATUS_LABELS,
 } from "@/lib/contracts/common";
 import {
 	filterRecurringOccurrences,
@@ -35,15 +37,6 @@ import {
 import { useSkipScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
-function formatDueDate(day: string): string {
-	return new Intl.DateTimeFormat("en-US", {
-		weekday: "short",
-		month: "short",
-		day: "numeric",
-		timeZone: "UTC",
-	}).format(new Date(`${day}T00:00:00Z`));
-}
-
 /**
  * Whether an Editor can Skip or Link the occurrence: any Active schedule's
  * occurrence, past or future, unless it is already skipped or its posted
@@ -57,10 +50,17 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 	);
 }
 
+type RecurringView = "calendar" | "list";
+
+const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
+	{ id: "calendar", label: "Calendar" },
+	{ id: "list", label: "List" },
+];
+
 /**
  * The top-level Recurring page: every Scheduled Transaction occurrence in
  * the viewed month, with its confirmation-gated status, narrowed by type pill
- * and totalled in a summary strip. Owners and Editors can Skip an occurrence
+ * and totalled in a summary strip, as a Calendar or a List. Owners and Editors can Skip an occurrence
  * or Link an existing transaction to it; Viewers only read.
  */
 export function RecurringPage({
@@ -80,6 +80,7 @@ export function RecurringPage({
 		monthFromDay(getTodayInTimezone(timezone)),
 	);
 	const [filter, setFilter] = useState<RecurringTypeFilter>("all");
+	const [view, setView] = useState<RecurringView>("list");
 	const { data, error } = useRecurringMonth(budgetId, month);
 	const occurrences = data
 		? filterRecurringOccurrences(data.occurrences, filter)
@@ -87,6 +88,18 @@ export function RecurringPage({
 	const skip = useSkipScheduledOccurrence(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
 	const actionError = skip.error;
+	const actionsFor = (occurrence: RecurringOccurrenceDto) =>
+		!readOnly && canOverride(occurrence)
+			? {
+					pending: skip.isPending,
+					onSkip: () =>
+						skip.mutate({
+							scheduleId: occurrence.scheduleId,
+							occurrenceDate: occurrence.dueDate,
+						}),
+					onLink: () => setLinking(occurrence),
+				}
+			: null;
 
 	return (
 		<div className="mx-auto max-w-4xl space-y-5">
@@ -97,7 +110,26 @@ export function RecurringPage({
 						Bills, income, and transfers from your Scheduled Transactions.
 					</p>
 				</div>
-				<MonthNavigator month={month} onMonthChange={setMonth} />
+				<div className="flex flex-wrap items-center gap-2">
+					<fieldset
+						aria-label="View"
+						className="flex min-w-0 gap-1 border-0 p-0"
+					>
+						{RECURRING_VIEWS.map(({ id, label }) => (
+							<Button
+								key={id}
+								type="button"
+								size="sm"
+								variant={view === id ? "default" : "outline"}
+								aria-pressed={view === id}
+								onClick={() => setView(id)}
+							>
+								{label}
+							</Button>
+						))}
+					</fieldset>
+					<MonthNavigator month={month} onMonthChange={setMonth} />
+				</div>
 			</div>
 			{actionError && (
 				<p role="alert" className="text-sm text-destructive">
@@ -140,6 +172,14 @@ export function RecurringPage({
 						<p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 							No Scheduled Transactions of this type are due this month.
 						</p>
+					) : view === "calendar" ? (
+						<RecurringCalendar
+							month={month}
+							today={data.today}
+							occurrences={occurrences}
+							currency={currency}
+							actionsFor={actionsFor}
+						/>
 					) : (
 						<ol
 							aria-label="Scheduled occurrences"
@@ -150,19 +190,7 @@ export function RecurringPage({
 									key={`${occurrence.scheduleId}-${occurrence.dueDate}`}
 									occurrence={occurrence}
 									currency={currency}
-									actions={
-										!readOnly && canOverride(occurrence)
-											? {
-													pending: skip.isPending,
-													onSkip: () =>
-														skip.mutate({
-															scheduleId: occurrence.scheduleId,
-															occurrenceDate: occurrence.dueDate,
-														}),
-													onLink: () => setLinking(occurrence),
-												}
-											: null
-									}
+									actions={actionsFor(occurrence)}
 								/>
 							))}
 						</ol>
@@ -223,98 +251,6 @@ function SummaryStrip({
 				</div>
 			))}
 		</dl>
-	);
-}
-
-interface OccurrenceActions {
-	pending: boolean;
-	onSkip: () => void;
-	onLink: () => void;
-}
-
-function OccurrenceRow({
-	occurrence,
-	currency,
-	actions,
-}: {
-	occurrence: RecurringOccurrenceDto;
-	currency: string;
-	actions: OccurrenceActions | null;
-}) {
-	const formatAmount = useFormatAmount();
-	const hideAmounts = useHideAmounts();
-	const { delta } = occurrence;
-	// Paused and Ended schedules appear only for their linked history.
-	const details = [
-		occurrence.accountName,
-		occurrence.categoryName,
-		occurrence.scheduleStatus === "active"
-			? null
-			: SCHEDULE_STATUS_LABELS[occurrence.scheduleStatus],
-	].filter(Boolean);
-	const name = recurringOccurrenceName(occurrence);
-	const when = formatDueDate(occurrence.dueDate);
-	// Only a schedule with a Payee has transactions to link.
-	const linkable =
-		occurrence.payeeName !== null && occurrence.transferAccountName === null;
-	return (
-		<li
-			data-testid={`recurring-occurrence-${occurrence.scheduleId}-${occurrence.dueDate}`}
-			className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
-		>
-			<time
-				dateTime={occurrence.dueDate}
-				className="w-24 shrink-0 text-sm text-muted-foreground"
-			>
-				{when}
-			</time>
-			<div className="min-w-0 flex-1">
-				<p className="truncate font-medium">{name}</p>
-				<p className="truncate text-xs text-muted-foreground">
-					{details.join(" · ")}
-				</p>
-			</div>
-			<RecurringStatusBadge
-				status={occurrence.status}
-				awaitingConfirmation={occurrence.awaitingConfirmation}
-			/>
-			<div className="w-32 shrink-0 text-right tabular-nums">
-				<p className="font-medium">
-					{formatAmount(occurrence.expectedAmount, currency)}
-				</p>
-				{delta !== null && (
-					<p className="text-xs text-muted-foreground">
-						Changed by {!hideAmounts && delta > 0 ? "+" : ""}
-						{formatAmount(delta, currency)}
-					</p>
-				)}
-			</div>
-			{actions && (
-				<div className="flex shrink-0 gap-1">
-					{linkable && (
-						<Button
-							variant="ghost"
-							size="sm"
-							aria-label={`Link a transaction to ${name} on ${when}`}
-							onClick={actions.onLink}
-						>
-							<Link2 aria-hidden="true" />
-							Link
-						</Button>
-					)}
-					<Button
-						variant="ghost"
-						size="sm"
-						aria-label={`Skip ${name} on ${when}`}
-						disabled={actions.pending}
-						onClick={actions.onSkip}
-					>
-						<FastForward aria-hidden="true" />
-						Skip
-					</Button>
-				</div>
-			)}
-		</li>
 	);
 }
 

@@ -64,6 +64,14 @@ const BADGES: Record<
 	},
 };
 
+/** The label, icon and colours of an occurrence's confirmation-gated status. */
+export function recurringStatusStyle(
+	status: RecurringOccurrenceStatus,
+	awaitingConfirmation: boolean,
+) {
+	return BADGES[awaitingConfirmation ? "awaiting_confirmation" : status];
+}
+
 /**
  * An occurrence's confirmation-gated status. Each status has its own icon,
  * so it never relies on colour alone.
@@ -75,8 +83,10 @@ export function RecurringStatusBadge({
 	status: RecurringOccurrenceStatus;
 	awaitingConfirmation: boolean;
 }) {
-	const { label, Icon, iconId, className } =
-		BADGES[awaitingConfirmation ? "awaiting_confirmation" : status];
+	const { label, Icon, iconId, className } = recurringStatusStyle(
+		status,
+		awaitingConfirmation,
+	);
 	return (
 		<Badge
 			variant="outline"
