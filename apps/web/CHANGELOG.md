@@ -1,5 +1,15 @@
 # web
 
+## 0.16.0
+
+### Minor Changes
+
+- bbd48d6: Skip any Recurring occurrence, past or future, or Link an existing same-Payee transaction to it. Skipped occurrences leave Missed and show as Skipped; a linked occurrence takes its status from the linked transaction ahead of automatic matching, and reverts to automatic matching if that transaction is deleted. Viewers see no actions.
+
+### Patch Changes
+
+- c2db6fb: Fix Forecast Mode registers labelling a transaction with no Category as "Ready to Assign": the Category cell, split lines, the transaction form's Category select, and the bulk Categorize menu now say "Uncategorized".
+
 ## 0.15.0
 
 ### Minor Changes
