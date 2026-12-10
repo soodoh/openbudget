@@ -116,7 +116,7 @@ describe("Attachment routes", () => {
 		> = {},
 	) {
 		mockConfig({ dataDir, attachments });
-		const [collection, download] = await Promise.all([
+		const [collection, attachmentRoute] = await Promise.all([
 			import(
 				"@/routes/api/budgets/$budgetId/transactions/$transactionId.attachments"
 			),
@@ -166,7 +166,7 @@ describe("Attachment routes", () => {
 			},
 			download(user: string | null, attachmentId: string, budgetId = budgetA) {
 				return handler(
-					download,
+					attachmentRoute,
 					"GET",
 				)({
 					request: new Request(
@@ -178,7 +178,7 @@ describe("Attachment routes", () => {
 			},
 			remove(user: string | null, attachmentId: string, budgetId = budgetA) {
 				return handler(
-					download,
+					attachmentRoute,
 					"DELETE",
 				)({
 					request: new Request(

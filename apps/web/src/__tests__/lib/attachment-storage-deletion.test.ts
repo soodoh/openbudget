@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { drainAttachmentDeletionQueue } from "@/lib/attachments/storage-deletion";
+import {
+	ATTACHMENT_DELETION_DRAIN_LIMIT,
+	drainAttachmentDeletionQueue,
+} from "@/lib/attachments/storage-deletion";
 import { AccountService } from "@/lib/services/account-service";
 import { AttachmentService } from "@/lib/services/attachment-service";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -179,6 +182,35 @@ describe("Attachment storage deletion queue", () => {
 		});
 		expect(queued(db)).toEqual([]);
 		expect(storage.objects.size).toBe(0);
+	});
+
+	it("deletes at most the 25 oldest queued keys per drain and leaves the rest for the next one", async () => {
+		const keys = Array.from(
+			{ length: ATTACHMENT_DELETION_DRAIN_LIMIT + 5 },
+			(_, i) => `budget/attachment-${String(i).padStart(2, "0")}`,
+		);
+		for (const key of keys) storage.objects.add(key);
+		db.insert(schema.attachmentStorageDeletion)
+			.values(
+				keys
+					.map((storageKey, i) => ({
+						storageKey,
+						queuedAt: new Date(1_000 + i),
+					}))
+					.reverse(),
+			)
+			.run();
+
+		const first = await drainAttachmentDeletionQueue(db, storage);
+
+		expect(ATTACHMENT_DELETION_DRAIN_LIMIT).toBe(25);
+		expect(first.deleted).toEqual(keys.slice(0, 25));
+		expect(queued(db)).toEqual(keys.slice(25));
+		expect([...storage.objects].sort()).toEqual(keys.slice(25));
+
+		const second = await drainAttachmentDeletionQueue(db, storage);
+		expect(second.deleted).toEqual(keys.slice(25));
+		expect(queued(db)).toEqual([]);
 	});
 
 	it("deleting an Attachment through the service removes its file; a storage failure keeps the delete and queues the key", async () => {

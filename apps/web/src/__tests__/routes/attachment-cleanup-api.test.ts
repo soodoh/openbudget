@@ -174,6 +174,52 @@ describe("Attachment storage cleanup on transaction-removing routes", () => {
 		expect(existsSync(keptFile)).toBe(true);
 	});
 
+	it("a storage failure still answers 2xx and keeps the delete, leaving the keys queued", async () => {
+		const first = spend(checking);
+		const second = spend(savings);
+		const files = [await attach(first), await attach(second)];
+		const keys = files.map((file) => `${budgetId}/${file.split("/").at(-1)}`);
+		vi.doMock("@/lib/storage/attachment-storage", async (importOriginal) => ({
+			...(await importOriginal<
+				typeof import("@/lib/storage/attachment-storage")
+			>()),
+			createAttachmentStorage: () => ({
+				delete: async () => {
+					throw new Error("storage offline");
+				},
+			}),
+		}));
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			const response = await call(
+				import("@/routes/api/budgets/$budgetId/transactions/bulk"),
+				"POST",
+				{ budgetId },
+				{ action: "delete", transactionIds: [first, second] },
+			);
+
+			expect(response.status).toBe(200);
+			expect(
+				db.select({ id: schema.transaction.id }).from(schema.transaction).all(),
+			).toEqual([]);
+			expect(db.select().from(schema.transactionAttachment).all()).toEqual([]);
+			expect(
+				db
+					.select({ key: schema.attachmentStorageDeletion.storageKey })
+					.from(schema.attachmentStorageDeletion)
+					.all()
+					.map(({ key }) => key)
+					.sort(),
+			).toEqual(keys.sort());
+			for (const file of files) expect(existsSync(file)).toBe(true);
+			expect(logged).toHaveBeenCalled();
+		} finally {
+			logged.mockRestore();
+			vi.doUnmock("@/lib/storage/attachment-storage");
+		}
+	});
+
 	it("unpairing a transfer removes the deleted counterpart's files", async () => {
 		const transfer = ledger.create(budgetId, {
 			accountId: checking,

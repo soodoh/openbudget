@@ -177,6 +177,8 @@ Uploads accept JPEG, PNG, WebP and HEIC images and PDFs only, checked from the f
 
 A reverse proxy has its own body limit (nginx defaults to 1 MB with `client_max_body_size`). Raise it to at least the maximum file size, or the proxy refuses uploads before they reach OpenBudget.
 
+Deleting an Attachment, or the transaction or Budget it belongs to, deletes its file once the database change is saved. A file that cannot be deleted then (the error is logged) stays on a queue in the database and is retried the next time the queue is drained. Each drain deletes at most 25 files, so a large delete finishes over several drains. A **Fresh Start** keeps the archived Budget's Attachments.
+
 `OPENBUDGET_STORAGE_DRIVER` picks where files go: `local` (the default: the `attachments/` directory above) or `s3`. Any other value refuses startup.
 
 ### Storing Attachments in S3
@@ -196,8 +198,6 @@ With `s3` selected, OpenBudget refuses to start and names every missing or inval
 Objects are private. OpenBudget never creates public or presigned URLs: every download streams through the app after the usual sign-in and Budget membership checks, so keep the bucket closed to public access. Switching drivers does not move existing files, so copy `attachments/` into the bucket (one object per file, key `<budget ID>/<attachment ID>`) before you switch.
 
 **Back up the bucket together with `sqlite.db`.** A volume backup no longer holds the files, and a bucket backup alone has no way to tell which Attachment each file is. Use your provider's versioning or replication for the bucket, and take both backups at the same time so they match.
-
-Deleting an Attachment, or the transaction or Budget it belongs to, deletes its file once the database change is saved. A file that cannot be deleted then (the error is logged) stays on a queue in the database and is retried by the next delete. A **Fresh Start** keeps the archived Budget's Attachments.
 
 ## Probes and logs
 

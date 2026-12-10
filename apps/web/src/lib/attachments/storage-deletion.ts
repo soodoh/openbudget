@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { attachmentStorageDeletion } from "@/db/schema";
 import type { LedgerDb } from "@/lib/services/payee-service";
 import {
@@ -7,19 +7,33 @@ import {
 } from "@/lib/storage/attachment-storage";
 import { getConfig } from "@/server/config";
 
+/** A queued key the driver could not delete, with the driver's error. */
+export interface AttachmentDeletionFailure {
+	readonly key: string;
+	readonly error: unknown;
+}
+
 export interface AttachmentDeletionDrain {
 	/** Keys whose files are gone and that left the queue. */
 	readonly deleted: readonly string[];
 	/** Keys the driver could not delete; they stay queued for a later drain. */
-	readonly failed: readonly { key: string; error: unknown }[];
+	readonly failed: readonly AttachmentDeletionFailure[];
 }
 
 /**
- * Deletes the files of every queued Attachment storage key (ADR-0003). The
- * `transaction_attachment` delete trigger fills the queue, so run this after
- * the deleting transaction commits. A key leaves the queue only once its file
- * is gone; a driver error leaves it queued. Idempotent: a key whose file is
- * already gone is simply dequeued, and concurrent drains are harmless.
+ * Most keys one drain deletes, so a request that drains never waits on a large
+ * Budget delete or a backlog. The rest stay queued for the next drain or the
+ * orphan sweep.
+ */
+export const ATTACHMENT_DELETION_DRAIN_LIMIT = 25;
+
+/**
+ * Deletes the files of the oldest queued Attachment storage keys, at most
+ * `ATTACHMENT_DELETION_DRAIN_LIMIT` (ADR-0003). The `transaction_attachment`
+ * delete trigger fills the queue, so run this after the deleting transaction
+ * commits. A key leaves the queue only once its file is gone; a driver error
+ * leaves it queued. Idempotent: a key whose file is already gone is simply
+ * dequeued, and concurrent drains are harmless.
  */
 export async function drainAttachmentDeletionQueue(
 	db: LedgerDb,
@@ -28,10 +42,15 @@ export async function drainAttachmentDeletionQueue(
 	const keys = db
 		.select({ storageKey: attachmentStorageDeletion.storageKey })
 		.from(attachmentStorageDeletion)
+		.orderBy(
+			asc(attachmentStorageDeletion.queuedAt),
+			asc(attachmentStorageDeletion.storageKey),
+		)
+		.limit(ATTACHMENT_DELETION_DRAIN_LIMIT)
 		.all()
 		.map(({ storageKey }) => storageKey);
 	const deleted: string[] = [];
-	const failed: { key: string; error: unknown }[] = [];
+	const failed: AttachmentDeletionFailure[] = [];
 	for (const key of keys) {
 		try {
 			await storage.delete(key);

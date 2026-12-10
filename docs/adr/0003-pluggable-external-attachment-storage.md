@@ -13,3 +13,7 @@ Transaction **Attachments** (images and PDFs) are stored outside the SQLite data
 - Zero-config self-hosted deployments work immediately with no extra services, storing attachments alongside `sqlite.db` on the mounted data volume while keeping the database lean.
 - Instance backups of the data volume must include the attachments directory (or configured S3 bucket) alongside `sqlite.db`; **Budget Backups** (JSON) remain lightweight and metadata-only unless an explicit archive export is requested.
 - Deletion of an **Attachment**, transaction, or **Budget** must cascade cleanup to the backing storage driver, paired with an idempotent orphan-sweep task to handle crashed writes or interrupted deletes.
+
+## Storage cleanup after a delete
+
+A trigger on `transaction_attachment` queues the storage key of every deleted Attachment row, including rows removed by an FK cascade, in `attachment_storage_deletion`. After the delete commits, the queue is drained: `AttachmentService.delete`, `syncConnection`, and each API route whose write can remove Attachments (wrapped in `withAttachmentCleanup`). The ledger services stay synchronous, so these routes drain after the service call instead of inside it. This is an accepted exception to "Thin API Routes, Authoritative Services". Each drain deletes at most 25 keys, oldest first, so no request waits on a large backlog. Keys a drain skips or fails to delete stay queued, and the orphan sweep (#201) catches anything a drain does not reach.
