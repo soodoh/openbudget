@@ -184,7 +184,7 @@ An orphan sweep keeps storage in line with the database after a crash or an inte
 - `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS`: how often it runs, in milliseconds. Default `86400000` (24 hours), at most `2147483647`; `0` turns it off.
 - `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS`: how old, in milliseconds, a file with no Attachment must be before the sweep deletes it. Default `3600000` (1 hour), at least `1`. Keep it longer than your slowest upload takes.
 
-With the `s3` driver each run lists every object in the bucket, so keep the bucket for OpenBudget alone: the sweep deletes any object older than the grace period that is not an Attachment.
+With the `s3` driver each run lists every object in the bucket, so keep the bucket for OpenBudget alone. The sweep skips keys holding anything but letters, digits, `-`, `_` and `/` (so `photo.jpg` is safe), but it deletes any other object older than the grace period, such as `exports/2026`, that no Attachment refers to.
 
 `OPENBUDGET_STORAGE_DRIVER` picks where files go: `local` (the default: the `attachments/` directory above) or `s3`. Any other value refuses startup.
 

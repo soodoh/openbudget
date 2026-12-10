@@ -21,8 +21,11 @@ export interface AttachmentOrphanSweepOptions {
 	readonly now?: Date;
 }
 
-/** What one sweep deleted and which keys failed; failed keys wait for the next sweep. */
-export type AttachmentOrphanSweep = AttachmentDeletionDrain;
+/**
+ * What one sweep deleted and which keys failed. A failed key is retried by
+ * every later sweep, with no limit.
+ */
+export type AttachmentOrphanSweepResult = AttachmentDeletionDrain;
 
 /**
  * Brings Attachment storage back in line with `transaction_attachment`
@@ -36,7 +39,7 @@ export async function sweepAttachmentStorage(
 	db: LedgerDb,
 	storage: AttachmentStorage,
 	{ graceMs, now = new Date() }: AttachmentOrphanSweepOptions,
-): Promise<AttachmentOrphanSweep> {
+): Promise<AttachmentOrphanSweepResult> {
 	const drain = await drainAttachmentDeletionQueue(db, storage, {
 		limit: null,
 	});
