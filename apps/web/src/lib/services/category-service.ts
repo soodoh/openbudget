@@ -14,6 +14,7 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	categoryGroupKindRefusal,
 	type FlexBucket,
 	isValidCategoryGroupKind,
 } from "../contracts/common";
@@ -49,18 +50,8 @@ function assertGroupKindAllowedForMode(
 	mode: BudgetMode,
 	kind: CategoryGroupKind,
 ): void {
-	if (mode === "zero_based" && kind === "income") {
-		throw new CategoryServiceError(
-			"Income category groups are not allowed in Zero-Based Mode",
-			422,
-		);
-	}
-	if (mode === "forecast" && kind === "cc_payment") {
-		throw new CategoryServiceError(
-			"Credit Card Payment category groups are not allowed in Forecast Mode",
-			422,
-		);
-	}
+	const refusal = categoryGroupKindRefusal(mode, kind);
+	if (refusal !== null) throw new CategoryServiceError(refusal, 422);
 }
 
 function assertLinkedAccountAllowed(
