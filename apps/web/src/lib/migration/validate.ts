@@ -345,7 +345,7 @@ export function validateNormalizedImport(
 	if (modeAllows(data.plannedEntries, "forecast", "Planned amounts"))
 		for (const entry of data.plannedEntries) {
 			const owner = `Planned for ${entry.month}`;
-			const key = `${forecastPlanTargetKey(checkedTarget(entry.target, owner, plannedCategoryRule))}\u0000${entry.entryKind}\u0000${entry.month}`;
+			const key = `${checkedTargetKey(entry.target, owner, plannedCategoryRule)}\u0000${entry.entryKind}\u0000${entry.month}`;
 			requireMonth(entry.month, "Planned");
 			if (!setForecastPlannedInput.shape.amount.safeParse(entry.amount).success)
 				fail(`${owner} is negative (${entry.amount}).`);
