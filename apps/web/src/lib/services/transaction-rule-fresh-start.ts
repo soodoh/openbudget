@@ -48,6 +48,22 @@ const LOST_REFERENCE_LABELS: Record<
 	memberAttribution: "Member Attribution",
 };
 
+/**
+ * A lost reference as the warning names it: by its name when the source
+ * Budget still has the row, else generically, because a deleted row's id means
+ * nothing to the reader.
+ */
+function lostReferenceLabel(
+	kind: Exclude<RuleReferenceKind, "reviewer">,
+	name: string | undefined,
+): string {
+	const label = LOST_REFERENCE_LABELS[kind];
+	if (name !== undefined) return `${label} "${name}"`;
+	return kind === "memberAttribution"
+		? `${label} to a deleted user`
+		: `a deleted ${label}`;
+}
+
 /** The new Budget's ID for a source reference, or undefined when it was not carried over. */
 function carriedOverId(
 	context: TransactionRuleCloneContext,
@@ -85,9 +101,7 @@ function remapRule(
 		const mapped = carriedOverId(context, reference);
 		if (mapped !== undefined) return mapped;
 		if (reference.kind === "reviewer") return null;
-		lost.add(
-			`${LOST_REFERENCE_LABELS[reference.kind]} "${names.get(reference.id) ?? reference.id}"`,
-		);
+		lost.add(lostReferenceLabel(reference.kind, names.get(reference.id)));
 		return reference.site === "condition" ? reference.id : null;
 	});
 	return { ...remapped, lost };
