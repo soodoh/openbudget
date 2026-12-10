@@ -34,8 +34,9 @@ const MAX_REPORTED_ERRORS = 20;
  * Checks the IR's internal consistency before anything is written: refs are
  * unique and resolve, splits add up, transfers point back at each other,
  * nothing would break a unique index, sections only the other Budget Mode uses
- * are empty, and Assigned, Planned, Rollover, Target, Snooze, Scheduled
- * Transaction and Balance Snapshot rows pass the owning service's rules.
+ * are empty, and Assigned, Planned, Move/Reset Rollover, Target, Target
+ * Snooze, Scheduled Transaction and Account Balance Snapshot rows pass the
+ * owning service's rules.
  * Returns the problems found (empty when the IR can be committed).
  * Source-independent: adapters only map fields. The README lists the checks.
  */

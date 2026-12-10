@@ -14,10 +14,13 @@ import {
 } from "./normalized-import-builder";
 
 /**
- * `validateNormalizedImport` called directly on a hand-built IR. Each check
- * family has its failing rows here; a new rule adds rows in the same style.
- * Adapter mapping and the commit are covered end to end in
- * `migration-import.test.ts`.
+ * `validateNormalizedImport` called directly on a hand-built IR. The older
+ * check families (settings, refs, Category Group kind, transfers, splits,
+ * unique indexes, dates, tombstones) and the Assigned and Planned mode gates
+ * have failing rows here; a new rule adds rows in the same style. Planned
+ * rows, Move/Reset Rollovers, Targets, Target Snoozes, Scheduled Transactions
+ * and Account Balance Snapshots are still covered only end to end in
+ * `migration-import*.test.ts`, as are adapter mapping and the commit.
  */
 
 const MODES: BudgetMode[] = ["zero_based", "forecast"];
@@ -334,7 +337,7 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
-	describe("dates and months", () => {
+	describe("transaction dates", () => {
 		it("rejects an invalid transaction date", () => {
 			const data = makeNormalizedImport({
 				transactions: [makeTransaction({ date: "2025-02-30" })],
@@ -343,7 +346,9 @@ describe("validateNormalizedImport", () => {
 				"Transaction transaction-1 has an invalid date 2025-02-30.",
 			]);
 		});
+	});
 
+	describe("Assigned", () => {
 		it("rejects an invalid Assigned month", () => {
 			const data = makeNormalizedImport({
 				assignments: [makeAssignment({ month: "2025-13" })],
@@ -457,7 +462,9 @@ describe("validateNormalizedImport", () => {
 			});
 			const errors = validateNormalizedImport(data);
 			expect(errors).toHaveLength(20);
-			expect(errors.at(-1)).not.toContain("more problems");
+			expect(errors.at(-1)).toBe(
+				"Transaction t19 has an invalid date not-a-date.",
+			);
 		});
 	});
 });

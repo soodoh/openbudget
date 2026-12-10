@@ -54,7 +54,8 @@ source.
   - Targets: `isAcceptedTargetDefinition`, one per Category, and a Credit Card
     Payment Category for `cc_payoff_by_date`.
   - Snoozes: a Target exists, and one per Target and month.
-- Scheduled Transactions: dates and anchor day (`scheduleDateProblem`), splits
+- Scheduled Transactions: dates (`isValidDay`), the custom interval and date
+  range (`scheduleDateProblem`), an anchor day of 1–31, splits
   (`scheduleSplitProblem`), refs, occurrences, and no transfer to their own
   account.
 - Account Balance Snapshots: a valid date, and one per account and day.
@@ -77,8 +78,10 @@ A new validation rule is tested on the IR itself: add failing rows to
 (`makeNormalizedImport({ mode: "forecast", categoryGroups: [...] })`). The
 builder returns the full `NormalizedBudgetImport`, so adding a required field
 to the budget, a new section, or a row type with a `make*` builder is a type
-error there until it gets a default. Row types of sections that default to
-`[]` have no builder, so add one when a test needs it. Keep an end-to-end
+error there until it gets a default. Planned entries, Move/Reset Rollovers,
+Targets, Target Snoozes, Scheduled Transactions, Account Balance Snapshots and
+tombstones have no row builder yet, so a new field on those row types isn't a
+type error; add a builder when a test needs one. Keep an end-to-end
 case through `MigrationImportService` only where the adapter's mapping is part
 of the behavior.
 
@@ -121,10 +124,13 @@ the `tagRefs` of their transaction or split line. For example,
 `forecastRolloverResets` become `rolloverMoves` and `rolloverResets`,
 `accountBalanceSnapshots` becomes `balanceSnapshots`, and the
 `scheduledTransaction*` sections nest into `scheduledTransactions[]`. Most
-`id` / `*Id` fields become `ref` / `*Ref`, but transfer, schedule and group refs
-are renamed (`transferTransactionId` → `transferRef`, `scheduledTransactionId`
-→ `scheduleRef`, `groupId` → `groupRef`), and `importId` and
-`externalTransactionId` keep their names. `sources/openbudget-json.ts` has the
+`id` / `*Id` fields become `ref` / `*Ref` (`groupId` → `groupRef`), but some
+are renamed (`transferTransactionId` → `transferRef`,
+`scheduledTransactionId` → `scheduleRef`, and a plan target's
+`categoryGroupId` → `groupRef`), and `importId` and `externalTransactionId`
+keep their names. A plan target's `targetKind` / `categoryId` /
+`categoryGroupId` columns (and `from*` / `to*` on Move Rollovers) become a
+nested `target` (or `from` / `to`) object. `sources/openbudget-json.ts` has the
 full mapping, so read it before guessing an IR key from a backup key (or the
 reverse).
 

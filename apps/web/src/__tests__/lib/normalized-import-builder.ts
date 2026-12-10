@@ -182,7 +182,8 @@ export interface NormalizedImportOverrides
  * A minimal valid IR: one account, one Category Group and one Category, every
  * other section empty. It validates with no problems in both Budget Modes.
  * Top-level sections in `overrides` replace the defaults (they don't merge),
- * so a test that overrides `categories` must keep them pointing at a group.
+ * so a test that overrides `categories` must keep them pointing at a Category
+ * Group.
  */
 export function makeNormalizedImport(
 	overrides: NormalizedImportOverrides = {},
