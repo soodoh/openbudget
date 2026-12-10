@@ -64,7 +64,8 @@ source.
   range (`scheduleDateProblem`), an anchor day of 1–31, splits
   (`scheduleSplitProblem`), refs, occurrences, no Occurrence Link to a
   transaction posted from a schedule or already Linked by another occurrence
-  (`occurrenceLinkProblem`), and no transfer to their own account.
+  (`occurrenceLinkProblem`; the Link action ignores a stale Link, an import
+  counts any other stored occurrence), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
 
 ## Adding a source (YNAB, Monarch)

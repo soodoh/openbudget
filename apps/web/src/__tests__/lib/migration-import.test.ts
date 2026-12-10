@@ -2511,7 +2511,8 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 		function damaged(
 			budgetId: string,
-			change: (backup: ReturnType<typeof JSON.parse>) => void,
+			// biome-ignore lint/suspicious/noExplicitAny: the test edits arbitrary backup JSON
+			change: (backup: any) => void,
 		) {
 			const backup = JSON.parse(backupOf(budgetId));
 			change(backup);
