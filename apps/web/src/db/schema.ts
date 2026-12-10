@@ -934,6 +934,23 @@ export const transactionAttachment = sqliteTable(
 	],
 );
 
+/**
+ * Storage keys of deleted Attachments whose files may still exist. A trigger
+ * on `transaction_attachment` (`drizzle/0045_attachment_storage_deletion.sql`)
+ * queues the key of every removed row, FK cascades included, so no delete path
+ * collects keys itself. `drainAttachmentDeletionQueue` deletes the files after
+ * the delete commits. No FK: a queued key outlives its Budget.
+ */
+export const attachmentStorageDeletion = sqliteTable(
+	"attachment_storage_deletion",
+	{
+		storageKey: text("storage_key").primaryKey(),
+		queuedAt: integer("queued_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+);
+
 export const scheduledTransactionTag = sqliteTable(
 	"scheduled_transaction_tag",
 	{

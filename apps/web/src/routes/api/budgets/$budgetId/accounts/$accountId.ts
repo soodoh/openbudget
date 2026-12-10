@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
+import { withAttachmentCleanup } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type { UpdateAccountInput } from "@/lib/contracts/ledger";
 import { AccountService } from "@/lib/services/account-service";
@@ -38,7 +39,15 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					service.delete(params.budgetId, params.accountId, access.budgetRole);
+					// Only accounts without transactions can be deleted today; the
+					// cleanup keeps this path correct if that rule is ever relaxed.
+					await withAttachmentCleanup(db, () =>
+						service.delete(
+							params.budgetId,
+							params.accountId,
+							access.budgetRole,
+						),
+					);
 					return { ok: true };
 				}),
 		},

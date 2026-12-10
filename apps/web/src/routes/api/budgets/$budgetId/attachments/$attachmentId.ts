@@ -20,6 +20,20 @@ export const Route = createFileRoute(
 					).open(params.budgetId, params.attachmentId);
 					return attachmentDownloadResponse(attachment, file);
 				}),
+			DELETE: ({ request, params }) =>
+				ledgerResponse(async () => {
+					const access = await requireBudgetAccess(
+						request,
+						params.budgetId,
+						"editor",
+					);
+					await createAttachmentService(db, getConfig()).delete(
+						params.budgetId,
+						params.attachmentId,
+						access.budgetRole,
+					);
+					return { ok: true };
+				}),
 		},
 	},
 });

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
+import { withAttachmentCleanup } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type {
 	DeleteTransactionInput,
@@ -27,11 +28,18 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					return service.update(
-						params.budgetId,
-						params.transactionId,
-						(await readLedgerJson(request)) as UpdateTransactionInput,
-						access.budgetRole,
+					const input = (await readLedgerJson(
+						request,
+					)) as UpdateTransactionInput;
+					// Unpairing a transfer, or dropping a split transfer line, deletes
+					// the counterpart.
+					return withAttachmentCleanup(db, () =>
+						service.update(
+							params.budgetId,
+							params.transactionId,
+							input,
+							access.budgetRole,
+						),
 					);
 				}),
 			DELETE: ({ request, params }) =>
@@ -41,13 +49,16 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					service.delete(
-						params.budgetId,
-						params.transactionId,
-						access.budgetRole,
-						request.body
-							? ((await readLedgerJson(request)) as DeleteTransactionInput)
-							: undefined,
+					const input = request.body
+						? ((await readLedgerJson(request)) as DeleteTransactionInput)
+						: undefined;
+					await withAttachmentCleanup(db, () =>
+						service.delete(
+							params.budgetId,
+							params.transactionId,
+							access.budgetRole,
+							input,
+						),
 					);
 					return { ok: true };
 				}),
