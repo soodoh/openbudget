@@ -6,6 +6,8 @@ import {
 	type Month,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
+	type RecurringType,
+	type RecurringTypeFilter,
 	type ScheduleStatus,
 	scheduledTransactionName,
 } from "./common";
@@ -58,17 +60,6 @@ export function recurringOccurrenceName({
 	});
 }
 
-/** What a Scheduled Transaction occurrence is, for the Recurring type pills. */
-export type RecurringType = "expense" | "income" | "transfer";
-
-export const RECURRING_TYPE_FILTERS = [
-	{ id: "all", label: "All" },
-	{ id: "expense", label: "Bills / Expenses" },
-	{ id: "income", label: "Income" },
-	{ id: "transfer", label: "Transfers" },
-] as const;
-export type RecurringTypeFilter = (typeof RECURRING_TYPE_FILTERS)[number]["id"];
-
 /**
  * Transfer schedules are Transfers; of the rest, outflows are Bills / Expenses
  * and inflows (including a zero amount) are Income.
@@ -105,18 +96,23 @@ export interface RecurringSummary {
 	net: Minor;
 }
 
+/** Both Paid states count as Paid; Due / Awaiting confirmation as Upcoming. */
+const SUMMARY_BUCKET: Record<
+	RecurringOccurrenceStatus,
+	"upcoming" | "paid" | "missed"
+> = {
+	paid_as_expected: "paid",
+	paid_amount_changed: "paid",
+	upcoming: "upcoming",
+	missed: "missed",
+};
+
 export function summarizeRecurringOccurrences(
 	occurrences: RecurringOccurrenceDto[],
 ): RecurringSummary {
 	const summary: RecurringSummary = { upcoming: 0, paid: 0, missed: 0, net: 0 };
 	for (const { status, expectedAmount } of occurrences) {
-		if (status === "upcoming") {
-			summary.upcoming += 1;
-		} else if (status === "missed") {
-			summary.missed += 1;
-		} else {
-			summary.paid += 1;
-		}
+		summary[SUMMARY_BUCKET[status]] += 1;
 		summary.net += expectedAmount;
 	}
 	return summary;

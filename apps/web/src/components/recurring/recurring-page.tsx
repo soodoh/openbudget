@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import {
 	type Month,
 	monthFromDay,
+	RECURRING_TYPE_FILTERS,
+	type RecurringTypeFilter,
 	SCHEDULE_STATUS_LABELS,
 } from "@/lib/contracts/common";
 import {
 	filterRecurringOccurrences,
-	RECURRING_TYPE_FILTERS,
 	type RecurringOccurrenceDto,
-	type RecurringTypeFilter,
 	recurringOccurrenceName,
 	summarizeRecurringOccurrences,
 } from "@/lib/contracts/recurring";
@@ -138,24 +138,25 @@ function SummaryStrip({
 	const { upcoming, paid, missed, net } =
 		summarizeRecurringOccurrences(occurrences);
 	const stats = [
-		["Upcoming", String(upcoming)],
-		["Paid", String(paid)],
-		["Missed", String(missed)],
-		[
-			"Net",
-			`${!hideAmounts && net > 0 ? "+" : ""}${formatAmount(net, currency)}`,
-		],
-	] as const;
+		{ key: "upcoming", label: "Upcoming", value: String(upcoming) },
+		{ key: "paid", label: "Paid", value: String(paid) },
+		{ key: "missed", label: "Missed", value: String(missed) },
+		{
+			key: "net",
+			label: "Net",
+			value: `${!hideAmounts && net > 0 ? "+" : ""}${formatAmount(net, currency)}`,
+		},
+	];
 	return (
 		<dl
 			aria-label="Monthly summary"
 			className="grid grid-cols-2 gap-3 rounded-xl border bg-card p-4 sm:grid-cols-4"
 		>
-			{stats.map(([label, value]) => (
-				<div key={label}>
+			{stats.map(({ key, label, value }) => (
+				<div key={key}>
 					<dt className="text-xs text-muted-foreground">{label}</dt>
 					<dd
-						data-testid={`recurring-summary-${label.toLowerCase()}`}
+						data-testid={`recurring-summary-${key}`}
 						className="text-lg font-semibold tabular-nums"
 					>
 						{value}
