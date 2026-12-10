@@ -51,7 +51,7 @@ export async function drainAttachmentDeletionQueue(
  * Drains the queue through the instance's configured driver after a request
  * that may have deleted Attachments. Never throws: the delete has already
  * committed, so a storage failure is logged and its key waits for a later
- * drain (the next delete or the orphan sweep).
+ * drain (the next request that drains the queue).
  */
 export async function deleteQueuedAttachmentFiles(
 	db: LedgerDb,
