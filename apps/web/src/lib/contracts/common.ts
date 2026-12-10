@@ -367,6 +367,25 @@ export const ATTACHMENT_MIME_TYPES = [
 	"application/pdf",
 ] as const;
 export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+/**
+ * The Attachment types every mainstream browser can draw in an `<img>`; the
+ * rest (HEIC, PDF) open in a new tab instead. A subset of
+ * `ATTACHMENT_MIME_TYPES`, enforced by its type.
+ */
+export const PREVIEWABLE_ATTACHMENT_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+] as const satisfies readonly AttachmentMimeType[];
+export type PreviewableAttachmentMimeType =
+	(typeof PREVIEWABLE_ATTACHMENT_MIME_TYPES)[number];
+export function isPreviewableAttachmentType(
+	mimeType: string,
+): mimeType is PreviewableAttachmentMimeType {
+	return (PREVIEWABLE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(
+		mimeType,
+	);
+}
 export const ATTACHMENT_MIME_TYPE_LABELS: Record<AttachmentMimeType, string> = {
 	"image/jpeg": "JPEG",
 	"image/png": "PNG",
