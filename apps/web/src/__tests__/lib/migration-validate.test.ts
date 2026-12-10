@@ -20,6 +20,7 @@ import {
 	makeTarget,
 	makeTargetSnooze,
 	makeTransaction,
+	type NormalizedImportOverrides,
 } from "./normalized-import-builder";
 
 /**
@@ -426,7 +427,7 @@ describe("validateNormalizedImport", () => {
 		const OWNER = "Scheduled Transaction schedule-1";
 		const withSchedule = (
 			schedule: Parameters<typeof makeScheduledTransaction>[0],
-			extra: Parameters<typeof makeNormalizedImport>[0] = {},
+			extra: NormalizedImportOverrides = {},
 		) =>
 			makeNormalizedImport({
 				scheduledTransactions: [makeScheduledTransaction(schedule)],
@@ -763,7 +764,7 @@ describe("validateNormalizedImport", () => {
 	describe("Planned", () => {
 		const forecast = (
 			plannedEntries: Parameters<typeof makePlannedEntry>[0][],
-			extra: Parameters<typeof makeNormalizedImport>[0] = {},
+			extra: NormalizedImportOverrides = {},
 		) =>
 			makeNormalizedImport({
 				mode: "forecast",
@@ -850,7 +851,7 @@ describe("validateNormalizedImport", () => {
 				mode: "forecast",
 				rolloverMoves: rolloverMoves.map(makeRolloverMove),
 			});
-		const OWNER = "A Move Rollover in 2025-01";
+		const MOVE = "A Move Rollover in 2025-01";
 
 		it("accepts a Move from a Category to the Flex Budget, and a negative amount", () => {
 			expect(
@@ -865,7 +866,7 @@ describe("validateNormalizedImport", () => {
 				{ from: { kind: "category", categoryRef: "missing" } },
 			]);
 			expect(validateNormalizedImport(data)).toEqual([
-				`${OWNER} refers to a missing Category (missing).`,
+				`${MOVE} refers to a missing Category (missing).`,
 			]);
 		});
 
@@ -874,7 +875,7 @@ describe("validateNormalizedImport", () => {
 				{ to: { kind: "category_group", groupRef: "missing" } },
 			]);
 			expect(validateNormalizedImport(data)).toEqual([
-				`${OWNER} refers to a missing Category Group (missing).`,
+				`${MOVE} refers to a missing Category Group (missing).`,
 			]);
 		});
 
@@ -886,7 +887,7 @@ describe("validateNormalizedImport", () => {
 
 		it("rejects an amount of 0", () => {
 			expect(validateNormalizedImport(forecast([{ amount: 0 }]))).toEqual([
-				`${OWNER} moves an amount of 0.`,
+				`${MOVE} moves an amount of 0.`,
 			]);
 		});
 
@@ -898,7 +899,7 @@ describe("validateNormalizedImport", () => {
 				},
 			]);
 			expect(validateNormalizedImport(data)).toEqual([
-				`${OWNER} moves Rollover from a target to itself.`,
+				`${MOVE} moves Rollover from a target to itself.`,
 			]);
 		});
 
@@ -964,7 +965,7 @@ describe("validateNormalizedImport", () => {
 	describe("Targets", () => {
 		const zeroBased = (
 			targets: Parameters<typeof makeTarget>[0][],
-			extra: Parameters<typeof makeNormalizedImport>[0] = {},
+			extra: NormalizedImportOverrides = {},
 		) =>
 			makeNormalizedImport({
 				mode: "zero_based",
@@ -1031,11 +1032,11 @@ describe("validateNormalizedImport", () => {
 	describe("Target Snoozes", () => {
 		const zeroBased = (
 			targetSnoozes: Parameters<typeof makeTargetSnooze>[0][],
-			withTarget = true,
+			targets = [makeTarget()],
 		) =>
 			makeNormalizedImport({
 				mode: "zero_based",
-				targets: withTarget ? [makeTarget()] : [],
+				targets,
 				targetSnoozes: targetSnoozes.map(makeTargetSnooze),
 			});
 
@@ -1065,7 +1066,7 @@ describe("validateNormalizedImport", () => {
 		});
 
 		it("rejects a Snooze on a Category without a Target", () => {
-			expect(validateNormalizedImport(zeroBased([{}], false))).toEqual([
+			expect(validateNormalizedImport(zeroBased([{}], []))).toEqual([
 				"A Target Snooze for 2025-01 refers to a Category without a Target (category-1).",
 			]);
 		});
