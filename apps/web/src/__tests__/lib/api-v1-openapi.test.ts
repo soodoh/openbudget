@@ -123,7 +123,7 @@ describe("/api/v1 OpenAPI document", () => {
 			},
 		});
 		expect(Object.keys(operation.responses)).toEqual(
-			expect.arrayContaining(["201", "400", "401", "403", "404"]),
+			expect.arrayContaining(["201", "400", "401", "403", "404", "429"]),
 		);
 		expect(operation.description).toMatch(/read_write/);
 	});

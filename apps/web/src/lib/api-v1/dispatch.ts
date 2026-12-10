@@ -156,10 +156,10 @@ async function dispatch(
 	db: LedgerDb,
 	endpoints: readonly ApiV1Endpoint[],
 	request: Request,
+	token: AuthenticatedPersonalAccessToken,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const path = url.pathname.slice(API_V1_PREFIX.length) || "/";
-	const token = authenticate(db, request);
 
 	const matched = route(endpoints, request.method, path);
 	const endpoint = matched.endpoint;
@@ -205,29 +205,67 @@ async function dispatch(
 	});
 }
 
+/** A token's rate-limit state for one request. */
+export interface ApiV1RateLimit {
+	/** `RateLimit-*` (and, when refused, `Retry-After`) headers to send. */
+	headers: Record<string, string>;
+	refused: boolean;
+}
+
+export interface ApiV1RequestOptions {
+	/**
+	 * Spends one request from the token's allowance. Runs only once the token
+	 * has authenticated, so bad credentials never spend a real token's budget.
+	 */
+	rateLimit?: (token: AuthenticatedPersonalAccessToken) => ApiV1RateLimit;
+}
+
+function toResponse(error: unknown): Response {
+	if (error instanceof ApiV1Error) return error.toResponse();
+	if (error instanceof ServiceError) {
+		return new ApiV1Error(
+			error.status,
+			SERVICE_ERROR_CODES[error.status],
+			error.message,
+			error.headers,
+		).toResponse();
+	}
+	throw error;
+}
+
 /**
  * Answers one `/api/v1` request from the registered endpoints: authenticates
- * the bearer **Personal Access Token**, routes, validates the request against
- * the endpoint's schemas, enforces Budget scope, capability and the owner's
- * live **Budget Role**, then validates the response.
+ * the bearer **Personal Access Token**, spends its rate limit, routes,
+ * validates the request against the endpoint's schemas, enforces Budget scope,
+ * capability and the owner's live **Budget Role**, then validates the
+ * response. Every response after authentication carries the rate-limit
+ * headers, errors included.
  */
 export async function handleApiV1Request(
 	db: LedgerDb,
 	endpoints: readonly ApiV1Endpoint[],
 	request: Request,
+	options: ApiV1RequestOptions = {},
 ): Promise<Response> {
+	let limitHeaders: Record<string, string> = {};
+	let response: Response;
 	try {
-		return await dispatch(db, endpoints, request);
-	} catch (error) {
-		if (error instanceof ApiV1Error) return error.toResponse();
-		if (error instanceof ServiceError) {
-			return new ApiV1Error(
-				error.status,
-				SERVICE_ERROR_CODES[error.status],
-				error.message,
-				error.headers,
-			).toResponse();
+		const token = authenticate(db, request);
+		const limit = options.rateLimit?.(token);
+		if (limit) limitHeaders = limit.headers;
+		if (limit?.refused) {
+			throw new ApiV1Error(
+				429,
+				"rate_limited",
+				"This Personal Access Token has made too many requests; retry after Retry-After seconds",
+			);
 		}
-		throw error;
+		response = await dispatch(db, endpoints, request, token);
+	} catch (error) {
+		response = toResponse(error);
 	}
+	for (const [name, value] of Object.entries(limitHeaders)) {
+		response.headers.set(name, value);
+	}
+	return response;
 }

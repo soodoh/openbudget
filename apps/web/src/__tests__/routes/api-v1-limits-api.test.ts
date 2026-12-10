@@ -83,7 +83,7 @@ describe("/api/v1 rate limiting and CORS", () => {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 		const [userRoute, tokensRoute] = await Promise.all([
-			import("@/routes/api/v1/user"),
+			import("@/routes/api/v1/$"),
 			import("@/routes/api/settings/personal-access-tokens/index"),
 		]);
 		const user = handlersOf(userRoute.Route);
@@ -154,7 +154,12 @@ describe("/api/v1 rate limiting and CORS", () => {
 			expect(fourth.headers.get("ratelimit-limit")).toBe("3");
 			expect(fourth.headers.get("ratelimit-remaining")).toBe("0");
 			expect(fourth.headers.get("ratelimit-reset")).toBe("30");
-			expect(await fourth.json()).toEqual({ error: "Too Many Requests" });
+			expect(await fourth.json()).toEqual({
+				error: {
+					code: "rate_limited",
+					message: expect.stringContaining("too many requests"),
+				},
+			});
 
 			// Token U, owned by the same user, has its own window.
 			const other = await api.getUser(u);
@@ -172,6 +177,28 @@ describe("/api/v1 rate limiting and CORS", () => {
 			const slid = await api.getUser(t);
 			expect(slid.status).toBe(200);
 			expect(slid.headers.get("ratelimit-remaining")).toBe("0");
+			expect((await api.getUser(t)).status).toBe(429);
+		});
+
+		it("shares one allowance across every endpoint and marks error responses", async () => {
+			const api = await setup({ apiRateLimitPerMin: 2 });
+			const t = api.createToken();
+			const get = (path: string) =>
+				call(
+					api.user.GET,
+					new Request(`http://localhost/api/v1${path}`, {
+						headers: { authorization: `Bearer ${t}` },
+					}),
+				);
+
+			const budgets = await get("/budgets");
+			expect(budgets.status).toBe(200);
+			expect(budgets.headers.get("ratelimit-remaining")).toBe("1");
+
+			const missing = await get("/no-such-endpoint");
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("ratelimit-remaining")).toBe("0");
+
 			expect((await api.getUser(t)).status).toBe(429);
 		});
 

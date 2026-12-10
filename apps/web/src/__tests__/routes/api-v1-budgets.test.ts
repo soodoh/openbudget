@@ -5,6 +5,7 @@ import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { MemberService } from "@/lib/services/member-service";
 import { PersonalAccessTokenService } from "@/lib/services/personal-access-token-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 type Handler = (context: {
@@ -67,9 +68,11 @@ describe("/api/v1 Budget reads", () => {
 	afterEach(() => {
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
+		vi.doUnmock("@/server/config");
 	});
 
 	async function loadApi() {
+		mockConfig();
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth", () => ({
 			auth: { api: { getSession: vi.fn(async () => null) } },
