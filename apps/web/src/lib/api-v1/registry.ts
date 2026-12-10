@@ -1,5 +1,10 @@
 import type { ApiV1Endpoint } from "./endpoint";
 import { getBudget, listBudgets } from "./endpoints/budgets";
+import {
+	getIncomeExpenseReport,
+	getNetWorthReport,
+	getSpendingReport,
+} from "./endpoints/reports";
 import { getUser } from "./endpoints/user";
 
 /**
@@ -14,4 +19,7 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	getUser,
 	listBudgets,
 	getBudget,
+	getSpendingReport,
+	getIncomeExpenseReport,
+	getNetWorthReport,
 ];

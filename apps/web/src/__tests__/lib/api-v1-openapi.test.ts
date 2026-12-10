@@ -27,6 +27,9 @@ describe("/api/v1 OpenAPI document", () => {
 		expect(Object.keys(document.paths).sort()).toEqual([
 			"/budgets",
 			"/budgets/{budgetId}",
+			"/budgets/{budgetId}/reports/income-expense",
+			"/budgets/{budgetId}/reports/net-worth",
+			"/budgets/{budgetId}/reports/spending",
 			"/user",
 		]);
 		expect(document.servers).toEqual([{ url: "/api/v1" }]);
