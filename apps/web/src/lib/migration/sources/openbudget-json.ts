@@ -31,6 +31,13 @@ import type {
 	MigrationSourceAdapter,
 } from "../source-adapter";
 
+/** Sections formatVersion 3 added: Forecast Mode planning state. */
+const FORECAST_PLANNING_SECTIONS = [
+	"forecastPlanEntries",
+	"forecastRolloverMoves",
+	"forecastRolloverResets",
+] as const;
+
 /**
  * Sections this build understands. A section missing here means the file came
  * from a newer OpenBudget, so the import is blocked rather than losing data.
@@ -51,18 +58,10 @@ const RESTORED_SECTIONS = [
 	"splits",
 	"transactionSplitTags",
 	"monthlyBudgets",
-	"forecastPlanEntries",
-	"forecastRolloverMoves",
-	"forecastRolloverResets",
+	...FORECAST_PLANNING_SECTIONS,
 	"syncedTransactionTombstones",
 ] as const;
 
-/** Sections formatVersion 3 added: Forecast Mode planning state. */
-const FORECAST_PLANNING_SECTIONS = [
-	"forecastPlanEntries",
-	"forecastRolloverMoves",
-	"forecastRolloverResets",
-] as const;
 const FORECAST_PLANNING_SECTION_LABELS: Record<
 	(typeof FORECAST_PLANNING_SECTIONS)[number],
 	string
@@ -483,7 +482,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 const OLDEST_FORMAT_VERSION = 2;
 
 /**
- * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.12) as version 3. Version
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.13) as version 3. Version
  * 2 had no Forecast planning sections, so they restore empty; the caller
  * rejects a version 2 file that has them. The next bump chains this through
  * an `upgradeFromVersion3` rather than editing the version it writes.

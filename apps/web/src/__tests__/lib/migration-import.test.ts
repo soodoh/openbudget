@@ -503,6 +503,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(true);
 		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([]);
 		expect(preview.budget).toMatchObject({
 			name: "Household",
 			mode: "zero_based",
@@ -790,6 +791,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		const contents = backupOf(budgetId);
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([]);
 		expect(preview.canCommit).toBe(true);
 		expect(preview.modeSummary).toBe(
 			"Forecast Mode (Category Layout), as in the imported file. To switch modes later, use Fresh Start.",

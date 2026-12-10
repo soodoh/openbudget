@@ -291,6 +291,7 @@ describe("Migration Import: Forecast planning state", () => {
 
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([]);
 		expect(preview.canCommit).toBe(true);
 		const restored = service.commit(restorerId, {
 			source: SOURCE,
@@ -431,42 +432,77 @@ describe("Migration Import: Forecast planning state", () => {
 		expect(rowCounts(db)).toEqual(before);
 	}
 
-	it("blocks a backup whose mode-specific rows don't match its Budget Mode", () => {
-		const { budgetId } = seedForecastBudget(db, ownerId);
-		const backup = JSON.parse(backupOf(budgetId));
-
-		blocked(
-			JSON.stringify({
+	describe("blocks a backup whose mode-specific rows don't match its Budget Mode", () => {
+		/**
+		 * The seeded backup flipped to Zero-Based, with only `section`'s
+		 * planning rows kept. Its Income group becomes an expense group so the
+		 * group-kind rule stays quiet and the planning gate is the only error.
+		 */
+		function zeroBasedWith(
+			section:
+				| "forecastPlanEntries"
+				| "forecastRolloverMoves"
+				| "forecastRolloverResets",
+		): string {
+			const { budgetId } = seedForecastBudget(db, ownerId);
+			const backup = JSON.parse(backupOf(budgetId));
+			return JSON.stringify({
 				...backup,
 				budget: { ...backup.budget, mode: "zero_based" },
-			}),
-			[
-				'Category Group "Income": Income category groups are not allowed in Zero-Based Mode',
-				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
-				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
-				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
-			],
-		);
+				groups: backup.groups.map((g: { kind: string }) =>
+					g.kind === "income" ? { ...g, kind: "expense" } : g,
+				),
+				forecastPlanEntries: [],
+				forecastRolloverMoves: [],
+				forecastRolloverResets: [],
+				[section]: backup[section],
+			});
+		}
 
-		const [category] = backup.categories;
-		blocked(
-			JSON.stringify({
-				...backup,
-				monthlyBudgets: [
-					{
-						id: "assigned",
-						categoryId: category.id,
-						month: "2026-03",
-						assigned: 10_000,
-						createdAt: backup.exportedAt,
-						updatedAt: backup.exportedAt,
-					},
+		it("Planned in a Zero-Based budget", () => {
+			blocked(zeroBasedWith("forecastPlanEntries"), [
+				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
+			]);
+		});
+
+		it("Move Rollovers in a Zero-Based budget", () => {
+			blocked(zeroBasedWith("forecastRolloverMoves"), [
+				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
+			]);
+		});
+
+		it("Reset Rollovers in a Zero-Based budget", () => {
+			blocked(zeroBasedWith("forecastRolloverResets"), [
+				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
+			]);
+		});
+
+		it("Assigned in a Forecast budget, with one error for several rows", () => {
+			const { budgetId } = seedForecastBudget(db, ownerId);
+			const backup = JSON.parse(backupOf(budgetId));
+			const [first, second] = backup.categories;
+			const assigned = (id: string, categoryId: string) => ({
+				id,
+				categoryId,
+				month: "2026-03",
+				assigned: 10_000,
+				createdAt: backup.exportedAt,
+				updatedAt: backup.exportedAt,
+			});
+
+			blocked(
+				JSON.stringify({
+					...backup,
+					monthlyBudgets: [
+						assigned("assigned-1", first.id),
+						assigned("assigned-2", second.id),
+					],
+				}),
+				[
+					"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
 				],
-			}),
-			[
-				"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
-			],
-		);
+			);
+		});
 	});
 
 	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
