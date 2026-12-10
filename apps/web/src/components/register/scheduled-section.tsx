@@ -519,7 +519,7 @@ export function ScheduledSection({
 	);
 }
 
-interface ScheduledFormDialogProps {
+export interface ScheduledFormDialogProps {
 	budgetId: string;
 	budgetMode: BudgetMode;
 	accounts: AccountSummary[];
@@ -533,7 +533,8 @@ interface ScheduledFormDialogProps {
 	onOpenChange: (open: boolean) => void;
 }
 
-function ScheduledFormDialog({
+/** The schedule editor: the register and the All Recurring tab share it. */
+export function ScheduledFormDialog({
 	budgetId,
 	budgetMode,
 	accounts,

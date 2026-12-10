@@ -1757,4 +1757,94 @@ describe("RecurringService", () => {
 			expect(nextDateOf(weekly)).toBe("2026-03-09");
 		});
 	});
+
+	describe("schedule history", () => {
+		it.each(["active", "paused", "ended"] as const)(
+			"lists a %s schedule's posted and linked occurrences, newest first, whatever the month",
+			(status) => {
+				const bill = schedule({ nextDate: "2026-01-03", amount: -299 });
+				const jan = schedules.postOccurrence("budget", bill, "2026-01-03");
+				const feb = ledgerRow({
+					date: "2026-02-06",
+					amount: -350,
+					cleared: true,
+				});
+				schedules.linkOccurrence("budget", bill, "2026-02-03", feb, "editor");
+				schedules.skipOccurrence("budget", bill, "2026-03-03");
+				schedules.update("budget", bill, { status });
+
+				const history = recurring.getScheduleHistory("budget", bill, NOW);
+				expect(history).toMatchObject([
+					{
+						scheduleId: bill,
+						dueDate: "2026-02-03",
+						scheduleStatus: status,
+						status: "paid_amount_changed",
+						delta: -51,
+						resolution: { transactionId: feb, date: "2026-02-06", via: "link" },
+					},
+					{
+						scheduleId: bill,
+						dueDate: "2026-01-03",
+						status: "paid_as_expected",
+						resolution: { transactionId: jan.transactionId, via: "schedule" },
+					},
+				]);
+			},
+		);
+
+		it("keeps two schedules on the same Payee apart", () => {
+			const small = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const large = schedule({ nextDate: "2026-03-10", amount: -999 });
+			const smallRow = schedules.postOccurrence("budget", small, "2026-03-03");
+			schedules.postOccurrence("budget", large, "2026-03-10");
+
+			expect(
+				recurring
+					.getScheduleHistory("budget", small, NOW)
+					.map(({ scheduleId, resolution }) => [
+						scheduleId,
+						resolution?.transactionId,
+					]),
+			).toEqual([[small, smallRow.transactionId]]);
+		});
+
+		it("omits a deleted or hidden row and a schedule with no history", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			expect(recurring.getScheduleHistory("budget", bill, NOW)).toEqual([]);
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+			);
+			new TransactionService(db).delete("budget", transactionId);
+			expect(recurring.getScheduleHistory("budget", bill, NOW)).toEqual([]);
+		});
+
+		it("keeps a posted occurrence tied to its date after the row is re-dated", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+			);
+			new TransactionService(db).update("budget", transactionId, {
+				date: "2026-03-09",
+			});
+
+			expect(recurring.getScheduleHistory("budget", bill, NOW)).toMatchObject([
+				{ dueDate: "2026-03-03", resolution: { date: "2026-03-09" } },
+			]);
+		});
+
+		it("rejects a schedule in another budget or an unknown one", () => {
+			const bill = schedule({});
+			expect(() => recurring.getScheduleHistory("other", bill, NOW)).toThrow(
+				"Schedule not found",
+			);
+			expect(() =>
+				recurring.getScheduleHistory("budget", "missing", NOW),
+			).toThrow("Schedule not found");
+		});
+	});
 });

@@ -153,6 +153,7 @@ async function renderPage(
 			<AmountsWorkspace>
 				<RecurringPage
 					budgetId="budget"
+					budgetMode="zero_based"
 					currency="USD"
 					timezone={timezone}
 					readOnly={readOnly}

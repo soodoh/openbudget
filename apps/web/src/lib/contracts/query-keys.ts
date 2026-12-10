@@ -71,6 +71,9 @@ export const queryKeys = {
 			scheduleId,
 			occurrenceDate,
 		] as const,
+	/** Nested under `recurring` so schedule and ledger edits refresh it too. */
+	recurringScheduleHistory: (budgetId: string, scheduleId: string) =>
+		[...recurring(budgetId), "history", scheduleId] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
 	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>

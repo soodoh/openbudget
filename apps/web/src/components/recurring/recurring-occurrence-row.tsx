@@ -2,6 +2,9 @@ import {
 	FastForward,
 	Link2,
 	type LucideIcon,
+	Pause,
+	RotateCcw,
+	Square,
 	Undo2,
 	Unlink,
 } from "lucide-react";
@@ -27,13 +30,21 @@ export function formatDueDate(day: string): string {
 	}).format(new Date(`${day}T00:00:00Z`));
 }
 
-/** Each handler is null when its action doesn't apply to the occurrence. */
+/**
+ * What an Editor can do from one occurrence. Each handler is null when its
+ * action doesn't apply. Skip, Link and Undo act on the occurrence; Pause,
+ * Resume and End act on its schedule, as in the register and the All
+ * Recurring tab.
+ */
 export interface OccurrenceActions {
 	pending: boolean;
 	onSkip: (() => void) | null;
 	onLink: (() => void) | null;
 	/** Undo skip or Unlink, by the occurrence's override. */
 	onUndo: (() => void) | null;
+	onPause: (() => void) | null;
+	onResume: (() => void) | null;
+	onEnd: (() => void) | null;
 }
 
 /** One occurrence in the List, and in the Calendar's mobile day agenda. */
@@ -95,7 +106,7 @@ export function OccurrenceRow({
 				)}
 			</div>
 			{actions && (
-				<div className="flex shrink-0 gap-1">
+				<div className="flex shrink-0 flex-wrap gap-1">
 					{actions.onUndo && occurrence.override && (
 						<UndoOverrideButton
 							override={occurrence.override}
@@ -125,6 +136,42 @@ export function OccurrenceRow({
 						>
 							<FastForward aria-hidden="true" />
 							Skip
+						</Button>
+					)}
+					{actions.onPause && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Pause ${name}`}
+							disabled={actions.pending}
+							onClick={actions.onPause}
+						>
+							<Pause aria-hidden="true" />
+							Pause
+						</Button>
+					)}
+					{actions.onResume && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Resume ${name}`}
+							disabled={actions.pending}
+							onClick={actions.onResume}
+						>
+							<RotateCcw aria-hidden="true" />
+							Resume
+						</Button>
+					)}
+					{actions.onEnd && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`End ${name}`}
+							disabled={actions.pending}
+							onClick={actions.onEnd}
+						>
+							<Square aria-hidden="true" />
+							End
 						</Button>
 					)}
 				</div>

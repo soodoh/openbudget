@@ -30,7 +30,7 @@ import {
 	getTodayInTimezone,
 	isStaleOverride,
 } from "../planning/occurrences";
-import { type DbExecutor, requireBudget } from "./payee-service";
+import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 
 /**
  * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
@@ -185,6 +185,26 @@ function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 				eq(financialAccount.budgetId, budgetId),
 				eq(transaction.isHidden, false),
 				inArray(transaction.id, ids),
+			),
+		)
+		.all();
+}
+
+/** The visible ledger rows posted for the schedule, wherever they are dated. */
+function loadScheduleLedgerRows(
+	db: DbExecutor,
+	budgetId: string,
+	scheduleId: string,
+) {
+	return db
+		.select(ledgerColumns)
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				eq(transaction.isHidden, false),
+				eq(transaction.scheduledTransactionId, scheduleId),
 			),
 		)
 		.all();
@@ -685,6 +705,87 @@ export class RecurringService {
 						a.scheduleId.localeCompare(b.scheduleId),
 				),
 		};
+	}
+
+	/**
+	 * Every occurrence of one schedule that a ledger row resolves explicitly:
+	 * the rows it posted and the ones Linked to it, newest first, in any month.
+	 * The schedule's status doesn't matter, so Paused and Ended schedules keep
+	 * their history. A Skip, and an occurrence whose row was deleted or hidden,
+	 * isn't history. Never writes.
+	 */
+	getScheduleHistory(
+		budgetId: string,
+		scheduleId: string,
+		now = new Date(),
+	): RecurringOccurrenceDto[] {
+		const { timezone } = requireBudget(this.db, budgetId);
+		const today = getTodayInTimezone(timezone, now);
+		const schedule = loadSchedules(this.db, budgetId).find(
+			({ id }) => id === scheduleId,
+		);
+		if (!schedule) throw new ServiceError(404, "Schedule not found");
+		const scheduleById = new Map([[schedule.id, schedule]]);
+		const recorded =
+			withoutStaleOverrides(
+				loadRecordedOccurrences(this.db, [schedule.id]),
+				scheduleById,
+			).get(schedule.id) ?? [];
+
+		const history = new Map<Day, Occurrence>();
+		const linkedIds = recorded.flatMap(({ status, linkedTransactionId }) =>
+			status === "linked" && linkedTransactionId !== null
+				? [linkedTransactionId]
+				: [],
+		);
+		const linkedRows = new Map(
+			loadLedgerRowsById(this.db, budgetId, linkedIds).map((row) => [
+				row.id,
+				{ ...row, postedFor: null },
+			]),
+		);
+		// A Link wins over automatic resolution, as on the month view.
+		for (const { date, status, linkedTransactionId } of recorded) {
+			const row =
+				status === "linked" && linkedTransactionId !== null
+					? linkedRows.get(linkedTransactionId)
+					: undefined;
+			if (row) {
+				history.set(date, {
+					schedule,
+					dueDate: date,
+					skipped: false,
+					resolution: { row, via: "link" },
+				});
+			}
+		}
+		const posted = recorded
+			.filter(({ status }) => status === "posted")
+			.map(({ date }) => date);
+		const postedRows = withPostedFor(
+			loadScheduleLedgerRows(this.db, budgetId, schedule.id),
+			scheduleById,
+			new Map([[schedule.id, posted]]),
+		);
+		// Prefer the row still on its occurrence's own date when two share one.
+		postedRows.sort(
+			(a, b) =>
+				Number(b.date === b.postedFor) - Number(a.date === a.postedFor) ||
+				a.date.localeCompare(b.date) ||
+				a.id.localeCompare(b.id),
+		);
+		for (const row of postedRows) {
+			if (row.postedFor === null || history.has(row.postedFor)) continue;
+			history.set(row.postedFor, {
+				schedule,
+				dueDate: row.postedFor,
+				skipped: false,
+				resolution: { row, via: "schedule" },
+			});
+		}
+		return [...history.values()]
+			.sort((a, b) => b.dueDate.localeCompare(a.dueDate))
+			.map((occurrence) => toDto(occurrence, today));
 	}
 }
 
