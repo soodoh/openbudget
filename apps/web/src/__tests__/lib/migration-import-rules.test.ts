@@ -10,6 +10,7 @@ import { FocusedViewService } from "@/lib/services/focused-view-service";
 import { ImportService } from "@/lib/services/import-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
+import { backupAtVersion } from "./backup-format-contract";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -577,10 +578,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		];
 
 		function version5Backup(budgetId: string) {
-			const backup = JSON.parse(backupOf(budgetId));
-			backup.formatVersion = 5;
-			for (const section of SECTIONS) delete backup[section];
-			return backup;
+			return backupAtVersion(JSON.parse(backupOf(budgetId)), 5);
 		}
 
 		it("still restores, with no rules, views or mappings", () => {

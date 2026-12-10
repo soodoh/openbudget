@@ -216,6 +216,9 @@ export function makeNormalizedImport(
 		scheduledTransactions: [],
 		balanceSnapshots: [],
 		syncedTransactionTombstones: [],
+		transactionRules: [],
+		focusedViews: [],
+		importMappings: [],
 		...sections,
 	};
 }
