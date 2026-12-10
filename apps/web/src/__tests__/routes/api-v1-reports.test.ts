@@ -394,4 +394,23 @@ describe("/api/v1 reports", () => {
 			}
 		}
 	});
+
+	it("names the public end_month field when the range is reversed", async () => {
+		const call = await loadApi();
+		const budgetId = seedBudget();
+		const token = createToken();
+		for (const report of ["spending", "income-expense", "net-worth"]) {
+			const response = await call(
+				token,
+				`/budgets/${budgetId}/reports/${report}?start_month=2026-05&end_month=2026-03`,
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toEqual({
+				error: {
+					code: "invalid_request",
+					message: "query.end_month: must not be before start_month",
+				},
+			});
+		}
+	});
 });

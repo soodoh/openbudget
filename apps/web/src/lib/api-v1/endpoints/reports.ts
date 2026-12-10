@@ -10,20 +10,25 @@ import { apiV1Component } from "../components";
 import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
 import { currencyFields } from "../schemas";
 
-const monthRangeQuery = z.object({
-	start_month: z
-		.string()
-		.refine(isValidMonth, "expected YYYY-MM")
-		.describe("First month of the report, as `YYYY-MM`"),
-	end_month: z
-		.string()
-		.refine(isValidMonth, "expected YYYY-MM")
-		.describe(
-			"Last month of the report, as `YYYY-MM`. Not before `start_month`.",
-		),
-});
+const monthRangeQuery = z
+	.object({
+		start_month: z
+			.string()
+			.refine(isValidMonth, "expected YYYY-MM")
+			.describe("First month of the report, as `YYYY-MM`"),
+		end_month: z
+			.string()
+			.refine(isValidMonth, "expected YYYY-MM")
+			.describe(
+				"Last month of the report, as `YYYY-MM`. Not before `start_month`.",
+			),
+	})
+	.refine((query) => query.start_month <= query.end_month, {
+		path: ["end_month"],
+		message: "must not be before start_month",
+	});
 
-const minor = (description: string) => z.int().describe(description);
+const minorUnits = (description: string) => z.int().describe(description);
 
 const reportFields = {
 	...currencyFields,
@@ -36,7 +41,7 @@ export const apiV1SpendingReportSchema = apiV1Component(
 	z
 		.object({
 			...reportFields,
-			total: minor("Net spending across all categories, in minor units"),
+			total: minorUnits("Net spending across all categories, in minor units"),
 			items: z.array(
 				z.object({
 					category_id: z
@@ -44,7 +49,7 @@ export const apiV1SpendingReportSchema = apiV1Component(
 						.nullable()
 						.describe("`null` for uncategorized spending"),
 					category_name: z.string().nullable(),
-					amount: minor(
+					amount: minorUnits(
 						"Net spending in this category, in minor units. Always positive.",
 					),
 				}),
@@ -63,11 +68,11 @@ export const apiV1IncomeExpenseReportSchema = apiV1Component(
 			rows: z.array(
 				z.object({
 					month: z.string().describe("`YYYY-MM`"),
-					income: minor(
-						"Income in the month, in minor units: uncategorized inflows, plus income-group categories in a Forecast Budget",
+					income: minorUnits(
+						"Income in the month, in minor units: uncategorized inflows, plus income-group categories in a Budget in Forecast Mode",
 					),
-					expenses: minor("Net expenses in the month, in minor units"),
-					net: minor("`income` minus `expenses`, in minor units"),
+					expenses: minorUnits("Net expenses in the month, in minor units"),
+					net: minorUnits("`income` minus `expenses`, in minor units"),
 				}),
 			),
 		})
@@ -84,11 +89,11 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 			points: z.array(
 				z.object({
 					month: z.string().describe("`YYYY-MM`"),
-					assets: minor("Sum of positive account balances at month end"),
-					liabilities: minor(
+					assets: minorUnits("Sum of positive account balances at month end"),
+					liabilities: minorUnits(
 						"Sum of negative account balances at month end, as a positive amount",
 					),
-					net_worth: minor("`assets` minus `liabilities`"),
+					net_worth: minorUnits("`assets` minus `liabilities`"),
 				}),
 			),
 		})
@@ -110,8 +115,11 @@ function currencyOf(
 	};
 }
 
-/** Runs a report, answering `400` for the range problems the service finds. */
-function run<T>(report: () => T): T {
+/**
+ * Safety net behind the query schema: maps a range problem the service still
+ * finds to `400 invalid_request`, since the service's message uses internal names.
+ */
+function rangeErrorsAs400<T>(report: () => T): T {
 	try {
 		return report();
 	} catch (error) {
@@ -138,7 +146,7 @@ export const getSpendingReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1SpendingReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = run(() =>
+		const report = rangeErrorsAs400(() =>
 			new ReportService(db).getSpendingBreakdown(
 				budget.id,
 				query.start_month,
@@ -174,7 +182,7 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1IncomeExpenseReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = run(() =>
+		const report = rangeErrorsAs400(() =>
 			new ReportService(db).getIncomeExpense(
 				budget.id,
 				query.start_month,
@@ -186,7 +194,12 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 				...currencyOf(db, budget.id),
 				start_month: report.startMonth,
 				end_month: report.endMonth,
-				rows: report.rows,
+				rows: report.rows.map((row) => ({
+					month: row.month,
+					income: row.income,
+					expenses: row.expenses,
+					net: row.net,
+				})),
 			},
 		};
 	},
@@ -205,7 +218,7 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = run(() =>
+		const report = rangeErrorsAs400(() =>
 			new ReportService(db).getNetWorth(
 				budget.id,
 				query.start_month,
