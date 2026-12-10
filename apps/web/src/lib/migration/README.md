@@ -173,6 +173,13 @@ but without a record of which occurrences already posted, so the preview warns
 (`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
 not on which sections the file has.
 
+Tests build an older backup with `backupAtVersion(backup, version)`
+(`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
+the sections `BACKUP_FORMAT_CONTRACTS[version]` froze, not by deleting sections
+by hand. A damaged-file test adds that one deliberate change: it deletes the
+section it means to drop, or copies back the newer section it means to smuggle
+in. A new version then needs no edits to the older-version fixtures.
+
 Restore applies the app's Target rules, not copies of them.
 `isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
 stored Target through `upsertTargetInput`, and `TargetService` shares the

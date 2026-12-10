@@ -21,6 +21,7 @@ import { ForecastRolloverAdjustmentService } from "@/lib/services/forecast-rollo
 import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { createTestDb, rowCounts } from "../test-utils";
+import { backupAtVersion } from "./backup-format-contract";
 
 type Db = ReturnType<typeof createTestDb>;
 
@@ -619,16 +620,8 @@ describe("Migration Import: Forecast planning state", () => {
 
 	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
-		const {
-			forecastPlanEntries: _planned,
-			forecastRolloverMoves: _moves,
-			forecastRolloverResets: _resets,
-			targetSnoozes: _snoozes,
-			scheduledTransactionOccurrences: _occurrences,
-			accountBalanceSnapshots: _balanceSnapshots,
-			...older
-		} = JSON.parse(backupOf(budgetId));
-		const contents = JSON.stringify({ ...older, formatVersion: 2 });
+		const older = backupAtVersion(JSON.parse(backupOf(budgetId)), 2);
+		const contents = JSON.stringify(older);
 
 		const preview = service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(true);
@@ -652,8 +645,7 @@ describe("Migration Import: Forecast planning state", () => {
 		// A Zero-Based budget never had Forecast planning to lose.
 		const zeroBased = JSON.stringify({
 			...older,
-			formatVersion: 2,
-			budget: { ...older.budget, mode: "zero_based" },
+			budget: { ...(older.budget as object), mode: "zero_based" },
 		});
 		expect(
 			service.preview({ source: SOURCE, contents: zeroBased }).warnings,
@@ -662,13 +654,16 @@ describe("Migration Import: Forecast planning state", () => {
 
 	it("blocks a formatVersion 2 backup that has a Forecast planning section", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
-		const { forecastRolloverMoves: _moves, ...older } = JSON.parse(
-			backupOf(budgetId),
-		);
+		const full = JSON.parse(backupOf(budgetId));
+		const backup = {
+			...backupAtVersion(full, 2),
+			forecastPlanEntries: full.forecastPlanEntries,
+			forecastRolloverResets: full.forecastRolloverResets,
+		};
 
 		const preview = service.preview({
 			source: SOURCE,
-			contents: JSON.stringify({ ...older, formatVersion: 2 }),
+			contents: JSON.stringify(backup),
 		});
 
 		expect(preview.canCommit).toBe(false);
@@ -679,17 +674,12 @@ describe("Migration Import: Forecast planning state", () => {
 
 	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
-		const {
-			forecastRolloverResets: _resets,
-			targetSnoozes: _snoozes,
-			scheduledTransactionOccurrences: _occurrences,
-			accountBalanceSnapshots: _balanceSnapshots,
-			...damaged
-		} = JSON.parse(backupOf(budgetId));
+		const damaged = backupAtVersion(JSON.parse(backupOf(budgetId)), 3);
+		delete damaged.forecastRolloverResets;
 
 		const preview = service.preview({
 			source: SOURCE,
-			contents: JSON.stringify({ ...damaged, formatVersion: 3 }),
+			contents: JSON.stringify(damaged),
 		});
 
 		expect(preview.canCommit).toBe(false);
