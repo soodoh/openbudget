@@ -3,6 +3,10 @@ import { and, asc, count, eq } from "drizzle-orm";
 import { transactionAttachment } from "@/db/schema";
 import { detectAttachmentType } from "@/lib/attachments/file-type";
 import { sanitizeAttachmentFilename } from "@/lib/attachments/filename";
+import {
+	attachmentTooLarge,
+	unsupportedAttachmentType,
+} from "@/lib/attachments/limits";
 import type { AttachmentUpload } from "@/lib/attachments/upload-request";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
@@ -34,14 +38,11 @@ export interface AttachmentActor {
 
 type AttachmentRow = typeof transactionAttachment.$inferSelect;
 
-const UNSUPPORTED_TYPE =
-	"Unsupported file type: upload a JPEG, PNG, WebP or HEIC image, or a PDF.";
-
-function formatBytes(bytes: number): string {
-	const mb = 1024 * 1024;
-	if (bytes % mb === 0) return `${bytes / mb} MB`;
-	if (bytes % 1024 === 0) return `${bytes / 1024} KB`;
-	return `${bytes} bytes`;
+function byTransaction(budgetId: string, transactionId: string) {
+	return and(
+		eq(transactionAttachment.budgetId, budgetId),
+		eq(transactionAttachment.transactionId, transactionId),
+	);
 }
 
 function toSummary(row: AttachmentRow): AttachmentSummary {
@@ -75,12 +76,7 @@ export class AttachmentService {
 		return this.db
 			.select()
 			.from(transactionAttachment)
-			.where(
-				and(
-					eq(transactionAttachment.budgetId, budgetId),
-					eq(transactionAttachment.transactionId, transactionId),
-				),
-			)
+			.where(byTransaction(budgetId, transactionId))
 			.orderBy(
 				asc(transactionAttachment.createdAt),
 				asc(transactionAttachment.id),
@@ -106,16 +102,13 @@ export class AttachmentService {
 			throw new ServiceError(400, "The file is empty.");
 		}
 		if (bytes.length > this.limits.maxBytes) {
-			throw new ServiceError(
-				413,
-				`Attachments can be at most ${formatBytes(this.limits.maxBytes)}.`,
-				{ maxBytes: this.limits.maxBytes },
-			);
+			throw attachmentTooLarge(this.limits.maxBytes);
 		}
 		const mimeType = detectAttachmentType(bytes);
-		if (!mimeType) throw new ServiceError(415, UNSUPPORTED_TYPE);
+		if (!mimeType) throw unsupportedAttachmentType();
 		this.requireBelowAttachmentLimit(this.db, budgetId, transactionId);
 
+		const sha256 = createHash("sha256").update(bytes).digest("hex");
 		const id = generateId();
 		const storageKey = attachmentStorageKey(budgetId, id);
 		await this.storage.put(storageKey, bytes, mimeType);
@@ -135,7 +128,7 @@ export class AttachmentService {
 							mimeType,
 							sizeBytes: bytes.length,
 							storageKey,
-							sha256: createHash("sha256").update(bytes).digest("hex"),
+							sha256,
 							uploadedByUserId: actor.userId,
 						})
 						.returning()
@@ -179,12 +172,7 @@ export class AttachmentService {
 		const [{ total }] = db
 			.select({ total: count() })
 			.from(transactionAttachment)
-			.where(
-				and(
-					eq(transactionAttachment.budgetId, budgetId),
-					eq(transactionAttachment.transactionId, transactionId),
-				),
-			)
+			.where(byTransaction(budgetId, transactionId))
 			.all();
 		const max = this.limits.maxPerTransaction;
 		if (total >= max) {

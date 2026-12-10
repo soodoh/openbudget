@@ -93,7 +93,10 @@ const MAX_SECRET_FILE_BYTES = 64 * 1024;
 const MAX_TICK_INTERVAL_MS = 2_147_483_647;
 export const DEFAULT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION = 5;
-/** Uploads are read into memory, so one file stays under 1 GiB. */
+/**
+ * Uploads are read into memory, about three copies at once while parsing
+ * (see `readAttachmentUpload`), so one file stays under 1 GiB.
+ */
 const MAX_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
 const CHOWN_COMMAND =
 	"docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data";

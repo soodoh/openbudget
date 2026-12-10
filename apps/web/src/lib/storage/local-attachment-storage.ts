@@ -22,6 +22,15 @@ import {
 	parseStorageKey,
 } from "./storage-key";
 
+/** The hidden name `put` writes to before renaming the file into place. */
+const TEMP_FILE = /^\.[0-9a-f-]{36}\.tmp$/;
+
+/**
+ * A temporary file this old belongs to a write that died before its `catch`
+ * could clean up (a crash or kill), so `listKeys` removes it.
+ */
+export const STALE_TEMP_FILE_MS = 60 * 60 * 1000;
+
 function isMissing(error: unknown): boolean {
 	const code = (error as NodeJS.ErrnoException | null)?.code;
 	return code === "ENOENT" || code === "ENOTDIR";
@@ -53,6 +62,15 @@ async function writeBody(handle: FileHandle, body: StorageBody) {
 		}
 	} finally {
 		reader.releaseLock();
+	}
+}
+
+async function removeIfStale(path: string, staleBefore: number) {
+	try {
+		if ((await stat(path)).mtimeMs < staleBefore)
+			await rm(path, { force: true });
+	} catch (error) {
+		if (!isMissing(error)) throw error;
 	}
 }
 
@@ -115,8 +133,10 @@ export class LocalAttachmentStorage implements AttachmentStorage {
 		}
 	}
 
+	/** Also removes temporary files left by writes that never finished. */
 	async listKeys(prefix: string): Promise<StoredKey[]> {
 		const keys: StoredKey[] = [];
+		const staleBefore = Date.now() - STALE_TEMP_FILE_MS;
 		const walk = async (dir: string) => {
 			let entries: Dirent[];
 			try {
@@ -126,8 +146,12 @@ export class LocalAttachmentStorage implements AttachmentStorage {
 				throw error;
 			}
 			for (const entry of entries) {
-				if (entry.name.startsWith(".")) continue;
 				const path = join(dir, entry.name);
+				if (entry.isFile() && TEMP_FILE.test(entry.name)) {
+					await removeIfStale(path, staleBefore);
+					continue;
+				}
+				if (entry.name.startsWith(".")) continue;
 				if (entry.isDirectory()) {
 					await walk(path);
 					continue;

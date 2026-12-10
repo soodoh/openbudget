@@ -484,7 +484,7 @@ describe("loadConfig", () => {
 	});
 
 	describe("attachments", () => {
-		it("stores Attachments on the local driver with 10 MB and 5-per-transaction limits by default", () => {
+		it("stores Attachments on the local driver with 10 MiB and 5-per-transaction limits by default", () => {
 			expect(load(baseEnv()).attachments).toEqual({
 				storageDriver: "local",
 				maxBytes: 10 * 1024 * 1024,

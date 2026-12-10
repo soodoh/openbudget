@@ -329,7 +329,17 @@ describe("Attachment routes", () => {
 			bytes: png(1025),
 		});
 		expect(tooBig.status).toBe(413);
-		expect((await tooBig.json()).error).toMatch(/at most 1 KB/);
+		const tooBigBody = await tooBig.json();
+		expect(tooBigBody.error).toMatch(/at most 1 KiB/);
+		// Far past the limit, the request reader refuses the body before the
+		// service sees it; the client still gets the same answer.
+		const wayTooBig = await api.upload("editor", {
+			name: "huge.png",
+			type: "image/png",
+			bytes: png(200 * 1024),
+		});
+		expect(wayTooBig.status).toBe(413);
+		expect(await wayTooBig.json()).toEqual(tooBigBody);
 
 		const empty = await api.upload("editor", {
 			name: "empty.pdf",

@@ -31,7 +31,11 @@ export interface AttachmentStorage {
 	get(key: string): Promise<StoredObject | null>;
 	/** Removes the object; a missing key is a no-op. */
 	delete(key: string): Promise<void>;
-	/** Every stored key that starts with `prefix` (`""` for all). */
+	/**
+	 * Every stored key that starts with `prefix` (`""` for all). A driver
+	 * whose partial writes outlive a crash removes the stale ones here, so
+	 * the orphan sweep needs nothing beyond this interface.
+	 */
 	listKeys(prefix: string): Promise<StoredKey[]>;
 }
 

@@ -1,4 +1,5 @@
 import { ServiceError } from "@/lib/services/payee-service";
+import { attachmentTooLarge } from "./limits";
 
 /** Room for multipart boundaries and part headers around the file. */
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -26,18 +27,16 @@ function decodeMultipartFilename(name: string): string {
 	);
 }
 
-function tooLarge(): ServiceError {
-	return new ServiceError(
-		413,
-		"The upload is larger than the Attachment size limit.",
-	);
-}
-
-/** Reads the body, refusing it once it passes `limit` bytes. */
+/**
+ * Reads the body, refusing it once it passes `maxBytes` plus room for the
+ * multipart framing.
+ */
 async function readBody(
 	request: Request,
-	limit: number,
+	maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
+	const limit = maxBytes + MULTIPART_OVERHEAD_BYTES;
+	const tooLarge = () => attachmentTooLarge(maxBytes);
 	const declared = Number(request.headers.get("content-length"));
 	if (Number.isFinite(declared) && declared > limit) throw tooLarge();
 	if (!request.body) return new Uint8Array();
@@ -66,7 +65,9 @@ async function readBody(
 /**
  * The `file` part of a `multipart/form-data` upload. The body is read with a
  * cap just above `maxBytes`, so an oversized upload is never held whole; the
- * exact per-file limit is the service's to enforce.
+ * exact per-file limit is the service's to enforce. While parsing, an upload
+ * briefly takes about three times its size in memory (the body, the parsed
+ * form and the file's bytes).
  */
 export async function readAttachmentUpload(
 	request: Request,
@@ -76,7 +77,7 @@ export async function readAttachmentUpload(
 	if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
 		throw new ServiceError(400, "Upload the file as multipart/form-data.");
 	}
-	const body = await readBody(request, maxBytes + MULTIPART_OVERHEAD_BYTES);
+	const body = await readBody(request, maxBytes);
 	let form: FormData;
 	try {
 		form = await new Response(body, {

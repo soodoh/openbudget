@@ -366,6 +366,13 @@ export const ATTACHMENT_MIME_TYPES = [
 	"application/pdf",
 ] as const;
 export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+export const ATTACHMENT_MIME_TYPE_LABELS: Record<AttachmentMimeType, string> = {
+	"image/jpeg": "JPEG",
+	"image/png": "PNG",
+	"image/webp": "WebP",
+	"image/heic": "HEIC",
+	"application/pdf": "PDF",
+};
 export const TAG_COLORS = [
 	"red",
 	"orange",
