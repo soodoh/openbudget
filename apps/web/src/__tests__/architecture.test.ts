@@ -89,6 +89,9 @@ describe("architecture guardrails", () => {
 			// apply): the other side of a row the rules already ran on, so no
 			// Transaction Rules and no Payee learning (it has no Payee).
 			"lib/services/rule-transfer-counterpart.ts": 1,
+			// Migration Import restore: rows are copied as the source holds them
+			// into a new Budget, so no Transaction Rules and no Payee learning.
+			"lib/migration/commit.ts": 1,
 		});
 	});
 });

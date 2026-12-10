@@ -1,0 +1,117 @@
+import {
+	BUDGET_MODE_LABELS,
+	FORECAST_LAYOUT_LABELS,
+	isTrackingAccountType,
+} from "@/lib/contracts/common";
+import type {
+	MigrationPreview,
+	MigrationSourceId,
+	MigrationWarning,
+} from "@/lib/contracts/migration";
+import type { NormalizedBudgetImport } from "./normalized-import";
+import { importedBalances } from "./validate";
+
+/** A parsed, validated upload, ready to preview or commit. */
+export interface StagedMigrationImport {
+	source: MigrationSourceId;
+	data: NormalizedBudgetImport | null;
+	warnings: MigrationWarning[];
+	/** Blocking: when not empty the commit refuses the import. */
+	errors: string[];
+}
+
+function modeSummary(data: NormalizedBudgetImport): string {
+	const { mode, forecastLayout } = data.budget;
+	const label =
+		mode === "forecast"
+			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
+			: BUDGET_MODE_LABELS[mode];
+	return data.source.id === "openbudget_json"
+		? `${label}, kept from the backup. To switch modes later, use Fresh Start.`
+		: `${label}.`;
+}
+
+/** The Parse & Stage preview of a staged import. Pure: writes nothing. */
+export function buildMigrationPreview({
+	source,
+	data,
+	warnings,
+	errors,
+}: StagedMigrationImport): MigrationPreview {
+	if (!data)
+		return {
+			source,
+			canCommit: false,
+			errors,
+			warnings,
+			budget: null,
+			modeSummary: null,
+			counts: null,
+			accounts: [],
+		};
+
+	const totals = importedBalances(data);
+	const accounts = [...data.accounts]
+		.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+		.map((account) => {
+			const { balance, transactionCount } = totals.get(account.ref) ?? {
+				balance: 0,
+				transactionCount: 0,
+			};
+			return {
+				name: account.name,
+				type: account.type,
+				family: isTrackingAccountType(account.type)
+					? ("tracking" as const)
+					: ("budget" as const),
+				onBudget: account.onBudget,
+				closed: account.closed,
+				transactionCount,
+				balance,
+				sourceBalance: account.sourceBalance,
+				matches:
+					account.sourceBalance === null || account.sourceBalance === balance,
+			};
+		});
+	const splits = data.transactions.flatMap((tx) => tx.splits);
+	const plainTransfers = data.transactions.filter(
+		(tx) =>
+			tx.transferRef !== null &&
+			tx.splits.length === 0 &&
+			!splits.some(({ transferRef }) => transferRef === tx.ref),
+	).length;
+
+	return {
+		source,
+		canCommit: errors.length === 0,
+		errors,
+		warnings,
+		budget: {
+			name: data.budget.name,
+			currency: data.budget.currency,
+			mode: data.budget.mode,
+			timezone: data.budget.timezone,
+			forecastLayout: data.budget.forecastLayout,
+		},
+		modeSummary: modeSummary(data),
+		counts: {
+			accounts: accounts.length,
+			budgetAccounts: accounts.filter(({ family }) => family === "budget")
+				.length,
+			trackingAccounts: accounts.filter(({ family }) => family === "tracking")
+				.length,
+			closedAccounts: accounts.filter(({ closed }) => closed).length,
+			categoryGroups: data.categoryGroups.length,
+			categories: data.categories.length,
+			payees: data.payees.length,
+			tags: data.tags.length,
+			transactions: data.transactions.length,
+			splits: splits.length,
+			transfers:
+				plainTransfers / 2 +
+				splits.filter(({ transferRef }) => transferRef !== null).length,
+			assignedMonths: new Set(data.assignments.map(({ month }) => month)).size,
+		},
+		accounts,
+	};
+}

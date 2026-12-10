@@ -1,0 +1,52 @@
+# Migration Import
+
+A **Migration Import** turns one source file into a brand-new **Budget** that
+only the importing user owns. It never merges into an existing Budget.
+
+```
+source file ──adapter.parse──▶ NormalizedBudgetImport ──validate──▶ preview
+                                                         └────────▶ commitNormalizedImport (one SQLite transaction)
+```
+
+| File                          | Role                                                                                                                                                              |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
+| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
+| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
+| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold.                                                  |
+| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
+| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
+| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
+
+Routes: `POST /api/budgets/import/preview` (writes nothing) and
+`POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
+`{ source, contents }`; the commit also takes `name`. The wizard is at
+`/budgets/import`.
+
+## Adding a source (YNAB, Monarch)
+
+1. Write `sources/<source>.ts` exporting a `MigrationSourceAdapter`. Parse the
+   file and map it into `NormalizedBudgetImport`: pick a `ref` per row (the
+   source's own ids are fine), fill every field, and set `sourceBalance` on an
+   account when the source reports one, so the preview can check it. Return
+   `{ ok: false, errors }` for files you can't read, and warnings for anything
+   you drop or change.
+2. Register it in `sources/index.ts` and set its entry in `MIGRATION_SOURCES`
+   (`lib/contracts/migration.ts`) to `available`.
+3. Test the adapter through `MigrationImportService` with a fixture file.
+
+Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
+example Targets or Scheduled Transactions) needs a new IR field, a validation
+rule and a commit step, and every source then gets it.
+
+The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001).
+A mode override, if a source offers one, belongs in that source's adapter
+options, not in the commit.
+
+## OpenBudget JSON backups
+
+`sources/openbudget-json.ts` reads `formatVersion: 2` files written by
+`ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
+it doesn't know, blocks the import with the "newer version of OpenBudget"
+message, so nothing is silently dropped. Sections it knows but doesn't restore
+yet (Targets, Scheduled Transactions) produce a warning instead.

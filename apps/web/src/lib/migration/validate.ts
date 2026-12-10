@@ -1,0 +1,192 @@
+import {
+	isValidDay,
+	isValidMonth,
+	isValidTimezone,
+} from "@/lib/contracts/common";
+import { isSupportedCurrency } from "@/lib/currency";
+import type {
+	NormalizedBudgetImport,
+	NormalizedTransaction,
+} from "./normalized-import";
+
+const MAX_REPORTED_ERRORS = 20;
+
+/**
+ * Checks the IR's internal consistency before anything is written: refs are
+ * unique and resolve, splits add up, transfers point back at each other, and
+ * nothing would break a unique index. Returns the problems found (empty when
+ * the IR can be committed). Source-independent: adapters only map fields.
+ */
+export function validateNormalizedImport(
+	data: NormalizedBudgetImport,
+): string[] {
+	const errors: string[] = [];
+	const fail = (message: string) => errors.push(message);
+
+	if (!isSupportedCurrency(data.budget.currency))
+		fail(`The currency ${data.budget.currency} isn't supported.`);
+	if (!isValidTimezone(data.budget.timezone))
+		fail(`The timezone ${data.budget.timezone} isn't valid.`);
+
+	const refs = <T extends { ref: string }>(rows: T[], label: string) => {
+		const byRef = new Map<string, T>();
+		for (const row of rows) {
+			if (byRef.has(row.ref)) fail(`Two ${label} share the id ${row.ref}.`);
+			byRef.set(row.ref, row);
+		}
+		return byRef;
+	};
+	const accounts = refs(data.accounts, "accounts");
+	const groups = refs(data.categoryGroups, "Category Groups");
+	const categories = refs(data.categories, "Categories");
+	const payees = refs(data.payees, "Payees");
+	const tags = refs(data.tags, "Tags");
+	const transactions = refs(data.transactions, "transactions");
+	refs(
+		data.transactions.flatMap(({ splits }) => splits),
+		"split lines",
+	);
+
+	const requireRef = (
+		map: ReadonlyMap<string, unknown>,
+		ref: string | null,
+		owner: string,
+		kind: string,
+	) => {
+		if (ref !== null && !map.has(ref))
+			fail(`${owner} refers to a missing ${kind} (${ref}).`);
+	};
+
+	const linkedAccounts = new Set<string>();
+	for (const cat of data.categories) {
+		const owner = `Category "${cat.name}"`;
+		requireRef(groups, cat.groupRef, owner, "Category Group");
+		requireRef(accounts, cat.linkedAccountRef, owner, "account");
+		if (cat.linkedAccountRef !== null) {
+			if (linkedAccounts.has(cat.linkedAccountRef))
+				fail(
+					`Two Categories pay the same credit card (${cat.linkedAccountRef}).`,
+				);
+			linkedAccounts.add(cat.linkedAccountRef);
+		}
+	}
+	for (const p of data.payees)
+		requireRef(categories, p.autoCategoryRef, `Payee "${p.name}"`, "Category");
+
+	const tagNames = new Set<string>();
+	for (const t of data.tags) {
+		if (tagNames.has(t.name)) fail(`Two Tags are named "${t.name}".`);
+		tagNames.add(t.name);
+	}
+
+	const accountKeys = new Set<string>();
+	const uniquePerAccount = (
+		tx: NormalizedTransaction,
+		field: "importId" | "externalTransactionId",
+	) => {
+		const value = tx[field];
+		if (value === null) return;
+		const key = `${field}\u0000${tx.accountRef}\u0000${value}`;
+		if (accountKeys.has(key))
+			fail(`Two transactions in one account share the ${field} ${value}.`);
+		accountKeys.add(key);
+	};
+
+	for (const tx of data.transactions) {
+		const owner = `Transaction ${tx.ref}`;
+		if (!isValidDay(tx.date)) fail(`${owner} has an invalid date ${tx.date}.`);
+		requireRef(accounts, tx.accountRef, owner, "account");
+		requireRef(payees, tx.payeeRef, owner, "Payee");
+		requireRef(categories, tx.categoryRef, owner, "Category");
+		requireRef(
+			categories,
+			tx.transferPairSnapshot?.categoryRef ?? null,
+			owner,
+			"Category",
+		);
+		for (const tagRef of tx.tagRefs) requireRef(tags, tagRef, owner, "Tag");
+		uniquePerAccount(tx, "importId");
+		uniquePerAccount(tx, "externalTransactionId");
+
+		if (tx.transferRef !== null) {
+			const other = transactions.get(tx.transferRef);
+			if (!other)
+				requireRef(transactions, tx.transferRef, owner, "transaction");
+			else if (
+				other.transferRef !== tx.ref &&
+				!other.splits.some(({ transferRef }) => transferRef === tx.ref)
+			)
+				fail(`${owner}'s transfer counterpart doesn't point back at it.`);
+		}
+
+		if (tx.splits.length > 0) {
+			const total = tx.splits.reduce((sum, { amount }) => sum + amount, 0);
+			if (total !== tx.amount)
+				fail(`${owner}'s split lines don't add up to its amount.`);
+		}
+		for (const split of tx.splits) {
+			const lineOwner = `Split line ${split.ref}`;
+			requireRef(payees, split.payeeRef, lineOwner, "Payee");
+			requireRef(categories, split.categoryRef, lineOwner, "Category");
+			for (const tagRef of split.tagRefs)
+				requireRef(tags, tagRef, lineOwner, "Tag");
+			if (split.transferRef === null) continue;
+			const counterpart = transactions.get(split.transferRef);
+			if (!counterpart)
+				requireRef(transactions, split.transferRef, lineOwner, "transaction");
+			else if (counterpart.transferRef !== tx.ref)
+				fail(`${lineOwner}'s transfer counterpart doesn't point back at it.`);
+		}
+	}
+
+	const assigned = new Set<string>();
+	for (const a of data.assignments) {
+		requireRef(
+			categories,
+			a.categoryRef,
+			`Assigned for ${a.month}`,
+			"Category",
+		);
+		if (!isValidMonth(a.month))
+			fail(`Assigned has an invalid month ${a.month}.`);
+		const key = `${a.categoryRef}\u0000${a.month}`;
+		if (assigned.has(key))
+			fail(`A Category has two Assigned values for ${a.month}.`);
+		assigned.add(key);
+	}
+
+	const tombstones = new Set<string>();
+	for (const t of data.syncedTransactionTombstones) {
+		requireRef(
+			accounts,
+			t.accountRef,
+			"A synced-transaction tombstone",
+			"account",
+		);
+		const key = `${t.accountRef}\u0000${t.provider}\u0000${t.externalTransactionId}`;
+		if (!tombstones.has(key)) tombstones.add(key);
+		else fail(`A synced-transaction tombstone appears twice.`);
+	}
+
+	if (errors.length <= MAX_REPORTED_ERRORS) return errors;
+	return [
+		...errors.slice(0, MAX_REPORTED_ERRORS),
+		`…and ${errors.length - MAX_REPORTED_ERRORS} more problems.`,
+	];
+}
+
+/** Each account's balance after import: the sum of its rows' amounts. */
+export function importedBalances(
+	data: NormalizedBudgetImport,
+): Map<string, { balance: number; transactionCount: number }> {
+	const totals = new Map(
+		data.accounts.map(({ ref }) => [ref, { balance: 0, transactionCount: 0 }]),
+	);
+	for (const { accountRef, amount } of data.transactions) {
+		const total = totals.get(accountRef);
+		if (!total) continue;
+		total.balance += amount;
+		total.transactionCount += 1;
+	}
+	return totals;
+}

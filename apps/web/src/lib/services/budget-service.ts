@@ -39,7 +39,6 @@ import {
 	isValidMinor,
 	isValidMonth,
 	isValidTimezone,
-	type Minor,
 	type Month,
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
@@ -104,28 +103,26 @@ export class BudgetServiceError extends Error {
 	}
 }
 
-function insertBudget(
+/**
+ * Inserts a new **Budget** with `userId` as its only Owner. Every path that
+ * creates a Budget (create, Fresh Start, Migration Import) goes through here.
+ */
+export function insertBudget(
 	db: Pick<Db, "insert">,
 	userId: string,
-	input: {
-		name: string;
-		currency: string;
-		mode: BudgetMode;
-		timezone: string;
-		referenceMonthlyIncome?: Minor | null;
-	},
+	input: Omit<
+		typeof budget.$inferInsert,
+		| "id"
+		| "createdBy"
+		| "revision"
+		| "minRetainedRevision"
+		| "createdAt"
+		| "updatedAt"
+	>,
 ) {
 	const created = db
 		.insert(budget)
-		.values({
-			id: generateId(),
-			name: input.name,
-			currency: input.currency,
-			mode: input.mode,
-			timezone: input.timezone,
-			referenceMonthlyIncome: input.referenceMonthlyIncome,
-			createdBy: userId,
-		})
+		.values({ ...input, id: generateId(), createdBy: userId })
 		.returning()
 		.get();
 	db.insert(budgetMember)

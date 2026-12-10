@@ -1,0 +1,307 @@
+import { inArray, sql } from "drizzle-orm";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import type * as schema from "@/db/schema";
+import {
+	category,
+	categoryGroup,
+	financialAccount,
+	monthlyBudget,
+	payee,
+	syncedTransactionTombstone,
+	tag,
+	transaction,
+	transactionSplit,
+	transactionSplitTag,
+	transactionTag,
+} from "@/db/schema";
+import type { MigrationCommitResult } from "@/lib/contracts/migration";
+import { generateId } from "@/lib/id";
+import { insertBudget } from "@/lib/services/budget-service";
+import type { NormalizedBudgetImport } from "./normalized-import";
+import { importedBalances, validateNormalizedImport } from "./validate";
+
+type Db = BunSQLiteDatabase<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** Rows per multi-row INSERT, well under SQLite's bound-variable limit. */
+const INSERT_CHUNK = 200;
+
+export class MigrationCommitError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "MigrationCommitError";
+	}
+}
+
+function insertAll<T extends SQLiteTable>(
+	tx: Tx,
+	table: T,
+	rows: Array<T["$inferInsert"]>,
+): void {
+	for (let i = 0; i < rows.length; i += INSERT_CHUNK)
+		tx.insert(table)
+			.values(rows.slice(i, i + INSERT_CHUNK))
+			.run();
+}
+
+/** Fresh ids for every ref, so no source id reaches the database. */
+function freshIds(rows: Array<{ ref: string }>): Map<string, string> {
+	return new Map(rows.map(({ ref }) => [ref, generateId()]));
+}
+
+function resolver(ids: ReadonlyMap<string, string>, kind: string) {
+	return (ref: string): string => {
+		const id = ids.get(ref);
+		if (id === undefined)
+			throw new MigrationCommitError(`Unresolved ${kind} reference ${ref}`);
+		return id;
+	};
+}
+
+function optional(resolve: (ref: string) => string) {
+	return (ref: string | null): string | null =>
+		ref === null ? null : resolve(ref);
+}
+
+/**
+ * Writes a validated import into a brand-new **Budget** owned only by
+ * `userId`, inside one SQLite transaction. Any error (an invalid IR, a
+ * constraint, a balance that doesn't match) rolls the whole import back, so
+ * no partial Budget is ever left behind. Source-independent: every adapter's
+ * IR goes through here unchanged.
+ */
+export function commitNormalizedImport(
+	db: Db,
+	userId: string,
+	data: NormalizedBudgetImport,
+	options: { name: string },
+): MigrationCommitResult {
+	const problems = validateNormalizedImport(data);
+	if (problems.length > 0) throw new MigrationCommitError(problems[0]);
+
+	return db.transaction(
+		(tx) => {
+			const { budget: settings } = data;
+			const created = insertBudget(tx, userId, {
+				name: options.name,
+				currency: settings.currency,
+				mode: settings.mode,
+				timezone: settings.timezone,
+				referenceMonthlyIncome: settings.referenceMonthlyIncome,
+				forecastLayout: settings.forecastLayout,
+				flexLayoutInitialized: settings.flexLayoutInitialized,
+				...settings.flexBudgetRollover,
+			});
+			const budgetId = created.id;
+
+			const accountIds = freshIds(data.accounts);
+			const groupIds = freshIds(data.categoryGroups);
+			const categoryIds = freshIds(data.categories);
+			const payeeIds = freshIds(data.payees);
+			const tagIds = freshIds(data.tags);
+			const transactionIds = freshIds(data.transactions);
+			const splitIds = freshIds(data.transactions.flatMap((t) => t.splits));
+			const accountId = resolver(accountIds, "account");
+			const groupId = resolver(groupIds, "Category Group");
+			const categoryId = resolver(categoryIds, "Category");
+			const payeeId = resolver(payeeIds, "Payee");
+			const tagId = resolver(tagIds, "Tag");
+			const transactionId = resolver(transactionIds, "transaction");
+			const splitId = resolver(splitIds, "split line");
+
+			insertAll(
+				tx,
+				financialAccount,
+				data.accounts.map((account) => ({
+					id: accountId(account.ref),
+					budgetId,
+					name: account.name,
+					type: account.type,
+					onBudget: account.onBudget,
+					closed: account.closed,
+					notes: account.notes,
+					sortOrder: account.sortOrder,
+				})),
+			);
+			insertAll(
+				tx,
+				categoryGroup,
+				data.categoryGroups.map((group) => ({
+					id: groupId(group.ref),
+					budgetId,
+					name: group.name,
+					kind: group.kind,
+					sortOrder: group.sortOrder,
+					isHidden: group.isHidden,
+					budgetingScope: group.budgetingScope,
+					flexBucket: group.flexBucket,
+					...group.rollover,
+				})),
+			);
+			insertAll(
+				tx,
+				category,
+				data.categories.map((cat) => ({
+					id: categoryId(cat.ref),
+					groupId: groupId(cat.groupRef),
+					name: cat.name,
+					sortOrder: cat.sortOrder,
+					isHidden: cat.isHidden,
+					notes: cat.notes,
+					flexBucket: cat.flexBucket,
+					linkedAccountId: optional(accountId)(cat.linkedAccountRef),
+					...cat.rollover,
+				})),
+			);
+			insertAll(
+				tx,
+				payee,
+				data.payees.map((p) => ({
+					id: payeeId(p.ref),
+					budgetId,
+					name: p.name,
+					autoCategoryId: optional(categoryId)(p.autoCategoryRef),
+					autoCategoryMode: p.autoCategoryMode,
+					isHidden: p.isHidden,
+				})),
+			);
+			insertAll(
+				tx,
+				tag,
+				data.tags.map((t) => ({
+					id: tagId(t.ref),
+					budgetId,
+					name: t.name,
+					color: t.color,
+					isArchived: t.isArchived,
+					sortOrder: t.sortOrder,
+				})),
+			);
+
+			const ledgerRows = data.transactions.map(
+				(t): typeof transaction.$inferInsert => ({
+					id: transactionId(t.ref),
+					accountId: accountId(t.accountRef),
+					date: t.date,
+					amount: t.amount,
+					payeeId: optional(payeeId)(t.payeeRef),
+					categoryId: optional(categoryId)(t.categoryRef),
+					memo: t.memo,
+					originalStatement: t.originalStatement,
+					cleared: t.cleared,
+					reconciled: t.reconciled,
+					transferTransactionId: optional(transactionId)(t.transferRef),
+					reviewStatus: t.reviewStatus,
+					reviewNote: t.reviewNote,
+					importId: t.importId,
+					externalTransactionId: t.externalTransactionId,
+					entryKind: t.entryKind,
+					isHidden: t.isHidden,
+					matchState: t.matchState,
+					matchedPreviousSnapshot: t.matchedPreviousSnapshot,
+					transferPairSnapshot: t.transferPairSnapshot && {
+						categoryId: optional(categoryId)(
+							t.transferPairSnapshot.categoryRef,
+						),
+					},
+					transferPairUnlinked: t.transferPairUnlinked,
+					...(t.createdAt ? { createdAt: t.createdAt } : {}),
+				}),
+			);
+			for (let i = 0; i < ledgerRows.length; i += INSERT_CHUNK)
+				tx.insert(transaction)
+					.values(ledgerRows.slice(i, i + INSERT_CHUNK))
+					.run();
+			insertAll(
+				tx,
+				transactionTag,
+				data.transactions.flatMap((t) =>
+					[...new Set(t.tagRefs)].map((ref) => ({
+						transactionId: transactionId(t.ref),
+						tagId: tagId(ref),
+					})),
+				),
+			);
+			const splits = data.transactions.flatMap((t) =>
+				t.splits.map((line) => ({ parentRef: t.ref, line })),
+			);
+			insertAll(
+				tx,
+				transactionSplit,
+				splits.map(({ parentRef, line }) => ({
+					id: splitId(line.ref),
+					transactionId: transactionId(parentRef),
+					categoryId: optional(categoryId)(line.categoryRef),
+					payeeId: optional(payeeId)(line.payeeRef),
+					transferTransactionId: optional(transactionId)(line.transferRef),
+					amount: line.amount,
+					memo: line.memo,
+				})),
+			);
+			insertAll(
+				tx,
+				transactionSplitTag,
+				splits.flatMap(({ line }) =>
+					[...new Set(line.tagRefs)].map((ref) => ({
+						splitId: splitId(line.ref),
+						tagId: tagId(ref),
+					})),
+				),
+			);
+
+			insertAll(
+				tx,
+				monthlyBudget,
+				data.assignments.map((a) => ({
+					id: generateId(),
+					categoryId: categoryId(a.categoryRef),
+					month: a.month,
+					assigned: a.assigned,
+				})),
+			);
+			insertAll(
+				tx,
+				syncedTransactionTombstone,
+				data.syncedTransactionTombstones.map((t) => ({
+					id: generateId(),
+					accountId: accountId(t.accountRef),
+					provider: t.provider,
+					externalTransactionId: t.externalTransactionId,
+				})),
+			);
+
+			requireMatchingBalances(tx, data, accountIds);
+			return { id: budgetId, name: created.name, mode: created.mode };
+		},
+		{ behavior: "immediate" },
+	);
+}
+
+/** The written ledger must hold exactly the balances the preview showed. */
+function requireMatchingBalances(
+	tx: Tx,
+	data: NormalizedBudgetImport,
+	accountIds: ReadonlyMap<string, string>,
+): void {
+	if (accountIds.size === 0) return;
+	const written = new Map(
+		tx
+			.select({
+				accountId: transaction.accountId,
+				balance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+			})
+			.from(transaction)
+			.where(inArray(transaction.accountId, [...accountIds.values()]))
+			.groupBy(transaction.accountId)
+			.all()
+			.map(({ accountId, balance }) => [accountId, balance]),
+	);
+	for (const [ref, { balance }] of importedBalances(data)) {
+		const id = accountIds.get(ref);
+		if (id === undefined || (written.get(id) ?? 0) !== balance)
+			throw new MigrationCommitError(
+				"An imported account balance doesn't match the preview",
+			);
+	}
+}
