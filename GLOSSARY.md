@@ -276,6 +276,10 @@ _Avoid_: Bulk import, onboarding sync, restore merge
 A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume. A **Migration Import** also reads the unversioned exports older builds wrote (OpenBudget 0.2 to 0.6) and labels them a "Legacy backup" in the preview.
 _Avoid_: Snapshot, JSON snapshot, full budget snapshot
 
+**Released backup format**:
+Any **Budget Backup** `formatVersion` that has reached `main`. Releases are cut on every merge with a changeset, so there is no unreleased-but-merged format: a later change to the backup format adds the next `formatVersion` instead of editing one.
+_Avoid_: Unreleased format version, pending formatVersion
+
 **Personal Access Token**:
 A user-owned bearer credential scoped to one or more **Budgets** and a `read` or `read-write` capability, bounded by the user's live **Budget Role** and excluded from workspace administration.
 _Avoid_: API key, developer token, OAuth token
