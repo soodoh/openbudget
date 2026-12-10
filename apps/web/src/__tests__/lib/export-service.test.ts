@@ -901,16 +901,19 @@ describe("ExportService", () => {
 					amount: -1,
 				})
 				.run();
-			const before = service.exportJson(budgetId);
+			const before = service.exportJson(budgetId, userId);
 			const temporary = generateId();
 			db.insert(schema.payee)
 				.values({ id: temporary, budgetId, name: "Temporary" })
 				.run();
 			db.delete(schema.payee).where(eq(schema.payee.id, temporary)).run();
 
-			const after = service.exportJson(budgetId);
+			const after = service.exportJson(budgetId, userId);
 
-			expect(after).toEqual(before);
+			expect({ ...after, exportedAt: "" }).toEqual({
+				...before,
+				exportedAt: "",
+			});
 			expect(after.budget).not.toHaveProperty("revision");
 			expect(after.budget).not.toHaveProperty("minRetainedRevision");
 			for (const rows of [
