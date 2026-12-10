@@ -814,6 +814,7 @@ function TransactionRegisterInner({
 									accountById.get(tx.accountId)?.closed !== false;
 								const rowReadOnly = txAccountClosed || !canEdit;
 								const canHideRow = tx.entryKind === "normal";
+								const attachmentCount = tx.attachmentCount ?? 0;
 								const hideActionLabel = tx.isHidden
 									? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
 									: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
@@ -991,21 +992,20 @@ function TransactionRegisterInner({
 																	{REVIEW_STATUS_LABELS.needs_review}
 																</Button>
 															))}
-														{(tx.attachmentCount ?? 0) > 0 && (
+														{attachmentCount > 0 && (
 															<Button
 																type="button"
 																variant="ghost"
 																size="xs"
 																data-testid={`attachments-badge-${tx.id}`}
-																aria-label={`${tx.attachmentCount} ${tx.attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
+																aria-label={`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
 																onClick={() => setAttachmentsRow(tx)}
 																className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
 															>
 																<Paperclip className="size-2.5" />
-																{tx.attachmentCount !== undefined &&
-																	tx.attachmentCount > 1 && (
-																		<span>{tx.attachmentCount}</span>
-																	)}
+																{attachmentCount > 1 && (
+																	<span>{attachmentCount}</span>
+																)}
 															</Button>
 														)}
 														{tx.isHidden && (

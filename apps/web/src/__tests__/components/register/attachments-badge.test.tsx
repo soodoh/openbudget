@@ -164,6 +164,44 @@ describe("Register Attachment badge and Has Attachments filter", () => {
 			.toBeVisible();
 	});
 
+	it("keeps the selection of rows still shown when another selected row leaves the filtered view", async () => {
+		stubRegisterApi("editor", [one, three], {
+			attachments: {
+				"tx-one": files("tx-one", 1),
+				"tx-three": files("tx-three", 1),
+			},
+		});
+		renderRegister();
+		await page.getByRole("button", { name: "Has Attachments" }).click();
+		await page
+			.getByRole("checkbox", { name: "Select transaction Hardware Store" })
+			.click();
+		await page
+			.getByRole("checkbox", { name: "Select transaction Insurance" })
+			.click();
+		await expect.element(page.getByText("2 selected")).toBeVisible();
+
+		await badge("tx-three").click();
+		const panel = page.getByRole("dialog", { name: "Attachments" });
+		await panel.getByRole("button", { name: "Delete file-0.png" }).click();
+		await page
+			.getByRole("dialog", { name: "Delete file-0.png?" })
+			.getByRole("button", { name: "Delete" })
+			.click();
+		await expect.element(panel.getByText("No attachments yet.")).toBeVisible();
+		await userEvent.keyboard("{Escape}");
+
+		await expect.element(page.getByText("Insurance")).not.toBeInTheDocument();
+		await expect.element(page.getByText("1 selected")).toBeVisible();
+		await expect
+			.element(
+				page.getByRole("checkbox", {
+					name: "Select transaction Hardware Store",
+				}),
+			)
+			.toBeChecked();
+	});
+
 	it("updates the badge after an upload without reloading the page", async () => {
 		stubRegisterApi("editor", [one]);
 		renderRegister();

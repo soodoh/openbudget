@@ -1943,7 +1943,7 @@ describe("TransactionService", () => {
 			const prepare = vi.spyOn(db.$client, "prepare");
 			service.list("budget");
 			const countQueries = prepare.mock.calls.filter(([text]) =>
-				String(text).includes('"transaction_attachment"'),
+				/from "transaction_attachment".*group by/s.test(String(text)),
 			);
 			prepare.mockRestore();
 			expect(countQueries).toHaveLength(1);
