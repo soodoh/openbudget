@@ -701,6 +701,80 @@ describe("validateNormalizedImport", () => {
 				expect(validateNormalizedImport(data)).toEqual([]);
 			});
 
+			describe("Occurrence Links", () => {
+				const HELD =
+					"An Occurrence Link needs a transaction that is not held by another occurrence's Link";
+				const POSTED =
+					"An Occurrence Link needs a transaction that was not posted from a Scheduled Transaction";
+				const link = (date: string) =>
+					makeScheduleOccurrence({
+						date,
+						status: "linked",
+						linkedTransactionRef: "transaction-1",
+					});
+
+				it("rejects two occurrences of one schedule that Link one transaction", () => {
+					const data = withSchedule(
+						{ occurrences: [link("2025-01-01"), link("2025-02-01")] },
+						{ transactions: [makeTransaction()] },
+					);
+					expect(validateNormalizedImport(data)).toEqual([
+						`${OWNER}'s occurrence on 2025-01-01: ${HELD}.`,
+						`${OWNER}'s occurrence on 2025-02-01: ${HELD}.`,
+					]);
+				});
+
+				it("rejects occurrences of two schedules that Link one transaction", () => {
+					const data = makeNormalizedImport({
+						transactions: [makeTransaction()],
+						scheduledTransactions: [
+							makeScheduledTransaction({
+								occurrences: [link("2025-01-01")],
+							}),
+							makeScheduledTransaction({
+								ref: "schedule-2",
+								occurrences: [link("2025-01-01")],
+							}),
+						],
+					});
+					expect(validateNormalizedImport(data)).toEqual([
+						`${OWNER}'s occurrence on 2025-01-01: ${HELD}.`,
+						`Scheduled Transaction schedule-2's occurrence on 2025-01-01: ${HELD}.`,
+					]);
+				});
+
+				it("rejects a Link to a transaction posted from a schedule", () => {
+					const data = withSchedule(
+						{ occurrences: [link("2025-01-01")] },
+						{
+							transactions: [makeTransaction({ scheduleRef: "schedule-1" })],
+						},
+					);
+					expect(validateNormalizedImport(data)).toEqual([
+						`${OWNER}'s occurrence on 2025-01-01: ${POSTED}.`,
+					]);
+				});
+
+				it("doesn't count an occurrence that isn't linked as holding the transaction", () => {
+					const data = withSchedule(
+						{
+							occurrences: [
+								link("2025-01-01"),
+								makeScheduleOccurrence({
+									date: "2025-02-01",
+									status: "skipped",
+									linkedTransactionRef: "transaction-1",
+								}),
+							],
+						},
+						{ transactions: [makeTransaction()] },
+					);
+					expect(validateNormalizedImport(data)).toEqual([
+						`${OWNER}'s skipped occurrence on 2025-02-01 has a linked transaction.`,
+					]);
+				});
+			});
+
 			it("rejects the same occurrence date twice", () => {
 				const data = withSchedule({
 					occurrences: [

@@ -2531,7 +2531,13 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 					contents,
 					name: "Damaged",
 				}),
-			).toThrow();
+			).toThrow(
+				expect.objectContaining({
+					name: "MigrationImportError",
+					status: 422,
+					message: expect.stringContaining(problem),
+				}),
+			);
 			expect(rowCounts(db)).toEqual(before);
 		}
 

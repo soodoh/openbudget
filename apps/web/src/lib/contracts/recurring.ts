@@ -39,7 +39,10 @@ export function occurrenceLinkProblem(transaction: {
 	postedFromSchedule: boolean;
 	/**
 	 * Another occurrence's Link holds it. The Link action ignores a stale Link
-	 * (it holds nothing); an import counts any other stored occurrence.
+	 * (it holds nothing); an import counts any other linked occurrence. The two
+	 * agree on stored data because `overrideOccurrence` deletes every other Link
+	 * on a transaction, stale ones included, so the app never stores two Links
+	 * to one transaction. Don't align one side to the other.
 	 */
 	heldByAnotherLink: boolean;
 }): string | null {

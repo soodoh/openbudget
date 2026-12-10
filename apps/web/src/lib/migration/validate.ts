@@ -224,11 +224,11 @@ export function validateNormalizedImport(
 		return false;
 	};
 
-	/** How many occurrences, in any schedule, Link each transaction. */
+	/** How many linked occurrences, in any schedule, Link each transaction. */
 	const linkCounts = new Map<string, number>();
 	for (const { occurrences } of data.scheduledTransactions)
-		for (const { linkedTransactionRef } of occurrences)
-			if (linkedTransactionRef !== null)
+		for (const { status, linkedTransactionRef } of occurrences)
+			if (status === "linked" && linkedTransactionRef !== null)
 				linkCounts.set(
 					linkedTransactionRef,
 					(linkCounts.get(linkedTransactionRef) ?? 0) + 1,
