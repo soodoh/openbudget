@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addMonths,
+	BUDGET_MODES,
+	CATEGORY_GROUP_KINDS,
+	categoryGroupKindRefusal,
 	compareMonths,
 	detectBrowserTimezone,
 	isValidBudgetMode,
@@ -79,6 +82,24 @@ describe("contract validators", () => {
 		]) {
 			expect(isValidMinor(value)).toBe(false);
 		}
+	});
+
+	it("allows every Category Group kind in every Budget Mode except income in Zero-Based and cc_payment in Forecast", () => {
+		const refused = new Set(["zero_based:income", "forecast:cc_payment"]);
+		for (const mode of BUDGET_MODES) {
+			for (const kind of CATEGORY_GROUP_KINDS) {
+				expect(categoryGroupKindRefusal(mode, kind) === null).toBe(
+					!refused.has(`${mode}:${kind}`),
+				);
+			}
+		}
+		expect(categoryGroupKindRefusal("zero_based", "income")).toBe(
+			"Income category groups are not allowed in Zero-Based Mode",
+		);
+		expect(categoryGroupKindRefusal("forecast", "cc_payment")).toBe(
+			"Credit Card Payment category groups are not allowed in Forecast Mode",
+		);
+		expect(categoryGroupKindRefusal("forecast", "income")).toBeNull();
 	});
 
 	it("validates budget modes, category group kinds, and IANA timezones", () => {

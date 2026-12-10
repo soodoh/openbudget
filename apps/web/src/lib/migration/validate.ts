@@ -1,4 +1,5 @@
 import {
+	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
 	isValidTimezone,
@@ -56,6 +57,11 @@ export function validateNormalizedImport(
 		if (ref !== null && !map.has(ref))
 			fail(`${owner} refers to a missing ${kind} (${ref}).`);
 	};
+
+	for (const group of data.categoryGroups) {
+		const refusal = categoryGroupKindRefusal(data.budget.mode, group.kind);
+		if (refusal !== null) fail(`Category Group "${group.name}": ${refusal}`);
+	}
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {

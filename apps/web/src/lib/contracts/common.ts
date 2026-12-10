@@ -685,6 +685,24 @@ export function isValidCategoryGroupKind(
 	);
 }
 
+/**
+ * Why a Category Group of `kind` can't exist in a Budget in `mode`, or null
+ * when it can. The one rule behind both the Category service's 422 and
+ * Migration Import's blocking preview error.
+ */
+export function categoryGroupKindRefusal(
+	mode: BudgetMode,
+	kind: CategoryGroupKind,
+): string | null {
+	if (mode === "zero_based" && kind === "income") {
+		return "Income category groups are not allowed in Zero-Based Mode";
+	}
+	if (mode === "forecast" && kind === "cc_payment") {
+		return "Credit Card Payment category groups are not allowed in Forecast Mode";
+	}
+	return null;
+}
+
 export function isValidReviewStatus(value: unknown): value is ReviewStatus {
 	return (
 		typeof value === "string" &&

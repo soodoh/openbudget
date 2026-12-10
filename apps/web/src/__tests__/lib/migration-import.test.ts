@@ -916,6 +916,43 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
+	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
+		function refused(
+			mutate: (group: { kind: string }, budget: { mode: string }) => void,
+			reason: string,
+		) {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			const group = backup.groups[0];
+			mutate(group, backup.budget);
+			const contents = JSON.stringify(backup);
+			const message = `Category Group "${group.name}": ${reason}`;
+
+			const preview = service.preview({ source: SOURCE, contents });
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors).toEqual([message]);
+
+			const before = rowCounts(db);
+			expect(() =>
+				service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
+			).toThrow(expect.objectContaining({ status: 422, message }));
+			expect(rowCounts(db)).toEqual(before);
+		}
+
+		it("an income group in a Zero-Based backup", () => {
+			refused((group) => {
+				group.kind = "income";
+			}, "Income category groups are not allowed in Zero-Based Mode");
+		});
+
+		it("a Credit Card Payment group in a Forecast backup", () => {
+			refused((group, budget) => {
+				budget.mode = "forecast";
+				group.kind = "cc_payment";
+			}, "Credit Card Payment category groups are not allowed in Forecast Mode");
+		});
+	});
+
 	it("warns about Targets and Scheduled Transactions it doesn't restore yet", () => {
 		const source = seedWorkedExample(db, ownerId);
 		const backup = JSON.parse(backupOf(source.budget.id));
