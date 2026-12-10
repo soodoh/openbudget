@@ -6,8 +6,10 @@ import {
 	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
+	isValidReferenceMonthlyIncome,
 	isValidTimezone,
 	linkedAccountModeRefusal,
+	REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
@@ -113,6 +115,9 @@ export function validateNormalizedImport(
 		data.budget.referenceMonthlyIncome === null
 			? null
 			: referenceMonthlyIncomeModeRefusal(mode),
+		isValidReferenceMonthlyIncome(data.budget.referenceMonthlyIncome)
+			? null
+			: REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 		forecastLayoutModeRefusal(mode, data.budget.forecastLayout),
 		flexLayoutInitializedModeRefusal(mode, data.budget.flexLayoutInitialized),
 	]);
