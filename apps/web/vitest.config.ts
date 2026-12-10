@@ -24,6 +24,7 @@ export default defineConfig({
 					environment: "node",
 					include: ["src/**/*.test.{ts,tsx}"],
 					exclude: ["src/__tests__/components/**"],
+					setupFiles: ["./src/__tests__/console-guard.ts"],
 				},
 			},
 			{
@@ -63,7 +64,10 @@ export default defineConfig({
 					name: "browser",
 					api: { port: 0 },
 					include: ["src/__tests__/components/**/*.test.{ts,tsx}"],
-					setupFiles: ["./src/__tests__/browser-setup.ts"],
+					setupFiles: [
+						"./src/__tests__/browser-setup.ts",
+						"./src/__tests__/console-guard.ts",
+					],
 					browser: {
 						enabled: true,
 						provider: playwright(),

@@ -73,6 +73,30 @@ Run Vitest through these scripts. Starting it another way (`bunx vitest`,
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
   the page starts a new request, answer it in that helper once.
 
+## Console output
+
+Both Vitest projects load `src/__tests__/console-guard.ts`. A test fails if code
+under test calls `console.error` or `console.warn` and the test did not opt in;
+the failure shows the logged arguments and where they were logged.
+`console.log`, `info` and `debug` are not guarded.
+
+To opt in, spy on the method in the test and assert on the calls:
+
+```ts
+const error = vi.spyOn(console, "error").mockImplementation(() => {});
+// ...exercise the code...
+expect(error).toHaveBeenCalledWith(expect.stringContaining("expected message"));
+```
+
+While your spy is installed, calls are yours, with or without
+`mockImplementation`. The guard is not a spy, so `vi.restoreAllMocks()` and
+`vi.resetModules()` don't remove it. Don't opt in only to silence noise: a
+stray `InstanceConfigError` or config warning means the test needs injected
+config (`mockConfig` / `testConfig`).
+
+Under an agent, Vitest uses the `minimal` reporter with `silent: "passed-only"`,
+which hides console output from passing tests. Pass `--silent=false` to see it.
+
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
 
