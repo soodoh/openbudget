@@ -13,6 +13,8 @@ import {
 	payee,
 	syncedTransactionTombstone,
 	tag,
+	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
@@ -315,6 +317,24 @@ export function commitNormalizedImport(
 					...planTarget(reset.target),
 					month: reset.month,
 					balance: reset.balance,
+				})),
+			);
+			insertAll(
+				tx,
+				target,
+				data.targets.map(({ categoryRef, ...definition }) => ({
+					id: generateId(),
+					categoryId: categoryId(categoryRef),
+					...definition,
+				})),
+			);
+			insertAll(
+				tx,
+				targetSnooze,
+				data.targetSnoozes.map((snooze) => ({
+					id: generateId(),
+					categoryId: categoryId(snooze.categoryRef),
+					month: snooze.month,
 				})),
 			);
 			insertAll(

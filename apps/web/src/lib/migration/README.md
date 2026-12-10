@@ -36,7 +36,7 @@ Routes: `POST /api/budgets/import/preview` (writes nothing) and
 3. Test the adapter through `MigrationImportService` with a fixture file.
 
 Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
-example Targets or Scheduled Transactions) needs a new IR field, a validation
+example Scheduled Transactions) needs a new IR field, a validation
 rule and a commit step, and every source then gets it.
 
 Don't write that validation rule from scratch. The service that owns the data
@@ -61,11 +61,11 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 and 3 files written by
-`ExportService.exportBackup`. A `formatVersion` above 3, or a top-level section
+`sources/openbudget-json.ts` reads `formatVersion` 2, 3 and 4 files written by
+`ExportService.exportBackup`. A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped. Sections it knows but doesn't
-restore yet (Targets, Scheduled Transactions) produce a warning instead.
+restore yet (Scheduled Transactions) produce a warning instead.
 
 `formatVersion` is the only compatibility signal; the adapter doesn't compare
 `appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
@@ -74,10 +74,11 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by          | Adds                                                                                        |
-| --------------- | ------------------- | ------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13 | The versioned envelope and the core ledger                                                  |
-| 3               | OpenBudget 0.14+    | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+| `formatVersion` | Written by                            | Adds                                                                                        |
+| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                   | The versioned envelope and the core ledger                                                  |
+| 3               | OpenBudget 0.14+                      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+| 4               | The release that includes this change | Target Snoozes: `targetSnoozes`                                                             |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since
@@ -85,6 +86,19 @@ its Remaining won't match. A version 2 file that already has one of those
 sections is reported as damaged, not silently emptied. A plan target's
 `targetKey` embeds source ids, so the adapter rebuilds each target from its kind
 and owning id, and the commit derives a new key from the new ids.
+
+`upgradeFromVersion3` then reads a version 3 file as version 4 with no Target
+Snoozes, so a restored Zero-Based Budget has Targets but none snoozed. A
+version 2 or 3 file that already has a `targetSnoozes` section is reported as
+damaged.
+
+Restore applies the app's Target rules, not copies of them.
+`isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
+stored Target through `upsertTargetInput`, and `TargetService` shares the
+start-month and card-payoff predicates with it. A backup with Targets or Target
+Snoozes in a Forecast Budget is refused. A card payoff Target whose Category no
+longer pays a credit card is the one case the app itself leaves behind, so
+restore drops it and its Snoozes with a warning.
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum

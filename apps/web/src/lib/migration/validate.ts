@@ -15,6 +15,10 @@ import {
 } from "@/lib/contracts/forecast";
 import { isSupportedCurrency } from "@/lib/currency";
 import {
+	canFundCardPayoff,
+	isAcceptedTargetDefinition,
+} from "@/lib/planning/target-definition";
+import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
 	type NormalizedTransaction,
@@ -252,6 +256,43 @@ export function validateNormalizedImport(
 					`A Category, Category Group or the Flex Budget has two Reset Rollovers in ${reset.month}.`,
 				);
 			resets.add(key);
+		}
+
+	const targetCategories = new Set<string>();
+	if (modeAllows(data.targets, "zero_based", "Targets"))
+		for (const t of data.targets) {
+			requireRef(categories, t.categoryRef, "A Target", "Category");
+			const category = categories.get(t.categoryRef);
+			const owner = `The ${t.cadence} Target on ${category ? `Category "${category.name}"` : t.categoryRef}`;
+			if (!isAcceptedTargetDefinition(t))
+				fail(`${owner} isn't one OpenBudget accepts.`);
+			if (t.rolloverBehavior === "cc_payoff_by_date") {
+				const card = category?.linkedAccountRef
+					? accounts.get(category.linkedAccountRef)
+					: undefined;
+				if (category && !(card && canFundCardPayoff(card)))
+					fail(`${owner} needs a Credit Card Payment Category.`);
+			}
+			if (targetCategories.has(t.categoryRef))
+				fail(`Category ${category?.name ?? t.categoryRef} has two Targets.`);
+			targetCategories.add(t.categoryRef);
+		}
+	const snoozes = new Set<string>();
+	if (modeAllows(data.targetSnoozes, "zero_based", "Target Snoozes"))
+		for (const s of data.targetSnoozes) {
+			const owner = `A Target Snooze for ${s.month}`;
+			requireRef(categories, s.categoryRef, owner, "Category");
+			requireMonth(s.month, owner);
+			if (categories.get(s.categoryRef)?.linkedAccountRef !== null)
+				fail(`${owner} sits on a Credit Card Payment Category.`);
+			if (!targetCategories.has(s.categoryRef))
+				fail(
+					`${owner} refers to a Category without a Target (${s.categoryRef}).`,
+				);
+			const key = `${s.categoryRef}\u0000${s.month}`;
+			if (snoozes.has(key))
+				fail(`A Target is snoozed twice for ${s.month} (${s.categoryRef}).`);
+			snoozes.add(key);
 		}
 
 	const tombstones = new Set<string>();

@@ -62,6 +62,7 @@ const SECTION_TABLES: Record<
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
+	targetSnoozes: schema.targetSnooze,
 	payees: schema.payee,
 	tags: schema.tag,
 	transactions: schema.transaction,
@@ -140,6 +141,9 @@ function exportFullBackup(): BudgetBackup {
 			rolloverBehavior: "set_aside",
 			amount: 600,
 		})
+		.run();
+	db.insert(schema.targetSnooze)
+		.values({ id: generateId(), categoryId, month: "2026-03" })
 		.run();
 	db.insert(schema.monthlyBudget)
 		.values({ id: generateId(), categoryId, month: "2026-03", assigned: 600 })

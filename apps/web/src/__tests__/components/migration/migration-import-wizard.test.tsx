@@ -44,6 +44,8 @@ const preview: MigrationPreview = {
 		splits: 2,
 		transfers: 1,
 		assignedMonths: 2,
+		targets: 1,
+		targetSnoozes: 0,
 	},
 	accounts: [
 		{

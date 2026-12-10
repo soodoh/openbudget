@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -9,9 +9,11 @@ import {
 	MigrationImportService,
 } from "@/lib/migration/migration-import-service";
 import { AccountService } from "@/lib/services/account-service";
+import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { ExportService } from "@/lib/services/export-service";
+import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
 
@@ -108,6 +110,172 @@ function seedWorkedExample(db: Db, ownerId: string) {
 		],
 	});
 	return { budget, checking, visa, groceriesId, ccPaymentCategory, split };
+}
+
+/**
+ * `seedWorkedExample` plus the Zero-Based planning extras: Rent has a Monthly
+ * Target of 1,500.00; Groceries a Weekly Target (Fridays, 100.00) snoozed for
+ * 2026-03; Insurance a Yearly and Travel a Custom Target (Insurance snoozed for
+ * 2026-04); Gifts a Legacy Dated Target; the Visa payment Category a card
+ * payoff Target.
+ */
+function seedPlanningExtras(db: Db, ownerId: string) {
+	const source = seedWorkedExample(db, ownerId);
+	const budgetId = source.budget.id;
+	const groupId = db
+		.select({ id: schema.category.groupId })
+		.from(schema.category)
+		.where(eq(schema.category.id, source.groceriesId))
+		.get()?.id;
+	if (!groupId) throw new Error("Groceries has no group");
+	const addCategory = (name: string) => {
+		const id = generateId();
+		db.insert(schema.category).values({ id, groupId, name }).run();
+		return id;
+	};
+	const rentId = addCategory("Rent");
+	const insuranceId = addCategory("Insurance");
+	const travelId = addCategory("Travel");
+	const giftsId = addCategory("Gifts");
+	addCategory("Fun"); // no Target
+	new TransactionService(db).create(budgetId, {
+		accountId: source.checking.id,
+		date: "2026-01-02",
+		amount: 500_000,
+		payeeName: "Employer",
+	});
+	const grid = new BudgetGridService(db);
+	grid.assignMoney(budgetId, rentId, "2026-01", 150_000, ownerId);
+	grid.assignMoney(budgetId, insuranceId, "2026-01", 5_000, ownerId);
+
+	const targets = new TargetService(db);
+	targets.upsert(
+		budgetId,
+		rentId,
+		{
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 150_000,
+			dayOfMonth: 1,
+		},
+		"owner",
+	);
+	targets.upsert(
+		budgetId,
+		source.groceriesId,
+		{
+			cadence: "weekly",
+			rolloverBehavior: "set_aside",
+			amount: 10_000,
+			dayOfWeek: 5,
+		},
+		"owner",
+	);
+	targets.upsert(
+		budgetId,
+		insuranceId,
+		{
+			cadence: "yearly",
+			rolloverBehavior: "refill_up_to",
+			amount: 120_000,
+			targetDate: "2026-11-15",
+			startMonth: "2026-01",
+		},
+		"owner",
+	);
+	targets.upsert(
+		budgetId,
+		travelId,
+		{
+			cadence: "custom",
+			rolloverBehavior: "have_balance",
+			amount: 30_000,
+			targetDate: "2026-06-30",
+			intervalCount: 3,
+			intervalUnit: "months",
+			startMonth: "2026-01",
+		},
+		"owner",
+	);
+	targets.upsert(
+		budgetId,
+		source.ccPaymentCategory.id,
+		{
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			targetDate: "2026-12-31",
+		},
+		"owner",
+	);
+	targets.upsert(
+		budgetId,
+		giftsId,
+		{
+			type: "balance_by_date",
+			amount: 20_000,
+			targetDate: "2026-09-30",
+			monthlyContribution: 2_000,
+		},
+		"owner",
+	);
+	targets.setSnoozed(budgetId, source.groceriesId, "2026-03", true, "owner");
+	targets.setSnoozed(budgetId, insuranceId, "2026-04", true, "owner");
+	return { ...source, rentId, insuranceId, travelId, giftsId };
+}
+
+/** What a user sees for a month, with ids replaced by Category names. */
+function planningView(db: Db, budgetId: string, month: string) {
+	const grid = new BudgetGridService(db).getGridData(budgetId, month);
+	return {
+		readyToAssign: grid.readyToAssign,
+		readyToAssignBreakdown: grid.readyToAssignBreakdown,
+		summary: grid.summary,
+		targetsSummary: grid.targetsSummary,
+		categories: grid.groups
+			.flatMap((group) => group.categories)
+			.map(({ id: _id, linkedAccountId, ...cat }) => ({
+				...cat,
+				paysCard: linkedAccountId !== null,
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name)),
+	};
+}
+
+/** The Targets and Snoozes a Budget holds, keyed by Category name. */
+function targetsByCategory(db: Db, budgetId: string) {
+	const names = new Map(
+		db
+			.select({ id: schema.category.id, name: schema.category.name })
+			.from(schema.category)
+			.innerJoin(
+				schema.categoryGroup,
+				eq(schema.category.groupId, schema.categoryGroup.id),
+			)
+			.where(eq(schema.categoryGroup.budgetId, budgetId))
+			.all()
+			.map(({ id, name }) => [id, name]),
+	);
+	return {
+		targets: new TargetService(db)
+			.list(budgetId)
+			.map(({ id: _id, categoryId, ...spec }) => ({
+				category: names.get(categoryId),
+				...spec,
+			}))
+			.sort((a, b) => `${a.category}`.localeCompare(`${b.category}`)),
+		snoozes: db
+			.select()
+			.from(schema.targetSnooze)
+			.all()
+			.filter(({ categoryId }) => names.has(categoryId))
+			.map(({ categoryId, month }) => ({
+				category: names.get(categoryId),
+				month,
+			}))
+			.sort((a, b) =>
+				`${a.category}|${a.month}`.localeCompare(`${b.category}|${b.month}`),
+			),
+	};
 }
 
 function sourceIds(db: Db, budgetId: string): string[] {
@@ -841,6 +1009,548 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		]);
 	});
 
+	describe("Zero-Based planning extras", () => {
+		// Through December: the seed's last Target is due 2026-12-31.
+		const MONTHS = Array.from(
+			{ length: 12 },
+			(_, i) => `2026-${String(i + 1).padStart(2, "0")}`,
+		);
+
+		function restore(budgetId: string) {
+			return service.commit(restorerId, {
+				source: SOURCE,
+				contents: backupOf(budgetId),
+				name: "Copy",
+			});
+		}
+
+		it("shows the same Available, Ready to Assign and Targets Summary every month", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const sourceViews = MONTHS.map((month) =>
+				planningView(db, source.budget.id, month),
+			);
+			// The comparison must not be vacuous: the source has Targets, and its
+			// Targets Summary sees the snoozed Weekly Target in March.
+			expect(sourceViews[2].targetsSummary).toMatchObject({
+				snoozedCount: 1,
+			});
+			expect(sourceViews[2].targetsSummary?.currentMonthTotal).toBeGreaterThan(
+				0,
+			);
+
+			const restored = restore(source.budget.id);
+
+			expect(MONTHS.map((m) => planningView(db, restored.id, m))).toEqual(
+				sourceViews,
+			);
+		});
+
+		it.each([
+			[
+				2,
+				[
+					"forecastPlanEntries",
+					"forecastRolloverMoves",
+					"forecastRolloverResets",
+				],
+			],
+			[3, []],
+		])(
+			"still restores a formatVersion %i backup, which has Targets but no Snoozes",
+			(version, planning) => {
+				const source = seedPlanningExtras(db, ownerId);
+				const backup = JSON.parse(backupOf(source.budget.id));
+				backup.formatVersion = version;
+				for (const section of ["targetSnoozes", ...planning])
+					delete backup[section];
+
+				const restored = service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Copy",
+				});
+
+				const copy = targetsByCategory(db, restored.id);
+				expect(copy.targets).toEqual(
+					targetsByCategory(db, source.budget.id).targets,
+				);
+				expect(copy.snoozes).toEqual([]);
+			},
+		);
+
+		it.each([2, 3])(
+			"blocks a formatVersion %i backup that has a Target Snoozes section",
+			(version) => {
+				const source = seedPlanningExtras(db, ownerId);
+				const backup = JSON.parse(backupOf(source.budget.id));
+				backup.formatVersion = version;
+				if (version === 2)
+					for (const section of [
+						"forecastPlanEntries",
+						"forecastRolloverMoves",
+						"forecastRolloverResets",
+					])
+						delete backup[section];
+
+				const preview = service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				});
+
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors).toEqual([
+					`This backup is damaged: formatVersion ${version} backups can't have Target Snoozes.`,
+				]);
+			},
+		);
+
+		it("blocks a formatVersion 4 backup that lacks the Target Snoozes section", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			delete backup.targetSnoozes;
+
+			const preview = service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(backup),
+			});
+
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors[0]).toContain("targetSnoozes");
+		});
+
+		it("restores Targets of every cadence and Snoozes against the restored Categories", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const restored = restore(source.budget.id);
+
+			const copy = targetsByCategory(db, restored.id);
+			expect(copy).toEqual(targetsByCategory(db, source.budget.id));
+			expect(copy.targets.map(({ cadence }) => cadence).sort()).toEqual([
+				"custom",
+				"custom",
+				"custom",
+				"monthly",
+				"weekly",
+				"yearly",
+			]);
+			expect(copy.targets).toContainEqual(
+				expect.objectContaining({
+					category: "Gifts",
+					legacyType: "balance_by_date",
+					monthlyContribution: 2_000,
+				}),
+			);
+			expect(copy.snoozes).toEqual([
+				{ category: "Groceries", month: "2026-03" },
+				{ category: "Insurance", month: "2026-04" },
+			]);
+		});
+
+		it("funds Rent and skips the snoozed Groceries in the Underfunded preview", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const restored = restore(source.budget.id);
+			const preview = (budgetId: string) =>
+				new AutoAssignService(db).preview(budgetId, {
+					month: "2026-03",
+					strategy: "underfunded",
+				});
+
+			const sourcePreview = preview(source.budget.id);
+			const restoredPreview = preview(restored.id);
+
+			const funded = (p: typeof sourcePreview) =>
+				p.items.map(({ categoryName, after, before }) => [
+					categoryName,
+					after - before,
+				]);
+			expect(funded(sourcePreview)).toContainEqual(["Rent", 150_000]);
+			expect(funded(sourcePreview).map(([name]) => name)).not.toContain(
+				"Groceries",
+			);
+			expect(funded(restoredPreview)).toEqual(funded(sourcePreview));
+			expect(restoredPreview.totalChange).toBe(sourcePreview.totalChange);
+			expect(restoredPreview.readyToAssignChange).toBe(
+				sourcePreview.readyToAssignChange,
+			);
+		});
+
+		it("funds Groceries once its Snooze is removed, in the source and the restore", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const restored = restore(source.budget.id);
+			const groceriesIn = (budgetId: string) =>
+				db
+					.select({ id: schema.category.id })
+					.from(schema.category)
+					.innerJoin(
+						schema.categoryGroup,
+						eq(schema.category.groupId, schema.categoryGroup.id),
+					)
+					.where(
+						and(
+							eq(schema.categoryGroup.budgetId, budgetId),
+							eq(schema.category.name, "Groceries"),
+						),
+					)
+					.get()?.id;
+			const fundedGroceries = (budgetId: string) => {
+				const categoryId = groceriesIn(budgetId);
+				if (!categoryId) throw new Error("no Groceries");
+				new TargetService(db).setSnoozed(
+					budgetId,
+					categoryId,
+					"2026-03",
+					false,
+					"owner",
+				);
+				const { items } = new AutoAssignService(db).preview(budgetId, {
+					month: "2026-03",
+					strategy: "underfunded",
+				});
+				return items.find((item) => item.categoryName === "Groceries");
+			};
+
+			const sourceGroceries = fundedGroceries(source.budget.id);
+			const restoredGroceries = fundedGroceries(restored.id);
+
+			// Four Fridays in March 2026, so the Snooze is what kept it out.
+			expect(sourceGroceries).toBeDefined();
+			expect(
+				(sourceGroceries?.after ?? 0) - (sourceGroceries?.before ?? 0),
+			).toBeGreaterThan(0);
+			expect(
+				(restoredGroceries?.after ?? 0) - (restoredGroceries?.before ?? 0),
+			).toBe((sourceGroceries?.after ?? 0) - (sourceGroceries?.before ?? 0));
+		});
+
+		it("gives restored Targets and Snoozes fresh ids", () => {
+			const source = seedPlanningExtras(db, ownerId);
+			const sourceTargetIds = db
+				.select({ id: schema.target.id })
+				.from(schema.target)
+				.all()
+				.map(({ id }) => id);
+			const sourceSnoozeIds = db
+				.select({ id: schema.targetSnooze.id })
+				.from(schema.targetSnooze)
+				.all()
+				.map(({ id }) => id);
+			const before = rowCounts(db);
+
+			restore(source.budget.id);
+
+			const after = rowCounts(db);
+			expect(after.target).toBe(before.target * 2);
+			expect(after.target_snooze).toBe(before.target_snooze * 2);
+			const ids = [
+				...db.select({ id: schema.target.id }).from(schema.target).all(),
+				...db
+					.select({ id: schema.targetSnooze.id })
+					.from(schema.targetSnooze)
+					.all(),
+			].map(({ id }) => id);
+			// Source and restore together: every id is distinct.
+			expect(ids).toHaveLength(
+				(sourceTargetIds.length + sourceSnoozeIds.length) * 2,
+			);
+			expect(new Set(ids).size).toBe(ids.length);
+		});
+
+		it("previews the Target and Snooze counts without warning that they're skipped", () => {
+			const source = seedPlanningExtras(db, ownerId);
+
+			const preview = service.preview({
+				source: SOURCE,
+				contents: backupOf(source.budget.id),
+			});
+
+			expect(preview.canCommit).toBe(true);
+			expect(preview.warnings).toEqual([]);
+			expect(preview.counts).toMatchObject({ targets: 6, targetSnoozes: 2 });
+		});
+
+		describe("a payoff Target whose Category stopped paying a card", () => {
+			/** The app leaves this state behind: an unused card changes type. */
+			function seedUnlinkedPayoff() {
+				const source = seedPlanningExtras(db, ownerId);
+				const budgetId = source.budget.id;
+				const accounts = new AccountService(db);
+				const amex = accounts.create(budgetId, {
+					name: "Amex",
+					type: "credit_card",
+					openingBalance: 0,
+					openingDate: "2026-01-01",
+				});
+				const paymentCategory = db
+					.select()
+					.from(schema.category)
+					.where(eq(schema.category.linkedAccountId, amex.id))
+					.get();
+				if (!paymentCategory) throw new Error("Amex has no payment Category");
+				const targets = new TargetService(db);
+				targets.upsert(
+					budgetId,
+					paymentCategory.id,
+					{
+						cadence: "custom",
+						rolloverBehavior: "cc_payoff_by_date",
+						targetDate: "2026-12-31",
+					},
+					"owner",
+				);
+				accounts.update(budgetId, amex.id, { type: "checking" });
+				// Now an ordinary Category, so the app lets it be snoozed.
+				targets.setSnoozed(
+					budgetId,
+					paymentCategory.id,
+					"2026-05",
+					true,
+					"owner",
+				);
+				return source;
+			}
+
+			it("restores without it, and without its Snoozes, and warns", () => {
+				const source = seedUnlinkedPayoff();
+				const sourceExtras = targetsByCategory(db, source.budget.id);
+				expect(sourceExtras.targets.map((t) => t.category)).toContain("Amex");
+
+				const contents = backupOf(source.budget.id);
+				const preview = service.preview({ source: SOURCE, contents });
+				expect(preview.canCommit).toBe(true);
+				expect(preview.warnings).toEqual([
+					expect.objectContaining({
+						code: "stale_payoff_targets_dropped",
+						message:
+							'A card payoff Target wasn\'t restored: "Amex" no longer pays a credit card.',
+					}),
+				]);
+				expect(preview.counts).toMatchObject({ targets: 6, targetSnoozes: 2 });
+
+				const restored = service.commit(restorerId, {
+					source: SOURCE,
+					contents,
+					name: "Copy",
+				});
+				const copy = targetsByCategory(db, restored.id);
+				const without = (rows: Array<{ category?: string }>) =>
+					rows.filter(({ category }) => category !== "Amex");
+				expect(copy.targets).toEqual(without(sourceExtras.targets));
+				expect(copy.snoozes).toEqual(without(sourceExtras.snoozes));
+			});
+
+			it("also drops one whose card account was deleted", () => {
+				const source = seedPlanningExtras(db, ownerId);
+				const budgetId = source.budget.id;
+				const accounts = new AccountService(db);
+				const amex = accounts.create(budgetId, {
+					name: "Amex",
+					type: "credit_card",
+					openingBalance: 0,
+					openingDate: "2026-01-01",
+				});
+				const paymentCategory = db
+					.select()
+					.from(schema.category)
+					.where(eq(schema.category.linkedAccountId, amex.id))
+					.get();
+				if (!paymentCategory) throw new Error("Amex has no payment Category");
+				new TargetService(db).upsert(
+					budgetId,
+					paymentCategory.id,
+					{
+						cadence: "custom",
+						rolloverBehavior: "cc_payoff_by_date",
+						targetDate: "2026-12-31",
+					},
+					"owner",
+				);
+				accounts.delete(budgetId, amex.id);
+
+				const preview = service.preview({
+					source: SOURCE,
+					contents: backupOf(budgetId),
+				});
+
+				expect(preview.canCommit).toBe(true);
+				expect(preview.warnings.map(({ code }) => code)).toEqual([
+					"stale_payoff_targets_dropped",
+				]);
+			});
+
+			it("still keeps the payoff Target on a Category that pays a card", () => {
+				const source = seedPlanningExtras(db, ownerId);
+
+				const preview = service.preview({
+					source: SOURCE,
+					contents: backupOf(source.budget.id),
+				});
+
+				expect(preview.warnings).toEqual([]);
+			});
+		});
+
+		describe("blocks a damaged backup", () => {
+			type Row = Record<string, unknown>;
+			type BackupJson = Record<string, Row[]>;
+			function blockedBy(mutate: (backup: BackupJson) => void): string[] {
+				const source = seedPlanningExtras(db, ownerId);
+				const backup = JSON.parse(backupOf(source.budget.id));
+				mutate(backup);
+				const before = rowCounts(db);
+				const contents = JSON.stringify(backup);
+				const { errors, canCommit } = service.preview({
+					source: SOURCE,
+					contents,
+				});
+				expect(canCommit).toBe(false);
+				expect(() =>
+					service.commit(restorerId, { source: SOURCE, contents, name: "X" }),
+				).toThrow(MigrationImportError);
+				expect(rowCounts(db)).toEqual(before);
+				return errors;
+			}
+
+			it("whose Target points at a missing Category", () => {
+				const errors = blockedBy((backup) => {
+					backup.targets[0].categoryId = "gone";
+				});
+				expect(errors[0]).toContain("missing Category (gone)");
+			});
+
+			it("with two Targets on one Category", () => {
+				const errors = blockedBy((backup) => {
+					const [first, second] = backup.targets.filter(
+						(t) => t.rolloverBehavior !== "cc_payoff_by_date",
+					);
+					second.categoryId = first.categoryId;
+				});
+				expect(errors[0]).toContain("two Targets");
+			});
+
+			it("whose Snooze has no Target", () => {
+				const errors = blockedBy((backup) => {
+					const withTarget = new Set(backup.targets.map((t) => t.categoryId));
+					const bare = backup.categories.find((c) => !withTarget.has(c.id));
+					if (!bare) throw new Error("every Category has a Target");
+					backup.targetSnoozes[0].categoryId = bare.id;
+				});
+				expect(errors[0]).toContain("Snooze");
+			});
+
+			it("whose Snooze sits on a Credit Card Payment Category", () => {
+				const errors = blockedBy((backup) => {
+					const card = backup.categories.find((c) => c.linkedAccountId);
+					if (!card) throw new Error("no card payment Category");
+					backup.targetSnoozes[0].categoryId = card.id;
+				});
+				expect(errors[0]).toContain("Credit Card Payment Category");
+			});
+
+			/** The seed's Target of one shape, to break in one way. */
+			const targetOf = {
+				monthly: (t: Row) => t.cadence === "monthly",
+				weekly: (t: Row) => t.cadence === "weekly",
+				yearly: (t: Row) => t.cadence === "yearly",
+				custom: (t: Row) =>
+					t.cadence === "custom" &&
+					t.rolloverBehavior !== "cc_payoff_by_date" &&
+					t.legacyType === null,
+				payoff: (t: Row) => t.rolloverBehavior === "cc_payoff_by_date",
+				legacy: (t: Row) => t.legacyType !== null,
+			};
+
+			it.each([
+				[
+					"a Weekly Target with a weekday outside 0-6",
+					"weekly",
+					{ dayOfWeek: 7 },
+				],
+				["a Weekly Target with no weekday", "weekly", { dayOfWeek: null }],
+				[
+					"a Weekly amount above the cap",
+					"weekly",
+					{ amount: Math.floor(Number.MAX_SAFE_INTEGER / 5) + 1 },
+				],
+				["a negative amount", "weekly", { amount: -1 }],
+				["a Monthly day outside 1-31", "monthly", { dayOfMonth: 32 }],
+				["a Yearly Target with no due date", "yearly", { targetDate: null }],
+				[
+					"a Yearly Target starting after its due month",
+					"yearly",
+					{ startMonth: "2026-12" },
+				],
+				["a Custom Target with no due date", "custom", { targetDate: null }],
+				[
+					"a repeat count without a unit",
+					"custom",
+					{ intervalCount: 2, intervalUnit: null },
+				],
+				[
+					"a card payoff Target on a Monthly cadence",
+					"payoff",
+					{ cadence: "monthly" },
+				],
+				[
+					"a card payoff Target with no due date",
+					"payoff",
+					{ targetDate: null },
+				],
+				[
+					"a Legacy Dated Target with a negative contribution",
+					"legacy",
+					{ monthlyContribution: -1 },
+				],
+			] as const)("with %s", (_name, shape, change) => {
+				const errors = blockedBy((backup) => {
+					const row = backup.targets.find(targetOf[shape]);
+					if (!row) throw new Error(`the seed has no ${shape} Target`);
+					Object.assign(row, change);
+				});
+				expect(errors[0]).toMatch(
+					/Target on Category ".+" isn't one OpenBudget accepts\./,
+				);
+			});
+
+			it("with Targets and Snoozes in a Forecast Budget", () => {
+				const errors = blockedBy((backup) => {
+					(backup.budget as unknown as Row).mode = "forecast";
+				});
+				expect(errors).toContain(
+					"This Forecast Mode Budget has Targets, which only Zero-Based Mode uses.",
+				);
+				expect(errors).toContain(
+					"This Forecast Mode Budget has Target Snoozes, which only Zero-Based Mode uses.",
+				);
+			});
+
+			it("with only Snoozes in a Forecast Budget", () => {
+				const errors = blockedBy((backup) => {
+					(backup.budget as unknown as Row).mode = "forecast";
+					backup.targets = [];
+				});
+				expect(errors).toContain(
+					"This Forecast Mode Budget has Target Snoozes, which only Zero-Based Mode uses.",
+				);
+				expect(errors).not.toContain(
+					"This Forecast Mode Budget has Targets, which only Zero-Based Mode uses.",
+				);
+			});
+
+			it("with the same Snooze twice", () => {
+				const errors = blockedBy((backup) => {
+					backup.targetSnoozes.push({ ...backup.targetSnoozes[0] });
+				});
+				expect(errors[0]).toContain("twice");
+			});
+
+			it("with an invalid Snooze month", () => {
+				const errors = blockedBy((backup) => {
+					backup.targetSnoozes[0].month = "2026-13";
+				});
+				expect(errors[0]).toContain("Expected YYYY-MM");
+			});
+		});
+	});
+
 	it("writes nothing while previewing", () => {
 		const source = seedWorkedExample(db, ownerId);
 		const contents = backupOf(source.budget.id);
@@ -946,21 +1656,19 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
-	it("warns about Targets and Scheduled Transactions it doesn't restore yet", () => {
+	it("warns about Scheduled Transactions it doesn't restore yet", () => {
 		const source = seedWorkedExample(db, ownerId);
 		const backup = JSON.parse(backupOf(source.budget.id));
 		const preview = service.preview({
 			source: SOURCE,
 			contents: JSON.stringify({
 				...backup,
-				targets: [{}, {}],
 				scheduledTransactions: [{}],
 			}),
 		});
 
 		expect(preview.canCommit).toBe(true);
 		expect(preview.warnings.map(({ message }) => message)).toEqual([
-			"2 Targets aren't restored yet. Set them up again in the new Budget.",
 			"1 Scheduled Transaction isn't restored yet. Set it up again in the new Budget.",
 		]);
 	});

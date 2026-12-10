@@ -88,6 +88,8 @@ export interface MigrationPreviewCounts {
 	/** Transfer pairs, each counted once (a split transfer line is one). */
 	transfers: number;
 	assignedMonths: number;
+	targets: number;
+	targetSnoozes: number;
 }
 
 /**

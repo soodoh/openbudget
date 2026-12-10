@@ -14,6 +14,8 @@ import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
 import { generateId } from "../id";
 import { getTodayInTimezone } from "../planning/occurrences";
 import {
+	canFundCardPayoff,
+	startsAfterDueMonth,
 	targetDefinitionFromInput,
 	toTargetSpec,
 } from "../planning/target-definition";
@@ -81,7 +83,7 @@ export class TargetService {
 						.get();
 					startMonth = monthFromDay(getTodayInTimezone(row?.timezone));
 				}
-				if (startMonth > monthFromDay(input.targetDate)) {
+				if (startsAfterDueMonth(startMonth, input.targetDate)) {
 					throw new ServiceError(400, "Invalid target");
 				}
 			}
@@ -90,18 +92,19 @@ export class TargetService {
 				const card =
 					linkedAccountId !== null &&
 					tx
-						.select({ id: financialAccount.id })
+						.select({
+							type: financialAccount.type,
+							onBudget: financialAccount.onBudget,
+						})
 						.from(financialAccount)
 						.where(
 							and(
 								eq(financialAccount.id, linkedAccountId),
 								eq(financialAccount.budgetId, budgetId),
-								eq(financialAccount.onBudget, true),
-								eq(financialAccount.type, "credit_card"),
 							),
 						)
 						.get();
-				if (!card)
+				if (!card || !canFundCardPayoff(card))
 					throw new ServiceError(
 						422,
 						"Payoff Targets require a Credit Card Payment Category",

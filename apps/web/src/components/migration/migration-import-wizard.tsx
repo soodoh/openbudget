@@ -39,6 +39,8 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["splits", "Split lines"],
 	["transfers", "Transfers"],
 	["assignedMonths", "Months with Assigned"],
+	["targets", "Targets"],
+	["targetSnoozes", "Target Snoozes"],
 ];
 
 /**

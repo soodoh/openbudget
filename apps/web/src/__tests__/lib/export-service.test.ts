@@ -455,6 +455,15 @@ describe("ExportService", () => {
 					updatedAt: now,
 				})
 				.run();
+			db.insert(schema.targetSnooze)
+				.values({
+					id: generateId(),
+					categoryId,
+					month: "2026-03",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
 
 			db.insert(schema.monthlyBudget)
 				.values({
@@ -545,6 +554,9 @@ describe("ExportService", () => {
 					dayOfMonth: 31,
 				},
 			]);
+			expect(backup.targetSnoozes).toMatchObject([
+				{ categoryId, month: "2026-03" },
+			]);
 			expect(backup.payees).toHaveLength(1);
 			expect(backup.tags).toHaveLength(1);
 			expect(backup.transactions).toHaveLength(1);
@@ -560,12 +572,12 @@ describe("ExportService", () => {
 		});
 
 		describe("versioned backup envelope", () => {
-			it("wraps the budget data in formatVersion 3 with exportedAt and appVersion", () => {
+			it("wraps the budget data in formatVersion 4 with exportedAt and appVersion", () => {
 				const before = Date.now();
 				const backup = service.exportBackup(budgetId, userId);
 				const after = Date.now();
 
-				expect(backup.formatVersion).toBe(3);
+				expect(backup.formatVersion).toBe(4);
 				expect(backup.appVersion).toMatch(/^\d+\.\d+\.\d+/);
 				expect(new Date(backup.exportedAt).getTime()).toBeGreaterThanOrEqual(
 					before,
@@ -607,7 +619,7 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(3);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(4);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -622,7 +634,7 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(3);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(4);
 				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);
@@ -864,6 +876,9 @@ describe("ExportService", () => {
 						amount: 600,
 					})
 					.run();
+				db.insert(schema.targetSnooze)
+					.values({ id: generateId(), categoryId, month: "2026-03" })
+					.run();
 				db.insert(schema.monthlyBudget)
 					.values({
 						id: generateId(),
@@ -977,7 +992,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(19);
+				expect(tables).toHaveLength(20);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);
