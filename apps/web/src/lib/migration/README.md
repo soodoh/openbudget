@@ -46,6 +46,10 @@ source.
   Layout other than Flex or an initialized Flex Layout in Zero-Based Mode
   (`forecastLayoutModeRefusal`, `flexLayoutInitializedModeRefusal` in
   `lib/contracts/forecast.ts`).
+- A Reference Monthly Income is `null` or a nonnegative Minor amount
+  (`isValidReferenceMonthlyIncome` in `lib/contracts/common.ts`, also used by
+  `BudgetService.update`). A bad value is reported even when the Budget Mode
+  gate above also refuses the setting.
 - At most one Credit Card Payment Category per card; Tag names are unique.
 - Transfers point back at each other, including split transfer lines. Split
   lines add up to the transaction amount.
