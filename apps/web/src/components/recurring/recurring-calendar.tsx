@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	formatDueDate,
 	type OccurrenceActions,
@@ -108,7 +108,6 @@ function MonthGrid({
 						key={day}
 						data-testid={`recurring-day-${day}`}
 						aria-current={day === today ? "date" : undefined}
-						aria-label={formatDueDate(day)}
 						style={index === 0 ? { gridColumnStart: weekdayOf(day) + 1 } : {}}
 						className={cn(
 							"flex min-h-24 min-w-0 flex-col gap-1 rounded-lg border bg-card p-1.5",
@@ -116,11 +115,12 @@ function MonthGrid({
 						)}
 					>
 						<span className="text-xs text-muted-foreground tabular-nums">
-							{Number(day.slice(8))}
+							<span aria-hidden="true">{Number(day.slice(8))}</span>
+							<span className="sr-only">{formatDueDate(day)}</span>
 						</span>
 						{(byDay.get(day) ?? []).map((occurrence) => (
 							<OccurrenceChip
-								key={occurrence.scheduleId}
+								key={`${occurrence.scheduleId}-${occurrence.dueDate}`}
 								occurrence={occurrence}
 								currency={currency}
 							/>
@@ -210,6 +210,16 @@ function MonthStrip({
 			? picked
 			: defaultDay(month, today, byDay);
 	const agenda = byDay.get(selected) ?? [];
+	const selectedRef = useRef<HTMLButtonElement>(null);
+	// Scroll only when the selected day changes, not on every re-render, so a
+	// Skip or a refetch doesn't yank the page or undo a manual swipe.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `selected` is the trigger, not a value read by the effect.
+	useEffect(() => {
+		selectedRef.current?.scrollIntoView?.({
+			inline: "center",
+			block: "nearest",
+		});
+	}, [selected]);
 	return (
 		<div className="space-y-3">
 			<ol
@@ -226,14 +236,7 @@ function MonthStrip({
 								aria-pressed={day === selected}
 								aria-current={day === today ? "date" : undefined}
 								aria-label={`${formatDueDate(day)}, ${count} due`}
-								ref={(node) => {
-									if (node && day === selected) {
-										node.scrollIntoView?.({
-											inline: "center",
-											block: "nearest",
-										});
-									}
-								}}
+								ref={day === selected ? selectedRef : undefined}
 								onClick={() => setPicked(day)}
 								className={cn(
 									"flex w-11 flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-xs",
@@ -272,7 +275,7 @@ function MonthStrip({
 				>
 					{agenda.map((occurrence) => (
 						<OccurrenceRow
-							key={occurrence.scheduleId}
+							key={`${occurrence.scheduleId}-${occurrence.dueDate}`}
 							occurrence={occurrence}
 							currency={currency}
 							actions={actionsFor(occurrence)}

@@ -452,13 +452,7 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 		TIMEZONE,
 		{ readOnly: false },
 	);
-	const date = (day: string) =>
-		new Intl.DateTimeFormat("en-US", {
-			weekday: "short",
-			month: "short",
-			day: "numeric",
-			timeZone: "UTC",
-		}).format(new Date(`${month}-${day}T00:00:00Z`));
+	const date = (day: string) => stripDate(`${month}-${day}`);
 
 	await expect
 		.element(row("gym", `${month}-22`).getByTestId("recurring-status-badge"))
@@ -817,4 +811,85 @@ it("lets an Editor Skip an occurrence from the mobile day agenda, but not a post
 	await expect
 		.element(page.getByRole("button", { name: /^Skip/ }))
 		.not.toBeInTheDocument();
+});
+
+it("shows Viewers no Skip or Link actions in the mobile day agenda", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	await renderPage(async (m) => Response.json(workedExampleMonth(m)));
+	await viewSwitch("Calendar").click();
+
+	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+
+	const agenda = page.getByRole("list", { name: /^Agenda for / });
+	await expect
+		.element(agenda.getByTestId(`recurring-occurrence-paycheck-${month}-20`))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: /^(Skip|Link)/ }))
+		.not.toBeInTheDocument();
+});
+
+it("scrolls the month strip only when the selected day changes, not on a re-render", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+	try {
+		await renderPage(undefined, TIMEZONE, {
+			readOnly: false,
+			write: async (url) =>
+				url.includes("/link-candidates?")
+					? Response.json([])
+					: Response.json({ nextDate: null, completed: false }),
+		});
+		await viewSwitch("Calendar").click();
+		await page.getByTestId(`recurring-strip-day-${month}-08`).click();
+		await expect
+			.element(page.getByTestId(`recurring-strip-day-${month}-08`))
+			.toHaveAttribute("aria-pressed", "true");
+		await expect.poll(() => scroll.mock.calls.length).toBeGreaterThan(0);
+		const initial = scroll.mock.calls.length;
+
+		// Opening the Link dialog re-renders the page without changing the
+		// selected day.
+		await page
+			.getByRole("button", { name: /^Link a transaction/ })
+			.first()
+			.click();
+		await expect.element(page.getByRole("dialog")).toBeVisible();
+		expect(scroll.mock.calls.length).toBe(initial);
+		await page.getByRole("button", { name: "Close" }).click();
+
+		await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+		await expect.poll(() => scroll.mock.calls.length).toBe(initial + 1);
+	} finally {
+		scroll.mockRestore();
+	}
+});
+
+it("falls back to a valid day on the month strip after changing month", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	const next = addMonths(month, 1);
+	// Today stays in the first month, so the next month has no "today" to open on.
+	await renderPage(async (m) =>
+		Response.json({ ...workedExampleMonth(m), today: `${month}-15` }),
+	);
+	await viewSwitch("Calendar").click();
+	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+
+	await page.getByRole("button", { name: "Next month" }).click();
+
+	// The 20th of the old month is gone; the strip opens on the new month's
+	// first day with an occurrence.
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(
+			page
+				.getByRole("list", { name: /^Agenda for / })
+				.getByTestId(`recurring-occurrence-bill-${next}-03`),
+		)
+		.toBeVisible();
 });
