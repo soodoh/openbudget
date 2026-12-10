@@ -7,6 +7,17 @@ import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 export interface BackupSectionContract {
 	fields: readonly string[];
 	enums: Readonly<Record<string, readonly string[]>>;
+	/**
+	 * The fields inside the row's JSON columns, as paths from the row: object
+	 * keys joined by "." and array items marked "[]" (for example
+	 * `matchedPreviousSnapshot.previous.reviewStatus` or
+	 * `rolloverEarlierPeriods[].startMonth`). Only leaves are listed. `enums`
+	 * is keyed by the same paths.
+	 */
+	nested?: {
+		fields: readonly string[];
+		enums: Readonly<Record<string, readonly string[]>>;
+	};
 }
 
 /** The sections of a backup file, keyed by section name. */
@@ -47,21 +58,25 @@ export function backupContractProblems(
 			);
 			continue;
 		}
-		for (const field of missingFrom(now.fields, was.fields))
+		const wasFields = [...was.fields, ...(was.nested?.fields ?? [])];
+		const nowFields = [...now.fields, ...(now.nested?.fields ?? [])];
+		const wasEnums = { ...was.enums, ...was.nested?.enums };
+		const nowEnums = { ...now.enums, ...now.nested?.enums };
+		for (const field of missingFrom(nowFields, wasFields))
 			note(
 				`Section "${section}" gained the field "${field}", but formatVersion ${formatVersion} didn't change. An older build would silently drop it on restore.`,
 			);
-		for (const field of missingFrom(was.fields, now.fields))
+		for (const field of missingFrom(wasFields, nowFields))
 			note(
 				`Section "${section}" lost the field "${field}", but formatVersion ${formatVersion} didn't change.`,
 			);
 		const enumFields = new Set([
-			...Object.keys(was.enums),
-			...Object.keys(now.enums),
+			...Object.keys(wasEnums),
+			...Object.keys(nowEnums),
 		]);
 		for (const field of [...enumFields].sort()) {
-			const before = was.enums[field] ?? [];
-			const after = now.enums[field] ?? [];
+			const before = wasEnums[field] ?? [];
+			const after = nowEnums[field] ?? [];
 			for (const value of missingFrom(after, before))
 				note(
 					`The value "${value}" was added to ${section}.${field}, but formatVersion ${formatVersion} didn't change. An older build would report the backup as damaged.`,
@@ -74,6 +89,16 @@ export function backupContractProblems(
 	}
 	return problems;
 }
+
+/** The items of `rolloverEarlierPeriods`, on the Budget, Groups and Categories. */
+const ROLLOVER_PERIODS = {
+	fields: [
+		"rolloverEarlierPeriods[].endMonth",
+		"rolloverEarlierPeriods[].startBalance",
+		"rolloverEarlierPeriods[].startMonth",
+	],
+	enums: {},
+} as const;
 
 /**
  * The backup contract each `formatVersion` promised, frozen. A future bump adds
@@ -108,6 +133,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 				forecastLayout: ["category", "flex"],
 				mode: ["forecast", "zero_based"],
 			},
+			nested: ROLLOVER_PERIODS,
 		},
 		accounts: {
 			fields: [
@@ -160,6 +186,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 				flexBucket: ["fixed", "flex", "non_monthly"],
 				kind: ["cc_payment", "expense", "income"],
 			},
+			nested: ROLLOVER_PERIODS,
 		},
 		categories: {
 			fields: [
@@ -181,6 +208,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 				"updatedAt",
 			],
 			enums: { flexBucket: ["fixed", "flex", "non_monthly"] },
+			nested: ROLLOVER_PERIODS,
 		},
 		targets: {
 			fields: [
@@ -291,6 +319,26 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 				entryKind: ["adjustment", "normal", "opening"],
 				matchState: ["matched", "none", "transfer_auto_paired"],
 				reviewStatus: ["needs_review", "reviewed"],
+			},
+			nested: {
+				fields: [
+					"matchedPreviousSnapshot.imported.amount",
+					"matchedPreviousSnapshot.imported.date",
+					"matchedPreviousSnapshot.imported.externalTransactionId",
+					"matchedPreviousSnapshot.imported.memo",
+					"matchedPreviousSnapshot.imported.originalStatement",
+					"matchedPreviousSnapshot.imported.payeeName",
+					"matchedPreviousSnapshot.previous.cleared",
+					"matchedPreviousSnapshot.previous.originalStatement",
+					"matchedPreviousSnapshot.previous.reviewStatus",
+					"transferPairSnapshot.categoryId",
+				],
+				enums: {
+					"matchedPreviousSnapshot.previous.reviewStatus": [
+						"needs_review",
+						"reviewed",
+					],
+				},
 			},
 		},
 		transactionTags: {

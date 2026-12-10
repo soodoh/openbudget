@@ -68,25 +68,47 @@ const KNOWN_SECTIONS = new Set<string>([
 
 const month = z.string().refine(isValidMonth, "Expected YYYY-MM");
 const optionalMonth = month.nullable();
+const text = z.string().nullable().default(null);
+const id = z.string().min(1);
+const minor = z.number().int();
+
+/**
+ * The shapes of the JSON columns inside backup rows. Exported so
+ * `backup-format-contract.test.ts` can walk them and pin them to the exporter's
+ * types.
+ */
+export const backupRolloverPeriodSchema = z.object({
+	startMonth: month,
+	startBalance: minor,
+	endMonth: month,
+});
+export const backupMatchSnapshotSchema = z.object({
+	previous: z.object({
+		cleared: z.boolean(),
+		originalStatement: z.string().nullable(),
+		reviewStatus: z.enum(REVIEW_STATUSES),
+	}),
+	imported: z.object({
+		externalTransactionId: z.string(),
+		date: z.string(),
+		amount: minor,
+		originalStatement: z.string().nullable(),
+		payeeName: z.string().nullable(),
+		memo: z.string().nullable(),
+	}),
+});
+export const backupTransferPairSnapshotSchema = z.object({
+	categoryId: id.nullable(),
+});
+
 const rollover = {
 	rolloverEnabled: z.boolean().default(false),
 	rolloverConfigured: z.boolean().default(false),
 	rolloverStartMonth: optionalMonth.default(null),
 	rolloverStartBalance: z.number().int().default(0),
 	rolloverDisabledFromMonth: optionalMonth.default(null),
-	rolloverEarlierPeriods: z
-		.array(
-			z.object({
-				startMonth: month,
-				startBalance: z.number().int(),
-				endMonth: month,
-			}),
-		)
-		.default([]),
+	rolloverEarlierPeriods: z.array(backupRolloverPeriodSchema).default([]),
 };
-const text = z.string().nullable().default(null);
-const id = z.string().min(1);
-const minor = z.number().int();
 
 const backupSchema = z.object({
 	formatVersion: z.literal(BACKUP_FORMAT_VERSION),
@@ -175,26 +197,10 @@ const backupSchema = z.object({
 			entryKind: z.enum(ENTRY_KINDS).default("normal"),
 			isHidden: z.boolean().default(false),
 			matchState: z.enum(TRANSACTION_MATCH_STATES).default("none"),
-			matchedPreviousSnapshot: z
-				.object({
-					previous: z.object({
-						cleared: z.boolean(),
-						originalStatement: z.string().nullable(),
-						reviewStatus: z.enum(REVIEW_STATUSES),
-					}),
-					imported: z.object({
-						externalTransactionId: z.string(),
-						date: z.string(),
-						amount: minor,
-						originalStatement: z.string().nullable(),
-						payeeName: z.string().nullable(),
-						memo: z.string().nullable(),
-					}),
-				})
+			matchedPreviousSnapshot: backupMatchSnapshotSchema
 				.nullable()
 				.default(null),
-			transferPairSnapshot: z
-				.object({ categoryId: id.nullable() })
+			transferPairSnapshot: backupTransferPairSnapshotSchema
 				.nullable()
 				.default(null),
 			transferPairUnlinked: z.boolean().default(false),
