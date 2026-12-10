@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
-import { LedgerRequestError } from "@/lib/hooks/use-accounts";
 import {
 	attachmentFileUrl,
 	useAttachments,
@@ -48,12 +47,14 @@ function errorMessage(error: unknown): string {
 export function AttachmentsPanel({
 	budgetId,
 	transactionId,
-	canEdit,
+	readOnly,
 }: {
 	budgetId: string;
 	transactionId: string;
-	canEdit: boolean;
+	/** Viewers can preview and download, but not upload or delete. */
+	readOnly: boolean;
 }) {
+	const canEdit = !readOnly;
 	const {
 		data: attachments,
 		isLoading,
@@ -69,7 +70,7 @@ export function AttachmentsPanel({
 	const [toDelete, setToDelete] = useState<AttachmentSummary | null>(null);
 
 	async function uploadFiles(files: File[]) {
-		if (!canEdit || files.length === 0) return;
+		if (!canEdit || uploading || files.length === 0) return;
 		setErrors([]);
 		setUploading(true);
 		const failures: string[] = [];
@@ -86,12 +87,19 @@ export function AttachmentsPanel({
 
 	async function openFile(attachment: AttachmentSummary) {
 		setErrors([]);
+		// Opened before the download so the click still counts as a user gesture;
+		// browsers (Safari especially) block a tab opened after an await.
+		const tab = window.open("", "_blank");
+		if (!tab) {
+			setErrors([
+				`${attachment.filename}: your browser blocked the new tab. Use Download instead.`,
+			]);
+			return;
+		}
 		try {
 			const response = await fetch(attachmentFileUrl(budgetId, attachment.id));
 			if (!response.ok) {
-				throw new LedgerRequestError(
-					response.status,
-					null,
+				throw new Error(
 					`${attachment.filename}: could not open the file (${response.status}).`,
 				);
 			}
@@ -99,14 +107,16 @@ export function AttachmentsPanel({
 			const url = URL.createObjectURL(
 				new Blob([blob], { type: attachment.mimeType }),
 			);
-			window.open(url, "_blank", "noopener");
+			tab.location.href = url;
 			setTimeout(() => URL.revokeObjectURL(url), OPENED_FILE_LIFETIME_MS);
 		} catch (failure) {
+			tab.close();
 			setErrors([errorMessage(failure)]);
 		}
 	}
 
 	async function confirmDelete(attachment: AttachmentSummary) {
+		setErrors([]);
 		try {
 			await remove.mutateAsync(attachment.id);
 			setToDelete(null);
@@ -172,8 +182,9 @@ export function AttachmentsPanel({
 				<Alert variant="destructive" data-testid="attachments-errors">
 					<AlertDescription>
 						<ul className="space-y-1">
-							{errors.map((message) => (
-								<li key={message}>{message}</li>
+							{errors.map((message, index) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: messages can repeat; the list is replaced whole
+								<li key={`${index}:${message}`}>{message}</li>
 							))}
 						</ul>
 					</AlertDescription>

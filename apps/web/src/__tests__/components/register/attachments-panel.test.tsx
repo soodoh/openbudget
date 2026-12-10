@@ -71,9 +71,13 @@ describe("Register Attachments panel", () => {
 		await expect
 			.element(panel.getByRole("link", { name: "Download invoice.pdf" }))
 			.toHaveAttribute("href", `${api}/attachments/att-invoice.pdf`);
-		const open = vi.spyOn(window, "open").mockImplementation(() => null);
+		const tab = { location: { href: "" }, close: vi.fn() };
+		const open = vi
+			.spyOn(window, "open")
+			.mockImplementation(() => tab as unknown as Window);
 		await panel.getByRole("button", { name: "Open invoice.pdf" }).click();
-		await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(tab.location.href).toMatch(/^blob:/));
+		expect(open).toHaveBeenCalledOnce();
 		open.mockRestore();
 
 		await panel.getByRole("button", { name: "Delete receipt.png" }).click();
@@ -240,6 +244,30 @@ describe("Register Attachments panel", () => {
 				.toBeVisible();
 		} finally {
 			await page.viewport(original.width, original.height);
+		}
+	});
+	it("tells the user when the browser blocks the new tab for a PDF", async () => {
+		stubRegisterApi("editor", [tx], {
+			attachments: {
+				"tx-1": [
+					makeAttachment({
+						id: "att-2",
+						filename: "invoice.pdf",
+						mimeType: "application/pdf",
+					}),
+				],
+			},
+		});
+		renderRegister();
+		const panel = await openPanel();
+		const open = vi.spyOn(window, "open").mockImplementation(() => null);
+		try {
+			await panel.getByRole("button", { name: "Open invoice.pdf" }).click();
+			await expect
+				.element(panel.getByTestId("attachments-errors"))
+				.toMatchTextContent("your browser blocked the new tab");
+		} finally {
+			open.mockRestore();
 		}
 	});
 });

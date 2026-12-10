@@ -44,28 +44,28 @@ async function uploadAttachment(
 	return response.json();
 }
 
-export function useUploadAttachment(budgetId: string, transactionId: string) {
+function useRefreshAttachments(budgetId: string, transactionId: string) {
 	const client = useQueryClient();
+	return () =>
+		client.invalidateQueries({
+			queryKey: queryKeys.transactionAttachments(budgetId, transactionId),
+		});
+}
+
+export function useUploadAttachment(budgetId: string, transactionId: string) {
 	return useMutation({
 		mutationFn: (file: File) => uploadAttachment(budgetId, transactionId, file),
-		onSuccess: () =>
-			client.invalidateQueries({
-				queryKey: queryKeys.transactionAttachments(budgetId, transactionId),
-			}),
+		onSuccess: useRefreshAttachments(budgetId, transactionId),
 	});
 }
 
 export function useDeleteAttachment(budgetId: string, transactionId: string) {
-	const client = useQueryClient();
 	return useMutation({
 		mutationFn: (attachmentId: string) =>
 			ledgerRequest<{ ok: true }>(
 				attachmentFileUrl(budgetId, attachmentId),
 				"DELETE",
 			),
-		onSuccess: () =>
-			client.invalidateQueries({
-				queryKey: queryKeys.transactionAttachments(budgetId, transactionId),
-			}),
+		onSuccess: useRefreshAttachments(budgetId, transactionId),
 	});
 }

@@ -640,7 +640,7 @@ function TransactionRegisterInner({
 				<AttachmentsSheet
 					budgetId={budgetId}
 					transaction={attachmentsRow}
-					canEdit={canEdit}
+					readOnly={!canEdit}
 					onClose={() => setAttachmentsRowId(null)}
 				/>
 			)}

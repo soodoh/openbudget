@@ -12,12 +12,12 @@ import { AttachmentsPanel } from "./attachments-panel";
 export function AttachmentsSheet({
 	budgetId,
 	transaction,
-	canEdit,
+	readOnly,
 	onClose,
 }: {
 	budgetId: string;
 	transaction: TransactionDto;
-	canEdit: boolean;
+	readOnly: boolean;
 	onClose: () => void;
 }) {
 	return (
@@ -33,7 +33,7 @@ export function AttachmentsSheet({
 					<AttachmentsPanel
 						budgetId={budgetId}
 						transactionId={transaction.id}
-						canEdit={canEdit}
+						readOnly={readOnly}
 					/>
 				</div>
 			</SheetContent>
