@@ -451,6 +451,19 @@ export const SCHEDULED_OCCURRENCE_STATUSES = [
 ] as const;
 export type ScheduledOccurrenceStatus =
 	(typeof SCHEDULED_OCCURRENCE_STATUSES)[number];
+/** A user override on the Recurring page, which Undo skip / Unlink removes. */
+export type RecurringOccurrenceOverride = Exclude<
+	ScheduledOccurrenceStatus,
+	"posted"
+>;
+/** The action that removes each override on the Recurring page. */
+export const RECURRING_OVERRIDE_UNDO_LABELS: Record<
+	RecurringOccurrenceOverride,
+	string
+> = {
+	skipped: "Undo skip",
+	linked: "Unlink",
+};
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	active: "Active",
 	paused: "Paused",

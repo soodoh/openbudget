@@ -45,6 +45,7 @@ function occurrence(
 		categoryName: "Subscriptions",
 		expectedAmount: -299,
 		status: "upcoming",
+		override: null,
 		awaitingConfirmation: false,
 		delta: null,
 		resolution: null,
@@ -423,14 +424,167 @@ function monthRequests(requests: ReturnType<typeof vi.fn>): number {
 	).length;
 }
 
-it("shows Viewers no Skip or Link actions", async () => {
-	await renderPage();
+/** The default month plus a skipped, a linked, and a dead-linked occurrence. */
+function overriddenMonth(m: Month): RecurringMonthDto {
+	return {
+		...monthOf(m),
+		occurrences: [
+			...monthOf(m).occurrences,
+			occurrence({
+				scheduleId: "gym",
+				dueDate: `${m}-22`,
+				payeeName: "Gym",
+				status: "skipped",
+				override: "skipped",
+			}),
+			occurrence({
+				scheduleId: "gym",
+				dueDate: `${m}-29`,
+				payeeName: "Gym",
+				status: "paid_as_expected",
+				override: "linked",
+				resolution: {
+					transactionId: "gym-row",
+					accountId: "checking",
+					date: `${m}-27`,
+					amount: -299,
+					via: "link",
+				},
+			}),
+			// Its linked transaction was deleted: it resolves automatically.
+			occurrence({
+				scheduleId: "phone",
+				dueDate: `${m}-25`,
+				payeeName: "Phone Co",
+				status: "missed",
+				override: "linked",
+			}),
+			// A Paused schedule's Link can't be undone.
+			occurrence({
+				scheduleId: "savings",
+				scheduleStatus: "paused",
+				dueDate: `${m}-27`,
+				payeeName: "Bank",
+				status: "paid_as_expected",
+				override: "linked",
+				resolution: {
+					transactionId: "bank-row",
+					accountId: "checking",
+					date: `${m}-27`,
+					amount: -299,
+					via: "link",
+				},
+			}),
+		],
+	};
+}
+
+function formatDay(month: Month, day: string): string {
+	return new Intl.DateTimeFormat("en-US", {
+		weekday: "short",
+		month: "short",
+		day: "numeric",
+		timeZone: "UTC",
+	}).format(new Date(`${month}-${day}T00:00:00Z`));
+}
+
+it("shows Viewers no Skip, Link, Undo skip or Unlink actions", async () => {
+	await renderPage(async (m) => Response.json(overriddenMonth(m)));
 	const month = getCurrentMonth();
-	await expect.element(row("gym", `${month}-08`)).toBeVisible();
+	await expect.element(row("gym", `${month}-22`)).toBeVisible();
 
 	await expect
-		.element(page.getByRole("button", { name: /^(Skip|Link)/ }).first())
+		.element(
+			page
+				.getByRole("button", { name: /^(Skip|Link|Undo skip|Unlink)/ })
+				.first(),
+		)
 		.not.toBeInTheDocument();
+});
+
+it("offers Undo skip on a skipped occurrence and Unlink on a linked one, even a dead Link, but never on posted or Paused ones", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) => Response.json(overriddenMonth(m)),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+	const undoSkip = row("gym", `${month}-22`).getByRole("button", {
+		name: `Undo skip Gym on ${formatDay(month, "22")}`,
+	});
+	await expect.element(undoSkip).toBeVisible();
+	await expect
+		.element(
+			row("gym", `${month}-29`).getByRole("button", {
+				name: `Unlink Gym on ${formatDay(month, "29")}`,
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", {
+				name: `Unlink Phone Co on ${formatDay(month, "25")}`,
+			}),
+		)
+		.toBeVisible();
+	for (const [id, day] of [
+		["music", "03"],
+		["power", "05"],
+		["gym", "08"],
+		["rent", "10"],
+		["savings", "27"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`)
+					.getByRole("button", { name: /^(Undo skip|Unlink)/ })
+					.first(),
+			)
+			.not.toBeInTheDocument();
+	}
+	const before = monthRequests(requests);
+
+	await undoSkip.click();
+
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+	const undo = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/undo"),
+	);
+	expect(undo?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/undo");
+	expect(undo?.[1]).toMatchObject({ method: "POST" });
+	expect(JSON.parse(String(undo?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-22`,
+	});
+});
+
+it("Unlink sends the linked occurrence's date and shows a failure", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) => Response.json(overriddenMonth(m)),
+		TIMEZONE,
+		{
+			readOnly: false,
+			write: async () =>
+				Response.json(
+					{ error: "That occurrence is not skipped or linked" },
+					{ status: 409 },
+				),
+		},
+	);
+
+	await row("gym", `${month}-29`)
+		.getByRole("button", { name: /^Unlink Gym/ })
+		.click();
+
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("That occurrence is not skipped or linked");
+	const undo = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/undo"),
+	);
+	expect(JSON.parse(String(undo?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-29`,
+	});
 });
 
 it("lets an Editor Skip any open occurrence, but not a posted one, a Paused schedule's, or a skipped one", async () => {

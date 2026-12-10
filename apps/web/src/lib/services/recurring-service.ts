@@ -15,6 +15,7 @@ import {
 	dayDistance,
 	lastDayOfMonth,
 	type Month,
+	type RecurringOccurrenceOverride,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 	type ScheduledOccurrenceStatus,
@@ -54,8 +55,11 @@ function occurrenceKey(scheduleId: string, dueDate: Day): string {
 interface Occurrence {
 	schedule: ScheduleRow;
 	dueDate: Day;
-	/** Skipped on the Recurring page: never resolves, never Missed. */
-	skipped: boolean;
+	/**
+	 * Skipped or Linked on the Recurring page. A Skip never resolves and is
+	 * never Missed; a Link whose transaction is gone resolves automatically.
+	 */
+	override: RecurringOccurrenceOverride | null;
 	resolution: { row: LedgerRow; via: RecurringResolutionSource } | null;
 }
 
@@ -399,7 +403,7 @@ function resolveTier(
 	claimed: Set<string>,
 ): void {
 	const open = occurrences.filter(
-		({ resolution, skipped }) => !resolution && !skipped,
+		({ resolution, override }) => !resolution && override !== "skipped",
 	);
 	const free = rows.filter(({ id }) => !claimed.has(id));
 	const isExact = (occurrence: Occurrence, row: LedgerRow) =>
@@ -585,7 +589,7 @@ export class RecurringService {
 			const occurrence: Occurrence = {
 				schedule,
 				dueDate,
-				skipped: false,
+				override: null,
 				resolution: null,
 			};
 			reachable.set(key, occurrence);
@@ -630,11 +634,12 @@ export class RecurringService {
 		for (const [scheduleId, list] of recorded) {
 			for (const { date, status } of list) {
 				const occurrence = reachable.get(occurrenceKey(scheduleId, date));
-				if (occurrence && status === "skipped") occurrence.skipped = true;
+				if (occurrence && status !== "posted") occurrence.override = status;
 			}
 		}
 		const competing = [...reachable.values()].filter(
-			({ skipped, resolution }) => !skipped && resolution?.via !== "link",
+			({ override, resolution }) =>
+				override !== "skipped" && resolution?.via !== "link",
 		);
 
 		const rows = withPostedFor(
@@ -660,13 +665,13 @@ export class RecurringService {
 			today,
 			occurrences: candidates
 				.filter(
-					({ schedule, dueDate, skipped, resolution }) =>
+					({ schedule, dueDate, override, resolution }) =>
 						dueDate >= first &&
 						dueDate <= last &&
 						// Paused and Ended schedules show only their linked history
 						// and recorded Skips.
 						(schedule.status === "active" ||
-							skipped ||
+							override === "skipped" ||
 							resolution?.via === "schedule" ||
 							resolution?.via === "link"),
 				)
@@ -688,9 +693,9 @@ function occurrenceStatus(
 	expectedAmount: number,
 	dueDate: Day,
 	today: Day,
-	skipped: boolean,
+	override: RecurringOccurrenceOverride | null,
 ): RecurringOccurrenceStatus {
-	if (skipped) return "skipped";
+	if (override === "skipped") return "skipped";
 	if (!row) return dueDate < today ? "missed" : "upcoming";
 	// Only a linked row can be unconfirmed here (the other tiers take only
 	// confirmed rows). It is an auto-post still in the Review Queue, or a post
@@ -704,7 +709,7 @@ function occurrenceStatus(
 }
 
 function toDto(
-	{ schedule, dueDate, skipped, resolution }: Occurrence,
+	{ schedule, dueDate, override, resolution }: Occurrence,
 	today: Day,
 ): RecurringOccurrenceDto {
 	const row = resolution?.row;
@@ -713,7 +718,7 @@ function toDto(
 		schedule.amount,
 		dueDate,
 		today,
-		skipped,
+		override,
 	);
 	return {
 		scheduleId: schedule.id,
@@ -725,6 +730,7 @@ function toDto(
 		categoryName: schedule.categoryName,
 		expectedAmount: schedule.amount,
 		status,
+		override,
 		awaitingConfirmation: row !== undefined && !isConfirmed(row),
 		delta:
 			row && status === "paid_amount_changed"

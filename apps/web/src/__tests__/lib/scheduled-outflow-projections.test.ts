@@ -127,6 +127,17 @@ describe("scheduled outflow projections and resolved overrides", () => {
 		expect(net(JUNE)).toBeUndefined();
 	});
 
+	it("leaves out an occurrence already posted ahead of nextDate, as after an undo moves nextDate back", () => {
+		const id = schedule({ nextDate: "2027-05-01", amount: -10000 });
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values({ scheduledTransactionId: id, occurrenceDate: "2027-06-01" })
+			.run();
+
+		expect(project(MAY)).toMatchObject({ scheduledCount: 1 });
+		expect(project(JUNE)).toBeUndefined();
+		expect(net(JUNE)).toBeUndefined();
+	});
+
 	it("leaves out only the skipped occurrence of a biweekly schedule", () => {
 		// 2027-05-03 and 2027-05-17 and 2027-05-31 are the occurrences of May.
 		const id = schedule({

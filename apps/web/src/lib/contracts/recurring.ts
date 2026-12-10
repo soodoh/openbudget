@@ -4,6 +4,7 @@ import {
 	isValidMonth,
 	type Minor,
 	type Month,
+	type RecurringOccurrenceOverride,
 	type RecurringOccurrenceStatus,
 	type RecurringResolutionSource,
 	type RecurringType,
@@ -59,6 +60,12 @@ export interface RecurringOccurrenceDto {
 	/** The schedule's amount, signed from its account's point of view. */
 	expectedAmount: Minor;
 	status: RecurringOccurrenceStatus;
+	/**
+	 * The Skip or Link recorded for this occurrence, if any. A Link whose
+	 * transaction was deleted stays `linked` while the occurrence resolves
+	 * automatically, so it can still be unlinked.
+	 */
+	override: RecurringOccurrenceOverride | null;
 	/** `upcoming` because the resolved row is not yet cleared or reviewed. */
 	awaitingConfirmation: boolean;
 	/** Paid amount minus expected amount; set only for `paid_amount_changed`. */

@@ -1,7 +1,17 @@
-import { FastForward, Link2 } from "lucide-react";
+import {
+	FastForward,
+	Link2,
+	type LucideIcon,
+	Undo2,
+	Unlink,
+} from "lucide-react";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
 import { Button } from "@/components/ui/button";
-import { SCHEDULE_STATUS_LABELS } from "@/lib/contracts/common";
+import {
+	RECURRING_OVERRIDE_UNDO_LABELS,
+	type RecurringOccurrenceOverride,
+	SCHEDULE_STATUS_LABELS,
+} from "@/lib/contracts/common";
 import {
 	type RecurringOccurrenceDto,
 	recurringOccurrenceName,
@@ -17,10 +27,13 @@ export function formatDueDate(day: string): string {
 	}).format(new Date(`${day}T00:00:00Z`));
 }
 
+/** Each handler is null when its action doesn't apply to the occurrence. */
 export interface OccurrenceActions {
 	pending: boolean;
-	onSkip: () => void;
-	onLink: () => void;
+	onSkip: (() => void) | null;
+	onLink: (() => void) | null;
+	/** Undo skip or Unlink, by the occurrence's override. */
+	onUndo: (() => void) | null;
 }
 
 /** One occurrence in the List, and in the Calendar's mobile day agenda. */
@@ -83,7 +96,15 @@ export function OccurrenceRow({
 			</div>
 			{actions && (
 				<div className="flex shrink-0 gap-1">
-					{linkable && (
+					{actions.onUndo && occurrence.override && (
+						<UndoOverrideButton
+							override={occurrence.override}
+							occurrenceLabel={`${name} on ${when}`}
+							disabled={actions.pending}
+							onClick={actions.onUndo}
+						/>
+					)}
+					{linkable && actions.onLink && (
 						<Button
 							variant="ghost"
 							size="sm"
@@ -94,18 +115,54 @@ export function OccurrenceRow({
 							Link
 						</Button>
 					)}
-					<Button
-						variant="ghost"
-						size="sm"
-						aria-label={`Skip ${name} on ${when}`}
-						disabled={actions.pending}
-						onClick={actions.onSkip}
-					>
-						<FastForward aria-hidden="true" />
-						Skip
-					</Button>
+					{actions.onSkip && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Skip ${name} on ${when}`}
+							disabled={actions.pending}
+							onClick={actions.onSkip}
+						>
+							<FastForward aria-hidden="true" />
+							Skip
+						</Button>
+					)}
 				</div>
 			)}
 		</li>
+	);
+}
+
+const UNDO_OVERRIDE_ICONS: Record<RecurringOccurrenceOverride, LucideIcon> = {
+	skipped: Undo2,
+	linked: Unlink,
+};
+
+/** Undo skip or Unlink, by the occurrence's override. */
+function UndoOverrideButton({
+	override,
+	occurrenceLabel,
+	disabled,
+	onClick,
+}: {
+	override: RecurringOccurrenceOverride;
+	/** Names the occurrence in the accessible name, e.g. "Rent on Mar 1". */
+	occurrenceLabel: string;
+	disabled: boolean;
+	onClick: () => void;
+}) {
+	const Icon = UNDO_OVERRIDE_ICONS[override];
+	const label = RECURRING_OVERRIDE_UNDO_LABELS[override];
+	return (
+		<Button
+			variant="ghost"
+			size="sm"
+			aria-label={`${label} ${occurrenceLabel}`}
+			disabled={disabled}
+			onClick={onClick}
+		>
+			<Icon aria-hidden="true" />
+			{label}
+		</Button>
 	);
 }

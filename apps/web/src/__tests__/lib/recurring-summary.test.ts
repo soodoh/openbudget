@@ -19,6 +19,7 @@ function occurrence(
 		categoryName: null,
 		expectedAmount: -100,
 		status: "upcoming",
+		override: null,
 		awaitingConfirmation: false,
 		delta: null,
 		resolution: null,
