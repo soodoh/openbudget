@@ -852,15 +852,18 @@ function requireEnterableOccurrence(
 			),
 		)
 		.get();
-	if (!recorded) {
-		if (!isUpcomingOccurrence(schedule, occurrenceDate)) {
-			throw new ServiceError(
-				409,
-				"That date is not an occurrence of this schedule. Refresh and try again.",
-			);
-		}
-		return;
+	// A cadence edit can strand a record due on or after `nextDate` off the
+	// schedule; only earlier dates are occurrences by record alone.
+	if (
+		(!recorded || occurrenceDate >= schedule.nextDate) &&
+		!isUpcomingOccurrence(schedule, occurrenceDate)
+	) {
+		throw new ServiceError(
+			409,
+			"That date is not an occurrence of this schedule. Refresh and try again.",
+		);
 	}
+	if (!recorded) return;
 	if (recorded.status === "posted") {
 		if (hasPostedLedgerRow(db, schedule, occurrenceDate)) {
 			throw new ServiceError(

@@ -1419,6 +1419,22 @@ describe("RecurringService", () => {
 			expect(postedRows(bill)).toEqual([]);
 		});
 
+		it("rejects a recorded date a cadence edit left off the schedule", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				weekly,
+				"2026-03-16",
+			);
+			new TransactionService(db).delete("budget", transactionId);
+			schedules.update("budget", weekly, { frequency: "monthly" });
+
+			expect(() =>
+				schedules.postOccurrence("budget", weekly, "2026-03-16"),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(postedRows(weekly)).toEqual([]);
+		});
+
 		it("enters a later occurrence early, and nextDate then steps over it", () => {
 			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
 			const nextDate = () => schedules.list("budget")[0].nextDate;
