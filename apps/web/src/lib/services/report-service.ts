@@ -4,6 +4,7 @@ import type * as schema from "@/db/schema";
 import { financialAccount, transaction } from "@/db/schema";
 import {
 	type BudgetMode,
+	exceedsReportRangeCap,
 	lastDayOfMonth,
 	MAX_REPORT_MONTHS,
 	type Month,
@@ -41,8 +42,13 @@ function validateReportRange(startMonth: Month, endMonth: Month): void {
 		startMonth,
 		endMonth,
 		(status, message) => new ReportServiceError(status, message),
-		MAX_REPORT_MONTHS,
 	);
+	if (exceedsReportRangeCap(startMonth, endMonth)) {
+		throw new ReportServiceError(
+			400,
+			`Range must be ${MAX_REPORT_MONTHS} months or fewer`,
+		);
+	}
 }
 
 type LineRole = "income" | "expense" | "excluded";

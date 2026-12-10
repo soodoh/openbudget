@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
+	exceedsReportRangeCap,
 	isValidMonth,
 	MAX_REPORT_MONTHS,
-	monthSpan,
 } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -21,7 +21,7 @@ const monthRangeQuery = z
 			.string()
 			.refine(isValidMonth, "expected YYYY-MM")
 			.describe(
-				`Last month of the report, as \`YYYY-MM\`. Not before \`start_month\`, and at most ${MAX_REPORT_MONTHS} months after it (both months count).`,
+				`Last month of the report, as \`YYYY-MM\`. Not before \`start_month\`. The range from \`start_month\` to \`end_month\`, counting both, may cover at most ${MAX_REPORT_MONTHS} months.`,
 			),
 	})
 	.refine((query) => query.start_month <= query.end_month, {
@@ -33,10 +33,10 @@ const monthRangeQuery = z
 			!isValidMonth(query.start_month) ||
 			!isValidMonth(query.end_month) ||
 			query.start_month > query.end_month ||
-			monthSpan(query.start_month, query.end_month) <= MAX_REPORT_MONTHS,
+			!exceedsReportRangeCap(query.start_month, query.end_month),
 		{
 			path: ["end_month"],
-			message: `must be within ${MAX_REPORT_MONTHS} months of start_month`,
+			message: `range must cover at most ${MAX_REPORT_MONTHS} months, counting start_month and end_month`,
 		},
 	);
 

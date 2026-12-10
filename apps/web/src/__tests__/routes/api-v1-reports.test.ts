@@ -413,7 +413,8 @@ describe("/api/v1 reports", () => {
 			expect(await response.json()).toEqual({
 				error: {
 					code: "invalid_request",
-					message: "query.end_month: must be within 60 months of start_month",
+					message:
+						"query.end_month: range must cover at most 60 months, counting start_month and end_month",
 				},
 			});
 		}

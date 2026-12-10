@@ -3,10 +3,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
 	addMonths,
+	exceedsReportRangeCap,
 	isValidMonth,
 	MAX_REPORT_MONTHS,
 	type Month,
-	monthSpan,
 } from "@/lib/contracts/common";
 
 export type ReportRange = { startMonth: Month; endMonth: Month };
@@ -19,7 +19,7 @@ export function getReportRangeError({ startMonth, endMonth }: ReportRange) {
 	) {
 		return "Choose a valid start and end month. The start month must be on or before the end month.";
 	}
-	if (monthSpan(startMonth, endMonth) > MAX_REPORT_MONTHS) {
+	if (exceedsReportRangeCap(startMonth, endMonth)) {
 		return `Please select a range of ${MAX_REPORT_MONTHS} months or fewer.`;
 	}
 }

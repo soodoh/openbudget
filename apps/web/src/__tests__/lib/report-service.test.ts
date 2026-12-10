@@ -210,13 +210,13 @@ describe("ReportService", () => {
 				["0001-01", "9999-12"],
 			]) {
 				const thrown = () => run(start, end);
-				expect(thrown).toThrow(ReportServiceError);
-				expect(thrown).toThrow(/60 months/);
-				try {
-					thrown();
-				} catch (err) {
-					expect((err as ReportServiceError).status).toBe(400);
-				}
+				expect(thrown).toThrow(
+					expect.objectContaining({
+						name: "ReportServiceError",
+						status: 400,
+						message: expect.stringMatching(/60 months/),
+					}),
+				);
 			}
 		});
 	});

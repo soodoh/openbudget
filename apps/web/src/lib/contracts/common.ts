@@ -894,6 +894,14 @@ export function monthSpan(startMonth: Month, endMonth: Month): number {
 	);
 }
 
+/** Whether a valid month range is longer than reports accept. */
+export function exceedsReportRangeCap(
+	startMonth: Month,
+	endMonth: Month,
+): boolean {
+	return monthSpan(startMonth, endMonth) > MAX_REPORT_MONTHS;
+}
+
 // --- Transaction Rules ---
 
 export const RULE_TEXT_OPERATORS = [
