@@ -33,14 +33,14 @@ export interface TransactionRuleCloneContext {
 	tagIds: ReadonlyMap<string, string>;
 }
 
+/** A kind whose lost references the warning names (not Reviewer). */
+type LostReferenceKind = Exclude<RuleReferenceKind, "reviewer">;
+
 /**
  * How a lost reference is named in the rule's warning. A lost Reviewer is not
  * listed: the rule assigns Anyone instead, which the new Budget allows.
  */
-const LOST_REFERENCE_LABELS: Record<
-	Exclude<RuleReferenceKind, "reviewer">,
-	string
-> = {
+const LOST_REFERENCE_LABELS: Record<LostReferenceKind, string> = {
 	account: "Account",
 	category: "Category",
 	payee: "Payee",
@@ -54,7 +54,7 @@ const LOST_REFERENCE_LABELS: Record<
  * nothing to the reader.
  */
 function lostReferenceLabel(
-	kind: Exclude<RuleReferenceKind, "reviewer">,
+	kind: LostReferenceKind,
 	name: string | undefined,
 ): string {
 	const label = LOST_REFERENCE_LABELS[kind];
