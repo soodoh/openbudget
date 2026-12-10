@@ -73,11 +73,11 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by                            | Adds                                                                                        |
-| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                   | The versioned envelope and the core ledger                                                  |
-| 3               | OpenBudget 0.14+                      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
-| 4               | The release that includes this change | Target Snoozes: `targetSnoozes`                                                             |
+| `formatVersion` | Written by                                     | Adds                                                                                                        |
+| --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                            | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14+                               | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | The release that includes this change          | Target Snoozes: `targetSnoozes`                                                                             |
 | 5               | The release that includes the schedule restore | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast

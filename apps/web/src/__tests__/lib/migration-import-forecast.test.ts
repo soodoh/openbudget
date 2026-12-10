@@ -512,6 +512,8 @@ describe("Migration Import: Forecast planning state", () => {
 			forecastRolloverMoves: _moves,
 			forecastRolloverResets: _resets,
 			targetSnoozes: _snoozes,
+			scheduledTransactionOccurrences: _occurrences,
+			accountBalanceSnapshots: _balanceSnapshots,
 			...older
 		} = JSON.parse(backupOf(budgetId));
 		const contents = JSON.stringify({ ...older, formatVersion: 2 });
@@ -568,6 +570,8 @@ describe("Migration Import: Forecast planning state", () => {
 		const {
 			forecastRolloverResets: _resets,
 			targetSnoozes: _snoozes,
+			scheduledTransactionOccurrences: _occurrences,
+			accountBalanceSnapshots: _balanceSnapshots,
 			...damaged
 		} = JSON.parse(backupOf(budgetId));
 

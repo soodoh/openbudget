@@ -336,7 +336,7 @@ const backupSchema = z.object({
 	),
 	scheduledTransactions: z
 		.array(
-			z.object(
+			z.object({
 				id,
 				accountId: id,
 				transferAccountId: id.nullable().default(null),
@@ -355,28 +355,29 @@ const backupSchema = z.object({
 			}),
 		)
 		.default([]),
-	scheduledTransactionOccurrences: z
-		.array(z.object(scheduledTransactionId: id, occurrenceDate: z.string() ))
-		.default([]),
+	scheduledTransactionOccurrences: z.array(
+		z.object({ scheduledTransactionId: id, occurrenceDate: z.string() }),
+	),
 	scheduledTransactionTags: z
-		.array(z.object(scheduledTransactionId: id, tagId: id ))
+		.array(z.object({ scheduledTransactionId: id, tagId: id }))
 		.default([]),
 	scheduledTransactionSplits: z
 		.array(
-			z.object(
+			z.object({
 				id,
 				scheduledTransactionId: id,
 				categoryId: id.nullable().default(null),
 				payeeId: id.nullable().default(null),
 				transferAccountId: id.nullable().default(null),
 				amount: minor,
-				memo: text,),
+				memo: text,
+			}),
 		)
 		.default([]),
 	scheduledTransactionSplitTags: z
-		.array(z.object(splitId: id, tagId: id ))
+		.array(z.object({ splitId: id, tagId: id }))
 		.default([]),
-
+});
 type Backup = z.infer<typeof backupSchema>;
 
 function pickRollover(row: NormalizedRollover): NormalizedRollover {

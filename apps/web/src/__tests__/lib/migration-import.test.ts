@@ -2203,25 +2203,25 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			);
 		});
 
-		it.each([
-			"scheduledTransactionOccurrences",
-			"accountBalanceSnapshots",
-		])("blocks a formatVersion 4 backup that has a %s section", (section) => {
-			const { budget } = seedPostedMarchRent();
-			const full = JSON.parse(backupOf(budget.id));
-			const backup = olderBackup(budget.id, 4);
-			backup[section] = full[section];
+		it.each(["scheduledTransactionOccurrences", "accountBalanceSnapshots"])(
+			"blocks a formatVersion 4 backup that has a %s section",
+			(section) => {
+				const { budget } = seedPostedMarchRent();
+				const full = JSON.parse(backupOf(budget.id));
+				const backup = olderBackup(budget.id, 4);
+				backup[section] = full[section];
 
-			const preview = service.preview({
-				source: SOURCE,
-				contents: JSON.stringify(backup),
-			});
+				const preview = service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				});
 
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([
-				"This backup is damaged: formatVersion 4 backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.",
-			]);
-		});
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors).toEqual([
+					"This backup is damaged: formatVersion 4 backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.",
+				]);
+			},
+		);
 
 		it("doesn't call a current backup that lacks the posting history old", () => {
 			const { budget } = seedPostedMarchRent();
@@ -2352,7 +2352,9 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 				copy.scheduledTransactionSplits[0].categoryId = null;
 				copy.scheduledTransactionSplits[0].transferAccountId = checking.id;
 			}).errors,
-		).toEqual([expect.stringContaining("transfers to its schedule's own account")]);
+		).toEqual([
+			expect.stringContaining("transfers to its schedule's own account"),
+		]);
 
 		const plainBackup = structuredClone(backup);
 		plainBackup.scheduledTransactionSplits = [];
@@ -2387,10 +2389,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			.from(schema.accountBalanceSnapshot)
 			.innerJoin(
 				schema.financialAccount,
-				eq(
-					schema.accountBalanceSnapshot.accountId,
-					schema.financialAccount.id,
-				),
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
 			)
 			.where(eq(schema.financialAccount.budgetId, restored.id))
 			.all();

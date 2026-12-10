@@ -620,7 +620,9 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(BACKUP_FORMAT_VERSION);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(
+					BACKUP_FORMAT_VERSION,
+				);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -635,7 +637,9 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(BACKUP_FORMAT_VERSION);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(
+					BACKUP_FORMAT_VERSION,
+				);
 				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);
