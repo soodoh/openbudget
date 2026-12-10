@@ -8,20 +8,57 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                          | Role                                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                                                                                                                                                                                                                  |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                                                                                                                                                                                                               |
-| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                                                                                                                                                                                                               |
-| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold. Also the Budget Mode gate (group kinds, Assigned vs Forecast planning) the Forecast planning service rules, and the Zero-Based Target and Snooze rules (Targets through `isAcceptedTargetDefinition`, which runs `upsertTargetInput`). |
-| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                                                                                                                                                                                                                |
-| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back.                                                                                                                                                                                       |
-| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                                                                                                                                                                                                                |
+| File                          | Role                                                                                                                                                              |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
+| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
+| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
+| `validate.ts`                 | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
+| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
+| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
+| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
 
 Routes: `POST /api/budgets/import/preview` (writes nothing) and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
 `{ source, contents }`; the commit also takes `name`. The wizard is at
 `/budgets/import`.
+
+## What `validate.ts` checks
+
+`validateNormalizedImport` reports at most 20 problems, then
+`…and N more problems.` Everything below depends only on the IR, not on the
+source.
+
+- The currency (`isSupportedCurrency`) and timezone are valid.
+- Refs are unique per entity kind and resolve. A `transferPairSnapshot`'s
+  Category ref only has to resolve.
+- Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
+  in `lib/contracts/common.ts`, the predicate the Category service also uses).
+- At most one Credit Card Payment Category per card; Tag names are unique.
+- Transfers point back at each other, including split transfer lines. Split
+  lines add up to the transaction amount.
+- `importId` and `externalTransactionId` are unique per account. Transaction
+  dates are valid. Synced-transaction tombstones are unique.
+- A section only one Budget Mode uses must be empty in an IR of the other mode
+  (`modeAllows`, checked against the IR's `budget.mode` because no Budget row
+  exists yet): Assigned, Targets and Target Snoozes for Zero-Based, Planned
+  amounts and Move/Reset Rollovers for Forecast.
+- The rows of those sections are then checked, mostly with the owning
+  service's pure predicates:
+  - Assigned: months (`isValidMonth`) and one per Category and month.
+  - Planned: months, amounts (`setForecastPlannedInput`), targets and
+    uniqueness.
+  - Move Rollovers: months, amounts (`moveRolloverInput`), targets
+    (`isForecastExpenseGroup`), and no move of a target to itself.
+  - Reset Rollovers: months, targets, and one per target and month.
+  - Targets: `isAcceptedTargetDefinition`, one per Category, and a Credit Card
+    Payment Category for `cc_payoff_by_date`.
+  - Snoozes: a Target exists, and one per Target and month.
+- Scheduled Transactions: dates (`isValidDay`), the custom interval and date
+  range (`scheduleDateProblem`), an anchor day of 1–31, splits
+  (`scheduleSplitProblem`), refs, occurrences, and no transfer to their own
+  account.
+- Account Balance Snapshots: a valid date, and one per account and day.
 
 ## Adding a source (YNAB, Monarch)
 
@@ -34,6 +71,19 @@ Routes: `POST /api/budgets/import/preview` (writes nothing) and
 2. Register it in `sources/index.ts` and set its entry in `MIGRATION_SOURCES`
    (`lib/contracts/migration.ts`) to `available`.
 3. Test the adapter through `MigrationImportService` with a fixture file.
+
+A new validation rule is tested on the IR itself: add failing rows to
+`__tests__/lib/migration-validate.test.ts`, building the input with
+`makeNormalizedImport` from `__tests__/lib/normalized-import-builder.ts`
+(`makeNormalizedImport({ mode: "forecast", categoryGroups: [...] })`). The
+builder returns the full `NormalizedBudgetImport`, so adding a required field
+to the budget, a new section, or a row type with a `make*` builder is a type
+error there until it gets a default. Planned entries, Move/Reset Rollovers,
+Targets, Target Snoozes, Scheduled Transactions, Account Balance Snapshots and
+tombstones have no row builder yet, so a new field on those row types isn't a
+type error; add a builder when a test needs one. Keep an end-to-end
+case through `MigrationImportService` only where the adapter's mapping is part
+of the behavior.
 
 Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
 example Scheduled Transactions) needs a new IR field, a validation
@@ -65,6 +115,24 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 `ExportService.exportBackup`. A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped.
+
+Some backup section names differ from the IR's: `groups` becomes
+`categoryGroups`, `monthlyBudgets` becomes `assignments`, `splits` nest into
+`transactions[].splits`, and `transactionTags` / `transactionSplitTags` become
+the `tagRefs` of their transaction or split line. For example,
+`forecastPlanEntries` becomes `plannedEntries`, `forecastRolloverMoves` and
+`forecastRolloverResets` become `rolloverMoves` and `rolloverResets`,
+`accountBalanceSnapshots` becomes `balanceSnapshots`, and the
+`scheduledTransaction*` sections nest into `scheduledTransactions[]`. Most
+`id` / `*Id` fields become `ref` / `*Ref` (`groupId` → `groupRef`), but some
+are renamed (`transferTransactionId` → `transferRef`,
+`scheduledTransactionId` → `scheduleRef`, and a plan target's
+`categoryGroupId` → `groupRef`), and `importId` and `externalTransactionId`
+keep their names. A plan target's `targetKind` / `categoryId` /
+`categoryGroupId` columns (and `from*` / `to*` on Move Rollovers) become a
+nested `target` (or `from` / `to`) object. `sources/openbudget-json.ts` has the
+full mapping, so read it before guessing an IR key from a backup key (or the
+reverse).
 
 `formatVersion` is the only compatibility signal; the adapter doesn't compare
 `appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
