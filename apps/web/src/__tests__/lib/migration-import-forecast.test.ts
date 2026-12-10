@@ -481,7 +481,7 @@ describe("Migration Import: Forecast planning state", () => {
 		});
 	});
 
-	it("blocks a damaged backup whose Planned is on a credit card payment Category", () => {
+	it("blocks a damaged backup whose Planned is on a Credit Card Payment Category", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 		const [income] = backup.groups.filter(
@@ -509,7 +509,7 @@ describe("Migration Import: Forecast planning state", () => {
 		// the group is refused too; the Planned row is reported on its own.
 		blocked(JSON.stringify(backup), [
 			'Category Group "Credit Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
-			`Planned for ${entry.month} refers to Category "Visa", which is a credit card payment Category.`,
+			`Planned for ${entry.month} refers to Category "Visa", which is a Credit Card Payment Category.`,
 		]);
 	});
 

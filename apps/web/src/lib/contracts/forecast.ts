@@ -71,7 +71,7 @@ export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
 
 /**
  * Whether a Category in a Category Group of `kind` can hold a Planned amount:
- * income and expense Categories can, credit card payment Categories never do.
+ * income and expense Categories can, Credit Card Payment Categories never do.
  */
 export function canHoldForecastPlanned(
 	kind: CategoryGroupKind,

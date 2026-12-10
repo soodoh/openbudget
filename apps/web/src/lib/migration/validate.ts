@@ -338,7 +338,7 @@ export function validateNormalizedImport(
 	const plannedCategoryRule: CategoryKindRule = {
 		isAllowedKind: canHoldForecastPlanned,
 		describeRefusal: (name: string) =>
-			`refers to Category "${name}", which is a credit card payment Category.`,
+			`refers to Category "${name}", which is a Credit Card Payment Category.`,
 	};
 
 	const planned = new Set<string>();
