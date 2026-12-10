@@ -39,7 +39,19 @@ cd apps/web && bun run test:run src/__tests__/components/register/transaction-re
 
 Run Vitest through these scripts. Starting it another way (`bunx vitest`,
 `npx vitest`) runs it under Node, so the config throws an error naming
-`bun run test:run`.
+`bun run test:run`. `bun test` (Bun's own runner) is refused too:
+`apps/web/bunfig.toml` preloads `scripts/refuse-bun-test.ts`, which prints
+the same pointer and exits 1 before any test runs. This applies when `bun test`
+is run from `apps/web`; the root `smoke:container` script is unaffected.
+
+When Vitest detects an agent (built-in behavior, not set in
+`vitest.config.ts`), it uses the `minimal` reporter with
+`silent: "passed-only"`, which hides console output from passing tests,
+including `console.log`. Add `--silent=false` to see it:
+
+```sh
+cd apps/web && bun run test:run <file> --silent=false
+```
 
 ## Test suites
 
@@ -99,9 +111,8 @@ While your spy is installed, calls are yours, with or without
 stray `InstanceConfigError` or config warning means the test needs injected
 config (`mockConfig` / `testConfig`).
 
-When Vitest detects an agent (built-in behavior, not set in
-`vitest.config.ts`), it uses the `minimal` reporter with
-`silent: "passed-only"`, which hides console output from passing tests. Pass `--silent=false` to see it.
+To see console output from passing tests, see
+[Run tests](#run-tests) (`--silent=false`).
 
 ## Behavior coverage
 
