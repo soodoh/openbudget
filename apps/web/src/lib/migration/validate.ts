@@ -14,7 +14,11 @@ import {
 	moveRolloverInput,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
-import { canFundCardPayoff } from "@/lib/contracts/planning";
+import {
+	canFundCardPayoff,
+	scheduleDateProblem,
+	scheduleSplitProblem,
+} from "@/lib/contracts/planning";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -60,6 +64,11 @@ export function validateNormalizedImport(
 	refs(
 		data.transactions.flatMap(({ splits }) => splits),
 		"split lines",
+	);
+	const schedules = refs(data.scheduledTransactions, "Scheduled Transactions");
+	refs(
+		data.scheduledTransactions.flatMap(({ splits }) => splits),
+		"Scheduled Transaction split lines",
 	);
 
 	const requireRef = (
@@ -124,6 +133,7 @@ export function validateNormalizedImport(
 			owner,
 			"Category",
 		);
+		requireRef(schedules, tx.scheduleRef, owner, "Scheduled Transaction");
 		for (const tagRef of tx.tagRefs) requireRef(tags, tagRef, owner, "Tag");
 		uniquePerAccount(tx, "importId");
 		uniquePerAccount(tx, "externalTransactionId");
@@ -179,6 +189,81 @@ export function validateNormalizedImport(
 			);
 		return false;
 	};
+
+	for (const schedule of data.scheduledTransactions) {
+		const owner = `Scheduled Transaction ${schedule.ref}`;
+		if (!isValidDay(schedule.nextDate))
+			fail(`${owner} has an invalid next date ${schedule.nextDate}.`);
+		if (schedule.endDate !== null && !isValidDay(schedule.endDate))
+			fail(`${owner} has an invalid end date ${schedule.endDate}.`);
+		const rangeProblem = scheduleDateProblem(schedule);
+		if (rangeProblem) fail(`${owner}: ${rangeProblem}.`);
+		if (
+			schedule.anchorDay !== null &&
+			(schedule.anchorDay < 1 || schedule.anchorDay > 31)
+		)
+			fail(`${owner} has an invalid anchor day ${schedule.anchorDay}.`);
+		const splitProblem = scheduleSplitProblem(
+			{
+				amount: schedule.amount,
+				hasCategory: schedule.categoryRef !== null,
+				hasTransfer: schedule.transferAccountRef !== null,
+			},
+			schedule.splits.map(({ amount }) => amount),
+		);
+		if (splitProblem) fail(`${owner}: ${splitProblem}.`);
+		requireRef(accounts, schedule.accountRef, owner, "account");
+		requireRef(accounts, schedule.transferAccountRef, owner, "account");
+		if (schedule.transferAccountRef === schedule.accountRef)
+			fail(`${owner} transfers to its own account.`);
+		requireRef(payees, schedule.payeeRef, owner, "Payee");
+		requireRef(categories, schedule.categoryRef, owner, "Category");
+		for (const tagRef of schedule.tagRefs)
+			requireRef(tags, tagRef, owner, "Tag");
+		for (const { date, status, linkedTransactionRef } of schedule.occurrences) {
+			if (!isValidDay(date))
+				fail(`${owner} has an occurrence on an invalid date ${date}.`);
+			if (status !== "linked" && linkedTransactionRef !== null)
+				fail(
+					`${owner}'s ${status} occurrence on ${date} has a linked transaction.`,
+				);
+			requireRef(
+				transactions,
+				linkedTransactionRef,
+				`${owner}'s occurrence on ${date}`,
+				"transaction",
+			);
+		}
+		if (
+			new Set(schedule.occurrences.map(({ date }) => date)).size !==
+			schedule.occurrences.length
+		)
+			fail(`${owner} records the same occurrence date twice.`);
+		for (const line of schedule.splits) {
+			const lineOwner = `Scheduled Transaction split line ${line.ref}`;
+			requireRef(payees, line.payeeRef, lineOwner, "Payee");
+			requireRef(categories, line.categoryRef, lineOwner, "Category");
+			requireRef(accounts, line.transferAccountRef, lineOwner, "account");
+			if (line.transferAccountRef === schedule.accountRef)
+				fail(`${lineOwner} transfers to its schedule's own account.`);
+			for (const tagRef of line.tagRefs)
+				requireRef(tags, tagRef, lineOwner, "Tag");
+		}
+	}
+
+	const snapshotKeys = new Set<string>();
+	for (const snapshot of data.balanceSnapshots) {
+		const owner = "An Account Balance Snapshot";
+		requireRef(accounts, snapshot.accountRef, owner, "account");
+		if (!isValidDay(snapshot.date))
+			fail(`${owner} has an invalid date ${snapshot.date}.`);
+		const key = `${snapshot.accountRef}\u0000${snapshot.date}`;
+		if (snapshotKeys.has(key))
+			fail(
+				`An account has two Account Balance Snapshots for ${snapshot.date}.`,
+			);
+		snapshotKeys.add(key);
+	}
 
 	const assigned = new Set<string>();
 	if (modeAllows(data.assignments, "zero_based", "Assigned amounts"))

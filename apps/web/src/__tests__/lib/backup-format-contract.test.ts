@@ -4,6 +4,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import * as schema from "@/db/schema";
 import {
+	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
 	BUDGETING_SCOPES,
@@ -15,6 +16,8 @@ import {
 	FORECAST_PLAN_TARGET_KINDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
 	TAG_COLORS,
 	TARGET_TYPES,
 	TRANSACTION_MATCH_STATES,
@@ -59,6 +62,7 @@ const SECTION_TABLES: Record<
 > = {
 	budget: schema.budget,
 	accounts: schema.financialAccount,
+	accountBalanceSnapshots: schema.accountBalanceSnapshot,
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
@@ -70,6 +74,7 @@ const SECTION_TABLES: Record<
 	splits: schema.transactionSplit,
 	transactionSplitTags: schema.transactionSplitTag,
 	scheduledTransactions: schema.scheduledTransaction,
+	scheduledTransactionOccurrences: schema.scheduledTransactionOccurrence,
 	scheduledTransactionTags: schema.scheduledTransactionTag,
 	scheduledTransactionSplits: schema.scheduledTransactionSplit,
 	scheduledTransactionSplitTags: schema.scheduledTransactionSplitTag,
@@ -170,6 +175,15 @@ function exportFullBackup(): BudgetBackup {
 			nextDate: "2026-04-01",
 			amount: -1,
 		})
+		.run();
+	db.insert(schema.scheduledTransactionOccurrence)
+		.values({
+			scheduledTransactionId: scheduleId,
+			occurrenceDate: "2026-03-01",
+		})
+		.run();
+	db.insert(schema.accountBalanceSnapshot)
+		.values({ id: generateId(), accountId, date: "2026-03-01", balance: 1 })
 		.run();
 	db.insert(schema.scheduledTransactionTag)
 		.values({ scheduledTransactionId: scheduleId, tagId })
@@ -383,6 +397,7 @@ describe("backup format contract", () => {
 			Object.values(section.enums).map((values) => [...values].sort().join()),
 		);
 		const validated = {
+			ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 			ACCOUNT_TYPES,
 			BUDGET_MODES,
 			BUDGETING_SCOPES,
@@ -394,6 +409,8 @@ describe("backup format contract", () => {
 			FORECAST_PLAN_TARGET_KINDS,
 			PAYEE_AUTO_CATEGORY_MODES,
 			REVIEW_STATUSES,
+			SCHEDULE_FREQUENCIES,
+			SCHEDULE_STATUSES,
 			TAG_COLORS,
 			TRANSACTION_MATCH_STATES,
 		};

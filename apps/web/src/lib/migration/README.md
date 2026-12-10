@@ -61,11 +61,10 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2, 3 and 4 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
 `ExportService.exportBackup`. A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
-message, so no section is silently dropped. Sections it knows but doesn't
-restore yet (Scheduled Transactions) produce a warning instead.
+message, so no section is silently dropped.
 
 `formatVersion` is the only compatibility signal; the adapter doesn't compare
 `appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
@@ -74,11 +73,12 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by                            | Adds                                                                                        |
-| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                   | The versioned envelope and the core ledger                                                  |
-| 3               | OpenBudget 0.14+                      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
-| 4               | The release that includes this change | Target Snoozes: `targetSnoozes`                                                             |
+| `formatVersion` | Written by                                     | Adds                                                                                                        |
+| --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                            | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14+                               | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | The release that includes this change          | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | The release that includes the schedule restore | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since
@@ -91,6 +91,13 @@ and owning id, and the commit derives a new key from the new ids.
 Snoozes, so a restored Zero-Based Budget has Targets but none snoozed. A
 version 2 or 3 file that already has a `targetSnoozes` section is reported as
 damaged.
+
+`upgradeFromVersion4` then reads a version 4 file as version 5 with no posting
+history and no Account Balance Snapshots. A file older than version 5 that
+already has either section is reported as damaged. Its schedules still restore,
+but without a record of which occurrences already posted, so the preview warns
+(`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
+not on which sections the file has.
 
 Restore applies the app's Target rules, not copies of them.
 `isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
@@ -127,3 +134,16 @@ earlier entry changes.
 
 The backup stores no account balances, so for this source the preview's
 balance check compares the backup's own rows with what will be written.
+
+Scheduled Transactions come back whole: splits, tags, transfers, `status`,
+`nextDate` and `autoPost`, plus the posting history
+(`scheduledTransactionOccurrences`, including skipped and linked occurrences
+and the transaction a linked one points at) and each posted transaction's
+`scheduledTransactionId`. Occurrences restore after transactions, since a
+linked one refers to a transaction. The posting history is what stops the lazy catch-up
+(`ScheduledTransactionService.catchUp`) from posting an occurrence that already
+posted. A file older than the posting history restores its schedules with an
+empty one and the preview warns that nothing is recorded as posted. **Account
+Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
+with their `createdAt`. A schedule section row
+whose parent is missing blocks the import rather than being dropped.

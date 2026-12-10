@@ -1,6 +1,7 @@
 import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
 import type { TargetDefinition } from "@/lib/contracts/budget";
 import type {
+	AccountBalanceSnapshotSource,
 	AccountType,
 	BankSyncProviderId,
 	BudgetingScope,
@@ -15,6 +16,9 @@ import type {
 	Month,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
+	ScheduledOccurrenceStatus,
+	ScheduleFrequency,
+	ScheduleStatus,
 	TagColor,
 	TransactionMatchState,
 } from "@/lib/contracts/common";
@@ -59,6 +63,9 @@ export interface NormalizedBudgetImport {
 	targets: NormalizedTarget[];
 	/** **Target Snoozes**: a Target's Category and the month it is snoozed. */
 	targetSnoozes: NormalizedTargetSnooze[];
+	scheduledTransactions: NormalizedScheduledTransaction[];
+	/** One per account and day. */
+	balanceSnapshots: NormalizedBalanceSnapshot[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 }
@@ -182,11 +189,66 @@ export interface NormalizedTransaction {
 	/** What Unlink restores on an auto-paired transfer. */
 	transferPairSnapshot: { categoryRef: string | null } | null;
 	transferPairUnlinked: boolean;
+	/** The **Scheduled Transaction** that posted this row, if any. */
+	scheduleRef: string | null;
 	/** Keeps the Register's same-day order; omitted means "now". */
 	createdAt: Date | null;
 	tagRefs: string[];
 	/** Empty unless the transaction is split; lines sum to `amount`. */
 	splits: NormalizedSplit[];
+}
+
+export interface NormalizedScheduledSplit {
+	ref: string;
+	categoryRef: string | null;
+	payeeRef: string | null;
+	/** A split transfer line: the account the line moves money to. */
+	transferAccountRef: string | null;
+	amount: Minor;
+	memo: string | null;
+	tagRefs: string[];
+}
+
+/**
+ * A **Scheduled Transaction** with its lifecycle (`status`, `nextDate`,
+ * `autoPost`) and the occurrence ledger: the dates it already posted, which
+ * stop the lazy catch-up from posting them again.
+ */
+export interface NormalizedScheduledTransaction {
+	ref: string;
+	accountRef: string;
+	transferAccountRef: string | null;
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+	nextDate: Day;
+	endDate: Day | null;
+	anchorDay: number | null;
+	autoPost: boolean;
+	status: ScheduleStatus;
+	amount: Minor;
+	payeeRef: string | null;
+	categoryRef: string | null;
+	memo: string | null;
+	createdAt: Date | null;
+	tagRefs: string[];
+	splits: NormalizedScheduledSplit[];
+	/** The recorded occurrences: posted, skipped, or linked to a transaction. */
+	occurrences: NormalizedScheduleOccurrence[];
+}
+
+export interface NormalizedScheduleOccurrence {
+	date: Day;
+	status: ScheduledOccurrenceStatus;
+	/** The transaction a `linked` occurrence points at; null once it was deleted. */
+	linkedTransactionRef: string | null;
+}
+
+export interface NormalizedBalanceSnapshot {
+	accountRef: string;
+	date: Day;
+	balance: Minor;
+	source: AccountBalanceSnapshotSource;
+	createdAt: Date | null;
 }
 
 export interface NormalizedAssignment {

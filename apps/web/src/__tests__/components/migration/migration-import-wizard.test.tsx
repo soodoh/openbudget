@@ -46,6 +46,8 @@ const preview: MigrationPreview = {
 		assignedMonths: 2,
 		targets: 1,
 		targetSnoozes: 0,
+		scheduledTransactions: 1,
+		balanceSnapshots: 0,
 	},
 	accounts: [
 		{
