@@ -278,7 +278,6 @@ _Avoid_: Snapshot, JSON snapshot, full budget snapshot
 
 **Released backup format**:
 Any **Budget Backup** `formatVersion` that has reached `main`. Releases are cut on every merge with a changeset, so there is no unreleased-but-merged format: a later change to the backup format adds the next `formatVersion` instead of editing one.
-_Avoid_: Unreleased format version, pending formatVersion
 
 **Personal Access Token**:
 A user-owned bearer credential scoped to one or more **Budgets** and a `read` or `read-write` capability, bounded by the user's live **Budget Role** and excluded from workspace administration.
