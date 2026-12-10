@@ -39,6 +39,21 @@ Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
 example Targets or Scheduled Transactions) needs a new IR field, a validation
 rule and a commit step, and every source then gets it.
 
+Don't write that validation rule from scratch. The service that owns the data
+already has one, and a copy drifts from it:
+
+- Validate imported rows with the same Zod schema or pure predicate the owning
+  service uses, from `lib/contracts/*`. For Targets that is `upsertTargetInput`
+  in `lib/contracts/planning.ts`.
+- If the rule exists only inside a service method, first extract it into a pure
+  predicate in `lib/contracts/*`. Then call it from both the service and
+  `validate.ts`. Don't keep a second copy.
+- Apply the **Budget Mode** gate the service applies (`requireZeroBasedMode` in
+  `lib/services/budget-mode-guard.ts`; ADR-0002 and ADR-0005). Import
+  validation has no Budget row to look up yet, so check mode-specific rows
+  against the IR's `budget.mode` instead of calling the guard. For example, a
+  Targets rule must reject Targets in a Forecast backup.
+
 The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001)
 and the wizard offers no mode choice. A source that needs one (a Budget Mode
 override, or binary input such as a YNAB export ZIP, since `contents` is text

@@ -14,6 +14,7 @@ Review-time architectural and design standards for OpenBudget (`apps/web`). Mech
 - Keep canonical domain enums, validation helpers, and display labels in `apps/web/src/lib/contracts/common.ts` and consume them across services and UI components instead of hardcoding mode/kind ternaries.
 - Extract a shared UI component when two or more views render the same domain control (such as `BudgetModeSelector`).
 - When a feature has a preview or dry-run path and an apply path (such as Transaction Rule previews, X-Ray, and retroactive apply), derive both outcomes from one function so the preview never shows a change that apply won't write.
+- Migration Import validation (`apps/web/src/lib/migration/validate.ts` and source adapters) is another path that must reuse the owning service's rules. Validate imported rows with the service's contract schema or pure predicate from `apps/web/src/lib/contracts/*` (such as `upsertTargetInput`), extract a rule that lives only inside a service into `lib/contracts/*` before using it, and apply the same Budget Mode gate against the IR's mode. Don't copy a service rule into the import path; see `apps/web/src/lib/migration/README.md`.
 
 ## Domain Vocabulary & Intentional Extension Seams
 
