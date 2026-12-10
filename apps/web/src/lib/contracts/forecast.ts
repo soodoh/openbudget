@@ -53,6 +53,14 @@ export function forecastPlanTargetKey(target: ForecastPlanTarget): string {
 	}
 }
 
+/** Whether two plan targets are the same row; a Move Rollover needs two different ones. */
+export function isSameForecastPlanTarget(
+	a: ForecastPlanTarget,
+	b: ForecastPlanTarget,
+): boolean {
+	return forecastPlanTargetKey(a) === forecastPlanTargetKey(b);
+}
+
 const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
 
 export const forecastMonthParams = z.object({ month: forecastMonth });

@@ -350,6 +350,31 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
+	it("blocks a damaged backup with a self-Move, Planned stored twice or two Reset Rollovers", () => {
+		const { budgetId } = seedForecastBudget(db, ownerId);
+		const backup = JSON.parse(backupOf(budgetId));
+		const [move] = backup.forecastRolloverMoves;
+		move.toTargetKind = move.fromTargetKind;
+		move.toCategoryId = move.fromCategoryId;
+		move.toCategoryGroupId = move.fromCategoryGroupId;
+		const [entry] = backup.forecastPlanEntries;
+		backup.forecastPlanEntries.push({ ...entry, amount: entry.amount + 1 });
+		const [reset] = backup.forecastRolloverResets;
+		backup.forecastRolloverResets.push({ ...reset, balance: 0 });
+
+		const preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(backup),
+		});
+
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual([
+			`A Category, Category Group or the Flex Budget has Planned stored twice for ${entry.month}.`,
+			`A Move Rollover in ${move.month} moves Rollover from a target to itself.`,
+			`A Category, Category Group or the Flex Budget has two Reset Rollovers in ${reset.month}.`,
+		]);
+	});
+
 	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const {

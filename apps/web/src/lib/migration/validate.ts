@@ -4,7 +4,10 @@ import {
 	isValidMonth,
 	isValidTimezone,
 } from "@/lib/contracts/common";
-import { forecastPlanTargetKey } from "@/lib/contracts/forecast";
+import {
+	forecastPlanTargetKey,
+	isSameForecastPlanTarget,
+} from "@/lib/contracts/forecast";
 import { isSupportedCurrency } from "@/lib/currency";
 import {
 	type NormalizedBudgetImport,
@@ -166,20 +169,20 @@ export function validateNormalizedImport(
 		assigned.add(key);
 	}
 
-	/** Reports a target whose Category or group is missing; returns its key. */
+	/** Reports a target whose Category or group is missing; returns the target. */
+	const checkedTarget = (target: NormalizedPlanTarget, owner: string) =>
+		resolvePlanTarget(target, {
+			category: (ref) => {
+				requireRef(categories, ref, owner, "Category");
+				return ref;
+			},
+			group: (ref) => {
+				requireRef(groups, ref, owner, "Category Group");
+				return ref;
+			},
+		});
 	const checkedTargetKey = (target: NormalizedPlanTarget, owner: string) =>
-		forecastPlanTargetKey(
-			resolvePlanTarget(target, {
-				category: (ref) => {
-					requireRef(categories, ref, owner, "Category");
-					return ref;
-				},
-				group: (ref) => {
-					requireRef(groups, ref, owner, "Category Group");
-					return ref;
-				},
-			}),
-		);
+		forecastPlanTargetKey(checkedTarget(target, owner));
 
 	const planned = new Set<string>();
 	for (const entry of data.plannedEntries) {
@@ -194,9 +197,11 @@ export function validateNormalizedImport(
 	}
 	for (const move of data.rolloverMoves) {
 		const owner = `A Move Rollover in ${move.month}`;
-		checkedTargetKey(move.from, owner);
-		checkedTargetKey(move.to, owner);
+		const from = checkedTarget(move.from, owner);
+		const to = checkedTarget(move.to, owner);
 		requireMonth(move.month, "A Move Rollover");
+		if (isSameForecastPlanTarget(from, to))
+			fail(`${owner} moves Rollover from a target to itself.`);
 	}
 	const resets = new Set<string>();
 	for (const reset of data.rolloverResets) {
