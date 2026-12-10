@@ -56,7 +56,9 @@ import {
 	type ScheduleFrequency,
 	type ScheduleStatus,
 	scheduledTransactionName,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+
 import {
 	type AccountSummary,
 	selectablePayees,
@@ -86,10 +88,6 @@ import { splitTransferRequiresCategory } from "./split-line-selects";
 
 const NONE_VALUE = "__none__";
 const RTA_VALUE = "__rta__";
-
-function uncategorizedScheduleLabel(mode: BudgetMode): string {
-	return mode === "forecast" ? "Uncategorized" : "Ready to Assign";
-}
 
 interface ScheduledSectionProps {
 	budgetId: string;
@@ -376,7 +374,7 @@ export function ScheduledSection({
 													(item.categoryName || !transferName) && (
 														<span className="text-xs text-muted-foreground">
 															{item.categoryName ??
-																uncategorizedScheduleLabel(budgetMode)}
+																UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
 														</span>
 													)}
 												{item.memo && (
@@ -856,7 +854,7 @@ function ScheduledFormDialog({
 		? categoryRequired
 			? "Select a category"
 			: "Uncategorized"
-		: uncategorizedScheduleLabel(budgetMode);
+		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
 	const selectedCategoryLabel = categoryId
 		? (findCategoryName(groups, categoryId) ?? noCategoryLabel)
 		: noCategoryLabel;
