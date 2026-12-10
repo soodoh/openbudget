@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type Mock, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -6,7 +7,7 @@ import {
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
 import { RecurringPage } from "@/components/recurring/recurring-page";
-import type { ScheduleStatus } from "@/lib/contracts/common";
+import type { Month, ScheduleStatus } from "@/lib/contracts/common";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import type {
 	RecurringMonthDto,
@@ -75,6 +76,8 @@ export interface AllRecurringApi {
 	history: Record<string, RecurringOccurrenceDto[]>;
 	/** Every non-GET request the page sent, as `METHOD path` plus its body. */
 	writes: { method: string; path: string; body: unknown }[];
+	/** Every request the page sent, as `(url, init)` calls. */
+	requests: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 }
 
 /**
@@ -86,17 +89,29 @@ export async function renderRecurring({
 	history = {},
 	readOnly = false,
 	month,
+	fetchMonth,
+	write,
+	timezone = "UTC",
 }: {
 	schedules: ScheduledTransactionDto[];
 	history?: Record<string, RecurringOccurrenceDto[]>;
 	readOnly?: boolean;
 	/** Overrides the month response; defaults to each Active schedule's due. */
 	month?: (api: AllRecurringApi) => RecurringMonthDto;
+	/** Answers each month request by its `month` query; wins over `month`. */
+	fetchMonth?: (month: Month) => Promise<Response>;
+	/**
+	 * Answers every write, and every read under a schedule other than its
+	 * history (such as link candidates), instead of the schedule store.
+	 */
+	write?: (url: string, init?: RequestInit) => Promise<Response>;
+	timezone?: string;
 }) {
 	const api: AllRecurringApi = {
 		schedules: schedules.map((s) => ({ ...s })),
 		history,
 		writes: [],
+		requests: vi.fn(async () => Response.json(null)),
 	};
 	const monthOf = (): RecurringMonthDto =>
 		month?.(api) ?? {
@@ -104,12 +119,13 @@ export async function renderRecurring({
 			today: `${TODAY_MONTH}-15`,
 			occurrences: [],
 		};
-	stubAmountsWorkspaceFetch(async (url, init) => {
-		const [path] = url.split("?");
+	api.requests = vi.fn(async (url: string, init?: RequestInit) => {
+		const [path, query] = url.split("?");
 		const method = init?.method ?? "GET";
 		if (method !== "GET") {
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			api.writes.push({ method, path, body });
+			if (write) return write(url, init);
 			const id = path.split("/").at(-1) ?? "";
 			const target = api.schedules.find((s) => s.id === id);
 			if (method === "PATCH" && target) {
@@ -126,6 +142,13 @@ export async function renderRecurring({
 		if (path === "/api/budgets/budget/scheduled-transactions") {
 			return Response.json(api.schedules);
 		}
+		if (
+			write &&
+			path.startsWith("/api/budgets/budget/scheduled-transactions/") &&
+			!path.endsWith("/history")
+		) {
+			return write(url, init);
+		}
 		const historyMatch = path.match(
 			/^\/api\/budgets\/budget\/scheduled-transactions\/([^/]+)\/history$/,
 		);
@@ -133,6 +156,9 @@ export async function renderRecurring({
 			return Response.json(api.history[historyMatch[1]] ?? []);
 		}
 		if (path === "/api/budgets/budget/recurring") {
+			if (fetchMonth) {
+				return fetchMonth(new URLSearchParams(query).get("month") as Month);
+			}
 			return Response.json(monthOf());
 		}
 		if (path === "/api/budgets/budget/accounts") {
@@ -173,6 +199,7 @@ export async function renderRecurring({
 		}
 		throw new Error(`Unexpected request ${url}`);
 	});
+	stubAmountsWorkspaceFetch(api.requests);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -183,7 +210,7 @@ export async function renderRecurring({
 					budgetId="budget"
 					budgetMode="zero_based"
 					currency="USD"
-					timezone="UTC"
+					timezone={timezone}
 					readOnly={readOnly}
 				/>
 			</AmountsWorkspace>

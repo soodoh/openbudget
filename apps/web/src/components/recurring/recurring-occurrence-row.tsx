@@ -2,18 +2,17 @@ import {
 	FastForward,
 	Link2,
 	type LucideIcon,
-	Pause,
-	RotateCcw,
-	Square,
 	Undo2,
 	Unlink,
 } from "lucide-react";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
+import { ScheduleLifecycleActions } from "@/components/recurring/schedule-lifecycle-actions";
 import { Button } from "@/components/ui/button";
 import {
 	RECURRING_OVERRIDE_UNDO_LABELS,
 	type RecurringOccurrenceOverride,
 	SCHEDULE_STATUS_LABELS,
+	type ScheduleStatus,
 } from "@/lib/contracts/common";
 import {
 	type RecurringOccurrenceDto,
@@ -42,9 +41,8 @@ export interface OccurrenceActions {
 	onLink: (() => void) | null;
 	/** Undo skip or Unlink, by the occurrence's override. */
 	onUndo: (() => void) | null;
-	onPause: (() => void) | null;
-	onResume: (() => void) | null;
-	onEnd: (() => void) | null;
+	/** Pause, Resume or End the occurrence's schedule. */
+	onStatus: ((status: ScheduleStatus) => void) | null;
 }
 
 /** One occurrence in the List, and in the Calendar's mobile day agenda. */
@@ -138,41 +136,13 @@ export function OccurrenceRow({
 							Skip
 						</Button>
 					)}
-					{actions.onPause && (
-						<Button
-							variant="ghost"
-							size="sm"
-							aria-label={`Pause ${name}`}
+					{actions.onStatus && (
+						<ScheduleLifecycleActions
+							status={occurrence.scheduleStatus}
+							name={name}
 							disabled={actions.pending}
-							onClick={actions.onPause}
-						>
-							<Pause aria-hidden="true" />
-							Pause
-						</Button>
-					)}
-					{actions.onResume && (
-						<Button
-							variant="ghost"
-							size="sm"
-							aria-label={`Resume ${name}`}
-							disabled={actions.pending}
-							onClick={actions.onResume}
-						>
-							<RotateCcw aria-hidden="true" />
-							Resume
-						</Button>
-					)}
-					{actions.onEnd && (
-						<Button
-							variant="ghost"
-							size="sm"
-							aria-label={`End ${name}`}
-							disabled={actions.pending}
-							onClick={actions.onEnd}
-						>
-							<Square aria-hidden="true" />
-							End
-						</Button>
+							onStatus={actions.onStatus}
+						/>
 					)}
 				</div>
 			)}

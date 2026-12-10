@@ -3,15 +3,13 @@ import {
 	ChevronDown,
 	ChevronRight,
 	FastForward,
-	Pause,
 	Pencil,
 	Play,
 	Plus,
-	RotateCcw,
-	Square,
 	Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ScheduleLifecycleActions } from "@/components/recurring/schedule-lifecycle-actions";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { TagPillList } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -55,7 +53,10 @@ import {
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	scheduleAutoPostLabel,
 	scheduledTransactionName,
+	scheduleFrequencyLabel,
+	scheduleSplitLabel,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 
@@ -336,12 +337,10 @@ export function ScheduledSection({
 													{item.nextDate}
 												</span>
 												<Badge variant="secondary">
-													{item.frequency === "custom_days" && item.intervalDays
-														? `Every ${item.intervalDays}d`
-														: SCHEDULE_FREQUENCY_LABELS[item.frequency]}
+													{scheduleFrequencyLabel(item)}
 												</Badge>
 												<Badge variant={item.autoPost ? "default" : "outline"}>
-													{item.autoPost ? "Auto-post" : "Reminder only"}
+													{scheduleAutoPostLabel(item.autoPost)}
 												</Badge>
 												{!isActive && (
 													<Badge
@@ -368,7 +367,9 @@ export function ScheduledSection({
 													})}
 												</span>
 												{splitCount > 0 && (
-													<Badge variant="outline">Split ({splitCount})</Badge>
+													<Badge variant="outline">
+														{scheduleSplitLabel(splitCount)}
+													</Badge>
 												)}
 												{splitCount === 0 &&
 													(item.categoryName || !transferName) && (
@@ -426,48 +427,16 @@ export function ScheduledSection({
 																	<FastForward className="size-3" />
 																	Skip
 																</Button>
-																<Button
-																	type="button"
-																	variant="ghost"
-																	size="xs"
-																	disabled={isBusy}
-																	onClick={() =>
-																		handleStatusChange(item.id, "paused")
-																	}
-																>
-																	<Pause className="size-3" />
-																	Pause
-																</Button>
 															</>
 														)}
-														{!isActive && (
-															<Button
-																type="button"
-																variant="outline"
-																size="xs"
-																disabled={isBusy}
-																onClick={() =>
-																	handleStatusChange(item.id, "active")
-																}
-															>
-																<RotateCcw className="size-3" />
-																Resume
-															</Button>
-														)}
-														{item.status !== "ended" && (
-															<Button
-																type="button"
-																variant="ghost"
-																size="xs"
-																disabled={isBusy}
-																onClick={() =>
-																	handleStatusChange(item.id, "ended")
-																}
-															>
-																<Square className="size-3" />
-																End
-															</Button>
-														)}
+														<ScheduleLifecycleActions
+															status={item.status}
+															size="xs"
+															disabled={isBusy}
+															onStatus={(status) =>
+																handleStatusChange(item.id, status)
+															}
+														/>
 														<Button
 															type="button"
 															variant="ghost"
@@ -519,7 +488,7 @@ export function ScheduledSection({
 	);
 }
 
-export interface ScheduledFormDialogProps {
+interface ScheduledFormDialogProps {
 	budgetId: string;
 	budgetMode: BudgetMode;
 	accounts: AccountSummary[];

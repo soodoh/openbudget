@@ -25,7 +25,6 @@ import {
 	monthFromDay,
 	RECURRING_TYPE_FILTERS,
 	type RecurringTypeFilter,
-	type ScheduleStatus,
 } from "@/lib/contracts/common";
 import {
 	filterRecurringOccurrences,
@@ -167,17 +166,13 @@ function RecurringSchedule({
 		occurrence: RecurringOccurrenceDto,
 	): OccurrenceActions | null => {
 		if (readOnly) return null;
-		const { scheduleId, scheduleStatus } = occurrence;
+		const { scheduleId } = occurrence;
 		const target = { scheduleId, occurrenceDate: occurrence.dueDate };
 		// Only one mutation's error shows at a time.
 		const resetErrors = () => {
 			skip.reset();
 			undo.reset();
 			updateSchedule.reset();
-		};
-		const setStatus = (status: ScheduleStatus) => () => {
-			resetErrors();
-			updateSchedule.mutate({ scheduleId, status });
 		};
 		const overridable = canOverride(occurrence);
 		const undoable = canUndo(occurrence);
@@ -196,9 +191,10 @@ function RecurringSchedule({
 						undo.mutate(target);
 					}
 				: null,
-			onPause: scheduleStatus === "active" ? setStatus("paused") : null,
-			onResume: scheduleStatus === "active" ? null : setStatus("active"),
-			onEnd: scheduleStatus === "ended" ? null : setStatus("ended"),
+			onStatus: (status) => {
+				resetErrors();
+				updateSchedule.mutate({ scheduleId, status });
+			},
 		};
 	};
 

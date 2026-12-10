@@ -1,25 +1,20 @@
-import {
-	ChevronDown,
-	ChevronRight,
-	Pause,
-	Pencil,
-	Plus,
-	RotateCcw,
-	Square,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { OccurrenceRow } from "@/components/recurring/recurring-occurrence-row";
+import { ScheduleLifecycleActions } from "@/components/recurring/schedule-lifecycle-actions";
 import { ScheduledFormDialog } from "@/components/register/scheduled-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	type BudgetMode,
 	type Month,
-	SCHEDULE_FREQUENCY_LABELS,
 	SCHEDULE_STATUS_LABELS,
 	SCHEDULE_STATUSES,
 	type ScheduleStatus,
+	scheduleAutoPostLabel,
 	scheduledTransactionName,
+	scheduleFrequencyLabel,
+	scheduleSplitLabel,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
@@ -39,24 +34,6 @@ const SECTION_EMPTY_TEXT: Record<ScheduleStatus, string> = {
 	paused: "No paused schedules.",
 	ended: "No ended schedules.",
 };
-
-/** What a schedule's cadence reads as: "Monthly", or "Every 10d". */
-function frequencyLabel({
-	frequency,
-	intervalDays,
-}: Pick<ScheduledTransactionDto, "frequency" | "intervalDays">): string {
-	return frequency === "custom_days" && intervalDays
-		? `Every ${intervalDays}d`
-		: SCHEDULE_FREQUENCY_LABELS[frequency];
-}
-
-function scheduleName(schedule: ScheduledTransactionDto): string {
-	return scheduledTransactionName({
-		transferAccountName: schedule.transferAccountName,
-		payeeName: schedule.payeeName,
-		amount: schedule.amount,
-	});
-}
 
 /**
  * The All Recurring tab: every Scheduled Transaction, grouped Active, Paused
@@ -215,10 +192,10 @@ function ScheduleRow({
 }) {
 	const formatAmount = useFormatAmount();
 	const [showHistory, setShowHistory] = useState(false);
-	const name = scheduleName(schedule);
+	const name = scheduledTransactionName(schedule);
 	const category =
 		schedule.splits.length > 0
-			? `Split (${schedule.splits.length})`
+			? scheduleSplitLabel(schedule.splits.length)
 			: (schedule.categoryName ??
 				(schedule.transferAccountName
 					? null
@@ -245,9 +222,9 @@ function ScheduleRow({
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<Badge variant="secondary">{frequencyLabel(schedule)}</Badge>
+					<Badge variant="secondary">{scheduleFrequencyLabel(schedule)}</Badge>
 					<Badge variant={schedule.autoPost ? "default" : "outline"}>
-						{schedule.autoPost ? "Auto-post" : "Reminder only"}
+						{scheduleAutoPostLabel(schedule.autoPost)}
 					</Badge>
 					{when && (
 						<span className="text-xs text-muted-foreground">{when}</span>
@@ -285,45 +262,12 @@ function ScheduleRow({
 								<Pencil aria-hidden="true" />
 								Edit
 							</Button>
-							{schedule.status === "active" && (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label={`Pause ${name}`}
-									disabled={pending}
-									onClick={() => onStatus("paused")}
-								>
-									<Pause aria-hidden="true" />
-									Pause
-								</Button>
-							)}
-							{schedule.status !== "active" && (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label={`Resume ${name}`}
-									disabled={pending}
-									onClick={() => onStatus("active")}
-								>
-									<RotateCcw aria-hidden="true" />
-									Resume
-								</Button>
-							)}
-							{schedule.status !== "ended" && (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label={`End ${name}`}
-									disabled={pending}
-									onClick={() => onStatus("ended")}
-								>
-									<Square aria-hidden="true" />
-									End
-								</Button>
-							)}
+							<ScheduleLifecycleActions
+								status={schedule.status}
+								name={name}
+								disabled={pending}
+								onStatus={onStatus}
+							/>
 						</>
 					)}
 				</div>
