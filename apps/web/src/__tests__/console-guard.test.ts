@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // The guard in console-guard.ts fails a test on an unexpected console.error or
 // console.warn. A failing guard can't be asserted from inside a passing test,
-// so these cover the opt-in paths that must keep passing, including after the
-// hooks many tests use.
+// so this is a smoke test of the opt-in paths that must keep passing, including
+// after the hooks many tests use. It would also pass without a guard; the
+// failing path was checked with throwaway tests.
 describe("console guard opt-in", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();

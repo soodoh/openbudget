@@ -3,13 +3,11 @@
 // test installs its own spy (`vi.spyOn(console, "error")`) and asserts on the
 // calls. See "Console output" in apps/web/TESTING.md.
 //
-// The guard is a plain function assigned to `console[method]`, not a spy, so
-// `vi.restoreAllMocks()` and `vi.resetModules()` cannot remove it. A test's
-// spy wraps the guard and, once restored, puts it back. While a spy is
-// installed, `console[method]` is no longer the guard, so a call that reaches
-// the guard through the spy (a spy without `mockImplementation` calls through)
-// is the test's business and goes to the real console.
-import { afterEach } from "vitest";
+// The guard is a plain function, not a spy, so restoring mocks can't remove
+// it. While a test's spy is installed, `console[method]` is no longer the
+// guard, so a call that reaches the guard through the spy (a spy without
+// `mockImplementation` calls through) goes to the real console.
+import { afterAll, afterEach } from "vitest";
 
 const GUARDED_METHODS = ["error", "warn"] as const;
 type GuardedMethod = (typeof GUARDED_METHODS)[number];
@@ -46,6 +44,9 @@ function callerStack(): string {
 }
 
 const violations: Violation[] = [];
+// Set once the file's last hook has run. A call after that can no longer fail
+// anything, so it goes to the real console instead of being dropped.
+let tornDown = false;
 
 for (const method of GUARDED_METHODS) {
 	const current = console[method] as Guard;
@@ -54,8 +55,9 @@ for (const method of GUARDED_METHODS) {
 	const original: ConsoleMethod = current[ORIGINAL] ?? current;
 
 	const guard: Guard = (...args) => {
-		if (console[method] !== guard) {
-			// Reached through a test's own spy, which calls through.
+		if (tornDown || console[method] !== guard) {
+			// Reached through a test's own spy, which calls through, or too late
+			// to fail a test.
 			original.apply(console, args);
 			return;
 		}
@@ -70,10 +72,7 @@ for (const method of GUARDED_METHODS) {
 	console[method] = guard;
 }
 
-// Setup-file hooks are registered first, so afterEach runs this one last and
-// it also sees output from the test file's own afterEach hooks. Calls made
-// before the first test (import time, `beforeAll`) fail the first test.
-afterEach(() => {
+function failOnViolations(scope: string): void {
 	if (violations.length === 0) {
 		return;
 	}
@@ -84,9 +83,24 @@ afterEach(() => {
 		)
 		.join("\n\n");
 	throw new Error(
-		`Unexpected console output during the test:\n\n${detail}\n\n` +
+		`Unexpected console output during the ${scope}:\n\n${detail}\n\n` +
 			"Fix the cause, or opt in by spying on the method " +
 			'(`vi.spyOn(console, "error")`) and asserting on the calls. ' +
 			"See apps/web/TESTING.md.",
 	);
+}
+
+// Setup-file hooks are registered first, so afterEach runs this one last and
+// it also sees output from the test file's own afterEach hooks. Calls made
+// before the first test (import time, `beforeAll`) fail the first test.
+afterEach(() => failOnViolations("test"));
+
+// Same ordering for afterAll: it runs after the test file's own afterAll hooks
+// and fails the file for calls made there or after the last test's afterEach.
+afterAll(() => {
+	try {
+		failOnViolations("test file's teardown");
+	} finally {
+		tornDown = true;
+	}
 });

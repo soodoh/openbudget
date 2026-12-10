@@ -80,7 +80,9 @@ Vitest failure screenshots and other generated artifacts are written under
 
 Both Vitest projects load `src/__tests__/console-guard.ts`. A test fails if code
 under test calls `console.error` or `console.warn` and the test did not opt in;
-the failure shows the logged arguments and where they were logged.
+the failure shows the logged arguments and where they were logged. Calls from
+a test file's `afterAll` fail the file; calls after the file's last hook can't
+fail anything and go to the real console.
 `console.log`, `info` and `debug` are not guarded.
 
 To opt in, spy on the method in the test and assert on the calls:
@@ -97,9 +99,9 @@ While your spy is installed, calls are yours, with or without
 stray `InstanceConfigError` or config warning means the test needs injected
 config (`mockConfig` / `testConfig`).
 
-When Vitest detects an agent (built-in behaviour, not set in
-`vitest.config.ts`), it uses the `minimal` reporter with `silent: "passed-only"`, which hides
-console output from passing tests. Pass `--silent=false` to see it.
+When Vitest detects an agent (built-in behavior, not set in
+`vitest.config.ts`), it uses the `minimal` reporter with
+`silent: "passed-only"`, which hides console output from passing tests. Pass `--silent=false` to see it.
 
 ## Behavior coverage
 
