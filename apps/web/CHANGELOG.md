@@ -1,5 +1,11 @@
 # web
 
+## 0.18.2
+
+### Patch Changes
+
+- ab29bac: Restore now blocks a damaged backup that has Planned on a Credit Card Payment Category, matching the rule Forecast planning applies when you set Planned.
+
 ## 0.18.1
 
 ### Patch Changes
