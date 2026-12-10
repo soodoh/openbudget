@@ -55,6 +55,10 @@ export type AttachmentConfig = AttachmentStorageConfig & {
 	/** The largest file one upload may hold. */
 	readonly maxBytes: number;
 	readonly maxPerTransaction: number;
+	/** How often the orphan sweep runs; 0 turns it off. */
+	readonly orphanSweepIntervalMs: number;
+	/** How old a file with no row must be before the orphan sweep deletes it. */
+	readonly orphanSweepGraceMs: number;
 };
 
 export interface AppConfig {
@@ -109,6 +113,9 @@ const MAX_SECRET_FILE_BYTES = 64 * 1024;
 const MAX_TICK_INTERVAL_MS = 2_147_483_647;
 export const DEFAULT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION = 5;
+export const DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** Long enough for any upload to write its row after its file. */
+export const DEFAULT_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS = 60 * 60 * 1000;
 /**
  * Uploads are read into memory, about three copies at once while parsing
  * (see `readAttachmentUpload`), so one file stays under 1 GiB.
@@ -316,15 +323,16 @@ function parseTickInterval(
 	variable: string,
 	raw: string | undefined,
 	issues: ConfigIssue[],
+	defaultValue = 0,
 ): number {
-	if (raw === undefined) return 0;
+	if (raw === undefined) return defaultValue;
 	const parsed = parseBoundedInteger(raw, MAX_TICK_INTERVAL_MS);
 	if (parsed === null) {
 		issues.push({
 			variable,
 			message: `Must be 0 (off) or a whole number of milliseconds up to ${MAX_TICK_INTERVAL_MS}.`,
 		});
-		return 0;
+		return defaultValue;
 	}
 	return parsed;
 }
@@ -557,6 +565,21 @@ function readAttachmentConfig(
 			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION"),
 			{
 				defaultValue: DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
+				max: Number.MAX_SAFE_INTEGER,
+			},
+			issues,
+		),
+		orphanSweepIntervalMs: parseTickInterval(
+			"OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS",
+			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS"),
+			issues,
+			DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS,
+		),
+		orphanSweepGraceMs: parsePositiveInteger(
+			"OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS",
+			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS"),
+			{
+				defaultValue: DEFAULT_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS,
 				max: Number.MAX_SAFE_INTEGER,
 			},
 			issues,

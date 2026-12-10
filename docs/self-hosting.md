@@ -179,6 +179,13 @@ A reverse proxy has its own body limit (nginx defaults to 1 MB with `client_max_
 
 Deleting an Attachment, or the transaction or Budget it belongs to, deletes its file once the database change is saved. A file that cannot be deleted then (the error is logged) stays on a queue in the database and is retried by a later drain, after the files queued since. Each drain deletes at most 25 files, so a large delete finishes over several drains. A **Fresh Start** keeps the archived Budget's Attachments.
 
+An orphan sweep keeps storage in line with the database after a crash or an interrupted delete. It runs at startup and then on an interval. Each run deletes every file still on the deletion queue, then every file that no Attachment refers to and that is older than a grace period, so an upload still being written keeps its file. A file it cannot delete is logged and retried on the next run. It only lists and deletes files, so it works the same with `local` and `s3`.
+
+- `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS`: how often it runs, in milliseconds. Default `86400000` (24 hours), at most `2147483647`; `0` turns it off.
+- `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS`: how old, in milliseconds, a file with no Attachment must be before the sweep deletes it. Default `3600000` (1 hour), at least `1`. Keep it longer than your slowest upload takes.
+
+With the `s3` driver each run lists every object in the bucket, so keep the bucket for OpenBudget alone: the sweep deletes any object older than the grace period that is not an Attachment.
+
 `OPENBUDGET_STORAGE_DRIVER` picks where files go: `local` (the default: the `attachments/` directory above) or `s3`. Any other value refuses startup.
 
 ### Storing Attachments in S3
@@ -261,6 +268,8 @@ Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and re
 | `OPENBUDGET_S3_FORCE_PATH_STYLE`                    | no          |                                                                       | `false`                            |
 | `OPENBUDGET_ATTACHMENT_MAX_BYTES`                   | no          |                                                                       | `10485760` (10 MiB)                |
 | `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`         | no          |                                                                       | `5`                                |
+| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS`    | no          |                                                                       | `86400000` (24 hours; `0`: off)    |
+| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS`       | no          |                                                                       | `3600000` (1 hour)                 |
 
 A deprecated name that disagrees with its new name refuses startup. `HOST` and `PORT` keep their usual meaning.
 
