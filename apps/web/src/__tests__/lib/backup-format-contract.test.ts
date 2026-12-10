@@ -30,9 +30,12 @@ import {
 } from "@/lib/services/export-service";
 import { createTestDb } from "../test-utils";
 import {
+	BACKUP_CONTRACT_FINGERPRINTS,
 	BACKUP_FORMAT_CONTRACTS,
 	type BackupFormatContract,
 	backupContractProblems,
+	fingerprintBackupContract,
+	fingerprintProblems,
 } from "./backup-format-contract";
 
 /** The fields inside a section's JSON columns, built up while walking schemas. */
@@ -410,6 +413,121 @@ describe("backup format contract", () => {
 			);
 	});
 
+	it("keeps every version's entry exactly as it was when it merged", () => {
+		const problems = fingerprintProblems(
+			BACKUP_FORMAT_CONTRACTS,
+			BACKUP_CONTRACT_FINGERPRINTS,
+		);
+		if (problems.length > 0)
+			throw new Error(
+				`The frozen contract changed:\n- ${problems.join("\n- ")}`,
+			);
+	});
+
+	describe("fingerprintProblems", () => {
+		const contract: BackupFormatContract = {
+			accounts: {
+				fields: ["id", "name", "type"],
+				enums: { type: ["checking", "savings"] },
+			},
+			payees: { fields: ["id", "name"], enums: {} },
+		};
+		const hash = fingerprintBackupContract(contract);
+
+		it("accepts a contract whose fingerprint is stored", () => {
+			expect(fingerprintProblems({ 2: contract }, { 2: hash })).toEqual([]);
+		});
+
+		it("changes the fingerprint when a section is added", () => {
+			const added = {
+				...contract,
+				tags: { fields: ["id"], enums: {} },
+			};
+			expect(fingerprintBackupContract(added)).not.toBe(hash);
+		});
+
+		it.each([
+			[
+				"a field",
+				{
+					...contract,
+					payees: { fields: ["id", "name", "notes"], enums: {} },
+				},
+			],
+			[
+				"an enum value",
+				{
+					...contract,
+					accounts: {
+						fields: contract.accounts.fields,
+						enums: { type: ["checking", "loan", "savings"] },
+					},
+				},
+			],
+			[
+				"a nested path",
+				{
+					...contract,
+					payees: {
+						fields: ["id", "name"],
+						enums: {},
+						nested: { fields: ["a.b"], enums: {} },
+					},
+				},
+			],
+		])("changes the fingerprint when %s changes", (_what, changed) => {
+			expect(fingerprintBackupContract(changed)).not.toBe(hash);
+		});
+
+		it("keeps the fingerprint when only the order of keys changes", () => {
+			const reordered: BackupFormatContract = {
+				payees: { enums: {}, fields: ["id", "name"] },
+				accounts: {
+					enums: { type: ["checking", "savings"] },
+					fields: ["id", "name", "type"],
+				},
+			};
+			expect(fingerprintBackupContract(reordered)).toBe(hash);
+		});
+
+		it("keeps the fingerprint of a later version that spreads an earlier one in a different key order", () => {
+			const later = { ...contract, tags: { fields: ["id"], enums: {} } };
+			const reordered = { tags: later.tags, ...contract };
+			expect(fingerprintBackupContract(reordered)).toBe(
+				fingerprintBackupContract(later),
+			);
+		});
+
+		it("names the version when its entry no longer matches the stored fingerprint", () => {
+			const [problem, ...rest] = fingerprintProblems(
+				{ 2: { ...contract, payees: { fields: ["id"], enums: {} } } },
+				{ 2: hash },
+			);
+			expect(rest).toEqual([]);
+			expect(problem).toContain("formatVersion 2");
+			expect(problem).toContain("never change once merged");
+			expect(problem).toContain("add a new version");
+		});
+
+		it("prints the computed hash when a version has no stored fingerprint", () => {
+			const [problem, ...rest] = fingerprintProblems({ 2: contract }, {});
+			expect(rest).toEqual([]);
+			expect(problem).toContain("formatVersion 2");
+			expect(problem).toContain("BACKUP_CONTRACT_FINGERPRINTS");
+			expect(problem).toContain(hash);
+		});
+
+		it("flags a stored fingerprint with no version", () => {
+			const [problem, ...rest] = fingerprintProblems(
+				{ 2: contract },
+				{ 2: hash, 3: "abc" },
+			);
+			expect(rest).toEqual([]);
+			expect(problem).toContain("formatVersion 3");
+			expect(problem).toContain("BACKUP_CONTRACT_FINGERPRINTS");
+		});
+	});
+
 	describe("backupContractProblems", () => {
 		const frozen: BackupFormatContract = {
 			accounts: {
@@ -593,6 +711,9 @@ describe("backup format contract", () => {
 			expect(problem).toContain(
 				"no frozen contract for backup formatVersion 3",
 			);
+			expect(problem).toContain("FORMAT_3");
+			expect(problem).toContain("FORMAT_2");
+			expect(problem).toContain("BACKUP_CONTRACT_FINGERPRINTS");
 		});
 	});
 });

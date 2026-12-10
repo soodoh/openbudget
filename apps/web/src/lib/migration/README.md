@@ -92,8 +92,12 @@ JSON column on an exported table fails the test until it is covered or listed
 as an exception with a reason.
 
 When the guard fails, bump `BACKUP_FORMAT_VERSION`, update the adapter, and add
-the new version's entry to `BACKUP_FORMAT_CONTRACTS`. Never edit an existing
-version's entry: older files keep that shape.
+the new version to the contract in three appends: define `FORMAT_<n>` by
+spreading `FORMAT_<n-1>` and listing only what changed, add `<n>: FORMAT_<n>` to
+`BACKUP_FORMAT_CONTRACTS`, and record its hash in `BACKUP_CONTRACT_FINGERPRINTS`
+(the test prints the hash to copy). Never edit an existing `FORMAT_<n>` or
+fingerprint: older files keep that shape, and the fingerprint test fails if an
+earlier entry changes.
 
 The backup stores no account balances, so for this source the preview's
 balance check compares the backup's own rows with what will be written.
