@@ -9,6 +9,7 @@ import {
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
+	canHoldForecastPlanned,
 	forecastPlanTargetKey,
 	isForecastExpenseGroup,
 	isSameForecastPlanTarget,
@@ -333,12 +334,18 @@ export function validateNormalizedImport(
 		describeRefusal: (name: string) =>
 			`refers to Category "${name}", which isn't an expense Category.`,
 	};
+	/** The Category kind rule `ForecastPlanningService` applies to a Planned write. */
+	const plannedCategoryRule: CategoryKindRule = {
+		isAllowedKind: canHoldForecastPlanned,
+		describeRefusal: (name: string) =>
+			`refers to Category "${name}", which is a credit card payment Category.`,
+	};
 
 	const planned = new Set<string>();
 	if (modeAllows(data.plannedEntries, "forecast", "Planned amounts"))
 		for (const entry of data.plannedEntries) {
 			const owner = `Planned for ${entry.month}`;
-			const key = `${checkedTargetKey(entry.target, owner)}\u0000${entry.entryKind}\u0000${entry.month}`;
+			const key = `${forecastPlanTargetKey(checkedTarget(entry.target, owner, plannedCategoryRule))}\u0000${entry.entryKind}\u0000${entry.month}`;
 			requireMonth(entry.month, "Planned");
 			if (!setForecastPlannedInput.shape.amount.safeParse(entry.amount).success)
 				fail(`${owner} is negative (${entry.amount}).`);

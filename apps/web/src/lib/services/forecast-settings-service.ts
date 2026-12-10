@@ -6,15 +6,16 @@ import type {
 	Minor,
 	Month,
 } from "@/lib/contracts/common";
-import type {
-	BudgetingScopeResult,
-	FlexBucketResult,
-	FlexBucketTarget,
-	ForecastLayoutResult,
-	ForecastPlanTarget,
-	SetBudgetingScopeInput,
-	SetFlexBucketInput,
-	SetForecastLayoutInput,
+import {
+	type BudgetingScopeResult,
+	type FlexBucketResult,
+	type FlexBucketTarget,
+	type ForecastLayoutResult,
+	type ForecastPlanTarget,
+	isForecastExpenseGroup,
+	type SetBudgetingScopeInput,
+	type SetFlexBucketInput,
+	type SetForecastLayoutInput,
 } from "@/lib/contracts/forecast";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import {
@@ -66,7 +67,7 @@ export function assignFlexBucket(
 			tx,
 			budgetId,
 			target.categoryId,
-			["expense"],
+			isForecastExpenseGroup,
 			"Only expense Categories have a Flex Bucket",
 		);
 		tx.update(category)

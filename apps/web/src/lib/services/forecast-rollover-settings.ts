@@ -4,6 +4,7 @@ import type { BudgetRole, FlexBucket, Month } from "@/lib/contracts/common";
 import {
 	type ForecastPlanTarget,
 	forecastPlanTargetKey,
+	isForecastExpenseGroup,
 	type RolloverPeriod,
 	type RolloverResult,
 	type RolloverSettings,
@@ -117,7 +118,7 @@ function readRollover(
 				tx,
 				budgetId,
 				target.categoryId,
-				["expense"],
+				isForecastExpenseGroup,
 				"Only expense Categories have Rollover",
 			);
 			const row = tx

@@ -69,6 +69,16 @@ export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
 	return kind === "expense";
 }
 
+/**
+ * Whether a Category in a Category Group of `kind` can hold a Planned amount:
+ * income and expense Categories can, credit card payment Categories never do.
+ */
+export function canHoldForecastPlanned(
+	kind: CategoryGroupKind,
+): kind is PlanningGroupKind {
+	return kind !== "cc_payment";
+}
+
 const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
 
 export const forecastMonthParams = z.object({ month: forecastMonth });
