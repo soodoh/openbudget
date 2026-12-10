@@ -273,7 +273,7 @@ A guided, atomic import from an external budgeting platform (YNAB or Monarch Mon
 _Avoid_: Bulk import, onboarding sync, restore merge
 
 **Budget Backup**:
-A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume.
+A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume. A **Migration Import** also reads the unversioned exports older builds wrote (OpenBudget 0.2 to 0.6) and labels them a "Legacy backup" in the preview.
 _Avoid_: Snapshot, JSON snapshot, full budget snapshot
 
 **Personal Access Token**:

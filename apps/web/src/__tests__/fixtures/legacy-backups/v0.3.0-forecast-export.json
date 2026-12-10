@@ -10,7 +10,19 @@
 		"flexLayoutInitialized": true,
 		"createdBy": "u1",
 		"createdAt": "2025-03-01T10:00:00.000Z",
-		"updatedAt": "2025-03-01T10:00:00.000Z"
+		"updatedAt": "2025-03-01T10:00:00.000Z",
+		"rolloverEnabled": true,
+		"rolloverConfigured": true,
+		"rolloverStartMonth": "2025-03",
+		"rolloverStartBalance": 5000,
+		"rolloverDisabledFromMonth": null,
+		"rolloverEarlierPeriods": [
+			{
+				"startMonth": "2024-01",
+				"startBalance": 0,
+				"endMonth": "2024-06"
+			}
+		]
 	},
 	"accounts": [
 		{
@@ -73,7 +85,19 @@
 			"budgetingScope": "by_category",
 			"flexBucket": "flex",
 			"createdAt": "2025-03-01T10:00:00.000Z",
-			"updatedAt": "2025-03-01T10:00:00.000Z"
+			"updatedAt": "2025-03-01T10:00:00.000Z",
+			"rolloverEnabled": true,
+			"rolloverConfigured": true,
+			"rolloverStartMonth": "2025-03",
+			"rolloverStartBalance": 5000,
+			"rolloverDisabledFromMonth": null,
+			"rolloverEarlierPeriods": [
+				{
+					"startMonth": "2024-01",
+					"startBalance": 0,
+					"endMonth": "2024-06"
+				}
+			]
 		}
 	],
 	"categories": [
@@ -111,7 +135,19 @@
 			"flexBucket": "flex",
 			"linkedAccountId": null,
 			"createdAt": "2025-03-01T10:00:00.000Z",
-			"updatedAt": "2025-03-01T10:00:00.000Z"
+			"updatedAt": "2025-03-01T10:00:00.000Z",
+			"rolloverEnabled": true,
+			"rolloverConfigured": true,
+			"rolloverStartMonth": "2025-03",
+			"rolloverStartBalance": 5000,
+			"rolloverDisabledFromMonth": null,
+			"rolloverEarlierPeriods": [
+				{
+					"startMonth": "2024-01",
+					"startBalance": 0,
+					"endMonth": "2024-06"
+				}
+			]
 		}
 	],
 	"targets": [],
@@ -159,7 +195,14 @@
 			"entryKind": "opening",
 			"isHidden": false,
 			"createdAt": "2025-03-01T10:00:00.000Z",
-			"updatedAt": "2025-03-01T10:00:00.000Z"
+			"updatedAt": "2025-03-01T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-open-savings",
@@ -180,7 +223,14 @@
 			"entryKind": "opening",
 			"isHidden": false,
 			"createdAt": "2025-03-01T10:00:00.000Z",
-			"updatedAt": "2025-03-01T10:00:00.000Z"
+			"updatedAt": "2025-03-01T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-open-home",
@@ -201,7 +251,14 @@
 			"entryKind": "opening",
 			"isHidden": false,
 			"createdAt": "2025-03-01T10:00:00.000Z",
-			"updatedAt": "2025-03-01T10:00:00.000Z"
+			"updatedAt": "2025-03-01T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-pay",
@@ -222,7 +279,28 @@
 			"entryKind": "normal",
 			"isHidden": false,
 			"createdAt": "2025-03-05T10:00:00.000Z",
-			"updatedAt": "2025-03-05T10:00:00.000Z"
+			"updatedAt": "2025-03-05T10:00:00.000Z",
+			"reviewerId": "u2",
+			"bankConnectionId": "bc-1",
+			"externalTransactionId": "ext-pay-1",
+			"matchState": "matched",
+			"matchedPreviousSnapshot": {
+				"previous": {
+					"cleared": false,
+					"originalStatement": null,
+					"reviewStatus": "reviewed"
+				},
+				"imported": {
+					"externalTransactionId": "ext-pay-1",
+					"date": "2025-03-05",
+					"amount": 300000,
+					"originalStatement": "ACME PAYROLL",
+					"payeeName": "Employer",
+					"memo": null
+				}
+			},
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-rent",
@@ -243,7 +321,14 @@
 			"entryKind": "normal",
 			"isHidden": false,
 			"createdAt": "2025-03-06T10:00:00.000Z",
-			"updatedAt": "2025-03-06T10:00:00.000Z"
+			"updatedAt": "2025-03-06T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-groceries",
@@ -264,7 +349,14 @@
 			"entryKind": "normal",
 			"isHidden": false,
 			"createdAt": "2025-03-08T10:00:00.000Z",
-			"updatedAt": "2025-03-08T10:00:00.000Z"
+			"updatedAt": "2025-03-08T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-save-out",
@@ -285,7 +377,16 @@
 			"entryKind": "normal",
 			"isHidden": false,
 			"createdAt": "2025-03-10T10:00:00.000Z",
-			"updatedAt": "2025-03-10T10:00:00.000Z"
+			"updatedAt": "2025-03-10T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": {
+				"categoryId": null
+			},
+			"transferPairUnlinked": false
 		},
 		{
 			"id": "x-save-in",
@@ -306,10 +407,22 @@
 			"entryKind": "normal",
 			"isHidden": false,
 			"createdAt": "2025-03-10T10:00:00.000Z",
-			"updatedAt": "2025-03-10T10:00:00.000Z"
+			"updatedAt": "2025-03-10T10:00:00.000Z",
+			"reviewerId": null,
+			"bankConnectionId": null,
+			"externalTransactionId": null,
+			"matchState": "none",
+			"matchedPreviousSnapshot": null,
+			"transferPairSnapshot": null,
+			"transferPairUnlinked": false
 		}
 	],
-	"transactionTags": [{ "transactionId": "x-groceries", "tagId": "tag-reimb" }],
+	"transactionTags": [
+		{
+			"transactionId": "x-groceries",
+			"tagId": "tag-reimb"
+		}
+	],
 	"splits": [],
 	"transactionSplitTags": [],
 	"scheduledTransactions": [

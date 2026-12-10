@@ -11,18 +11,22 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	isTargetType,
 	isValidDay,
 	isValidMonth,
 	LEGACY_DATED_TARGET_TYPES,
+	LEGACY_TARGET_TYPE_DEFINITIONS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
 	SCHEDULED_OCCURRENCE_STATUSES,
+	TAG_COLOR_LABELS,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
 	TARGET_ROLLOVER_BEHAVIORS,
+	type TagColor,
 	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
@@ -745,7 +749,7 @@ const LEGACY_FLAG_COLORS = [
 	"green",
 	"blue",
 	"purple",
-] as const;
+] as const satisfies readonly TagColor[];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -774,20 +778,10 @@ function rowList(rows: unknown): Record<string, unknown>[] {
 function upgradeLegacyTarget(row: Record<string, unknown>) {
 	const { type, ...rest } = row;
 	if (typeof type !== "string" || "cadence" in row) return row;
-	const dated = type === "balance_by_date" || type === "debt_payoff";
-	const behaviors: Record<string, string> = {
-		monthly_funding: "set_aside",
-		refill_up_to: "refill_up_to",
-		balance: "have_balance",
-		balance_by_date: "have_balance",
-		debt_payoff: "set_aside",
-	};
-	return {
-		...rest,
-		cadence: dated ? "custom" : "monthly",
-		rolloverBehavior: behaviors[type] ?? type,
-		legacyType: dated ? type : null,
-	};
+	// A type this build never had stays as the rollover behavior, so the schema
+	// reports the damaged value.
+	if (!isTargetType(type)) return { ...rest, rolloverBehavior: type };
+	return { ...rest, ...LEGACY_TARGET_TYPE_DEFINITIONS[type] };
 }
 
 /** The flag color migration 0009 turns into a Tag, or null for any other. */
@@ -799,7 +793,7 @@ function legacyFlagColor(flagColor: unknown) {
 
 /**
  * Reads a v0.2.0 export (no `formatVersion`, no `budget.mode`) as version 2,
- * applying what migrations 0002 and 0006 to 0010 did to a database:
+ * applying what migrations 0002, 0006 to 0010 and 0015 did to a database:
  * - the Budget is Zero-Based Mode with the default timezone;
  * - a `tracking` account becomes `other_liability` when its transactions add up
  *   below zero, else `other_asset`, and is off budget;
@@ -871,7 +865,7 @@ function upgradeFromVersion1(
 		transactions,
 		tags: colors.map((color, sortOrder) => ({
 			id: tagId(color),
-			name: color.charAt(0).toUpperCase() + color.slice(1),
+			name: TAG_COLOR_LABELS[color],
 			color,
 			isArchived: false,
 			sortOrder,
@@ -889,7 +883,7 @@ function upgradeFromVersion1(
 }
 
 type LegacyRead =
-	| { ok: true; record: Record<string, unknown>; format: string }
+	| { ok: true; record: Record<string, unknown>; sourceFormat: string }
 	| { ok: false; errors: string[] };
 
 /**
@@ -913,12 +907,12 @@ function readLegacyBackup(record: Record<string, unknown>): LegacyRead {
 		? {
 				ok: true,
 				record: upgradeFromVersion1(record),
-				format: LEGACY_V02_LABEL,
+				sourceFormat: LEGACY_V02_LABEL,
 			}
 		: {
 				ok: true,
 				record: { ...record, formatVersion: 2 },
-				format: LEGACY_LABEL,
+				sourceFormat: LEGACY_LABEL,
 			};
 }
 
@@ -1032,14 +1026,13 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	} catch {
 		return { ok: false, errors: ["This file isn't valid JSON."] };
 	}
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-		return { ok: false, errors: [NOT_A_BACKUP_MESSAGE] };
-	let record = raw as Record<string, unknown>;
-	let format: string | undefined;
+	if (!isRecord(raw)) return { ok: false, errors: [NOT_A_BACKUP_MESSAGE] };
+	let record = raw;
+	let sourceFormat: string | null = null;
 	if (record.formatVersion === undefined) {
 		const legacy = readLegacyBackup(record);
 		if (!legacy.ok) return legacy;
-		({ record, format } = legacy);
+		({ record, sourceFormat } = legacy);
 	}
 	const { formatVersion } = record;
 	if (typeof formatVersion !== "number" || !Number.isInteger(formatVersion))
@@ -1104,7 +1097,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 			...payoffWarnings,
 			...missingPostingHistoryWarnings(backup, formatVersion),
 		],
-		...(format === undefined ? {} : { format }),
+		sourceFormat,
 	};
 }
 

@@ -82,6 +82,38 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 		return rows[0];
 	}
 
+	function targetsOf(budgetId: string) {
+		return db
+			.select({
+				category: schema.category.name,
+				cadence: schema.target.cadence,
+				rolloverBehavior: schema.target.rolloverBehavior,
+				legacyType: schema.target.legacyType,
+				targetDate: schema.target.targetDate,
+			})
+			.from(schema.target)
+			.innerJoin(
+				schema.category,
+				eq(schema.target.categoryId, schema.category.id),
+			)
+			.innerJoin(
+				schema.categoryGroup,
+				eq(schema.category.groupId, schema.categoryGroup.id),
+			)
+			.where(eq(schema.categoryGroup.budgetId, budgetId))
+			.all()
+			.sort((a, b) => a.category.localeCompare(b.category));
+	}
+
+	function tagNamesOf(transactionId: string) {
+		return db
+			.select({ name: schema.tag.name, color: schema.tag.color })
+			.from(schema.transactionTag)
+			.innerJoin(schema.tag, eq(schema.transactionTag.tagId, schema.tag.id))
+			.where(eq(schema.transactionTag.transactionId, transactionId))
+			.all();
+	}
+
 	describe("without budget.mode (OpenBudget v0.2.0)", () => {
 		it("previews as a Zero-Based Mode Legacy backup (v0.2.0)", () => {
 			const preview = service.preview({
@@ -170,14 +202,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 
 			const flagged = txByMemo(id, "Weekly shop");
 			expect(flagged.reviewStatus).toBe("needs_review");
-			expect(
-				db
-					.select({ name: schema.tag.name })
-					.from(schema.transactionTag)
-					.innerJoin(schema.tag, eq(schema.transactionTag.tagId, schema.tag.id))
-					.where(eq(schema.transactionTag.transactionId, flagged.id))
-					.all(),
-			).toEqual([{ name: "Red" }]);
+			expect(tagNamesOf(flagged.id)).toEqual([{ name: "Red", color: "red" }]);
 
 			// An unapproved starting balance is not something to review.
 			const opening = db
@@ -207,21 +232,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 				Object.fromEntries(groups.map(({ name, kind }) => [name, kind])),
 			).toEqual({ Bills: "expense", "Card Payments": "cc_payment" });
 
-			const targets = db
-				.select({
-					category: schema.category.name,
-					cadence: schema.target.cadence,
-					rolloverBehavior: schema.target.rolloverBehavior,
-					legacyType: schema.target.legacyType,
-					targetDate: schema.target.targetDate,
-				})
-				.from(schema.target)
-				.innerJoin(
-					schema.category,
-					eq(schema.target.categoryId, schema.category.id),
-				)
-				.all()
-				.sort((a, b) => a.category.localeCompare(b.category));
+			const targets = targetsOf(id);
 			expect(targets).toEqual([
 				{
 					category: "Groceries",
@@ -328,41 +339,50 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			// itself accepts; the other two are plain monthly Targets.
 			expect(preview.errors).toEqual([]);
 			const { id } = restore(contents);
-			const targets = db
-				.select({
-					category: schema.category.name,
-					cadence: schema.target.cadence,
-					rolloverBehavior: schema.target.rolloverBehavior,
-					legacyType: schema.target.legacyType,
-				})
-				.from(schema.target)
-				.innerJoin(
-					schema.category,
-					eq(schema.target.categoryId, schema.category.id),
-				)
-				.all()
-				.sort((a, b) => a.category.localeCompare(b.category));
+			const targets = targetsOf(id);
 			expect(targets).toEqual([
 				{
 					category: "Groceries",
 					cadence: "monthly",
 					rolloverBehavior: "refill_up_to",
 					legacyType: null,
+					targetDate: null,
 				},
 				{
 					category: "Rent",
 					cadence: "monthly",
 					rolloverBehavior: "have_balance",
 					legacyType: null,
+					targetDate: null,
 				},
 				{
 					category: "Visa",
 					cadence: "custom",
 					rolloverBehavior: "set_aside",
 					legacyType: "debt_payoff",
+					targetDate: "2027-06-30",
 				},
 			]);
-			expect(id).toBeTruthy();
+		});
+
+		it("reports a Target type no build had as a damaged file", () => {
+			const contents = legacy((backup) => {
+				backup.targets = [
+					{
+						id: "t0",
+						categoryId: "c-groceries",
+						type: "piggy_bank",
+						amount: 10_000,
+						targetDate: null,
+						monthlyContribution: null,
+					},
+				];
+			});
+			const preview = service.preview({ source: SOURCE, contents });
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors[0]).toMatch(
+				/^This backup is damaged: targets\.0\.cadence/,
+			);
 		});
 	});
 
@@ -389,10 +409,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 		});
 
 		it("restores as Forecast Mode with the balances the fixture holds", () => {
-			const before = rowCounts(db);
 			const { id, mode } = restore(fixture("v0.3.0-forecast-export.json"));
 			expect(mode).toBe("forecast");
-			expect(rowCounts(db)).not.toEqual(before);
 
 			const balances = Object.fromEntries(
 				new AccountService(db).list(id).map((a) => [a.name, a.workingBalance]),
@@ -412,14 +430,120 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 				reviewStatus: "needs_review",
 				reviewNote: "Check the receipt",
 			});
+			expect(tagNamesOf(groceries.id)).toEqual([
+				{ name: "Reimbursable", color: "teal" },
+			]);
+		});
+
+		it("restores the Scheduled Transaction and the transaction it posted", () => {
+			const { id } = restore(fixture("v0.3.0-forecast-export.json"));
+
+			const [schedule] = db
+				.select()
+				.from(schema.scheduledTransaction)
+				.innerJoin(
+					schema.financialAccount,
+					eq(schema.scheduledTransaction.accountId, schema.financialAccount.id),
+				)
+				.where(eq(schema.financialAccount.budgetId, id))
+				.all()
+				.map(({ scheduled_transaction }) => scheduled_transaction);
+			expect(schedule).toMatchObject({
+				nextDate: "2025-04-06",
+				anchorDay: 6,
+				amount: -45_000,
+				status: "active",
+			});
+			const posted = db
+				.select()
+				.from(schema.transaction)
+				.where(eq(schema.transaction.scheduledTransactionId, schedule.id))
+				.all();
+			expect(posted.map(({ amount }) => amount)).toEqual([-45_000]);
+		});
+
+		it("keeps the rollover settings and match state the file carries", () => {
+			const { id } = restore(fixture("v0.3.0-forecast-export.json"));
+
 			expect(
-				db
-					.select({ name: schema.tag.name, color: schema.tag.color })
-					.from(schema.transactionTag)
-					.innerJoin(schema.tag, eq(schema.transactionTag.tagId, schema.tag.id))
-					.where(eq(schema.transactionTag.transactionId, groceries.id))
-					.all(),
-			).toEqual([{ name: "Reimbursable", color: "teal" }]);
+				db.select().from(schema.budget).where(eq(schema.budget.id, id)).get(),
+			).toMatchObject({
+				rolloverEnabled: true,
+				rolloverConfigured: true,
+				rolloverStartMonth: "2025-03",
+				rolloverStartBalance: 5_000,
+			});
+			const matched = db
+				.select()
+				.from(schema.transaction)
+				.where(eq(schema.transaction.externalTransactionId, "ext-pay-1"))
+				.get();
+			expect(matched).toMatchObject({
+				matchState: "matched",
+				matchedPreviousSnapshot: {
+					previous: { reviewStatus: "reviewed" },
+					imported: { amount: 300_000 },
+				},
+			});
+		});
+	});
+
+	describe("v0.3.0 Targets", () => {
+		// The v0.3.0 exporter wrote a Target's stored columns plus a derived `type`.
+		// A Forecast Budget can't hold Targets, so this is a Zero-Based v0.3.0 file.
+		it("restores a Target by its stored cadence and ignores the derived type", () => {
+			const backup = JSON.parse(fixture("v0.2.0-export.json"));
+			backup.budget.mode = "zero_based";
+			backup.budget.timezone = "UTC";
+			Object.assign(backup, {
+				tags: [],
+				transactionTags: [],
+				transactionSplitTags: [],
+				scheduledTransactionTags: [],
+				scheduledTransactionSplits: [],
+				scheduledTransactionSplitTags: [],
+			});
+			for (const account of backup.accounts)
+				if (account.type === "tracking") account.type = "other_asset";
+			backup.targets = [
+				{
+					categoryId: "c-groceries",
+					cadence: "weekly",
+					dayOfWeek: 1,
+					rolloverBehavior: "refill_up_to",
+					amount: 5_000,
+					type: null,
+				},
+				{
+					categoryId: "c-rent",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+					amount: 90_000,
+					type: "monthly_funding",
+				},
+			];
+			const contents = JSON.stringify(backup);
+
+			const preview = service.preview({ source: SOURCE, contents });
+			expect(preview.errors).toEqual([]);
+			expect(preview.sourceFormat).toBe("Legacy backup");
+			const { id } = restore(contents);
+			expect(targetsOf(id)).toEqual([
+				{
+					category: "Groceries",
+					cadence: "weekly",
+					rolloverBehavior: "refill_up_to",
+					legacyType: null,
+					targetDate: null,
+				},
+				{
+					category: "Rent",
+					cadence: "monthly",
+					rolloverBehavior: "have_balance",
+					legacyType: null,
+					targetDate: null,
+				},
+			]);
 		});
 	});
 
@@ -451,14 +575,17 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 		it("reports a damaged legacy file instead of dropping rows", () => {
 			const backup = JSON.parse(fixture("v0.2.0-export.json"));
 			backup.accounts[0].type = "piggy_bank";
-			const preview = service.preview({
-				source: SOURCE,
-				contents: JSON.stringify(backup),
-			});
+			const contents = JSON.stringify(backup);
+			const preview = service.preview({ source: SOURCE, contents });
 			expect(preview.canCommit).toBe(false);
 			expect(preview.errors[0]).toMatch(
 				/^This backup is damaged: accounts\.0\.type/,
 			);
+			const before = rowCounts(db);
+			expect(() => restore(contents)).toThrow(
+				expect.objectContaining({ status: 422, message: preview.errors[0] }),
+			);
+			expect(rowCounts(db)).toEqual(before);
 		});
 	});
 });
