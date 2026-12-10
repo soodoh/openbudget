@@ -483,7 +483,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 const OLDEST_FORMAT_VERSION = 2;
 
 /**
- * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.11) as version 3. Version
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.12) as version 3. Version
  * 2 had no Forecast planning sections, so they restore empty; the caller
  * rejects a version 2 file that has them. The next bump chains this through
  * an `upgradeFromVersion3` rather than editing the version it writes.

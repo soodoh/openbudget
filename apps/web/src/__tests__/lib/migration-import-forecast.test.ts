@@ -441,6 +441,7 @@ describe("Migration Import: Forecast planning state", () => {
 				budget: { ...backup.budget, mode: "zero_based" },
 			}),
 			[
+				'Category Group "Income": Income category groups are not allowed in Zero-Based Mode',
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
 				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
 				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",

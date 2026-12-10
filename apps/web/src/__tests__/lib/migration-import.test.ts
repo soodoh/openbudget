@@ -904,13 +904,16 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 
 	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
 		function refused(
-			mutate: (group: { kind: string }, budget: { mode: string }) => void,
+			mutate: (
+				group: { kind: string },
+				backup: { budget: { mode: string }; monthlyBudgets: unknown[] },
+			) => void,
 			reason: string,
 		) {
 			const source = seedWorkedExample(db, ownerId);
 			const backup = JSON.parse(backupOf(source.budget.id));
 			const group = backup.groups[0];
-			mutate(group, backup.budget);
+			mutate(group, backup);
 			const contents = JSON.stringify(backup);
 			const message = `Category Group "${group.name}": ${reason}`;
 
@@ -932,8 +935,10 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 
 		it("a Credit Card Payment group in a Forecast backup", () => {
-			refused((group, budget) => {
-				budget.mode = "forecast";
+			refused((group, backup) => {
+				backup.budget.mode = "forecast";
+				// Assigned is Zero-Based only; drop it so only the group kind is refused.
+				backup.monthlyBudgets = [];
 				group.kind = "cc_payment";
 			}, "Credit Card Payment category groups are not allowed in Forecast Mode");
 		});
