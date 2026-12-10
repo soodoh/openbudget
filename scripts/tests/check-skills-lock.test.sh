@@ -65,12 +65,13 @@ skill "$ignored" two 'SKILL.md=a\r\n' 'docs/b.md=b\n' 'metadata.json={}\n' 'docs
 lock "$ignored" "two=$two"
 bash "$check" "$ignored" >/dev/null
 
-# A binary file (one containing NUL) keeps its CRLF bytes.
+# A binary file (one containing NUL) keeps its CRLF bytes:
+# printf 'SKILL.md\0004\000a\r\n\000' | sha256sum
 binary="$tmp/binary"
 mkdir -p "$binary"
-skill "$binary" two 'SKILL.md=a\r\n\x00' 'docs/b.md=b\n'
-lock "$binary" "two=$two"
-expect_failure "$binary" "two: files differ from computedHash $two"
+skill "$binary" raw 'SKILL.md=a\r\n\x00'
+lock "$binary" "raw=0d48c7d8136ab86484f2f0bcfb9a6b5ff6e81c134fbfa685952cea0d26a80816"
+bash "$check" "$binary" >/dev/null
 
 edited="$tmp/edited"
 cp -R "$clean" "$edited"
