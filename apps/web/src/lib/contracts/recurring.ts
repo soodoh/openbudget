@@ -8,13 +8,35 @@ import {
 	type RecurringResolutionSource,
 	type RecurringType,
 	type RecurringTypeFilter,
+	type ReviewStatus,
 	type ScheduleStatus,
 	scheduledTransactionName,
 } from "./common";
+import { scheduledOccurrenceInput } from "./planning";
 
 export const recurringMonthParams = z.object({
 	month: z.string().refine(isValidMonth, "Expected YYYY-MM"),
 });
+
+/** Link an existing ledger transaction to one occurrence of a schedule. */
+export const linkScheduledOccurrenceInput = scheduledOccurrenceInput.extend({
+	transactionId: z.string().min(1),
+});
+export type LinkScheduledOccurrenceInput = z.infer<
+	typeof linkScheduledOccurrenceInput
+>;
+
+/** A ledger transaction the user may Link to an occurrence. */
+export interface RecurringLinkCandidateDto {
+	transactionId: string;
+	accountId: string;
+	accountName: string;
+	date: Day;
+	amount: Minor;
+	memo: string | null;
+	cleared: boolean;
+	reviewStatus: ReviewStatus;
+}
 
 /** The ledger row an occurrence resolved to. */
 export interface RecurringResolutionDto {
@@ -92,19 +114,23 @@ export interface RecurringSummary {
 	/** Paid as expected and Paid (amount changed). */
 	paid: number;
 	missed: number;
-	/** The sum of the occurrences' expected amounts, signed. */
+	/** The sum of the occurrences' expected amounts, signed; Skipped excluded. */
 	net: Minor;
 }
 
-/** Both Paid states count as Paid; Due / Awaiting confirmation as Upcoming. */
+/**
+ * Both Paid states count as Paid; Due / Awaiting confirmation as Upcoming.
+ * A Skipped occurrence won't happen, so it counts in no bucket and not in net.
+ */
 const SUMMARY_BUCKET: Record<
 	RecurringOccurrenceStatus,
-	"upcoming" | "paid" | "missed"
+	"upcoming" | "paid" | "missed" | null
 > = {
 	paid_as_expected: "paid",
 	paid_amount_changed: "paid",
 	upcoming: "upcoming",
 	missed: "missed",
+	skipped: null,
 };
 
 export function summarizeRecurringOccurrences(
@@ -112,7 +138,11 @@ export function summarizeRecurringOccurrences(
 ): RecurringSummary {
 	const summary: RecurringSummary = { upcoming: 0, paid: 0, missed: 0, net: 0 };
 	for (const { status, expectedAmount } of occurrences) {
-		summary[SUMMARY_BUCKET[status]] += 1;
+		const bucket = SUMMARY_BUCKET[status];
+		if (bucket === null) {
+			continue;
+		}
+		summary[bucket] += 1;
 		summary.net += expectedAmount;
 	}
 	return summary;

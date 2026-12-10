@@ -3,6 +3,7 @@ import {
 	CircleAlert,
 	CircleCheck,
 	CircleX,
+	FastForward,
 	Hourglass,
 	type LucideIcon,
 } from "lucide-react";
@@ -54,6 +55,12 @@ const BADGES: Record<
 		Icon: CircleX,
 		iconId: "missed",
 		className: "border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-300",
+	},
+	skipped: {
+		label: RECURRING_OCCURRENCE_STATUS_LABELS.skipped,
+		Icon: FastForward,
+		iconId: "skipped",
+		className: "border-border bg-muted text-muted-foreground",
 	},
 };
 

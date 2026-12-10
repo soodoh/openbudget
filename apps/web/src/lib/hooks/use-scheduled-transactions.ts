@@ -13,21 +13,10 @@ import type {
 	PostOccurrenceResult,
 	SkipOccurrenceResult,
 } from "../services/scheduled-transaction-service";
+import { readErrorMessage } from "./read-error-message";
 
 const schedulesPath = (budgetId: string) =>
 	`/api/budgets/${budgetId}/scheduled-transactions`;
-
-async function readErrorMessage(
-	res: Response,
-	fallback: string,
-): Promise<string> {
-	const data = (await res.json().catch(() => null)) as {
-		error?: string;
-	} | null;
-	return typeof data?.error === "string" && data.error.length > 0
-		? data.error
-		: fallback;
-}
 
 export function useScheduledTransactions(budgetId: string) {
 	return useQuery({

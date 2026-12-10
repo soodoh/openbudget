@@ -439,6 +439,18 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 };
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+/**
+ * What a recorded Scheduled Transaction occurrence holds: `posted` from the
+ * schedule (by hand or auto-post), or a user override from the Recurring page:
+ * `linked` to an existing ledger transaction, or `skipped`.
+ */
+export const SCHEDULED_OCCURRENCE_STATUSES = [
+	"posted",
+	"linked",
+	"skipped",
+] as const;
+export type ScheduledOccurrenceStatus =
+	(typeof SCHEDULED_OCCURRENCE_STATUSES)[number];
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	active: "Active",
 	paused: "Paused",
@@ -465,13 +477,14 @@ export function scheduledTransactionName({
 /**
  * The confirmation-gated status of one Scheduled Transaction occurrence on
  * the Recurring page (ADR-0006). Paid only once the resolved ledger row is
- * cleared or reviewed.
+ * cleared or reviewed. `skipped` when the user skipped it.
  */
 export const RECURRING_OCCURRENCE_STATUSES = [
 	"paid_as_expected",
 	"paid_amount_changed",
 	"upcoming",
 	"missed",
+	"skipped",
 ] as const;
 export type RecurringOccurrenceStatus =
 	(typeof RECURRING_OCCURRENCE_STATUSES)[number];
@@ -494,16 +507,19 @@ export const RECURRING_OCCURRENCE_STATUS_LABELS: Record<
 	paid_amount_changed: "Paid (amount changed)",
 	upcoming: "Upcoming / Due",
 	missed: "Missed / Past due",
+	skipped: "Skipped",
 };
 /** `upcoming` while its resolved ledger row is still unconfirmed. */
 export const RECURRING_AWAITING_CONFIRMATION_LABEL =
 	"Due / Awaiting confirmation";
 /**
- * How an occurrence found its ledger row, in resolution order: the row's own
- * `scheduledTransactionId`, a Transaction Match, then a same-sign Payee row
- * within ±7 days of the due date.
+ * How an occurrence found its ledger row, in resolution order: a Link the
+ * user recorded on the Recurring page, the row's own `scheduledTransactionId`,
+ * a Transaction Match, then a same-sign Payee row within ±7 days of the due
+ * date.
  */
 export const RECURRING_RESOLUTION_SOURCES = [
+	"link",
 	"schedule",
 	"transaction_match",
 	"payee",

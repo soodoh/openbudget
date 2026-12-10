@@ -1,7 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
-import type { Month } from "../contracts/common";
-import { queryKeys } from "../contracts/query-keys";
-import type { RecurringMonthDto } from "../contracts/recurring";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Day, Month } from "../contracts/common";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "../contracts/query-keys";
+import type {
+	LinkScheduledOccurrenceInput,
+	RecurringLinkCandidateDto,
+	RecurringMonthDto,
+} from "../contracts/recurring";
+import type { LinkOccurrenceResult } from "../services/scheduled-transaction-service";
+import { readErrorMessage } from "./read-error-message";
 
 export function useRecurringMonth(budgetId: string, month: Month) {
 	return useQuery({
@@ -12,14 +21,70 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 				`/api/budgets/${budgetId}/recurring?${params.toString()}`,
 			);
 			if (!res.ok) {
-				const data = (await res.json().catch(() => null)) as {
-					error?: string;
-				} | null;
 				throw new Error(
-					data?.error || "Failed to fetch Scheduled Transaction occurrences",
+					await readErrorMessage(
+						res,
+						"Failed to fetch Scheduled Transaction occurrences",
+					),
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;
 		},
+	});
+}
+
+/** The transactions that can be linked to one occurrence; idle without one. */
+export function useRecurringLinkCandidates(
+	budgetId: string,
+	target: { scheduleId: string; occurrenceDate: Day } | null,
+) {
+	return useQuery({
+		queryKey: queryKeys.recurringLinkCandidates(
+			budgetId,
+			target?.scheduleId ?? "",
+			target?.occurrenceDate ?? "",
+		),
+		enabled: target !== null,
+		queryFn: async () => {
+			if (!target) return [];
+			const params = new URLSearchParams({
+				occurrenceDate: target.occurrenceDate,
+			});
+			const res = await fetch(
+				`/api/budgets/${budgetId}/scheduled-transactions/${target.scheduleId}/link-candidates?${params.toString()}`,
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to fetch transactions to link"),
+				);
+			}
+			return res.json() as Promise<RecurringLinkCandidateDto[]>;
+		},
+	});
+}
+
+export function useLinkScheduledOccurrence(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({
+			scheduleId,
+			...input
+		}: LinkScheduledOccurrenceInput & { scheduleId: string }) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/scheduled-transactions/${scheduleId}/link`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to link the transaction"),
+				);
+			}
+			return res.json() as Promise<LinkOccurrenceResult>;
+		},
+		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
 	});
 }

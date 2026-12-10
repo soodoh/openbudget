@@ -39,6 +39,7 @@ import {
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
+	SCHEDULED_OCCURRENCE_STATUSES,
 	SYNC_ENTITY_TYPES,
 	SYNC_MODES,
 	TAG_COLORS,
@@ -824,11 +825,22 @@ export const scheduledTransactionOccurrence = sqliteTable(
 			.notNull()
 			.references(() => scheduledTransaction.id, { onDelete: "cascade" }),
 		occurrenceDate: text("occurrence_date").notNull(),
+		status: text("status", { enum: SCHEDULED_OCCURRENCE_STATUSES })
+			.notNull()
+			.default("posted"),
+		/** For a `linked` occurrence; set null when that transaction is deleted. */
+		linkedTransactionId: text("linked_transaction_id").references(
+			() => transaction.id,
+			{ onDelete: "set null" },
+		),
 	},
 	(table) => [
 		primaryKey({
 			columns: [table.scheduledTransactionId, table.occurrenceDate],
 		}),
+		index("scheduled_transaction_occurrence_linked_transaction_id_idx").on(
+			table.linkedTransactionId,
+		),
 	],
 );
 

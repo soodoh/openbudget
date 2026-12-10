@@ -9,6 +9,7 @@ import {
 import { RecurringPage } from "@/components/recurring/recurring-page";
 import { addMonths, type Month, monthFromDay } from "@/lib/contracts/common";
 import type {
+	RecurringLinkCandidateDto,
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
@@ -118,11 +119,21 @@ async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
 	timezone = TIMEZONE,
+	{
+		readOnly = true,
+		write = async () => Response.json({ nextDate: null, completed: false }),
+	}: {
+		readOnly?: boolean;
+		write?: (url: string, init?: RequestInit) => Promise<Response>;
+	} = {},
 ) {
-	const requests = vi.fn(async (url: string) => {
+	const requests = vi.fn(async (url: string, init?: RequestInit) => {
 		const [path, query] = url.split("?");
 		if (path === "/api/budgets/budget/recurring") {
 			return fetchMonth(new URLSearchParams(query).get("month") as Month);
+		}
+		if (path.startsWith("/api/budgets/budget/scheduled-transactions/")) {
+			return write(url, init);
 		}
 		throw new Error(`Unexpected request ${url}`);
 	});
@@ -133,7 +144,12 @@ async function renderPage(
 	await render(
 		<QueryClientProvider client={client}>
 			<AmountsWorkspace>
-				<RecurringPage budgetId="budget" currency="USD" timezone={timezone} />
+				<RecurringPage
+					budgetId="budget"
+					currency="USD"
+					timezone={timezone}
+					readOnly={readOnly}
+				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
 	);
@@ -393,4 +409,187 @@ it("masks the net total but not the counts under Hide Amounts", async () => {
 	await expect.element(totals.upcoming).toHaveTextContent("1");
 	await expect.element(totals.paid).toHaveTextContent("1");
 	await expect.element(totals.missed).toHaveTextContent("1");
+});
+
+function monthRequests(requests: ReturnType<typeof vi.fn>): number {
+	return requests.mock.calls.filter(([url]) =>
+		String(url).startsWith("/api/budgets/budget/recurring?"),
+	).length;
+}
+
+it("shows Viewers no Skip or Link actions", async () => {
+	await renderPage();
+	const month = getCurrentMonth();
+	await expect.element(row("gym", `${month}-08`)).toBeVisible();
+
+	await expect
+		.element(page.getByRole("button", { name: /^(Skip|Link)/ }).first())
+		.not.toBeInTheDocument();
+});
+
+it("lets an Editor Skip any open occurrence, but not a posted one, a Paused schedule's, or a skipped one", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					...monthOf(m).occurrences,
+					occurrence({
+						scheduleId: "gym",
+						dueDate: `${m}-22`,
+						payeeName: "Gym",
+						status: "skipped",
+					}),
+				],
+			}),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+	const date = (day: string) =>
+		new Intl.DateTimeFormat("en-US", {
+			weekday: "short",
+			month: "short",
+			day: "numeric",
+			timeZone: "UTC",
+		}).format(new Date(`${month}-${day}T00:00:00Z`));
+
+	await expect
+		.element(row("gym", `${month}-22`).getByTestId("recurring-status-badge"))
+		.toHaveTextContent("Skipped");
+	await expect
+		.element(row("gym", `${month}-22`).getByTestId("recurring-status-icon"))
+		.toHaveAttribute("data-icon", "skipped");
+	// Paid by Payee match and upcoming: open to Skip. Posted rows, the Paused
+	// schedule, and the skipped occurrence: not.
+	for (const [id, day] of [
+		["music", "03"],
+		["gym", "08"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`).getByRole("button", { name: /^Skip/ }),
+			)
+			.toBeVisible();
+	}
+	for (const [id, day] of [
+		["power", "05"],
+		["rent", "10"],
+		["savings", "20"],
+		["gym", "22"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`).getByRole("button", { name: /^Skip/ }),
+			)
+			.not.toBeInTheDocument();
+	}
+	const before = monthRequests(requests);
+
+	await page.getByRole("button", { name: `Skip Gym on ${date("08")}` }).click();
+
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+	const skip = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/skip"),
+	);
+	expect(skip?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/skip");
+	expect(skip?.[1]).toMatchObject({ method: "POST" });
+	expect(JSON.parse(String(skip?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-08`,
+	});
+});
+
+it("lets an Editor Link a same-Payee transaction from the candidates", async () => {
+	const month = getCurrentMonth();
+	const candidates: RecurringLinkCandidateDto[] = [
+		{
+			transactionId: "gym-row",
+			accountId: "checking",
+			accountName: "Checking",
+			date: `${month}-09`,
+			amount: -4_000,
+			memo: "March dues",
+			cleared: true,
+			reviewStatus: "reviewed",
+		},
+	];
+	const requests = await renderPage(undefined, TIMEZONE, {
+		readOnly: false,
+		write: async (url) =>
+			url.includes("/link-candidates?")
+				? Response.json(candidates)
+				: Response.json({ nextDate: null, completed: false }),
+	});
+	await expect.element(row("gym", `${month}-08`)).toBeVisible();
+	// A transfer has no Payee to link.
+	await expect
+		.element(
+			row("savings", `${month}-20`).getByRole("button", { name: /^Link/ }),
+		)
+		.not.toBeInTheDocument();
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Link a transaction to Gym/ })
+		.click();
+	const dialog = page.getByRole("dialog");
+	await expect.element(dialog).toMatchTextContent(/Choose the Gym transaction/);
+	const list = dialog.getByRole("list", { name: "Transactions to link" });
+	await expect
+		.element(list)
+		.toMatchTextContent(/Checking.*March dues.*-\$40\.00/);
+	expect(requests).toHaveBeenCalledWith(
+		`/api/budgets/budget/scheduled-transactions/gym/link-candidates?occurrenceDate=${month}-08`,
+		undefined,
+	);
+	const before = monthRequests(requests);
+
+	await list.getByRole("button", { name: /^Link the/ }).click();
+
+	await expect.element(dialog).not.toBeInTheDocument();
+	const link = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/link"),
+	);
+	expect(link?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/link");
+	expect(JSON.parse(String(link?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-08`,
+		transactionId: "gym-row",
+	});
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+});
+
+it("keeps the Link dialog open with the error when linking fails", async () => {
+	const month = getCurrentMonth();
+	await renderPage(undefined, TIMEZONE, {
+		readOnly: false,
+		write: async (url) =>
+			url.includes("/link-candidates?")
+				? Response.json([
+						{
+							transactionId: "gym-row",
+							accountId: "checking",
+							accountName: "Checking",
+							date: `${month}-09`,
+							amount: -4_000,
+							memo: null,
+							cleared: true,
+							reviewStatus: "reviewed",
+						},
+					])
+				: Response.json(
+						{ error: "That transaction is linked elsewhere" },
+						{ status: 409 },
+					),
+	});
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Link a transaction/ })
+		.click();
+	await page
+		.getByRole("dialog")
+		.getByRole("button", { name: /^Link the/ })
+		.click();
+
+	await expect
+		.element(page.getByRole("dialog").getByRole("alert"))
+		.toHaveTextContent("That transaction is linked elsewhere");
 });

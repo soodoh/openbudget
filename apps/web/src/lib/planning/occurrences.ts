@@ -249,3 +249,36 @@ export function expandOccurrencesInMonth(
 	}
 	return occurrences;
 }
+
+type OccurrenceSchedule = Parameters<typeof expandOccurrencesInMonth>[0];
+
+/**
+ * Whether `date` is an occurrence the schedule has yet to reach: on or after
+ * `nextDate` and on its cadence.
+ */
+export function isUpcomingOccurrence(
+	schedule: OccurrenceSchedule,
+	date: Day,
+): boolean {
+	return (
+		date >= schedule.nextDate &&
+		expandOccurrencesInMonth(schedule, monthFromDay(date)).includes(date)
+	);
+}
+
+/**
+ * Whether a Skip or Link recorded for `date` is stale: an Active schedule's
+ * cadence was edited so `date`, due on or after `nextDate`, is no longer one
+ * of its occurrences. A stale override neither shows nor holds its linked
+ * transaction.
+ */
+export function isStaleOverride(
+	schedule: OccurrenceSchedule & { status: ScheduleStatus },
+	date: Day,
+): boolean {
+	return (
+		schedule.status === "active" &&
+		date >= schedule.nextDate &&
+		!isUpcomingOccurrence(schedule, date)
+	);
+}

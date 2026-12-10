@@ -55,6 +55,15 @@ describe("summarizeRecurringOccurrences", () => {
 		).toEqual({ upcoming: 2, paid: 2, missed: 1, net: 300 });
 	});
 
+	it("leaves a Skipped occurrence out of every count and the net", () => {
+		expect(
+			summarizeRecurringOccurrences([
+				occurrence({ status: "missed", expectedAmount: -300 }),
+				occurrence({ status: "skipped", expectedAmount: -4_000 }),
+			]),
+		).toEqual({ upcoming: 0, paid: 0, missed: 1, net: -300 });
+	});
+
 	it("is all zero for no occurrences", () => {
 		expect(summarizeRecurringOccurrences([])).toEqual({
 			upcoming: 0,
