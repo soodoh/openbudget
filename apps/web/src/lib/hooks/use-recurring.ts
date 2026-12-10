@@ -38,15 +38,13 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 	});
 }
 
-/** A schedule's posted and linked occurrences; idle until `enabled`. */
+/** A schedule's posted and linked occurrences. */
 export function useRecurringScheduleHistory(
 	budgetId: string,
 	scheduleId: string,
-	enabled: boolean,
 ) {
 	return useQuery({
 		queryKey: queryKeys.recurringScheduleHistory(budgetId, scheduleId),
-		enabled,
 		queryFn: async () => {
 			const res = await fetch(
 				`/api/budgets/${budgetId}/scheduled-transactions/${scheduleId}/history`,

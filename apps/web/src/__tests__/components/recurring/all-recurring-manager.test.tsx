@@ -143,7 +143,7 @@ it("expands a schedule to its historical linked occurrences, each schedule on it
 	await page.getByRole("button", { name: "Show history of Apple" }).click();
 	await expect
 		.element(scheduleRow("storage"))
-		.toMatchTextContent("No linked occurrences yet.");
+		.toMatchTextContent("No posted or linked occurrences yet.");
 
 	// An Ended schedule keeps its history.
 	await page.getByRole("button", { name: "Show history of Old Bank" }).click();
@@ -404,4 +404,24 @@ it("hides every occurrence action from a Viewer in the List", async () => {
 	const row = page.getByTestId(`recurring-occurrence-music-${TODAY_MONTH}-28`);
 	await expect.element(row).toBeVisible();
 	await expect.element(row.getByRole("button")).not.toBeInTheDocument();
+});
+
+it("masks schedule amounts and history amounts under Hide Amounts", async () => {
+	await renderRecurring({
+		schedules: SCHEDULES,
+		history: { music: [historyEntry({ scheduleId: "music" })] },
+	});
+	await openAllRecurring();
+	await page
+		.getByRole("button", { name: /Show history of Apple/ })
+		.first()
+		.click();
+	await expect.element(scheduleRow("music")).toMatchTextContent("$2.99");
+
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	const active = section("active");
+	await expect.element(active).not.toMatchTextContent("$");
+	await expect.element(active).not.toMatchTextContent(/\d\.\d\d/);
+	await expect.element(scheduleRow("music")).toMatchTextContent("••••••");
 });

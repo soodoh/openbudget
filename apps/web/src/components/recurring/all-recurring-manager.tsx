@@ -12,8 +12,9 @@ import { OccurrenceRow } from "@/components/recurring/recurring-occurrence-row";
 import { ScheduledFormDialog } from "@/components/register/scheduled-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { BudgetMode } from "@/lib/contracts/common";
 import {
+	type BudgetMode,
+	type Month,
 	SCHEDULE_FREQUENCY_LABELS,
 	SCHEDULE_STATUS_LABELS,
 	SCHEDULE_STATUSES,
@@ -77,7 +78,7 @@ export function AllRecurringManager({
 	currency: string;
 	timezone: string;
 	/** The month whose Categories fill the editor's Category picker. */
-	month: string;
+	month: Month;
 	/** Viewer: hides Add, Edit, Pause, Resume and End. */
 	readOnly: boolean;
 }) {
@@ -354,11 +355,7 @@ function ScheduleHistory({
 	name: string;
 	currency: string;
 }) {
-	const { data, error } = useRecurringScheduleHistory(
-		budgetId,
-		scheduleId,
-		true,
-	);
+	const { data, error } = useRecurringScheduleHistory(budgetId, scheduleId);
 	return (
 		<div id={id} className="rounded-lg border bg-background">
 			{error ? (
@@ -371,7 +368,7 @@ function ScheduleHistory({
 				</p>
 			) : data.length === 0 ? (
 				<p className="p-3 text-sm text-muted-foreground">
-					No linked occurrences yet.
+					No posted or linked occurrences yet.
 				</p>
 			) : (
 				<ol aria-label={`History of ${name}`} className="divide-y">
