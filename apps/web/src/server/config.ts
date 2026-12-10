@@ -33,6 +33,14 @@ export interface SecretStore {
 	toJSON(): string;
 }
 
+export interface AttachmentConfig {
+	/** Only `local` for now; the S3-compatible driver comes later. */
+	readonly storageDriver: "local";
+	/** The largest file one upload may hold. */
+	readonly maxBytes: number;
+	readonly maxPerTransaction: number;
+}
+
 export interface AppConfig {
 	readonly origin: string;
 	readonly dataDir: string;
@@ -47,6 +55,7 @@ export interface AppConfig {
 	readonly apiRateLimitPerMin: number;
 	/** Origins `/api/v1` answers CORS for, normalized; empty means none. */
 	readonly apiCorsOrigins: readonly string[];
+	readonly attachments: AttachmentConfig;
 	readonly secrets: SecretStore;
 	/** Deprecated variable names in use; logged once at startup. */
 	readonly warnings: readonly string[];
@@ -82,6 +91,13 @@ export const LEGACY_DATA_DIR = "/app/apps/web/data";
 const MIN_CRYPTO_SECRET_LENGTH = 32;
 const MAX_SECRET_FILE_BYTES = 64 * 1024;
 const MAX_TICK_INTERVAL_MS = 2_147_483_647;
+export const DEFAULT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION = 5;
+/**
+ * Uploads are read into memory, about three copies at once while parsing
+ * (see `readAttachmentUpload`), so one file stays under 1 GiB.
+ */
+const MAX_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
 const CHOWN_COMMAND =
 	"docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data";
 
@@ -341,6 +357,59 @@ function parseOriginList(
 		if (origin !== null) origins.add(origin);
 	}
 	return Object.freeze([...origins]);
+}
+
+function parsePositiveInteger(
+	variable: string,
+	raw: string | undefined,
+	options: { defaultValue: number; max: number },
+	issues: ConfigIssue[],
+): number {
+	if (raw === undefined) return options.defaultValue;
+	const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+	if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > options.max) {
+		issues.push({
+			variable,
+			message: `Must be a whole number from 1 to ${options.max}.`,
+		});
+		return options.defaultValue;
+	}
+	return parsed;
+}
+
+function readAttachmentConfig(
+	env: Env,
+	issues: ConfigIssue[],
+): AttachmentConfig {
+	const driverVar = "OPENBUDGET_STORAGE_DRIVER";
+	const rawDriver = getTrimmedEnv(env, driverVar) ?? "local";
+	if (rawDriver === "s3") {
+		issues.push({
+			variable: driverVar,
+			message:
+				'The s3 driver is not supported yet in this version; unset it or use "local".',
+		});
+	} else if (rawDriver !== "local") {
+		issues.push({ variable: driverVar, message: 'Must be "local".' });
+	}
+	return {
+		storageDriver: "local",
+		maxBytes: parsePositiveInteger(
+			"OPENBUDGET_ATTACHMENT_MAX_BYTES",
+			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_MAX_BYTES"),
+			{ defaultValue: DEFAULT_ATTACHMENT_MAX_BYTES, max: MAX_ATTACHMENT_BYTES },
+			issues,
+		),
+		maxPerTransaction: parsePositiveInteger(
+			"OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION",
+			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION"),
+			{
+				defaultValue: DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
+				max: Number.MAX_SAFE_INTEGER,
+			},
+			issues,
+		),
+	};
 }
 
 /** Opens a secret file after the checks every secret file must pass. */
@@ -756,6 +825,8 @@ export function loadConfig(
 		issues,
 	);
 
+	const attachments = readAttachmentConfig(env, issues);
+
 	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
 		throw new InstanceConfigError(issues);
 	}
@@ -770,6 +841,7 @@ export function loadConfig(
 		scheduledTransactionTickIntervalMs,
 		apiRateLimitPerMin,
 		apiCorsOrigins,
+		attachments: Object.freeze(attachments),
 		secrets: createSecretStore({
 			betterAuthSecret,
 			googleClientSecret: google.secret,

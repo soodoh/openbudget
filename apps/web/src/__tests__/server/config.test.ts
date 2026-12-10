@@ -483,6 +483,58 @@ describe("loadConfig", () => {
 		});
 	});
 
+	describe("attachments", () => {
+		it("stores Attachments on the local driver with 10 MiB and 5-per-transaction limits by default", () => {
+			expect(load(baseEnv()).attachments).toEqual({
+				storageDriver: "local",
+				maxBytes: 10 * 1024 * 1024,
+				maxPerTransaction: 5,
+			});
+		});
+
+		it("reads the driver and both limits", () => {
+			expect(
+				load({
+					...baseEnv(),
+					OPENBUDGET_STORAGE_DRIVER: "local",
+					OPENBUDGET_ATTACHMENT_MAX_BYTES: "2048",
+					OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION: "12",
+				}).attachments,
+			).toEqual({
+				storageDriver: "local",
+				maxBytes: 2048,
+				maxPerTransaction: 12,
+			});
+		});
+
+		it("refuses the s3 driver until it is supported", () => {
+			expect(
+				issuesOf({ ...baseEnv(), OPENBUDGET_STORAGE_DRIVER: "s3" }),
+			).toEqual([
+				{
+					variable: "OPENBUDGET_STORAGE_DRIVER",
+					message: expect.stringContaining("not supported yet"),
+				},
+			]);
+		});
+
+		it.each([
+			["OPENBUDGET_STORAGE_DRIVER", "ftp"],
+			["OPENBUDGET_ATTACHMENT_MAX_BYTES", "0"],
+			["OPENBUDGET_ATTACHMENT_MAX_BYTES", "10MB"],
+			["OPENBUDGET_ATTACHMENT_MAX_BYTES", "-5"],
+			["OPENBUDGET_ATTACHMENT_MAX_BYTES", "1073741825"],
+			["OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION", "0"],
+			["OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION", "2.5"],
+		])("refuses %s=%s", (variable, value) => {
+			expect(
+				issuesOf({ ...baseEnv(), [variable]: value }).map(
+					(issue) => issue.variable,
+				),
+			).toEqual([variable]);
+		});
+	});
+
 	describe("data directory", () => {
 		it("refuses a relative OPENBUDGET_DATA_DIR", () => {
 			expect(

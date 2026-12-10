@@ -211,7 +211,12 @@ function entries(db: DbExecutor, budgetId: string, where?: SQL) {
 
 type Entry = ReturnType<ReturnType<typeof entries>["all"]>[number];
 
-function requireEntry(db: DbExecutor, budgetId: string, entryId: string) {
+/** The transaction, if it belongs to the Budget; otherwise 404. */
+export function requireEntry(
+	db: DbExecutor,
+	budgetId: string,
+	entryId: string,
+) {
 	const entry = entries(db, budgetId, eq(transaction.id, entryId)).get();
 	if (!entry) throw new ServiceError(404, "Transaction not found");
 	return entry;

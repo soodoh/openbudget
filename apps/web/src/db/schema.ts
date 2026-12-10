@@ -20,6 +20,7 @@ import {
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	ATTACHMENT_MIME_TYPES,
 	BANK_CONNECTION_STATUSES,
 	BANK_SYNC_PROVIDERS,
 	BUDGET_MODES,
@@ -894,6 +895,42 @@ export const transactionSplitTag = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.splitId, table.tagId] }),
 		index("transaction_split_tag_tagId_idx").on(table.tagId),
+	],
+);
+
+/**
+ * Attachment metadata only: the file itself lives in `AttachmentStorage`
+ * under `storageKey`, never in SQLite (ADR-0003).
+ */
+export const transactionAttachment = sqliteTable(
+	"transaction_attachment",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		transactionId: text("transaction_id")
+			.notNull()
+			.references(() => transaction.id, { onDelete: "cascade" }),
+		filename: text("filename").notNull(),
+		/** Detected from the file's bytes, never taken from the client. */
+		mimeType: text("mime_type", { enum: ATTACHMENT_MIME_TYPES }).notNull(),
+		sizeBytes: integer("size_bytes").notNull(),
+		storageKey: text("storage_key").notNull(),
+		sha256: text("sha256").notNull(),
+		uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("transaction_attachment_budget_id_idx").on(table.budgetId),
+		index("transaction_attachment_transaction_id_idx").on(table.transactionId),
+		uniqueIndex("transaction_attachment_storage_key_unique").on(
+			table.storageKey,
+		),
 	],
 );
 

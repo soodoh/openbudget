@@ -1,6 +1,7 @@
 import type {
 	AccountBalanceSnapshotSource,
 	AccountType,
+	AttachmentMimeType,
 	BulkPayeeAction,
 	Day,
 	EntryKind,
@@ -138,6 +139,19 @@ export interface TagUsageCounts {
 	/** Tag placements on scheduled transactions and their split lines. */
 	scheduledTransactions: number;
 	total: number;
+}
+
+/** An Attachment's metadata; the file is downloaded from its own route. */
+export interface AttachmentSummary {
+	id: string;
+	budgetId: string;
+	transactionId: string;
+	filename: string;
+	mimeType: AttachmentMimeType;
+	sizeBytes: number;
+	sha256: string;
+	uploadedByUserId: string | null;
+	createdAt: string;
 }
 
 export interface TagReference {

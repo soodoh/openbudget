@@ -143,15 +143,26 @@ Browsers block a web app on another origin from calling `/api/v1` unless the ser
 
 ## Data volume and backups
 
-The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.
+The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files, and the `attachments/` directory. That directory keeps every transaction **Attachment** (an image or PDF) as one file per Attachment, at `attachments/<budget ID>/<attachment ID>`. The database stores only each file's name, type, size and checksum, so back up the whole volume, never `sqlite.db` alone. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.
 
-To back up, stop the container and copy the volume:
+To back up, stop the container and copy the volume. The copy includes `sqlite.db` and `attachments/` together, so they stay consistent:
 
 ```sh
 docker compose stop openbudget
 docker run --rm -v openbudget_openbudget-data:/data -v "$PWD":/backup alpine tar czf /backup/openbudget-data.tgz -C /data .
 docker compose start openbudget
 ```
+
+### Attachment limits
+
+Uploads accept JPEG, PNG, WebP and HEIC images and PDFs only, checked from the file's contents. Two settings cap them; both take a whole number:
+
+- `OPENBUDGET_ATTACHMENT_MAX_BYTES`: the largest file, in bytes. Default `10485760` (10 MiB), at most `1073741824` (1 GiB). A larger upload gets `413`. OpenBudget reads each upload into memory and briefly holds about three copies while parsing it, so allow roughly three times this value of RAM for each upload running at once.
+- `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`: how many Attachments one transaction can hold. Default `5`. One more gets `409`.
+
+A reverse proxy has its own body limit (nginx defaults to 1 MB with `client_max_body_size`). Raise it to at least the maximum file size, or the proxy refuses uploads before they reach OpenBudget.
+
+`OPENBUDGET_STORAGE_DRIVER` picks where files go. Only `local` (the default: the `attachments/` directory above) works for now. Any other value refuses startup.
 
 ## Probes and logs
 
@@ -206,6 +217,9 @@ Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and re
 | `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                          |
 | `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit; max `10000`) |
 | `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed            |
+| `OPENBUDGET_STORAGE_DRIVER`                         | no          |                                                                       | `local`                            |
+| `OPENBUDGET_ATTACHMENT_MAX_BYTES`                   | no          |                                                                       | `10485760` (10 MiB)                |
+| `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`         | no          |                                                                       | `5`                                |
 
 A deprecated name that disagrees with its new name refuses startup. `HOST` and `PORT` keep their usual meaning.
 

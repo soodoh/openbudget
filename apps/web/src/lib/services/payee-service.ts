@@ -54,7 +54,7 @@ export class ServiceError extends Error {
 	 * `headers` are extra response headers (such as `Retry-After`).
 	 */
 	constructor(
-		readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 503,
+		readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 503,
 		message: string,
 		readonly details?: Record<string, unknown>,
 		readonly headers?: Record<string, string>,
@@ -130,12 +130,15 @@ export function requireCategories(
 }
 
 // Ledger handlers share error mapping and reject malformed JSON before calling services.
+// An action that returns a `Response` (such as a file download) is sent as is.
 export async function ledgerResponse(
 	action: () => unknown,
 	status = 200,
 ): Promise<Response> {
 	try {
-		return Response.json(await action(), { status });
+		const result = await action();
+		if (result instanceof Response) return result;
+		return Response.json(result, { status });
 	} catch (error) {
 		if (error instanceof Response) return error;
 		if (error instanceof ServiceError)
