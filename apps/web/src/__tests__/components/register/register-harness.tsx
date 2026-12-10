@@ -85,6 +85,15 @@ export interface RegisterApiOptions {
 		file: File,
 		current: AttachmentSummary[],
 	) => AttachmentSummary | { status: number; error: string };
+	/**
+	 * Makes fetching an Attachment's file fail. Return `{ status, body }` to
+	 * reject it: an object `body` is sent as JSON (the API's `{ error }` shape),
+	 * a string as raw text, and none as an empty body. Return nothing to serve
+	 * the file. By default every file is served.
+	 */
+	failAttachmentFile?: (
+		attachmentId: string,
+	) => { status: number; body?: unknown } | undefined;
 }
 
 export function makeAttachment(
@@ -143,6 +152,7 @@ export function stubRegisterApi(
 		enterNow,
 		attachments = {},
 		uploadAttachment,
+		failAttachmentFile,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
@@ -259,6 +269,14 @@ export function stubRegisterApi(
 			}
 			const attachmentFile = /\/attachments\/([^/]+)$/.exec(url);
 			if (attachmentFile && method === "GET") {
+				const failure = failAttachmentFile?.(attachmentFile[1]);
+				if (failure) {
+					if (failure.body === undefined)
+						return new Response(null, { status: failure.status });
+					return typeof failure.body === "string"
+						? new Response(failure.body, { status: failure.status })
+						: Response.json(failure.body, { status: failure.status });
+				}
 				return new Response(
 					new Blob(["%PDF-1.4"], { type: "application/pdf" }),
 				);

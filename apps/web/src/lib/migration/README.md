@@ -150,12 +150,22 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by                                     | Adds                                                                                                        |
-| --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                            | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14+                               | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | The release that includes this change          | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | The release that includes the schedule restore | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+Any `formatVersion` on `main` counts as released. Every merge to `main` with a
+changeset is released immediately, and every push publishes an `edge` image, so
+there is no merged-but-unreleased format to edit. Parallel PRs that each change
+the backup format bump in merge order: whichever merges second rebases onto the
+new version and adds the next one.
+
+| `formatVersion` | Written by           | Adds                                                                                                        |
+| --------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13  | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16 | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+     | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+
+Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
+release that includes this change" in the table, and a docs follow-up fills in
+the number once it ships.
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since

@@ -19,7 +19,9 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isPreviewableAttachmentType } from "@/lib/contracts/common";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
+import { readErrorMessage } from "@/lib/hooks/read-error-message";
 import {
 	attachmentFileUrl,
 	useAttachments,
@@ -99,9 +101,11 @@ export function AttachmentsPanel({
 		try {
 			const response = await fetch(attachmentFileUrl(budgetId, attachment.id));
 			if (!response.ok) {
-				throw new Error(
-					`${attachment.filename}: could not open the file (${response.status}).`,
+				const reason = await readErrorMessage(
+					response,
+					`could not open the file (${response.status}).`,
 				);
+				throw new Error(`${attachment.filename}: ${reason}`);
 			}
 			const blob = await response.blob();
 			const url = URL.createObjectURL(
@@ -205,8 +209,9 @@ export function AttachmentsPanel({
 			) : attachments && attachments.length > 0 ? (
 				<ul className="flex flex-col gap-2">
 					{attachments.map((attachment) => {
-						const isImage = attachment.mimeType.startsWith("image/");
-						const Icon = isImage ? ImageIcon : FileText;
+						const Icon = attachment.mimeType.startsWith("image/")
+							? ImageIcon
+							: FileText;
 						return (
 							<li
 								key={attachment.id}
@@ -223,7 +228,7 @@ export function AttachmentsPanel({
 										{formatFileSize(attachment.sizeBytes)}
 									</p>
 								</div>
-								{isImage ? (
+								{isPreviewableAttachmentType(attachment.mimeType) ? (
 									<Button
 										type="button"
 										variant="outline"
