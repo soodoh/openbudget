@@ -5,7 +5,12 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 } from "@/db/schema";
-import { type Day, lastDayOfMonth, type Month } from "../contracts/common";
+import {
+	addDays,
+	type Day,
+	lastDayOfMonth,
+	type Month,
+} from "../contracts/common";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
 import { loadResolvedOccurrenceDates } from "./scheduled-occurrence-overrides";
@@ -99,9 +104,20 @@ export function loadScheduledCategoryLines(
 			),
 		)
 		.all();
-	const resolvedDates = loadResolvedOccurrenceDates(db, [
-		...new Set(rows.map(({ schedule }) => schedule.id)),
-	]);
+	// Only occurrences on or after a schedule's `nextDate` are projected, so
+	// its posted history before the earliest one is never needed.
+	const earliestNextDate = rows.reduce<Day | null>(
+		(earliest, { schedule }) =>
+			earliest === null || schedule.nextDate < earliest
+				? schedule.nextDate
+				: earliest,
+		null,
+	);
+	const resolvedDates = loadResolvedOccurrenceDates(
+		db,
+		[...new Set(rows.map(({ schedule }) => schedule.id))],
+		earliestNextDate === null ? {} : { after: addDays(earliestNextDate, -1) },
+	);
 	const lines: ScheduledCategoryLine[] = [];
 	for (const { schedule, split, sourceOnBudget, destinationOnBudget } of rows) {
 		const line = split ?? schedule;

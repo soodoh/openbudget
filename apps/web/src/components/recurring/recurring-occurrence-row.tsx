@@ -99,7 +99,7 @@ export function OccurrenceRow({
 					{actions.onUndo && occurrence.override && (
 						<UndoOverrideButton
 							override={occurrence.override}
-							label={`${RECURRING_OVERRIDE_UNDO_LABELS[occurrence.override]} ${name} on ${when}`}
+							occurrenceLabel={`${name} on ${when}`}
 							disabled={actions.pending}
 							onClick={actions.onUndo}
 						/>
@@ -141,27 +141,28 @@ const UNDO_OVERRIDE_ICONS: Record<RecurringOccurrenceOverride, LucideIcon> = {
 /** Undo skip or Unlink, by the occurrence's override. */
 function UndoOverrideButton({
 	override,
-	label,
+	occurrenceLabel,
 	disabled,
 	onClick,
 }: {
 	override: RecurringOccurrenceOverride;
-	/** The accessible name, naming the occurrence. */
-	label: string;
+	/** Names the occurrence in the accessible name, e.g. "Rent on Mar 1". */
+	occurrenceLabel: string;
 	disabled: boolean;
 	onClick: () => void;
 }) {
 	const Icon = UNDO_OVERRIDE_ICONS[override];
+	const label = RECURRING_OVERRIDE_UNDO_LABELS[override];
 	return (
 		<Button
 			variant="ghost"
 			size="sm"
-			aria-label={label}
+			aria-label={`${label} ${occurrenceLabel}`}
 			disabled={disabled}
 			onClick={onClick}
 		>
 			<Icon aria-hidden="true" />
-			{RECURRING_OVERRIDE_UNDO_LABELS[override]}
+			{label}
 		</Button>
 	);
 }

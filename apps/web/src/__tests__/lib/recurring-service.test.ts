@@ -1665,6 +1665,72 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("undoing a Skip from before a monthly anchor-day edit keeps nextDate on the new cadence", () => {
+			// The 5th, then edited to the 15th after the 5 Jan Skip and 5 Feb post.
+			const monthly = schedule({
+				frequency: "monthly",
+				nextDate: "2026-01-05",
+			});
+			schedules.skipOccurrence("budget", monthly, "2026-01-05", "editor");
+			schedules.postOccurrence("budget", monthly, "2026-02-05", "editor");
+			schedules.update("budget", monthly, {
+				nextDate: "2026-03-15",
+				expectedNextDate: "2026-03-05",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					monthly,
+					"2026-01-05",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-15", completed: false });
+			expect(nextDateOf(monthly)).toBe("2026-03-15");
+		});
+
+		it("undoing a Skip from before a twice-a-month anchor-day edit keeps nextDate on the new cadence", () => {
+			// The 1st and 15th, then edited to the 10th and 25th.
+			const twice = schedule({
+				frequency: "twice_a_month",
+				nextDate: "2026-02-01",
+			});
+			schedules.skipOccurrence("budget", twice, "2026-02-01", "editor");
+			schedules.update("budget", twice, {
+				nextDate: "2026-03-10",
+				expectedNextDate: "2026-02-15",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					twice,
+					"2026-02-01",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-10", completed: false });
+			expect(nextDateOf(twice)).toBe("2026-03-10");
+		});
+
+		it("undoing a Skip on a month-based schedule moves nextDate back when the cadence is unchanged", () => {
+			const monthly = schedule({
+				frequency: "monthly",
+				nextDate: "2026-01-31",
+			});
+			schedules.skipOccurrence("budget", monthly, "2026-01-31", "editor");
+			schedules.skipOccurrence("budget", monthly, "2026-02-28", "editor");
+			expect(nextDateOf(monthly)).toBe("2026-03-31");
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					monthly,
+					"2026-01-31",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-01-31", completed: false });
+		});
+
 		it("rejects undo from a Viewer", () => {
 			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
 			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");

@@ -110,7 +110,12 @@ export function useUndoScheduledOccurrenceOverride(budgetId: string) {
 				},
 			);
 			if (!res.ok) {
-				throw new Error(await readErrorMessage(res, "Failed to undo"));
+				throw new Error(
+					await readErrorMessage(
+						res,
+						"Failed to undo scheduled occurrence override",
+					),
+				);
 			}
 			return res.json() as Promise<UndoOccurrenceOverrideResult>;
 		},

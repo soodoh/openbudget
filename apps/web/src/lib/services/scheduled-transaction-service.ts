@@ -52,6 +52,7 @@ import { generateId } from "../id";
 import {
 	advanceScheduledDate,
 	getTodayInTimezone,
+	isPastOccurrence,
 	isStaleOverride,
 	isUpcomingOccurrence,
 } from "../planning/occurrences";
@@ -426,10 +427,7 @@ export class ScheduledTransactionService {
 						"That occurrence is not skipped or linked. Refresh and try again.",
 					);
 				}
-				if (
-					occurrenceDate >= schedule.nextDate ||
-					!leadsToNextDate(schedule, occurrenceDate)
-				) {
+				if (!isPastOccurrence(schedule, occurrenceDate)) {
 					return { nextDate: schedule.nextDate, completed: false };
 				}
 				tx.update(scheduledTransaction)
@@ -872,25 +870,6 @@ function requireOccurrenceDate(
 			"The next occurrence has changed. Refresh and try again.",
 		);
 	}
-}
-
-/**
- * Whether stepping the schedule's current cadence forward from `date` lands
- * on its `nextDate`. A Skip or Link recorded before a cadence edit does not, so
- * undoing it must not move `nextDate` back onto the old cadence.
- */
-function leadsToNextDate(schedule: ScheduleRow, date: Day): boolean {
-	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
-	let day: Day | null = date;
-	while (day !== null && day < schedule.nextDate) {
-		day = advanceScheduledDate(
-			day,
-			schedule.frequency,
-			schedule.intervalDays,
-			anchorDay,
-		);
-	}
-	return day === schedule.nextDate;
 }
 
 /** A Skip, or a Link to an existing ledger transaction. */
