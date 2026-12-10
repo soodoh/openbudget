@@ -56,6 +56,18 @@ export const queryKeys = {
 	recurring,
 	recurringMonth: (budgetId: string, month: Month) =>
 		[...recurring(budgetId), month] as const,
+	/** Nested under `recurring` so ledger edits refresh the Link picker too. */
+	recurringLinkCandidates: (
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: string,
+	) =>
+		[
+			...recurring(budgetId),
+			"link-candidates",
+			scheduleId,
+			occurrenceDate,
+		] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
 	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>

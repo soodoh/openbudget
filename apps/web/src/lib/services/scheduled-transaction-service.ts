@@ -1,4 +1,15 @@
-import { and, asc, eq, exists, inArray, lte, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	eq,
+	exists,
+	gt,
+	inArray,
+	lte,
+	ne,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -18,8 +29,10 @@ import type {
 	BudgetRole,
 	Day,
 	ReviewStatus,
+	ScheduledOccurrenceStatus,
 	ScheduleStatus,
 } from "../contracts/common";
+import { monthFromDay } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
@@ -31,6 +44,7 @@ import type {
 import { generateId } from "../id";
 import {
 	advanceScheduledDate,
+	expandOccurrencesInMonth,
 	getTodayInTimezone,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
@@ -42,6 +56,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { requireLinkableTransaction } from "./recurring-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -61,6 +76,7 @@ type ScheduleValues = Required<
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
+export type LinkOccurrenceResult = OccurrenceResult;
 
 function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
@@ -342,8 +358,42 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
-				requireOccurrenceDate(schedule, occurrenceDate);
-				return advanceOccurrence(tx, schedule);
+				return overrideOccurrence(tx, schedule, occurrenceDate, {
+					status: "skipped",
+					linkedTransactionId: null,
+				});
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * Resolves an occurrence, past or future, to an existing ledger transaction
+	 * for the schedule's Payee, ahead of automatic matching on the Recurring
+	 * page. Linking the next occurrence advances `nextDate`, as posting does.
+	 */
+	linkOccurrence(
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: Day,
+		transactionId: string,
+		actorRole: BudgetRole,
+	): LinkOccurrenceResult {
+		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				requireLinkableTransaction(
+					tx,
+					budgetId,
+					{ ...schedule, occurrenceDate },
+					transactionId,
+				);
+				return overrideOccurrence(tx, schedule, occurrenceDate, {
+					status: "linked",
+					linkedTransactionId: transactionId,
+				});
 			},
 			{ behavior: "immediate" },
 		);
@@ -570,6 +620,79 @@ function requireOccurrenceDate(
 			"The next occurrence has changed. Refresh and try again.",
 		);
 	}
+}
+
+/**
+ * Records a Skip or Link for any occurrence of the schedule: one already
+ * recorded, or one due on or after `nextDate`. An occurrence whose posted
+ * ledger row is still on its date can't be overridden. Overriding the next
+ * occurrence advances `nextDate`.
+ */
+function overrideOccurrence(
+	db: Db,
+	schedule: ScheduleRow,
+	occurrenceDate: Day,
+	override: {
+		status: Exclude<ScheduledOccurrenceStatus, "posted">;
+		linkedTransactionId: string | null;
+	},
+): OccurrenceResult {
+	const recorded = db
+		.select({ status: scheduledTransactionOccurrence.status })
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
+				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+			),
+		)
+		.get();
+	if (
+		!recorded &&
+		!(
+			occurrenceDate >= schedule.nextDate &&
+			expandOccurrencesInMonth(schedule, monthFromDay(occurrenceDate)).includes(
+				occurrenceDate,
+			)
+		)
+	) {
+		throw new ServiceError(
+			409,
+			"That date is not an occurrence of this schedule. Refresh and try again.",
+		);
+	}
+	if (
+		recorded?.status === "posted" &&
+		db
+			.select({ id: transaction.id })
+			.from(transaction)
+			.where(
+				and(
+					eq(transaction.scheduledTransactionId, schedule.id),
+					eq(transaction.date, occurrenceDate),
+				),
+			)
+			.get()
+	) {
+		throw new ServiceError(409, "Scheduled occurrence has already been posted");
+	}
+	db.insert(scheduledTransactionOccurrence)
+		.values({
+			scheduledTransactionId: schedule.id,
+			occurrenceDate,
+			...override,
+		})
+		.onConflictDoUpdate({
+			target: [
+				scheduledTransactionOccurrence.scheduledTransactionId,
+				scheduledTransactionOccurrence.occurrenceDate,
+			],
+			set: override,
+		})
+		.run();
+	return occurrenceDate === schedule.nextDate
+		? advanceOccurrence(db, schedule)
+		: { nextDate: schedule.nextDate, completed: false };
 }
 
 function validateScheduleDates({
@@ -807,11 +930,38 @@ function advanceOccurrence(
 		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
 	>,
 ): OccurrenceResult {
-	const nextDate = advanceScheduledDate(
-		schedule.nextDate,
-		schedule.frequency,
-		schedule.intervalDays,
-		schedule.anchorDay ?? dayOfMonth(schedule.nextDate),
+	// Occurrences already skipped or linked on the Recurring page are resolved:
+	// the next one is the first after them.
+	const overridden = new Set(
+		db
+			.select({ date: scheduledTransactionOccurrence.occurrenceDate })
+			.from(scheduledTransactionOccurrence)
+			.where(
+				and(
+					eq(
+						scheduledTransactionOccurrence.scheduledTransactionId,
+						schedule.id,
+					),
+					gt(scheduledTransactionOccurrence.occurrenceDate, schedule.nextDate),
+					ne(scheduledTransactionOccurrence.status, "posted"),
+				),
+			)
+			.all()
+			.map(({ date }) => date),
+	);
+	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
+	let nextDate: Day | null = schedule.nextDate;
+	do {
+		nextDate = advanceScheduledDate(
+			nextDate,
+			schedule.frequency,
+			schedule.intervalDays,
+			anchorDay,
+		);
+	} while (
+		nextDate !== null &&
+		overridden.has(nextDate) &&
+		(schedule.endDate === null || nextDate <= schedule.endDate)
 	);
 	if (
 		nextDate === null ||
