@@ -448,25 +448,27 @@ describe("ScheduledTransactionService", () => {
 		expect(
 			service.list("budget")[0].splits.map(({ categoryId }) => categoryId),
 		).toEqual([replacement.id, replacement.id]);
-		expect(new ExportService(db).exportJson("budget")).toMatchObject({
-			scheduledTransactionSplits: expect.arrayContaining([
-				expect.objectContaining({
-					id: schedule.splits[0].id,
-					scheduledTransactionId: schedule.id,
-					categoryId: replacement.id,
-					payeeId: "landlord",
-				}),
-				expect.objectContaining({
-					id: schedule.splits[1].id,
-					scheduledTransactionId: schedule.id,
-					categoryId: replacement.id,
-					transferAccountId: "brokerage",
-				}),
-			]),
-			scheduledTransactionSplitTags: expect.arrayContaining(
-				schedule.splits.map(({ id }) => ({ splitId: id, tagId: tag.id })),
-			),
-		});
+		expect(new ExportService(db).exportBackup("budget", "owner")).toMatchObject(
+			{
+				scheduledTransactionSplits: expect.arrayContaining([
+					expect.objectContaining({
+						id: schedule.splits[0].id,
+						scheduledTransactionId: schedule.id,
+						categoryId: replacement.id,
+						payeeId: "landlord",
+					}),
+					expect.objectContaining({
+						id: schedule.splits[1].id,
+						scheduledTransactionId: schedule.id,
+						categoryId: replacement.id,
+						transferAccountId: "brokerage",
+					}),
+				]),
+				scheduledTransactionSplitTags: expect.arrayContaining(
+					schedule.splits.map(({ id }) => ({ splitId: id, tagId: tag.id })),
+				),
+			},
+		);
 		expect(tags.delete("budget", tag.id).removedUsageCount).toBe(3);
 		expect(
 			service.list("budget")[0].splits.flatMap(({ tags }) => tags),

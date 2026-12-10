@@ -11,6 +11,7 @@ import {
 	neutralizeFormulaInjection,
 } from "@/lib/services/export-service";
 import { parseCsv } from "@/lib/services/import-service";
+import { UserSettingsService } from "@/lib/services/user-settings-service";
 import { createTestDb } from "../test-utils";
 
 describe("ExportService", () => {
@@ -437,8 +438,8 @@ describe("ExportService", () => {
 		});
 	});
 
-	describe("exportJson", () => {
-		it("returns complete budget snapshot isolated to the requested budget", () => {
+	describe("exportBackup", () => {
+		it("returns a complete budget backup isolated to the requested budget", () => {
 			const now = new Date();
 			const txId = generateId();
 
@@ -529,14 +530,14 @@ describe("ExportService", () => {
 				.values({ scheduledTransactionId: scheduleId, tagId })
 				.run();
 
-			const snapshot = service.exportJson(budgetId);
+			const backup = service.exportBackup(budgetId, userId);
 
-			expect(snapshot.budget.id).toBe(budgetId);
-			expect(snapshot.accounts).toHaveLength(1);
-			expect(snapshot.accounts[0].id).toBe(accountId);
-			expect(snapshot.groups).toHaveLength(1);
-			expect(snapshot.categories).toHaveLength(1);
-			expect(snapshot.targets).toMatchObject([
+			expect(backup.budget.id).toBe(budgetId);
+			expect(backup.accounts).toHaveLength(1);
+			expect(backup.accounts[0].id).toBe(accountId);
+			expect(backup.groups).toHaveLength(1);
+			expect(backup.categories).toHaveLength(1);
+			expect(backup.targets).toMatchObject([
 				{
 					type: "monthly_funding",
 					cadence: "monthly",
@@ -544,22 +545,409 @@ describe("ExportService", () => {
 					dayOfMonth: 31,
 				},
 			]);
-			expect(snapshot.payees).toHaveLength(1);
-			expect(snapshot.tags).toHaveLength(1);
-			expect(snapshot.transactions).toHaveLength(1);
-			expect(snapshot.transactions[0].originalStatement).toBe(
-				"SQ *CAFE INC #12",
-			);
-			expect(snapshot.transactionTags).toEqual([
-				{ transactionId: txId, tagId },
-			]);
-			expect(snapshot.splits).toHaveLength(1);
-			expect(snapshot.transactionSplitTags).toEqual([{ splitId, tagId }]);
-			expect(snapshot.scheduledTransactions).toHaveLength(1);
-			expect(snapshot.scheduledTransactionTags).toEqual([
+			expect(backup.payees).toHaveLength(1);
+			expect(backup.tags).toHaveLength(1);
+			expect(backup.transactions).toHaveLength(1);
+			expect(backup.transactions[0].originalStatement).toBe("SQ *CAFE INC #12");
+			expect(backup.transactionTags).toEqual([{ transactionId: txId, tagId }]);
+			expect(backup.splits).toHaveLength(1);
+			expect(backup.transactionSplitTags).toEqual([{ splitId, tagId }]);
+			expect(backup.scheduledTransactions).toHaveLength(1);
+			expect(backup.scheduledTransactionTags).toEqual([
 				{ scheduledTransactionId: scheduleId, tagId },
 			]);
-			expect(snapshot.monthlyBudgets).toHaveLength(1);
+			expect(backup.monthlyBudgets).toHaveLength(1);
+		});
+
+		describe("versioned backup envelope", () => {
+			it("wraps the budget data in formatVersion 2 with exportedAt and appVersion", () => {
+				const before = Date.now();
+				const backup = service.exportBackup(budgetId, userId);
+				const after = Date.now();
+
+				expect(backup.formatVersion).toBe(2);
+				expect(backup.appVersion).toMatch(/^\d+\.\d+\.\d+/);
+				expect(new Date(backup.exportedAt).getTime()).toBeGreaterThanOrEqual(
+					before,
+				);
+				expect(new Date(backup.exportedAt).getTime()).toBeLessThanOrEqual(
+					after,
+				);
+				expect(
+					Object.keys(JSON.parse(JSON.stringify(backup))).slice(0, 3),
+				).toEqual(["formatVersion", "exportedAt", "appVersion"]);
+				expect(backup.budget).toMatchObject({
+					id: budgetId,
+					name: "Main Budget",
+					currency: "USD",
+				});
+			});
+		});
+
+		describe("hide amounts gate", () => {
+			it("refuses JSON export while Hide Amounts is on, like the CSV exports", () => {
+				new UserSettingsService(db).setHideAmounts(userId, true);
+
+				for (const run of [
+					() => service.exportBackup(budgetId, userId),
+					() => service.exportTransactionsCsv(budgetId, userId),
+				]) {
+					try {
+						run();
+						expect.unreachable("Should have thrown 403");
+					} catch (err) {
+						expect(err).toBeInstanceOf(ExportServiceError);
+						expect((err as ExportServiceError).status).toBe(403);
+					}
+				}
+			});
+
+			it("exports again once Hide Amounts is turned off", () => {
+				const settings = new UserSettingsService(db);
+				settings.setHideAmounts(userId, true);
+				settings.setHideAmounts(userId, false);
+
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+			});
+
+			it("is decided by the requesting user's preference, not other members'", () => {
+				const otherUser = generateId();
+				db.insert(schema.user)
+					.values({
+						id: otherUser,
+						name: "Other",
+						email: "other@example.com",
+						emailVerified: false,
+					})
+					.run();
+				new UserSettingsService(db).setHideAmounts(otherUser, true);
+
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
+					ExportServiceError,
+				);
+			});
+		});
+
+		describe("portability scrubbing", () => {
+			it("leaves out everything tied to users, bank links, tokens and memberships", () => {
+				const now = new Date();
+				const reviewerId = generateId();
+				const memberId = generateId();
+				const txId = generateId();
+				const connectionId = "conn-SECRET-ID";
+				const tombstoneExternalId = "synced-tombstone-external-id";
+				const syncTombstoneEntityId = "DELTA-SYNC-TOMBSTONE-ENTITY";
+				const keptExternalId = "kept-external-id";
+				const pendingId = "pending-SECRET-ID";
+				const secrets = {
+					reviewerEmail: "reviewer-SECRET@example.com",
+					memberEmail: "member-SECRET@example.com",
+					credentials: "ENCRYPTED-CREDENTIALS-SECRET",
+					connectionName: "Bank-Connection-SECRET-Name",
+					tokenHash: "TOKEN-HASH-SECRET",
+					tokenPrefix: "ob_pat_SECRETPREFIX",
+					pendingExternalTx: "PENDING-EXTERNAL-TX-SECRET",
+					externalAccount: "EXTERNAL-ACCOUNT-SECRET",
+					actorName: "Actor-SECRET-Name",
+				};
+
+				db.insert(schema.user)
+					.values([
+						{
+							id: reviewerId,
+							name: "Reviewer",
+							email: secrets.reviewerEmail,
+							emailVerified: false,
+						},
+						{
+							id: memberId,
+							name: "Member",
+							email: secrets.memberEmail,
+							emailVerified: false,
+						},
+					])
+					.run();
+				db.insert(schema.budgetMember)
+					.values([
+						{ id: generateId(), budgetId, userId, role: "owner" },
+						{ id: generateId(), budgetId, userId: memberId, role: "editor" },
+					])
+					.run();
+				db.insert(schema.userStarredAccount)
+					.values({ userId, accountId })
+					.run();
+				db.insert(schema.budgetMoveLog)
+					.values({
+						id: generateId(),
+						budgetId,
+						month: "2026-03",
+						batchId: generateId(),
+						kind: "assign",
+						targetCategoryId: categoryId,
+						amount: 1000,
+						actorUserId: memberId,
+						actorNameSnapshot: secrets.actorName,
+						createdAt: now,
+					})
+					.run();
+				db.insert(schema.personalAccessToken)
+					.values({
+						id: generateId(),
+						userId,
+						name: "My token",
+						tokenPrefix: secrets.tokenPrefix,
+						tokenHash: secrets.tokenHash,
+						capability: "read",
+						scopeMode: "all_budgets",
+					})
+					.run();
+				db.insert(schema.bankConnection)
+					.values({
+						id: connectionId,
+						budgetId,
+						provider: "simplefin",
+						displayName: secrets.connectionName,
+						encryptedCredentials: secrets.credentials,
+						externalAccounts: [
+							{
+								externalAccountId: secrets.externalAccount,
+								name: "Ext",
+								institution: "Bank",
+								currency: "USD",
+								balance: 0,
+								balanceDate: "2026-03-01",
+							},
+						],
+					})
+					.run();
+				db.insert(schema.bankAccountLink)
+					.values({
+						id: generateId(),
+						bankConnectionId: connectionId,
+						accountId,
+						externalAccountId: secrets.externalAccount,
+						syncStartDate: "2026-01-01",
+					})
+					.run();
+				db.insert(schema.pendingTransaction)
+					.values({
+						id: pendingId,
+						accountId,
+						bankConnectionId: connectionId,
+						externalTransactionId: secrets.pendingExternalTx,
+						date: "2026-03-16",
+						amount: -500,
+						firstSeenAt: now,
+						expiresAt: now,
+					})
+					.run();
+				db.insert(schema.syncedTransactionTombstone)
+					.values({
+						id: generateId(),
+						accountId,
+						provider: "simplefin",
+						externalTransactionId: tombstoneExternalId,
+					})
+					.run();
+				db.insert(schema.syncTombstone)
+					.values({
+						id: generateId(),
+						budgetId,
+						entityType: "category",
+						entityId: syncTombstoneEntityId,
+						deletedRevision: 7,
+					})
+					.run();
+				db.insert(schema.transaction)
+					.values({
+						id: txId,
+						accountId,
+						date: "2026-03-15",
+						amount: -10000,
+						reviewStatus: "needs_review",
+						reviewerId,
+						reviewNote: "check this",
+						bankConnectionId: connectionId,
+						externalTransactionId: keptExternalId,
+						matchedFromPendingId: pendingId,
+						matchState: "matched",
+						transferPairSnapshot: { categoryId },
+						transferPairUnlinked: true,
+						matchedPreviousSnapshot: {
+							previous: {
+								cleared: false,
+								originalStatement: null,
+								reviewStatus: "reviewed",
+							},
+							imported: {
+								externalTransactionId: keptExternalId,
+								date: "2026-03-15",
+								amount: -10000,
+								originalStatement: null,
+								payeeName: null,
+								memo: null,
+							},
+						} as never,
+						createdAt: now,
+						updatedAt: now,
+					})
+					.run();
+
+				const backup = service.exportBackup(budgetId, userId);
+				const text = JSON.stringify(backup);
+
+				// The budget data itself is still there.
+				expect(backup.transactions).toHaveLength(1);
+				expect(backup.transactions[0]).toMatchObject({
+					id: txId,
+					reviewStatus: "needs_review",
+					reviewNote: "check this",
+				});
+
+				// Bank Sync history is kept: the app still reads it after a restore.
+				expect(backup.transactions[0]).toMatchObject({
+					externalTransactionId: keptExternalId,
+					matchState: "matched",
+					matchedFromPendingId: pendingId,
+					transferPairSnapshot: { categoryId },
+					transferPairUnlinked: true,
+				});
+				expect(backup.transactions[0].matchedPreviousSnapshot).toMatchObject({
+					imported: { externalTransactionId: keptExternalId },
+				});
+				expect(backup.syncedTransactionTombstones).toEqual([
+					expect.objectContaining({
+						accountId,
+						provider: "simplefin",
+						externalTransactionId: tombstoneExternalId,
+					}),
+				]);
+
+				for (const value of [
+					userId,
+					reviewerId,
+					memberId,
+					connectionId,
+					...Object.values(secrets),
+					syncTombstoneEntityId,
+					"export@example.com",
+				]) {
+					expect(text).not.toContain(value);
+				}
+			});
+
+			it("never carries a user or Bank Connection reference on any row", () => {
+				const reviewerId = generateId();
+				const txId = generateId();
+				const splitId = generateId();
+				const scheduleId = generateId();
+				const scheduleSplitId = generateId();
+				const tagId = generateId();
+				db.insert(schema.user)
+					.values({
+						id: reviewerId,
+						name: "Reviewer",
+						email: "reviewer@example.com",
+						emailVerified: false,
+					})
+					.run();
+				db.insert(schema.tag)
+					.values({ id: tagId, budgetId, name: "Tax", sortOrder: 0 })
+					.run();
+				db.insert(schema.target)
+					.values({
+						id: generateId(),
+						categoryId,
+						cadence: "monthly",
+						rolloverBehavior: "set_aside",
+						amount: 600,
+					})
+					.run();
+				db.insert(schema.monthlyBudget)
+					.values({
+						id: generateId(),
+						categoryId,
+						month: "2026-03",
+						assigned: 600,
+					})
+					.run();
+				db.insert(schema.transaction)
+					.values({
+						id: txId,
+						accountId,
+						date: "2026-03-15",
+						amount: -1,
+						payeeId,
+						reviewerId,
+					})
+					.run();
+				db.insert(schema.transactionTag)
+					.values({ transactionId: txId, tagId })
+					.run();
+				db.insert(schema.transactionSplit)
+					.values({ id: splitId, transactionId: txId, categoryId, amount: -1 })
+					.run();
+				db.insert(schema.transactionSplitTag).values({ splitId, tagId }).run();
+				db.insert(schema.scheduledTransaction)
+					.values({
+						id: scheduleId,
+						accountId,
+						frequency: "monthly",
+						nextDate: "2026-04-01",
+						amount: -1,
+					})
+					.run();
+				db.insert(schema.scheduledTransactionTag)
+					.values({ scheduledTransactionId: scheduleId, tagId })
+					.run();
+				db.insert(schema.scheduledTransactionSplit)
+					.values({
+						id: scheduleSplitId,
+						scheduledTransactionId: scheduleId,
+						categoryId,
+						amount: -1,
+					})
+					.run();
+				db.insert(schema.scheduledTransactionSplitTag)
+					.values({ splitId: scheduleSplitId, tagId })
+					.run();
+				db.insert(schema.syncedTransactionTombstone)
+					.values({
+						id: generateId(),
+						accountId,
+						provider: "simplefin",
+						externalTransactionId: "tombstoned",
+					})
+					.run();
+
+				const backup = service.exportBackup(budgetId, userId);
+				const forbidden = new Set([
+					"createdBy",
+					"reviewerId",
+					"userId",
+					"actorUserId",
+					"bankConnectionId",
+				]);
+				const leaks: string[] = [];
+				const check = (where: string, row: object) => {
+					for (const key of Object.keys(row)) {
+						if (forbidden.has(key)) leaks.push(`${where}.${key}`);
+					}
+				};
+
+				// Every table holds a row, so the walk below checks each of them.
+				const tables = Object.entries(backup).filter(([, value]) =>
+					Array.isArray(value),
+				);
+				expect(tables).toHaveLength(16);
+				for (const [key, rows] of tables) {
+					expect(rows, key).not.toHaveLength(0);
+					for (const row of rows as object[]) check(key, row);
+				}
+				check("budget", backup.budget);
+				expect(leaks).toEqual([]);
+			});
 		});
 
 		it("exports large multi-chunk transaction and split tables without spread stack overflow", () => {
@@ -599,9 +987,9 @@ describe("ExportService", () => {
 				}
 			});
 
-			const snapshot = service.exportJson(budgetId);
-			expect(snapshot.transactions).toHaveLength(totalRows);
-			expect(snapshot.splits).toHaveLength(totalRows);
+			const backup = service.exportBackup(budgetId, userId);
+			expect(backup.transactions).toHaveLength(totalRows);
+			expect(backup.splits).toHaveLength(totalRows);
 		});
 
 		it("leaves out Delta Sync revisions, so a write that is undone leaves the export unchanged", () => {
@@ -632,16 +1020,19 @@ describe("ExportService", () => {
 					amount: -1,
 				})
 				.run();
-			const before = service.exportJson(budgetId);
+			const before = service.exportBackup(budgetId, userId);
 			const temporary = generateId();
 			db.insert(schema.payee)
 				.values({ id: temporary, budgetId, name: "Temporary" })
 				.run();
 			db.delete(schema.payee).where(eq(schema.payee.id, temporary)).run();
 
-			const after = service.exportJson(budgetId);
+			const after = service.exportBackup(budgetId, userId);
 
-			expect(after).toEqual(before);
+			expect({ ...after, exportedAt: "" }).toEqual({
+				...before,
+				exportedAt: "",
+			});
 			expect(after.budget).not.toHaveProperty("revision");
 			expect(after.budget).not.toHaveProperty("minRetainedRevision");
 			for (const rows of [
@@ -663,7 +1054,7 @@ describe("ExportService", () => {
 
 		it("throws 404 when budget does not exist", () => {
 			try {
-				service.exportJson("non-existent-id");
+				service.exportBackup("non-existent-id", userId);
 				expect.unreachable("Should have thrown 404");
 			} catch (err) {
 				expect(err).toBeInstanceOf(ExportServiceError);
