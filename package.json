@@ -21,7 +21,7 @@
 		"test:workflow": "bash scripts/tests/ci-gate.test.sh && bash scripts/tests/release-tags.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh && bash scripts/tests/merge-into-integration.test.sh && bash scripts/tests/check-skills-lock.test.sh && bun run check:skills",
 		"typecheck": "turbo typecheck",
 		"check:skills": "bash scripts/check-skills-lock.sh",
-		"check:agent": "bun run check:skills && bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run && bun run test:smoke",
+		"check:agent": "bun install --frozen-lockfile && bun run check:skills && bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run && bun run test:smoke",
 		"prepare": "test ! -e .git || lefthook install",
 		"changeset": "changeset",
 		"version": "changeset version"
