@@ -1054,7 +1054,12 @@ describe("RecurringService", () => {
 				amount: -299,
 				isHidden: true,
 			});
-			for (const transactionId of [taken, posted, otherPayee, hidden]) {
+			for (const [transactionId, problem] of [
+				[taken, "another occurrence's Link"],
+				[posted, "posted from a Scheduled Transaction"],
+				[otherPayee, "Payee"],
+				[hidden, "Payee"],
+			]) {
 				expect(() =>
 					schedules.linkOccurrence(
 						"budget",
@@ -1063,7 +1068,12 @@ describe("RecurringService", () => {
 						transactionId,
 						"editor",
 					),
-				).toThrow(expect.objectContaining({ status: 409 }));
+				).toThrow(
+					expect.objectContaining({
+						status: 409,
+						message: expect.stringContaining(problem),
+					}),
+				);
 			}
 			expect(() =>
 				schedules.linkOccurrence(

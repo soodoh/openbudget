@@ -47,7 +47,10 @@ import {
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "../contracts/planning";
-import type { RecurringLinkCandidateDto } from "../contracts/recurring";
+import {
+	occurrenceLinkProblem,
+	type RecurringLinkCandidateDto,
+} from "../contracts/recurring";
 import { generateId } from "../id";
 import {
 	advanceScheduledDate,
@@ -640,8 +643,8 @@ function requireLinkableTransaction(
 	) {
 		return;
 	}
-	const exists = db
-		.select({ id: transaction.id })
+	const found = db
+		.select({ scheduledTransactionId: transaction.scheduledTransactionId })
 		.from(transaction)
 		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
 		.where(
@@ -651,10 +654,15 @@ function requireLinkableTransaction(
 			),
 		)
 		.get();
-	if (!exists) throw new ServiceError(404, "Transaction not found");
+	if (!found) throw new ServiceError(404, "Transaction not found");
 	throw new ServiceError(
 		409,
-		"Link a transaction for this Payee that is not posted from a schedule or linked to another occurrence",
+		occurrenceLinkProblem({
+			postedFromSchedule: found.scheduledTransactionId !== null,
+			heldByAnotherLink: otherLinks(db, target, [transactionId]).some(
+				(link) => !link.stale,
+			),
+		}) ?? "Link a visible, ordinary transaction for this Payee",
 	);
 }
 

@@ -27,6 +27,26 @@ export type LinkScheduledOccurrenceInput = z.infer<
 	typeof linkScheduledOccurrenceInput
 >;
 
+/**
+ * Why a transaction can never be the target of an Occurrence Link, or null.
+ * The Link action and Migration Import both apply it, so a restored backup
+ * holds only Links the app could have made. It covers the two rules about the
+ * transaction's relation to schedules; the Link action's other rules (Payee,
+ * visibility, entry kind) are its own.
+ */
+export function occurrenceLinkProblem(transaction: {
+	/** It was posted from a Scheduled Transaction. */
+	postedFromSchedule: boolean;
+	/** Another occurrence's Link already holds it. */
+	heldByAnotherLink: boolean;
+}): string | null {
+	if (transaction.postedFromSchedule)
+		return "An Occurrence Link needs a transaction that was not posted from a Scheduled Transaction";
+	if (transaction.heldByAnotherLink)
+		return "An Occurrence Link needs a transaction that is not held by another occurrence's Link";
+	return null;
+}
+
 /** A ledger transaction the user may Link to an occurrence. */
 export interface RecurringLinkCandidateDto {
 	transactionId: string;
