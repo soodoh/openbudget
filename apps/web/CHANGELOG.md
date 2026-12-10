@@ -1,5 +1,11 @@
 # web
 
+## 0.19.2
+
+### Patch Changes
+
+- ad48e29: Posting a Recurring occurrence that already has a live Link now fails with a 409 instead of silently replacing the Link, so one transaction can no longer pay two occurrences. Skipped occurrences stay visible on Paused and Ended schedules.
+
 ## 0.19.1
 
 ### Patch Changes
