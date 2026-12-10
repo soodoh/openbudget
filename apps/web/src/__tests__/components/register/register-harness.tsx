@@ -13,7 +13,11 @@ import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
 import type { PendingTransactionDto } from "@/lib/contracts/bank-sync";
 import type { BudgetRole } from "@/lib/contracts/common";
-import type { TagSummary, TransactionDto } from "@/lib/contracts/ledger";
+import type {
+	AttachmentSummary,
+	TagSummary,
+	TransactionDto,
+} from "@/lib/contracts/ledger";
 import type {
 	PreviewTransactionRuleInput,
 	TransactionRulePreview,
@@ -71,6 +75,32 @@ export interface RegisterApiOptions {
 	pending?: PendingTransactionDto[];
 	/** The ledger row Enter Now creates; the pending row then leaves the list. */
 	enterNow?: (pending: PendingTransactionDto) => TransactionDto;
+	/** Attachments each transaction starts with, by transaction id. */
+	attachments?: Record<string, AttachmentSummary[]>;
+	/**
+	 * Answers an upload. Return the saved Attachment, or a `{ status, error }`
+	 * the API would reject it with. By default the file is saved as sent.
+	 */
+	uploadAttachment?: (
+		file: File,
+		current: AttachmentSummary[],
+	) => AttachmentSummary | { status: number; error: string };
+}
+
+export function makeAttachment(
+	overrides: Partial<AttachmentSummary> & Pick<AttachmentSummary, "id">,
+): AttachmentSummary {
+	return {
+		budgetId: registerBudgetId,
+		transactionId: "tx-1",
+		filename: "receipt.png",
+		mimeType: "image/png",
+		sizeBytes: 2048,
+		sha256: "0".repeat(64),
+		uploadedByUserId: null,
+		createdAt: "2026-04-23T10:00:00.000Z",
+		...overrides,
+	};
 }
 
 function applyPatch(
@@ -111,11 +141,16 @@ export function stubRegisterApi(
 		unlink,
 		pending = [],
 		enterNow,
+		attachments = {},
+		uploadAttachment,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
 	let pendingRows = pending;
+	const attachmentsByTransaction = new Map(Object.entries(attachments));
 	const mutations = vi.fn();
+	const attachmentUploads: File[] = [];
+	const attachmentDeletes: string[] = [];
 	const previews: PreviewTransactionRuleInput[] = [];
 	const api = registerApi;
 	vi.stubGlobal(
@@ -174,6 +209,55 @@ export function stubRegisterApi(
 				if (url === `${api}/bank-sync/pending`)
 					return Response.json(pendingRows);
 			}
+			const attachmentList = /\/transactions\/([^/]+)\/attachments$/.exec(url);
+			if (attachmentList) {
+				const transactionId = attachmentList[1];
+				const current = attachmentsByTransaction.get(transactionId) ?? [];
+				if (method === "GET") return Response.json(current);
+				if (method === "POST") {
+					const form = init?.body;
+					if (!(form instanceof FormData))
+						throw new Error("Attachment uploads must send FormData");
+					const file = form.get("file") as File;
+					attachmentUploads.push(file);
+					const result = uploadAttachment
+						? uploadAttachment(file, current)
+						: makeAttachment({
+								id: `att-${file.name}`,
+								transactionId,
+								filename: file.name,
+								mimeType: file.type as AttachmentSummary["mimeType"],
+								sizeBytes: file.size,
+							});
+					if ("error" in result)
+						return Response.json(
+							{ error: result.error },
+							{ status: result.status },
+						);
+					attachmentsByTransaction.set(transactionId, [...current, result]);
+					return Response.json(result, { status: 201 });
+				}
+			}
+			const attachmentFile = /\/attachments\/([^/]+)$/.exec(url);
+			if (attachmentFile && method === "GET") {
+				return new Response(
+					new Blob(["%PDF-1.4"], { type: "application/pdf" }),
+				);
+			}
+			if (attachmentFile && method === "DELETE") {
+				const [transactionId, current] =
+					[...attachmentsByTransaction].find(([, list]) =>
+						list.some(({ id }) => id === attachmentFile[1]),
+					) ?? [];
+				if (transactionId && current) {
+					attachmentsByTransaction.set(
+						transactionId,
+						current.filter(({ id }) => id !== attachmentFile[1]),
+					);
+				}
+				attachmentDeletes.push(attachmentFile[1]);
+				return Response.json({ ok: true });
+			}
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			if (method === "POST" && url === `${api}/rules/preview`) {
 				previews.push(body);
@@ -230,7 +314,7 @@ export function stubRegisterApi(
 			throw new Error(`Unexpected request ${method} ${url}`);
 		}),
 	);
-	return { mutations, previews };
+	return { mutations, previews, attachmentUploads, attachmentDeletes };
 }
 
 export interface RenderRegisterOptions {

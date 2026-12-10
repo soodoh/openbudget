@@ -46,6 +46,9 @@ export const queryKeys = {
 	payeeCatalog: (budgetId: string) =>
 		["payees", budgetId, { include: "references" }] as const,
 	tags: (budgetId: string) => ["tags", budgetId] as const,
+	/** One transaction's Attachments; Attachment writes refresh only this. */
+	transactionAttachments: (budgetId: string, transactionId: string) =>
+		["transaction-attachments", budgetId, transactionId] as const,
 	transactions,
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
