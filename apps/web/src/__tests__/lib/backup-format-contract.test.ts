@@ -2,7 +2,20 @@ import { getTableColumns } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { TARGET_TYPES } from "@/lib/contracts/common";
+import {
+	ACCOUNT_TYPES,
+	BUDGET_MODES,
+	BUDGETING_SCOPES,
+	CATEGORY_GROUP_KINDS,
+	ENTRY_KINDS,
+	FLEX_BUCKETS,
+	FORECAST_LAYOUTS,
+	PAYEE_AUTO_CATEGORY_MODES,
+	REVIEW_STATUSES,
+	TAG_COLORS,
+	TARGET_TYPES,
+	TRANSACTION_MATCH_STATES,
+} from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
@@ -16,7 +29,8 @@ import {
 	backupContractProblems,
 } from "./backup-format-contract";
 
-type EnvelopeKey = "formatVersion" | "exportedAt" | "appVersion";
+const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
+type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
 
 /**
  * The table each section is read from. Typed against `BudgetBackup`, so a new
@@ -209,9 +223,33 @@ describe("backup format contract", () => {
 	it("covers every section the exporter writes", () => {
 		const backup = exportFullBackup();
 		const sections = Object.keys(backup).filter(
-			(key) => !["formatVersion", "exportedAt", "appVersion"].includes(key),
+			(key) => !(ENVELOPE_KEYS as readonly string[]).includes(key),
 		);
 		expect(sections.sort()).toEqual(Object.keys(SECTION_TABLES).sort());
+	});
+
+	it("records every enum the OpenBudget JSON adapter validates", () => {
+		const frozen = BACKUP_FORMAT_CONTRACTS[BACKUP_FORMAT_VERSION];
+		const recorded = Object.values(frozen).flatMap((section) =>
+			Object.values(section.enums).map((values) => [...values].sort().join()),
+		);
+		const validated = {
+			ACCOUNT_TYPES,
+			BUDGET_MODES,
+			BUDGETING_SCOPES,
+			CATEGORY_GROUP_KINDS,
+			ENTRY_KINDS,
+			FLEX_BUCKETS,
+			FORECAST_LAYOUTS,
+			PAYEE_AUTO_CATEGORY_MODES,
+			REVIEW_STATUSES,
+			TAG_COLORS,
+			TRANSACTION_MATCH_STATES,
+		};
+		for (const [name, values] of Object.entries(validated))
+			expect(recorded, `${name} is missing from the frozen contract`).toContain(
+				[...values].sort().join(),
+			);
 	});
 
 	it("matches what the exporter writes for the current BACKUP_FORMAT_VERSION", () => {
@@ -254,6 +292,7 @@ describe("backup format contract", () => {
 			);
 			expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
 			expect(problem).toContain("OpenBudget JSON adapter");
+			expect(problem).toContain("update the frozen contract");
 			expect(problem).toContain("BACKUP_FORMAT_CONTRACTS");
 		});
 
@@ -278,6 +317,7 @@ describe("backup format contract", () => {
 			expect(problem).toContain('"loan" was added to accounts.type');
 			expect(problem).toContain("bump BACKUP_FORMAT_VERSION");
 			expect(problem).toContain("OpenBudget JSON adapter");
+			expect(problem).toContain("update the frozen contract");
 			expect(problem).toContain("BACKUP_FORMAT_CONTRACTS");
 		});
 

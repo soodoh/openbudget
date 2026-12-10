@@ -29,9 +29,13 @@ export function backupContractProblems(
 			`There is no frozen contract for backup formatVersion ${formatVersion}. Add an entry to BACKUP_FORMAT_CONTRACTS (keep the earlier versions' entries), and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
 		];
 	}
-	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and add the new version's entry to BACKUP_FORMAT_CONTRACTS. Don't edit an existing version's entry.`;
+	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract by adding the new version's entry to BACKUP_FORMAT_CONTRACTS. Don't edit an existing version's entry.`;
 	const problems: string[] = [];
 	const note = (what: string) => problems.push(`${what} ${next}`);
+	const missingFrom = (
+		values: readonly string[],
+		other: readonly string[],
+	): string[] => values.filter((value) => !other.includes(value));
 
 	const sections = new Set([...Object.keys(frozen), ...Object.keys(actual)]);
 	for (const section of [...sections].sort()) {
@@ -43,11 +47,11 @@ export function backupContractProblems(
 			);
 			continue;
 		}
-		for (const field of now.fields.filter((f) => !was.fields.includes(f)))
+		for (const field of missingFrom(now.fields, was.fields))
 			note(
 				`Section "${section}" gained the field "${field}", but formatVersion ${formatVersion} didn't change. An older build would silently drop it on restore.`,
 			);
-		for (const field of was.fields.filter((f) => !now.fields.includes(f)))
+		for (const field of missingFrom(was.fields, now.fields))
 			note(
 				`Section "${section}" lost the field "${field}", but formatVersion ${formatVersion} didn't change.`,
 			);
@@ -58,11 +62,11 @@ export function backupContractProblems(
 		for (const field of [...enumFields].sort()) {
 			const before = was.enums[field] ?? [];
 			const after = now.enums[field] ?? [];
-			for (const value of after.filter((v) => !before.includes(v)))
+			for (const value of missingFrom(after, before))
 				note(
 					`The value "${value}" was added to ${section}.${field}, but formatVersion ${formatVersion} didn't change. An older build would report the backup as damaged.`,
 				);
-			for (const value of before.filter((v) => !after.includes(v)))
+			for (const value of missingFrom(before, after))
 				note(
 					`The value "${value}" was removed from ${section}.${field}, but formatVersion ${formatVersion} didn't change.`,
 				);

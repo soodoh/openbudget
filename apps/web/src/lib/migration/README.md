@@ -56,8 +56,10 @@ restore yet (Targets, Scheduled Transactions) produce a warning instead.
 `appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
 it doesn't know reports a damaged backup, so **any change to a section's fields
 or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
-A bump must keep every earlier `formatVersion` file restorable: teach the
-adapter the new field or value, and keep a branch for each older version.
+A bump must keep earlier `formatVersion` files restorable: teach the adapter the
+new field or value, and keep a branch for each older version. (Today the adapter
+reads only the current version and refuses older ones, so the first bump adds
+that second branch.)
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum
