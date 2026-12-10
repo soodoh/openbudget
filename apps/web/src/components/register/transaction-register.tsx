@@ -55,6 +55,7 @@ import {
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	ConfirmedSplitRemoval,
@@ -1019,7 +1020,7 @@ function TransactionRegisterInner({
 													</span>
 												) : (
 													<span className="text-muted-foreground">
-														Ready to Assign
+														{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
 													</span>
 												)}
 											</td>
@@ -1215,7 +1216,8 @@ function TransactionRegisterInner({
 														↳ {index + 1}.{" "}
 														{split.transferAccountId
 															? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
-															: (split.categoryName ?? "Ready to Assign")}
+															: (split.categoryName ??
+																UNCATEGORIZED_TRANSACTION_LABELS[budgetMode])}
 													</td>
 													<td className="px-3 py-1.5">{split.memo ?? ""}</td>
 													<td className="px-3 py-1.5">
