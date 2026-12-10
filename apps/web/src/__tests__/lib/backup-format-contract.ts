@@ -1,4 +1,13 @@
+import { createHash } from "node:crypto";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+
+/**
+ * The steps that add backup formatVersion `version`, in the words every message
+ * about the contract uses.
+ */
+function addVersionSteps(version: number): string {
+	return `define FORMAT_${version} by spreading FORMAT_${version - 1} and listing only what changed, add \`${version}: FORMAT_${version}\` to BACKUP_FORMAT_CONTRACTS, and record its fingerprint in BACKUP_CONTRACT_FINGERPRINTS`;
+}
 
 /**
  * What one section of a Budget Backup holds: every field a row carries and,
@@ -40,10 +49,10 @@ export function backupContractProblems(
 ): string[] {
 	if (!frozen) {
 		return [
-			`There is no frozen contract for backup formatVersion ${formatVersion}. Add an entry to BACKUP_FORMAT_CONTRACTS (keep the earlier versions' entries), and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
+			`There is no frozen contract for backup formatVersion ${formatVersion}. Add one: ${addVersionSteps(formatVersion)}. Leave the earlier versions' entries alone, and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
 		];
 	}
-	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract by adding the new version's entry to BACKUP_FORMAT_CONTRACTS. Don't edit an existing version's entry.`;
+	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
 	const problems: string[] = [];
 	const note = (what: string) => problems.push(`${what} ${next}`);
 	const missingFrom = (
@@ -108,349 +117,420 @@ const ROLLOVER_PERIODS = {
 } as const;
 
 /**
- * The backup contract each `formatVersion` promised, frozen. A future bump adds
- * a new key; it never edits an existing one, because older files keep that
- * shape. `backup-format-contract.test.ts` checks the current version's entry
- * against the real exporter.
+ * The contract of backup `formatVersion` 2. Frozen: never edit this constant. A
+ * later version defines its own `FORMAT_<n>` that spreads this one.
+ */
+const FORMAT_2 = {
+	budget: {
+		fields: [
+			"createdAt",
+			"currency",
+			"flexLayoutInitialized",
+			"forecastLayout",
+			"id",
+			"mode",
+			"name",
+			"referenceMonthlyIncome",
+			"rolloverConfigured",
+			"rolloverDisabledFromMonth",
+			"rolloverEarlierPeriods",
+			"rolloverEnabled",
+			"rolloverStartBalance",
+			"rolloverStartMonth",
+			"timezone",
+			"updatedAt",
+		],
+		enums: {
+			forecastLayout: ["category", "flex"],
+			mode: ["forecast", "zero_based"],
+		},
+		nested: ROLLOVER_PERIODS,
+	},
+	accounts: {
+		fields: [
+			"budgetId",
+			"closed",
+			"createdAt",
+			"id",
+			"name",
+			"notes",
+			"onBudget",
+			"sortOrder",
+			"type",
+			"updatedAt",
+		],
+		enums: {
+			type: [
+				"cash",
+				"checking",
+				"credit_card",
+				"other_asset",
+				"other_liability",
+				"real_estate",
+				"savings",
+				"valuable",
+				"vehicle",
+			],
+		},
+	},
+	groups: {
+		fields: [
+			"budgetId",
+			"budgetingScope",
+			"createdAt",
+			"flexBucket",
+			"id",
+			"isHidden",
+			"kind",
+			"name",
+			"rolloverConfigured",
+			"rolloverDisabledFromMonth",
+			"rolloverEarlierPeriods",
+			"rolloverEnabled",
+			"rolloverStartBalance",
+			"rolloverStartMonth",
+			"sortOrder",
+			"updatedAt",
+		],
+		enums: {
+			budgetingScope: ["by_category", "by_group"],
+			flexBucket: ["fixed", "flex", "non_monthly"],
+			kind: ["cc_payment", "expense", "income"],
+		},
+		nested: ROLLOVER_PERIODS,
+	},
+	categories: {
+		fields: [
+			"createdAt",
+			"flexBucket",
+			"groupId",
+			"id",
+			"isHidden",
+			"linkedAccountId",
+			"name",
+			"notes",
+			"rolloverConfigured",
+			"rolloverDisabledFromMonth",
+			"rolloverEarlierPeriods",
+			"rolloverEnabled",
+			"rolloverStartBalance",
+			"rolloverStartMonth",
+			"sortOrder",
+			"updatedAt",
+		],
+		enums: { flexBucket: ["fixed", "flex", "non_monthly"] },
+		nested: ROLLOVER_PERIODS,
+	},
+	targets: {
+		fields: [
+			"amount",
+			"cadence",
+			"categoryId",
+			"createdAt",
+			"dayOfMonth",
+			"dayOfWeek",
+			"id",
+			"intervalCount",
+			"intervalUnit",
+			"legacyType",
+			"monthlyContribution",
+			"nextResetDate",
+			"rolloverBehavior",
+			"startMonth",
+			"targetDate",
+			"type",
+			"updatedAt",
+		],
+		enums: {
+			cadence: ["custom", "monthly", "weekly", "yearly"],
+			intervalUnit: ["months", "years"],
+			legacyType: ["balance_by_date", "debt_payoff"],
+			rolloverBehavior: [
+				"cc_payoff_by_date",
+				"have_balance",
+				"refill_up_to",
+				"set_aside",
+			],
+			type: [
+				"balance",
+				"balance_by_date",
+				"debt_payoff",
+				"monthly_funding",
+				"refill_up_to",
+			],
+		},
+	},
+	payees: {
+		fields: [
+			"autoCategoryId",
+			"autoCategoryMode",
+			"budgetId",
+			"createdAt",
+			"id",
+			"isHidden",
+			"name",
+			"updatedAt",
+		],
+		enums: { autoCategoryMode: ["always", "auto_learn", "off"] },
+	},
+	tags: {
+		fields: [
+			"budgetId",
+			"color",
+			"createdAt",
+			"id",
+			"isArchived",
+			"name",
+			"sortOrder",
+			"updatedAt",
+		],
+		enums: {
+			color: [
+				"blue",
+				"green",
+				"orange",
+				"pink",
+				"purple",
+				"red",
+				"slate",
+				"teal",
+				"yellow",
+			],
+		},
+	},
+	transactions: {
+		fields: [
+			"accountId",
+			"amount",
+			"categoryId",
+			"cleared",
+			"createdAt",
+			"date",
+			"entryKind",
+			"externalTransactionId",
+			"id",
+			"importId",
+			"isHidden",
+			"matchState",
+			"matchedFromPendingId",
+			"matchedPreviousSnapshot",
+			"memo",
+			"originalStatement",
+			"payeeId",
+			"reconciled",
+			"reviewNote",
+			"reviewStatus",
+			"scheduledTransactionId",
+			"transferPairSnapshot",
+			"transferPairUnlinked",
+			"transferTransactionId",
+			"updatedAt",
+		],
+		enums: {
+			entryKind: ["adjustment", "normal", "opening"],
+			matchState: ["matched", "none", "transfer_auto_paired"],
+			reviewStatus: ["needs_review", "reviewed"],
+		},
+		nested: {
+			fields: [
+				"matchedPreviousSnapshot.imported.amount",
+				"matchedPreviousSnapshot.imported.date",
+				"matchedPreviousSnapshot.imported.externalTransactionId",
+				"matchedPreviousSnapshot.imported.memo",
+				"matchedPreviousSnapshot.imported.originalStatement",
+				"matchedPreviousSnapshot.imported.payeeName",
+				"matchedPreviousSnapshot.previous.cleared",
+				"matchedPreviousSnapshot.previous.originalStatement",
+				"matchedPreviousSnapshot.previous.reviewStatus",
+				"transferPairSnapshot.categoryId",
+			],
+			enums: {
+				"matchedPreviousSnapshot.previous.reviewStatus": [
+					"needs_review",
+					"reviewed",
+				],
+			},
+		},
+	},
+	transactionTags: {
+		fields: ["tagId", "transactionId"],
+		enums: {},
+	},
+	splits: {
+		fields: [
+			"amount",
+			"categoryId",
+			"createdAt",
+			"id",
+			"memo",
+			"payeeId",
+			"transactionId",
+			"transferTransactionId",
+			"updatedAt",
+		],
+		enums: {},
+	},
+	transactionSplitTags: {
+		fields: ["splitId", "tagId"],
+		enums: {},
+	},
+	scheduledTransactions: {
+		fields: [
+			"accountId",
+			"amount",
+			"anchorDay",
+			"autoPost",
+			"categoryId",
+			"createdAt",
+			"endDate",
+			"frequency",
+			"id",
+			"intervalDays",
+			"memo",
+			"nextDate",
+			"payeeId",
+			"status",
+			"transferAccountId",
+			"updatedAt",
+		],
+		enums: {
+			frequency: [
+				"biweekly",
+				"custom_days",
+				"daily",
+				"every_3_months",
+				"every_4_months",
+				"every_4_weeks",
+				"every_other_month",
+				"every_other_year",
+				"monthly",
+				"once",
+				"twice_a_month",
+				"twice_a_year",
+				"weekly",
+				"yearly",
+			],
+			status: ["active", "ended", "paused"],
+		},
+	},
+	scheduledTransactionTags: {
+		fields: ["scheduledTransactionId", "tagId"],
+		enums: {},
+	},
+	scheduledTransactionSplits: {
+		fields: [
+			"amount",
+			"categoryId",
+			"createdAt",
+			"id",
+			"memo",
+			"payeeId",
+			"scheduledTransactionId",
+			"transferAccountId",
+			"updatedAt",
+		],
+		enums: {},
+	},
+	scheduledTransactionSplitTags: {
+		fields: ["splitId", "tagId"],
+		enums: {},
+	},
+	monthlyBudgets: {
+		fields: ["assigned", "categoryId", "createdAt", "id", "month", "updatedAt"],
+		enums: {},
+	},
+	syncedTransactionTombstones: {
+		fields: [
+			"accountId",
+			"createdAt",
+			"externalTransactionId",
+			"id",
+			"provider",
+		],
+		enums: { provider: ["plaid", "simplefin", "teller"] },
+	},
+} satisfies BackupFormatContract;
+
+/**
+ * The backup contract each `formatVersion` promised, frozen. A new version adds
+ * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
+ * and one line here; it never edits an existing constant, because older files
+ * keep that shape. `BACKUP_CONTRACT_FINGERPRINTS` fails the test run if an
+ * existing entry changes. `backup-format-contract.test.ts` checks the current
+ * version's entry against the real exporter.
  */
 export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	Record<number, BackupFormatContract>
 > = {
-	2: {
-		budget: {
-			fields: [
-				"createdAt",
-				"currency",
-				"flexLayoutInitialized",
-				"forecastLayout",
-				"id",
-				"mode",
-				"name",
-				"referenceMonthlyIncome",
-				"rolloverConfigured",
-				"rolloverDisabledFromMonth",
-				"rolloverEarlierPeriods",
-				"rolloverEnabled",
-				"rolloverStartBalance",
-				"rolloverStartMonth",
-				"timezone",
-				"updatedAt",
-			],
-			enums: {
-				forecastLayout: ["category", "flex"],
-				mode: ["forecast", "zero_based"],
-			},
-			nested: ROLLOVER_PERIODS,
-		},
-		accounts: {
-			fields: [
-				"budgetId",
-				"closed",
-				"createdAt",
-				"id",
-				"name",
-				"notes",
-				"onBudget",
-				"sortOrder",
-				"type",
-				"updatedAt",
-			],
-			enums: {
-				type: [
-					"cash",
-					"checking",
-					"credit_card",
-					"other_asset",
-					"other_liability",
-					"real_estate",
-					"savings",
-					"valuable",
-					"vehicle",
-				],
-			},
-		},
-		groups: {
-			fields: [
-				"budgetId",
-				"budgetingScope",
-				"createdAt",
-				"flexBucket",
-				"id",
-				"isHidden",
-				"kind",
-				"name",
-				"rolloverConfigured",
-				"rolloverDisabledFromMonth",
-				"rolloverEarlierPeriods",
-				"rolloverEnabled",
-				"rolloverStartBalance",
-				"rolloverStartMonth",
-				"sortOrder",
-				"updatedAt",
-			],
-			enums: {
-				budgetingScope: ["by_category", "by_group"],
-				flexBucket: ["fixed", "flex", "non_monthly"],
-				kind: ["cc_payment", "expense", "income"],
-			},
-			nested: ROLLOVER_PERIODS,
-		},
-		categories: {
-			fields: [
-				"createdAt",
-				"flexBucket",
-				"groupId",
-				"id",
-				"isHidden",
-				"linkedAccountId",
-				"name",
-				"notes",
-				"rolloverConfigured",
-				"rolloverDisabledFromMonth",
-				"rolloverEarlierPeriods",
-				"rolloverEnabled",
-				"rolloverStartBalance",
-				"rolloverStartMonth",
-				"sortOrder",
-				"updatedAt",
-			],
-			enums: { flexBucket: ["fixed", "flex", "non_monthly"] },
-			nested: ROLLOVER_PERIODS,
-		},
-		targets: {
-			fields: [
-				"amount",
-				"cadence",
-				"categoryId",
-				"createdAt",
-				"dayOfMonth",
-				"dayOfWeek",
-				"id",
-				"intervalCount",
-				"intervalUnit",
-				"legacyType",
-				"monthlyContribution",
-				"nextResetDate",
-				"rolloverBehavior",
-				"startMonth",
-				"targetDate",
-				"type",
-				"updatedAt",
-			],
-			enums: {
-				cadence: ["custom", "monthly", "weekly", "yearly"],
-				intervalUnit: ["months", "years"],
-				legacyType: ["balance_by_date", "debt_payoff"],
-				rolloverBehavior: [
-					"cc_payoff_by_date",
-					"have_balance",
-					"refill_up_to",
-					"set_aside",
-				],
-				type: [
-					"balance",
-					"balance_by_date",
-					"debt_payoff",
-					"monthly_funding",
-					"refill_up_to",
-				],
-			},
-		},
-		payees: {
-			fields: [
-				"autoCategoryId",
-				"autoCategoryMode",
-				"budgetId",
-				"createdAt",
-				"id",
-				"isHidden",
-				"name",
-				"updatedAt",
-			],
-			enums: { autoCategoryMode: ["always", "auto_learn", "off"] },
-		},
-		tags: {
-			fields: [
-				"budgetId",
-				"color",
-				"createdAt",
-				"id",
-				"isArchived",
-				"name",
-				"sortOrder",
-				"updatedAt",
-			],
-			enums: {
-				color: [
-					"blue",
-					"green",
-					"orange",
-					"pink",
-					"purple",
-					"red",
-					"slate",
-					"teal",
-					"yellow",
-				],
-			},
-		},
-		transactions: {
-			fields: [
-				"accountId",
-				"amount",
-				"categoryId",
-				"cleared",
-				"createdAt",
-				"date",
-				"entryKind",
-				"externalTransactionId",
-				"id",
-				"importId",
-				"isHidden",
-				"matchState",
-				"matchedFromPendingId",
-				"matchedPreviousSnapshot",
-				"memo",
-				"originalStatement",
-				"payeeId",
-				"reconciled",
-				"reviewNote",
-				"reviewStatus",
-				"scheduledTransactionId",
-				"transferPairSnapshot",
-				"transferPairUnlinked",
-				"transferTransactionId",
-				"updatedAt",
-			],
-			enums: {
-				entryKind: ["adjustment", "normal", "opening"],
-				matchState: ["matched", "none", "transfer_auto_paired"],
-				reviewStatus: ["needs_review", "reviewed"],
-			},
-			nested: {
-				fields: [
-					"matchedPreviousSnapshot.imported.amount",
-					"matchedPreviousSnapshot.imported.date",
-					"matchedPreviousSnapshot.imported.externalTransactionId",
-					"matchedPreviousSnapshot.imported.memo",
-					"matchedPreviousSnapshot.imported.originalStatement",
-					"matchedPreviousSnapshot.imported.payeeName",
-					"matchedPreviousSnapshot.previous.cleared",
-					"matchedPreviousSnapshot.previous.originalStatement",
-					"matchedPreviousSnapshot.previous.reviewStatus",
-					"transferPairSnapshot.categoryId",
-				],
-				enums: {
-					"matchedPreviousSnapshot.previous.reviewStatus": [
-						"needs_review",
-						"reviewed",
-					],
-				},
-			},
-		},
-		transactionTags: {
-			fields: ["tagId", "transactionId"],
-			enums: {},
-		},
-		splits: {
-			fields: [
-				"amount",
-				"categoryId",
-				"createdAt",
-				"id",
-				"memo",
-				"payeeId",
-				"transactionId",
-				"transferTransactionId",
-				"updatedAt",
-			],
-			enums: {},
-		},
-		transactionSplitTags: {
-			fields: ["splitId", "tagId"],
-			enums: {},
-		},
-		scheduledTransactions: {
-			fields: [
-				"accountId",
-				"amount",
-				"anchorDay",
-				"autoPost",
-				"categoryId",
-				"createdAt",
-				"endDate",
-				"frequency",
-				"id",
-				"intervalDays",
-				"memo",
-				"nextDate",
-				"payeeId",
-				"status",
-				"transferAccountId",
-				"updatedAt",
-			],
-			enums: {
-				frequency: [
-					"biweekly",
-					"custom_days",
-					"daily",
-					"every_3_months",
-					"every_4_months",
-					"every_4_weeks",
-					"every_other_month",
-					"every_other_year",
-					"monthly",
-					"once",
-					"twice_a_month",
-					"twice_a_year",
-					"weekly",
-					"yearly",
-				],
-				status: ["active", "ended", "paused"],
-			},
-		},
-		scheduledTransactionTags: {
-			fields: ["scheduledTransactionId", "tagId"],
-			enums: {},
-		},
-		scheduledTransactionSplits: {
-			fields: [
-				"amount",
-				"categoryId",
-				"createdAt",
-				"id",
-				"memo",
-				"payeeId",
-				"scheduledTransactionId",
-				"transferAccountId",
-				"updatedAt",
-			],
-			enums: {},
-		},
-		scheduledTransactionSplitTags: {
-			fields: ["splitId", "tagId"],
-			enums: {},
-		},
-		monthlyBudgets: {
-			fields: [
-				"assigned",
-				"categoryId",
-				"createdAt",
-				"id",
-				"month",
-				"updatedAt",
-			],
-			enums: {},
-		},
-		syncedTransactionTombstones: {
-			fields: [
-				"accountId",
-				"createdAt",
-				"externalTransactionId",
-				"id",
-				"provider",
-			],
-			enums: { provider: ["plaid", "simplefin", "teller"] },
-		},
-	},
+	2: FORMAT_2,
 };
+
+/** `value` as JSON with every object's keys sorted, so key order never shows. */
+function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+	if (value !== null && typeof value === "object")
+		return `{${Object.entries(value)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([key, child]) => `${JSON.stringify(key)}:${canonicalJson(child)}`)
+			.join(",")}}`;
+	return JSON.stringify(value);
+}
+
+/**
+ * A SHA-256 hash of a contract's canonical serialization: object keys sorted
+ * (so the order of a spread doesn't matter), array order kept.
+ */
+export function fingerprintBackupContract(
+	contract: BackupFormatContract,
+): string {
+	return createHash("sha256").update(canonicalJson(contract)).digest("hex");
+}
+
+/**
+ * The fingerprint of each version's entry in `BACKUP_FORMAT_CONTRACTS`, recorded
+ * when that version merged. Add a line when you add a version; never change one.
+ * `fingerprintProblems` prints the hash to copy.
+ */
+export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
+	2: "53e14811f710f02d532898860428be4e6b00e82e38805054a3c036a83afb7c00",
+};
+
+/**
+ * Compare each version's entry with its stored fingerprint. Returns one message
+ * per version whose entry changed, has no fingerprint, or whose fingerprint has
+ * no entry.
+ */
+export function fingerprintProblems(
+	contracts: Readonly<Record<number, BackupFormatContract>>,
+	fingerprints: Readonly<Record<number, string>>,
+): string[] {
+	const problems: string[] = [];
+	const versions = new Set(
+		[...Object.keys(contracts), ...Object.keys(fingerprints)].map(Number),
+	);
+	const latest = Math.max(
+		...Object.keys(contracts).map(Number),
+		...Object.keys(fingerprints).map(Number),
+	);
+	for (const version of [...versions].sort((a, b) => a - b)) {
+		const contract = contracts[version];
+		const stored = fingerprints[version];
+		if (!contract) {
+			problems.push(
+				`BACKUP_CONTRACT_FINGERPRINTS has a fingerprint for formatVersion ${version}, but BACKUP_FORMAT_CONTRACTS has no entry for it. Entries never change once merged, so don't remove one.`,
+			);
+			continue;
+		}
+		const computed = fingerprintBackupContract(contract);
+		if (stored === undefined) {
+			problems.push(
+				`The frozen contract for formatVersion ${version} has no fingerprint. Add \`${version}: "${computed}"\` to BACKUP_CONTRACT_FINGERPRINTS.`,
+			);
+		} else if (stored !== computed) {
+			problems.push(
+				`The frozen contract for formatVersion ${version} changed (fingerprint ${computed}, expected ${stored}). Entries never change once merged, because older backup files keep that shape: revert the edit, and if the backup format needs to change, add a new version instead (${addVersionSteps(latest + 1)}).`,
+			);
+		}
+	}
+	return problems;
+}
