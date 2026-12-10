@@ -128,7 +128,10 @@ async function renderPage(
 	timezone = TIMEZONE,
 	{
 		readOnly = true,
-		write = async () => Response.json({ nextDate: null, completed: false }),
+		write = async (url) =>
+			url.includes("/link-candidates?")
+				? Response.json([])
+				: Response.json({ nextDate: null, completed: false }),
 	}: {
 		readOnly?: boolean;
 		write?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -839,9 +842,16 @@ it("keeps the viewed month and the type filter when switching views, and filters
 		.element(page.getByRole("button", { name: `${formatMonth(next)}` }))
 		.toBeVisible();
 
+	await pill("Bills / Expenses").click();
+	await expect.element(chip("bill", `${next}-03`)).toBeVisible();
+	await expect.element(chip("paycheck", `${next}-20`)).not.toBeInTheDocument();
+	await expect.element(chip("savings", `${next}-08`)).not.toBeInTheDocument();
+	await expect.element(summary().net).toHaveTextContent("-$55.00");
+
 	await pill("Transfers").click();
 	await expect.element(chip("savings", `${next}-08`)).toBeVisible();
 	await expect.element(chip("paycheck", `${next}-20`)).not.toBeInTheDocument();
+	await expect.element(chip("bill", `${next}-03`)).not.toBeInTheDocument();
 
 	await viewSwitch("List").click();
 	await expect.element(row("savings", `${next}-08`)).toBeVisible();
@@ -864,15 +874,26 @@ it("places each month's days on the right weekday column", async () => {
 		}),
 	);
 	await viewSwitch("Calendar").click();
-	const month = getCurrentMonth();
-	const first = page.getByTestId(`recurring-day-${month}-01`);
-	await expect.element(first).toBeVisible();
-	const weekday = new Date(`${month}-01T00:00:00Z`).getUTCDay();
-	const grid = page.getByRole("list", { name: "Calendar" }).element();
-	const cell = first.element().getBoundingClientRect();
-	const gridBox = grid.getBoundingClientRect();
-	const column = Math.round(((cell.left - gridBox.left) / gridBox.width) * 7);
-	expect(column).toBe(weekday);
+	// A single month proves nothing when it happens to start on a Sunday
+	// (column 0), so step through enough months to cover other weekdays too.
+	const columns: number[] = [];
+	let month = getCurrentMonth();
+	for (let step = 0; step < 8; step++) {
+		if (step > 0) {
+			await page.getByRole("button", { name: "Next month" }).click();
+			month = addMonths(month, 1);
+		}
+		const first = page.getByTestId(`recurring-day-${month}-01`);
+		await expect.element(first).toBeVisible();
+		const weekday = new Date(`${month}-01T00:00:00Z`).getUTCDay();
+		const grid = page.getByRole("list", { name: "Calendar" }).element();
+		const cell = first.element().getBoundingClientRect();
+		const gridBox = grid.getBoundingClientRect();
+		const column = Math.round(((cell.left - gridBox.left) / gridBox.width) * 7);
+		expect(column, `column of ${month}-01`).toBe(weekday);
+		columns.push(column);
+	}
+	expect(columns.some((column) => column !== 0)).toBe(true);
 });
 
 it("collapses to a month strip and lists the selected day's occurrences on a narrow screen", async () => {
@@ -991,10 +1012,6 @@ it("scrolls the month strip only when the selected day changes, not on a re-rend
 	try {
 		await renderPage(undefined, TIMEZONE, {
 			readOnly: false,
-			write: async (url) =>
-				url.includes("/link-candidates?")
-					? Response.json([])
-					: Response.json({ nextDate: null, completed: false }),
 		});
 		await viewSwitch("Calendar").click();
 		await page.getByTestId(`recurring-strip-day-${month}-08`).click();
@@ -1030,12 +1047,28 @@ it("falls back to a valid day on the month strip after changing month", async ()
 		Response.json({ ...workedExampleMonth(m), today: `${month}-15` }),
 	);
 	await viewSwitch("Calendar").click();
+	// Fetch both months, then come back, so the next switch is served from the
+	// cache. An uncached month shows "Loading…", which unmounts the strip and
+	// drops the picked day before the strip could see a stale one.
+	await page.getByRole("button", { name: "Next month" }).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Previous month" }).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-20`))
+		.toBeVisible();
 	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-20`))
+		.toHaveAttribute("aria-pressed", "true");
 
 	await page.getByRole("button", { name: "Next month" }).click();
 
-	// The 20th of the old month is gone; the strip opens on the new month's
-	// first day with an occurrence.
+	// The strip never unmounted, so it still holds the 20th of the old month.
+	// That day is gone; the strip opens on the new month's first day with an
+	// occurrence.
+	await expect.element(page.getByText(/^Loading /)).not.toBeInTheDocument();
 	await expect
 		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
 		.toHaveAttribute("aria-pressed", "true");
