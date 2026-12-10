@@ -32,10 +32,12 @@ const LITERAL_BANNED_LABEL_MAPS = {
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 } as const;
 
-// `"…"`, `'…'`, or a `${}`-free template literal. Longer strings that merely
-// contain a label don't match because the whole literal is compared.
+// `"…"`, `'…'`, or a template literal. Templates are tokenized whole, `${}`
+// included, so an interpolated template can't misalign the quote pairing for
+// the literals after it. The whole literal is compared against the label
+// values, so a longer string or an interpolated template never matches.
 const STRING_LITERAL =
-	/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`/g;
+	/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
 
 function findHardcodedLabels(source: string): string[] {
 	const found: string[] = [];
@@ -54,10 +56,15 @@ function escapeRegExp(text: string): string {
 }
 
 const UNCATEGORIZED_TERNARY = (() => {
-	const [a, b] = Object.values(UNCATEGORIZED_TRANSACTION_LABELS).map(
-		(label) => `(?:"${escapeRegExp(label)}"|'${escapeRegExp(label)}')`,
+	const [first, second] = Object.values(UNCATEGORIZED_TRANSACTION_LABELS).map(
+		(label) => {
+			const text = escapeRegExp(label);
+			return `(?:"${text}"|'${text}'|\`${text}\`)`;
+		},
 	);
-	return new RegExp(`\\?\\s*${a}\\s*:\\s*${b}|\\?\\s*${b}\\s*:\\s*${a}`);
+	return new RegExp(
+		`\\?\\s*${first}\\s*:\\s*${second}|\\?\\s*${second}\\s*:\\s*${first}`,
+	);
 })();
 
 function hasUncategorizedTernary(source: string): boolean {
@@ -88,6 +95,10 @@ describe("architecture guardrails", () => {
 		expect(findHardcodedLabels(`x = \`in \${mode} Forecast Mode\``)).toEqual(
 			[],
 		);
+		// A literal after an interpolated template is still found.
+		expect(
+			findHardcodedLabels(`a = \`x \${y}\`; b = \`Forecast Mode\`;`),
+		).toEqual(["BUDGET_MODE_LABELS"]);
 	});
 
 	it("finds an uncategorized-label ternary, in either order and across lines", () => {
@@ -105,6 +116,9 @@ describe("architecture guardrails", () => {
 			hasUncategorizedTernary(
 				`isForecast\n\t? "Uncategorized"\n\t: "Ready to Assign"`,
 			),
+		).toBe(true);
+		expect(
+			hasUncategorizedTernary("ok ? `Uncategorized` : `Ready to Assign`"),
 		).toBe(true);
 		expect(hasUncategorizedTernary(`label = "Ready to Assign"`)).toBe(false);
 		expect(
