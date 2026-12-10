@@ -9,7 +9,7 @@
 // installed, `console[method]` is no longer the guard, so a call that reaches
 // the guard through the spy (a spy without `mockImplementation` calls through)
 // is the test's business and goes to the real console.
-import { afterEach, beforeEach } from "vitest";
+import { afterEach } from "vitest";
 
 const GUARDED_METHODS = ["error", "warn"] as const;
 type GuardedMethod = (typeof GUARDED_METHODS)[number];
@@ -70,12 +70,9 @@ for (const method of GUARDED_METHODS) {
 	console[method] = guard;
 }
 
-beforeEach(() => {
-	violations.length = 0;
-});
-
 // Setup-file hooks are registered first, so afterEach runs this one last and
-// it also sees output from the test file's own afterEach hooks.
+// it also sees output from the test file's own afterEach hooks. Calls made
+// before the first test (import time, `beforeAll`) fail the first test.
 afterEach(() => {
 	if (violations.length === 0) {
 		return;

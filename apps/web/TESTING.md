@@ -73,6 +73,9 @@ Run Vitest through these scripts. Starting it another way (`bunx vitest`,
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
   the page starts a new request, answer it in that helper once.
 
+Vitest failure screenshots and other generated artifacts are written under
+`.vitest/` and are ignored by Git.
+
 ## Console output
 
 Both Vitest projects load `src/__tests__/console-guard.ts`. A test fails if code
@@ -94,11 +97,9 @@ While your spy is installed, calls are yours, with or without
 stray `InstanceConfigError` or config warning means the test needs injected
 config (`mockConfig` / `testConfig`).
 
-Under an agent, Vitest uses the `minimal` reporter with `silent: "passed-only"`,
-which hides console output from passing tests. Pass `--silent=false` to see it.
-
-Vitest failure screenshots and other generated artifacts are written under
-`.vitest/` and are ignored by Git.
+When Vitest detects an agent (built-in behaviour, not set in
+`vitest.config.ts`), it uses the `minimal` reporter with `silent: "passed-only"`, which hides
+console output from passing tests. Pass `--silent=false` to see it.
 
 ## Behavior coverage
 
