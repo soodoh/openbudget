@@ -26,9 +26,7 @@ function modeSummary(data: NormalizedBudgetImport): string {
 		mode === "forecast"
 			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
 			: BUDGET_MODE_LABELS[mode];
-	return data.source.id === "openbudget_json"
-		? `${label}, kept from the backup. To switch modes later, use Fresh Start.`
-		: `${label}.`;
+	return `${label}, as in the imported file. To switch modes later, use Fresh Start.`;
 }
 
 /** The Parse & Stage preview of a staged import. Pure: writes nothing. */

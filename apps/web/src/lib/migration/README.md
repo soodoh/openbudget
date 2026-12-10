@@ -39,14 +39,19 @@ Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
 example Targets or Scheduled Transactions) needs a new IR field, a validation
 rule and a commit step, and every source then gets it.
 
-The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001).
-A mode override, if a source offers one, belongs in that source's adapter
-options, not in the commit.
+The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001)
+and the wizard offers no mode choice. A source that needs one (a Budget Mode
+override, or binary input such as a YNAB export ZIP, since `contents` is text
+today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
 `sources/openbudget-json.ts` reads `formatVersion: 2` files written by
 `ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
-message, so nothing is silently dropped. Sections it knows but doesn't restore
-yet (Targets, Scheduled Transactions) produce a warning instead.
+message, so no section is silently dropped. Sections it knows but doesn't
+restore yet (Targets, Scheduled Transactions) produce a warning instead. Inside
+a row, fields it doesn't know are ignored: a spec that adds a column to an
+existing section should also bump `formatVersion` if older builds must refuse
+it. The backup stores no account balances, so for this source the preview's
+balance check compares the backup's own rows with what will be written.

@@ -30,7 +30,7 @@ const preview: MigrationPreview = {
 		forecastLayout: "flex",
 	},
 	modeSummary:
-		"Zero-Based Mode, kept from the backup. To switch modes later, use Fresh Start.",
+		"Zero-Based Mode, as in the imported file. To switch modes later, use Fresh Start.",
 	counts: {
 		accounts: 2,
 		budgetAccounts: 2,
@@ -120,7 +120,7 @@ it("uploads a backup, previews it without a mode choice, and restores it under t
 	await uploadBackup();
 
 	await expect
-		.element(page.getByText(/Zero-Based Mode, kept from the backup/))
+		.element(page.getByText(/Zero-Based Mode, as in the imported file/))
 		.toBeVisible();
 	await expect.element(page.getByRole("radio")).not.toBeInTheDocument();
 	await expect

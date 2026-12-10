@@ -17,7 +17,6 @@ import type {
 	TransactionMatchState,
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
-import type { MigrationSourceId } from "@/lib/contracts/migration";
 
 /**
  * The source-independent **Migration Import** IR. Every source adapter
@@ -36,13 +35,6 @@ import type { MigrationSourceId } from "@/lib/contracts/migration";
  * write to the database itself.
  */
 export interface NormalizedBudgetImport {
-	source: {
-		id: MigrationSourceId;
-		/** The source's own format version, when it has one. */
-		formatVersion: number | null;
-		/** The app version that wrote the file, when known. */
-		appVersion: string | null;
-	};
 	budget: NormalizedBudget;
 	accounts: NormalizedAccount[];
 	categoryGroups: NormalizedCategoryGroup[];
@@ -65,15 +57,6 @@ export interface NormalizedRollover {
 	rolloverDisabledFromMonth: Month | null;
 	rolloverEarlierPeriods: RolloverPeriod[];
 }
-
-export const DEFAULT_ROLLOVER: NormalizedRollover = {
-	rolloverEnabled: false,
-	rolloverConfigured: false,
-	rolloverStartMonth: null,
-	rolloverStartBalance: 0,
-	rolloverDisabledFromMonth: null,
-	rolloverEarlierPeriods: [],
-};
 
 export interface NormalizedBudget {
 	/** The source's Budget name; the user may rename it on commit. */

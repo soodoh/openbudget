@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 
 const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["accounts", "Accounts"],
+	["budgetAccounts", "Budget Accounts"],
 	["trackingAccounts", "Tracking Accounts"],
 	["closedAccounts", "Closed accounts"],
 	["categoryGroups", "Category Groups"],
@@ -152,7 +153,7 @@ export function MigrationImportWizard({
 				<p className="text-sm font-medium">
 					{preview.isPending
 						? `Reading ${upload?.fileName ?? "file"}…`
-						: "Choose the backup's .json file"}
+						: "Choose the Budget Backup's .json file"}
 				</p>
 				<input
 					ref={fileInputRef}
@@ -210,8 +211,9 @@ function MigrationPreviewStep({
 					<AlertTitle>This file can't be imported</AlertTitle>
 					<AlertDescription>
 						<ul className="list-disc pl-4">
-							{preview.errors.map((error) => (
-								<li key={error}>{error}</li>
+							{preview.errors.map((error, index) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: messages can repeat
+								<li key={index}>{error}</li>
 							))}
 						</ul>
 					</AlertDescription>
@@ -289,8 +291,9 @@ function MigrationPreviewStep({
 								</tr>
 							</thead>
 							<tbody>
-								{preview.accounts.map((account) => (
-									<tr key={account.name} className="border-b last:border-0">
+								{preview.accounts.map((account, index) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+									<tr key={index} className="border-b last:border-0">
 										<td className="py-1">
 											{account.name}
 											{account.closed && (

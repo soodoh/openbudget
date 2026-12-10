@@ -8,6 +8,7 @@ import {
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
+	isValidMonth,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
 	TAG_COLORS,
@@ -65,19 +66,20 @@ const KNOWN_SECTIONS = new Set<string>([
 	...Object.keys(DEFERRED_SECTIONS),
 ]);
 
-const month = z.string().nullable();
+const month = z.string().refine(isValidMonth, "Expected YYYY-MM");
+const optionalMonth = month.nullable();
 const rollover = {
 	rolloverEnabled: z.boolean().default(false),
 	rolloverConfigured: z.boolean().default(false),
-	rolloverStartMonth: month.default(null),
+	rolloverStartMonth: optionalMonth.default(null),
 	rolloverStartBalance: z.number().int().default(0),
-	rolloverDisabledFromMonth: month.default(null),
+	rolloverDisabledFromMonth: optionalMonth.default(null),
 	rolloverEarlierPeriods: z
 		.array(
 			z.object({
-				startMonth: z.string(),
+				startMonth: month,
 				startBalance: z.number().int(),
-				endMonth: z.string(),
+				endMonth: month,
 			}),
 		)
 		.default([]),
@@ -267,11 +269,6 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 	const { budget } = backup;
 
 	return {
-		source: {
-			id: "openbudget_json",
-			formatVersion: backup.formatVersion,
-			appVersion: backup.appVersion,
-		},
 		budget: {
 			name: budget.name,
 			currency: budget.currency,

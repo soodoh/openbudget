@@ -808,7 +808,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		expect(preview.errors).toEqual([]);
 		expect(preview.canCommit).toBe(true);
 		expect(preview.modeSummary).toBe(
-			"Forecast Mode (Category Layout), kept from the backup. To switch modes later, use Fresh Start.",
+			"Forecast Mode (Category Layout), as in the imported file. To switch modes later, use Fresh Start.",
 		);
 		expect(preview.counts).toMatchObject({
 			accounts: 3,
