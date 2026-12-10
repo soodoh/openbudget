@@ -55,6 +55,7 @@ import {
 	SCHEDULE_STATUSES,
 	type ScheduleFrequency,
 	type ScheduleStatus,
+	scheduledTransactionName,
 } from "@/lib/contracts/common";
 import {
 	type AccountSummary,
@@ -360,9 +361,13 @@ export function ScheduledSection({
 													</Badge>
 												)}
 												<span className="font-medium">
-													{transferName
-														? `Transfer ${item.amount > 0 ? "from" : "to"} ${transferName}${destinationClosed ? " (Closed)" : ""}`
-														: (item.payeeName ?? "No Payee")}
+													{scheduledTransactionName({
+														transferAccountName:
+															transferName &&
+															`${transferName}${destinationClosed ? " (Closed)" : ""}`,
+														payeeName: item.payeeName,
+														amount: item.amount,
+													})}
 												</span>
 												{splitCount > 0 && (
 													<Badge variant="outline">Split ({splitCount})</Badge>

@@ -26,6 +26,7 @@ describe("budget query keys", () => {
 			queryKeys.transactionList(budgetId, { cleared: false }),
 			queryKeys.targets(budgetId),
 			queryKeys.scheduledTransactions(budgetId),
+			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.spendingBreakdown(budgetId, "2026-01", "2026-06"),
 			queryKeys.incomeExpense(budgetId, "2026-01", "2026-06"),
 			queryKeys.netWorth(budgetId, "2026-01", "2026-06"),
@@ -43,6 +44,7 @@ describe("budget query keys", () => {
 			queryKeys.budgetGrid(otherBudget, "2026-03"),
 			queryKeys.transactionList(otherBudget),
 			queryKeys.netWorth(otherBudget, "2026-01", "2026-06"),
+			queryKeys.recurringMonth(otherBudget, "2026-03"),
 		];
 		for (const key of [...affected, ...unaffected]) {
 			client.setQueryData(key, {});

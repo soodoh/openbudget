@@ -4,6 +4,7 @@ import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
+import { RecurringService } from "./recurring-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
 
@@ -40,6 +41,13 @@ export class BudgetLoadService {
 	loadSchedules(budgetId: string) {
 		this.schedules.catchUp(budgetId);
 		return this.schedules.list(budgetId);
+	}
+
+	loadRecurringMonth(budgetId: string, month: Month) {
+		// The Recurring page itself never writes, but like every other load it
+		// first runs the catch-up, which may auto-post due occurrences.
+		this.schedules.catchUp(budgetId);
+		return new RecurringService(this.db).getMonth(budgetId, month);
 	}
 
 	loadAccounts(budgetId: string) {
