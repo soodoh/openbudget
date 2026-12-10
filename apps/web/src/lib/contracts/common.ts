@@ -730,6 +730,18 @@ export function categoryGroupKindRefusal(
 	return null;
 }
 
+/**
+ * Why a Category can't be linked to a credit card account in a `mode` Budget,
+ * or null when it can. Only Zero-Based Budgets have Credit Card Payment
+ * Categories. The one rule behind both the Category service's 422 and Migration
+ * Import's blocking preview error.
+ */
+export function linkedAccountModeRefusal(mode: BudgetMode): string | null {
+	return mode === "forecast"
+		? "Linked Credit Card Payment categories are not allowed in Forecast Mode"
+		: null;
+}
+
 export function isValidReviewStatus(value: unknown): value is ReviewStatus {
 	return (
 		typeof value === "string" &&

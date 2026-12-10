@@ -6,9 +6,12 @@ import {
 	type Month,
 	monthRange,
 } from "@/lib/contracts/common";
-import type {
-	ForecastMonthRow,
-	ForecastPlanTarget,
+import {
+	BUDGETING_SCOPE_NOT_CONFIGURED,
+	FLEX_BUCKET_NOT_CONFIGURED,
+	type ForecastMonthRow,
+	type ForecastPlanTarget,
+	ROLLOVER_NOT_CONFIGURED,
 } from "@/lib/contracts/forecast";
 import { generateId } from "@/lib/id";
 import { MigrationImportService } from "@/lib/migration/migration-import-service";
@@ -539,12 +542,28 @@ describe("Migration Import: Forecast planning state", () => {
 		): string {
 			const { budgetId } = seedForecastBudget(db, ownerId);
 			const backup = JSON.parse(backupOf(budgetId));
+			// What a Zero-Based row always stores in place of Forecast metadata.
+			const notForecast = {
+				...ROLLOVER_NOT_CONFIGURED,
+				flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+			};
 			return JSON.stringify({
 				...backup,
-				budget: { ...backup.budget, mode: "zero_based" },
-				groups: backup.groups.map((g: { kind: string }) =>
-					g.kind === "income" ? { ...g, kind: "expense" } : g,
-				),
+				budget: {
+					...backup.budget,
+					...ROLLOVER_NOT_CONFIGURED,
+					mode: "zero_based",
+				},
+				groups: backup.groups.map((g: { kind: string }) => ({
+					...g,
+					...notForecast,
+					budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
+					kind: g.kind === "income" ? "expense" : g.kind,
+				})),
+				categories: backup.categories.map((c: object) => ({
+					...c,
+					...notForecast,
+				})),
 				forecastPlanEntries: [],
 				forecastRolloverMoves: [],
 				forecastRolloverResets: [],

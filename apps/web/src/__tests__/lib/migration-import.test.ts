@@ -1663,11 +1663,28 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
+	/** Preview lists exactly `messages` and can't commit; commit 422s and writes nothing. */
+	function expectRestoreRefused(contents: string, messages: string[]) {
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual(messages);
+
+		const before = rowCounts(db);
+		expect(() =>
+			service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
+		).toThrow(expect.objectContaining({ status: 422, message: messages[0] }));
+		expect(rowCounts(db)).toEqual(before);
+	}
+
 	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
 		function refused(
 			mutate: (
 				group: { kind: string },
-				backup: { budget: { mode: string }; monthlyBudgets: unknown[] },
+				backup: {
+					budget: { mode: string };
+					monthlyBudgets: unknown[];
+					categories: { linkedAccountId: string | null }[];
+				},
 			) => void,
 			reason: string,
 		) {
@@ -1675,18 +1692,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			const backup = JSON.parse(backupOf(source.budget.id));
 			const group = backup.groups[0];
 			mutate(group, backup);
-			const contents = JSON.stringify(backup);
-			const message = `Category Group "${group.name}": ${reason}`;
-
-			const preview = service.preview({ source: SOURCE, contents });
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([message]);
-
-			const before = rowCounts(db);
-			expect(() =>
-				service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
-			).toThrow(expect.objectContaining({ status: 422, message }));
-			expect(rowCounts(db)).toEqual(before);
+			expectRestoreRefused(JSON.stringify(backup), [
+				`Category Group "${group.name}": ${reason}`,
+			]);
 		}
 
 		it("an income group in a Zero-Based backup", () => {
@@ -1698,10 +1706,140 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		it("a Credit Card Payment group in a Forecast backup", () => {
 			refused((group, backup) => {
 				backup.budget.mode = "forecast";
-				// Assigned is Zero-Based only; drop it so only the group kind is refused.
+				// Assigned and linked accounts are Zero-Based only; drop them so only
+				// the group kind is refused.
 				backup.monthlyBudgets = [];
+				for (const cat of backup.categories) cat.linkedAccountId = null;
 				group.kind = "cc_payment";
 			}, "Credit Card Payment category groups are not allowed in Forecast Mode");
+		});
+	});
+
+	describe("blocks mode-specific metadata the backup's Budget Mode refuses", () => {
+		type Row = Record<string, unknown>;
+		type Backup = {
+			budget: Row & { mode: string };
+			groups: (Row & { kind: string; name: string })[];
+			categories: (Row & { name: string; linkedAccountId: string | null })[];
+			monthlyBudgets: unknown[];
+		};
+		const ROLLOVER_ON = {
+			rolloverEnabled: true,
+			rolloverConfigured: true,
+			rolloverStartMonth: "2026-01",
+			rolloverStartBalance: -500,
+		};
+
+		function refused(mutate: (backup: Backup) => void, messages: string[]) {
+			const source = seedWorkedExample(db, ownerId);
+			const backup: Backup = JSON.parse(backupOf(source.budget.id));
+			mutate(backup);
+			expectRestoreRefused(JSON.stringify(backup), messages);
+		}
+		const everyday = (backup: Backup) => {
+			const group = backup.groups.find(({ name }) => name === "Everyday");
+			if (!group) throw new Error("No Everyday group");
+			return group;
+		};
+		const groceries = (backup: Backup) => {
+			const cat = backup.categories.find(({ name }) => name === "Groceries");
+			if (!cat) throw new Error("No Groceries category");
+			return cat;
+		};
+
+		it("a Credit Card Payment link in a Forecast backup", () => {
+			refused(
+				(backup) => {
+					backup.budget.mode = "forecast";
+					// Assigned is Zero-Based only, and so are Credit Card Payment groups.
+					backup.monthlyBudgets = [];
+					for (const group of backup.groups) group.kind = "expense";
+					const linked = backup.categories.find((c) => c.linkedAccountId);
+					if (!linked) throw new Error("No linked category");
+					linked.name = "Visa";
+				},
+				[
+					'Category "Visa": Linked Credit Card Payment categories are not allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a By Group scope in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					everyday(backup).budgetingScope = "by_group";
+				},
+				[
+					'Category Group "Everyday": Group-Level Budgeting (By Group) is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Bucket on a group in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					everyday(backup).flexBucket = "fixed";
+				},
+				[
+					'Category Group "Everyday": Flex Buckets are only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Rollover on a group in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(everyday(backup), ROLLOVER_ON);
+				},
+				[
+					'Category Group "Everyday": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Bucket on a Category in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					groceries(backup).flexBucket = "non_monthly";
+				},
+				[
+					'Category "Groceries": Flex Buckets are only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Rollover on a Category in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(groceries(backup), ROLLOVER_ON);
+				},
+				[
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Budget Rollover in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(backup.budget, ROLLOVER_ON);
+				},
+				["The Flex Budget: Opt-in Rollover is only allowed in Forecast Mode"],
+			);
+		});
+
+		it("names every metadata a row breaks", () => {
+			refused(
+				(backup) => {
+					Object.assign(groceries(backup), ROLLOVER_ON, {
+						flexBucket: "fixed",
+					});
+				},
+				[
+					'Category "Groceries": Flex Buckets are only allowed in Forecast Mode',
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
 		});
 	});
 

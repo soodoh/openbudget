@@ -6,14 +6,18 @@ import {
 	isValidDay,
 	isValidMonth,
 	isValidTimezone,
+	linkedAccountModeRefusal,
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
+	budgetingScopeModeRefusal,
 	canHoldForecastPlanned,
+	flexBucketModeRefusal,
 	forecastPlanTargetKey,
 	isForecastExpenseGroup,
 	isSameForecastPlanTarget,
 	moveRolloverInput,
+	rolloverModeRefusal,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
 import {
@@ -93,16 +97,33 @@ export function validateNormalizedImport(
 			fail(`${owner} refers to a missing ${kind} (${ref}).`);
 	};
 
-	for (const group of data.categoryGroups) {
-		const refusal = categoryGroupKindRefusal(data.budget.mode, group.kind);
-		if (refusal !== null) fail(`Category Group "${group.name}": ${refusal}`);
-	}
+	const failRefusals = (owner: string, refusals: (string | null)[]) => {
+		for (const refusal of refusals)
+			if (refusal !== null) fail(`${owner}: ${refusal}`);
+	};
+	const mode = data.budget.mode;
+
+	for (const group of data.categoryGroups)
+		failRefusals(`Category Group "${group.name}"`, [
+			categoryGroupKindRefusal(mode, group.kind),
+			budgetingScopeModeRefusal(mode, group.budgetingScope),
+			flexBucketModeRefusal(mode, group.flexBucket),
+			rolloverModeRefusal(mode, group.rollover),
+		]);
+	failRefusals("The Flex Budget", [
+		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
+	]);
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
 		const owner = `Category "${cat.name}"`;
 		requireRef(groups, cat.groupRef, owner, "Category Group");
 		requireRef(accounts, cat.linkedAccountRef, owner, "account");
+		failRefusals(owner, [
+			cat.linkedAccountRef === null ? null : linkedAccountModeRefusal(mode),
+			flexBucketModeRefusal(mode, cat.flexBucket),
+			rolloverModeRefusal(mode, cat.rollover),
+		]);
 		if (cat.linkedAccountRef !== null) {
 			if (linkedAccounts.has(cat.linkedAccountRef))
 				fail(

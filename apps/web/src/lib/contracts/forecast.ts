@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
 	BUDGETING_SCOPES,
+	type BudgetingScope,
+	type BudgetMode,
 	type CategoryGroupKind,
 	FLEX_BUCKETS,
 	type FlexBucket,
@@ -224,6 +226,86 @@ export interface RolloverSettings {
 	startBalance: Minor;
 	disabledFromMonth: Month | null;
 	earlierPeriods: RolloverPeriod[];
+}
+
+/** A stored **Rollover**, keyed like the schema's columns. */
+export interface RolloverColumns {
+	rolloverEnabled: boolean;
+	rolloverConfigured: boolean;
+	rolloverStartMonth: Month | null;
+	rolloverStartBalance: Minor;
+	rolloverDisabledFromMonth: Month | null;
+	rolloverEarlierPeriods: RolloverPeriod[];
+}
+
+/**
+ * What a row stores when opt-in **Rollover** was never configured: the
+ * schema's column defaults (`rolloverColumns()` in `db/schema.ts`; keep the two
+ * in sync), and all a Zero-Based Budget ever holds.
+ */
+export const ROLLOVER_NOT_CONFIGURED: Readonly<RolloverColumns> = {
+	rolloverEnabled: false,
+	rolloverConfigured: false,
+	rolloverStartMonth: null,
+	rolloverStartBalance: 0,
+	rolloverDisabledFromMonth: null,
+	rolloverEarlierPeriods: [],
+};
+
+/** The **Flex Bucket** and **Budgeting Scope** a row stores when neither was set. */
+export const FLEX_BUCKET_NOT_CONFIGURED: FlexBucket = "flex";
+export const BUDGETING_SCOPE_NOT_CONFIGURED: BudgetingScope = "by_category";
+
+function isRolloverNotConfigured(rollover: RolloverColumns): boolean {
+	return (
+		rollover.rolloverEnabled === ROLLOVER_NOT_CONFIGURED.rolloverEnabled &&
+		rollover.rolloverConfigured ===
+			ROLLOVER_NOT_CONFIGURED.rolloverConfigured &&
+		rollover.rolloverStartMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartMonth &&
+		rollover.rolloverStartBalance ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartBalance &&
+		rollover.rolloverDisabledFromMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverDisabledFromMonth &&
+		rollover.rolloverEarlierPeriods.length === 0
+	);
+}
+
+/**
+ * Why a row can't hold a **Flex Bucket** other than the default in a `mode`
+ * Budget, or null when it can. Only Forecast Budgets use Flex Buckets; a
+ * Zero-Based row always stores the default.
+ */
+export function flexBucketModeRefusal(
+	mode: BudgetMode,
+	bucket: FlexBucket,
+): string | null {
+	return mode === "zero_based" && bucket !== FLEX_BUCKET_NOT_CONFIGURED
+		? "Flex Buckets are only allowed in Forecast Mode"
+		: null;
+}
+
+/** Why a group can't use `scope` in a `mode` Budget (`By Group` is Forecast only), or null. */
+export function budgetingScopeModeRefusal(
+	mode: BudgetMode,
+	scope: BudgetingScope,
+): string | null {
+	return mode === "zero_based" && scope !== BUDGETING_SCOPE_NOT_CONFIGURED
+		? "Group-Level Budgeting (By Group) is only allowed in Forecast Mode"
+		: null;
+}
+
+/**
+ * Why a row can't hold this opt-in, signed **Rollover** in a `mode` Budget
+ * (Forecast only; Zero-Based has its own mandatory envelope Rollover), or null.
+ */
+export function rolloverModeRefusal(
+	mode: BudgetMode,
+	rollover: RolloverColumns,
+): string | null {
+	return mode === "zero_based" && !isRolloverNotConfigured(rollover)
+		? "Opt-in Rollover is only allowed in Forecast Mode"
+		: null;
 }
 
 /**

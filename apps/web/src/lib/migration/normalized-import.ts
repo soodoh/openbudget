@@ -24,7 +24,7 @@ import type {
 } from "@/lib/contracts/common";
 import type {
 	ForecastPlanTarget,
-	RolloverPeriod,
+	RolloverColumns,
 } from "@/lib/contracts/forecast";
 
 /**
@@ -71,14 +71,7 @@ export interface NormalizedBudgetImport {
 }
 
 /** Forecast Mode **Rollover** settings, keyed like the schema's columns. */
-export interface NormalizedRollover {
-	rolloverEnabled: boolean;
-	rolloverConfigured: boolean;
-	rolloverStartMonth: Month | null;
-	rolloverStartBalance: Minor;
-	rolloverDisabledFromMonth: Month | null;
-	rolloverEarlierPeriods: RolloverPeriod[];
-}
+export type NormalizedRollover = RolloverColumns;
 
 export interface NormalizedBudget {
 	/** The source's Budget name; the user may rename it on commit. */
