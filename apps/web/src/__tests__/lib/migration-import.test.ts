@@ -1971,7 +1971,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		expect(schedules.list(restored.id)[0].nextDate).toBe("2026-05-01");
 	});
 
-	it("restores the occurrence ledger, so a schedule rewound to March doesn't post March twice", () => {
+	it("restores the recorded occurrences, so a schedule rewound to March doesn't post March twice", () => {
 		const { budget } = seedPostedMarchRent();
 		// An edit that moves the next date back onto a date that already posted.
 		db.update(schema.scheduledTransaction)

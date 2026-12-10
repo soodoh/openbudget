@@ -211,7 +211,7 @@ export interface NormalizedScheduledSplit {
 
 /**
  * A **Scheduled Transaction** with its lifecycle (`status`, `nextDate`,
- * `autoPost`) and the occurrence ledger: the dates it already posted, which
+ * `autoPost`) and its recorded occurrences (posted, skipped, or linked), which
  * stop the lazy catch-up from posting them again.
  */
 export interface NormalizedScheduledTransaction {
