@@ -556,6 +556,140 @@ const FORMAT_5 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 6: version 5 plus Transaction Rules
+ * (with the fields inside their `conditions` and `actions`), saved Focused
+ * Views and import mappings. Frozen: never edit this constant.
+ */
+const FORMAT_6 = {
+	...FORMAT_5,
+	focusedViewCategories: {
+		fields: ["categoryId", "focusedViewId"],
+		enums: {},
+	},
+	focusedViews: {
+		fields: ["budgetId", "createdAt", "id", "name", "sortOrder", "updatedAt"],
+		enums: {},
+	},
+	importMappings: {
+		fields: [
+			"budgetId",
+			"columnMap",
+			"createdAt",
+			"fileType",
+			"id",
+			"name",
+			"updatedAt",
+		],
+		enums: {
+			fileType: ["csv", "ofx"],
+		},
+	},
+	transactionRules: {
+		fields: [
+			"actions",
+			"budgetId",
+			"conditions",
+			"createdAt",
+			"enabled",
+			"hasWarning",
+			"id",
+			"name",
+			"priority",
+			"stopProcessing",
+			"updatedAt",
+			"warningMessage",
+		],
+		enums: {},
+		nested: {
+			fields: [
+				"actions.addTagIds[]",
+				"actions.classification.categoryId",
+				"actions.classification.lines[].categoryId",
+				"actions.classification.lines[].memo",
+				"actions.classification.lines[].payeeId",
+				"actions.classification.lines[].share.amount",
+				"actions.classification.lines[].share.basisPoints",
+				"actions.classification.lines[].share.type",
+				"actions.classification.lines[].tagIds[]",
+				"actions.classification.mode",
+				"actions.classification.targetAccountId",
+				"actions.classification.type",
+				"actions.linkGoalId",
+				"actions.removeTagIds[]",
+				"actions.setHidden",
+				"actions.setMemberAttribution.userId",
+				"actions.setMemo.mode",
+				"actions.setMemo.text",
+				"actions.setPayeeId",
+				"actions.setPayeeName",
+				"actions.setReviewStatus.reviewerId",
+				"actions.setReviewStatus.status",
+				"conditions[].accountIds[]",
+				"conditions[].amount",
+				"conditions[].categoryIds[]",
+				"conditions[].direction",
+				"conditions[].enabled",
+				"conditions[].field",
+				"conditions[].max",
+				"conditions[].min",
+				"conditions[].operator",
+				"conditions[].payeeIds[]",
+				"conditions[].tagIds[]",
+				"conditions[].userIds[]",
+				"conditions[].value",
+			],
+			enums: {
+				"actions.classification.lines[].share.type": ["fixed", "percent"],
+				"actions.classification.mode": [
+					"fixed",
+					"fixed_plus_percent_remainder",
+					"percent",
+				],
+				"actions.classification.type": [
+					"autoSplit",
+					"convertToTransfer",
+					"setCategory",
+					"unchanged",
+				],
+				"actions.setMemo.mode": ["append", "replace", "set_if_empty"],
+				"actions.setReviewStatus.status": ["needs_review", "reviewed"],
+				"conditions[].direction": ["any", "inflow", "outflow"],
+				"conditions[].field": [
+					"account",
+					"amount",
+					"category",
+					"memberAttribution",
+					"memo",
+					"originalStatement",
+					"payee",
+					"tags",
+				],
+				"conditions[].operator": [
+					"<",
+					"<=",
+					"=",
+					">",
+					">=",
+					"between",
+					"contains",
+					"equals",
+					"has_all",
+					"has_any",
+					"has_none",
+					"is",
+					"is_empty",
+					"is_not",
+					"is_uncategorized",
+					"not_contains",
+					"not_equals",
+					"starts_with",
+				],
+			},
+		},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -570,6 +704,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	3: FORMAT_3,
 	4: FORMAT_4,
 	5: FORMAT_5,
+	6: FORMAT_6,
 };
 
 /**
@@ -641,6 +776,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	3: "46379afad9ad779e410463911c025959a094281dace0ded8b5627f95a02bd822",
 	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
 	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
+	6: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
 };
 
 /**

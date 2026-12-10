@@ -20,6 +20,7 @@ import {
 	type TransactionXRayInput,
 	transactionXRayInput,
 	type UpdateTransactionRuleInput,
+	unavailableRuleFeature,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
@@ -75,17 +76,8 @@ function toDto(row: RuleRow): TransactionRuleDto {
 	};
 }
 
-/**
- * Actions and criteria whose behavior has not shipped yet. Each later ticket
- * removes its entry when the engine learns to apply it.
- */
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
-	const unavailable = [
-		actions.linkGoalId !== undefined && "Link to Goal",
-		(actions.setMemberAttribution !== undefined ||
-			conditions.some((c) => c.field === "memberAttribution")) &&
-			"Member attribution",
-	].find(Boolean);
+	const unavailable = unavailableRuleFeature(conditions, actions);
 	if (unavailable) {
 		throw new ServiceError(
 			422,

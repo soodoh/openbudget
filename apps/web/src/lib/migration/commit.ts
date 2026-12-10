@@ -7,9 +7,12 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	focusedView,
+	focusedViewCategory,
 	forecastPlanEntry,
 	forecastRolloverMove,
 	forecastRolloverReset,
+	importMapping,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -22,6 +25,7 @@ import {
 	target,
 	targetSnooze,
 	transaction,
+	transactionRule,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
@@ -30,6 +34,7 @@ import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
+import { mapRuleReferences } from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
@@ -447,6 +452,71 @@ export function commitNormalizedImport(
 					accountId: accountId(t.accountRef),
 					provider: t.provider,
 					externalTransactionId: t.externalTransactionId,
+				})),
+			);
+
+			// A rule names its Payees, Categories, Tags and Accounts by id inside
+			// JSON, so each is mapped to the new row. A Reviewer is a user of the
+			// source, so it becomes Anyone.
+			const restoredIdByKind = {
+				payee: payeeId,
+				category: categoryId,
+				tag: tagId,
+				account: accountId,
+				reviewer: () => null,
+				memberAttribution: () => null,
+			};
+			insertAll(
+				tx,
+				transactionRule,
+				data.transactionRules.map((rule, priority) => ({
+					id: generateId(),
+					budgetId,
+					name: rule.name,
+					priority,
+					enabled: rule.enabled,
+					stopProcessing: rule.stopProcessing,
+					...mapRuleReferences(rule, ({ kind, id }) =>
+						restoredIdByKind[kind](id),
+					),
+					hasWarning: rule.hasWarning,
+					warningMessage: rule.warningMessage,
+				})),
+			);
+			const views = data.focusedViews.map((view, sortOrder) => ({
+				id: generateId(),
+				sortOrder,
+				view,
+			}));
+			insertAll(
+				tx,
+				focusedView,
+				views.map(({ id, sortOrder, view }) => ({
+					id,
+					budgetId,
+					name: view.name,
+					sortOrder,
+				})),
+			);
+			insertAll(
+				tx,
+				focusedViewCategory,
+				views.flatMap(({ id, view }) =>
+					[...new Set(view.categoryRefs)].map((ref) => ({
+						focusedViewId: id,
+						categoryId: categoryId(ref),
+					})),
+				),
+			);
+			insertAll(
+				tx,
+				importMapping,
+				data.importMappings.map((mapping) => ({
+					id: generateId(),
+					budgetId,
+					name: mapping.name,
+					fileType: mapping.fileType,
+					columnMap: mapping.columnMap,
 				})),
 			);
 

@@ -39,7 +39,15 @@ import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
 } from "@/lib/contracts/migration";
-import { canFundCardPayoff } from "@/lib/contracts/planning";
+import { canFundCardPayoff, IMPORT_FILE_TYPES } from "@/lib/contracts/planning";
+import {
+	ruleActionsSchema,
+	ruleConditionSchema,
+} from "@/lib/contracts/transaction-rules";
+import {
+	isRowReference,
+	listRuleReferences,
+} from "@/lib/transaction-rule-references";
 import type {
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
@@ -55,6 +63,17 @@ const FORECAST_PLANNING_SECTIONS = [
 	"forecastPlanEntries",
 	"forecastRolloverMoves",
 	"forecastRolloverResets",
+] as const;
+
+/**
+ * Sections formatVersion 6 added: Transaction Rules, saved Focused Views and
+ * import mappings.
+ */
+const RULES_AND_VIEWS_SECTIONS = [
+	"transactionRules",
+	"focusedViews",
+	"focusedViewCategories",
+	"importMappings",
 ] as const;
 
 /**
@@ -86,6 +105,7 @@ const RESTORED_SECTIONS = [
 	"scheduledTransactionTags",
 	"scheduledTransactionSplits",
 	"scheduledTransactionSplitTags",
+	...RULES_AND_VIEWS_SECTIONS,
 ] as const;
 
 /** Sections formatVersion 4 added: Target Snoozes. */
@@ -102,6 +122,9 @@ const SCHEDULE_HISTORY_SECTIONS = [
 
 /** The first formatVersion that carries `SCHEDULE_HISTORY_SECTIONS`. */
 const SCHEDULE_HISTORY_FORMAT_VERSION = 5;
+
+/** The first formatVersion that carries `RULES_AND_VIEWS_SECTIONS`. */
+const RULES_AND_VIEWS_FORMAT_VERSION = 6;
 
 const FORECAST_PLANNING_SECTION_LABELS: Record<
 	(typeof FORECAST_PLANNING_SECTIONS)[number],
@@ -148,6 +171,12 @@ export const backupMatchSnapshotSchema = z.object({
 export const backupTransferPairSnapshotSchema = z.object({
 	categoryId: id.nullable(),
 });
+/**
+ * A Transaction Rule's `conditions` and `actions`: the rules API's own
+ * schemas, so restore accepts exactly what the app saves.
+ */
+export const backupRuleConditionsSchema = z.array(ruleConditionSchema);
+export const backupRuleActionsSchema = ruleActionsSchema;
 
 const rollover = {
 	rolloverEnabled: z.boolean().default(ROLLOVER_NOT_CONFIGURED.rolloverEnabled),
@@ -403,6 +432,32 @@ const backupSchema = z.object({
 	scheduledTransactionSplitTags: z
 		.array(z.object({ splitId: id, tagId: id }))
 		.default([]),
+	transactionRules: z.array(
+		z.object({
+			id,
+			name: z.string(),
+			priority: z.number().int(),
+			enabled: z.boolean().default(true),
+			stopProcessing: z.boolean().default(false),
+			conditions: backupRuleConditionsSchema,
+			actions: backupRuleActionsSchema,
+			hasWarning: z.boolean().default(false),
+			warningMessage: text,
+		}),
+	),
+	focusedViews: z.array(
+		z.object({ id, name: z.string(), sortOrder: z.number().int().default(0) }),
+	),
+	focusedViewCategories: z.array(
+		z.object({ focusedViewId: id, categoryId: id }),
+	),
+	importMappings: z.array(
+		z.object({
+			name: z.string(),
+			fileType: z.enum(IMPORT_FILE_TYPES),
+			columnMap: z.record(z.string(), z.string()),
+		}),
+	),
 });
 type Backup = z.infer<typeof backupSchema>;
 
@@ -474,6 +529,10 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 	const occurrencesBySchedule = groupBy(
 		backup.scheduledTransactionOccurrences,
 		(r) => r.scheduledTransactionId,
+	);
+	const categoriesByView = groupBy(
+		backup.focusedViewCategories,
+		(r) => r.focusedViewId,
 	);
 	const { budget } = backup;
 
@@ -657,7 +716,38 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 				externalTransactionId: t.externalTransactionId,
 			}),
 		),
+		// The backup's ids are the refs: rule references and view Categories
+		// name the same rows the other sections do.
+		transactionRules: [...backup.transactionRules]
+			.sort((a, b) => a.priority - b.priority || compareIds(a, b))
+			.map((rule) => ({
+				name: rule.name,
+				enabled: rule.enabled,
+				stopProcessing: rule.stopProcessing,
+				conditions: rule.conditions,
+				actions: rule.actions,
+				hasWarning: rule.hasWarning,
+				warningMessage: rule.warningMessage,
+			})),
+		focusedViews: [...backup.focusedViews]
+			.sort((a, b) => a.sortOrder - b.sortOrder || compareIds(a, b))
+			.map((view) => ({
+				name: view.name,
+				categoryRefs: (categoriesByView.get(view.id) ?? []).map(
+					({ categoryId }) => categoryId,
+				),
+			})),
+		importMappings: backup.importMappings.map((mapping) => ({
+			name: mapping.name,
+			fileType: mapping.fileType,
+			columnMap: mapping.columnMap,
+		})),
 	};
+}
+
+/** Ties in a sort order break by id, as the app lists them. */
+function compareIds(a: { id: string }, b: { id: string }): number {
+	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /** The oldest backup this build restores (OpenBudget 0.7). */
@@ -696,8 +786,8 @@ function upgradeFromVersion3(
 /**
  * Reads a formatVersion 4 file as version 5. Version 4 had no Scheduled
  * Transaction posting history and no Account Balance Snapshots, so both restore
- * empty; the caller rejects an older file that has them. The next bump chains
- * this through an `upgradeFromVersion5`.
+ * empty; the caller rejects an older file that has them. `upgradeFromVersion5`
+ * carries it on to the version this build writes.
  */
 function upgradeFromVersion4(
 	record: Record<string, unknown>,
@@ -917,6 +1007,65 @@ function readLegacyBackup(record: Record<string, unknown>): LegacyRead {
 }
 
 /**
+ * Reads a formatVersion 5 file as version 6. Version 5 had no Transaction
+ * Rules, Focused Views or import mappings, so the Budget restores without
+ * them; the caller rejects an older file that has them. The next bump chains
+ * this through an `upgradeFromVersion6`.
+ */
+function upgradeFromVersion5(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		...Object.fromEntries(RULES_AND_VIEWS_SECTIONS.map((s) => [s, []])),
+		formatVersion: 6,
+	};
+}
+
+/**
+ * Deleting a Payee, Category, Tag or account leaves the Transaction Rules that
+ * named it pointing at nothing, as does a Fresh Start that couldn't carry one
+ * over, and a backup has no row to map that id to.
+ * Restore drops such a rule with a warning, so it neither carries a source id
+ * nor quietly does something else.
+ */
+function dropRulesWithMissingReferences(backup: Backup): {
+	backup: Backup;
+	warnings: MigrationWarning[];
+} {
+	const known = {
+		payee: new Set(backup.payees.map(({ id }) => id)),
+		category: new Set(backup.categories.map(({ id }) => id)),
+		tag: new Set(backup.tags.map(({ id }) => id)),
+		account: new Set(backup.accounts.map(({ id }) => id)),
+	};
+	const dropped = backup.transactionRules.filter((rule) =>
+		listRuleReferences(rule)
+			.filter(isRowReference)
+			.some(({ kind, id }) => !known[kind].has(id)),
+	);
+	if (dropped.length === 0) return { backup, warnings: [] };
+	const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+		dropped.map(({ name }) => `"${name}"`),
+	);
+	const one = dropped.length === 1;
+	return {
+		backup: {
+			...backup,
+			transactionRules: backup.transactionRules.filter(
+				(rule) => !dropped.includes(rule),
+			),
+		},
+		warnings: [
+			{
+				code: "transaction_rules_dropped",
+				message: `${one ? "A Transaction Rule wasn't" : `${dropped.length} Transaction Rules weren't`} restored: ${names} ${one ? "names" : "name"} a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create ${one ? "it" : "them"} again in the new Budget.`,
+			},
+		],
+	};
+}
+
+/**
  * The app can leave a card payoff Target behind when its Category stops paying
  * a credit card (the account is deleted, or changes type with no
  * transactions). Its planning ignores such a Target, so restore drops it,
@@ -988,10 +1137,11 @@ function missingPostingHistoryWarnings(
 }
 
 /**
- * Rows of the schedule sections whose parent is missing. `normalize` nests rows
- * under their parent, so an orphan would otherwise vanish without a trace.
+ * Rows of the schedule and Focused View sections whose parent is missing.
+ * `normalize` nests rows under their parent, so an orphan would otherwise
+ * vanish without a trace.
  */
-function orphanedScheduleRows(backup: Backup): string[] {
+function orphanedRows(backup: Backup): string[] {
 	const schedules = new Set(backup.scheduledTransactions.map(({ id }) => id));
 	const lines = new Set(backup.scheduledTransactionSplits.map(({ id }) => id));
 	const problems: string[] = [];
@@ -1008,6 +1158,12 @@ function orphanedScheduleRows(backup: Backup): string[] {
 		if (!lines.has(splitId))
 			problems.push(
 				`A Scheduled Transaction split Tag refers to a missing split line (${splitId}).`,
+			);
+	const views = new Set(backup.focusedViews.map(({ id }) => id));
+	for (const { focusedViewId } of backup.focusedViewCategories)
+		if (!views.has(focusedViewId))
+			problems.push(
+				`A Focused View Category refers to a missing Focused View (${focusedViewId}).`,
 			);
 	return problems;
 }
@@ -1073,22 +1229,30 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.`,
 			],
 		};
-	const parsed = backupSchema.safeParse(
-		formatVersion === 2
-			? upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record)))
-			: formatVersion === 3
-				? upgradeFromVersion4(upgradeFromVersion3(record))
-				: formatVersion === 4
-					? upgradeFromVersion4(record)
-					: record,
-	);
+	if (
+		formatVersion < RULES_AND_VIEWS_FORMAT_VERSION &&
+		RULES_AND_VIEWS_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Transaction Rules, Focused Views or import mappings.`,
+			],
+		};
+	let upgraded = record;
+	if (formatVersion <= 2) upgraded = upgradeFromVersion2(upgraded);
+	if (formatVersion <= 3) upgraded = upgradeFromVersion3(upgraded);
+	if (formatVersion <= 4) upgraded = upgradeFromVersion4(upgraded);
+	if (formatVersion <= 5) upgraded = upgradeFromVersion5(upgraded);
+	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
-	const orphans = orphanedScheduleRows(parsed.data);
+	const orphans = orphanedRows(parsed.data);
 	if (orphans.length > 0) return { ok: false, errors: orphans };
-	const { backup, warnings: payoffWarnings } = dropStalePayoffTargets(
-		parsed.data,
-	);
+	const { backup: withoutStaleTargets, warnings: payoffWarnings } =
+		dropStalePayoffTargets(parsed.data);
+	const { backup, warnings: ruleWarnings } =
+		dropRulesWithMissingReferences(withoutStaleTargets);
 	return {
 		ok: true,
 		data: normalize(backup),
@@ -1096,13 +1260,14 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 			...(formatVersion === 2 ? planningNotRestoredWarnings(backup) : []),
 			...payoffWarnings,
 			...missingPostingHistoryWarnings(backup, formatVersion),
+			...ruleWarnings,
 		],
 		sourceFormat,
 	};
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 5, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 6, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

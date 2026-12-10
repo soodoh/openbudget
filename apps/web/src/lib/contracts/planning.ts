@@ -285,7 +285,33 @@ export const updateScheduledInput = createScheduledInput
 	);
 export type UpdateScheduledInput = z.infer<typeof updateScheduledInput>;
 
-export type ImportFileType = "csv" | "ofx";
+export const IMPORT_FILE_TYPES = ["csv", "ofx"] as const;
+export type ImportFileType = (typeof IMPORT_FILE_TYPES)[number];
+
+export function isImportFileType(value: unknown): value is ImportFileType {
+	return IMPORT_FILE_TYPES.some((type) => type === value);
+}
+
+/**
+ * Why a saved import mapping can't be kept, or null when it can. Shared by
+ * `ImportService.createMapping` and Migration Import validation.
+ */
+export function importMappingProblem(mapping: {
+	name: unknown;
+	fileType: unknown;
+	columnMap: unknown;
+}): string | null {
+	const { name, fileType, columnMap } = mapping;
+	if (typeof name !== "string" || name.trim() === "")
+		return "Mapping name is required";
+	if (!isImportFileType(fileType)) return "fileType must be 'csv' or 'ofx'";
+	if (!columnMap || typeof columnMap !== "object" || Array.isArray(columnMap))
+		return "columnMap must be an object";
+	const date = (columnMap as Record<string, unknown>).date;
+	if (fileType === "csv" && (typeof date !== "string" || date.trim() === ""))
+		return "columnMap.date is required for CSV mappings";
+	return null;
+}
 
 export interface ImportColumnMap {
 	date: string;

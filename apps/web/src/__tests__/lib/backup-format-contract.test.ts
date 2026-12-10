@@ -23,10 +23,13 @@ import {
 	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+import { IMPORT_FILE_TYPES } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import {
 	backupMatchSnapshotSchema,
 	backupRolloverPeriodSchema,
+	backupRuleActionsSchema,
+	backupRuleConditionsSchema,
 	backupTransferPairSnapshotSchema,
 } from "@/lib/migration/sources/openbudget-json";
 import {
@@ -83,6 +86,10 @@ const SECTION_TABLES: Record<
 	forecastRolloverMoves: schema.forecastRolloverMove,
 	forecastRolloverResets: schema.forecastRolloverReset,
 	syncedTransactionTombstones: schema.syncedTransactionTombstone,
+	transactionRules: schema.transactionRule,
+	focusedViews: schema.focusedView,
+	focusedViewCategories: schema.focusedViewCategory,
+	importMappings: schema.importMapping,
 };
 
 /** A backup with at least one row in every section, so no section is judged by an empty array. */
@@ -245,6 +252,44 @@ function exportFullBackup(): BudgetBackup {
 		})
 		.run();
 
+	db.insert(schema.transactionRule)
+		.values({
+			id: generateId(),
+			budgetId,
+			name: "Rule",
+			priority: 0,
+			conditions: [
+				{
+					field: "originalStatement",
+					enabled: true,
+					operator: "contains",
+					value: "AMZN",
+				},
+			],
+			actions: {
+				classification: { type: "setCategory", categoryId },
+				addTagIds: [tagId],
+				removeTagIds: [],
+			},
+		})
+		.run();
+	const focusedViewId = generateId();
+	db.insert(schema.focusedView)
+		.values({ id: focusedViewId, budgetId, name: "View", sortOrder: 0 })
+		.run();
+	db.insert(schema.focusedViewCategory)
+		.values({ focusedViewId, categoryId })
+		.run();
+	db.insert(schema.importMapping)
+		.values({
+			id: generateId(),
+			budgetId,
+			name: "Mapping",
+			fileType: "csv",
+			columnMap: { date: "Date" },
+		})
+		.run();
+
 	return new ExportService(db).exportBackup(budgetId, userId);
 }
 
@@ -256,6 +301,9 @@ function enumValuesFor(
 ): readonly string[] | undefined {
 	// A Target's `type` is derived on export, not a column.
 	if (section === "targets" && field === "type") return TARGET_TYPES;
+	// A plain text column the app and the adapter both restrict.
+	if (section === "importMappings" && field === "fileType")
+		return IMPORT_FILE_TYPES;
 	const column = (
 		getTableColumns(table) as Record<string, { enumValues?: string[] }>
 	)[field];
@@ -275,13 +323,20 @@ const JSON_COLUMN_SCHEMAS: Record<string, Record<string, z.ZodType>> = {
 		matchedPreviousSnapshot: backupMatchSnapshotSchema,
 		transferPairSnapshot: backupTransferPairSnapshotSchema,
 	},
+	transactionRules: {
+		conditions: backupRuleConditionsSchema,
+		actions: backupRuleActionsSchema,
+	},
 };
 
 /**
  * JSON columns in an exported table that the contract deliberately doesn't
  * freeze, as `section.field` with the reason. Empty today.
  */
-const UNFROZEN_JSON_COLUMNS: Record<string, string> = {};
+const UNFROZEN_JSON_COLUMNS: Record<string, string> = {
+	"importMappings.columnMap":
+		"A free-form map from a transaction field to a column header in the user's file; the adapter keeps every string entry, and a field it doesn't use is ignored by file import.",
+};
 
 /** Drizzle's column type for `text(..., { mode: "json" })`. */
 const JSON_COLUMN_TYPE = "SQLiteTextJson";
@@ -297,11 +352,25 @@ function exportedJsonColumns(): string[] {
 
 /**
  * Every leaf path of a Zod schema (object keys joined by ".", array items
- * marked "[]"), and the values of each enum leaf. A node it can't walk (a
- * union, a record) throws, so a schema can't be frozen under-specified.
+ * marked "[]"), and the values of each enum or literal leaf. A union's options
+ * share its path, so their leaves and enum values merge (a rule condition's
+ * `operator` lists every operator any condition accepts). A node it can't
+ * walk (a record, a transform) throws, so a schema can't be frozen
+ * under-specified.
  */
 function walkSchema(node: z.ZodType, path: string, out: NestedContract): void {
-	if (node instanceof z.ZodObject) {
+	const addEnum = (values: readonly string[]) => {
+		out.fields.push(path);
+		out.enums[path] = [
+			...new Set([...(out.enums[path] ?? []), ...values]),
+		].sort();
+	};
+	if (node instanceof z.ZodUnion) {
+		for (const option of node.options as readonly z.ZodType[])
+			walkSchema(option, path, out);
+	} else if (node instanceof z.ZodLiteral) {
+		addEnum([...node.values].map(String));
+	} else if (node instanceof z.ZodObject) {
 		for (const [key, child] of Object.entries(
 			node.shape as Record<string, z.ZodType>,
 		))
@@ -315,8 +384,7 @@ function walkSchema(node: z.ZodType, path: string, out: NestedContract): void {
 	) {
 		walkSchema(node.unwrap() as z.ZodType, path, out);
 	} else if (node instanceof z.ZodEnum) {
-		out.fields.push(path);
-		out.enums[path] = node.options.map(String).sort();
+		addEnum(node.options.map(String));
 	} else if (
 		node instanceof z.ZodString ||
 		node instanceof z.ZodNumber ||
@@ -337,7 +405,7 @@ function nestedContractFor(section: string): NestedContract | undefined {
 	const nested: NestedContract = { fields: [], enums: {} };
 	for (const [field, node] of Object.entries(columns))
 		walkSchema(node, field, nested);
-	nested.fields.sort();
+	nested.fields = [...new Set(nested.fields)].sort();
 	return nested;
 }
 
@@ -460,6 +528,7 @@ describe("backup format contract", () => {
 			SCHEDULE_STATUSES,
 			TAG_COLORS,
 			TRANSACTION_MATCH_STATES,
+			IMPORT_FILE_TYPES,
 		};
 		for (const [name, values] of Object.entries(validated))
 			expect(recorded, `${name} is missing from the frozen contract`).toContain(
@@ -512,6 +581,12 @@ describe("backup format contract", () => {
 		expectTypeOf<
 			Array<z.infer<typeof backupRolloverPeriodSchema>>
 		>().toEqualTypeOf<Periods<"categories">>();
+		expectTypeOf<z.infer<typeof backupRuleConditionsSchema>>().toEqualTypeOf<
+			Row<"transactionRules">["conditions"]
+		>();
+		expectTypeOf<z.infer<typeof backupRuleActionsSchema>>().toEqualTypeOf<
+			Row<"transactionRules">["actions"]
+		>();
 	});
 
 	it("matches what the exporter writes for the current BACKUP_FORMAT_VERSION", () => {

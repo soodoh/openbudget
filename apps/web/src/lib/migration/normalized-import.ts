@@ -26,6 +26,11 @@ import type {
 	ForecastPlanTarget,
 	RolloverColumns,
 } from "@/lib/contracts/forecast";
+import type { ImportFileType } from "@/lib/contracts/planning";
+import type {
+	RuleActions,
+	RuleCondition,
+} from "@/lib/contracts/transaction-rules";
 
 /**
  * The source-independent **Migration Import** IR. Every source adapter
@@ -68,6 +73,12 @@ export interface NormalizedBudgetImport {
 	balanceSnapshots: NormalizedBalanceSnapshot[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
+	/** **Transaction Rules** in cascade order: the first runs first. */
+	transactionRules: NormalizedTransactionRule[];
+	/** Saved **Focused Views**, in the order the Budget lists them. */
+	focusedViews: NormalizedFocusedView[];
+	/** Saved CSV/OFX column mappings for single-account file import. */
+	importMappings: NormalizedImportMapping[];
 }
 
 /** Forecast Mode **Rollover** settings, keyed like the schema's columns. */
@@ -320,4 +331,33 @@ export interface NormalizedSyncedTransactionTombstone {
 	accountRef: string;
 	provider: BankSyncProviderId;
 	externalTransactionId: string;
+}
+
+/**
+ * A **Transaction Rule**. Every Payee, Category, Tag and Account its
+ * conditions and actions name (`listRuleReferences`) is a ref, which the
+ * commit maps to the new id. A Needs Review Reviewer is a user, not a row, so
+ * the commit makes it Anyone.
+ */
+export interface NormalizedTransactionRule {
+	name: string;
+	enabled: boolean;
+	stopProcessing: boolean;
+	conditions: RuleCondition[];
+	actions: RuleActions;
+	/** Needs Attention, as the source flagged it. */
+	hasWarning: boolean;
+	warningMessage: string | null;
+}
+
+export interface NormalizedFocusedView {
+	name: string;
+	categoryRefs: string[];
+}
+
+/** Maps a file's columns to transaction fields; it names no rows. */
+export interface NormalizedImportMapping {
+	name: string;
+	fileType: ImportFileType;
+	columnMap: Record<string, string>;
 }
