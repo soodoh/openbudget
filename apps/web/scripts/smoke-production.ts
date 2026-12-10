@@ -28,6 +28,9 @@ type Session = { user: { email: string } };
 const month = "2026-11";
 const hideAmountsPath = "/api/settings/hide-amounts";
 
+const differentiateWithoutColorPath =
+	"/api/settings/differentiate-without-color";
+
 /** Backups differ between downloads only in when they were taken. */
 function withoutExportedAt(
 	backup: BudgetBackup,
@@ -35,8 +38,6 @@ function withoutExportedAt(
 	const { exportedAt: _exportedAt, ...rest } = backup;
 	return rest;
 }
-const differentiateWithoutColorPath =
-	"/api/settings/differentiate-without-color";
 
 // Exercise the built server against a disposable database, never the user's data.
 const directory = await mkdtemp(join(tmpdir(), "openbudget-smoke-"));

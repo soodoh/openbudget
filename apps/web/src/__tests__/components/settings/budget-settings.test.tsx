@@ -984,18 +984,18 @@ it("disables every download button while Hide Amounts is enabled", async () => {
 	const assignments = page.getByRole("button", {
 		name: "Budget Assignments (CSV)",
 	});
-	const snapshot = page.getByRole("button", {
+	const backup = page.getByRole("button", {
 		name: "Backup (JSON)",
 	});
 	await expect.element(transactions).toBeEnabled();
 	await toggle.click();
 	await expect.element(transactions).toBeDisabled();
 	await expect.element(assignments).toBeDisabled();
-	await expect.element(snapshot).toBeDisabled();
+	await expect.element(backup).toBeDisabled();
 	await toggle.click();
 	await expect.element(transactions).toBeEnabled();
 	await expect.element(assignments).toBeEnabled();
-	await expect.element(snapshot).toBeEnabled();
+	await expect.element(backup).toBeEnabled();
 });
 
 it.each([

@@ -69,11 +69,8 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
  * still reads it after a restore. Add a column here to drop it; the types and
  * the removal both follow this list.
  */
-export const DROPPED_BUDGET_COLUMNS = ["createdBy"] as const;
-export const DROPPED_TRANSACTION_COLUMNS = [
-	"reviewerId",
-	"bankConnectionId",
-] as const;
+const DROPPED_BUDGET_COLUMNS = ["createdBy"] as const;
+const DROPPED_TRANSACTION_COLUMNS = ["reviewerId", "bankConnectionId"] as const;
 
 type BackupBudget = WithoutSyncState<
 	Omit<typeof budget.$inferSelect, (typeof DROPPED_BUDGET_COLUMNS)[number]>
@@ -478,7 +475,7 @@ export class ExportService {
 		return lines.join("\r\n");
 	}
 
-	exportJson(budgetId: string, userId: string): BudgetBackup {
+	exportBackup(budgetId: string, userId: string): BudgetBackup {
 		this.requireExportsEnabled(userId);
 		const budgetRow = this.getBudgetOrThrow(budgetId);
 

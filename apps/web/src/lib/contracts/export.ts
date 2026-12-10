@@ -17,7 +17,7 @@ export const BACKUP_FORMAT_VERSION = 2;
 export const EXPORTS_DISABLED_MESSAGE =
 	"CSV and JSON exports are disabled while Hide Amounts is on.";
 
-/** What the JSON backup deliberately leaves out, as shown in the Export dialog. */
+/** What the JSON backup deliberately leaves out, as shown on the Export settings card. */
 export const BACKUP_EXCLUSIONS = [
 	"secrets",
 	"Bank Connections",

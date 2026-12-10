@@ -65,7 +65,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/exports/")({
 						});
 					}
 
-					const backup = exportService.exportJson(params.budgetId, user.id);
+					const backup = exportService.exportBackup(params.budgetId, user.id);
 					return new Response(JSON.stringify(backup, null, 2), {
 						headers: {
 							"Content-Type": "application/json; charset=utf-8",

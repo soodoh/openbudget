@@ -4,8 +4,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import {
-	DROPPED_BUDGET_COLUMNS,
-	DROPPED_TRANSACTION_COLUMNS,
 	ExportService,
 	ExportServiceError,
 	formatCsvTextCell,
@@ -440,7 +438,7 @@ describe("ExportService", () => {
 		});
 	});
 
-	describe("exportJson", () => {
+	describe("exportBackup", () => {
 		it("returns a complete budget backup isolated to the requested budget", () => {
 			const now = new Date();
 			const txId = generateId();
@@ -532,7 +530,7 @@ describe("ExportService", () => {
 				.values({ scheduledTransactionId: scheduleId, tagId })
 				.run();
 
-			const backup = service.exportJson(budgetId, userId);
+			const backup = service.exportBackup(budgetId, userId);
 
 			expect(backup.budget.id).toBe(budgetId);
 			expect(backup.accounts).toHaveLength(1);
@@ -564,7 +562,7 @@ describe("ExportService", () => {
 		describe("versioned backup envelope", () => {
 			it("wraps the budget data in formatVersion 2 with exportedAt and appVersion", () => {
 				const before = Date.now();
-				const backup = service.exportJson(budgetId, userId);
+				const backup = service.exportBackup(budgetId, userId);
 				const after = Date.now();
 
 				expect(backup.formatVersion).toBe(2);
@@ -591,7 +589,7 @@ describe("ExportService", () => {
 				new UserSettingsService(db).setHideAmounts(userId, true);
 
 				for (const run of [
-					() => service.exportJson(budgetId, userId),
+					() => service.exportBackup(budgetId, userId),
 					() => service.exportTransactionsCsv(budgetId, userId),
 				]) {
 					try {
@@ -609,7 +607,7 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportJson(budgetId, userId).formatVersion).toBe(2);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -624,8 +622,8 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportJson(budgetId, userId).formatVersion).toBe(2);
-				expect(() => service.exportJson(budgetId, otherUser)).toThrow(
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);
 			});
@@ -796,7 +794,7 @@ describe("ExportService", () => {
 					})
 					.run();
 
-				const backup = service.exportJson(budgetId, userId);
+				const backup = service.exportBackup(budgetId, userId);
 				const text = JSON.stringify(backup);
 
 				// The budget data itself is still there.
@@ -837,29 +835,15 @@ describe("ExportService", () => {
 				]) {
 					expect(text).not.toContain(value);
 				}
-				for (const key of [
-					"createdBy",
-					"reviewerId",
-					"bankConnectionId",
-					"userId",
-					"actorUserId",
-					"actorNameSnapshot",
-					"encryptedCredentials",
-					"tokenHash",
-					"members",
-					"starredAccounts",
-					"bankConnections",
-					"pendingTransactions",
-					"syncTombstones",
-					"entityType",
-					"deletedRevision",
-				]) {
-					expect(text).not.toContain(`"${key}"`);
-				}
 			});
 
 			it("never carries a user or Bank Connection reference on any row", () => {
 				const reviewerId = generateId();
+				const txId = generateId();
+				const splitId = generateId();
+				const scheduleId = generateId();
+				const scheduleSplitId = generateId();
+				const tagId = generateId();
 				db.insert(schema.user)
 					.values({
 						id: reviewerId,
@@ -868,20 +852,77 @@ describe("ExportService", () => {
 						emailVerified: false,
 					})
 					.run();
-				db.insert(schema.transaction)
+				db.insert(schema.tag)
+					.values({ id: tagId, budgetId, name: "Tax", sortOrder: 0 })
+					.run();
+				db.insert(schema.target)
 					.values({
 						id: generateId(),
+						categoryId,
+						cadence: "monthly",
+						rolloverBehavior: "set_aside",
+						amount: 600,
+					})
+					.run();
+				db.insert(schema.monthlyBudget)
+					.values({
+						id: generateId(),
+						categoryId,
+						month: "2026-03",
+						assigned: 600,
+					})
+					.run();
+				db.insert(schema.transaction)
+					.values({
+						id: txId,
 						accountId,
 						date: "2026-03-15",
 						amount: -1,
+						payeeId,
 						reviewerId,
 					})
 					.run();
+				db.insert(schema.transactionTag)
+					.values({ transactionId: txId, tagId })
+					.run();
+				db.insert(schema.transactionSplit)
+					.values({ id: splitId, transactionId: txId, categoryId, amount: -1 })
+					.run();
+				db.insert(schema.transactionSplitTag).values({ splitId, tagId }).run();
+				db.insert(schema.scheduledTransaction)
+					.values({
+						id: scheduleId,
+						accountId,
+						frequency: "monthly",
+						nextDate: "2026-04-01",
+						amount: -1,
+					})
+					.run();
+				db.insert(schema.scheduledTransactionTag)
+					.values({ scheduledTransactionId: scheduleId, tagId })
+					.run();
+				db.insert(schema.scheduledTransactionSplit)
+					.values({
+						id: scheduleSplitId,
+						scheduledTransactionId: scheduleId,
+						categoryId,
+						amount: -1,
+					})
+					.run();
+				db.insert(schema.scheduledTransactionSplitTag)
+					.values({ splitId: scheduleSplitId, tagId })
+					.run();
+				db.insert(schema.syncedTransactionTombstone)
+					.values({
+						id: generateId(),
+						accountId,
+						provider: "simplefin",
+						externalTransactionId: "tombstoned",
+					})
+					.run();
 
-				const backup = service.exportJson(budgetId, userId);
-				const forbidden = new Set<string>([
-					...DROPPED_BUDGET_COLUMNS,
-					...DROPPED_TRANSACTION_COLUMNS,
+				const backup = service.exportBackup(budgetId, userId);
+				const forbidden = new Set([
 					"createdBy",
 					"reviewerId",
 					"userId",
@@ -895,13 +936,16 @@ describe("ExportService", () => {
 					}
 				};
 
-				for (const [key, value] of Object.entries(backup)) {
-					if (Array.isArray(value)) {
-						for (const row of value) check(key, row as object);
-					}
+				// Every table holds a row, so the walk below checks each of them.
+				const tables = Object.entries(backup).filter(([, value]) =>
+					Array.isArray(value),
+				);
+				expect(tables).toHaveLength(16);
+				for (const [key, rows] of tables) {
+					expect(rows, key).not.toHaveLength(0);
+					for (const row of rows as object[]) check(key, row);
 				}
 				check("budget", backup.budget);
-				expect(backup.transactions.length).toBeGreaterThan(0);
 				expect(leaks).toEqual([]);
 			});
 		});
@@ -943,7 +987,7 @@ describe("ExportService", () => {
 				}
 			});
 
-			const backup = service.exportJson(budgetId, userId);
+			const backup = service.exportBackup(budgetId, userId);
 			expect(backup.transactions).toHaveLength(totalRows);
 			expect(backup.splits).toHaveLength(totalRows);
 		});
@@ -976,14 +1020,14 @@ describe("ExportService", () => {
 					amount: -1,
 				})
 				.run();
-			const before = service.exportJson(budgetId, userId);
+			const before = service.exportBackup(budgetId, userId);
 			const temporary = generateId();
 			db.insert(schema.payee)
 				.values({ id: temporary, budgetId, name: "Temporary" })
 				.run();
 			db.delete(schema.payee).where(eq(schema.payee.id, temporary)).run();
 
-			const after = service.exportJson(budgetId, userId);
+			const after = service.exportBackup(budgetId, userId);
 
 			expect({ ...after, exportedAt: "" }).toEqual({
 				...before,
@@ -1010,7 +1054,7 @@ describe("ExportService", () => {
 
 		it("throws 404 when budget does not exist", () => {
 			try {
-				service.exportJson("non-existent-id", userId);
+				service.exportBackup("non-existent-id", userId);
 				expect.unreachable("Should have thrown 404");
 			} catch (err) {
 				expect(err).toBeInstanceOf(ExportServiceError);
