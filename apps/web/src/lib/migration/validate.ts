@@ -6,14 +6,18 @@ import {
 	isValidDay,
 	isValidMonth,
 	isValidTimezone,
+	linkedAccountModeRefusal,
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
+	budgetingScopeModeRefusal,
 	canHoldForecastPlanned,
+	flexBucketModeRefusal,
 	forecastPlanTargetKey,
 	isForecastExpenseGroup,
 	isSameForecastPlanTarget,
 	moveRolloverInput,
+	rolloverModeRefusal,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
 import {
@@ -96,6 +100,21 @@ export function validateNormalizedImport(
 	for (const group of data.categoryGroups) {
 		const refusal = categoryGroupKindRefusal(data.budget.mode, group.kind);
 		if (refusal !== null) fail(`Category Group "${group.name}": ${refusal}`);
+		const owner = `Category Group "${group.name}"`;
+		const mode = data.budget.mode;
+		for (const modeRefusal of [
+			budgetingScopeModeRefusal(mode, group.budgetingScope),
+			flexBucketModeRefusal(mode, group.flexBucket),
+			rolloverModeRefusal(mode, group.rollover),
+		])
+			if (modeRefusal !== null) fail(`${owner}: ${modeRefusal}`);
+	}
+	{
+		const refusal = rolloverModeRefusal(
+			data.budget.mode,
+			data.budget.flexBudgetRollover,
+		);
+		if (refusal !== null) fail(`The Flex Budget: ${refusal}`);
 	}
 
 	const linkedAccounts = new Set<string>();
@@ -103,6 +122,14 @@ export function validateNormalizedImport(
 		const owner = `Category "${cat.name}"`;
 		requireRef(groups, cat.groupRef, owner, "Category Group");
 		requireRef(accounts, cat.linkedAccountRef, owner, "account");
+		for (const modeRefusal of [
+			cat.linkedAccountRef === null
+				? null
+				: linkedAccountModeRefusal(data.budget.mode),
+			flexBucketModeRefusal(data.budget.mode, cat.flexBucket),
+			rolloverModeRefusal(data.budget.mode, cat.rollover),
+		])
+			if (modeRefusal !== null) fail(`${owner}: ${modeRefusal}`);
 		if (cat.linkedAccountRef !== null) {
 			if (linkedAccounts.has(cat.linkedAccountRef))
 				fail(

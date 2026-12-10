@@ -34,6 +34,12 @@ source.
   Category ref only has to resolve.
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
+- Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
+  account on a Category in Forecast Mode (`linkedAccountModeRefusal`), and
+  non-default Flex Bucket, By Group or Rollover settings on a group, Category
+  or the Flex Budget in Zero-Based Mode (`flexBucketModeRefusal`,
+  `budgetingScopeModeRefusal`, `rolloverModeRefusal` in
+  `lib/contracts/forecast.ts`).
 - At most one Credit Card Payment Category per card; Tag names are unique.
 - Transfers point back at each other, including split transfer lines. Split
   lines add up to the transaction amount.
