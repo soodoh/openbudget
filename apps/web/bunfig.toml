@@ -1,0 +1,2 @@
+[test]
+preload = ["./scripts/refuse-bun-test.ts"]

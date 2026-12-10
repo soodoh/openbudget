@@ -39,7 +39,17 @@ cd apps/web && bun run test:run src/__tests__/components/register/transaction-re
 
 Run Vitest through these scripts. Starting it another way (`bunx vitest`,
 `npx vitest`) runs it under Node, so the config throws an error naming
-`bun run test:run`.
+`bun run test:run`. `bun test` (Bun's own runner) is refused too:
+`apps/web/bunfig.toml` preloads `scripts/refuse-bun-test.ts`, which prints
+the same pointer and exits 1 before any test runs. Bun reads that file only
+from the current directory, so the root `smoke:container` script is unaffected.
+
+Passing tests hide their `console.log` output. To see it, add
+`--silent=false`:
+
+```sh
+cd apps/web && bun run test:run <file> --silent=false
+```
 
 ## Test suites
 
