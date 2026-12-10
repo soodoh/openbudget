@@ -3,6 +3,16 @@ import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
+// Vitest's `#!/usr/bin/env node` shebang runs it under Node for `bunx vitest`,
+// `npx vitest` and a direct `vitest`. Tests that use Bun APIs then fail with
+// errors that look like broken tests, so refuse to load instead.
+if (!process.versions.bun) {
+	throw new Error(
+		"Run Vitest under Bun: from apps/web, run `bun run test:run [file]` " +
+			"(or `bun run test` for watch mode). See apps/web/TESTING.md.",
+	);
+}
+
 export default defineConfig({
 	plugins: [tailwindcss(), react()],
 	resolve: { tsconfigPaths: true },

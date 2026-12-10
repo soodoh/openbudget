@@ -37,6 +37,10 @@ The root Turbo script does not forward positional test file paths to Vitest.
 cd apps/web && bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 ```
 
+Run Vitest through these scripts. Starting it another way (`bunx vitest`,
+`npx vitest`) runs it under Node, so the config throws an error naming
+`bun run test:run`.
+
 ## Test suites
 
 - **Unit/service tests:** `src/**/*.test.{ts,tsx}`, excluding
