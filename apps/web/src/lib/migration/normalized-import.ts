@@ -17,7 +17,10 @@ import type {
 	TagColor,
 	TransactionMatchState,
 } from "@/lib/contracts/common";
-import type { RolloverPeriod } from "@/lib/contracts/forecast";
+import type {
+	ForecastPlanTarget,
+	RolloverPeriod,
+} from "@/lib/contracts/forecast";
 
 /**
  * The source-independent **Migration Import** IR. Every source adapter
@@ -195,6 +198,30 @@ export type NormalizedPlanTarget =
 	| { kind: "category"; categoryRef: string }
 	| { kind: "category_group"; groupRef: string }
 	| { kind: "flex_budget" };
+
+/**
+ * `target` as a `ForecastPlanTarget`, its Category or group ref mapped
+ * through `resolve` (to a new id on commit, or checked by validation).
+ */
+export function resolvePlanTarget(
+	target: NormalizedPlanTarget,
+	resolve: { category(ref: string): string; group(ref: string): string },
+): ForecastPlanTarget {
+	switch (target.kind) {
+		case "category":
+			return {
+				kind: "category",
+				categoryId: resolve.category(target.categoryRef),
+			};
+		case "category_group":
+			return {
+				kind: "category_group",
+				groupId: resolve.group(target.groupRef),
+			};
+		case "flex_budget":
+			return { kind: "flex_budget" };
+	}
+}
 
 export interface NormalizedPlannedEntry {
 	target: NormalizedPlanTarget;

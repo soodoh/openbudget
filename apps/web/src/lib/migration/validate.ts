@@ -4,11 +4,13 @@ import {
 	isValidMonth,
 	isValidTimezone,
 } from "@/lib/contracts/common";
+import { forecastPlanTargetKey } from "@/lib/contracts/forecast";
 import { isSupportedCurrency } from "@/lib/currency";
-import type {
-	NormalizedBudgetImport,
-	NormalizedPlanTarget,
-	NormalizedTransaction,
+import {
+	type NormalizedBudgetImport,
+	type NormalizedPlanTarget,
+	type NormalizedTransaction,
+	resolvePlanTarget,
 } from "./normalized-import";
 
 const MAX_REPORTED_ERRORS = 20;
@@ -146,6 +148,9 @@ export function validateNormalizedImport(
 		}
 	}
 
+	const requireMonth = (month: string, owner: string) => {
+		if (!isValidMonth(month)) fail(`${owner} has an invalid month ${month}.`);
+	};
 	const assigned = new Set<string>();
 	for (const a of data.assignments) {
 		requireRef(
@@ -154,54 +159,54 @@ export function validateNormalizedImport(
 			`Assigned for ${a.month}`,
 			"Category",
 		);
-		if (!isValidMonth(a.month))
-			fail(`Assigned has an invalid month ${a.month}.`);
+		requireMonth(a.month, "Assigned");
 		const key = `${a.categoryRef}\u0000${a.month}`;
 		if (assigned.has(key))
 			fail(`A Category has two Assigned values for ${a.month}.`);
 		assigned.add(key);
 	}
 
-	const planTargetKey = (target: NormalizedPlanTarget, owner: string) => {
-		switch (target.kind) {
-			case "category":
-				requireRef(categories, target.categoryRef, owner, "Category");
-				return `category\u0000${target.categoryRef}`;
-			case "category_group":
-				requireRef(groups, target.groupRef, owner, "Category Group");
-				return `category_group\u0000${target.groupRef}`;
-			case "flex_budget":
-				return "flex_budget";
-		}
-	};
-	const requireMonth = (month: string, owner: string) => {
-		if (!isValidMonth(month)) fail(`${owner} has an invalid month ${month}.`);
-	};
+	/** Reports a target whose Category or group is missing; returns its key. */
+	const checkedTargetKey = (target: NormalizedPlanTarget, owner: string) =>
+		forecastPlanTargetKey(
+			resolvePlanTarget(target, {
+				category: (ref) => {
+					requireRef(categories, ref, owner, "Category");
+					return ref;
+				},
+				group: (ref) => {
+					requireRef(groups, ref, owner, "Category Group");
+					return ref;
+				},
+			}),
+		);
 
 	const planned = new Set<string>();
 	for (const entry of data.plannedEntries) {
 		const owner = `Planned for ${entry.month}`;
-		const key = `${planTargetKey(entry.target, owner)}\u0000${entry.entryKind}\u0000${entry.month}`;
+		const key = `${checkedTargetKey(entry.target, owner)}\u0000${entry.entryKind}\u0000${entry.month}`;
 		requireMonth(entry.month, "Planned");
 		if (planned.has(key))
 			fail(
-				`A Planned target has two ${entry.entryKind} entries for ${entry.month}.`,
+				`A Category, Category Group or the Flex Budget has Planned stored twice for ${entry.month}.`,
 			);
 		planned.add(key);
 	}
 	for (const move of data.rolloverMoves) {
 		const owner = `A Move Rollover in ${move.month}`;
-		planTargetKey(move.from, owner);
-		planTargetKey(move.to, owner);
+		checkedTargetKey(move.from, owner);
+		checkedTargetKey(move.to, owner);
 		requireMonth(move.month, "A Move Rollover");
 	}
 	const resets = new Set<string>();
 	for (const reset of data.rolloverResets) {
 		const owner = `A Reset Rollover in ${reset.month}`;
-		const key = `${planTargetKey(reset.target, owner)}\u0000${reset.month}`;
+		const key = `${checkedTargetKey(reset.target, owner)}\u0000${reset.month}`;
 		requireMonth(reset.month, "A Reset Rollover");
 		if (resets.has(key))
-			fail(`A Rollover target has two Resets in ${reset.month}.`);
+			fail(
+				`A Category, Category Group or the Flex Budget has two Reset Rollovers in ${reset.month}.`,
+			);
 		resets.add(key);
 	}
 

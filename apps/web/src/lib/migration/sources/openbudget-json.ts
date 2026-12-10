@@ -469,6 +469,34 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 	};
 }
 
+const FORECAST_PLANNING_SECTIONS = [
+	"forecastPlanEntries",
+	"forecastRolloverMoves",
+	"forecastRolloverResets",
+] as const;
+
+/**
+ * A Forecast backup made before its planning state was exported restores
+ * with no Planned, Moves or Resets, so every Remaining differs: say so.
+ */
+function forecastPlanningWarnings(
+	raw: Record<string, unknown>,
+	backup: Backup,
+): MigrationWarning[] {
+	if (
+		backup.budget.mode !== "forecast" ||
+		FORECAST_PLANNING_SECTIONS.some((section) => section in raw)
+	)
+		return [];
+	return [
+		{
+			code: "forecast_planning_not_restored",
+			message:
+				"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
+		},
+	];
+}
+
 function deferredWarnings(raw: Record<string, unknown>): MigrationWarning[] {
 	const warnings: MigrationWarning[] = [];
 	for (const [section, message] of Object.entries(DEFERRED_SECTIONS)) {
@@ -525,7 +553,10 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	return {
 		ok: true,
 		data: normalize(parsed.data),
-		warnings: deferredWarnings(record),
+		warnings: [
+			...forecastPlanningWarnings(record, parsed.data),
+			...deferredWarnings(record),
+		],
 	};
 }
 

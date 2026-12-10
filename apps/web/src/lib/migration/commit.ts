@@ -18,14 +18,14 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
-import type { ForecastPlanTarget } from "@/lib/contracts/forecast";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
-import type {
-	NormalizedBudgetImport,
-	NormalizedPlanTarget,
+import {
+	type NormalizedBudgetImport,
+	type NormalizedPlanTarget,
+	resolvePlanTarget,
 } from "./normalized-import";
 import { importedBalances, validateNormalizedImport } from "./validate";
 
@@ -270,22 +270,7 @@ export function commitNormalizedImport(
 			// rebuilt from the new ids rather than copied.
 			const planTarget = (target: NormalizedPlanTarget) =>
 				planTargetColumnValues(
-					((): ForecastPlanTarget => {
-						switch (target.kind) {
-							case "category":
-								return {
-									kind: "category",
-									categoryId: categoryId(target.categoryRef),
-								};
-							case "category_group":
-								return {
-									kind: "category_group",
-									groupId: groupId(target.groupRef),
-								};
-							case "flex_budget":
-								return { kind: "flex_budget" };
-						}
-					})(),
+					resolvePlanTarget(target, { category: categoryId, group: groupId }),
 				);
 			insertAll(
 				tx,

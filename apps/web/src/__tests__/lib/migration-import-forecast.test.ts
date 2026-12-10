@@ -358,10 +358,20 @@ describe("Migration Import: Forecast planning state", () => {
 			forecastRolloverResets: _resets,
 			...older
 		} = JSON.parse(backupOf(budgetId));
+		const contents = JSON.stringify(older);
 
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([
+			{
+				code: "forecast_planning_not_restored",
+				message:
+					"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
+			},
+		]);
 		const restored = service.commit(restorerId, {
 			source: SOURCE,
-			contents: JSON.stringify(older),
+			contents,
 			name: "Older",
 		});
 
