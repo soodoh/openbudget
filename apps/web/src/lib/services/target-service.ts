@@ -10,12 +10,16 @@ import {
 	targetSnooze,
 } from "../../db/schema";
 import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
-import type { TargetDto, UpsertTargetInput } from "../contracts/planning";
+import {
+	canFundCardPayoff,
+	checksStartMonth,
+	startsAfterDueMonth,
+	type TargetDto,
+	type UpsertTargetInput,
+} from "../contracts/planning";
 import { generateId } from "../id";
 import { getTodayInTimezone } from "../planning/occurrences";
 import {
-	canFundCardPayoff,
-	startsAfterDueMonth,
 	targetDefinitionFromInput,
 	toTargetSpec,
 } from "../planning/target-definition";
@@ -63,12 +67,7 @@ export class TargetService {
 				categoryId,
 			);
 			let startMonth: Month | undefined;
-			if (
-				"cadence" in input &&
-				(input.cadence === "yearly" ||
-					(input.cadence === "custom" &&
-						input.rolloverBehavior !== "cc_payoff_by_date"))
-			) {
+			if (checksStartMonth(input)) {
 				const existing = tx
 					.select({ startMonth: target.startMonth })
 					.from(target)

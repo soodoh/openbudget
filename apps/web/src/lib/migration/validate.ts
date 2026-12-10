@@ -5,6 +5,7 @@ import {
 	isValidDay,
 	isValidMonth,
 	isValidTimezone,
+	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
 	forecastPlanTargetKey,
@@ -13,11 +14,9 @@ import {
 	moveRolloverInput,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
+import { canFundCardPayoff } from "@/lib/contracts/planning";
 import { isSupportedCurrency } from "@/lib/currency";
-import {
-	canFundCardPayoff,
-	isAcceptedTargetDefinition,
-} from "@/lib/planning/target-definition";
+import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
@@ -263,7 +262,7 @@ export function validateNormalizedImport(
 		for (const t of data.targets) {
 			requireRef(categories, t.categoryRef, "A Target", "Category");
 			const category = categories.get(t.categoryRef);
-			const owner = `The ${t.cadence} Target on ${category ? `Category "${category.name}"` : t.categoryRef}`;
+			const owner = `The ${TARGET_CADENCE_LABELS[t.cadence]} Target on ${category ? `Category "${category.name}"` : t.categoryRef}`;
 			if (!isAcceptedTargetDefinition(t))
 				fail(`${owner} isn't one OpenBudget accepts.`);
 			if (t.rolloverBehavior === "cc_payoff_by_date") {
@@ -274,7 +273,9 @@ export function validateNormalizedImport(
 					fail(`${owner} needs a Credit Card Payment Category.`);
 			}
 			if (targetCategories.has(t.categoryRef))
-				fail(`Category ${category?.name ?? t.categoryRef} has two Targets.`);
+				fail(
+					`Category ${category ? `"${category.name}"` : t.categoryRef} has two Targets.`,
+				);
 			targetCategories.add(t.categoryRef);
 		}
 	const snoozes = new Set<string>();
@@ -283,8 +284,6 @@ export function validateNormalizedImport(
 			const owner = `A Target Snooze for ${s.month}`;
 			requireRef(categories, s.categoryRef, owner, "Category");
 			requireMonth(s.month, owner);
-			if (categories.get(s.categoryRef)?.linkedAccountRef !== null)
-				fail(`${owner} sits on a Credit Card Payment Category.`);
 			if (!targetCategories.has(s.categoryRef))
 				fail(
 					`${owner} refers to a Category without a Target (${s.categoryRef}).`,

@@ -1,12 +1,8 @@
 import type { TargetDefinition, TargetSpec } from "../contracts/budget";
+import { type Month, monthFromDay, type TargetType } from "../contracts/common";
 import {
-	type AccountType,
-	type Day,
-	type Month,
-	monthFromDay,
-	type TargetType,
-} from "../contracts/common";
-import {
+	checksStartMonth,
+	startsAfterDueMonth,
 	type UpsertTargetInput,
 	upsertTargetInput,
 } from "../contracts/planning";
@@ -100,19 +96,6 @@ export function toTargetSpec({
 	};
 }
 
-/** Whether a Yearly or Custom Target would start after the month it is due. */
-export function startsAfterDueMonth(startMonth: Month, targetDate: Day) {
-	return startMonth > monthFromDay(targetDate);
-}
-
-/** A card payoff Target needs a Credit Card Payment Category on an on-budget card. */
-export function canFundCardPayoff(account: {
-	type: AccountType;
-	onBudget: boolean;
-}) {
-	return account.onBudget && account.type === "credit_card";
-}
-
 /**
  * What `upsert` was given to make a stored Target: the shape each cadence's
  * input schema reads. A Legacy Dated Target came from a `type` input.
@@ -136,17 +119,12 @@ function inputFromDefinition(definition: TargetDefinition): unknown {
 export function isAcceptedTargetDefinition(
 	definition: TargetDefinition,
 ): boolean {
-	if (!upsertTargetInput.safeParse(inputFromDefinition(definition)).success)
-		return false;
-	const { startMonth, targetDate } = definition;
-	// Card payoff and Legacy Dated Targets never carry a start month check.
-	const checksStart =
-		definition.legacyType === null &&
-		definition.rolloverBehavior !== "cc_payoff_by_date";
+	const parsed = upsertTargetInput.safeParse(inputFromDefinition(definition));
+	if (!parsed.success) return false;
+	const input = parsed.data;
 	return !(
-		checksStart &&
-		startMonth !== null &&
-		targetDate !== null &&
-		startsAfterDueMonth(startMonth, targetDate)
+		checksStartMonth(input) &&
+		input.startMonth !== undefined &&
+		startsAfterDueMonth(input.startMonth, input.targetDate)
 	);
 }

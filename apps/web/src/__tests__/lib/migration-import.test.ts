@@ -12,6 +12,7 @@ import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
 import { ExportService } from "@/lib/services/export-service";
 import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -1386,6 +1387,56 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 
 				expect(preview.warnings).toEqual([]);
 			});
+			it("accepts a Snooze on a Category relinked to an account after the Snooze", () => {
+				const source = seedPlanningExtras(db, ownerId);
+				const budgetId = source.budget.id;
+				const accounts = new AccountService(db);
+				const amex = accounts.create(budgetId, {
+					name: "Amex",
+					type: "credit_card",
+					openingBalance: 0,
+					openingDate: "2026-01-01",
+				});
+				const paymentCategory = db
+					.select()
+					.from(schema.category)
+					.where(eq(schema.category.linkedAccountId, amex.id))
+					.get();
+				if (!paymentCategory) throw new Error("Amex has no payment Category");
+				// The card changes type, so its Category is unlinked and the app
+				// lets it hold a Target and a Snooze. Then it is linked again.
+				accounts.update(budgetId, amex.id, { type: "checking" });
+				const targets = new TargetService(db);
+				targets.upsert(
+					budgetId,
+					paymentCategory.id,
+					{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 5000 },
+					"owner",
+				);
+				targets.setSnoozed(
+					budgetId,
+					paymentCategory.id,
+					"2026-05",
+					true,
+					"owner",
+				);
+				new CategoryService(db).updateCategory(budgetId, paymentCategory.id, {
+					linkedAccountId: amex.id,
+				});
+				const sourceExtras = targetsByCategory(db, budgetId);
+
+				const contents = backupOf(budgetId);
+				const preview = service.preview({ source: SOURCE, contents });
+				expect(preview.errors).toEqual([]);
+				expect(preview.canCommit).toBe(true);
+
+				const restored = service.commit(restorerId, {
+					source: SOURCE,
+					contents,
+					name: "Copy",
+				});
+				expect(targetsByCategory(db, restored.id)).toEqual(sourceExtras);
+			});
 		});
 
 		describe("blocks a damaged backup", () => {
@@ -1434,15 +1485,6 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 					backup.targetSnoozes[0].categoryId = bare.id;
 				});
 				expect(errors[0]).toContain("Snooze");
-			});
-
-			it("whose Snooze sits on a Credit Card Payment Category", () => {
-				const errors = blockedBy((backup) => {
-					const card = backup.categories.find((c) => c.linkedAccountId);
-					if (!card) throw new Error("no card payment Category");
-					backup.targetSnoozes[0].categoryId = card.id;
-				});
-				expect(errors[0]).toContain("Credit Card Payment Category");
 			});
 
 			/** The seed's Target of one shape, to break in one way. */

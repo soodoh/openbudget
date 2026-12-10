@@ -8,15 +8,15 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                          | Role                                                                                                                                                                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                                                                                           |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                                                                                        |
-| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                                                                                        |
-| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold. Also the Budget Mode gate (group kinds, Assigned vs Forecast planning) and the Forecast planning service rules. |
-| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                                                                                         |
-| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back.                                                                |
-| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                                                                                         |
+| File                          | Role                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                                                                                                                                                                                                                  |
+| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                                                                                                                                                                                                               |
+| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                                                                                                                                                                                                               |
+| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold. Also the Budget Mode gate (group kinds, Assigned vs Forecast planning) the Forecast planning service rules, and the Zero-Based Target and Snooze rules (Targets through `isAcceptedTargetDefinition`, which runs `upsertTargetInput`). |
+| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                                                                                                                                                                                                                |
+| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back.                                                                                                                                                                                       |
+| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                                                                                                                                                                                                                |
 
 Routes: `POST /api/budgets/import/preview` (writes nothing) and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
@@ -95,7 +95,8 @@ damaged.
 Restore applies the app's Target rules, not copies of them.
 `isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
 stored Target through `upsertTargetInput`, and `TargetService` shares the
-start-month and card-payoff predicates with it. A backup with Targets or Target
+`checksStartMonth`, `startsAfterDueMonth` and `canFundCardPayoff` predicates
+(`lib/contracts/planning.ts`) with it. A backup with Targets or Target
 Snoozes in a Forecast Budget is refused. A card payoff Target whose Category no
 longer pays a credit card is the one case the app itself leaves behind, so
 restore drops it and its Snoozes with a warning.

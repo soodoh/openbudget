@@ -26,7 +26,7 @@ import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
 } from "@/lib/contracts/migration";
-import { canFundCardPayoff } from "@/lib/planning/target-definition";
+import { canFundCardPayoff } from "@/lib/contracts/planning";
 import type {
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
