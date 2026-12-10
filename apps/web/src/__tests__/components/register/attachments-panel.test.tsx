@@ -378,7 +378,7 @@ describe("Register Attachments panel", () => {
 				await panel.getByRole("button", { name: "Open invoice.pdf" }).click();
 				await expect
 					.element(panel.getByTestId("attachments-errors"))
-					.toHaveTextContent(message);
+					.toMatchTextContent(message);
 				expect(tab.close).toHaveBeenCalledOnce();
 				expect(tab.location.href).toBe("");
 			} finally {

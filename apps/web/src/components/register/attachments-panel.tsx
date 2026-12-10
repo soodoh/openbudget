@@ -21,6 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { isPreviewableAttachmentType } from "@/lib/contracts/common";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
+import { readErrorMessage } from "@/lib/hooks/read-error-message";
 import {
 	attachmentFileUrl,
 	useAttachments,
@@ -100,14 +101,11 @@ export function AttachmentsPanel({
 		try {
 			const response = await fetch(attachmentFileUrl(budgetId, attachment.id));
 			if (!response.ok) {
-				const body = await response.json().catch(() => null);
-				throw new Error(
-					`${attachment.filename}: ${
-						typeof body?.error === "string"
-							? body.error
-							: `could not open the file (${response.status}).`
-					}`,
+				const reason = await readErrorMessage(
+					response,
+					`could not open the file (${response.status}).`,
 				);
+				throw new Error(`${attachment.filename}: ${reason}`);
 			}
 			const blob = await response.blob();
 			const url = URL.createObjectURL(
