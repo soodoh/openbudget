@@ -137,8 +137,10 @@ balance check compares the backup's own rows with what will be written.
 
 Scheduled Transactions come back whole: splits, tags, transfers, `status`,
 `nextDate` and `autoPost`, plus the posting history
-(`scheduledTransactionOccurrences`) and each posted transaction's
-`scheduledTransactionId`. The posting history is what stops the lazy catch-up
+(`scheduledTransactionOccurrences`, including skipped and linked occurrences
+and the transaction a linked one points at) and each posted transaction's
+`scheduledTransactionId`. Occurrences restore after transactions, since a
+linked one refers to a transaction. The posting history is what stops the lazy catch-up
 (`ScheduledTransactionService.catchUp`) from posting an occurrence that already
 posted. A file older than the posting history restores its schedules with an
 empty one and the preview warns that nothing is recorded as posted. **Account

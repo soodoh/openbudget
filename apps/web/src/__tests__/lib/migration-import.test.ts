@@ -2324,6 +2324,69 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		).toEqual([expect.stringContaining("must sum")]);
 	});
 
+	it("restores a skipped and a linked occurrence, not as posted", () => {
+		const { budget, checking, landlordId } = seedPostedMarchRent();
+		const [schedule] = schedules.list(budget.id);
+		const bankRow = generateId();
+		db.insert(schema.transaction)
+			.values({
+				id: bankRow,
+				accountId: checking.id,
+				date: "2026-05-02",
+				amount: -150_000,
+				payeeId: landlordId,
+				memo: "Landlord, from the bank",
+			})
+			.run();
+		schedules.skipOccurrence(budget.id, schedule.id, "2026-04-01");
+		schedules.linkOccurrence(
+			budget.id,
+			schedule.id,
+			"2026-05-01",
+			bankRow,
+			"editor",
+		);
+
+		const restored = restore(budget.id);
+
+		const occurrenceView = (budgetId: string) => {
+			const [row] = schedules.list(budgetId);
+			return db
+				.select()
+				.from(schema.scheduledTransactionOccurrence)
+				.where(
+					eq(
+						schema.scheduledTransactionOccurrence.scheduledTransactionId,
+						row.id,
+					),
+				)
+				.all()
+				.map(({ occurrenceDate, status, linkedTransactionId }) => ({
+					occurrenceDate,
+					status,
+					linked: linkedTransactionId
+						? db
+								.select({ memo: schema.transaction.memo })
+								.from(schema.transaction)
+								.where(eq(schema.transaction.id, linkedTransactionId))
+								.get()?.memo
+						: null,
+				}))
+				.sort((a, b) => a.occurrenceDate.localeCompare(b.occurrenceDate));
+		};
+		expect(occurrenceView(budget.id)).toEqual([
+			{ occurrenceDate: "2026-03-01", status: "posted", linked: null },
+			{ occurrenceDate: "2026-04-01", status: "skipped", linked: null },
+			{
+				occurrenceDate: "2026-05-01",
+				status: "linked",
+				linked: "Landlord, from the bank",
+			},
+		]);
+		expect(occurrenceView(restored.id)).toEqual(occurrenceView(budget.id));
+		expect(scheduleView(restored.id)).toEqual(scheduleView(budget.id));
+	});
+
 	it("blocks a schedule or split line that transfers to its own account", () => {
 		const { budget, checking, rentCategoryId } = seedRentBudget();
 		schedules.create(budget.id, {
@@ -2419,7 +2482,18 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			{ accountId: "gone", date: "2026-03-01", balance: 1, source: "manual" },
 		];
 
-		for (const damaged of [missingCategory, orphanOccurrence, orphanSnapshot]) {
+		const missingLink = structuredClone(backup);
+		Object.assign(missingLink.scheduledTransactionOccurrences[0], {
+			status: "linked",
+			linkedTransactionId: "gone",
+		});
+
+		for (const damaged of [
+			missingCategory,
+			orphanOccurrence,
+			orphanSnapshot,
+			missingLink,
+		]) {
 			const preview = service.preview({
 				source: SOURCE,
 				contents: JSON.stringify(damaged),

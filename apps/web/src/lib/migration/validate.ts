@@ -220,14 +220,25 @@ export function validateNormalizedImport(
 		requireRef(categories, schedule.categoryRef, owner, "Category");
 		for (const tagRef of schedule.tagRefs)
 			requireRef(tags, tagRef, owner, "Tag");
-		for (const date of schedule.postedOccurrenceDates)
+		for (const { date, status, linkedTransactionRef } of schedule.occurrences) {
 			if (!isValidDay(date))
-				fail(`${owner} posted on an invalid date ${date}.`);
+				fail(`${owner} has an occurrence on an invalid date ${date}.`);
+			if (status !== "linked" && linkedTransactionRef !== null)
+				fail(
+					`${owner}'s ${status} occurrence on ${date} has a linked transaction.`,
+				);
+			requireRef(
+				transactions,
+				linkedTransactionRef,
+				`${owner}'s occurrence on ${date}`,
+				"transaction",
+			);
+		}
 		if (
-			new Set(schedule.postedOccurrenceDates).size !==
-			schedule.postedOccurrenceDates.length
+			new Set(schedule.occurrences.map(({ date }) => date)).size !==
+			schedule.occurrences.length
 		)
-			fail(`${owner} lists the same posted date twice.`);
+			fail(`${owner} records the same occurrence date twice.`);
 		for (const line of schedule.splits) {
 			const lineOwner = `Scheduled Transaction split line ${line.ref}`;
 			requireRef(payees, line.payeeRef, lineOwner, "Payee");

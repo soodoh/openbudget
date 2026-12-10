@@ -204,7 +204,7 @@ export function commitNormalizedImport(
 				})),
 			);
 
-			// Before the ledger: posted transactions point at their schedule.
+			// Before transactions: a posted transaction points at its schedule.
 			insertAll(
 				tx,
 				scheduledTransaction,
@@ -225,16 +225,6 @@ export function commitNormalizedImport(
 					memo: s.memo,
 					...(s.createdAt ? { createdAt: s.createdAt } : {}),
 				})),
-			);
-			insertAll(
-				tx,
-				scheduledTransactionOccurrence,
-				data.scheduledTransactions.flatMap((s) =>
-					s.postedOccurrenceDates.map((occurrenceDate) => ({
-						scheduledTransactionId: scheduleId(s.ref),
-						occurrenceDate,
-					})),
-				),
 			);
 			insertAll(
 				tx,
@@ -317,6 +307,21 @@ export function commitNormalizedImport(
 				}),
 			);
 			insertAll(tx, transaction, ledgerRows);
+			// After transactions: a linked occurrence points at one.
+			insertAll(
+				tx,
+				scheduledTransactionOccurrence,
+				data.scheduledTransactions.flatMap((s) =>
+					s.occurrences.map((occurrence) => ({
+						scheduledTransactionId: scheduleId(s.ref),
+						occurrenceDate: occurrence.date,
+						status: occurrence.status,
+						linkedTransactionId: optional(transactionId)(
+							occurrence.linkedTransactionRef,
+						),
+					})),
+				),
+			);
 			insertAll(
 				tx,
 				transactionTag,

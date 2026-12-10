@@ -18,6 +18,7 @@ import {
 	REVIEW_STATUSES,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_STATUSES,
+	SCHEDULED_OCCURRENCE_STATUSES,
 	TAG_COLORS,
 	TARGET_CADENCES,
 	TARGET_INTERVAL_UNITS,
@@ -356,7 +357,12 @@ const backupSchema = z.object({
 		)
 		.default([]),
 	scheduledTransactionOccurrences: z.array(
-		z.object({ scheduledTransactionId: id, occurrenceDate: z.string() }),
+		z.object({
+			scheduledTransactionId: id,
+			occurrenceDate: z.string(),
+			status: z.enum(SCHEDULED_OCCURRENCE_STATUSES).default("posted"),
+			linkedTransactionId: id.nullable().default(null),
+		}),
 	),
 	scheduledTransactionTags: z
 		.array(z.object({ scheduledTransactionId: id, tagId: id }))
@@ -572,9 +578,11 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 					({ tagId }) => tagId,
 				),
 			})),
-			postedOccurrenceDates: (occurrencesBySchedule.get(s.id) ?? []).map(
-				({ occurrenceDate }) => occurrenceDate,
-			),
+			occurrences: (occurrencesBySchedule.get(s.id) ?? []).map((o) => ({
+				date: o.occurrenceDate,
+				status: o.status,
+				linkedTransactionRef: o.linkedTransactionId,
+			})),
 		})),
 		balanceSnapshots: backup.accountBalanceSnapshots.map((snapshot) => ({
 			accountRef: snapshot.accountId,

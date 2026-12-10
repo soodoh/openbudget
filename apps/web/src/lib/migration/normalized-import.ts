@@ -16,6 +16,7 @@ import type {
 	Month,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
+	ScheduledOccurrenceStatus,
 	ScheduleFrequency,
 	ScheduleStatus,
 	TagColor,
@@ -231,7 +232,15 @@ export interface NormalizedScheduledTransaction {
 	createdAt: Date | null;
 	tagRefs: string[];
 	splits: NormalizedScheduledSplit[];
-	postedOccurrenceDates: Day[];
+	/** The recorded occurrences: posted, skipped, or linked to a transaction. */
+	occurrences: NormalizedScheduleOccurrence[];
+}
+
+export interface NormalizedScheduleOccurrence {
+	date: Day;
+	status: ScheduledOccurrenceStatus;
+	/** The transaction a `linked` occurrence points at; null once it was deleted. */
+	linkedTransactionRef: string | null;
 }
 
 export interface NormalizedBalanceSnapshot {
