@@ -77,7 +77,7 @@ describe("scheduled outflow projections and resolved overrides", () => {
 	function override(
 		scheduleId: string,
 		occurrenceDate: string,
-		status: "skipped" | "linked" | "posted",
+		status: "skipped" | "linked",
 		linkedTransactionId: string | null = null,
 	): void {
 		db.insert(schema.scheduledTransactionOccurrence)

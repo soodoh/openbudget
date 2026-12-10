@@ -221,7 +221,7 @@ describe("Quick-Fill Planned amounts", () => {
 		},
 	);
 
-	it("leaves a skipped future occurrence out of the scheduled_transactions fill", () => {
+	it("leaves a skipped occurrence out of the scheduled_transactions fill but keeps the next month's", () => {
 		seedBudget();
 		const id = schedule({
 			nextDate: "2027-03-15",
@@ -236,24 +236,16 @@ describe("Quick-Fill Planned amounts", () => {
 			})
 			.run();
 
-		const preview = planning.previewQuickFill(
-			budgetId,
-			fill("scheduled_transactions", { target: groceries }),
-			"editor",
-		);
-		expect(preview.rows.map(({ planned }) => planned)).toEqual([0]);
-		expect(
+		const filledIn = (month: Month) =>
 			planning
 				.previewQuickFill(
 					budgetId,
-					fill("scheduled_transactions", {
-						month: "2027-05",
-						target: groceries,
-					}),
+					fill("scheduled_transactions", { month, target: groceries }),
 					"editor",
 				)
-				.rows.map(({ planned }) => planned),
-		).toEqual([5000]);
+				.rows.map(({ planned }) => planned);
+		expect(filledIn(APRIL)).toEqual([0]);
+		expect(filledIn("2027-05")).toEqual([5000]);
 	});
 
 	it("runs the By Group worked example: a bulk last month's Actual fill sets Kids to $160 and leaves its Categories' Planned unchanged", () => {
