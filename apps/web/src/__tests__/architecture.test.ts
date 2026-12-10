@@ -5,7 +5,28 @@ import { describe, expect, it } from "vitest";
 const srcRoot = join(import.meta.dirname, "..");
 const servicesDir = join(srcRoot, "lib/services");
 
+// Matches `insert(transaction)` and calls to an `insert*` helper that takes the
+// `transaction` table as its first or second argument, e.g.
+// `insertAll(tx, transaction, rows)`. `transaction\s*[,)]` keeps sibling tables
+// such as `transactionTag` and `transactionSplit` out.
+const LEDGER_INSERT = /\binsert\w*\(\s*(?:\w+\s*,\s*)?transaction\s*[,)]/g;
+
+function countLedgerInserts(source: string): number {
+	return source.match(LEDGER_INSERT)?.length ?? 0;
+}
+
 describe("architecture guardrails", () => {
+	it("counts ledger transaction inserts, including through insert helpers", () => {
+		expect(countLedgerInserts("tx.insert(transaction)")).toBe(1);
+		expect(countLedgerInserts("db.insert( transaction )")).toBe(1);
+		expect(countLedgerInserts("insertAll(tx, transaction, rows)")).toBe(1);
+		expect(
+			countLedgerInserts("insertAll(\n\ttx,\n\ttransaction,\n\trows,\n)"),
+		).toBe(1);
+		expect(countLedgerInserts("insertAll(tx, transactionTag, rows)")).toBe(0);
+		expect(countLedgerInserts("tx.insert(transactionSplit)")).toBe(0);
+	});
+
 	it("uses canonical contract constants instead of inline enum literals in schema.ts", () => {
 		const schemaSource = readFileSync(join(srcRoot, "db/schema.ts"), "utf8");
 		const inlineEnums = [...schemaSource.matchAll(/enum:\s*\[/g)];
@@ -59,7 +80,7 @@ describe("architecture guardrails", () => {
 			const path = String(file);
 			if (!/\.tsx?$/.test(path) || path.startsWith("__tests__")) continue;
 			const source = readFileSync(join(srcRoot, path), "utf8");
-			const inserts = source.match(/\binsert\(\s*transaction\s*\)/g)?.length;
+			const inserts = countLedgerInserts(source);
 			if (inserts) actual[path] = inserts;
 		}
 
