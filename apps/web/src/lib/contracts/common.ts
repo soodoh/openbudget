@@ -561,6 +561,49 @@ export const TARGET_ROLLOVER_BEHAVIORS = [
 	"cc_payoff_by_date",
 ] as const;
 export type TargetRolloverBehavior = (typeof TARGET_ROLLOVER_BEHAVIORS)[number];
+/**
+ * What a legacy `type` Target stores in the unified shape (migration 0015):
+ * its cadence, rollover behavior and, for a dated type, the `legacyType` that
+ * keeps it a Legacy Dated Target. `TargetService` and a legacy-backup restore
+ * both read it.
+ */
+export const LEGACY_TARGET_TYPE_DEFINITIONS = {
+	monthly_funding: {
+		cadence: "monthly",
+		rolloverBehavior: "set_aside",
+		legacyType: null,
+	},
+	refill_up_to: {
+		cadence: "monthly",
+		rolloverBehavior: "refill_up_to",
+		legacyType: null,
+	},
+	balance: {
+		cadence: "monthly",
+		rolloverBehavior: "have_balance",
+		legacyType: null,
+	},
+	balance_by_date: {
+		cadence: "custom",
+		rolloverBehavior: "have_balance",
+		legacyType: "balance_by_date",
+	},
+	debt_payoff: {
+		cadence: "custom",
+		rolloverBehavior: "set_aside",
+		legacyType: "debt_payoff",
+	},
+} as const satisfies Record<
+	TargetType,
+	{
+		cadence: TargetCadence;
+		rolloverBehavior: TargetRolloverBehavior;
+		legacyType: LegacyDatedTargetType | null;
+	}
+>;
+export function isTargetType(value: unknown): value is TargetType {
+	return (TARGET_TYPES as readonly unknown[]).includes(value);
+}
 export const TARGET_ROLLOVER_BEHAVIOR_LABELS: Record<
 	TargetRolloverBehavior,
 	string

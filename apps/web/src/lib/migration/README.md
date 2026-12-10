@@ -110,15 +110,17 @@ already has one, and a copy drifts from it:
   against the IR's `budget.mode` instead of calling the guard. For example, a
   Targets rule must reject Targets in a Forecast backup.
 
-The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001)
-and the wizard offers no mode choice. A source that needs one (a Budget Mode
+The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001),
+except a v0.2.0 export, which has none and restores as Zero-Based, and the
+wizard offers no mode choice. A source that needs one (a Budget Mode
 override, or binary input such as a YNAB export ZIP, since `contents` is text
 today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
 `sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
-`ExportService.exportBackup`. A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
+`ExportService.exportBackup`, and older unversioned exports (see
+[Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
 message, so no section is silently dropped.
 
@@ -140,8 +142,9 @@ nested `target` (or `from` / `to`) object. `sources/openbudget-json.ts` has the
 full mapping, so read it before guessing an IR key from a backup key (or the
 reverse).
 
-`formatVersion` is the only compatibility signal; the adapter doesn't compare
-`appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
+For versioned files, `formatVersion` is the only compatibility signal; the
+adapter doesn't compare `appVersion`. Unversioned files are read by shape (see
+[Legacy unversioned exports](#legacy-unversioned-exports)). Inside a row, fields it doesn't know are ignored and an enum value
 it doesn't know reports a damaged backup, so **any change to a section's fields
 or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
@@ -232,3 +235,37 @@ empty one and the preview warns that nothing is recorded as posted. **Account
 Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
 with their `createdAt`. A schedule section row
 whose parent is missing blocks the import rather than being dropped.
+
+### Legacy unversioned exports
+
+A file with no `formatVersion` is an export from before the envelope (OpenBudget
+0.2 to 0.6). `readLegacyBackup` lets the file's shape decide how it is read, and
+the preview labels it with `MigrationPreview.sourceFormat`. A file without a
+`budget` object and `accounts` list, or with a top-level section its shape
+doesn't allow, is "not an OpenBudget backup". Without `budget.mode` the allowed
+sections are the v0.2.0 ones; with it they also include Tags and the Scheduled
+Transaction tag and split sections v0.3.0 added.
+
+| Shape                                  | Read as                                                                                                  | Preview label            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------ |
+| No `budget.mode` (v0.2.0)              | `formatVersion` 1 in spirit: upgraded straight to the version 2 shape as a Zero-Based Budget (see below) | `Legacy backup (v0.2.0)` |
+| `budget.mode` (v0.3.0 up to version 2) | Its own Budget Mode; only the envelope is filled in                                                      | `Legacy backup`          |
+
+`upgradeFromVersion1` mirrors what the migrations did to a database, then hands
+the file on as version 2: `flagColor` becomes a Tag per color attached to the
+flagged transaction (0009), `approved` becomes `reviewStatus`, where only an
+unapproved _normal_ transaction `needs_review` (0007), a `tracking` account
+becomes `other_liability` when its transactions add up below zero and
+`other_asset` otherwise, off budget (0006), a Target gets its cadence and
+rollover behavior from `LEGACY_TARGET_TYPE_DEFINITIONS` in
+`lib/contracts/common.ts`, the mapping `TargetService` uses for a `type` input
+(0015), a Scheduled Transaction gets its `anchorDay` (0010),
+and a group that is named "Credit Card Payments" or holds a linked Category is a
+Credit Card Payment group (0002). The budget gets the default timezone.
+
+A v0.3.0 to v0.6.0 file goes through the same version 2 upgrade chain, so a
+Forecast budget warns that its planning isn't restored and any Scheduled
+Transactions warn about the missing posting history. Row fields the file has but
+the backup doesn't know (`budgetId`, `updatedAt`, a Target's `type`) are ignored;
+`createdAt` is kept. Legacy files enter at version 2, so a later
+`BACKUP_FORMAT_VERSION` bump needs no change here.
