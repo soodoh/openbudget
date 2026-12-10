@@ -76,19 +76,27 @@ bash "$check" "$binary" >/dev/null
 # A symlink counts as its target, unless it is broken, loops, points into a
 # .git folder, or points outside the repository.
 links="$tmp/links"
-mkdir -p "$links/shared" "$links/.git"
+mkdir -p "$links/shared" "$links/.git" "$links/vendor/.Git"
 printf 'b\n' > "$links/shared/b.md"
 printf 'secret\n' > "$links/.git/config"
+printf 'secret\n' > "$links/vendor/.Git/config"
 printf 'outside\n' > "$tmp/outside.md"
 skill "$links" two 'SKILL.md=a\n'
 mkdir -p "$links/.agents/skills/two/docs"
 ln -s ../../../../shared/b.md "$links/.agents/skills/two/docs/b.md"
 ln -s ../../../.git/config "$links/.agents/skills/two/git.md"
+ln -s ../../../vendor/.Git/config "$links/.agents/skills/two/git-case.md"
 ln -s "$tmp/outside.md" "$links/.agents/skills/two/outside.md"
 ln -s missing.md "$links/.agents/skills/two/broken.md"
 ln -s . "$links/.agents/skills/two/loop"
 lock "$links" "two=$two"
 bash "$check" "$links" >/dev/null
+
+# Only the path inside the repository is checked for .git, not the checkout path.
+nested="$tmp/parent/.git/checkout"
+mkdir -p "$(dirname "$nested")"
+cp -R "$links" "$nested"
+bash "$check" "$nested" >/dev/null
 
 edited="$tmp/edited"
 cp -R "$clean" "$edited"
@@ -99,6 +107,11 @@ added="$tmp/added"
 cp -R "$clean" "$added"
 skill "$added" homegrown 'SKILL.md=# mine\n'
 expect_failure "$added" 'homegrown: folder has no entry in skills-lock.json'
+
+hidden="$tmp/hidden"
+cp -R "$clean" "$hidden"
+skill "$hidden" .homegrown 'SKILL.md=# mine\n'
+expect_failure "$hidden" '.homegrown: folder has no entry in skills-lock.json'
 
 removed="$tmp/removed"
 cp -R "$clean" "$removed"
@@ -116,6 +129,16 @@ not_object="$tmp/not-object"
 cp -R "$clean" "$not_object"
 jq '.skills = []' "$clean/skills-lock.json" > "$not_object/skills-lock.json"
 expect_failure "$not_object" 'skills-lock.json has no skills object'
+
+# A bad entry between two good ones fails the check instead of hiding the
+# entries after it.
+malformed="$tmp/malformed"
+cp -R "$clean" "$malformed"
+jq '.skills = {empty: .skills.empty, hi: "x", two: .skills.two}' "$clean/skills-lock.json" \
+	> "$malformed/skills-lock.json"
+expect_failure "$malformed" 'every skills-lock.json entry needs a computedHash string'
+jq '.skills.hi.computedHash = null' "$clean/skills-lock.json" > "$malformed/skills-lock.json"
+expect_failure "$malformed" 'every skills-lock.json entry needs a computedHash string'
 
 old="$tmp/old"
 cp -R "$clean" "$old"

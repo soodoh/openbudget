@@ -62,6 +62,7 @@ expect_failure 'Container must be success' verify success true Lint=success Type
 
 # Jobs after -- must succeed whatever the web scope is.
 bash "$gate" verify success false Lint=skipped Tests=skipped -- Skills=success
+expect_failure 'no jobs to verify' verify success true --
 bash "$gate" verify success true Lint=success Tests=success -- Skills=success
 for result in failure cancelled skipped ''; do
 	expect_failure 'Skills must be success' verify success false Lint=skipped -- "Skills=$result"

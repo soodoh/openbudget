@@ -29,13 +29,17 @@ skill_hash() {
 	limit=$(cd "$root" && pwd -P)
 	(
 		cd "$dir"
-		# find -L skips broken links, and reports loops on stderr with a non-zero exit.
+		# find -L skips broken links, and reports loops with a non-zero exit. Only
+		# the loop reports are silenced; other errors (permissions, I/O) still show.
 		{ find -L . \( -name .git -o -name __pycache__ -o -name __pypackages__ \) -prune \
-			-o -type f ! -name metadata.json -print0 2>/dev/null || true; } | LC_ALL=C sort -z |
+			-o -type f ! -name metadata.json -print0 \
+			2> >(grep -Ev 'File system loop|Too many levels of symbolic links' >&2) || true; } | LC_ALL=C sort -z |
 			while IFS= read -r -d '' path; do
 				path=${path#./}
 				target=$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0])' "$path")
-				[[ $target == "$limit"/* && $target != */.git/* ]] || continue
+				[[ $target == "$limit"/* ]] || continue
+				# Like the CLI, match .git against the path inside the limit, ignoring case.
+				[[ /${target#"$limit"/}/ != */.[Gg][Ii][Tt]/* ]] || continue
 				if tr -d '\000' < "$path" | cmp -s - "$path"; then
 					length=$(perl -0777 -pe 's/\r\n/\n/g' "$path" | wc -c)
 					printf '%s\0%d\0' "$path" "$length"
@@ -48,13 +52,20 @@ skill_hash() {
 	) | sha256
 }
 
+command -v jq >/dev/null || fail 'jq is required'
 jq -e . "$lock" >/dev/null 2>&1 || fail "cannot read skills-lock.json at $lock"
 version=$(jq -r '.version' "$lock")
 [[ $version == 2 ]] || fail "expected skills-lock.json version 2 (got $version)"
 jq -e '.skills | type == "object"' "$lock" >/dev/null || fail 'skills-lock.json has no skills object'
+# Check every entry before reading any, so one bad entry cannot end the loop early.
+jq -e '.skills | all(.[]; type == "object" and (.computedHash | type == "string"))' "$lock" >/dev/null ||
+	fail 'every skills-lock.json entry needs a computedHash string'
+entries=$(jq -r '.skills | to_entries[] | [.key, .value.computedHash] | @tsv' "$lock") ||
+	fail 'cannot read the skills-lock.json entries'
 
 problems=()
 while IFS=$'\t' read -r name expected; do
+	[[ -n $name ]] || continue
 	if [[ ! -d "$skills/$name" ]]; then
 		problems+=("$name: locked in skills-lock.json but its folder is missing")
 		continue
@@ -62,9 +73,10 @@ while IFS=$'\t' read -r name expected; do
 	actual=$(skill_hash "$skills/$name")
 	[[ $actual == "$expected" ]] ||
 		problems+=("$name: files differ from computedHash $expected (got $actual)")
-done < <(jq -r '.skills | to_entries[] | [.key, .value.computedHash] | @tsv' "$lock")
+done <<< "$entries"
 
 if [[ -d $skills ]]; then
+	shopt -s dotglob
 	for dir in "$skills"/*/; do
 		[[ -d $dir ]] || continue
 		name=$(basename "$dir")

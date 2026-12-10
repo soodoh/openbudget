@@ -1,6 +1,6 @@
 # Implementing a spec with subagents
 
-Repo conventions layered on `/implement-spec` and on any skill run by a background subagent. The upstream skills stay unedited; this file carries the local overrides.
+Repo conventions layered on `/implement-spec` and on any skill run by a background subagent. The upstream skills stay unedited; this file carries their local overrides. Overrides for `/implement` and `/to-tickets` live in [skill-overrides.md](skill-overrides.md).
 
 ## Orchestrator
 

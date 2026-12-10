@@ -1,6 +1,6 @@
 # Skill overrides
 
-Repo conventions layered on vendored skills. Where a rule here differs from the skill, the rule here wins.
+Repo conventions layered on the vendored `/implement` and `/to-tickets` skills. Where a rule here differs from the skill, the rule here wins. Overrides for `/implement-spec` and background subagents live in [spec-implementation.md](spec-implementation.md).
 
 ## `/implement`
 

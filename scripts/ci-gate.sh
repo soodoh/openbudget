@@ -31,6 +31,7 @@ case ${1:-} in
 			*) fail 'scope job did not report whether web CI is needed' ;;
 		esac
 		shift 3
+		jobs=0
 		for job in "$@"; do
 			if [[ $job == -- ]]; then
 				expected=success
@@ -38,7 +39,9 @@ case ${1:-} in
 			fi
 			result=${job#*=}
 			[[ $result == "$expected" ]] || fail "${job%%=*} must be $expected (got ${result:-missing})"
+			jobs=$((jobs + 1))
 		done
+		((jobs)) || fail 'no jobs to verify'
 		;;
 	*) fail 'usage: ci-gate.sh {pr-scope|verify} ...' ;;
 esac
