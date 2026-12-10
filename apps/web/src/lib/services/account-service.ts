@@ -1,4 +1,4 @@
-import { and, eq, inArray, lte, max, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
 	category,
@@ -91,6 +91,7 @@ function accountSummaries(
 	db: DbExecutor,
 	budgetId: string,
 	accountId?: string,
+	changedAfterRevision?: number,
 ) {
 	return db
 		.select({
@@ -116,6 +117,9 @@ function accountSummaries(
 				accountId === undefined
 					? undefined
 					: eq(financialAccount.id, accountId),
+				changedAfterRevision === undefined
+					? undefined
+					: gt(financialAccount.updatedRevision, changedAfterRevision),
 			),
 		)
 		.groupBy(financialAccount.id, category.id)
@@ -361,8 +365,13 @@ function summarizeCleared(
 export class AccountService {
 	constructor(private readonly db: LedgerDb) {}
 
-	list(budgetId: string): AccountSummary[] {
-		return accountSummaries(this.db, budgetId)
+	/**
+	 * The Budget's accounts. With `changedAfterRevision`, only those whose
+	 * row changed after that **Budget Revision** (Delta Sync). A transaction
+	 * moving an account's balance doesn't count as a change to the account row.
+	 */
+	list(budgetId: string, changedAfterRevision?: number): AccountSummary[] {
+		return accountSummaries(this.db, budgetId, undefined, changedAfterRevision)
 			.all()
 			.map(validateAccountSummary);
 	}
