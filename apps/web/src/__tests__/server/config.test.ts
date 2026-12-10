@@ -507,15 +507,144 @@ describe("loadConfig", () => {
 			});
 		});
 
-		it("refuses the s3 driver until it is supported", () => {
-			expect(
-				issuesOf({ ...baseEnv(), OPENBUDGET_STORAGE_DRIVER: "s3" }),
-			).toEqual([
-				{
-					variable: "OPENBUDGET_STORAGE_DRIVER",
-					message: expect.stringContaining("not supported yet"),
+		describe("s3 driver", () => {
+			let s3SecretFile: string;
+			const s3Env = (): Record<string, string> => ({
+				...baseEnv(),
+				OPENBUDGET_STORAGE_DRIVER: "s3",
+				OPENBUDGET_S3_ENDPOINT: "https://minio.example.com:9000",
+				OPENBUDGET_S3_REGION: "us-east-1",
+				OPENBUDGET_S3_BUCKET: "receipts",
+				OPENBUDGET_S3_ACCESS_KEY_ID: "AKIAEXAMPLE",
+				OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: s3SecretFile,
+			});
+
+			beforeEach(() => {
+				s3SecretFile = secretFile("s3_secret_access_key", "s3-secret-value\n");
+			});
+
+			it("reads every setting, and the secret through its file", () => {
+				const config = load({
+					...s3Env(),
+					OPENBUDGET_S3_FORCE_PATH_STYLE: "true",
+				});
+
+				expect(config.attachments).toEqual({
+					storageDriver: "s3",
+					s3: {
+						endpoint: "https://minio.example.com:9000",
+						region: "us-east-1",
+						bucket: "receipts",
+						accessKeyId: "AKIAEXAMPLE",
+						forcePathStyle: true,
+					},
+					maxBytes: 10 * 1024 * 1024,
+					maxPerTransaction: 5,
+				});
+				expect(config.secrets.getS3SecretAccessKey()).toBe("s3-secret-value");
+				expect(JSON.stringify(config)).not.toContain("s3-secret-value");
+				expect(inspect(config, { depth: 10 })).not.toContain("s3-secret-value");
+			});
+
+			it("needs no endpoint (AWS S3) and addresses buckets by hostname by default", () => {
+				const { OPENBUDGET_S3_ENDPOINT: _endpoint, ...env } = s3Env();
+
+				expect(load(env).attachments.s3).toEqual({
+					endpoint: undefined,
+					region: "us-east-1",
+					bucket: "receipts",
+					accessKeyId: "AKIAEXAMPLE",
+					forcePathStyle: false,
+				});
+			});
+
+			it.each([
+				"OPENBUDGET_S3_REGION",
+				"OPENBUDGET_S3_BUCKET",
+				"OPENBUDGET_S3_ACCESS_KEY_ID",
+				"OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
+			])("reports %s when it is missing", (variable) => {
+				const { [variable]: _removed, ...env } = s3Env();
+
+				expect(issuesOf(env)).toEqual([
+					{ variable, message: expect.stringContaining("Required") },
+				]);
+			});
+
+			it("reports every missing setting at once", () => {
+				expect(
+					issuesOf({
+						...baseEnv(),
+						OPENBUDGET_STORAGE_DRIVER: "s3",
+					}).map((issue) => issue.variable),
+				).toEqual([
+					"OPENBUDGET_S3_REGION",
+					"OPENBUDGET_S3_BUCKET",
+					"OPENBUDGET_S3_ACCESS_KEY_ID",
+					"OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
+				]);
+			});
+
+			it.each([["OPENBUDGET_S3_SECRET_ACCESS_KEY"], ["S3_SECRET_ACCESS_KEY"]])(
+				"refuses the raw secret %s",
+				(rawVar) => {
+					const value = "raw-s3-secret-that-must-never-be-printed";
+					let message = "";
+					try {
+						load({ ...s3Env(), [rawVar]: value });
+					} catch (error) {
+						message = error instanceof Error ? error.message : "";
+					}
+
+					expect(message).toContain(`- ${rawVar}: Raw secrets`);
+					expect(message).toContain("OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE");
+					expect(message).not.toContain(value);
 				},
-			]);
+			);
+
+			it("refuses a raw secret even on the local driver", () => {
+				expect(
+					issuesOf({
+						...baseEnv(),
+						OPENBUDGET_S3_SECRET_ACCESS_KEY: "raw",
+					}).map((issue) => issue.variable),
+				).toEqual(["OPENBUDGET_S3_SECRET_ACCESS_KEY"]);
+			});
+
+			it.each([
+				["OPENBUDGET_S3_ENDPOINT", "minio.example.com"],
+				["OPENBUDGET_S3_ENDPOINT", "ftp://minio.example.com"],
+				["OPENBUDGET_S3_ENDPOINT", "https://key:pass@minio.example.com"],
+				["OPENBUDGET_S3_BUCKET", "my/bucket"],
+				["OPENBUDGET_S3_FORCE_PATH_STYLE", "yes"],
+			])("refuses %s=%s", (variable, value) => {
+				expect(
+					issuesOf({ ...s3Env(), [variable]: value }).map(
+						(issue) => issue.variable,
+					),
+				).toEqual([variable]);
+			});
+
+			it("refuses an empty secret file", () => {
+				expect(
+					issuesOf({
+						...s3Env(),
+						OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: secretFile("empty", "\n"),
+					}).map((issue) => issue.variable),
+				).toEqual(["OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE"]);
+			});
+
+			it("ignores the S3 settings on the local driver", () => {
+				const config = load({
+					...baseEnv(),
+					OPENBUDGET_S3_BUCKET: "receipts",
+					OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: "/no/such/file",
+				});
+
+				expect(config.attachments.storageDriver).toBe("local");
+				expect(config.attachments.s3).toBeUndefined();
+				expect(config.secrets.getS3SecretAccessKey()).toBeNull();
+			});
 		});
 
 		it.each([

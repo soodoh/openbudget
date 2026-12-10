@@ -54,6 +54,7 @@ Never put a secret in `.env`, `compose.local.yaml`, or any environment variable.
 | `encryption_key`           | Bank Sync                        | `OPENBUDGET_ENCRYPTION_KEY_FILE`           | Add the old key as a line of `encryption_previous_keys`, put a new key here, recreate the container. |
 | `encryption_previous_keys` | Bank Sync key rotation           | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE` | Keep retired keys here while saved credentials may still be sealed under them.                       |
 | `bank_sync_cron_secret`    | the external Bank Sync cron call | `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`    | Replace the file, recreate the container, and update the cron job.                                   |
+| `s3_secret_access_key`     | S3-compatible Attachment storage | `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`     | Create a new key in your storage provider, replace the file, recreate the container, revoke the old. |
 
 ### Generate
 
@@ -115,12 +116,24 @@ services:
       # the origins of browser-based companion apps allowed to call it.
       OPENBUDGET_API_RATE_LIMIT_PER_MIN: "300"
       OPENBUDGET_API_CORS_ORIGINS: https://app.example.com,http://localhost:5173
+      # Attachments in an S3-compatible bucket instead of the data volume; see
+      # "Storing Attachments in S3" for every setting.
+      OPENBUDGET_STORAGE_DRIVER: s3
+      OPENBUDGET_S3_ENDPOINT: https://minio.example.com:9000
+      OPENBUDGET_S3_REGION: us-east-1
+      OPENBUDGET_S3_BUCKET: openbudget-attachments
+      OPENBUDGET_S3_ACCESS_KEY_ID: your-access-key-id
+      OPENBUDGET_S3_FORCE_PATH_STYLE: "true"
+      OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
     secrets:
       - google_client_secret
       - github_client_secret
       - encryption_key
+      - s3_secret_access_key
 
 secrets:
+  s3_secret_access_key:
+    file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/s3_secret_access_key
   google_client_secret:
     file: ${OPENBUDGET_SECRETS_DIR:-./secrets}/google_client_secret
   github_client_secret:
@@ -143,7 +156,7 @@ Browsers block a web app on another origin from calling `/api/v1` unless the ser
 
 ## Data volume and backups
 
-The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files, and the `attachments/` directory. That directory keeps every transaction **Attachment** (an image or PDF) as one file per Attachment, at `attachments/<budget ID>/<attachment ID>`. The database stores only each file's name, type, size and checksum, so back up the whole volume, never `sqlite.db` alone. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.
+The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files, and the `attachments/` directory. That directory keeps every transaction **Attachment** (an image or PDF) as one file per Attachment, at `attachments/<budget ID>/<attachment ID>`. The database stores only each file's name, type, size and checksum, so back up the whole volume, never `sqlite.db` alone. With the [`s3` driver](#storing-attachments-in-s3) the files live in the bucket instead, so back up the bucket alongside `sqlite.db`. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.
 
 To back up, stop the container and copy the volume. The copy includes `sqlite.db` and `attachments/` together, so they stay consistent:
 
@@ -162,7 +175,25 @@ Uploads accept JPEG, PNG, WebP and HEIC images and PDFs only, checked from the f
 
 A reverse proxy has its own body limit (nginx defaults to 1 MB with `client_max_body_size`). Raise it to at least the maximum file size, or the proxy refuses uploads before they reach OpenBudget.
 
-`OPENBUDGET_STORAGE_DRIVER` picks where files go. Only `local` (the default: the `attachments/` directory above) works for now. Any other value refuses startup.
+`OPENBUDGET_STORAGE_DRIVER` picks where files go: `local` (the default: the `attachments/` directory above) or `s3`. Any other value refuses startup.
+
+### Storing Attachments in S3
+
+The `s3` driver keeps Attachment files in a bucket on AWS S3 or any S3-compatible store (Cloudflare R2, MinIO, Backblaze B2). Nothing else changes: the database, the API and the app behave as with `local`. Create a private bucket and a key that can read, write, list and delete objects in it, then set:
+
+- `OPENBUDGET_STORAGE_DRIVER=s3`
+- `OPENBUDGET_S3_BUCKET`: the bucket name.
+- `OPENBUDGET_S3_REGION`: the bucket's region. Stores that ignore regions still need one: use `auto` for R2 and `us-east-1` for MinIO.
+- `OPENBUDGET_S3_ACCESS_KEY_ID`: the key's ID. It identifies the key and is not secret, so it is a plain setting.
+- `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`: the path of a file holding the key's secret. Like every secret, it never goes in an environment variable: a raw `OPENBUDGET_S3_SECRET_ACCESS_KEY` or `S3_SECRET_ACCESS_KEY` refuses startup.
+- `OPENBUDGET_S3_ENDPOINT`: the store's `http://` or `https://` URL with no path, for example `https://minio.example.com:9000` or `https://<account ID>.r2.cloudflarestorage.com`. Leave it unset for AWS S3.
+- `OPENBUDGET_S3_FORCE_PATH_STYLE`: `true` or `false` (default `false`). `false` puts the bucket in the hostname (`<bucket>.<endpoint host>`); `true` puts it in the URL path, which MinIO and most self-hosted stores need.
+
+With `s3` selected, OpenBudget refuses to start and names every missing or invalid setting. It does not contact the bucket at startup, so check the first upload after you switch. Store the secret as `secrets/s3_secret_access_key` and mount it as in the `compose.local.yaml` example under [Optional features](#optional-features).
+
+Objects are private. OpenBudget never creates public or presigned URLs: every download streams through the app after the usual sign-in and Budget membership checks, so keep the bucket closed to public access. Switching drivers does not move existing files, so copy `attachments/` into the bucket (one object per file, key `<budget ID>/<attachment ID>`) before you switch.
+
+**Back up the bucket together with `sqlite.db`.** A volume backup no longer holds the files, and a bucket backup alone has no way to tell which Attachment each file is. Use your provider's versioning or replication for the bucket, and take both backups at the same time so they match.
 
 ## Probes and logs
 
@@ -217,7 +248,13 @@ Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and re
 | `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                          |
 | `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit; max `10000`) |
 | `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed            |
-| `OPENBUDGET_STORAGE_DRIVER`                         | no          |                                                                       | `local`                            |
+| `OPENBUDGET_STORAGE_DRIVER`                         | no          |                                                                       | `local` (or `s3`)                  |
+| `OPENBUDGET_S3_ENDPOINT`                            | no          |                                                                       | unset: AWS S3                      |
+| `OPENBUDGET_S3_REGION`                              | no          |                                                                       | required with `s3`                 |
+| `OPENBUDGET_S3_BUCKET`                              | no          |                                                                       | required with `s3`                 |
+| `OPENBUDGET_S3_ACCESS_KEY_ID`                       | no          |                                                                       | required with `s3`                 |
+| `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`              | yes         | `OPENBUDGET_S3_SECRET_ACCESS_KEY`, `S3_SECRET_ACCESS_KEY` (refused)   | required with `s3`                 |
+| `OPENBUDGET_S3_FORCE_PATH_STYLE`                    | no          |                                                                       | `false`                            |
 | `OPENBUDGET_ATTACHMENT_MAX_BYTES`                   | no          |                                                                       | `10485760` (10 MiB)                |
 | `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`         | no          |                                                                       | `5`                                |
 

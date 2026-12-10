@@ -30,12 +30,26 @@ export interface SecretStore {
 	getPreviousEncryptionKeys(): readonly string[];
 	/** The Bank Sync cron trigger's bearer secret, or null when it is off. */
 	getBankSyncCronSecret(): string | null;
+	/** The S3 storage driver's secret access key, or null on the local driver. */
+	getS3SecretAccessKey(): string | null;
 	toJSON(): string;
 }
 
+/** The non-secret settings of the S3-compatible driver. */
+export interface S3StorageConfig {
+	/** Unset means AWS S3 itself. */
+	readonly endpoint: string | undefined;
+	readonly region: string;
+	readonly bucket: string;
+	readonly accessKeyId: string;
+	/** Address the bucket in the URL path instead of the hostname (MinIO, most self-hosted stores). */
+	readonly forcePathStyle: boolean;
+}
+
 export interface AttachmentConfig {
-	/** Only `local` for now; the S3-compatible driver comes later. */
-	readonly storageDriver: "local";
+	readonly storageDriver: "local" | "s3";
+	/** Set only when `storageDriver` is `s3`. */
+	readonly s3?: S3StorageConfig;
 	/** The largest file one upload may hold. */
 	readonly maxBytes: number;
 	readonly maxPerTransaction: number;
@@ -151,6 +165,14 @@ const FORBIDDEN_RAW_SECRET_ENV_VARS: readonly {
 		rawVar: "BANK_SYNC_CRON_SECRET",
 		fileVar: "OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE",
 	},
+	{
+		rawVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY",
+		fileVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
+	},
+	{
+		rawVar: "S3_SECRET_ACCESS_KEY",
+		fileVar: "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE",
+	},
 ];
 
 const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
@@ -162,6 +184,7 @@ interface SecretValues {
 	encryptionKey: string | null;
 	previousEncryptionKeys: readonly string[];
 	bankSyncCronSecret: string | null;
+	s3SecretAccessKey?: string | null;
 }
 
 /** A secret holder that prints as `[REDACTED]` through JSON and `util.inspect`. */
@@ -174,6 +197,7 @@ export function createSecretStore(values: SecretValues): SecretStore {
 		getEncryptionKey: () => values.encryptionKey,
 		getPreviousEncryptionKeys: () => previousKeys,
 		getBankSyncCronSecret: () => values.bankSyncCronSecret,
+		getS3SecretAccessKey: () => values.s3SecretAccessKey ?? null,
 		toJSON: () => "[REDACTED]",
 		[INSPECT_CUSTOM]: () => "[REDACTED]",
 	};
@@ -377,23 +401,125 @@ function parsePositiveInteger(
 	return parsed;
 }
 
+/** A setting the s3 driver cannot start without. */
+function readRequiredS3Setting(
+	env: Env,
+	variable: string,
+	issues: ConfigIssue[],
+): string | undefined {
+	const value = getTrimmedEnv(env, variable);
+	if (value === undefined) {
+		issues.push({
+			variable,
+			message: `Required when OPENBUDGET_STORAGE_DRIVER is "s3".`,
+		});
+	} else if (hasControlChars(value)) {
+		issues.push({ variable, message: "Must not hold control characters." });
+		return undefined;
+	}
+	return value;
+}
+
+function parseS3Endpoint(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): string | undefined {
+	if (raw === undefined) return undefined;
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		issues.push({
+			variable,
+			message: "Must be a valid http:// or https:// URL.",
+		});
+		return undefined;
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+		issues.push({
+			variable,
+			message: "Must use the http:// or https:// scheme.",
+		});
+		return undefined;
+	}
+	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+		issues.push({
+			variable,
+			message: "Must not include a username, password, query or fragment.",
+		});
+		return undefined;
+	}
+	return raw.replace(/\/+$/, "");
+}
+
+/** The S3 driver's settings and secret, all checked so one pass reports every gap. */
+function readS3Storage(
+	env: Env,
+	issues: ConfigIssue[],
+): { s3: S3StorageConfig | undefined; secret: string | null } {
+	const secretVar = "OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE";
+	const endpoint = parseS3Endpoint(
+		"OPENBUDGET_S3_ENDPOINT",
+		getTrimmedEnv(env, "OPENBUDGET_S3_ENDPOINT"),
+		issues,
+	);
+	const region = readRequiredS3Setting(env, "OPENBUDGET_S3_REGION", issues);
+	let bucket = readRequiredS3Setting(env, "OPENBUDGET_S3_BUCKET", issues);
+	if (bucket?.includes("/")) {
+		issues.push({
+			variable: "OPENBUDGET_S3_BUCKET",
+			message: "Must be the bucket name only, without a slash.",
+		});
+		bucket = undefined;
+	}
+	const accessKeyId = readRequiredS3Setting(
+		env,
+		"OPENBUDGET_S3_ACCESS_KEY_ID",
+		issues,
+	);
+	const forcePathStyle = parseBoolean(
+		"OPENBUDGET_S3_FORCE_PATH_STYLE",
+		getTrimmedEnv(env, "OPENBUDGET_S3_FORCE_PATH_STYLE"),
+		false,
+		issues,
+	);
+	const secretFile = getTrimmedEnv(env, secretVar);
+	let secret: string | null = null;
+	if (secretFile === undefined) {
+		issues.push({
+			variable: secretVar,
+			message: `Required when OPENBUDGET_STORAGE_DRIVER is "s3": the path of a file holding the secret access key.`,
+		});
+	} else {
+		secret = readSecretFromFile(
+			secretVar,
+			secretFile,
+			{ minLength: 1 },
+			issues,
+		);
+	}
+	if (!(region && bucket && accessKeyId)) return { s3: undefined, secret };
+	return {
+		s3: { endpoint, region, bucket, accessKeyId, forcePathStyle },
+		secret,
+	};
+}
+
 function readAttachmentConfig(
 	env: Env,
 	issues: ConfigIssue[],
-): AttachmentConfig {
+): { attachments: AttachmentConfig; s3SecretAccessKey: string | null } {
 	const driverVar = "OPENBUDGET_STORAGE_DRIVER";
 	const rawDriver = getTrimmedEnv(env, driverVar) ?? "local";
-	if (rawDriver === "s3") {
-		issues.push({
-			variable: driverVar,
-			message:
-				'The s3 driver is not supported yet in this version; unset it or use "local".',
-		});
-	} else if (rawDriver !== "local") {
-		issues.push({ variable: driverVar, message: 'Must be "local".' });
+	if (rawDriver !== "local" && rawDriver !== "s3") {
+		issues.push({ variable: driverVar, message: 'Must be "local" or "s3".' });
 	}
-	return {
-		storageDriver: "local",
+	const storageDriver = rawDriver === "s3" ? "s3" : "local";
+	const s3 = storageDriver === "s3" ? readS3Storage(env, issues) : undefined;
+	const attachments: AttachmentConfig = {
+		storageDriver,
+		...(s3?.s3 ? { s3: s3.s3 } : {}),
 		maxBytes: parsePositiveInteger(
 			"OPENBUDGET_ATTACHMENT_MAX_BYTES",
 			getTrimmedEnv(env, "OPENBUDGET_ATTACHMENT_MAX_BYTES"),
@@ -410,6 +536,7 @@ function readAttachmentConfig(
 			issues,
 		),
 	};
+	return { attachments, s3SecretAccessKey: s3?.secret ?? null };
 }
 
 /** Opens a secret file after the checks every secret file must pass. */
@@ -825,7 +952,7 @@ export function loadConfig(
 		issues,
 	);
 
-	const attachments = readAttachmentConfig(env, issues);
+	const { attachments, s3SecretAccessKey } = readAttachmentConfig(env, issues);
 
 	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
 		throw new InstanceConfigError(issues);
@@ -849,6 +976,7 @@ export function loadConfig(
 			encryptionKey,
 			previousEncryptionKeys,
 			bankSyncCronSecret,
+			s3SecretAccessKey,
 		}),
 		warnings: Object.freeze(warnings),
 	});

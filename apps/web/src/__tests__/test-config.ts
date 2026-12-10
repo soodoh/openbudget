@@ -11,6 +11,7 @@ export interface TestConfigOverrides {
 	encryptionKey?: string | null;
 	previousEncryptionKeys?: readonly string[];
 	bankSyncCronSecret?: string | null;
+	s3SecretAccessKey?: string | null;
 	syncSchedulerEnabled?: boolean;
 	apiRateLimitPerMin?: number;
 	apiCorsOrigins?: readonly string[];
@@ -43,6 +44,7 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 			encryptionKey: overrides.encryptionKey ?? null,
 			previousEncryptionKeys: overrides.previousEncryptionKeys ?? [],
 			bankSyncCronSecret: overrides.bankSyncCronSecret ?? null,
+			s3SecretAccessKey: overrides.s3SecretAccessKey ?? null,
 		}),
 		warnings: [],
 	};
