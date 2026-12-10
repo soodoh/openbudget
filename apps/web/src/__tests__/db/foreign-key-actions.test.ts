@@ -72,6 +72,24 @@ describe("findForeignKeyMismatches", () => {
 		);
 	});
 
+	it("reports a foreign key that the database has but the snapshot lacks", ({
+		onTestFinished,
+	}) => {
+		const folder = copyMigrations(onTestFinished, {
+			file: "0035_bank_account_link.sql",
+			from: "ADD `external_transaction_id` text;",
+			to: "ADD `external_transaction_id` text REFERENCES `bank_connection`(`id`);",
+		});
+
+		const mismatches = findForeignKeyMismatches(folder);
+
+		expect(mismatches).toHaveLength(1);
+		expect(mismatches[0]).toContain(
+			"transaction.external_transaction_id -> bank_connection.id",
+		);
+		expect(mismatches[0]).toContain("not in the snapshot");
+	});
+
 	it("reports a foreign key that the snapshot has but the database lacks", ({
 		onTestFinished,
 	}) => {
