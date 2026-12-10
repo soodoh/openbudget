@@ -209,12 +209,7 @@ export function commitNormalizedImport(
 					...(t.createdAt ? { createdAt: t.createdAt } : {}),
 				}),
 			);
-			// Inserted here rather than through insertAll so the architecture
-			// guardrail sees this transaction save path.
-			for (let i = 0; i < ledgerRows.length; i += INSERT_CHUNK)
-				tx.insert(transaction)
-					.values(ledgerRows.slice(i, i + INSERT_CHUNK))
-					.run();
+			insertAll(tx, transaction, ledgerRows);
 			insertAll(
 				tx,
 				transactionTag,
