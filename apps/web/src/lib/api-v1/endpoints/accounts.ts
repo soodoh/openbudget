@@ -152,7 +152,9 @@ export const createAccount = defineBudgetEndpoint(
 			type: accountFields.type,
 			on_budget: accountFields.on_budget.optional(),
 			notes: accountFields.notes.optional(),
-			opening_balance: minor("The balance to open with").default(0).optional(),
+			opening_balance: minor(
+				"The balance to open with, 0 if omitted",
+			).optional(),
 			opening_date: day
 				.describe("Day of the opening balance. Defaults to today (UTC)")
 				.optional(),
