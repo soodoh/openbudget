@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidMonth } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
 import {
@@ -9,16 +10,14 @@ import { apiV1Component } from "../components";
 import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
 import { currencyFields } from "../schemas";
 
-const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
-
 const monthRangeQuery = z.object({
 	start_month: z
 		.string()
-		.regex(MONTH_PATTERN, "expected YYYY-MM")
+		.refine(isValidMonth, "expected YYYY-MM")
 		.describe("First month of the report, as `YYYY-MM`"),
 	end_month: z
 		.string()
-		.regex(MONTH_PATTERN, "expected YYYY-MM")
+		.refine(isValidMonth, "expected YYYY-MM")
 		.describe(
 			"Last month of the report, as `YYYY-MM`. Not before `start_month`.",
 		),
@@ -64,7 +63,9 @@ export const apiV1IncomeExpenseReportSchema = apiV1Component(
 			rows: z.array(
 				z.object({
 					month: z.string().describe("`YYYY-MM`"),
-					income: minor("Income in the month, in minor units"),
+					income: minor(
+						"Income in the month, in minor units: uncategorized inflows, plus income-group categories in a Forecast Budget",
+					),
 					expenses: minor("Net expenses in the month, in minor units"),
 					net: minor("`income` minus `expenses`, in minor units"),
 				}),
