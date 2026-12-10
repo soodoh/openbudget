@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, Settings } from "lucide-react";
+import { ArrowRight, Settings, Upload } from "lucide-react";
 import { CreateBudgetDialog } from "@/components/dashboard/create-budget-dialog";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -29,7 +29,15 @@ function DashboardPage(): React.ReactElement {
 						Open a budget to plan, track, and review your spending.
 					</p>
 				</div>
-				<CreateBudgetDialog />
+				<div className="flex flex-wrap gap-2">
+					<Link
+						to="/budgets/import"
+						className={buttonVariants({ variant: "outline" })}
+					>
+						<Upload /> Import Budget
+					</Link>
+					<CreateBudgetDialog />
+				</div>
 			</div>
 			{isPending ? (
 				<div role="status" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

@@ -5,7 +5,7 @@ Review-time architectural and design standards for OpenBudget (`apps/web`). Mech
 ## Thin API Routes, Authoritative Services
 
 - Keep API route handlers (`apps/web/src/routes/api/`) focused on transport concerns: authenticate the session/budget membership, validate request shape once with Zod, delegate RBAC and domain invariants to a single service call, and map service errors to HTTP status codes.
-- Enforce role permissions and cross-mode invariants inside services (`apps/web/src/lib/services/`) so API routes, background jobs, and tests share one enforcement path. Bank Sync services live in `apps/web/src/lib/bank-sync/` (Bank Connections, account links, Pending Transactions, Unmatch, Unlink) and enforce RBAC there in the same way.
+- Enforce role permissions and cross-mode invariants inside services (`apps/web/src/lib/services/`) so API routes, background jobs, and tests share one enforcement path. Bank Sync services live in `apps/web/src/lib/bank-sync/` (Bank Connections, account links, Pending Transactions, Unmatch, Unlink) and enforce RBAC there in the same way. **Migration Import** lives in `apps/web/src/lib/migration/` (source adapters, preview, single-transaction commit); see its `README.md`.
 - When a service enforces `Owner`/`Editor` write RBAC, pass `readOnly={isViewer}` through every child component that renders mutation controls and verify the `Viewer` render state in component tests.
 
 ## Single Source of Truth for Shared Domain Rules

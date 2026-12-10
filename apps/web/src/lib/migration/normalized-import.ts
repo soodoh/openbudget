@@ -1,0 +1,187 @@
+import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
+import type {
+	AccountType,
+	BankSyncProviderId,
+	BudgetingScope,
+	BudgetMode,
+	CategoryGroupKind,
+	Day,
+	EntryKind,
+	FlexBucket,
+	ForecastLayout,
+	Minor,
+	Month,
+	PayeeAutoCategoryMode,
+	ReviewStatus,
+	TagColor,
+	TransactionMatchState,
+} from "@/lib/contracts/common";
+import type { RolloverPeriod } from "@/lib/contracts/forecast";
+
+/**
+ * The source-independent **Migration Import** IR. Every source adapter
+ * (`lib/migration/sources/*`) parses its file into this shape, and
+ * `commitNormalizedImport` writes it into a brand-new **Budget**.
+ *
+ * Rows point at each other by `ref`: an opaque string the adapter picks,
+ * unique within its entity kind (accounts, groups, categories, payees, tags,
+ * transactions, splits). Refs never reach the database. The commit gives every
+ * row a fresh id and resolves refs through its own maps, so nothing in the new
+ * Budget carries a source id. `validateNormalizedImport` rejects refs that
+ * don't resolve.
+ *
+ * Amounts are signed integer minor units of `budget.currency`. Add a field
+ * here (and to the commit) before an adapter can carry it; an adapter must not
+ * write to the database itself.
+ */
+export interface NormalizedBudgetImport {
+	budget: NormalizedBudget;
+	accounts: NormalizedAccount[];
+	categoryGroups: NormalizedCategoryGroup[];
+	categories: NormalizedCategory[];
+	payees: NormalizedPayee[];
+	tags: NormalizedTag[];
+	transactions: NormalizedTransaction[];
+	/** Monthly **Assigned** (Zero-Based Mode), one per Category and month. */
+	assignments: NormalizedAssignment[];
+	/** Bank Sync's "never import this provider id again" markers. */
+	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
+}
+
+/** Forecast Mode **Rollover** settings, keyed like the schema's columns. */
+export interface NormalizedRollover {
+	rolloverEnabled: boolean;
+	rolloverConfigured: boolean;
+	rolloverStartMonth: Month | null;
+	rolloverStartBalance: Minor;
+	rolloverDisabledFromMonth: Month | null;
+	rolloverEarlierPeriods: RolloverPeriod[];
+}
+
+export interface NormalizedBudget {
+	/** The source's Budget name; the user may rename it on commit. */
+	name: string;
+	currency: string;
+	mode: BudgetMode;
+	timezone: string;
+	referenceMonthlyIncome: Minor | null;
+	forecastLayout: ForecastLayout;
+	flexLayoutInitialized: boolean;
+	/** The Flex Budget's Rollover (Forecast Mode, Flex Layout). */
+	flexBudgetRollover: NormalizedRollover;
+}
+
+export interface NormalizedAccount {
+	ref: string;
+	name: string;
+	type: AccountType;
+	onBudget: boolean;
+	closed: boolean;
+	notes: string | null;
+	sortOrder: number;
+	/**
+	 * The balance the source itself reports for the account, if it has one.
+	 * The preview compares it with the sum of the imported rows.
+	 */
+	sourceBalance: Minor | null;
+}
+
+export interface NormalizedCategoryGroup {
+	ref: string;
+	name: string;
+	kind: CategoryGroupKind;
+	sortOrder: number;
+	isHidden: boolean;
+	budgetingScope: BudgetingScope;
+	flexBucket: FlexBucket;
+	rollover: NormalizedRollover;
+}
+
+export interface NormalizedCategory {
+	ref: string;
+	groupRef: string;
+	name: string;
+	sortOrder: number;
+	isHidden: boolean;
+	notes: string | null;
+	flexBucket: FlexBucket;
+	rollover: NormalizedRollover;
+	/** Set on a **Credit Card Payment Category**: the card it pays. */
+	linkedAccountRef: string | null;
+}
+
+export interface NormalizedPayee {
+	ref: string;
+	name: string;
+	autoCategoryRef: string | null;
+	autoCategoryMode: PayeeAutoCategoryMode;
+	isHidden: boolean;
+}
+
+export interface NormalizedTag {
+	ref: string;
+	name: string;
+	color: TagColor;
+	isArchived: boolean;
+	sortOrder: number;
+}
+
+export interface NormalizedSplit {
+	ref: string;
+	categoryRef: string | null;
+	payeeRef: string | null;
+	/** A split transfer line: the counterpart transaction's ref. */
+	transferRef: string | null;
+	amount: Minor;
+	memo: string | null;
+	tagRefs: string[];
+}
+
+export interface NormalizedTransaction {
+	ref: string;
+	accountRef: string;
+	date: Day;
+	amount: Minor;
+	payeeRef: string | null;
+	categoryRef: string | null;
+	memo: string | null;
+	originalStatement: string | null;
+	cleared: boolean;
+	reconciled: boolean;
+	/**
+	 * The other side of a transfer. For a split transfer the counterpart
+	 * points at the parent transaction, and the parent's split line points at
+	 * the counterpart.
+	 */
+	transferRef: string | null;
+	reviewStatus: ReviewStatus;
+	reviewNote: string | null;
+	isHidden: boolean;
+	entryKind: EntryKind;
+	/** File-import dedupe key, unique per account. Not an entity id. */
+	importId: string | null;
+	/** Bank Sync's provider id, unique per account. Not an OpenBudget id. */
+	externalTransactionId: string | null;
+	matchState: TransactionMatchState;
+	matchedPreviousSnapshot: TransactionMatchSnapshot | null;
+	/** What Unlink restores on an auto-paired transfer. */
+	transferPairSnapshot: { categoryRef: string | null } | null;
+	transferPairUnlinked: boolean;
+	/** Keeps the Register's same-day order; omitted means "now". */
+	createdAt: Date | null;
+	tagRefs: string[];
+	/** Empty unless the transaction is split; lines sum to `amount`. */
+	splits: NormalizedSplit[];
+}
+
+export interface NormalizedAssignment {
+	categoryRef: string;
+	month: Month;
+	assigned: Minor;
+}
+
+export interface NormalizedSyncedTransactionTombstone {
+	accountRef: string;
+	provider: BankSyncProviderId;
+	externalTransactionId: string;
+}
