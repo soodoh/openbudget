@@ -379,6 +379,15 @@ describe("Migration Import: Forecast planning state", () => {
 			(m) => m.month === "2026-04",
 		);
 		expect(april?.rows.every((row) => row.planned === 0)).toBe(true);
+		// A Zero-Based budget never had Forecast planning to lose.
+		const zeroBased = JSON.stringify({
+			...older,
+			formatVersion: 2,
+			budget: { ...older.budget, mode: "zero_based" },
+		});
+		expect(
+			service.preview({ source: SOURCE, contents: zeroBased }).warnings,
+		).toEqual([]);
 	});
 
 	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {

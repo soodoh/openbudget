@@ -471,35 +471,35 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 	};
 }
 
+/** The oldest backup this build restores (OpenBudget 0.7). */
+const OLDEST_FORMAT_VERSION = 2;
+
 /**
- * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.9) as version 3: it has
- * no Forecast planning sections, so they restore empty. A Forecast budget
- * then shows different Remaining, so the preview says so.
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.9) as version 3. Version
+ * 2 had no Forecast planning sections, so they restore empty.
  */
-function upgradeFromVersion2(record: Record<string, unknown>): {
-	record: Record<string, unknown>;
-	warnings: MigrationWarning[];
-} {
-	const budget = record.budget as { mode?: unknown } | undefined;
+function upgradeFromVersion2(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
 	return {
-		record: {
-			...Object.fromEntries(
-				FORECAST_PLANNING_SECTIONS.map((section) => [section, []]),
-			),
-			...record,
-			formatVersion: 3,
-		},
-		warnings:
-			budget?.mode === "forecast"
-				? [
-						{
-							code: "forecast_planning_not_restored",
-							message:
-								"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
-						},
-					]
-				: [],
+		...record,
+		...Object.fromEntries(
+			FORECAST_PLANNING_SECTIONS.map((section) => [section, []]),
+		),
+		formatVersion: 3,
 	};
+}
+
+/** A Forecast budget restored without its planning shows other Remaining. */
+function planningNotRestoredWarnings(backup: Backup): MigrationWarning[] {
+	if (backup.budget.mode !== "forecast") return [];
+	return [
+		{
+			code: "forecast_planning_not_restored",
+			message:
+				"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
+		},
+	];
 }
 
 function deferredWarnings(raw: Record<string, unknown>): MigrationWarning[] {
@@ -544,7 +544,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		return { ok: false, errors: ["This backup's formatVersion is invalid."] };
 	if (formatVersion > BACKUP_FORMAT_VERSION)
 		return { ok: false, errors: [NEWER_BACKUP_MESSAGE] };
-	if (formatVersion < 2)
+	if (formatVersion < OLDEST_FORMAT_VERSION)
 		return {
 			ok: false,
 			errors: [`Backup formatVersion ${formatVersion} isn't supported.`],
@@ -552,17 +552,19 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (Object.keys(record).some((key) => !KNOWN_SECTIONS.has(key)))
 		return { ok: false, errors: [NEWER_BACKUP_MESSAGE] };
 
-	const upgraded =
-		formatVersion === 2
-			? upgradeFromVersion2(record)
-			: { record, warnings: [] };
-	const parsed = backupSchema.safeParse(upgraded.record);
+	const fromVersion2 = formatVersion === 2;
+	const parsed = backupSchema.safeParse(
+		fromVersion2 ? upgradeFromVersion2(record) : record,
+	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
 	return {
 		ok: true,
 		data: normalize(parsed.data),
-		warnings: [...upgraded.warnings, ...deferredWarnings(record)],
+		warnings: [
+			...(fromVersion2 ? planningNotRestoredWarnings(parsed.data) : []),
+			...deferredWarnings(record),
+		],
 	};
 }
 

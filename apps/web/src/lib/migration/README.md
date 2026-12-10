@@ -80,8 +80,8 @@ new field or value, and keep a branch for each older version.
 | 3               | OpenBudget 0.11+   | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
-planning sections, and warns when the Budget is in Forecast Mode, since its
-Remaining won't match. A plan target's `targetKey` embeds source ids, so the
+planning sections. When that Budget is in Forecast Mode the preview warns, since
+its Remaining won't match. A plan target's `targetKey` embeds source ids, so the
 adapter rebuilds each target from its kind and owning id, and the commit
 derives a new key from the new ids.
 
