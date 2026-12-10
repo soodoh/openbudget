@@ -13,7 +13,7 @@ import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { ExportService } from "@/lib/services/export-service";
 import { TransactionService } from "@/lib/services/transaction-service";
-import { createTestDb } from "../test-utils";
+import { createTestDb, rowCounts } from "../test-utils";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -35,23 +35,6 @@ function insertUser(db: Db, name: string): string {
 		})
 		.run();
 	return id;
-}
-
-/** Every user table's row count, keyed by table name. */
-function rowCounts(db: Db): Record<string, number> {
-	const tables = db.$client
-		.query(
-			"select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '__drizzle%'",
-		)
-		.all() as Array<{ name: string }>;
-	return Object.fromEntries(
-		tables.map(({ name }) => {
-			const [{ count }] = db.$client
-				.query(`select count(*) as count from "${name}"`)
-				.all() as Array<{ count: number }>;
-			return [name, count];
-		}),
-	);
 }
 
 function balances(

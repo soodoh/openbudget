@@ -1,4 +1,3 @@
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import {
@@ -18,9 +17,9 @@ import { ForecastPlanningService } from "@/lib/services/forecast-planning-servic
 import { ForecastRolloverAdjustmentService } from "@/lib/services/forecast-rollover-adjustments";
 import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
-import { createTestDb } from "../test-utils";
+import { createTestDb, rowCounts } from "../test-utils";
 
-type Db = BunSQLiteDatabase<typeof schema>;
+type Db = ReturnType<typeof createTestDb>;
 
 const SOURCE = "openbudget_json" as const;
 // Mid-2026 in UTC, so Rollover settings land on the months the test names.
@@ -176,6 +175,8 @@ function seedForecastBudget(db: Db, ownerId: string) {
 	plan(cat(dining), "2026-04", 5_000, false);
 	plan(household, "2026-01", 30_000);
 	plan(household, "2026-06", 35_000);
+	// Suspended under `By Group`, but shown in Household's children.
+	plan(cat(utilities), "2026-01", 12_000);
 	plan(FLEX_BUDGET, "2026-01", 40_000);
 	enable(household, "2026-01", -2_000);
 	enable(cat(dining), "2026-01");
@@ -303,10 +304,12 @@ describe("Migration Import: Forecast planning state", () => {
 		expect(restoredFlex).toEqual(sourceFlex);
 		// The `By Group` row's Categories are compared too.
 		expect(
-			restoredFlex[0]?.rows.find((row) => row.name === "Household")?.children,
+			restoredFlex
+				.find((m) => m.month === "2026-01")
+				?.rows.find((row) => row.name === "Household")?.children,
 		).toEqual([
-			expect.objectContaining({ name: "Utilities" }),
-			expect.objectContaining({ name: "Supplies" }),
+			expect.objectContaining({ name: "Utilities", planned: 12_000 }),
+			expect.objectContaining({ name: "Supplies", planned: 0 }),
 		]);
 		// Worked example: Household starts at −20.00, plans 300.00 a month,
 		// spends 100.00 in January and 250.00 in March, and gets the 30.00
@@ -416,28 +419,37 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
+	/** The preview and the commit both refuse `contents`; nothing is written. */
+	function blocked(contents: string, errors: string[]) {
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual(errors);
+		const before = rowCounts(db);
+		expect(() =>
+			service.commit(restorerId, { source: SOURCE, contents, name: "Blocked" }),
+		).toThrow(expect.objectContaining({ status: 422, message: errors[0] }));
+		expect(rowCounts(db)).toEqual(before);
+	}
+
 	it("blocks a backup whose mode-specific rows don't match its Budget Mode", () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 
-		const zeroBased = service.preview({
-			source: SOURCE,
-			contents: JSON.stringify({
+		blocked(
+			JSON.stringify({
 				...backup,
 				budget: { ...backup.budget, mode: "zero_based" },
 			}),
-		});
-		expect(zeroBased.canCommit).toBe(false);
-		expect(zeroBased.errors).toEqual([
-			"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
-			"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
-			"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
-		]);
+			[
+				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
+				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
+				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
+			],
+		);
 
 		const [category] = backup.categories;
-		const forecast = service.preview({
-			source: SOURCE,
-			contents: JSON.stringify({
+		blocked(
+			JSON.stringify({
 				...backup,
 				monthlyBudgets: [
 					{
@@ -450,11 +462,10 @@ describe("Migration Import: Forecast planning state", () => {
 					},
 				],
 			}),
-		});
-		expect(forecast.canCommit).toBe(false);
-		expect(forecast.errors).toEqual([
-			"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
-		]);
+			[
+				"This Forecast Mode Budget has Assigned amounts, which only Zero-Based Mode uses.",
+			],
+		);
 	});
 
 	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
@@ -473,7 +484,7 @@ describe("Migration Import: Forecast planning state", () => {
 			{
 				code: "forecast_planning_not_restored",
 				message:
-					"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
+					"This backup was made before OpenBudget saved Forecast planning, so Planned amounts, Move Rollovers and Reset Rollovers aren't restored. Set Planned again in the new Budget.",
 			},
 		]);
 		const restored = service.commit(restorerId, {
@@ -510,7 +521,7 @@ describe("Migration Import: Forecast planning state", () => {
 
 		expect(preview.canCommit).toBe(false);
 		expect(preview.errors).toEqual([
-			"This backup is damaged: formatVersion 2 had no forecastPlanEntries, forecastRolloverResets sections.",
+			"This backup is damaged: formatVersion 2 backups can't have Planned amounts and Reset Rollovers.",
 		]);
 	});
 

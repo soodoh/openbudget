@@ -76,8 +76,8 @@ new field or value, and keep a branch for each older version.
 
 | `formatVersion` | Written by          | Adds                                                                                        |
 | --------------- | ------------------- | ------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.10 | The versioned envelope and the core ledger                                                  |
-| 3               | OpenBudget 0.11+    | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
+| 2               | OpenBudget 0.7–0.11 | The versioned envelope and the core ledger                                                  |
+| 3               | OpenBudget 0.12+    | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets` |
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since

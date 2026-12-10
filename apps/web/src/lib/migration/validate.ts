@@ -1,4 +1,6 @@
 import {
+	BUDGET_MODE_LABELS,
+	type BudgetMode,
 	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
@@ -164,13 +166,13 @@ export function validateNormalizedImport(
 	 */
 	const modeAllows = (
 		rows: readonly unknown[],
-		mode: NormalizedBudgetImport["budget"]["mode"],
+		mode: BudgetMode,
 		what: string,
 	) => {
 		if (data.budget.mode === mode) return true;
 		if (rows.length > 0)
 			fail(
-				`This ${data.budget.mode === "forecast" ? "Forecast Mode" : "Zero-Based Mode"} Budget has ${what}, which only ${mode === "forecast" ? "Forecast Mode" : "Zero-Based Mode"} uses.`,
+				`This ${BUDGET_MODE_LABELS[data.budget.mode]} Budget has ${what}, which only ${BUDGET_MODE_LABELS[mode]} uses.`,
 			);
 		return false;
 	};

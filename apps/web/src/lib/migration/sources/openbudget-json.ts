@@ -63,6 +63,14 @@ const FORECAST_PLANNING_SECTIONS = [
 	"forecastRolloverMoves",
 	"forecastRolloverResets",
 ] as const;
+const FORECAST_PLANNING_SECTION_LABELS: Record<
+	(typeof FORECAST_PLANNING_SECTIONS)[number],
+	string
+> = {
+	forecastPlanEntries: "Planned amounts",
+	forecastRolloverMoves: "Move Rollovers",
+	forecastRolloverResets: "Reset Rollovers",
+};
 
 const DEFERRED_SECTIONS = {
 	targets: (n: number) =>
@@ -475,7 +483,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 const OLDEST_FORMAT_VERSION = 2;
 
 /**
- * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.10) as version 3. Version
+ * Reads a formatVersion 2 file (OpenBudget 0.7 to 0.11) as version 3. Version
  * 2 had no Forecast planning sections, so they restore empty; the caller
  * rejects a version 2 file that has them. The next bump chains this through
  * an `upgradeFromVersion3` rather than editing the version it writes.
@@ -499,7 +507,7 @@ function planningNotRestoredWarnings(backup: Backup): MigrationWarning[] {
 		{
 			code: "forecast_planning_not_restored",
 			message:
-				"This backup was made before OpenBudget saved Forecast planning, so Planned amounts and Rollover Moves and Resets aren't restored. Set Planned again in the new Budget.",
+				"This backup was made before OpenBudget saved Forecast planning, so Planned amounts, Move Rollovers and Reset Rollovers aren't restored. Set Planned again in the new Budget.",
 		},
 	];
 }
@@ -560,7 +568,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		return {
 			ok: false,
 			errors: [
-				`This backup is damaged: formatVersion 2 had no ${unexpected.join(", ")} section${unexpected.length === 1 ? "" : "s"}.`,
+				`This backup is damaged: formatVersion 2 backups can't have ${new Intl.ListFormat("en", { type: "conjunction" }).format(unexpected.map((s) => FORECAST_PLANNING_SECTION_LABELS[s]))}.`,
 			],
 		};
 	const parsed = backupSchema.safeParse(
