@@ -1,3 +1,4 @@
+import { referenceMonthlyIncomeModeRefusal } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -13,6 +14,8 @@ import {
 	budgetingScopeModeRefusal,
 	canHoldForecastPlanned,
 	flexBucketModeRefusal,
+	flexLayoutInitializedModeRefusal,
+	forecastLayoutModeRefusal,
 	forecastPlanTargetKey,
 	isForecastExpenseGroup,
 	isSameForecastPlanTarget,
@@ -25,6 +28,7 @@ import {
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "@/lib/contracts/planning";
+import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -46,9 +50,10 @@ interface CategoryKindRule {
  * Checks the IR's internal consistency before anything is written: refs are
  * unique and resolve, splits add up, transfers point back at each other,
  * nothing would break a unique index, sections only the other Budget Mode uses
- * are empty, and Assigned, Planned, Move/Reset Rollover, Target, Target
- * Snooze, Scheduled Transaction and Account Balance Snapshot rows pass the
- * owning service's rules.
+ * are empty, Budget settings the Budget Mode can't hold are unset, and
+ * Assigned, Planned, Move/Reset Rollover, Target, Target Snooze, Scheduled
+ * Transaction and Account Balance Snapshot rows pass the owning service's
+ * rules.
  * Returns the problems found (empty when the IR can be committed).
  * Source-independent: adapters only map fields. The README lists the checks.
  */
@@ -103,6 +108,14 @@ export function validateNormalizedImport(
 	};
 	const mode = data.budget.mode;
 
+	failRefusals("The Budget", [
+		// null means "unset", which every Budget Mode can hold.
+		data.budget.referenceMonthlyIncome === null
+			? null
+			: referenceMonthlyIncomeModeRefusal(mode),
+		forecastLayoutModeRefusal(mode, data.budget.forecastLayout),
+		flexLayoutInitializedModeRefusal(mode, data.budget.flexLayoutInitialized),
+	]);
 	for (const group of data.categoryGroups)
 		failRefusals(`Category Group "${group.name}"`, [
 			categoryGroupKindRefusal(mode, group.kind),
@@ -223,6 +236,16 @@ export function validateNormalizedImport(
 		return false;
 	};
 
+	/** How many linked occurrences, in any schedule, Link each transaction. */
+	const linkCounts = new Map<string, number>();
+	for (const { occurrences } of data.scheduledTransactions)
+		for (const { status, linkedTransactionRef } of occurrences)
+			if (status === "linked" && linkedTransactionRef !== null)
+				linkCounts.set(
+					linkedTransactionRef,
+					(linkCounts.get(linkedTransactionRef) ?? 0) + 1,
+				);
+
 	for (const schedule of data.scheduledTransactions) {
 		const owner = `Scheduled Transaction ${schedule.ref}`;
 		if (!isValidDay(schedule.nextDate))
@@ -266,6 +289,17 @@ export function validateNormalizedImport(
 				`${owner}'s occurrence on ${date}`,
 				"transaction",
 			);
+			const linked =
+				linkedTransactionRef === null
+					? undefined
+					: transactions.get(linkedTransactionRef);
+			if (!linked) continue;
+			const linkProblem = occurrenceLinkProblem({
+				postedFromSchedule: linked.scheduleRef !== null,
+				heldByAnotherLink: (linkCounts.get(linked.ref) ?? 0) > 1,
+			});
+			if (linkProblem)
+				fail(`${owner}'s occurrence on ${date}: ${linkProblem}.`);
 		}
 		if (
 			new Set(schedule.occurrences.map(({ date }) => date)).size !==

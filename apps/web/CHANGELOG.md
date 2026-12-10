@@ -1,5 +1,17 @@
 # web
 
+## 0.21.2
+
+### Patch Changes
+
+- a434738: Fresh Start warnings on Transaction Rules no longer show a raw row id when a rule referenced a Tag, Category, Payee or Account that was already deleted. They now read "a deleted Tag" (or Category, Payee, Account), and "Member Attribution to a deleted user" for a deleted member.
+
+## 0.21.1
+
+### Patch Changes
+
+- d3eaed1: Restoring a JSON backup now blocks an Occurrence Link the app could never have made: two occurrences linking the same transaction, or a Link to a transaction posted from a Scheduled Transaction. The Link action refuses the same cases through one shared rule.
+
 ## 0.21.0
 
 ### Minor Changes

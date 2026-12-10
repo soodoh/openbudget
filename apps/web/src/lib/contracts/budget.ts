@@ -14,6 +14,19 @@ import type {
 	TargetType,
 } from "./common";
 
+/**
+ * Why a `mode` Budget can't hold a **Reference Monthly Income**, or null when
+ * it can. Only Zero-Based Budgets have one. The one rule behind both
+ * `BudgetService.update`'s 422 and Migration Import's blocking preview error.
+ */
+export function referenceMonthlyIncomeModeRefusal(
+	mode: BudgetMode,
+): string | null {
+	return mode === "zero_based"
+		? null
+		: "Reference Monthly Income is only available in Zero-Based Mode";
+}
+
 export interface TargetDefinition {
 	cadence: TargetCadence;
 	rolloverBehavior: TargetRolloverBehavior;
