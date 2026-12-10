@@ -7,6 +7,7 @@ import {
 	attachmentTooLarge,
 	unsupportedAttachmentType,
 } from "@/lib/attachments/limits";
+import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
 import type { AttachmentUpload } from "@/lib/attachments/upload-request";
 import type { BudgetRole } from "@/lib/contracts/common";
 import type { AttachmentSummary } from "@/lib/contracts/ledger";
@@ -162,6 +163,31 @@ export class AttachmentService {
 		const file = await this.storage.get(row.storageKey);
 		if (!file) throw new ServiceError(404, "Attachment file not found");
 		return { attachment: toSummary(row), file };
+	}
+
+	/**
+	 * Deletes the Attachment's row, then its file. The row delete queues the
+	 * file's key, so a storage failure here leaves it queued for a later drain
+	 * instead of undoing the delete.
+	 */
+	async delete(
+		budgetId: string,
+		attachmentId: string,
+		role: BudgetRole,
+	): Promise<void> {
+		requireWriteRole(role);
+		const removed = this.db
+			.delete(transactionAttachment)
+			.where(
+				and(
+					eq(transactionAttachment.id, attachmentId),
+					eq(transactionAttachment.budgetId, budgetId),
+				),
+			)
+			.returning({ id: transactionAttachment.id })
+			.get();
+		if (!removed) throw new ServiceError(404, "Attachment not found");
+		await deleteQueuedAttachmentFiles(this.db, this.storage);
 	}
 
 	private requireBelowAttachmentLimit(

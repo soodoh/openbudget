@@ -56,6 +56,7 @@ import { type Vault, VaultError } from "@/lib/crypto/vault";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import type { DbExecutor, LedgerDb } from "@/lib/services/payee-service";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
+import type { AttachmentStorage } from "@/lib/storage/attachment-storage";
 
 /** Longest window one provider request may cover. */
 export const MAX_SYNC_WINDOW_DAYS = 90;
@@ -70,6 +71,11 @@ export interface SyncRunnerDeps {
 	/** Defaults to the shipped adapter with `providerDeps`. */
 	resolveProvider?: (id: BankSyncProviderId) => BankSyncProvider;
 	providerDeps?: ProviderDeps;
+	/**
+	 * Where Attachment files are deleted after a sync removes their rows.
+	 * Defaults to the instance's configured driver.
+	 */
+	attachmentStorage?: () => AttachmentStorage;
 }
 
 export function resolveSyncProvider(

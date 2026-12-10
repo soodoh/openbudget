@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
@@ -6,8 +9,10 @@ import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountBalanceSnapshotService } from "@/lib/services/account-balance-snapshot-service";
 import { AccountService } from "@/lib/services/account-service";
+import { AttachmentService } from "@/lib/services/attachment-service";
 import { ServiceError } from "@/lib/services/payee-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { LocalAttachmentStorage } from "@/lib/storage/local-attachment-storage";
 import { createTestDb } from "../../test-utils";
 import {
 	fakeProvider,
@@ -210,6 +215,47 @@ describe("Balance Only Sync Mode", () => {
 		expect(snapshots.list("budget", houseId)).toEqual([
 			expect.objectContaining({ date: "2025-12-07", balance: 40_000_000 }),
 		]);
+	});
+
+	it("removing the day's adjustment also removes its Attachments' files", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "openbudget-balance-only-"));
+		try {
+			const storage = new LocalAttachmentStorage(join(dataDir, "attachments"));
+			const houseId = createHouse(40_000_000);
+			reportBalance("HOUSE", 40_500_000);
+			await linkHouse(houseId);
+			const [adjustment] = adjustmentsIn(houseId);
+			const { id } = await new AttachmentService(db, storage, {
+				maxBytes: 1024,
+				maxPerTransaction: 5,
+			}).upload(
+				"budget",
+				adjustment.id,
+				{
+					filename: "appraisal.pdf",
+					bytes: new TextEncoder().encode("%PDF-1.7\n"),
+				},
+				{ userId: "owner", role: "owner" },
+			);
+			const file = join(dataDir, "attachments", "budget", id);
+			expect(existsSync(file)).toBe(true);
+
+			reportBalance("HOUSE", 40_000_000);
+			const outcome = await syncConnection(db, "connection", {
+				clock: () => now,
+				deps: {
+					vault: () => vault,
+					resolveProvider: () => bank.provider,
+					attachmentStorage: () => storage,
+				},
+			});
+
+			expect(outcome.status).toBe("synced");
+			expect(adjustmentsIn(houseId)).toEqual([]);
+			expect(existsSync(file)).toBe(false);
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+		}
 	});
 
 	it("posts a new adjustment and snapshot on each later day, keeping earlier days", async () => {

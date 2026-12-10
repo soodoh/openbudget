@@ -197,6 +197,8 @@ Objects are private. OpenBudget never creates public or presigned URLs: every do
 
 **Back up the bucket together with `sqlite.db`.** A volume backup no longer holds the files, and a bucket backup alone has no way to tell which Attachment each file is. Use your provider's versioning or replication for the bucket, and take both backups at the same time so they match.
 
+Deleting an Attachment, or the transaction or Budget it belongs to, deletes its file once the database change is saved. A file that cannot be deleted then (the error is logged) stays on a queue in the database and is retried by the next delete. A **Fresh Start** keeps the archived Budget's Attachments.
+
 ## Probes and logs
 
 | Path            | Answers                                                                                              |

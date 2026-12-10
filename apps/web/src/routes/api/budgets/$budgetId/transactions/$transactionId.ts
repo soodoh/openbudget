@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
+import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type {
 	DeleteTransactionInput,
@@ -27,12 +28,15 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					return service.update(
+					const updated = service.update(
 						params.budgetId,
 						params.transactionId,
 						(await readLedgerJson(request)) as UpdateTransactionInput,
 						access.budgetRole,
 					);
+					// Unpairing a transfer deletes its counterpart.
+					await deleteQueuedAttachmentFiles(db);
+					return updated;
 				}),
 			DELETE: ({ request, params }) =>
 				ledgerResponse(async () => {
@@ -49,6 +53,7 @@ export const Route = createFileRoute(
 							? ((await readLedgerJson(request)) as DeleteTransactionInput)
 							: undefined,
 					);
+					await deleteQueuedAttachmentFiles(db);
 					return { ok: true };
 				}),
 		},

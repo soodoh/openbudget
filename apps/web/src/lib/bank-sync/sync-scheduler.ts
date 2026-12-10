@@ -10,6 +10,7 @@
  */
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { bankAccountLink, bankConnection } from "@/db/schema";
+import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
 import { removeExpiredPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	runConnectionSync,
@@ -114,6 +115,8 @@ export async function syncConnection(
 		ok: result.ok,
 		linkIds,
 	});
+	// A Balance Only sync can delete an adjustment that has Attachments.
+	await deleteQueuedAttachmentFiles(db, deps.attachmentStorage?.());
 	return { connectionId, status: result.ok ? "synced" : "failed", result };
 }
 

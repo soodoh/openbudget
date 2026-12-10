@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
+import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type { UndoTransactionRuleApplyInput } from "@/lib/contracts/transaction-rules";
 import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
@@ -18,11 +19,14 @@ export const Route = createFileRoute("/api/budgets/$budgetId/rules/undo")({
 						params.budgetId,
 						"editor",
 					);
-					return service.undo(
+					const result = service.undo(
 						params.budgetId,
 						(await readLedgerJson(request)) as UndoTransactionRuleApplyInput,
 						access.budgetRole,
 					);
+					// Undo deletes the transfer counterparts the batch created.
+					await deleteQueuedAttachmentFiles(db);
+					return result;
 				}),
 		},
 	},
