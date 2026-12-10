@@ -166,9 +166,9 @@ export class AttachmentService {
 	}
 
 	/**
-	 * Deletes the Attachment's row, then its file. The row delete queues the
-	 * file's key, so a storage failure here leaves it queued for a later drain
-	 * instead of undoing the delete.
+	 * Deletes the Attachment's row, which queues its file's key, then drains the
+	 * queue (at most 25 oldest keys, so the file may wait for a later drain). A
+	 * storage failure leaves the key queued instead of undoing the delete.
 	 */
 	async delete(
 		budgetId: string,

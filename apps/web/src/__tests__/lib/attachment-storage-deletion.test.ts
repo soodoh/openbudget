@@ -213,6 +213,34 @@ describe("Attachment storage deletion queue", () => {
 		expect(queued(db)).toEqual([]);
 	});
 
+	it("moves keys that fail to the back of the queue, so a full drain's worth of failing keys never blocks a newer key", async () => {
+		const failing = Array.from(
+			{ length: ATTACHMENT_DELETION_DRAIN_LIMIT },
+			(_, i) => `budget/failing-${String(i).padStart(2, "0")}`,
+		);
+		const healthy = "budget/healthy";
+		for (const key of [...failing, healthy]) storage.objects.add(key);
+		for (const key of failing) storage.failing.add(key);
+		db.insert(schema.attachmentStorageDeletion)
+			.values([
+				...failing.map((storageKey, i) => ({
+					storageKey,
+					queuedAt: new Date(1_000 + i),
+				})),
+				{ storageKey: healthy, queuedAt: new Date(2_000) },
+			])
+			.run();
+
+		const first = await drainAttachmentDeletionQueue(db, storage);
+		expect(first.deleted).toEqual([]);
+		expect(first.failed.map(({ key }) => key)).toEqual(failing);
+
+		const second = await drainAttachmentDeletionQueue(db, storage);
+		expect(second.deleted).toEqual([healthy]);
+		expect(storage.objects.has(healthy)).toBe(false);
+		expect(queued(db)).toEqual(failing);
+	});
+
 	it("deleting an Attachment through the service removes its file; a storage failure keeps the delete and queues the key", async () => {
 		const budgetId = new BudgetService(db).create("owner", {
 			name: "Household",

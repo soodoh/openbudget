@@ -16,7 +16,10 @@ export interface AttachmentDeletionFailure {
 export interface AttachmentDeletionDrain {
 	/** Keys whose files are gone and that left the queue. */
 	readonly deleted: readonly string[];
-	/** Keys the driver could not delete; they stay queued for a later drain. */
+	/**
+	 * Keys the driver could not delete; they stay queued for a later drain,
+	 * moved behind every other queued key.
+	 */
 	readonly failed: readonly AttachmentDeletionFailure[];
 }
 
@@ -32,7 +35,8 @@ export const ATTACHMENT_DELETION_DRAIN_LIMIT = 25;
  * `ATTACHMENT_DELETION_DRAIN_LIMIT` (ADR-0003). The `transaction_attachment`
  * delete trigger fills the queue, so run this after the deleting transaction
  * commits. A key leaves the queue only once its file is gone; a driver error
- * leaves it queued. Idempotent: a key whose file is already gone is simply
+ * leaves it queued but moves it to the back, so keys that keep failing never
+ * hold the front of the queue and block newer keys. Idempotent: a key whose file is already gone is simply
  * dequeued, and concurrent drains are harmless.
  */
 export async function drainAttachmentDeletionQueue(
@@ -55,6 +59,10 @@ export async function drainAttachmentDeletionQueue(
 		try {
 			await storage.delete(key);
 		} catch (error) {
+			db.update(attachmentStorageDeletion)
+				.set({ queuedAt: new Date() })
+				.where(eq(attachmentStorageDeletion.storageKey, key))
+				.run();
 			failed.push({ key, error });
 			continue;
 		}
@@ -70,7 +78,8 @@ export async function drainAttachmentDeletionQueue(
  * Drains the queue through the instance's configured driver after a request
  * that may have deleted Attachments. Never throws: the delete has already
  * committed, so a storage failure is logged and its key waits for a later
- * drain (the next request that drains the queue).
+ * drain (the next request that drains the queue). Wraps
+ * `drainAttachmentDeletionQueue`, which returns failures instead of logging.
  */
 export async function deleteQueuedAttachmentFiles(
 	db: LedgerDb,
@@ -96,11 +105,13 @@ export async function deleteQueuedAttachmentFiles(
  * Runs a synchronous ledger write that may delete Attachments (directly or by
  * FK cascade), then deletes their queued files. Routes wrap such writes in this
  * so every delete path drains the same way; the write's result is returned
- * unchanged, and a write that throws drains nothing.
+ * unchanged, and a write that throws drains nothing. The write must be
+ * synchronous: an async write could still be pending when the drain runs, so
+ * the type rejects one that returns a promise.
  */
 export async function withAttachmentCleanup<T>(
 	db: LedgerDb,
-	write: () => T,
+	write: () => T extends PromiseLike<unknown> ? never : T,
 ): Promise<T> {
 	const result = write();
 	await deleteQueuedAttachmentFiles(db);
