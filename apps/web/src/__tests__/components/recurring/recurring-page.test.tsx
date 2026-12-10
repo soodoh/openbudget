@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -15,6 +15,7 @@ import {
 	monthFromDay,
 } from "@/lib/contracts/common";
 import type {
+	DetectedRecurringCandidateDto,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
@@ -122,6 +123,53 @@ function monthOf(month: Month): RecurringMonthDto {
 	};
 }
 
+function candidate(
+	overrides: Partial<DetectedRecurringCandidateDto>,
+): DetectedRecurringCandidateDto {
+	return {
+		patternKey: '["apple","monthly","-299"]',
+		payeeId: "apple",
+		payeeName: "Apple",
+		frequency: "monthly",
+		amount: -299,
+		minAmount: -299,
+		maxAmount: -299,
+		suggestedAutoPost: true,
+		accountId: "checking",
+		accountName: "Checking",
+		categoryId: "subscriptions",
+		categoryName: "Subscriptions",
+		history: [
+			{ transactionId: "a1", date: "2025-12-03", amount: -299 },
+			{ transactionId: "a2", date: "2026-01-03", amount: -299 },
+			{ transactionId: "a3", date: "2026-02-03", amount: -299 },
+			{ transactionId: "a4", date: "2026-03-03", amount: -299 },
+		],
+		...overrides,
+	};
+}
+
+/** The worked example's $2.99 Apple stream and a variable utility bill. */
+const DETECTED: DetectedRecurringCandidateDto[] = [
+	candidate({}),
+	candidate({
+		patternKey: '["city power","monthly","-*"]',
+		payeeId: "power",
+		payeeName: "City Power",
+		amount: -7_150,
+		minAmount: -12_004,
+		maxAmount: -4_512,
+		suggestedAutoPost: false,
+		categoryId: null,
+		categoryName: null,
+		history: [
+			{ transactionId: "p1", date: "2026-01-06", amount: -9_830 },
+			{ transactionId: "p2", date: "2026-02-05", amount: -12_004 },
+			{ transactionId: "p3", date: "2026-03-05", amount: -4_512 },
+		],
+	}),
+];
+
 async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
@@ -129,13 +177,18 @@ async function renderPage(
 	{
 		readOnly = true,
 		write = async () => Response.json({ nextDate: null, completed: false }),
+		fetchDetected = async () => Response.json(DETECTED),
 	}: {
 		readOnly?: boolean;
 		write?: (url: string, init?: RequestInit) => Promise<Response>;
+		fetchDetected?: () => Promise<Response>;
 	} = {},
 ) {
 	const requests = vi.fn(async (url: string, init?: RequestInit) => {
 		const [path, query] = url.split("?");
+		if (path === "/api/budgets/budget/recurring/detected") {
+			return fetchDetected();
+		}
 		if (path === "/api/budgets/budget/recurring") {
 			return fetchMonth(new URLSearchParams(query).get("month") as Month);
 		}
@@ -1046,4 +1099,121 @@ it("falls back to a valid day on the month strip after changing month", async ()
 				.getByTestId(`recurring-occurrence-bill-${next}-03`),
 		)
 		.toBeVisible();
+});
+
+describe("Detected Recurring tab", () => {
+	function detected(patternKey: string) {
+		return page.getByTestId(`detected-recurring-${patternKey}`);
+	}
+
+	it("lists each candidate's Payee, history, suggested frequency and autoPost", async () => {
+		const requests = await renderPage();
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+
+		const list = page.getByRole("list", { name: "Detected Recurring" });
+		await expect.element(list).toBeVisible();
+		await expect
+			.poll(() => list.getByTestId(/^detected-recurring-/).elements().length)
+			.toBe(2);
+		const apple = detected('["apple","monthly","-299"]');
+		await expect.element(apple).toMatchTextContent("Apple");
+		await expect.element(apple).toMatchTextContent("Monthly");
+		await expect.element(apple).toMatchTextContent("Checking · Subscriptions");
+		await expect.element(apple).toMatchTextContent("-$2.99");
+		await expect.element(apple).toMatchTextContent("Auto-post suggested");
+		const history = apple.getByRole("list", { name: "Apple history" });
+		expect(
+			history
+				.getByRole("listitem")
+				.elements()
+				.map((item) => item.textContent),
+		).toEqual([
+			"Mar 3, 2026-$2.99",
+			"Feb 3, 2026-$2.99",
+			"Jan 3, 2026-$2.99",
+			"Dec 3, 2025-$2.99",
+		]);
+
+		const power = detected('["city power","monthly","-*"]');
+		await expect.element(power).toMatchTextContent("City Power");
+		await expect.element(power).toMatchTextContent("-$45.12 to -$120.04");
+		await expect
+			.element(power)
+			.toMatchTextContent("Amounts vary: auto-post not suggested");
+		await expect
+			.element(power.getByRole("list", { name: "City Power history" }))
+			.toMatchTextContent("Mar 5, 2026-$45.12");
+		expect(
+			requests.mock.calls.filter(
+				([url]) => url === "/api/budgets/budget/recurring/detected",
+			),
+		).toHaveLength(1);
+	});
+
+	it("shows only the latest six transactions until the rest are shown", async () => {
+		const weekly = Array.from({ length: 8 }, (_, index) => ({
+			transactionId: `w${index}`,
+			date: `2026-02-${String(index * 3 + 1).padStart(2, "0")}`,
+			amount: -1_000,
+		}));
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () =>
+				Response.json([
+					candidate({
+						patternKey: "weekly",
+						frequency: "weekly",
+						history: weekly,
+					}),
+				]),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+
+		const history = page.getByRole("list", { name: "Apple history" });
+		await expect
+			.poll(() => history.getByRole("listitem").elements().length)
+			.toBe(6);
+		await expect.element(history).toMatchTextContent("Feb 22, 2026");
+		await expect.element(history).not.toMatchTextContent("Feb 4, 2026");
+		await page.getByRole("button", { name: "Show all 8" }).click();
+		await expect
+			.poll(() => history.getByRole("listitem").elements().length)
+			.toBe(8);
+		await expect.element(history).toMatchTextContent("Feb 1, 2026");
+	});
+
+	it("masks every candidate amount under Hide Amounts", async () => {
+		await renderPage();
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		const list = page.getByRole("list", { name: "Detected Recurring" });
+		await expect.element(list).toMatchTextContent("$");
+
+		await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+		await expect
+			.element(detected('["city power","monthly","-*"]'))
+			.toMatchTextContent("•••••• to ••••••");
+		await expect.element(list).not.toMatchTextContent("$");
+		await expect.element(list).not.toMatchTextContent(/\d\.\d\d/);
+	});
+
+	it("shows when nothing is detected", async () => {
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () => Response.json([]),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		await expect
+			.element(page.getByText(/^No recurring patterns detected\./))
+			.toBeVisible();
+	});
+
+	it("shows a failed detection", async () => {
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () =>
+				Response.json({ error: "Budget not found" }, { status: 404 }),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Budget not found");
+	});
 });
