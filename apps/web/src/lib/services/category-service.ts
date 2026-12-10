@@ -21,16 +21,16 @@ import {
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
 import { assignFlexBucket } from "./forecast-settings-service";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
 
-export class CategoryServiceError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 404 | 422,
-	) {
-		super(message);
+export class CategoryServiceError extends ServiceError {
+	declare readonly status: 400 | 404 | 422;
+
+	constructor(message: string, status: 400 | 404 | 422) {
+		super(status, message);
 	}
 }
 

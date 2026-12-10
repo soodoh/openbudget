@@ -71,7 +71,77 @@ function hasUncategorizedTernary(source: string): boolean {
 	return UNCATEGORIZED_TERNARY.test(source);
 }
 
+const EXPORTED_ERROR_CLASS =
+	/export\s+(?:abstract\s+)?class\s+(\w*Error)\b(?:\s+extends\s+(\w+))?/g;
+
+// Exported `*Error` classes that do not reach `ServiceError` through their
+// `extends` chain, as `{ file, name }`. `ServiceError` itself is the root.
+function findErrorsOutsideServiceError(
+	sources: Record<string, string>,
+): { file: string; name: string }[] {
+	const parentOf = new Map<string, string | undefined>();
+	const declaredIn = new Map<string, string>();
+	for (const [file, source] of Object.entries(sources)) {
+		for (const match of source.matchAll(EXPORTED_ERROR_CLASS)) {
+			parentOf.set(match[1], match[2]);
+			declaredIn.set(match[1], file);
+		}
+	}
+	const reachesServiceError = (name: string, seen = new Set<string>()) => {
+		if (name === "ServiceError") return true;
+		const parent = parentOf.get(name);
+		if (!parent || seen.has(name)) return false;
+		return reachesServiceError(parent, seen.add(name));
+	};
+	return [...parentOf.keys()]
+		.filter((name) => !reachesServiceError(name))
+		.map((name) => ({ file: declaredIn.get(name) ?? "", name }));
+}
+
 describe("architecture guardrails", () => {
+	it("finds exported service error classes that do not extend ServiceError", () => {
+		expect(
+			findErrorsOutsideServiceError({
+				"a.ts": `export class ServiceError extends Error {}
+export class FooError extends ServiceError {}
+export class BarError extends FooError {}
+export abstract class BazError extends BarError {}`,
+			}),
+		).toEqual([]);
+		expect(
+			findErrorsOutsideServiceError({
+				"a.ts": `export class ServiceError extends Error {}
+export class FooError extends Error {}
+export class BarError extends FooError {}
+export class PlainError {}
+class LocalError extends Error {}`,
+			}),
+		).toEqual([
+			{ file: "a.ts", name: "FooError" },
+			{ file: "a.ts", name: "BarError" },
+			{ file: "a.ts", name: "PlainError" },
+		]);
+	});
+
+	it("makes every exported error class in lib/services extend ServiceError", () => {
+		const sources: Record<string, string> = {};
+		for (const file of readdirSync(servicesDir, { recursive: true })) {
+			const path = String(file).replaceAll("\\", "/");
+			if (!/\.tsx?$/.test(path)) continue;
+			sources[`lib/services/${path}`] = readFileSync(
+				join(servicesDir, path),
+				"utf8",
+			);
+		}
+		const offenders = findErrorsOutsideServiceError(sources).map(
+			({ file, name }) => `${name} (${file})`,
+		);
+		expect(
+			offenders,
+			"The /api/v1 dispatcher maps only ServiceError; anything else becomes a 500. Make these classes extend ServiceError:",
+		).toEqual([]);
+	});
+
 	it("finds hardcoded mode/layout/hide labels as whole string literals", () => {
 		expect(findHardcodedLabels(`const a = "Forecast Mode";`)).toEqual([
 			"BUDGET_MODE_LABELS",

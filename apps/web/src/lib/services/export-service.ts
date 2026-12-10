@@ -34,16 +34,14 @@ import { UserSettingsService } from "@/lib/services/user-settings-service";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class ExportServiceError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
+export class ExportServiceError extends ServiceError {
+	constructor(status: ServiceError["status"], message: string) {
+		super(status, message);
 		this.name = "ExportServiceError";
-		this.status = status;
 	}
 }
 
@@ -184,10 +182,9 @@ export function formatMinorUnitsForCsv(
 	currencyCode: string,
 ): string {
 	if (!Number.isSafeInteger(amount)) {
-		throw new ExportServiceError(
-			500,
-			`Amount must be a safe integer in minor units: ${amount}`,
-		);
+		// A broken invariant, not a client error. It is a plain Error because
+		// ServiceError has no 500 status; /api/v1 answers it as internal_error.
+		throw new Error(`Amount must be a safe integer in minor units: ${amount}`);
 	}
 	const exponent = getMinorUnitExponent(currencyCode);
 	const negative = amount < 0;
