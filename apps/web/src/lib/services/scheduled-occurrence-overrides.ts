@@ -1,0 +1,56 @@
+import { and, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
+import { scheduledTransactionOccurrence } from "@/db/schema";
+import type { Day } from "../contracts/common";
+import type { DbExecutor } from "./payee-service";
+
+/**
+ * A Skip, or a Link whose transaction still exists, resolves its occurrence.
+ * A Link whose transaction was deleted has a null `linkedTransactionId` and
+ * reverts to automatic resolution. `nextDate` advancement and the scheduled
+ * projections share this rule so they cannot drift.
+ */
+export const resolvedByOverride = or(
+	eq(scheduledTransactionOccurrence.status, "skipped"),
+	and(
+		eq(scheduledTransactionOccurrence.status, "linked"),
+		isNotNull(scheduledTransactionOccurrence.linkedTransactionId),
+	),
+);
+
+/**
+ * The dates resolved by a Skip or live Link, per schedule id, in one query.
+ * With `after`, only dates later than it. Schedules with none are absent.
+ */
+export function loadResolvedOverrideDates(
+	db: DbExecutor,
+	scheduleIds: readonly string[],
+	options: { after?: Day } = {},
+): Map<string, Set<Day>> {
+	const byScheduleId = new Map<string, Set<Day>>();
+	if (scheduleIds.length === 0) return byScheduleId;
+	const rows = db
+		.select({
+			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+			date: scheduledTransactionOccurrence.occurrenceDate,
+		})
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				inArray(
+					scheduledTransactionOccurrence.scheduledTransactionId,
+					scheduleIds as string[],
+				),
+				options.after === undefined
+					? undefined
+					: gt(scheduledTransactionOccurrence.occurrenceDate, options.after),
+				resolvedByOverride,
+			),
+		)
+		.all();
+	for (const { scheduleId, date } of rows) {
+		const dates = byScheduleId.get(scheduleId) ?? new Set<Day>();
+		dates.add(date as Day);
+		byScheduleId.set(scheduleId, dates);
+	}
+	return byScheduleId;
+}
