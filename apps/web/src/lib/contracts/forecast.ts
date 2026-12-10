@@ -239,8 +239,9 @@ export interface RolloverColumns {
 }
 
 /**
- * What a row stores when Rollover was never configured: the schema's column
- * defaults, and all a Zero-Based Budget ever holds.
+ * What a row stores when opt-in **Rollover** was never configured: the
+ * schema's column defaults (`rolloverColumns()` in `db/schema.ts`; keep the two
+ * in sync), and all a Zero-Based Budget ever holds.
  */
 export const ROLLOVER_NOT_CONFIGURED: Readonly<RolloverColumns> = {
 	rolloverEnabled: false,
@@ -255,13 +256,18 @@ export const ROLLOVER_NOT_CONFIGURED: Readonly<RolloverColumns> = {
 export const FLEX_BUCKET_NOT_CONFIGURED: FlexBucket = "flex";
 export const BUDGETING_SCOPE_NOT_CONFIGURED: BudgetingScope = "by_category";
 
-export function isRolloverNotConfigured(rollover: RolloverColumns): boolean {
+function isRolloverNotConfigured(rollover: RolloverColumns): boolean {
 	return (
-		Object.keys(ROLLOVER_NOT_CONFIGURED) as (keyof RolloverColumns)[]
-	).every(
-		(key) =>
-			JSON.stringify(rollover[key]) ===
-			JSON.stringify(ROLLOVER_NOT_CONFIGURED[key]),
+		rollover.rolloverEnabled === ROLLOVER_NOT_CONFIGURED.rolloverEnabled &&
+		rollover.rolloverConfigured ===
+			ROLLOVER_NOT_CONFIGURED.rolloverConfigured &&
+		rollover.rolloverStartMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartMonth &&
+		rollover.rolloverStartBalance ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartBalance &&
+		rollover.rolloverDisabledFromMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverDisabledFromMonth &&
+		rollover.rolloverEarlierPeriods.length === 0
 	);
 }
 
@@ -285,17 +291,20 @@ export function budgetingScopeModeRefusal(
 	scope: BudgetingScope,
 ): string | null {
 	return mode === "zero_based" && scope !== BUDGETING_SCOPE_NOT_CONFIGURED
-		? "Group-level budgeting (By Group) is only allowed in Forecast Mode"
+		? "Group-Level Budgeting (By Group) is only allowed in Forecast Mode"
 		: null;
 }
 
-/** Why a row can't hold this **Rollover** in a `mode` Budget (Forecast only), or null. */
+/**
+ * Why a row can't hold this opt-in, signed **Rollover** in a `mode` Budget
+ * (Forecast only; Zero-Based has its own mandatory envelope Rollover), or null.
+ */
 export function rolloverModeRefusal(
 	mode: BudgetMode,
 	rollover: RolloverColumns,
 ): string | null {
 	return mode === "zero_based" && !isRolloverNotConfigured(rollover)
-		? "Rollover is only allowed in Forecast Mode"
+		? "Opt-in Rollover is only allowed in Forecast Mode"
 		: null;
 }
 

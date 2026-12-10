@@ -306,7 +306,7 @@ describe("Forecast-only metadata by Budget Mode", () => {
 			);
 		}
 		expect(budgetingScopeModeRefusal("zero_based", "by_group")).toBe(
-			"Group-level budgeting (By Group) is only allowed in Forecast Mode",
+			"Group-Level Budgeting (By Group) is only allowed in Forecast Mode",
 		);
 	});
 
@@ -331,7 +331,7 @@ describe("Forecast-only metadata by Budget Mode", () => {
 			const rollover = { ...ROLLOVER_NOT_CONFIGURED, ...change };
 			expect(rolloverModeRefusal("forecast", rollover)).toBeNull();
 			expect(rolloverModeRefusal("zero_based", rollover)).toBe(
-				"Rollover is only allowed in Forecast Mode",
+				"Opt-in Rollover is only allowed in Forecast Mode",
 			);
 		}
 	});

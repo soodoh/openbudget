@@ -1663,6 +1663,19 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
+	/** Preview lists exactly `messages` and can't commit; commit 422s and writes nothing. */
+	function expectRestoreRefused(contents: string, messages: string[]) {
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual(messages);
+
+		const before = rowCounts(db);
+		expect(() =>
+			service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
+		).toThrow(expect.objectContaining({ status: 422, message: messages[0] }));
+		expect(rowCounts(db)).toEqual(before);
+	}
+
 	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
 		function refused(
 			mutate: (
@@ -1679,18 +1692,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			const backup = JSON.parse(backupOf(source.budget.id));
 			const group = backup.groups[0];
 			mutate(group, backup);
-			const contents = JSON.stringify(backup);
-			const message = `Category Group "${group.name}": ${reason}`;
-
-			const preview = service.preview({ source: SOURCE, contents });
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([message]);
-
-			const before = rowCounts(db);
-			expect(() =>
-				service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
-			).toThrow(expect.objectContaining({ status: 422, message }));
-			expect(rowCounts(db)).toEqual(before);
+			expectRestoreRefused(JSON.stringify(backup), [
+				`Category Group "${group.name}": ${reason}`,
+			]);
 		}
 
 		it("an income group in a Zero-Based backup", () => {
@@ -1730,17 +1734,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			const source = seedWorkedExample(db, ownerId);
 			const backup: Backup = JSON.parse(backupOf(source.budget.id));
 			mutate(backup);
-			const contents = JSON.stringify(backup);
-
-			const preview = service.preview({ source: SOURCE, contents });
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual(messages);
-
-			const before = rowCounts(db);
-			expect(() =>
-				service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
-			).toThrow(expect.objectContaining({ status: 422, message: messages[0] }));
-			expect(rowCounts(db)).toEqual(before);
+			expectRestoreRefused(JSON.stringify(backup), messages);
 		}
 		const everyday = (backup: Backup) => {
 			const group = backup.groups.find(({ name }) => name === "Everyday");
@@ -1776,7 +1770,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 					everyday(backup).budgetingScope = "by_group";
 				},
 				[
-					'Category Group "Everyday": Group-level budgeting (By Group) is only allowed in Forecast Mode',
+					'Category Group "Everyday": Group-Level Budgeting (By Group) is only allowed in Forecast Mode',
 				],
 			);
 		});
@@ -1798,7 +1792,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 					Object.assign(everyday(backup), ROLLOVER_ON);
 				},
 				[
-					'Category Group "Everyday": Rollover is only allowed in Forecast Mode',
+					'Category Group "Everyday": Opt-in Rollover is only allowed in Forecast Mode',
 				],
 			);
 		});
@@ -1819,7 +1813,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 				(backup) => {
 					Object.assign(groceries(backup), ROLLOVER_ON);
 				},
-				['Category "Groceries": Rollover is only allowed in Forecast Mode'],
+				[
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
+				],
 			);
 		});
 
@@ -1828,7 +1824,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 				(backup) => {
 					Object.assign(backup.budget, ROLLOVER_ON);
 				},
-				["The Flex Budget: Rollover is only allowed in Forecast Mode"],
+				["The Flex Budget: Opt-in Rollover is only allowed in Forecast Mode"],
 			);
 		});
 
@@ -1841,7 +1837,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 				},
 				[
 					'Category "Groceries": Flex Buckets are only allowed in Forecast Mode',
-					'Category "Groceries": Rollover is only allowed in Forecast Mode',
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
 				],
 			);
 		});
