@@ -543,7 +543,7 @@ describe("Migration Import: Forecast planning state", () => {
 		): string {
 			const { budgetId } = seedForecastBudget(db, ownerId);
 			const backup = JSON.parse(backupOf(budgetId));
-			// What a Zero-Based row always stores in place of Forecast metadata.
+			// What a Zero-Based row always stores in place of Forecast metadata (the Budget's layout too, below).
 			const notForecast = {
 				...ROLLOVER_NOT_CONFIGURED,
 				flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
@@ -554,6 +554,8 @@ describe("Migration Import: Forecast planning state", () => {
 					...backup.budget,
 					...ROLLOVER_NOT_CONFIGURED,
 					mode: "zero_based",
+					forecastLayout: "flex",
+					flexLayoutInitialized: false,
 				},
 				groups: backup.groups.map((g: { kind: string }) => ({
 					...g,
@@ -588,6 +590,33 @@ describe("Migration Import: Forecast planning state", () => {
 			blocked(zeroBasedWith("forecastRolloverResets"), [
 				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
 			]);
+		});
+
+		it("a Reference Monthly Income in a Forecast budget", () => {
+			const { budgetId } = seedForecastBudget(db, ownerId);
+			const backup = JSON.parse(backupOf(budgetId));
+			backup.budget.referenceMonthlyIncome = 500_000;
+			blocked(JSON.stringify(backup), [
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+			]);
+		});
+
+		it.each([
+			[
+				"a Forecast Layout other than Flex",
+				{ forecastLayout: "category" },
+				"The Budget: Forecast Layout is only allowed in Forecast Mode",
+			],
+			[
+				"an initialized Flex Layout",
+				{ flexLayoutInitialized: true },
+				"The Budget: Flex Layout Initialized is only allowed in Forecast Mode",
+			],
+		])("%s in a Zero-Based budget", (_label, settings, error) => {
+			const backup = JSON.parse(zeroBasedWith("forecastPlanEntries"));
+			backup.forecastPlanEntries = [];
+			Object.assign(backup.budget, settings);
+			blocked(JSON.stringify(backup), [error]);
 		});
 
 		it("Assigned in a Forecast budget, with one error for several rows", () => {

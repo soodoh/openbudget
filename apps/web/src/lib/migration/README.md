@@ -40,6 +40,12 @@ source.
   or the Flex Budget in Zero-Based Mode (`flexBucketModeRefusal`,
   `budgetingScopeModeRefusal`, `rolloverModeRefusal` in
   `lib/contracts/forecast.ts`).
+- Budget settings the Budget Mode can't hold are refused: a Reference Monthly
+  Income in Forecast Mode (`referenceMonthlyIncomeModeRefusal` in
+  `lib/contracts/budget.ts`, also used by `BudgetService.update`), and a Forecast
+  Layout other than Flex or an initialized Flex Layout in Zero-Based Mode
+  (`forecastLayoutModeRefusal`, `flexLayoutInitializedModeRefusal` in
+  `lib/contracts/forecast.ts`).
 - At most one Credit Card Payment Category per card; Tag names are unique.
 - Transfers point back at each other, including split transfer lines. Split
   lines add up to the transaction amount.

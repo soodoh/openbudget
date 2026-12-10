@@ -9,7 +9,10 @@ import {
 	compareMonths,
 	detectBrowserTimezone,
 	FLEX_BUCKETS,
+	FORECAST_LAYOUTS,
 	flexBucketModeRefusal,
+	flexLayoutInitializedModeRefusal,
+	forecastLayoutModeRefusal,
 	isValidBudgetMode,
 	isValidCategoryGroupKind,
 	isValidDay,
@@ -24,6 +27,7 @@ import {
 	monthFromDay,
 	monthRange,
 	ROLLOVER_NOT_CONFIGURED,
+	referenceMonthlyIncomeModeRefusal,
 	rolloverModeRefusal,
 	TAG_COLORS,
 	TAG_FILTER_MODES,
@@ -334,5 +338,40 @@ describe("Forecast-only metadata by Budget Mode", () => {
 				"Opt-in Rollover is only allowed in Forecast Mode",
 			);
 		}
+	});
+});
+
+describe("Budget settings by Budget Mode", () => {
+	it("refuses a Reference Monthly Income only in Forecast Mode", () => {
+		expect(referenceMonthlyIncomeModeRefusal("zero_based")).toBeNull();
+		expect(referenceMonthlyIncomeModeRefusal("forecast")).toBe(
+			"Reference Monthly Income is only available in Zero-Based Mode",
+		);
+	});
+
+	it("refuses a Forecast Layout other than Flex only in Zero-Based Mode", () => {
+		for (const layout of FORECAST_LAYOUTS) {
+			expect(forecastLayoutModeRefusal("forecast", layout)).toBeNull();
+			expect(forecastLayoutModeRefusal("zero_based", layout) === null).toBe(
+				layout === "flex",
+			);
+		}
+		expect(forecastLayoutModeRefusal("zero_based", "category")).toBe(
+			"Forecast Layout is only allowed in Forecast Mode",
+		);
+	});
+
+	it("refuses an initialized Flex Layout only in Zero-Based Mode", () => {
+		for (const initialized of [false, true]) {
+			expect(
+				flexLayoutInitializedModeRefusal("forecast", initialized),
+			).toBeNull();
+			expect(
+				flexLayoutInitializedModeRefusal("zero_based", initialized) === null,
+			).toBe(!initialized);
+		}
+		expect(flexLayoutInitializedModeRefusal("zero_based", true)).toBe(
+			"Flex Layout Initialized is only allowed in Forecast Mode",
+		);
 	});
 });

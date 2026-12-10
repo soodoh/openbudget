@@ -285,6 +285,34 @@ export function flexBucketModeRefusal(
 		: null;
 }
 
+/**
+ * Why a `mode` Budget can't hold this **Forecast Layout**, or null. Only
+ * Forecast Budgets set a layout (`ForecastSettingsService.setLayout`); a
+ * Zero-Based Budget always stores the default, `flex`.
+ */
+export function forecastLayoutModeRefusal(
+	mode: BudgetMode,
+	layout: ForecastLayout,
+): string | null {
+	return mode === "zero_based" && layout !== "flex"
+		? "Forecast Layout is only allowed in Forecast Mode"
+		: null;
+}
+
+/**
+ * Why a `mode` Budget can't have its Flex Layout initialized, or null. A
+ * Zero-Based Budget always stores `false`; only Forecast Mode's first entry
+ * into Flex Layout sets it.
+ */
+export function flexLayoutInitializedModeRefusal(
+	mode: BudgetMode,
+	flexLayoutInitialized: boolean,
+): string | null {
+	return mode === "zero_based" && flexLayoutInitialized
+		? "Flex Layout Initialized is only allowed in Forecast Mode"
+		: null;
+}
+
 /** Why a group can't use `scope` in a `mode` Budget (`By Group` is Forecast only), or null. */
 export function budgetingScopeModeRefusal(
 	mode: BudgetMode,
