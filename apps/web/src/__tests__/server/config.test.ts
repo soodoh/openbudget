@@ -489,6 +489,21 @@ describe("loadConfig", () => {
 				storageDriver: "local",
 				maxBytes: 10 * 1024 * 1024,
 				maxPerTransaction: 5,
+				orphanSweepIntervalMs: 24 * 60 * 60 * 1000,
+				orphanSweepGraceMs: 60 * 60 * 1000,
+			});
+		});
+
+		it("reads the orphan sweep interval, where 0 turns the sweep off, and its grace period", () => {
+			expect(
+				load({
+					...baseEnv(),
+					OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS: "0",
+					OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS: "7200000",
+				}).attachments,
+			).toMatchObject({
+				orphanSweepIntervalMs: 0,
+				orphanSweepGraceMs: 7_200_000,
 			});
 		});
 
@@ -504,6 +519,8 @@ describe("loadConfig", () => {
 				storageDriver: "local",
 				maxBytes: 2048,
 				maxPerTransaction: 12,
+				orphanSweepIntervalMs: 24 * 60 * 60 * 1000,
+				orphanSweepGraceMs: 60 * 60 * 1000,
 			});
 		});
 
@@ -540,6 +557,8 @@ describe("loadConfig", () => {
 					},
 					maxBytes: 10 * 1024 * 1024,
 					maxPerTransaction: 5,
+					orphanSweepIntervalMs: 24 * 60 * 60 * 1000,
+					orphanSweepGraceMs: 60 * 60 * 1000,
 				});
 				expect(config.secrets.getS3SecretAccessKey()).toBe("s3-secret-value");
 				expect(JSON.stringify(config)).not.toContain("s3-secret-value");
@@ -678,6 +697,11 @@ describe("loadConfig", () => {
 			["OPENBUDGET_ATTACHMENT_MAX_BYTES", "1073741825"],
 			["OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION", "0"],
 			["OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION", "2.5"],
+			["OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS", "-1"],
+			["OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS", "2147483648"],
+			["OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS", "1.5"],
+			["OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS", "0"],
+			["OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS", "1h"],
 		])("refuses %s=%s", (variable, value) => {
 			expect(
 				issuesOf({ ...baseEnv(), [variable]: value }).map(
