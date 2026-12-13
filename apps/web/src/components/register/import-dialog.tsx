@@ -166,6 +166,35 @@ export function ImportDialog({
 		[detectedColumns],
 	);
 
+	function resetCsvColumnMapping() {
+		setSelectedPresetId("");
+		setAmountMode("single");
+		setColumnMap({ date: "" });
+	}
+
+	function applyDetectedCsvColumns(columns: readonly string[]) {
+		const detection = detectCsvImportColumns(columns);
+		setColumnMap(detection.columnMap);
+		setAmountMode(detection.amountMode);
+		setSelectedPresetId("");
+	}
+
+	function syncCsvMappingFromContents(
+		targetFileType: ImportFileType,
+		text: string,
+	) {
+		if (targetFileType !== "csv" || !text.trim()) {
+			resetCsvColumnMapping();
+			return;
+		}
+		const headers = extractCsvHeaders(text);
+		if (headers.length > 0) {
+			applyDetectedCsvColumns(headers);
+		} else {
+			resetCsvColumnMapping();
+		}
+	}
+
 	function applyContents(nextContents: string, nextFileName?: string) {
 		setContents(nextContents);
 		invalidatePreview();
@@ -185,16 +214,7 @@ export function ImportDialog({
 		}
 
 		setFileType(detectedType);
-
-		if (detectedType === "csv" && nextContents.trim()) {
-			const headers = extractCsvHeaders(nextContents);
-			if (headers.length > 0) {
-				const detection = detectCsvImportColumns(headers);
-				setColumnMap(detection.columnMap);
-				setAmountMode(detection.amountMode);
-				setSelectedPresetId("");
-			}
-		}
+		syncCsvMappingFromContents(detectedType, nextContents);
 	}
 
 	async function handleFileSelected(file: File | undefined) {
@@ -295,9 +315,7 @@ export function ImportDialog({
 					result.columns.length > 0 &&
 					!columnMap.date
 				) {
-					const detection = detectCsvImportColumns(result.columns);
-					setColumnMap(detection.columnMap);
-					setAmountMode(detection.amountMode);
+					applyDetectedCsvColumns(result.columns);
 				}
 			},
 			onError: (err) => {
@@ -434,18 +452,10 @@ export function ImportDialog({
 								<Select
 									value={fileType}
 									onValueChange={(val) => {
-										if (val === "csv" || val === "ofx") {
+										if ((val === "csv" || val === "ofx") && val !== fileType) {
 											setFileType(val);
 											invalidatePreview();
-											if (val === "csv" && !columnMap.date && contents.trim()) {
-												const headers = extractCsvHeaders(contents);
-												if (headers.length > 0) {
-													const detection = detectCsvImportColumns(headers);
-													setColumnMap(detection.columnMap);
-													setAmountMode(detection.amountMode);
-													setSelectedPresetId("");
-												}
-											}
+											syncCsvMappingFromContents(val, contents);
 										}
 									}}
 								>

@@ -345,31 +345,92 @@ const COMMA_DECIMAL_CURRENCIES = new Set([
 	"TRY",
 	"UAH",
 	"VND",
+	"ZAR",
 ]);
 
 const US_GROUPED_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const SPACE_GROUPED_DOT_OR_WHOLE_RE =
+	/^\d{1,3}(?:[\s\u00A0\u202F]\d{3})+(?:\.\d+)?$/;
 const SWISS_GROUPED_NUMBER_RE = /^\d{1,3}(?:['’]\d{3})+(?:\.\d+)?$/;
 const INDIAN_GROUPED_NUMBER_RE = /^\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
 const DOT_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:\.\d{3})+,\d+$/;
 const SPACE_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:[\s\u00A0\u202F]\d{3})+,\d+$/;
-const ZERO_DEC_DOT_OR_SPACE_GROUPED_RE =
-	/^\d{1,3}(?:(?:\.\d{3})+|(?:[\s\u00A0\u202F]\d{3})+)$/;
+const ZERO_DEC_DOT_GROUPED_RE = /^\d{1,3}(?:\.\d{3})+$/;
 const PLAIN_COMMA_DEC_RE = /^\d+,\d+$/;
 
-const CURRENCY_SYMBOL_SOURCE = String.raw`(?:[A-Z][a-zA-Z]{0,2}\p{Sc}|\p{Sc}|SFr\.|Fr\.|kr\.|kr|Kč|Ft|Rp|RM|zł|lei|Php|Rs\.?|R\.O\.|RO|Dhs\.?|KD|BD|JD|DH|SR|TL|R|грн\.?|د\.إ\.?|ر\.س\.?|د\.ك\.?|د\.ب\.?|د\.أ\.?|ر\.ع\.?)`;
-const PREFIX_ISO_RE = new RegExp(
-	String.raw`^[A-Z]{3}(?=[\s+-]|${CURRENCY_SYMBOL_SOURCE}|\d)`,
-	"u",
-);
+const UNIVERSAL_SYMBOL_SOURCE = String.raw`(?:[A-Z][a-zA-Z]{0,2}\p{Sc}|\p{Sc})`;
+
+/**
+ * Non-`\p{Sc}` textual currency symbols scoped to their matching ISO 4217 code
+ * so bare alphabetic tokens (e.g. `R`, `RO`, `KD`, `TL`, `kr`) never strip
+ * prefixes/suffixes on unrelated currencies.
+ */
+const CURRENCY_SCOPED_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
+	AED: ["Dhs.", "Dhs", "DH", "د.إ.", "د.إ"],
+	BHD: ["BD", "د.ب.", "د.ب"],
+	CHF: ["SFr.", "Fr."],
+	CZK: ["Kč"],
+	DKK: ["kr.", "kr"],
+	HUF: ["Ft"],
+	IDR: ["Rp"],
+	INR: ["Rs.", "Rs"],
+	ISK: ["kr.", "kr"],
+	JOD: ["JD", "د.أ.", "د.أ"],
+	KWD: ["KD", "د.ك.", "د.ك"],
+	MYR: ["RM"],
+	NOK: ["kr.", "kr"],
+	OMR: ["R.O.", "RO", "ر.ع.", "ر.ع"],
+	PHP: ["Php"],
+	PLN: ["zł"],
+	RON: ["lei"],
+	SAR: ["SR", "ر.س.", "ر.س"],
+	SEK: ["kr.", "kr"],
+	TRY: ["TL"],
+	UAH: ["грн.", "грн"],
+	ZAR: ["R"],
+};
+
 const SUFFIX_ISO_RE = /(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/;
-const PREFIX_SYMBOL_RE = new RegExp(
-	String.raw`^(${CURRENCY_SYMBOL_SOURCE})(?=[\s+-]|\d)`,
-	"u",
-);
-const SUFFIX_SYMBOL_RE = new RegExp(
-	String.raw`(?:\s+|(?<=\d))(${CURRENCY_SYMBOL_SOURCE})$`,
-	"u",
-);
+
+interface CompiledCurrencyMatchers {
+	prefixIsoRe: RegExp;
+	prefixSymbolRe: RegExp;
+	suffixSymbolRe: RegExp;
+}
+
+const COMPILED_CURRENCY_MATCHERS = new Map<string, CompiledCurrencyMatchers>();
+
+function escapeRegExpLiteral(token: string): string {
+	return token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getCurrencyMatchers(currencyCode: string): CompiledCurrencyMatchers {
+	const cached = COMPILED_CURRENCY_MATCHERS.get(currencyCode);
+	if (cached) return cached;
+
+	const scoped = CURRENCY_SCOPED_SYMBOLS[currencyCode] ?? [];
+	const symbolSource =
+		scoped.length > 0
+			? `(?:${UNIVERSAL_SYMBOL_SOURCE}|${scoped.map(escapeRegExpLiteral).join("|")})`
+			: UNIVERSAL_SYMBOL_SOURCE;
+
+	const compiled: CompiledCurrencyMatchers = {
+		prefixIsoRe: new RegExp(
+			String.raw`^[A-Z]{3}(?=[\s+-]|${symbolSource}|\d)`,
+			"u",
+		),
+		prefixSymbolRe: new RegExp(
+			String.raw`^(${symbolSource})(?=[\s+-]|\d)`,
+			"u",
+		),
+		suffixSymbolRe: new RegExp(
+			String.raw`(?:\s+|(?<=\d))(${symbolSource})$`,
+			"u",
+		),
+	};
+	COMPILED_CURRENCY_MATCHERS.set(currencyCode, compiled);
+	return compiled;
+}
 
 function normalizeAmountDigits(
 	value: string,
@@ -379,12 +440,15 @@ function normalizeAmountDigits(
 	if (
 		exponent === 0 &&
 		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
-		ZERO_DEC_DOT_OR_SPACE_GROUPED_RE.test(value)
+		ZERO_DEC_DOT_GROUPED_RE.test(value)
 	) {
-		return value.replace(/[.\s\u00A0\u202F]/g, "");
+		return value.replace(/\./g, "");
 	}
 	if (US_GROUPED_NUMBER_RE.test(value)) {
 		return value.replace(/,/g, "");
+	}
+	if (SPACE_GROUPED_DOT_OR_WHOLE_RE.test(value)) {
+		return value.replace(/[\s\u00A0\u202F]/g, "");
 	}
 	if (SWISS_GROUPED_NUMBER_RE.test(value)) {
 		return value.replace(/['’]/g, "");
@@ -453,16 +517,18 @@ export function parseImportAmount(
 
 	if (!consumeSign()) return null;
 
+	const { prefixIsoRe, prefixSymbolRe, suffixSymbolRe } =
+		getCurrencyMatchers(currencyCode);
 	let hasPrefixIso = false;
 	let hasPrefixSymbol = false;
 
-	if (PREFIX_ISO_RE.test(value)) {
+	if (prefixIsoRe.test(value)) {
 		hasPrefixIso = true;
 		value = value.slice(3).trimStart();
 		if (!consumeSign()) return null;
 	}
 
-	const prefixSymbolMatch = PREFIX_SYMBOL_RE.exec(value);
+	const prefixSymbolMatch = prefixSymbolRe.exec(value);
 	if (prefixSymbolMatch) {
 		hasPrefixSymbol = true;
 		value = value.slice(prefixSymbolMatch[1].length).trimStart();
@@ -472,8 +538,8 @@ export function parseImportAmount(
 	if (!hasPrefixIso && SUFFIX_ISO_RE.test(value)) {
 		value = value.replace(SUFFIX_ISO_RE, "").trimEnd();
 	}
-	if (!hasPrefixSymbol && SUFFIX_SYMBOL_RE.test(value)) {
-		value = value.replace(SUFFIX_SYMBOL_RE, "").trimEnd();
+	if (!hasPrefixSymbol && suffixSymbolRe.test(value)) {
+		value = value.replace(suffixSymbolRe, "").trimEnd();
 	}
 
 	const exponent = getMinorUnitExponent(currencyCode);

@@ -791,4 +791,86 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 			.element(page.getByLabelText("Inflow Column"))
 			.toMatchTextContent("Inflow");
 	});
+
+	it("resets prior CSV column mappings when switching through OFX and re-detects YNAB Register CSV cleanly", async () => {
+		const ynabCsv = [
+			"Account,Flag,Date,Payee,Category Group/Category,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			'Checking,,03/15/2026,Grocery Store,Everyday: Groceries,Everyday,Groceries,Weekly shop,"$42.50","$0.00",Cleared',
+		].join("\n");
+
+		previewMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				columns: [
+					"Account",
+					"Flag",
+					"Date",
+					"Payee",
+					"Category Group/Category",
+					"Category Group",
+					"Category",
+					"Memo",
+					"Outflow",
+					"Inflow",
+					"Cleared",
+				],
+				detectedPreset: "ynab_register_csv",
+				rows: [],
+			});
+		});
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		// First load a generic single-amount CSV so columnMap.date and Amount are populated
+		await page.getByRole("button", { name: "Paste Text" }).click();
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill("Date,Description,Amount\n2026-03-01,Cafe,-12.00");
+		await expect
+			.element(page.getByLabelText("Amount Column"))
+			.toMatchTextContent("Amount");
+
+		// Switch to OFX, paste YNAB Register CSV while in OFX mode, then switch back to CSV
+		await page.getByLabelText("File format").click();
+		await page
+			.getByRole("option", { name: "OFX / QFX (.ofx)", exact: true })
+			.click();
+
+		await page.getByLabelText("Paste CSV or OFX Contents").fill(ynabCsv);
+
+		await page.getByLabelText("File format").click();
+		await page.getByRole("option", { name: "CSV (.csv)", exact: true }).click();
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.toHaveTextContent("Detected preset: YNAB Register CSV");
+		await expect
+			.element(page.getByLabelText("Outflow Column"))
+			.toMatchTextContent("Outflow");
+		await expect
+			.element(page.getByLabelText("Inflow Column"))
+			.toMatchTextContent("Inflow");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		expect(previewMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Memo",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			}),
+			expect.any(Object),
+		);
+	});
 });

@@ -395,9 +395,42 @@ describe("ImportService", () => {
 			expect(parseImportAmount("0,00 €", "EUR")).toBe(0);
 			expect(parseImportAmount("R$ 1.250,00", "BRL")).toBe(125000);
 			expect(parseImportAmount("1 250,50 kr", "SEK")).toBe(125050);
+			expect(parseImportAmount("R 42,50", "ZAR")).toBe(4250);
+			expect(parseImportAmount("R 0,00", "ZAR")).toBe(0);
+			expect(parseImportAmount("R 1 250,50", "ZAR")).toBe(125050);
+			expect(parseImportAmount("1 250.50", "USD")).toBe(125050);
+			expect(parseImportAmount("1 250 €", "EUR")).toBe(125000);
+			expect(parseImportAmount("1 250 kr", "SEK")).toBe(125000);
+			expect(parseImportAmount("¥1 250", "JPY")).toBe(1250);
 			expect(parseImportAmount("$1.250", "CLP")).toBe(1250);
 			expect(parseImportAmount("1.250 kr", "ISK")).toBe(1250);
 			expect(parseImportAmount("25.000 ₫", "VND")).toBe(25000);
+
+			// Ambiguous bare textual currency abbreviations must be scoped to their matching currencyCode
+			for (const mismatched of [
+				"R42.50",
+				"100 R",
+				"RO 1.250",
+				"KD 1.250",
+				"BD 1.250",
+				"JD 1.250",
+				"DH 42.50",
+				"SR 42.50",
+				"42.50 TL",
+				"RM 42.50",
+				"Rp 15,000",
+				"1,250 Ft",
+				"1,234.56 kr",
+			]) {
+				expect(
+					parseImportAmount(mismatched, "USD"),
+					`expected "${mismatched}" to be rejected in USD`,
+				).toBeNull();
+				expect(
+					parseImportAmount(mismatched, "EUR"),
+					`expected "${mismatched}" to be rejected in EUR`,
+				).toBeNull();
+			}
 
 			// YNAB Register CSV in CAD with CA$0.00 unused cells + manual columnMap override (Memo -> Category Group/Category)
 			const cadBudgetId = generateId();
