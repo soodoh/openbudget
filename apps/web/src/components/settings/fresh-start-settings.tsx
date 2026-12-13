@@ -48,6 +48,7 @@ import {
 	useFreshStartBudget,
 	useFreshStartRolloverBalances,
 } from "@/lib/hooks/use-budgets";
+import { useMembers } from "@/lib/hooks/use-members";
 
 /** The review steps a Fresh Start from `sourceMode` into `targetMode` shows. */
 function freshStartReviewSteps(
@@ -178,6 +179,9 @@ function FreshStartForm({
 	const [targetMode, setTargetMode] = useState<BudgetMode>(budget.mode);
 	const bankConnections = useBankSyncOverview(budget.id).data?.connections;
 	const [moveBankConnections, setMoveBankConnections] = useState(false);
+	const members = useMembers(budget.id).data;
+	const [resetMemberAttribution, setResetMemberAttribution] = useState(false);
+	const carriesMembers = (members?.length ?? 0) > 1;
 	const [flexBucketChoices, setFlexBucketChoices] = useState<
 		Partial<Record<string, FlexBucket>>
 	>({});
@@ -224,6 +228,9 @@ function FreshStartForm({
 		};
 		if (moveBankConnections && bankConnections?.length) {
 			input.moveBankConnections = true;
+		}
+		if (carriesMembers && resetMemberAttribution) {
+			input.resetMemberAttribution = true;
 		}
 		if (reviewsFlexBuckets && flexBucketSuggestions.data) {
 			input.flexBuckets = chosenFlexBuckets(
@@ -300,6 +307,13 @@ function FreshStartForm({
 					connections={bankConnections}
 					checked={moveBankConnections}
 					onCheckedChange={setMoveBankConnections}
+				/>
+			)}
+			{stepIndex === 0 && carriesMembers && (
+				<ResetMemberAttributionOption
+					memberCount={members?.length ?? 0}
+					checked={resetMemberAttribution}
+					onCheckedChange={setResetMemberAttribution}
 				/>
 			)}
 			{freshStart.error && (
@@ -409,6 +423,35 @@ function FreshStartDetails({
 				</div>
 			</section>
 		</>
+	);
+}
+
+function ResetMemberAttributionOption({
+	memberCount,
+	checked,
+	onCheckedChange,
+}: {
+	memberCount: number;
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+}) {
+	return (
+		<div className="space-y-1">
+			<Label className="flex items-center gap-2">
+				<input
+					type="checkbox"
+					className="size-4 accent-primary"
+					checked={checked}
+					onChange={(event) => onCheckedChange(event.target.checked)}
+				/>
+				Reset account Member Attribution to Shared
+			</Label>
+			<p className="text-sm text-muted-foreground">
+				{checked
+					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning."
+					: `All ${memberCount} members and their roles carry over, and each open account keeps its Member Attribution.`}
+			</p>
+		</div>
 	);
 }
 

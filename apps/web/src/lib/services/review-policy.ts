@@ -1,0 +1,103 @@
+import { and, eq } from "drizzle-orm";
+import { budget, budgetMember } from "@/db/schema";
+import type { ReviewStatus } from "@/lib/contracts/common";
+import type { DbExecutor } from "./payee-service";
+
+/**
+ * The Budget's Review Queue auto-flag preferences (ADR-0007). They decide
+ * whether a new row lands as Needs Review; Opening and Adjustment entries and
+ * Pending Transactions never enter the queue, so callers never ask for them.
+ */
+export interface ReviewPolicy {
+	/** Bank sync, file import and Transaction Match rows. */
+	autoFlagImported: boolean;
+	/** Auto-posted Scheduled Transactions. */
+	autoFlagScheduled: boolean;
+	/** Any row that still needs a Category. */
+	autoFlagUncategorized: boolean;
+	/** A flagged row's Reviewer defaults to its Member Attribution. */
+	autoAssignReviewerFromAttribution: boolean;
+}
+
+/** How a row reached the ledger. A manual entry is flagged only when uncategorized. */
+export type ReviewOrigin = "imported" | "scheduled" | "manual";
+
+export interface NewRowReview {
+	origin: ReviewOrigin;
+	/** The row still needs a Category (not a transfer, split or off-budget row). */
+	uncategorized: boolean;
+	/** Member Attribution if that member can review (Owner or Editor), else null. */
+	attributedReviewerId: string | null;
+}
+
+export interface ReviewDecision {
+	reviewStatus: ReviewStatus;
+	reviewerId: string | null;
+}
+
+export function loadReviewPolicy(
+	db: DbExecutor,
+	budgetId: string,
+): ReviewPolicy {
+	const row = db
+		.select({
+			autoFlagImported: budget.autoFlagImported,
+			autoFlagScheduled: budget.autoFlagScheduled,
+			autoFlagUncategorized: budget.autoFlagUncategorized,
+			autoAssignReviewerFromAttribution:
+				budget.autoAssignReviewerFromAttribution,
+		})
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	return (
+		row ?? {
+			autoFlagImported: true,
+			autoFlagScheduled: true,
+			autoFlagUncategorized: true,
+			autoAssignReviewerFromAttribution: false,
+		}
+	);
+}
+
+/** The auto-flag matrix: whether a new row lands as Needs Review, and with whom. */
+export function decideNewRowReview(
+	policy: ReviewPolicy,
+	row: NewRowReview,
+): ReviewDecision {
+	const byOrigin =
+		(row.origin === "imported" && policy.autoFlagImported) ||
+		(row.origin === "scheduled" && policy.autoFlagScheduled);
+	const flagged =
+		byOrigin || (row.uncategorized && policy.autoFlagUncategorized);
+	if (!flagged) return { reviewStatus: "reviewed", reviewerId: null };
+	return {
+		reviewStatus: "needs_review",
+		reviewerId: policy.autoAssignReviewerFromAttribution
+			? row.attributedReviewerId
+			: null,
+	};
+}
+
+/**
+ * The member a Member Attribution would assign as Reviewer: only an Owner or
+ * Editor can review, so a Viewer's or Shared attribution assigns Anyone.
+ */
+export function attributedReviewerId(
+	db: DbExecutor,
+	budgetId: string,
+	attributedUserId: string | null | undefined,
+): string | null {
+	if (!attributedUserId) return null;
+	const member = db
+		.select({ role: budgetMember.role })
+		.from(budgetMember)
+		.where(
+			and(
+				eq(budgetMember.budgetId, budgetId),
+				eq(budgetMember.userId, attributedUserId),
+			),
+		)
+		.get();
+	return member && member.role !== "viewer" ? attributedUserId : null;
+}

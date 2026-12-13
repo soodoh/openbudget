@@ -194,6 +194,13 @@ export interface FreshStartInput {
 	month: Month;
 	mode?: BudgetMode;
 	/**
+	 * Fresh Start carries over the source Budget's members, their roles and the
+	 * open accounts' **Member Attribution**. Set this to start every account as
+	 * Shared instead; Transaction Rules that named a member's attribution are
+	 * then turned off with a warning.
+	 */
+	resetMemberAttribution?: boolean;
+	/**
 	 * Zero-Based → Forecast only: the chosen **Flex Bucket** per source expense
 	 * Category id. Categories left out get their suggested bucket.
 	 */

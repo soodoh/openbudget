@@ -8,6 +8,7 @@ import {
 	transactionRule,
 	user,
 } from "@/db/schema";
+import type { BudgetRole } from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleCondition,
@@ -27,6 +28,13 @@ export interface TransactionRuleCloneContext {
 	targetBudgetId: string;
 	/** The acting Owner, the only member carried into the new Budget. */
 	ownerId: string;
+	/**
+	 * Every member Fresh Start carried into the new Budget, by user ID. Without
+	 * it only the acting Owner counts as carried over.
+	 */
+	carriedMembers?: ReadonlyMap<string, BudgetRole>;
+	/** False when the Fresh Start reset account attribution to Shared. */
+	keepMemberAttribution?: boolean;
 	accountIds: ReadonlyMap<string, string>;
 	categoryIds: ReadonlyMap<string, string>;
 	payeeIds: ReadonlyMap<string, string>;
@@ -78,9 +86,24 @@ function carriedOverId(
 			return context.payeeIds.get(id);
 		case "tag":
 			return context.tagIds.get(id);
-		case "reviewer":
+		case "reviewer": {
+			// Only an Owner or Editor can review, so a carried Viewer is Anyone.
+			const role = context.carriedMembers
+				? context.carriedMembers.get(id)
+				: id === context.ownerId
+					? "owner"
+					: undefined;
+			return role !== undefined && role !== "viewer" ? id : undefined;
+		}
 		case "memberAttribution":
-			return id === context.ownerId ? id : undefined;
+			if (context.keepMemberAttribution === false) return undefined;
+			return (
+				context.carriedMembers
+					? context.carriedMembers.has(id)
+					: id === context.ownerId
+			)
+				? id
+				: undefined;
 	}
 }
 

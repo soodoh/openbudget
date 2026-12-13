@@ -27,6 +27,7 @@ import {
 	requireAccount,
 	requireOpenAccounts,
 } from "@/lib/services/account-service";
+import { requireAttributionMember } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -80,13 +81,10 @@ function toDto(row: RuleRow): TransactionRuleDto {
  * Actions and criteria whose behavior has not shipped yet. Each later ticket
  * removes its entry when the engine learns to apply it.
  */
-function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
-	const unavailable = [
-		actions.linkGoalId !== undefined && "Link to Goal",
-		(actions.setMemberAttribution !== undefined ||
-			conditions.some((c) => c.field === "memberAttribution")) &&
-			"Member attribution",
-	].find(Boolean);
+function rejectUnavailable(actions: RuleActions) {
+	const unavailable = [actions.linkGoalId !== undefined && "Link to Goal"].find(
+		Boolean,
+	);
 	if (unavailable) {
 		throw new ServiceError(
 			422,
@@ -146,6 +144,9 @@ function requireRuleReferences(
 	}
 	for (const reviewerId of ids("reviewer")) {
 		requireReviewer(db, budgetId, reviewerId);
+	}
+	for (const userId of ids("memberAttribution")) {
+		requireAttributionMember(db, budgetId, userId);
 	}
 }
 
@@ -227,6 +228,7 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 		isHidden: subject.isHidden,
 		reviewStatus: subject.reviewStatus,
 		reviewerId: subject.reviewerId,
+		attributedUserId: subject.attributedUserId ?? null,
 		...(subject.splitLines && {
 			splitLines: subject.splitLines.map(({ payee, ...line }) => ({
 				...line,
@@ -497,7 +499,7 @@ export class TransactionRuleService {
 			createTransactionRuleInput,
 			draft,
 		);
-		rejectUnavailable(input.conditions, input.actions);
+		rejectUnavailable(input.actions);
 		requireValidAutoSplit(input.conditions, input.actions);
 		return this.db.transaction(
 			(tx) => {
@@ -565,7 +567,7 @@ export class TransactionRuleService {
 						`Fix and save this rule before turning it on. ${existing.warningMessage ?? ""}`.trim(),
 					);
 				}
-				rejectUnavailable(conditions, actions);
+				rejectUnavailable(actions);
 				requireValidAutoSplit(conditions, actions);
 				requireRuleReferences(tx, budgetId, conditions, actions);
 				const row = tx

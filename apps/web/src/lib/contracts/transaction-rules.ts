@@ -109,7 +109,7 @@ export const ruleConditionSchema = z.union([
 		operator: z.enum(RULE_TAG_OPERATORS),
 		tagIds: ids,
 	}),
-	// Schema hook for Member attribution (v0.6); the rules API rejects it.
+	// `userIds` are members of the Budget; the row's Member Attribution is one of them.
 	z.object({
 		field: z.literal("memberAttribution"),
 		enabled,
@@ -179,8 +179,8 @@ export const ruleActionsSchema = z
 				z.object({ status: z.literal("reviewed") }),
 			])
 			.optional(),
-		// Schema hooks: Forecast goal link (v0.5) and Member attribution (v0.6).
-		// The rules API rejects them until those specs land.
+		// Schema hook: Forecast goal link (v0.5); the rules API rejects it until
+		// that spec lands. `userId: null` sets Member Attribution to Shared.
 		linkGoalId: id.optional(),
 		setMemberAttribution: z.object({ userId: id.nullable() }).optional(),
 	})
@@ -295,6 +295,8 @@ export interface RulePreviewSnapshot {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	/** Only on an After snapshot whose row an Auto-Split rule split. */
 	splitLines?: RulePreviewSplitLine[];
 }
@@ -411,6 +413,8 @@ export interface RuleApplySplitState {
 	transferTransactionId: string | null;
 	amount: number;
 	memo: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
 	tagIds: string[];
 }
 
@@ -429,6 +433,8 @@ export interface RuleApplyRowState {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
 	isHidden: boolean;
 	tagIds: string[];
 	splits: RuleApplySplitState[];

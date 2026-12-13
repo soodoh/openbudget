@@ -85,6 +85,7 @@ function loadRuleSubjects(
 			reconciled: transaction.reconciled,
 			reviewStatus: transaction.reviewStatus,
 			reviewerId: transaction.reviewerId,
+			attributedUserId: transaction.attributedUserId,
 			entryKind: transaction.entryKind,
 			isHidden: transaction.isHidden,
 			updatedAt: transaction.updatedAt,
@@ -154,6 +155,7 @@ function loadRuleSubjects(
 				isHidden: row.isHidden,
 				reviewStatus: row.reviewStatus,
 				reviewerId: row.reviewerId,
+				attributedUserId: row.attributedUserId,
 				entryKind: row.entryKind,
 			},
 		};

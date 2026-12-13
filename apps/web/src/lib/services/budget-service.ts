@@ -326,6 +326,7 @@ export class BudgetService {
 			flexBuckets,
 			rolloverStartingBalances,
 			moveBankConnections: moveConnections = false,
+			resetMemberAttribution = false,
 		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
@@ -341,6 +342,12 @@ export class BudgetService {
 					mode: budget.mode,
 					timezone: budget.timezone,
 					referenceMonthlyIncome: budget.referenceMonthlyIncome,
+					showAttributionOnSolo: budget.showAttributionOnSolo,
+					autoFlagImported: budget.autoFlagImported,
+					autoFlagScheduled: budget.autoFlagScheduled,
+					autoFlagUncategorized: budget.autoFlagUncategorized,
+					autoAssignReviewerFromAttribution:
+						budget.autoAssignReviewerFromAttribution,
 				})
 				.from(budget)
 				.innerJoin(
@@ -375,7 +382,32 @@ export class BudgetService {
 					sourceMode === "zero_based" && targetMode === "zero_based"
 						? source.referenceMonthlyIncome
 						: null,
+				showAttributionOnSolo: source.showAttributionOnSolo,
+				autoFlagImported: source.autoFlagImported,
+				autoFlagScheduled: source.autoFlagScheduled,
+				autoFlagUncategorized: source.autoFlagUncategorized,
+				autoAssignReviewerFromAttribution:
+					source.autoAssignReviewerFromAttribution,
 			});
+			// Members and their roles carry over; the acting Owner already is one.
+			const carriedMembers = new Map<string, BudgetRole>();
+			for (const member of tx
+				.select()
+				.from(budgetMember)
+				.where(eq(budgetMember.budgetId, sourceBudgetId))
+				.orderBy(asc(budgetMember.createdAt), asc(budgetMember.id))
+				.all()) {
+				carriedMembers.set(member.userId, member.role as BudgetRole);
+				if (member.userId === userId) continue;
+				tx.insert(budgetMember)
+					.values({
+						id: generateId(),
+						budgetId: created.id,
+						userId: member.userId,
+						role: member.role,
+					})
+					.run();
+			}
 			const accountIds = new Map<string, string>();
 			const clonedOpenCreditCards: Array<{
 				targetAccountId: string;
@@ -415,6 +447,9 @@ export class BudgetService {
 						onBudget: account.onBudget,
 						notes: account.notes,
 						sortOrder: account.sortOrder,
+						attributedUserId: resetMemberAttribution
+							? null
+							: account.attributedUserId,
 					})
 					.run();
 				if (balance !== 0) {
@@ -886,6 +921,8 @@ export class BudgetService {
 				sourceBudgetId,
 				targetBudgetId: created.id,
 				ownerId: userId,
+				carriedMembers,
+				keepMemberAttribution: !resetMemberAttribution,
 				accountIds,
 				categoryIds,
 				payeeIds,

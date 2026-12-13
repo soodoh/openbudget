@@ -13,6 +13,8 @@ export function writeRuleSplitLines(
 	db: DbExecutor,
 	transactionId: string,
 	lines: readonly RuleSplitLine[],
+	/** The parent's Member Attribution, which each new line inherits. */
+	attributedUserId: string | null = null,
 ): void {
 	if (lines.length === 0) return;
 	const now = new Date();
@@ -26,6 +28,7 @@ export function writeRuleSplitLines(
 				payeeId: line.payee?.id ?? null,
 				amount: line.amount,
 				memo: line.memo,
+				attributedUserId,
 				createdAt: now,
 				updatedAt: now,
 			})),

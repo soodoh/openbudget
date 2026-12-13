@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
@@ -176,6 +177,25 @@ describe("Transaction Match", () => {
 			bankConnectionId: "connection",
 		});
 		expect(rows()[0]).not.toHaveProperty("matchedPreviousSnapshot");
+	});
+
+	it("keeps the user's own review status when autoFlagImported is off", async () => {
+		db.update(schema.budget)
+			.set({ autoFlagImported: false })
+			.where(eq(schema.budget.id, "budget"))
+			.run();
+		const { entered } = starbucksExample();
+		expect(entered.reviewStatus).toBe("reviewed");
+
+		await sync();
+
+		expect(rows()).toHaveLength(1);
+		expect(rows()[0]).toMatchObject({
+			id: entered.id,
+			matchState: "matched",
+			cleared: true,
+			reviewStatus: "reviewed",
+		});
 	});
 
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>

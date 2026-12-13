@@ -57,6 +57,11 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import {
+	attributedReviewerId,
+	decideNewRowReview,
+	loadReviewPolicy,
+} from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -1310,12 +1315,37 @@ function saveEntry(
 		cleared,
 		isHidden = current?.isHidden,
 	} = input;
+	// A new manual entry is Reviewed unless it still needs a Category and the
+	// Budget flags uncategorized rows; edits and explicit input never re-decide.
+	const newEntryReview =
+		current || isSplitCounterpart
+			? undefined
+			: decideNewRowReview(loadReviewPolicy(db, budgetId), {
+					origin: "manual",
+					uncategorized:
+						Boolean(accounts[accountId].onBudget) &&
+						categoryId === null &&
+						!destination &&
+						splits.length === 0,
+					attributedReviewerId: attributedReviewerId(
+						db,
+						budgetId,
+						nextAttributedUserId,
+					),
+				});
 	const nextReviewStatus =
-		input.reviewStatus ?? current?.reviewStatus ?? "reviewed";
+		input.reviewStatus ??
+		current?.reviewStatus ??
+		newEntryReview?.reviewStatus ??
+		"reviewed";
 	const nextReviewerId =
 		input.reviewerId !== undefined
 			? input.reviewerId
-			: (current?.reviewerId ?? null);
+			: current
+				? current.reviewerId
+				: input.reviewStatus === undefined
+					? (newEntryReview?.reviewerId ?? null)
+					: null;
 	const nextReviewNote =
 		input.reviewStatus === "reviewed" ||
 		(!current && nextReviewStatus === "reviewed")

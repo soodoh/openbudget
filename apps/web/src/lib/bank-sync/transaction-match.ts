@@ -22,6 +22,7 @@ import {
 	ServiceError,
 } from "@/lib/services/payee-service";
 import { ingestPostedRow } from "@/lib/services/posted-row-ingestion";
+import { loadReviewPolicy } from "@/lib/services/review-policy";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
 
 /** A posted row matches an entry dated at most this many days away. */
@@ -102,11 +103,16 @@ export function applyMatch(
 			cleared: transaction.cleared,
 			originalStatement: transaction.originalStatement,
 			reviewStatus: transaction.reviewStatus,
+			budgetId: financialAccount.budgetId,
 		})
 		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
 		.where(eq(transaction.id, transactionId))
 		.get();
 	if (!entry) throw new Error(`Match candidate ${transactionId} not found`);
+	// A Transaction Match is an imported row, so autoFlagImported decides
+	// whether it lands in the Review Queue; off keeps the user's own status.
+	const flagMatch = loadReviewPolicy(tx, entry.budgetId).autoFlagImported;
 	const snapshot: TransactionMatchSnapshot = {
 		previous: entry,
 		imported: {
@@ -122,7 +128,7 @@ export function applyMatch(
 		.set({
 			cleared: true,
 			originalStatement: row.originalStatement,
-			reviewStatus: "needs_review",
+			...(flagMatch && { reviewStatus: "needs_review" as const }),
 			bankConnectionId,
 			externalTransactionId: row.externalTransactionId,
 			matchState: "matched",

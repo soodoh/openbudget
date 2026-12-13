@@ -347,6 +347,7 @@ function writeRuleOutcome(
 			isHidden: after.isHidden,
 			reviewStatus: after.reviewStatus,
 			reviewerId: after.reviewerId,
+			attributedUserId: after.attributedUserId ?? null,
 			updatedAt: new Date(),
 		})
 		.where(eq(transaction.id, transactionId))
@@ -361,7 +362,12 @@ function writeRuleOutcome(
 	}
 	// Set only on rows the rules split; already-split rows keep their lines.
 	if (after.splitLines) {
-		writeRuleSplitLines(db, transactionId, after.splitLines);
+		writeRuleSplitLines(
+			db,
+			transactionId,
+			after.splitLines,
+			after.attributedUserId ?? null,
+		);
 	}
 	if (
 		!linkedInBatch &&
