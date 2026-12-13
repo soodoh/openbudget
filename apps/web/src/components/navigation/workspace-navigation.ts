@@ -1,4 +1,5 @@
 import {
+	CalendarSync,
 	ChartNoAxesCombined,
 	LayoutDashboard,
 	Settings,
@@ -11,6 +12,12 @@ export const workspaceNavigation = [
 		to: "/budgets/$budgetId",
 		icon: LayoutDashboard,
 		section: "",
+	},
+	{
+		label: "Recurring",
+		to: "/budgets/$budgetId/recurring",
+		icon: CalendarSync,
+		section: "recurring",
 	},
 	{
 		label: "Reflect",

@@ -605,9 +605,99 @@ describe("ScheduledSection", () => {
 			)
 			.not.toBeInTheDocument();
 		await expect
-			.element(page.getByRole("option", { name: "Uncategorized", exact: true }))
+			.element(
+				page.getByRole("option", { name: "Ready to Assign", exact: true }),
+			)
 			.toBeVisible();
+		await expect
+			.element(page.getByRole("option", { name: "Uncategorized", exact: true }))
+			.not.toBeInTheDocument();
 	});
+
+	it.each([
+		["zero_based", "Ready to Assign"],
+		["forecast", "Uncategorized"],
+	] as const)(
+		"labels an empty scheduled split Category by Budget mode (%s) and keeps Uncategorized for transfer lines",
+		async (budgetMode, modeLabel) => {
+			useScheduledMock.mockReturnValue({
+				data: [
+					{
+						...sampleSchedules[0],
+						categoryId: null,
+						categoryName: null,
+						splits: [
+							{
+								id: "split-plain",
+								amount: -100000,
+								categoryId: null,
+								payeeId: null,
+								memo: null,
+								transferAccountId: null,
+								tags: [],
+							},
+							{
+								id: "split-transfer",
+								amount: -50000,
+								categoryId: null,
+								payeeId: null,
+								memo: null,
+								transferAccountId: "acc-savings",
+								tags: [],
+							},
+						],
+					},
+				],
+			});
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={transferAccounts}
+					groups={groups}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page
+				.getByRole("button", { name: "Scheduled Transactions (1)" })
+				.click();
+			await page
+				.getByRole("button", { name: "Edit scheduled Landlord" })
+				.click();
+
+			const plain = page.getByLabelText("Split 1 category");
+			await expect.element(plain).toMatchTextContent(modeLabel);
+			await plain.click();
+			await expect
+				.element(page.getByRole("option", { name: modeLabel, exact: true }))
+				.toBeVisible();
+			if (modeLabel !== "Uncategorized") {
+				await expect
+					.element(
+						page.getByRole("option", { name: "Uncategorized", exact: true }),
+					)
+					.not.toBeInTheDocument();
+			}
+			await page
+				.getByRole("option", { name: "Utilities", exact: true })
+				.click();
+
+			const transfer = page.getByLabelText("Split 2 category");
+			await expect.element(transfer).toMatchTextContent("Uncategorized");
+			await transfer.click();
+			await expect
+				.element(
+					page.getByRole("option", { name: "Uncategorized", exact: true }),
+				)
+				.toBeVisible();
+			await expect
+				.element(
+					page.getByRole("option", { name: "Ready to Assign", exact: true }),
+				)
+				.not.toBeInTheDocument();
+		},
+	);
 
 	it("shows the destination in upcoming rows and blocks Enter Now for a closed destination", async () => {
 		useScheduledMock.mockReturnValue({

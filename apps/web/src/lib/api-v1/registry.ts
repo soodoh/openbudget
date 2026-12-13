@@ -6,6 +6,11 @@ import {
 	upsertBalanceSnapshot,
 } from "./endpoints/accounts";
 import { getBudget, listBudgets } from "./endpoints/budgets";
+import {
+	getIncomeExpenseReport,
+	getNetWorthReport,
+	getSpendingReport,
+} from "./endpoints/reports";
 import { getUser } from "./endpoints/user";
 
 /**
@@ -24,4 +29,7 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	createAccount,
 	updateAccount,
 	upsertBalanceSnapshot,
+	getSpendingReport,
+	getIncomeExpenseReport,
+	getNetWorthReport,
 ];

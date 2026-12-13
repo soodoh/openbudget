@@ -10,7 +10,11 @@ import type {
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency } from "@/lib/currency";
-import { createEmptySplitLine, type SplitLineState } from "./split-editor";
+import {
+	createEmptySplitLine,
+	type SplitLineState,
+	splitNullCategoryLabel,
+} from "./split-editor";
 import { SplitClassificationFields } from "./split-line-selects";
 
 interface ScheduledSplitEditorProps {
@@ -70,7 +74,7 @@ export function ScheduledSplitEditor({
 								groups={groups}
 								payees={payees}
 								label={label}
-								nullCategoryLabel="Uncategorized"
+								nullCategoryLabel={splitNullCategoryLabel(line, budgetMode)}
 								disabled={disabled}
 							/>
 							<Input

@@ -1,9 +1,11 @@
+import { fileURLToPath } from "node:url";
 import {
 	generateSQLiteDrizzleJson,
 	generateSQLiteMigration,
 } from "drizzle-kit/api";
 import journal from "../drizzle/meta/_journal.json";
 import * as schema from "../src/db/schema";
+import { findForeignKeyMismatches } from "./check-foreign-key-actions";
 
 const latestEntry = journal.entries.at(-1);
 if (!latestEntry) {
@@ -40,3 +42,19 @@ if (pendingStatements.length > 0) {
 console.log(
 	`Drizzle schema matches snapshot ${String(latestEntry.idx).padStart(4, "0")} (${latestEntry.tag}).`,
 );
+
+const foreignKeyMismatches = findForeignKeyMismatches(
+	fileURLToPath(new URL("../drizzle", import.meta.url)),
+);
+
+if (foreignKeyMismatches.length > 0) {
+	console.error(
+		"Foreign key actions in the applied migrations differ from the latest snapshot:",
+	);
+	for (const message of foreignKeyMismatches) {
+		console.error(`  ${message}`);
+	}
+	process.exit(1);
+}
+
+console.log("Applied migrations match the snapshot's foreign key actions.");

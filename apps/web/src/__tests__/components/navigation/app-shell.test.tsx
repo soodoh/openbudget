@@ -151,6 +151,7 @@ async function renderShell(width = 1280, withRegister = false) {
 			budget.addChildren([
 				createRoute({ getParentRoute: () => budget, path: "/" }),
 				createRoute({ getParentRoute: () => budget, path: "reflect" }),
+				createRoute({ getParentRoute: () => budget, path: "recurring" }),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
 				accountRoute,
@@ -270,6 +271,21 @@ it("opens Account Settings from the user menu and names it in the breadcrumb", a
 	await expect
 		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
 		.toMatchTextContent(/OpenBudget\s*Account Settings/);
+});
+
+it("opens the Recurring page from the workspace navigation", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell();
+	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+
+	await page.getByRole("link", { name: "Recurring", exact: true }).click();
+
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Recurring/);
+	expect(router.state.location.pathname).toBe("/budgets/a/recurring");
 });
 
 it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {

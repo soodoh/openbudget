@@ -14,3 +14,22 @@ export function createTestDb(): BunSQLiteDatabase<typeof schema> & {
 	migrate(db, { migrationsFolder: "./drizzle" });
 	return db;
 }
+
+/** Every app table's row count, to assert that an operation wrote nothing. */
+export function rowCounts(db: {
+	$client: { query(sql: string): { all(): unknown[] } };
+}): Record<string, number> {
+	const tables = db.$client
+		.query(
+			"select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '__drizzle%'",
+		)
+		.all() as Array<{ name: string }>;
+	return Object.fromEntries(
+		tables.map(({ name }) => {
+			const [{ count }] = db.$client
+				.query(`select count(*) as count from "${name}"`)
+				.all() as Array<{ count: number }>;
+			return [name, count];
+		}),
+	);
+}

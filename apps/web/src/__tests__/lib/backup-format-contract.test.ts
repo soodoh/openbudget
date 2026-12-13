@@ -4,6 +4,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import * as schema from "@/db/schema";
 import {
+	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 	BUDGET_MODES,
 	BUDGETING_SCOPES,
@@ -11,8 +12,12 @@ import {
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
+	FORECAST_PLAN_ENTRY_KINDS,
+	FORECAST_PLAN_TARGET_KINDS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
+	SCHEDULE_FREQUENCIES,
+	SCHEDULE_STATUSES,
 	TAG_COLORS,
 	TARGET_TYPES,
 	TRANSACTION_MATCH_STATES,
@@ -33,7 +38,10 @@ import {
 	BACKUP_CONTRACT_FINGERPRINTS,
 	BACKUP_FORMAT_CONTRACTS,
 	type BackupFormatContract,
+	backupAtVersion,
 	backupContractProblems,
+	ENVELOPE_KEYS,
+	type EnvelopeKey,
 	fingerprintBackupContract,
 	fingerprintProblems,
 } from "./backup-format-contract";
@@ -43,9 +51,6 @@ interface NestedContract {
 	fields: string[];
 	enums: Record<string, readonly string[]>;
 }
-
-const ENVELOPE_KEYS = ["formatVersion", "exportedAt", "appVersion"] as const;
-type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
 
 /**
  * The table each section is read from. Typed against `BudgetBackup`, so a new
@@ -57,9 +62,11 @@ const SECTION_TABLES: Record<
 > = {
 	budget: schema.budget,
 	accounts: schema.financialAccount,
+	accountBalanceSnapshots: schema.accountBalanceSnapshot,
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
+	targetSnoozes: schema.targetSnooze,
 	payees: schema.payee,
 	tags: schema.tag,
 	transactions: schema.transaction,
@@ -67,10 +74,14 @@ const SECTION_TABLES: Record<
 	splits: schema.transactionSplit,
 	transactionSplitTags: schema.transactionSplitTag,
 	scheduledTransactions: schema.scheduledTransaction,
+	scheduledTransactionOccurrences: schema.scheduledTransactionOccurrence,
 	scheduledTransactionTags: schema.scheduledTransactionTag,
 	scheduledTransactionSplits: schema.scheduledTransactionSplit,
 	scheduledTransactionSplitTags: schema.scheduledTransactionSplitTag,
 	monthlyBudgets: schema.monthlyBudget,
+	forecastPlanEntries: schema.forecastPlanEntry,
+	forecastRolloverMoves: schema.forecastRolloverMove,
+	forecastRolloverResets: schema.forecastRolloverReset,
 	syncedTransactionTombstones: schema.syncedTransactionTombstone,
 };
 
@@ -136,6 +147,9 @@ function exportFullBackup(): BudgetBackup {
 			amount: 600,
 		})
 		.run();
+	db.insert(schema.targetSnooze)
+		.values({ id: generateId(), categoryId, month: "2026-03" })
+		.run();
 	db.insert(schema.monthlyBudget)
 		.values({ id: generateId(), categoryId, month: "2026-03", assigned: 600 })
 		.run();
@@ -162,6 +176,15 @@ function exportFullBackup(): BudgetBackup {
 			amount: -1,
 		})
 		.run();
+	db.insert(schema.scheduledTransactionOccurrence)
+		.values({
+			scheduledTransactionId: scheduleId,
+			occurrenceDate: "2026-03-01",
+		})
+		.run();
+	db.insert(schema.accountBalanceSnapshot)
+		.values({ id: generateId(), accountId, date: "2026-03-01", balance: 1 })
+		.run();
 	db.insert(schema.scheduledTransactionTag)
 		.values({ scheduledTransactionId: scheduleId, tagId })
 		.run();
@@ -182,6 +205,43 @@ function exportFullBackup(): BudgetBackup {
 			accountId,
 			provider: "simplefin",
 			externalTransactionId: "tombstoned",
+		})
+		.run();
+	const categoryTarget = {
+		targetKind: "category" as const,
+		targetKey: `category:${categoryId}`,
+		categoryId,
+	};
+	db.insert(schema.forecastPlanEntry)
+		.values({
+			id: generateId(),
+			budgetId,
+			...categoryTarget,
+			entryKind: "from",
+			month: "2026-03",
+			amount: 600,
+		})
+		.run();
+	db.insert(schema.forecastRolloverMove)
+		.values({
+			id: generateId(),
+			budgetId,
+			fromTargetKind: "flex_budget",
+			fromTargetKey: "flex_budget",
+			toTargetKind: "category",
+			toTargetKey: categoryTarget.targetKey,
+			toCategoryId: categoryId,
+			month: "2026-03",
+			amount: 100,
+		})
+		.run();
+	db.insert(schema.forecastRolloverReset)
+		.values({
+			id: generateId(),
+			budgetId,
+			...categoryTarget,
+			month: "2026-04",
+			balance: 0,
 		})
 		.run();
 
@@ -323,6 +383,53 @@ describe("backup format contract", () => {
 			).toBeDefined();
 	});
 
+	describe("backupAtVersion", () => {
+		const versions = Object.keys(BACKUP_FORMAT_CONTRACTS).map(Number);
+
+		it.each(versions)(
+			"keeps the envelope and exactly the sections of formatVersion %i",
+			(version) => {
+				const full = exportFullBackup() as unknown as Record<string, unknown>;
+				const before = structuredClone(full);
+
+				const older = backupAtVersion(full, version);
+
+				expect(Object.keys(older).sort()).toEqual(
+					[
+						...ENVELOPE_KEYS,
+						...Object.keys(BACKUP_FORMAT_CONTRACTS[version]),
+					].sort(),
+				);
+				expect(older.formatVersion).toBe(version);
+				expect(older.exportedAt).toBe(full.exportedAt);
+				expect(older.appVersion).toBe(full.appVersion);
+				for (const section of Object.keys(BACKUP_FORMAT_CONTRACTS[version]))
+					expect(older[section]).toEqual(full[section]);
+				expect(full).toEqual(before);
+			},
+		);
+
+		it("returns a copy, so editing it leaves the input alone", () => {
+			const full = exportFullBackup() as unknown as Record<string, unknown>;
+			const older = backupAtVersion(full, 2);
+			older.formatVersion = 99;
+			delete older.budget;
+
+			expect(full.formatVersion).toBe(BACKUP_FORMAT_VERSION);
+			expect(full.budget).toBeDefined();
+		});
+
+		it("throws for a version with no frozen contract", () => {
+			const full = exportFullBackup() as unknown as Record<string, unknown>;
+			expect(() => backupAtVersion(full, BACKUP_FORMAT_VERSION + 1)).toThrow(
+				`No frozen contract for backup formatVersion ${BACKUP_FORMAT_VERSION + 1}`,
+			);
+			expect(() => backupAtVersion(full, 1)).toThrow(
+				"No frozen contract for backup formatVersion 1",
+			);
+		});
+	});
+
 	it("covers every section the exporter writes", () => {
 		const backup = exportFullBackup();
 		const sections = Object.keys(backup).filter(
@@ -337,6 +444,7 @@ describe("backup format contract", () => {
 			Object.values(section.enums).map((values) => [...values].sort().join()),
 		);
 		const validated = {
+			ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 			ACCOUNT_TYPES,
 			BUDGET_MODES,
 			BUDGETING_SCOPES,
@@ -344,8 +452,12 @@ describe("backup format contract", () => {
 			ENTRY_KINDS,
 			FLEX_BUCKETS,
 			FORECAST_LAYOUTS,
+			FORECAST_PLAN_ENTRY_KINDS,
+			FORECAST_PLAN_TARGET_KINDS,
 			PAYEE_AUTO_CATEGORY_MODES,
 			REVIEW_STATUSES,
+			SCHEDULE_FREQUENCIES,
+			SCHEDULE_STATUSES,
 			TAG_COLORS,
 			TRANSACTION_MATCH_STATES,
 		};

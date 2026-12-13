@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import {
 	ExportService,
@@ -455,6 +456,15 @@ describe("ExportService", () => {
 					updatedAt: now,
 				})
 				.run();
+			db.insert(schema.targetSnooze)
+				.values({
+					id: generateId(),
+					categoryId,
+					month: "2026-03",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
 
 			db.insert(schema.monthlyBudget)
 				.values({
@@ -545,6 +555,9 @@ describe("ExportService", () => {
 					dayOfMonth: 31,
 				},
 			]);
+			expect(backup.targetSnoozes).toMatchObject([
+				{ categoryId, month: "2026-03" },
+			]);
 			expect(backup.payees).toHaveLength(1);
 			expect(backup.tags).toHaveLength(1);
 			expect(backup.transactions).toHaveLength(1);
@@ -560,12 +573,12 @@ describe("ExportService", () => {
 		});
 
 		describe("versioned backup envelope", () => {
-			it("wraps the budget data in formatVersion 2 with exportedAt and appVersion", () => {
+			it("wraps the budget data in the current formatVersion with exportedAt and appVersion", () => {
 				const before = Date.now();
 				const backup = service.exportBackup(budgetId, userId);
 				const after = Date.now();
 
-				expect(backup.formatVersion).toBe(2);
+				expect(backup.formatVersion).toBe(BACKUP_FORMAT_VERSION);
 				expect(backup.appVersion).toMatch(/^\d+\.\d+\.\d+/);
 				expect(new Date(backup.exportedAt).getTime()).toBeGreaterThanOrEqual(
 					before,
@@ -607,7 +620,9 @@ describe("ExportService", () => {
 				settings.setHideAmounts(userId, true);
 				settings.setHideAmounts(userId, false);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(
+					BACKUP_FORMAT_VERSION,
+				);
 			});
 
 			it("is decided by the requesting user's preference, not other members'", () => {
@@ -622,7 +637,9 @@ describe("ExportService", () => {
 					.run();
 				new UserSettingsService(db).setHideAmounts(otherUser, true);
 
-				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(2);
+				expect(service.exportBackup(budgetId, userId).formatVersion).toBe(
+					BACKUP_FORMAT_VERSION,
+				);
 				expect(() => service.exportBackup(budgetId, otherUser)).toThrow(
 					ExportServiceError,
 				);
@@ -864,6 +881,9 @@ describe("ExportService", () => {
 						amount: 600,
 					})
 					.run();
+				db.insert(schema.targetSnooze)
+					.values({ id: generateId(), categoryId, month: "2026-03" })
+					.run();
 				db.insert(schema.monthlyBudget)
 					.values({
 						id: generateId(),
@@ -898,6 +918,20 @@ describe("ExportService", () => {
 						amount: -1,
 					})
 					.run();
+				db.insert(schema.scheduledTransactionOccurrence)
+					.values({
+						scheduledTransactionId: scheduleId,
+						occurrenceDate: "2026-03-01",
+					})
+					.run();
+				db.insert(schema.accountBalanceSnapshot)
+					.values({
+						id: generateId(),
+						accountId,
+						date: "2026-03-01",
+						balance: 1,
+					})
+					.run();
 				db.insert(schema.scheduledTransactionTag)
 					.values({ scheduledTransactionId: scheduleId, tagId })
 					.run();
@@ -920,6 +954,43 @@ describe("ExportService", () => {
 						externalTransactionId: "tombstoned",
 					})
 					.run();
+				const categoryTarget = {
+					targetKind: "category" as const,
+					targetKey: `category:${categoryId}`,
+					categoryId,
+				};
+				db.insert(schema.forecastPlanEntry)
+					.values({
+						id: generateId(),
+						budgetId,
+						...categoryTarget,
+						entryKind: "from",
+						month: "2026-03",
+						amount: 600,
+					})
+					.run();
+				db.insert(schema.forecastRolloverMove)
+					.values({
+						id: generateId(),
+						budgetId,
+						fromTargetKind: "flex_budget",
+						fromTargetKey: "flex_budget",
+						toTargetKind: "category",
+						toTargetKey: categoryTarget.targetKey,
+						toCategoryId: categoryId,
+						month: "2026-03",
+						amount: 100,
+					})
+					.run();
+				db.insert(schema.forecastRolloverReset)
+					.values({
+						id: generateId(),
+						budgetId,
+						...categoryTarget,
+						month: "2026-04",
+						balance: 0,
+					})
+					.run();
 
 				const backup = service.exportBackup(budgetId, userId);
 				const forbidden = new Set([
@@ -940,7 +1011,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(16);
+				expect(tables).toHaveLength(22);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);

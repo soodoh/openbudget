@@ -1,0 +1,3 @@
+ALTER TABLE `scheduled_transaction_occurrence` ADD `status` text DEFAULT 'posted' NOT NULL;--> statement-breakpoint
+ALTER TABLE `scheduled_transaction_occurrence` ADD `linked_transaction_id` text REFERENCES `transaction`(`id`) ON UPDATE no action ON DELETE set null;--> statement-breakpoint
+CREATE INDEX `scheduled_transaction_occurrence_linked_transaction_id_idx` ON `scheduled_transaction_occurrence` (`linked_transaction_id`);

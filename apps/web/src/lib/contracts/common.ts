@@ -367,6 +367,25 @@ export const ATTACHMENT_MIME_TYPES = [
 	"application/pdf",
 ] as const;
 export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+/**
+ * The Attachment types every mainstream browser can draw in an `<img>`; the
+ * rest (HEIC, PDF) open in a new tab instead. A subset of
+ * `ATTACHMENT_MIME_TYPES`, enforced by its type.
+ */
+export const PREVIEWABLE_ATTACHMENT_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+] as const satisfies readonly AttachmentMimeType[];
+export type PreviewableAttachmentMimeType =
+	(typeof PREVIEWABLE_ATTACHMENT_MIME_TYPES)[number];
+export function isPreviewableAttachmentType(
+	mimeType: string,
+): mimeType is PreviewableAttachmentMimeType {
+	return (PREVIEWABLE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(
+		mimeType,
+	);
+}
 export const ATTACHMENT_MIME_TYPE_LABELS: Record<AttachmentMimeType, string> = {
 	"image/jpeg": "JPEG",
 	"image/png": "PNG",
@@ -439,11 +458,106 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 };
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+/**
+ * What a recorded Scheduled Transaction occurrence holds: `posted` from the
+ * schedule (by hand or auto-post), or a user override from the Recurring page:
+ * `linked` to an existing ledger transaction, or `skipped`.
+ */
+export const SCHEDULED_OCCURRENCE_STATUSES = [
+	"posted",
+	"linked",
+	"skipped",
+] as const;
+export type ScheduledOccurrenceStatus =
+	(typeof SCHEDULED_OCCURRENCE_STATUSES)[number];
+/** A user override on the Recurring page, which Undo skip / Unlink removes. */
+export type RecurringOccurrenceOverride = Exclude<
+	ScheduledOccurrenceStatus,
+	"posted"
+>;
+/** The action that removes each override on the Recurring page. */
+export const RECURRING_OVERRIDE_UNDO_LABELS: Record<
+	RecurringOccurrenceOverride,
+	string
+> = {
+	skipped: "Undo skip",
+	linked: "Unlink",
+};
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	active: "Active",
 	paused: "Paused",
 	ended: "Ended",
 };
+/**
+ * How a Scheduled Transaction is named in lists: the transfer it makes, else
+ * its Payee. `amount` is signed from the schedule's account's point of view.
+ */
+export function scheduledTransactionName({
+	transferAccountName,
+	payeeName,
+	amount,
+}: {
+	transferAccountName: string | null;
+	payeeName: string | null;
+	amount: number;
+}): string {
+	if (transferAccountName) {
+		return `Transfer ${amount > 0 ? "from" : "to"} ${transferAccountName}`;
+	}
+	return payeeName ?? "No Payee";
+}
+/**
+ * The confirmation-gated status of one Scheduled Transaction occurrence on
+ * the Recurring page (ADR-0006). Paid only once the resolved ledger row is
+ * cleared or reviewed. `skipped` when the user skipped it.
+ */
+export const RECURRING_OCCURRENCE_STATUSES = [
+	"paid_as_expected",
+	"paid_amount_changed",
+	"upcoming",
+	"missed",
+	"skipped",
+] as const;
+export type RecurringOccurrenceStatus =
+	(typeof RECURRING_OCCURRENCE_STATUSES)[number];
+/** What a Scheduled Transaction occurrence is, for the Recurring type pills. */
+export type RecurringType = "expense" | "income" | "transfer";
+
+export const RECURRING_TYPE_FILTERS = [
+	{ id: "all", label: "All" },
+	{ id: "expense", label: "Bills / Expenses" },
+	{ id: "income", label: "Income" },
+	{ id: "transfer", label: "Transfers" },
+] as const;
+export type RecurringTypeFilter = (typeof RECURRING_TYPE_FILTERS)[number]["id"];
+
+export const RECURRING_OCCURRENCE_STATUS_LABELS: Record<
+	RecurringOccurrenceStatus,
+	string
+> = {
+	paid_as_expected: "Paid as expected",
+	paid_amount_changed: "Paid (amount changed)",
+	upcoming: "Upcoming / Due",
+	missed: "Missed / Past due",
+	skipped: "Skipped",
+};
+/** `upcoming` while its resolved ledger row is still unconfirmed. */
+export const RECURRING_AWAITING_CONFIRMATION_LABEL =
+	"Due / Awaiting confirmation";
+/**
+ * How an occurrence found its ledger row, in resolution order: a Link the
+ * user recorded on the Recurring page, the row's own `scheduledTransactionId`,
+ * a Transaction Match, then a same-sign Payee row within ±7 days of the due
+ * date.
+ */
+export const RECURRING_RESOLUTION_SOURCES = [
+	"link",
+	"schedule",
+	"transaction_match",
+	"payee",
+] as const;
+export type RecurringResolutionSource =
+	(typeof RECURRING_RESOLUTION_SOURCES)[number];
 export const LEGACY_DATED_TARGET_TYPES = [
 	"balance_by_date",
 	"debt_payoff",
@@ -479,6 +593,49 @@ export const TARGET_ROLLOVER_BEHAVIORS = [
 	"cc_payoff_by_date",
 ] as const;
 export type TargetRolloverBehavior = (typeof TARGET_ROLLOVER_BEHAVIORS)[number];
+/**
+ * What a legacy `type` Target stores in the unified shape (migration 0015):
+ * its cadence, rollover behavior and, for a dated type, the `legacyType` that
+ * keeps it a Legacy Dated Target. `TargetService` and a legacy-backup restore
+ * both read it.
+ */
+export const LEGACY_TARGET_TYPE_DEFINITIONS = {
+	monthly_funding: {
+		cadence: "monthly",
+		rolloverBehavior: "set_aside",
+		legacyType: null,
+	},
+	refill_up_to: {
+		cadence: "monthly",
+		rolloverBehavior: "refill_up_to",
+		legacyType: null,
+	},
+	balance: {
+		cadence: "monthly",
+		rolloverBehavior: "have_balance",
+		legacyType: null,
+	},
+	balance_by_date: {
+		cadence: "custom",
+		rolloverBehavior: "have_balance",
+		legacyType: "balance_by_date",
+	},
+	debt_payoff: {
+		cadence: "custom",
+		rolloverBehavior: "set_aside",
+		legacyType: "debt_payoff",
+	},
+} as const satisfies Record<
+	TargetType,
+	{
+		cadence: TargetCadence;
+		rolloverBehavior: TargetRolloverBehavior;
+		legacyType: LegacyDatedTargetType | null;
+	}
+>;
+export function isTargetType(value: unknown): value is TargetType {
+	return (TARGET_TYPES as readonly unknown[]).includes(value);
+}
 export const TARGET_ROLLOVER_BEHAVIOR_LABELS: Record<
 	TargetRolloverBehavior,
 	string
@@ -586,6 +743,21 @@ export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+/**
+ * Whether `value` can be a Budget's **Reference Monthly Income**: unset
+ * (`null`) or a nonnegative Minor amount. The one rule behind both
+ * `BudgetService.update`'s 400 and Migration Import's blocking preview error;
+ * both report {@link REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE}.
+ */
+export function isValidReferenceMonthlyIncome(
+	value: unknown,
+): value is Minor | null {
+	return value === null || (isValidMinor(value) && value >= 0);
+}
+
+export const REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE =
+	"Reference Monthly Income must be a nonnegative integer amount";
+
 const FALLBACK_TIMEZONES = [
 	"UTC",
 	"America/New_York",
@@ -628,6 +800,36 @@ export function isValidCategoryGroupKind(
 		typeof value === "string" &&
 		(CATEGORY_GROUP_KINDS as readonly string[]).includes(value)
 	);
+}
+
+/**
+ * Why a Category Group of `kind` can't exist in a Budget in `mode`, or null
+ * when it can. The one rule behind both the Category service's 422 and
+ * Migration Import's blocking preview error.
+ */
+export function categoryGroupKindRefusal(
+	mode: BudgetMode,
+	kind: CategoryGroupKind,
+): string | null {
+	if (mode === "zero_based" && kind === "income") {
+		return "Income category groups are not allowed in Zero-Based Mode";
+	}
+	if (mode === "forecast" && kind === "cc_payment") {
+		return "Credit Card Payment category groups are not allowed in Forecast Mode";
+	}
+	return null;
+}
+
+/**
+ * Why a Category can't be linked to a credit card account in a `mode` Budget,
+ * or null when it can. Only Zero-Based Budgets have Credit Card Payment
+ * Categories. The one rule behind both the Category service's 422 and Migration
+ * Import's blocking preview error.
+ */
+export function linkedAccountModeRefusal(mode: BudgetMode): string | null {
+	return mode === "forecast"
+		? "Linked Credit Card Payment categories are not allowed in Forecast Mode"
+		: null;
 }
 
 export function isValidReviewStatus(value: unknown): value is ReviewStatus {

@@ -13,7 +13,7 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
 | `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
 | `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
 | `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
-| `validate.ts`                 | Source-independent checks: refs resolve, splits add up, transfers point back at each other, unique indexes hold.                                                  |
+| `validate.ts`                 | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
 | `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
 | `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
 | `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
@@ -22,6 +22,62 @@ Routes: `POST /api/budgets/import/preview` (writes nothing) and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
 `{ source, contents }`; the commit also takes `name`. The wizard is at
 `/budgets/import`.
+
+## What `validate.ts` checks
+
+`validateNormalizedImport` reports at most 20 problems, then
+`…and N more problems.` Everything below depends only on the IR, not on the
+source.
+
+- The currency (`isSupportedCurrency`) and timezone are valid.
+- Refs are unique per entity kind and resolve. A `transferPairSnapshot`'s
+  Category ref only has to resolve.
+- Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
+  in `lib/contracts/common.ts`, the predicate the Category service also uses).
+- Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
+  account on a Category in Forecast Mode (`linkedAccountModeRefusal`), and
+  non-default Flex Bucket, By Group or Rollover settings on a group, Category
+  or the Flex Budget in Zero-Based Mode (`flexBucketModeRefusal`,
+  `budgetingScopeModeRefusal`, `rolloverModeRefusal` in
+  `lib/contracts/forecast.ts`).
+- Budget settings the Budget Mode can't hold are refused: a Reference Monthly
+  Income in Forecast Mode (`referenceMonthlyIncomeModeRefusal` in
+  `lib/contracts/budget.ts`, also used by `BudgetService.update`), and a Forecast
+  Layout other than Flex or an initialized Flex Layout in Zero-Based Mode
+  (`forecastLayoutModeRefusal`, `flexLayoutInitializedModeRefusal` in
+  `lib/contracts/forecast.ts`).
+- A Reference Monthly Income is `null` or a nonnegative Minor amount
+  (`isValidReferenceMonthlyIncome` in `lib/contracts/common.ts`, also used by
+  `BudgetService.update`). A bad value is reported even when the Budget Mode
+  gate above also refuses the setting.
+- At most one Credit Card Payment Category per card; Tag names are unique.
+- Transfers point back at each other, including split transfer lines. Split
+  lines add up to the transaction amount.
+- `importId` and `externalTransactionId` are unique per account. Transaction
+  dates are valid. Synced-transaction tombstones are unique.
+- A section only one Budget Mode uses must be empty in an IR of the other mode
+  (`modeAllows`, checked against the IR's `budget.mode` because no Budget row
+  exists yet): Assigned, Targets and Target Snoozes for Zero-Based, Planned
+  amounts and Move/Reset Rollovers for Forecast.
+- The rows of those sections are then checked, mostly with the owning
+  service's pure predicates:
+  - Assigned: months (`isValidMonth`) and one per Category and month.
+  - Planned: months, amounts (`setForecastPlannedInput`), targets and
+    uniqueness.
+  - Move Rollovers: months, amounts (`moveRolloverInput`), targets
+    (`isForecastExpenseGroup`), and no move of a target to itself.
+  - Reset Rollovers: months, targets, and one per target and month.
+  - Targets: `isAcceptedTargetDefinition`, one per Category, and a Credit Card
+    Payment Category for `cc_payoff_by_date`.
+  - Snoozes: a Target exists, and one per Target and month.
+- Scheduled Transactions: dates (`isValidDay`), the custom interval and date
+  range (`scheduleDateProblem`), an anchor day of 1–31, splits
+  (`scheduleSplitProblem`), refs, occurrences, no Occurrence Link to a
+  transaction posted from a schedule or already Linked by another occurrence
+  (`occurrenceLinkProblem`; the Link action ignores a stale Link, an import
+  counts any other linked occurrence; they agree on app-made data because
+  `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
+- Account Balance Snapshots: a valid date, and one per account and day.
 
 ## Adding a source (YNAB, Monarch)
 
@@ -35,8 +91,20 @@ Routes: `POST /api/budgets/import/preview` (writes nothing) and
    (`lib/contracts/migration.ts`) to `available`.
 3. Test the adapter through `MigrationImportService` with a fixture file.
 
+A new validation rule is tested on the IR itself: add failing rows to
+`__tests__/lib/migration-validate.test.ts`, building the input with
+`makeNormalizedImport` from `__tests__/lib/normalized-import-builder.ts`
+(`makeNormalizedImport({ mode: "forecast", categoryGroups: [...] })`). The
+builder returns the full `NormalizedBudgetImport`, so adding a required field
+to the budget, a new section, or a row type with a `make*` builder is a type
+error there until it gets a default. Synced-transaction tombstones have no row
+builder yet, so a new field on that row type isn't a type error; add a builder
+when a test needs one. Keep an end-to-end case through
+`MigrationImportService` only where the adapter's mapping is part of the
+behavior.
+
 Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
-example Targets or Scheduled Transactions) needs a new IR field, a validation
+example Scheduled Transactions) needs a new IR field, a validation
 rule and a commit step, and every source then gets it.
 
 Don't write that validation rule from scratch. The service that owns the data
@@ -54,27 +122,101 @@ already has one, and a copy drifts from it:
   against the IR's `budget.mode` instead of calling the guard. For example, a
   Targets rule must reject Targets in a Forecast backup.
 
-The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001)
-and the wizard offers no mode choice. A source that needs one (a Budget Mode
+The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001),
+except a v0.2.0 export, which has none and restores as Zero-Based, and the
+wizard offers no mode choice. A source that needs one (a Budget Mode
 override, or binary input such as a YNAB export ZIP, since `contents` is text
 today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion: 2` files written by
-`ExportService.exportBackup`. A `formatVersion` above 2, or a top-level section
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
+`ExportService.exportBackup`, and older unversioned exports (see
+[Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
-message, so no section is silently dropped. Sections it knows but doesn't
-restore yet (Targets, Scheduled Transactions) produce a warning instead.
+message, so no section is silently dropped.
 
-`formatVersion` is the only compatibility signal; the adapter doesn't compare
-`appVersion`. Inside a row, fields it doesn't know are ignored and an enum value
+Some backup section names differ from the IR's: `groups` becomes
+`categoryGroups`, `monthlyBudgets` becomes `assignments`, `splits` nest into
+`transactions[].splits`, and `transactionTags` / `transactionSplitTags` become
+the `tagRefs` of their transaction or split line. For example,
+`forecastPlanEntries` becomes `plannedEntries`, `forecastRolloverMoves` and
+`forecastRolloverResets` become `rolloverMoves` and `rolloverResets`,
+`accountBalanceSnapshots` becomes `balanceSnapshots`, and the
+`scheduledTransaction*` sections nest into `scheduledTransactions[]`. Most
+`id` / `*Id` fields become `ref` / `*Ref` (`groupId` → `groupRef`), but some
+are renamed (`transferTransactionId` → `transferRef`,
+`scheduledTransactionId` → `scheduleRef`, and a plan target's
+`categoryGroupId` → `groupRef`), and `importId` and `externalTransactionId`
+keep their names. A plan target's `targetKind` / `categoryId` /
+`categoryGroupId` columns (and `from*` / `to*` on Move Rollovers) become a
+nested `target` (or `from` / `to`) object. `sources/openbudget-json.ts` has the
+full mapping, so read it before guessing an IR key from a backup key (or the
+reverse).
+
+For versioned files, `formatVersion` is the only compatibility signal; the
+adapter doesn't compare `appVersion`. Unversioned files are read by shape (see
+[Legacy unversioned exports](#legacy-unversioned-exports)). Inside a row, fields it doesn't know are ignored and an enum value
 it doesn't know reports a damaged backup, so **any change to a section's fields
 or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts`).
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
-new field or value, and keep a branch for each older version. (Today the adapter
-reads only the current version and refuses older ones, so the first bump adds
-that second branch.)
+new field or value, and keep a branch for each older version.
+
+Any `formatVersion` on `main` counts as released. Every merge to `main` with a
+changeset is released immediately, and every push publishes an `edge` image, so
+there is no merged-but-unreleased format to edit. Parallel PRs that each change
+the backup format bump in merge order: whichever merges second rebases onto the
+new version and adds the next one.
+
+| `formatVersion` | Written by           | Adds                                                                                                        |
+| --------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13  | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16 | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+     | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+
+Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
+release that includes this change" in the table, and a docs follow-up fills in
+the number once it ships.
+
+`upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
+planning sections. When that Budget is in Forecast Mode the preview warns, since
+its Remaining won't match. A version 2 file that already has one of those
+sections is reported as damaged, not silently emptied. A plan target's
+`targetKey` embeds source ids, so the adapter rebuilds each target from its kind
+and owning id, and the commit derives a new key from the new ids.
+
+`upgradeFromVersion3` then reads a version 3 file as version 4 with no Target
+Snoozes, so a restored Zero-Based Budget has Targets but none snoozed. A
+version 2 or 3 file that already has a `targetSnoozes` section is reported as
+damaged.
+
+`upgradeFromVersion4` then reads a version 4 file as version 5 with no posting
+history and no Account Balance Snapshots. A file older than version 5 that
+already has either section is reported as damaged. Its schedules still restore,
+but without a record of which occurrences already posted, so the preview warns
+(`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
+not on which sections the file has.
+
+Tests build an older backup with `backupAtVersion(backup, version)`
+(`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
+the sections `BACKUP_FORMAT_CONTRACTS[version]` froze, not by deleting sections
+by hand. A damaged-file test adds that one deliberate change: it deletes the
+section it means to drop, or copies back the newer section it means to smuggle
+in. A new version then needs no edits to the older-version fixtures.
+
+Restore applies the app's Target rules, not copies of them.
+`isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
+stored Target through `upsertTargetInput`, and `TargetService` shares the
+`checksStartMonth`, `startsAfterDueMonth` and `canFundCardPayoff` predicates
+(`lib/contracts/planning.ts`) with it. A backup with Targets or Target
+Snoozes in a Forecast Budget is refused. A card payoff Target whose Category no
+longer pays a credit card is the one case the app itself leaves behind, so
+restore drops it and its Snoozes with a warning.
+
+Restore applies the planning service's Planned rule the same way: `canHoldForecastPlanned`
+(`lib/contracts/forecast.ts`) is shared by `ForecastPlanningService` and
+restore, so a Planned amount on a Credit Card Payment Category is refused.
 
 `__tests__/lib/backup-format-contract.test.ts` enforces the rule. It exports a
 backup with a row in every section and compares each section's fields and enum
@@ -102,3 +244,50 @@ earlier entry changes.
 
 The backup stores no account balances, so for this source the preview's
 balance check compares the backup's own rows with what will be written.
+
+Scheduled Transactions come back whole: splits, tags, transfers, `status`,
+`nextDate` and `autoPost`, plus the posting history
+(`scheduledTransactionOccurrences`, including skipped and linked occurrences
+and the transaction a linked one points at) and each posted transaction's
+`scheduledTransactionId`. Occurrences restore after transactions, since a
+linked one refers to a transaction. The posting history is what stops the lazy catch-up
+(`ScheduledTransactionService.catchUp`) from posting an occurrence that already
+posted. A file older than the posting history restores its schedules with an
+empty one and the preview warns that nothing is recorded as posted. **Account
+Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
+with their `createdAt`. A schedule section row
+whose parent is missing blocks the import rather than being dropped.
+
+### Legacy unversioned exports
+
+A file with no `formatVersion` is an export from before the envelope (OpenBudget
+0.2 to 0.6). `readLegacyBackup` lets the file's shape decide how it is read, and
+the preview labels it with `MigrationPreview.sourceFormat`. A file without a
+`budget` object and `accounts` list, or with a top-level section its shape
+doesn't allow, is "not an OpenBudget backup". Without `budget.mode` the allowed
+sections are the v0.2.0 ones; with it they also include Tags and the Scheduled
+Transaction tag and split sections v0.3.0 added.
+
+| Shape                                  | Read as                                                                                                  | Preview label            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------ |
+| No `budget.mode` (v0.2.0)              | `formatVersion` 1 in spirit: upgraded straight to the version 2 shape as a Zero-Based Budget (see below) | `Legacy backup (v0.2.0)` |
+| `budget.mode` (v0.3.0 up to version 2) | Its own Budget Mode; only the envelope is filled in                                                      | `Legacy backup`          |
+
+`upgradeFromVersion1` mirrors what the migrations did to a database, then hands
+the file on as version 2: `flagColor` becomes a Tag per color attached to the
+flagged transaction (0009), `approved` becomes `reviewStatus`, where only an
+unapproved _normal_ transaction `needs_review` (0007), a `tracking` account
+becomes `other_liability` when its transactions add up below zero and
+`other_asset` otherwise, off budget (0006), a Target gets its cadence and
+rollover behavior from `LEGACY_TARGET_TYPE_DEFINITIONS` in
+`lib/contracts/common.ts`, the mapping `TargetService` uses for a `type` input
+(0015), a Scheduled Transaction gets its `anchorDay` (0010),
+and a group that is named "Credit Card Payments" or holds a linked Category is a
+Credit Card Payment group (0002). The budget gets the default timezone.
+
+A v0.3.0 to v0.6.0 file goes through the same version 2 upgrade chain, so a
+Forecast budget warns that its planning isn't restored and any Scheduled
+Transactions warn about the missing posting history. Row fields the file has but
+the backup doesn't know (`budgetId`, `updatedAt`, a Target's `type`) are ignored;
+`createdAt` is kept. Legacy files enter at version 2, so a later
+`BACKUP_FORMAT_VERSION` bump needs no change here.

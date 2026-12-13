@@ -1,6 +1,6 @@
 # Skill overrides
 
-Repo conventions layered on the vendored `/implement` and `/to-tickets` skills. Where a rule here differs from the skill, the rule here wins. Overrides for `/implement-spec` and background subagents live in [spec-implementation.md](spec-implementation.md).
+Repo conventions layered on the vendored `/implement`, `/to-tickets` and `/pr` skills. Where a rule here differs from the skill, the rule here wins. Overrides for `/implement-spec` and background subagents live in [spec-implementation.md](spec-implementation.md).
 
 ## `/implement`
 
@@ -12,3 +12,7 @@ Repo conventions layered on the vendored `/implement` and `/to-tickets` skills. 
 ## `/to-tickets`
 
 - **Worked acceptance example:** for behavior that depends on another slice, write one worked acceptance example with concrete inputs, the competing rules, and the expected observable result. Pick a case where testing each rule alone could pass but combining them could fail. For example: with $100 to assign, Category A has bills of $10 on the 2nd and $90 on the 20th, and Category B has a $90 bill on the 3rd. The preview funds $10 in A and $90 in B. Put the example in the affected ticket's acceptance criteria.
+
+## `/pr`
+
+- **Closing lines:** end the PR body with one `Closes #<n>` line for each issue the PR closes. Leave the line out when the PR closes nothing. For `/implement-spec`, that means the spec and each ticket.

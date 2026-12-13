@@ -159,6 +159,16 @@ export function validateSplitLines(
 	};
 }
 
+/** Label for a split line's empty Category: transfers are "Uncategorized", other lines follow the Budget's mode. */
+export function splitNullCategoryLabel(
+	line: Pick<SplitLineState, "transferAccountId">,
+	budgetMode: BudgetMode,
+): string {
+	return line.transferAccountId
+		? "Uncategorized"
+		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
+}
+
 export function createEmptySplitLine(index: number): SplitLineState {
 	return {
 		id: `split-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
@@ -310,11 +320,7 @@ export function SplitEditor({
 									groups={groups}
 									payees={payees}
 									label={label}
-									nullCategoryLabel={
-										line.transferAccountId
-											? "Uncategorized"
-											: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]
-									}
+									nullCategoryLabel={splitNullCategoryLabel(line, budgetMode)}
 									disabled={disabled}
 								/>
 							</div>

@@ -31,22 +31,24 @@ import type {
 	FreshStartInput,
 	UpdateBudgetInput,
 } from "../contracts/budget";
+import { referenceMonthlyIncomeModeRefusal } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
 	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
-	isValidMinor,
 	isValidMonth,
+	isValidReferenceMonthlyIncome,
 	isValidTimezone,
 	type Month,
+	REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 } from "../contracts/common";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
-import { requireZeroBasedMode } from "./budget-mode-guard";
+import { requireModeAllows } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
-import { requireWriteRole } from "./payee-service";
+import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -94,12 +96,11 @@ export interface BudgetServiceOptions {
 
 const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 
-export class BudgetServiceError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 403 | 404 | 409 | 422,
-	) {
-		super(message);
+export class BudgetServiceError extends ServiceError {
+	declare readonly status: 400 | 403 | 404 | 409 | 422;
+
+	constructor(message: string, status: 400 | 403 | 404 | 409 | 422) {
+		super(status, message);
 	}
 }
 
@@ -296,18 +297,13 @@ export class BudgetService {
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
 		const { referenceMonthlyIncome } = input;
 		if (referenceMonthlyIncome !== undefined) {
-			requireZeroBasedMode(this.db, budgetId, {
-				message:
-					"Reference Monthly Income is only available in Zero-Based Mode",
+			requireModeAllows(this.db, budgetId, referenceMonthlyIncomeModeRefusal, {
 				createError: (message, status) =>
 					new BudgetServiceError(message, status),
 			});
-			if (
-				referenceMonthlyIncome !== null &&
-				(!isValidMinor(referenceMonthlyIncome) || referenceMonthlyIncome < 0)
-			)
+			if (!isValidReferenceMonthlyIncome(referenceMonthlyIncome))
 				throw new BudgetServiceError(
-					"Reference Monthly Income must be a nonnegative integer amount",
+					REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 					400,
 				);
 			changes.referenceMonthlyIncome = referenceMonthlyIncome;

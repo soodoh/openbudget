@@ -6,6 +6,7 @@ import type { TransactionListFilter } from "./ledger";
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
+const recurring = (budgetId: string) => ["recurring", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
 
@@ -45,6 +46,9 @@ export const queryKeys = {
 	payeeCatalog: (budgetId: string) =>
 		["payees", budgetId, { include: "references" }] as const,
 	tags: (budgetId: string) => ["tags", budgetId] as const,
+	/** One transaction's Attachments; Attachment writes also refresh the Register's rows. */
+	transactionAttachments: (budgetId: string, transactionId: string) =>
+		["transaction-attachments", budgetId, transactionId] as const,
 	transactions,
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
@@ -52,6 +56,21 @@ export const queryKeys = {
 	focusedViews: (budgetId: string) => ["focused-views", budgetId] as const,
 	scheduledTransactions: (budgetId: string) =>
 		["scheduled-transactions", budgetId] as const,
+	recurring,
+	recurringMonth: (budgetId: string, month: Month) =>
+		[...recurring(budgetId), month] as const,
+	/** Nested under `recurring` so ledger edits refresh the Link picker too. */
+	recurringLinkCandidates: (
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: string,
+	) =>
+		[
+			...recurring(budgetId),
+			"link-candidates",
+			scheduleId,
+			occurrenceDate,
+		] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
 	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>
@@ -93,6 +112,7 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.transactions(budgetId),
 		queryKeys.targets(budgetId),
 		queryKeys.scheduledTransactions(budgetId),
+		queryKeys.recurring(budgetId),
 		queryKeys.reports(budgetId),
 		// Matches counts dry-run the rules over the ledger.
 		queryKeys.transactionRuleMatches(budgetId),

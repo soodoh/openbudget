@@ -177,6 +177,8 @@ Uploads accept JPEG, PNG, WebP and HEIC images and PDFs only, checked from the f
 
 A reverse proxy has its own body limit (nginx defaults to 1 MB with `client_max_body_size`). Raise it to at least the maximum file size, or the proxy refuses uploads before they reach OpenBudget.
 
+Deleting an Attachment, or the transaction or Budget it belongs to, deletes its file once the database change is saved. A file that cannot be deleted then (the error is logged) stays on a queue in the database and is retried by a later drain, after the files queued since. Each drain deletes at most 25 files, so a large delete finishes over several drains. A **Fresh Start** keeps the archived Budget's Attachments.
+
 `OPENBUDGET_STORAGE_DRIVER` picks where files go: `local` (the default: the `attachments/` directory above) or `s3`. Any other value refuses startup.
 
 ### Storing Attachments in S3

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
+import { withAttachmentCleanup } from "@/lib/attachments/storage-deletion";
 import { db } from "../../../db";
 import { requireBudgetAccess } from "../../../lib/auth-middleware";
 import type { BudgetDetails } from "../../../lib/contracts/budget";
@@ -74,7 +75,9 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 			},
 			DELETE: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "owner");
-				budgetService.delete(params.budgetId);
+				await withAttachmentCleanup(db, () =>
+					budgetService.delete(params.budgetId),
+				);
 				return Response.json({ ok: true });
 			},
 		},

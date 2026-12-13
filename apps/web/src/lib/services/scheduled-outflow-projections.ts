@@ -5,9 +5,17 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 } from "@/db/schema";
-import { type Day, lastDayOfMonth, type Month } from "../contracts/common";
+import {
+	addDays,
+	type Day,
+	lastDayOfMonth,
+	type Month,
+} from "../contracts/common";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
+import { loadResolvedOccurrenceDates } from "./scheduled-occurrence-overrides";
+
+const NO_DATES: ReadonlySet<Day> = new Set();
 
 /**
  * One categorized line of an active Scheduled Transaction: the schedule
@@ -20,6 +28,22 @@ export interface ScheduledCategoryLine {
 	categoryId: string;
 	amount: number;
 	schedule: typeof scheduledTransaction.$inferSelect;
+	/**
+	 * Dates of the schedule already posted or resolved by a Skip or live Link.
+	 * Those occurrences are not projected.
+	 */
+	resolvedDates: ReadonlySet<Day>;
+}
+
+/** The schedule's occurrences in `month` not already posted, skipped or live-linked. */
+function projectedOccurrencesInMonth(
+	{ schedule, resolvedDates }: ScheduledCategoryLine,
+	month: Month,
+): Day[] {
+	const dates = expandOccurrencesInMonth(schedule, month);
+	return resolvedDates.size === 0
+		? dates
+		: dates.filter((date) => !resolvedDates.has(date));
 }
 
 /**
@@ -80,6 +104,20 @@ export function loadScheduledCategoryLines(
 			),
 		)
 		.all();
+	// Only occurrences on or after a schedule's `nextDate` are projected, so
+	// its posted history before the earliest one is never needed.
+	const earliestNextDate = rows.reduce<Day | null>(
+		(earliest, { schedule }) =>
+			earliest === null || schedule.nextDate < earliest
+				? schedule.nextDate
+				: earliest,
+		null,
+	);
+	const resolvedDates = loadResolvedOccurrenceDates(
+		db,
+		[...new Set(rows.map(({ schedule }) => schedule.id))],
+		earliestNextDate === null ? {} : { after: addDays(earliestNextDate, -1) },
+	);
 	const lines: ScheduledCategoryLine[] = [];
 	for (const { schedule, split, sourceOnBudget, destinationOnBudget } of rows) {
 		const line = split ?? schedule;
@@ -95,6 +133,7 @@ export function loadScheduledCategoryLines(
 			categoryId: line.categoryId,
 			amount: sourceOnBudget ? line.amount : -line.amount,
 			schedule,
+			resolvedDates: resolvedDates.get(schedule.id) ?? NO_DATES,
 		});
 	}
 	return lines;
@@ -102,7 +141,8 @@ export function loadScheduledCategoryLines(
 
 /**
  * Net signed scheduled amount per Category in `month`: each line's amount
- * times its schedule's upcoming occurrences in that month.
+ * times its schedule's upcoming occurrences in that month, leaving out
+ * those already posted or resolved by a Skip or live Link.
  */
 export function scheduledCategoryNetInMonth(
 	lines: readonly ScheduledCategoryLine[],
@@ -113,7 +153,7 @@ export function scheduledCategoryNetInMonth(
 	for (const line of lines) {
 		let count = occurrenceCounts.get(line.schedule.id);
 		if (count === undefined) {
-			count = expandOccurrencesInMonth(line.schedule, month).length;
+			count = projectedOccurrencesInMonth(line, month).length;
 			occurrenceCounts.set(line.schedule.id, count);
 		}
 		if (count === 0) continue;
@@ -146,12 +186,13 @@ export function readScheduledOutflowProjections(
 		throughMonth: month,
 		includeClosedAccounts,
 	});
-	for (const { schedule, categoryId, amount } of lines) {
+	for (const line of lines) {
+		const { schedule, categoryId, amount } = line;
 		if (amount >= 0) continue;
 		let occurrence = occurrences.get(schedule.id);
 		if (!occurrence) {
 			occurrence = {
-				dates: expandOccurrencesInMonth(schedule, month),
+				dates: projectedOccurrencesInMonth(line, month),
 				categories: new Set(),
 			};
 			occurrences.set(schedule.id, occurrence);

@@ -14,6 +14,7 @@ import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review Queue & RBAC)", () => {
@@ -68,6 +69,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		vi.useRealTimers();
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
+		vi.doUnmock("@/server/config");
 	});
 
 	function setBudgetMode(mode: BudgetMode) {
@@ -92,6 +94,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 	async function loadHandlers(initialRole: BudgetRole = "owner") {
 		setRole(initialRole);
 		vi.doMock("@/db", () => ({ db }));
+		mockConfig();
 		vi.doMock("@/lib/auth", () => ({
 			auth: { api: { getSession: async () => ({ user: { id: userId } }) } },
 		}));

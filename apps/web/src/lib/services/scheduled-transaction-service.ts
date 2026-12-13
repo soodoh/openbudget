@@ -1,4 +1,17 @@
-import { and, asc, eq, exists, inArray, lte, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	between,
+	eq,
+	exists,
+	inArray,
+	lte,
+	ne,
+	not,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -20,6 +33,7 @@ import type {
 	ReviewStatus,
 	ScheduleStatus,
 } from "../contracts/common";
+import { addDays, dayDistance } from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
@@ -28,10 +42,21 @@ import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "../contracts/planning";
+import {
+	scheduleDateProblem,
+	scheduleSplitProblem,
+} from "../contracts/planning";
+import {
+	occurrenceLinkProblem,
+	type RecurringLinkCandidateDto,
+} from "../contracts/recurring";
 import { generateId } from "../id";
 import {
 	advanceScheduledDate,
 	getTodayInTimezone,
+	isPastOccurrence,
+	isStaleOverride,
+	isUpcomingOccurrence,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -42,6 +67,12 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { hasPostedLedgerRow } from "./recurring-service";
+import {
+	liveLink,
+	loadResolvedOccurrenceDates,
+	resolvedByOverride,
+} from "./scheduled-occurrence-overrides";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -61,6 +92,8 @@ type ScheduleValues = Required<
 type OccurrenceResult = { nextDate: Day | null; completed: boolean };
 export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
+export type LinkOccurrenceResult = OccurrenceResult;
+export type UndoOccurrenceOverrideResult = OccurrenceResult;
 
 function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
@@ -102,7 +135,11 @@ export class ScheduledTransactionService {
 					let nextDate: Day | null = schedule.nextDate;
 					while (nextDate !== null && nextDate <= today) {
 						const occurrence: ScheduleRow = { ...schedule, nextDate };
-						if (recordOccurrence(tx, occurrence)) {
+						// Auto-post never undoes a Skip or a live Link the user recorded.
+						if (
+							!isOverridden(tx, occurrence) &&
+							recordOccurrence(tx, occurrence)
+						) {
 							writeOccurrence(tx, occurrence, posting, "needs_review");
 						}
 						nextDate = advanceOccurrence(tx, occurrence).nextDate;
@@ -307,9 +344,12 @@ export class ScheduledTransactionService {
 				requireOccurrenceDate(schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
 				if (!recordOccurrence(tx, schedule)) {
+					// A Skip is taken over, so a surviving override is a live Link.
 					throw new ServiceError(
 						409,
-						"Scheduled occurrence has already been posted",
+						isOverridden(tx, schedule)
+							? "Scheduled occurrence is already linked to a transaction"
+							: "Scheduled occurrence has already been posted",
 					);
 				}
 				const transactionId = writeOccurrence(
@@ -342,12 +382,302 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
-				requireOccurrenceDate(schedule, occurrenceDate);
-				return advanceOccurrence(tx, schedule);
+				return overrideOccurrence(tx, schedule, occurrenceDate, {
+					status: "skipped",
+					linkedTransactionId: null,
+				});
 			},
 			{ behavior: "immediate" },
 		);
 	}
+
+	/**
+	 * Undo skip / Unlink: deletes the occurrence's Skip or Link so it resolves
+	 * automatically again. Undoing one before `nextDate` moves `nextDate` back
+	 * to it, making it the schedule's next unresolved occurrence again, unless
+	 * a cadence edit since left it off the schedule; a later advance steps over
+	 * every occurrence already recorded.
+	 */
+	undoOccurrenceOverride(
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: Day,
+		actorRole: BudgetRole,
+	): UndoOccurrenceOverrideResult {
+		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				const removed = tx
+					.delete(scheduledTransactionOccurrence)
+					.where(
+						and(
+							eq(
+								scheduledTransactionOccurrence.scheduledTransactionId,
+								schedule.id,
+							),
+							eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+							ne(scheduledTransactionOccurrence.status, "posted"),
+						),
+					)
+					.returning({ date: scheduledTransactionOccurrence.occurrenceDate })
+					.all();
+				if (removed.length === 0) {
+					throw new ServiceError(
+						409,
+						"That occurrence is not skipped or linked. Refresh and try again.",
+					);
+				}
+				if (!isPastOccurrence(schedule, occurrenceDate)) {
+					return { nextDate: schedule.nextDate, completed: false };
+				}
+				tx.update(scheduledTransaction)
+					.set({ nextDate: occurrenceDate })
+					.where(eq(scheduledTransaction.id, schedule.id))
+					.run();
+				return { nextDate: occurrenceDate, completed: false };
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * Resolves an occurrence, past or future, to an existing ledger transaction
+	 * for the schedule's Payee, ahead of automatic matching on the Recurring
+	 * page. Linking the next occurrence advances `nextDate`, as posting does.
+	 */
+	linkOccurrence(
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: Day,
+		transactionId: string,
+		actorRole: BudgetRole,
+	): LinkOccurrenceResult {
+		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => {
+				const schedule = requireSchedule(tx, budgetId, scheduleId);
+				requireActiveSchedule(schedule.status);
+				requireLinkableTransaction(
+					tx,
+					budgetId,
+					{
+						scheduleId: schedule.id,
+						payeeId: schedule.payeeId,
+						occurrenceDate,
+					},
+					transactionId,
+				);
+				return overrideOccurrence(tx, schedule, occurrenceDate, {
+					status: "linked",
+					linkedTransactionId: transactionId,
+				});
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * The transactions the user may Link to one occurrence of a schedule,
+	 * nearest the due date first.
+	 */
+	linkCandidates(
+		budgetId: string,
+		scheduleId: string,
+		occurrenceDate: Day,
+		actorRole: BudgetRole,
+	): RecurringLinkCandidateDto[] {
+		requireWriteRole(actorRole);
+		const { payeeId } = requireSchedule(this.db, budgetId, scheduleId);
+		if (payeeId === null) return [];
+		return selectLinkable(
+			this.db,
+			budgetId,
+			{ scheduleId, payeeId, occurrenceDate },
+			between(
+				transaction.date,
+				addDays(occurrenceDate, -RECURRING_LINK_WINDOW_DAYS),
+				addDays(occurrenceDate, RECURRING_LINK_WINDOW_DAYS),
+			),
+		).sort(
+			(a, b) =>
+				dayDistance(a.date, occurrenceDate) -
+					dayDistance(b.date, occurrenceDate) ||
+				a.date.localeCompare(b.date) ||
+				a.transactionId.localeCompare(b.transactionId),
+		);
+	}
+}
+
+/** Link offers transactions dated at most this many days from the due date. */
+export const RECURRING_LINK_WINDOW_DAYS = 31;
+
+interface LinkTarget {
+	scheduleId: string;
+	payeeId: string;
+	occurrenceDate: Day;
+}
+
+/**
+ * Visible, ordinary rows for the schedule's Payee, each with the reason
+ * `occurrenceLinkProblem` gives for refusing it as a Link target, or null.
+ */
+function classifyLinkable(
+	db: Db,
+	budgetId: string,
+	target: LinkTarget,
+	filter: SQL,
+): { candidate: RecurringLinkCandidateDto; problem: string | null }[] {
+	const rows = db
+		.select({
+			transactionId: transaction.id,
+			accountId: transaction.accountId,
+			accountName: financialAccount.name,
+			date: transaction.date,
+			amount: transaction.amount,
+			memo: transaction.memo,
+			cleared: transaction.cleared,
+			reviewStatus: transaction.reviewStatus,
+			scheduledTransactionId: transaction.scheduledTransactionId,
+		})
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				eq(transaction.isHidden, false),
+				eq(transaction.entryKind, "normal"),
+				eq(transaction.payeeId, target.payeeId),
+				filter,
+			),
+		)
+		.all();
+	const held = new Set(
+		otherLinks(
+			db,
+			target,
+			rows.map(({ transactionId }) => transactionId),
+		)
+			.filter((link) => !link.stale)
+			.map(({ transactionId }) => transactionId),
+	);
+	return rows.map(({ scheduledTransactionId, ...candidate }) => ({
+		candidate,
+		problem: occurrenceLinkProblem({
+			postedFromSchedule: scheduledTransactionId !== null,
+			heldByAnotherLink: held.has(candidate.transactionId),
+		}),
+	}));
+}
+
+/**
+ * The ledger transactions a user may Link to an occurrence: those
+ * `occurrenceLinkProblem` accepts.
+ */
+function selectLinkable(
+	db: Db,
+	budgetId: string,
+	target: LinkTarget,
+	filter: SQL,
+): RecurringLinkCandidateDto[] {
+	return classifyLinkable(db, budgetId, target, filter).flatMap(
+		({ candidate, problem }) => (problem === null ? [candidate] : []),
+	);
+}
+
+/**
+ * The Links on occurrences other than the target that hold any of these
+ * transactions. A stale Link (see `isStaleOverride`) holds nothing.
+ */
+function otherLinks(
+	db: Db,
+	{ scheduleId, occurrenceDate }: Omit<LinkTarget, "payeeId">,
+	transactionIds: string[],
+) {
+	if (transactionIds.length === 0) return [];
+	return db
+		.select({
+			scheduledTransactionId:
+				scheduledTransactionOccurrence.scheduledTransactionId,
+			occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
+			linkedTransactionId: scheduledTransactionOccurrence.linkedTransactionId,
+			frequency: scheduledTransaction.frequency,
+			intervalDays: scheduledTransaction.intervalDays,
+			nextDate: scheduledTransaction.nextDate,
+			endDate: scheduledTransaction.endDate,
+			anchorDay: scheduledTransaction.anchorDay,
+			status: scheduledTransaction.status,
+		})
+		.from(scheduledTransactionOccurrence)
+		.innerJoin(
+			scheduledTransaction,
+			eq(
+				scheduledTransaction.id,
+				scheduledTransactionOccurrence.scheduledTransactionId,
+			),
+		)
+		.where(
+			and(
+				inArray(
+					scheduledTransactionOccurrence.linkedTransactionId,
+					transactionIds,
+				),
+				or(
+					ne(scheduledTransactionOccurrence.scheduledTransactionId, scheduleId),
+					ne(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+				),
+			),
+		)
+		.all()
+		.map((link) => ({
+			scheduleId: link.scheduledTransactionId,
+			occurrenceDate: link.occurrenceDate,
+			transactionId: link.linkedTransactionId as string,
+			stale: isStaleOverride(link, link.occurrenceDate),
+		}));
+}
+
+/** Throws unless the transaction may be linked to the schedule's occurrence. */
+function requireLinkableTransaction(
+	db: Db,
+	budgetId: string,
+	target: Omit<LinkTarget, "payeeId"> & { payeeId: string | null },
+	transactionId: string,
+): void {
+	const { payeeId } = target;
+	if (payeeId === null) {
+		throw new ServiceError(
+			400,
+			"Only a Scheduled Transaction with a Payee can link a transaction",
+		);
+	}
+	const [classified] = classifyLinkable(
+		db,
+		budgetId,
+		{ ...target, payeeId },
+		eq(transaction.id, transactionId),
+	);
+	if (classified) {
+		if (classified.problem === null) return;
+		throw new ServiceError(409, classified.problem);
+	}
+	const row = db
+		.select({ id: transaction.id })
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(transaction.id, transactionId),
+				eq(financialAccount.budgetId, budgetId),
+			),
+		)
+		.get();
+	if (!row) throw new ServiceError(404, "Transaction not found");
+	throw new ServiceError(
+		409,
+		"Link a visible, ordinary transaction for this Payee",
+	);
 }
 
 const transferAccount = alias(financialAccount, "transfer_account");
@@ -487,23 +817,15 @@ function validateSplits(
 	schedule: ScheduleValues,
 	splits: SplitValues[],
 ) {
-	if (splits.length === 0) return;
-	if (schedule.categoryId !== null)
-		throw new ServiceError(
-			400,
-			"A split schedule cannot have a parent category",
-		);
-	if (schedule.transferAccountId !== null)
-		throw new ServiceError(
-			400,
-			"A split schedule cannot have a top-level transfer",
-		);
-	const total = splits.reduce((sum, split) => sum + BigInt(split.amount), 0n);
-	if (total !== BigInt(schedule.amount))
-		throw new ServiceError(
-			400,
-			"Split amounts must sum to the scheduled amount",
-		);
+	const problem = scheduleSplitProblem(
+		{
+			amount: schedule.amount,
+			hasCategory: schedule.categoryId !== null,
+			hasTransfer: schedule.transferAccountId !== null,
+		},
+		splits.map(({ amount }) => amount),
+	);
+	if (problem) throw new ServiceError(400, problem);
 	for (const split of splits) {
 		const { destination, categoryAccountId } = verifyReferences(db, budgetId, {
 			...split,
@@ -572,21 +894,91 @@ function requireOccurrenceDate(
 	}
 }
 
-function validateScheduleDates({
-	frequency,
-	intervalDays,
-	endDate,
-	nextDate,
-}: ScheduleValues): void {
-	if (frequency === "custom_days" && intervalDays === null) {
-		throw new ServiceError(400, "Custom schedules require interval days");
-	}
-	if (endDate !== null && endDate < nextDate) {
+/** A Skip, or a Link to an existing ledger transaction. */
+type OccurrenceOverride =
+	| { status: "skipped"; linkedTransactionId: null }
+	| { status: "linked"; linkedTransactionId: string };
+
+/**
+ * Records a Skip or Link for any occurrence of the schedule: one already
+ * recorded, or one due on or after `nextDate`. An occurrence its posted
+ * ledger row still resolves can't be overridden. Overriding the next
+ * occurrence advances `nextDate`.
+ */
+function overrideOccurrence(
+	db: Db,
+	schedule: ScheduleRow,
+	occurrenceDate: Day,
+	override: OccurrenceOverride,
+): OccurrenceResult {
+	const recorded = db
+		.select({ status: scheduledTransactionOccurrence.status })
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
+				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+			),
+		)
+		.get();
+	if (!recorded && !isUpcomingOccurrence(schedule, occurrenceDate)) {
 		throw new ServiceError(
-			400,
-			"End date must be on or after the next occurrence",
+			409,
+			"That date is not an occurrence of this schedule. Refresh and try again.",
 		);
 	}
+	if (
+		recorded?.status === "posted" &&
+		hasPostedLedgerRow(db, schedule, occurrenceDate)
+	) {
+		throw new ServiceError(409, "Scheduled occurrence has already been posted");
+	}
+	if (override.status === "linked") {
+		// Any other Link still on this transaction is stale: drop it, so a later
+		// cadence edit can't revive a second claim on the transaction.
+		for (const link of otherLinks(
+			db,
+			{ scheduleId: schedule.id, occurrenceDate },
+			[override.linkedTransactionId],
+		)) {
+			db.delete(scheduledTransactionOccurrence)
+				.where(
+					and(
+						eq(
+							scheduledTransactionOccurrence.scheduledTransactionId,
+							link.scheduleId,
+						),
+						eq(
+							scheduledTransactionOccurrence.occurrenceDate,
+							link.occurrenceDate,
+						),
+					),
+				)
+				.run();
+		}
+	}
+	db.insert(scheduledTransactionOccurrence)
+		.values({
+			scheduledTransactionId: schedule.id,
+			occurrenceDate,
+			...override,
+		})
+		.onConflictDoUpdate({
+			target: [
+				scheduledTransactionOccurrence.scheduledTransactionId,
+				scheduledTransactionOccurrence.occurrenceDate,
+			],
+			set: override,
+		})
+		.run();
+	return occurrenceDate === schedule.nextDate
+		? advanceOccurrence(db, schedule)
+		: { nextDate: schedule.nextDate, completed: false };
+}
+
+function validateScheduleDates(values: ScheduleValues): void {
+	const problem = scheduleDateProblem(values);
+	if (problem) throw new ServiceError(400, problem);
 }
 
 type ScheduleReferences = Pick<
@@ -681,13 +1073,45 @@ function prepareOccurrence(tx: Db, budgetId: string, schedule: ScheduleRow) {
 	return { account, destination, categoryAccountId, splits, attachedTags };
 }
 
-// Store the original occurrence date independently of editable ledger entries.
+/** Whether a Skip or a live Link resolves the schedule's `nextDate`. */
+function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
+	return (
+		db
+			.select({ date: scheduledTransactionOccurrence.occurrenceDate })
+			.from(scheduledTransactionOccurrence)
+			.where(
+				and(
+					eq(scheduledTransactionOccurrence.scheduledTransactionId, id),
+					eq(scheduledTransactionOccurrence.occurrenceDate, nextDate),
+					resolvedByOverride,
+				),
+			)
+			.get() !== undefined
+	);
+}
+
+/**
+ * Records `nextDate` as posted, storing the original occurrence date
+ * independently of editable ledger entries. Posting takes over a Skip, or a
+ * Link whose transaction was deleted; an occurrence already posted, or paid by
+ * a live Link, returns false.
+ */
 function recordOccurrence(db: Db, { id, nextDate }: ScheduleRow): boolean {
 	return (
 		db
 			.insert(scheduledTransactionOccurrence)
 			.values({ scheduledTransactionId: id, occurrenceDate: nextDate })
-			.onConflictDoNothing()
+			.onConflictDoUpdate({
+				target: [
+					scheduledTransactionOccurrence.scheduledTransactionId,
+					scheduledTransactionOccurrence.occurrenceDate,
+				],
+				set: { status: "posted", linkedTransactionId: null },
+				setWhere: and(
+					ne(scheduledTransactionOccurrence.status, "posted"),
+					not(liveLink),
+				),
+			})
 			.returning({
 				occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
 			})
@@ -807,11 +1231,26 @@ function advanceOccurrence(
 		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
 	>,
 ): OccurrenceResult {
-	const nextDate = advanceScheduledDate(
-		schedule.nextDate,
-		schedule.frequency,
-		schedule.intervalDays,
-		schedule.anchorDay ?? dayOfMonth(schedule.nextDate),
+	// Occurrences already posted, skipped or live-linked are resolved: the next
+	// one is the first after them. A posted one lies ahead only once an undo
+	// (or an edit) moved `nextDate` back before it.
+	const recorded =
+		loadResolvedOccurrenceDates(db, [schedule.id], {
+			after: schedule.nextDate,
+		}).get(schedule.id) ?? new Set<Day>();
+	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
+	let nextDate: Day | null = schedule.nextDate;
+	do {
+		nextDate = advanceScheduledDate(
+			nextDate,
+			schedule.frequency,
+			schedule.intervalDays,
+			anchorDay,
+		);
+	} while (
+		nextDate !== null &&
+		recorded.has(nextDate) &&
+		(schedule.endDate === null || nextDate <= schedule.endDate)
 	);
 	if (
 		nextDate === null ||

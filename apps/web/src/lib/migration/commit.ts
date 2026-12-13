@@ -3,13 +3,24 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type * as schema from "@/db/schema";
 import {
+	accountBalanceSnapshot,
 	category,
 	categoryGroup,
 	financialAccount,
+	forecastPlanEntry,
+	forecastRolloverMove,
+	forecastRolloverReset,
 	monthlyBudget,
 	payee,
+	scheduledTransaction,
+	scheduledTransactionOccurrence,
+	scheduledTransactionSplit,
+	scheduledTransactionSplitTag,
+	scheduledTransactionTag,
 	syncedTransactionTombstone,
 	tag,
+	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
@@ -18,7 +29,12 @@ import {
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
-import type { NormalizedBudgetImport } from "./normalized-import";
+import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
+import {
+	type NormalizedBudgetImport,
+	type NormalizedPlanTarget,
+	resolvePlanTarget,
+} from "./normalized-import";
 import { importedBalances, validateNormalizedImport } from "./validate";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -102,6 +118,10 @@ export function commitNormalizedImport(
 			const tagIds = freshIds(data.tags);
 			const transactionIds = freshIds(data.transactions);
 			const splitIds = freshIds(data.transactions.flatMap((t) => t.splits));
+			const scheduleIds = freshIds(data.scheduledTransactions);
+			const scheduleSplitIds = freshIds(
+				data.scheduledTransactions.flatMap((s) => s.splits),
+			);
 			const accountId = resolver(accountIds, "account");
 			const groupId = resolver(groupIds, "Category Group");
 			const categoryId = resolver(categoryIds, "Category");
@@ -109,6 +129,11 @@ export function commitNormalizedImport(
 			const tagId = resolver(tagIds, "Tag");
 			const transactionId = resolver(transactionIds, "transaction");
 			const splitId = resolver(splitIds, "split line");
+			const scheduleId = resolver(scheduleIds, "Scheduled Transaction");
+			const scheduleSplitId = resolver(
+				scheduleSplitIds,
+				"Scheduled Transaction split line",
+			);
 
 			insertAll(
 				tx,
@@ -179,6 +204,77 @@ export function commitNormalizedImport(
 				})),
 			);
 
+			// Before transactions: a posted transaction points at its schedule.
+			insertAll(
+				tx,
+				scheduledTransaction,
+				data.scheduledTransactions.map((s) => ({
+					id: scheduleId(s.ref),
+					accountId: accountId(s.accountRef),
+					transferAccountId: optional(accountId)(s.transferAccountRef),
+					frequency: s.frequency,
+					intervalDays: s.intervalDays,
+					nextDate: s.nextDate,
+					endDate: s.endDate,
+					anchorDay: s.anchorDay,
+					autoPost: s.autoPost,
+					status: s.status,
+					amount: s.amount,
+					payeeId: optional(payeeId)(s.payeeRef),
+					categoryId: optional(categoryId)(s.categoryRef),
+					memo: s.memo,
+					...(s.createdAt ? { createdAt: s.createdAt } : {}),
+				})),
+			);
+			insertAll(
+				tx,
+				scheduledTransactionTag,
+				data.scheduledTransactions.flatMap((s) =>
+					[...new Set(s.tagRefs)].map((ref) => ({
+						scheduledTransactionId: scheduleId(s.ref),
+						tagId: tagId(ref),
+					})),
+				),
+			);
+			const scheduleLines = data.scheduledTransactions.flatMap((s) =>
+				s.splits.map((line) => ({ parentRef: s.ref, line })),
+			);
+			insertAll(
+				tx,
+				scheduledTransactionSplit,
+				scheduleLines.map(({ parentRef, line }) => ({
+					id: scheduleSplitId(line.ref),
+					scheduledTransactionId: scheduleId(parentRef),
+					categoryId: optional(categoryId)(line.categoryRef),
+					payeeId: optional(payeeId)(line.payeeRef),
+					transferAccountId: optional(accountId)(line.transferAccountRef),
+					amount: line.amount,
+					memo: line.memo,
+				})),
+			);
+			insertAll(
+				tx,
+				scheduledTransactionSplitTag,
+				scheduleLines.flatMap(({ line }) =>
+					[...new Set(line.tagRefs)].map((ref) => ({
+						splitId: scheduleSplitId(line.ref),
+						tagId: tagId(ref),
+					})),
+				),
+			);
+			insertAll(
+				tx,
+				accountBalanceSnapshot,
+				data.balanceSnapshots.map((snapshot) => ({
+					id: generateId(),
+					accountId: accountId(snapshot.accountRef),
+					date: snapshot.date,
+					balance: snapshot.balance,
+					source: snapshot.source,
+					...(snapshot.createdAt ? { createdAt: snapshot.createdAt } : {}),
+				})),
+			);
+
 			const ledgerRows = data.transactions.map(
 				(t): typeof transaction.$inferInsert => ({
 					id: transactionId(t.ref),
@@ -192,6 +288,7 @@ export function commitNormalizedImport(
 					cleared: t.cleared,
 					reconciled: t.reconciled,
 					transferTransactionId: optional(transactionId)(t.transferRef),
+					scheduledTransactionId: optional(scheduleId)(t.scheduleRef),
 					reviewStatus: t.reviewStatus,
 					reviewNote: t.reviewNote,
 					importId: t.importId,
@@ -210,6 +307,21 @@ export function commitNormalizedImport(
 				}),
 			);
 			insertAll(tx, transaction, ledgerRows);
+			// After transactions: a linked occurrence points at one.
+			insertAll(
+				tx,
+				scheduledTransactionOccurrence,
+				data.scheduledTransactions.flatMap((s) =>
+					s.occurrences.map((occurrence) => ({
+						scheduledTransactionId: scheduleId(s.ref),
+						occurrenceDate: occurrence.date,
+						status: occurrence.status,
+						linkedTransactionId: optional(transactionId)(
+							occurrence.linkedTransactionRef,
+						),
+					})),
+				),
+			);
 			insertAll(
 				tx,
 				transactionTag,
@@ -255,6 +367,76 @@ export function commitNormalizedImport(
 					categoryId: categoryId(a.categoryRef),
 					month: a.month,
 					assigned: a.assigned,
+				})),
+			);
+
+			// A plan target's key embeds its Category or group id, so it is
+			// rebuilt from the new ids rather than copied.
+			const planTarget = (target: NormalizedPlanTarget) =>
+				planTargetColumnValues(
+					resolvePlanTarget(target, { category: categoryId, group: groupId }),
+				);
+			insertAll(
+				tx,
+				forecastPlanEntry,
+				data.plannedEntries.map((entry) => ({
+					id: generateId(),
+					budgetId,
+					...planTarget(entry.target),
+					entryKind: entry.entryKind,
+					month: entry.month,
+					amount: entry.amount,
+				})),
+			);
+			insertAll(
+				tx,
+				forecastRolloverMove,
+				data.rolloverMoves.map((move) => {
+					const from = planTarget(move.from);
+					const to = planTarget(move.to);
+					return {
+						id: generateId(),
+						budgetId,
+						fromTargetKind: from.targetKind,
+						fromTargetKey: from.targetKey,
+						fromCategoryId: from.categoryId,
+						fromCategoryGroupId: from.categoryGroupId,
+						toTargetKind: to.targetKind,
+						toTargetKey: to.targetKey,
+						toCategoryId: to.categoryId,
+						toCategoryGroupId: to.categoryGroupId,
+						month: move.month,
+						amount: move.amount,
+					};
+				}),
+			);
+			insertAll(
+				tx,
+				forecastRolloverReset,
+				data.rolloverResets.map((reset) => ({
+					id: generateId(),
+					budgetId,
+					...planTarget(reset.target),
+					month: reset.month,
+					balance: reset.balance,
+				})),
+			);
+			insertAll(
+				tx,
+				target,
+				data.targets.map(({ categoryRef, ...definition }) => ({
+					id: generateId(),
+					categoryId: categoryId(categoryRef),
+					...definition,
+				})),
+			);
+			insertAll(
+				tx,
+				targetSnooze,
+				data.targetSnoozes.map((snooze) => ({
+					id: generateId(),
+					categoryId: categoryId(snooze.categoryRef),
+					month: snooze.month,
 				})),
 			);
 			insertAll(

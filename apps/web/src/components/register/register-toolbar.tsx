@@ -8,6 +8,7 @@ import {
 	Eye,
 	EyeOff,
 	Folder,
+	Paperclip,
 	Pencil,
 	Search,
 	Tag,
@@ -53,6 +54,7 @@ import {
 	type TagFilterMode,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -82,6 +84,8 @@ export interface RegisterFilterState {
 	endDate: Day | "";
 	tagIds: string[];
 	tagFilterMode: TagFilterMode;
+	/** Keeps only rows that have at least one Attachment. */
+	hasAttachments: boolean;
 }
 
 const ALL_VALUE = "__all__";
@@ -191,7 +195,8 @@ export function RegisterToolbar({
 		(showAccountFilter && Boolean(filters.accountId)) ||
 		Boolean(filters.startDate) ||
 		Boolean(filters.endDate) ||
-		filters.tagIds.length > 0;
+		filters.tagIds.length > 0 ||
+		filters.hasAttachments;
 
 	function patchFilters(patch: Partial<RegisterFilterState>) {
 		onFiltersChange({ ...filters, ...patch });
@@ -207,6 +212,7 @@ export function RegisterToolbar({
 			endDate: "",
 			tagIds: [],
 			tagFilterMode: "any",
+			hasAttachments: false,
 		});
 	}
 
@@ -376,6 +382,19 @@ export function RegisterToolbar({
 						</Select>
 					)}
 				</div>
+
+				<Button
+					type="button"
+					size="sm"
+					variant={filters.hasAttachments ? "default" : "outline"}
+					aria-pressed={filters.hasAttachments}
+					onClick={() =>
+						patchFilters({ hasAttachments: !filters.hasAttachments })
+					}
+				>
+					<Paperclip className="size-3.5" />
+					Has Attachments
+				</Button>
 
 				{hasActiveFilters && (
 					<Button
@@ -556,7 +575,7 @@ export function RegisterToolbar({
 									})
 								}
 							>
-								Ready to Assign
+								{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							{groups

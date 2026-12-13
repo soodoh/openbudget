@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
@@ -116,7 +116,7 @@ describe("Attachment routes", () => {
 		> = {},
 	) {
 		mockConfig({ dataDir, attachments });
-		const [collection, download] = await Promise.all([
+		const [collection, attachmentRoute] = await Promise.all([
 			import(
 				"@/routes/api/budgets/$budgetId/transactions/$transactionId.attachments"
 			),
@@ -166,7 +166,7 @@ describe("Attachment routes", () => {
 			},
 			download(user: string | null, attachmentId: string, budgetId = budgetA) {
 				return handler(
-					download,
+					attachmentRoute,
 					"GET",
 				)({
 					request: new Request(
@@ -176,8 +176,23 @@ describe("Attachment routes", () => {
 					params: { budgetId, attachmentId },
 				});
 			},
+			remove(user: string | null, attachmentId: string, budgetId = budgetA) {
+				return handler(
+					attachmentRoute,
+					"DELETE",
+				)({
+					request: new Request(
+						`http://localhost/api/budgets/${budgetId}/attachments/${attachmentId}`,
+						{ method: "DELETE", headers: headers(user) },
+					),
+					params: { budgetId, attachmentId },
+				});
+			},
 		};
 	}
+
+	const storedFile = (budgetId: string, attachmentId: string) =>
+		join(dataDir, "attachments", budgetId, attachmentId);
 
 	async function listed(response: Response): Promise<AttachmentSummary[]> {
 		expect(response.status).toBe(200);
@@ -298,6 +313,39 @@ describe("Attachment routes", () => {
 		expect((await api.download("owner", "no-such-attachment")).status).toBe(
 			404,
 		);
+	});
+
+	it("lets an Owner or Editor delete an Attachment: its row and file are gone and later downloads answer 404", async () => {
+		const api = await loadRoutes();
+		const ids: string[] = [];
+		for (const name of ["a.png", "b.png"]) {
+			const uploaded = await api.upload("owner", {
+				name,
+				type: "image/png",
+				bytes: png(64),
+			});
+			ids.push(((await uploaded.json()) as AttachmentSummary).id);
+		}
+		const [first, second] = ids;
+
+		const viewer = await api.remove("viewer", first);
+		expect(viewer.status).toBe(403);
+		expect(existsSync(storedFile(budgetA, first))).toBe(true);
+		expect((await api.download("owner", first)).status).toBe(200);
+
+		expect((await api.remove("outsider", first, budgetB)).status).toBe(404);
+		expect((await api.remove(null, first)).status).toBe(401);
+		expect(existsSync(storedFile(budgetA, first))).toBe(true);
+
+		const byEditor = await api.remove("editor", first);
+		expect(byEditor.status).toBe(200);
+		expect(existsSync(storedFile(budgetA, first))).toBe(false);
+		expect((await api.download("owner", first)).status).toBe(404);
+		expect((await api.remove("editor", first)).status).toBe(404);
+
+		expect((await api.remove("owner", second)).status).toBe(200);
+		expect(existsSync(storedFile(budgetA, second))).toBe(false);
+		expect(await listed(await api.list("viewer"))).toEqual([]);
 	});
 
 	it("downloads the stored bytes with the detected type, a safe filename and private, no-sniff headers", async () => {

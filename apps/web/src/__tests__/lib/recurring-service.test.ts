@@ -1,0 +1,1760 @@
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
+import type { CreateScheduledInput } from "@/lib/contracts/planning";
+import { generateId } from "@/lib/id";
+import { RecurringService } from "@/lib/services/recurring-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionService } from "@/lib/services/transaction-service";
+import { createTestDb } from "../test-utils";
+
+/** Noon UTC on 2026-03-15: "today" for every test unless stated. */
+const NOW = new Date("2026-03-15T12:00:00Z");
+
+describe("RecurringService", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let schedules: ScheduledTransactionService;
+	let recurring: RecurringService;
+
+	beforeEach(() => {
+		db = createTestDb();
+		db.insert(schema.user)
+			.values({
+				id: "u",
+				name: "User",
+				email: "u@example.com",
+				emailVerified: false,
+			})
+			.run();
+		db.insert(schema.budget)
+			.values([
+				{ id: "budget", name: "Budget", createdBy: "u" },
+				{ id: "other", name: "Other", createdBy: "u" },
+			])
+			.run();
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					id: "checking",
+					budgetId: "budget",
+					name: "Checking",
+					type: "checking",
+				},
+				{ id: "savings", budgetId: "budget", name: "Savings", type: "savings" },
+				{
+					id: "other-checking",
+					budgetId: "other",
+					name: "Other Checking",
+					type: "checking",
+				},
+			])
+			.run();
+		db.insert(schema.payee)
+			.values([
+				{ id: "apple", budgetId: "budget", name: "Apple" },
+				{ id: "landlord", budgetId: "budget", name: "Landlord" },
+				{ id: "employer", budgetId: "budget", name: "Employer" },
+			])
+			.run();
+		schedules = new ScheduledTransactionService(db);
+		recurring = new RecurringService(db);
+	});
+
+	function schedule(input: Partial<CreateScheduledInput>): string {
+		return schedules.create("budget", {
+			accountId: "checking",
+			frequency: "monthly",
+			nextDate: "2026-03-03",
+			amount: -299,
+			payeeId: "apple",
+			autoPost: false,
+			...input,
+		}).id;
+	}
+
+	function ledgerRow(
+		values: Partial<typeof schema.transaction.$inferInsert> & {
+			date: string;
+			amount: number;
+		},
+	): string {
+		const id = generateId();
+		db.insert(schema.transaction)
+			.values({
+				id,
+				accountId: "checking",
+				payeeId: "apple",
+				cleared: false,
+				reviewStatus: "reviewed",
+				...values,
+			})
+			.run();
+		return id;
+	}
+
+	function month(value = "2026-03", now = NOW) {
+		return recurring.getMonth("budget", value, now);
+	}
+
+	function postedRows(scheduleId: string) {
+		return db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.scheduledTransactionId, scheduleId))
+			.all();
+	}
+
+	describe("confirmation gate", () => {
+		it("keeps an unconfirmed auto-post Due / Awaiting confirmation, never Paid or Missed, until it is cleared", () => {
+			const bill = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-03-05",
+				amount: -5_500,
+				autoPost: true,
+			});
+			schedules.catchUp("budget", NOW);
+			const [posted] = postedRows(bill);
+			expect(posted).toMatchObject({
+				date: "2026-03-05",
+				cleared: false,
+				reviewStatus: "needs_review",
+			});
+
+			const awaiting = {
+				scheduleId: bill,
+				dueDate: "2026-03-05",
+				status: "upcoming",
+				awaitingConfirmation: true,
+				delta: null,
+				resolution: {
+					transactionId: posted.id,
+					date: "2026-03-05",
+					amount: -5_500,
+					via: "schedule",
+				},
+			};
+			// Due 10 days ago, and still awaiting months later.
+			expect(month().occurrences).toMatchObject([awaiting]);
+			expect(
+				month("2026-03", new Date("2026-09-01T12:00:00Z")).occurrences,
+			).toMatchObject([awaiting]);
+
+			new TransactionService(db).update("budget", posted.id, { cleared: true });
+			expect(month().occurrences).toMatchObject([
+				{
+					...awaiting,
+					status: "paid_as_expected",
+					awaitingConfirmation: false,
+				},
+			]);
+		});
+
+		it("marks an uncleared auto-post Paid once it is reviewed", () => {
+			const bill = schedule({ nextDate: "2026-03-05", autoPost: true });
+			schedules.catchUp("budget", NOW);
+			const [posted] = postedRows(bill);
+
+			new TransactionService(db).update("budget", posted.id, {
+				reviewStatus: "reviewed",
+			});
+
+			expect(month().occurrences).toMatchObject([
+				{ status: "paid_as_expected", awaitingConfirmation: false },
+			]);
+		});
+
+		it("shows Paid (amount changed) with the exact delta when the confirmed row differs", () => {
+			const bill = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-03-05",
+				amount: -5_500,
+				autoPost: true,
+			});
+			schedules.catchUp("budget", NOW);
+			const [posted] = postedRows(bill);
+
+			new TransactionService(db).update("budget", posted.id, {
+				amount: -5_800,
+				cleared: true,
+			});
+
+			expect(month().occurrences).toMatchObject([
+				{
+					status: "paid_amount_changed",
+					expectedAmount: -5_500,
+					delta: -300,
+					resolution: { transactionId: posted.id, amount: -5_800 },
+				},
+			]);
+		});
+
+		it("counts a manually posted occurrence as Paid, even after its date is edited", () => {
+			const bill = schedule({ nextDate: "2026-03-05" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-05",
+			);
+			new TransactionService(db).update("budget", transactionId, {
+				date: "2026-04-02",
+			});
+
+			expect(month().occurrences).toMatchObject([
+				{
+					scheduleId: bill,
+					dueDate: "2026-03-05",
+					status: "paid_as_expected",
+					resolution: { transactionId, date: "2026-04-02", via: "schedule" },
+				},
+			]);
+			// Its due date stays in March, so April lists only April's occurrence.
+			expect(month("2026-04").occurrences).toMatchObject([
+				{ dueDate: "2026-04-05", status: "upcoming", resolution: null },
+			]);
+		});
+
+		it("ties two edited linked rows to different occurrences, even when both lie nearer the same one", () => {
+			const bill = schedule({ frequency: "weekly", nextDate: "2026-03-01" });
+			const ledger = new TransactionService(db);
+			const first = schedules.postOccurrence("budget", bill, "2026-03-01");
+			const second = schedules.postOccurrence("budget", bill, "2026-03-08");
+			ledger.update("budget", first.transactionId, { date: "2026-03-05" });
+			ledger.update("budget", second.transactionId, { date: "2026-03-06" });
+
+			expect(resolved().slice(0, 2)).toEqual([
+				{
+					scheduleId: bill,
+					dueDate: "2026-03-01",
+					status: "paid_as_expected",
+					transactionId: expect.any(String),
+					via: "schedule",
+				},
+				{
+					scheduleId: bill,
+					dueDate: "2026-03-08",
+					status: "paid_as_expected",
+					transactionId: expect.any(String),
+					via: "schedule",
+				},
+			]);
+		});
+
+		it("ignores a hidden linked row", () => {
+			const bill = schedule({ nextDate: "2026-03-05" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-05",
+			);
+			db.update(schema.transaction)
+				.set({ isHidden: true, cleared: true })
+				.where(eq(schema.transaction.id, transactionId))
+				.run();
+
+			expect(month().occurrences).toMatchObject([
+				{ scheduleId: bill, status: "missed", resolution: null },
+			]);
+		});
+
+		it("loads linked rows only near the month: one edited more than two weeks past it no longer resolves", () => {
+			const bill = schedule({ nextDate: "2026-03-05" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-05",
+			);
+			const ledger = new TransactionService(db);
+			ledger.update("budget", transactionId, { date: "2026-04-14" });
+			expect(month().occurrences).toMatchObject([
+				{ status: "paid_as_expected", resolution: { transactionId } },
+			]);
+
+			ledger.update("budget", transactionId, { date: "2026-04-15" });
+			expect(month().occurrences).toMatchObject([
+				{ status: "missed", resolution: null },
+			]);
+		});
+
+		it("never lets an earlier occurrence's linked row resolve a later occurrence", () => {
+			const bill = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-01-05",
+				amount: -5_500,
+			});
+			const ledger = new TransactionService(db);
+			const jan = schedules.postOccurrence("budget", bill, "2026-01-05");
+			const feb = schedules.postOccurrence("budget", bill, "2026-02-05");
+			ledger.update("budget", jan.transactionId, { cleared: true });
+			ledger.update("budget", feb.transactionId, {
+				amount: -5_800,
+				cleared: true,
+			});
+
+			expect(month("2026-01").occurrences).toMatchObject([
+				{
+					status: "paid_as_expected",
+					resolution: { transactionId: jan.transactionId },
+				},
+			]);
+			expect(month("2026-02").occurrences).toMatchObject([
+				{
+					status: "paid_amount_changed",
+					delta: -300,
+					resolution: { transactionId: feb.transactionId },
+				},
+			]);
+
+			ledger.delete("budget", feb.transactionId);
+			expect(month("2026-02").occurrences).toMatchObject([
+				{ status: "missed", resolution: null },
+			]);
+		});
+	});
+
+	function resolved(result = month()) {
+		return result.occurrences.map(
+			({ scheduleId, dueDate, status, resolution }) => ({
+				scheduleId,
+				dueDate,
+				status,
+				transactionId: resolution?.transactionId ?? null,
+				via: resolution?.via ?? null,
+			}),
+		);
+	}
+
+	describe("Payee matching", () => {
+		it("resolves two Apple schedules independently: each row pays the occurrence with its amount", () => {
+			const music = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const cloud = schedule({ nextDate: "2026-03-10", amount: -999 });
+			const cleared = ledgerRow({
+				date: "2026-03-04",
+				amount: -299,
+				cleared: true,
+				reviewStatus: "needs_review",
+			});
+			const reviewed = ledgerRow({ date: "2026-03-09", amount: -999 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: music,
+					dueDate: "2026-03-03",
+					status: "paid_as_expected",
+					transactionId: cleared,
+					via: "payee",
+				},
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-10",
+					status: "paid_as_expected",
+					transactionId: reviewed,
+					via: "payee",
+				},
+			]);
+		});
+
+		it("never lets the $9.99 row, 6 days from the 3rd, pay the $2.99 occurrence as an amount change", () => {
+			const music = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const cloud = schedule({ nextDate: "2026-03-10", amount: -999 });
+			const reviewed = ledgerRow({ date: "2026-03-09", amount: -999 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: music,
+					dueDate: "2026-03-03",
+					status: "missed",
+					transactionId: null,
+					via: null,
+				},
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-10",
+					status: "paid_as_expected",
+					transactionId: reviewed,
+					via: "payee",
+				},
+			]);
+		});
+
+		it("prefers each schedule's own amount over a nearer row when the Apple rows cross", () => {
+			const music = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const cloud = schedule({ nextDate: "2026-03-10", amount: -999 });
+			const cloudRow = ledgerRow({ date: "2026-03-05", amount: -999 });
+			const musicRow = ledgerRow({ date: "2026-03-08", amount: -299 });
+
+			expect(resolved()).toMatchObject([
+				{
+					scheduleId: music,
+					status: "paid_as_expected",
+					transactionId: musicRow,
+				},
+				{
+					scheduleId: cloud,
+					status: "paid_as_expected",
+					transactionId: cloudRow,
+				},
+			]);
+		});
+
+		it("never trades a row that pays one schedule exactly to another schedule to resolve more occurrences", () => {
+			const music = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const cloud = schedule({ nextDate: "2026-03-10", amount: -999 });
+			// The 3rd can only reach the $9.99 row: the $2.99 one is 12 days away.
+			// Pairing them would resolve both occurrences, as amount changes.
+			const cloudRow = ledgerRow({ date: "2026-03-09", amount: -999 });
+			ledgerRow({ date: "2026-03-15", amount: -299 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: music,
+					dueDate: "2026-03-03",
+					status: "missed",
+					transactionId: null,
+					via: null,
+				},
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-10",
+					status: "paid_as_expected",
+					transactionId: cloudRow,
+					via: "payee",
+				},
+			]);
+		});
+
+		it("never lets a row that pays an occurrence just past the month's edge exactly pay another schedule's occurrence in the month", () => {
+			// March lists occurrences through Apr 7, so Apr 8 is out of view.
+			const music = schedule({ nextDate: "2026-04-08", amount: -1_000 });
+			const cloud = schedule({ nextDate: "2026-03-31", amount: -1_500 });
+			const row = ledgerRow({ date: "2026-04-02", amount: -1_000 });
+
+			expect(resolved()).toEqual([
+				{
+					scheduleId: cloud,
+					dueDate: "2026-03-31",
+					status: "upcoming",
+					transactionId: null,
+					via: null,
+				},
+			]);
+			expect(resolved(month("2026-04"))[0]).toEqual({
+				scheduleId: music,
+				dueDate: "2026-04-08",
+				status: "paid_as_expected",
+				transactionId: row,
+				via: "payee",
+			});
+		});
+
+		it("never lets a row that pays an occurrence just before the month's edge exactly pay another schedule's occurrence in the month", () => {
+			// March lists occurrences from Feb 22, so Feb 21 is out of view.
+			schedule({ nextDate: "2026-02-21", amount: -1_000 });
+			const cloud = schedule({ nextDate: "2026-03-01", amount: -1_500 });
+			ledgerRow({ date: "2026-02-27", amount: -1_000 });
+
+			expect(resolved()).toContainEqual({
+				scheduleId: cloud,
+				dueDate: "2026-03-01",
+				status: "missed",
+				transactionId: null,
+				via: null,
+			});
+		});
+
+		it("shows Paid (amount changed) for a confirmed same-sign Payee row with another amount", () => {
+			schedule({ payeeId: "landlord", nextDate: "2026-03-05", amount: -5_500 });
+			ledgerRow({
+				payeeId: "landlord",
+				date: "2026-03-06",
+				amount: -5_800,
+				cleared: true,
+			});
+
+			expect(month().occurrences).toMatchObject([
+				{ status: "paid_amount_changed", delta: -300 },
+			]);
+		});
+
+		it("matches only same-sign normal rows within ±7 days of the due date", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ date: "2026-03-02", amount: -299 }); // 8 days early
+			ledgerRow({ date: "2026-03-18", amount: -299 }); // 8 days late
+			ledgerRow({ date: "2026-03-10", amount: 299 }); // a refund
+			ledgerRow({ date: "2026-03-10", amount: -299, payeeId: "landlord" });
+			ledgerRow({ date: "2026-03-10", amount: -299, entryKind: "adjustment" });
+			const otherSchedule = schedule({ nextDate: "2026-04-20" });
+			ledgerRow({
+				date: "2026-03-10",
+				amount: -299,
+				scheduledTransactionId: otherSchedule,
+			});
+			expect(resolved()).toMatchObject([{ status: "missed" }]);
+
+			const edge = ledgerRow({ date: "2026-03-17", amount: -299 });
+			expect(resolved()).toMatchObject([
+				{ status: "paid_as_expected", transactionId: edge },
+			]);
+		});
+
+		it("never counts an unconfirmed Payee row: a past occurrence is Missed, and a confirmed row wins", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({
+				date: "2026-03-10",
+				amount: -299,
+				reviewStatus: "needs_review",
+			});
+			expect(month().occurrences).toMatchObject([
+				{ status: "missed", awaitingConfirmation: false, resolution: null },
+			]);
+
+			const confirmed = ledgerRow({
+				date: "2026-03-13",
+				amount: -299,
+				cleared: true,
+			});
+			expect(resolved()).toMatchObject([
+				{ status: "paid_as_expected", transactionId: confirmed },
+			]);
+		});
+
+		it("ignores Pending Transactions", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			db.insert(schema.bankConnection)
+				.values({
+					id: "connection",
+					budgetId: "budget",
+					provider: "simplefin",
+					displayName: "SimpleFIN",
+					encryptedCredentials: "sealed",
+				})
+				.run();
+			db.insert(schema.pendingTransaction)
+				.values({
+					id: "pending",
+					accountId: "checking",
+					bankConnectionId: "connection",
+					externalTransactionId: "P-1",
+					date: "2026-03-10",
+					amount: -299,
+					payeeName: "Apple",
+					firstSeenAt: NOW,
+					expiresAt: NOW,
+				})
+				.run();
+
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
+		});
+
+		it("lets one ledger row resolve at most one occurrence", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				amount: -500,
+			});
+			const row = ledgerRow({ date: "2026-03-05", amount: -500 });
+
+			expect(resolved()).toMatchObject([
+				{ scheduleId: weekly, dueDate: "2026-03-02", transactionId: row },
+				{ scheduleId: weekly, dueDate: "2026-03-09", status: "missed" },
+				{ dueDate: "2026-03-16" },
+				{ dueDate: "2026-03-23" },
+				{ dueDate: "2026-03-30" },
+			]);
+		});
+
+		it("pairs rows so that as many occurrences as possible resolve, not greedily by nearest date", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-01",
+				amount: -2_000,
+			});
+			// Nearest-first would give the 5th's row to the 8th (3 days beats 4)
+			// and leave the 1st with nothing.
+			const fifth = ledgerRow({ date: "2026-03-05", amount: -2_000 });
+			const ninth = ledgerRow({ date: "2026-03-09", amount: -2_500 });
+
+			expect(resolved().slice(0, 2)).toEqual([
+				{
+					scheduleId: weekly,
+					dueDate: "2026-03-01",
+					status: "paid_as_expected",
+					transactionId: fifth,
+					via: "payee",
+				},
+				{
+					scheduleId: weekly,
+					dueDate: "2026-03-08",
+					status: "paid_amount_changed",
+					transactionId: ninth,
+					via: "payee",
+				},
+			]);
+		});
+
+		it("ignores hidden rows", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ date: "2026-03-10", amount: -299, isHidden: true });
+			ledgerRow({
+				date: "2026-03-10",
+				amount: -299,
+				isHidden: true,
+				cleared: true,
+				matchState: "matched",
+			});
+
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
+		});
+
+		it("never resolves a schedule without a Payee to a row without one", () => {
+			schedule({ payeeId: null, nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ payeeId: null, date: "2026-03-10", amount: -299 });
+			ledgerRow({
+				payeeId: null,
+				date: "2026-03-10",
+				amount: -299,
+				cleared: true,
+				matchState: "matched",
+			});
+
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
+		});
+
+		it("resolves a row near a month boundary to the same occurrence from either month", () => {
+			schedule({ frequency: "weekly", nextDate: "2026-02-26", amount: -500 });
+			const row = ledgerRow({ date: "2026-03-01", amount: -500 });
+
+			expect(resolved(month("2026-02"))).toMatchObject([
+				{ dueDate: "2026-02-26", transactionId: row },
+			]);
+			expect(resolved(month("2026-03"))[0]).toMatchObject({
+				dueDate: "2026-03-05",
+				status: "missed",
+				transactionId: null,
+			});
+		});
+
+		it("never records the occurrence or moves nextDate", () => {
+			const bill = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const row = ledgerRow({ date: "2026-03-04", amount: -299 });
+			expect(resolved()).toMatchObject([{ status: "paid_as_expected" }]);
+
+			expect(schedules.list("budget")).toMatchObject([
+				{ id: bill, nextDate: "2026-03-03" },
+			]);
+			expect(new TransactionService(db).getById("budget", row)).toMatchObject({
+				scheduledTransactionId: null,
+			});
+			// The occurrence is still open for an explicit post.
+			expect(
+				schedules.postOccurrence("budget", bill, "2026-03-03"),
+			).toMatchObject({ nextDate: "2026-04-03" });
+		});
+	});
+
+	describe("Transaction Match", () => {
+		function matchedRow(date: string, amount: number, payeeId = "apple") {
+			return ledgerRow({
+				date,
+				amount,
+				payeeId,
+				cleared: true,
+				reviewStatus: "needs_review",
+				matchState: "matched",
+				externalTransactionId: generateId(),
+			});
+		}
+
+		it("resolves an occurrence to its Payee's matched row before any nearer Payee row", () => {
+			schedule({ nextDate: "2026-03-10", amount: -299 });
+			ledgerRow({ date: "2026-03-10", amount: -299, cleared: true });
+			const matched = matchedRow("2026-03-17", -299);
+
+			expect(resolved()).toMatchObject([
+				{
+					status: "paid_as_expected",
+					transactionId: matched,
+					via: "transaction_match",
+				},
+			]);
+		});
+
+		it("needs the same Payee, the exact amount, the same account and at most 7 days", () => {
+			schedule({ payeeId: "employer", nextDate: "2026-03-10", amount: -299 });
+			matchedRow("2026-03-17", -299, "apple");
+			matchedRow("2026-03-17", -300, "employer");
+			matchedRow("2026-03-18", -299, "employer");
+			// Only the Payee tier, which spans accounts, takes this one.
+			const savings = ledgerRow({
+				accountId: "savings",
+				payeeId: "employer",
+				date: "2026-03-17",
+				amount: -299,
+				cleared: true,
+				matchState: "matched",
+			});
+
+			expect(resolved()).toMatchObject([
+				{ status: "paid_as_expected", transactionId: savings, via: "payee" },
+			]);
+		});
+	});
+
+	describe("Paused and Ended schedules", () => {
+		it.each(["paused", "ended"] as const)(
+			"show only linked history when %s",
+			(status) => {
+				const bill = schedule({ nextDate: "2026-03-03", amount: -299 });
+				const { transactionId } = schedules.postOccurrence(
+					"budget",
+					bill,
+					"2026-03-03",
+				);
+				schedules.update("budget", bill, { status });
+				// Nearby Payee rows no longer count.
+				ledgerRow({ date: "2026-04-03", amount: -299 });
+
+				expect(resolved()).toEqual([
+					{
+						scheduleId: bill,
+						dueDate: "2026-03-03",
+						status: "paid_as_expected",
+						transactionId,
+						via: "schedule",
+					},
+				]);
+				expect(month("2026-04").occurrences).toEqual([]);
+				expect(month("2026-05").occurrences).toEqual([]);
+			},
+		);
+
+		it("drop a posted occurrence whose linked row was deleted", () => {
+			const bill = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+			);
+			schedules.update("budget", bill, { status: "paused" });
+			new TransactionService(db).delete("budget", transactionId);
+
+			expect(month().occurrences).toEqual([]);
+		});
+	});
+
+	describe("unresolved occurrences", () => {
+		it("lists the month's occurrences in date order: Missed before today, Upcoming from today", () => {
+			const rent = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-03-15",
+				amount: -150_000,
+			});
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				amount: -1_000,
+			});
+
+			const result = month();
+
+			expect(result.month).toBe("2026-03");
+			expect(result.today).toBe("2026-03-15");
+			expect(
+				result.occurrences.map(({ scheduleId, dueDate, status }) => [
+					scheduleId,
+					dueDate,
+					status,
+				]),
+			).toEqual([
+				[weekly, "2026-03-02", "missed"],
+				[weekly, "2026-03-09", "missed"],
+				[rent, "2026-03-15", "upcoming"],
+				[weekly, "2026-03-16", "upcoming"],
+				[weekly, "2026-03-23", "upcoming"],
+				[weekly, "2026-03-30", "upcoming"],
+			]);
+			expect(
+				result.occurrences.find((o) => o.scheduleId === rent),
+			).toMatchObject({
+				payeeName: "Landlord",
+				accountName: "Checking",
+				expectedAmount: -150_000,
+				awaitingConfirmation: false,
+				delta: null,
+				resolution: null,
+			});
+		});
+
+		it("decides today in the budget's timezone", () => {
+			db.update(schema.budget)
+				.set({ timezone: "America/New_York" })
+				.where(eq(schema.budget.id, "budget"))
+				.run();
+			schedule({ nextDate: "2026-03-15" });
+
+			// Still March 14 in New York.
+			const result = month("2026-03", new Date("2026-03-15T03:00:00Z"));
+
+			expect(result.today).toBe("2026-03-14");
+			expect(result.occurrences).toMatchObject([
+				{ dueDate: "2026-03-15", status: "upcoming" },
+			]);
+		});
+
+		it("scopes schedules to the budget and rejects an unknown budget", () => {
+			schedules.create("other", {
+				accountId: "other-checking",
+				frequency: "monthly",
+				nextDate: "2026-03-03",
+				amount: -100,
+			});
+			expect(month().occurrences).toEqual([]);
+			expect(() => recurring.getMonth("missing", "2026-03", NOW)).toThrow(
+				"Budget not found",
+			);
+		});
+	});
+
+	describe("Skip and Link overrides", () => {
+		/** After both occurrences of the worked example are due. */
+		const LATER = new Date("2026-03-20T12:00:00Z");
+
+		function statuses(now = LATER) {
+			return month("2026-03", now).occurrences.map(
+				({ dueDate, status, resolution }) => [
+					dueDate,
+					status,
+					resolution?.via ?? null,
+				],
+			);
+		}
+
+		it("worked example: a Link beats automatic matching, and a Skip leaves Missed", () => {
+			const biweekly = schedule({
+				frequency: "biweekly",
+				nextDate: "2026-03-01",
+				amount: -4_000,
+			});
+			const row = ledgerRow({
+				date: "2026-03-08",
+				amount: -4_000,
+				cleared: true,
+			});
+
+			// Automatic matching gives the row to only one occurrence.
+			expect(statuses()).toEqual([
+				["2026-03-01", "paid_as_expected", "payee"],
+				["2026-03-15", "missed", null],
+				["2026-03-29", "upcoming", null],
+			]);
+
+			schedules.linkOccurrence("budget", biweekly, "2026-03-15", row, "editor");
+			expect(statuses()).toEqual([
+				["2026-03-01", "missed", null],
+				["2026-03-15", "paid_as_expected", "link"],
+				["2026-03-29", "upcoming", null],
+			]);
+
+			schedules.skipOccurrence("budget", biweekly, "2026-03-01");
+			const result = month("2026-03", LATER).occurrences;
+			expect(result.filter(({ status }) => status === "missed")).toEqual([]);
+			expect(statuses()).toEqual([
+				["2026-03-01", "skipped", null],
+				["2026-03-15", "paid_as_expected", "link"],
+				["2026-03-29", "upcoming", null],
+			]);
+		});
+
+		it("takes the confirmation-gated status from the linked transaction, however far from the due date", () => {
+			const bill = schedule({ nextDate: "2026-03-03", amount: -299 });
+			const late = ledgerRow({
+				date: "2026-04-20",
+				amount: -350,
+				cleared: false,
+				reviewStatus: "needs_review",
+			});
+
+			schedules.linkOccurrence("budget", bill, "2026-03-03", late, "editor");
+			expect(month().occurrences).toMatchObject([
+				{
+					dueDate: "2026-03-03",
+					status: "upcoming",
+					awaitingConfirmation: true,
+					resolution: { transactionId: late, via: "link" },
+				},
+			]);
+
+			new TransactionService(db).update("budget", late, { cleared: true });
+			expect(month().occurrences).toMatchObject([
+				{ status: "paid_amount_changed", delta: -51 },
+			]);
+			// The linked row never pays the occurrence it sits next to.
+			expect(month("2026-04").occurrences).toMatchObject([
+				{ dueDate: "2026-04-03", status: "upcoming", resolution: null },
+			]);
+		});
+
+		it("a linked transaction resolves no other schedule's occurrence", () => {
+			const first = schedule({ nextDate: "2026-03-10", amount: -299 });
+			const second = schedule({ nextDate: "2026-03-12", amount: -299 });
+			const row = ledgerRow({
+				date: "2026-03-11",
+				amount: -299,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", second, "2026-03-12", row, "editor");
+
+			expect(
+				month().occurrences.map(({ scheduleId, status }) => [
+					scheduleId,
+					status,
+				]),
+			).toEqual([
+				[first, "missed"],
+				[second, "paid_as_expected"],
+			]);
+		});
+
+		it("reverts to automatic resolution when the linked transaction is deleted", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const linked = ledgerRow({
+				date: "2026-03-01",
+				amount: -299,
+				cleared: true,
+			});
+			const nearby = ledgerRow({
+				date: "2026-03-04",
+				amount: -299,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", bill, "2026-03-03", linked, "editor");
+			expect(month().occurrences).toMatchObject([
+				{ resolution: { transactionId: linked, via: "link" } },
+			]);
+
+			new TransactionService(db).delete("budget", linked);
+
+			expect(month().occurrences).toMatchObject([
+				{
+					status: "paid_as_expected",
+					resolution: { transactionId: nearby, via: "payee" },
+				},
+			]);
+		});
+
+		it("keeps a Paused schedule's linked history", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({
+				date: "2026-03-05",
+				amount: -299,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", bill, "2026-03-03", row, "editor");
+			schedules.update("budget", bill, { status: "paused" });
+
+			expect(month().occurrences).toMatchObject([
+				{ dueDate: "2026-03-03", status: "paid_as_expected" },
+			]);
+		});
+
+		it("Skip records every skipped occurrence, past or future; skipping the next one still advances it", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				autoPost: true,
+			});
+			// A future occurrence: nextDate stays.
+			expect(schedules.skipOccurrence("budget", weekly, "2026-03-23")).toEqual({
+				nextDate: "2026-03-02",
+				completed: false,
+			});
+			// The register's skip-next, from an old view: also recorded.
+			expect(schedules.skipOccurrence("budget", weekly, "2026-03-02")).toEqual({
+				nextDate: "2026-03-09",
+				completed: false,
+			});
+			// Catch-up posts the 9th and 16th, never the skipped 23rd.
+			schedules.catchUp("budget", new Date("2026-03-25T12:00:00Z"));
+			expect(
+				postedRows(weekly)
+					.map(({ date }) => date)
+					.sort(),
+			).toEqual(["2026-03-09", "2026-03-16"]);
+			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-30");
+			expect(
+				month("2026-03", new Date("2026-03-25T12:00:00Z")).occurrences.map(
+					({ dueDate, status }) => [dueDate, status],
+				),
+			).toEqual([
+				["2026-03-02", "skipped"],
+				["2026-03-09", "upcoming"],
+				["2026-03-16", "upcoming"],
+				["2026-03-23", "skipped"],
+				["2026-03-30", "upcoming"],
+			]);
+		});
+
+		it("skipping or linking the next occurrence moves nextDate past occurrences already overridden", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-10", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-09", row, "editor");
+			schedules.skipOccurrence("budget", weekly, "2026-03-16");
+
+			expect(schedules.skipOccurrence("budget", weekly, "2026-03-02")).toEqual({
+				nextDate: "2026-03-23",
+				completed: false,
+			});
+		});
+
+		it("rejects dates that are not occurrences, and occurrences whose posted row is still on its date", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			for (const date of ["2026-03-04", "2026-02-03"]) {
+				expect(() => schedules.skipOccurrence("budget", bill, date)).toThrow(
+					expect.objectContaining({ status: 409 }),
+				);
+			}
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+			);
+			expect(() =>
+				schedules.skipOccurrence("budget", bill, "2026-03-03"),
+			).toThrow("Scheduled occurrence has already been posted");
+
+			// Once its posted row is deleted, the occurrence is Missed and can be skipped.
+			new TransactionService(db).delete("budget", transactionId);
+			expect(month().occurrences[0]).toMatchObject({
+				dueDate: "2026-03-03",
+				status: "missed",
+			});
+			schedules.skipOccurrence("budget", bill, "2026-03-03");
+			expect(month().occurrences[0]).toMatchObject({
+				dueDate: "2026-03-03",
+				status: "skipped",
+			});
+		});
+
+		it("links only a visible, unscheduled transaction for the schedule's Payee that no other occurrence holds", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const other = schedule({ nextDate: "2026-03-20" });
+			const taken = ledgerRow({ date: "2026-03-04", amount: -299 });
+			schedules.linkOccurrence("budget", other, "2026-03-20", taken, "editor");
+			const posted = schedules.postOccurrence(
+				"budget",
+				other,
+				"2026-04-20",
+			).transactionId;
+			const otherPayee = ledgerRow({
+				date: "2026-03-04",
+				amount: -299,
+				payeeId: "landlord",
+			});
+			const hidden = ledgerRow({
+				date: "2026-03-04",
+				amount: -299,
+				isHidden: true,
+			});
+			for (const [transactionId, problem] of [
+				[taken, "another occurrence's Link"],
+				[posted, "posted from a Scheduled Transaction"],
+				[otherPayee, "visible, ordinary transaction for this Payee"],
+				[hidden, "visible, ordinary transaction for this Payee"],
+			]) {
+				expect(() =>
+					schedules.linkOccurrence(
+						"budget",
+						bill,
+						"2026-03-03",
+						transactionId,
+						"editor",
+					),
+				).toThrow(
+					expect.objectContaining({
+						status: 409,
+						message: expect.stringContaining(problem),
+					}),
+				);
+			}
+			expect(() =>
+				schedules.linkOccurrence(
+					"budget",
+					bill,
+					"2026-03-03",
+					"missing",
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 404 }));
+
+			// Re-linking the same occurrence to its own row is fine.
+			expect(() =>
+				schedules.linkOccurrence(
+					"budget",
+					other,
+					"2026-03-20",
+					taken,
+					"editor",
+				),
+			).not.toThrow();
+
+			const transfer = schedules.create("budget", {
+				accountId: "checking",
+				transferAccountId: "savings",
+				frequency: "monthly",
+				nextDate: "2026-03-03",
+				amount: -100,
+			}).id;
+			const row = ledgerRow({ date: "2026-03-03", amount: -100 });
+			expect(() =>
+				schedules.linkOccurrence(
+					"budget",
+					transfer,
+					"2026-03-03",
+					row,
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 400 }));
+		});
+
+		it("rejects Skip and Link from a Viewer", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({ date: "2026-03-03", amount: -299 });
+			expect(() =>
+				schedules.skipOccurrence("budget", bill, "2026-03-03", "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(() =>
+				schedules.linkOccurrence("budget", bill, "2026-03-03", row, "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(() =>
+				schedules.linkCandidates("budget", bill, "2026-03-03", "viewer"),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(month().occurrences[0].resolution?.via).toBe("payee");
+			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-03");
+		});
+
+		it("never overrides an occurrence its posted row still resolves, even after the row is re-dated", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const { transactionId } = schedules.postOccurrence(
+				"budget",
+				bill,
+				"2026-03-03",
+				"editor",
+			);
+			new TransactionService(db).update("budget", transactionId, {
+				date: "2026-03-06",
+			});
+
+			expect(() =>
+				schedules.skipOccurrence("budget", bill, "2026-03-03"),
+			).toThrow("Scheduled occurrence has already been posted");
+			expect(month().occurrences[0]).toMatchObject({
+				dueDate: "2026-03-03",
+				resolution: { transactionId, via: "schedule" },
+			});
+		});
+
+		it("lets nextDate stop on an occurrence again once its linked transaction is deleted", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-10", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-09", row, "editor");
+			new TransactionService(db).delete("budget", row);
+
+			expect(schedules.skipOccurrence("budget", weekly, "2026-03-02")).toEqual({
+				nextDate: "2026-03-09",
+				completed: false,
+			});
+		});
+
+		it("posts an occurrence whose linked transaction was deleted, by hand or by auto-post catch-up", () => {
+			for (const autoPost of [false, true]) {
+				const weekly = schedule({
+					frequency: "weekly",
+					nextDate: "2026-03-02",
+					autoPost,
+				});
+				const row = ledgerRow({ date: "2026-03-10", amount: -299 });
+				schedules.linkOccurrence("budget", weekly, "2026-03-09", row, "editor");
+				new TransactionService(db).delete("budget", row);
+				schedules.skipOccurrence("budget", weekly, "2026-03-02");
+
+				if (autoPost) {
+					schedules.catchUp("budget", new Date("2026-03-10T12:00:00Z"));
+				} else {
+					expect(
+						schedules.postOccurrence("budget", weekly, "2026-03-09"),
+					).toMatchObject({ nextDate: "2026-03-16" });
+				}
+				expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+					"2026-03-09",
+				]);
+				expect(
+					month("2026-03", new Date("2026-03-10T12:00:00Z"))
+						.occurrences.filter(({ scheduleId }) => scheduleId === weekly)
+						.slice(0, 2)
+						.map(({ dueDate, resolution }) => [dueDate, resolution?.via]),
+				).toEqual([
+					["2026-03-02", undefined],
+					["2026-03-09", "schedule"],
+				]);
+				// Posted now: it can't be posted, skipped or linked again.
+				expect(() =>
+					schedules.skipOccurrence("budget", weekly, "2026-03-09"),
+				).toThrow("Scheduled occurrence has already been posted");
+			}
+		});
+
+		it("posts a skipped occurrence an edit makes the next one by hand, but auto-post leaves it skipped", () => {
+			for (const autoPost of [false, true]) {
+				const weekly = schedule({
+					frequency: "weekly",
+					nextDate: "2026-03-02",
+					autoPost,
+				});
+				schedules.skipOccurrence("budget", weekly, "2026-03-09");
+				schedules.update("budget", weekly, {
+					nextDate: "2026-03-09",
+					expectedNextDate: "2026-03-02",
+				});
+
+				if (autoPost) {
+					schedules.catchUp("budget", new Date("2026-03-17T12:00:00Z"));
+					expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+						"2026-03-16",
+					]);
+					expect(
+						schedules.list("budget").find(({ id }) => id === weekly)?.nextDate,
+					).toBe("2026-03-23");
+				} else {
+					schedules.postOccurrence("budget", weekly, "2026-03-09");
+					expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+						"2026-03-09",
+					]);
+					expect(
+						month().occurrences.find(
+							({ scheduleId, dueDate }) =>
+								scheduleId === weekly && dueDate === "2026-03-09",
+						),
+					).toMatchObject({
+						status: "paid_as_expected",
+						resolution: { via: "schedule" },
+					});
+				}
+			}
+		});
+
+		it("refuses to post an occurrence a live Link already pays, changing nothing", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-09", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-09", row, "editor");
+			schedules.update("budget", weekly, {
+				nextDate: "2026-03-09",
+				expectedNextDate: "2026-03-02",
+			});
+
+			expect(() =>
+				schedules.postOccurrence("budget", weekly, "2026-03-09"),
+			).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message: "Scheduled occurrence is already linked to a transaction",
+				}),
+			);
+
+			expect(postedRows(weekly)).toEqual([]);
+			expect(
+				schedules.list("budget").find(({ id }) => id === weekly)?.nextDate,
+			).toBe("2026-03-09");
+			expect(
+				db
+					.select()
+					.from(schema.scheduledTransactionOccurrence)
+					.where(
+						eq(
+							schema.scheduledTransactionOccurrence.scheduledTransactionId,
+							weekly,
+						),
+					)
+					.all(),
+			).toMatchObject([
+				{
+					occurrenceDate: "2026-03-09",
+					status: "linked",
+					linkedTransactionId: row,
+				},
+			]);
+			expect(
+				month().occurrences.find(({ dueDate }) => dueDate === "2026-03-09"),
+			).toMatchObject({ resolution: { transactionId: row, via: "link" } });
+		});
+
+		it("skipping an occurrence a Payee row paid frees the row for the other open occurrence", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-09", amount: -299 });
+			const via = (dueDate: string) =>
+				month().occurrences.find(
+					(occurrence) => occurrence.dueDate === dueDate,
+				);
+			expect(via("2026-03-09")?.resolution).toMatchObject({
+				transactionId: row,
+				via: "payee",
+			});
+
+			schedules.skipOccurrence("budget", weekly, "2026-03-09");
+
+			expect(via("2026-03-09")).toMatchObject({
+				status: "skipped",
+				resolution: null,
+			});
+			expect(via("2026-03-02")?.resolution).toMatchObject({
+				transactionId: row,
+				via: "payee",
+			});
+			expect(via("2026-03-16")?.resolution).toBeNull();
+		});
+
+		it.each(["paused", "ended"] as const)(
+			"keeps a Skip visible when its schedule is %s, without the unrecorded occurrences",
+			(status) => {
+				const weekly = schedule({
+					frequency: "weekly",
+					nextDate: "2026-03-02",
+				});
+				schedules.skipOccurrence("budget", weekly, "2026-03-09");
+				schedules.update("budget", weekly, { status });
+
+				expect(
+					month().occurrences.map(({ dueDate, status: shown }) => [
+						dueDate,
+						shown,
+					]),
+				).toEqual([["2026-03-09", "skipped"]]);
+			},
+		);
+
+		it("lets a transaction held only by a stale Link be linked again", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const other = schedule({ nextDate: "2026-03-25" });
+			const row = ledgerRow({ date: "2026-03-22", amount: -299 });
+			schedules.linkOccurrence("budget", bill, "2026-04-03", row, "editor");
+			expect(
+				schedules
+					.linkCandidates("budget", other, "2026-03-25", "editor")
+					.map(({ transactionId }) => transactionId),
+			).toEqual([]);
+
+			schedules.update("budget", bill, {
+				nextDate: "2026-03-20",
+				expectedNextDate: "2026-03-03",
+			});
+			expect(
+				schedules
+					.linkCandidates("budget", other, "2026-03-25", "editor")
+					.map(({ transactionId }) => transactionId),
+			).toEqual([row]);
+			schedules.linkOccurrence("budget", other, "2026-03-25", row, "editor");
+
+			// Editing the cadence back revives no second claim on the row.
+			schedules.update("budget", bill, {
+				nextDate: "2026-03-03",
+				expectedNextDate: "2026-03-20",
+			});
+			expect(
+				month("2026-04").occurrences.find(
+					({ scheduleId }) => scheduleId === bill,
+				),
+			).toMatchObject({ dueDate: "2026-04-03", resolution: null });
+			expect(
+				month().occurrences.find(({ scheduleId }) => scheduleId === other),
+			).toMatchObject({ resolution: { transactionId: row, via: "link" } });
+		});
+
+		it("drops future Skips and Links that a cadence edit leaves off the schedule, freeing the linked row", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({
+				date: "2026-03-20",
+				amount: -299,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", bill, "2026-04-03", row, "editor");
+			schedules.skipOccurrence("budget", bill, "2026-05-03");
+
+			schedules.update("budget", bill, {
+				nextDate: "2026-03-20",
+				expectedNextDate: "2026-03-03",
+			});
+
+			expect(month("2026-04").occurrences).toMatchObject([
+				{ dueDate: "2026-04-20", status: "upcoming", resolution: null },
+			]);
+			expect(month("2026-05").occurrences).toMatchObject([
+				{ dueDate: "2026-05-20", status: "upcoming" },
+			]);
+			expect(month().occurrences).toMatchObject([
+				{
+					dueDate: "2026-03-20",
+					resolution: { transactionId: row, via: "payee" },
+				},
+			]);
+		});
+
+		it("offers same-Payee Link candidates nearest the due date first", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const other = schedule({ nextDate: "2026-03-25" });
+			const near = ledgerRow({ date: "2026-03-04", amount: -299 });
+			const before = ledgerRow({ date: "2026-02-20", amount: -500 });
+			const taken = ledgerRow({ date: "2026-03-03", amount: -299 });
+			schedules.linkOccurrence("budget", other, "2026-03-25", taken, "editor");
+			ledgerRow({ date: "2026-03-03", amount: -299, payeeId: "landlord" });
+			ledgerRow({ date: "2026-04-10", amount: -299 });
+
+			expect(
+				schedules
+					.linkCandidates("budget", bill, "2026-03-03", "editor")
+					.map(({ transactionId }) => transactionId),
+			).toEqual([near, before]);
+			expect(
+				schedules.linkCandidates("budget", bill, "2026-03-03", "editor")[0],
+			).toEqual({
+				transactionId: near,
+				accountId: "checking",
+				accountName: "Checking",
+				date: "2026-03-04",
+				amount: -299,
+				memo: null,
+				cleared: false,
+				reviewStatus: "reviewed",
+			});
+			expect(() =>
+				schedules.linkCandidates("other", bill, "2026-03-03", "editor"),
+			).toThrow("Schedule not found");
+		});
+	});
+
+	describe("undoing a Skip or Link", () => {
+		const LATER = new Date("2026-03-20T12:00:00Z");
+
+		function statuses(now = LATER) {
+			return month("2026-03", now).occurrences.map(
+				({ dueDate, status, override }) => [dueDate, status, override],
+			);
+		}
+
+		function nextDateOf(id: string) {
+			return schedules.list("budget").find((row) => row.id === id)?.nextDate;
+		}
+
+		it("Undo skip on a future occurrence restores its automatic status and keeps nextDate", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-23", "editor");
+			expect(statuses(NOW)).toContainEqual([
+				"2026-03-23",
+				"skipped",
+				"skipped",
+			]);
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-23",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+
+			expect(statuses(NOW)).toContainEqual(["2026-03-23", "upcoming", null]);
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+		});
+
+		it("Unlink frees the linked transaction to resolve an occurrence automatically again (#194 worked example)", () => {
+			const biweekly = schedule({
+				frequency: "biweekly",
+				nextDate: "2026-03-01",
+				amount: -4_000,
+			});
+			const row = ledgerRow({
+				date: "2026-03-08",
+				amount: -4_000,
+				cleared: true,
+			});
+			schedules.linkOccurrence("budget", biweekly, "2026-03-15", row, "editor");
+			expect(statuses()).toEqual([
+				["2026-03-01", "missed", null],
+				["2026-03-15", "paid_as_expected", "linked"],
+				["2026-03-29", "upcoming", null],
+			]);
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					biweekly,
+					"2026-03-15",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-01", completed: false });
+
+			expect(statuses()).toEqual([
+				["2026-03-01", "paid_as_expected", null],
+				["2026-03-15", "missed", null],
+				["2026-03-29", "upcoming", null],
+			]);
+			expect(nextDateOf(biweekly)).toBe("2026-03-01");
+		});
+
+		it("Unlink works on a Link whose transaction was deleted", () => {
+			const bill = schedule({ nextDate: "2026-03-03" });
+			const row = ledgerRow({ date: "2026-03-04", amount: -299 });
+			schedules.linkOccurrence("budget", bill, "2026-03-03", row, "editor");
+			new TransactionService(db).delete("budget", row);
+			expect(statuses(NOW)).toEqual([["2026-03-03", "missed", "linked"]]);
+
+			schedules.undoOccurrenceOverride("budget", bill, "2026-03-03", "editor");
+
+			expect(statuses(NOW)).toEqual([["2026-03-03", "missed", null]]);
+		});
+
+		it("undoing a Skip of the next occurrence moves nextDate back; posting it advances nextDate to where the Skip left it", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-09", "editor");
+			expect(
+				schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toEqual({ nextDate: "2026-03-16", completed: false });
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "missed", null]);
+
+			expect(
+				schedules.postOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toMatchObject({ nextDate: "2026-03-16", completed: false });
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-02",
+			]);
+		});
+
+		it("unlinking the occurrence before nextDate makes it the next occurrence again", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			const row = ledgerRow({ date: "2026-03-03", amount: -299 });
+			schedules.linkOccurrence("budget", weekly, "2026-03-02", row, "editor");
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-02", completed: false });
+			// It can be linked again.
+			expect(
+				schedules.linkOccurrence("budget", weekly, "2026-03-02", row, "editor"),
+			).toEqual({ nextDate: "2026-03-09", completed: false });
+		});
+
+		it("re-skipping an undone occurrence steps nextDate over a later occurrence already posted", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.postOccurrence("budget", weekly, "2026-03-09", "editor");
+			expect(nextDateOf(weekly)).toBe("2026-03-16");
+
+			schedules.undoOccurrenceOverride(
+				"budget",
+				weekly,
+				"2026-03-02",
+				"editor",
+			);
+			expect(nextDateOf(weekly)).toBe("2026-03-02");
+
+			expect(
+				schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor"),
+			).toEqual({ nextDate: "2026-03-16", completed: false });
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-09",
+			]);
+		});
+
+		it("auto-post catch-up after undoing a past Skip posts that occurrence once and nothing already recorded", () => {
+			const weekly = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				autoPost: true,
+			});
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.skipOccurrence("budget", weekly, "2026-03-16", "editor");
+			schedules.catchUp("budget", new Date("2026-03-10T12:00:00Z"));
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-09",
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-23");
+
+			schedules.undoOccurrenceOverride(
+				"budget",
+				weekly,
+				"2026-03-02",
+				"editor",
+			);
+			schedules.catchUp("budget", new Date("2026-03-20T12:00:00Z"));
+
+			expect(
+				postedRows(weekly)
+					.map(({ date, reviewStatus }) => [date, reviewStatus])
+					.sort(),
+			).toEqual([
+				["2026-03-02", "needs_review"],
+				["2026-03-09", "needs_review"],
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-23");
+		});
+
+		it("rejects undo with 409 when there is no Skip or Link, keeping a posted occurrence", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.postOccurrence("budget", weekly, "2026-03-02", "editor");
+			for (const date of ["2026-03-02", "2026-03-09", "2026-03-04"]) {
+				expect(() =>
+					schedules.undoOccurrenceOverride("budget", weekly, date, "editor"),
+				).toThrow(expect.objectContaining({ status: 409 }));
+			}
+			expect(postedRows(weekly).map(({ date }) => date)).toEqual([
+				"2026-03-02",
+			]);
+			expect(statuses(NOW)[0]).toEqual([
+				"2026-03-02",
+				"paid_as_expected",
+				null,
+			]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+
+		it("rejects undo with 409 on a schedule that isn't Active, keeping its Skip", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.update("budget", weekly, { status: "paused" });
+
+			expect(() =>
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			schedules.update("budget", weekly, { status: "active" });
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "skipped", "skipped"]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+
+		it("undoing a Skip from before a cadence edit keeps nextDate on the new cadence", () => {
+			// Mondays, then edited to Tuesdays after the 2nd was skipped.
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+			schedules.update("budget", weekly, {
+				nextDate: "2026-03-10",
+				expectedNextDate: "2026-03-09",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-10", completed: false });
+			expect(nextDateOf(weekly)).toBe("2026-03-10");
+			expect(statuses(NOW).map(([date]) => date)).toEqual([
+				"2026-03-10",
+				"2026-03-17",
+				"2026-03-24",
+				"2026-03-31",
+			]);
+		});
+
+		it("undoing a Skip from before a monthly anchor-day edit keeps nextDate on the new cadence", () => {
+			// The 5th, then edited to the 15th after the 5 Jan Skip and 5 Feb post.
+			const monthly = schedule({
+				frequency: "monthly",
+				nextDate: "2026-01-05",
+			});
+			schedules.skipOccurrence("budget", monthly, "2026-01-05", "editor");
+			schedules.postOccurrence("budget", monthly, "2026-02-05", "editor");
+			schedules.update("budget", monthly, {
+				nextDate: "2026-03-15",
+				expectedNextDate: "2026-03-05",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					monthly,
+					"2026-01-05",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-15", completed: false });
+			expect(nextDateOf(monthly)).toBe("2026-03-15");
+		});
+
+		it("undoing a Skip from before a twice-a-month anchor-day edit keeps nextDate on the new cadence", () => {
+			// The 1st and 15th, then edited to the 10th and 25th.
+			const twice = schedule({
+				frequency: "twice_a_month",
+				nextDate: "2026-02-01",
+			});
+			schedules.skipOccurrence("budget", twice, "2026-02-01", "editor");
+			schedules.update("budget", twice, {
+				nextDate: "2026-03-10",
+				expectedNextDate: "2026-02-15",
+			});
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					twice,
+					"2026-02-01",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-03-10", completed: false });
+			expect(nextDateOf(twice)).toBe("2026-03-10");
+		});
+
+		it("undoing a Skip on a month-based schedule moves nextDate back when the cadence is unchanged", () => {
+			const monthly = schedule({
+				frequency: "monthly",
+				nextDate: "2026-01-31",
+			});
+			schedules.skipOccurrence("budget", monthly, "2026-01-31", "editor");
+			schedules.skipOccurrence("budget", monthly, "2026-02-28", "editor");
+			expect(nextDateOf(monthly)).toBe("2026-03-31");
+
+			expect(
+				schedules.undoOccurrenceOverride(
+					"budget",
+					monthly,
+					"2026-01-31",
+					"editor",
+				),
+			).toEqual({ nextDate: "2026-01-31", completed: false });
+		});
+
+		it("rejects undo from a Viewer", () => {
+			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
+			schedules.skipOccurrence("budget", weekly, "2026-03-02", "editor");
+
+			expect(() =>
+				schedules.undoOccurrenceOverride(
+					"budget",
+					weekly,
+					"2026-03-02",
+					"viewer",
+				),
+			).toThrow(expect.objectContaining({ status: 403 }));
+			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "skipped", "skipped"]);
+			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+	});
+});
