@@ -7,6 +7,8 @@ import type {
 	NormalizedBudgetImport,
 	NormalizedCategory,
 	NormalizedCategoryGroup,
+	NormalizedFocusedView,
+	NormalizedImportMapping,
 	NormalizedPayee,
 	NormalizedPlannedEntry,
 	NormalizedRollover,
@@ -20,6 +22,7 @@ import type {
 	NormalizedTarget,
 	NormalizedTargetSnooze,
 	NormalizedTransaction,
+	NormalizedTransactionRule,
 } from "@/lib/migration/normalized-import";
 
 /**
@@ -315,6 +318,53 @@ export function makeTargetSnooze(
 	return {
 		categoryRef: "category-1",
 		month: "2025-01",
+		...overrides,
+	};
+}
+
+export function makeTransactionRule(
+	overrides: Partial<NormalizedTransactionRule> = {},
+): NormalizedTransactionRule {
+	return {
+		name: "Rent",
+		enabled: true,
+		stopProcessing: false,
+		conditions: [
+			{
+				field: "originalStatement",
+				enabled: true,
+				operator: "contains",
+				value: "RENT",
+			},
+		],
+		actions: {
+			classification: { type: "setCategory", categoryId: "category-1" },
+			addTagIds: [],
+			removeTagIds: [],
+		},
+		hasWarning: false,
+		warningMessage: null,
+		...overrides,
+	};
+}
+
+export function makeFocusedView(
+	overrides: Partial<NormalizedFocusedView> = {},
+): NormalizedFocusedView {
+	return {
+		name: "Bills only",
+		categoryRefs: ["category-1"],
+		...overrides,
+	};
+}
+
+export function makeImportMapping(
+	overrides: Partial<NormalizedImportMapping> = {},
+): NormalizedImportMapping {
+	return {
+		name: "Bank CSV",
+		fileType: "csv",
+		columnMap: { date: "Date", amount: "Amount" },
 		...overrides,
 	};
 }

@@ -1005,13 +1005,22 @@ describe("ExportService", () => {
 								operator: "contains",
 								value: "TAX",
 							},
+							{
+								field: "memberAttribution",
+								enabled: true,
+								operator: "is",
+								userIds: [reviewerId],
+							},
 						],
 						actions: {
 							classification: { type: "unchanged" },
 							addTagIds: [tagId],
 							removeTagIds: [],
 							setReviewStatus: { status: "needs_review", reviewerId },
+							setMemberAttribution: { userId: reviewerId },
 						},
+						hasWarning: true,
+						warningMessage: 'Member "Reviewer" was removed from this Budget.',
 					})
 					.run();
 				const focusedViewId = generateId();
@@ -1032,8 +1041,27 @@ describe("ExportService", () => {
 					.run();
 
 				const backup = service.exportBackup(budgetId, userId);
-				// A rule's Reviewer sits inside its JSON actions, not in a column.
-				expect(JSON.stringify(backup)).not.toContain(reviewerId);
+				// User references inside JSON rule columns and removed-member warnings
+				// naming source members are scrubbed on export.
+				const serialized = JSON.stringify(backup);
+				expect(serialized).not.toContain(reviewerId);
+				expect(serialized).not.toContain("Reviewer");
+				expect(backup.transactionRules[0]).toMatchObject({
+					conditions: [
+						{
+							field: "originalStatement",
+							enabled: true,
+							operator: "contains",
+							value: "TAX",
+						},
+					],
+					actions: {
+						setReviewStatus: { status: "needs_review", reviewerId: null },
+						setMemberAttribution: { userId: null },
+					},
+					hasWarning: false,
+					warningMessage: null,
+				});
 				const forbidden = new Set([
 					"createdBy",
 					"reviewerId",

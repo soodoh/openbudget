@@ -65,8 +65,8 @@ interface CategoryKindRule {
  * nothing would break a unique index, sections only the other Budget Mode uses
  * are empty, Budget settings the Budget Mode can't hold are unset, and
  * Assigned, Planned, Move/Reset Rollover, Target, Target Snooze, Scheduled
- * Transaction and Account Balance Snapshot rows pass the owning service's
- * rules.
+ * Transaction, Account Balance Snapshot, Transaction Rule, Focused View and
+ * import mapping rows pass the owning service's rules.
  * Returns the problems found (empty when the IR can be committed).
  * Source-independent: adapters only map fields. The README lists the checks.
  */

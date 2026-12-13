@@ -8,6 +8,7 @@ import { CategoryService } from "@/lib/services/category-service";
 import { ExportService } from "@/lib/services/export-service";
 import { FocusedViewService } from "@/lib/services/focused-view-service";
 import { ImportService } from "@/lib/services/import-service";
+import { MemberService } from "@/lib/services/member-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 import { backupAtVersion } from "./backup-format-contract";
@@ -518,6 +519,93 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		const backup = backupOf(budgetId);
 
 		expect(backup).not.toContain(ownerId);
+	});
+
+	it("strips removed-member warnings and clears Needs Attention unless other warnings remain", () => {
+		const { budgetId } = seedBudget();
+		const removedName = "Removed Partner";
+		const partnerId = insertUser(db, removedName);
+		const members = new MemberService(db);
+		const partnerMember = members.addByEmail(budgetId, {
+			email: `${partnerId}@example.com`,
+			role: "editor",
+		});
+
+		rules.create(
+			budgetId,
+			{
+				name: "Partner review only",
+				conditions: [{ field: "memo", operator: "contains", value: "GIFT" }],
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: partnerId },
+				},
+			},
+			"owner",
+		);
+		const mixedRule = rules.create(
+			budgetId,
+			{
+				name: "Fresh Start and partner review",
+				enabled: false,
+				conditions: [{ field: "memo", operator: "contains", value: "TRIP" }],
+				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: partnerId },
+				},
+			},
+			"owner",
+		);
+		db.update(schema.transactionRule)
+			.set({
+				hasWarning: true,
+				warningMessage: "Not carried over by Fresh Start.",
+			})
+			.where(eq(schema.transactionRule.id, mixedRule.id))
+			.run();
+
+		members.remove(budgetId, partnerMember.id);
+
+		const backup = backupOf(budgetId);
+		expect(backup).not.toContain(partnerId);
+		expect(backup).not.toContain(removedName);
+
+		const restored = restore(backup);
+		expect(
+			rules.list(restored.id).map((rule) => ({
+				name: rule.name,
+				reviewerId:
+					rule.actions.setReviewStatus?.status === "needs_review"
+						? rule.actions.setReviewStatus.reviewerId
+						: undefined,
+				hasWarning: rule.hasWarning,
+				warningMessage: rule.warningMessage,
+			})),
+		).toEqual([
+			{
+				name: "Partner review only",
+				reviewerId: null,
+				hasWarning: false,
+				warningMessage: null,
+			},
+			{
+				name: "Fresh Start and partner review",
+				reviewerId: null,
+				hasWarning: true,
+				warningMessage: "Not carried over by Fresh Start.",
+			},
+		]);
+
+		// Even if an older or un-scrubbed backup file still carries a
+		// removed-member warning, commit strips it when mapping Reviewer to Anyone.
+		const unscrubbed = JSON.parse(backup);
+		unscrubbed.transactionRules[0].hasWarning = true;
+		unscrubbed.transactionRules[0].warningMessage =
+			'Member "Legacy Member" was removed from this Budget.';
+		const restoredUnscrubbed = restore(JSON.stringify(unscrubbed));
+		expect(rules.list(restoredUnscrubbed.id)[0]).toMatchObject({
+			name: "Partner review only",
+			hasWarning: false,
+			warningMessage: null,
+		});
 	});
 
 	it("counts rules, Focused Views and import mappings in the preview", () => {

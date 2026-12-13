@@ -225,3 +225,31 @@ export function ruleReferenceIds(
 		),
 	];
 }
+
+/** The Needs Attention message placed on rules naming a member who left the Budget. */
+export function removedMemberRuleWarning(memberName: string): string {
+	return `Member "${memberName}" was removed from this Budget.`;
+}
+
+const REMOVED_MEMBER_WARNING_RE =
+	/(?:^|(?<=\s))Member "[\s\S]*?" was removed from this Budget\.\s*/g;
+
+/**
+ * Strips warnings placed by `flagRulesNamingRemovedMember`, clearing
+ * `hasWarning` when no other warning text remains. Used when user references
+ * are scrubbed to Anyone on export and restore so removed source member names
+ * and stale broken-reference flags don't carry over.
+ */
+export function withoutRemovedMemberWarnings(warning: {
+	hasWarning: boolean;
+	warningMessage: string | null;
+}): { hasWarning: boolean; warningMessage: string | null } {
+	const { hasWarning, warningMessage } = warning;
+	if (warningMessage === null) return { hasWarning, warningMessage };
+	const replaced = warningMessage.replace(REMOVED_MEMBER_WARNING_RE, "");
+	if (replaced === warningMessage) return { hasWarning, warningMessage };
+	const remaining = replaced.trim();
+	return remaining.length > 0
+		? { hasWarning, warningMessage: remaining }
+		: { hasWarning: false, warningMessage: null };
+}

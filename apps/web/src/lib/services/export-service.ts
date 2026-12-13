@@ -37,7 +37,11 @@ import {
 } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
-import { mapRuleReferences } from "@/lib/transaction-rule-references";
+import {
+	isRowReference,
+	mapRuleReferences,
+	withoutRemovedMemberWarnings,
+} from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
@@ -164,8 +168,9 @@ function scrubTransaction(
 }
 
 /**
- * A rule's Needs Review Reviewer is a user of the source instance, so it
- * becomes Anyone, as a transaction's `reviewerId` is dropped.
+ * A rule's user references (such as its Needs Review Reviewer) belong to the
+ * source instance, so they become Anyone, as a transaction's `reviewerId` is
+ * dropped, and any removed-member warning is stripped.
  */
 function scrubRule(
 	row: typeof transactionRule.$inferSelect,
@@ -173,8 +178,9 @@ function scrubRule(
 	return {
 		...row,
 		...mapRuleReferences(row, (reference) =>
-			reference.kind === "reviewer" ? null : reference.id,
+			isRowReference(reference) ? reference.id : null,
 		),
+		...withoutRemovedMemberWarnings(row),
 	};
 }
 

@@ -34,7 +34,10 @@ import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
-import { mapRuleReferences } from "@/lib/transaction-rule-references";
+import {
+	mapRuleReferences,
+	withoutRemovedMemberWarnings,
+} from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
@@ -456,8 +459,9 @@ export function commitNormalizedImport(
 			);
 
 			// A rule names its Payees, Categories, Tags and Accounts by id inside
-			// JSON, so each is mapped to the new row. A Reviewer is a user of the
-			// source, so it becomes Anyone.
+			// JSON, so each is mapped to the new row. User references (such as a
+			// Reviewer) belong to the source, so they become Anyone and any
+			// removed-member warning is stripped.
 			const restoredIdByKind = {
 				payee: payeeId,
 				category: categoryId,
@@ -479,8 +483,7 @@ export function commitNormalizedImport(
 					...mapRuleReferences(rule, ({ kind, id }) =>
 						restoredIdByKind[kind](id),
 					),
-					hasWarning: rule.hasWarning,
-					warningMessage: rule.warningMessage,
+					...withoutRemovedMemberWarnings(rule),
 				})),
 			);
 			const views = data.focusedViews.map((view, sortOrder) => ({

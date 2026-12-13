@@ -78,6 +78,14 @@ source.
   counts any other linked occurrence; they agree on app-made data because
   `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
+- Transaction Rules: the create schema (`createTransactionRuleInput`), no
+  unshipped feature (`unavailableRuleFeature`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every Payee,
+  Category, Tag and account ref (`listRuleReferences` / `isRowReference`).
+- Focused Views: the save schema (`saveFocusedViewInput`) and every Category
+  ref.
+- Import mappings: a name, a supported file type (`csv` or `ofx`), and a
+  `date` column for CSV mappings (`importMappingProblem`).
 
 ## Adding a source (YNAB, Monarch)
 
@@ -267,8 +275,10 @@ whose parent is missing blocks the import rather than being dropped.
 and Needs Attention flags. Their `conditions` and `actions` name Payees,
 Categories, Tags and Accounts by id inside JSON, so the commit maps each one
 through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
-restored row. A Needs Review Reviewer is a user of the source instance: the
-export writes it as Anyone, and the commit maps any that remain to Anyone.
+restored row. A user reference (such as a Needs Review Reviewer) belongs to
+the source instance: the export writes it as Anyone and strips any
+removed-member warning (clearing Needs Attention when no other warning text
+remains), and the commit does the same for any that remain.
 Validation applies the rules API's own checks (`createTransactionRuleInput`,
 `unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
 columns with the API's schemas, which the contract test freezes like the other
