@@ -49,7 +49,7 @@ export async function sweepAttachmentStorage(
 	const cutoff = now.getTime() - graceMs;
 
 	for (const { key, lastModified } of await storage.listKeys("")) {
-		if (alreadyFailed.has(key) || lastModified.getTime() > cutoff) continue;
+		if (alreadyFailed.has(key) || !(lastModified.getTime() < cutoff)) continue;
 		// Checked per key, right before the delete, so a row written since the
 		// listing still protects its file.
 		if (hasAttachmentRow(db, key)) continue;
@@ -68,10 +68,11 @@ export async function sweepAttachmentStorage(
 }
 
 /**
- * Sweeps at startup and then every `attachments.orphanSweepIntervalMs` until
- * the returned stop function runs; an interval of 0 never sweeps. A run that
- * throws is logged and retried on the next interval, and a run still going
- * when the next is due makes that one skip.
+ * Sweeps every `attachments.orphanSweepIntervalMs` (waiting one interval after
+ * startup before the first run) until the returned stop function runs; an
+ * interval of 0 never sweeps. A run that throws is logged and retried on the
+ * next interval, and a run still going when the next is due makes that one
+ * skip.
  */
 export function startAttachmentOrphanSweep(
 	db: LedgerDb,
@@ -102,7 +103,6 @@ export function startAttachmentOrphanSweep(
 			running = false;
 		}
 	};
-	void sweep();
 	const timer = setInterval(sweep, orphanSweepIntervalMs);
 	timer.unref();
 	return () => clearInterval(timer);

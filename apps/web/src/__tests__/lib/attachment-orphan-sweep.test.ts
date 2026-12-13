@@ -221,4 +221,26 @@ describe("sweepAttachmentStorage", () => {
 		expect(storage.keys()).toEqual([]);
 		expect(queued(db)).toEqual([]);
 	});
+
+	it("keeps an orphan whose age equals graceMs and deletes one older than graceMs", async () => {
+		const atBoundary = orphan("at-boundary", HOUR_MS);
+		const pastBoundary = orphan("past-boundary", HOUR_MS + 1);
+
+		const { deleted, failed } = await sweep();
+
+		expect(deleted).toEqual([pastBoundary]);
+		expect(failed).toEqual([]);
+		expect(storage.keys()).toEqual([atBoundary]);
+	});
+
+	it("keeps an orphan whose lastModified timestamp is an Invalid Date", async () => {
+		const invalidKey = `${budgetId}/invalid-timestamp`;
+		storage.objects.set(invalidKey, new Date(Number.NaN));
+
+		const { deleted, failed } = await sweep();
+
+		expect(deleted).toEqual([]);
+		expect(failed).toEqual([]);
+		expect(storage.keys()).toEqual([invalidKey]);
+	});
 });
