@@ -20,6 +20,7 @@ import {
 	type TransactionXRayInput,
 	transactionXRayInput,
 	type UpdateTransactionRuleInput,
+	unavailableRuleFeature,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
@@ -52,10 +53,12 @@ import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpar
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 import {
+	demotedMemberRuleWarning,
 	listRuleReferences,
 	mapRuleReferences,
 	type RuleReferenceKind,
 	type RuleReferenceSite,
+	removedMemberRuleWarning,
 } from "@/lib/transaction-rule-references";
 
 type RuleRow = typeof transactionRule.$inferSelect;
@@ -77,14 +80,8 @@ function toDto(row: RuleRow): TransactionRuleDto {
 	};
 }
 
-/**
- * Actions and criteria whose behavior has not shipped yet. Each later ticket
- * removes its entry when the engine learns to apply it.
- */
-function rejectUnavailable(actions: RuleActions) {
-	const unavailable = [actions.linkGoalId !== undefined && "Link to Goal"].find(
-		Boolean,
-	);
+function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
+	const unavailable = unavailableRuleFeature(conditions, actions);
 	if (unavailable) {
 		throw new ServiceError(
 			422,
@@ -169,8 +166,8 @@ export function fallBackRulesNamingMember(
 		change === "removed" ? ["reviewer", "memberAttribution"] : ["reviewer"];
 	const warning =
 		change === "removed"
-			? `Member "${member.name}" was removed from this Budget.`
-			: `Member "${member.name}" is now a Viewer and cannot be a Reviewer.`;
+			? removedMemberRuleWarning(member.name)
+			: demotedMemberRuleWarning(member.name);
 	for (const rule of db
 		.select()
 		.from(transactionRule)
@@ -499,7 +496,7 @@ export class TransactionRuleService {
 			createTransactionRuleInput,
 			draft,
 		);
-		rejectUnavailable(input.actions);
+		rejectUnavailable(input.conditions, input.actions);
 		requireValidAutoSplit(input.conditions, input.actions);
 		return this.db.transaction(
 			(tx) => {
@@ -567,7 +564,7 @@ export class TransactionRuleService {
 						`Fix and save this rule before turning it on. ${existing.warningMessage ?? ""}`.trim(),
 					);
 				}
-				rejectUnavailable(actions);
+				rejectUnavailable(conditions, actions);
 				requireValidAutoSplit(conditions, actions);
 				requireRuleReferences(tx, budgetId, conditions, actions);
 				const row = tx

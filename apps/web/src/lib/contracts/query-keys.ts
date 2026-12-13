@@ -61,6 +61,9 @@ export const queryKeys = {
 	recurring,
 	recurringMonth: (budgetId: string, month: Month) =>
 		[...recurring(budgetId), month] as const,
+	/** Nested under `recurring` so ledger and schedule edits refresh it. */
+	recurringDetected: (budgetId: string) =>
+		[...recurring(budgetId), "detected"] as const,
 	/** Nested under `recurring` so ledger edits refresh the Link picker too. */
 	recurringLinkCandidates: (
 		budgetId: string,
@@ -73,6 +76,9 @@ export const queryKeys = {
 			scheduleId,
 			occurrenceDate,
 		] as const,
+	/** Nested under `recurring` so schedule and ledger edits refresh it too. */
+	recurringScheduleHistory: (budgetId: string, scheduleId: string) =>
+		[...recurring(budgetId), "history", scheduleId] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
 	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>

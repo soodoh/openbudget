@@ -118,6 +118,9 @@ export function buildMigrationPreview({
 			targetSnoozes: data.targetSnoozes.length,
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
+			transactionRules: data.transactionRules.length,
+			focusedViews: data.focusedViews.length,
+			importMappings: data.importMappings.length,
 		},
 		accounts,
 	};

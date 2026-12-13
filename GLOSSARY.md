@@ -216,6 +216,10 @@ _Avoid_: Match, manual match, pairing
 An occurrence of a **Scheduled Transaction** the user chose not to pay: it never auto-posts, never counts as Missed, and stays visible as Skipped, even after its schedule is Paused or Ended. Posting it by hand replaces the Skip. The Recurring page's Undo skip action removes it, as Unlink removes an **Occurrence Link**; undoing either before the schedule's next date makes that occurrence the next one again, unless a cadence edit since has left it off the schedule.
 _Avoid_: Dismissed, cancelled occurrence
 
+**Detected Recurring**:
+A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket.
+_Avoid_: Suggestion, auto-detected bill, subscription
+
 ### Reporting & Overview
 
 **Cash Flow Report**:

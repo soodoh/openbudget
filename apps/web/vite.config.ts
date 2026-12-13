@@ -51,6 +51,7 @@ export default defineConfig(({ command, mode }) => {
 					"./src/server/scheduled-transaction-tick.ts",
 					"./src/server/bank-sync-scheduler.ts",
 					"./src/server/sync-tombstone-pruning.ts",
+					"./src/server/attachment-orphan-sweep.ts",
 				],
 				rolldownConfig: {
 					onwarn: suppressVendorUseClientWarning,

@@ -27,6 +27,9 @@ describe("/api/v1 OpenAPI document", () => {
 		expect(Object.keys(document.paths).sort()).toEqual([
 			"/budgets",
 			"/budgets/{budgetId}",
+			"/budgets/{budgetId}/accounts",
+			"/budgets/{budgetId}/accounts/{accountId}",
+			"/budgets/{budgetId}/accounts/{accountId}/balance-snapshots",
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
@@ -88,6 +91,16 @@ describe("/api/v1 OpenAPI document", () => {
 			maximum: 3,
 		});
 		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
+	});
+
+	it("states the 60-month limit on every report's end_month parameter", () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		for (const report of ["spending", "income-expense", "net-worth"]) {
+			const parameters = document.paths[`/budgets/{budgetId}/reports/${report}`]
+				.get.parameters as Json[];
+			const endMonth = parameters.find((p) => p.name === "end_month");
+			expect(endMonth?.schema.description, report).toMatch(/60 months/);
+		}
 	});
 
 	it("lists a newly registered endpoint with its request and response schemas", async () => {

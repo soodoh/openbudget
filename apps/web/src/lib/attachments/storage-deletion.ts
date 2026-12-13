@@ -30,9 +30,17 @@ export interface AttachmentDeletionDrain {
  */
 export const ATTACHMENT_DELETION_DRAIN_LIMIT = 25;
 
+export interface AttachmentDeletionDrainOptions {
+	/**
+	 * Most keys this drain deletes; `null` tries every queued key once, as the
+	 * orphan sweep does. Default `ATTACHMENT_DELETION_DRAIN_LIMIT`.
+	 */
+	readonly limit?: number | null;
+}
+
 /**
  * Deletes the files of the oldest queued Attachment storage keys, at most
- * `ATTACHMENT_DELETION_DRAIN_LIMIT` (ADR-0003). The `transaction_attachment`
+ * `limit` of them (ADR-0003). The `transaction_attachment`
  * delete trigger fills the queue, so run this after the deleting transaction
  * commits. A key leaves the queue only once its file is gone; a driver error
  * leaves it queued but moves it to the back, so keys that keep failing never
@@ -42,15 +50,18 @@ export const ATTACHMENT_DELETION_DRAIN_LIMIT = 25;
 export async function drainAttachmentDeletionQueue(
 	db: LedgerDb,
 	storage: AttachmentStorage,
+	{
+		limit = ATTACHMENT_DELETION_DRAIN_LIMIT,
+	}: AttachmentDeletionDrainOptions = {},
 ): Promise<AttachmentDeletionDrain> {
-	const keys = db
+	const oldestFirst = db
 		.select({ storageKey: attachmentStorageDeletion.storageKey })
 		.from(attachmentStorageDeletion)
 		.orderBy(
 			asc(attachmentStorageDeletion.queuedAt),
 			asc(attachmentStorageDeletion.storageKey),
-		)
-		.limit(ATTACHMENT_DELETION_DRAIN_LIMIT)
+		);
+	const keys = (limit === null ? oldestFirst : oldestFirst.limit(limit))
 		.all()
 		.map(({ storageKey }) => storageKey);
 	const deleted: string[] = [];
