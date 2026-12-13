@@ -1,31 +1,71 @@
 import type {
+	MigrationFlagTagMapping,
+	MigrationPreviewInput,
 	MigrationSourceId,
 	MigrationWarning,
 } from "@/lib/contracts/migration";
 import type { NormalizedBudgetImport } from "./normalized-import";
 
+export type MigrationImportErrorStatus =
+	| 400
+	| 401
+	| 403
+	| 404
+	| 422
+	| 429
+	| 502
+	| 504;
+
+export class MigrationImportError extends Error {
+	constructor(
+		message: string,
+		readonly status: MigrationImportErrorStatus,
+	) {
+		super(message);
+		this.name = "MigrationImportError";
+	}
+}
+
+export interface MigrationAccountPreviewMetadata {
+	sourceAccountType: string | null;
+	canOverrideAsCreditCard: boolean;
+}
+
+/** Preview-only metadata emitted by a source adapter without widening the commit IR. */
+export interface MigrationPreviewMetadata {
+	/** Keyed by `NormalizedAccount.ref`. */
+	accounts?: ReadonlyMap<string, MigrationAccountPreviewMetadata>;
+	flagTagMappings?: MigrationFlagTagMapping[];
+}
+
 /**
- * What an adapter returns: the IR plus warnings, or the reasons the file
- * can't be imported at all. Errors block the commit and show in the preview.
+ * What an adapter returns: the IR plus warnings (and optional preview metadata),
+ * or the reasons the source can't be imported at all. Errors block the commit
+ * and show in the preview.
  */
 export type MigrationParseResult =
 	| {
 			ok: true;
 			data: NormalizedBudgetImport;
 			warnings: MigrationWarning[];
-			/** How the file was read when it isn't in the source's current format, else null. */
+			/** How the source was read when it isn't in its current format, else null. */
 			sourceFormat: string | null;
+			previewMetadata?: MigrationPreviewMetadata;
 	  }
 	| { ok: false; errors: string[] };
 
 /**
- * The **Migration Import** source seam: turns one uploaded source file into
- * the normalized IR. An adapter is pure. It never reads or writes the
- * database, so the preview and the commit can both run it. Register it in
+ * The **Migration Import** source seam: turns one source payload (uploaded file
+ * or remote snapshot) into the normalized IR. An adapter never reads or writes
+ * the database, so the preview and the commit can both run it. Register it in
  * `sources/index.ts` and mark its card `available` in `MIGRATION_SOURCES`;
  * the preview, validation and commit then work for it unchanged.
  */
-export interface MigrationSourceAdapter {
-	id: MigrationSourceId;
-	parse(contents: string): MigrationParseResult;
+export interface MigrationSourceAdapter<
+	TSource extends MigrationSourceId = MigrationSourceId,
+> {
+	id: TSource;
+	load(
+		input: Extract<MigrationPreviewInput, { source: TSource }>,
+	): MigrationParseResult | Promise<MigrationParseResult>;
 }
