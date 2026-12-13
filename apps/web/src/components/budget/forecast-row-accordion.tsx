@@ -75,13 +75,22 @@ export function ForecastRowAccordion({
 	const targetKey = forecastPlanTargetKey(row.target);
 	const savedRollover = rolloverSettings[targetKey];
 	const isRolloverEnabled = savedRollover?.enabled ?? false;
+	const syncedStartMonth = savedRollover?.startMonth ?? month;
+	const syncedStartBalance = formatMinorForInput(
+		savedRollover?.startBalance ?? 0,
+		currency,
+	);
+	const rolloverSyncKey = `${targetKey}:${isRolloverEnabled}:${syncedStartMonth}:${syncedStartBalance}`;
 
-	const [startMonthDraft, setStartMonthDraft] = useState(
-		savedRollover?.startMonth ?? month,
-	);
-	const [startBalanceDraft, setStartBalanceDraft] = useState(
-		formatMinorForInput(savedRollover?.startBalance ?? 0, currency),
-	);
+	const [lastSyncKey, setLastSyncKey] = useState(rolloverSyncKey);
+	const [startMonthDraft, setStartMonthDraft] = useState(syncedStartMonth);
+	const [startBalanceDraft, setStartBalanceDraft] =
+		useState(syncedStartBalance);
+	if (lastSyncKey !== rolloverSyncKey) {
+		setLastSyncKey(rolloverSyncKey);
+		setStartMonthDraft(syncedStartMonth);
+		setStartBalanceDraft(syncedStartBalance);
+	}
 	const [resetBalanceDraft, setResetBalanceDraft] = useState("");
 	const [showTransactions, setShowTransactions] = useState(true);
 
@@ -422,7 +431,7 @@ export function ForecastRowAccordion({
 			{showTransactions && (
 				<div className="space-y-1.5">
 					<div className="text-[11px] font-semibold text-muted-foreground">
-						Recent Month Activity
+						Month Transactions
 					</div>
 					<ForecastTransactionDrilldown
 						budgetId={budgetId}

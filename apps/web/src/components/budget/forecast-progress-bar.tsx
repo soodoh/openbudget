@@ -119,7 +119,7 @@ export function ForecastRowFooterBar({
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
 
-	const availableEnvelope =
+	const plannedCapacity =
 		row.groupKind === "income"
 			? row.planned
 			: (row.rolloverActive ? row.rolloverCarry : 0) + row.planned;
@@ -132,12 +132,12 @@ export function ForecastRowFooterBar({
 			row.planned > 0
 				? Math.min(100, Math.max(0, (row.actual / row.planned) * 100))
 				: 0;
-	} else if (availableEnvelope <= 0) {
+	} else if (plannedCapacity <= 0) {
 		fillPercent = row.actual > 0 || isNegativeCarry ? 100 : 0;
 	} else {
 		fillPercent = Math.min(
 			100,
-			Math.max(0, (row.actual / availableEnvelope) * 100),
+			Math.max(0, (row.actual / plannedCapacity) * 100),
 		);
 	}
 
@@ -146,8 +146,8 @@ export function ForecastRowFooterBar({
 		row.groupKind === "expense" &&
 		row.rolloverActive &&
 		row.rolloverCarry > 0 &&
-		availableEnvelope > 0
-			? Math.min(100, (row.rolloverCarry / availableEnvelope) * 100)
+		plannedCapacity > 0
+			? Math.min(100, (row.rolloverCarry / plannedCapacity) * 100)
 			: 0;
 
 	const isFixed = row.flexBucket === "fixed";
@@ -156,8 +156,8 @@ export function ForecastRowFooterBar({
 		!isFixed &&
 		pacing.isCurrentMonth &&
 		!isOverspent &&
-		availableEnvelope > 0 &&
-		row.actual / availableEnvelope > pacing.ratio + 0.08;
+		plannedCapacity > 0 &&
+		row.actual / plannedCapacity > pacing.ratio + 0.08;
 
 	const barColor = hideAmounts
 		? "bg-muted-foreground/40"

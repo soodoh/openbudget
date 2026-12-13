@@ -490,7 +490,7 @@ export function ForecastTransactionDrilldown({
 	if (!uncategorizedOnly && categoryIds.length === 0) {
 		return (
 			<p className="text-xs text-muted-foreground">
-				No categories assigned to this row yet.
+				No categories in this row yet.
 			</p>
 		);
 	}
