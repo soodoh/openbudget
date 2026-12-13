@@ -2,6 +2,7 @@ import {
 	FastForward,
 	Link2,
 	type LucideIcon,
+	Play,
 	Undo2,
 	Unlink,
 } from "lucide-react";
@@ -39,6 +40,7 @@ export function formatDueDate(day: string, includeYear = false): string {
  */
 export interface OccurrenceActions {
 	pending: boolean;
+	onEnter: (() => void) | null;
 	onSkip: (() => void) | null;
 	onLink: (() => void) | null;
 	/** Undo skip or Unlink, by the occurrence's override. */
@@ -119,6 +121,18 @@ export function OccurrenceRow({
 							disabled={actions.pending}
 							onClick={actions.onUndo}
 						/>
+					)}
+					{actions.onEnter && (
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Enter Now ${name} on ${when}`}
+							disabled={actions.pending}
+							onClick={actions.onEnter}
+						>
+							<Play aria-hidden="true" />
+							Enter Now
+						</Button>
 					)}
 					{linkable && actions.onLink && (
 						<Button

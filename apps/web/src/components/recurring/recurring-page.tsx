@@ -41,6 +41,7 @@ import {
 	useUndoScheduledOccurrenceOverride,
 } from "@/lib/hooks/use-recurring";
 import {
+	usePostScheduledOccurrence,
 	useSkipScheduledOccurrence,
 	useUpdateScheduledTransaction,
 } from "@/lib/hooks/use-scheduled-transactions";
@@ -56,6 +57,19 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 		occurrence.scheduleStatus === "active" &&
 		occurrence.status !== "skipped" &&
 		occurrence.resolution?.via !== "schedule"
+	);
+}
+
+/**
+ * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
+ * future, that nothing yet resolves and that has no Skip or Link override.
+ */
+function canEnter(occurrence: RecurringOccurrenceDto): boolean {
+	return (
+		occurrence.scheduleStatus === "active" &&
+		occurrence.status !== "skipped" &&
+		occurrence.override === null &&
+		occurrence.resolution === null
 	);
 }
 
@@ -77,9 +91,9 @@ type RecurringTab = "schedule" | "all" | "detected";
  * The top-level Recurring page: the viewed month's Scheduled Transaction
  * occurrences (Calendar or List), the All Recurring manager that groups every
  * schedule as Active, Paused or Ended, and the Detected Recurring candidates
- * that local cadence detection finds in the ledger. Owners and Editors can Skip
- * or Link an occurrence and undo either, Pause, Resume or End its schedule, and
- * create or edit schedules; Viewers only read.
+ * that local cadence detection finds in the ledger. Owners and Editors can
+ * Enter Now, Skip or Link an occurrence and undo either override, Pause, Resume
+ * or End its schedule, and create or edit schedules; Viewers only read.
  */
 export function RecurringPage({
 	budgetId,
@@ -151,7 +165,7 @@ function RecurringSchedule({
 	budgetId: string;
 	currency: string;
 	timezone: string;
-	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
+	/** Viewer: hides Enter Now, Skip, Link, Undo skip and Unlink. */
 	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>
@@ -164,10 +178,12 @@ function RecurringSchedule({
 		? filterRecurringOccurrences(data.occurrences, filter)
 		: [];
 	const skip = useSkipScheduledOccurrence(budgetId);
+	const enter = usePostScheduledOccurrence(budgetId);
 	const undo = useUndoScheduledOccurrenceOverride(budgetId);
 	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
-	const actionError = skip.error ?? undo.error ?? updateSchedule.error;
+	const actionError =
+		enter.error ?? skip.error ?? undo.error ?? updateSchedule.error;
 	const actionsFor = (
 		occurrence: RecurringOccurrenceDto,
 	): OccurrenceActions | null => {
@@ -176,6 +192,7 @@ function RecurringSchedule({
 		const target = { scheduleId, occurrenceDate: occurrence.dueDate };
 		// Only one mutation's error shows at a time.
 		const resetErrors = () => {
+			enter.reset();
 			skip.reset();
 			undo.reset();
 			updateSchedule.reset();
@@ -183,7 +200,17 @@ function RecurringSchedule({
 		const overridable = canOverride(occurrence);
 		const undoable = canUndo(occurrence);
 		return {
-			pending: skip.isPending || undo.isPending || updateSchedule.isPending,
+			pending:
+				enter.isPending ||
+				skip.isPending ||
+				undo.isPending ||
+				updateSchedule.isPending,
+			onEnter: canEnter(occurrence)
+				? () => {
+						resetErrors();
+						enter.mutate(target);
+					}
+				: null,
 			onSkip: overridable
 				? () => {
 						resetErrors();
