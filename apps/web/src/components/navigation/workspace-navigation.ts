@@ -1,6 +1,7 @@
 import {
 	CalendarSync,
 	ChartNoAxesCombined,
+	ClipboardCheck,
 	LayoutDashboard,
 	Settings,
 	Wallet,
@@ -24,6 +25,12 @@ export const workspaceNavigation = [
 		to: "/budgets/$budgetId/reflect",
 		icon: ChartNoAxesCombined,
 		section: "reflect",
+	},
+	{
+		label: "Review",
+		to: "/budgets/$budgetId/review",
+		icon: ClipboardCheck,
+		section: "review",
 	},
 	{
 		label: "All Accounts",

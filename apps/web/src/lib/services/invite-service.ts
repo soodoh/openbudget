@@ -9,21 +9,13 @@ import {
 	INVITE_ROLES,
 	type InviteRole,
 } from "../contracts/common";
+import type { BudgetInviteDto } from "../contracts/planning";
 import { generateId } from "../id";
 import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-export interface BudgetInviteDto {
-	id: string;
-	budgetId: string;
-	role: InviteRole;
-	createdByUserId: string | null;
-	createdAt: Date;
-	expiresAt: Date;
-}
 
 /** The raw `token` is only ever returned here, by `create`. */
 export interface CreatedInvite {

@@ -3,25 +3,9 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import { financialAccount, transaction, transactionSplit } from "@/db/schema";
 
-type Db = BunSQLiteDatabase<typeof schema>;
+import type { ReviewQueueSummary } from "@/lib/contracts/budget";
 
-/** What the Review Queue header, tabs and navigation badge show. */
-export interface ReviewQueueSummary {
-	/** Every row that needs review. */
-	total: number;
-	/** Assigned to the asking member. */
-	assignedToMe: number;
-	/** Anyone: no Reviewer assigned. */
-	anyone: number;
-	/** Rows assigned to each other member, most first. */
-	byReviewer: { userId: string; count: number }[];
-	/** The YNAB-style batch groupings; a row can sit in more than one. */
-	groups: {
-		uncategorized: number;
-		matchedImports: number;
-		transfers: number;
-	};
-}
+type Db = BunSQLiteDatabase<typeof schema>;
 
 /**
  * The Review Queue is the Budget's `Needs Review` rows (ADR-0007). Opening and

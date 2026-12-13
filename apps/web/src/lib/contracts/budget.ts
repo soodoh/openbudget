@@ -1,4 +1,5 @@
 import type {
+	AvatarMode,
 	BudgetMode,
 	BudgetRole,
 	CategoryPlanStatus,
@@ -164,13 +165,24 @@ export interface MoveMoneyInput {
 
 export type BudgetTemplateId = "blank" | "standard";
 
-export interface BudgetSummary {
+/** What a Member Avatar needs to draw: no email, just the member's look. */
+export interface MemberAvatarDto {
+	userId: string;
+	name: string;
+	avatarMode: AvatarMode;
+	avatarEmoji: string | null;
+	hasAvatarImage: boolean;
+}
+
+export interface BudgetSummary extends Partial<BudgetCollaborationSettings> {
 	id: string;
 	name: string;
 	currency: string;
 	mode: BudgetMode;
 	timezone: string;
 	role: BudgetRole;
+	/** Every member, for the switcher's avatar stack (always sent by the list API). */
+	members?: MemberAvatarDto[];
 }
 
 /** Per-Budget Review Queue auto-flag preferences and attribution chrome. */
@@ -230,4 +242,22 @@ export interface FreshStartInput {
 	 * unlinked and the source Budget keeps syncing.
 	 */
 	moveBankConnections?: boolean;
+}
+
+/** What the Review Queue header, tabs and navigation badge show. */
+export interface ReviewQueueSummary {
+	/** Every row that needs review. */
+	total: number;
+	/** Assigned to the asking member. */
+	assignedToMe: number;
+	/** Anyone: no Reviewer assigned. */
+	anyone: number;
+	/** Rows assigned to each other member, most first. */
+	byReviewer: { userId: string; count: number }[];
+	/** The YNAB-style batch groupings; a row can sit in more than one. */
+	groups: {
+		uncategorized: number;
+		matchedImports: number;
+		transfers: number;
+	};
 }

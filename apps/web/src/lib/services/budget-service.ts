@@ -16,6 +16,7 @@ import {
 	tag,
 	target,
 	transaction,
+	user,
 } from "../../db/schema";
 import {
 	isBankSyncRunning,
@@ -30,6 +31,7 @@ import type {
 	BudgetCollaborationSettings,
 	BudgetTemplateId,
 	FreshStartInput,
+	MemberAvatarDto,
 	UpdateBudgetInput,
 } from "../contracts/budget";
 import { referenceMonthlyIncomeModeRefusal } from "../contracts/budget";
@@ -238,11 +240,13 @@ export class BudgetService {
 			| "createdBy"
 			| "createdAt"
 			| "updatedAt"
+			| (typeof COLLABORATION_SETTING_KEYS)[number]
 		> & {
 			role: string;
+			members: MemberAvatarDto[];
 		}
 	> {
-		return this.db
+		const rows = this.db
 			.select({
 				id: budget.id,
 				name: budget.name,
@@ -252,6 +256,12 @@ export class BudgetService {
 				createdBy: budget.createdBy,
 				createdAt: budget.createdAt,
 				updatedAt: budget.updatedAt,
+				showAttributionOnSolo: budget.showAttributionOnSolo,
+				autoFlagImported: budget.autoFlagImported,
+				autoFlagScheduled: budget.autoFlagScheduled,
+				autoFlagUncategorized: budget.autoFlagUncategorized,
+				autoAssignReviewerFromAttribution:
+					budget.autoAssignReviewerFromAttribution,
 				role: budgetMember.role,
 			})
 			.from(budget)
@@ -263,6 +273,37 @@ export class BudgetService {
 				),
 			)
 			.all();
+		if (rows.length === 0) return [];
+		// Every member of each Budget, for the switcher's avatar stack.
+		const membersByBudget = new Map<string, MemberAvatarDto[]>();
+		for (const row of this.db
+			.select({
+				budgetId: budgetMember.budgetId,
+				userId: user.id,
+				name: user.name,
+				avatarMode: user.avatarMode,
+				avatarEmoji: user.avatarEmoji,
+				hasAvatarImage: sql<boolean>`${user.avatarImageKey} is not null`,
+			})
+			.from(budgetMember)
+			.innerJoin(user, eq(user.id, budgetMember.userId))
+			.where(
+				inArray(
+					budgetMember.budgetId,
+					rows.map((row) => row.id),
+				),
+			)
+			.orderBy(asc(budgetMember.createdAt), asc(budgetMember.id))
+			.all()) {
+			const { budgetId, ...member } = row;
+			const list = membersByBudget.get(budgetId) ?? [];
+			list.push({ ...member, hasAvatarImage: Boolean(member.hasAvatarImage) });
+			membersByBudget.set(budgetId, list);
+		}
+		return rows.map((row) => ({
+			...row,
+			members: membersByBudget.get(row.id) ?? [],
+		}));
 	}
 
 	getById(budgetId: string): typeof budget.$inferSelect | undefined {

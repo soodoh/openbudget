@@ -1,0 +1,403 @@
+import { Check, Layers, Smartphone } from "lucide-react";
+import { useState } from "react";
+import { QuickReview } from "@/components/review/quick-review";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { TransactionDto } from "@/lib/contracts/ledger";
+import type { BudgetMemberDto } from "@/lib/contracts/planning";
+import { useFormatAmount } from "@/lib/hide-amounts";
+import { useMembers } from "@/lib/hooks/use-members";
+import {
+	useReviewQueueRows,
+	useReviewQueueSummary,
+} from "@/lib/hooks/use-review-queue";
+import {
+	useBulkTransactionAction,
+	useUpdateTransaction,
+} from "@/lib/hooks/use-transactions";
+import {
+	groupReviewRows,
+	REVIEW_GROUPING_LABELS,
+	REVIEW_GROUPINGS,
+	type ReviewGrouping,
+	reviewQueueFilter,
+	tabToAssignee,
+} from "@/lib/review-queue";
+
+const ANYONE = "";
+
+/** Who can review: Owner and Editor members. */
+function reviewers(members: readonly BudgetMemberDto[]) {
+	return members.filter((member) => member.role !== "viewer");
+}
+
+/**
+ * The Review Queue: every `Needs Review` transaction in one inbox, filtered by
+ * assignee, grouped YNAB-style, with one-click and bulk Mark Reviewed and
+ * Reassign. Viewers read it but cannot change anything.
+ */
+export function ReviewQueuePage({
+	budgetId,
+	currency,
+	currentUserId,
+	readOnly,
+}: {
+	budgetId: string;
+	currency: string;
+	currentUserId: string;
+	readOnly: boolean;
+}) {
+	const members = useMembers(budgetId).data ?? [];
+	const summary = useReviewQueueSummary(budgetId).data;
+	const [tab, setTab] = useState("me");
+	const [grouping, setGrouping] = useState<ReviewGrouping>("none");
+	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+	const [quick, setQuick] = useState(false);
+	const assignee = tabToAssignee(tab);
+	const rows = useReviewQueueRows(
+		budgetId,
+		reviewQueueFilter(assignee, currentUserId),
+	);
+	const bulk = useBulkTransactionAction(budgetId);
+	const [reassignTo, setReassignTo] = useState(ANYONE);
+	const transactions = rows.data?.transactions ?? [];
+	const groups = groupReviewRows(transactions, grouping);
+	const nameOf = (userId: string) =>
+		members.find((member) => member.userId === userId)?.name ?? "Member";
+
+	function toggle(id: string) {
+		setSelected((current) => {
+			const next = new Set(current);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	}
+
+	function markReviewed(ids: string[]) {
+		bulk.mutate(
+			{
+				transactionIds: ids,
+				action: "set_review_status",
+				reviewStatus: "reviewed",
+			},
+			{ onSuccess: () => setSelected(new Set()) },
+		);
+	}
+
+	function reassign(ids: string[], reviewerId: string | null) {
+		bulk.mutate(
+			{ transactionIds: ids, action: "set_reviewer", reviewerId },
+			{ onSuccess: () => setSelected(new Set()) },
+		);
+	}
+
+	const count = (value: number | undefined) =>
+		value === undefined ? "" : ` (${value})`;
+
+	return (
+		<div className="mx-auto max-w-5xl space-y-4">
+			<div className="flex flex-wrap items-start justify-between gap-3">
+				<div>
+					<h1 className="text-2xl font-semibold">Review Queue</h1>
+					<p className="text-sm text-muted-foreground">
+						Transactions that need a second look. Marking one reviewed clears it
+						from the queue.
+					</p>
+				</div>
+				<Button
+					type="button"
+					variant="outline"
+					onClick={() => setQuick((current) => !current)}
+				>
+					<Smartphone /> {quick ? "List view" : "Quick review"}
+				</Button>
+			</div>
+			<Tabs
+				value={tab}
+				onValueChange={(value) => {
+					setTab(String(value));
+					setSelected(new Set());
+				}}
+			>
+				<TabsList className="h-auto flex-wrap">
+					<TabsTrigger value="me">
+						Assigned to Me{count(summary?.assignedToMe)}
+					</TabsTrigger>
+					<TabsTrigger value="anyone">
+						Anyone / Unassigned{count(summary?.anyone)}
+					</TabsTrigger>
+					{summary?.byReviewer.map(({ userId, count: n }) => (
+						<TabsTrigger key={userId} value={`member:${userId}`}>
+							Assigned to {nameOf(userId)} ({n})
+						</TabsTrigger>
+					))}
+					<TabsTrigger value="all">
+						All Needs Review{count(summary?.total)}
+					</TabsTrigger>
+				</TabsList>
+			</Tabs>
+			{quick ? (
+				<QuickReview
+					key={tab}
+					budgetId={budgetId}
+					currency={currency}
+					cards={transactions}
+					reviewers={reviewers(members)}
+					readOnly={readOnly}
+					loading={rows.isPending}
+				/>
+			) : (
+				<>
+					<div className="flex flex-wrap items-center gap-2">
+						<Layers className="size-4 text-muted-foreground" aria-hidden />
+						{REVIEW_GROUPINGS.map((option) => (
+							<Button
+								key={option}
+								type="button"
+								size="sm"
+								variant={grouping === option ? "default" : "outline"}
+								aria-pressed={grouping === option}
+								onClick={() => setGrouping(option)}
+							>
+								{REVIEW_GROUPING_LABELS[option]}
+							</Button>
+						))}
+					</div>
+					{!readOnly && selected.size > 0 && (
+						<div
+							role="toolbar"
+							aria-label="Bulk actions"
+							className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-2"
+						>
+							<span className="text-sm">{selected.size} selected</span>
+							<Button
+								type="button"
+								size="sm"
+								disabled={bulk.isPending}
+								onClick={() => markReviewed([...selected])}
+							>
+								<Check /> Mark Reviewed
+							</Button>
+							<ReviewerSelect
+								label="Reassign selected to"
+								members={reviewers(members)}
+								value={reassignTo}
+								onChange={setReassignTo}
+							/>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								disabled={bulk.isPending}
+								onClick={() => reassign([...selected], reassignTo || null)}
+							>
+								Reassign
+							</Button>
+						</div>
+					)}
+					{bulk.error && (
+						<p role="alert" className="text-destructive">
+							{bulk.error.message}
+						</p>
+					)}
+					{rows.isPending ? (
+						<p role="status">Loading review queue…</p>
+					) : rows.isError ? (
+						<p role="alert" className="text-destructive">
+							Unable to load the review queue.
+						</p>
+					) : groups.length === 0 ? (
+						<Card>
+							<CardHeader className="py-6 text-center">
+								<CardTitle>Nothing to review</CardTitle>
+								<CardDescription>
+									Everything here has been reviewed.
+								</CardDescription>
+							</CardHeader>
+						</Card>
+					) : (
+						groups.map((group) => (
+							<Card key={group.key}>
+								<CardHeader>
+									<CardTitle className="flex items-center gap-2">
+										<h2 className="text-base">{group.label}</h2>
+										<Badge variant="secondary">{group.rows.length}</Badge>
+										{!readOnly && (
+											<Button
+												type="button"
+												size="sm"
+												variant="ghost"
+												aria-label={`Mark all ${group.label} reviewed`}
+												disabled={bulk.isPending}
+												onClick={() =>
+													markReviewed(group.rows.map((r) => r.id))
+												}
+											>
+												<Check /> Mark all reviewed
+											</Button>
+										)}
+									</CardTitle>
+								</CardHeader>
+								<CardContent className="p-0">
+									<ul
+										aria-label={`${group.label} transactions`}
+										className="divide-y"
+									>
+										{group.rows.map((row) => (
+											<QueueRow
+												key={row.id}
+												row={row}
+												budgetId={budgetId}
+												currency={currency}
+												reviewers={reviewers(members)}
+												readOnly={readOnly}
+												selected={selected.has(row.id)}
+												onToggle={() => toggle(row.id)}
+												onMarkReviewed={() => markReviewed([row.id])}
+												onReassign={(reviewerId) =>
+													reassign([row.id], reviewerId)
+												}
+											/>
+										))}
+									</ul>
+								</CardContent>
+							</Card>
+						))
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
+function ReviewerSelect({
+	label,
+	members,
+	value,
+	onChange,
+	disabled,
+}: {
+	label: string;
+	members: readonly BudgetMemberDto[];
+	value: string;
+	onChange: (value: string) => void;
+	disabled?: boolean;
+}) {
+	return (
+		<select
+			aria-label={label}
+			className="h-8 rounded-lg border bg-background px-2 text-sm"
+			value={value}
+			disabled={disabled}
+			onChange={(event) => onChange(event.target.value)}
+		>
+			<option value={ANYONE}>Anyone</option>
+			{members.map((member) => (
+				<option key={member.userId} value={member.userId}>
+					{member.name}
+				</option>
+			))}
+		</select>
+	);
+}
+
+function QueueRow({
+	row,
+	budgetId,
+	currency,
+	reviewers: members,
+	readOnly,
+	selected,
+	onToggle,
+	onMarkReviewed,
+	onReassign,
+}: {
+	row: TransactionDto;
+	budgetId: string;
+	currency: string;
+	reviewers: readonly BudgetMemberDto[];
+	readOnly: boolean;
+	selected: boolean;
+	onToggle: () => void;
+	onMarkReviewed: () => void;
+	onReassign: (reviewerId: string | null) => void;
+}) {
+	const formatAmount = useFormatAmount();
+	const update = useUpdateTransaction(budgetId);
+	const [note, setNote] = useState(row.reviewNote ?? "");
+	const payee = row.payeeName ?? row.originalStatement ?? "No payee";
+
+	function saveNote() {
+		const next = note.trim();
+		if (next === (row.reviewNote ?? "")) return;
+		update.mutate({
+			transactionId: row.id,
+			reviewNote: next === "" ? null : next,
+		});
+	}
+
+	return (
+		<li className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+			{!readOnly && (
+				<input
+					type="checkbox"
+					className="size-4 accent-primary"
+					aria-label={`Select ${payee}`}
+					checked={selected}
+					onChange={onToggle}
+				/>
+			)}
+			<div className="min-w-0 flex-1 basis-48">
+				<p className="break-words font-medium">{payee}</p>
+				<p className="text-xs text-muted-foreground">
+					{row.date} · {row.accountName} ·{" "}
+					{row.categoryName ??
+						(row.transferTransactionId ? "Transfer" : "Uncategorized")}
+				</p>
+			</div>
+			<span className="tabular-nums">{formatAmount(row.amount, currency)}</span>
+			<Input
+				aria-label={`Review note for ${payee}`}
+				className="w-48"
+				placeholder="Review note"
+				value={note}
+				readOnly={readOnly}
+				onChange={(event) => setNote(event.target.value)}
+				onBlur={saveNote}
+			/>
+			{readOnly ? (
+				<span className="text-sm text-muted-foreground">
+					{members.find((m) => m.userId === row.reviewerId)?.name ?? "Anyone"}
+				</span>
+			) : (
+				<>
+					<ReviewerSelect
+						label={`Reviewer for ${payee}`}
+						members={members}
+						value={row.reviewerId ?? ANYONE}
+						onChange={(value) => onReassign(value || null)}
+					/>
+					<Button
+						type="button"
+						size="icon"
+						variant="outline"
+						aria-label={`Mark ${payee} reviewed`}
+						onClick={onMarkReviewed}
+					>
+						<Check />
+					</Button>
+				</>
+			)}
+		</li>
+	);
+}

@@ -26,15 +26,16 @@ import {
 	SidebarGroupLabel,
 	SidebarHeader,
 	SidebarMenu,
+	SidebarMenuBadge,
 	SidebarMenuButton,
 	SidebarMenuItem,
 	SidebarRail,
 	useSidebar,
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
-
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import { useReviewQueueSummary } from "@/lib/hooks/use-review-queue";
 
 function getInitials(name: string): string {
 	return name
@@ -44,6 +45,17 @@ function getInitials(name: string): string {
 		.slice(0, 2)
 		.join("")
 		.toUpperCase();
+}
+
+/** The live count of transactions that need review, hidden when there are none. */
+function ReviewNavBadge({ budgetId }: { budgetId: string }) {
+	const total = useReviewQueueSummary(budgetId).data?.total ?? 0;
+	if (total === 0) return null;
+	return (
+		<SidebarMenuBadge aria-label={`${total} need review`}>
+			{total > 99 ? "99+" : total}
+		</SidebarMenuBadge>
+	);
 }
 
 type AppSidebarProps = {
@@ -135,6 +147,9 @@ export function AppSidebar({
 											<item.icon />
 											<span>{item.label}</span>
 										</SidebarMenuButton>
+										{item.section === "review" && (
+											<ReviewNavBadge budgetId={budgetId} />
+										)}
 									</SidebarMenuItem>
 								))
 							) : (

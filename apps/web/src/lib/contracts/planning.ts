@@ -8,6 +8,7 @@ import {
 	type BudgetRole,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
+	type InviteRole,
 	isValidDay,
 	isValidDayOfMonth,
 	isValidDayOfWeek,
@@ -414,6 +415,22 @@ export interface AddMemberInput {
 	email: string;
 	role: BudgetRole;
 }
+
+/** A pending Shareable Invite Link, as the server holds it. */
+export interface BudgetInviteDto {
+	id: string;
+	budgetId: string;
+	role: InviteRole;
+	createdByUserId: string | null;
+	createdAt: Date;
+	expiresAt: Date;
+}
+
+/** A pending Shareable Invite Link as it arrives over JSON. */
+export type BudgetInviteSummary = Omit<
+	BudgetInviteDto,
+	"createdAt" | "expiresAt"
+> & { createdAt: string; expiresAt: string };
 
 export interface TransferOwnershipInput {
 	targetUserId: string;

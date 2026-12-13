@@ -119,9 +119,6 @@ export function groupReviewRows(
 	}
 }
 
-/** What Hide Amounts shows in place of a money value in the queue. */
-export const HIDDEN_AMOUNT = "••••";
-
 // --- Mobile quick review -----------------------------------------------
 
 export type QuickReviewAction = "approve" | "skip" | "reassign";
@@ -235,4 +232,18 @@ export function undoQuickReview(state: QuickReviewState): {
 		};
 	}
 	return { state: next, revert: null };
+}
+
+/** Tab values: `me`, `anyone`, `all`, or `member:<userId>`. */
+export function assigneeToTab(assignee: ReviewAssignee): string {
+	return assignee.kind === "member"
+		? `member:${assignee.userId}`
+		: assignee.kind;
+}
+
+export function tabToAssignee(tab: string): ReviewAssignee {
+	if (tab.startsWith("member:")) {
+		return { kind: "member", userId: tab.slice("member:".length) };
+	}
+	return tab === "anyone" || tab === "all" ? { kind: tab } : { kind: "me" };
 }
