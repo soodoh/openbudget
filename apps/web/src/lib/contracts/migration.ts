@@ -92,6 +92,9 @@ export interface MigrationPreviewCounts {
 	targetSnoozes: number;
 	scheduledTransactions: number;
 	balanceSnapshots: number;
+	transactionRules: number;
+	focusedViews: number;
+	importMappings: number;
 }
 
 /**

@@ -78,6 +78,14 @@ source.
   counts any other linked occurrence; they agree on app-made data because
   `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
+- Transaction Rules: the create schema (`createTransactionRuleInput`), no
+  unshipped feature (`unavailableRuleFeature`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every Payee,
+  Category, Tag and account ref (`listRuleReferences` / `isRowReference`).
+- Focused Views: the save schema (`saveFocusedViewInput`) and every Category
+  ref.
+- Import mappings: a name, a supported file type (`csv` or `ofx`), and a
+  `date` column for CSV mappings (`importMappingProblem`).
 
 ## Adding a source (YNAB, Monarch)
 
@@ -130,7 +138,7 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -168,12 +176,13 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by           | Adds                                                                                                        |
-| --------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13  | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16 | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+     | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| `formatVersion` | Written by                                  | Adds                                                                                                        |
+| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -197,6 +206,10 @@ already has either section is reported as damaged. Its schedules still restore,
 but without a record of which occurrences already posted, so the preview warns
 (`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
 not on which sections the file has.
+
+`upgradeFromVersion5` then reads a version 5 file as version 6 with no
+Transaction Rules, Focused Views or import mappings. A file older than version
+6 that already has one of those sections is reported as damaged.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -257,6 +270,36 @@ empty one and the preview warns that nothing is recorded as posted. **Account
 Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
 with their `createdAt`. A schedule section row
 whose parent is missing blocks the import rather than being dropped.
+
+**Transaction Rules** come back in cascade order, with their enabled, stop
+and Needs Attention flags. Their `conditions` and `actions` name Payees,
+Categories, Tags and Accounts by id inside JSON, so the commit maps each one
+through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
+restored row. A user reference (such as a Needs Review Reviewer) belongs to
+the source instance: the export writes it as Anyone and strips any
+removed-member warning (clearing Needs Attention when no other warning text
+remains), and the commit does the same for any that remain.
+Validation applies the rules API's own checks (`createTransactionRuleInput`,
+`unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
+columns with the API's schemas, which the contract test freezes like the other
+JSON columns. A transfer rule whose target account has since closed still
+restores: the API checks the account is open only when the rule is saved.
+Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
+Fresh Start that couldn't carry one over, and the backup has no row to map
+that id to. Before validation, restore first safe-prunes semantically lossless
+dead references so the rule keeps working with no source id surviving: dead ids
+in `is` / `has_any` criteria when at least one known id remains, dead Tag ids
+in `addTagIds`, `removeTagIds` and Auto-Split line `tagIds`, and a dead
+optional `payeeId` on an Auto-Split line (`null`). It then drops any rule that
+still has an unresolvable row reference—widening criteria (`is_not`,
+`has_none`, `has_all`), emptied `is` / `has_any` criteria, or primary THEN
+actions (`setPayeeId`, `setCategory`, `convertToTransfer`, Auto-Split line
+`categoryId`)—and the preview warns (`transaction_rules_dropped`).
+
+Saved **Focused Views** come back in their order, with their Categories
+mapped to the restored ones. Import mappings name columns in the user's file,
+not rows, so they come back as they are; restore checks them with
+`importMappingProblem` (`lib/contracts/planning.ts`), as `ImportService` does.
 
 ### Legacy unversioned exports
 

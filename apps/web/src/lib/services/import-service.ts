@@ -9,15 +9,18 @@ import {
 	transaction,
 } from "@/db/schema";
 import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
-import type {
-	ImportColumnMap,
-	ImportCommitInput,
-	ImportCommitResponse,
-	ImportFileType,
-	ImportMappingDto,
-	ImportPreviewResponse,
-	ImportRowPreview,
+import {
+	type ImportColumnMap,
+	type ImportCommitInput,
+	type ImportCommitResponse,
+	type ImportFileType,
+	type ImportMappingDto,
+	type ImportPreviewResponse,
+	type ImportRowPreview,
+	importMappingProblem,
+	isImportFileType,
 } from "@/lib/contracts/planning";
+import { guessCsvColumnMap } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
@@ -129,18 +132,6 @@ interface ParsedCandidateRow {
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
-}
-
-function isValidFileType(value: unknown): value is ImportFileType {
-	return value === "csv" || value === "ofx";
-}
-
-function normalizeHeader(header: string): string {
-	return header
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
 }
 
 function normalizeTextForHash(value: string | null): string {
@@ -296,108 +287,6 @@ export function parseCsv(
 	}
 
 	return rows;
-}
-
-export function guessCsvColumnMap(columns: string[]): ImportColumnMap {
-	const normalized = columns.map((col) => ({
-		original: col,
-		norm: normalizeHeader(col),
-	}));
-
-	const findExact = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm === candidate);
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const findContains = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm.includes(candidate));
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const date =
-		findExact([
-			"date",
-			"transaction date",
-			"trans date",
-			"posting date",
-			"post date",
-			"posted date",
-			"txn date",
-		]) ??
-		findContains(["date"]) ??
-		"";
-
-	const payee =
-		findExact([
-			"payee",
-			"description",
-			"merchant",
-			"name",
-			"vendor",
-			"payee name",
-			"counterparty",
-		]) ?? findContains(["payee", "description", "merchant"]);
-
-	const memo =
-		findExact(["memo", "note", "notes", "reference", "details", "comment"]) ??
-		findContains(["memo", "note"]);
-
-	const inflow =
-		findExact([
-			"inflow",
-			"credit",
-			"deposit",
-			"deposits",
-			"credit amount",
-			"money in",
-		]) ?? findContains(["inflow", "credit", "deposit"]);
-
-	const outflow =
-		findExact([
-			"outflow",
-			"debit",
-			"withdrawal",
-			"withdrawals",
-			"debit amount",
-			"money out",
-		]) ?? findContains(["outflow", "debit", "withdrawal"]);
-
-	const amount =
-		findExact([
-			"amount",
-			"value",
-			"total",
-			"net amount",
-			"transaction amount",
-		]) ?? (!inflow && !outflow ? findContains(["amount"]) : undefined);
-
-	const importId = findExact([
-		"import id",
-		"importid",
-		"fitid",
-		"transaction id",
-		"txn id",
-		"reference id",
-	]);
-
-	const map: ImportColumnMap = { date };
-	if (amount) {
-		map.amount = amount;
-	} else {
-		if (inflow) map.inflow = inflow;
-		if (outflow) map.outflow = outflow;
-	}
-	if (payee) map.payee = payee;
-	if (memo) map.memo = memo;
-	if (importId) map.importId = importId;
-
-	return map;
 }
 
 export function parseImportDate(raw: string): Day | null {
@@ -619,30 +508,9 @@ export class ImportService {
 			throw new ImportServiceError(404, "Budget not found");
 		}
 
-		const name = typeof input.name === "string" ? input.name.trim() : "";
-		if (!name) {
-			throw new ImportServiceError(400, "Mapping name is required");
-		}
-		if (!isValidFileType(input.fileType)) {
-			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
-		}
-		if (
-			!input.columnMap ||
-			typeof input.columnMap !== "object" ||
-			Array.isArray(input.columnMap)
-		) {
-			throw new ImportServiceError(400, "columnMap must be an object");
-		}
-		if (
-			input.fileType === "csv" &&
-			(typeof input.columnMap.date !== "string" ||
-				input.columnMap.date.trim().length === 0)
-		) {
-			throw new ImportServiceError(
-				400,
-				"columnMap.date is required for CSV mappings",
-			);
-		}
+		const problem = importMappingProblem(input);
+		if (problem) throw new ImportServiceError(400, problem);
+		const name = input.name.trim();
 
 		const id = generateId();
 		const now = new Date();
@@ -708,7 +576,7 @@ export class ImportService {
 		currencyCode: string,
 		columnMap?: ImportColumnMap,
 	): { columns: string[]; candidates: ParsedCandidateRow[] } {
-		if (!isValidFileType(fileType)) {
+		if (!isImportFileType(fileType)) {
 			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
 		}
 		if (typeof contents !== "string") {
@@ -793,7 +661,11 @@ export class ImportService {
 			const rawMemo = getCell(row, columnMap.memo);
 			const memo = rawMemo.length > 0 ? rawMemo : null;
 
-			const originalStatement = payeeName ?? memo;
+			const rawOriginalStatement = getCell(row, columnMap.originalStatement);
+			const originalStatement =
+				rawOriginalStatement.length > 0
+					? rawOriginalStatement
+					: (payeeName ?? memo);
 
 			const rawImportId = getCell(row, columnMap.importId);
 			const explicitImportId =
