@@ -45,8 +45,7 @@ import {
 
 export type LedgerDb = BunSQLiteDatabase<typeof schema>;
 export type DbExecutor =
-	| LedgerDb
-	| Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
+	LedgerDb | Parameters<Parameters<LedgerDb["transaction"]>[0]>[0];
 
 export class ServiceError extends Error {
 	/**
