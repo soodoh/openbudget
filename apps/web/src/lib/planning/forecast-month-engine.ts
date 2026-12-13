@@ -199,6 +199,8 @@ export interface ForecastMonthsInput {
 		settings: ReadonlyMap<string, RolloverSettings>;
 		adjustments?: RolloverAdjustments;
 	};
+	/** Total monthly Planned across active Forecast Mode Goals; defaults to `0`. */
+	plannedGoals?: Minor;
 }
 
 const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
@@ -388,7 +390,7 @@ export function computeForecastMonths(
 			else plannedExpenses += planned;
 		}
 
-		const plannedGoals: Minor = 0;
+		const plannedGoals: Minor = input.plannedGoals ?? 0;
 		const actualIncome = monthActuals.totalIncomeActual;
 		const actualExpenses = monthActuals.totalExpenseActual;
 		return {

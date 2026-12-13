@@ -32,6 +32,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	GOAL_KINDS,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
@@ -1396,5 +1397,45 @@ export const syncTombstone = sqliteTable(
 			table.deletedRevision,
 		),
 		index("sync_tombstone_deleted_at_idx").on(table.deletedAt),
+	],
+);
+
+// --- Forecast Mode Goals (ADR-0005) ---
+
+/**
+ * Account-backed **Save Up** or **Pay Down** **Goal** in **Forecast Mode**.
+ * Active (non-archived, non-completed) rows contribute `monthlyPlanned` to the
+ * Forecast planning engine's `Planned Goals` and `Left to Budget`.
+ */
+export const goal = sqliteTable(
+	"goal",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		kind: text("kind", { enum: GOAL_KINDS }).notNull(),
+		name: text("name").notNull(),
+		targetAmount: integer("target_amount").notNull(),
+		targetDate: text("target_date"),
+		monthlyPlanned: integer("monthly_planned").notNull().default(0),
+		expectedAnnualGrowthBps: integer("expected_annual_growth_bps"),
+		sortOrder: integer("sort_order").notNull().default(0),
+		isCompleted: integer("is_completed", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		isArchived: integer("is_archived", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("goal_budget_sort_idx").on(table.budgetId, table.sortOrder),
 	],
 );

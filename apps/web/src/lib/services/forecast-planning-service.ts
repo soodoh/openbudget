@@ -50,6 +50,7 @@ import {
 } from "./forecast-plan-store";
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import { loadRolloverAdjustments } from "./forecast-rollover-store";
+import { sumActiveGoalMonthlyPlanned } from "./goal-service";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import {
@@ -119,6 +120,7 @@ export function loadForecastMonthsInput(
 			settings: rolloverSettings,
 			adjustments: loadRolloverAdjustments(db, budgetId),
 		},
+		plannedGoals: sumActiveGoalMonthlyPlanned(db, budgetId),
 	};
 }
 
