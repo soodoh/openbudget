@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Upload } from "lucide-react";
+import { AlertTriangle, Check, FileText, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,9 +12,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ACCOUNT_TYPE_LABELS } from "@/lib/contracts/common";
+import {
+	ACCOUNT_TYPE_LABELS,
+	type CategoryGroupKind,
+} from "@/lib/contracts/common";
 import {
 	MIGRATION_SOURCES,
+	type MigrationNamedFile,
 	type MigrationPreview,
 	type MigrationPreviewCounts,
 	type MigrationSourceId,
@@ -45,9 +49,20 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["balanceSnapshots", "Account Balance Snapshots"],
 ];
 
+const GROUP_KIND_LABELS: Record<CategoryGroupKind, string> = {
+	income: "Income",
+	expense: "Expense",
+	cc_payment: "Credit Card Payments",
+};
+
+function formatDayDistance(days: number): string {
+	if (days === 0) return "Same day";
+	return days === 1 ? "1 day apart" : `${days} days apart`;
+}
+
 /**
- * The **Migration Import** wizard: choose a source, upload its file, check
- * the preview, then restore it into a new Budget. `onCommitted` receives the
+ * The **Migration Import** wizard: choose a source, upload its file(s), check
+ * the preview, then create a new Budget atomically. `onCommitted` receives the
  * new Budget's id.
  */
 export function MigrationImportWizard({
@@ -60,49 +75,135 @@ export function MigrationImportWizard({
 		fileName: string;
 		contents: string;
 	} | null>(null);
+	const [monarchFiles, setMonarchFiles] = useState<MigrationNamedFile[]>([]);
 	const [name, setName] = useState("");
 	const preview = useMigrationPreview();
 	const commit = useCommitMigrationImport();
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const monarchFileInputRef = useRef<HTMLInputElement>(null);
 
-	async function chooseFile(file: File | undefined) {
+	function selectSource(nextSource: MigrationSourceId) {
+		setSource(nextSource);
+		setUpload(null);
+		setMonarchFiles([]);
+		setName("");
+		preview.reset();
+		commit.reset();
+		if (fileInputRef.current) fileInputRef.current.value = "";
+		if (monarchFileInputRef.current) monarchFileInputRef.current.value = "";
+	}
+
+	async function chooseBackupFile(file: File | undefined) {
 		if (!file) return;
 		const contents = await file.text();
 		setUpload({ fileName: file.name, contents });
 		commit.reset();
 		preview.mutate(
-			{ source, contents },
+			{ source: "openbudget_json", contents },
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
 		);
 	}
 
-	function restart() {
-		setUpload(null);
-		setName("");
+	async function addMonarchFiles(fileList: FileList | null) {
+		if (!fileList || fileList.length === 0) return;
+		const loaded = await Promise.all(
+			Array.from(fileList).map(async (file) => ({
+				fileName: file.name,
+				contents: await file.text(),
+			})),
+		);
+		setMonarchFiles((prev) => {
+			const next = [...prev];
+			for (const entry of loaded) {
+				const existingIndex = next.findIndex(
+					(item) => item.fileName === entry.fileName,
+				);
+				if (existingIndex >= 0) {
+					next[existingIndex] = entry;
+				} else {
+					next.push(entry);
+				}
+			}
+			return next;
+		});
 		preview.reset();
 		commit.reset();
-		if (fileInputRef.current) fileInputRef.current.value = "";
+		if (monarchFileInputRef.current) monarchFileInputRef.current.value = "";
+	}
+
+	function removeMonarchFile(fileName: string) {
+		setMonarchFiles((prev) =>
+			prev.filter((file) => file.fileName !== fileName),
+		);
+		preview.reset();
+		commit.reset();
+	}
+
+	function previewMonarch() {
+		if (monarchFiles.length === 0) return;
+		commit.reset();
+		preview.mutate(
+			{ source: "monarch", bundle: { transactionsFiles: monarchFiles } },
+			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
+		);
+	}
+
+	function backFromPreview() {
+		if (source === "openbudget_json") {
+			setUpload(null);
+			setName("");
+			if (fileInputRef.current) fileInputRef.current.value = "";
+		}
+		preview.reset();
+		commit.reset();
 	}
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!upload || !name.trim()) return;
-		commit.mutate(
-			{ source, contents: upload.contents, name: name.trim() },
-			{ onSuccess: (created) => onCommitted(created.id) },
-		);
+		if (!name.trim()) return;
+		if (source === "openbudget_json") {
+			if (!upload) return;
+			commit.mutate(
+				{
+					source: "openbudget_json",
+					contents: upload.contents,
+					name: name.trim(),
+				},
+				{ onSuccess: (created) => onCommitted(created.id) },
+			);
+			return;
+		}
+		if (source === "monarch") {
+			if (monarchFiles.length === 0) return;
+			commit.mutate(
+				{
+					source: "monarch",
+					bundle: { transactionsFiles: monarchFiles },
+					name: name.trim(),
+				},
+				{ onSuccess: (created) => onCommitted(created.id) },
+			);
+		}
 	}
 
 	const result = preview.data;
-	if (upload && result)
+	const hasStagedUpload =
+		source === "monarch" ? monarchFiles.length > 0 : upload !== null;
+	if (hasStagedUpload && result)
 		return (
 			<MigrationPreviewStep
 				preview={result}
-				fileName={upload.fileName}
+				fileNames={
+					source === "monarch"
+						? monarchFiles.map((file) => file.fileName)
+						: upload
+							? [upload.fileName]
+							: []
+				}
 				name={name}
 				onNameChange={setName}
 				onSubmit={submit}
-				onBack={restart}
+				onBack={backFromPreview}
 				committing={commit.isPending}
 				commitError={commit.error?.message ?? null}
 			/>
@@ -132,7 +233,7 @@ export function MigrationImportWizard({
 											value={option.id}
 											checked={source === option.id}
 											disabled={!available}
-											onChange={() => setSource(option.id)}
+											onChange={() => selectSource(option.id)}
 											aria-label={option.label}
 											aria-describedby={`migration-source-${option.id}`}
 										/>
@@ -152,31 +253,113 @@ export function MigrationImportWizard({
 					})}
 				</div>
 			</fieldset>
-			<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
-				<Upload className="size-6 text-muted-foreground" />
-				<p className="text-sm font-medium">
-					{preview.isPending
-						? `Reading ${upload?.fileName ?? "file"}…`
-						: "Choose the Budget Backup's .json file"}
-				</p>
-				<input
-					ref={fileInputRef}
-					type="file"
-					accept=".json,application/json"
-					aria-label="Choose backup file"
-					className="sr-only"
-					onChange={(event) => void chooseFile(event.target.files?.[0])}
-				/>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					disabled={preview.isPending}
-					onClick={() => fileInputRef.current?.click()}
-				>
-					Choose File
-				</Button>
-			</section>
+			{source === "monarch" ? (
+				<div className="space-y-4">
+					<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
+						<Upload className="size-6 text-muted-foreground" />
+						<p className="text-sm font-medium">
+							{preview.isPending
+								? "Staging Monarch Money CSV bundle…"
+								: "Upload one or more Monarch Transactions CSV files"}
+						</p>
+						<p className="text-muted-foreground text-xs">
+							Overlapping date-range exports are merged and deduplicated
+							automatically.
+						</p>
+						<input
+							ref={monarchFileInputRef}
+							type="file"
+							accept=".csv,text/csv"
+							multiple
+							aria-label="Choose Monarch Transactions CSV files"
+							className="sr-only"
+							onChange={(event) => void addMonarchFiles(event.target.files)}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={preview.isPending}
+							onClick={() => monarchFileInputRef.current?.click()}
+						>
+							Add Transactions CSVs
+						</Button>
+					</section>
+					{monarchFiles.length > 0 && (
+						<Card>
+							<CardHeader>
+								<CardTitle className="text-sm">
+									Transactions CSVs ({monarchFiles.length})
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-3">
+								<ul
+									className="divide-y text-sm"
+									aria-label="Loaded Transactions CSV files"
+								>
+									{monarchFiles.map((file) => (
+										<li
+											key={file.fileName}
+											className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+										>
+											<span className="flex items-center gap-2">
+												<FileText className="size-4 text-muted-foreground" />
+												{file.fileName}
+											</span>
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												aria-label={`Remove ${file.fileName}`}
+												disabled={preview.isPending}
+												onClick={() => removeMonarchFile(file.fileName)}
+											>
+												<X className="size-4" />
+												<span className="sr-only">Remove</span>
+											</Button>
+										</li>
+									))}
+								</ul>
+								<div className="flex justify-end">
+									<Button
+										type="button"
+										disabled={preview.isPending}
+										onClick={previewMonarch}
+									>
+										{preview.isPending ? "Previewing…" : "Preview Import"}
+									</Button>
+								</div>
+							</CardContent>
+						</Card>
+					)}
+				</div>
+			) : (
+				<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
+					<Upload className="size-6 text-muted-foreground" />
+					<p className="text-sm font-medium">
+						{preview.isPending
+							? `Reading ${upload?.fileName ?? "file"}…`
+							: "Choose the Budget Backup's .json file"}
+					</p>
+					<input
+						ref={fileInputRef}
+						type="file"
+						accept=".json,application/json"
+						aria-label="Choose backup file"
+						className="sr-only"
+						onChange={(event) => void chooseBackupFile(event.target.files?.[0])}
+					/>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={preview.isPending}
+						onClick={() => fileInputRef.current?.click()}
+					>
+						Choose File
+					</Button>
+				</section>
+			)}
 			{preview.error && (
 				<p role="alert" className="text-destructive">
 					{preview.error.message}
@@ -188,7 +371,7 @@ export function MigrationImportWizard({
 
 function MigrationPreviewStep({
 	preview,
-	fileName,
+	fileNames,
 	name,
 	onNameChange,
 	onSubmit,
@@ -197,7 +380,7 @@ function MigrationPreviewStep({
 	commitError,
 }: {
 	preview: MigrationPreview;
-	fileName: string;
+	fileNames: string[];
 	name: string;
 	onNameChange: (name: string) => void;
 	onSubmit: (event: React.SubmitEvent<HTMLFormElement>) => void;
@@ -206,9 +389,17 @@ function MigrationPreviewStep({
 	commitError: string | null;
 }) {
 	const currency = preview.budget?.currency ?? "USD";
+	const isMonarch = preview.source === "monarch";
+	const transferPairing = preview.transferPairing;
+	const hasTransfers =
+		transferPairing !== null &&
+		(transferPairing.paired.length > 0 || transferPairing.unpaired.length > 0);
+
 	return (
 		<form className="space-y-6" onSubmit={onSubmit}>
-			<p className="text-sm text-muted-foreground">File: {fileName}</p>
+			<p className="text-sm text-muted-foreground">
+				{fileNames.length === 1 ? "File" : "Files"}: {fileNames.join(", ")}
+			</p>
 			{preview.errors.length > 0 && (
 				<Alert variant="destructive">
 					<AlertTriangle />
@@ -255,7 +446,9 @@ function MigrationPreviewStep({
 					<AlertDescription>
 						<ul className="list-disc pl-4">
 							{preview.warnings.map((warning) => (
-								<li key={warning.code}>{warning.message}</li>
+								<li key={`${warning.code}:${warning.message}`}>
+									{warning.message}
+								</li>
 							))}
 						</ul>
 					</AlertDescription>
@@ -264,7 +457,9 @@ function MigrationPreviewStep({
 			{preview.counts && (
 				<Card>
 					<CardHeader>
-						<CardTitle>What will be restored</CardTitle>
+						<CardTitle>
+							{isMonarch ? "What will be imported" : "What will be restored"}
+						</CardTitle>
 					</CardHeader>
 					<CardContent>
 						<table className="w-full text-sm" aria-label="Import counts">
@@ -340,6 +535,167 @@ function MigrationPreviewStep({
 					</CardContent>
 				</Card>
 			)}
+			{preview.categoryGroups.length > 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Category Groups &amp; Categories</CardTitle>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						{preview.categoryGroups.map((group) => (
+							<div key={`${group.kind}-${group.name}`} className="space-y-2">
+								<div className="flex items-center gap-2 text-sm font-medium">
+									<span>{group.name}</span>
+									<Badge variant="secondary">
+										{GROUP_KIND_LABELS[group.kind]}
+									</Badge>
+								</div>
+								<div className="flex flex-wrap gap-1.5">
+									{group.categories.map((cat) => (
+										<Badge key={cat.name} variant="outline">
+											{cat.name}
+										</Badge>
+									))}
+								</div>
+							</div>
+						))}
+					</CardContent>
+				</Card>
+			)}
+			{preview.tags.length > 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Tags</CardTitle>
+					</CardHeader>
+					<CardContent className="flex flex-wrap gap-1.5">
+						{preview.tags.map((tagItem) => (
+							<Badge key={tagItem.name} variant="secondary">
+								{tagItem.name}
+							</Badge>
+						))}
+					</CardContent>
+				</Card>
+			)}
+			{preview.ownerAttribution.length > 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Member Attribution</CardTitle>
+						<CardDescription>
+							Monarch Owner labels mapped for the new Budget.
+						</CardDescription>
+					</CardHeader>
+					<CardContent>
+						<table className="w-full text-sm" aria-label="Member Attribution">
+							<thead>
+								<tr className="border-b text-left text-muted-foreground">
+									<th className="py-1 font-normal">Source Owner</th>
+									<th className="py-1 text-right font-normal">Rows</th>
+									<th className="py-1 text-right font-normal">Maps To</th>
+								</tr>
+							</thead>
+							<tbody>
+								{preview.ownerAttribution.map((entry) => (
+									<tr
+										key={entry.sourceOwner ?? "__unassigned"}
+										className="border-b last:border-0"
+									>
+										<td className="py-1">{entry.label}</td>
+										<td className="py-1 text-right tabular-nums">
+											{entry.rowCount}
+										</td>
+										<td className="py-1 text-right">{entry.mappedTo}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</CardContent>
+				</Card>
+			)}
+			{hasTransfers && transferPairing && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Transfer Pairing</CardTitle>
+						<CardDescription>
+							Reciprocal Transfer and Credit Card Payment rows paired within ±3
+							days.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						{transferPairing.paired.length > 0 && (
+							<div className="space-y-2">
+								<h4 className="text-sm font-medium">
+									Paired transfers ({transferPairing.paired.length})
+								</h4>
+								<table className="w-full text-sm" aria-label="Paired transfers">
+									<thead>
+										<tr className="border-b text-left text-muted-foreground">
+											<th className="py-1 font-normal">From</th>
+											<th className="py-1 font-normal">To</th>
+											<th className="py-1 font-normal">Dates</th>
+											<th className="py-1 text-right font-normal">Amount</th>
+											<th className="py-1 text-right font-normal">Timing</th>
+										</tr>
+									</thead>
+									<tbody>
+										{transferPairing.paired.map((pair, index) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: identical transfers can repeat
+											<tr key={index} className="border-b last:border-0">
+												<td className="py-1">{pair.fromAccount}</td>
+												<td className="py-1">{pair.toAccount}</td>
+												<td className="py-1 tabular-nums">
+													{pair.outflowDate === pair.inflowDate
+														? pair.outflowDate
+														: `${pair.outflowDate} → ${pair.inflowDate}`}
+												</td>
+												<td className="py-1 text-right tabular-nums">
+													{formatCurrency(pair.amount, currency)}
+												</td>
+												<td className="py-1 text-right">
+													{formatDayDistance(pair.dayDistance)}
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						)}
+						{transferPairing.unpaired.length > 0 && (
+							<div className="space-y-2">
+								<h4 className="text-sm font-medium">
+									Unpaired transfers ({transferPairing.unpaired.length})
+								</h4>
+								<table
+									className="w-full text-sm"
+									aria-label="Unpaired transfers"
+								>
+									<thead>
+										<tr className="border-b text-left text-muted-foreground">
+											<th className="py-1 font-normal">Account</th>
+											<th className="py-1 font-normal">Date</th>
+											<th className="py-1 font-normal">Category</th>
+											<th className="py-1 font-normal">Merchant</th>
+											<th className="py-1 text-right font-normal">Amount</th>
+										</tr>
+									</thead>
+									<tbody>
+										{transferPairing.unpaired.map((row, index) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: identical rows can repeat
+											<tr key={index} className="border-b last:border-0">
+												<td className="py-1">{row.account}</td>
+												<td className="py-1 tabular-nums">{row.date}</td>
+												<td className="py-1">{row.categoryLabel}</td>
+												<td className="py-1">{row.merchant ?? "—"}</td>
+												<td className="py-1 text-right tabular-nums">
+													{formatCurrency(row.amount, currency)}
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						)}
+					</CardContent>
+				</Card>
+			)}
 			{commitError && (
 				<p role="alert" className="text-destructive">
 					{commitError}
@@ -347,13 +703,19 @@ function MigrationPreviewStep({
 			)}
 			<div className="flex flex-wrap justify-end gap-2">
 				<Button type="button" variant="outline" onClick={onBack}>
-					Choose another file
+					{isMonarch ? "Back to files" : "Choose another file"}
 				</Button>
 				<Button
 					type="submit"
 					disabled={!preview.canCommit || !name.trim() || committing}
 				>
-					{committing ? "Restoring…" : "Restore Budget"}
+					{isMonarch
+						? committing
+							? "Importing…"
+							: "Import Budget"
+						: committing
+							? "Restoring…"
+							: "Restore Budget"}
 				</Button>
 			</div>
 		</form>

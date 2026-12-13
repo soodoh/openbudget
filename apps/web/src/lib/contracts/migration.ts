@@ -1,5 +1,14 @@
 import { z } from "zod";
-import type { AccountType, BudgetMode, ForecastLayout, Minor } from "./common";
+import type {
+	AccountType,
+	BudgetMode,
+	CategoryGroupKind,
+	Day,
+	FlexBucket,
+	ForecastLayout,
+	Minor,
+	TagColor,
+} from "./common";
 
 /**
  * Every **Migration Import** source the wizard shows. A source is `available`
@@ -23,7 +32,7 @@ export const MIGRATION_SOURCES = [
 		id: "monarch",
 		label: "Monarch Money",
 		description: "CSV bundle.",
-		status: "coming_soon",
+		status: "available",
 	},
 ] as const;
 
@@ -39,15 +48,54 @@ export const MAX_MIGRATION_IMPORT_BYTES = 64 * 1024 * 1024;
 export const NEWER_BACKUP_MESSAGE =
 	"This backup was made by a newer version of OpenBudget. Update OpenBudget, then try again.";
 
-export const migrationPreviewInput = z.object({
-	source: z.enum(MIGRATION_SOURCE_IDS),
+export const migrationNamedFileSchema = z.object({
+	fileName: z.string().trim().min(1).max(255),
 	contents: z.string(),
 });
+export type MigrationNamedFile = z.infer<typeof migrationNamedFileSchema>;
+
+/**
+ * Structured multi-file Monarch Money CSV bundle payload.
+ * `balanceHistoryFile`, `budgetFile`, and `overrides` are extensible slots
+ * reserved for follow-up Monarch bundle stages.
+ */
+export const monarchBundlePayloadSchema = z.object({
+	transactionsFiles: z.array(migrationNamedFileSchema).min(1),
+	balanceHistoryFile: migrationNamedFileSchema.nullable().optional(),
+	budgetFile: migrationNamedFileSchema.nullable().optional(),
+	overrides: z.record(z.string(), z.unknown()).optional(),
+});
+export type MonarchBundlePayload = z.infer<typeof monarchBundlePayloadSchema>;
+
+const budgetNameSchema = z.string().trim().min(1).max(200);
+
+const openBudgetPreviewInput = z.object({
+	source: z.literal("openbudget_json"),
+	contents: z.string(),
+});
+
+const ynabPreviewInput = z.object({
+	source: z.literal("ynab"),
+	contents: z.string(),
+});
+
+const monarchPreviewInput = z.object({
+	source: z.literal("monarch"),
+	bundle: monarchBundlePayloadSchema,
+});
+
+export const migrationPreviewInput = z.discriminatedUnion("source", [
+	openBudgetPreviewInput,
+	ynabPreviewInput,
+	monarchPreviewInput,
+]);
 export type MigrationPreviewInput = z.infer<typeof migrationPreviewInput>;
 
-export const migrationCommitInput = migrationPreviewInput.extend({
-	name: z.string().trim().min(1).max(200),
-});
+export const migrationCommitInput = z.discriminatedUnion("source", [
+	openBudgetPreviewInput.extend({ name: budgetNameSchema }),
+	ynabPreviewInput.extend({ name: budgetNameSchema }),
+	monarchPreviewInput.extend({ name: budgetNameSchema }),
+]);
 export type MigrationCommitInput = z.infer<typeof migrationCommitInput>;
 
 /**
@@ -72,6 +120,56 @@ export interface MigrationPreviewAccount {
 	sourceBalance: Minor | null;
 	/** False when `sourceBalance` is known and differs from `balance`. */
 	matches: boolean;
+}
+
+export interface MigrationPreviewCategory {
+	name: string;
+	flexBucket: FlexBucket;
+}
+
+export interface MigrationPreviewCategoryGroup {
+	name: string;
+	kind: CategoryGroupKind;
+	categories: MigrationPreviewCategory[];
+}
+
+export interface MigrationPreviewTag {
+	name: string;
+	color: TagColor;
+}
+
+export interface MigrationPreviewOwnerAttribution {
+	/** Source Owner label, or null for blank/unassigned rows. */
+	sourceOwner: string | null;
+	/** Display label shown in Preview (e.g. "Alex" or "Unassigned"). */
+	label: string;
+	rowCount: number;
+	/** How rows map in the brand-new Budget (e.g. "Shared (importing user)"). */
+	mappedTo: string;
+}
+
+export interface MigrationPreviewPairedTransfer {
+	fromAccount: string;
+	toAccount: string;
+	outflowDate: Day;
+	inflowDate: Day;
+	/** Positive minor-unit amount transferred between accounts. */
+	amount: Minor;
+	dayDistance: number;
+	categoryLabel: string;
+}
+
+export interface MigrationPreviewUnpairedTransfer {
+	account: string;
+	date: Day;
+	amount: Minor;
+	merchant: string | null;
+	categoryLabel: string;
+}
+
+export interface MigrationPreviewTransferPairing {
+	paired: MigrationPreviewPairedTransfer[];
+	unpaired: MigrationPreviewUnpairedTransfer[];
 }
 
 export interface MigrationPreviewCounts {
@@ -119,6 +217,10 @@ export interface MigrationPreview {
 	modeSummary: string | null;
 	counts: MigrationPreviewCounts | null;
 	accounts: MigrationPreviewAccount[];
+	categoryGroups: MigrationPreviewCategoryGroup[];
+	tags: MigrationPreviewTag[];
+	ownerAttribution: MigrationPreviewOwnerAttribution[];
+	transferPairing: MigrationPreviewTransferPairing | null;
 }
 
 export interface MigrationCommitResult {

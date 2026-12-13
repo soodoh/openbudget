@@ -11,7 +11,7 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
 | File                          | Role                                                                                                                                                              |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
+| `source-adapter.ts`           | The `MigrationSourceAdapter<S>` seam: `parse(input) → IR + warnings (+ optional preview summaries)`, or blocking errors.                                          |
 | `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
 | `validate.ts`                 | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
 | `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
@@ -20,8 +20,9 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
 
 Routes: `POST /api/budgets/import/preview` (writes nothing) and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
-`{ source, contents }`; the commit also takes `name`. The wizard is at
-`/budgets/import`.
+a discriminated payload (`{ source: "openbudget_json", contents }` or
+`{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`);
+the commit also takes `name`. The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks
 
@@ -127,6 +128,19 @@ except a v0.2.0 export, which has none and restores as Zero-Based, and the
 wizard offers no mode choice. A source that needs one (a Budget Mode
 override, or binary input such as a YNAB export ZIP, since `contents` is text
 today) widens `parse` and the request with it; the commit stays unchanged.
+
+## Monarch Money CSV bundles
+
+`sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
+(`bundle.transactionsFiles`, plus extensible optional slots for Balance History
+CSV, Budget CSV, and Preview overrides) into a **Forecast Mode** IR without
+touching `commitNormalizedImport`. Overlapping split exports deduplicate via
+Monarch's `Id` (`monarch:<id>`) with a deterministic SHA-256 content-hash
+fallback incorporating per-file occurrence index so genuine same-day duplicate
+purchases survive. Non-zero `Transfer` and `Credit Card Payment` rows pair
+reciprocally across distinct accounts within ±3 days, clearing `categoryRef` on
+same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
+`MigrationPreview` with non-blocking warnings.
 
 ## OpenBudget JSON backups
 

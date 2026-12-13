@@ -8,7 +8,6 @@ import {
 	type MigrationCommitResult,
 	type MigrationPreview,
 	type MigrationPreviewInput,
-	type MigrationSourceId,
 } from "@/lib/contracts/migration";
 import {
 	ImportServiceError,
@@ -16,6 +15,7 @@ import {
 } from "@/lib/services/import-service";
 import { commitNormalizedImport } from "./commit";
 import { buildMigrationPreview, type StagedMigrationImport } from "./preview";
+import type { MigrationParseResult } from "./source-adapter";
 import { MIGRATION_SOURCE_ADAPTERS } from "./sources";
 import { validateNormalizedImport } from "./validate";
 
@@ -31,41 +31,59 @@ export class MigrationImportError extends Error {
 	}
 }
 
+function parseWithAdapter(
+	input: MigrationPreviewInput,
+): MigrationParseResult | null {
+	switch (input.source) {
+		case "openbudget_json":
+			return MIGRATION_SOURCE_ADAPTERS.openbudget_json?.parse(input) ?? null;
+		case "monarch":
+			return MIGRATION_SOURCE_ADAPTERS.monarch?.parse(input) ?? null;
+		case "ynab":
+			return MIGRATION_SOURCE_ADAPTERS.ynab?.parse(input) ?? null;
+	}
+}
+
 /**
  * Parse & Stage: run the source's adapter, then the shared validation. The
  * preview and the commit both start here, so the commit never accepts an
  * import the preview blocked.
  */
 export function stageMigrationImport(
-	source: MigrationSourceId,
-	contents: string,
+	input: MigrationPreviewInput,
 ): StagedMigrationImport {
-	const adapter = MIGRATION_SOURCE_ADAPTERS[source];
-	if (!adapter) {
+	const parsed = parseWithAdapter(input);
+	if (!parsed) {
 		const label =
-			MIGRATION_SOURCES.find(({ id }) => id === source)?.label ?? source;
+			MIGRATION_SOURCES.find(({ id }) => id === input.source)?.label ??
+			input.source;
 		return {
-			source,
+			source: input.source,
 			data: null,
 			warnings: [],
 			sourceFormat: null,
+			ownerAttribution: [],
+			transferPairing: null,
 			errors: [`${label} imports are coming soon.`],
 		};
 	}
-	const parsed = adapter.parse(contents);
 	if (!parsed.ok)
 		return {
-			source,
+			source: input.source,
 			data: null,
 			warnings: [],
 			sourceFormat: null,
+			ownerAttribution: [],
+			transferPairing: null,
 			errors: parsed.errors,
 		};
 	return {
-		source,
+		source: input.source,
 		data: parsed.data,
 		warnings: parsed.warnings,
 		sourceFormat: parsed.sourceFormat,
+		ownerAttribution: parsed.ownerAttribution ?? [],
+		transferPairing: parsed.transferPairing ?? null,
 		errors: validateNormalizedImport(parsed.data),
 	};
 }
@@ -78,22 +96,19 @@ export class MigrationImportService {
 	constructor(private readonly db: Db) {}
 
 	/** Writes nothing. */
-	preview({ source, contents }: MigrationPreviewInput): MigrationPreview {
-		return buildMigrationPreview(stageMigrationImport(source, contents));
+	preview(input: MigrationPreviewInput): MigrationPreview {
+		return buildMigrationPreview(stageMigrationImport(input));
 	}
 
-	commit(
-		userId: string,
-		{ source, contents, name }: MigrationCommitInput,
-	): MigrationCommitResult {
-		const staged = stageMigrationImport(source, contents);
+	commit(userId: string, input: MigrationCommitInput): MigrationCommitResult {
+		const staged = stageMigrationImport(input);
 		if (!staged.data || staged.errors.length > 0)
 			throw new MigrationImportError(
 				staged.errors[0] ?? "This file can't be imported.",
 				422,
 			);
 		return commitNormalizedImport(this.db, userId, staged.data, {
-			name: name.trim(),
+			name: input.name.trim(),
 		});
 	}
 }
