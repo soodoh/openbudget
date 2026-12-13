@@ -87,6 +87,7 @@ it("launches Teller Connect with uploaded/pasted mTLS PEM cert & key and shows t
 		expect.objectContaining({
 			applicationId: "app_teller_42",
 			environment: "development",
+			products: ["balance", "transactions"],
 		}),
 	);
 	const posted = requests("POST", connectionsUrl);
@@ -435,4 +436,27 @@ it("removes a failed external widget <script> element on load error so a retry s
 		enrollmentId: "enr_retry_ok",
 		institutionName: "Chase",
 	});
+});
+
+it("rejects malformed or passphrase-encrypted PEM inputs before launching Teller Connect so development enrollment quota is never burned", async () => {
+	const tellerSetup = vi.fn();
+	Object.assign(window, { TellerConnect: { setup: tellerSetup } });
+	stubBankSyncApi({ role: "owner", status: enabledStatus });
+	await renderBankSyncSettings();
+
+	await page.getByRole("button", { name: "Connect Teller" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("Application ID").fill("app_teller_quota_guard");
+	await dialog.getByLabelText("Client Certificate (PEM)").fill(CERT);
+	await dialog
+		.getByLabelText("Private Key (PEM)")
+		.fill(
+			"-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGHAgEAMBMG\n-----END ENCRYPTED PRIVATE KEY-----",
+		);
+	await dialog.getByRole("button", { name: "Launch Teller Connect" }).click();
+
+	await expect
+		.element(dialog.getByRole("alert"))
+		.toMatchTextContent(/Passphrase-encrypted Teller private keys/);
+	expect(tellerSetup).not.toHaveBeenCalled();
 });

@@ -551,4 +551,91 @@ describe("Teller mTLS accounts, balances, pagination, and disconnected errors", 
 			expect(error.message).not.toContain("N3ZhdWx0");
 		},
 	);
+
+	it.each([
+		[
+			"expired client certificate (CERT_HAS_EXPIRED)",
+			() => {
+				const err = Object.assign(
+					new Error(`certificate has expired for ${PRIVATE_KEY}`),
+					{ code: "CERT_HAS_EXPIRED" },
+				);
+				throw err;
+			},
+		],
+		[
+			"cert/key mismatch wrapped in fetch cause",
+			() => {
+				const cause = Object.assign(
+					new Error(
+						`error:0B080074:x509 certificate routines:X509_check_private_key:key values mismatch ${ACCESS_TOKEN}`,
+					),
+					{ code: "ERR_SSL_KEY_VALUES_MISMATCH" },
+				);
+				throw new TypeError("fetch failed", { cause });
+			},
+		],
+		[
+			"TLS alert bad certificate",
+			() => {
+				throw new Error(
+					`SSL routines:ssl3_read_bytes:sslv3 alert bad certificate (${ACCESS_TOKEN})`,
+				);
+			},
+		],
+	])(
+		"classifies mTLS handshake failure (%s) as setup on connect and auth on fetch without leaking secrets",
+		async (_label, respond) => {
+			const { teller } = provider(respond);
+
+			const setupError = await teller.connect(makeSetupInput()).catch((e) => e);
+			expect(setupError).toBeInstanceOf(BankSyncProviderError);
+			expect(setupError.kind).toBe("setup");
+			expect(setupError.message).not.toContain(ACCESS_TOKEN);
+			expect(setupError.message).not.toContain("N3ZhdWx0");
+
+			const fetchError = await teller
+				.fetch({ credentials, syncState: null })
+				.catch((e) => e);
+			expect(fetchError).toBeInstanceOf(BankSyncProviderError);
+			expect(fetchError.kind).toBe("auth");
+			expect(fetchError.message).not.toContain(ACCESS_TOKEN);
+			expect(fetchError.message).not.toContain("N3ZhdWx0");
+		},
+	);
+
+	it("throws a transient error instead of silently returning truncated history when TELLER_MAX_PAGES is exceeded", async () => {
+		let pageCounter = 0;
+		const { teller } = provider(
+			responder({
+				transactionsByAccount: {
+					acc_chk_1: () => {
+						const currentPage = pageCounter;
+						pageCounter += 1;
+						return Array.from({ length: 250 }, (_, index) => ({
+							id: `txn_endless_${currentPage}_${index}`,
+							account_id: "acc_chk_1",
+							amount: "-1.00",
+							date: "2025-12-03",
+							description: "HIGH VOLUME",
+							status: "posted",
+						}));
+					},
+				},
+			}),
+		);
+
+		const error = await teller
+			.fetch({
+				credentials,
+				syncState: null,
+				window: { start: "2025-12-01", end: "2025-12-05" },
+				transactionAccountIds: ["acc_chk_1"],
+			})
+			.catch((e) => e);
+
+		expect(error).toBeInstanceOf(BankSyncProviderError);
+		expect(error.kind).toBe("transient");
+		expect(pageCounter).toBe(100);
+	});
 });

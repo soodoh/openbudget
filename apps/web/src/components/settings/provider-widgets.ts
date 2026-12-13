@@ -1,3 +1,7 @@
+import {
+	TELLER_CONNECT_PRODUCTS,
+	type TellerConnectProduct,
+} from "@/lib/contracts/bank-sync";
 import type { TellerEnvironment } from "@/lib/contracts/common";
 
 const TELLER_CONNECT_SCRIPT_URL = "https://cdn.teller.io/connect/connect.js";
@@ -22,6 +26,7 @@ interface TellerConnectGlobal {
 	setup(config: {
 		applicationId: string;
 		environment: TellerEnvironment;
+		products: TellerConnectProduct[];
 		enrollmentId?: string;
 		onSuccess: (enrollment: TellerEnrollmentCallback) => void;
 		onExit?: () => void;
@@ -124,6 +129,7 @@ export async function openTellerConnect(options: {
 		const instance = sdk.setup({
 			applicationId: options.applicationId,
 			environment: options.environment,
+			products: [...TELLER_CONNECT_PRODUCTS],
 			...(options.enrollmentId ? { enrollmentId: options.enrollmentId } : {}),
 			onSuccess(payload) {
 				if (settled) return;

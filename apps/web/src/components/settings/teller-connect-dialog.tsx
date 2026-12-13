@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { tellerPemPairRefusal } from "@/lib/contracts/bank-sync";
 import {
 	BANK_SYNC_CONNECT_LABELS,
 	TELLER_DISCONNECT_QUOTA_WARNING,
@@ -113,6 +114,11 @@ function TellerConnectForm({
 		const cert = certificate.trim();
 		const key = privateKey.trim();
 		if (!appId || !cert || !key) return;
+		const pemRefusal = tellerPemPairRefusal(cert, key);
+		if (pemRefusal) {
+			setError(pemRefusal);
+			return;
+		}
 		setPending(true);
 		setError(null);
 		try {

@@ -287,17 +287,24 @@ export async function safeFetch(
 			new URL(location, target),
 			lookup,
 		));
-		if (target.origin !== origin) {
-			headers.delete("authorization");
-			tls = stripClientTlsCredentials(tls);
-		}
 		if (
 			response.status === 303 ||
 			((response.status === 301 || response.status === 302) &&
-				method === "POST")
+				method.toUpperCase() === "POST")
 		) {
 			method = "GET";
 			body = undefined;
+			headers.delete("content-type");
+			headers.delete("content-length");
+		}
+		if (target.origin !== origin) {
+			if (body !== undefined && body !== null) {
+				throw new UnsafeUrlError(
+					"Refusing to forward a request body across a cross-origin redirect",
+				);
+			}
+			headers.delete("authorization");
+			tls = stripClientTlsCredentials(tls);
 		}
 	}
 }

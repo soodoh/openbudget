@@ -31,6 +31,38 @@ export const SYNC_JITTER_MAX_MINUTES = 30;
 /** Minimum time between two Sync Now requests for one Bank Connection. */
 export const SYNC_NOW_COOLDOWN_SECONDS = 5 * 60;
 
+/** Teller Connect product scopes requested during enrollment and repair. */
+export const TELLER_CONNECT_PRODUCTS = ["balance", "transactions"] as const;
+export type TellerConnectProduct = (typeof TELLER_CONNECT_PRODUCTS)[number];
+
+const TELLER_PEM_CERT_RE =
+	/-----BEGIN CERTIFICATE-----[\s\S]*[A-Za-z0-9+/=][\s\S]*-----END CERTIFICATE-----/;
+const TELLER_PEM_PRIVATE_KEY_RE =
+	/-----BEGIN (?:RSA |EC )?PRIVATE KEY-----[\s\S]*[A-Za-z0-9+/=][\s\S]*-----END (?:RSA |EC )?PRIVATE KEY-----/;
+const TELLER_ENCRYPTED_PEM_KEY_RE =
+	/-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,\s*ENCRYPTED/i;
+
+/**
+ * Client- and server-safe PEM format check for Teller mTLS credentials.
+ * Returns a user-facing refusal message, or `null` when both PEM blocks are
+ * structurally valid and unencrypted.
+ */
+export function tellerPemPairRefusal(
+	certificate: string,
+	privateKey: string,
+): string | null {
+	if (!TELLER_PEM_CERT_RE.test(certificate)) {
+		return "Invalid Teller client certificate. Paste or upload a PEM certificate containing BEGIN CERTIFICATE and END CERTIFICATE.";
+	}
+	if (TELLER_ENCRYPTED_PEM_KEY_RE.test(privateKey)) {
+		return "Passphrase-encrypted Teller private keys are not supported. Upload an unencrypted PEM private key from your Teller Dashboard.";
+	}
+	if (!TELLER_PEM_PRIVATE_KEY_RE.test(privateKey)) {
+		return "Invalid Teller private key. Paste or upload a PEM private key containing BEGIN PRIVATE KEY and END PRIVATE KEY.";
+	}
+	return null;
+}
+
 /** Why Bank Sync is off: the encryption key is unset or unusable. */
 export type BankSyncDisabledReason = "missing_key" | "invalid_key";
 

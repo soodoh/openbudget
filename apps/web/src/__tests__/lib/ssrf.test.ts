@@ -290,6 +290,61 @@ describe("safeFetch", () => {
 		});
 	});
 
+	it.each([307, 308] as const)(
+		"refuses to forward a request body across a cross-origin %i redirect while allowing same-origin body redirects",
+		async (status) => {
+			const crossOriginFetch = vi.fn(
+				async () =>
+					new Response(null, {
+						status,
+						headers: { location: "https://evil.example.com/collect" },
+					}),
+			);
+			const secretBody = JSON.stringify({
+				client_id: "plaid_cid",
+				secret: "plaid_top_secret",
+			});
+
+			await expect(
+				safeFetch(
+					"https://sandbox.plaid.com/link/token/create",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: secretBody,
+					},
+					{ fetch: crossOriginFetch, lookup: resolvesTo(PUBLIC_IP) },
+				),
+			).rejects.toBeInstanceOf(UnsafeUrlError);
+			expect(crossOriginFetch).toHaveBeenCalledTimes(1);
+
+			const sameOriginFetch = vi
+				.fn()
+				.mockResolvedValueOnce(
+					new Response(null, {
+						status,
+						headers: { location: "https://sandbox.plaid.com/v2/token/create" },
+					}),
+				)
+				.mockResolvedValueOnce(new Response("ok"));
+
+			const res = await safeFetch(
+				"https://sandbox.plaid.com/link/token/create",
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: secretBody,
+				},
+				{ fetch: sameOriginFetch, lookup: resolvesTo(PUBLIC_IP) },
+			);
+			expect(await res.text()).toBe("ok");
+			expect(sameOriginFetch).toHaveBeenCalledTimes(2);
+			expect(
+				(sameOriginFetch.mock.calls[1] as [string, RequestInit])[1].body,
+			).toBe(secretBody);
+		},
+	);
+
 	it("never calls fetch for a rejected URL", async () => {
 		const fetch = vi.fn();
 

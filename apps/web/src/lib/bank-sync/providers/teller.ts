@@ -14,6 +14,7 @@ import type {
 	ProviderTransaction,
 } from "@/lib/bank-sync/types";
 import { BankSyncProviderError } from "@/lib/bank-sync/types";
+import { tellerPemPairRefusal } from "@/lib/contracts/bank-sync";
 import {
 	type Day,
 	isValidDay,
@@ -30,7 +31,7 @@ export const TELLER_API_BASE_URL = "https://api.teller.io";
 export const TELLER_API_VERSION = "2020-10-12";
 export const TELLER_MAX_WINDOW_DAYS = 90;
 export const TELLER_PAGE_SIZE = 250;
-const TELLER_MAX_PAGES = 100;
+export const TELLER_MAX_PAGES = 100;
 
 export interface TellerStoredCredentials {
 	applicationId?: string;
@@ -41,12 +42,11 @@ export interface TellerStoredCredentials {
 	privateKey: string;
 }
 
-const PEM_CERT_RE =
-	/-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/;
-const PEM_PRIVATE_KEY_RE =
-	/-----BEGIN (?:RSA |EC )?PRIVATE KEY-----[\s\S]+-----END (?:RSA |EC )?PRIVATE KEY-----/;
-const ENCRYPTED_PEM_KEY_RE =
-	/-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,\s*ENCRYPTED/i;
+const TLS_AUTH_ERROR_CODE_RE =
+	/^(?:CERT_|ERR_SSL_|ERR_TLS_(?!HANDSHAKE_TIMEOUT)|ERR_OSSL_|ERR_CRYPTO_|SSL_ERROR_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|INVALID_PEM)/i;
+
+const TLS_AUTH_ERROR_MESSAGE_RE =
+	/\b(?:cert(?:ificate)?\s+(?:has\s+)?(?:expired|not\s+yet\s+valid|revoked|invalid|unknown|required|rejected|verify\s+failed)|bad[_\s]+certificate|certificate[_\s]+(?:expired|revoked|unknown|required|verify)|key\s+values?\s+mismatch|key[_\s]+mismatch|private\s+key\s+(?:does\s+not\s+match|invalid|mismatch)|invalid\s+pem|pem\s+routines|asn1\s+encoding\s+routines|(?:tls|ssl)(?:v\d(?:\.\d)?)?\s+alert|(?:tls|ssl)\s+handshake|mtls)\b/i;
 
 const tellerAccountSchema = z.object({
 	id: z.string().min(1),
@@ -125,23 +125,9 @@ function validatePemPair(
 	privateKey: string,
 	kind: "setup" | "auth",
 ): void {
-	if (!PEM_CERT_RE.test(certificate)) {
-		throw new BankSyncProviderError(
-			kind,
-			"Invalid Teller client certificate. Paste or upload a PEM certificate containing BEGIN CERTIFICATE and END CERTIFICATE.",
-		);
-	}
-	if (ENCRYPTED_PEM_KEY_RE.test(privateKey)) {
-		throw new BankSyncProviderError(
-			kind,
-			"Passphrase-encrypted Teller private keys are not supported. Upload an unencrypted PEM private key from your Teller Dashboard.",
-		);
-	}
-	if (!PEM_PRIVATE_KEY_RE.test(privateKey)) {
-		throw new BankSyncProviderError(
-			kind,
-			"Invalid Teller private key. Paste or upload a PEM private key containing BEGIN PRIVATE KEY and END PRIVATE KEY.",
-		);
+	const refusal = tellerPemPairRefusal(certificate, privateKey);
+	if (refusal) {
+		throw new BankSyncProviderError(kind, refusal);
 	}
 }
 
@@ -217,6 +203,34 @@ function basicAuthHeader(accessToken: string): string {
 	return `Basic ${Buffer.from(`${accessToken}:`).toString("base64")}`;
 }
 
+function matchesSingleTlsAuthError(candidate: unknown): boolean {
+	if (!candidate || typeof candidate !== "object") return false;
+	const code = (candidate as { code?: unknown }).code;
+	if (typeof code === "string" && TLS_AUTH_ERROR_CODE_RE.test(code)) {
+		return true;
+	}
+	const message = (candidate as { message?: unknown }).message;
+	if (typeof message === "string") {
+		const withoutPem = message.replace(
+			/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g,
+			"",
+		);
+		if (TLS_AUTH_ERROR_MESSAGE_RE.test(withoutPem)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function isTellerTlsAuthError(error: unknown): boolean {
+	if (matchesSingleTlsAuthError(error)) return true;
+	const cause =
+		error && typeof error === "object"
+			? (error as { cause?: unknown }).cause
+			: undefined;
+	return matchesSingleTlsAuthError(cause);
+}
+
 async function tellerGet(
 	path: string,
 	credentials: TellerStoredCredentials,
@@ -247,6 +261,14 @@ async function tellerGet(
 			throw new BankSyncProviderError(
 				authFailureKind === "setup" ? "setup" : "provider",
 				error.message,
+			);
+		}
+		if (isTellerTlsAuthError(error)) {
+			throw new BankSyncProviderError(
+				authFailureKind,
+				authFailureKind === "setup"
+					? "Teller mTLS handshake failed. Verify that your PEM client certificate and private key match your Teller application and have not expired."
+					: "Teller mTLS authentication failed. Your client certificate may have expired or been revoked — reconnect or replace your mTLS certificate to continue.",
 			);
 		}
 		throw new BankSyncProviderError(
@@ -378,6 +400,7 @@ async function fetchAccountTransactions(
 	const transactions: ProviderTransaction[] = [];
 	const seenIds = new Set<string>();
 	let fromId: string | null = null;
+	let completed = false;
 
 	for (let pageIndex = 0; pageIndex < TELLER_MAX_PAGES; pageIndex += 1) {
 		const params = new URLSearchParams({ count: String(TELLER_PAGE_SIZE) });
@@ -402,7 +425,10 @@ async function fetchAccountTransactions(
 			);
 		}
 		const page = parsed.data;
-		if (page.length === 0) break;
+		if (page.length === 0) {
+			completed = true;
+			break;
+		}
 
 		let unseenOnPage = 0;
 		for (const row of page) {
@@ -438,9 +464,17 @@ async function fetchAccountTransactions(
 			(window && last.date < window.start) ||
 			last.id === fromId
 		) {
+			completed = true;
 			break;
 		}
 		fromId = last.id;
+	}
+
+	if (!completed) {
+		throw new BankSyncProviderError(
+			"transient",
+			"Teller returned too many transaction pages in one window. Try again later.",
+		);
 	}
 
 	return transactions;

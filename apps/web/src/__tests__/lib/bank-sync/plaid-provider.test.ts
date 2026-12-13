@@ -691,6 +691,85 @@ describe("BYO Plaid /transactions/sync cursor pagination and sign normalization"
 			expect(fetch).toHaveBeenCalledTimes(2);
 		},
 	);
+
+	it("preserves and advances per-account cursors on unscoped fetches instead of replaying from empty or clobbering cursors", async () => {
+		const cursorsSeen: (string | undefined)[] = [];
+		const { plaid } = harness((url, body) => {
+			if (url.pathname === "/accounts/get") {
+				return Response.json({
+					accounts: [plaidAccounts[0], plaidAccounts[1]],
+				});
+			}
+			const cursor = body.cursor as string | undefined;
+			cursorsSeen.push(cursor);
+			if (cursor === "c1") {
+				return Response.json({
+					accounts: [plaidAccounts[0], plaidAccounts[1]],
+					added: [
+						{
+							transaction_id: "tx_chk_delta",
+							account_id: "plaid_chk_1",
+							amount: 12.0,
+							iso_currency_code: "CAD",
+							date: "2025-12-04",
+							name: "CHK DELTA",
+							pending: false,
+						},
+						{
+							transaction_id: "tx_cc_already_synced",
+							account_id: "plaid_cc_1",
+							amount: 30.0,
+							iso_currency_code: "CAD",
+							date: "2025-12-04",
+							name: "CC ALREADY SYNCED",
+							pending: false,
+						},
+					],
+					modified: [],
+					removed: [],
+					next_cursor: "c3",
+					has_more: false,
+				});
+			}
+			return Response.json({
+				accounts: [plaidAccounts[0], plaidAccounts[1]],
+				added: [
+					{
+						transaction_id: "tx_cc_delta",
+						account_id: "plaid_cc_1",
+						amount: 45.0,
+						iso_currency_code: "CAD",
+						date: "2025-12-05",
+						name: "CC NEW DELTA",
+						pending: false,
+					},
+				],
+				modified: [],
+				removed: [],
+				next_cursor: "c3",
+				has_more: false,
+			});
+		});
+
+		const result = await plaid.fetch({
+			credentials: storedCredentials,
+			syncState: {
+				cursor: "c_old_stale",
+				cursors: { plaid_chk_1: "c1", plaid_cc_1: "c2" },
+			},
+		});
+
+		expect(cursorsSeen).toEqual(["c1", "c2"]);
+		expect(result.transactions.map((row) => row.externalTransactionId)).toEqual(
+			["tx_chk_delta", "tx_cc_delta"],
+		);
+		expect(result.nextSyncState).toEqual({
+			cursors: {
+				plaid_chk_1: "c3",
+				plaid_cc_1: "c3",
+			},
+		});
+	});
 });
 
 describe("BYO Plaid /investments/holdings/get normalized output", () => {
@@ -998,5 +1077,100 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				closePriceAsOf: "2025-12-04",
 			},
 		]);
+	});
+
+	it("preserves foreign-currency synthetic settlement cash (CUR:CAD in a USD account) as a cash_equiv Holding without mis-inferring USD settlement cash", async () => {
+		const { deps } = harness(() =>
+			Response.json({
+				accounts: [
+					{
+						account_id: "inv_multi_ccy",
+						name: "Multi-Currency Brokerage",
+						type: "investment",
+						subtype: "brokerage",
+						balances: {
+							current: 1365.0,
+							available: 0,
+							iso_currency_code: "USD",
+							unofficial_currency_code: null,
+						},
+					},
+				],
+				securities: [
+					{
+						security_id: "sec_vti",
+						ticker_symbol: "VTI",
+						name: "Vanguard Total Stock Market ETF",
+						type: "etf",
+						is_cash_equivalent: false,
+						iso_currency_code: "USD",
+					},
+					{
+						security_id: "sec_cur_cad",
+						ticker_symbol: "CUR:CAD",
+						name: "Canadian Dollar",
+						type: "cash",
+						is_cash_equivalent: true,
+						close_price: 1.0,
+						close_price_as_of: "2025-12-05",
+						iso_currency_code: "CAD",
+					},
+				],
+				holdings: [
+					{
+						account_id: "inv_multi_ccy",
+						security_id: "sec_vti",
+						quantity: 4,
+						institution_price: 250.0,
+						institution_price_as_of: "2025-12-05",
+						institution_value: 1000.0,
+						cost_basis: 900.0,
+						iso_currency_code: "USD",
+					},
+					{
+						account_id: "inv_multi_ccy",
+						security_id: "sec_cur_cad",
+						quantity: 500,
+						institution_price: 1.0,
+						institution_price_as_of: "2025-12-05",
+						institution_value: 500.0,
+						cost_basis: 500.0,
+						iso_currency_code: "CAD",
+					},
+				],
+			}),
+		);
+		const plaid = createPlaidProvider(deps);
+
+		const result = await plaid.fetchInvestmentsHoldings({
+			credentials: storedCredentials,
+		});
+
+		expect(result.accounts).toEqual([
+			{
+				externalAccountId: "inv_multi_ccy",
+				name: "Multi-Currency Brokerage",
+				type: "investment",
+				subtype: "brokerage",
+				currency: "USD",
+				balance: 136_500,
+				// Foreign holding present and no CUR:USD reported, so USD cash is not falsely inferred as $1,365 - $1,000 = $365.
+				cashSettlementBalance: 0,
+			},
+		]);
+		expect(result.holdings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					externalHoldingId: "inv_multi_ccy:sec_cur_cad",
+					securityId: "sec_cur_cad",
+					symbol: "CUR:CAD",
+					assetClass: "cash_equiv",
+					isCashEquivalent: true,
+					quantity: "500",
+					quoteCurrency: "CAD",
+					institutionValue: 50_000,
+				}),
+			]),
+		);
 	});
 });

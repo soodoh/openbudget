@@ -1004,14 +1004,14 @@ export function createPlaidProvider(
 				quoteCurrency,
 			);
 
-			if (isSyntheticSettlementCash(security)) {
-				if (!accountCurrency || quoteCurrency === accountCurrency) {
-					syntheticCashByAccount.set(
-						row.account_id,
-						(syntheticCashByAccount.get(row.account_id) ?? 0) +
-							institutionValue,
-					);
-				}
+			if (
+				isSyntheticSettlementCash(security) &&
+				(!accountCurrency || quoteCurrency === accountCurrency)
+			) {
+				syntheticCashByAccount.set(
+					row.account_id,
+					(syntheticCashByAccount.get(row.account_id) ?? 0) + institutionValue,
+				);
 				continue;
 			}
 
@@ -1026,7 +1026,8 @@ export function createPlaidProvider(
 			}
 
 			const isCashEquivalent = Boolean(
-				security?.is_cash_equivalent || security?.type === "cash",
+				security?.is_cash_equivalent ||
+					security?.type?.toLowerCase().trim() === "cash",
 			);
 			const assetClass = classifyPlaidAssetClass(
 				security,
@@ -1265,10 +1266,24 @@ export function createPlaidProvider(
 				baseAccounts.map((account) => [account.account_id, account]),
 			);
 			const txAccountIds = req.transactionAccountIds ?? req.externalAccountIds;
-			const requestedAccountIds =
+			const explicitAccountIds =
 				txAccountIds && txAccountIds.length > 0
 					? [...new Set(txAccountIds)]
 					: null;
+			const isUnscoped = explicitAccountIds === null;
+			const hasPerAccountCursors =
+				priorState.cursors !== undefined &&
+				Object.keys(priorState.cursors).length > 0;
+			const requestedAccountIds =
+				explicitAccountIds ??
+				(hasPerAccountCursors
+					? [
+							...new Set([
+								...baseAccounts.map((account) => account.account_id),
+								...Object.keys(priorState.cursors ?? {}),
+							]),
+						]
+					: null);
 
 			if (!requestedAccountIds) {
 				const initialCursor = priorState.cursor ?? "";
@@ -1383,7 +1398,9 @@ export function createPlaidProvider(
 				nextSyncState:
 					Object.keys(nextCursors).length > 0
 						? {
-								...(legacyCursor ? { cursor: legacyCursor } : {}),
+								...(!isUnscoped && legacyCursor
+									? { cursor: legacyCursor }
+									: {}),
 								cursors: nextCursors,
 							}
 						: req.syncState,

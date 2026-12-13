@@ -3,6 +3,10 @@ import {
 	openPlaidLink,
 	openTellerConnect,
 } from "@/components/settings/provider-widgets";
+import {
+	TELLER_CONNECT_PRODUCTS,
+	tellerPemPairRefusal,
+} from "@/lib/contracts/bank-sync";
 
 interface FakeScript {
 	src: string;
@@ -53,8 +57,9 @@ afterEach(() => {
 });
 
 describe("provider-widgets external script loader", () => {
-	it("removes a failed Teller Connect <script> on onerror so a retry loads cleanly", async () => {
+	it("removes a failed Teller Connect <script> on onerror so a retry loads cleanly and passes products", async () => {
 		let attempts = 0;
+		let receivedConfig: Record<string, unknown> | null = null;
 		const { scripts, fakeWindow } = stubDom((script) => {
 			attempts += 1;
 			if (attempts === 1) {
@@ -63,16 +68,23 @@ describe("provider-widgets external script loader", () => {
 			}
 			queueMicrotask(() => {
 				fakeWindow.TellerConnect = {
-					setup: (config: { onSuccess: (payload: unknown) => void }) => ({
-						open: () =>
-							config.onSuccess({
-								accessToken: "tok_recovered",
-								enrollment: {
-									id: "enr_recovered",
-									institution: { name: "Chase" },
-								},
-							}),
-					}),
+					setup: (
+						config: Record<string, unknown> & {
+							onSuccess: (payload: unknown) => void;
+						},
+					) => {
+						receivedConfig = config;
+						return {
+							open: () =>
+								config.onSuccess({
+									accessToken: "tok_recovered",
+									enrollment: {
+										id: "enr_recovered",
+										institution: { name: "Chase" },
+									},
+								}),
+						};
+					},
 				};
 				script.onload?.();
 			});
@@ -91,11 +103,50 @@ describe("provider-widgets external script loader", () => {
 			environment: "development",
 		});
 		expect(attempts).toBe(2);
+		expect(receivedConfig).toMatchObject({
+			applicationId: "app_1",
+			environment: "development",
+			products: [...TELLER_CONNECT_PRODUCTS],
+		});
 		expect(result).toEqual({
 			accessToken: "tok_recovered",
 			enrollmentId: "enr_recovered",
 			institutionName: "Chase",
 		});
+	});
+
+	it("validates Teller PEM certificate and private key format via shared tellerPemPairRefusal helper", () => {
+		const validCert =
+			"-----BEGIN CERTIFICATE-----\nMIIBszCCAVmg\n-----END CERTIFICATE-----";
+		const validKey =
+			"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMG\n-----END PRIVATE KEY-----";
+		const validEcKey =
+			"-----BEGIN EC PRIVATE KEY-----\nMIGHAgEAMBMG\n-----END EC PRIVATE KEY-----";
+		const encryptedKey =
+			"-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGHAgEAMBMG\n-----END ENCRYPTED PRIVATE KEY-----";
+		const procTypeEncrypted =
+			"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nMIGHAgEAMBMG\n-----END RSA PRIVATE KEY-----";
+
+		expect(tellerPemPairRefusal(validCert, validKey)).toBeNull();
+		expect(tellerPemPairRefusal(validCert, validEcKey)).toBeNull();
+		expect(tellerPemPairRefusal("not-a-cert", validKey)).toMatch(
+			/Invalid Teller client certificate/,
+		);
+		expect(
+			tellerPemPairRefusal(
+				"-----BEGIN CERTIFICATE-----\n   \n-----END CERTIFICATE-----",
+				validKey,
+			),
+		).toMatch(/Invalid Teller client certificate/);
+		expect(tellerPemPairRefusal(validCert, encryptedKey)).toMatch(
+			/Passphrase-encrypted Teller private keys are not supported/,
+		);
+		expect(tellerPemPairRefusal(validCert, procTypeEncrypted)).toMatch(
+			/Passphrase-encrypted Teller private keys are not supported/,
+		);
+		expect(tellerPemPairRefusal(validCert, "not-a-key")).toMatch(
+			/Invalid Teller private key/,
+		);
 	});
 
 	it("removes a failed Plaid Link <script> on onerror so a retry loads cleanly", async () => {
