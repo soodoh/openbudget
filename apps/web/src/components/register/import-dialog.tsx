@@ -34,6 +34,7 @@ import type {
 	ImportFileType,
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
+import { detectCsvColumns, extractCsvHeaders } from "@/lib/csv-import";
 import { formatCurrency } from "@/lib/currency";
 import {
 	useCommitImport,
@@ -42,10 +43,6 @@ import {
 	usePreviewImport,
 } from "@/lib/hooks/use-imports";
 import { cn } from "@/lib/utils";
-import {
-	extractCsvHeaders,
-	guessCsvColumnMapClient,
-} from "./register-constants";
 
 const UNMAPPED_VALUE = "__unmapped__";
 const NO_PRESET_VALUE = "__none__";
@@ -153,6 +150,11 @@ export function ImportDialog({
 		return extractCsvHeaders(contents);
 	}, [fileType, preview, contents]);
 
+	const detectedPreset = useMemo(() => {
+		if (fileType !== "csv" || detectedColumns.length === 0) return null;
+		return detectCsvColumns(detectedColumns).preset;
+	}, [fileType, detectedColumns]);
+
 	function applyContents(nextContents: string, nextFileName?: string) {
 		setContents(nextContents);
 		invalidatePreview();
@@ -176,9 +178,9 @@ export function ImportDialog({
 		if (detectedType === "csv" && nextContents.trim()) {
 			const headers = extractCsvHeaders(nextContents);
 			if (headers.length > 0) {
-				const guessed = guessCsvColumnMapClient(headers);
-				setColumnMap(guessed);
-				setAmountMode(guessed.amount ? "single" : "split");
+				const detected = detectCsvColumns(headers);
+				setColumnMap(detected.columnMap);
+				setAmountMode(detected.amountMode);
 				setSelectedPresetId("");
 			}
 		}
@@ -213,7 +215,12 @@ export function ImportDialog({
 		if (!preset) return;
 		setSelectedPresetId(preset.id);
 		setColumnMap(preset.columnMap);
-		setAmountMode(preset.columnMap.amount ? "single" : "split");
+		setAmountMode(
+			!preset.columnMap.amount &&
+				(preset.columnMap.inflow || preset.columnMap.outflow)
+				? "split"
+				: "single",
+		);
 		invalidatePreview();
 	}
 
@@ -227,6 +234,9 @@ export function ImportDialog({
 			if (columnMap.outflow) map.outflow = columnMap.outflow;
 		}
 		if (columnMap.payee) map.payee = columnMap.payee;
+		if (columnMap.originalStatement) {
+			map.originalStatement = columnMap.originalStatement;
+		}
 		if (columnMap.memo) map.memo = columnMap.memo;
 		if (columnMap.importId) map.importId = columnMap.importId;
 		return map;
@@ -294,9 +304,9 @@ export function ImportDialog({
 					result.columns.length > 0 &&
 					!columnMap.date
 				) {
-					const guessed = guessCsvColumnMapClient(result.columns);
-					setColumnMap(guessed);
-					setAmountMode(guessed.amount ? "single" : "split");
+					const detected = detectCsvColumns(result.columns);
+					setColumnMap(detected.columnMap);
+					setAmountMode(detected.amountMode);
 				}
 			},
 			onError: (err) => {
@@ -534,9 +544,19 @@ export function ImportDialog({
 							>
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="space-y-0.5">
-										<p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-											CSV Column Mapping
-										</p>
+										<div className="flex flex-wrap items-center gap-2">
+											<p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+												CSV Column Mapping
+											</p>
+											{detectedPreset && !selectedPresetId && (
+												<Badge
+													variant="secondary"
+													data-testid="csv-detected-preset"
+												>
+													Detected: {detectedPreset.label}
+												</Badge>
+											)}
+										</div>
 										<p className="text-xs text-muted-foreground">
 											Detected columns: {detectedColumns.join(", ")}
 										</p>
@@ -567,7 +587,7 @@ export function ImportDialog({
 									)}
 								</div>
 
-								<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+								<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
 									<ColumnSelect
 										label="Date Column"
 										value={columnMap.date}
@@ -586,6 +606,19 @@ export function ImportDialog({
 											setColumnMap((prev) => ({
 												...prev,
 												payee: val || undefined,
+											}));
+											invalidatePreview();
+										}}
+									/>
+									<ColumnSelect
+										label="Original Statement Column"
+										value={columnMap.originalStatement ?? ""}
+										columns={detectedColumns}
+										optional
+										onChange={(val) => {
+											setColumnMap((prev) => ({
+												...prev,
+												originalStatement: val || undefined,
 											}));
 											invalidatePreview();
 										}}

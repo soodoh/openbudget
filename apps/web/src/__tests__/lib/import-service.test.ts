@@ -173,6 +173,51 @@ describe("ImportService", () => {
 			service.deleteMapping(budgetId, created.id);
 			expect(service.listMappings(budgetId)).toHaveLength(0);
 		});
+
+		it("persists optional originalStatement in saved CSV mappings and honors explicit columnMap overrides", () => {
+			const saved = service.createMapping(budgetId, {
+				name: "Custom Bank with Statement",
+				fileType: "csv",
+				columnMap: {
+					date: "Posted",
+					payee: "Clean Name",
+					originalStatement: "Raw Descriptor",
+					memo: "Note",
+					amount: "Value",
+				},
+			});
+
+			expect(saved.columnMap).toEqual({
+				date: "Posted",
+				payee: "Clean Name",
+				originalStatement: "Raw Descriptor",
+				memo: "Note",
+				amount: "Value",
+			});
+			expect(service.listMappings(budgetId)[0]?.columnMap).toEqual(
+				saved.columnMap,
+			);
+
+			const csv = [
+				"Posted,Clean Name,Raw Descriptor,Note,Value",
+				"2026-03-20,Corner Market,POS DEBIT CORNER MKT 881,Snacks,-14.25",
+			].join("\n");
+
+			const preview = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: csv,
+				columnMap: saved.columnMap,
+			});
+			expect(preview.rows[0]).toMatchObject({
+				date: "2026-03-20",
+				payeeName: "Corner Market",
+				originalStatement: "POS DEBIT CORNER MKT 881",
+				memo: "Snacks",
+				amount: -1425,
+				status: "ready",
+			});
+		});
 	});
 
 	describe("CSV RFC 4180 parsing, date & amount parsing", () => {
@@ -943,6 +988,182 @@ OFXHEADER:100
 			).toMatchObject({
 				payeeName: "Amazon",
 				originalStatement: "AMZN MKTP US*991",
+			});
+		});
+
+		it("auto-detects Monarch Transactions CSV (with and without Owner/Hidden/Id), preserves Original Statement verbatim, and skips duplicates on re-import", () => {
+			const txService = new TransactionService(db);
+			const monarchWithIdCsv = [
+				"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Hidden,Id",
+				'2026-03-10,Blue Bottle Coffee,Coffee Shops,Checking,SQ *BLUE BOTTLE COFFEE 042,Morning latte,-6.50,"coffee,work",Shared,False,monarch-tx-101',
+				'03/11/2026,Acme Payroll,Paychecks,Checking,ACH CREDIT ACME CORP PAYROLL,March salary,"+$2,500.00",,Alex,False,monarch-tx-102',
+				"2026-03-12,Cash Tip,Dining Out,Checking,,Left on table,-5.00,,Shared,False,monarch-tx-103",
+			].join("\n");
+
+			const previewWithId = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: monarchWithIdCsv,
+			});
+
+			expect(previewWithId.rows).toEqual([
+				{
+					rowNumber: 1,
+					date: "2026-03-10",
+					amount: -650,
+					payeeName: "Blue Bottle Coffee",
+					originalStatement: "SQ *BLUE BOTTLE COFFEE 042",
+					memo: "Morning latte",
+					importId: "csv:monarch-tx-101",
+					status: "ready",
+					error: null,
+				},
+				{
+					rowNumber: 2,
+					date: "2026-03-11",
+					amount: 250000,
+					payeeName: "Acme Payroll",
+					originalStatement: "ACH CREDIT ACME CORP PAYROLL",
+					memo: "March salary",
+					importId: "csv:monarch-tx-102",
+					status: "ready",
+					error: null,
+				},
+				{
+					rowNumber: 3,
+					date: "2026-03-12",
+					amount: -500,
+					payeeName: "Cash Tip",
+					originalStatement: "Cash Tip",
+					memo: "Left on table",
+					importId: "csv:monarch-tx-103",
+					status: "ready",
+					error: null,
+				},
+			]);
+
+			expect(
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: monarchWithIdCsv,
+				}),
+			).toEqual({
+				importedCount: 3,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+
+			const committed = txService.list(budgetId).transactions;
+			const coffeeTx = committed.find((t) => t.amount === -650);
+			const payrollTx = committed.find((t) => t.amount === 250000);
+			const tipTx = committed.find((t) => t.amount === -500);
+
+			expect(coffeeTx).toMatchObject({
+				date: "2026-03-10",
+				payeeName: "Blue Bottle Coffee",
+				originalStatement: "SQ *BLUE BOTTLE COFFEE 042",
+				memo: "Morning latte",
+			});
+			expect(payrollTx).toMatchObject({
+				date: "2026-03-11",
+				payeeName: "Acme Payroll",
+				originalStatement: "ACH CREDIT ACME CORP PAYROLL",
+				memo: "March salary",
+			});
+			expect(tipTx).toMatchObject({
+				date: "2026-03-12",
+				payeeName: "Cash Tip",
+				originalStatement: "Cash Tip",
+				memo: "Left on table",
+			});
+
+			// Renaming the transaction Payee keeps Monarch's Original Statement immutable
+			if (!coffeeTx) throw new Error("Expected coffee transaction");
+			expect(
+				txService.update(budgetId, coffeeTx.id, {
+					payeeName: "Blue Bottle",
+				}),
+			).toMatchObject({
+				payeeName: "Blue Bottle",
+				originalStatement: "SQ *BLUE BOTTLE COFFEE 042",
+			});
+
+			// Re-importing the same Monarch CSV (plus one new incremental row) skips existing Ids
+			const incrementalWithIdCsv = [
+				monarchWithIdCsv,
+				"2026-03-14,Trader Joe's,Groceries,Checking,TRADER JOE'S #124 QPS,Produce,-42.15,groceries,Shared,False,monarch-tx-104",
+			].join("\n");
+
+			const rePreviewWithId = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: incrementalWithIdCsv,
+			});
+			expect(rePreviewWithId.rows.map((r) => r.status)).toEqual([
+				"duplicate",
+				"duplicate",
+				"duplicate",
+				"ready",
+			]);
+
+			expect(
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: incrementalWithIdCsv,
+				}),
+			).toEqual({
+				importedCount: 1,
+				duplicateCount: 3,
+				invalidCount: 0,
+			});
+
+			// 8-column Monarch CSV without Owner/Hidden/Id uses deterministic hash fallback for deduplication
+			const monarchWithoutIdCsv = [
+				"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags",
+				"2026-03-15,Whole Foods,Groceries,Checking,WHOLEFDS MKT #10244,Dinner items,-68.90,food",
+			].join("\n");
+
+			const previewWithoutId = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: monarchWithoutIdCsv,
+			});
+			expect(previewWithoutId.rows).toEqual([
+				expect.objectContaining({
+					date: "2026-03-15",
+					amount: -6890,
+					payeeName: "Whole Foods",
+					originalStatement: "WHOLEFDS MKT #10244",
+					memo: "Dinner items",
+					importId: expect.stringMatching(/^csv:[0-9a-f]{16}:1$/),
+					status: "ready",
+				}),
+			]);
+
+			expect(
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: monarchWithoutIdCsv,
+				}),
+			).toEqual({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+
+			expect(
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: monarchWithoutIdCsv,
+				}),
+			).toEqual({
+				importedCount: 0,
+				duplicateCount: 1,
+				invalidCount: 0,
 			});
 		});
 	});

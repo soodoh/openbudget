@@ -6,17 +6,24 @@ import { guessCsvColumnMapClient } from "@/components/register/register-constant
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type {
 	ImportCommitResponse,
+	ImportMappingDto,
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
 
-const { previewMutate, commitMutate, createMappingMutate } = vi.hoisted(() => ({
+const {
+	previewMutate,
+	commitMutate,
+	createMappingMutate,
+	importMappingsState,
+} = vi.hoisted(() => ({
 	previewMutate: vi.fn(),
 	commitMutate: vi.fn(),
 	createMappingMutate: vi.fn(),
+	importMappingsState: { current: [] as ImportMappingDto[] },
 }));
 
 vi.mock("@/lib/hooks/use-imports", () => ({
-	useImportMappings: () => ({ data: [] }),
+	useImportMappings: () => ({ data: importMappingsState.current }),
 	useCreateImportMapping: () => ({
 		mutate: createMappingMutate,
 		isPending: false,
@@ -60,6 +67,7 @@ beforeEach(() => {
 	previewMutate.mockReset();
 	commitMutate.mockReset();
 	createMappingMutate.mockReset();
+	importMappingsState.current = [];
 });
 
 describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
@@ -482,5 +490,298 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 		);
 
 		await expect.element(page.getByTestId("import-summary")).toBeVisible();
+	});
+
+	it("auto-detects Monarch Money CSV preset, populates Original Statement selector, and preserves manual overrides and saved presets", async () => {
+		importMappingsState.current = [
+			{
+				id: "preset-custom",
+				budgetId: "budget-1",
+				name: "Saved Custom Preset",
+				fileType: "csv",
+				columnMap: {
+					date: "Date",
+					payee: "Original Statement",
+					memo: "Category",
+					amount: "Amount",
+				},
+			},
+		];
+
+		const monarchCsvWithId = [
+			"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Hidden,Id",
+			"2026-03-10,Blue Bottle Coffee,Coffee Shops,Checking,SQ *BLUE BOTTLE COFFEE 042,Morning latte,-6.50,coffee,Shared,False,monarch-101",
+		].join("\n");
+
+		previewMutate.mockImplementation((input, opts) => {
+			opts?.onSuccess?.({
+				columns: [
+					"Date",
+					"Merchant",
+					"Category",
+					"Account",
+					"Original Statement",
+					"Notes",
+					"Amount",
+					"Tags",
+					"Owner",
+					"Hidden",
+					"Id",
+				],
+				rows: [
+					{
+						rowNumber: 1,
+						date: "2026-03-10",
+						amount: -650,
+						payeeName: "Blue Bottle Coffee",
+						originalStatement: input.columnMap?.originalStatement
+							? "SQ *BLUE BOTTLE COFFEE 042"
+							: "Blue Bottle Coffee",
+						memo: input.columnMap?.memo === "Tags" ? "coffee" : "Morning latte",
+						importId: "csv:monarch-101",
+						status: "ready",
+						error: null,
+					},
+				],
+			});
+		});
+		commitMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+		});
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await page.getByRole("button", { name: "Paste Text" }).click();
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill(monarchCsvWithId);
+
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.toHaveTextContent("Detected: Monarch Money");
+		await expect
+			.element(page.getByLabelText("Date Column"))
+			.toMatchTextContent("Date");
+		await expect
+			.element(page.getByLabelText("Payee Column"))
+			.toMatchTextContent("Merchant");
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Original Statement");
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Notes");
+		await expect
+			.element(page.getByLabelText("Import ID Column"))
+			.toMatchTextContent("Id");
+		await expect
+			.element(page.getByLabelText("Amount Column"))
+			.toMatchTextContent("Amount");
+
+		// Manually override Memo Column to "Tags" and verify it is preserved through preview and commit
+		await page.getByLabelText("Memo Column").click();
+		await page.getByRole("option", { name: "Tags", exact: true }).click();
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Tags");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+
+		expect(previewMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				columnMap: {
+					date: "Date",
+					payee: "Merchant",
+					originalStatement: "Original Statement",
+					memo: "Tags",
+					amount: "Amount",
+					importId: "Id",
+				},
+			}),
+			expect.any(Object),
+		);
+
+		// Loading a saved user mapping preset applies the saved mapping and hides the auto-detected badge
+		await page.getByLabelText("Saved mapping preset").click();
+		await page
+			.getByRole("option", { name: "Saved Custom Preset", exact: true })
+			.click();
+
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Payee Column"))
+			.toMatchTextContent("Original Statement");
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Not mapped");
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Category");
+
+		// Pasting an 8-column Monarch CSV without Id detects Monarch Money with Import ID unmapped
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill(
+				"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags\n2026-03-10,Whole Foods,Groceries,Checking,WHOLEFDS #102,Dinner,-42.00,food",
+			);
+
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.toHaveTextContent("Detected: Monarch Money");
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Original Statement");
+		await expect
+			.element(page.getByLabelText("Import ID Column"))
+			.toMatchTextContent("Not mapped");
+
+		// Pasting a generic bank CSV does not show the Monarch preset indicator
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill("Date,Description,Amount\n2026-03-11,Bakery,-12.00");
+
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Payee Column"))
+			.toMatchTextContent("Description");
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Not mapped");
+	});
+
+	it("detects Monarch preset on CSV file upload, supports clearing Original Statement override on commit, and saves Original Statement in user presets", async () => {
+		const monarchCsv = [
+			"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags",
+			"2026-03-15,Trader Joe's,Groceries,Checking,TRADER JOE'S #124,Weekly groceries,-54.20,food",
+		].join("\n");
+
+		previewMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				columns: [
+					"Date",
+					"Merchant",
+					"Category",
+					"Account",
+					"Original Statement",
+					"Notes",
+					"Amount",
+					"Tags",
+				],
+				rows: [
+					{
+						rowNumber: 1,
+						date: "2026-03-15",
+						amount: -5420,
+						payeeName: "Trader Joe's",
+						originalStatement: "Trader Joe's",
+						memo: "Weekly groceries",
+						importId: "csv:hash:1",
+						status: "ready",
+						error: null,
+					},
+				],
+			});
+		});
+		commitMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+		});
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		const fileInput = (await page
+			.getByLabelText("Choose import file")
+			.element()) as HTMLInputElement;
+		const dataTransfer = new DataTransfer();
+		dataTransfer.items.add(
+			new File([monarchCsv], "monarch-export.csv", { type: "text/csv" }),
+		);
+		fileInput.files = dataTransfer.files;
+		fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+		await expect
+			.element(page.getByText("Loaded: monarch-export.csv"))
+			.toBeVisible();
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.toHaveTextContent("Detected: Monarch Money");
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Original Statement");
+
+		// Save current mapping (with Original Statement) as a user preset
+		await page
+			.getByLabelText("Save mapping preset name")
+			.fill("My Monarch Checking");
+		await page.getByRole("button", { name: "Save Preset" }).click();
+
+		expect(createMappingMutate).toHaveBeenCalledWith(
+			{
+				name: "My Monarch Checking",
+				fileType: "csv",
+				columnMap: {
+					date: "Date",
+					payee: "Merchant",
+					originalStatement: "Original Statement",
+					memo: "Notes",
+					amount: "Amount",
+				},
+			},
+			expect.any(Object),
+		);
+
+		// Manually unmap Original Statement Column and confirm preview + commit preserve that override
+		await page.getByLabelText("Original Statement Column").click();
+		await page.getByRole("option", { name: "Not mapped", exact: true }).click();
+		await expect
+			.element(page.getByLabelText("Original Statement Column"))
+			.toMatchTextContent("Not mapped");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		await page.getByRole("button", { name: "Confirm Import (1)" }).click();
+
+		const expectedOverriddenMap = {
+			date: "Date",
+			payee: "Merchant",
+			memo: "Notes",
+			amount: "Amount",
+		};
+		expect(previewMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ columnMap: expectedOverriddenMap }),
+			expect.any(Object),
+		);
+		expect(commitMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ columnMap: expectedOverriddenMap }),
+			expect.any(Object),
+		);
 	});
 });
