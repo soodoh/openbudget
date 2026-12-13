@@ -18,7 +18,6 @@ import type {
 import { BankSyncProviderError } from "@/lib/bank-sync/types";
 import type { PlaidLinkTokenDto } from "@/lib/contracts/bank-sync";
 import {
-	type BankSyncProviderId,
 	type Day,
 	type InvestmentAssetClass,
 	isValidDay,
@@ -27,7 +26,6 @@ import {
 	PLAID_ENVIRONMENTS,
 	type PlaidEnvironment,
 } from "@/lib/contracts/common";
-import { getVault, type Vault, VaultError } from "@/lib/crypto/vault";
 import { negateMinor, toMinorUnits } from "@/lib/currency";
 import { type SafeFetchDeps, safeFetch, UnsafeUrlError } from "@/lib/net/ssrf";
 
@@ -102,19 +100,11 @@ export interface PlaidInvestmentsHoldingsResult {
 	holdings: PlaidInvestmentHolding[];
 }
 
-export type PlaidHoldingsConnectionInput =
-	| {
-			/** Plaintext credentials JSON opened from the vault. */
-			credentials: string;
-			externalAccountIds?: readonly string[];
-	  }
-	| {
-			/** Stored `bank_connection` row (`provider: "plaid"`). */
-			provider: BankSyncProviderId;
-			encryptedCredentials: string;
-			vault?: () => Vault;
-			externalAccountIds?: readonly string[];
-	  };
+export interface PlaidHoldingsConnectionInput {
+	/** Plaintext credentials JSON opened from the vault by the calling service. */
+	credentials: string;
+	externalAccountIds?: readonly string[];
+}
 
 export interface PlaidBankSyncProvider extends BankSyncProvider {
 	fetchInvestmentsHoldings(
@@ -125,6 +115,7 @@ export interface PlaidBankSyncProvider extends BankSyncProvider {
 const plaidErrorBodySchema = z.object({
 	error_type: z.string().optional(),
 	error_code: z.string().optional(),
+	error_message: z.string().optional(),
 	display_message: z.string().nullish(),
 });
 
@@ -192,7 +183,12 @@ const transactionsSyncResponseSchema = z.object({
 	accounts: z.array(plaidAccountSchema).default([]),
 	added: z.array(plaidTransactionSchema),
 	modified: z.array(plaidTransactionSchema),
-	removed: z.array(z.object({ transaction_id: z.string().min(1) })),
+	removed: z.array(
+		z.object({
+			transaction_id: z.string().min(1),
+			account_id: z.string().min(1).nullish(),
+		}),
+	),
 	next_cursor: z.string(),
 	has_more: z.boolean(),
 });
@@ -419,6 +415,19 @@ async function plaidPost(
 	return { ok: true, body, rawText };
 }
 
+function isOptionalProductRejection(body: unknown): boolean {
+	const parsed = plaidErrorBodySchema.safeParse(body);
+	if (!parsed.success) return false;
+	const code = parsed.data.error_code ?? "";
+	if (code === "INVALID_PRODUCT" || code === "PRODUCTS_NOT_SUPPORTED") {
+		return true;
+	}
+	return (
+		code === "INVALID_FIELD" &&
+		/optional_products/i.test(parsed.data.error_message ?? "")
+	);
+}
+
 /**
  * Creates a short-lived Plaid Link token (`/link/token/create`) for initial
  * enrollment or Update Mode reconnect. Never returns secrets.
@@ -435,7 +444,8 @@ export async function createPlaidLinkToken(
 			"Enter both a Plaid client_id and secret.",
 		);
 	}
-	const payload: Record<string, unknown> =
+	const context = request.mode === "update" ? "fetch" : "setup";
+	const basePayload: Record<string, unknown> =
 		request.mode === "update"
 			? {
 					client_id: clientId,
@@ -454,22 +464,32 @@ export async function createPlaidLinkToken(
 					country_codes: ["US", "CA"],
 					user: { client_user_id: request.clientUserId },
 					products: ["transactions"],
-					optional_products: ["investments"],
 					transactions: { days_requested: 730 },
 				};
-	const res = await plaidPost(
+	let res = await plaidPost(
 		request.environment,
 		"/link/token/create",
-		payload,
+		request.mode === "initial"
+			? { ...basePayload, optional_products: ["investments"] }
+			: basePayload,
 		deps,
-		request.mode === "update" ? "fetch" : "setup",
+		context,
 	);
-	if (!res.ok) {
-		throw classifyPlaidFailure(
-			res.status,
-			res.body,
-			request.mode === "update" ? "fetch" : "setup",
+	if (
+		!res.ok &&
+		request.mode === "initial" &&
+		isOptionalProductRejection(res.body)
+	) {
+		res = await plaidPost(
+			request.environment,
+			"/link/token/create",
+			basePayload,
+			deps,
+			context,
 		);
+	}
+	if (!res.ok) {
+		throw classifyPlaidFailure(res.status, res.body, context);
 	}
 	const parsed = linkTokenResponseSchema.safeParse(res.body);
 	if (!parsed.success) {
@@ -821,7 +841,7 @@ async function fetchTransactionsSync(
 			string,
 			{ row: PlaidRawTransaction; modified: boolean; addedInBatch: boolean }
 		>();
-		const removedIds = new Set<string>();
+		const removedById = new Map<string, string | null>();
 		let restarted = false;
 
 		for (let page = 0; page < PLAID_MAX_SYNC_PAGES; page += 1) {
@@ -860,7 +880,7 @@ async function fetchTransactionsSync(
 				syncedAccounts.set(account.account_id, account);
 			}
 			for (const row of parsed.data.added) {
-				removedIds.delete(row.transaction_id);
+				removedById.delete(row.transaction_id);
 				staged.set(row.transaction_id, {
 					row,
 					modified: false,
@@ -869,7 +889,7 @@ async function fetchTransactionsSync(
 			}
 			for (const row of parsed.data.modified) {
 				const prior = staged.get(row.transaction_id);
-				removedIds.delete(row.transaction_id);
+				removedById.delete(row.transaction_id);
 				staged.set(row.transaction_id, {
 					row,
 					modified: !prior?.addedInBatch,
@@ -877,18 +897,31 @@ async function fetchTransactionsSync(
 				});
 			}
 			for (const removed of parsed.data.removed) {
+				const prior = staged.get(removed.transaction_id);
 				staged.delete(removed.transaction_id);
-				removedIds.add(removed.transaction_id);
+				removedById.set(
+					removed.transaction_id,
+					removed.account_id ?? prior?.row.account_id ?? null,
+				);
 			}
-			cursor = parsed.data.next_cursor;
+			const nextCursor = parsed.data.next_cursor.trim();
 			if (!parsed.data.has_more) {
 				return {
 					syncedAccounts,
 					staged: [...staged.values()],
-					removedIds: [...removedIds],
-					nextCursor: cursor,
+					removed: [...removedById.entries()].map(
+						([transactionId, accountId]) => ({ transactionId, accountId }),
+					),
+					nextCursor,
 				};
 			}
+			if (!nextCursor || nextCursor === cursor) {
+				throw new BankSyncProviderError(
+					"provider",
+					"Plaid sent a transactions sync cursor that did not advance",
+				);
+			}
+			cursor = nextCursor;
 		}
 
 		if (!restarted) {
@@ -911,31 +944,7 @@ export function createPlaidProvider(
 	async function fetchInvestmentsHoldings(
 		connection: PlaidHoldingsConnectionInput,
 	): Promise<PlaidInvestmentsHoldingsResult> {
-		let rawCredentials: string;
-		if ("credentials" in connection) {
-			rawCredentials = connection.credentials;
-		} else {
-			if (connection.provider !== "plaid") {
-				throw new BankSyncProviderError(
-					"provider",
-					"Investment holdings sync requires a Plaid Bank Connection",
-				);
-			}
-			const vault = (connection.vault ?? getVault)();
-			try {
-				rawCredentials = vault.open(connection.encryptedCredentials);
-			} catch (error) {
-				if (error instanceof VaultError) {
-					throw new BankSyncProviderError(
-						"auth",
-						"The saved Plaid credentials can no longer be decrypted. Reconnect Plaid to continue.",
-					);
-				}
-				throw error;
-			}
-		}
-
-		const credentials = parsePlaidStoredCredentials(rawCredentials);
+		const credentials = parsePlaidStoredCredentials(connection.credentials);
 		const accountIds = connection.externalAccountIds
 			? [...connection.externalAccountIds]
 			: undefined;
@@ -1232,10 +1241,17 @@ export function createPlaidProvider(
 				req.window?.end ?? new Date().toISOString().slice(0, 10);
 			const institution = credentials.institutionName ?? null;
 			const baseAccounts = await fetchPlaidAccounts(credentials, deps);
+			const balanceAllowed = req.externalAccountIds
+				? new Set(req.externalAccountIds)
+				: null;
+			const filterAccounts = (raw: readonly PlaidRawAccount[]) =>
+				balanceAllowed
+					? raw.filter((account) => balanceAllowed.has(account.account_id))
+					: raw;
 
 			if (req.balancesOnly) {
 				return {
-					accounts: baseAccounts.map((account) =>
+					accounts: filterAccounts(baseAccounts).map((account) =>
 						mapPlaidAccount(account, institution, balanceDate),
 					),
 					transactions: [],
@@ -1248,53 +1264,66 @@ export function createPlaidProvider(
 			const mergedAccounts = new Map<string, PlaidRawAccount>(
 				baseAccounts.map((account) => [account.account_id, account]),
 			);
+			const txAccountIds = req.transactionAccountIds ?? req.externalAccountIds;
 			const requestedAccountIds =
-				req.externalAccountIds && req.externalAccountIds.length > 0
-					? [...new Set(req.externalAccountIds)]
+				txAccountIds && txAccountIds.length > 0
+					? [...new Set(txAccountIds)]
 					: null;
 
 			if (!requestedAccountIds) {
 				const initialCursor = priorState.cursor ?? "";
-				const { syncedAccounts, staged, removedIds, nextCursor } =
+				const { syncedAccounts, staged, removed, nextCursor } =
 					await fetchTransactionsSync(credentials, initialCursor, deps);
 				for (const [id, account] of syncedAccounts) {
 					mergedAccounts.set(id, account);
 				}
-				const accounts = [...mergedAccounts.values()].map((account) =>
+				const allMappedAccounts = [...mergedAccounts.values()].map((account) =>
 					mapPlaidAccount(account, institution, balanceDate),
 				);
 				const accountCurrencies = new Map(
-					accounts.map((account) => [
+					allMappedAccounts.map((account) => [
 						account.externalAccountId,
 						account.currency,
 					]),
+				);
+				const accounts = filterAccounts([...mergedAccounts.values()]).map(
+					(account) => mapPlaidAccount(account, institution, balanceDate),
 				);
 				return {
 					accounts,
 					transactions: staged.map(({ row, modified }) =>
 						mapPlaidTransaction(row, accountCurrencies, modified),
 					),
-					removedExternalTransactionIds: removedIds,
+					removedExternalTransactionIds: removed.map((r) => r.transactionId),
 					nextSyncState: nextCursor ? { cursor: nextCursor } : req.syncState,
 					providerErrors: [],
 				};
+			}
+
+			// Preserve legacy `{ cursor }` for unrequested sibling accounts when
+			// migrating to per-account `{ cursors }`.
+			const legacyCursor = priorState.cursor;
+			const nextCursors: Record<string, string> = {
+				...(priorState.cursors ?? {}),
+			};
+			if (legacyCursor) {
+				for (const account of baseAccounts) {
+					if (!(account.account_id in nextCursors)) {
+						nextCursors[account.account_id] = legacyCursor;
+					}
+				}
 			}
 
 			// Group requested accounts by their individual cursor so per-account Sync Now
 			// or newly linked accounts never drop deltas for unrequested sibling accounts.
 			const cursorGroups = new Map<string, Set<string>>();
 			for (const accountId of requestedAccountIds) {
-				const accountCursor = priorState.cursors
-					? (priorState.cursors[accountId] ?? "")
-					: (priorState.cursor ?? "");
+				const accountCursor = nextCursors[accountId] ?? legacyCursor ?? "";
 				const group = cursorGroups.get(accountCursor) ?? new Set<string>();
 				group.add(accountId);
 				cursorGroups.set(accountCursor, group);
 			}
 
-			const nextCursors: Record<string, string> = {
-				...(priorState.cursors ?? {}),
-			};
 			const collectedStaged: {
 				row: PlaidRawTransaction;
 				modified: boolean;
@@ -1302,18 +1331,27 @@ export function createPlaidProvider(
 			const collectedRemoved = new Set<string>();
 
 			for (const [groupCursor, groupAccountIds] of cursorGroups) {
-				const { syncedAccounts, staged, removedIds, nextCursor } =
+				const { syncedAccounts, staged, removed, nextCursor } =
 					await fetchTransactionsSync(credentials, groupCursor, deps);
 				for (const [id, account] of syncedAccounts) {
 					mergedAccounts.set(id, account);
+					if (legacyCursor && !(id in nextCursors)) {
+						nextCursors[id] = legacyCursor;
+					}
 				}
 				for (const entry of staged) {
 					if (groupAccountIds.has(entry.row.account_id)) {
 						collectedStaged.push(entry);
 					}
 				}
-				for (const removedId of removedIds) {
-					collectedRemoved.add(removedId);
+				for (const entry of removed) {
+					if (
+						entry.accountId
+							? groupAccountIds.has(entry.accountId)
+							: groupCursor !== ""
+					) {
+						collectedRemoved.add(entry.transactionId);
+					}
 				}
 				if (nextCursor) {
 					for (const accountId of groupAccountIds) {
@@ -1322,14 +1360,17 @@ export function createPlaidProvider(
 				}
 			}
 
-			const accounts = [...mergedAccounts.values()].map((account) =>
+			const allMappedAccounts = [...mergedAccounts.values()].map((account) =>
 				mapPlaidAccount(account, institution, balanceDate),
 			);
 			const accountCurrencies = new Map(
-				accounts.map((account) => [
+				allMappedAccounts.map((account) => [
 					account.externalAccountId,
 					account.currency,
 				]),
+			);
+			const accounts = filterAccounts([...mergedAccounts.values()]).map(
+				(account) => mapPlaidAccount(account, institution, balanceDate),
 			);
 			const transactions = collectedStaged.map(({ row, modified }) =>
 				mapPlaidTransaction(row, accountCurrencies, modified),
@@ -1341,7 +1382,10 @@ export function createPlaidProvider(
 				removedExternalTransactionIds: [...collectedRemoved],
 				nextSyncState:
 					Object.keys(nextCursors).length > 0
-						? { cursors: nextCursors }
+						? {
+								...(legacyCursor ? { cursor: legacyCursor } : {}),
+								cursors: nextCursors,
+							}
 						: req.syncState,
 				providerErrors: [],
 			};

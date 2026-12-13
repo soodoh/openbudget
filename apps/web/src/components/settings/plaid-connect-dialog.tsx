@@ -15,6 +15,7 @@ import type {
 	PlaidLinkTokenDto,
 } from "@/lib/contracts/bank-sync";
 import {
+	BANK_SYNC_CONNECT_LABELS,
 	PLAID_ENVIRONMENT_LABELS,
 	PLAID_ENVIRONMENTS,
 	type PlaidEnvironment,
@@ -29,7 +30,7 @@ import { openPlaidLink } from "./provider-widgets";
 export function PlaidConnectDialog({
 	open,
 	onOpenChange,
-	title = "Connect BYO Plaid",
+	title = BANK_SYNC_CONNECT_LABELS.plaid,
 	submitLabel = "Launch Plaid Link",
 	onCreateLinkToken,
 	onSubmit,

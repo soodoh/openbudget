@@ -64,8 +64,10 @@ export interface FetchRequest {
 	syncState: unknown;
 	/** Inclusive dates; at most `maxWindowDays` long when the provider sets it. */
 	window?: { start: Day; end: Day };
-	/** Limits the fetch to these external accounts. */
+	/** Limits account and balance reporting to these external accounts (omit for all connection accounts). */
 	externalAccountIds?: string[];
+	/** Limits transaction fetching and per-account cursors to these external accounts (defaults to `externalAccountIds`). */
+	transactionAccountIds?: string[];
 	/** Skip transactions and report accounts and balances only. */
 	balancesOnly?: boolean;
 }

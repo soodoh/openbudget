@@ -8,7 +8,6 @@ import {
 	createPlaidProvider,
 } from "@/lib/bank-sync/providers/plaid";
 import { BankSyncProviderError } from "@/lib/bank-sync/types";
-import { createVault } from "@/lib/crypto/vault";
 import type { LookupFn } from "@/lib/net/ssrf";
 
 const CLIENT_ID = "plaid_client_id_abc";
@@ -111,6 +110,48 @@ describe("BYO Plaid Link token creation and public token exchange", () => {
 			expiration: "2026-12-13T12:00:00Z",
 		});
 		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("retries initial /link/token/create once without optional_products when Plaid rejects investments with INVALID_PRODUCT", async () => {
+		const payloads: Record<string, unknown>[] = [];
+		const { fetch, deps } = harness((_url, body) => {
+			payloads.push(body);
+			if (body.optional_products) {
+				return Response.json(
+					{
+						error_type: "INVALID_INPUT",
+						error_code: "INVALID_PRODUCT",
+						error_message:
+							'client is not authorized to access the following products: ["investments"]',
+					},
+					{ status: 400 },
+				);
+			}
+			return Response.json({
+				link_token: "link-transactions-only-1",
+				expiration: "2026-12-13T12:00:00Z",
+			});
+		});
+
+		const token = await createPlaidLinkToken(
+			{
+				mode: "initial",
+				clientId: CLIENT_ID,
+				secret: SECRET,
+				environment: "production",
+				clientUserId: "budget-1",
+			},
+			deps,
+		);
+
+		expect(token).toEqual({
+			linkToken: "link-transactions-only-1",
+			expiration: "2026-12-13T12:00:00Z",
+		});
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(payloads[0]).toHaveProperty("optional_products", ["investments"]);
+		expect(payloads[1]).not.toHaveProperty("optional_products");
+		expect(payloads[1]).toHaveProperty("products", ["transactions"]);
 	});
 
 	it("creates an Update Mode Plaid Link token on production using access_token without products", async () => {
@@ -533,10 +574,126 @@ describe("BYO Plaid /transactions/sync cursor pagination and sign normalization"
 		expect(error.message).not.toContain(SECRET);
 		expect(error.message).not.toContain(ACCESS_TOKEN);
 	});
+
+	it("preserves legacy { cursor } for unrequested sibling accounts when migrating to { cursors } during a subset sync", async () => {
+		const cursorsSeen: (string | undefined)[] = [];
+		const { plaid } = harness((url, body) => {
+			if (url.pathname === "/accounts/get") {
+				return Response.json({
+					accounts: [plaidAccounts[0], plaidAccounts[1]],
+				});
+			}
+			const cursor = body.cursor as string | undefined;
+			cursorsSeen.push(cursor);
+			return Response.json({
+				accounts: [plaidAccounts[0], plaidAccounts[1]],
+				added: [],
+				modified: [],
+				removed: [],
+				next_cursor: cursor === "cursor-legacy-1" ? "cursor-v2" : "cursor-v3",
+				has_more: false,
+			});
+		});
+
+		// Subset sync on plaid_chk_1 only from legacy { cursor: "cursor-legacy-1" }
+		const first = await plaid.fetch({
+			credentials: storedCredentials,
+			syncState: { cursor: "cursor-legacy-1" },
+			transactionAccountIds: ["plaid_chk_1"],
+		});
+
+		// Follow-up subset sync on sibling plaid_cc_1 must resume from "cursor-legacy-1", never ""
+		await plaid.fetch({
+			credentials: storedCredentials,
+			syncState: first.nextSyncState,
+			transactionAccountIds: ["plaid_cc_1"],
+		});
+
+		expect(cursorsSeen).toEqual(["cursor-legacy-1", "cursor-legacy-1"]);
+	});
+
+	it("scopes removed transactions by RemovedTransaction.account_id across cursor groups so backfilling from empty cursor does not replay sibling removals", async () => {
+		const { plaid } = harness((url, body) => {
+			if (url.pathname === "/accounts/get") {
+				return Response.json({
+					accounts: [plaidAccounts[0], plaidAccounts[1]],
+				});
+			}
+			const cursor = body.cursor as string | undefined;
+			if (!cursor) {
+				return Response.json({
+					accounts: [plaidAccounts[0], plaidAccounts[1]],
+					added: [],
+					modified: [],
+					removed: [
+						{
+							transaction_id: "tx_removed_sibling_chk",
+							account_id: "plaid_chk_1",
+						},
+						{
+							transaction_id: "tx_removed_own_cc",
+							account_id: "plaid_cc_1",
+						},
+					],
+					next_cursor: "cursor-v2",
+					has_more: false,
+				});
+			}
+			return Response.json({
+				accounts: [plaidAccounts[0], plaidAccounts[1]],
+				added: [],
+				modified: [],
+				removed: [],
+				next_cursor: "cursor-v2",
+				has_more: false,
+			});
+		});
+
+		const result = await plaid.fetch({
+			credentials: storedCredentials,
+			syncState: { cursors: { plaid_chk_1: "cursor-v2" } },
+			transactionAccountIds: ["plaid_chk_1", "plaid_cc_1"],
+		});
+
+		expect(result.removedExternalTransactionIds).toEqual(["tx_removed_own_cc"]);
+	});
+
+	it.each([
+		["empty next_cursor", ""],
+		["unchanged next_cursor", "cursor-stuck"],
+	])(
+		"guards against has_more: true with %s without looping endlessly",
+		async (_label, badNextCursor) => {
+			const { plaid, fetch } = harness((url) => {
+				if (url.pathname === "/accounts/get") {
+					return Response.json({ accounts: [plaidAccounts[0]] });
+				}
+				return Response.json({
+					accounts: [plaidAccounts[0]],
+					added: [],
+					modified: [],
+					removed: [],
+					next_cursor: badNextCursor,
+					has_more: true,
+				});
+			});
+
+			const error = await plaid
+				.fetch({
+					credentials: storedCredentials,
+					syncState: { cursor: "cursor-stuck" },
+				})
+				.catch((e) => e);
+
+			expect(error).toBeInstanceOf(BankSyncProviderError);
+			expect(error.kind).toBe("provider");
+			// 1 /accounts/get + 1 /transactions/sync
+			expect(fetch).toHaveBeenCalledTimes(2);
+		},
+	);
 });
 
 describe("BYO Plaid /investments/holdings/get normalized output", () => {
-	const VAULT_KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 	const storedCredentials = JSON.stringify({
 		clientId: CLIENT_ID,
 		secret: SECRET,
@@ -702,7 +859,6 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 	}`;
 
 	it("normalizes Holdings, lossless high-precision decimal quantities, cost basis, asset classes, and non-double-counted cashSettlementBalance", async () => {
-		const vault = createVault({ key: VAULT_KEY });
 		const { deps } = harness((url, body) => {
 			expect(url.pathname).toBe("/investments/holdings/get");
 			expect(body).toEqual({
@@ -719,9 +875,7 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 		const plaid = createPlaidProvider(deps);
 
 		const result = await plaid.fetchInvestmentsHoldings({
-			provider: "plaid",
-			encryptedCredentials: vault.seal(storedCredentials),
-			vault: () => vault,
+			credentials: storedCredentials,
 			externalAccountIds: ["inv_brk_1", "inv_ira_2"],
 		});
 

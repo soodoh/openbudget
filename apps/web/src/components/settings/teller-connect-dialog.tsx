@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+	BANK_SYNC_CONNECT_LABELS,
 	TELLER_DISCONNECT_QUOTA_WARNING,
 	TELLER_ENVIRONMENT_LABELS,
 	TELLER_ENVIRONMENTS,
@@ -26,7 +27,7 @@ import { openTellerConnect } from "./provider-widgets";
 export function TellerConnectDialog({
 	open,
 	onOpenChange,
-	title = "Connect Teller",
+	title = BANK_SYNC_CONNECT_LABELS.teller,
 	submitLabel = "Launch Teller Connect",
 	initialApplicationId = "",
 	initialEnvironment = "development",

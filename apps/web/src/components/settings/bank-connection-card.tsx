@@ -218,7 +218,7 @@ function ConnectionProblem({
 					});
 				}
 			} catch {
-				setTellerDefaults(null);
+				setTellerDefaults((prev) => prev);
 			} finally {
 				setLaunchingUpdate(false);
 			}
@@ -240,32 +240,33 @@ function ConnectionProblem({
 				if (linked) {
 					await reconnect.mutateAsync({ connectionId: connection.id });
 				}
-			} else if (session.applicationId) {
-				const enrolled = await openTellerConnect({
-					applicationId: session.applicationId,
-					environment: session.environment,
-					enrollmentId: session.enrollmentId,
-				});
-				if (enrolled) {
-					await reconnect.mutateAsync({
-						connectionId: connection.id,
-						setupToken: JSON.stringify({
-							accessToken: enrolled.accessToken,
-							enrollmentId: enrolled.enrollmentId,
-						}),
-					});
-				}
 			} else {
 				setTellerDefaults({
-					applicationId: "",
+					applicationId: session.applicationId ?? "",
 					environment: session.environment,
 					enrollmentId: session.enrollmentId,
 				});
-				setOpen(true);
+				if (session.applicationId) {
+					const enrolled = await openTellerConnect({
+						applicationId: session.applicationId,
+						environment: session.environment,
+						enrollmentId: session.enrollmentId,
+					});
+					if (enrolled) {
+						await reconnect.mutateAsync({
+							connectionId: connection.id,
+							setupToken: JSON.stringify({
+								accessToken: enrolled.accessToken,
+								enrollmentId: enrolled.enrollmentId,
+							}),
+						});
+					}
+				} else {
+					setOpen(true);
+				}
 			}
 		} catch (cause) {
 			setReconnectError(cause instanceof Error ? cause.message : String(cause));
-			setOpen(true);
 		} finally {
 			setLaunchingUpdate(false);
 		}

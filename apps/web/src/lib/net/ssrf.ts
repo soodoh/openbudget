@@ -228,12 +228,21 @@ async function fetchPinned(
 	throw lastError;
 }
 
+function stripClientTlsCredentials(
+	tls: BunFetchRequestInit["tls"],
+): BunFetchRequestInit["tls"] {
+	if (!tls) return undefined;
+	const { cert: _cert, key: _key, passphrase: _passphrase, ...rest } = tls;
+	return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
 /**
  * `fetch` for user-supplied servers. Moves `user:pass@` into a Basic
  * `Authorization` header (so the URL with credentials never reaches `fetch`),
  * connects only to addresses it checked, follows at most a few redirects
- * itself, re-validating and re-pinning each hop and dropping credentials once
- * the origin changes, and times out after 30 seconds.
+ * itself, re-validating and re-pinning each hop and dropping credentials (both
+ * `Authorization` and mTLS client cert/key) once the origin changes, and times
+ * out after 30 seconds.
  */
 export async function safeFetch(
 	url: string,
@@ -254,6 +263,7 @@ export async function safeFetch(
 	}
 	let method = init.method ?? "GET";
 	let body = init.body;
+	let tls = init.tls;
 	for (let hop = 0; ; hop++) {
 		target.username = "";
 		target.password = "";
@@ -262,6 +272,7 @@ export async function safeFetch(
 			method,
 			body,
 			headers,
+			tls,
 			redirect: "manual",
 			signal: withTimeout(init.signal),
 		});
@@ -276,7 +287,10 @@ export async function safeFetch(
 			new URL(location, target),
 			lookup,
 		));
-		if (target.origin !== origin) headers.delete("authorization");
+		if (target.origin !== origin) {
+			headers.delete("authorization");
+			tls = stripClientTlsCredentials(tls);
+		}
 		if (
 			response.status === 303 ||
 			((response.status === 301 || response.status === 302) &&

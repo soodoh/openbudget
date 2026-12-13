@@ -404,10 +404,11 @@ async function fetchAccountTransactions(
 		const page = parsed.data;
 		if (page.length === 0) break;
 
-		let addedOnPage = 0;
+		let unseenOnPage = 0;
 		for (const row of page) {
 			if (seenIds.has(row.id)) continue;
 			seenIds.add(row.id);
+			unseenOnPage += 1;
 			if (!isValidDay(row.date)) {
 				throw new BankSyncProviderError(
 					"provider",
@@ -428,13 +429,12 @@ async function fetchAccountTransactions(
 				memo: null,
 				pending: row.status === "pending",
 			});
-			addedOnPage += 1;
 		}
 
 		const last = page[page.length - 1];
 		if (
 			page.length < TELLER_PAGE_SIZE ||
-			addedOnPage === 0 ||
+			unseenOnPage === 0 ||
 			(window && last.date < window.start) ||
 			last.id === fromId
 		) {
@@ -530,17 +530,21 @@ export function createTellerProvider(
 			);
 			const balanceDate: Day =
 				req.window?.end ?? new Date().toISOString().slice(0, 10);
+			const balanceAllowed = req.externalAccountIds
+				? new Set(req.externalAccountIds)
+				: null;
 			const accounts: ProviderAccount[] = [];
 			for (const account of rawAccounts) {
+				if (balanceAllowed && !balanceAllowed.has(account.id)) continue;
 				accounts.push(
 					await fetchAccountBalance(account, balanceDate, credentials, deps),
 				);
 			}
 			const transactions: ProviderTransaction[] = [];
 			if (!req.balancesOnly) {
-				const allowed = req.externalAccountIds
-					? new Set(req.externalAccountIds)
-					: null;
+				const txAccountIds =
+					req.transactionAccountIds ?? req.externalAccountIds;
+				const allowed = txAccountIds ? new Set(txAccountIds) : null;
 				for (const account of rawAccounts) {
 					if (allowed && !allowed.has(account.id)) continue;
 					transactions.push(

@@ -417,6 +417,63 @@ describe("Teller mTLS accounts, balances, pagination, and disconnected errors", 
 		expect(result.transactions.at(-1)?.externalTransactionId).toBe("txn_p2_0");
 	});
 
+	it("continues paginating past a full page of newer transactions dated after an older backfill window.end", async () => {
+		const seenFromIds: (string | null)[] = [];
+		const newerPage = Array.from({ length: 250 }, (_, index) => ({
+			id: `txn_newer_${index}`,
+			account_id: "acc_chk_1",
+			amount: "-2.00",
+			date: "2025-12-10",
+			description: `NEWER ${index}`,
+			status: "posted",
+		}));
+		const olderWindowPage = [
+			{
+				id: "txn_in_older_window",
+				account_id: "acc_chk_1",
+				amount: "-19.99",
+				date: "2025-08-15",
+				description: "BACKFILL MATCH",
+				status: "posted",
+			},
+			{
+				id: "txn_before_older_window",
+				account_id: "acc_chk_1",
+				amount: "-4.00",
+				date: "2025-05-01",
+				description: "TOO OLD",
+				status: "posted",
+			},
+		];
+		const { teller } = provider(
+			responder({
+				transactionsByAccount: {
+					acc_chk_1: (params) => {
+						const fromId = params.get("from_id");
+						seenFromIds.push(fromId);
+						return fromId === "txn_newer_249" ? olderWindowPage : newerPage;
+					},
+				},
+			}),
+		);
+
+		const result = await teller.fetch({
+			credentials,
+			syncState: null,
+			window: { start: "2025-06-01", end: "2025-08-29" },
+			transactionAccountIds: ["acc_chk_1"],
+		});
+
+		expect(seenFromIds).toEqual([null, "txn_newer_249"]);
+		expect(result.accounts.map((a) => a.externalAccountId)).toEqual([
+			"acc_chk_1",
+			"acc_cc_1",
+		]);
+		expect(result.transactions.map((t) => t.externalTransactionId)).toEqual([
+			"txn_in_older_window",
+		]);
+	});
+
 	it.each([
 		[
 			"MFA required (enrollment.disconnected.user_action.mfa_required)",

@@ -67,6 +67,11 @@ declare global {
 
 const scriptPromises = new Map<string, Promise<void>>();
 
+function evictExternalScript(url: string): void {
+	scriptPromises.delete(url);
+	document.querySelector<HTMLScriptElement>(`script[src="${url}"]`)?.remove();
+}
+
 function loadExternalScript(url: string, label: string): Promise<void> {
 	const existing = scriptPromises.get(url);
 	if (existing) return existing;
@@ -84,6 +89,7 @@ function loadExternalScript(url: string, label: string): Promise<void> {
 		script.onload = () => resolve();
 		script.onerror = () => {
 			scriptPromises.delete(url);
+			script.remove();
 			reject(
 				new Error(`Unable to load ${label}. Check your internet connection.`),
 			);
@@ -110,6 +116,7 @@ export async function openTellerConnect(options: {
 	}
 	const sdk = window.TellerConnect;
 	if (!sdk) {
+		evictExternalScript(TELLER_CONNECT_SCRIPT_URL);
 		throw new Error("Teller Connect failed to initialize in this browser.");
 	}
 	return new Promise<TellerConnectResult | null>((resolve, reject) => {
@@ -172,6 +179,7 @@ export async function openPlaidLink(
 	}
 	const sdk = window.Plaid;
 	if (!sdk) {
+		evictExternalScript(PLAID_LINK_SCRIPT_URL);
 		throw new Error("Plaid Link failed to initialize in this browser.");
 	}
 	return new Promise<PlaidLinkResult | null>((resolve, reject) => {

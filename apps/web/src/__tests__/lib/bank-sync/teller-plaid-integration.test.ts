@@ -523,15 +523,20 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 			afterSecond.find((r) => r.externalTransactionId === "plaid_tx_reconciled")
 				?.amount,
 		).toBe(-4_000); // Reconciled row stayed immutable!
-		expect(
-			afterSecond.find(
-				(r) => r.externalTransactionId === "plaid_tx_unreconciled",
-			),
-		).toMatchObject({
+		const modifiedUnreconciled = afterSecond.find(
+			(r) => r.externalTransactionId === "plaid_tx_unreconciled",
+		);
+		expect(modifiedUnreconciled).toMatchObject({
 			amount: -2_500,
 			originalStatement: "DINER WITH TIP",
 			reviewStatus: "needs_review",
 		});
+		const rawModifiedRow = db
+			.select({ updatedAt: schema.transaction.updatedAt })
+			.from(schema.transaction)
+			.where(eq(schema.transaction.id, modifiedUnreconciled?.id ?? ""))
+			.get();
+		expect(rawModifiedRow?.updatedAt.getTime()).toBe(NOW.getTime());
 		expect(
 			afterSecond.find(
 				(r) => r.externalTransactionId === "plaid_posted_bistro",
@@ -796,5 +801,101 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 		expect(rowsBAfterFullSync.map((r) => r.externalTransactionId)).toEqual(
 			expect.arrayContaining(["tx_b_init", "tx_b_delta"]),
 		);
+	});
+
+	it("opens Plaid credentials in BankConnectionService for investment holdings sync", async () => {
+		const fetchMock = vi.fn(
+			async (pinnedUrl: string, init: BunFetchRequestInit) => {
+				const url = new URL(pinnedUrl);
+				url.host = new Headers(init.headers).get("host") ?? url.host;
+				if (url.pathname === "/item/public_token/exchange") {
+					return Response.json({
+						access_token: PLAID_ACCESS_TOKEN,
+						item_id: "item_inv_1",
+					});
+				}
+				if (url.pathname === "/accounts/get") {
+					return Response.json({
+						accounts: [
+							{
+								account_id: "inv_1",
+								name: "Brokerage",
+								type: "investment",
+								subtype: "brokerage",
+								balances: { current: 1000.0, iso_currency_code: "USD" },
+							},
+						],
+					});
+				}
+				if (url.pathname === "/investments/holdings/get") {
+					return Response.json({
+						accounts: [
+							{
+								account_id: "inv_1",
+								name: "Brokerage",
+								type: "investment",
+								subtype: "brokerage",
+								balances: { current: 1000.0, iso_currency_code: "USD" },
+							},
+						],
+						securities: [
+							{
+								security_id: "sec_1",
+								ticker_symbol: "VTI",
+								name: "Vanguard Total Stock Market ETF",
+								type: "etf",
+								iso_currency_code: "USD",
+							},
+						],
+						holdings: [
+							{
+								account_id: "inv_1",
+								security_id: "sec_1",
+								quantity: 4,
+								institution_price: 250.0,
+								institution_value: 1000.0,
+								cost_basis: 800.0,
+								iso_currency_code: "USD",
+							},
+						],
+					});
+				}
+				return new Response("Not Found", { status: 404 });
+			},
+		);
+
+		const connections = new BankConnectionService(db, {
+			vault: () => vault,
+			provider: { fetch: fetchMock, lookup: publicLookup },
+		});
+		const connection = await connections.connect("budget", "owner", {
+			provider: "plaid",
+			setupToken: JSON.stringify({
+				clientId: PLAID_CLIENT_ID,
+				secret: PLAID_SECRET,
+				environment: "sandbox",
+				publicToken: "public-inv-1",
+			}),
+		});
+
+		const holdings = await connections.fetchPlaidInvestmentsHoldings(
+			"budget",
+			connection.id,
+			"editor",
+			["inv_1"],
+		);
+		expect(holdings.holdings).toHaveLength(1);
+		expect(holdings.holdings[0]).toMatchObject({
+			symbol: "VTI",
+			quantity: "4",
+			institutionValue: 100_000,
+		});
+		await expect(
+			connections.fetchPlaidInvestmentsHoldings(
+				"budget",
+				connection.id,
+				"viewer",
+			),
+		).rejects.toMatchObject({ status: 403 });
 	});
 });

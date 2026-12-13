@@ -15,7 +15,11 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
-import { createPlaidLinkToken } from "@/lib/bank-sync/providers/plaid";
+import {
+	createPlaidLinkToken,
+	createPlaidProvider,
+	type PlaidInvestmentsHoldingsResult,
+} from "@/lib/bank-sync/providers/plaid";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	type BankSyncProvider,
@@ -215,30 +219,38 @@ function claimCredentials(provider: BankSyncProvider, token: string) {
 	return runProviderCall(() => provider.connect(token));
 }
 
-function tryOpenCredentials(
+/** Opens the connection's credentials; a key problem means Reconnect. */
+export function openCredentials(
 	vault: Vault,
-	encryptedCredentials: string,
-): string | null {
+	connection: Pick<BankConnectionRow, "encryptedCredentials">,
+): { ok: true; credentials: string } | { ok: false; error: string } {
 	try {
-		return vault.open(encryptedCredentials);
+		return {
+			ok: true,
+			credentials: vault.open(connection.encryptedCredentials),
+		};
 	} catch (error) {
-		if (error instanceof VaultError) return null;
-		throw error;
+		if (!(error instanceof VaultError)) throw error;
+		return {
+			ok: false,
+			error:
+				"The saved credentials can no longer be decrypted. Reconnect to continue.",
+		};
 	}
 }
 
 function requireOpenCredentials(
 	vault: Vault,
-	encryptedCredentials: string,
+	connection: Pick<BankConnectionRow, "encryptedCredentials">,
 ): string {
-	const opened = tryOpenCredentials(vault, encryptedCredentials);
-	if (opened === null) {
+	const opened = openCredentials(vault, connection);
+	if (!opened.ok) {
 		throw new ServiceError(
 			409,
 			"The saved credentials can no longer be decrypted. Reconnect with fresh credentials to continue.",
 		);
 	}
-	return opened;
+	return opened.credentials;
 }
 
 export class BankConnectionService {
@@ -332,10 +344,7 @@ export class BankConnectionService {
 				"This Bank Connection reconnects with a new Setup Token",
 			);
 		}
-		const credentials = requireOpenCredentials(
-			vault,
-			existing.encryptedCredentials,
-		);
+		const credentials = requireOpenCredentials(vault, existing);
 		const createSession = provider.createReconnectSession;
 		return runProviderCall(() =>
 			createSession({ credentials, clientUserId: budgetId }),
@@ -354,10 +363,8 @@ export class BankConnectionService {
 		const input = ledgerInput(reconnectBankInput, draft);
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
 		const provider = this.provider(existing);
-		const existingCredentials = tryOpenCredentials(
-			vault,
-			existing.encryptedCredentials,
-		);
+		const opened = openCredentials(vault, existing);
+		const existingCredentials = opened.ok ? opened.credentials : null;
 
 		let nextCredentials: string | null;
 		let nextSyncState: unknown = existing.syncState ?? null;
@@ -381,8 +388,7 @@ export class BankConnectionService {
 		}
 
 		const activeCredentials =
-			nextCredentials ??
-			requireOpenCredentials(vault, existing.encryptedCredentials);
+			nextCredentials ?? requireOpenCredentials(vault, existing);
 		const outcome = await fetchAccounts(
 			provider,
 			activeCredentials,
@@ -413,23 +419,47 @@ export class BankConnectionService {
 		requireWriteRole(actorRole, "Viewers cannot check Bank Connections");
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
-		const credentials = tryOpenCredentials(
-			vault,
-			existing.encryptedCredentials,
-		);
-		if (credentials === null) {
+		const opened = openCredentials(vault, existing);
+		if (!opened.ok) {
 			return this.save(budgetId, connectionId, {
 				status: "reconnect_required",
-				lastError:
-					"The saved credentials can no longer be decrypted. Reconnect to continue.",
+				lastError: opened.error,
 			});
 		}
 		const outcome = await fetchAccounts(
 			this.provider(existing),
-			credentials,
+			opened.credentials,
 			existing.syncState ?? null,
 		);
 		return this.save(budgetId, connectionId, connectionHealth(outcome));
+	}
+
+	/**
+	 * Opens a Plaid Bank Connection's credentials in the service layer and
+	 * fetches normalized `/investments/holdings/get` accounts and Holdings.
+	 */
+	async fetchPlaidInvestmentsHoldings(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+		externalAccountIds?: readonly string[],
+	): Promise<PlaidInvestmentsHoldingsResult> {
+		requireWriteRole(actorRole, "Viewers cannot sync Bank Connections");
+		const vault = this.vault();
+		const existing = requireBankConnection(this.db, budgetId, connectionId);
+		if (existing.provider !== "plaid") {
+			throw new ServiceError(
+				422,
+				"Investment holdings sync requires a Plaid Bank Connection",
+			);
+		}
+		const credentials = requireOpenCredentials(vault, existing);
+		return runProviderCall(() =>
+			createPlaidProvider(this.deps.provider).fetchInvestmentsHoldings({
+				credentials,
+				externalAccountIds,
+			}),
+		);
 	}
 
 	/**

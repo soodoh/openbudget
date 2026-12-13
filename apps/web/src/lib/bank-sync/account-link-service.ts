@@ -250,7 +250,11 @@ export class BankAccountLinkService {
 			opened.credentials,
 			connection.syncState ?? null,
 			range,
-			importingLinks.map((link) => link.externalAccountId),
+			{
+				transactionAccountIds: importingLinks.map(
+					(link) => link.externalAccountId,
+				),
+			},
 		);
 		if (!outcome.ok) {
 			this.db.transaction((tx) =>

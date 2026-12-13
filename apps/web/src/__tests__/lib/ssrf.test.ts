@@ -238,6 +238,58 @@ describe("safeFetch", () => {
 		expect(new Headers(init.headers).has("authorization")).toBe(false);
 	});
 
+	it("strips mTLS client cert and key on cross-origin redirects while keeping them on same-origin redirects", async () => {
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(null, {
+					status: 307,
+					headers: { location: "https://api.teller.io/v2/accounts" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(null, {
+					status: 307,
+					headers: { location: "https://cdn.other.example.com/accounts" },
+				}),
+			)
+			.mockResolvedValueOnce(new Response("done"));
+
+		await safeFetch(
+			"https://api.teller.io/accounts",
+			{
+				headers: { authorization: "Basic dG9rZW46" },
+				tls: { cert: "PEM-CERT", key: "PEM-KEY" },
+			},
+			{ fetch, lookup: resolvesTo(PUBLIC_IP) },
+		);
+
+		expect(fetch).toHaveBeenCalledTimes(3);
+		const [, sameOriginInit] = fetch.mock.calls[1] as [
+			string,
+			BunFetchRequestInit,
+		];
+		expect(new Headers(sameOriginInit.headers).get("authorization")).toBe(
+			"Basic dG9rZW46",
+		);
+		expect(sameOriginInit.tls).toEqual({
+			cert: "PEM-CERT",
+			key: "PEM-KEY",
+			serverName: "api.teller.io",
+		});
+
+		const [, crossOriginInit] = fetch.mock.calls[2] as [
+			string,
+			BunFetchRequestInit,
+		];
+		expect(new Headers(crossOriginInit.headers).has("authorization")).toBe(
+			false,
+		);
+		expect(crossOriginInit.tls).toEqual({
+			serverName: "cdn.other.example.com",
+		});
+	});
+
 	it("never calls fetch for a rejected URL", async () => {
 		const fetch = vi.fn();
 

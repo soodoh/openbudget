@@ -19,6 +19,7 @@ import { applyBalanceOnly } from "@/lib/bank-sync/balance-only";
 import {
 	type BankConnectionRow,
 	connectionHealth,
+	openCredentials,
 	type ProviderFetchOutcome,
 } from "@/lib/bank-sync/bank-connection-service";
 import { applyLinkedRows } from "@/lib/bank-sync/pipeline";
@@ -52,7 +53,7 @@ import {
 	chunkDayRange,
 	type Day,
 } from "@/lib/contracts/common";
-import { type Vault, VaultError } from "@/lib/crypto/vault";
+import type { Vault } from "@/lib/crypto/vault";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import type { DbExecutor, LedgerDb } from "@/lib/services/payee-service";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
@@ -89,25 +90,14 @@ export interface SyncRunResult extends BankSyncRunDto {
 /** Inclusive dates to request; null means balances only. */
 export type SyncRange = { start: Day; end: Day } | null;
 
-/** Opens the connection's credentials; a key problem means Reconnect. */
-export function openCredentials(
-	vault: Vault,
-	connection: Pick<BankConnectionRow, "encryptedCredentials">,
-): { ok: true; credentials: string } | { ok: false; error: string } {
-	try {
-		return {
-			ok: true,
-			credentials: vault.open(connection.encryptedCredentials),
-		};
-	} catch (error) {
-		if (!(error instanceof VaultError)) throw error;
-		return {
-			ok: false,
-			error:
-				"The saved credentials can no longer be decrypted. Reconnect to continue.",
-		};
-	}
+export interface SyncAccountScope {
+	/** Balance-scope external account IDs (omit to report all connection accounts). */
+	externalAccountIds?: readonly string[];
+	/** Transaction-scope external account IDs (omit to default to `externalAccountIds`). */
+	transactionAccountIds?: readonly string[];
 }
+
+export { openCredentials };
 
 /**
  * Fetches `range` in windows of at most `MAX_SYNC_WINDOW_DAYS` (or the
@@ -119,7 +109,7 @@ export async function fetchSyncRange(
 	credentials: string,
 	syncState: unknown,
 	range: SyncRange,
-	externalAccountIds?: readonly string[],
+	scope: SyncAccountScope = {},
 ): Promise<ProviderFetchOutcome> {
 	const windows = !range
 		? []
@@ -130,9 +120,13 @@ export async function fetchSyncRange(
 					Math.min(provider.maxWindowDays, MAX_SYNC_WINDOW_DAYS),
 				)
 			: [range];
-	const accountScope =
-		externalAccountIds && externalAccountIds.length > 0
-			? [...externalAccountIds]
+	const balanceScope =
+		scope.externalAccountIds && scope.externalAccountIds.length > 0
+			? [...scope.externalAccountIds]
+			: undefined;
+	const transactionScope =
+		scope.transactionAccountIds && scope.transactionAccountIds.length > 0
+			? [...scope.transactionAccountIds]
 			: undefined;
 	try {
 		if (windows.length === 0) {
@@ -142,6 +136,7 @@ export async function fetchSyncRange(
 					credentials,
 					syncState,
 					balancesOnly: true,
+					...(balanceScope ? { externalAccountIds: balanceScope } : {}),
 				}),
 			};
 		}
@@ -152,7 +147,10 @@ export async function fetchSyncRange(
 				credentials,
 				syncState: state,
 				window,
-				...(accountScope ? { externalAccountIds: accountScope } : {}),
+				...(balanceScope ? { externalAccountIds: balanceScope } : {}),
+				...(transactionScope
+					? { transactionAccountIds: transactionScope }
+					: {}),
 			});
 			state = result.nextSyncState;
 			results.push(result);
@@ -466,7 +464,7 @@ export async function runConnectionSync(
 		opened.credentials,
 		connection.syncState ?? null,
 		range,
-		transactionAccountIds,
+		{ transactionAccountIds },
 	);
 	try {
 		const outcomes = db.transaction(

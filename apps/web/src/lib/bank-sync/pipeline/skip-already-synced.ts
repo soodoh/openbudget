@@ -59,7 +59,7 @@ export const skipAlreadySynced: PostedRowStage = (ctx, row) => {
 						amount: row.amount,
 						originalStatement: nextStatement,
 						...(ledgerChanged ? { reviewStatus: "needs_review" as const } : {}),
-						updatedAt: new Date(),
+						updatedAt: ctx.now,
 					})
 					.where(eq(transaction.id, existing.id))
 					.run();

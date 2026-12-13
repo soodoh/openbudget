@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { TELLER_DISCONNECT_QUOTA_WARNING } from "@/lib/contracts/common";
+import { openTellerConnect } from "@/components/settings/provider-widgets";
+import {
+	BANK_SYNC_CONNECT_LABELS,
+	TELLER_DISCONNECT_QUOTA_WARNING,
+} from "@/lib/contracts/common";
 import {
 	bankSyncUrl,
 	connectionsUrl,
@@ -23,6 +27,13 @@ const KEY = [
 ].join("\n");
 
 afterEach(() => {
+	for (const src of [
+		"https://cdn.teller.io/connect/connect.js",
+		"https://cdn.plaid.com/link/v2/stable/link-initialize.js",
+	]) {
+		document.querySelector(`script[src="${src}"]`)?.remove();
+	}
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	Reflect.deleteProperty(window, "TellerConnect");
 	Reflect.deleteProperty(window, "Plaid");
@@ -254,3 +265,174 @@ it.each(["editor", "viewer"] as const)(
 		}
 	},
 );
+
+it("does not pop open the full credential-replacement dialog on transient or widget reconnect errors and preserves Teller enrollmentId", async () => {
+	let shouldFailWidget = true;
+	const tellerSetup = vi.fn((config: Record<string, unknown>) => ({
+		open: () => {
+			if (shouldFailWidget) {
+				const onFailure = config.onFailure as (f: { message: string }) => void;
+				onFailure({ message: "Bank MFA code expired. Try again." });
+				return;
+			}
+			const onSuccess = config.onSuccess as (enrollment: unknown) => void;
+			onSuccess({
+				accessToken: "token_teller_repaired_2",
+				enrollment: {
+					id: config.enrollmentId ?? "enr_wrong_new_id",
+					institution: { name: "Chase" },
+				},
+			});
+		},
+	}));
+	Object.assign(window, { TellerConnect: { setup: tellerSetup } });
+
+	stubBankSyncApi({
+		role: "owner",
+		status: enabledStatus,
+		connections: [
+			makeConnection({
+				id: "conn-teller-err",
+				provider: "teller",
+				displayName: "Teller (Chase)",
+				status: "reconnect_required",
+				lastError:
+					"Your bank requires multi-factor authentication. Reconnect Teller to continue.",
+			}),
+			makeConnection({
+				id: "conn-plaid-err",
+				provider: "plaid",
+				displayName: "Plaid (Royal Bank)",
+				status: "reconnect_required",
+				lastError:
+					"Your bank login needs attention (ITEM_LOGIN_REQUIRED). Reconnect with Plaid Link Update Mode.",
+			}),
+		],
+		reconnectFailure: {
+			status: 503,
+			error: "Plaid is temporarily unavailable (HTTP 503). Try again later.",
+		},
+	});
+	Object.assign(window, {
+		Plaid: {
+			create: vi.fn((config: Record<string, unknown>) => ({
+				open: () => {
+					const onSuccess = config.onSuccess as (t: string) => void;
+					onSuccess("public-update-1");
+				},
+			})),
+		},
+	});
+	await renderBankSyncSettings();
+
+	const alerts = page.getByRole("alert");
+	// 1. Teller widget failure shows error in banner and does NOT open TellerConnectDialog.
+	await alerts.nth(0).getByRole("button", { name: "Reconnect" }).click();
+	await expect
+		.element(alerts.nth(0))
+		.toMatchTextContent(/Bank MFA code expired/);
+	await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+	// 2. Plaid transient 503 failure shows error in banner and does NOT open PlaidConnectDialog.
+	await alerts.nth(1).getByRole("button", { name: "Reconnect" }).click();
+	await expect
+		.element(alerts.nth(1))
+		.toMatchTextContent(/temporarily unavailable/);
+	await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+	// 3. Connect dialogs use canonical BANK_SYNC_CONNECT_LABELS titles.
+	await page
+		.getByRole("button", { name: BANK_SYNC_CONNECT_LABELS.plaid })
+		.click();
+	await expect
+		.element(
+			page
+				.getByRole("dialog")
+				.getByRole("heading", { name: BANK_SYNC_CONNECT_LABELS.plaid }),
+		)
+		.toBeVisible();
+	await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
+	// 4. Opening "Replace mTLS certificate" still carries the preloaded enrollmentId.
+	shouldFailWidget = false;
+	tellerSetup.mockClear();
+	await alerts
+		.nth(0)
+		.getByRole("button", { name: "Replace mTLS certificate" })
+		.click();
+	const dialog = page.getByRole("dialog");
+	await expect
+		.element(dialog.getByLabelText("Application ID"))
+		.toHaveValue("app_stub_1");
+	await dialog.getByLabelText("Client Certificate (PEM)").fill(CERT);
+	await dialog.getByLabelText("Private Key (PEM)").fill(KEY);
+	await dialog.getByRole("button", { name: "Launch Teller Connect" }).click();
+	expect(tellerSetup).toHaveBeenCalledWith(
+		expect.objectContaining({ enrollmentId: "enr_stub_1" }),
+	);
+});
+
+it("removes a failed external widget <script> element on load error so a retry succeeds", async () => {
+	const originalAppendChild = document.head.appendChild.bind(document.head);
+	let attempts = 0;
+	vi.spyOn(document.head, "appendChild").mockImplementation(
+		<T extends Node>(node: T): T => {
+			if (
+				node instanceof HTMLScriptElement &&
+				node.src === "https://cdn.teller.io/connect/connect.js"
+			) {
+				attempts += 1;
+				node.type = "text/plain";
+				const appended = originalAppendChild(node);
+				if (attempts === 1) {
+					queueMicrotask(() => {
+						node.onerror?.(new Event("error"));
+					});
+				} else {
+					queueMicrotask(() => {
+						Object.assign(window, {
+							TellerConnect: {
+								setup: (config: { onSuccess: (payload: unknown) => void }) => ({
+									open: () =>
+										config.onSuccess({
+											accessToken: "token_retry_ok",
+											enrollment: {
+												id: "enr_retry_ok",
+												institution: { name: "Chase" },
+											},
+										}),
+								}),
+							},
+						});
+						node.onload?.(new Event("load"));
+					});
+				}
+				return appended;
+			}
+			return originalAppendChild(node);
+		},
+	);
+
+	await expect(
+		openTellerConnect({
+			applicationId: "app_retry_1",
+			environment: "development",
+		}),
+	).rejects.toThrow(/Unable to load Teller Connect/);
+	expect(
+		document.querySelector(
+			'script[src="https://cdn.teller.io/connect/connect.js"]',
+		),
+	).toBeNull();
+
+	const enrolled = await openTellerConnect({
+		applicationId: "app_retry_1",
+		environment: "development",
+	});
+	expect(attempts).toBe(2);
+	expect(enrolled).toEqual({
+		accessToken: "token_retry_ok",
+		enrollmentId: "enr_retry_ok",
+		institutionName: "Chase",
+	});
+});
