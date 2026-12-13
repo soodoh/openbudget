@@ -2463,4 +2463,78 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			txSplitBoth.id,
 		]);
 	});
+
+	it("filters transactions by onBudget and entryKind and rejects invalid filter values", async () => {
+		const { listHandler } = await loadHandlers("viewer");
+		const accounts = new AccountService(db);
+		const txService = new TransactionService(db);
+
+		const trackingAccount = accounts.create(budgetId, {
+			name: "Home Equity",
+			type: "real_estate",
+			onBudget: false,
+			openingBalance: 250_000_00,
+			openingDate: "2026-03-01",
+		});
+
+		const budgetNormal = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-05",
+			amount: -4_500,
+			memo: "Budget normal",
+		});
+		const trackingNormal = txService.create(budgetId, {
+			accountId: trackingAccount.id,
+			date: "2026-03-06",
+			amount: -1_200,
+			memo: "Tracking normal",
+		});
+		const reconcileRes = accounts.reconcile(budgetId, {
+			accountId,
+			statementBalance: 20_000,
+			date: "2026-03-07",
+			createAdjustment: true,
+		});
+		expect(reconcileRes.adjustmentTransactionId).not.toBeNull();
+
+		const fetchList = async (qs: string) => {
+			const res = await listHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions?${qs}`,
+				),
+				params: { budgetId },
+			} as Parameters<typeof listHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return res;
+		};
+
+		const onBudgetNormalRes = await fetchList("onBudget=true&entryKind=normal");
+		expect(onBudgetNormalRes.status).toBe(200);
+		const onBudgetNormalBody =
+			(await onBudgetNormalRes.json()) as TransactionListResponse;
+		expect(onBudgetNormalBody.transactions.map((t) => t.id)).toEqual([
+			budgetNormal.id,
+		]);
+
+		const trackingRes = await fetchList("onBudget=false&entryKind=normal");
+		expect(trackingRes.status).toBe(200);
+		const trackingBody = (await trackingRes.json()) as TransactionListResponse;
+		expect(trackingBody.transactions.map((t) => t.id)).toEqual([
+			trackingNormal.id,
+		]);
+
+		const adjustmentsRes = await fetchList("entryKind=adjustment");
+		expect(adjustmentsRes.status).toBe(200);
+		const adjustmentsBody =
+			(await adjustmentsRes.json()) as TransactionListResponse;
+		expect(adjustmentsBody.transactions.map((t) => t.id)).toEqual([
+			reconcileRes.adjustmentTransactionId,
+		]);
+
+		const badOnBudget = await fetchList("onBudget=maybe");
+		expect(badOnBudget.status).toBe(400);
+
+		const badEntryKind = await fetchList("entryKind=bogus");
+		expect(badEntryKind.status).toBe(400);
+	});
 });

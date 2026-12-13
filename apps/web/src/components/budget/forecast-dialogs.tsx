@@ -1,5 +1,5 @@
 import { ArrowRightLeft, Wand2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -257,18 +257,25 @@ export function ForecastMoveRolloverDialog({
 	const hideAmounts = useHideAmounts();
 	const moveRollover = useMoveForecastRollover(budgetId);
 
-	const initialFromKey = defaultFromTarget
+	const defaultFromKey = defaultFromTarget
 		? forecastPlanTargetKey(defaultFromTarget)
-		: ((activeRolloverRows[0] &&
-				forecastPlanTargetKey(activeRolloverRows[0].target)) ??
-			"");
-	const [fromKey, setFromKey] = useState(initialFromKey);
+		: "";
+	const [fromKey, setFromKey] = useState(defaultFromKey);
 	const [toKey, setToKey] = useState("");
 	const [amountDraft, setAmountDraft] = useState("");
 
-	if (amountLocked && open) {
-		onOpenChange(false);
-	}
+	useEffect(() => {
+		if (!open) return;
+		setFromKey(defaultFromKey);
+		setToKey("");
+		setAmountDraft("");
+	}, [open, defaultFromKey]);
+
+	useEffect(() => {
+		if (amountLocked && open) {
+			onOpenChange(false);
+		}
+	}, [amountLocked, open, onOpenChange]);
 
 	const effectiveFromRow =
 		activeRolloverRows.find(
@@ -296,14 +303,9 @@ export function ForecastMoveRolloverDialog({
 
 	return (
 		<Dialog
-			open={open}
+			open={open && !amountLocked}
 			onOpenChange={(next) => {
-				if (next) {
-					setFromKey(initialFromKey);
-					setToKey("");
-					setAmountDraft("");
-				}
-				onOpenChange(next);
+				if (!moveRollover.isPending) onOpenChange(next);
 			}}
 		>
 			<DialogContent className="sm:max-w-md">
@@ -423,11 +425,12 @@ export function ForecastMoveRolloverDialog({
 	);
 }
 
-function transactionAmountForCategories(
+export function transactionAmountForCategories(
 	txn: TransactionDto,
 	categoryIds: ReadonlySet<string>,
 	uncategorizedOnly: boolean,
 ): Minor | null {
+	if (txn.entryKind !== "normal" || txn.isHidden) return null;
 	if (uncategorizedOnly) {
 		if (txn.transferTransactionId !== null) return null;
 		if (txn.splits.length > 0) {
@@ -466,15 +469,27 @@ export function ForecastTransactionDrilldown({
 	uncategorizedOnly?: boolean;
 }) {
 	const formatAmount = useFormatAmount();
+	const drilldownScopeKey = `${budgetId}:${month}:${
+		uncategorizedOnly ? "uncategorized" : [...categoryIds].sort().join(",")
+	}`;
+	const [scopeKey, setScopeKey] = useState(drilldownScopeKey);
 	const [cursors, setCursors] = useState<string[]>([]);
+	let activeCursors = cursors;
+	if (scopeKey !== drilldownScopeKey) {
+		setScopeKey(drilldownScopeKey);
+		setCursors([]);
+		activeCursors = [];
+	}
 	const singleCategoryId =
 		!uncategorizedOnly && categoryIds.length === 1 ? categoryIds[0] : undefined;
 	const { data, isPending, isError } = useTransactions(budgetId, {
 		...(singleCategoryId !== undefined && { categoryId: singleCategoryId }),
+		onBudget: true,
+		entryKind: "normal",
 		startDate: `${month}-01`,
 		endDate: lastDayOfMonth(month),
 		isHidden: false,
-		cursor: cursors.at(-1),
+		cursor: activeCursors.at(-1),
 	});
 	const idSet = new Set(categoryIds);
 	const rows = (data?.transactions ?? []).flatMap((txn) => {
@@ -530,13 +545,13 @@ export function ForecastTransactionDrilldown({
 						))}
 					</ul>
 				))}
-			{(cursors.length > 0 || Boolean(nextCursor)) && (
+			{(activeCursors.length > 0 || Boolean(nextCursor)) && (
 				<div className="flex gap-1.5">
 					<Button
 						type="button"
 						size="xs"
 						variant="outline"
-						disabled={cursors.length === 0}
+						disabled={activeCursors.length === 0}
 						onClick={() => setCursors((prev) => prev.slice(0, -1))}
 					>
 						Previous

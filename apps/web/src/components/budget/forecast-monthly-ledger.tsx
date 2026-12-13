@@ -348,16 +348,6 @@ export function ForecastMonthlyLedger({
 																				{BUDGETING_SCOPE_LABELS.by_group}
 																			</Badge>
 																		)}
-																		{!hideAmounts &&
-																			subRow.planned === 0 &&
-																			subRow.actual !== 0 && (
-																				<Badge
-																					variant="outline"
-																					className="h-4 border-amber-300 px-1.5 text-[10px] text-amber-700 dark:text-amber-300"
-																				>
-																					$0 plan
-																				</Badge>
-																			)}
 																	</div>
 																	<span className="hidden text-right text-xs text-muted-foreground md:block">
 																		In Flex
@@ -758,7 +748,7 @@ function ForecastPlannedRow({
 								variant="outline"
 								className="h-4 border-amber-300 px-1.5 text-[10px] text-amber-700 dark:text-amber-300"
 							>
-								$0 plan
+								{`${formatAmount(0, currency)} plan`}
 							</Badge>
 						)}
 						<ForecastRolloverPill row={row} currency={currency} />

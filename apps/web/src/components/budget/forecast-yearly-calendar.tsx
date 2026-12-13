@@ -161,7 +161,7 @@ export function ForecastYearlyCalendarView({
 				</div>
 			</div>
 
-			<div className="max-h-[72dvh] overflow-auto rounded-xl border bg-card">
+			<div className="isolate max-h-[72dvh] overflow-auto rounded-xl border bg-card">
 				<table className="w-full border-collapse text-xs">
 					<thead className="sticky top-0 z-30 bg-card shadow-2xs">
 						<tr className="border-b bg-muted/60 font-semibold text-muted-foreground">

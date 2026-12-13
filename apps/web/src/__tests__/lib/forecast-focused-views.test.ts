@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { transactionAmountForCategories } from "@/components/budget/forecast-dialogs";
 import {
 	computeFlexAllocation,
 	computeMonthPacing,
@@ -12,6 +13,7 @@ import type {
 	ForecastMonthTotals,
 	ForecastStructureGroup,
 } from "@/lib/contracts/forecast";
+import type { TransactionDto } from "@/lib/contracts/ledger";
 
 const structureGroups: ForecastStructureGroup[] = [
 	{
@@ -384,6 +386,100 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 			barWidthPercent: 20,
 		});
 		expect(allocation.leftToBudgetPercent).toBe(26);
+
+		// Hidden active categories with Planned expenses contribute to their Flex Bucket
+		const hiddenNonMonthlyRow: ForecastMonthRow = {
+			target: { kind: "category", categoryId: "cat-hidden-gifts" },
+			name: "Hidden Gifts",
+			groupId: "grp-daily",
+			groupName: "Everyday",
+			groupKind: "expense",
+			flexBucket: "non_monthly",
+			planned: 50_000,
+			actual: 0,
+			rolloverActive: false,
+			rolloverCarry: 0,
+			remaining: 50_000,
+		};
+		const totalsWithHidden: ForecastMonthTotals = {
+			...totals,
+			plannedExpenses: 420_000,
+			leftToBudget: 80_000,
+		};
+		const allocationWithHidden = computeFlexAllocation(
+			[
+				salaryRow,
+				rentRow,
+				autoRow,
+				kidsRow,
+				flexBudgetRow,
+				hiddenNonMonthlyRow,
+			],
+			totalsWithHidden,
+		);
+		expect(allocationWithHidden.buckets.non_monthly.planned).toBe(120_000);
+		expect(allocationWithHidden.buckets.non_monthly.percent).toBe(24);
+		expect(allocationWithHidden.leftToBudgetPercent).toBe(16);
+	});
+
+	it("excludes opening, adjustment, hidden, and transfer entries in transactionAmountForCategories", () => {
+		const baseTxn: TransactionDto = {
+			id: "txn-1",
+			accountId: "acc-1",
+			accountName: "Checking",
+			date: "2026-05-10",
+			amount: -5_000,
+			payeeId: null,
+			payeeName: "Payee",
+			categoryId: null,
+			categoryName: null,
+			memo: null,
+			originalStatement: null,
+			cleared: true,
+			reconciled: false,
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
+			transferTransactionId: null,
+			scheduledTransactionId: null,
+			importId: null,
+			entryKind: "normal",
+			tags: [],
+			splits: [],
+		};
+
+		expect(transactionAmountForCategories(baseTxn, new Set(), true)).toBe(
+			-5_000,
+		);
+		expect(
+			transactionAmountForCategories(
+				{ ...baseTxn, entryKind: "opening" },
+				new Set(),
+				true,
+			),
+		).toBeNull();
+		expect(
+			transactionAmountForCategories(
+				{ ...baseTxn, entryKind: "adjustment" },
+				new Set(),
+				true,
+			),
+		).toBeNull();
+		expect(
+			transactionAmountForCategories(
+				{ ...baseTxn, isHidden: true },
+				new Set(),
+				true,
+			),
+		).toBeNull();
+		expect(
+			transactionAmountForCategories(
+				{ ...baseTxn, transferTransactionId: "txn-2" },
+				new Set(),
+				true,
+			),
+		).toBeNull();
 	});
 
 	it("computes current-day pacing tick ratio and formats overwrite sub-labels without height changes", () => {

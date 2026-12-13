@@ -185,11 +185,13 @@ export function ForecastRowFooterBar({
 				render={
 					<div
 						role="progressbar"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus opens the formula breakdown tooltip on rows without a Rollover pill.
+						tabIndex={0}
 						aria-label={`${row.name}: ${formula}`}
 						aria-valuemin={0}
 						aria-valuemax={100}
 						aria-valuenow={hideAmounts ? 0 : Math.round(fillPercent)}
-						className="relative h-1.5 w-full overflow-visible rounded-full bg-muted"
+						className="relative h-1.5 w-full overflow-visible rounded-full bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
 					>
 						{rolloverSharePercent > 0 && (
 							<div

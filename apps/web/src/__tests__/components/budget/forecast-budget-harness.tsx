@@ -33,6 +33,7 @@ import {
 	type SetForecastPlannedInput,
 	type SetRolloverInput,
 } from "@/lib/contracts/forecast";
+import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { ForecastMonthActuals } from "@/lib/contracts/planning";
 import { DifferentiateWithoutColorProvider } from "@/lib/differentiate-without-color";
 import { buildForecastCalendar } from "@/lib/planning/forecast-calendar";
@@ -68,6 +69,9 @@ export interface ForecastHarnessOptions {
 	focusedViews?: SavedFocusedView[];
 	uncategorized?: Record<Month, { inflow: Minor; outflow: Minor }>;
 	hiddenGiftActual?: Record<Month, Minor>;
+	hiddenGiftPlanned?: Minor;
+	transactions?: Array<TransactionDto & { onBudget?: boolean }>;
+	transactionPageSize?: number;
 }
 
 export async function renderForecastBudget(
@@ -199,6 +203,16 @@ export async function renderForecastBudget(
 			month: "2026-01",
 			amount: 60_000,
 		},
+		...(options.hiddenGiftPlanned !== undefined
+			? [
+					{
+						targetKey: "category:cat-gifts",
+						entryKind: "from" as const,
+						month: "2026-01",
+						amount: options.hiddenGiftPlanned,
+					},
+				]
+			: []),
 	];
 
 	const rolloverSettings = new Map<string, RolloverSettings>([
@@ -604,14 +618,21 @@ export async function renderForecastBudget(
 		}
 		if (path === "transactions" && method === "GET") {
 			const categoryId = url.searchParams.get("categoryId");
+			const onBudgetParam = url.searchParams.get("onBudget");
+			const entryKindParam = url.searchParams.get("entryKind");
+			const isHiddenParam = url.searchParams.get("isHidden");
 			const startDate =
 				url.searchParams.get("startDate") ?? `${currentMonth}-01`;
-			return Response.json({
-				transactions: [
+			const endDate = url.searchParams.get("endDate");
+			const cursor = url.searchParams.get("cursor");
+
+			const source: Array<TransactionDto & { onBudget?: boolean }> =
+				options.transactions ?? [
 					{
 						id: "txn-1",
 						accountId: "acc-1",
 						accountName: "Joint Checking",
+						onBudget: true,
 						date: `${startDate.slice(0, 7)}-12`,
 						amount: -12_000,
 						payeeId: "pay-1",
@@ -636,8 +657,48 @@ export async function renderForecastBudget(
 						tags: [],
 						splits: [],
 					},
-				],
-				nextCursor: null,
+				];
+
+			const filtered = source.filter((txn) => {
+				if (onBudgetParam !== null) {
+					if ((txn.onBudget ?? true) !== (onBudgetParam === "true")) {
+						return false;
+					}
+				}
+				if (entryKindParam !== null && txn.entryKind !== entryKindParam) {
+					return false;
+				}
+				if (
+					isHiddenParam !== null &&
+					txn.isHidden !== (isHiddenParam === "true")
+				) {
+					return false;
+				}
+				if (txn.date < startDate) return false;
+				if (endDate !== null && txn.date > endDate) return false;
+				if (
+					categoryId !== null &&
+					txn.categoryId !== categoryId &&
+					!txn.splits.some((s) => s.categoryId === categoryId)
+				) {
+					return false;
+				}
+				return true;
+			});
+
+			const pageSize = options.transactionPageSize ?? 50;
+			const startIndex = cursor
+				? Math.max(0, filtered.findIndex((txn) => txn.id === cursor) + 1)
+				: 0;
+			const page = filtered.slice(startIndex, startIndex + pageSize);
+			const nextCursor =
+				startIndex + pageSize < filtered.length
+					? (page.at(-1)?.id ?? null)
+					: null;
+
+			return Response.json({
+				transactions: page.map(({ onBudget: _onBudget, ...dto }) => dto),
+				nextCursor,
 				hiddenCount: 0,
 			});
 		}
@@ -654,7 +715,7 @@ export async function renderForecastBudget(
 		initialMonth?: Month;
 	} = {}) {
 		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+			defaultOptions: { queries: { retry: false, gcTime: 60_000 } },
 		});
 		const screen = await render(
 			<QueryClientProvider client={client}>

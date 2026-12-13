@@ -181,14 +181,12 @@ export function ForecastBudgetView({
 		);
 	}
 
-	const activeRolloverRows = [
-		...monthData.rows,
-		...monthData.hiddenActiveCategories,
-	].filter((row) => row.rolloverActive);
+	const allMonthRows = [...monthData.rows, ...monthData.hiddenActiveCategories];
+	const activeRolloverRows = allMonthRows.filter((row) => row.rolloverActive);
 
 	const allocation =
 		monthData.layout === "flex"
-			? computeFlexAllocation(monthData.rows, monthData.totals)
+			? computeFlexAllocation(allMonthRows, monthData.totals)
 			: null;
 	const pacing = computeMonthPacing(month, today);
 

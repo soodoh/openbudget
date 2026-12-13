@@ -44,6 +44,25 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(allocationBar())
 			.toMatchTextContent("Flex 20% ($475.00 left)");
 
+		// Flex sub-rows (Coffee Shops has $0 individual plan and $45 Actual) are covered by Flex Budget, so no zero-plan badge renders
+		await expect.element(ledger()).not.toMatchTextContent(/\$0(\.00)? plan/);
+
+		// Non-rollover row progress bar is keyboard-focusable (tabIndex=0) and surfaces the formula breakdown tooltip on focus
+		const rentProgressBar = ledger().getByRole("progressbar", {
+			name: "Rent: Planned ($2,000.00) − Actual ($2,000.00) = Remaining ($0.00)",
+		});
+		await expect.element(rentProgressBar).toBeVisible();
+		expect(rentProgressBar.element().tabIndex).toBe(0);
+		rentProgressBar.element().focus();
+		await expect
+			.element(
+				page.getByText(
+					"Planned ($2,000.00) − Actual ($2,000.00) = Remaining ($0.00)",
+				),
+			)
+			.toBeVisible();
+		rentProgressBar.element().blur();
+
 		// Current-day pacing tick renders on expense rows in the current month (May 18 of 31)
 		const progressBar = ledger().getByRole("progressbar", {
 			name: /Auto Insurance: Prior Rollover \(\+\$100\.00\) \+ Planned \(\$300\.00\) − Actual \(\$120\.00\) = Remaining \(\$280\.00\)/,
@@ -267,7 +286,24 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(ledger().getByLabelText("Rent Rollover: +$75.00"))
 			.toBeVisible();
 
-		// Move $50 Rollover from Auto Insurance to Rent — Left to Budget MUST stay $1,100.00!
+		// First open Move Rollover from the first rollover row (Rent), enter a draft, and cancel
+		await rentSettings
+			.getByRole("button", { name: "Move Rollover", exact: true })
+			.click();
+		const initialMoveDialog = page.getByRole("dialog", {
+			name: /Move Rollover/,
+		});
+		await expect.element(initialMoveDialog).toBeVisible();
+		await expect
+			.element(initialMoveDialog.getByLabelText("From Rollover row"))
+			.toHaveValue("category:cat-rent");
+		await initialMoveDialog.getByLabelText("Move amount (USD)").fill("99");
+		await initialMoveDialog
+			.getByRole("button", { name: "Cancel", exact: true })
+			.click();
+		await expect.element(initialMoveDialog).not.toBeInTheDocument();
+
+		// Move $50 Rollover from Auto Insurance (non-first rollover row) to Rent — From preselects Auto Insurance, prior draft resets, and Left to Budget MUST stay $1,100.00!
 		await ledger()
 			.getByRole("button", { name: "Auto Insurance", exact: true })
 			.click();
@@ -282,6 +318,15 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.click();
 		const moveDialog = page.getByRole("dialog", { name: /Move Rollover/ });
 		await expect.element(moveDialog).toBeVisible();
+		await expect
+			.element(moveDialog.getByLabelText("From Rollover row"))
+			.toHaveValue("category:cat-insurance");
+		await expect
+			.element(moveDialog.getByLabelText("To Rollover row"))
+			.toHaveValue("category:cat-rent");
+		await expect
+			.element(moveDialog.getByLabelText("Move amount (USD)"))
+			.toHaveValue("");
 		await moveDialog.getByLabelText("Move amount (USD)").fill("50");
 		await moveDialog
 			.getByRole("button", { name: "Confirm Move Rollover", exact: true })
@@ -305,13 +350,26 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(ledger().getByLabelText("Auto Insurance Rollover: $0.00"))
 			.toBeVisible();
 
-		// Quick-Fill preview and apply
+		// Quick-Fill preview and apply (assert previewed row deltas before applying)
 		await commandRibbon()
 			.getByRole("button", { name: "Quick-Fill", exact: true })
 			.click();
 		await page
 			.getByRole("button", { name: "Last month's Actual", exact: true })
 			.click();
+		await expect
+			.element(page.getByText("Confirm Quick-Fill (Last month's Actual)"))
+			.toBeVisible();
+		const previewPopup = document.querySelector<HTMLElement>(
+			'[data-slot="popover-content"]',
+		);
+		expect(previewPopup?.textContent).toContain(
+			"Auto Insurance$300.00 → $250.00",
+		);
+		expect(previewPopup?.textContent).toContain("Groceries$600.00 → $580.00");
+		expect(previewPopup?.textContent).toContain(
+			"Flex Budget$1,000.00 → $120.00",
+		);
 		await page
 			.getByRole("button", { name: "Apply Quick-Fill", exact: true })
 			.click();
@@ -319,6 +377,20 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(
 				ledger().getByRole("button", {
 					name: "Edit Planned for Auto Insurance: $250.00",
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(
+				ledger().getByRole("button", {
+					name: "Edit Planned for Groceries: $580.00",
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(
+				ledger().getByRole("button", {
+					name: "Edit Planned for Flex Budget: $120.00",
 				}),
 			)
 			.toBeVisible();
@@ -331,6 +403,15 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.getByRole("button", { name: "Yearly", exact: true })
 			.click();
 		await expect.element(yearlyCalendar()).toBeVisible();
+
+		// Scroll wrapper isolates sticky table header/corner z-indices below the sticky Command Ribbon
+		const calendarScrollWrapper =
+			yearlyCalendar().element().querySelector("table")?.parentElement ?? null;
+		expect(calendarScrollWrapper).not.toBeNull();
+		expect(
+			calendarScrollWrapper &&
+				getComputedStyle(calendarScrollWrapper).isolation,
+		).toBe("isolate");
 
 		// Sticky Left to Budget summary header row & expandable summary rows
 		await expect
@@ -428,7 +509,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeVisible();
-		await expect.element(ledger()).toMatchTextContent("$0 plan");
+		await expect.element(ledger()).toMatchTextContent("$0.00 plan");
 
 		// Collapsible Hidden Categories footer
 		const hiddenRegion = ledger().getByRole("region", {
@@ -515,6 +596,44 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			)
 			.toBeVisible();
 
+		// Under Hide Amounts (readOnly=false), all Rollover mutation controls in row accordions are disabled so masked startBalance cannot be overwritten
+		await ledger()
+			.getByRole("button", { name: "Auto Insurance", exact: true })
+			.click();
+		const maskedAutoSettings = ledger().getByRole("region", {
+			name: "Auto Insurance settings",
+		});
+		await expect
+			.element(
+				maskedAutoSettings.getByRole("button", {
+					name: "Toggle Rollover for Auto Insurance",
+				}),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				maskedAutoSettings.getByRole("textbox", {
+					name: "Rollover start month for Auto Insurance",
+				}),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				maskedAutoSettings.getByRole("button", {
+					name: "Save Rollover",
+					exact: true,
+				}),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				maskedAutoSettings.getByRole("button", {
+					name: "Reset Rollover",
+					exact: true,
+				}),
+			)
+			.toBeDisabled();
+
 		// Viewer read-only mode locks layout switching, Planned cells, Quick-Fill, Focused View Manager, and accordion mutations
 		await server.reload({ readOnly: true });
 		await expect.element(button("Category Layout")).toBeDisabled();
@@ -560,5 +679,175 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await page.viewport(390, 844);
 		await expect.element(commandRibbon()).toBeVisible();
 		await expect.element(ledger()).toBeVisible();
+	});
+
+	it("includes hidden Planned expenses in Flex Allocation, formats non-USD zero-plan badges, filters Uncategorized drill-down to normal Budget Account entries, and resets pagination cursors on month change", async () => {
+		const baseTxn = {
+			accountId: "acc-1",
+			accountName: "Joint Checking",
+			onBudget: true,
+			amount: -4_000,
+			payeeId: null,
+			categoryId: null,
+			categoryName: null,
+			memo: null,
+			originalStatement: null,
+			cleared: true,
+			reconciled: false,
+			reviewStatus: "reviewed" as const,
+			reviewerId: null,
+			reviewNote: null,
+			isHidden: false,
+			transferTransactionId: null,
+			scheduledTransactionId: null,
+			importId: null,
+			entryKind: "normal" as const,
+			tags: [],
+			splits: [],
+		};
+
+		const server = await renderForecastBudget({
+			currency: "EUR",
+			hiddenGiftPlanned: 50_000,
+			uncategorized: {
+				"2026-05": { inflow: 0, outflow: 9_000 },
+				"2026-06": { inflow: 0, outflow: 2_500 },
+			},
+			transactionPageSize: 1,
+			transactions: [
+				{
+					...baseTxn,
+					id: "txn-may-1",
+					date: "2026-05-15",
+					payeeName: "Uncategorized Cafe Page 1",
+					amount: -4_000,
+				},
+				{
+					...baseTxn,
+					id: "txn-may-tracking",
+					accountId: "acc-tracking",
+					accountName: "Vehicle Asset",
+					onBudget: false,
+					date: "2026-05-14",
+					payeeName: "Tracking Valuation Entry",
+					amount: -50_000,
+				},
+				{
+					...baseTxn,
+					id: "txn-may-opening",
+					date: "2026-05-01",
+					payeeName: "Starting Balance",
+					entryKind: "opening",
+					amount: 100_000,
+				},
+				{
+					...baseTxn,
+					id: "txn-may-adjustment",
+					date: "2026-05-02",
+					payeeName: "Reconciliation Balance Adjustment",
+					entryKind: "adjustment",
+					amount: -1_500,
+				},
+				{
+					...baseTxn,
+					id: "txn-may-2",
+					date: "2026-05-10",
+					payeeName: "Uncategorized Bookstore Page 2",
+					amount: -5_000,
+				},
+				{
+					...baseTxn,
+					id: "txn-jun-1",
+					date: "2026-06-04",
+					payeeName: "June Mystery Charge",
+					amount: -2_500,
+				},
+			],
+		});
+
+		// Expected Income = €5,000; Auto Insurance (€300, Remaining €280 w/ +€100 carry) + Hidden Gifts (€500) = €800 Non-Monthly (16%, €780 left), Left to Budget = €1,200 (24%)
+		await expect
+			.element(allocationBar())
+			.toMatchTextContent("Non-Monthly 16% (€780.00 left)");
+		// No zero-plan badge on Flex sub-rows in Flex Layout
+		await expect.element(ledger()).not.toMatchTextContent("€0.00 plan");
+
+		// Warm June 2026 in the query cache so switching May -> June keeps ForecastTransactionDrilldown mounted
+		await commandRibbon()
+			.getByRole("button", { name: "Next month", exact: true })
+			.click();
+		await expect
+			.element(commandRibbon().getByRole("button", { name: "June 2026" }))
+			.toBeVisible();
+		await commandRibbon()
+			.getByRole("button", { name: "Previous month", exact: true })
+			.click();
+		await expect
+			.element(commandRibbon().getByRole("button", { name: "May 2026" }))
+			.toBeVisible();
+
+		// Uncategorized drill-down filters to normal Budget Account entries and paginates
+		const uncatBanner = ledger().getByRole("region", {
+			name: "Uncategorized activity",
+		});
+		await uncatBanner
+			.getByRole("button", { name: "View Uncategorized", exact: true })
+			.click();
+		await expect
+			.element(uncatBanner.getByText("Uncategorized Cafe Page 1"))
+			.toBeVisible();
+		await expect
+			.element(uncatBanner.getByText("Tracking Valuation Entry"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(uncatBanner.getByText("Starting Balance"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(uncatBanner.getByText("Reconciliation Balance Adjustment"))
+			.not.toBeInTheDocument();
+
+		const mayTxnReq = server.requests.find(
+			(r) => r.path === "transactions" && r.search.includes("2026-05-01"),
+		);
+		expect(mayTxnReq?.search).toContain("onBudget=true");
+		expect(mayTxnReq?.search).toContain("entryKind=normal");
+
+		// Advance to page 2, then switch to cached June while mounted -> Hide Uncategorized stays open and cursor resets to page 1
+		await uncatBanner
+			.getByRole("button", { name: "Next", exact: true })
+			.click();
+		await expect
+			.element(uncatBanner.getByText("Uncategorized Bookstore Page 2"))
+			.toBeVisible();
+
+		await commandRibbon()
+			.getByRole("button", { name: "Next month", exact: true })
+			.click();
+		await expect
+			.element(
+				uncatBanner.getByRole("button", {
+					name: "Hide Uncategorized",
+					exact: true,
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(uncatBanner.getByText("June Mystery Charge"))
+			.toBeVisible();
+		await expect
+			.element(uncatBanner.getByRole("button", { name: "Previous" }))
+			.not.toBeInTheDocument();
+		const juneTxnReqs = server.requests.filter(
+			(r) => r.path === "transactions" && r.search.includes("2026-06-01"),
+		);
+		expect(juneTxnReqs.length).toBe(1);
+		expect(juneTxnReqs[0]?.search).not.toContain("cursor=");
+
+		// Switch to Category Layout on May 2026 to verify non-USD zero-plan badge formatting (€0.00 plan)
+		await commandRibbon()
+			.getByRole("button", { name: "Previous month", exact: true })
+			.click();
+		await button("Category Layout").click();
+		await expect.element(ledger()).toMatchTextContent("€0.00 plan");
 	});
 });

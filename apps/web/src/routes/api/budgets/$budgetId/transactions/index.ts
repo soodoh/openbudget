@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import type { ReviewStatus, TagFilterMode } from "@/lib/contracts/common";
+import type {
+	EntryKind,
+	ReviewStatus,
+	TagFilterMode,
+} from "@/lib/contracts/common";
 import type {
 	CreateTransactionInput,
 	TransactionListFilter,
@@ -30,6 +34,8 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
+		onBudget: bool("onBudget"),
+		entryKind: (query.get("entryKind") ?? undefined) as EntryKind | undefined,
 		transactionId: query.get("transactionId") ?? undefined,
 		categoryId: query.get("categoryId") ?? undefined,
 		payeeId: query.get("payeeId") ?? undefined,

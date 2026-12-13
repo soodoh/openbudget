@@ -287,6 +287,8 @@ export type UpdateTransactionInput = Partial<
 
 export interface TransactionListFilter {
 	accountId?: string;
+	onBudget?: boolean;
+	entryKind?: EntryKind;
 	transactionId?: string;
 	categoryId?: string;
 	payeeId?: string;

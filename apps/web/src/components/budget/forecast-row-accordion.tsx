@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
 	BUDGETING_SCOPE_LABELS,
+	BUDGETING_SCOPES,
 	FLEX_BUCKET_LABELS,
 	FLEX_BUCKETS,
 	type ForecastLayout,
@@ -167,7 +168,7 @@ export function ForecastRowAccordion({
 							<span className="font-medium text-muted-foreground">
 								{`${parentGroup.name} scope:`}
 							</span>
-							{(["by_category", "by_group"] as const).map((scope) => {
+							{BUDGETING_SCOPES.map((scope) => {
 								const active = parentGroup.budgetingScope === scope;
 								return (
 									<Button
@@ -226,8 +227,9 @@ export function ForecastRowAccordion({
 						variant={isRolloverEnabled ? "default" : "outline"}
 						aria-pressed={isRolloverEnabled}
 						aria-label={`Toggle Rollover for ${row.name}`}
-						disabled={readOnly || setRollover.isPending}
+						disabled={amountLocked || setRollover.isPending}
 						onClick={() => {
+							if (amountLocked) return;
 							if (isRolloverEnabled) {
 								setRollover.mutate(
 									{
@@ -247,7 +249,7 @@ export function ForecastRowAccordion({
 										target: row.target,
 										enabled: true,
 										startMonth: nextStartMonth,
-										startBalance: amountLocked ? 0 : (parsedStartBalance ?? 0),
+										startBalance: parsedStartBalance ?? 0,
 									},
 									{ onError },
 								);
@@ -268,7 +270,7 @@ export function ForecastRowAccordion({
 							id={startMonthId}
 							aria-label={`Rollover start month for ${row.name}`}
 							value={startMonthDraft}
-							disabled={readOnly || setRollover.isPending}
+							disabled={amountLocked || setRollover.isPending}
 							onChange={(event) => setStartMonthDraft(event.target.value)}
 							placeholder="YYYY-MM"
 							className="h-7 w-24 px-2 text-xs tabular-nums"
