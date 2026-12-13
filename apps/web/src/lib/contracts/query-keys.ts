@@ -9,6 +9,7 @@ const reports = (budgetId: string) => ["reports", budgetId] as const;
 const recurring = (budgetId: string) => ["recurring", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
+const investments = (budgetId: string) => ["investments", budgetId] as const;
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
@@ -31,6 +32,11 @@ export const queryKeys = {
 			? (["recent-moves", budgetId] as const)
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	investments,
+	investmentPortfolio: (budgetId: string) =>
+		[...investments(budgetId), "portfolio"] as const,
+	investmentAccount: (budgetId: string, accountId: string) =>
+		[...investments(budgetId), "account", accountId] as const,
 	bankSync: (budgetId: string) => ["bank-sync", budgetId] as const,
 	/** Nested under `bankSync` so a sync refreshes the Pending section too. */
 	pendingTransactions: (budgetId: string) =>
@@ -109,6 +115,7 @@ export async function invalidateBudgetFinancialQueries(
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
 		queryKeys.accounts(budgetId),
+		queryKeys.investments(budgetId),
 		queryKeys.accountSnapshots(budgetId),
 		queryKeys.payees(budgetId),
 		queryKeys.tags(budgetId),

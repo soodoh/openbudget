@@ -3,6 +3,7 @@ import {
 	ChartNoAxesCombined,
 	LayoutDashboard,
 	Settings,
+	TrendingUp,
 	Wallet,
 } from "lucide-react";
 
@@ -24,6 +25,12 @@ export const workspaceNavigation = [
 		to: "/budgets/$budgetId/reflect",
 		icon: ChartNoAxesCombined,
 		section: "reflect",
+	},
+	{
+		label: "Investments",
+		to: "/budgets/$budgetId/investments",
+		icon: TrendingUp,
+		section: "investments",
 	},
 	{
 		label: "All Accounts",

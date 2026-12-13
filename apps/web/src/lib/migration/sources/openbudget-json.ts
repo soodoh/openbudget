@@ -11,6 +11,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	INVESTMENT_VALUATION_MODES,
 	isTargetType,
 	isValidDay,
 	isValidMonth,
@@ -199,6 +200,8 @@ const backupSchema = z.object({
 			onBudget: z.boolean(),
 			closed: z.boolean().default(false),
 			notes: text,
+			valuationMode: z.enum(INVESTMENT_VALUATION_MODES).default("holdings"),
+			cashSettlementBalance: minor.default(0),
 			sortOrder: z.number().int().default(0),
 		}),
 	),
@@ -495,6 +498,8 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			onBudget: a.onBudget,
 			closed: a.closed,
 			notes: a.notes,
+			valuationMode: a.valuationMode,
+			cashSettlementBalance: a.cashSettlementBalance,
 			sortOrder: a.sortOrder,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
@@ -707,6 +712,24 @@ function upgradeFromVersion4(
 		scheduledTransactionOccurrences: [],
 		accountBalanceSnapshots: [],
 		formatVersion: 5,
+	};
+}
+
+/**
+ * Reads a formatVersion 5 file as version 6. Version 5 had no investment
+ * valuation fields on `accounts`, so they default to `holdings` and `0`.
+ */
+function upgradeFromVersion5(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		accounts: mapRows(record.accounts, (row) => ({
+			valuationMode: "holdings",
+			cashSettlementBalance: 0,
+			...row,
+		})),
+		formatVersion: 6,
 	};
 }
 
@@ -1075,12 +1098,16 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		};
 	const parsed = backupSchema.safeParse(
 		formatVersion === 2
-			? upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record)))
+			? upgradeFromVersion5(
+					upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record))),
+				)
 			: formatVersion === 3
-				? upgradeFromVersion4(upgradeFromVersion3(record))
+				? upgradeFromVersion5(upgradeFromVersion4(upgradeFromVersion3(record)))
 				: formatVersion === 4
-					? upgradeFromVersion4(record)
-					: record,
+					? upgradeFromVersion5(upgradeFromVersion4(record))
+					: formatVersion === 5
+						? upgradeFromVersion5(record)
+						: record,
 	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1102,7 +1129,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 5, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 6, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

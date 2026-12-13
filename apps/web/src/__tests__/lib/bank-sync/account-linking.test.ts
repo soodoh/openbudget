@@ -516,6 +516,32 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 			rowsIn(accountId).find((row) => row.externalTransactionId === "TRN-1"),
 		).toMatchObject({ bankConnectionId: null, cleared: true });
 	});
+
+	it("links a new Investment Account off-budget and defaults Sync Mode to Balance Only", async () => {
+		const { links } = await service.link("budget", "connection", "owner", {
+			links: [
+				{
+					externalAccountId: "ACT-1",
+					target: {
+						kind: "new",
+						name: "Vanguard Brokerage",
+						type: "inv_brokerage",
+					},
+				},
+			],
+		});
+		expect(links).toHaveLength(1);
+		expect(links[0]).toMatchObject({
+			accountName: "Vanguard Brokerage",
+			accountType: "inv_brokerage",
+			syncMode: "balance_only",
+		});
+		const created = accounts.getById("budget", links[0].accountId);
+		expect(created).toMatchObject({
+			type: "inv_brokerage",
+			onBudget: false,
+		});
+	});
 });
 
 async function serviceError(action: () => unknown): Promise<ServiceError> {

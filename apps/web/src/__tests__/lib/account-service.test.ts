@@ -5,10 +5,12 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	investmentHolding,
 	payee,
 	transaction,
 	user,
 } from "@/db/schema";
+import { INVESTMENT_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { AccountService } from "@/lib/services/account-service";
 import { createTestDb } from "../test-utils";
 
@@ -643,5 +645,127 @@ describe("AccountService", () => {
 		expect(
 			service.list("budget").some((acc) => acc.id === emptyAccount.id),
 		).toBe(false);
+	});
+
+	it("enforces off-budget rules, subtype switching, holding-deletion guard, and live valuation for all 7 Investment Account subtypes", () => {
+		for (const subtype of INVESTMENT_ACCOUNT_TYPES) {
+			expect(() =>
+				service.create(
+					"budget",
+					{ name: `Bad ${subtype}`, type: subtype, onBudget: true },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const created = service.create(
+				"budget",
+				{ name: `Acc ${subtype}`, type: subtype },
+				"editor",
+			);
+			expect(created).toMatchObject({
+				type: subtype,
+				onBudget: false,
+				valuationMode: "holdings",
+				cashSettlementBalance: 0,
+			});
+		}
+
+		const crypto = service.create(
+			"budget",
+			{
+				name: "Crypto Vault",
+				type: "inv_crypto",
+				openingBalance: 50_000, // $500.00 ledger
+				cashSettlementBalance: 2_500, // $25.00 cash settlement
+			},
+			"editor",
+		);
+		db.insert(investmentHolding)
+			.values({
+				id: "h-btc",
+				accountId: crypto.id,
+				symbol: "BTC",
+				name: "Bitcoin",
+				assetClass: "crypto",
+				quantity: "0.12345678",
+				averageCostBasis: 6_000_000,
+				quoteCurrency: "USD",
+				pricingSource: "manual",
+				manualPrice: 8_000_000,
+			})
+			.run();
+
+		// Holdings mode reports live holdings + cashSettlementBalance as working/cleared, uncleared=0
+		expect(service.getById("budget", crypto.id)).toMatchObject({
+			workingBalance: 990_154,
+			clearedBalance: 990_154,
+			unclearedBalance: 0,
+			valuationMode: "holdings",
+			cashSettlementBalance: 2_500,
+		});
+
+		// Reject switching Investment Account to on-budget (422)
+		expect(() =>
+			service.update("budget", crypto.id, { onBudget: true }, "editor"),
+		).toThrow(expect.objectContaining({ status: 422 }));
+
+		// Allow switching among the 7 investment subtypes even with transactions and holdings
+		const switched = service.update(
+			"budget",
+			crypto.id,
+			{ type: "inv_brokerage" },
+			"editor",
+		);
+		expect(switched).toMatchObject({
+			type: "inv_brokerage",
+			onBudget: false,
+			workingBalance: 990_154,
+		});
+
+		// Require closing instead of deleting when holdings exist (409)
+		const holdingsOnlyAccount = service.create(
+			"budget",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		db.insert(investmentHolding)
+			.values({
+				id: "h-vti",
+				accountId: holdingsOnlyAccount.id,
+				symbol: "VTI",
+				name: "Vanguard Total Stock",
+				assetClass: "us_equity",
+				quantity: "10",
+				averageCostBasis: 20_000,
+				quoteCurrency: "USD",
+				pricingSource: "manual",
+				manualPrice: 25_000,
+			})
+			.run();
+		expect(() =>
+			service.delete("budget", holdingsOnlyAccount.id, "editor"),
+		).toThrow(expect.objectContaining({ status: 409 }));
+
+		// Toggling to balance_only reports ledger balance ($500.00) while keeping holdings intact
+		const balanceOnly = service.update(
+			"budget",
+			crypto.id,
+			{ valuationMode: "balance_only" },
+			"editor",
+		);
+		expect(balanceOnly).toMatchObject({
+			valuationMode: "balance_only",
+			workingBalance: 50_000,
+			clearedBalance: 50_000,
+			unclearedBalance: 0,
+			cashSettlementBalance: 2_500,
+		});
+		expect(
+			db
+				.select()
+				.from(investmentHolding)
+				.where(eq(investmentHolding.accountId, crypto.id))
+				.all(),
+		).toHaveLength(1);
 	});
 });

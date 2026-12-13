@@ -1,0 +1,520 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	RouterProvider,
+} from "@tanstack/react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { InvestmentAccountDetailView } from "@/components/investments/investment-account-detail";
+import { InvestmentsPortfolio } from "@/components/investments/investments-portfolio";
+import type {
+	HoldingDto,
+	InvestmentAccountDetail,
+	InvestmentPortfolioSummary,
+} from "@/lib/contracts/investments";
+import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+
+function buildWorkedExampleDetail(
+	overrides: Partial<InvestmentAccountDetail> = {},
+): InvestmentAccountDetail {
+	const valuationMode = overrides.valuationMode ?? "holdings";
+	const cashSettlementBalance = overrides.cashSettlementBalance ?? 2_500;
+	const ledgerBalance = overrides.ledgerBalance ?? 50_000;
+	const holdingsMarketValue = 987_654;
+	const holdingsValuationTotal = holdingsMarketValue + cashSettlementBalance;
+	const workingBalance =
+		valuationMode === "holdings" ? holdingsValuationTotal : ledgerBalance;
+
+	const btc: HoldingDto = {
+		id: "h-btc",
+		accountId: "inv-crypto",
+		symbol: "BTC",
+		name: "Bitcoin",
+		assetClass: "crypto",
+		quantity: "0.12345678",
+		averageCostBasis: 6_000_000,
+		quoteCurrency: "USD",
+		pricingSource: "manual",
+		manualPrice: 8_000_000,
+		externalHoldingId: null,
+		effectivePrice: 8_000_000,
+		priceUnavailable: false,
+		fxRate: "1",
+		fxUnavailable: false,
+		marketValue: 987_654,
+		totalCostBasis: 740_741,
+		unrealizedGainLoss: 246_913,
+		unrealizedGainLossPercent: "33.33",
+		createdAt: "2026-03-01T00:00:00.000Z",
+		updatedAt: "2026-03-01T00:00:00.000Z",
+	};
+
+	const customAsset: HoldingDto = {
+		id: "h-custom",
+		accountId: "inv-crypto",
+		symbol: null,
+		name: "Stable Value Fund",
+		assetClass: "fixed_income",
+		quantity: "12.345678",
+		averageCostBasis: 10_000,
+		quoteCurrency: "EUR",
+		pricingSource: "market",
+		manualPrice: null,
+		externalHoldingId: null,
+		effectivePrice: null,
+		priceUnavailable: true,
+		fxRate: null,
+		fxUnavailable: true,
+		marketValue: null,
+		totalCostBasis: null,
+		unrealizedGainLoss: null,
+		unrealizedGainLossPercent: null,
+		createdAt: "2026-03-01T00:00:00.000Z",
+		updatedAt: "2026-03-01T00:00:00.000Z",
+	};
+
+	return {
+		account: {
+			id: "inv-crypto",
+			budgetId: "b1",
+			name: "Crypto Vault",
+			type: "inv_crypto",
+			onBudget: false,
+			closed: false,
+			notes: "Hardware wallet",
+			sortOrder: 0,
+			valuationMode,
+			cashSettlementBalance,
+			workingBalance,
+			clearedBalance: workingBalance,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		},
+		budgetCurrency: "USD",
+		valuationMode,
+		cashSettlementBalance,
+		ledgerBalance,
+		holdingsMarketValue,
+		holdingsValuationTotal,
+		totalCostBasis: 740_741,
+		unrealizedGainLoss: 246_913,
+		unrealizedGainLossPercent: "33.33",
+		unpricedHoldingsCount: 1,
+		fxUnavailableCount: 1,
+		holdings: [btc, customAsset],
+		allocation: [
+			{
+				assetClass: "crypto",
+				label: "Cryptocurrency",
+				marketValue: 987_654,
+				percentage: "100.00",
+			},
+		],
+		...overrides,
+	};
+}
+
+function buildPortfolio(): InvestmentPortfolioSummary {
+	return {
+		budgetCurrency: "USD",
+		totalValue: 1_240_154,
+		totalHoldingsValue: 987_654,
+		totalCashSettlement: 2_500,
+		totalCostBasis: 740_741,
+		totalUnrealizedGainLoss: 246_913,
+		totalUnrealizedGainLossPercent: "33.33",
+		unpricedHoldingsCount: 0,
+		fxUnavailableCount: 0,
+		accounts: [
+			{
+				id: "inv-crypto",
+				name: "Crypto Vault",
+				type: "inv_crypto",
+				closed: false,
+				notes: null,
+				valuationMode: "holdings",
+				cashSettlementBalance: 2_500,
+				ledgerBalance: 50_000,
+				workingBalance: 990_154,
+				holdingsMarketValue: 987_654,
+				totalCostBasis: 740_741,
+				unrealizedGainLoss: 246_913,
+				unrealizedGainLossPercent: "33.33",
+				holdingsCount: 1,
+				unpricedHoldingsCount: 0,
+				fxUnavailableCount: 0,
+			},
+			{
+				id: "inv-401k",
+				name: "Work 401k",
+				type: "inv_401k_403b",
+				closed: false,
+				notes: null,
+				valuationMode: "balance_only",
+				cashSettlementBalance: 0,
+				ledgerBalance: 250_000,
+				workingBalance: 250_000,
+				holdingsMarketValue: 0,
+				totalCostBasis: 0,
+				unrealizedGainLoss: 0,
+				unrealizedGainLossPercent: null,
+				holdingsCount: 0,
+				unpricedHoldingsCount: 0,
+				fxUnavailableCount: 0,
+			},
+		],
+		allocation: [
+			{
+				assetClass: "crypto",
+				label: "Cryptocurrency",
+				marketValue: 987_654,
+				percentage: "100.00",
+			},
+		],
+	};
+}
+
+async function renderWithRouter(
+	element: React.ReactElement,
+	{ hideAmounts = false }: { hideAmounts?: boolean } = {},
+) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={client}>
+				<HideAmountsProvider hideAmounts={hideAmounts}>
+					{element}
+				</HideAmountsProvider>
+			</QueryClientProvider>
+		),
+	});
+	const budgetRoute = createRoute({
+		getParentRoute: () => root,
+		path: "budgets/$budgetId",
+	});
+	const router = createRouter({
+		routeTree: root.addChildren([
+			createRoute({ getParentRoute: () => root, path: "/" }),
+			budgetRoute.addChildren([
+				createRoute({ getParentRoute: () => budgetRoute, path: "investments" }),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "investments/$accountId",
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "accounts/$accountId",
+				}),
+			]),
+		]),
+		history: createMemoryHistory({
+			initialEntries: ["/budgets/b1/investments/inv-crypto"],
+		}),
+	});
+	await render(<RouterProvider router={router} />);
+	return router;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Investments Portfolio & Account Detail UI", () => {
+	it("renders Portfolio summary, allocation SVG, and hides Add Investment Account for Viewer", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets/b1/investments") {
+					return Response.json(buildPortfolio());
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+
+		await renderWithRouter(
+			<InvestmentsPortfolio budgetId="b1" currency="USD" readOnly={true} />,
+		);
+
+		await expect
+			.element(page.getByTestId("portfolio-total-value"))
+			.toHaveTextContent("$12,401.54");
+		await expect
+			.element(page.getByTestId("asset-allocation-svg"))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("link", { name: "Crypto Vault" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("link", { name: "Work 401k" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("button", { name: /Add Investment Account/ }))
+			.not.toBeInTheDocument();
+	});
+
+	it("supports Holdings CRUD, valuation mode toggle, cash settlement edit, and Balance History tab", async () => {
+		let currentDetail = buildWorkedExampleDetail();
+		const requests: Array<{ url: string; method: string; body?: unknown }> = [];
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				const method = init?.method ?? "GET";
+				const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+				requests.push({ url, method, body });
+
+				if (url === "/api/budgets/b1/investments/inv-crypto") {
+					if (method === "PATCH") {
+						currentDetail = buildWorkedExampleDetail({
+							valuationMode: body.valuationMode ?? currentDetail.valuationMode,
+							cashSettlementBalance:
+								body.cashSettlementBalance ??
+								currentDetail.cashSettlementBalance,
+						});
+						return Response.json(currentDetail);
+					}
+					return Response.json(currentDetail);
+				}
+				if (
+					url === "/api/budgets/b1/investments/inv-crypto/holdings" &&
+					method === "POST"
+				) {
+					const created: HoldingDto = {
+						id: "h-new",
+						accountId: "inv-crypto",
+						symbol: body.symbol ?? null,
+						name: body.name,
+						assetClass: body.assetClass,
+						quantity: body.quantity,
+						averageCostBasis: body.averageCostBasis,
+						quoteCurrency: body.quoteCurrency ?? "USD",
+						pricingSource: body.pricingSource ?? "manual",
+						manualPrice: body.manualPrice ?? null,
+						externalHoldingId: null,
+						effectivePrice: body.manualPrice ?? null,
+						priceUnavailable: false,
+						fxRate: "1",
+						fxUnavailable: false,
+						marketValue: 100_000,
+						totalCostBasis: 80_000,
+						unrealizedGainLoss: 20_000,
+						unrealizedGainLossPercent: "25.00",
+						createdAt: "2026-03-02T00:00:00.000Z",
+						updatedAt: "2026-03-02T00:00:00.000Z",
+					};
+					currentDetail = {
+						...currentDetail,
+						holdings: [...currentDetail.holdings, created],
+					};
+					return Response.json(created, { status: 201 });
+				}
+				if (
+					url === "/api/budgets/b1/investments/inv-crypto/holdings/h-btc" &&
+					method === "DELETE"
+				) {
+					currentDetail = {
+						...currentDetail,
+						holdings: currentDetail.holdings.filter((h) => h.id !== "h-btc"),
+					};
+					return Response.json({ ok: true });
+				}
+				if (url === "/api/budgets/b1/accounts/inv-crypto/snapshots") {
+					return Response.json([
+						{
+							id: "snap-1",
+							accountId: "inv-crypto",
+							date: "2026-03-01",
+							balance: 990_154,
+							source: "valuation",
+							createdAt: "2026-03-01T00:00:00.000Z",
+							updatedAt: "2026-03-01T00:00:00.000Z",
+						},
+					]);
+				}
+				throw new Error(`Unexpected request ${method} ${url}`);
+			}),
+		);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={false}
+			/>,
+		);
+
+		// Worked example numbers render in Holdings mode
+		await expect
+			.element(page.getByTestId("investment-working-balance"))
+			.toHaveTextContent("$9,901.54");
+		await expect
+			.element(page.getByTestId("holding-qty-h-btc"))
+			.toHaveTextContent("0.12345678");
+		await expect
+			.element(page.getByTestId("holding-value-h-btc"))
+			.toHaveTextContent("$9,876.54");
+		await expect
+			.element(page.getByTestId("holding-gain-h-btc"))
+			.toMatchTextContent(/\+\$2,469\.13.*\+33\.33%/);
+
+		// Unpriced market + foreign-currency badges render gracefully
+		await expect
+			.element(page.getByTestId("holding-price-h-custom"))
+			.toHaveTextContent("Price unavailable");
+		await expect
+			.element(page.getByTestId("holding-value-h-custom"))
+			.toHaveTextContent("FX unavailable");
+
+		// Switch to Balance Only mode
+		await page
+			.getByTestId("valuation-mode-toggle")
+			.getByRole("button", { name: "Balance Only" })
+			.click();
+		await expect
+			.element(page.getByTestId("investment-working-balance"))
+			.toHaveTextContent("$500.00");
+		await expect.element(page.getByTestId("balance-only-notice")).toBeVisible();
+
+		// Switch back to Holdings mode
+		await page
+			.getByTestId("valuation-mode-toggle")
+			.getByRole("button", { name: "Holdings" })
+			.click();
+		await expect
+			.element(page.getByTestId("investment-working-balance"))
+			.toHaveTextContent("$9,901.54");
+
+		// Edit Cash Settlement Balance inline
+		await page
+			.getByRole("button", { name: "Edit cash settlement balance" })
+			.click();
+		await page.getByLabelText("Cash settlement balance").fill("100.00");
+		await page
+			.getByTestId("cash-settlement-form")
+			.getByRole("button", { name: "Save" })
+			.click();
+		await expect
+			.element(page.getByTestId("cash-settlement-value"))
+			.toHaveTextContent("$100.00");
+
+		// Add a holding via dialog
+		await page.getByRole("button", { name: "Add Holding" }).click();
+		const dialog = page.getByRole("dialog", { name: "Add Holding" });
+		await dialog.getByLabelText("Symbol (Optional)").fill("VTI");
+		await dialog.getByLabelText("Holding Name").fill("Vanguard Total Market");
+		await dialog.getByLabelText("Quantity").fill("4");
+		await dialog.getByLabelText(/Average Cost Basis/).fill("200.00");
+		await dialog.getByLabelText(/Manual Price/).fill("250.00");
+		await dialog.getByRole("button", { name: "Add Holding" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(page.getByText("Vanguard Total Market")).toBeVisible();
+
+		// Delete a holding
+		await page.getByRole("button", { name: "Delete holding Bitcoin" }).click();
+		await expect
+			.element(page.getByTestId("holding-row-h-btc"))
+			.not.toBeInTheDocument();
+
+		// Balance History tab renders AccountBalanceHistory snapshots
+		await page.getByRole("tab", { name: "Balance History" }).click();
+		await expect.element(page.getByText("2026-03-01")).toBeVisible();
+		await expect.element(page.getByText("$9,901.54")).toBeVisible();
+
+		expect(
+			requests.some(
+				(r) =>
+					r.url === "/api/budgets/b1/investments/inv-crypto" &&
+					r.method === "PATCH" &&
+					(r.body as { valuationMode?: string }).valuationMode ===
+						"balance_only",
+			),
+		).toBe(true);
+	});
+
+	it("renders strictly read-only controls for Viewer and masks all figures and allocation tooltips under Hide Amounts", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets/b1/investments/inv-crypto") {
+					return Response.json(buildWorkedExampleDetail());
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+			{ hideAmounts: true },
+		);
+
+		// Viewer read-only enforcement
+		await expect
+			.element(page.getByRole("button", { name: "Add Holding" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Edit Account" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: "Edit cash settlement balance" }),
+			)
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Delete holding Bitcoin" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				page
+					.getByTestId("valuation-mode-toggle")
+					.getByRole("button", { name: "Balance Only" }),
+			)
+			.toBeDisabled();
+
+		// Hide Amounts masks balances, quantities, cost basis, prices, market values, gains, and chart tooltips
+		await expect
+			.element(page.getByTestId("investment-working-balance"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("investment-holdings-value"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("cash-settlement-value"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("investment-unrealized-gain"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("holding-qty-h-btc"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("holding-cost-h-btc"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("holding-price-h-btc"))
+			.toMatchTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("holding-value-h-btc"))
+			.toHaveTextContent(AMOUNT_MASK);
+		await expect
+			.element(page.getByTestId("holding-gain-h-btc"))
+			.toHaveTextContent(AMOUNT_MASK);
+
+		// Asset Allocation chart segment tooltip & aria-label mask amounts and percentages
+		const segment = page.getByTestId("allocation-segment-crypto");
+		await expect
+			.element(segment)
+			.toHaveAttribute("aria-label", `Cryptocurrency: ${AMOUNT_MASK}`);
+		await page.getByTestId("allocation-legend-crypto").hover();
+		await expect
+			.element(page.getByTestId("allocation-tooltip"))
+			.toHaveTextContent(`Cryptocurrency: ${AMOUNT_MASK}`);
+	});
+});

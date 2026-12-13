@@ -12,6 +12,7 @@ import type {
 	FlexBucket,
 	ForecastLayout,
 	ForecastPlanEntryKind,
+	InvestmentValuationMode,
 	Minor,
 	Month,
 	PayeeAutoCategoryMode,
@@ -93,6 +94,8 @@ export interface NormalizedAccount {
 	onBudget: boolean;
 	closed: boolean;
 	notes: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	sortOrder: number;
 	/**
 	 * The balance the source itself reports for the account, if it has one.

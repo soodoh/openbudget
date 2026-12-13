@@ -27,7 +27,12 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	type AccountType,
 	BUDGET_ACCOUNT_TYPES,
-	isTrackingAccountType,
+	INVESTMENT_ACCOUNT_TYPES,
+	INVESTMENT_VALUATION_MODE_LABELS,
+	INVESTMENT_VALUATION_MODES,
+	type InvestmentValuationMode,
+	isInvestmentAccountType,
+	isOffBudgetOnlyAccountType,
 	isValidDay,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
@@ -37,18 +42,28 @@ import { evaluateMinorExpression } from "@/lib/math-expression";
 export function AddAccountDialog({
 	budgetId,
 	currency,
+	defaultType = "checking",
+	triggerLabel = "Add Account",
+	triggerVariant = "outline",
+	triggerClassName = "w-full justify-start",
 }: {
 	budgetId: string;
 	currency: string;
+	defaultType?: AccountType;
+	triggerLabel?: string;
+	triggerVariant?: "default" | "outline";
+	triggerClassName?: string;
 }) {
 	const [open, setOpen] = useState(false);
 
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
 			<DialogTrigger
-				render={<Button variant="outline" className="w-full justify-start" />}
+				render={
+					<Button variant={triggerVariant} className={triggerClassName} />
+				}
 			>
-				<Plus /> Add Account
+				<Plus /> {triggerLabel}
 			</DialogTrigger>
 			<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
 				<DialogHeader>
@@ -61,6 +76,7 @@ export function AddAccountDialog({
 					<AddAccountForm
 						budgetId={budgetId}
 						currency={currency}
+						defaultType={defaultType}
 						onCreated={() => setOpen(false)}
 					/>
 				)}
@@ -72,16 +88,23 @@ export function AddAccountDialog({
 function AddAccountForm({
 	budgetId,
 	currency,
+	defaultType,
 	onCreated,
 }: {
 	budgetId: string;
 	currency: string;
+	defaultType: AccountType;
 	onCreated: () => void;
 }) {
 	const createAccount = useCreateAccount(budgetId);
 	const [name, setName] = useState("");
-	const [type, setType] = useState<AccountType>("checking");
-	const [onBudget, setOnBudget] = useState(true);
+	const [type, setType] = useState<AccountType>(defaultType);
+	const [onBudget, setOnBudget] = useState(
+		!isOffBudgetOnlyAccountType(defaultType),
+	);
+	const [valuationMode, setValuationMode] =
+		useState<InvestmentValuationMode>("holdings");
+	const [cashSettlement, setCashSettlement] = useState("0");
 	const [notes, setNotes] = useState("");
 	const [balance, setBalance] = useState("0");
 	const [date, setDate] = useState(() => {
@@ -89,7 +112,8 @@ function AddAccountForm({
 		return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 	});
 	const [validationError, setValidationError] = useState<string>();
-	const isTracking = isTrackingAccountType(type);
+	const isInvestment = isInvestmentAccountType(type);
+	const isOffBudgetOnly = isOffBudgetOnlyAccountType(type);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -101,13 +125,25 @@ function AddAccountForm({
 			);
 			return;
 		}
+		let cashSettlementBalance: number | undefined;
+		if (isInvestment) {
+			const parsedCash = evaluateMinorExpression(cashSettlement, currency);
+			if (parsedCash === null) {
+				setValidationError(
+					"Enter a valid cash settlement balance, such as 25.00 or 0.",
+				);
+				return;
+			}
+			cashSettlementBalance = parsedCash;
+		}
 		setValidationError(undefined);
 		const trimmedNotes = notes.trim();
 		createAccount.mutate(
 			{
 				name: name.trim(),
 				type,
-				onBudget: isTracking ? false : onBudget,
+				onBudget: isOffBudgetOnly ? false : onBudget,
+				...(isInvestment ? { valuationMode, cashSettlementBalance } : {}),
 				...(trimmedNotes ? { notes: trimmedNotes } : {}),
 				openingBalance,
 				openingDate: date,
@@ -148,6 +184,15 @@ function AddAccountForm({
 						</SelectGroup>
 						<SelectSeparator />
 						<SelectGroup>
+							<SelectLabel>Investment Accounts</SelectLabel>
+							{INVESTMENT_ACCOUNT_TYPES.map((value) => (
+								<SelectItem key={value} value={value}>
+									{ACCOUNT_TYPE_LABELS[value]}
+								</SelectItem>
+							))}
+						</SelectGroup>
+						<SelectSeparator />
+						<SelectGroup>
 							<SelectLabel>Tracking Accounts</SelectLabel>
 							{TRACKING_ACCOUNT_TYPES.map((value) => (
 								<SelectItem key={value} value={value}>
@@ -163,13 +208,50 @@ function AddAccountForm({
 					type="checkbox"
 					role="switch"
 					className="size-4 accent-primary"
-					checked={!isTracking && onBudget}
-					aria-checked={!isTracking && onBudget}
-					disabled={isTracking}
+					checked={!isOffBudgetOnly && onBudget}
+					aria-checked={!isOffBudgetOnly && onBudget}
+					disabled={isOffBudgetOnly}
 					onChange={(event) => setOnBudget(event.target.checked)}
 				/>
 				On-Budget
 			</Label>
+			{isInvestment && (
+				<>
+					<div className="space-y-2">
+						<Label htmlFor="new-account-valuation-mode">Valuation Mode</Label>
+						<Select
+							value={valuationMode}
+							onValueChange={(value) => value && setValuationMode(value)}
+							items={INVESTMENT_VALUATION_MODE_LABELS}
+						>
+							<SelectTrigger id="new-account-valuation-mode" className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{INVESTMENT_VALUATION_MODES.map((mode) => (
+									<SelectItem key={mode} value={mode}>
+										{INVESTMENT_VALUATION_MODE_LABELS[mode]}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="new-account-cash-settlement">
+							Cash Settlement Balance ({currency})
+						</Label>
+						<Input
+							id="new-account-cash-settlement"
+							value={cashSettlement}
+							onChange={(event) => {
+								setCashSettlement(event.target.value);
+								setValidationError(undefined);
+							}}
+							required
+						/>
+					</div>
+				</>
+			)}
 			<div className="space-y-2">
 				<Label htmlFor="new-account-balance">
 					Opening Balance ({currency})

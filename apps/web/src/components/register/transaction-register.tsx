@@ -49,6 +49,7 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
+	isInvestmentAccountType,
 	isTrackingAccountType,
 	type Minor,
 	REVIEW_STATUS_LABELS,
@@ -551,6 +552,9 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
+	const isInvestmentAccount = Boolean(
+		currentAccount && isInvestmentAccountType(currentAccount.type),
+	);
 	const isTrackingAccount = Boolean(
 		currentAccount && isTrackingAccountType(currentAccount.type),
 	);
@@ -1326,7 +1330,11 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget ? "On-Budget" : "Tracking"}
+											{currentAccount.onBudget
+												? "On-Budget"
+												: isInvestmentAccount
+													? "Investment"
+													: "Tracking"}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>
@@ -1350,6 +1358,21 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
+									{isInvestmentAccount && (
+										<Button
+											variant="outline"
+											size="sm"
+											nativeButton={false}
+											render={
+												<Link
+													to="/budgets/$budgetId/investments/$accountId"
+													params={{ budgetId, accountId: currentAccount.id }}
+												/>
+											}
+										>
+											View Holdings
+										</Button>
+									)}
 									{canEdit && (
 										<Button
 											type="button"

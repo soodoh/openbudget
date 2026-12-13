@@ -198,9 +198,21 @@ export const TRACKING_ACCOUNT_TYPES = [
 ] as const;
 export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
 
+export const INVESTMENT_ACCOUNT_TYPES = [
+	"inv_brokerage",
+	"inv_401k_403b",
+	"inv_ira",
+	"inv_hsa",
+	"inv_529",
+	"inv_crypto",
+	"inv_other",
+] as const;
+export type InvestmentAccountType = (typeof INVESTMENT_ACCOUNT_TYPES)[number];
+
 export const ACCOUNT_TYPES = [
 	...BUDGET_ACCOUNT_TYPES,
 	...TRACKING_ACCOUNT_TYPES,
+	...INVESTMENT_ACCOUNT_TYPES,
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -214,6 +226,13 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
 	valuable: "Valuable",
 	other_asset: "Other Asset",
 	other_liability: "Other Liability",
+	inv_brokerage: "Brokerage",
+	inv_401k_403b: "401(k) / 403(b)",
+	inv_ira: "IRA",
+	inv_hsa: "HSA",
+	inv_529: "529 Plan",
+	inv_crypto: "Crypto",
+	inv_other: "Other Investment",
 };
 
 export function isTrackingAccountType(
@@ -225,6 +244,19 @@ export function isTrackingAccountType(
 	);
 }
 
+export function isInvestmentAccountType(
+	value: unknown,
+): value is InvestmentAccountType {
+	return (
+		typeof value === "string" &&
+		(INVESTMENT_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isOffBudgetOnlyAccountType(value: unknown): boolean {
+	return isTrackingAccountType(value) || isInvestmentAccountType(value);
+}
+
 export function isBudgetAccountType(
 	value: unknown,
 ): value is BudgetAccountType {
@@ -233,6 +265,53 @@ export function isBudgetAccountType(
 		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
 	);
 }
+
+/** How an Investment Account calculates its live working balance. */
+export const INVESTMENT_VALUATION_MODES = ["holdings", "balance_only"] as const;
+export type InvestmentValuationMode =
+	(typeof INVESTMENT_VALUATION_MODES)[number];
+export const INVESTMENT_VALUATION_MODE_LABELS: Record<
+	InvestmentValuationMode,
+	string
+> = {
+	holdings: "Holdings",
+	balance_only: "Balance Only",
+};
+
+export const INVESTMENT_ASSET_CLASSES = [
+	"us_equity",
+	"intl_equity",
+	"fixed_income",
+	"cash_equiv",
+	"crypto",
+	"real_estate",
+	"commodity",
+	"other",
+] as const;
+export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
+export const INVESTMENT_ASSET_CLASS_LABELS: Record<
+	InvestmentAssetClass,
+	string
+> = {
+	us_equity: "US Equity",
+	intl_equity: "International Equity",
+	fixed_income: "Fixed Income",
+	cash_equiv: "Cash & Equivalents",
+	crypto: "Cryptocurrency",
+	real_estate: "Real Estate",
+	commodity: "Commodity",
+	other: "Other",
+};
+
+export const HOLDING_PRICING_SOURCES = ["market", "manual"] as const;
+export type HoldingPricingSource = (typeof HOLDING_PRICING_SOURCES)[number];
+export const HOLDING_PRICING_SOURCE_LABELS: Record<
+	HoldingPricingSource,
+	string
+> = {
+	market: "Market Price",
+	manual: "Manual Price",
+};
 
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",

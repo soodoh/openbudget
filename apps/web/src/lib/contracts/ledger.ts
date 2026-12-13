@@ -5,6 +5,7 @@ import type {
 	BulkPayeeAction,
 	Day,
 	EntryKind,
+	InvestmentValuationMode,
 	Minor,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
@@ -22,6 +23,8 @@ export interface AccountSummary {
 	closed: boolean;
 	notes: string | null;
 	sortOrder: number;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -33,6 +36,8 @@ export interface CreateAccountInput {
 	type: AccountType;
 	onBudget?: boolean;
 	notes?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -43,6 +48,8 @@ export interface UpdateAccountInput {
 	onBudget?: boolean;
 	closed?: boolean;
 	notes?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	sortOrder?: number;
 }
 

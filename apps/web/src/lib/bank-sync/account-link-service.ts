@@ -56,7 +56,7 @@ import {
 	addDays,
 	type BudgetRole,
 	type Day,
-	isTrackingAccountType,
+	isOffBudgetOnlyAccountType,
 	isValidDay,
 	type Minor,
 	SYNC_MODES,
@@ -274,7 +274,7 @@ export class BankAccountLinkService {
 								: insertAccount(tx, budgetId, {
 										name: link.target.name,
 										type: link.target.type,
-										onBudget: !isTrackingAccountType(link.target.type),
+										onBudget: !isOffBudgetOnlyAccountType(link.target.type),
 										notes: null,
 									});
 						if (link.target.kind === "new") created.set(link.id, accountId);

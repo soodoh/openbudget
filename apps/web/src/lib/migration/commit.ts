@@ -146,6 +146,8 @@ export function commitNormalizedImport(
 					onBudget: account.onBudget,
 					closed: account.closed,
 					notes: account.notes,
+					valuationMode: account.valuationMode ?? "holdings",
+					cashSettlementBalance: account.cashSettlementBalance ?? 0,
 					sortOrder: account.sortOrder,
 				})),
 			);

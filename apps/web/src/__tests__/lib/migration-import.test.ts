@@ -2799,4 +2799,81 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		}
 		expect(rowCounts(db)).toEqual(before);
 	});
+
+	it("restores a formatVersion 5 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 6 Investment Accounts", () => {
+		const source = seedWorkedExample(db, ownerId);
+		const v5 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 5);
+		for (const row of v5.accounts as Record<string, unknown>[]) {
+			delete row.valuationMode;
+			delete row.cashSettlementBalance;
+		}
+		const v5Preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(v5),
+		});
+		expect(v5Preview.canCommit).toBe(true);
+		const restoredV5 = service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(v5),
+			name: "From v5",
+		});
+		const v5Accounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, restoredV5.id))
+			.all();
+		expect(v5Accounts.every((a) => a.valuationMode === "holdings")).toBe(true);
+		expect(v5Accounts.every((a) => a.cashSettlementBalance === 0)).toBe(true);
+
+		const v6 = JSON.parse(backupOf(source.budget.id));
+		v6.accounts.push({
+			id: "inv-acc-1",
+			budgetId: source.budget.id,
+			name: "Crypto Wallet",
+			type: "inv_crypto",
+			onBudget: false,
+			closed: false,
+			notes: "Cold storage",
+			valuationMode: "balance_only",
+			cashSettlementBalance: 2500,
+			sortOrder: 99,
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		});
+		const v6Preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(v6),
+		});
+		expect(v6Preview.canCommit).toBe(true);
+		const restoredV6 = service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(v6),
+			name: "From v6",
+		});
+		const restoredInv = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, restoredV6.id))
+			.all()
+			.find((a) => a.name === "Crypto Wallet");
+		expect(restoredInv).toMatchObject({
+			type: "inv_crypto",
+			onBudget: false,
+			valuationMode: "balance_only",
+			cashSettlementBalance: 2500,
+		});
+
+		const invalidOnBudgetInv = structuredClone(v6);
+		invalidOnBudgetInv.accounts[
+			invalidOnBudgetInv.accounts.length - 1
+		].onBudget = true;
+		const invalidPreview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(invalidOnBudgetInv),
+		});
+		expect(invalidPreview.canCommit).toBe(false);
+		expect(invalidPreview.errors[0]).toContain(
+			"Investment accounts must be off-budget",
+		);
+	});
 });

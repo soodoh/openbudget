@@ -4,6 +4,7 @@ import {
 	type BudgetMode,
 	type CategoryGroupKind,
 	categoryGroupKindRefusal,
+	isInvestmentAccountType,
 	isValidDay,
 	isValidMonth,
 	isValidReferenceMonthlyIncome,
@@ -131,6 +132,11 @@ export function validateNormalizedImport(
 	failRefusals("The Flex Budget", [
 		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
 	]);
+	for (const account of data.accounts) {
+		if (isInvestmentAccountType(account.type) && account.onBudget) {
+			fail(`Account "${account.name}": Investment accounts must be off-budget`);
+		}
+	}
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
