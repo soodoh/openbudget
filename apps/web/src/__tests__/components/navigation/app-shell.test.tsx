@@ -152,6 +152,13 @@ async function renderShell(width = 1280, withRegister = false) {
 				createRoute({ getParentRoute: () => budget, path: "/" }),
 				createRoute({ getParentRoute: () => budget, path: "reflect" }),
 				createRoute({ getParentRoute: () => budget, path: "recurring" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "loans",
+					validateSearch: ({ accountId }: { accountId?: string }) => ({
+						accountId,
+					}),
+				}),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
 				accountRoute,
@@ -899,4 +906,40 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 				.getByRole("link", { name: "Brokerage -$100.50" }),
 		)
 		.toBeVisible();
+});
+
+it("opens Loan Planner from workspace navigation and groups open Loan Accounts separately in the sidebar", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts")
+			return Response.json([
+				account("a", "Checking", 12500),
+				account("a", "Home Mortgage", -28450000, {
+					onBudget: false,
+					type: "loan_mortgage",
+				}),
+				account("a", "Brokerage", 50000, {
+					onBudget: false,
+					type: "other_asset",
+				}),
+			]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell();
+	const loanGroup = page.getByRole("list", { name: "Loan Accounts" });
+	await expect
+		.element(
+			loanGroup.getByRole("link", { name: "Home Mortgage -$284,500.00" }),
+		)
+		.toBeVisible();
+	const trackingGroup = page.getByRole("list", { name: "Tracking Accounts" });
+	await expect
+		.element(trackingGroup.getByRole("link", { name: /Home Mortgage/ }))
+		.not.toBeInTheDocument();
+
+	await page.getByRole("link", { name: "Loan Planner", exact: true }).click();
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Household\s*Loan Planner/);
+	expect(router.state.location.pathname).toBe("/budgets/a/loans");
 });

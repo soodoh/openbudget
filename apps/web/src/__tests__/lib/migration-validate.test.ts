@@ -1502,6 +1502,92 @@ describe("validateNormalizedImport", () => {
 		});
 	});
 
+	describe("Loan Accounts and profiles", () => {
+		it("accepts an off-budget Loan Account with a valid profile and paired Zero-Based expense Category", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				accounts: [
+					makeAccount(),
+					makeAccount({
+						ref: "loan-1",
+						name: "Auto Loan",
+						type: "loan_auto",
+						onBudget: false,
+					}),
+					makeAccount({
+						ref: "card-1",
+						name: "Visa",
+						type: "credit_card",
+						onBudget: true,
+						aprBasisPoints: 2199,
+						minimumPayment: 12_500,
+						paymentDueDay: 18,
+					}),
+				],
+				loanAccountProfiles: [
+					{
+						accountRef: "loan-1",
+						aprBasisPoints: 610,
+						minimumPayment: 44_000,
+						monthlyEscrowFees: 0,
+						paymentDueDay: 15,
+						autoInterestEnabled: true,
+						lastInterestPostedMonth: "2025-01",
+						pairedCategoryRef: "category-1",
+					},
+				],
+				targets: [makeTarget({ categoryRef: "category-1", amount: 44_000 })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects an on-budget Loan Account and rejects pairedCategoryRef in Forecast Mode", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				accounts: [
+					makeAccount({
+						ref: "loan-1",
+						name: "Bad Loan",
+						type: "loan_mortgage",
+						onBudget: true,
+					}),
+				],
+				loanAccountProfiles: [
+					{
+						accountRef: "loan-1",
+						aprBasisPoints: 625,
+						minimumPayment: 200_000,
+						monthlyEscrowFees: 40_000,
+						paymentDueDay: 1,
+						autoInterestEnabled: false,
+						lastInterestPostedMonth: null,
+						pairedCategoryRef: "category-1",
+					},
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				'Account "Bad Loan": Loan accounts must be off-budget',
+				'Loan Account profile for "Bad Loan": Paired Loan Account categories are only available in Zero-Based Mode',
+			]);
+		});
+
+		it("rejects Credit Card APR/minimum metadata on a non-credit-card account", () => {
+			const data = makeNormalizedImport({
+				accounts: [
+					makeAccount({
+						name: "Checking",
+						type: "checking",
+						onBudget: true,
+						aprBasisPoints: 500,
+					}),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				'Account "Checking": Credit Card APR and minimum payment metadata can only be set on Credit Card Budget Accounts',
+			]);
+		});
+	});
+
 	describe("error cap", () => {
 		it("reports the first 20 problems and counts the rest", () => {
 			const data = makeNormalizedImport({

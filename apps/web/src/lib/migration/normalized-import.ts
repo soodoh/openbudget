@@ -46,6 +46,7 @@ import type {
 export interface NormalizedBudgetImport {
 	budget: NormalizedBudget;
 	accounts: NormalizedAccount[];
+	loanAccountProfiles: NormalizedLoanAccountProfile[];
 	categoryGroups: NormalizedCategoryGroup[];
 	categories: NormalizedCategory[];
 	payees: NormalizedPayee[];
@@ -94,11 +95,25 @@ export interface NormalizedAccount {
 	closed: boolean;
 	notes: string | null;
 	sortOrder: number;
+	aprBasisPoints: number | null;
+	minimumPayment: Minor | null;
+	paymentDueDay: number | null;
 	/**
 	 * The balance the source itself reports for the account, if it has one.
 	 * The preview compares it with the sum of the imported rows.
 	 */
 	sourceBalance: Minor | null;
+}
+
+export interface NormalizedLoanAccountProfile {
+	accountRef: string;
+	aprBasisPoints: number;
+	minimumPayment: Minor;
+	monthlyEscrowFees: Minor;
+	paymentDueDay: number;
+	autoInterestEnabled: boolean;
+	lastInterestPostedMonth: Month | null;
+	pairedCategoryRef: string | null;
 }
 
 export interface NormalizedCategoryGroup {

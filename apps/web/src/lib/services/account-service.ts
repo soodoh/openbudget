@@ -4,6 +4,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	loanAccountProfile,
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
@@ -14,8 +15,11 @@ import {
 	type AccountType,
 	type BudgetRole,
 	type Day,
+	isLoanAccountType,
+	isOffBudgetAccountType,
 	isTrackingAccountType,
 	isValidDay,
+	isValidDayOfMonth,
 	isValidMinor,
 	type Minor,
 	SYSTEM_PAYEE_NAMES,
@@ -28,7 +32,13 @@ import type {
 	ReconcileResult,
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
+import {
+	creditCardDebtMetadataProblem,
+	isValidAprBasisPoints,
+	loanProfileFieldsSchema,
+} from "@/lib/contracts/loans";
 import { generateId } from "@/lib/id";
+import { upsertLoanAccountProfileInTx } from "./loan-service";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -45,6 +55,24 @@ const accountFields = z.object({
 	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
 	notes: z.string().nullable().optional(),
+	aprBasisPoints: z
+		.number()
+		.refine(isValidAprBasisPoints, "Expected valid APR basis points")
+		.nullable()
+		.optional(),
+	minimumPayment: z
+		.number()
+		.refine(
+			(v): v is Minor => isValidMinor(v) && v >= 0,
+			"Expected nonnegative integer minor units",
+		)
+		.nullable()
+		.optional(),
+	paymentDueDay: z
+		.number()
+		.refine(isValidDayOfMonth, "Expected due day 1-31")
+		.nullable()
+		.optional(),
 });
 const createInput = accountFields.extend({
 	openingBalance: z
@@ -55,10 +83,12 @@ const createInput = accountFields.extend({
 		.string()
 		.refine(isValidDay, "Expected a valid YYYY-MM-DD date")
 		.default(() => new Date().toISOString().slice(0, 10)),
+	loanProfile: loanProfileFieldsSchema.optional(),
 });
 const updateInput = accountFields.partial().extend({
 	closed: z.boolean().optional(),
 	sortOrder: z.number().int().optional(),
+	loanProfile: loanProfileFieldsSchema.partial().optional(),
 });
 const reconcileInput = z.object({
 	accountId: z.string().min(1),
@@ -106,10 +136,18 @@ function accountSummaries(
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
 			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
 			linkedCategoryId: category.id,
+			aprBasisPoints: financialAccount.aprBasisPoints,
+			minimumPayment: financialAccount.minimumPayment,
+			paymentDueDay: financialAccount.paymentDueDay,
+			pairedLoanCategoryId: loanAccountProfile.pairedCategoryId,
 		})
 		.from(financialAccount)
 		.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
 		.leftJoin(category, eq(category.linkedAccountId, financialAccount.id))
+		.leftJoin(
+			loanAccountProfile,
+			eq(loanAccountProfile.accountId, financialAccount.id),
+		)
 		.where(
 			and(
 				eq(financialAccount.budgetId, budgetId),
@@ -118,7 +156,11 @@ function accountSummaries(
 					: eq(financialAccount.id, accountId),
 			),
 		)
-		.groupBy(financialAccount.id, category.id)
+		.groupBy(
+			financialAccount.id,
+			category.id,
+			loanAccountProfile.pairedCategoryId,
+		)
 		.orderBy(financialAccount.sortOrder, financialAccount.id);
 }
 
@@ -250,6 +292,9 @@ export function insertAccount(
 		type: AccountType;
 		onBudget: boolean;
 		notes: string | null;
+		aprBasisPoints?: number | null;
+		minimumPayment?: Minor | null;
+		paymentDueDay?: number | null;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
@@ -379,14 +424,41 @@ export class AccountService {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createInput, draft);
 		const { name, type, openingBalance, openingDate } = parsed;
-		const isTracking = isTrackingAccountType(type);
-		if (isTracking && parsed.onBudget === true) {
-			throw new ServiceError(422, "Tracking accounts must be off-budget");
+		const isOffBudget = isOffBudgetAccountType(type);
+		if (isOffBudget && parsed.onBudget === true) {
+			throw new ServiceError(
+				422,
+				isLoanAccountType(type)
+					? "Loan accounts must be off-budget"
+					: "Tracking accounts must be off-budget",
+			);
 		}
-		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
+		const onBudget = isOffBudget ? false : (parsed.onBudget ?? true);
+		const ccProblem = creditCardDebtMetadataProblem({
+			type,
+			onBudget,
+			aprBasisPoints: parsed.aprBasisPoints,
+			minimumPayment: parsed.minimumPayment,
+			paymentDueDay: parsed.paymentDueDay,
+		});
+		if (ccProblem) throw new ServiceError(422, ccProblem);
+		if (parsed.loanProfile && !isLoanAccountType(type)) {
+			throw new ServiceError(
+				422,
+				"Loan profile fields can only be set on Loan Accounts",
+			);
+		}
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
-			const id = insertAccount(tx, budgetId, { name, type, onBudget, notes });
+			const id = insertAccount(tx, budgetId, {
+				name,
+				type,
+				onBudget,
+				notes,
+				aprBasisPoints: parsed.aprBasisPoints ?? null,
+				minimumPayment: parsed.minimumPayment ?? null,
+				paymentDueDay: parsed.paymentDueDay ?? null,
+			});
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
@@ -394,6 +466,14 @@ export class AccountService {
 					amount: openingBalance,
 					entryKind: "opening",
 				});
+			}
+			if (isLoanAccountType(type)) {
+				upsertLoanAccountProfileInTx(
+					tx,
+					budgetId,
+					id,
+					parsed.loanProfile ?? {},
+				);
 			}
 			return getAccountSummary(tx, budgetId, id);
 		});
@@ -413,35 +493,84 @@ export class AccountService {
 				const current = requireAccount(tx, budgetId, accountId);
 				const budgetRow = requireBudget(tx, budgetId);
 				const nextType = input.type ?? current.type;
-				const nextIsTracking = isTrackingAccountType(nextType);
+				const nextIsOffBudget = isOffBudgetAccountType(nextType);
 				const nextOnBudget =
 					input.onBudget !== undefined
 						? input.onBudget
-						: nextIsTracking
+						: nextIsOffBudget
 							? false
 							: current.onBudget;
-				if (nextIsTracking && nextOnBudget) {
-					throw new ServiceError(422, "Tracking accounts must be off-budget");
+				if (nextIsOffBudget && nextOnBudget) {
+					throw new ServiceError(
+						422,
+						isLoanAccountType(nextType)
+							? "Loan accounts must be off-budget"
+							: "Tracking accounts must be off-budget",
+					);
+				}
+				if (input.loanProfile && !isLoanAccountType(nextType)) {
+					throw new ServiceError(
+						422,
+						"Loan profile fields can only be set on Loan Accounts",
+					);
 				}
 				const classificationChanged =
 					nextType !== current.type || nextOnBudget !== current.onBudget;
 				const isTrackingSubtypeSwitch =
 					isTrackingAccountType(current.type) &&
-					nextIsTracking &&
+					isTrackingAccountType(nextType) &&
 					!current.onBudget &&
 					!nextOnBudget;
+				const isLoanSubtypeSwitch =
+					isLoanAccountType(current.type) &&
+					isLoanAccountType(nextType) &&
+					!current.onBudget &&
+					!nextOnBudget;
+				const isSameFamilyOffBudgetSwitch =
+					isTrackingSubtypeSwitch || isLoanSubtypeSwitch;
 				if (
 					classificationChanged &&
-					!isTrackingSubtypeSwitch &&
+					!isSameFamilyOffBudgetSwitch &&
 					hasTransactions(tx, accountId)
 				)
 					throw new ServiceError(
 						409,
 						"Cannot change account type or on-budget status with transaction history",
 					);
-				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
-					...input,
+
+				const isNextOnBudgetCard = nextType === "credit_card" && nextOnBudget;
+				const nextApr = isNextOnBudgetCard
+					? input.aprBasisPoints !== undefined
+						? input.aprBasisPoints
+						: current.aprBasisPoints
+					: (input.aprBasisPoints ?? null);
+				const nextMin = isNextOnBudgetCard
+					? input.minimumPayment !== undefined
+						? input.minimumPayment
+						: current.minimumPayment
+					: (input.minimumPayment ?? null);
+				const nextDue = isNextOnBudgetCard
+					? input.paymentDueDay !== undefined
+						? input.paymentDueDay
+						: current.paymentDueDay
+					: (input.paymentDueDay ?? null);
+
+				const ccProblem = creditCardDebtMetadataProblem({
+					type: nextType,
 					onBudget: nextOnBudget,
+					aprBasisPoints: nextApr,
+					minimumPayment: nextMin,
+					paymentDueDay: nextDue,
+				});
+				if (ccProblem) throw new ServiceError(422, ccProblem);
+
+				const { loanProfile, ...accountInput } = input;
+				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
+					...accountInput,
+					onBudget: nextOnBudget,
+					aprBasisPoints: isNextOnBudgetCard ? nextApr : null,
+					minimumPayment: isNextOnBudgetCard ? nextMin : null,
+					paymentDueDay: isNextOnBudgetCard ? nextDue : null,
 					updatedAt: new Date(),
 				};
 				if (normalizedNotes !== undefined) {
@@ -455,7 +584,21 @@ export class AccountService {
 				if (input.closed && !current.closed) {
 					discardPendingTransactions(tx, { accountId });
 				}
-				if (classificationChanged && !isTrackingSubtypeSwitch) {
+				if (isLoanAccountType(nextType)) {
+					if (loanProfile || !isLoanAccountType(current.type)) {
+						upsertLoanAccountProfileInTx(
+							tx,
+							budgetId,
+							accountId,
+							loanProfile ?? {},
+						);
+					}
+				} else if (isLoanAccountType(current.type)) {
+					tx.delete(loanAccountProfile)
+						.where(eq(loanAccountProfile.accountId, accountId))
+						.run();
+				}
+				if (classificationChanged && !isSameFamilyOffBudgetSwitch) {
 					const link = eq(category.linkedAccountId, accountId);
 					if (
 						budgetRow.mode === "zero_based" &&

@@ -130,7 +130,7 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -168,12 +168,13 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by           | Adds                                                                                                        |
-| --------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13  | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16 | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+     | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| `formatVersion` | Written by                            | Adds                                                                                                        |
+| --------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                   | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14                       | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16                  | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+                      | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| 6               | the release that includes this change | Loan Account subtypes, carrying-balance Credit Card debt metadata, and `loanAccountProfiles`                |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in

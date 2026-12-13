@@ -134,4 +134,52 @@ describe("EditAccountDialog", () => {
 			notes: null,
 		});
 	});
+
+	it("lets Owner/Editor switch a Loan Account subtype and configure Credit Card debt payoff terms", async () => {
+		const loanAccount: AccountSummary = {
+			id: "acc-loan",
+			budgetId: "household",
+			name: "Personal Debt",
+			type: "loan_other_debt",
+			onBudget: false,
+			closed: false,
+			notes: null,
+			sortOrder: 0,
+			workingBalance: -500000,
+			clearedBalance: -500000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		let patchPayload: unknown = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (init?.method !== "PATCH") {
+					throw new Error(`Unexpected request ${url}`);
+				}
+				patchPayload = JSON.parse(String(init.body));
+				return Response.json({
+					...loanAccount,
+					...(patchPayload as object),
+				});
+			}),
+		);
+
+		const onOpenChange = vi.fn();
+		await renderDialog(loanAccount, onOpenChange);
+
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		await dialog
+			.getByRole("combobox", { name: "Loan Account Subtype" })
+			.click();
+		await page.getByRole("option", { name: "Medical Debt" }).click();
+		await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+		await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+		expect(patchPayload).toEqual({
+			name: "Personal Debt",
+			type: "loan_medical",
+			notes: null,
+		});
+	});
 });

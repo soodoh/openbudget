@@ -25,6 +25,7 @@ import {
 	autofillCategoryId,
 	type BudgetMode,
 	isCrossBoundaryTransfer,
+	isLoanAccountType,
 	type Minor,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
@@ -330,6 +331,28 @@ export function TransactionFormRow({
 		}
 	}
 
+	function applyTransferCategoryDefault(
+		source: AccountSummary | undefined,
+		dest: AccountSummary | undefined,
+	) {
+		if (!source || !dest) return;
+		if (source.onBudget === dest.onBudget) {
+			setCategoryId(null);
+			return;
+		}
+		if (
+			budgetMode === "zero_based" &&
+			!categoryId &&
+			isCrossBoundaryTransfer(source, dest)
+		) {
+			const paired =
+				dest.pairedLoanCategoryId ?? source.pairedLoanCategoryId ?? null;
+			if (paired) {
+				setCategoryId(paired);
+			}
+		}
+	}
+
 	function handleSelectTransferTarget(targetAccount: AccountSummary) {
 		setIsTransfer(true);
 		setTransferAccountId(targetAccount.id);
@@ -339,9 +362,7 @@ export function TransactionFormRow({
 		setIsSplit(false);
 
 		const source = accounts.find((a) => a.id === accountId);
-		if (source && source.onBudget === targetAccount.onBudget) {
-			setCategoryId(null);
-		}
+		applyTransferCategoryDefault(source, targetAccount);
 	}
 
 	function handleToggleTransfer(nextTransfer: boolean) {
@@ -356,9 +377,7 @@ export function TransactionFormRow({
 					: (transferTargets[0]?.id ?? "");
 			setTransferAccountId(nextTarget);
 			const dest = accounts.find((a) => a.id === nextTarget);
-			if (sourceAccount && dest && sourceAccount.onBudget === dest.onBudget) {
-				setCategoryId(null);
-			}
+			applyTransferCategoryDefault(sourceAccount, dest);
 		} else {
 			setTransferAccountId("");
 		}
@@ -723,13 +742,7 @@ export function TransactionFormRow({
 									}
 									setTransferAccountId(val);
 									const dest = accounts.find((a) => a.id === val);
-									if (
-										sourceAccount &&
-										dest &&
-										sourceAccount.onBudget === dest.onBudget
-									) {
-										setCategoryId(null);
-									}
+									applyTransferCategoryDefault(sourceAccount, dest);
 								}}
 								disabled={postingLocked}
 							>
@@ -744,7 +757,11 @@ export function TransactionFormRow({
 									{transferTargets.map((acc) => (
 										<SelectItem key={acc.id} value={acc.id}>
 											Transfer : {acc.name}
-											{acc.onBudget ? "" : " (Tracking)"}
+											{acc.onBudget
+												? ""
+												: isLoanAccountType(acc.type)
+													? " (Loan)"
+													: " (Tracking)"}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -798,7 +815,9 @@ export function TransactionFormRow({
 														<span>Transfer : {acc.name}</span>
 														{!acc.onBudget && (
 															<span className="ml-auto text-xs text-muted-foreground">
-																Tracking
+																{isLoanAccountType(acc.type)
+																	? "Loan"
+																	: "Tracking"}
 															</span>
 														)}
 													</button>

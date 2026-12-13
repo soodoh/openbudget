@@ -7,6 +7,7 @@ import type {
 	NormalizedBudgetImport,
 	NormalizedCategory,
 	NormalizedCategoryGroup,
+	NormalizedLoanAccountProfile,
 	NormalizedPayee,
 	NormalizedPlannedEntry,
 	NormalizedRollover,
@@ -62,7 +63,26 @@ export function makeAccount(
 		closed: false,
 		notes: null,
 		sortOrder: 0,
+		aprBasisPoints: null,
+		minimumPayment: null,
+		paymentDueDay: null,
 		sourceBalance: null,
+		...overrides,
+	};
+}
+
+export function makeLoanAccountProfile(
+	overrides: Partial<NormalizedLoanAccountProfile> = {},
+): NormalizedLoanAccountProfile {
+	return {
+		accountRef: "loan-1",
+		aprBasisPoints: 625,
+		minimumPayment: 44_000,
+		monthlyEscrowFees: 0,
+		paymentDueDay: 15,
+		autoInterestEnabled: true,
+		lastInterestPostedMonth: null,
+		pairedCategoryRef: null,
 		...overrides,
 	};
 }
@@ -352,6 +372,7 @@ export function makeNormalizedImport(
 			...budget,
 		},
 		accounts: [makeAccount()],
+		loanAccountProfiles: [],
 		categoryGroups: [makeCategoryGroup()],
 		categories: [makeCategory()],
 		payees: [],

@@ -314,6 +314,10 @@ class LocalError extends Error {}`,
 			"lib/services/posted-row-ingestion.ts": 1,
 			// Starting Balance and Reconciliation Balance Adjustment: system rows, no hooks.
 			"lib/services/account-service.ts": 1,
+			// Sync-aware auto-posted monthly Loan Account interest & escrow: off-budget
+			// uncategorized Needs Review entries (`categoryId: null`), so no Transaction
+			// Rules and no Payee learning.
+			"lib/services/loan-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
 			"lib/services/budget-service.ts": 1,
 			// Convert to Transfer's created counterpart (import and retroactive

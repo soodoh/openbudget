@@ -10,6 +10,7 @@ import {
 	forecastPlanEntry,
 	forecastRolloverMove,
 	forecastRolloverReset,
+	loanAccountProfile,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -93,6 +94,7 @@ export interface BudgetBackup {
 	appVersion: string;
 	budget: BackupBudget;
 	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	loanAccountProfiles: Array<typeof loanAccountProfile.$inferSelect>;
 	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
@@ -688,7 +690,18 @@ export class ExportService {
 		const accountBalanceSnapshots: Array<
 			typeof accountBalanceSnapshot.$inferSelect
 		> = [];
+		const loanAccountProfiles: Array<typeof loanAccountProfile.$inferSelect> =
+			[];
 		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				loanAccountProfiles,
+				this.db
+					.select()
+					.from(loanAccountProfile)
+					.where(inArray(loanAccountProfile.accountId, chunk))
+					.orderBy(asc(loanAccountProfile.accountId))
+					.all(),
+			);
 			appendRows(
 				accountBalanceSnapshots,
 				this.db
@@ -770,6 +783,7 @@ export class ExportService {
 			appVersion,
 			budget: scrubBudget(budgetRow),
 			accounts: accounts.map(withoutSyncState),
+			loanAccountProfiles,
 			accountBalanceSnapshots,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),

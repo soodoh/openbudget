@@ -4,6 +4,8 @@ import {
 	type BudgetMode,
 	type CategoryGroupKind,
 	categoryGroupKindRefusal,
+	isLoanAccountType,
+	isOffBudgetAccountType,
 	isValidDay,
 	isValidMonth,
 	isValidReferenceMonthlyIncome,
@@ -25,6 +27,12 @@ import {
 	rolloverModeRefusal,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
+import {
+	creditCardDebtMetadataProblem,
+	loanProfileFieldsSchema,
+	pairedLoanCategoryModeRefusal,
+	pairedLoanTargetProblem,
+} from "@/lib/contracts/loans";
 import {
 	canFundCardPayoff,
 	scheduleDateProblem,
@@ -131,6 +139,16 @@ export function validateNormalizedImport(
 	failRefusals("The Flex Budget", [
 		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
 	]);
+
+	for (const account of data.accounts) {
+		const owner = `Account "${account.name}"`;
+		if (isOffBudgetAccountType(account.type) && account.onBudget) {
+			fail(
+				`${owner}: ${isLoanAccountType(account.type) ? "Loan accounts must be off-budget" : "Tracking accounts must be off-budget"}`,
+			);
+		}
+		failRefusals(owner, [creditCardDebtMetadataProblem(account)]);
+	}
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
@@ -443,6 +461,63 @@ export function validateNormalizedImport(
 			resets.add(key);
 		}
 
+	const loanProfileAccounts = new Set<string>();
+	const pairedLoanCategories = new Map<string, number>();
+	for (const profile of data.loanAccountProfiles) {
+		const account = accounts.get(profile.accountRef);
+		const owner = account
+			? `Loan Account profile for "${account.name}"`
+			: `Loan Account profile (${profile.accountRef})`;
+		requireRef(accounts, profile.accountRef, owner, "account");
+		if (account && !isLoanAccountType(account.type)) {
+			fail(`${owner} points at an account that isn't a Loan Account.`);
+		}
+		if (loanProfileAccounts.has(profile.accountRef)) {
+			fail(`${owner} is defined twice.`);
+		}
+		loanProfileAccounts.add(profile.accountRef);
+
+		const parsedProfile = loanProfileFieldsSchema.safeParse({
+			aprBasisPoints: profile.aprBasisPoints,
+			minimumPayment: profile.minimumPayment,
+			monthlyEscrowFees: profile.monthlyEscrowFees,
+			paymentDueDay: profile.paymentDueDay,
+			autoInterestEnabled: profile.autoInterestEnabled,
+			lastInterestPostedMonth: profile.lastInterestPostedMonth,
+			pairedCategoryId: profile.pairedCategoryRef,
+		});
+		if (!parsedProfile.success) {
+			fail(
+				`${owner}: ${parsedProfile.error.issues[0]?.message ?? "invalid profile fields"}.`,
+			);
+		}
+
+		if (profile.pairedCategoryRef !== null) {
+			failRefusals(owner, [pairedLoanCategoryModeRefusal(mode)]);
+			requireRef(categories, profile.pairedCategoryRef, owner, "Category");
+			const pairedCat = categories.get(profile.pairedCategoryRef);
+			const pairedGroup = pairedCat && groups.get(pairedCat.groupRef);
+			if (
+				pairedCat &&
+				(pairedCat.linkedAccountRef !== null ||
+					(pairedGroup && pairedGroup.kind !== "expense"))
+			) {
+				fail(
+					`${owner}: Paired Loan Account categories must be regular expense Categories, not Credit Card Payment Categories.`,
+				);
+			}
+			if (pairedLoanCategories.has(profile.pairedCategoryRef)) {
+				fail(
+					`Two Loan Accounts pair with the same Category (${profile.pairedCategoryRef}).`,
+				);
+			}
+			pairedLoanCategories.set(
+				profile.pairedCategoryRef,
+				profile.minimumPayment,
+			);
+		}
+	}
+
 	const targetCategories = new Set<string>();
 	if (modeAllows(data.targets, "zero_based", "Targets"))
 		for (const t of data.targets) {
@@ -451,6 +526,11 @@ export function validateNormalizedImport(
 			const owner = `The ${TARGET_CADENCE_LABELS[t.cadence]} Target on ${category ? `Category "${category.name}"` : t.categoryRef}`;
 			if (!isAcceptedTargetDefinition(t))
 				fail(`${owner} isn't one OpenBudget accepts.`);
+			const pairedMin = pairedLoanCategories.get(t.categoryRef);
+			if (pairedMin !== undefined) {
+				const problem = pairedLoanTargetProblem(t, pairedMin);
+				if (problem) fail(`${owner}: ${problem}.`);
+			}
 			if (t.rolloverBehavior === "cc_payoff_by_date") {
 				const card = category?.linkedAccountRef
 					? accounts.get(category.linkedAccountRef)

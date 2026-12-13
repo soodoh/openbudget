@@ -2799,4 +2799,93 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		}
 		expect(rowCounts(db)).toEqual(before);
 	});
+
+	it("exports and restores Loan Accounts, loanAccountProfiles, and Credit Card APR/minimum metadata at formatVersion 6 while rejecting Loan Account smuggling in formatVersion 5", () => {
+		const { budget } = seedRentBudget();
+		const accountService = new AccountService(db);
+		const loanAccount = accountService.create(budget.id, {
+			name: "Home Mortgage",
+			type: "loan_mortgage",
+			openingBalance: -28_450_000,
+			openingDate: "2026-02-01",
+			loanProfile: {
+				aprBasisPoints: 625,
+				minimumPayment: 218_000,
+				monthlyEscrowFees: 42_000,
+				paymentDueDay: 15,
+				autoInterestEnabled: true,
+				lastInterestPostedMonth: "2026-02",
+			},
+		});
+		accountService.create(budget.id, {
+			name: "Sapphire Preferred",
+			type: "credit_card",
+			openingBalance: -640_000,
+			openingDate: "2026-02-01",
+			aprBasisPoints: 2299,
+			minimumPayment: 18_500,
+			paymentDueDay: 25,
+		});
+		expect(loanAccount.onBudget).toBe(false);
+
+		const rawJson = backupOf(budget.id);
+		const parsedBackup = JSON.parse(rawJson);
+		expect(parsedBackup.formatVersion).toBe(6);
+		expect(parsedBackup.loanAccountProfiles).toHaveLength(1);
+
+		// Smuggling loanAccountProfiles or loan_mortgage into formatVersion 5 is rejected as damaged
+		const smuggledV5 = { ...parsedBackup, formatVersion: 5 };
+		expect(
+			service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(smuggledV5),
+			}).canCommit,
+		).toBe(false);
+
+		const restored = service.commit(restorerId, {
+			source: SOURCE,
+			contents: rawJson,
+			name: "Restored With Loans",
+		});
+		const restoredAccounts = accountService.list(restored.id);
+		const restoredMortgage = restoredAccounts.find(
+			(a) => a.name === "Home Mortgage",
+		);
+		const restoredCard = restoredAccounts.find(
+			(a) => a.name === "Sapphire Preferred",
+		);
+		expect(restoredMortgage).toMatchObject({
+			type: "loan_mortgage",
+			onBudget: false,
+			workingBalance: -28_450_000,
+		});
+		expect(restoredCard).toMatchObject({
+			type: "credit_card",
+			onBudget: true,
+			workingBalance: -640_000,
+			aprBasisPoints: 2299,
+			minimumPayment: 18_500,
+			paymentDueDay: 25,
+		});
+		const restoredProfiles = db
+			.select()
+			.from(schema.loanAccountProfile)
+			.where(
+				eq(
+					schema.loanAccountProfile.accountId,
+					restoredMortgage?.id ?? "missing",
+				),
+			)
+			.all();
+		expect(restoredProfiles).toMatchObject([
+			{
+				aprBasisPoints: 625,
+				minimumPayment: 218_000,
+				monthlyEscrowFees: 42_000,
+				paymentDueDay: 15,
+				autoInterestEnabled: true,
+				lastInterestPostedMonth: "2026-02",
+			},
+		]);
+	});
 });

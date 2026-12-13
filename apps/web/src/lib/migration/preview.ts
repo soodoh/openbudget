@@ -1,7 +1,7 @@
 import {
 	BUDGET_MODE_LABELS,
 	FORECAST_LAYOUT_LABELS,
-	isTrackingAccountType,
+	isOffBudgetAccountType,
 } from "@/lib/contracts/common";
 import type {
 	MigrationPreview,
@@ -63,7 +63,7 @@ export function buildMigrationPreview({
 			return {
 				name: account.name,
 				type: account.type,
-				family: isTrackingAccountType(account.type)
+				family: isOffBudgetAccountType(account.type)
 					? ("tracking" as const)
 					: ("budget" as const),
 				onBudget: account.onBudget,

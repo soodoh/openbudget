@@ -522,6 +522,12 @@ export const financialAccount = sqliteTable(
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
 		notes: text("notes"),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/** Optional APR metadata (basis points) on carrying-balance Credit Card Budget Accounts. */
+		aprBasisPoints: integer("apr_basis_points"),
+		/** Optional minimum monthly payment (minor units) on carrying-balance Credit Card Budget Accounts. */
+		minimumPayment: integer("minimum_payment"),
+		/** Optional payment due day (1–31) on carrying-balance Credit Card Budget Accounts. */
+		paymentDueDay: integer("payment_due_day"),
 		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -532,6 +538,38 @@ export const financialAccount = sqliteTable(
 			.notNull(),
 	},
 	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
+);
+
+export const loanAccountProfile = sqliteTable(
+	"loan_account_profile",
+	{
+		accountId: text("account_id")
+			.primaryKey()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		aprBasisPoints: integer("apr_basis_points").notNull(),
+		minimumPayment: integer("minimum_payment").notNull(),
+		monthlyEscrowFees: integer("monthly_escrow_fees").notNull().default(0),
+		paymentDueDay: integer("payment_due_day").notNull().default(1),
+		autoInterestEnabled: integer("auto_interest_enabled", { mode: "boolean" })
+			.notNull()
+			.default(true),
+		lastInterestPostedMonth: text("last_interest_posted_month"),
+		pairedCategoryId: text("paired_category_id").references(() => category.id, {
+			onDelete: "set null",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("loan_account_profile_paired_category_id_unique").on(
+			table.pairedCategoryId,
+		),
+	],
 );
 
 export const userStarredAccount = sqliteTable(

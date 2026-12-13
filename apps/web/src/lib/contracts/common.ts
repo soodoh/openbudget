@@ -202,9 +202,20 @@ export const TRACKING_ACCOUNT_TYPES = [
 ] as const;
 export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
 
+export const LOAN_ACCOUNT_TYPES = [
+	"loan_mortgage",
+	"loan_auto",
+	"loan_student",
+	"loan_personal",
+	"loan_medical",
+	"loan_other_debt",
+] as const;
+export type LoanAccountType = (typeof LOAN_ACCOUNT_TYPES)[number];
+
 export const ACCOUNT_TYPES = [
 	...BUDGET_ACCOUNT_TYPES,
 	...TRACKING_ACCOUNT_TYPES,
+	...LOAN_ACCOUNT_TYPES,
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -218,6 +229,12 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
 	valuable: "Valuable",
 	other_asset: "Other Asset",
 	other_liability: "Other Liability",
+	loan_mortgage: "Mortgage",
+	loan_auto: "Auto Loan",
+	loan_student: "Student Loan",
+	loan_personal: "Personal Loan",
+	loan_medical: "Medical Debt",
+	loan_other_debt: "Other Debt",
 };
 
 export function isTrackingAccountType(
@@ -228,6 +245,43 @@ export function isTrackingAccountType(
 		(TRACKING_ACCOUNT_TYPES as readonly string[]).includes(value)
 	);
 }
+
+export function isLoanAccountType(value: unknown): value is LoanAccountType {
+	return (
+		typeof value === "string" &&
+		(LOAN_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isOffBudgetAccountType(
+	value: unknown,
+): value is TrackingAccountType | LoanAccountType {
+	return isTrackingAccountType(value) || isLoanAccountType(value);
+}
+
+export const LOAN_WHAT_IF_TABS = [
+	"extra_monthly",
+	"lump_sum",
+	"target_date",
+] as const;
+export type LoanWhatIfTab = (typeof LOAN_WHAT_IF_TABS)[number];
+export const LOAN_WHAT_IF_TAB_LABELS: Record<LoanWhatIfTab, string> = {
+	extra_monthly: "Extra Monthly",
+	lump_sum: "One-Time Lump Sum",
+	target_date: "Target Payoff Date",
+};
+
+export const DEBT_PAYOFF_STRATEGIES = [
+	"minimums",
+	"avalanche",
+	"snowball",
+] as const;
+export type DebtPayoffStrategy = (typeof DEBT_PAYOFF_STRATEGIES)[number];
+export const DEBT_PAYOFF_STRATEGY_LABELS: Record<DebtPayoffStrategy, string> = {
+	minimums: "Minimums Only",
+	avalanche: "Avalanche",
+	snowball: "Snowball",
+};
 
 export function isBudgetAccountType(
 	value: unknown,

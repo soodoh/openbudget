@@ -11,6 +11,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	isLoanAccountType,
 	isTargetType,
 	isValidDay,
 	isValidMonth,
@@ -67,6 +68,7 @@ const RESTORED_SECTIONS = [
 	"appVersion",
 	"budget",
 	"accounts",
+	"loanAccountProfiles",
 	"accountBalanceSnapshots",
 	"groups",
 	"categories",
@@ -102,6 +104,10 @@ const SCHEDULE_HISTORY_SECTIONS = [
 
 /** The first formatVersion that carries `SCHEDULE_HISTORY_SECTIONS`. */
 const SCHEDULE_HISTORY_FORMAT_VERSION = 5;
+
+/** Sections formatVersion 6 added: Loan Account profiles. */
+const LOAN_SECTIONS = ["loanAccountProfiles"] as const;
+const LOAN_FORMAT_VERSION = 6;
 
 const FORECAST_PLANNING_SECTION_LABELS: Record<
 	(typeof FORECAST_PLANNING_SECTIONS)[number],
@@ -200,6 +206,21 @@ const backupSchema = z.object({
 			closed: z.boolean().default(false),
 			notes: text,
 			sortOrder: z.number().int().default(0),
+			aprBasisPoints: minor.nullable().default(null),
+			minimumPayment: minor.nullable().default(null),
+			paymentDueDay: z.number().int().nullable().default(null),
+		}),
+	),
+	loanAccountProfiles: z.array(
+		z.object({
+			accountId: id,
+			aprBasisPoints: minor,
+			minimumPayment: minor,
+			monthlyEscrowFees: minor.default(0),
+			paymentDueDay: z.number().int().default(1),
+			autoInterestEnabled: z.boolean().default(true),
+			lastInterestPostedMonth: optionalMonth.default(null),
+			pairedCategoryId: id.nullable().default(null),
 		}),
 	),
 	groups: z.array(
@@ -496,7 +517,20 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			closed: a.closed,
 			notes: a.notes,
 			sortOrder: a.sortOrder,
+			aprBasisPoints: a.aprBasisPoints,
+			minimumPayment: a.minimumPayment,
+			paymentDueDay: a.paymentDueDay,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
+		})),
+		loanAccountProfiles: backup.loanAccountProfiles.map((p) => ({
+			accountRef: p.accountId,
+			aprBasisPoints: p.aprBasisPoints,
+			minimumPayment: p.minimumPayment,
+			monthlyEscrowFees: p.monthlyEscrowFees,
+			paymentDueDay: p.paymentDueDay,
+			autoInterestEnabled: p.autoInterestEnabled,
+			lastInterestPostedMonth: p.lastInterestPostedMonth,
+			pairedCategoryRef: p.pairedCategoryId,
 		})),
 		categoryGroups: backup.groups.map((g) => ({
 			ref: g.id,
@@ -707,6 +741,21 @@ function upgradeFromVersion4(
 		scheduledTransactionOccurrences: [],
 		accountBalanceSnapshots: [],
 		formatVersion: 5,
+	};
+}
+
+/**
+ * Reads a formatVersion 5 file as version 6. Version 5 had no Loan Account
+ * profiles, so `loanAccountProfiles` restores empty; the caller rejects an
+ * older file that already has one.
+ */
+function upgradeFromVersion5(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		loanAccountProfiles: [],
+		formatVersion: 6,
 	};
 }
 
@@ -1073,17 +1122,41 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.`,
 			],
 		};
+	if (
+		formatVersion < LOAN_FORMAT_VERSION &&
+		LOAN_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Loan Account profiles.`,
+			],
+		};
 	const parsed = backupSchema.safeParse(
 		formatVersion === 2
-			? upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record)))
+			? upgradeFromVersion5(
+					upgradeFromVersion4(upgradeFromVersion3(upgradeFromVersion2(record))),
+				)
 			: formatVersion === 3
-				? upgradeFromVersion4(upgradeFromVersion3(record))
+				? upgradeFromVersion5(upgradeFromVersion4(upgradeFromVersion3(record)))
 				: formatVersion === 4
-					? upgradeFromVersion4(record)
-					: record,
+					? upgradeFromVersion5(upgradeFromVersion4(record))
+					: formatVersion === 5
+						? upgradeFromVersion5(record)
+						: record,
 	);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
+	if (
+		formatVersion < LOAN_FORMAT_VERSION &&
+		parsed.data.accounts.some((account) => isLoanAccountType(account.type))
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: accounts.type is invalid in formatVersion ${formatVersion}.`,
+			],
+		};
 	const orphans = orphanedScheduleRows(parsed.data);
 	if (orphans.length > 0) return { ok: false, errors: orphans };
 	const { backup, warnings: payoffWarnings } = dropStalePayoffTargets(

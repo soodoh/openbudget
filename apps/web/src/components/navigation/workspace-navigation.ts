@@ -1,6 +1,7 @@
 import {
 	CalendarSync,
 	ChartNoAxesCombined,
+	Landmark,
 	LayoutDashboard,
 	Settings,
 	Wallet,
@@ -18,6 +19,12 @@ export const workspaceNavigation = [
 		to: "/budgets/$budgetId/recurring",
 		icon: CalendarSync,
 		section: "recurring",
+	},
+	{
+		label: "Loan Planner",
+		to: "/budgets/$budgetId/loans",
+		icon: Landmark,
+		section: "loans",
 	},
 	{
 		label: "Reflect",

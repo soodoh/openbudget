@@ -31,6 +31,7 @@ export const queryKeys = {
 			? (["recent-moves", budgetId] as const)
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	loans: (budgetId: string) => ["loans", budgetId] as const,
 	bankSync: (budgetId: string) => ["bank-sync", budgetId] as const,
 	/** Nested under `bankSync` so a sync refreshes the Pending section too. */
 	pendingTransactions: (budgetId: string) =>
@@ -106,6 +107,7 @@ export async function invalidateBudgetFinancialQueries(
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
 		queryKeys.accounts(budgetId),
+		queryKeys.loans(budgetId),
 		queryKeys.accountSnapshots(budgetId),
 		queryKeys.payees(budgetId),
 		queryKeys.tags(budgetId),

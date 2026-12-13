@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
+import { isLoanAccountType } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -61,6 +62,9 @@ export function SidebarAccounts({
 	const starred = accounts.filter((account) =>
 		starControls?.ids.has(account.id),
 	);
+	const openLoans = accounts.filter(
+		(account) => isLoanAccountType(account.type) && !account.closed,
+	);
 	const groups: AccountSection[] = [
 		{
 			title: "Budget Accounts",
@@ -68,10 +72,21 @@ export function SidebarAccounts({
 				(account) => account.onBudget && !account.closed,
 			),
 		},
+		...(openLoans.length > 0
+			? [
+					{
+						title: "Loan Accounts",
+						accounts: openLoans,
+					},
+				]
+			: []),
 		{
 			title: "Tracking Accounts",
 			accounts: accounts.filter(
-				(account) => !account.onBudget && !account.closed,
+				(account) =>
+					!account.onBudget &&
+					!isLoanAccountType(account.type) &&
+					!account.closed,
 			),
 		},
 		{

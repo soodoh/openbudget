@@ -10,6 +10,7 @@ import {
 	forecastPlanEntry,
 	forecastRolloverMove,
 	forecastRolloverReset,
+	loanAccountProfile,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -147,6 +148,9 @@ export function commitNormalizedImport(
 					closed: account.closed,
 					notes: account.notes,
 					sortOrder: account.sortOrder,
+					aprBasisPoints: account.aprBasisPoints,
+					minimumPayment: account.minimumPayment,
+					paymentDueDay: account.paymentDueDay,
 				})),
 			);
 			insertAll(
@@ -177,6 +181,20 @@ export function commitNormalizedImport(
 					flexBucket: cat.flexBucket,
 					linkedAccountId: optional(accountId)(cat.linkedAccountRef),
 					...cat.rollover,
+				})),
+			);
+			insertAll(
+				tx,
+				loanAccountProfile,
+				data.loanAccountProfiles.map((profile) => ({
+					accountId: accountId(profile.accountRef),
+					aprBasisPoints: profile.aprBasisPoints,
+					minimumPayment: profile.minimumPayment,
+					monthlyEscrowFees: profile.monthlyEscrowFees,
+					paymentDueDay: profile.paymentDueDay,
+					autoInterestEnabled: profile.autoInterestEnabled,
+					lastInterestPostedMonth: profile.lastInterestPostedMonth,
+					pairedCategoryId: optional(categoryId)(profile.pairedCategoryRef),
 				})),
 			);
 			insertAll(

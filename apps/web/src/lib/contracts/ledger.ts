@@ -13,6 +13,8 @@ import type {
 	TransactionMatchState,
 } from "./common";
 
+import type { LoanProfileFieldsInput } from "./loans";
+
 export interface AccountSummary {
 	id: string;
 	budgetId: string;
@@ -26,6 +28,10 @@ export interface AccountSummary {
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
 	linkedCategoryId: string | null;
+	aprBasisPoints?: number | null;
+	minimumPayment?: Minor | null;
+	paymentDueDay?: number | null;
+	pairedLoanCategoryId?: string | null;
 }
 
 export interface CreateAccountInput {
@@ -35,6 +41,10 @@ export interface CreateAccountInput {
 	notes?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
+	aprBasisPoints?: number | null;
+	minimumPayment?: Minor | null;
+	paymentDueDay?: number | null;
+	loanProfile?: LoanProfileFieldsInput;
 }
 
 export interface UpdateAccountInput {
@@ -44,6 +54,10 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+	aprBasisPoints?: number | null;
+	minimumPayment?: Minor | null;
+	paymentDueDay?: number | null;
+	loanProfile?: Partial<LoanProfileFieldsInput>;
 }
 
 export interface AccountBalanceSnapshotDto {

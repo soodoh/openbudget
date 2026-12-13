@@ -14,6 +14,7 @@ import {
 	bankConnection,
 	budget,
 	financialAccount,
+	loanAccountProfile,
 	transaction,
 } from "@/db/schema";
 import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
@@ -56,7 +57,7 @@ import {
 	addDays,
 	type BudgetRole,
 	type Day,
-	isTrackingAccountType,
+	isOffBudgetAccountType,
 	isValidDay,
 	type Minor,
 	SYNC_MODES,
@@ -274,7 +275,7 @@ export class BankAccountLinkService {
 								: insertAccount(tx, budgetId, {
 										name: link.target.name,
 										type: link.target.type,
-										onBudget: !isTrackingAccountType(link.target.type),
+										onBudget: !isOffBudgetAccountType(link.target.type),
 										notes: null,
 									});
 						if (link.target.kind === "new") created.set(link.id, accountId);
@@ -289,6 +290,12 @@ export class BankAccountLinkService {
 								syncStartDate: link.syncStartDate,
 							})
 							.run();
+						if (link.syncMode === "balance_only") {
+							tx.update(loanAccountProfile)
+								.set({ autoInterestEnabled: false, updatedAt: new Date() })
+								.where(eq(loanAccountProfile.accountId, accountId))
+								.run();
+						}
 					}
 					// A new account's Starting Balance carries the bank's balance:
 					// before the sync for Balance Only (so no adjustment is needed),
@@ -388,9 +395,13 @@ export class BankAccountLinkService {
 				if (link.syncMode === syncMode) {
 					return toBankAccountLinkDto(link, account);
 				}
-				// Balance Only records no Pending Transactions.
+				// Balance Only records no Pending Transactions and disables auto-interest by default on Loan Accounts.
 				if (!importsTransactions(syncMode)) {
 					discardPendingTransactions(tx, { accountId: link.accountId });
+					tx.update(loanAccountProfile)
+						.set({ autoInterestEnabled: false, updatedAt: new Date() })
+						.where(eq(loanAccountProfile.accountId, link.accountId))
+						.run();
 				}
 				const updated = tx
 					.update(bankAccountLink)

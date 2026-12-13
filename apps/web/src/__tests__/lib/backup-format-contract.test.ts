@@ -62,6 +62,7 @@ const SECTION_TABLES: Record<
 > = {
 	budget: schema.budget,
 	accounts: schema.financialAccount,
+	loanAccountProfiles: schema.loanAccountProfile,
 	accountBalanceSnapshots: schema.accountBalanceSnapshot,
 	groups: schema.categoryGroup,
 	categories: schema.category,
@@ -91,6 +92,7 @@ function exportFullBackup(): BudgetBackup {
 	const userId = generateId();
 	const budgetId = generateId();
 	const accountId = generateId();
+	const loanAccountId = generateId();
 	const groupId = generateId();
 	const categoryId = generateId();
 	const payeeId = generateId();
@@ -124,6 +126,26 @@ function exportFullBackup(): BudgetBackup {
 			type: "checking",
 			onBudget: true,
 			sortOrder: 0,
+		})
+		.run();
+	db.insert(schema.financialAccount)
+		.values({
+			id: loanAccountId,
+			budgetId,
+			name: "Auto Loan",
+			type: "loan_auto",
+			onBudget: false,
+			sortOrder: 1,
+		})
+		.run();
+	db.insert(schema.loanAccountProfile)
+		.values({
+			accountId: loanAccountId,
+			aprBasisPoints: 610,
+			minimumPayment: 44_000,
+			monthlyEscrowFees: 0,
+			paymentDueDay: 15,
+			autoInterestEnabled: true,
 		})
 		.run();
 	db.insert(schema.categoryGroup)

@@ -556,6 +556,66 @@ const FORMAT_5 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 6: version 5 plus Loan Account
+ * subtypes, carrying-balance Credit Card debt metadata, and `loanAccountProfiles`.
+ * Frozen: never edit this constant.
+ */
+const FORMAT_6 = {
+	...FORMAT_5,
+	accounts: {
+		fields: [
+			"aprBasisPoints",
+			"budgetId",
+			"closed",
+			"createdAt",
+			"id",
+			"minimumPayment",
+			"name",
+			"notes",
+			"onBudget",
+			"paymentDueDay",
+			"sortOrder",
+			"type",
+			"updatedAt",
+		],
+		enums: {
+			type: [
+				"cash",
+				"checking",
+				"credit_card",
+				"loan_auto",
+				"loan_medical",
+				"loan_mortgage",
+				"loan_other_debt",
+				"loan_personal",
+				"loan_student",
+				"other_asset",
+				"other_liability",
+				"real_estate",
+				"savings",
+				"valuable",
+				"vehicle",
+			],
+		},
+	},
+	loanAccountProfiles: {
+		fields: [
+			"accountId",
+			"aprBasisPoints",
+			"autoInterestEnabled",
+			"createdAt",
+			"lastInterestPostedMonth",
+			"minimumPayment",
+			"monthlyEscrowFees",
+			"pairedCategoryId",
+			"paymentDueDay",
+			"updatedAt",
+		],
+		enums: {},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -570,6 +630,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	3: FORMAT_3,
 	4: FORMAT_4,
 	5: FORMAT_5,
+	6: FORMAT_6,
 };
 
 /**
@@ -641,6 +702,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	3: "46379afad9ad779e410463911c025959a094281dace0ded8b5627f95a02bd822",
 	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
 	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
+	6: "e984560b8030e43e6fc10c494e0c187c80af0fb27ae531057cceadfd2b7cf5b1",
 };
 
 /**

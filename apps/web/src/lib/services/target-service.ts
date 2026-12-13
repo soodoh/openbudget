@@ -6,10 +6,12 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	loanAccountProfile,
 	target,
 	targetSnooze,
 } from "../../db/schema";
 import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
+import { pairedLoanTargetProblem } from "../contracts/loans";
 import {
 	canFundCardPayoff,
 	checksStartMonth,
@@ -87,6 +89,18 @@ export class TargetService {
 				}
 			}
 			const values = targetDefinitionFromInput(input, startMonth);
+			const pairedLoan = tx
+				.select({ minimumPayment: loanAccountProfile.minimumPayment })
+				.from(loanAccountProfile)
+				.where(eq(loanAccountProfile.pairedCategoryId, categoryId))
+				.get();
+			if (pairedLoan) {
+				const problem = pairedLoanTargetProblem(
+					values,
+					pairedLoan.minimumPayment,
+				);
+				if (problem) throw new ServiceError(422, problem);
+			}
 			if (values.rolloverBehavior === "cc_payoff_by_date") {
 				const card =
 					linkedAccountId !== null &&
@@ -172,6 +186,17 @@ export class TargetService {
 				createError: (message, status) => new ServiceError(status, message),
 			});
 			requireCategoryInBudget(tx, budgetId, categoryId);
+			const pairedLoan = tx
+				.select({ accountId: loanAccountProfile.accountId })
+				.from(loanAccountProfile)
+				.where(eq(loanAccountProfile.pairedCategoryId, categoryId))
+				.get();
+			if (pairedLoan) {
+				throw new ServiceError(
+					422,
+					"Unpair the Loan Account before removing its Monthly Debt Payment Target",
+				);
+			}
 			tx.delete(target).where(eq(target.categoryId, categoryId)).run();
 		});
 	}

@@ -8,6 +8,7 @@ import {
 	categoryGroup,
 	financialAccount,
 	importMapping,
+	loanAccountProfile,
 	payee,
 	scheduledTransaction,
 	scheduledTransactionSplit,
@@ -415,6 +416,9 @@ export class BudgetService {
 						onBudget: account.onBudget,
 						notes: account.notes,
 						sortOrder: account.sortOrder,
+						aprBasisPoints: account.aprBasisPoints,
+						minimumPayment: account.minimumPayment,
+						paymentDueDay: account.paymentDueDay,
 					})
 					.run();
 				if (balance !== 0) {
@@ -619,6 +623,36 @@ export class BudgetService {
 						})),
 					)
 					.run();
+			}
+
+			const sourceAccountIds = [...accountIds.keys()];
+			if (sourceAccountIds.length > 0) {
+				const loanProfiles = tx
+					.select()
+					.from(loanAccountProfile)
+					.where(inArray(loanAccountProfile.accountId, sourceAccountIds))
+					.all();
+				for (const profile of loanProfiles) {
+					const targetAccountId = accountIds.get(profile.accountId);
+					if (!targetAccountId) continue;
+					tx.insert(loanAccountProfile)
+						.values({
+							accountId: targetAccountId,
+							aprBasisPoints: profile.aprBasisPoints,
+							minimumPayment: profile.minimumPayment,
+							monthlyEscrowFees: profile.monthlyEscrowFees,
+							paymentDueDay: profile.paymentDueDay,
+							autoInterestEnabled: profile.autoInterestEnabled,
+							lastInterestPostedMonth: null,
+							pairedCategoryId:
+								sourceMode === "zero_based" &&
+								targetMode === "zero_based" &&
+								profile.pairedCategoryId !== null
+									? (categoryIds.get(profile.pairedCategoryId) ?? null)
+									: null,
+						})
+						.run();
+				}
 			}
 
 			const payeeIds = new Map<string, string>();

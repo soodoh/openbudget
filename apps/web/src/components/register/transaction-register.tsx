@@ -11,6 +11,7 @@ import {
 	Eye,
 	EyeOff,
 	Flag,
+	Landmark,
 	Lock,
 	MessageSquare,
 	Paperclip,
@@ -49,7 +50,8 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
-	isTrackingAccountType,
+	isLoanAccountType,
+	isOffBudgetAccountType,
 	type Minor,
 	REVIEW_STATUS_LABELS,
 	type ReviewStatus,
@@ -551,8 +553,18 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
-	const isTrackingAccount = Boolean(
-		currentAccount && isTrackingAccountType(currentAccount.type),
+	const isOffBudgetAccount = Boolean(
+		currentAccount && isOffBudgetAccountType(currentAccount.type),
+	);
+	const isLoanAccount = Boolean(
+		currentAccount && isLoanAccountType(currentAccount.type),
+	);
+	const canOpenInLoanPlanner = Boolean(
+		currentAccount &&
+			(isLoanAccountType(currentAccount.type) ||
+				(currentAccount.type === "credit_card" &&
+					currentAccount.onBudget &&
+					currentAccount.workingBalance < 0)),
 	);
 	const canAddTransaction =
 		canEditAmounts && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
@@ -1326,7 +1338,11 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget ? "On-Budget" : "Tracking"}
+											{currentAccount.onBudget
+												? "On-Budget"
+												: isLoanAccount
+													? "Loan Account"
+													: "Tracking"}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>
@@ -1350,6 +1366,23 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
+									{canOpenInLoanPlanner && (
+										<Button
+											variant="outline"
+											size="sm"
+											nativeButton={false}
+											render={
+												<Link
+													to="/budgets/$budgetId/loans"
+													params={{ budgetId }}
+													search={{ accountId: currentAccount.id }}
+												/>
+											}
+										>
+											<Landmark className="size-3.5" />
+											Open in Loan Planner
+										</Button>
+									)}
 									{canEdit && (
 										<Button
 											type="button"
@@ -1448,7 +1481,7 @@ function TransactionRegisterInner({
 						</div>
 					</div>
 
-					{isTrackingAccount && currentAccount && (
+					{isOffBudgetAccount && currentAccount && (
 						<TrackingAccountNotes
 							key={currentAccount.id}
 							budgetId={budgetId}
@@ -1458,7 +1491,7 @@ function TransactionRegisterInner({
 					)}
 				</div>
 
-				{isTrackingAccount && currentAccount ? (
+				{isOffBudgetAccount && currentAccount ? (
 					<Tabs
 						value={activeTab}
 						onValueChange={(value) =>
@@ -1494,6 +1527,7 @@ function TransactionRegisterInner({
 							<EditAccountDialog
 								budgetId={budgetId}
 								account={currentAccount}
+								currency={currency}
 								open={editAccountOpen}
 								onOpenChange={setEditAccountOpen}
 							/>

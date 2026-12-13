@@ -10,7 +10,7 @@ import type {
 } from "./common";
 import {
 	FIXED_SYNC_MODE_DESCRIPTION,
-	isTrackingAccountType,
+	isOffBudgetAccountType,
 	SYNC_MODE_DESCRIPTIONS,
 } from "./common";
 
@@ -209,10 +209,10 @@ export interface ReconnectBankInput {
 
 /**
  * The Sync Modes an account may use, default first: Budget Accounts always
- * sync `Transactions + Balance`; Tracking Accounts default to `Balance Only`.
+ * sync `Transactions + Balance`; Tracking and Loan Accounts default to `Balance Only`.
  */
 export function allowedSyncModes(type: AccountType): readonly SyncMode[] {
-	return isTrackingAccountType(type)
+	return isOffBudgetAccountType(type)
 		? ["balance_only", "transactions_and_balance"]
 		: ["transactions_and_balance"];
 }
