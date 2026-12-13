@@ -47,7 +47,7 @@ function row(
 		accountName: "Checking",
 		date: "2026-01-05",
 		amount: -1250,
-		payeeId: `p-${id}`,
+		payeeId: `p-${payeeName}`,
 		payeeName,
 		categoryId: "c",
 		categoryName: "Dining",
