@@ -1,5 +1,23 @@
 # web
 
+## 0.21.4
+
+### Patch Changes
+
+- e1a6606: Restoring a backup now blocks a negative or non-integer Reference Monthly Income. The preview names the setting and can't be committed, as the Budget settings API already refuses the same value.
+
+## 0.21.3
+
+### Patch Changes
+
+- 7f48d63: Restoring a backup now blocks Budget settings its Budget Mode can't hold. A Forecast backup can't have a Reference Monthly Income. A Zero-Based backup can't have a Category Layout or an initialized Flex Layout. The preview names the setting and can't be committed.
+
+## 0.21.2
+
+### Patch Changes
+
+- a434738: Fresh Start warnings on Transaction Rules no longer show a raw row id when a rule referenced a Tag, Category, Payee or Account that was already deleted. They now read "a deleted Tag" (or Category, Payee, Account), and "Member Attribution to a deleted user" for a deleted member.
+
 ## 0.21.1
 
 ### Patch Changes
