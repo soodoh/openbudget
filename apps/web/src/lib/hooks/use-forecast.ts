@@ -9,7 +9,7 @@ import type {
 	ForecastPlannedResult,
 	ForecastQuickFillInput,
 	ForecastQuickFillResult,
-	ForecastWorkspaceStructure,
+	ForecastStructure,
 	ForecastYearlyCalendar,
 	MoveRolloverInput,
 	MoveRolloverResult,
@@ -76,7 +76,7 @@ export function useForecastStructure(
 	return useQuery({
 		queryKey: queryKeys.forecastStructure(budgetId, month),
 		queryFn: () =>
-			forecastRequest<ForecastWorkspaceStructure>(
+			forecastRequest<ForecastStructure>(
 				budgetId,
 				month === undefined
 					? "/structure"

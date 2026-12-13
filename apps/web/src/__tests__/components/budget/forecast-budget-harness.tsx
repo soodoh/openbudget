@@ -20,8 +20,8 @@ import type {
 import {
 	type ForecastMonthSummary,
 	type ForecastQuickFillInput,
+	type ForecastStructure,
 	type ForecastStructureGroup,
-	type ForecastWorkspaceStructure,
 	type ForecastYearlyCalendar,
 	forecastPlanTargetKey,
 	type MoveRolloverInput,
@@ -419,7 +419,7 @@ export async function renderForecastBudget(
 					: computeRange("category", m, m)[0].rows.filter(
 							(row) => row.groupKind === "expense" && row.flexBucket === "flex",
 						);
-			const response: ForecastWorkspaceStructure = {
+			const response: ForecastStructure = {
 				currency,
 				timezone,
 				today,
@@ -618,6 +618,16 @@ export async function renderForecastBudget(
 		}
 		if (path === "transactions" && method === "GET") {
 			const categoryId = url.searchParams.get("categoryId");
+			const categoryIds = url.searchParams
+				.getAll("categoryIds")
+				.flatMap((entry) => entry.split(","))
+				.map((entry) => entry.trim())
+				.filter((entry) => entry.length > 0);
+			const wantedCategoryIds = new Set([
+				...(categoryId ? [categoryId] : []),
+				...categoryIds,
+			]);
+			const uncategorizedParam = url.searchParams.get("uncategorized");
 			const onBudgetParam = url.searchParams.get("onBudget");
 			const entryKindParam = url.searchParams.get("entryKind");
 			const isHiddenParam = url.searchParams.get("isHidden");
@@ -626,6 +636,8 @@ export async function renderForecastBudget(
 			const endDate = url.searchParams.get("endDate");
 			const cursor = url.searchParams.get("cursor");
 
+			const fallbackCategoryId =
+				categoryId ?? categoryIds[0] ?? "cat-groceries";
 			const source: Array<TransactionDto & { onBudget?: boolean }> =
 				options.transactions ?? [
 					{
@@ -637,11 +649,12 @@ export async function renderForecastBudget(
 						amount: -12_000,
 						payeeId: "pay-1",
 						payeeName:
-							categoryId === "cat-insurance"
+							fallbackCategoryId === "cat-insurance"
 								? "State Farm Insurance"
 								: "Trader Joe's",
-						categoryId: categoryId ?? "cat-groceries",
-						categoryName: "Groceries",
+						categoryId:
+							uncategorizedParam === "true" ? null : fallbackCategoryId,
+						categoryName: uncategorizedParam === "true" ? null : "Groceries",
 						memo: "Monthly charge",
 						originalStatement: null,
 						cleared: true,
@@ -658,6 +671,15 @@ export async function renderForecastBudget(
 						splits: [],
 					},
 				];
+
+			const isUncategorizedTxn = (txn: TransactionDto): boolean => {
+				if (txn.splits.length > 0) {
+					return txn.splits.some(
+						(s) => s.categoryId === null && s.transferTransactionId === null,
+					);
+				}
+				return txn.categoryId === null && txn.transferTransactionId === null;
+			};
 
 			const filtered = source.filter((txn) => {
 				if (onBudgetParam !== null) {
@@ -676,12 +698,18 @@ export async function renderForecastBudget(
 				}
 				if (txn.date < startDate) return false;
 				if (endDate !== null && txn.date > endDate) return false;
-				if (
-					categoryId !== null &&
-					txn.categoryId !== categoryId &&
-					!txn.splits.some((s) => s.categoryId === categoryId)
-				) {
-					return false;
+				if (wantedCategoryIds.size > 0) {
+					const matchesParent =
+						txn.categoryId !== null && wantedCategoryIds.has(txn.categoryId);
+					const matchesSplit = txn.splits.some(
+						(s) => s.categoryId !== null && wantedCategoryIds.has(s.categoryId),
+					);
+					if (!matchesParent && !matchesSplit) return false;
+				}
+				if (uncategorizedParam !== null) {
+					if (isUncategorizedTxn(txn) !== (uncategorizedParam === "true")) {
+						return false;
+					}
 				}
 				return true;
 			});

@@ -469,8 +469,9 @@ export function ForecastTransactionDrilldown({
 	uncategorizedOnly?: boolean;
 }) {
 	const formatAmount = useFormatAmount();
+	const sortedCategoryIds = [...new Set(categoryIds)].sort();
 	const drilldownScopeKey = `${budgetId}:${month}:${
-		uncategorizedOnly ? "uncategorized" : [...categoryIds].sort().join(",")
+		uncategorizedOnly ? "uncategorized" : sortedCategoryIds.join(",")
 	}`;
 	const [scopeKey, setScopeKey] = useState(drilldownScopeKey);
 	const [cursors, setCursors] = useState<string[]>([]);
@@ -480,17 +481,24 @@ export function ForecastTransactionDrilldown({
 		setCursors([]);
 		activeCursors = [];
 	}
-	const singleCategoryId =
-		!uncategorizedOnly && categoryIds.length === 1 ? categoryIds[0] : undefined;
-	const { data, isPending, isError } = useTransactions(budgetId, {
-		...(singleCategoryId !== undefined && { categoryId: singleCategoryId }),
-		onBudget: true,
-		entryKind: "normal",
-		startDate: `${month}-01`,
-		endDate: lastDayOfMonth(month),
-		isHidden: false,
-		cursor: activeCursors.at(-1),
-	});
+	const hasQueryTarget = uncategorizedOnly || sortedCategoryIds.length > 0;
+	const { data, isPending, isError } = useTransactions(
+		budgetId,
+		{
+			...(uncategorizedOnly
+				? { uncategorized: true }
+				: sortedCategoryIds.length === 1
+					? { categoryId: sortedCategoryIds[0] }
+					: { categoryIds: sortedCategoryIds }),
+			onBudget: true,
+			entryKind: "normal",
+			startDate: `${month}-01`,
+			endDate: lastDayOfMonth(month),
+			isHidden: false,
+			cursor: activeCursors.at(-1),
+		},
+		hasQueryTarget,
+	);
 	const idSet = new Set(categoryIds);
 	const rows = (data?.transactions ?? []).flatMap((txn) => {
 		const amount = transactionAmountForCategories(

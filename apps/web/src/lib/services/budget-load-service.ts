@@ -27,10 +27,7 @@ export class BudgetLoadService {
 
 	loadForecastStructure(budgetId: string, month?: Month) {
 		this.schedules.catchUp(budgetId);
-		return new ForecastPlanningService(this.db).getWorkspaceStructure(
-			budgetId,
-			month,
-		);
+		return new ForecastPlanningService(this.db).getStructure(budgetId, month);
 	}
 
 	loadForecastCalendar(budgetId: string, year: number) {

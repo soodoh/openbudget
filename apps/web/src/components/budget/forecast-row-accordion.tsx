@@ -36,7 +36,10 @@ import {
 	ForecastQuickFillMenu,
 	ForecastTransactionDrilldown,
 } from "./forecast-dialogs";
-import { categoryIdsForTarget } from "./forecast-focused-views";
+import {
+	categoryIdsForTarget,
+	formatShortMonth,
+} from "./forecast-focused-views";
 import { formatSignedForecastAmount } from "./forecast-planned-popover";
 
 export function ForecastRowAccordion({
@@ -76,12 +79,59 @@ export function ForecastRowAccordion({
 	const targetKey = forecastPlanTargetKey(row.target);
 	const savedRollover = rolloverSettings[targetKey];
 	const isRolloverEnabled = savedRollover?.enabled ?? false;
-	const syncedStartMonth = savedRollover?.startMonth ?? month;
+	const activeEarlierPeriod = savedRollover?.earlierPeriods.find(
+		(period) => period.startMonth <= month && month < period.endMonth,
+	);
+	const inCurrentSpan =
+		savedRollover?.startMonth !== null &&
+		savedRollover?.startMonth !== undefined &&
+		savedRollover.startMonth <= month &&
+		(savedRollover.disabledFromMonth === null ||
+			month < savedRollover.disabledFromMonth) &&
+		(savedRollover.enabled || savedRollover.disabledFromMonth !== null);
+
+	const activeSpanStartMonth = inCurrentSpan
+		? savedRollover.startMonth
+		: (activeEarlierPeriod?.startMonth ?? null);
+	const activeSpanStartBalance = inCurrentSpan
+		? savedRollover.startBalance
+		: (activeEarlierPeriod?.startBalance ?? 0);
+	const activeSpanEndMonth = inCurrentSpan
+		? savedRollover.disabledFromMonth
+		: (activeEarlierPeriod?.endMonth ?? null);
+
+	const scheduledFutureStartMonth =
+		!row.rolloverActive &&
+		isRolloverEnabled &&
+		savedRollover?.startMonth &&
+		month < savedRollover.startMonth
+			? savedRollover.startMonth
+			: null;
+
+	const syncedStartMonth = row.rolloverActive
+		? (activeSpanStartMonth ?? month)
+		: (scheduledFutureStartMonth ?? month);
 	const syncedStartBalance = formatMinorForInput(
-		savedRollover?.startBalance ?? 0,
+		row.rolloverActive
+			? activeSpanStartBalance
+			: scheduledFutureStartMonth
+				? (savedRollover?.startBalance ?? 0)
+				: 0,
 		currency,
 	);
-	const rolloverSyncKey = `${targetKey}:${isRolloverEnabled}:${syncedStartMonth}:${syncedStartBalance}`;
+	const rolloverSyncKey = `${targetKey}:${month}:${row.rolloverActive}:${isRolloverEnabled}:${syncedStartMonth}:${syncedStartBalance}`;
+
+	const rolloverStatusNote =
+		row.rolloverActive && activeSpanEndMonth !== null
+			? `Active in ${formatShortMonth(month, true)} · Off from ${formatShortMonth(activeSpanEndMonth, true)}`
+			: scheduledFutureStartMonth !== null
+				? `Inactive in ${formatShortMonth(month, true)} · Starts ${formatShortMonth(scheduledFutureStartMonth, true)}`
+				: !row.rolloverActive &&
+						!isRolloverEnabled &&
+						savedRollover?.disabledFromMonth &&
+						month >= savedRollover.disabledFromMonth
+					? `Off since ${formatShortMonth(savedRollover.disabledFromMonth, true)}`
+					: null;
 
 	const [lastSyncKey, setLastSyncKey] = useState(rolloverSyncKey);
 	const [startMonthDraft, setStartMonthDraft] = useState(syncedStartMonth);
@@ -224,13 +274,13 @@ export function ForecastRowAccordion({
 					<Button
 						type="button"
 						size="xs"
-						variant={isRolloverEnabled ? "default" : "outline"}
-						aria-pressed={isRolloverEnabled}
+						variant={row.rolloverActive ? "default" : "outline"}
+						aria-pressed={row.rolloverActive}
 						aria-label={`Toggle Rollover for ${row.name}`}
 						disabled={amountLocked || setRollover.isPending}
 						onClick={() => {
 							if (amountLocked) return;
-							if (isRolloverEnabled) {
+							if (row.rolloverActive) {
 								setRollover.mutate(
 									{
 										target: row.target,
@@ -240,9 +290,12 @@ export function ForecastRowAccordion({
 									{ onError },
 								);
 							} else {
-								const nextStartMonth = isValidMonth(startMonthDraft)
-									? startMonthDraft
-									: month;
+								const nextStartMonth =
+									scheduledFutureStartMonth !== null
+										? month
+										: isValidMonth(startMonthDraft)
+											? startMonthDraft
+											: month;
 								setStartMonthDraft(nextStartMonth);
 								setRollover.mutate(
 									{
@@ -258,8 +311,14 @@ export function ForecastRowAccordion({
 						className="gap-1"
 					>
 						<RefreshCw className="size-3" aria-hidden="true" />
-						<span>{isRolloverEnabled ? "Rollover On" : "Rollover Off"}</span>
+						<span>{row.rolloverActive ? "Rollover On" : "Rollover Off"}</span>
 					</Button>
+
+					{rolloverStatusNote && (
+						<span className="text-[11px] font-medium text-muted-foreground">
+							{rolloverStatusNote}
+						</span>
+					)}
 
 					<label
 						htmlFor={startMonthId}

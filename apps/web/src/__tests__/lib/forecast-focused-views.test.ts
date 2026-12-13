@@ -7,6 +7,7 @@ import {
 	filterForecastMonthRows,
 	formatOverwrittenMonthsLabel,
 } from "@/components/budget/forecast-focused-views";
+import { buildForecastFormulaBreakdown } from "@/components/budget/forecast-progress-bar";
 import type {
 	ForecastCalendarRow,
 	ForecastMonthRow,
@@ -14,6 +15,7 @@ import type {
 	ForecastStructureGroup,
 } from "@/lib/contracts/forecast";
 import type { TransactionDto } from "@/lib/contracts/ledger";
+import { formatCurrency } from "@/lib/currency";
 
 const structureGroups: ForecastStructureGroup[] = [
 	{
@@ -347,6 +349,35 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 				search: "",
 			}).map((r) => r.name),
 		).toEqual(["Flex Budget"]);
+
+		// Search in Yearly Calendar matches By Group child categories and Flex-bucket categories
+		expect(
+			filterForecastCalendarRows({
+				rows: calendarRows,
+				groups: structureGroups,
+				view: "all",
+				referenceMonth: "2026-05",
+				search: "school",
+			}).map((r) => r.name),
+		).toEqual(["Kids"]);
+		expect(
+			filterForecastCalendarRows({
+				rows: calendarRows,
+				groups: structureGroups,
+				view: "all",
+				referenceMonth: "2026-05",
+				search: "groceries",
+			}).map((r) => r.name),
+		).toEqual(["Flex Budget"]);
+		expect(
+			filterForecastCalendarRows({
+				rows: calendarRows,
+				groups: structureGroups,
+				view: "all",
+				referenceMonth: "2026-05",
+				search: "everyday",
+			}).map((r) => r.name),
+		).toEqual(["Flex Budget"]);
 	});
 
 	it("computes Flex Layout proportional allocation percentages and bucket balances", () => {
@@ -526,5 +557,40 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 				"2026-05",
 			),
 		).toBe("Overwrites 1 custom month (Feb 2027)");
+	});
+
+	it("includes non-zero in-month Move Rollover adjustments in buildForecastFormulaBreakdown", () => {
+		expect(
+			buildForecastFormulaBreakdown({
+				row: autoRow,
+				currency: "USD",
+				formatAmount: formatCurrency,
+				hideAmounts: false,
+			}),
+		).toBe(
+			"Prior Rollover (+$50.00) + Planned ($300.00) − Actual ($100.00) = Remaining ($250.00)",
+		);
+
+		expect(
+			buildForecastFormulaBreakdown({
+				row: { ...autoRow, remaining: 20_000 },
+				currency: "USD",
+				formatAmount: formatCurrency,
+				hideAmounts: false,
+			}),
+		).toBe(
+			"Prior Rollover (+$50.00) + Planned ($300.00) + Move Rollover (-$50.00) − Actual ($100.00) = Remaining ($200.00)",
+		);
+
+		expect(
+			buildForecastFormulaBreakdown({
+				row: { ...autoRow, remaining: 32_500 },
+				currency: "USD",
+				formatAmount: formatCurrency,
+				hideAmounts: false,
+			}),
+		).toBe(
+			"Prior Rollover (+$50.00) + Planned ($300.00) + Move Rollover (+$75.00) − Actual ($100.00) = Remaining ($325.00)",
+		);
 	});
 });

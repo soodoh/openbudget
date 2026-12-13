@@ -14,8 +14,8 @@ import {
 	type ForecastPlannedResult,
 	type ForecastQuickFillInput,
 	type ForecastQuickFillResult,
+	type ForecastStructure,
 	type ForecastStructureGroup,
-	type ForecastWorkspaceStructure,
 	type ForecastYearlyCalendar,
 	forecastPlanTargetKey,
 	type SetForecastPlannedInput,
@@ -173,15 +173,15 @@ export class ForecastPlanningService {
 	}
 
 	/**
-	 * Workspace metadata for the Forecast UI: currency, timezone, today's date,
-	 * planning Category Groups and Categories, Rollover settings, and (when
+	 * Budget structure metadata for the Forecast UI: currency, timezone, today's
+	 * date, planning Category Groups and Categories, Rollover settings, and (when
 	 * `month` is passed) the Flex-bucket expense rows rolled into Flex Budget.
 	 */
-	getWorkspaceStructure(
+	getStructure(
 		budgetId: string,
 		month?: Month,
 		now = new Date(),
-	): ForecastWorkspaceStructure {
+	): ForecastStructure {
 		const { currency, timezone } = requireForecastPlanning(this.db, budgetId, {
 			read: true,
 		});

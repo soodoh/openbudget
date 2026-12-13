@@ -557,15 +557,32 @@ export function ForecastMonthlyLedger({
 													</span>
 												)}
 											</div>
-											<span className="text-right tabular-nums">
-												{formatAmount(hiddenRow.planned, currency)}
-											</span>
-											<span className="text-right tabular-nums">
-												{formatAmount(hiddenRow.actual, currency)}
-											</span>
-											<span className="text-right tabular-nums">
-												{formatAmount(hiddenRow.remaining, currency)}
-											</span>
+											<div className="grid grid-cols-3 items-center gap-2 md:contents">
+												<div className="md:text-right">
+													<span className="block text-[10px] text-muted-foreground md:hidden">
+														Planned
+													</span>
+													<span className="tabular-nums">
+														{formatAmount(hiddenRow.planned, currency)}
+													</span>
+												</div>
+												<div className="text-right">
+													<span className="block text-[10px] text-muted-foreground md:hidden">
+														Actual
+													</span>
+													<span className="tabular-nums">
+														{formatAmount(hiddenRow.actual, currency)}
+													</span>
+												</div>
+												<div className="text-right">
+													<span className="block text-[10px] text-muted-foreground md:hidden">
+														Remaining
+													</span>
+													<span className="tabular-nums">
+														{formatAmount(hiddenRow.remaining, currency)}
+													</span>
+												</div>
+											</div>
 										</div>
 									);
 								})}
@@ -748,7 +765,7 @@ function ForecastPlannedRow({
 								variant="outline"
 								className="h-4 border-amber-300 px-1.5 text-[10px] text-amber-700 dark:text-amber-300"
 							>
-								{`${formatAmount(0, currency)} plan`}
+								{`${formatAmount(0, currency)} Planned`}
 							</Badge>
 						)}
 						<ForecastRolloverPill row={row} currency={currency} />

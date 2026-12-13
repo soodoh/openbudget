@@ -77,6 +77,45 @@ function matchesSearch(
 	);
 }
 
+function matchesCalendarRowSearch(
+	row: ForecastCalendarRow,
+	groups: readonly ForecastStructureGroup[],
+	query: string,
+): boolean {
+	if (!query) return true;
+	if (matchesSearch(row, query)) return true;
+	for (const cell of row.months) {
+		if (
+			cell?.children?.some((child) => child.name.toLowerCase().includes(query))
+		) {
+			return true;
+		}
+	}
+	const targetCategoryIds = new Set(categoryIdsForTarget(row.target, groups));
+	for (const group of groups) {
+		if (
+			row.target.kind === "flex_budget" &&
+			group.kind === "expense" &&
+			group.budgetingScope === "by_group" &&
+			group.flexBucket === "flex" &&
+			group.name.toLowerCase().includes(query)
+		) {
+			return true;
+		}
+		for (const cat of group.categories) {
+			if (!targetCategoryIds.has(cat.id)) continue;
+			if (cat.name.toLowerCase().includes(query)) return true;
+			if (
+				row.target.kind === "flex_budget" &&
+				group.name.toLowerCase().includes(query)
+			) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 function matchesSavedView(
 	target: ForecastPlanTarget,
 	groups: readonly ForecastStructureGroup[],
@@ -186,7 +225,7 @@ export function filterForecastCalendarRows({
 }): ForecastCalendarRow[] {
 	const query = search.trim().toLowerCase();
 	return rows.filter((row) => {
-		if (!matchesSearch(row, query)) return false;
+		if (!matchesCalendarRowSearch(row, groups, query)) return false;
 		if (typeof view !== "string") {
 			const anyChildren = row.months.find((cell) => cell?.children)?.children;
 			return matchesSavedView(row.target, groups, view, anyChildren);

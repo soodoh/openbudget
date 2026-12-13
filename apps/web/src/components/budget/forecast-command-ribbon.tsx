@@ -1,6 +1,5 @@
 import { ArrowRightLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
 	FLEX_BUCKET_LABELS,
 	FLEX_BUCKETS,
@@ -29,7 +28,7 @@ import {
 	useHideAmounts,
 } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
-import { FocusedViewManager } from "./focused-view-manager";
+import { FocusedViewsToolbar } from "./focused-views-toolbar";
 import { ForecastQuickFillMenu } from "./forecast-dialogs";
 import type {
 	FlexAllocationSummary,
@@ -100,26 +99,6 @@ export function ForecastCommandRibbon({
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
-
-	const viewOptions: {
-		key: string;
-		label: string;
-		active: boolean;
-		value: ForecastFocusedViewSelection;
-	}[] = [
-		...FORECAST_BUILT_IN_FOCUSED_VIEWS.map((id) => ({
-			key: id,
-			label: FORECAST_BUILT_IN_FOCUSED_VIEW_LABELS[id],
-			active: view === id,
-			value: id,
-		})),
-		...(savedViews ?? []).map(({ id, name }) => ({
-			key: id,
-			label: name,
-			active: typeof view !== "string" && view.savedViewId === id,
-			value: { savedViewId: id },
-		})),
-	];
 
 	return (
 		<section
@@ -378,40 +357,20 @@ export function ForecastCommandRibbon({
 				</section>
 			)}
 
-			<div className="flex flex-wrap items-center gap-2 pt-0.5">
-				<fieldset
-					aria-label="Focused Views"
-					className="flex flex-wrap items-center gap-1"
-				>
-					{viewOptions.map((option) => (
-						<Button
-							key={option.key}
-							type="button"
-							variant={option.active ? "secondary" : "outline"}
-							size="sm"
-							className="rounded-full"
-							aria-pressed={option.active}
-							onClick={() => onViewChange(option.value)}
-						>
-							{option.label}
-						</Button>
-					))}
-					<FocusedViewManager
-						budgetId={budgetId}
-						groups={groups}
-						views={savedViews}
-						readOnly={readOnly}
-					/>
-				</fieldset>
-				<Input
-					type="search"
-					aria-label="Search categories"
-					placeholder="Search categories"
-					value={search}
-					onChange={(event) => onSearchChange(event.target.value)}
-					className="h-8 min-w-36 flex-1 sm:max-w-xs"
-				/>
-			</div>
+			<FocusedViewsToolbar
+				budgetId={budgetId}
+				groups={groups}
+				builtInViews={FORECAST_BUILT_IN_FOCUSED_VIEWS}
+				builtInLabels={FORECAST_BUILT_IN_FOCUSED_VIEW_LABELS}
+				view={view}
+				onViewChange={onViewChange}
+				savedViews={savedViews}
+				readOnly={readOnly}
+				search={search}
+				onSearchChange={onSearchChange}
+				className="pt-0.5"
+				searchClassName="h-8 min-w-36 sm:max-w-xs"
+			/>
 		</section>
 	);
 }

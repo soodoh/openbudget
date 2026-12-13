@@ -7,7 +7,7 @@ import { ledgerInput, ledgerResponse } from "@/lib/services/payee-service";
 
 const loadService = new BudgetLoadService(db);
 
-/** Workspace structure, Rollover settings, and optional month Flex breakdown. */
+/** Forecast structure, Rollover settings, and optional month Flex breakdown. */
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/forecast/structure",
 )({

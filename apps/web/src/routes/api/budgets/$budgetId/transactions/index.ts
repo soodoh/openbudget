@@ -26,6 +26,11 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		if (value === "false") return false;
 		throw new ServiceError(400, `${name} must be true or false`);
 	};
+	const rawCategoryIds = query
+		.getAll("categoryIds")
+		.flatMap((entry) => entry.split(","))
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
 	const rawTagIds = query
 		.getAll("tagIds")
 		.flatMap((entry) => entry.split(","))
@@ -38,6 +43,8 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		entryKind: (query.get("entryKind") ?? undefined) as EntryKind | undefined,
 		transactionId: query.get("transactionId") ?? undefined,
 		categoryId: query.get("categoryId") ?? undefined,
+		categoryIds: rawCategoryIds.length > 0 ? rawCategoryIds : undefined,
+		uncategorized: bool("uncategorized"),
 		payeeId: query.get("payeeId") ?? undefined,
 		startDate: query.get("startDate") ?? undefined,
 		endDate: query.get("endDate") ?? undefined,

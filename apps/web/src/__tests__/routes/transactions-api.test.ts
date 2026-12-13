@@ -2536,5 +2536,96 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 
 		const badEntryKind = await fetchList("entryKind=bogus");
 		expect(badEntryKind.status).toBe(400);
+
+		// Multi-category (categoryIds) and uncategorized filtering across non-splits, splits, transfers, and pagination
+		const cats = new CategoryService(db);
+		const group = cats.createGroup(budgetId, { name: "Everyday" });
+		const groceries = cats.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const coffee = cats.createCategory(budgetId, group.id, {
+			name: "Coffee",
+		});
+		const rent = cats.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+			onBudget: true,
+		});
+
+		const txGroceries = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-10",
+			amount: -6_000,
+			categoryId: groceries.id,
+		});
+		const txSplitCoffeeAndTransfer = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-11",
+			amount: -3_500,
+			splits: [
+				{ categoryId: coffee.id, amount: -1_500 },
+				{ transferAccountId: savings.id, amount: -2_000 },
+			],
+		});
+		const txSplitWithUncat = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-12",
+			amount: -4_000,
+			splits: [
+				{ categoryId: rent.id, amount: -2_500 },
+				{ categoryId: null, amount: -1_500 },
+			],
+		});
+		txService.create(budgetId, {
+			accountId,
+			transferAccountId: savings.id,
+			date: "2026-03-13",
+			amount: -5_000,
+		});
+		txService.create(budgetId, {
+			accountId,
+			date: "2026-03-14",
+			amount: -20_000,
+			categoryId: rent.id,
+		});
+
+		const multiCatRes = await fetchList(
+			`categoryIds=${groceries.id}&categoryIds=${coffee.id}&onBudget=true&entryKind=normal`,
+		);
+		expect(multiCatRes.status).toBe(200);
+		const multiCatBody = (await multiCatRes.json()) as TransactionListResponse;
+		expect(multiCatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitCoffeeAndTransfer.id,
+			txGroceries.id,
+		]);
+
+		const uncatRes = await fetchList(
+			"uncategorized=true&onBudget=true&entryKind=normal",
+		);
+		expect(uncatRes.status).toBe(200);
+		const uncatBody = (await uncatRes.json()) as TransactionListResponse;
+		// Includes txSplitWithUncat and budgetNormal; excludes transfers and fully categorized splits!
+		expect(uncatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitWithUncat.id,
+			budgetNormal.id,
+		]);
+
+		// Paginated uncategorized (limit=1) returns the first matching row directly despite newer categorized/transfer rows
+		const pagedUncatRes = await fetchList(
+			"uncategorized=true&onBudget=true&entryKind=normal&limit=1",
+		);
+		expect(pagedUncatRes.status).toBe(200);
+		const pagedUncatBody =
+			(await pagedUncatRes.json()) as TransactionListResponse;
+		expect(pagedUncatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitWithUncat.id,
+		]);
+		expect(pagedUncatBody.nextCursor).not.toBeNull();
+
+		const badUncat = await fetchList("uncategorized=maybe");
+		expect(badUncat.status).toBe(400);
 	});
 });

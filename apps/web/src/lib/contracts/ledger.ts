@@ -291,6 +291,8 @@ export interface TransactionListFilter {
 	entryKind?: EntryKind;
 	transactionId?: string;
 	categoryId?: string;
+	categoryIds?: string[];
+	uncategorized?: boolean;
 	payeeId?: string;
 	startDate?: Day;
 	endDate?: Day;

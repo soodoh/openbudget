@@ -629,7 +629,7 @@ export interface ForecastStructureGroup {
 	categories: ForecastStructureCategory[];
 }
 
-export interface ForecastWorkspaceStructure {
+export interface ForecastStructure {
 	currency: string;
 	timezone: string;
 	/** Current calendar day (`YYYY-MM-DD`) in the budget's timezone. */

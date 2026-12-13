@@ -8,7 +8,7 @@ import type {
 } from "@/lib/contracts/common";
 import type {
 	ForecastMonthSummary,
-	ForecastWorkspaceStructure,
+	ForecastStructure,
 } from "@/lib/contracts/forecast";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
@@ -666,7 +666,7 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		actorRole = "viewer";
 		const res = await api.getStructure(budgetId, "?month=2026-03");
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as ForecastWorkspaceStructure;
+		const body = (await res.json()) as ForecastStructure;
 		expect(body.currency).toBe("USD");
 		expect(body.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(body.groups).toEqual([

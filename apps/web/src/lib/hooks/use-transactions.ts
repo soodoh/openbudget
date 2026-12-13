@@ -36,6 +36,7 @@ export function buildTransactionFilterParams(
 export function useTransactions(
 	budgetId: string,
 	filter: TransactionListFilter = {},
+	enabled = true,
 ) {
 	const query = buildTransactionFilterParams(filter);
 	return useQuery({
@@ -44,7 +45,7 @@ export function useTransactions(
 			ledgerRequest<TransactionListResponse>(
 				`${transactionsUrl(budgetId)}?${query}`,
 			),
-		enabled: Boolean(budgetId),
+		enabled: Boolean(budgetId) && enabled,
 	});
 }
 

@@ -11,6 +11,21 @@ import { cn } from "@/lib/utils";
 import type { MonthPacing } from "./forecast-focused-views";
 import { formatSignedForecastAmount } from "./forecast-planned-popover";
 
+function inMonthRolloverMove(
+	row: Pick<
+		ForecastMonthRow,
+		| "groupKind"
+		| "planned"
+		| "actual"
+		| "remaining"
+		| "rolloverActive"
+		| "rolloverCarry"
+	>,
+): Minor {
+	if (row.groupKind !== "expense" || !row.rolloverActive) return 0;
+	return row.remaining - (row.rolloverCarry + row.planned - row.actual);
+}
+
 export function buildForecastFormulaBreakdown({
 	row,
 	currency,
@@ -34,7 +49,12 @@ export function buildForecastFormulaBreakdown({
 		return `Received ${formatAmount(row.actual, currency)} of ${formatAmount(row.planned, currency)} expected`;
 	}
 	if (row.rolloverActive) {
-		return `Prior Rollover (${formatSignedForecastAmount(row.rolloverCarry, currency, formatAmount, hideAmounts)}) + Planned (${formatAmount(row.planned, currency)}) − Actual (${formatAmount(row.actual, currency)}) = Remaining (${formatAmount(row.remaining, currency)})`;
+		const moved = inMonthRolloverMove(row);
+		const movedPart =
+			moved !== 0
+				? ` + Move Rollover (${formatSignedForecastAmount(moved, currency, formatAmount, hideAmounts)})`
+				: "";
+		return `Prior Rollover (${formatSignedForecastAmount(row.rolloverCarry, currency, formatAmount, hideAmounts)}) + Planned (${formatAmount(row.planned, currency)})${movedPart} − Actual (${formatAmount(row.actual, currency)}) = Remaining (${formatAmount(row.remaining, currency)})`;
 	}
 	return `Planned (${formatAmount(row.planned, currency)}) − Actual (${formatAmount(row.actual, currency)}) = Remaining (${formatAmount(row.remaining, currency)})`;
 }
@@ -119,12 +139,12 @@ export function ForecastRowFooterBar({
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
 
+	const moved = inMonthRolloverMove(row);
+	const effectiveRollover = row.rolloverActive ? row.rolloverCarry + moved : 0;
 	const plannedCapacity =
-		row.groupKind === "income"
-			? row.planned
-			: (row.rolloverActive ? row.rolloverCarry : 0) + row.planned;
+		row.groupKind === "income" ? row.planned : effectiveRollover + row.planned;
 	const isOverspent = row.groupKind === "expense" && row.remaining < 0;
-	const isNegativeCarry = row.rolloverActive && row.rolloverCarry < 0;
+	const isNegativeCarry = row.rolloverActive && effectiveRollover < 0;
 
 	let fillPercent = 0;
 	if (row.groupKind === "income") {
@@ -145,9 +165,9 @@ export function ForecastRowFooterBar({
 		!hideAmounts &&
 		row.groupKind === "expense" &&
 		row.rolloverActive &&
-		row.rolloverCarry > 0 &&
+		effectiveRollover > 0 &&
 		plannedCapacity > 0
-			? Math.min(100, (row.rolloverCarry / plannedCapacity) * 100)
+			? Math.min(100, (effectiveRollover / plannedCapacity) * 100)
 			: 0;
 
 	const isFixed = row.flexBucket === "fixed";
