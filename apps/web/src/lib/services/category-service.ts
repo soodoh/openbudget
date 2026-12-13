@@ -17,6 +17,7 @@ import {
 	categoryGroupKindRefusal,
 	type FlexBucket,
 	isValidCategoryGroupKind,
+	linkedAccountModeRefusal,
 } from "../contracts/common";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
@@ -62,12 +63,8 @@ function assertLinkedAccountAllowed(
 	linkedAccountId: string | null | undefined,
 ): void {
 	if (linkedAccountId === undefined || linkedAccountId === null) return;
-	if (mode === "forecast") {
-		throw new CategoryServiceError(
-			"Linked Credit Card Payment categories are not allowed in Forecast Mode",
-			422,
-		);
-	}
+	const refusal = linkedAccountModeRefusal(mode);
+	if (refusal !== null) throw new CategoryServiceError(refusal, 422);
 	if (groupKind !== "cc_payment") {
 		throw new CategoryServiceError(
 			"Account-linked categories must belong to a Credit Card Payment category group",

@@ -16,6 +16,8 @@ export interface StagedMigrationImport {
 	source: MigrationSourceId;
 	data: NormalizedBudgetImport | null;
 	warnings: MigrationWarning[];
+	/** How the adapter read the file when it isn't the current format. */
+	sourceFormat: string | null;
 	/** Blocking: when not empty the commit refuses the import. */
 	errors: string[];
 }
@@ -34,6 +36,7 @@ export function buildMigrationPreview({
 	source,
 	data,
 	warnings,
+	sourceFormat,
 	errors,
 }: StagedMigrationImport): MigrationPreview {
 	if (!data)
@@ -42,6 +45,7 @@ export function buildMigrationPreview({
 			canCommit: false,
 			errors,
 			warnings,
+			sourceFormat: null,
 			budget: null,
 			modeSummary: null,
 			counts: null,
@@ -84,6 +88,7 @@ export function buildMigrationPreview({
 		canCommit: errors.length === 0,
 		errors,
 		warnings,
+		sourceFormat,
 		budget: {
 			name: data.budget.name,
 			currency: data.budget.currency,

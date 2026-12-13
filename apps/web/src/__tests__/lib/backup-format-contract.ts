@@ -52,7 +52,7 @@ export function backupContractProblems(
 			`There is no frozen contract for backup formatVersion ${formatVersion}. Add one: ${addVersionSteps(formatVersion)}. Leave the earlier versions' entries alone, and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
 		];
 	}
-	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
+	const next = `Any formatVersion on main counts as released: every merge with a changeset ships at once, so there is no unreleased version to edit. Parallel PRs that each change the backup format bump in merge order: whichever merges second rebases onto the new version and adds the next one. If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
 	const problems: string[] = [];
 	const note = (what: string) => problems.push(`${what} ${next}`);
 	const missingFrom = (
@@ -571,6 +571,44 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	4: FORMAT_4,
 	5: FORMAT_5,
 };
+
+/**
+ * The top-level keys of a Budget Backup that describe the file rather than the
+ * budget. Every other key is a section.
+ */
+export const ENVELOPE_KEYS = [
+	"formatVersion",
+	"exportedAt",
+	"appVersion",
+] as const;
+export type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
+
+/**
+ * `backup`, a parsed current Budget Backup, as a `formatVersion` `version` file:
+ * the envelope plus only the sections `BACKUP_FORMAT_CONTRACTS[version]`
+ * promised, with `formatVersion` set to `version`. Doesn't change `backup`.
+ *
+ * Build every older-version restore fixture with this, then make at most one
+ * deliberate change for a damaged file, so a new version never means editing
+ * the fixtures. Throws for a version with no frozen contract.
+ */
+export function backupAtVersion(
+	backup: Record<string, unknown>,
+	version: number,
+): Record<string, unknown> {
+	const contract = BACKUP_FORMAT_CONTRACTS[version];
+	if (!contract)
+		throw new Error(
+			`No frozen contract for backup formatVersion ${version}, so a fixture can't be built at it. Known versions: ${Object.keys(BACKUP_FORMAT_CONTRACTS).join(", ")}.`,
+		);
+	const kept = new Set<string>([...ENVELOPE_KEYS, ...Object.keys(contract)]);
+	return {
+		...Object.fromEntries(
+			Object.entries(backup).filter(([key]) => kept.has(key)),
+		),
+		formatVersion: version,
+	};
+}
 
 /** `value` as JSON with every object's keys sorted, so key order never shows. */
 function canonicalJson(value: unknown): string {

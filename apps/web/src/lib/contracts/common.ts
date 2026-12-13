@@ -47,11 +47,7 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 	};
 
 export type CategoryPlanStatus =
-	| "none"
-	| "funded"
-	| "underfunded"
-	| "overspent"
-	| "upcoming_shortfall";
+	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
 
 export const AVAILABLE_STATUS_LABELS: Record<
 	Exclude<CategoryPlanStatus, "none"> | "credit_overspending" | "snoozed",
@@ -367,6 +363,25 @@ export const ATTACHMENT_MIME_TYPES = [
 	"application/pdf",
 ] as const;
 export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+/**
+ * The Attachment types every mainstream browser can draw in an `<img>`; the
+ * rest (HEIC, PDF) open in a new tab instead. A subset of
+ * `ATTACHMENT_MIME_TYPES`, enforced by its type.
+ */
+export const PREVIEWABLE_ATTACHMENT_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+] as const satisfies readonly AttachmentMimeType[];
+export type PreviewableAttachmentMimeType =
+	(typeof PREVIEWABLE_ATTACHMENT_MIME_TYPES)[number];
+export function isPreviewableAttachmentType(
+	mimeType: string,
+): mimeType is PreviewableAttachmentMimeType {
+	return (PREVIEWABLE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(
+		mimeType,
+	);
+}
 export const ATTACHMENT_MIME_TYPE_LABELS: Record<AttachmentMimeType, string> = {
 	"image/jpeg": "JPEG",
 	"image/png": "PNG",
@@ -437,6 +452,19 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	every_other_year: "Every Other Year",
 	custom_days: "Custom Days",
 };
+/**
+ * The cadences local detection proposes for a Detected Recurring candidate:
+ * weekly, biweekly, monthly, quarterly and yearly.
+ */
+export const DETECTED_RECURRING_FREQUENCIES = [
+	"weekly",
+	"biweekly",
+	"monthly",
+	"every_3_months",
+	"yearly",
+] as const satisfies readonly ScheduleFrequency[];
+export type DetectedRecurringFrequency =
+	(typeof DETECTED_RECURRING_FREQUENCIES)[number];
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
 /**
@@ -451,6 +479,19 @@ export const SCHEDULED_OCCURRENCE_STATUSES = [
 ] as const;
 export type ScheduledOccurrenceStatus =
 	(typeof SCHEDULED_OCCURRENCE_STATUSES)[number];
+/** A user override on the Recurring page, which Undo skip / Unlink removes. */
+export type RecurringOccurrenceOverride = Exclude<
+	ScheduledOccurrenceStatus,
+	"posted"
+>;
+/** The action that removes each override on the Recurring page. */
+export const RECURRING_OVERRIDE_UNDO_LABELS: Record<
+	RecurringOccurrenceOverride,
+	string
+> = {
+	skipped: "Undo skip",
+	linked: "Unlink",
+};
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	active: "Active",
 	paused: "Paused",
@@ -561,6 +602,49 @@ export const TARGET_ROLLOVER_BEHAVIORS = [
 	"cc_payoff_by_date",
 ] as const;
 export type TargetRolloverBehavior = (typeof TARGET_ROLLOVER_BEHAVIORS)[number];
+/**
+ * What a legacy `type` Target stores in the unified shape (migration 0015):
+ * its cadence, rollover behavior and, for a dated type, the `legacyType` that
+ * keeps it a Legacy Dated Target. `TargetService` and a legacy-backup restore
+ * both read it.
+ */
+export const LEGACY_TARGET_TYPE_DEFINITIONS = {
+	monthly_funding: {
+		cadence: "monthly",
+		rolloverBehavior: "set_aside",
+		legacyType: null,
+	},
+	refill_up_to: {
+		cadence: "monthly",
+		rolloverBehavior: "refill_up_to",
+		legacyType: null,
+	},
+	balance: {
+		cadence: "monthly",
+		rolloverBehavior: "have_balance",
+		legacyType: null,
+	},
+	balance_by_date: {
+		cadence: "custom",
+		rolloverBehavior: "have_balance",
+		legacyType: "balance_by_date",
+	},
+	debt_payoff: {
+		cadence: "custom",
+		rolloverBehavior: "set_aside",
+		legacyType: "debt_payoff",
+	},
+} as const satisfies Record<
+	TargetType,
+	{
+		cadence: TargetCadence;
+		rolloverBehavior: TargetRolloverBehavior;
+		legacyType: LegacyDatedTargetType | null;
+	}
+>;
+export function isTargetType(value: unknown): value is TargetType {
+	return (TARGET_TYPES as readonly unknown[]).includes(value);
+}
 export const TARGET_ROLLOVER_BEHAVIOR_LABELS: Record<
 	TargetRolloverBehavior,
 	string
@@ -668,6 +752,21 @@ export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+/**
+ * Whether `value` can be a Budget's **Reference Monthly Income**: unset
+ * (`null`) or a nonnegative Minor amount. The one rule behind both
+ * `BudgetService.update`'s 400 and Migration Import's blocking preview error;
+ * both report {@link REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE}.
+ */
+export function isValidReferenceMonthlyIncome(
+	value: unknown,
+): value is Minor | null {
+	return value === null || (isValidMinor(value) && value >= 0);
+}
+
+export const REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE =
+	"Reference Monthly Income must be a nonnegative integer amount";
+
 const FALLBACK_TIMEZONES = [
 	"UTC",
 	"America/New_York",
@@ -728,6 +827,18 @@ export function categoryGroupKindRefusal(
 		return "Credit Card Payment category groups are not allowed in Forecast Mode";
 	}
 	return null;
+}
+
+/**
+ * Why a Category can't be linked to a credit card account in a `mode` Budget,
+ * or null when it can. Only Zero-Based Budgets have Credit Card Payment
+ * Categories. The one rule behind both the Category service's 422 and Migration
+ * Import's blocking preview error.
+ */
+export function linkedAccountModeRefusal(mode: BudgetMode): string | null {
+	return mode === "forecast"
+		? "Linked Credit Card Payment categories are not allowed in Forecast Mode"
+		: null;
 }
 
 export function isValidReviewStatus(value: unknown): value is ReviewStatus {
@@ -876,6 +987,30 @@ export function monthRange(startMonth: Month, endMonth: Month): Month[] {
 		if (month === endMonth) break;
 	}
 	return months;
+}
+
+/** Longest month range a report accepts, counting both end months. */
+export const MAX_REPORT_MONTHS = 60;
+
+/** Number of months from `startMonth` to `endMonth`, counting both. */
+export function monthSpan(startMonth: Month, endMonth: Month): number {
+	if (!isValidMonth(startMonth) || !isValidMonth(endMonth)) {
+		throw new RangeError("Expected valid start and end months");
+	}
+	return (
+		(Number(endMonth.slice(0, 4)) - Number(startMonth.slice(0, 4))) * 12 +
+		Number(endMonth.slice(5)) -
+		Number(startMonth.slice(5)) +
+		1
+	);
+}
+
+/** Whether a valid month range is longer than reports accept. */
+export function exceedsReportRangeCap(
+	startMonth: Month,
+	endMonth: Month,
+): boolean {
+	return monthSpan(startMonth, endMonth) > MAX_REPORT_MONTHS;
 }
 
 // --- Transaction Rules ---

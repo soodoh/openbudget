@@ -1,14 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
 	AmountsWorkspace,
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
+import { formatMonth } from "@/components/budget/month-navigator";
 import { RecurringPage } from "@/components/recurring/recurring-page";
-import { addMonths, type Month, monthFromDay } from "@/lib/contracts/common";
+import {
+	addMonths,
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+} from "@/lib/contracts/common";
 import type {
+	DetectedRecurringCandidateDto,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
@@ -39,6 +46,7 @@ function occurrence(
 		categoryName: "Subscriptions",
 		expectedAmount: -299,
 		status: "upcoming",
+		override: null,
 		awaitingConfirmation: false,
 		delta: null,
 		resolution: null,
@@ -115,20 +123,75 @@ function monthOf(month: Month): RecurringMonthDto {
 	};
 }
 
+function candidate(
+	overrides: Partial<DetectedRecurringCandidateDto>,
+): DetectedRecurringCandidateDto {
+	return {
+		patternKey: '["apple","monthly","-299"]',
+		payeeId: "apple",
+		payeeName: "Apple",
+		frequency: "monthly",
+		amount: -299,
+		minAmount: -299,
+		maxAmount: -299,
+		suggestedAutoPost: true,
+		accountId: "checking",
+		accountName: "Checking",
+		categoryId: "subscriptions",
+		categoryName: "Subscriptions",
+		history: [
+			{ transactionId: "a1", date: "2025-12-03", amount: -299 },
+			{ transactionId: "a2", date: "2026-01-03", amount: -299 },
+			{ transactionId: "a3", date: "2026-02-03", amount: -299 },
+			{ transactionId: "a4", date: "2026-03-03", amount: -299 },
+		],
+		...overrides,
+	};
+}
+
+/** The worked example's $2.99 Apple stream and a variable utility bill. */
+const DETECTED: DetectedRecurringCandidateDto[] = [
+	candidate({}),
+	candidate({
+		patternKey: '["city power","monthly","-*"]',
+		payeeId: "power",
+		payeeName: "City Power",
+		amount: -7_150,
+		minAmount: -12_004,
+		maxAmount: -4_512,
+		suggestedAutoPost: false,
+		categoryId: null,
+		categoryName: null,
+		history: [
+			{ transactionId: "p1", date: "2026-01-06", amount: -9_830 },
+			{ transactionId: "p2", date: "2026-02-05", amount: -12_004 },
+			{ transactionId: "p3", date: "2026-03-05", amount: -4_512 },
+		],
+	}),
+];
+
 async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
 	timezone = TIMEZONE,
 	{
 		readOnly = true,
-		write = async () => Response.json({ nextDate: null, completed: false }),
+		write = async (url) =>
+			url.includes("/link-candidates?")
+				? Response.json([])
+				: Response.json({ nextDate: null, completed: false }),
+		fetchDetected = async () => Response.json(DETECTED),
 	}: {
 		readOnly?: boolean;
 		write?: (url: string, init?: RequestInit) => Promise<Response>;
+		fetchDetected?: () => Promise<Response>;
 	} = {},
 ) {
 	const requests = vi.fn(async (url: string, init?: RequestInit) => {
 		const [path, query] = url.split("?");
+		if (path === "/api/budgets/budget/recurring/detected") {
+			return fetchDetected();
+		}
 		if (path === "/api/budgets/budget/recurring") {
 			return fetchMonth(new URLSearchParams(query).get("month") as Month);
 		}
@@ -417,14 +480,167 @@ function monthRequests(requests: ReturnType<typeof vi.fn>): number {
 	).length;
 }
 
-it("shows Viewers no Skip or Link actions", async () => {
-	await renderPage();
+/** The default month plus a skipped, a linked, and a dead-linked occurrence. */
+function overriddenMonth(m: Month): RecurringMonthDto {
+	return {
+		...monthOf(m),
+		occurrences: [
+			...monthOf(m).occurrences,
+			occurrence({
+				scheduleId: "gym",
+				dueDate: `${m}-22`,
+				payeeName: "Gym",
+				status: "skipped",
+				override: "skipped",
+			}),
+			occurrence({
+				scheduleId: "gym",
+				dueDate: `${m}-29`,
+				payeeName: "Gym",
+				status: "paid_as_expected",
+				override: "linked",
+				resolution: {
+					transactionId: "gym-row",
+					accountId: "checking",
+					date: `${m}-27`,
+					amount: -299,
+					via: "link",
+				},
+			}),
+			// Its linked transaction was deleted: it resolves automatically.
+			occurrence({
+				scheduleId: "phone",
+				dueDate: `${m}-25`,
+				payeeName: "Phone Co",
+				status: "missed",
+				override: "linked",
+			}),
+			// A Paused schedule's Link can't be undone.
+			occurrence({
+				scheduleId: "savings",
+				scheduleStatus: "paused",
+				dueDate: `${m}-27`,
+				payeeName: "Bank",
+				status: "paid_as_expected",
+				override: "linked",
+				resolution: {
+					transactionId: "bank-row",
+					accountId: "checking",
+					date: `${m}-27`,
+					amount: -299,
+					via: "link",
+				},
+			}),
+		],
+	};
+}
+
+function formatDay(month: Month, day: string): string {
+	return new Intl.DateTimeFormat("en-US", {
+		weekday: "short",
+		month: "short",
+		day: "numeric",
+		timeZone: "UTC",
+	}).format(new Date(`${month}-${day}T00:00:00Z`));
+}
+
+it("shows Viewers no Skip, Link, Undo skip or Unlink actions", async () => {
+	await renderPage(async (m) => Response.json(overriddenMonth(m)));
 	const month = getCurrentMonth();
-	await expect.element(row("gym", `${month}-08`)).toBeVisible();
+	await expect.element(row("gym", `${month}-22`)).toBeVisible();
 
 	await expect
-		.element(page.getByRole("button", { name: /^(Skip|Link)/ }).first())
+		.element(
+			page
+				.getByRole("button", { name: /^(Skip|Link|Undo skip|Unlink)/ })
+				.first(),
+		)
 		.not.toBeInTheDocument();
+});
+
+it("offers Undo skip on a skipped occurrence and Unlink on a linked one, even a dead Link, but never on posted or Paused ones", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) => Response.json(overriddenMonth(m)),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+	const undoSkip = row("gym", `${month}-22`).getByRole("button", {
+		name: `Undo skip Gym on ${formatDay(month, "22")}`,
+	});
+	await expect.element(undoSkip).toBeVisible();
+	await expect
+		.element(
+			row("gym", `${month}-29`).getByRole("button", {
+				name: `Unlink Gym on ${formatDay(month, "29")}`,
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", {
+				name: `Unlink Phone Co on ${formatDay(month, "25")}`,
+			}),
+		)
+		.toBeVisible();
+	for (const [id, day] of [
+		["music", "03"],
+		["power", "05"],
+		["gym", "08"],
+		["rent", "10"],
+		["savings", "27"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`)
+					.getByRole("button", { name: /^(Undo skip|Unlink)/ })
+					.first(),
+			)
+			.not.toBeInTheDocument();
+	}
+	const before = monthRequests(requests);
+
+	await undoSkip.click();
+
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+	const undo = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/undo"),
+	);
+	expect(undo?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/undo");
+	expect(undo?.[1]).toMatchObject({ method: "POST" });
+	expect(JSON.parse(String(undo?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-22`,
+	});
+});
+
+it("Unlink sends the linked occurrence's date and shows a failure", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) => Response.json(overriddenMonth(m)),
+		TIMEZONE,
+		{
+			readOnly: false,
+			write: async () =>
+				Response.json(
+					{ error: "That occurrence is not skipped or linked" },
+					{ status: 409 },
+				),
+		},
+	);
+
+	await row("gym", `${month}-29`)
+		.getByRole("button", { name: /^Unlink Gym/ })
+		.click();
+
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("That occurrence is not skipped or linked");
+	const undo = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/undo"),
+	);
+	expect(JSON.parse(String(undo?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-29`,
+	});
 });
 
 it("lets an Editor Skip any open occurrence, but not a posted one, a Paused schedule's, or a skipped one", async () => {
@@ -446,13 +662,7 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 		TIMEZONE,
 		{ readOnly: false },
 	);
-	const date = (day: string) =>
-		new Intl.DateTimeFormat("en-US", {
-			weekday: "short",
-			month: "short",
-			day: "numeric",
-			timeZone: "UTC",
-		}).format(new Date(`${month}-${day}T00:00:00Z`));
+	const date = (day: string) => stripDate(`${month}-${day}`);
 
 	await expect
 		.element(row("gym", `${month}-22`).getByTestId("recurring-status-badge"))
@@ -592,4 +802,453 @@ it("keeps the Link dialog open with the error when linking fails", async () => {
 	await expect
 		.element(page.getByRole("dialog").getByRole("alert"))
 		.toHaveTextContent("That transaction is linked elsewhere");
+});
+
+function stripDate(day: string): string {
+	return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+		weekday: "short",
+		month: "short",
+		day: "numeric",
+		timeZone: "UTC",
+	});
+}
+
+function viewSwitch(name: "Calendar" | "List") {
+	return page.getByRole("button", { name, exact: true });
+}
+
+function chip(scheduleId: string, dueDate: string) {
+	return page.getByTestId(`recurring-chip-${scheduleId}-${dueDate}`);
+}
+
+it("switches to a monthly Calendar with a status chip on each due date and back to the List", async () => {
+	await page.viewport(1280, 900);
+	await renderPage();
+	const month = getCurrentMonth();
+	await expect
+		.element(viewSwitch("List"))
+		.toHaveAttribute("aria-pressed", "true");
+
+	await viewSwitch("Calendar").click();
+
+	await expect
+		.element(viewSwitch("Calendar"))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(page.getByRole("list", { name: "Scheduled occurrences" }))
+		.not.toBeInTheDocument();
+	const calendar = page.getByRole("list", { name: "Calendar" });
+	await expect.element(calendar).toBeVisible();
+	// One cell per day of the month.
+	await expect
+		.poll(() => calendar.getByRole("listitem").elements().length)
+		.toBe(Number(lastDayOfMonth(month).slice(8)));
+
+	const chips = [
+		["music", "03", "Paid as expected", "paid-as-expected"],
+		["power", "05", "Paid (amount changed)", "paid-amount-changed"],
+		["gym", "08", "Missed / Past due", "missed"],
+		["rent", "10", "Due / Awaiting confirmation", "awaiting-confirmation"],
+		["savings", "20", "Upcoming / Due", "upcoming"],
+	] as const;
+	for (const [id, day, label, icon] of chips) {
+		const due = `${month}-${day}`;
+		const found = page
+			.getByTestId(`recurring-day-${due}`)
+			.getByTestId(`recurring-chip-${id}-${due}`);
+		await expect.element(found).toMatchTextContent(label);
+		await expect
+			.element(found.getByTestId("recurring-status-icon"))
+			.toHaveAttribute("data-icon", icon);
+	}
+	await expect
+		.element(chip("power", `${month}-05`))
+		.toMatchTextContent(/City Power.*-\$55\.00/);
+
+	await viewSwitch("List").click();
+	await expect
+		.element(page.getByRole("list", { name: "Scheduled occurrences" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("list", { name: "Calendar" }))
+		.not.toBeInTheDocument();
+});
+
+it("keeps the viewed month and the type filter when switching views, and filters the Calendar like the List", async () => {
+	await page.viewport(1280, 900);
+	await renderPage(async (month) => Response.json(workedExampleMonth(month)));
+	const month = getCurrentMonth();
+	const next = addMonths(month, 1);
+	await page.getByRole("button", { name: "Next month" }).click();
+	await expect.element(row("bill", `${next}-03`)).toBeVisible();
+	await pill("Income").click();
+	await expect.element(row("bill", `${next}-03`)).not.toBeInTheDocument();
+
+	await viewSwitch("Calendar").click();
+
+	await expect.element(chip("paycheck", `${next}-20`)).toBeVisible();
+	await expect.element(chip("bill", `${next}-03`)).not.toBeInTheDocument();
+	await expect.element(chip("savings", `${next}-08`)).not.toBeInTheDocument();
+	await expect.element(pill("Income")).toHaveAttribute("aria-pressed", "true");
+	await expect.element(summary().net).toHaveTextContent("+$2,000.00");
+	await expect
+		.element(page.getByRole("button", { name: `${formatMonth(next)}` }))
+		.toBeVisible();
+
+	await pill("Bills / Expenses").click();
+	await expect.element(chip("bill", `${next}-03`)).toBeVisible();
+	await expect.element(chip("paycheck", `${next}-20`)).not.toBeInTheDocument();
+	await expect.element(chip("savings", `${next}-08`)).not.toBeInTheDocument();
+	await expect.element(summary().net).toHaveTextContent("-$55.00");
+
+	await pill("Transfers").click();
+	await expect.element(chip("savings", `${next}-08`)).toBeVisible();
+	await expect.element(chip("paycheck", `${next}-20`)).not.toBeInTheDocument();
+	await expect.element(chip("bill", `${next}-03`)).not.toBeInTheDocument();
+
+	await viewSwitch("List").click();
+	await expect.element(row("savings", `${next}-08`)).toBeVisible();
+	await expect.element(row("paycheck", `${next}-20`)).not.toBeInTheDocument();
+	await expect
+		.element(pill("Transfers"))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(page.getByRole("button", { name: formatMonth(next) }))
+		.toBeVisible();
+});
+
+it("places each month's days on the right weekday column", async () => {
+	await page.viewport(1280, 900);
+	await renderPage(async (month) =>
+		Response.json({
+			month,
+			today: `${month}-15`,
+			occurrences: [occurrence({ scheduleId: "a", dueDate: `${month}-01` })],
+		}),
+	);
+	await viewSwitch("Calendar").click();
+	// A single month proves nothing when it happens to start on a Sunday
+	// (column 0), so step through enough months to cover other weekdays too.
+	const columns: number[] = [];
+	let month = getCurrentMonth();
+	for (let step = 0; step < 8; step++) {
+		if (step > 0) {
+			await page.getByRole("button", { name: "Next month" }).click();
+			month = addMonths(month, 1);
+		}
+		const first = page.getByTestId(`recurring-day-${month}-01`);
+		await expect.element(first).toBeVisible();
+		const weekday = new Date(`${month}-01T00:00:00Z`).getUTCDay();
+		const grid = page.getByRole("list", { name: "Calendar" }).element();
+		const cell = first.element().getBoundingClientRect();
+		const gridBox = grid.getBoundingClientRect();
+		const column = Math.round(((cell.left - gridBox.left) / gridBox.width) * 7);
+		expect(column, `column of ${month}-01`).toBe(weekday);
+		columns.push(column);
+	}
+	expect(columns.some((column) => column !== 0)).toBe(true);
+});
+
+it("collapses to a month strip and lists the selected day's occurrences on a narrow screen", async () => {
+	await page.viewport(390, 844);
+	await renderPage(async (month) => Response.json(workedExampleMonth(month)));
+	const month = getCurrentMonth();
+	await viewSwitch("Calendar").click();
+
+	await expect
+		.element(page.getByRole("list", { name: "Month strip" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("list", { name: "Calendar" }))
+		.not.toBeInTheDocument();
+	// Opens on the response's today (the 15th), where nothing is due.
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-15`))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect.element(page.getByText(/^Nothing is due on/)).toBeVisible();
+
+	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+	const agenda = page.getByRole("list", { name: /^Agenda for / });
+	await expect
+		.element(agenda.getByTestId(`recurring-occurrence-paycheck-${month}-20`))
+		.toMatchTextContent(/Employer.*Upcoming \/ Due.*\$2,000\.00/);
+	await expect.element(row("bill", `${month}-03`)).not.toBeInTheDocument();
+
+	await page.getByTestId(`recurring-strip-day-${month}-03`).click();
+	await expect
+		.element(agenda.getByTestId(`recurring-occurrence-bill-${month}-03`))
+		.toMatchTextContent(/Phone.*Paid as expected/);
+	await expect.element(row("paycheck", `${month}-20`)).not.toBeInTheDocument();
+
+	// The type filter narrows the strip and the agenda too.
+	await pill("Income").click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-03`))
+		.toHaveAttribute("aria-label", `${stripDate(`${month}-03`)}, 0 due`);
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-20`))
+		.toHaveAttribute("aria-label", `${stripDate(`${month}-20`)}, 1 due`);
+	await expect.element(page.getByText(/^Nothing is due on/)).toBeVisible();
+});
+
+it("masks chip amounts and agenda amounts under Hide Amounts", async () => {
+	await page.viewport(1280, 900);
+	await renderPage();
+	const month = getCurrentMonth();
+	await viewSwitch("Calendar").click();
+	await expect
+		.element(chip("power", `${month}-05`))
+		.toMatchTextContent(/\$55\.00.*Changed by -\$3\.00/);
+
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	const calendar = page.getByRole("list", { name: "Calendar" });
+	await expect
+		.element(chip("power", `${month}-05`))
+		.toMatchTextContent(/City Power.*••••••.*Changed by ••••••/);
+	await expect.element(calendar).not.toMatchTextContent("$");
+	await expect.element(calendar).not.toMatchTextContent(/\d\.\d\d/);
+
+	await page.viewport(390, 844);
+	await page.getByTestId(`recurring-strip-day-${month}-05`).click();
+	const agenda = page.getByRole("list", { name: /^Agenda for / });
+	await expect.element(agenda).toMatchTextContent(/••••••.*Changed by ••••••/);
+	await expect.element(agenda).not.toMatchTextContent("$");
+});
+
+it("lets an Editor Skip an occurrence from the mobile day agenda, but not a posted one", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	const requests = await renderPage(undefined, TIMEZONE, { readOnly: false });
+	await viewSwitch("Calendar").click();
+
+	await page.getByTestId(`recurring-strip-day-${month}-08`).click();
+	await page
+		.getByRole("button", {
+			name: `Skip Gym on ${stripDate(`${month}-08`)}`,
+		})
+		.click();
+
+	await expect
+		.poll(() =>
+			requests.mock.calls.some(([url]) => String(url).endsWith("/gym/skip")),
+		)
+		.toBe(true);
+	// A posted occurrence cannot be skipped, even from the agenda.
+	await page.getByTestId(`recurring-strip-day-${month}-05`).click();
+	await expect
+		.element(page.getByRole("button", { name: /^Skip/ }))
+		.not.toBeInTheDocument();
+});
+
+it("shows Viewers no Skip or Link actions in the mobile day agenda", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	await renderPage(async (m) => Response.json(workedExampleMonth(m)));
+	await viewSwitch("Calendar").click();
+
+	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+
+	const agenda = page.getByRole("list", { name: /^Agenda for / });
+	await expect
+		.element(agenda.getByTestId(`recurring-occurrence-paycheck-${month}-20`))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: /^(Skip|Link)/ }))
+		.not.toBeInTheDocument();
+});
+
+it("scrolls the month strip only when the selected day changes, not on a re-render", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+	try {
+		await renderPage(undefined, TIMEZONE, {
+			readOnly: false,
+		});
+		await viewSwitch("Calendar").click();
+		await page.getByTestId(`recurring-strip-day-${month}-08`).click();
+		await expect
+			.element(page.getByTestId(`recurring-strip-day-${month}-08`))
+			.toHaveAttribute("aria-pressed", "true");
+		await expect.poll(() => scroll.mock.calls.length).toBeGreaterThan(0);
+		const initial = scroll.mock.calls.length;
+
+		// Opening the Link dialog re-renders the page without changing the
+		// selected day.
+		await page
+			.getByRole("button", { name: /^Link a transaction/ })
+			.first()
+			.click();
+		await expect.element(page.getByRole("dialog")).toBeVisible();
+		expect(scroll.mock.calls.length).toBe(initial);
+		await page.getByRole("button", { name: "Close" }).click();
+
+		await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+		await expect.poll(() => scroll.mock.calls.length).toBe(initial + 1);
+	} finally {
+		scroll.mockRestore();
+	}
+});
+
+it("falls back to a valid day on the month strip after changing month", async () => {
+	await page.viewport(390, 844);
+	const month = getCurrentMonth();
+	const next = addMonths(month, 1);
+	// Today stays in the first month, so the next month has no "today" to open on.
+	await renderPage(async (m) =>
+		Response.json({ ...workedExampleMonth(m), today: `${month}-15` }),
+	);
+	await viewSwitch("Calendar").click();
+	// Fetch both months, then come back, so the next switch is served from the
+	// cache. An uncached month shows "Loading…", which unmounts the strip and
+	// drops the picked day before the strip could see a stale one.
+	await page.getByRole("button", { name: "Next month" }).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Previous month" }).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-20`))
+		.toBeVisible();
+	await page.getByTestId(`recurring-strip-day-${month}-20`).click();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${month}-20`))
+		.toHaveAttribute("aria-pressed", "true");
+
+	await page.getByRole("button", { name: "Next month" }).click();
+
+	// The strip never unmounted, so it still holds the 20th of the old month.
+	// That day is gone; the strip opens on the new month's first day with an
+	// occurrence.
+	// Checked straight after the click, not retried: a Loading state that came
+	// and went would already have unmounted the strip.
+	expect(page.getByText(`Loading ${formatMonth(next)}…`).query()).toBeNull();
+	await expect
+		.element(page.getByTestId(`recurring-strip-day-${next}-03`))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(
+			page
+				.getByRole("list", { name: /^Agenda for / })
+				.getByTestId(`recurring-occurrence-bill-${next}-03`),
+		)
+		.toBeVisible();
+});
+
+describe("Detected Recurring tab", () => {
+	function detected(patternKey: string) {
+		return page.getByTestId(`detected-recurring-${patternKey}`);
+	}
+
+	it("lists each candidate's Payee, history, suggested frequency and autoPost", async () => {
+		const requests = await renderPage();
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+
+		const list = page.getByRole("list", { name: "Detected Recurring" });
+		await expect.element(list).toBeVisible();
+		await expect
+			.poll(() => list.getByTestId(/^detected-recurring-/).elements().length)
+			.toBe(2);
+		const apple = detected('["apple","monthly","-299"]');
+		await expect.element(apple).toMatchTextContent("Apple");
+		await expect.element(apple).toMatchTextContent("Monthly");
+		await expect.element(apple).toMatchTextContent("Checking · Subscriptions");
+		await expect.element(apple).toMatchTextContent("-$2.99");
+		await expect.element(apple).toMatchTextContent("Auto-post suggested");
+		const history = apple.getByRole("list", { name: "Apple history" });
+		expect(
+			history
+				.getByRole("listitem")
+				.elements()
+				.map((item) => item.textContent),
+		).toEqual([
+			"Mar 3, 2026-$2.99",
+			"Feb 3, 2026-$2.99",
+			"Jan 3, 2026-$2.99",
+			"Dec 3, 2025-$2.99",
+		]);
+
+		const power = detected('["city power","monthly","-*"]');
+		await expect.element(power).toMatchTextContent("City Power");
+		await expect.element(power).toMatchTextContent("-$45.12 to -$120.04");
+		await expect
+			.element(power)
+			.toMatchTextContent("Amounts vary: auto-post not suggested");
+		await expect
+			.element(power.getByRole("list", { name: "City Power history" }))
+			.toMatchTextContent("Mar 5, 2026-$45.12");
+		expect(
+			requests.mock.calls.filter(
+				([url]) => url === "/api/budgets/budget/recurring/detected",
+			),
+		).toHaveLength(1);
+	});
+
+	it("shows only the latest six transactions until the rest are shown", async () => {
+		const weekly = Array.from({ length: 8 }, (_, index) => ({
+			transactionId: `w${index}`,
+			date: `2026-02-${String(index * 3 + 1).padStart(2, "0")}`,
+			amount: -1_000,
+		}));
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () =>
+				Response.json([
+					candidate({
+						patternKey: "weekly",
+						frequency: "weekly",
+						history: weekly,
+					}),
+				]),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+
+		const history = page.getByRole("list", { name: "Apple history" });
+		await expect
+			.poll(() => history.getByRole("listitem").elements().length)
+			.toBe(6);
+		await expect.element(history).toMatchTextContent("Feb 22, 2026");
+		await expect.element(history).not.toMatchTextContent("Feb 4, 2026");
+		await page.getByRole("button", { name: "Show all 8" }).click();
+		await expect
+			.poll(() => history.getByRole("listitem").elements().length)
+			.toBe(8);
+		await expect.element(history).toMatchTextContent("Feb 1, 2026");
+	});
+
+	it("masks every candidate amount under Hide Amounts", async () => {
+		await renderPage();
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		const list = page.getByRole("list", { name: "Detected Recurring" });
+		await expect.element(list).toMatchTextContent("$");
+
+		await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+		await expect
+			.element(detected('["city power","monthly","-*"]'))
+			.toMatchTextContent("•••••• to ••••••");
+		await expect.element(list).not.toMatchTextContent("$");
+		await expect.element(list).not.toMatchTextContent(/\d\.\d\d/);
+	});
+
+	it("shows when nothing is detected", async () => {
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () => Response.json([]),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		await expect
+			.element(page.getByText(/^No recurring patterns detected\./))
+			.toBeVisible();
+	});
+
+	it("shows a failed detection", async () => {
+		await renderPage(undefined, TIMEZONE, {
+			fetchDetected: async () =>
+				Response.json({ error: "Budget not found" }, { status: 404 }),
+		});
+		await page.getByRole("tab", { name: "Detected Recurring" }).click();
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Budget not found");
+	});
 });

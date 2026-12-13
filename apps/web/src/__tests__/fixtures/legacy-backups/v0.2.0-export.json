@@ -1,0 +1,317 @@
+{
+	"budget": {
+		"id": "b1",
+		"name": "Old Household",
+		"currency": "USD",
+		"createdBy": "u1",
+		"createdAt": "2025-01-02T10:00:00.000Z",
+		"updatedAt": "2025-01-02T10:00:00.000Z"
+	},
+	"accounts": [
+		{
+			"id": "a-checking",
+			"budgetId": "b1",
+			"name": "Checking",
+			"type": "checking",
+			"onBudget": true,
+			"closed": false,
+			"sortOrder": 0,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "a-visa",
+			"budgetId": "b1",
+			"name": "Visa",
+			"type": "credit_card",
+			"onBudget": true,
+			"closed": false,
+			"sortOrder": 1,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "a-house",
+			"budgetId": "b1",
+			"name": "House",
+			"type": "tracking",
+			"onBudget": false,
+			"closed": false,
+			"sortOrder": 2,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "a-car",
+			"budgetId": "b1",
+			"name": "Car",
+			"type": "tracking",
+			"onBudget": false,
+			"closed": false,
+			"sortOrder": 3,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"groups": [
+		{
+			"id": "g-bills",
+			"budgetId": "b1",
+			"name": "Bills",
+			"sortOrder": 0,
+			"isHidden": false,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "g-cards",
+			"budgetId": "b1",
+			"name": "Card Payments",
+			"sortOrder": 1,
+			"isHidden": false,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"categories": [
+		{
+			"id": "c-groceries",
+			"groupId": "g-bills",
+			"name": "Groceries",
+			"sortOrder": 0,
+			"isHidden": false,
+			"notes": null,
+			"linkedAccountId": null,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "c-rent",
+			"groupId": "g-bills",
+			"name": "Rent",
+			"sortOrder": 1,
+			"isHidden": false,
+			"notes": null,
+			"linkedAccountId": null,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "c-visa",
+			"groupId": "g-cards",
+			"name": "Visa",
+			"sortOrder": 0,
+			"isHidden": false,
+			"notes": null,
+			"linkedAccountId": "a-visa",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"targets": [
+		{
+			"id": "t-groceries",
+			"categoryId": "c-groceries",
+			"type": "monthly_funding",
+			"amount": 40000,
+			"targetDate": null,
+			"monthlyContribution": null,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "t-rent",
+			"categoryId": "c-rent",
+			"type": "balance_by_date",
+			"amount": 120000,
+			"targetDate": "2027-06-30",
+			"monthlyContribution": null,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"payees": [
+		{
+			"id": "p-market",
+			"budgetId": "b1",
+			"name": "Corner Market",
+			"autoCategoryId": "c-groceries",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"transactions": [
+		{
+			"id": "x-open-checking",
+			"accountId": "a-checking",
+			"date": "2025-01-01",
+			"amount": 500000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": "Starting balance",
+			"cleared": true,
+			"reconciled": false,
+			"flagColor": null,
+			"transferTransactionId": null,
+			"approved": true,
+			"importId": null,
+			"entryKind": "opening",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "x-open-house",
+			"accountId": "a-house",
+			"date": "2025-01-01",
+			"amount": 30000000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": "Starting balance",
+			"cleared": true,
+			"reconciled": false,
+			"flagColor": null,
+			"transferTransactionId": null,
+			"approved": false,
+			"importId": null,
+			"entryKind": "opening",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "x-open-car",
+			"accountId": "a-car",
+			"date": "2025-01-01",
+			"amount": -1200000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": "Starting balance",
+			"cleared": true,
+			"reconciled": false,
+			"flagColor": null,
+			"transferTransactionId": null,
+			"approved": true,
+			"importId": null,
+			"entryKind": "opening",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		},
+		{
+			"id": "x-groceries",
+			"accountId": "a-checking",
+			"date": "2025-01-05",
+			"amount": -7500,
+			"payeeId": "p-market",
+			"categoryId": "c-groceries",
+			"memo": "Weekly shop",
+			"cleared": false,
+			"reconciled": false,
+			"flagColor": "Red",
+			"transferTransactionId": null,
+			"approved": false,
+			"importId": null,
+			"entryKind": "normal",
+			"createdAt": "2025-01-05T09:00:00.000Z",
+			"updatedAt": "2025-01-05T09:00:00.000Z"
+		},
+		{
+			"id": "x-visa-pay-out",
+			"accountId": "a-checking",
+			"date": "2025-01-10",
+			"amount": -2000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": null,
+			"cleared": false,
+			"reconciled": false,
+			"flagColor": null,
+			"transferTransactionId": "x-visa-pay-in",
+			"approved": true,
+			"importId": null,
+			"entryKind": "normal",
+			"createdAt": "2025-01-10T09:00:00.000Z",
+			"updatedAt": "2025-01-10T09:00:00.000Z"
+		},
+		{
+			"id": "x-visa-pay-in",
+			"accountId": "a-visa",
+			"date": "2025-01-10",
+			"amount": 2000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": null,
+			"cleared": false,
+			"reconciled": false,
+			"flagColor": null,
+			"transferTransactionId": "x-visa-pay-out",
+			"approved": true,
+			"importId": null,
+			"entryKind": "normal",
+			"createdAt": "2025-01-10T09:00:00.000Z",
+			"updatedAt": "2025-01-10T09:00:00.000Z"
+		},
+		{
+			"id": "x-rent",
+			"accountId": "a-checking",
+			"date": "2025-01-15",
+			"amount": -90000,
+			"payeeId": null,
+			"categoryId": null,
+			"memo": "Rent, split with the cleaning fee",
+			"cleared": false,
+			"reconciled": false,
+			"flagColor": "green",
+			"transferTransactionId": null,
+			"approved": true,
+			"importId": null,
+			"entryKind": "normal",
+			"createdAt": "2025-01-15T09:00:00.000Z",
+			"updatedAt": "2025-01-15T09:00:00.000Z"
+		}
+	],
+	"splits": [
+		{
+			"id": "s-rent-1",
+			"transactionId": "x-rent",
+			"categoryId": "c-rent",
+			"amount": -80000,
+			"memo": null,
+			"createdAt": "2025-01-15T09:00:00.000Z",
+			"updatedAt": "2025-01-15T09:00:00.000Z"
+		},
+		{
+			"id": "s-rent-2",
+			"transactionId": "x-rent",
+			"categoryId": "c-groceries",
+			"amount": -10000,
+			"memo": "Cleaning fee",
+			"createdAt": "2025-01-15T09:00:00.000Z",
+			"updatedAt": "2025-01-15T09:00:00.000Z"
+		}
+	],
+	"scheduledTransactions": [
+		{
+			"id": "st-rent",
+			"accountId": "a-checking",
+			"frequency": "monthly",
+			"intervalDays": null,
+			"nextDate": "2025-02-15",
+			"endDate": null,
+			"amount": -90000,
+			"payeeId": null,
+			"categoryId": "c-rent",
+			"memo": "Rent",
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	],
+	"monthlyBudgets": [
+		{
+			"id": "m1",
+			"categoryId": "c-groceries",
+			"month": "2025-01",
+			"assigned": 40000,
+			"createdAt": "2025-01-02T10:00:00.000Z",
+			"updatedAt": "2025-01-02T10:00:00.000Z"
+		}
+	]
+}

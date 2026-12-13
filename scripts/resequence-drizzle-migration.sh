@@ -26,4 +26,4 @@ git restore --source="$BASE_REF" --staged --worktree -- apps/web/drizzle
 
 (cd apps/web && bunx drizzle-kit generate --name "$MIGRATION_NAME")
 
-echo "Reapply any custom backfill SQL from the backup with '--> statement-breakpoint'. Run 'bun run db:check' and the migration tests before removing the backup."
+echo "Reapply any custom backfill SQL from the backup with '--> statement-breakpoint'. drizzle-kit drops ON DELETE/ON UPDATE for added FK columns ('ADD <col> ... REFERENCES'), so re-add them by hand. Run 'bun run db:check' and the migration tests before removing the backup."

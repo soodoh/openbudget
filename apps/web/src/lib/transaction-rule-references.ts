@@ -6,12 +6,7 @@ import type {
 
 /** The kinds of record a Transaction Rule can name by ID. */
 export type RuleReferenceKind =
-	| "payee"
-	| "category"
-	| "account"
-	| "tag"
-	| "reviewer"
-	| "memberAttribution";
+	"payee" | "category" | "account" | "tag" | "reviewer" | "memberAttribution";
 
 /**
  * Where a reference sits: an IF criterion's list, a THEN action, or a line of

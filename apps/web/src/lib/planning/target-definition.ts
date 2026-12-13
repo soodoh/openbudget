@@ -1,5 +1,10 @@
 import type { TargetDefinition, TargetSpec } from "../contracts/budget";
-import { type Month, monthFromDay, type TargetType } from "../contracts/common";
+import {
+	LEGACY_TARGET_TYPE_DEFINITIONS,
+	type Month,
+	monthFromDay,
+	type TargetType,
+} from "../contracts/common";
 import {
 	checksStartMonth,
 	startsAfterDueMonth,
@@ -14,31 +19,21 @@ const legacyMonthlyTypes = {
 	have_balance: "balance",
 } as const satisfies Record<string, TargetType>;
 
-const legacyTargetBehaviors = {
-	monthly_funding: "set_aside",
-	refill_up_to: "refill_up_to",
-	balance: "have_balance",
-	balance_by_date: "have_balance",
-	debt_payoff: "set_aside",
-} as const satisfies Record<TargetType, TargetDefinition["rolloverBehavior"]>;
-
 export function targetDefinitionFromInput(
 	input: UpsertTargetInput,
 	startMonth: Month | undefined = "startMonth" in input
 		? input.startMonth
 		: undefined,
 ): TargetDefinition {
-	const legacyType =
-		"type" in input &&
-		(input.type === "balance_by_date" || input.type === "debt_payoff")
-			? input.type
-			: null;
+	const legacy =
+		"type" in input ? LEGACY_TARGET_TYPE_DEFINITIONS[input.type] : null;
+	const legacyType = legacy?.legacyType ?? null;
 	return {
 		cadence:
-			"cadence" in input ? input.cadence : legacyType ? "custom" : "monthly",
+			"cadence" in input ? input.cadence : (legacy?.cadence ?? "monthly"),
 		rolloverBehavior:
 			"type" in input
-				? legacyTargetBehaviors[input.type]
+				? LEGACY_TARGET_TYPE_DEFINITIONS[input.type].rolloverBehavior
 				: input.rolloverBehavior,
 		// Card payoff Targets read the debt from the linked account each month.
 		amount: "amount" in input ? input.amount : 0,
