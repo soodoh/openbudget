@@ -1,5 +1,26 @@
 # web
 
+## 0.24.0
+
+### Minor Changes
+
+- 65ca2ed: The Recurring page has a Detected Recurring tab. It lists repeating transactions that no Scheduled Transaction covers yet, found locally in the ledger: each Payee's streams by amount and weekly, biweekly, monthly, quarterly or yearly cadence, with their history, a suggested frequency and a suggested auto-post setting (off when the amounts vary). Hide Amounts masks their amounts.
+
+## 0.23.0
+
+### Minor Changes
+
+- 7c7caf2: Cap report month ranges at 60 months, counting both end months, on the server.
+  - The in-app report endpoints (`/api/budgets/{budgetId}/reports/spending-breakdown`, `income-expense` and `net-worth`) answer `400` with an `error` message for a longer range.
+  - The `/api/v1` report endpoints answer `400 invalid_request` with `query.end_month: range must cover at most 60 months, counting start_month and end_month`. The limit is stated in `/api/v1/openapi.json`.
+  - Ranges of exactly 60 months still succeed. The Reflect page already enforced the same limit in the browser.
+
+## 0.22.0
+
+### Minor Changes
+
+- 7a50bbc: Manage accounts over `/api/v1`: list, create and update them, and record account balance snapshots in integer minor units. The account list supports Delta Sync: `?since_revision=<n>` returns `{ data, deleted_ids, revision }`, and answers `410` with `cursor_expired` once pruning has removed the deletes the cursor needs. The new endpoints are in `/api/v1/openapi.json`.
+
 ## 0.21.4
 
 ### Patch Changes

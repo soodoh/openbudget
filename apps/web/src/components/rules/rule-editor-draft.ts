@@ -25,8 +25,7 @@ import {
  * pre-filled (Quick Rule's "Open in Studio…", Payee settings shortcuts).
  */
 export type RuleEditorTarget =
-	| { ruleId: string }
-	| { draft: TransactionRuleDraft };
+	{ ruleId: string } | { draft: TransactionRuleDraft };
 
 /** Settings > Rules search params that open the editor on page load. */
 export interface RuleEditorSearch {
