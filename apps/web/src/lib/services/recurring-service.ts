@@ -191,28 +191,111 @@ function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 }
 
 /**
- * Drops an Active schedule's Skips and Links due on or after `nextDate` that
- * are no longer occurrences of it (its cadence was edited since), so they
- * neither show nor hold their linked transaction.
+ * Drops an Active schedule's overrides and orphaned `posted` rows due on or
+ * after `nextDate` that are no longer occurrences of it (its cadence was
+ * edited since), so they neither show nor hold a linked transaction. A
+ * `posted` row whose ledger transaction still exists stays visible as history.
  */
 function withoutStaleOverrides(
+	db: DbExecutor,
 	recorded: Map<string, RecordedOccurrence[]>,
 	schedules: Map<string, ScheduleRow>,
 ): Map<string, RecordedOccurrence[]> {
+	const stalePostedScheduleIds: string[] = [];
+	for (const [scheduleId, list] of recorded) {
+		const schedule = schedules.get(scheduleId);
+		if (!schedule) continue;
+		if (
+			list.some(
+				({ date, status }) =>
+					status === "posted" && isStaleOverride(schedule, date),
+			)
+		) {
+			stalePostedScheduleIds.push(scheduleId);
+		}
+	}
+	const livePosted =
+		stalePostedScheduleIds.length === 0
+			? undefined
+			: loadLivePostedOccurrenceDates(db, stalePostedScheduleIds);
 	return new Map(
 		[...recorded].map(([scheduleId, list]) => {
 			const schedule = schedules.get(scheduleId);
 			return [
 				scheduleId,
-				list.filter(
-					({ date, status }) =>
-						status === "posted" ||
-						!schedule ||
-						!isStaleOverride(schedule, date),
-				),
+				list.filter(({ date, status }) => {
+					if (!schedule || !isStaleOverride(schedule, date)) return true;
+					return (
+						status === "posted" &&
+						(livePosted?.get(scheduleId)?.has(date) ?? false)
+					);
+				}),
 			];
 		}),
 	);
+}
+
+/**
+ * The posted occurrence dates, per schedule id, that still have a live,
+ * visible ledger row posted for them (even if the ledger row's date was
+ * edited since). Schedules with none are absent.
+ */
+export function loadLivePostedOccurrenceDates(
+	db: DbExecutor,
+	scheduleIds: readonly string[],
+): Map<string, Set<Day>> {
+	const live = new Map<string, Set<Day>>();
+	const ids = [...new Set(scheduleIds)];
+	if (ids.length === 0) return live;
+	const schedules = new Map(
+		db
+			.select({
+				id: scheduledTransaction.id,
+				accountId: scheduledTransaction.accountId,
+			})
+			.from(scheduledTransaction)
+			.where(inArray(scheduledTransaction.id, ids))
+			.all()
+			.map((row) => [row.id, row]),
+	);
+	if (schedules.size === 0) return live;
+	const postedRows = db
+		.select({
+			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+			date: scheduledTransactionOccurrence.occurrenceDate,
+		})
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				inArray(scheduledTransactionOccurrence.scheduledTransactionId, ids),
+				eq(scheduledTransactionOccurrence.status, "posted"),
+			),
+		)
+		.all();
+	if (postedRows.length === 0) return live;
+	const posted = new Map<string, Day[]>();
+	for (const { scheduleId, date } of postedRows) {
+		const list = posted.get(scheduleId);
+		if (list) list.push(date as Day);
+		else posted.set(scheduleId, [date as Day]);
+	}
+	const rows = db
+		.select(ledgerColumns)
+		.from(transaction)
+		.where(
+			and(
+				inArray(transaction.scheduledTransactionId, [...posted.keys()]),
+				eq(transaction.isHidden, false),
+			),
+		)
+		.all();
+	for (const row of withPostedFor(rows, schedules, posted)) {
+		if (row.scheduledTransactionId === null || row.postedFor === null) continue;
+		const dates = live.get(row.scheduledTransactionId) ?? new Set<Day>();
+		dates.add(row.postedFor);
+		live.set(row.scheduledTransactionId, dates);
+	}
+	return live;
 }
 
 /**
@@ -224,33 +307,11 @@ export function hasPostedLedgerRow(
 	schedule: { id: string; accountId: string },
 	occurrenceDate: Day,
 ): boolean {
-	const posted = db
-		.select({ date: scheduledTransactionOccurrence.occurrenceDate })
-		.from(scheduledTransactionOccurrence)
-		.where(
-			and(
-				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
-				eq(scheduledTransactionOccurrence.status, "posted"),
-			),
-		)
-		.all()
-		.map(({ date }) => date);
-	if (!posted.includes(occurrenceDate)) return false;
-	const rows = db
-		.select(ledgerColumns)
-		.from(transaction)
-		.where(
-			and(
-				eq(transaction.scheduledTransactionId, schedule.id),
-				eq(transaction.isHidden, false),
-			),
-		)
-		.all();
-	return withPostedFor(
-		rows,
-		new Map([[schedule.id, schedule]]),
-		new Map([[schedule.id, posted]]),
-	).some(({ postedFor }) => postedFor === occurrenceDate);
+	return (
+		loadLivePostedOccurrenceDates(db, [schedule.id])
+			.get(schedule.id)
+			?.has(occurrenceDate) ?? false
+	);
 }
 
 function nearest(dates: Day[], date: Day): Day | undefined {
@@ -568,6 +629,7 @@ export class RecurringService {
 		const scheduleIds = schedules.map(({ id }) => id);
 		const scheduleById = new Map(schedules.map((row) => [row.id, row]));
 		const recorded = withoutStaleOverrides(
+			this.db,
 			loadRecordedOccurrences(this.db, scheduleIds),
 			scheduleById,
 		);

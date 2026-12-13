@@ -719,6 +719,39 @@ it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skip
 	});
 });
 
+it("does not offer Enter Now on a linked occurrence with no visible resolution", async () => {
+	const month = getCurrentMonth();
+	await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					occurrence({
+						scheduleId: "phone",
+						dueDate: `${m}-25`,
+						payeeName: "Phone Co",
+						status: "missed",
+						override: "linked",
+						resolution: null,
+					}),
+				],
+			}),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", { name: /^Unlink/ }),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", { name: /^Enter Now/ }),
+		)
+		.not.toBeInTheDocument();
+});
+
 it("shows the error when Enter Now is rejected", async () => {
 	const month = getCurrentMonth();
 	await renderPage(undefined, TIMEZONE, {

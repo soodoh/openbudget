@@ -1518,20 +1518,87 @@ describe("RecurringService", () => {
 			expect(postedRows(bill)).toEqual([]);
 		});
 
-		it("rejects a recorded date a cadence edit left off the schedule", () => {
+		it("rejects a recorded date a cadence edit left off the schedule and drops its orphaned ghost row from the Recurring view", () => {
 			const weekly = schedule({ frequency: "weekly", nextDate: "2026-03-02" });
-			const { transactionId } = schedules.postOccurrence(
-				"budget",
-				weekly,
-				"2026-03-16",
-			);
-			new TransactionService(db).delete("budget", transactionId);
+			const kept = schedules.postOccurrence("budget", weekly, "2026-03-09");
+			const deleted = schedules.postOccurrence("budget", weekly, "2026-03-16");
+			new TransactionService(db).delete("budget", deleted.transactionId);
 			schedules.update("budget", weekly, { frequency: "monthly" });
 
 			expect(() =>
 				schedules.postOccurrence("budget", weekly, "2026-03-16"),
 			).toThrow(expect.objectContaining({ status: 409 }));
-			expect(postedRows(weekly)).toEqual([]);
+			expect(
+				month("2026-03", new Date("2026-03-01T12:00:00Z")).occurrences,
+			).toMatchObject([
+				{ dueDate: "2026-03-02", status: "upcoming", resolution: null },
+				{
+					dueDate: "2026-03-09",
+					status: "paid_as_expected",
+					resolution: { transactionId: kept.transactionId, via: "schedule" },
+				},
+			]);
+			expect(postedRows(weekly).map(({ id }) => id)).toEqual([
+				kept.transactionId,
+			]);
+		});
+
+		it("auto-post catch-up reclaims and posts an early-entered occurrence whose ledger row was deleted", () => {
+			// Case 1: nextDate lands on the orphaned date before catch-up.
+			const skippedFirst = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				autoPost: true,
+			});
+			const early = schedules.postOccurrence(
+				"budget",
+				skippedFirst,
+				"2026-03-09",
+			);
+			new TransactionService(db).delete("budget", early.transactionId);
+			expect(
+				schedules.skipOccurrence("budget", skippedFirst, "2026-03-02"),
+			).toEqual({ nextDate: "2026-03-09", completed: false });
+
+			schedules.catchUp("budget", new Date("2026-03-10T12:00:00Z"));
+
+			expect(
+				postedRows(skippedFirst).map(({ date, reviewStatus }) => [
+					date,
+					reviewStatus,
+				]),
+			).toEqual([["2026-03-09", "needs_review"]]);
+			expect(
+				schedules.list("budget").find(({ id }) => id === skippedFirst)
+					?.nextDate,
+			).toBe("2026-03-16");
+
+			// Case 2: catch-up advances through nextDate onto the orphaned occurrence in one pass.
+			const direct = schedule({
+				frequency: "weekly",
+				nextDate: "2026-03-02",
+				autoPost: true,
+			});
+			const earlyDirect = schedules.postOccurrence(
+				"budget",
+				direct,
+				"2026-03-09",
+			);
+			new TransactionService(db).delete("budget", earlyDirect.transactionId);
+
+			schedules.catchUp("budget", new Date("2026-03-10T12:00:00Z"));
+
+			expect(
+				postedRows(direct)
+					.map(({ date, reviewStatus }) => [date, reviewStatus])
+					.sort(),
+			).toEqual([
+				["2026-03-02", "needs_review"],
+				["2026-03-09", "needs_review"],
+			]);
+			expect(
+				schedules.list("budget").find(({ id }) => id === direct)?.nextDate,
+			).toBe("2026-03-16");
 		});
 
 		it("enters a later occurrence early, and nextDate then steps over it", () => {

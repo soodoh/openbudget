@@ -4,7 +4,6 @@ import {
 	between,
 	eq,
 	exists,
-	gt,
 	inArray,
 	lte,
 	ne,
@@ -954,17 +953,6 @@ function requireEnterableOccurrence(
 				"Scheduled occurrence has already been posted",
 			);
 		}
-		db.delete(scheduledTransactionOccurrence)
-			.where(
-				and(
-					eq(
-						scheduledTransactionOccurrence.scheduledTransactionId,
-						schedule.id,
-					),
-					eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
-				),
-			)
-			.run();
 		return;
 	}
 	if (recorded.linkedTransactionId !== null) {
@@ -1177,34 +1165,48 @@ function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
 
 /**
  * Records `occurrenceDate` as posted, storing the original occurrence date
- * independently of editable ledger entries. Posting takes over a Skip, or a
- * Link whose transaction was deleted; an occurrence already posted, or paid by
- * a live Link, returns false.
+ * independently of editable ledger entries. Posting takes over a Skip, a Link
+ * whose transaction was deleted, or an orphaned `posted` record whose ledger
+ * row is gone; an occurrence with a live posted row or a live Link returns
+ * false.
  */
 function recordOccurrence(
 	db: Db,
-	{ id }: Pick<ScheduleRow, "id">,
+	schedule: Pick<ScheduleRow, "id" | "accountId">,
 	occurrenceDate: Day,
 ): boolean {
+	const recorded = db
+		.insert(scheduledTransactionOccurrence)
+		.values({ scheduledTransactionId: schedule.id, occurrenceDate })
+		.onConflictDoUpdate({
+			target: [
+				scheduledTransactionOccurrence.scheduledTransactionId,
+				scheduledTransactionOccurrence.occurrenceDate,
+			],
+			set: { status: "posted", linkedTransactionId: null },
+			setWhere: and(
+				ne(scheduledTransactionOccurrence.status, "posted"),
+				not(liveLink),
+			),
+		})
+		.returning({
+			occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
+		})
+		.get();
+	if (recorded !== undefined) return true;
+	const existing = db
+		.select({ status: scheduledTransactionOccurrence.status })
+		.from(scheduledTransactionOccurrence)
+		.where(
+			and(
+				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
+				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
+			),
+		)
+		.get();
 	return (
-		db
-			.insert(scheduledTransactionOccurrence)
-			.values({ scheduledTransactionId: id, occurrenceDate })
-			.onConflictDoUpdate({
-				target: [
-					scheduledTransactionOccurrence.scheduledTransactionId,
-					scheduledTransactionOccurrence.occurrenceDate,
-				],
-				set: { status: "posted", linkedTransactionId: null },
-				setWhere: and(
-					ne(scheduledTransactionOccurrence.status, "posted"),
-					not(liveLink),
-				),
-			})
-			.returning({
-				occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
-			})
-			.get() !== undefined
+		existing?.status === "posted" &&
+		!hasPostedLedgerRow(db, schedule, occurrenceDate)
 	);
 }
 
@@ -1318,44 +1320,18 @@ function advanceOccurrence(
 	db: Db,
 	schedule: Pick<
 		ScheduleRow,
-		| "id"
-		| "accountId"
-		| "nextDate"
-		| "endDate"
-		| "frequency"
-		| "intervalDays"
-		| "anchorDay"
+		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
 	>,
 ): OccurrenceResult {
-	// Occurrences already posted, skipped or live-linked are resolved: the next
-	// one is the first after them. A posted one lies ahead when entered early,
-	// or once an undo (or an edit) moved `nextDate` back before it; if its
-	// ledger row was deleted, it is Missed and due again.
+	// Occurrences with a live posted ledger row, Skip, or live Link are
+	// resolved: the next one is the first after them. A posted one lies ahead
+	// when entered early, or once an undo (or an edit) moved `nextDate` back
+	// before it; if its ledger row was deleted, `loadResolvedOccurrenceDates`
+	// omits it so it is due again.
 	const recorded =
 		loadResolvedOccurrenceDates(db, [schedule.id], {
 			after: schedule.nextDate,
 		}).get(schedule.id) ?? new Set<Day>();
-	if (recorded.size > 0) {
-		const futurePosted = db
-			.select({ date: scheduledTransactionOccurrence.occurrenceDate })
-			.from(scheduledTransactionOccurrence)
-			.where(
-				and(
-					eq(
-						scheduledTransactionOccurrence.scheduledTransactionId,
-						schedule.id,
-					),
-					gt(scheduledTransactionOccurrence.occurrenceDate, schedule.nextDate),
-					eq(scheduledTransactionOccurrence.status, "posted"),
-				),
-			)
-			.all();
-		for (const { date } of futurePosted) {
-			if (!hasPostedLedgerRow(db, schedule, date)) {
-				recorded.delete(date);
-			}
-		}
-	}
 	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
 	let nextDate: Day | null = schedule.nextDate;
 	do {

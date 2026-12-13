@@ -57,12 +57,13 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 
 /**
  * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
- * future, that nothing yet resolves and that was not skipped.
+ * future, that nothing yet resolves and that has no Skip or Link override.
  */
 function canEnter(occurrence: RecurringOccurrenceDto): boolean {
 	return (
 		occurrence.scheduleStatus === "active" &&
 		occurrence.status !== "skipped" &&
+		occurrence.override === null &&
 		occurrence.resolution === null
 	);
 }
