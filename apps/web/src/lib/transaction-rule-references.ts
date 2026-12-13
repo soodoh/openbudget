@@ -4,26 +4,20 @@ import type {
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
+/** The kinds that name a row of the Budget, rather than a user. */
+export type RuleRowReferenceKind = "payee" | "category" | "account" | "tag";
+
+/** The kinds that name a user rather than a row of the Budget. */
+export type RuleUserReferenceKind = "reviewer" | "memberAttribution";
+
 /** The kinds of record a Transaction Rule can name by ID. */
-export type RuleReferenceKind =
-	| "payee"
-	| "category"
-	| "account"
-	| "tag"
-	| "reviewer"
-	| "memberAttribution";
+export type RuleReferenceKind = RuleRowReferenceKind | RuleUserReferenceKind;
 
 /**
  * Where a reference sits: an IF criterion's list, a THEN action, or a line of
  * an Auto-Split action.
  */
 export type RuleReferenceSite = "condition" | "action" | "splitLine";
-
-/** The kinds that name a row of the Budget, rather than a user. */
-export type RuleRowReferenceKind = Exclude<
-	RuleReferenceKind,
-	"reviewer" | "memberAttribution"
->;
 
 /** Whether the reference names a Payee, Category, Tag or Account row. */
 export function isRowReference(

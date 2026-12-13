@@ -657,6 +657,423 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		expect(rules.list(restored.id).map(({ name }) => name)).toEqual(["Kept"]);
 	});
 
+	it("safe-prunes semantically lossless dead references and restores rules with no source IDs surviving", () => {
+		const { budgetId, add } = seedBudget();
+		const checking = add.account("Checking");
+		const goneAccount = add.account("Gone Account");
+		const shopping = add.category("Shopping");
+		const groceries = add.category("Groceries");
+		const goneCategory = add.category("Gone Category");
+		const amazon = add.payee("Amazon");
+		const costco = add.payee("Costco");
+		const gonePayee = add.payee("Gone Payee");
+		const online = add.tag("Online");
+		const bulk = add.tag("Bulk");
+		const goneTag = add.tag("Gone Tag");
+
+		rules.create(
+			budgetId,
+			{
+				name: "Safe criteria and tag actions",
+				conditions: [
+					{ field: "payee", operator: "is", payeeIds: [amazon, gonePayee] },
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [checking, goneAccount],
+					},
+					{
+						field: "category",
+						operator: "is",
+						categoryIds: [shopping, goneCategory],
+					},
+					{ field: "tags", operator: "has_any", tagIds: [online, goneTag] },
+				],
+				actions: {
+					addTagIds: [online, goneTag],
+					removeTagIds: [bulk, goneTag],
+				},
+			},
+			"owner",
+		);
+		rules.create(
+			budgetId,
+			{
+				name: "Safe emptied tag actions",
+				conditions: [{ field: "memo", operator: "contains", value: "TAG" }],
+				actions: {
+					addTagIds: [goneTag],
+					removeTagIds: [goneTag],
+				},
+			},
+			"owner",
+		);
+		rules.create(
+			budgetId,
+			{
+				name: "Safe Auto-Split pruning",
+				conditions: [{ field: "memo", operator: "contains", value: "SPLIT" }],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: groceries,
+								payeeId: gonePayee,
+								tagIds: [bulk, goneTag],
+								share: { type: "percent", basisPoints: 6000 },
+							},
+							{
+								categoryId: shopping,
+								payeeId: costco,
+								tagIds: [goneTag],
+								share: { type: "percent", basisPoints: 4000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+
+		db.delete(schema.financialAccount)
+			.where(eq(schema.financialAccount.id, goneAccount))
+			.run();
+		new CategoryService(db).deleteCategory(budgetId, goneCategory);
+		db.delete(schema.payee).where(eq(schema.payee.id, gonePayee)).run();
+		db.delete(schema.tag).where(eq(schema.tag.id, goneTag)).run();
+
+		const contents = backupOf(budgetId);
+		const preview = service.preview({ source: SOURCE, contents });
+		const restored = restore(contents);
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([]);
+		expect(preview.counts?.transactionRules).toBe(3);
+
+		const ids = restoredNames(restored.id);
+		const restoredRules = rules.list(restored.id);
+		expect(restoredRules.map(({ name }) => name)).toEqual([
+			"Safe criteria and tag actions",
+			"Safe emptied tag actions",
+			"Safe Auto-Split pruning",
+		]);
+		expect(restoredRules[0]).toMatchObject({
+			conditions: [
+				{
+					field: "payee",
+					enabled: true,
+					operator: "is",
+					payeeIds: [ids.payee("Amazon")],
+				},
+				{
+					field: "account",
+					enabled: true,
+					operator: "is",
+					accountIds: [ids.account("Checking")],
+				},
+				{
+					field: "category",
+					enabled: true,
+					operator: "is",
+					categoryIds: [ids.category("Shopping")],
+				},
+				{
+					field: "tags",
+					enabled: true,
+					operator: "has_any",
+					tagIds: [ids.tag("Online")],
+				},
+			],
+			actions: {
+				classification: { type: "unchanged" },
+				addTagIds: [ids.tag("Online")],
+				removeTagIds: [ids.tag("Bulk")],
+			},
+		});
+		expect(restoredRules[1].actions).toEqual({
+			classification: { type: "unchanged" },
+			addTagIds: [],
+			removeTagIds: [],
+		});
+		expect(restoredRules[2].actions.classification).toEqual({
+			type: "autoSplit",
+			mode: "percent",
+			lines: [
+				{
+					categoryId: ids.category("Groceries"),
+					payeeId: null,
+					memo: null,
+					tagIds: [ids.tag("Bulk")],
+					share: { type: "percent", basisPoints: 6000 },
+				},
+				{
+					categoryId: ids.category("Shopping"),
+					payeeId: ids.payee("Costco"),
+					memo: null,
+					tagIds: [],
+					share: { type: "percent", basisPoints: 4000 },
+				},
+			],
+		});
+
+		const serialized = JSON.stringify(restoredRules);
+		for (const id of [
+			...sourceIds(budgetId),
+			goneAccount,
+			goneCategory,
+			gonePayee,
+			goneTag,
+		]) {
+			expect(serialized).not.toContain(id);
+		}
+	});
+
+	describe("drops rules whose missing references cannot be pruned safely", () => {
+		interface MissingFixture {
+			checking: string;
+			goneAccount: string;
+			shopping: string;
+			goneCategory: string;
+			amazon: string;
+			gonePayee: string;
+			online: string;
+			goneTag: string;
+		}
+
+		const cases: Array<
+			[
+				label: string,
+				build: (
+					f: MissingFixture,
+				) => Parameters<TransactionRuleService["create"]>[1],
+			]
+		> = [
+			[
+				"widening payee is_not criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "payee",
+							operator: "is_not",
+							payeeIds: [f.amazon, f.gonePayee],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"widening account is_not criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "account",
+							operator: "is_not",
+							accountIds: [f.checking, f.goneAccount],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"widening category is_not criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "category",
+							operator: "is_not",
+							categoryIds: [f.shopping, f.goneCategory],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"widening tags has_none criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "tags",
+							operator: "has_none",
+							tagIds: [f.online, f.goneTag],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"widening tags has_all criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "tags",
+							operator: "has_all",
+							tagIds: [f.online, f.goneTag],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"emptied payee is criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{ field: "payee", operator: "is", payeeIds: [f.gonePayee] },
+					],
+					actions: {},
+				}),
+			],
+			[
+				"emptied account is criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{ field: "account", operator: "is", accountIds: [f.goneAccount] },
+					],
+					actions: {},
+				}),
+			],
+			[
+				"emptied category is criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{
+							field: "category",
+							operator: "is",
+							categoryIds: [f.goneCategory],
+						},
+					],
+					actions: {},
+				}),
+			],
+			[
+				"emptied tags has_any criterion",
+				(f) => ({
+					name: "Dropped",
+					conditions: [
+						{ field: "tags", operator: "has_any", tagIds: [f.goneTag] },
+					],
+					actions: {},
+				}),
+			],
+			[
+				"setPayeeId action",
+				(f) => ({
+					name: "Dropped",
+					conditions: [{ field: "memo", operator: "contains", value: "X" }],
+					actions: { setPayeeId: f.gonePayee, addTagIds: [f.goneTag] },
+				}),
+			],
+			[
+				"setCategory action",
+				(f) => ({
+					name: "Dropped",
+					conditions: [{ field: "memo", operator: "contains", value: "X" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: f.goneCategory },
+					},
+				}),
+			],
+			[
+				"convertToTransfer action",
+				(f) => ({
+					name: "Dropped",
+					conditions: [{ field: "memo", operator: "contains", value: "X" }],
+					actions: {
+						classification: {
+							type: "convertToTransfer",
+							targetAccountId: f.goneAccount,
+						},
+					},
+				}),
+			],
+			[
+				"Auto-Split line categoryId",
+				(f) => ({
+					name: "Dropped",
+					conditions: [{ field: "memo", operator: "contains", value: "X" }],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: f.goneCategory,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: f.shopping,
+									payeeId: f.gonePayee,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+					},
+				}),
+			],
+		];
+
+		it.each(cases)("drops a rule with a missing %s", (_label, buildRule) => {
+			const { budgetId, add } = seedBudget();
+			const fixture: MissingFixture = {
+				checking: add.account("Checking"),
+				goneAccount: add.account("Gone Account"),
+				shopping: add.category("Shopping"),
+				goneCategory: add.category("Gone Category"),
+				amazon: add.payee("Amazon"),
+				gonePayee: add.payee("Gone Payee"),
+				online: add.tag("Online"),
+				goneTag: add.tag("Gone Tag"),
+			};
+			rules.create(
+				budgetId,
+				{
+					name: "Kept",
+					conditions: [{ field: "memo", operator: "contains", value: "KEEP" }],
+					actions: {
+						classification: {
+							type: "setCategory",
+							categoryId: fixture.shopping,
+						},
+					},
+				},
+				"owner",
+			);
+			rules.create(budgetId, buildRule(fixture), "owner");
+
+			db.delete(schema.financialAccount)
+				.where(eq(schema.financialAccount.id, fixture.goneAccount))
+				.run();
+			new CategoryService(db).deleteCategory(budgetId, fixture.goneCategory);
+			db.delete(schema.payee)
+				.where(eq(schema.payee.id, fixture.gonePayee))
+				.run();
+			db.delete(schema.tag).where(eq(schema.tag.id, fixture.goneTag)).run();
+
+			const contents = backupOf(budgetId);
+			const preview = service.preview({ source: SOURCE, contents });
+			const restored = restore(contents);
+
+			expect(preview.canCommit).toBe(true);
+			expect(preview.warnings).toEqual([
+				{
+					code: "transaction_rules_dropped",
+					message: `A Transaction Rule wasn't restored: "Dropped" names a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create it again in the new Budget.`,
+				},
+			]);
+			expect(preview.counts?.transactionRules).toBe(1);
+			expect(rules.list(restored.id).map(({ name }) => name)).toEqual(["Kept"]);
+		});
+	});
+
 	describe("a backup older than formatVersion 6", () => {
 		const SECTIONS = [
 			"transactionRules",

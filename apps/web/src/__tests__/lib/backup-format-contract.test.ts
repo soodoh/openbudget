@@ -331,7 +331,7 @@ const JSON_COLUMN_SCHEMAS: Record<string, Record<string, z.ZodType>> = {
 
 /**
  * JSON columns in an exported table that the contract deliberately doesn't
- * freeze, as `section.field` with the reason. Empty today.
+ * freeze, as `section.field` with the reason.
  */
 const UNFROZEN_JSON_COLUMNS: Record<string, string> = {
 	"importMappings.columnMap":

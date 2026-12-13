@@ -286,8 +286,15 @@ JSON columns. A transfer rule whose target account has since closed still
 restores: the API checks the account is open only when the rule is saved.
 Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
 Fresh Start that couldn't carry one over, and the backup has no row to map
-that id to. Restore drops such a rule rather than keep a source id, and the
-preview warns (`transaction_rules_dropped`).
+that id to. Before validation, restore first safe-prunes semantically lossless
+dead references so the rule keeps working with no source id surviving: dead ids
+in `is` / `has_any` criteria when at least one known id remains, dead Tag ids
+in `addTagIds`, `removeTagIds` and Auto-Split line `tagIds`, and a dead
+optional `payeeId` on an Auto-Split line (`null`). It then drops any rule that
+still has an unresolvable row reference—widening criteria (`is_not`,
+`has_none`, `has_all`), emptied `is` / `has_any` criteria, or primary THEN
+actions (`setPayeeId`, `setCategory`, `convertToTransfer`, Auto-Split line
+`categoryId`)—and the preview warns (`transaction_rules_dropped`).
 
 Saved **Focused Views** come back in their order, with their Categories
 mapped to the restored ones. Import mappings name columns in the user's file,

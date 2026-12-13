@@ -41,12 +41,14 @@ import {
 } from "@/lib/contracts/migration";
 import { canFundCardPayoff, IMPORT_FILE_TYPES } from "@/lib/contracts/planning";
 import {
+	type RuleCondition,
 	ruleActionsSchema,
 	ruleConditionSchema,
 } from "@/lib/contracts/transaction-rules";
 import {
 	isRowReference,
 	listRuleReferences,
+	type RuleRowReferenceKind,
 } from "@/lib/transaction-rule-references";
 import type {
 	NormalizedBudgetImport,
@@ -1022,40 +1024,118 @@ function upgradeFromVersion5(
 	};
 }
 
+type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
+
+/**
+ * Removes semantically lossless dead references from one rule:
+ * - dead IDs in `is` / `has_any` criteria when at least one known ID remains;
+ * - dead Tag IDs in `addTagIds`, `removeTagIds` and Auto-Split line `tagIds`;
+ * - a dead optional Payee ID on an Auto-Split line (`payeeId` → `null`).
+ *
+ * Widening criteria (`is_not`, `has_none`, `has_all`), emptied `is` / `has_any`
+ * criteria, and primary THEN actions (`setPayeeId`, `setCategory`,
+ * `convertToTransfer`, Auto-Split line `categoryId`) are left untouched so the
+ * drop pass detects them and warns.
+ */
+function pruneSafeMissingRuleReferences(
+	rule: Backup["transactionRules"][number],
+	known: KnownRowIds,
+): Backup["transactionRules"][number] {
+	const conditions = rule.conditions.map((condition): RuleCondition => {
+		if (condition.operator === "is") {
+			if ("payeeIds" in condition) {
+				const kept = condition.payeeIds.filter((id) => known.payee.has(id));
+				return kept.length > 0 ? { ...condition, payeeIds: kept } : condition;
+			}
+			if ("accountIds" in condition) {
+				const kept = condition.accountIds.filter((id) => known.account.has(id));
+				return kept.length > 0 ? { ...condition, accountIds: kept } : condition;
+			}
+			if ("categoryIds" in condition) {
+				const kept = condition.categoryIds.filter((id) =>
+					known.category.has(id),
+				);
+				return kept.length > 0
+					? { ...condition, categoryIds: kept }
+					: condition;
+			}
+		}
+		if (condition.operator === "has_any" && "tagIds" in condition) {
+			const kept = condition.tagIds.filter((id) => known.tag.has(id));
+			return kept.length > 0 ? { ...condition, tagIds: kept } : condition;
+		}
+		return condition;
+	});
+
+	const { actions } = rule;
+	const classification =
+		actions.classification.type === "autoSplit"
+			? {
+					...actions.classification,
+					lines: actions.classification.lines.map((line) => ({
+						...line,
+						payeeId:
+							line.payeeId !== null && known.payee.has(line.payeeId)
+								? line.payeeId
+								: null,
+						tagIds: line.tagIds.filter((id) => known.tag.has(id)),
+					})),
+				}
+			: actions.classification;
+
+	return {
+		...rule,
+		conditions,
+		actions: {
+			...actions,
+			classification,
+			addTagIds: actions.addTagIds.filter((id) => known.tag.has(id)),
+			removeTagIds: actions.removeTagIds.filter((id) => known.tag.has(id)),
+		},
+	};
+}
+
 /**
  * Deleting a Payee, Category, Tag or account leaves the Transaction Rules that
  * named it pointing at nothing, as does a Fresh Start that couldn't carry one
  * over, and a backup has no row to map that id to.
- * Restore drops such a rule with a warning, so it neither carries a source id
- * nor quietly does something else.
+ *
+ * First safe-prunes semantically lossless dead references so surviving rules
+ * carry no source ids; then drops any rule that still has an unresolvable row
+ * reference with a `transaction_rules_dropped` warning.
  */
-function dropRulesWithMissingReferences(backup: Backup): {
+function reconcileRulesWithMissingReferences(backup: Backup): {
 	backup: Backup;
 	warnings: MigrationWarning[];
 } {
-	const known = {
+	const known: KnownRowIds = {
 		payee: new Set(backup.payees.map(({ id }) => id)),
 		category: new Set(backup.categories.map(({ id }) => id)),
 		tag: new Set(backup.tags.map(({ id }) => id)),
 		account: new Set(backup.accounts.map(({ id }) => id)),
 	};
-	const dropped = backup.transactionRules.filter((rule) =>
-		listRuleReferences(rule)
+	const kept: Backup["transactionRules"] = [];
+	const dropped: Backup["transactionRules"] = [];
+	for (const rawRule of backup.transactionRules) {
+		const rule = pruneSafeMissingRuleReferences(rawRule, known);
+		const hasUnresolvableRowRef = listRuleReferences(rule)
 			.filter(isRowReference)
-			.some(({ kind, id }) => !known[kind].has(id)),
-	);
-	if (dropped.length === 0) return { backup, warnings: [] };
+			.some(({ kind, id }) => !known[kind].has(id));
+		if (hasUnresolvableRowRef) dropped.push(rule);
+		else kept.push(rule);
+	}
+	if (dropped.length === 0) {
+		return {
+			backup: { ...backup, transactionRules: kept },
+			warnings: [],
+		};
+	}
 	const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
 		dropped.map(({ name }) => `"${name}"`),
 	);
 	const one = dropped.length === 1;
 	return {
-		backup: {
-			...backup,
-			transactionRules: backup.transactionRules.filter(
-				(rule) => !dropped.includes(rule),
-			),
-		},
+		backup: { ...backup, transactionRules: kept },
 		warnings: [
 			{
 				code: "transaction_rules_dropped",
@@ -1252,7 +1332,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	const { backup: withoutStaleTargets, warnings: payoffWarnings } =
 		dropStalePayoffTargets(parsed.data);
 	const { backup, warnings: ruleWarnings } =
-		dropRulesWithMissingReferences(withoutStaleTargets);
+		reconcileRulesWithMissingReferences(withoutStaleTargets);
 	return {
 		ok: true,
 		data: normalize(backup),
