@@ -70,10 +70,7 @@ import { MoveTransactionsDialog } from "./move-transactions-dialog";
 import { findCategoryName } from "./register-constants";
 
 export type QuickFilterPill =
-	| "all"
-	| "uncleared"
-	| "needs_review"
-	| "reconciled";
+	"all" | "uncleared" | "needs_review" | "reconciled";
 
 export interface RegisterFilterState {
 	search: string;
