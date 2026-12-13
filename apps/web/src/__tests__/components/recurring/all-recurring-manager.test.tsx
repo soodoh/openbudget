@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { RecurringMonthDto } from "@/lib/contracts/recurring";
 import {
+	DEFAULT_ACCOUNTS,
 	historyEntry,
 	openAllRecurring,
 	renderRecurring,
@@ -67,6 +68,18 @@ it("groups every schedule into Active, Paused and Ended and lists two schedules 
 	await expect.element(scheduleRow("storage")).toMatchTextContent("Apple");
 	await expect.element(scheduleRow("music")).toMatchTextContent("$2.99");
 	await expect.element(scheduleRow("storage")).toMatchTextContent("$9.99");
+	await expect
+		.element(scheduleRow("music"))
+		.toMatchTextContent(`Next ${TODAY_MONTH}-28`);
+	await expect
+		.element(scheduleRow("storage"))
+		.toMatchTextContent(`Next ${TODAY_MONTH}-10`);
+	// Paused schedules do not project future occurrences, so no Next date is shown.
+	await expect.element(scheduleRow("gym")).not.toMatchTextContent("Next ");
+	await expect
+		.element(scheduleRow("old-loan"))
+		.toMatchTextContent("Ended 2025-12-01");
+	await expect.element(scheduleRow("old-loan")).not.toMatchTextContent("Next ");
 });
 
 it("shows an empty line for a lifecycle section with no schedules", async () => {
@@ -100,6 +113,17 @@ it("expands a schedule to its historical linked occurrences, each schedule on it
 						via: "schedule",
 					},
 				}),
+				historyEntry({
+					scheduleId: "music",
+					dueDate: "2025-02-03",
+					resolution: {
+						transactionId: "t-2025",
+						accountId: "checking",
+						date: "2025-02-03",
+						amount: -299,
+						via: "schedule",
+					},
+				}),
 			],
 			"old-loan": [
 				historyEntry({
@@ -130,7 +154,14 @@ it("expands a schedule to its historical linked occurrences, each schedule on it
 		.toEqual([
 			"recurring-occurrence-music-2026-02-03",
 			"recurring-occurrence-music-2026-01-03",
+			"recurring-occurrence-music-2025-02-03",
 		]);
+	await expect
+		.element(page.getByTestId("recurring-occurrence-music-2026-02-03"))
+		.toMatchTextContent("Tue, Feb 3, 2026");
+	await expect
+		.element(page.getByTestId("recurring-occurrence-music-2025-02-03"))
+		.toMatchTextContent("Mon, Feb 3, 2025");
 	await expect
 		.element(page.getByTestId("recurring-occurrence-music-2026-01-03"))
 		.toMatchTextContent("Paid (amount changed)");
@@ -149,7 +180,7 @@ it("expands a schedule to its historical linked occurrences, each schedule on it
 	await page.getByRole("button", { name: "Show history of Old Bank" }).click();
 	await expect
 		.element(page.getByTestId("recurring-occurrence-old-loan-2025-11-01"))
-		.toBeVisible();
+		.toMatchTextContent("Sat, Nov 1, 2025");
 });
 
 it("pauses, resumes and ends a schedule from the tab, moving it between sections", async () => {
@@ -176,6 +207,9 @@ it("pauses, resumes and ends a schedule from the tab, moving it between sections
 	await expect
 		.element(section("paused").getByTestId("all-recurring-schedule-music"))
 		.toBeVisible();
+	await expect
+		.element(section("paused").getByTestId("all-recurring-schedule-music"))
+		.not.toMatchTextContent("Next ");
 
 	await section("paused")
 		.getByTestId("all-recurring-schedule-music")
@@ -183,7 +217,7 @@ it("pauses, resumes and ends a schedule from the tab, moving it between sections
 		.click();
 	await expect
 		.element(section("active").getByTestId("all-recurring-schedule-music"))
-		.toBeVisible();
+		.toMatchTextContent(`Next ${TODAY_MONTH}-28`);
 
 	await scheduleRow("storage")
 		.getByRole("button", { name: "End Apple" })
@@ -207,12 +241,10 @@ it("pauses, resumes and ends a schedule from the tab, moving it between sections
 });
 
 it("shows an action error and leaves the schedule where it was when Pause fails", async () => {
-	await renderRecurring({ schedules: SCHEDULES });
-	vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) =>
-		init?.method === "PATCH"
-			? Response.json({ error: "Not allowed" }, { status: 403 })
-			: Response.json(SCHEDULES),
-	);
+	await renderRecurring({
+		schedules: SCHEDULES,
+		write: async () => Response.json({ error: "Not allowed" }, { status: 403 }),
+	});
 	await openAllRecurring();
 	await scheduleRow("music")
 		.getByRole("button", { name: "Pause Apple" })
@@ -251,6 +283,47 @@ it("edits a schedule with the register's schedule editor, updating that one sche
 	await expect.element(scheduleRow("storage")).toMatchTextContent("$12.99");
 	// The sibling schedule is untouched.
 	await expect.element(scheduleRow("music")).toMatchTextContent("$2.99");
+});
+
+it("disables Edit until accounts finish loading so the editor opens with the schedule's account selected", async () => {
+	let releaseAccounts!: () => void;
+	const accountsGate = new Promise<void>((resolve) => {
+		releaseAccounts = resolve;
+	});
+	const api = await renderRecurring({
+		schedules: [SCHEDULES[0]],
+		fetchAccounts: async () => {
+			await accountsGate;
+			return Response.json(DEFAULT_ACCOUNTS);
+		},
+	});
+	await openAllRecurring();
+
+	const addButton = page.getByRole("button", { name: "Add schedule" });
+	const editButton = scheduleRow("music").getByRole("button", {
+		name: "Edit Apple",
+	});
+	await expect.element(addButton).toBeDisabled();
+	await expect.element(editButton).toBeDisabled();
+
+	releaseAccounts();
+	await expect.element(addButton).toBeEnabled();
+	await expect.element(editButton).toBeEnabled();
+
+	await editButton.click();
+	await expect
+		.element(page.getByRole("heading", { name: "Edit Scheduled Transaction" }))
+		.toBeVisible();
+	await page.getByLabelText("Outflow (USD)").fill("4.99");
+	await page.getByRole("button", { name: "Save Changes" }).click();
+
+	await expect.poll(() => api.writes.length).toBe(1);
+	expect(api.writes[0]).toEqual({
+		method: "PATCH",
+		path: "/api/budgets/budget/scheduled-transactions/music",
+		body: { amount: -499 },
+	});
+	await expect.element(scheduleRow("music")).toMatchTextContent("$4.99");
 });
 
 it("creates a schedule from the tab", async () => {

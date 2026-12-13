@@ -19,12 +19,14 @@ import {
 	recurringOccurrenceName,
 } from "@/lib/contracts/recurring";
 import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
+import { cn } from "@/lib/utils";
 
-export function formatDueDate(day: string): string {
+export function formatDueDate(day: string, includeYear = false): string {
 	return new Intl.DateTimeFormat("en-US", {
 		weekday: "short",
 		month: "short",
 		day: "numeric",
+		...(includeYear ? { year: "numeric" } : {}),
 		timeZone: "UTC",
 	}).format(new Date(`${day}T00:00:00Z`));
 }
@@ -45,15 +47,17 @@ export interface OccurrenceActions {
 	onStatus: ((status: ScheduleStatus) => void) | null;
 }
 
-/** One occurrence in the List, and in the Calendar's mobile day agenda. */
+/** One occurrence in the List, the Calendar's mobile day agenda, or schedule history. */
 export function OccurrenceRow({
 	occurrence,
 	currency,
 	actions,
+	includeYear = false,
 }: {
 	occurrence: RecurringOccurrenceDto;
 	currency: string;
 	actions: OccurrenceActions | null;
+	includeYear?: boolean;
 }) {
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
@@ -67,7 +71,7 @@ export function OccurrenceRow({
 			: SCHEDULE_STATUS_LABELS[occurrence.scheduleStatus],
 	].filter(Boolean);
 	const name = recurringOccurrenceName(occurrence);
-	const when = formatDueDate(occurrence.dueDate);
+	const when = formatDueDate(occurrence.dueDate, includeYear);
 	// Only a schedule with a Payee has transactions to link.
 	const linkable =
 		occurrence.payeeName !== null && occurrence.transferAccountName === null;
@@ -78,7 +82,10 @@ export function OccurrenceRow({
 		>
 			<time
 				dateTime={occurrence.dueDate}
-				className="w-24 shrink-0 text-sm text-muted-foreground"
+				className={cn(
+					"shrink-0 text-sm text-muted-foreground",
+					includeYear ? "w-36" : "w-24",
+				)}
 			>
 				{when}
 			</time>

@@ -60,13 +60,14 @@ export function AllRecurringManager({
 	readOnly: boolean;
 }) {
 	const { data: schedules, error } = useScheduledTransactions(budgetId);
-	const { data: accounts = [] } = useAccounts(budgetId);
+	const { data: accounts } = useAccounts(budgetId);
 	const { data: tags = [] } = useTags(budgetId);
 	const { data: grid } = useBudgetGrid(budgetId, month);
 	const update = useUpdateScheduledTransaction(budgetId);
 	const [editing, setEditing] = useState<ScheduledTransactionDto | null>(null);
 	const [dialogOpen, setDialogOpen] = useState(false);
-	const canAdd = !readOnly && accounts.some(({ closed }) => !closed);
+	const canAdd = !readOnly && Boolean(accounts?.some(({ closed }) => !closed));
+	const canEdit = !readOnly && accounts !== undefined;
 
 	return (
 		<div className="space-y-5">
@@ -133,8 +134,10 @@ export function AllRecurringManager({
 											currency={currency}
 											schedule={schedule}
 											readOnly={readOnly}
+											canEdit={canEdit}
 											pending={update.isPending}
 											onEdit={() => {
+												if (!accounts) return;
 												setEditing(schedule);
 												setDialogOpen(true);
 											}}
@@ -153,7 +156,7 @@ export function AllRecurringManager({
 					);
 				})
 			)}
-			{!readOnly && (
+			{!readOnly && accounts && (
 				<ScheduledFormDialog
 					budgetId={budgetId}
 					budgetMode={budgetMode}
@@ -177,6 +180,7 @@ function ScheduleRow({
 	currency,
 	schedule,
 	readOnly,
+	canEdit,
 	pending,
 	onEdit,
 	onStatus,
@@ -186,6 +190,7 @@ function ScheduleRow({
 	currency: string;
 	schedule: ScheduledTransactionDto;
 	readOnly: boolean;
+	canEdit: boolean;
 	pending: boolean;
 	onEdit: () => void;
 	onStatus: (status: ScheduleStatus) => void;
@@ -202,9 +207,11 @@ function ScheduleRow({
 					: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]));
 	const details = [schedule.accountName, category].filter(Boolean);
 	const when =
-		schedule.status === "ended"
-			? schedule.endDate && `Ended ${schedule.endDate}`
-			: `Next ${schedule.nextDate}`;
+		schedule.status === "active"
+			? `Next ${schedule.nextDate}`
+			: schedule.status === "ended" && schedule.endDate
+				? `Ended ${schedule.endDate}`
+				: null;
 	const historyId = `schedule-history-${schedule.id}`;
 	return (
 		<li
@@ -257,6 +264,7 @@ function ScheduleRow({
 								variant="ghost"
 								size="sm"
 								aria-label={`Edit ${name}`}
+								disabled={!canEdit}
 								onClick={onEdit}
 							>
 								<Pencil aria-hidden="true" />
@@ -322,6 +330,7 @@ function ScheduleHistory({
 							occurrence={occurrence}
 							currency={currency}
 							actions={null}
+							includeYear
 						/>
 					))}
 				</ol>

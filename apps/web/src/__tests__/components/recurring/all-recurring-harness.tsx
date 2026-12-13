@@ -17,6 +17,23 @@ import type {
 /** Today in the harness budget (UTC): the month the List opens on. */
 export const TODAY_MONTH = new Date().toISOString().slice(0, 7);
 
+export const DEFAULT_ACCOUNTS = [
+	{
+		id: "checking",
+		budgetId: "budget",
+		name: "Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		notes: null,
+		sortOrder: 0,
+		workingBalance: 0,
+		clearedBalance: 0,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+];
+
 export function schedule(
 	overrides: Partial<ScheduledTransactionDto> & { id: string },
 ): ScheduledTransactionDto {
@@ -90,6 +107,7 @@ export async function renderRecurring({
 	readOnly = false,
 	month,
 	fetchMonth,
+	fetchAccounts,
 	write,
 	timezone = "UTC",
 }: {
@@ -100,6 +118,8 @@ export async function renderRecurring({
 	month?: (api: AllRecurringApi) => RecurringMonthDto;
 	/** Answers each month request by its `month` query; wins over `month`. */
 	fetchMonth?: (month: Month) => Promise<Response>;
+	/** Answers `/accounts` requests (for example, to hold accounts pending). */
+	fetchAccounts?: () => Promise<Response>;
 	/**
 	 * Answers every write, and every read under a schedule other than its
 	 * history (such as link candidates), instead of the schedule store.
@@ -162,22 +182,8 @@ export async function renderRecurring({
 			return Response.json(monthOf());
 		}
 		if (path === "/api/budgets/budget/accounts") {
-			return Response.json([
-				{
-					id: "checking",
-					budgetId: "budget",
-					name: "Checking",
-					type: "checking",
-					onBudget: true,
-					closed: false,
-					notes: null,
-					sortOrder: 0,
-					workingBalance: 0,
-					clearedBalance: 0,
-					unclearedBalance: 0,
-					linkedCategoryId: null,
-				},
-			]);
+			if (fetchAccounts) return fetchAccounts();
+			return Response.json(DEFAULT_ACCOUNTS);
 		}
 		if (path === "/api/budgets/budget/payees") {
 			return Response.json([
