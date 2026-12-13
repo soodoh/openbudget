@@ -340,7 +340,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		});
 
 		expect(preview.canCommit).toBe(true);
-		expect(preview.ownerAttribution).toEqual([
+		expect(preview.memberAttribution).toEqual([
 			{
 				sourceOwner: "Alex",
 				label: "Alex",
@@ -499,7 +499,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			transactions: 6,
 			transfers: 1,
 		});
-		expect(preview.ownerAttribution).toContainEqual({
+		expect(preview.memberAttribution).toContainEqual({
 			sourceOwner: "Alex",
 			label: "Alex",
 			rowCount: 1,
@@ -522,7 +522,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 					account: "Checking",
 					date: "2026-03-05",
 					amount: -10_000,
-					merchant: null,
+					payee: null,
 					categoryLabel: "Transfer",
 				},
 			],

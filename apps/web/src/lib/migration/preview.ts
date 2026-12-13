@@ -5,7 +5,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	MigrationPreview,
-	MigrationPreviewOwnerAttribution,
+	MigrationPreviewMemberAttribution,
 	MigrationPreviewTransferPairing,
 	MigrationSourceId,
 	MigrationWarning,
@@ -20,7 +20,7 @@ export interface StagedMigrationImport {
 	warnings: MigrationWarning[];
 	/** How the adapter read the file when it isn't the current format. */
 	sourceFormat: string | null;
-	ownerAttribution: MigrationPreviewOwnerAttribution[];
+	memberAttribution: MigrationPreviewMemberAttribution[];
 	transferPairing: MigrationPreviewTransferPairing | null;
 	/** Blocking: when not empty the commit refuses the import. */
 	errors: string[];
@@ -47,7 +47,7 @@ export function buildMigrationPreview({
 	data,
 	warnings,
 	sourceFormat,
-	ownerAttribution,
+	memberAttribution,
 	transferPairing,
 	errors,
 }: StagedMigrationImport): MigrationPreview {
@@ -64,7 +64,7 @@ export function buildMigrationPreview({
 			accounts: [],
 			categoryGroups: [],
 			tags: [],
-			ownerAttribution: [],
+			memberAttribution: [],
 			transferPairing: null,
 		};
 
@@ -169,7 +169,7 @@ export function buildMigrationPreview({
 		accounts,
 		categoryGroups,
 		tags,
-		ownerAttribution,
+		memberAttribution,
 		transferPairing,
 	};
 }

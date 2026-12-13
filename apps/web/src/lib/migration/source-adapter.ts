@@ -1,6 +1,6 @@
 import type {
 	MigrationPreviewInput,
-	MigrationPreviewOwnerAttribution,
+	MigrationPreviewMemberAttribution,
 	MigrationPreviewTransferPairing,
 	MigrationSourceId,
 	MigrationWarning,
@@ -19,7 +19,7 @@ export type MigrationParseResult =
 			warnings: MigrationWarning[];
 			/** How the file was read when it isn't in the source's current format, else null. */
 			sourceFormat: string | null;
-			ownerAttribution?: MigrationPreviewOwnerAttribution[];
+			memberAttribution?: MigrationPreviewMemberAttribution[];
 			transferPairing?: MigrationPreviewTransferPairing | null;
 	  }
 	| { ok: false; errors: string[] };

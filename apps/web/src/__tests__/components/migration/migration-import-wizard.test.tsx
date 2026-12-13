@@ -76,7 +76,7 @@ const preview: MigrationPreview = {
 	],
 	categoryGroups: [],
 	tags: [],
-	ownerAttribution: [],
+	memberAttribution: [],
 	transferPairing: null,
 };
 
@@ -167,7 +167,7 @@ const monarchPreview: MigrationPreview = {
 		{ name: "Work", color: "red" },
 		{ name: "Reimbursable", color: "orange" },
 	],
-	ownerAttribution: [
+	memberAttribution: [
 		{
 			sourceOwner: "Alex",
 			label: "Alex",
@@ -198,7 +198,7 @@ const monarchPreview: MigrationPreview = {
 				account: "Checking",
 				date: "2026-03-05",
 				amount: -10_000,
-				merchant: null,
+				payee: null,
 				categoryLabel: "Transfer",
 			},
 		],
@@ -473,7 +473,7 @@ it("blocks Monarch commit when preview reports malformed CSV errors", async () =
 		accounts: [],
 		categoryGroups: [],
 		tags: [],
-		ownerAttribution: [],
+		memberAttribution: [],
 		transferPairing: null,
 	});
 	const onCommitted = await renderWizard();
@@ -491,4 +491,76 @@ it("blocks Monarch commit when preview reports malformed CSV errors", async () =
 		.element(page.getByRole("button", { name: "Import Budget" }))
 		.toBeDisabled();
 	expect(onCommitted).not.toHaveBeenCalled();
+});
+
+it("preserves and individually removes multiple Monarch CSV files sharing the same fileName", async () => {
+	const fetchMock = stubApi(monarchPreview);
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	const csvInput = page.getByLabelText("Choose Monarch Transactions CSV files");
+	const csvJan = "Date,Account,Amount\n2026-01-15,Checking,-10.00";
+	const csvFeb = "Date,Account,Amount\n2026-02-15,Checking,-20.00";
+	const csvMar = "Date,Account,Amount\n2026-03-15,Checking,-30.00";
+
+	await csvInput.upload(
+		new File([csvJan], "transactions.csv", { type: "text/csv" }),
+	);
+	await csvInput.upload(
+		new File([csvFeb], "transactions.csv", { type: "text/csv" }),
+	);
+	await csvInput.upload(
+		new File([csvMar], "transactions.csv", { type: "text/csv" }),
+	);
+
+	await expect.element(page.getByText("Transactions CSVs (3)")).toBeVisible();
+	await page
+		.getByRole("button", { name: "Remove transactions.csv (2)" })
+		.click();
+	await expect.element(page.getByText("Transactions CSVs (2)")).toBeVisible();
+
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		1,
+		"/api/budgets/import/preview",
+		expect.objectContaining({
+			body: JSON.stringify({
+				source: "monarch",
+				bundle: {
+					transactionsFiles: [
+						{ fileName: "transactions.csv", contents: csvJan },
+						{ fileName: "transactions.csv", contents: csvMar },
+					],
+				},
+			}),
+		}),
+	);
+});
+
+it("renders OpenBudget backup previews with duplicate Category Group and Category names without key collisions", async () => {
+	stubApi({
+		...preview,
+		categoryGroups: [
+			{
+				name: "Bills",
+				kind: "expense",
+				categories: [
+					{ name: "Utilities", flexBucket: "flex" },
+					{ name: "Utilities", flexBucket: "flex" },
+				],
+			},
+			{
+				name: "Bills",
+				kind: "expense",
+				categories: [{ name: "Rent", flexBucket: "flex" }],
+			},
+		],
+	});
+	await renderWizard();
+
+	await uploadBackup();
+
+	await expect.element(page.getByText("Rent")).toBeVisible();
+	await expect.element(page.getByText("Utilities").first()).toBeVisible();
 });

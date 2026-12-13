@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
 	ACCOUNT_TYPE_LABELS,
-	type CategoryGroupKind,
+	CATEGORY_GROUP_KIND_LABELS,
 } from "@/lib/contracts/common";
 import {
 	MIGRATION_SOURCES,
@@ -49,11 +49,9 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["balanceSnapshots", "Account Balance Snapshots"],
 ];
 
-const GROUP_KIND_LABELS: Record<CategoryGroupKind, string> = {
-	income: "Income",
-	expense: "Expense",
-	cc_payment: "Credit Card Payments",
-};
+interface LoadedMonarchFile extends MigrationNamedFile {
+	id: string;
+}
 
 function formatDayDistance(days: number): string {
 	if (days === 0) return "Same day";
@@ -75,12 +73,13 @@ export function MigrationImportWizard({
 		fileName: string;
 		contents: string;
 	} | null>(null);
-	const [monarchFiles, setMonarchFiles] = useState<MigrationNamedFile[]>([]);
+	const [monarchFiles, setMonarchFiles] = useState<LoadedMonarchFile[]>([]);
 	const [name, setName] = useState("");
 	const preview = useMigrationPreview();
 	const commit = useCommitMigrationImport();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const monarchFileInputRef = useRef<HTMLInputElement>(null);
+	const nextFileIdRef = useRef(1);
 
 	function selectSource(nextSource: MigrationSourceId) {
 		setSource(nextSource);
@@ -106,44 +105,40 @@ export function MigrationImportWizard({
 
 	async function addMonarchFiles(fileList: FileList | null) {
 		if (!fileList || fileList.length === 0) return;
-		const loaded = await Promise.all(
+		const loaded: LoadedMonarchFile[] = await Promise.all(
 			Array.from(fileList).map(async (file) => ({
+				id: `monarch-file-${nextFileIdRef.current++}`,
 				fileName: file.name,
 				contents: await file.text(),
 			})),
 		);
-		setMonarchFiles((prev) => {
-			const next = [...prev];
-			for (const entry of loaded) {
-				const existingIndex = next.findIndex(
-					(item) => item.fileName === entry.fileName,
-				);
-				if (existingIndex >= 0) {
-					next[existingIndex] = entry;
-				} else {
-					next.push(entry);
-				}
-			}
-			return next;
-		});
+		setMonarchFiles((prev) => [...prev, ...loaded]);
 		preview.reset();
 		commit.reset();
 		if (monarchFileInputRef.current) monarchFileInputRef.current.value = "";
 	}
 
-	function removeMonarchFile(fileName: string) {
-		setMonarchFiles((prev) =>
-			prev.filter((file) => file.fileName !== fileName),
-		);
+	function removeMonarchFile(id: string) {
+		setMonarchFiles((prev) => prev.filter((file) => file.id !== id));
 		preview.reset();
 		commit.reset();
+	}
+
+	function monarchTransactionsPayload(): MigrationNamedFile[] {
+		return monarchFiles.map(({ fileName, contents }) => ({
+			fileName,
+			contents,
+		}));
 	}
 
 	function previewMonarch() {
 		if (monarchFiles.length === 0) return;
 		commit.reset();
 		preview.mutate(
-			{ source: "monarch", bundle: { transactionsFiles: monarchFiles } },
+			{
+				source: "monarch",
+				bundle: { transactionsFiles: monarchTransactionsPayload() },
+			},
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
 		);
 	}
@@ -178,7 +173,7 @@ export function MigrationImportWizard({
 			commit.mutate(
 				{
 					source: "monarch",
-					bundle: { transactionsFiles: monarchFiles },
+					bundle: { transactionsFiles: monarchTransactionsPayload() },
 					name: name.trim(),
 				},
 				{ onSuccess: (created) => onCommitted(created.id) },
@@ -297,28 +292,53 @@ export function MigrationImportWizard({
 									className="divide-y text-sm"
 									aria-label="Loaded Transactions CSV files"
 								>
-									{monarchFiles.map((file) => (
-										<li
-											key={file.fileName}
-											className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
-										>
-											<span className="flex items-center gap-2">
-												<FileText className="size-4 text-muted-foreground" />
-												{file.fileName}
-											</span>
-											<Button
-												type="button"
-												variant="ghost"
-												size="sm"
-												aria-label={`Remove ${file.fileName}`}
-												disabled={preview.isPending}
-												onClick={() => removeMonarchFile(file.fileName)}
-											>
-												<X className="size-4" />
-												<span className="sr-only">Remove</span>
-											</Button>
-										</li>
-									))}
+									{(() => {
+										const totalsByName = new Map<string, number>();
+										for (const file of monarchFiles) {
+											totalsByName.set(
+												file.fileName,
+												(totalsByName.get(file.fileName) ?? 0) + 1,
+											);
+										}
+										const seenByName = new Map<string, number>();
+										return monarchFiles.map((file) => {
+											const occurrence =
+												(seenByName.get(file.fileName) ?? 0) + 1;
+											seenByName.set(file.fileName, occurrence);
+											const hasDuplicateName =
+												(totalsByName.get(file.fileName) ?? 0) > 1;
+											const removeLabel = hasDuplicateName
+												? `Remove ${file.fileName} (${occurrence})`
+												: `Remove ${file.fileName}`;
+											return (
+												<li
+													key={file.id}
+													className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+												>
+													<span className="flex items-center gap-2">
+														<FileText className="size-4 text-muted-foreground" />
+														{file.fileName}
+														{hasDuplicateName && (
+															<span className="text-muted-foreground text-xs">
+																({occurrence})
+															</span>
+														)}
+													</span>
+													<Button
+														type="button"
+														variant="ghost"
+														size="sm"
+														aria-label={removeLabel}
+														disabled={preview.isPending}
+														onClick={() => removeMonarchFile(file.id)}
+													>
+														<X className="size-4" />
+														<span className="sr-only">Remove</span>
+													</Button>
+												</li>
+											);
+										});
+									})()}
 								</ul>
 								<div className="flex justify-end">
 									<Button
@@ -541,17 +561,19 @@ function MigrationPreviewStep({
 						<CardTitle>Category Groups &amp; Categories</CardTitle>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						{preview.categoryGroups.map((group) => (
-							<div key={`${group.kind}-${group.name}`} className="space-y-2">
+						{preview.categoryGroups.map((group, groupIndex) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+							<div key={groupIndex} className="space-y-2">
 								<div className="flex items-center gap-2 text-sm font-medium">
 									<span>{group.name}</span>
 									<Badge variant="secondary">
-										{GROUP_KIND_LABELS[group.kind]}
+										{CATEGORY_GROUP_KIND_LABELS[group.kind]}
 									</Badge>
 								</div>
 								<div className="flex flex-wrap gap-1.5">
-									{group.categories.map((cat) => (
-										<Badge key={cat.name} variant="outline">
+									{group.categories.map((cat, categoryIndex) => (
+										// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+										<Badge key={categoryIndex} variant="outline">
 											{cat.name}
 										</Badge>
 									))}
@@ -575,7 +597,7 @@ function MigrationPreviewStep({
 					</CardContent>
 				</Card>
 			)}
-			{preview.ownerAttribution.length > 0 && (
+			{preview.memberAttribution.length > 0 && (
 				<Card>
 					<CardHeader>
 						<CardTitle>Member Attribution</CardTitle>
@@ -593,7 +615,7 @@ function MigrationPreviewStep({
 								</tr>
 							</thead>
 							<tbody>
-								{preview.ownerAttribution.map((entry) => (
+								{preview.memberAttribution.map((entry) => (
 									<tr
 										key={entry.sourceOwner ?? "__unassigned"}
 										className="border-b last:border-0"
@@ -672,7 +694,7 @@ function MigrationPreviewStep({
 											<th className="py-1 font-normal">Account</th>
 											<th className="py-1 font-normal">Date</th>
 											<th className="py-1 font-normal">Category</th>
-											<th className="py-1 font-normal">Merchant</th>
+											<th className="py-1 font-normal">Payee</th>
 											<th className="py-1 text-right font-normal">Amount</th>
 										</tr>
 									</thead>
@@ -683,7 +705,7 @@ function MigrationPreviewStep({
 												<td className="py-1">{row.account}</td>
 												<td className="py-1 tabular-nums">{row.date}</td>
 												<td className="py-1">{row.categoryLabel}</td>
-												<td className="py-1">{row.merchant ?? "—"}</td>
+												<td className="py-1">{row.payee ?? "—"}</td>
 												<td className="py-1 text-right tabular-nums">
 													{formatCurrency(row.amount, currency)}
 												</td>

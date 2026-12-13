@@ -138,7 +138,7 @@ export interface MigrationPreviewTag {
 	color: TagColor;
 }
 
-export interface MigrationPreviewOwnerAttribution {
+export interface MigrationPreviewMemberAttribution {
 	/** Source Owner label, or null for blank/unassigned rows. */
 	sourceOwner: string | null;
 	/** Display label shown in Preview (e.g. "Alex" or "Unassigned"). */
@@ -163,7 +163,7 @@ export interface MigrationPreviewUnpairedTransfer {
 	account: string;
 	date: Day;
 	amount: Minor;
-	merchant: string | null;
+	payee: string | null;
 	categoryLabel: string;
 }
 
@@ -219,7 +219,7 @@ export interface MigrationPreview {
 	accounts: MigrationPreviewAccount[];
 	categoryGroups: MigrationPreviewCategoryGroup[];
 	tags: MigrationPreviewTag[];
-	ownerAttribution: MigrationPreviewOwnerAttribution[];
+	memberAttribution: MigrationPreviewMemberAttribution[];
 	transferPairing: MigrationPreviewTransferPairing | null;
 }
 

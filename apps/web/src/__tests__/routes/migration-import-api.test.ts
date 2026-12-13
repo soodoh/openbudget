@@ -214,7 +214,7 @@ describe("/api/budgets/import routes", () => {
 			canCommit: true,
 			budget: { mode: "forecast" },
 			counts: { accounts: 2, tags: 2, transactions: 3, transfers: 1 },
-			ownerAttribution: [
+			memberAttribution: [
 				expect.objectContaining({ sourceOwner: "Alex", rowCount: 1 }),
 				expect.objectContaining({ sourceOwner: null, rowCount: 2 }),
 			],

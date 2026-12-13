@@ -62,7 +62,7 @@ export function stageMigrationImport(
 			data: null,
 			warnings: [],
 			sourceFormat: null,
-			ownerAttribution: [],
+			memberAttribution: [],
 			transferPairing: null,
 			errors: [`${label} imports are coming soon.`],
 		};
@@ -73,7 +73,7 @@ export function stageMigrationImport(
 			data: null,
 			warnings: [],
 			sourceFormat: null,
-			ownerAttribution: [],
+			memberAttribution: [],
 			transferPairing: null,
 			errors: parsed.errors,
 		};
@@ -82,7 +82,7 @@ export function stageMigrationImport(
 		data: parsed.data,
 		warnings: parsed.warnings,
 		sourceFormat: parsed.sourceFormat,
-		ownerAttribution: parsed.ownerAttribution ?? [],
+		memberAttribution: parsed.memberAttribution ?? [],
 		transferPairing: parsed.transferPairing ?? null,
 		errors: validateNormalizedImport(parsed.data),
 	};

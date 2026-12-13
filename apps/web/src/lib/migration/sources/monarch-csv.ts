@@ -3,6 +3,7 @@ import {
 	type Day,
 	dayDistance,
 	foldPayeeName,
+	isCrossBoundaryTransfer,
 	type Minor,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
@@ -12,7 +13,7 @@ import {
 	ROLLOVER_NOT_CONFIGURED,
 } from "@/lib/contracts/forecast";
 import type {
-	MigrationPreviewOwnerAttribution,
+	MigrationPreviewMemberAttribution,
 	MigrationPreviewPairedTransfer,
 	MigrationPreviewTransferPairing,
 	MigrationPreviewUnpairedTransfer,
@@ -193,38 +194,20 @@ function resolveColumns(
 }
 
 function computeContentHashImportId(
-	fields: {
-		accountName: string;
-		date: Day;
-		amount: Minor;
-		merchant: string | null;
-		originalStatement: string | null;
-		notes: string | null;
-		rawCategory: string | null;
-	},
+	baseKey: string,
 	occurrenceIndex: number,
 ): string {
-	const payload = [
-		normalizeKeyPart(fields.accountName),
-		fields.date,
-		String(fields.amount),
-		normalizeKeyPart(fields.merchant),
-		normalizeKeyPart(fields.originalStatement),
-		normalizeKeyPart(fields.notes),
-		normalizeKeyPart(fields.rawCategory),
-		String(occurrenceIndex),
-	].join("\u0000");
 	const digest = createHash("sha256")
-		.update(payload)
+		.update(`${baseKey}\u0000${occurrenceIndex}`)
 		.digest("hex")
 		.slice(0, 24);
 	return `monarch:hash:${digest}`;
 }
 
-function buildOwnerAttribution(
+function buildMemberAttribution(
 	rows: readonly ParsedMonarchRow[],
 	warnings: MigrationWarning[],
-): MigrationPreviewOwnerAttribution[] {
+): MigrationPreviewMemberAttribution[] {
 	const countsByKey = new Map<string, { label: string; rowCount: number }>();
 	let unassignedCount = 0;
 
@@ -253,7 +236,7 @@ function buildOwnerAttribution(
 			mappedTo: OWNER_MAPPED_TO_LABEL,
 		}));
 
-	const result: MigrationPreviewOwnerAttribution[] = [...named];
+	const result: MigrationPreviewMemberAttribution[] = [...named];
 	if (unassignedCount > 0) {
 		result.push({
 			sourceOwner: null,
@@ -374,7 +357,11 @@ function pairMonarchTransfers(
 
 		const outAccount = accountsByRef.get(outTx.accountRef);
 		const inAccount = accountsByRef.get(inTx.accountRef);
-		if (outAccount && inAccount && outAccount.onBudget === inAccount.onBudget) {
+		if (
+			outAccount &&
+			inAccount &&
+			!isCrossBoundaryTransfer(outAccount, inAccount)
+		) {
 			outTx.categoryRef = null;
 			inTx.categoryRef = null;
 		}
@@ -409,7 +396,7 @@ function pairMonarchTransfers(
 			account: accountsByRef.get(tx.accountRef)?.name ?? row.accountName,
 			date: row.date,
 			amount: row.amount,
-			merchant: row.merchant,
+			payee: row.merchant,
 			categoryLabel: row.rawCategory ?? "Transfer",
 		});
 	}
@@ -517,18 +504,7 @@ function parseMonarchBundle(
 				].join("\u0000");
 				const occurrenceIndex = perFileOccurrences.get(baseKey) ?? 0;
 				perFileOccurrences.set(baseKey, occurrenceIndex + 1);
-				importId = computeContentHashImportId(
-					{
-						accountName,
-						date,
-						amount,
-						merchant,
-						originalStatement,
-						notes,
-						rawCategory,
-					},
-					occurrenceIndex,
-				);
+				importId = computeContentHashImportId(baseKey, occurrenceIndex);
 			}
 
 			if (seenImportIds.has(importId)) continue;
@@ -725,7 +701,7 @@ function parseMonarchBundle(
 		accountsByRef,
 		warnings,
 	);
-	const ownerAttribution = buildOwnerAttribution(dedupedRows, warnings);
+	const memberAttribution = buildMemberAttribution(dedupedRows, warnings);
 
 	const data: NormalizedBudgetImport = {
 		budget: {
@@ -760,7 +736,7 @@ function parseMonarchBundle(
 		data,
 		warnings,
 		sourceFormat: null,
-		ownerAttribution,
+		memberAttribution,
 		transferPairing,
 	};
 }
