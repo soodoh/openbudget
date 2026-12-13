@@ -1695,6 +1695,56 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
+	describe("blocks a Reference Monthly Income that isn't null or a nonnegative Minor amount", () => {
+		const MESSAGE =
+			"The Budget: Reference Monthly Income must be a nonnegative integer amount";
+
+		function withIncome(value: number | null) {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			backup.budget.referenceMonthlyIncome = value;
+			return JSON.stringify(backup);
+		}
+
+		it("a negative amount", () => {
+			expectRestoreRefused(withIncome(-5000), [MESSAGE]);
+		});
+
+		it.each([null, 0, 500_000])("restores %s", (value) => {
+			const contents = withIncome(value);
+			expect(service.preview({ source: SOURCE, contents })).toMatchObject({
+				canCommit: true,
+				errors: [],
+			});
+			const { id } = service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "New",
+			});
+			expect(
+				db
+					.select({ income: schema.budget.referenceMonthlyIncome })
+					.from(schema.budget)
+					.where(eq(schema.budget.id, id))
+					.get()?.income,
+			).toBe(value);
+		});
+
+		it("is reported apart from the Budget Mode gate", () => {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			backup.budget.mode = "forecast";
+			backup.monthlyBudgets = [];
+			for (const group of backup.groups) group.kind = "expense";
+			for (const cat of backup.categories) cat.linkedAccountId = null;
+			backup.budget.referenceMonthlyIncome = -5000;
+			expectRestoreRefused(JSON.stringify(backup), [
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+				MESSAGE,
+			]);
+		});
+	});
+
 	describe("blocks mode-specific metadata the backup's Budget Mode refuses", () => {
 		type Row = Record<string, unknown>;
 		type Backup = {

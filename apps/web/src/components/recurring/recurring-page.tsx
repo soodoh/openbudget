@@ -4,6 +4,7 @@ import {
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
 import { AllRecurringManager } from "@/components/recurring/all-recurring-manager";
+import { DetectedRecurringList } from "@/components/recurring/detected-recurring-list";
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
 	formatDueDate,
@@ -70,13 +71,14 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 	{ id: "list", label: "List" },
 ];
 
-type RecurringTab = "schedule" | "all";
+type RecurringTab = "schedule" | "all" | "detected";
 
 /**
  * The top-level Recurring page: the viewed month's Scheduled Transaction
- * occurrences (Calendar or List), and the All Recurring manager that groups
- * every schedule as Active, Paused or Ended. Owners and Editors can Skip or
- * Link an occurrence and undo either, Pause, Resume or End its schedule, and
+ * occurrences (Calendar or List), the All Recurring manager that groups every
+ * schedule as Active, Paused or Ended, and the Detected Recurring candidates
+ * that local cadence detection finds in the ledger. Owners and Editors can Skip
+ * or Link an occurrence and undo either, Pause, Resume or End its schedule, and
  * create or edit schedules; Viewers only read.
  */
 export function RecurringPage({
@@ -111,6 +113,7 @@ export function RecurringPage({
 				<TabsList aria-label="Recurring">
 					<TabsTrigger value="schedule">Schedule</TabsTrigger>
 					<TabsTrigger value="all">All Recurring</TabsTrigger>
+					<TabsTrigger value="detected">Detected Recurring</TabsTrigger>
 				</TabsList>
 				<TabsContent value="schedule" className="space-y-5">
 					<RecurringSchedule
@@ -130,6 +133,9 @@ export function RecurringPage({
 						readOnly={readOnly}
 					/>
 				</TabsContent>
+				<TabsContent value="detected">
+					<DetectedRecurringList budgetId={budgetId} currency={currency} />
+				</TabsContent>
 			</Tabs>
 		</div>
 	);
@@ -145,7 +151,7 @@ function RecurringSchedule({
 	budgetId: string;
 	currency: string;
 	timezone: string;
-	/** Viewer: hides every write action. */
+	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
 	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>

@@ -107,6 +107,7 @@ export async function renderRecurring({
 	readOnly = false,
 	month,
 	fetchMonth,
+	fetchDetected,
 	fetchAccounts,
 	write,
 	timezone = "UTC",
@@ -118,6 +119,8 @@ export async function renderRecurring({
 	month?: (api: AllRecurringApi) => RecurringMonthDto;
 	/** Answers each month request by its `month` query; wins over `month`. */
 	fetchMonth?: (month: Month) => Promise<Response>;
+	/** Answers `/recurring/detected` requests; defaults to an empty list. */
+	fetchDetected?: () => Promise<Response>;
 	/** Answers `/accounts` requests (for example, to hold accounts pending). */
 	fetchAccounts?: () => Promise<Response>;
 	/**
@@ -174,6 +177,9 @@ export async function renderRecurring({
 		);
 		if (historyMatch) {
 			return Response.json(api.history[historyMatch[1]] ?? []);
+		}
+		if (path === "/api/budgets/budget/recurring/detected") {
+			return fetchDetected ? fetchDetected() : Response.json([]);
 		}
 		if (path === "/api/budgets/budget/recurring") {
 			if (fetchMonth) {

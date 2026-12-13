@@ -4,6 +4,7 @@ import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
+import { RecurringDetectionService } from "./recurring-detection-service";
 import { RecurringService } from "./recurring-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
@@ -56,6 +57,12 @@ export class BudgetLoadService {
 			budgetId,
 			scheduleId,
 		);
+	}
+
+	loadDetectedRecurring(budgetId: string) {
+		// The catch-up first, so newly auto-posted rows count as scheduled.
+		this.schedules.catchUp(budgetId);
+		return new RecurringDetectionService(this.db).detect(budgetId);
 	}
 
 	loadAccounts(budgetId: string) {

@@ -39,10 +39,7 @@ export interface Vault {
 }
 
 export type VaultErrorCode =
-	| "disabled"
-	| "malformed_envelope"
-	| "unknown_key"
-	| "decrypt_failed";
+	"disabled" | "malformed_envelope" | "unknown_key" | "decrypt_failed";
 
 const ERROR_MESSAGES: Record<VaultErrorCode, string> = {
 	disabled: `Bank Sync is disabled because ${ENCRYPTION_KEY_FILE_ENV} is not configured`,

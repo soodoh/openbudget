@@ -10,6 +10,7 @@ import {
 	makeNormalizedImport,
 	makePayee,
 	makePlannedEntry,
+	makeRollover,
 	makeRolloverMove,
 	makeRolloverReset,
 	makeScheduledSplit,
@@ -28,13 +29,13 @@ import {
  * here cover settings, refs, Category Group kind, transfers, splits, unique
  * indexes, dates, tombstones, Scheduled Transactions, Account Balance
  * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets and Target
- * Snoozes, with the Budget Mode gates; a new rule adds rows in the same style.
+ * Snoozes, with the Budget Mode gates, the Budget Mode metadata refusals
+ * (scope, Flex Bucket, Rollover and linked Account modes) and the Category-kind
+ * rules for Planned (Credit Card Payment Category) and Move/Reset Rollovers
+ * (expense Category). A new rule adds rows in the same style.
  *
- * Not covered here, only end to end in `migration-import*.test.ts`: the Budget
- * Mode metadata refusals (scope, Flex Bucket, Rollover and linked Account
- * modes) and the Planned (Credit Card Payment Category) and Move/Reset
- * Rollover (expense Category) Category-kind rules. Adapter mapping and the
- * commit are also covered there.
+ * Adapter mapping and the commit are covered end to end in
+ * `migration-import*.test.ts`.
  */
 
 const MODES: BudgetMode[] = ["zero_based", "forecast"];
@@ -79,6 +80,40 @@ describe("validateNormalizedImport", () => {
 			});
 			expect(validateNormalizedImport(data)).toEqual([
 				"The timezone Mars/Olympus_Mons isn't valid.",
+			]);
+		});
+	});
+
+	describe("Reference Monthly Income value", () => {
+		// The OpenBudget JSON adapter already rejects non-integers at parse time;
+		// validation is source-independent, so it checks the value itself.
+		it.each([-5000, -1, 2 ** 53, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+			"rejects %s",
+			(referenceMonthlyIncome) => {
+				const data = makeNormalizedImport({
+					budget: { referenceMonthlyIncome },
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					"The Budget: Reference Monthly Income must be a nonnegative integer amount",
+				]);
+			},
+		);
+
+		it.each([null, 0, 500_000, Number.MAX_SAFE_INTEGER])("accepts %s", (v) => {
+			const data = makeNormalizedImport({
+				budget: { referenceMonthlyIncome: v },
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("reports it apart from the Budget Mode gate", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: -5000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+				"The Budget: Reference Monthly Income must be a nonnegative integer amount",
 			]);
 		});
 	});
@@ -189,6 +224,125 @@ describe("validateNormalizedImport", () => {
 			const data = makeNormalizedImport({
 				mode,
 				categoryGroups: [makeCategoryGroup({ kind })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+	});
+
+	describe("Budget Mode metadata", () => {
+		const SCOPE =
+			"Group-Level Budgeting (By Group) is only allowed in Forecast Mode";
+		const BUCKET = "Flex Buckets are only allowed in Forecast Mode";
+		const ROLLOVER = "Opt-in Rollover is only allowed in Forecast Mode";
+		const LINKED =
+			"Linked Credit Card Payment categories are not allowed in Forecast Mode";
+		const optedIn = makeRollover({
+			rolloverEnabled: true,
+			rolloverConfigured: true,
+			rolloverStartMonth: "2025-01",
+		});
+
+		it.each([
+			["By Group scope", { budgetingScope: "by_group" }, SCOPE],
+			["a non-default Flex Bucket", { flexBucket: "fixed" }, BUCKET],
+			["an opt-in Rollover", { rollover: optedIn }, ROLLOVER],
+		] as const)(
+			"refuses %s on a Category Group in Zero-Based Mode",
+			(_label, group, refusal) => {
+				const data = makeNormalizedImport({
+					mode: "zero_based",
+					categoryGroups: [makeCategoryGroup(group)],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`Category Group "Bills": ${refusal}`,
+				]);
+			},
+		);
+
+		it("reports every refusal one Category Group carries, in order", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				categoryGroups: [
+					makeCategoryGroup({
+						budgetingScope: "by_group",
+						flexBucket: "non_monthly",
+						rollover: optedIn,
+					}),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				`Category Group "Bills": ${SCOPE}`,
+				`Category Group "Bills": ${BUCKET}`,
+				`Category Group "Bills": ${ROLLOVER}`,
+			]);
+		});
+
+		it.each([
+			["a non-default Flex Bucket", { flexBucket: "non_monthly" }, BUCKET],
+			["an opt-in Rollover", { rollover: optedIn }, ROLLOVER],
+		] as const)(
+			"refuses %s on a Category in Zero-Based Mode",
+			(_label, category, refusal) => {
+				const data = makeNormalizedImport({
+					mode: "zero_based",
+					categories: [makeCategory(category)],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`Category "Rent": ${refusal}`,
+				]);
+			},
+		);
+
+		it("refuses an opt-in Rollover on the Flex Budget in Zero-Based Mode", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { flexBudgetRollover: optedIn },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				`The Flex Budget: ${ROLLOVER}`,
+			]);
+		});
+
+		it("refuses a Category linked to an account in Forecast Mode", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				accounts: [
+					makeAccount(),
+					makeAccount({ ref: "card-1", name: "Visa", type: "credit_card" }),
+				],
+				categories: [makeCategory({ linkedAccountRef: "card-1" })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				`Category "Rent": ${LINKED}`,
+			]);
+		});
+
+		it("accepts the metadata in Forecast Mode that Zero-Based Mode refuses", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { flexBudgetRollover: optedIn },
+				categoryGroups: [
+					makeCategoryGroup({
+						budgetingScope: "by_group",
+						flexBucket: "fixed",
+						rollover: optedIn,
+					}),
+				],
+				categories: [
+					makeCategory({ flexBucket: "non_monthly", rollover: optedIn }),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("accepts a Category linked to an account in Zero-Based Mode", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				accounts: [
+					makeAccount(),
+					makeAccount({ ref: "card-1", name: "Visa", type: "credit_card" }),
+				],
+				categories: [makeCategory({ linkedAccountRef: "card-1" })],
 			});
 			expect(validateNormalizedImport(data)).toEqual([]);
 		});
@@ -892,6 +1046,25 @@ describe("validateNormalizedImport", () => {
 			]);
 		});
 
+		it("rejects Planned on a Category in a Credit Card Payment Category Group", () => {
+			const data = forecast([{}], {
+				categoryGroups: [
+					makeCategoryGroup({ name: "Cards", kind: "cc_payment" }),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				'Category Group "Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
+				'Planned for 2025-01 refers to Category "Rent", which is a Credit Card Payment Category.',
+			]);
+		});
+
+		it("accepts Planned on a Category in an income Category Group", () => {
+			const data = forecast([{}], {
+				categoryGroups: [makeCategoryGroup({ kind: "income" })],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
 		it("rejects an invalid month", () => {
 			expect(
 				validateNormalizedImport(forecast([{ month: "2025-13" }])),
@@ -946,6 +1119,70 @@ describe("validateNormalizedImport", () => {
 			expect(validateNormalizedImport(data)).toEqual([
 				`${MOVE} refers to a missing Category (missing).`,
 			]);
+		});
+
+		describe("Category in a non-expense Category Group", () => {
+			const incomeGroups = {
+				categoryGroups: [makeCategoryGroup({ kind: "income" })],
+			};
+			const move = (overrides: Parameters<typeof makeRolloverMove>[0]) =>
+				makeNormalizedImport({
+					mode: "forecast",
+					...incomeGroups,
+					rolloverMoves: [makeRolloverMove(overrides)],
+				});
+
+			it("rejects a Move from such a Category", () => {
+				expect(validateNormalizedImport(move({}))).toEqual([
+					`${MOVE} refers to Category "Rent", which isn't an expense Category.`,
+				]);
+			});
+
+			it("rejects a Move to such a Category", () => {
+				const data = move({
+					from: { kind: "flex_budget" },
+					to: { kind: "category", categoryRef: "category-1" },
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${MOVE} refers to Category "Rent", which isn't an expense Category.`,
+				]);
+			});
+
+			it("rejects both sides of a Move between such Categories", () => {
+				const data = makeNormalizedImport({
+					mode: "forecast",
+					...incomeGroups,
+					categories: [
+						makeCategory(),
+						makeCategory({ ref: "category-2", name: "Bonus" }),
+					],
+					rolloverMoves: [
+						makeRolloverMove({
+							to: { kind: "category", categoryRef: "category-2" },
+						}),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${MOVE} refers to Category "Rent", which isn't an expense Category.`,
+					`${MOVE} refers to Category "Bonus", which isn't an expense Category.`,
+				]);
+			});
+
+			it("accepts a Move between expense Categories", () => {
+				const data = makeNormalizedImport({
+					mode: "forecast",
+					categories: [
+						makeCategory(),
+						makeCategory({ ref: "category-2", name: "Food" }),
+					],
+					rolloverMoves: [
+						makeRolloverMove({
+							to: { kind: "category", categoryRef: "category-2" },
+						}),
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([]);
+			});
 		});
 
 		it("rejects a Move to a missing target", () => {
@@ -1020,6 +1257,17 @@ describe("validateNormalizedImport", () => {
 			expect(
 				validateNormalizedImport(forecast([{ month: "2025-13" }])),
 			).toEqual(["A Reset Rollover has an invalid month 2025-13."]);
+		});
+
+		it("rejects a Reset on a Category in a non-expense Category Group", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				categoryGroups: [makeCategoryGroup({ kind: "income" })],
+				rolloverResets: [makeRolloverReset()],
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				'A Reset Rollover in 2025-01 refers to Category "Rent", which isn\'t an expense Category.',
+			]);
 		});
 
 		it("rejects two Resets for one target in one month", () => {
@@ -1185,6 +1433,72 @@ describe("validateNormalizedImport", () => {
 			expect(validateNormalizedImport(data)).toEqual([
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
 			]);
+		});
+	});
+
+	describe("Budget settings against the Budget Mode", () => {
+		it("refuses a Reference Monthly Income in a Forecast Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "forecast",
+				budget: { referenceMonthlyIncome: 500_000 },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+			]);
+		});
+
+		it("refuses a Forecast Layout other than Flex in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: false },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: Category Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("refuses an initialized Flex Layout in a Zero-Based Mode Budget", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "flex", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toEqual([
+				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
+			]);
+		});
+
+		it("reports every setting the Budget Mode can't hold", () => {
+			const data = makeNormalizedImport({
+				mode: "zero_based",
+				budget: { forecastLayout: "category", flexLayoutInitialized: true },
+			});
+			expect(validateNormalizedImport(data)).toHaveLength(2);
+		});
+
+		it.each([
+			[
+				"a Reference Monthly Income in Zero-Based Mode",
+				"zero_based",
+				{
+					referenceMonthlyIncome: 500_000,
+					forecastLayout: "flex",
+					flexLayoutInitialized: false,
+				},
+			],
+			[
+				"Category Layout with Flex Layout initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "category", flexLayoutInitialized: true },
+			],
+			[
+				"Flex Layout not yet initialized in Forecast Mode",
+				"forecast",
+				{ forecastLayout: "flex", flexLayoutInitialized: false },
+			],
+		] as const)("accepts %s", (_label, mode, budget) => {
+			expect(
+				validateNormalizedImport(makeNormalizedImport({ mode, budget })),
+			).toEqual([]);
 		});
 	});
 
