@@ -51,6 +51,14 @@ export class BudgetLoadService {
 		return new RecurringService(this.db).getMonth(budgetId, month);
 	}
 
+	loadScheduleHistory(budgetId: string, scheduleId: string) {
+		this.schedules.catchUp(budgetId);
+		return new RecurringService(this.db).getScheduleHistory(
+			budgetId,
+			scheduleId,
+		);
+	}
+
 	loadDetectedRecurring(budgetId: string) {
 		// The catch-up first, so newly auto-posted rows count as scheduled.
 		this.schedules.catchUp(budgetId);

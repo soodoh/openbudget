@@ -20,6 +20,7 @@ import {
 	importMappingProblem,
 	isImportFileType,
 } from "@/lib/contracts/planning";
+import { guessCsvColumnMap } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
@@ -131,14 +132,6 @@ interface ParsedCandidateRow {
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
-}
-
-function normalizeHeader(header: string): string {
-	return header
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
 }
 
 function normalizeTextForHash(value: string | null): string {
@@ -294,108 +287,6 @@ export function parseCsv(
 	}
 
 	return rows;
-}
-
-export function guessCsvColumnMap(columns: string[]): ImportColumnMap {
-	const normalized = columns.map((col) => ({
-		original: col,
-		norm: normalizeHeader(col),
-	}));
-
-	const findExact = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm === candidate);
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const findContains = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm.includes(candidate));
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const date =
-		findExact([
-			"date",
-			"transaction date",
-			"trans date",
-			"posting date",
-			"post date",
-			"posted date",
-			"txn date",
-		]) ??
-		findContains(["date"]) ??
-		"";
-
-	const payee =
-		findExact([
-			"payee",
-			"description",
-			"merchant",
-			"name",
-			"vendor",
-			"payee name",
-			"counterparty",
-		]) ?? findContains(["payee", "description", "merchant"]);
-
-	const memo =
-		findExact(["memo", "note", "notes", "reference", "details", "comment"]) ??
-		findContains(["memo", "note"]);
-
-	const inflow =
-		findExact([
-			"inflow",
-			"credit",
-			"deposit",
-			"deposits",
-			"credit amount",
-			"money in",
-		]) ?? findContains(["inflow", "credit", "deposit"]);
-
-	const outflow =
-		findExact([
-			"outflow",
-			"debit",
-			"withdrawal",
-			"withdrawals",
-			"debit amount",
-			"money out",
-		]) ?? findContains(["outflow", "debit", "withdrawal"]);
-
-	const amount =
-		findExact([
-			"amount",
-			"value",
-			"total",
-			"net amount",
-			"transaction amount",
-		]) ?? (!inflow && !outflow ? findContains(["amount"]) : undefined);
-
-	const importId = findExact([
-		"import id",
-		"importid",
-		"fitid",
-		"transaction id",
-		"txn id",
-		"reference id",
-	]);
-
-	const map: ImportColumnMap = { date };
-	if (amount) {
-		map.amount = amount;
-	} else {
-		if (inflow) map.inflow = inflow;
-		if (outflow) map.outflow = outflow;
-	}
-	if (payee) map.payee = payee;
-	if (memo) map.memo = memo;
-	if (importId) map.importId = importId;
-
-	return map;
 }
 
 export function parseImportDate(raw: string): Day | null {
@@ -770,7 +661,11 @@ export class ImportService {
 			const rawMemo = getCell(row, columnMap.memo);
 			const memo = rawMemo.length > 0 ? rawMemo : null;
 
-			const originalStatement = payeeName ?? memo;
+			const rawOriginalStatement = getCell(row, columnMap.originalStatement);
+			const originalStatement =
+				rawOriginalStatement.length > 0
+					? rawOriginalStatement
+					: (payeeName ?? memo);
 
 			const rawImportId = getCell(row, columnMap.importId);
 			const explicitImportId =

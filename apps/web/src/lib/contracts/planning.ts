@@ -319,6 +319,7 @@ export interface ImportColumnMap {
 	inflow?: string;
 	outflow?: string;
 	payee?: string;
+	originalStatement?: string;
 	memo?: string;
 	importId?: string;
 }
