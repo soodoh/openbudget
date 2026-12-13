@@ -4,7 +4,9 @@ import type * as schema from "@/db/schema";
 import { financialAccount, transaction } from "@/db/schema";
 import {
 	type BudgetMode,
+	exceedsReportRangeCap,
 	lastDayOfMonth,
+	MAX_REPORT_MONTHS,
 	type Month,
 	monthFromDay,
 	monthRange,
@@ -32,6 +34,20 @@ export class ReportServiceError extends ServiceError {
 	constructor(status: ServiceError["status"], message: string) {
 		super(status, message);
 		this.name = "ReportServiceError";
+	}
+}
+
+function validateReportRange(startMonth: Month, endMonth: Month): void {
+	validateMonthRange(
+		startMonth,
+		endMonth,
+		(status, message) => new ReportServiceError(status, message),
+	);
+	if (exceedsReportRangeCap(startMonth, endMonth)) {
+		throw new ReportServiceError(
+			400,
+			`Range must be ${MAX_REPORT_MONTHS} months or fewer`,
+		);
 	}
 }
 
@@ -73,11 +89,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): SpendingBreakdownReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const lines = loadOnBudgetVisibleNormalLineItems(
@@ -134,11 +146,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): IncomeExpenseReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
 		const months = monthRange(startMonth, endMonth);
@@ -193,11 +201,7 @@ export class ReportService {
 		startMonth: Month,
 		endMonth: Month,
 	): NetWorthReport {
-		validateMonthRange(
-			startMonth,
-			endMonth,
-			(status, message) => new ReportServiceError(status, message),
-		);
+		validateReportRange(startMonth, endMonth);
 
 		const months = monthRange(startMonth, endMonth);
 		const endDay = lastDayOfMonth(endMonth);
