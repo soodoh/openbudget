@@ -752,4 +752,43 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 			expect.any(Object),
 		);
 	});
+
+	it("auto-maps YNAB Register CSV columns when switching File Format from OFX to CSV", async () => {
+		const ynabCsv = [
+			"Account,Flag,Date,Payee,Category Group/Category,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			'Checking,,03/15/2026,Grocery Store,Everyday: Groceries,Everyday,Groceries,Weekly shop,"$42.50","$0.00",Cleared',
+		].join("\n");
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await page.getByLabelText("File format").click();
+		await page
+			.getByRole("option", { name: "OFX / QFX (.ofx)", exact: true })
+			.click();
+
+		await page.getByRole("button", { name: "Paste Text" }).click();
+		await page.getByLabelText("Paste CSV or OFX Contents").fill(ynabCsv);
+
+		await page.getByLabelText("File format").click();
+		await page.getByRole("option", { name: "CSV (.csv)", exact: true }).click();
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.toHaveTextContent("Detected preset: YNAB Register CSV");
+		await expect
+			.element(page.getByLabelText("Outflow Column"))
+			.toMatchTextContent("Outflow");
+		await expect
+			.element(page.getByLabelText("Inflow Column"))
+			.toMatchTextContent("Inflow");
+	});
 });

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { detectCsvImportColumns, extractCsvHeaders } from "@/lib/csv-import";
+import {
+	buildEffectiveCsvColumnMap,
+	detectCsvImportColumns,
+	extractCsvHeaders,
+	isCsvColumnMappingCustomized,
+} from "@/lib/csv-import";
 
 describe("detectCsvImportColumns", () => {
 	it("detects the YNAB Register CSV preset and maps Date, Payee, Memo, Outflow, and Inflow in split mode", () => {
@@ -103,5 +108,56 @@ describe("detectCsvImportColumns", () => {
 				inflow: "Inflow",
 			},
 		});
+
+		// Preserves first-column date fallback for bank CSVs without "date" in header
+		expect(detectCsvImportColumns(["Posted", "Description", "Amount"])).toEqual(
+			{
+				detectedPreset: null,
+				amountMode: "single",
+				columnMap: {
+					date: "Posted",
+					payee: "Description",
+					amount: "Amount",
+				},
+			},
+		);
+		expect(
+			detectCsvImportColumns(["Buchungstag", "Name", "Amount"]).columnMap.date,
+		).toBe("Buchungstag");
+	});
+
+	it("tracks whether an effective CSV column mapping customizes a detected preset", () => {
+		const detection = detectCsvImportColumns([
+			"Account",
+			"Flag",
+			"Date",
+			"Payee",
+			"Category Group/Category",
+			"Memo",
+			"Outflow",
+			"Inflow",
+			"Cleared",
+		]);
+
+		expect(
+			isCsvColumnMappingCustomized(
+				detection,
+				detection.columnMap,
+				detection.amountMode,
+			),
+		).toBe(false);
+		expect(
+			isCsvColumnMappingCustomized(
+				detection,
+				{ ...detection.columnMap, memo: "Cleared" },
+				"split",
+			),
+		).toBe(true);
+		expect(
+			buildEffectiveCsvColumnMap(
+				{ date: "Date", amount: "Amount", outflow: "Outflow" },
+				"single",
+			),
+		).toEqual({ date: "Date", amount: "Amount" });
 	});
 });

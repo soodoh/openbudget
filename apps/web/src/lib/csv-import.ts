@@ -12,6 +12,8 @@ export interface CsvColumnDetectionResult {
 /**
  * Extracts the first non-empty RFC 4180 CSV header row (stripping any leading
  * UTF-8 BOM and surrounding quotes) for immediate client-side column mapping.
+ * Unlike server `parseCsv`, this never throws on partial quotes while the user
+ * is actively typing or editing inside the paste textarea.
  */
 export function extractCsvHeaders(contents: string): string[] {
 	const text = contents.startsWith("\uFEFF") ? contents.slice(1) : contents;
@@ -78,6 +80,43 @@ export function getImportAmountMode(
 	return (columnMap.inflow || columnMap.outflow) && !columnMap.amount
 		? "split"
 		: "single";
+}
+
+export function buildEffectiveCsvColumnMap(
+	columnMap: ImportColumnMap,
+	amountMode: ImportAmountMode,
+): ImportColumnMap {
+	const map: ImportColumnMap = { date: columnMap.date };
+	if (amountMode === "single") {
+		if (columnMap.amount) map.amount = columnMap.amount;
+	} else {
+		if (columnMap.inflow) map.inflow = columnMap.inflow;
+		if (columnMap.outflow) map.outflow = columnMap.outflow;
+	}
+	if (columnMap.payee) map.payee = columnMap.payee;
+	if (columnMap.memo) map.memo = columnMap.memo;
+	if (columnMap.importId) map.importId = columnMap.importId;
+	return map;
+}
+
+export function isCsvColumnMappingCustomized(
+	detection: CsvColumnDetectionResult | null,
+	columnMap: ImportColumnMap,
+	amountMode: ImportAmountMode,
+): boolean {
+	if (!detection?.detectedPreset) return false;
+	if (amountMode !== detection.amountMode) return true;
+	const effective = buildEffectiveCsvColumnMap(columnMap, amountMode);
+	const expected = detection.columnMap;
+	return (
+		effective.date !== expected.date ||
+		effective.amount !== expected.amount ||
+		effective.inflow !== expected.inflow ||
+		effective.outflow !== expected.outflow ||
+		effective.payee !== expected.payee ||
+		effective.memo !== expected.memo ||
+		effective.importId !== expected.importId
+	);
 }
 
 export function detectCsvImportColumns(
@@ -152,9 +191,13 @@ export function detectCsvImportColumns(
 			"posting date",
 			"post date",
 			"posted date",
+			"posted",
 			"txn date",
+			"value date",
+			"effective date",
 		]) ??
 		findContains(["date"]) ??
+		columns[0] ??
 		"";
 
 	const inflow =

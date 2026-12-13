@@ -383,6 +383,21 @@ describe("ImportService", () => {
 			expect(parseImportAmount("1,234.56 kr", "SEK")).toBe(123456);
 			expect(parseImportAmount("KD 1.250", "KWD")).toBe(1250);
 			expect(parseImportAmount("R 42.50", "ZAR")).toBe(4250);
+			expect(parseImportAmount("42.50 TL", "TRY")).toBe(4250);
+			expect(parseImportAmount("42,50 грн.", "UAH")).toBe(4250);
+			expect(parseImportAmount("Php 42.50", "PHP")).toBe(4250);
+			expect(parseImportAmount("Rs. 1,23,456.78", "INR")).toBe(12345678);
+			expect(parseImportAmount("RO 1.250", "OMR")).toBe(1250);
+			expect(parseImportAmount("CHF 1'250.50", "CHF")).toBe(125050);
+
+			// Locale-formatted comma-decimal and dot/space-grouped 0-decimal YNAB exports
+			expect(parseImportAmount("42,50 €", "EUR")).toBe(4250);
+			expect(parseImportAmount("0,00 €", "EUR")).toBe(0);
+			expect(parseImportAmount("R$ 1.250,00", "BRL")).toBe(125000);
+			expect(parseImportAmount("1 250,50 kr", "SEK")).toBe(125050);
+			expect(parseImportAmount("$1.250", "CLP")).toBe(1250);
+			expect(parseImportAmount("1.250 kr", "ISK")).toBe(1250);
+			expect(parseImportAmount("25.000 ₫", "VND")).toBe(25000);
 
 			// YNAB Register CSV in CAD with CA$0.00 unused cells + manual columnMap override (Memo -> Category Group/Category)
 			const cadBudgetId = generateId();
@@ -437,6 +452,34 @@ describe("ImportService", () => {
 				amount: -675,
 				status: "ready",
 			});
+
+			const overriddenCommit = service.commit(cadBudgetId, {
+				accountId: cadAccountId,
+				fileType: "csv",
+				contents: cadYnabCsv,
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Category Group/Category",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			});
+			expect(overriddenCommit).toEqual({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+			expect(
+				new TransactionService(db).list(cadBudgetId).transactions,
+			).toMatchObject([
+				{
+					date: "2026-03-15",
+					payeeName: "Tim Hortons",
+					memo: "Everyday: Dining Out",
+					amount: -675,
+				},
+			]);
 		});
 
 		it("uses budget currency minor-unit exponent (e.g. JPY = 0 decimals)", () => {

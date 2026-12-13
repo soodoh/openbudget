@@ -36,10 +36,12 @@ import type {
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
 import {
+	buildEffectiveCsvColumnMap,
 	detectCsvImportColumns,
 	extractCsvHeaders,
 	getImportAmountMode,
 	type ImportAmountMode,
+	isCsvColumnMappingCustomized,
 } from "@/lib/csv-import";
 import { formatCurrency } from "@/lib/currency";
 import {
@@ -230,17 +232,7 @@ export function ImportDialog({
 
 	const effectiveColumnMap = useMemo((): ImportColumnMap | undefined => {
 		if (fileType !== "csv") return undefined;
-		const map: ImportColumnMap = { date: columnMap.date };
-		if (amountMode === "single") {
-			if (columnMap.amount) map.amount = columnMap.amount;
-		} else {
-			if (columnMap.inflow) map.inflow = columnMap.inflow;
-			if (columnMap.outflow) map.outflow = columnMap.outflow;
-		}
-		if (columnMap.payee) map.payee = columnMap.payee;
-		if (columnMap.memo) map.memo = columnMap.memo;
-		if (columnMap.importId) map.importId = columnMap.importId;
-		return map;
+		return buildEffectiveCsvColumnMap(columnMap, amountMode);
 	}, [fileType, amountMode, columnMap]);
 
 	function handleSavePreset() {
@@ -301,7 +293,6 @@ export function ImportDialog({
 				if (
 					fileType === "csv" &&
 					result.columns.length > 0 &&
-					extractCsvHeaders(contents).length === 0 &&
 					!columnMap.date
 				) {
 					const detection = detectCsvImportColumns(result.columns);
@@ -355,21 +346,16 @@ export function ImportDialog({
 			"Load saved preset...")
 		: "Load saved preset...";
 
-	const detectedPreset = headerDetection?.detectedPreset ?? null;
-	const isDetectedPresetCustomized = useMemo(() => {
-		if (!headerDetection?.detectedPreset || !effectiveColumnMap) return false;
-		if (amountMode !== headerDetection.amountMode) return true;
-		const expected = headerDetection.columnMap;
-		return (
-			effectiveColumnMap.date !== expected.date ||
-			effectiveColumnMap.amount !== expected.amount ||
-			effectiveColumnMap.inflow !== expected.inflow ||
-			effectiveColumnMap.outflow !== expected.outflow ||
-			effectiveColumnMap.payee !== expected.payee ||
-			effectiveColumnMap.memo !== expected.memo ||
-			effectiveColumnMap.importId !== expected.importId
-		);
-	}, [headerDetection, effectiveColumnMap, amountMode]);
+	const detectedPreset =
+		preview?.detectedPreset !== undefined
+			? preview.detectedPreset
+			: (headerDetection?.detectedPreset ?? null);
+	const isDetectedPresetCustomized = useMemo(
+		() =>
+			fileType === "csv" &&
+			isCsvColumnMappingCustomized(headerDetection, columnMap, amountMode),
+		[fileType, headerDetection, columnMap, amountMode],
+	);
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -451,6 +437,15 @@ export function ImportDialog({
 										if (val === "csv" || val === "ofx") {
 											setFileType(val);
 											invalidatePreview();
+											if (val === "csv" && !columnMap.date && contents.trim()) {
+												const headers = extractCsvHeaders(contents);
+												if (headers.length > 0) {
+													const detection = detectCsvImportColumns(headers);
+													setColumnMap(detection.columnMap);
+													setAmountMode(detection.amountMode);
+													setSelectedPresetId("");
+												}
+											}
 										}
 									}}
 								>

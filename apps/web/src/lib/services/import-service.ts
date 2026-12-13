@@ -327,8 +327,36 @@ export function parseOfxDate(raw: string): Day | null {
 	return isValidDay(candidate) ? candidate : null;
 }
 
-const VALID_AMOUNT_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
-const CURRENCY_SYMBOL_SOURCE = String.raw`(?:[A-Z]{1,2}\p{Sc}|\p{Sc}|SFr\.|Fr\.|kr\.|kr|Kč|Ft|Rp|RM|zł|lei|KD|BD|JD|DH|SR|R|د\.إ\.?|ر\.س\.?|د\.ك\.?|د\.ب\.?|د\.أ\.?|ر\.ع\.?)`;
+const COMMA_DECIMAL_CURRENCIES = new Set([
+	"ARS",
+	"BRL",
+	"CLP",
+	"COP",
+	"CZK",
+	"DKK",
+	"EUR",
+	"HUF",
+	"IDR",
+	"ISK",
+	"NOK",
+	"PLN",
+	"RON",
+	"SEK",
+	"TRY",
+	"UAH",
+	"VND",
+]);
+
+const US_GROUPED_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const SWISS_GROUPED_NUMBER_RE = /^\d{1,3}(?:['’]\d{3})+(?:\.\d+)?$/;
+const INDIAN_GROUPED_NUMBER_RE = /^\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
+const DOT_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:\.\d{3})+,\d+$/;
+const SPACE_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:[\s\u00A0\u202F]\d{3})+,\d+$/;
+const ZERO_DEC_DOT_OR_SPACE_GROUPED_RE =
+	/^\d{1,3}(?:(?:\.\d{3})+|(?:[\s\u00A0\u202F]\d{3})+)$/;
+const PLAIN_COMMA_DEC_RE = /^\d+,\d+$/;
+
+const CURRENCY_SYMBOL_SOURCE = String.raw`(?:[A-Z][a-zA-Z]{0,2}\p{Sc}|\p{Sc}|SFr\.|Fr\.|kr\.|kr|Kč|Ft|Rp|RM|zł|lei|Php|Rs\.?|R\.O\.|RO|Dhs\.?|KD|BD|JD|DH|SR|TL|R|грн\.?|د\.إ\.?|ر\.س\.?|د\.ك\.?|د\.ب\.?|د\.أ\.?|ر\.ع\.?)`;
 const PREFIX_ISO_RE = new RegExp(
 	String.raw`^[A-Z]{3}(?=[\s+-]|${CURRENCY_SYMBOL_SOURCE}|\d)`,
 	"u",
@@ -343,9 +371,50 @@ const SUFFIX_SYMBOL_RE = new RegExp(
 	"u",
 );
 
+function normalizeAmountDigits(
+	value: string,
+	currencyCode: string,
+	exponent: number,
+): string | null {
+	if (
+		exponent === 0 &&
+		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
+		ZERO_DEC_DOT_OR_SPACE_GROUPED_RE.test(value)
+	) {
+		return value.replace(/[.\s\u00A0\u202F]/g, "");
+	}
+	if (US_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/,/g, "");
+	}
+	if (SWISS_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/['’]/g, "");
+	}
+	if (INDIAN_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/,/g, "");
+	}
+	if (DOT_GROUPED_COMMA_DEC_RE.test(value)) {
+		return value.replace(/\./g, "").replace(",", ".");
+	}
+	if (SPACE_GROUPED_COMMA_DEC_RE.test(value)) {
+		return value.replace(/[\s\u00A0\u202F]/g, "").replace(",", ".");
+	}
+	if (
+		exponent > 0 &&
+		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
+		PLAIN_COMMA_DEC_RE.test(value)
+	) {
+		const [, fracPart = ""] = value.split(",");
+		if (fracPart.length <= exponent) {
+			return value.replace(",", ".");
+		}
+	}
+	return null;
+}
+
 /**
- * Parses currency-formatted amount strings (symbols, commas, leading +/-,
- * accounting parentheses) into integer minor units for the given currency.
+ * Parses currency-formatted amount strings (symbols, commas/locale grouping,
+ * leading +/-, accounting parentheses) into integer minor units for the given
+ * currency.
  */
 export function parseImportAmount(
 	raw: string,
@@ -407,12 +476,12 @@ export function parseImportAmount(
 		value = value.replace(SUFFIX_SYMBOL_RE, "").trimEnd();
 	}
 
-	if (!VALID_AMOUNT_NUMBER_RE.test(value)) {
+	const exponent = getMinorUnitExponent(currencyCode);
+	const normalized = normalizeAmountDigits(value, currencyCode, exponent);
+	if (normalized === null) {
 		return null;
 	}
 
-	const normalized = value.replace(/,/g, "");
-	const exponent = getMinorUnitExponent(currencyCode);
 	const [wholePart, fracPart = ""] = normalized.split(".");
 
 	let scaled: number;
