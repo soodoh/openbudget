@@ -15,6 +15,11 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
+import {
+	createPlaidLinkToken,
+	parsePlaidStoredCredentials,
+} from "@/lib/bank-sync/providers/plaid";
+import { parseTellerStoredCredentials } from "@/lib/bank-sync/providers/teller";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	type BankSyncProvider,
@@ -24,7 +29,10 @@ import {
 import {
 	type BankConnectionDto,
 	type ConnectBankInput,
+	type CreatePlaidLinkTokenInput,
+	type PlaidLinkTokenDto,
 	type ReconnectBankInput,
+	type ReconnectSessionDto,
 	SYNC_INTERVAL_OPTIONS,
 	type UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
@@ -32,6 +40,7 @@ import {
 	BANK_SYNC_PROVIDERS,
 	type BankConnectionStatus,
 	type BudgetRole,
+	PLAID_ENVIRONMENTS,
 } from "@/lib/contracts/common";
 import { getVault, type Vault, VaultError } from "@/lib/crypto/vault";
 import { generateId } from "@/lib/id";
@@ -46,14 +55,25 @@ import {
 
 export type BankConnectionRow = typeof bankConnection.$inferSelect;
 
-const setupToken = z.string().trim().min(1, "Enter a Setup Token").max(4096);
+const MAX_SETUP_PAYLOAD_CHARS = 65_536;
+const setupToken = z
+	.string()
+	.trim()
+	.min(1, "Enter a Setup Token")
+	.max(MAX_SETUP_PAYLOAD_CHARS);
 export const connectBankInput: z.ZodType<ConnectBankInput> = z.object({
 	provider: z.enum(BANK_SYNC_PROVIDERS),
 	setupToken,
 });
 export const reconnectBankInput: z.ZodType<ReconnectBankInput> = z.object({
-	setupToken,
+	setupToken: setupToken.optional(),
 });
+export const createPlaidLinkTokenInput: z.ZodType<CreatePlaidLinkTokenInput> =
+	z.object({
+		clientId: z.string().trim().min(1, "Enter your Plaid client_id").max(256),
+		secret: z.string().trim().min(1, "Enter your Plaid secret").max(256),
+		environment: z.enum(PLAID_ENVIRONMENTS),
+	});
 export const updateScheduleInput: z.ZodType<UpdateBankConnectionScheduleInput> =
 	z.object({
 		syncIntervalMinutes: z.union(
@@ -181,12 +201,9 @@ async function fetchAccounts(
 }
 
 /** Maps a setup failure (nothing saved yet) to an HTTP error. */
-async function claimCredentials(
-	provider: BankSyncProvider,
-	setupToken: string,
-) {
+async function mapProviderCall<T>(call: () => Promise<T>): Promise<T> {
 	try {
-		return await provider.connect(setupToken);
+		return await call();
 	} catch (error) {
 		if (error instanceof BankSyncProviderError) {
 			throw new ServiceError(
@@ -195,6 +212,94 @@ async function claimCredentials(
 			);
 		}
 		throw error;
+	}
+}
+
+function claimCredentials(provider: BankSyncProvider, token: string) {
+	return mapProviderCall(() => provider.connect(token));
+}
+
+const tellerPartialReconnectSchema = z.object({
+	accessToken: z.string().trim().min(1),
+	enrollmentId: z.string().trim().min(1).optional(),
+	applicationId: z.string().trim().min(1).optional(),
+	environment: z.string().trim().min(1).optional(),
+	certificate: z.string().trim().min(1).optional(),
+	privateKey: z.string().trim().min(1).optional(),
+	institutionName: z.string().trim().min(1).nullish(),
+});
+
+function mergeTellerReconnectPayload(
+	vault: Vault,
+	encryptedExisting: string,
+	rawInput: string,
+): string {
+	let parsedJson: unknown;
+	try {
+		parsedJson = JSON.parse(rawInput);
+	} catch {
+		return rawInput;
+	}
+	const partial = tellerPartialReconnectSchema.safeParse(parsedJson);
+	if (
+		!partial.success ||
+		(partial.data.certificate && partial.data.privateKey)
+	) {
+		return rawInput;
+	}
+	let opened: string;
+	try {
+		opened = vault.open(encryptedExisting);
+	} catch (error) {
+		if (error instanceof VaultError) {
+			throw new ServiceError(
+				409,
+				"The saved credentials can no longer be decrypted. Upload your PEM certificate and private key again to reconnect.",
+			);
+		}
+		throw error;
+	}
+	const stored = mapSyncProviderError(() =>
+		parseTellerStoredCredentials(opened),
+	);
+	return JSON.stringify({
+		applicationId: partial.data.applicationId ?? stored.applicationId,
+		environment: partial.data.environment ?? stored.environment,
+		enrollmentId: partial.data.enrollmentId ?? stored.enrollmentId,
+		accessToken: partial.data.accessToken,
+		certificate: partial.data.certificate ?? stored.certificate,
+		privateKey: partial.data.privateKey ?? stored.privateKey,
+		...(partial.data.institutionName
+			? { institutionName: partial.data.institutionName }
+			: {}),
+	});
+}
+
+function mapSyncProviderError<T>(fn: () => T): T {
+	try {
+		return fn();
+	} catch (error) {
+		if (error instanceof BankSyncProviderError) {
+			throw new ServiceError(
+				error.kind === "transient" ? 503 : 422,
+				error.message,
+			);
+		}
+		throw error;
+	}
+}
+
+function samePlaidItem(
+	vault: Vault,
+	encryptedExisting: string,
+	newCredentials: string,
+): boolean {
+	try {
+		const previous = parsePlaidStoredCredentials(vault.open(encryptedExisting));
+		const next = parsePlaidStoredCredentials(newCredentials);
+		return previous.itemId === next.itemId;
+	} catch {
+		return false;
 	}
 }
 
@@ -246,25 +351,160 @@ export class BankConnectionService {
 		return toBankConnectionDto(row);
 	}
 
-	/** Replaces the credentials but keeps the connection's identity and state. */
+	/** Owner only: creates an initial Plaid Link token using BYO Plaid credentials. */
+	async createPlaidLinkToken(
+		budgetId: string,
+		actorRole: BudgetRole,
+		draft: CreatePlaidLinkTokenInput,
+	): Promise<PlaidLinkTokenDto> {
+		requireBankSyncOwner(actorRole);
+		this.vault();
+		requireBudget(this.db, budgetId);
+		const input = ledgerInput(createPlaidLinkTokenInput, draft);
+		return mapProviderCall(() =>
+			createPlaidLinkToken(
+				{
+					mode: "initial",
+					clientId: input.clientId,
+					secret: input.secret,
+					environment: input.environment,
+					clientUserId: budgetId,
+				},
+				this.deps.provider,
+			),
+		);
+	}
+
+	/**
+	 * Owner only: prepares non-secret Update Mode widget config (Plaid Link
+	 * Update Mode token or Teller Connect enrollment metadata) from the vault.
+	 */
+	async createReconnectSession(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+	): Promise<ReconnectSessionDto> {
+		requireBankSyncOwner(actorRole);
+		const vault = this.vault();
+		const existing = requireBankConnection(this.db, budgetId, connectionId);
+		if (existing.provider === "simplefin") {
+			throw new ServiceError(
+				422,
+				"SimpleFIN reconnects with a new Setup Token",
+			);
+		}
+		let opened: string;
+		try {
+			opened = vault.open(existing.encryptedCredentials);
+		} catch (error) {
+			if (error instanceof VaultError) {
+				throw new ServiceError(
+					409,
+					"The saved credentials can no longer be decrypted. Reconnect with fresh credentials to continue.",
+				);
+			}
+			throw error;
+		}
+		if (existing.provider === "teller") {
+			const stored = mapSyncProviderError(() =>
+				parseTellerStoredCredentials(opened),
+			);
+			return {
+				provider: "teller",
+				applicationId: stored.applicationId ?? null,
+				environment: stored.environment,
+				enrollmentId: stored.enrollmentId,
+			};
+		}
+		const stored = mapSyncProviderError(() =>
+			parsePlaidStoredCredentials(opened),
+		);
+		const token = await mapProviderCall(() =>
+			createPlaidLinkToken(
+				{
+					mode: "update",
+					clientId: stored.clientId,
+					secret: stored.secret,
+					environment: stored.environment,
+					accessToken: stored.accessToken,
+					clientUserId: budgetId,
+				},
+				this.deps.provider,
+			),
+		);
+		return {
+			provider: "plaid",
+			environment: stored.environment,
+			linkToken: token.linkToken,
+			expiration: token.expiration,
+		};
+	}
+
+	/** Replaces or re-validates credentials while preserving connection identity and cursor state. */
 	async reconnect(
 		budgetId: string,
 		connectionId: string,
 		actorRole: BudgetRole,
-		input: ReconnectBankInput,
+		draft: ReconnectBankInput,
 	): Promise<BankConnectionDto> {
 		requireBankSyncOwner(actorRole);
 		const vault = this.vault();
+		const input = ledgerInput(reconnectBankInput, draft);
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
 		const provider = this.provider(existing);
-		const { credentials } = await claimCredentials(provider, input.setupToken);
-		const outcome = await fetchAccounts(
-			provider,
-			credentials,
-			existing.syncState ?? null,
-		);
+
+		if (!input.setupToken) {
+			if (existing.provider !== "plaid") {
+				throw new ServiceError(422, "Enter a Setup Token to reconnect");
+			}
+			let credentials: string;
+			try {
+				credentials = vault.open(existing.encryptedCredentials);
+			} catch (error) {
+				if (error instanceof VaultError) {
+					throw new ServiceError(
+						409,
+						"The saved credentials can no longer be decrypted. Enter your BYO Plaid credentials again to reconnect.",
+					);
+				}
+				throw error;
+			}
+			const outcome = await fetchAccounts(
+				provider,
+				credentials,
+				existing.syncState ?? null,
+			);
+			const updated = this.save(
+				budgetId,
+				connectionId,
+				connectionHealth(outcome),
+			);
+			if (!outcome.ok) {
+				throw new ServiceError(
+					outcome.error.kind === "transient" ? 503 : 422,
+					outcome.error.message,
+				);
+			}
+			return updated;
+		}
+
+		const setupPayload =
+			existing.provider === "teller"
+				? mergeTellerReconnectPayload(
+						vault,
+						existing.encryptedCredentials,
+						input.setupToken,
+					)
+				: input.setupToken;
+		const { credentials } = await claimCredentials(provider, setupPayload);
+		const keepSyncState =
+			existing.provider !== "plaid" ||
+			samePlaidItem(vault, existing.encryptedCredentials, credentials);
+		const nextSyncState = keepSyncState ? (existing.syncState ?? null) : null;
+		const outcome = await fetchAccounts(provider, credentials, nextSyncState);
 		return this.save(budgetId, connectionId, {
 			encryptedCredentials: vault.seal(credentials),
+			...(keepSyncState ? {} : { syncState: null }),
 			...connectionHealth(outcome),
 		});
 	}

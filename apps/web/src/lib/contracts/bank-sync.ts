@@ -5,8 +5,10 @@ import type {
 	BudgetRole,
 	Day,
 	Minor,
+	PlaidEnvironment,
 	ReviewStatus,
 	SyncMode,
+	TellerEnvironment,
 } from "./common";
 import {
 	FIXED_SYNC_MODE_DESCRIPTION,
@@ -204,8 +206,38 @@ export interface ConnectBankInput {
 }
 
 export interface ReconnectBankInput {
-	setupToken: string;
+	/** New provider setup payload; omitted when Plaid Link Update Mode re-authed in place. */
+	setupToken?: string;
 }
+
+export interface CreatePlaidLinkTokenInput {
+	clientId: string;
+	secret: string;
+	environment: PlaidEnvironment;
+}
+
+export interface PlaidLinkTokenDto {
+	linkToken: string;
+	expiration: string;
+}
+
+/**
+ * Non-secret widget parameters for repairing an existing connection in Update
+ * Mode. Never carries private keys, secrets, or access tokens.
+ */
+export type ReconnectSessionDto =
+	| {
+			provider: "plaid";
+			environment: PlaidEnvironment;
+			linkToken: string;
+			expiration: string;
+	  }
+	| {
+			provider: "teller";
+			applicationId: string | null;
+			environment: TellerEnvironment;
+			enrollmentId: string;
+	  };
 
 /**
  * The Sync Modes an account may use, default first: Budget Accounts always

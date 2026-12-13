@@ -38,6 +38,10 @@ export interface ProviderTransaction {
 	payeeName: string | null;
 	memo: string | null;
 	pending: boolean;
+	/** Provider id of the pending row this posting replaces (Plaid `pending_transaction_id`). */
+	pendingExternalTransactionId?: string | null;
+	/** Set by cursor providers on an update to an already-reported row (`modified`). */
+	modified?: boolean;
 }
 
 /** The provider account with `externalAccountId`, if it was reported. */

@@ -120,11 +120,15 @@ export async function fetchSyncRange(
 	syncState: unknown,
 	range: SyncRange,
 ): Promise<ProviderFetchOutcome> {
-	const maxDays = Math.min(
-		provider.maxWindowDays ?? MAX_SYNC_WINDOW_DAYS,
-		MAX_SYNC_WINDOW_DAYS,
-	);
-	const windows = range ? chunkDayRange(range.start, range.end, maxDays) : [];
+	const windows = !range
+		? []
+		: provider.maxWindowDays !== undefined
+			? chunkDayRange(
+					range.start,
+					range.end,
+					Math.min(provider.maxWindowDays, MAX_SYNC_WINDOW_DAYS),
+				)
+			: [range];
 	try {
 		if (windows.length === 0) {
 			return {

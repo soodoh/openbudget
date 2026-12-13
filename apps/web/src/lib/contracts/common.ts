@@ -1154,6 +1154,40 @@ export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
 	plaid: "Plaid",
 };
 
+export const TELLER_ENVIRONMENTS = [
+	"sandbox",
+	"development",
+	"production",
+] as const;
+export type TellerEnvironment = (typeof TELLER_ENVIRONMENTS)[number];
+export const TELLER_ENVIRONMENT_LABELS: Record<TellerEnvironment, string> = {
+	sandbox: "Sandbox",
+	development: "Development",
+	production: "Production",
+};
+
+export const TELLER_DISCONNECT_QUOTA_WARNING =
+	"Deleting a Teller development enrollment does not restore your 100 lifetime quota";
+
+export const PLAID_ENVIRONMENTS = ["sandbox", "production"] as const;
+export type PlaidEnvironment = (typeof PLAID_ENVIRONMENTS)[number];
+export const PLAID_ENVIRONMENT_LABELS: Record<PlaidEnvironment, string> = {
+	sandbox: "Sandbox",
+	production: "Production",
+};
+
+export const INVESTMENT_ASSET_CLASSES = [
+	"us_equity",
+	"intl_equity",
+	"fixed_income",
+	"cash_equiv",
+	"crypto",
+	"real_estate",
+	"commodity",
+	"other",
+] as const;
+export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
+
 export const BANK_CONNECTION_STATUSES = [
 	"active",
 	"reconnect_required",

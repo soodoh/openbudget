@@ -1,0 +1,200 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { TELLER_DISCONNECT_QUOTA_WARNING } from "@/lib/contracts/common";
+import {
+	bankSyncUrl,
+	connectionsUrl,
+	enabledStatus,
+	makeConnection,
+	renderBankSyncSettings,
+	stubBankSyncApi,
+} from "./bank-sync-settings-harness";
+
+const CERT = [
+	"-----BEGIN CERTIFICATE-----",
+	"MIIBszCCAVmgAwIBAgIUbXRscy10ZXN0LWNlcnRpZmljYXRlMA0GCSqGSIb3DQEB",
+	"-----END CERTIFICATE-----",
+].join("\n");
+
+const KEY = [
+	"-----BEGIN PRIVATE KEY-----",
+	"MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgN3ZhdWx0LXNlY3JldC1rZXk=",
+	"-----END PRIVATE KEY-----",
+].join("\n");
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	Reflect.deleteProperty(window, "TellerConnect");
+	Reflect.deleteProperty(window, "Plaid");
+});
+
+it("launches Teller Connect with uploaded/pasted mTLS PEM cert & key and shows the 100 lifetime quota warning before disconnecting", async () => {
+	const tellerSetup = vi.fn((config: Record<string, unknown>) => ({
+		open: () => {
+			const onSuccess = config.onSuccess as (enrollment: unknown) => void;
+			onSuccess({
+				accessToken: "token_teller_enroll_1",
+				enrollment: {
+					id: "enr_teller_99",
+					institution: { name: "Chase" },
+				},
+			});
+		},
+	}));
+	Object.assign(window, { TellerConnect: { setup: tellerSetup } });
+
+	const tellerConnection = makeConnection({
+		id: "conn-teller-1",
+		provider: "teller",
+		displayName: "Teller (Chase)",
+	});
+	const { requests } = stubBankSyncApi({
+		role: "owner",
+		status: enabledStatus,
+		connected: tellerConnection,
+	});
+	await renderBankSyncSettings();
+
+	await page.getByRole("button", { name: "Connect Teller" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("Application ID").fill("app_teller_42");
+	await dialog.getByLabelText("Environment").selectOptions("Development");
+
+	// Upload PEM certificate via file input and paste PEM private key.
+	const certFile = new File([CERT], "certificate.pem", { type: "text/plain" });
+	await userEvent.upload(
+		dialog.getByLabelText("Upload certificate file"),
+		certFile,
+	);
+	await dialog.getByLabelText("Private Key (PEM)").fill(KEY);
+	await dialog.getByRole("button", { name: "Launch Teller Connect" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Teller (Chase)" }))
+		.toBeVisible();
+	expect(tellerSetup).toHaveBeenCalledWith(
+		expect.objectContaining({
+			applicationId: "app_teller_42",
+			environment: "development",
+		}),
+	);
+	const posted = requests("POST", connectionsUrl);
+	expect(posted).toHaveLength(1);
+	expect(posted[0].provider).toBe("teller");
+	expect(JSON.parse(posted[0].setupToken)).toEqual({
+		applicationId: "app_teller_42",
+		environment: "development",
+		certificate: CERT,
+		privateKey: KEY,
+		accessToken: "token_teller_enroll_1",
+		enrollmentId: "enr_teller_99",
+		institutionName: "Chase",
+	});
+
+	// Verify explicit Teller quota warning banner before disconnecting.
+	await page.getByRole("button", { name: "Disconnect" }).click();
+	const disconnectDialog = page.getByRole("dialog");
+	await expect
+		.element(disconnectDialog.getByText(TELLER_DISCONNECT_QUOTA_WARNING))
+		.toBeVisible();
+	await disconnectDialog.getByRole("button", { name: "Disconnect" }).click();
+	await expect.element(page.getByText("No bank connections yet")).toBeVisible();
+});
+
+it("connects BYO Plaid via Plaid Link and launches Plaid Link Update Mode from the Reconnect banner on ITEM_LOGIN_REQUIRED", async () => {
+	const destroy = vi.fn();
+	const plaidCreate = vi.fn((config: Record<string, unknown>) => ({
+		open: () => {
+			const onSuccess = config.onSuccess as (
+				publicToken: string,
+				metadata: unknown,
+			) => void;
+			onSuccess("public-sandbox-xyz", {
+				institution: { name: "Royal Bank", institution_id: "ins_1" },
+			});
+		},
+		destroy,
+	}));
+	Object.assign(window, { Plaid: { create: plaidCreate } });
+
+	const plaidConnection = makeConnection({
+		id: "conn-plaid-1",
+		provider: "plaid",
+		displayName: "Plaid (Royal Bank)",
+		status: "reconnect_required",
+		lastError:
+			"Your bank login needs attention (ITEM_LOGIN_REQUIRED). Reconnect with Plaid Link Update Mode.",
+	});
+	const { requests } = stubBankSyncApi({
+		role: "owner",
+		status: enabledStatus,
+		connected: plaidConnection,
+	});
+	await renderBankSyncSettings();
+
+	await page.getByRole("button", { name: "Connect Plaid" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabelText("Client ID").fill("plaid_cid_1");
+	await dialog.getByLabelText("Secret").fill("plaid_sec_1");
+	await dialog.getByLabelText("Environment").selectOptions("Production");
+	await dialog.getByRole("button", { name: "Launch Plaid Link" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Plaid (Royal Bank)" }))
+		.toBeVisible();
+	expect(requests("POST", `${bankSyncUrl}/plaid/link-token`)).toEqual([
+		{
+			clientId: "plaid_cid_1",
+			secret: "plaid_sec_1",
+			environment: "production",
+		},
+	]);
+	expect(plaidCreate).toHaveBeenCalledWith(
+		expect.objectContaining({ token: "link-sandbox-stub-1" }),
+	);
+	const posted = requests("POST", connectionsUrl);
+	expect(posted).toHaveLength(1);
+	expect(posted[0].provider).toBe("plaid");
+	expect(JSON.parse(posted[0].setupToken)).toEqual({
+		clientId: "plaid_cid_1",
+		secret: "plaid_sec_1",
+		environment: "production",
+		publicToken: "public-sandbox-xyz",
+		institutionName: "Royal Bank",
+	});
+
+	// Now click Reconnect on the ITEM_LOGIN_REQUIRED banner -> launches Plaid Link Update Mode!
+	plaidCreate.mockClear();
+	const banner = page.getByRole("alert");
+	await expect.element(banner).toMatchTextContent(/ITEM_LOGIN_REQUIRED/);
+	await banner.getByRole("button", { name: "Reconnect" }).click();
+
+	await expect.element(page.getByText("Connected")).toBeVisible();
+	expect(
+		requests("POST", `${connectionsUrl}/conn-plaid-1/reconnect-session`),
+	).toHaveLength(1);
+	expect(plaidCreate).toHaveBeenCalledWith(
+		expect.objectContaining({ token: "link-sandbox-update-stub-1" }),
+	);
+	expect(requests("POST", `${connectionsUrl}/conn-plaid-1/reconnect`)).toEqual([
+		{},
+	]);
+});
+
+it.each(["editor", "viewer"] as const)(
+	"hides Connect Teller and Connect Plaid from %s",
+	async (role) => {
+		stubBankSyncApi({ role, status: enabledStatus });
+		await renderBankSyncSettings();
+
+		for (const name of [
+			"Connect SimpleFIN",
+			"Connect Teller",
+			"Connect Plaid",
+		]) {
+			await expect
+				.element(page.getByRole("button", { name, exact: true }))
+				.not.toBeInTheDocument();
+		}
+	},
+);

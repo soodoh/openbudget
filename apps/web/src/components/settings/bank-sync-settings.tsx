@@ -13,9 +13,15 @@ import type {
 	BankSyncOverview,
 	BankSyncStatus,
 } from "@/lib/contracts/bank-sync";
-import { useBankSyncOverview, useConnectBank } from "@/lib/hooks/use-bank-sync";
+import {
+	useBankSyncOverview,
+	useConnectBank,
+	useCreatePlaidLinkToken,
+} from "@/lib/hooks/use-bank-sync";
 import { BankConnectionCard } from "./bank-connection-card";
+import { PlaidConnectDialog } from "./plaid-connect-dialog";
 import { SetupTokenDialog } from "./setup-token-dialog";
+import { TellerConnectDialog } from "./teller-connect-dialog";
 
 export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 	const { data: overview, isPending, isError } = useBankSyncOverview(budgetId);
@@ -119,7 +125,7 @@ function BankConnections({
 						/>
 						<p className="font-medium">No bank connections yet</p>
 						{permissions.canConfigure ? (
-							<ConnectSimpleFinButton budgetId={budgetId} />
+							<ConnectProviderButtons budgetId={budgetId} />
 						) : (
 							<p className="text-sm text-muted-foreground">
 								Only the budget Owner can connect banks.
@@ -130,8 +136,8 @@ function BankConnections({
 			) : (
 				<>
 					{permissions.canConfigure && (
-						<div className="flex justify-end">
-							<ConnectSimpleFinButton budgetId={budgetId} />
+						<div className="flex flex-wrap justify-end gap-2">
+							<ConnectProviderButtons budgetId={budgetId} />
 						</div>
 					)}
 					{connections.map((connection) => (
@@ -149,21 +155,62 @@ function BankConnections({
 	);
 }
 
-function ConnectSimpleFinButton({ budgetId }: { budgetId: string }) {
+function ConnectProviderButtons({ budgetId }: { budgetId: string }) {
 	const connect = useConnectBank(budgetId);
-	const [open, setOpen] = useState(false);
+	const createPlaidToken = useCreatePlaidLinkToken(budgetId);
+	const [activeDialog, setActiveDialog] = useState<
+		"simplefin" | "teller" | "plaid" | null
+	>(null);
+
 	return (
 		<>
-			<Button type="button" onClick={() => setOpen(true)}>
-				Connect SimpleFIN
-			</Button>
+			<div className="flex flex-wrap justify-center gap-2">
+				<Button type="button" onClick={() => setActiveDialog("simplefin")}>
+					Connect SimpleFIN
+				</Button>
+				<Button
+					type="button"
+					variant="outline"
+					onClick={() => setActiveDialog("teller")}
+				>
+					Connect Teller
+				</Button>
+				<Button
+					type="button"
+					variant="outline"
+					onClick={() => setActiveDialog("plaid")}
+				>
+					Connect Plaid
+				</Button>
+			</div>
 			<SetupTokenDialog
-				open={open}
-				onOpenChange={setOpen}
+				open={activeDialog === "simplefin"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
 				title="Connect SimpleFIN"
 				submitLabel="Connect"
 				onSubmit={(setupToken) =>
 					connect.mutateAsync({ provider: "simplefin", setupToken })
+				}
+			/>
+			<TellerConnectDialog
+				open={activeDialog === "teller"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
+				onSubmit={(setupToken) =>
+					connect.mutateAsync({ provider: "teller", setupToken })
+				}
+			/>
+			<PlaidConnectDialog
+				open={activeDialog === "plaid"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
+				onCreateLinkToken={(input) => createPlaidToken.mutateAsync(input)}
+				onSubmit={(setupToken) =>
+					connect.mutateAsync({ provider: "plaid", setupToken })
 				}
 			/>
 		</>

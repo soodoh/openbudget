@@ -27,10 +27,14 @@ import type {
 import {
 	BANK_CONNECTION_STATUS_LABELS,
 	BANK_SYNC_PROVIDER_LABELS,
+	TELLER_DISCONNECT_QUOTA_WARNING,
+	type TellerEnvironment,
 } from "@/lib/contracts/common";
 import { fromMinorUnits } from "@/lib/currency";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import {
+	useCreatePlaidLinkToken,
+	useCreateReconnectSession,
 	useDisconnectBank,
 	useReconnectBank,
 	useRefreshBankConnection,
@@ -49,7 +53,10 @@ import {
 	useSyncNow,
 } from "./bank-connection-sync";
 import { BankSyncWarnings } from "./bank-sync-warnings";
+import { PlaidConnectDialog } from "./plaid-connect-dialog";
+import { openPlaidLink, openTellerConnect } from "./provider-widgets";
 import { SetupTokenDialog } from "./setup-token-dialog";
+import { TellerConnectDialog } from "./teller-connect-dialog";
 
 /**
  * Health card for one Bank Connection: status, Reconnect banner, the accounts
@@ -182,7 +189,62 @@ function ConnectionProblem({
 	permissions: BankSyncPermissions;
 }) {
 	const reconnect = useReconnectBank(budgetId);
+	const createSession = useCreateReconnectSession(budgetId);
+	const createPlaidToken = useCreatePlaidLinkToken(budgetId);
 	const [open, setOpen] = useState(false);
+	const [tellerDefaults, setTellerDefaults] = useState<{
+		applicationId: string;
+		environment: TellerEnvironment;
+		enrollmentId?: string;
+	} | null>(null);
+	const [reconnectError, setReconnectError] = useState<string | null>(null);
+	const [launchingUpdate, setLaunchingUpdate] = useState(false);
+
+	async function startReconnect() {
+		if (connection.provider === "simplefin") {
+			setOpen(true);
+			return;
+		}
+		setLaunchingUpdate(true);
+		setReconnectError(null);
+		try {
+			const session = await createSession.mutateAsync(connection.id);
+			if (session.provider === "plaid") {
+				const linked = await openPlaidLink(session.linkToken);
+				if (linked) {
+					await reconnect.mutateAsync({ connectionId: connection.id });
+				}
+			} else if (session.applicationId) {
+				const enrolled = await openTellerConnect({
+					applicationId: session.applicationId,
+					environment: session.environment,
+					enrollmentId: session.enrollmentId,
+				});
+				if (enrolled) {
+					await reconnect.mutateAsync({
+						connectionId: connection.id,
+						setupToken: JSON.stringify({
+							accessToken: enrolled.accessToken,
+							enrollmentId: enrolled.enrollmentId,
+						}),
+					});
+				}
+			} else {
+				setTellerDefaults({
+					applicationId: "",
+					environment: session.environment,
+					enrollmentId: session.enrollmentId,
+				});
+				setOpen(true);
+			}
+		} catch (cause) {
+			setReconnectError(cause instanceof Error ? cause.message : String(cause));
+			setOpen(true);
+		} finally {
+			setLaunchingUpdate(false);
+		}
+	}
+
 	if (connection.status === "reconnect_required") {
 		return (
 			<Alert variant="destructive">
@@ -190,23 +252,79 @@ function ConnectionProblem({
 				<AlertTitle>Reconnect required</AlertTitle>
 				<AlertDescription className="space-y-2">
 					<p>{connection.lastError}</p>
+					{reconnectError && <p>{reconnectError}</p>}
 					{permissions.canConfigure ? (
 						<>
-							<Button type="button" size="sm" onClick={() => setOpen(true)}>
-								Reconnect
-							</Button>
-							<SetupTokenDialog
-								open={open}
-								onOpenChange={setOpen}
-								title={`Reconnect ${connection.displayName}`}
-								submitLabel="Reconnect"
-								onSubmit={(setupToken) =>
-									reconnect.mutateAsync({
-										connectionId: connection.id,
-										setupToken,
-									})
-								}
-							/>
+							<div className="flex flex-wrap gap-2">
+								<Button
+									type="button"
+									size="sm"
+									disabled={launchingUpdate || reconnect.isPending}
+									onClick={() => void startReconnect()}
+								>
+									{launchingUpdate ? "Opening…" : "Reconnect"}
+								</Button>
+								{connection.provider !== "simplefin" && (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={() => setOpen(true)}
+									>
+										{connection.provider === "teller"
+											? "Replace mTLS certificate"
+											: "Update API keys"}
+									</Button>
+								)}
+							</div>
+							{connection.provider === "simplefin" && (
+								<SetupTokenDialog
+									open={open}
+									onOpenChange={setOpen}
+									title={`Reconnect ${connection.displayName}`}
+									submitLabel="Reconnect"
+									onSubmit={(setupToken) =>
+										reconnect.mutateAsync({
+											connectionId: connection.id,
+											setupToken,
+										})
+									}
+								/>
+							)}
+							{connection.provider === "teller" && (
+								<TellerConnectDialog
+									open={open}
+									onOpenChange={setOpen}
+									title={`Reconnect ${connection.displayName}`}
+									initialApplicationId={tellerDefaults?.applicationId ?? ""}
+									initialEnvironment={
+										tellerDefaults?.environment ?? "development"
+									}
+									enrollmentId={tellerDefaults?.enrollmentId}
+									onSubmit={(setupToken) =>
+										reconnect.mutateAsync({
+											connectionId: connection.id,
+											setupToken,
+										})
+									}
+								/>
+							)}
+							{connection.provider === "plaid" && (
+								<PlaidConnectDialog
+									open={open}
+									onOpenChange={setOpen}
+									title={`Reconnect ${connection.displayName}`}
+									onCreateLinkToken={(input) =>
+										createPlaidToken.mutateAsync(input)
+									}
+									onSubmit={(setupToken) =>
+										reconnect.mutateAsync({
+											connectionId: connection.id,
+											setupToken,
+										})
+									}
+								/>
+							)}
 						</>
 					) : (
 						<p>Ask the budget Owner to reconnect.</p>
@@ -324,6 +442,15 @@ function DisconnectButton({
 							accounts.
 						</DialogDescription>
 					</DialogHeader>
+					{connection.provider === "teller" && (
+						<Alert variant="destructive">
+							<AlertTriangle aria-hidden="true" />
+							<AlertTitle>Teller enrollment quota warning</AlertTitle>
+							<AlertDescription>
+								{TELLER_DISCONNECT_QUOTA_WARNING}
+							</AlertDescription>
+						</Alert>
+					)}
 					{disconnect.error && (
 						<p role="alert" className="text-sm text-destructive">
 							{disconnect.error.message}

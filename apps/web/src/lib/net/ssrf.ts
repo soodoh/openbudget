@@ -237,7 +237,7 @@ async function fetchPinned(
  */
 export async function safeFetch(
 	url: string,
-	init: RequestInit,
+	init: BunFetchRequestInit,
 	deps: SafeFetchDeps = {},
 ): Promise<Response> {
 	const doFetch = deps.fetch ?? fetch;

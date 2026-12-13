@@ -244,11 +244,12 @@ export class BankAccountLinkService {
 			.filter((link) => importsTransactions(link.syncMode))
 			.map((link) => link.syncStartDate)
 			.sort();
+		const range = start && start <= today ? { start, end: today } : null;
 		const outcome = await fetchSyncRange(
 			resolveSyncProvider(deps, connection.provider),
 			opened.credentials,
-			connection.syncState ?? null,
-			start && start <= today ? { start, end: today } : null,
+			range ? null : (connection.syncState ?? null),
+			range,
 		);
 		if (!outcome.ok) {
 			this.db.transaction((tx) =>
