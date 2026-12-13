@@ -8,15 +8,18 @@ import {
 	MigrationImportError,
 	MigrationImportService,
 } from "@/lib/migration/migration-import-service";
+import { AccountBalanceSnapshotService } from "@/lib/services/account-balance-snapshot-service";
 import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ExportService } from "@/lib/services/export-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
+import { backupAtVersion } from "./backup-format-contract";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -1046,24 +1049,14 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			);
 		});
 
-		it.each([
-			[
-				2,
-				[
-					"forecastPlanEntries",
-					"forecastRolloverMoves",
-					"forecastRolloverResets",
-				],
-			],
-			[3, []],
-		])(
+		it.each([2, 3])(
 			"still restores a formatVersion %i backup, which has Targets but no Snoozes",
-			(version, planning) => {
+			(version) => {
 				const source = seedPlanningExtras(db, ownerId);
-				const backup = JSON.parse(backupOf(source.budget.id));
-				backup.formatVersion = version;
-				for (const section of ["targetSnoozes", ...planning])
-					delete backup[section];
+				const backup = backupAtVersion(
+					JSON.parse(backupOf(source.budget.id)),
+					version,
+				);
 
 				const restored = service.commit(restorerId, {
 					source: SOURCE,
@@ -1083,15 +1076,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			"blocks a formatVersion %i backup that has a Target Snoozes section",
 			(version) => {
 				const source = seedPlanningExtras(db, ownerId);
-				const backup = JSON.parse(backupOf(source.budget.id));
-				backup.formatVersion = version;
-				if (version === 2)
-					for (const section of [
-						"forecastPlanEntries",
-						"forecastRolloverMoves",
-						"forecastRolloverResets",
-					])
-						delete backup[section];
+				const full = JSON.parse(backupOf(source.budget.id));
+				const backup = backupAtVersion(full, version);
+				backup.targetSnoozes = full.targetSnoozes;
 
 				const preview = service.preview({
 					source: SOURCE,
@@ -1656,11 +1643,28 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		});
 	});
 
+	/** Preview lists exactly `messages` and can't commit; commit 422s and writes nothing. */
+	function expectRestoreRefused(contents: string, messages: string[]) {
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual(messages);
+
+		const before = rowCounts(db);
+		expect(() =>
+			service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
+		).toThrow(expect.objectContaining({ status: 422, message: messages[0] }));
+		expect(rowCounts(db)).toEqual(before);
+	}
+
 	describe("blocks Category Groups whose kind the backup's Budget Mode refuses", () => {
 		function refused(
 			mutate: (
 				group: { kind: string },
-				backup: { budget: { mode: string }; monthlyBudgets: unknown[] },
+				backup: {
+					budget: { mode: string };
+					monthlyBudgets: unknown[];
+					categories: { linkedAccountId: string | null }[];
+				},
 			) => void,
 			reason: string,
 		) {
@@ -1668,18 +1672,9 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			const backup = JSON.parse(backupOf(source.budget.id));
 			const group = backup.groups[0];
 			mutate(group, backup);
-			const contents = JSON.stringify(backup);
-			const message = `Category Group "${group.name}": ${reason}`;
-
-			const preview = service.preview({ source: SOURCE, contents });
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([message]);
-
-			const before = rowCounts(db);
-			expect(() =>
-				service.commit(restorerId, { source: SOURCE, contents, name: "New" }),
-			).toThrow(expect.objectContaining({ status: 422, message }));
-			expect(rowCounts(db)).toEqual(before);
+			expectRestoreRefused(JSON.stringify(backup), [
+				`Category Group "${group.name}": ${reason}`,
+			]);
 		}
 
 		it("an income group in a Zero-Based backup", () => {
@@ -1691,28 +1686,191 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		it("a Credit Card Payment group in a Forecast backup", () => {
 			refused((group, backup) => {
 				backup.budget.mode = "forecast";
-				// Assigned is Zero-Based only; drop it so only the group kind is refused.
+				// Assigned and linked accounts are Zero-Based only; drop them so only
+				// the group kind is refused.
 				backup.monthlyBudgets = [];
+				for (const cat of backup.categories) cat.linkedAccountId = null;
 				group.kind = "cc_payment";
 			}, "Credit Card Payment category groups are not allowed in Forecast Mode");
 		});
 	});
 
-	it("warns about Scheduled Transactions it doesn't restore yet", () => {
-		const source = seedWorkedExample(db, ownerId);
-		const backup = JSON.parse(backupOf(source.budget.id));
-		const preview = service.preview({
-			source: SOURCE,
-			contents: JSON.stringify({
-				...backup,
-				scheduledTransactions: [{}],
-			}),
+	describe("blocks a Reference Monthly Income that isn't null or a nonnegative Minor amount", () => {
+		const MESSAGE =
+			"The Budget: Reference Monthly Income must be a nonnegative integer amount";
+
+		function withIncome(value: number | null) {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			backup.budget.referenceMonthlyIncome = value;
+			return JSON.stringify(backup);
+		}
+
+		it("a negative amount", () => {
+			expectRestoreRefused(withIncome(-5000), [MESSAGE]);
 		});
 
-		expect(preview.canCommit).toBe(true);
-		expect(preview.warnings.map(({ message }) => message)).toEqual([
-			"1 Scheduled Transaction isn't restored yet. Set it up again in the new Budget.",
-		]);
+		it.each([null, 0, 500_000])("restores %s", (value) => {
+			const contents = withIncome(value);
+			expect(service.preview({ source: SOURCE, contents })).toMatchObject({
+				canCommit: true,
+				errors: [],
+			});
+			const { id } = service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "New",
+			});
+			expect(
+				db
+					.select({ income: schema.budget.referenceMonthlyIncome })
+					.from(schema.budget)
+					.where(eq(schema.budget.id, id))
+					.get()?.income,
+			).toBe(value);
+		});
+
+		it("is reported apart from the Budget Mode gate", () => {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			backup.budget.mode = "forecast";
+			backup.monthlyBudgets = [];
+			for (const group of backup.groups) group.kind = "expense";
+			for (const cat of backup.categories) cat.linkedAccountId = null;
+			backup.budget.referenceMonthlyIncome = -5000;
+			expectRestoreRefused(JSON.stringify(backup), [
+				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
+				MESSAGE,
+			]);
+		});
+	});
+
+	describe("blocks mode-specific metadata the backup's Budget Mode refuses", () => {
+		type Row = Record<string, unknown>;
+		type Backup = {
+			budget: Row & { mode: string };
+			groups: (Row & { kind: string; name: string })[];
+			categories: (Row & { name: string; linkedAccountId: string | null })[];
+			monthlyBudgets: unknown[];
+		};
+		const ROLLOVER_ON = {
+			rolloverEnabled: true,
+			rolloverConfigured: true,
+			rolloverStartMonth: "2026-01",
+			rolloverStartBalance: -500,
+		};
+
+		function refused(mutate: (backup: Backup) => void, messages: string[]) {
+			const source = seedWorkedExample(db, ownerId);
+			const backup: Backup = JSON.parse(backupOf(source.budget.id));
+			mutate(backup);
+			expectRestoreRefused(JSON.stringify(backup), messages);
+		}
+		const everyday = (backup: Backup) => {
+			const group = backup.groups.find(({ name }) => name === "Everyday");
+			if (!group) throw new Error("No Everyday group");
+			return group;
+		};
+		const groceries = (backup: Backup) => {
+			const cat = backup.categories.find(({ name }) => name === "Groceries");
+			if (!cat) throw new Error("No Groceries category");
+			return cat;
+		};
+
+		it("a Credit Card Payment link in a Forecast backup", () => {
+			refused(
+				(backup) => {
+					backup.budget.mode = "forecast";
+					// Assigned is Zero-Based only, and so are Credit Card Payment groups.
+					backup.monthlyBudgets = [];
+					for (const group of backup.groups) group.kind = "expense";
+					const linked = backup.categories.find((c) => c.linkedAccountId);
+					if (!linked) throw new Error("No linked category");
+					linked.name = "Visa";
+				},
+				[
+					'Category "Visa": Linked Credit Card Payment categories are not allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a By Group scope in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					everyday(backup).budgetingScope = "by_group";
+				},
+				[
+					'Category Group "Everyday": Group-Level Budgeting (By Group) is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Bucket on a group in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					everyday(backup).flexBucket = "fixed";
+				},
+				[
+					'Category Group "Everyday": Flex Buckets are only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Rollover on a group in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(everyday(backup), ROLLOVER_ON);
+				},
+				[
+					'Category Group "Everyday": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Bucket on a Category in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					groceries(backup).flexBucket = "non_monthly";
+				},
+				[
+					'Category "Groceries": Flex Buckets are only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Rollover on a Category in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(groceries(backup), ROLLOVER_ON);
+				},
+				[
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
+		});
+
+		it("a Flex Budget Rollover in a Zero-Based backup", () => {
+			refused(
+				(backup) => {
+					Object.assign(backup.budget, ROLLOVER_ON);
+				},
+				["The Flex Budget: Opt-in Rollover is only allowed in Forecast Mode"],
+			);
+		});
+
+		it("names every metadata a row breaks", () => {
+			refused(
+				(backup) => {
+					Object.assign(groceries(backup), ROLLOVER_ON, {
+						flexBucket: "fixed",
+					});
+				},
+				[
+					'Category "Groceries": Flex Buckets are only allowed in Forecast Mode',
+					'Category "Groceries": Opt-in Rollover is only allowed in Forecast Mode',
+				],
+			);
+		});
 	});
 
 	it("blocks a damaged backup whose transfer points at a missing transaction", () => {
@@ -1746,5 +1904,899 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 				name: "YNAB",
 			}),
 		).toThrow(MigrationImportError);
+	});
+});
+
+describe("Migration Import: Scheduled Transactions and Account Balance Snapshots", () => {
+	let db: Db;
+	let ownerId: string;
+	let restorerId: string;
+	let service: MigrationImportService;
+	let schedules: ScheduledTransactionService;
+
+	beforeEach(() => {
+		db = createTestDb() as Db;
+		ownerId = insertUser(db, "Source Owner");
+		restorerId = insertUser(db, "Restorer");
+		service = new MigrationImportService(db);
+		schedules = new ScheduledTransactionService(db);
+	});
+
+	function backupOf(budgetId: string): string {
+		return JSON.stringify(
+			new ExportService(db).exportBackup(budgetId, ownerId),
+		);
+	}
+
+	function restore(budgetId: string) {
+		return service.commit(restorerId, {
+			source: SOURCE,
+			contents: backupOf(budgetId),
+			name: "Restored",
+		});
+	}
+
+	function accountByName(budgetId: string, name: string) {
+		const row = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, budgetId))
+			.all()
+			.find((account) => account.name === name);
+		if (!row) throw new Error(`No account ${name}`);
+		return row;
+	}
+
+	function addPayee(budgetId: string, name: string): string {
+		const id = generateId();
+		db.insert(schema.payee).values({ id, budgetId, name }).run();
+		return id;
+	}
+
+	function addTag(budgetId: string, name: string): string {
+		const id = generateId();
+		db.insert(schema.tag).values({ id, budgetId, name }).run();
+		return id;
+	}
+
+	function addCategory(budgetId: string, name: string): string {
+		const groupId = generateId();
+		const id = generateId();
+		db.insert(schema.categoryGroup)
+			.values({ id: groupId, budgetId, name: `${name} group` })
+			.run();
+		db.insert(schema.category).values({ id, groupId, name }).run();
+		return id;
+	}
+
+	/** A Budget whose only account is a Checking account with a Rent category. */
+	function seedRentBudget() {
+		const budget = new BudgetService(db).create(ownerId, {
+			name: "Rent Budget",
+			template: "blank",
+			mode: "zero_based",
+			timezone: "America/Chicago",
+		});
+		const checking = new AccountService(db).create(budget.id, {
+			name: "Checking",
+			type: "checking",
+			openingBalance: 1_000_000,
+			openingDate: "2026-01-01",
+		});
+		const rentCategoryId = addCategory(budget.id, "Rent");
+		const landlordId = addPayee(budget.id, "Landlord");
+		return { budget, checking, rentCategoryId, landlordId };
+	}
+
+	function rentTransactions(budgetId: string) {
+		const accountId = accountByName(budgetId, "Checking").id;
+		return db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.accountId, accountId))
+			.all()
+			.filter(({ amount }) => amount === -150_000)
+			.sort((a, b) => a.date.localeCompare(b.date));
+	}
+
+	/** Schedules with every id replaced by the name it points at. */
+	function scheduleView(budgetId: string) {
+		const names = new Map<string, string>();
+		for (const row of db
+			.select({ id: schema.category.id, name: schema.category.name })
+			.from(schema.category)
+			.all())
+			names.set(row.id, row.name);
+		for (const row of db
+			.select({ id: schema.payee.id, name: schema.payee.name })
+			.from(schema.payee)
+			.all())
+			names.set(row.id, row.name);
+		for (const row of db
+			.select({
+				id: schema.financialAccount.id,
+				name: schema.financialAccount.name,
+			})
+			.from(schema.financialAccount)
+			.all())
+			names.set(row.id, row.name);
+		const name = (id: string | null) => (id === null ? null : names.get(id));
+		return schedules
+			.list(budgetId)
+			.map((s) => ({
+				account: s.accountName,
+				transferAccount: s.transferAccountName,
+				frequency: s.frequency,
+				intervalDays: s.intervalDays,
+				nextDate: s.nextDate,
+				endDate: s.endDate,
+				anchorDay: s.anchorDay,
+				autoPost: s.autoPost,
+				status: s.status,
+				amount: s.amount,
+				payee: s.payeeName,
+				category: s.categoryName,
+				memo: s.memo,
+				tags: s.tags.map(({ name: tagName }) => tagName).sort(),
+				splits: s.splits.map((line) => ({
+					category: name(line.categoryId),
+					payee: name(line.payeeId),
+					transferAccount: name(line.transferAccountId),
+					amount: line.amount,
+					memo: line.memo,
+					tags: line.tags.map(({ name: tagName }) => tagName).sort(),
+				})),
+			}))
+			.sort((a, b) =>
+				`${a.nextDate}${a.memo}`.localeCompare(`${b.nextDate}${b.memo}`),
+			);
+	}
+
+	function snapshotView(budgetId: string) {
+		const snapshots = new AccountBalanceSnapshotService(db);
+		return db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, budgetId))
+			.all()
+			.flatMap((account) =>
+				snapshots
+					.list(budgetId, account.id)
+					.map(({ date, balance, source }) => ({
+						account: account.name,
+						date,
+						balance,
+						source,
+					})),
+			)
+			.sort((a, b) =>
+				`${a.account}${a.date}`.localeCompare(`${b.account}${b.date}`),
+			);
+	}
+
+	function seedPostedMarchRent() {
+		const seeded = seedRentBudget();
+		schedules.create(seeded.budget.id, {
+			accountId: seeded.checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			payeeId: seeded.landlordId,
+			categoryId: seeded.rentCategoryId,
+			memo: "Rent",
+			autoPost: true,
+			status: "active",
+		});
+		// The 2026-03 occurrence posts on its day; the schedule moves on to April.
+		schedules.catchUp(seeded.budget.id, new Date("2026-03-01T18:00:00Z"));
+		expect(rentTransactions(seeded.budget.id).map(({ date }) => date)).toEqual([
+			"2026-03-01",
+		]);
+		return seeded;
+	}
+
+	function restoreAndCheckPreview(budgetId: string) {
+		const contents = backupOf(budgetId);
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([]);
+		expect(preview.counts).toMatchObject({ scheduledTransactions: 1 });
+		return service.commit(restorerId, {
+			source: SOURCE,
+			contents,
+			name: "Restored",
+		});
+	}
+
+	it("restores a Rent schedule that already posted March: no duplicate March, April still posts on the 1st", () => {
+		const { budget } = seedPostedMarchRent();
+
+		const restored = restoreAndCheckPreview(budget.id);
+
+		const [postedMarch] = rentTransactions(restored.id);
+		const [restoredSchedule] = schedules.list(restored.id);
+		expect(postedMarch.scheduledTransactionId).toBe(restoredSchedule.id);
+		expect(restoredSchedule.id).not.toBe(schedules.list(budget.id)[0].id);
+		expect(restoredSchedule).toMatchObject({
+			status: "active",
+			autoPost: true,
+			nextDate: "2026-04-01",
+		});
+
+		// The budget loads on March 1 and again on March 15.
+		schedules.catchUp(restored.id, new Date("2026-03-01T18:00:00Z"));
+		schedules.catchUp(restored.id, new Date("2026-03-15T18:00:00Z"));
+		expect(rentTransactions(restored.id).map(({ date }) => date)).toEqual([
+			"2026-03-01",
+		]);
+
+		// April still posts on the 1st.
+		schedules.catchUp(restored.id, new Date("2026-04-01T18:00:00Z"));
+		expect(rentTransactions(restored.id).map(({ date }) => date)).toEqual([
+			"2026-03-01",
+			"2026-04-01",
+		]);
+		expect(schedules.list(restored.id)[0].nextDate).toBe("2026-05-01");
+	});
+
+	it("restores the occurrence ledger, so a schedule rewound to March doesn't post March twice", () => {
+		const { budget } = seedPostedMarchRent();
+		// An edit that moves the next date back onto a date that already posted.
+		db.update(schema.scheduledTransaction)
+			.set({ nextDate: "2026-03-01" })
+			.run();
+
+		const restored = restoreAndCheckPreview(budget.id);
+
+		schedules.catchUp(restored.id, new Date("2026-03-15T18:00:00Z"));
+		expect(rentTransactions(restored.id).map(({ date }) => date)).toEqual([
+			"2026-03-01",
+		]);
+		expect(schedules.list(restored.id)[0]).toMatchObject({
+			nextDate: "2026-04-01",
+			status: "active",
+		});
+	});
+
+	it("round-trips schedules with splits, tags, transfers, lifecycle and autoPost, and Account Balance Snapshots", () => {
+		const { budget, checking, rentCategoryId, landlordId } = seedRentBudget();
+		const savings = new AccountService(db).create(budget.id, {
+			name: "Savings",
+			type: "savings",
+			openingBalance: 500_000,
+			openingDate: "2026-01-01",
+		});
+		const groceriesId = addCategory(budget.id, "Groceries");
+		const marketId = addPayee(budget.id, "Market");
+		const [bills, food] = [
+			addTag(budget.id, "bills"),
+			addTag(budget.id, "food"),
+		];
+
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-04-01",
+			amount: -150_000,
+			payeeId: landlordId,
+			categoryId: rentCategoryId,
+			memo: "Rent",
+			tagIds: [bills],
+		});
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			transferAccountId: savings.id,
+			frequency: "weekly",
+			nextDate: "2026-04-03",
+			amount: -2_500,
+			memo: "Save",
+			autoPost: false,
+		});
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "custom_days",
+			intervalDays: 10,
+			nextDate: "2026-04-05",
+			endDate: "2026-12-31",
+			amount: -9_000,
+			memo: "Shopping",
+			status: "paused",
+			splits: [
+				{
+					amount: -6_000,
+					categoryId: groceriesId,
+					payeeId: marketId,
+					memo: "food",
+					tagIds: [food],
+				},
+				{ amount: -3_000, transferAccountId: savings.id, memo: "stash" },
+			],
+		});
+		schedules.create(budget.id, {
+			accountId: savings.id,
+			frequency: "once",
+			nextDate: "2026-06-01",
+			amount: 1_000,
+			memo: "Bonus",
+			status: "ended",
+		});
+		const snapshotService = new AccountBalanceSnapshotService(db);
+		snapshotService.upsert(budget.id, checking.id, {
+			date: "2026-02-01",
+			balance: 990_000,
+			source: "manual",
+		});
+		snapshotService.upsert(budget.id, checking.id, {
+			date: "2026-03-01",
+			balance: 975_000,
+			source: "csv",
+		});
+		snapshotService.upsert(budget.id, savings.id, {
+			date: "2026-03-01",
+			balance: 500_000,
+			source: "valuation",
+		});
+
+		const contents = backupOf(budget.id);
+		const preview = service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([]);
+		expect(preview.counts).toMatchObject({
+			scheduledTransactions: 4,
+			balanceSnapshots: 3,
+		});
+
+		const restored = service.commit(restorerId, {
+			source: SOURCE,
+			contents,
+			name: "Restored",
+		});
+
+		const sourceView = scheduleView(budget.id);
+		expect(sourceView).toHaveLength(4);
+		expect(scheduleView(restored.id)).toEqual(sourceView);
+		expect(snapshotView(restored.id)).toEqual(snapshotView(budget.id));
+		expect(snapshotView(restored.id)).toHaveLength(3);
+
+		// Nothing in the restored Budget keeps a source schedule or snapshot id.
+		const sourceScheduleIds = schedules.list(budget.id).map(({ id }) => id);
+		const restoredScheduleIds = schedules.list(restored.id).map(({ id }) => id);
+		for (const id of restoredScheduleIds)
+			expect(sourceScheduleIds).not.toContain(id);
+		const snapshotIdsOf = (budgetId: string) =>
+			db
+				.select({ id: schema.accountBalanceSnapshot.id })
+				.from(schema.accountBalanceSnapshot)
+				.innerJoin(
+					schema.financialAccount,
+					eq(
+						schema.accountBalanceSnapshot.accountId,
+						schema.financialAccount.id,
+					),
+				)
+				.where(eq(schema.financialAccount.budgetId, budgetId))
+				.all()
+				.map(({ id }) => id);
+		const sourceSnapshotIds = snapshotIdsOf(budget.id);
+		const restoredSnapshotIds = snapshotIdsOf(restored.id);
+		expect(restoredSnapshotIds).toHaveLength(3);
+		for (const id of restoredSnapshotIds)
+			expect(sourceSnapshotIds).not.toContain(id);
+	});
+
+	it("keeps the link from a posted transaction back to its schedule, and drops none of them", () => {
+		const { budget, checking } = seedRentBudget();
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			memo: "Rent",
+		});
+		schedules.catchUp(budget.id, new Date("2026-05-01T18:00:00Z"));
+		expect(rentTransactions(budget.id)).toHaveLength(3);
+
+		const restored = restore(budget.id);
+
+		const [restoredSchedule] = schedules.list(restored.id);
+		const linked = rentTransactions(restored.id).map(
+			({ scheduledTransactionId }) => scheduledTransactionId,
+		);
+		expect(linked).toEqual(Array(3).fill(restoredSchedule.id));
+	});
+
+	describe("a backup older than the posting history", () => {
+		it.each([2, 3, 4])(
+			"still restores a formatVersion %i backup, with its schedules but no posting history",
+			(version) => {
+				const { budget } = seedPostedMarchRent();
+				const contents = JSON.stringify(
+					backupAtVersion(JSON.parse(backupOf(budget.id)), version),
+				);
+
+				const preview = service.preview({ source: SOURCE, contents });
+				expect(preview.canCommit).toBe(true);
+				expect(preview.warnings.map(({ code }) => code)).toContain(
+					"scheduledTransactionOccurrences_missing",
+				);
+				expect(preview.counts).toMatchObject({
+					scheduledTransactions: 1,
+					balanceSnapshots: 0,
+				});
+				const restored = service.commit(restorerId, {
+					source: SOURCE,
+					contents,
+					name: "From an older backup",
+				});
+
+				expect(scheduleView(restored.id)).toEqual(scheduleView(budget.id));
+				expect(rentTransactions(restored.id)).toHaveLength(1);
+			},
+		);
+
+		it("doesn't warn about a missing posting history when there are no schedules", () => {
+			const source = seedWorkedExample(db, ownerId);
+			const backup = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 4);
+			backup.scheduledTransactions = [];
+
+			const preview = service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(backup),
+			});
+
+			expect(preview.canCommit).toBe(true);
+			expect(preview.warnings.map(({ code }) => code)).not.toContain(
+				"scheduledTransactionOccurrences_missing",
+			);
+		});
+
+		it.each(["scheduledTransactionOccurrences", "accountBalanceSnapshots"])(
+			"blocks a formatVersion 4 backup that has a %s section",
+			(section) => {
+				const { budget } = seedPostedMarchRent();
+				const full = JSON.parse(backupOf(budget.id));
+				const backup = backupAtVersion(full, 4);
+				backup[section] = full[section];
+
+				const preview = service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				});
+
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors).toEqual([
+					"This backup is damaged: formatVersion 4 backups can't have a Scheduled Transaction posting history or Account Balance Snapshots.",
+				]);
+			},
+		);
+
+		it("doesn't call a current backup that lacks the posting history old", () => {
+			const { budget } = seedPostedMarchRent();
+			const backup = JSON.parse(backupOf(budget.id));
+			delete backup.scheduledTransactionOccurrences;
+
+			const preview = service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(backup),
+			});
+
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors[0]).toContain("scheduledTransactionOccurrences");
+			expect(preview.warnings).toEqual([]);
+		});
+	});
+
+	it("blocks a schedule the app itself would never have saved", () => {
+		const { budget, checking } = seedRentBudget();
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			memo: "Rent",
+		});
+		const backup = JSON.parse(backupOf(budget.id));
+		const damage = (change: (row: Record<string, unknown>) => void) => {
+			const copy = structuredClone(backup);
+			change(copy.scheduledTransactions[0]);
+			return service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(copy),
+			});
+		};
+
+		expect(
+			damage((row) => {
+				row.frequency = "custom_days";
+				row.intervalDays = null;
+			}).errors,
+		).toHaveLength(1);
+		expect(
+			damage((row) => {
+				row.endDate = "2026-02-01";
+			}).errors,
+		).toHaveLength(1);
+		expect(
+			damage((row) => {
+				row.anchorDay = 40;
+			}).errors,
+		).toHaveLength(1);
+		expect(damage(() => undefined).canCommit).toBe(true);
+	});
+
+	it("blocks a split schedule with a parent category or a top-level transfer", () => {
+		const { budget, checking, rentCategoryId } = seedRentBudget();
+		const savings = new AccountService(db).create(budget.id, {
+			name: "Savings",
+			type: "savings",
+			openingBalance: 0,
+			openingDate: "2026-01-01",
+		});
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			memo: "Rent",
+			splits: [
+				{ amount: -100_000, categoryId: rentCategoryId },
+				{ amount: -50_000, categoryId: rentCategoryId },
+			],
+		});
+		const backup = JSON.parse(backupOf(budget.id));
+		const damage = (change: (row: Record<string, unknown>) => void) => {
+			const copy = structuredClone(backup);
+			change(copy.scheduledTransactions[0]);
+			return service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(copy),
+			});
+		};
+
+		expect(damage(() => undefined).canCommit).toBe(true);
+		expect(
+			damage((row) => {
+				row.categoryId = rentCategoryId;
+			}).errors,
+		).toEqual([expect.stringContaining("parent category")]);
+		expect(
+			damage((row) => {
+				row.transferAccountId = savings.id;
+			}).errors,
+		).toEqual([expect.stringContaining("top-level transfer")]);
+		expect(
+			damage((row) => {
+				row.amount = -150_001;
+			}).errors,
+		).toEqual([expect.stringContaining("must sum")]);
+	});
+
+	it("restores a skipped and a linked occurrence, not as posted", () => {
+		const { budget, checking, landlordId } = seedPostedMarchRent();
+		const [schedule] = schedules.list(budget.id);
+		const bankRow = generateId();
+		db.insert(schema.transaction)
+			.values({
+				id: bankRow,
+				accountId: checking.id,
+				date: "2026-05-02",
+				amount: -150_000,
+				payeeId: landlordId,
+				memo: "Landlord, from the bank",
+			})
+			.run();
+		schedules.skipOccurrence(budget.id, schedule.id, "2026-04-01");
+		schedules.linkOccurrence(
+			budget.id,
+			schedule.id,
+			"2026-05-01",
+			bankRow,
+			"editor",
+		);
+
+		const restored = restore(budget.id);
+
+		const occurrenceView = (budgetId: string) => {
+			const [row] = schedules.list(budgetId);
+			return db
+				.select()
+				.from(schema.scheduledTransactionOccurrence)
+				.where(
+					eq(
+						schema.scheduledTransactionOccurrence.scheduledTransactionId,
+						row.id,
+					),
+				)
+				.all()
+				.map(({ occurrenceDate, status, linkedTransactionId }) => ({
+					occurrenceDate,
+					status,
+					linked: linkedTransactionId
+						? db
+								.select({ memo: schema.transaction.memo })
+								.from(schema.transaction)
+								.where(eq(schema.transaction.id, linkedTransactionId))
+								.get()?.memo
+						: null,
+				}))
+				.sort((a, b) => a.occurrenceDate.localeCompare(b.occurrenceDate));
+		};
+		expect(occurrenceView(budget.id)).toEqual([
+			{ occurrenceDate: "2026-03-01", status: "posted", linked: null },
+			{ occurrenceDate: "2026-04-01", status: "skipped", linked: null },
+			{
+				occurrenceDate: "2026-05-01",
+				status: "linked",
+				linked: "Landlord, from the bank",
+			},
+		]);
+		expect(occurrenceView(restored.id)).toEqual(occurrenceView(budget.id));
+		expect(scheduleView(restored.id)).toEqual(scheduleView(budget.id));
+	});
+
+	describe("Occurrence Links the app would never have saved", () => {
+		function seedLinkedMay() {
+			const seeded = seedPostedMarchRent();
+			const [schedule] = schedules.list(seeded.budget.id);
+			const bankRow = generateId();
+			db.insert(schema.transaction)
+				.values({
+					id: bankRow,
+					accountId: seeded.checking.id,
+					date: "2026-05-02",
+					amount: -150_000,
+					payeeId: seeded.landlordId,
+					memo: "Landlord, from the bank",
+				})
+				.run();
+			schedules.linkOccurrence(
+				seeded.budget.id,
+				schedule.id,
+				"2026-05-01",
+				bankRow,
+				"editor",
+			);
+			return { ...seeded, schedule, bankRow };
+		}
+
+		function damaged(
+			budgetId: string,
+			// biome-ignore lint/suspicious/noExplicitAny: the test edits arbitrary backup JSON
+			change: (backup: any) => void,
+		) {
+			const backup = JSON.parse(backupOf(budgetId));
+			change(backup);
+			return JSON.stringify(backup);
+		}
+
+		function expectBlocked(contents: string, problem: string) {
+			const before = rowCounts(db);
+			const preview = service.preview({ source: SOURCE, contents });
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors).not.toEqual([]);
+			for (const error of preview.errors) expect(error).toContain(problem);
+			expect(() =>
+				service.commit(restorerId, {
+					source: SOURCE,
+					contents,
+					name: "Damaged",
+				}),
+			).toThrow(
+				expect.objectContaining({
+					name: "MigrationImportError",
+					status: 422,
+					message: expect.stringContaining(problem),
+				}),
+			);
+			expect(rowCounts(db)).toEqual(before);
+		}
+
+		const linkedRow = (backup: {
+			scheduledTransactionOccurrences: unknown[];
+		}) =>
+			(
+				backup.scheduledTransactionOccurrences as Record<string, unknown>[]
+			).find((row) => row.status === "linked") as Record<string, unknown>;
+
+		it("blocks two occurrences of one schedule that Link the same transaction", () => {
+			const { budget } = seedLinkedMay();
+			const contents = damaged(budget.id, (backup) => {
+				backup.scheduledTransactionOccurrences.push({
+					...linkedRow(backup),
+					occurrenceDate: "2026-06-01",
+				});
+			});
+
+			expectBlocked(contents, "another occurrence's Link");
+		});
+
+		it("blocks occurrences of two schedules that Link the same transaction", () => {
+			const { budget, checking, landlordId } = seedLinkedMay();
+			const other = schedules.create(budget.id, {
+				accountId: checking.id,
+				frequency: "monthly",
+				nextDate: "2026-07-01",
+				amount: -150_000,
+				payeeId: landlordId,
+				memo: "Rent, second unit",
+			});
+			const contents = damaged(budget.id, (backup) => {
+				backup.scheduledTransactionOccurrences.push({
+					...linkedRow(backup),
+					scheduledTransactionId: other.id,
+				});
+			});
+
+			expectBlocked(contents, "another occurrence's Link");
+		});
+
+		it("blocks a Link to a transaction posted from a Scheduled Transaction", () => {
+			const { budget } = seedLinkedMay();
+			const [posted] = rentTransactions(budget.id);
+			const contents = damaged(budget.id, (backup) => {
+				linkedRow(backup).linkedTransactionId = posted.id;
+			});
+
+			expectBlocked(contents, "posted from a Scheduled Transaction");
+		});
+
+		it("restores a linked occurrence whose transaction was deleted", () => {
+			const { budget } = seedLinkedMay();
+			const contents = damaged(budget.id, (backup) => {
+				linkedRow(backup).linkedTransactionId = null;
+			});
+
+			expect(service.preview({ source: SOURCE, contents })).toMatchObject({
+				canCommit: true,
+				errors: [],
+			});
+			const restored = service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const [row] = schedules.list(restored.id);
+			expect(
+				db
+					.select({
+						status: schema.scheduledTransactionOccurrence.status,
+						linkedTransactionId:
+							schema.scheduledTransactionOccurrence.linkedTransactionId,
+					})
+					.from(schema.scheduledTransactionOccurrence)
+					.where(
+						eq(
+							schema.scheduledTransactionOccurrence.scheduledTransactionId,
+							row.id,
+						),
+					)
+					.all()
+					.filter(({ status }) => status === "linked"),
+			).toEqual([{ status: "linked", linkedTransactionId: null }]);
+		});
+	});
+
+	it("blocks a schedule or split line that transfers to its own account", () => {
+		const { budget, checking, rentCategoryId } = seedRentBudget();
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			memo: "Rent",
+			splits: [
+				{ amount: -100_000, categoryId: rentCategoryId },
+				{ amount: -50_000, categoryId: rentCategoryId },
+			],
+		});
+		const backup = JSON.parse(backupOf(budget.id));
+		const damage = (change: (copy: typeof backup) => void) => {
+			const copy = structuredClone(backup);
+			change(copy);
+			return service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(copy),
+			});
+		};
+
+		expect(
+			damage((copy) => {
+				copy.scheduledTransactionSplits[0].categoryId = null;
+				copy.scheduledTransactionSplits[0].transferAccountId = checking.id;
+			}).errors,
+		).toEqual([
+			expect.stringContaining("transfers to its schedule's own account"),
+		]);
+
+		const plainBackup = structuredClone(backup);
+		plainBackup.scheduledTransactionSplits = [];
+		plainBackup.scheduledTransactions[0].transferAccountId = checking.id;
+		const preview = service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(plainBackup),
+		});
+		expect(preview.canCommit).toBe(false);
+		expect(preview.errors).toEqual([
+			expect.stringContaining("transfers to its own account"),
+		]);
+	});
+
+	it("keeps the createdAt of each Account Balance Snapshot", () => {
+		const { budget, checking } = seedRentBudget();
+		new AccountBalanceSnapshotService(db).upsert(budget.id, checking.id, {
+			date: "2026-03-01",
+			balance: 975_000,
+			source: "manual",
+		});
+		const createdAt = new Date("2026-03-02T09:30:00.000Z");
+		db.update(schema.accountBalanceSnapshot)
+			.set({ createdAt })
+			.where(eq(schema.accountBalanceSnapshot.accountId, checking.id))
+			.run();
+
+		const restored = restore(budget.id);
+
+		const rows = db
+			.select({ createdAt: schema.accountBalanceSnapshot.createdAt })
+			.from(schema.accountBalanceSnapshot)
+			.innerJoin(
+				schema.financialAccount,
+				eq(schema.accountBalanceSnapshot.accountId, schema.financialAccount.id),
+			)
+			.where(eq(schema.financialAccount.budgetId, restored.id))
+			.all();
+		expect(rows).toEqual([{ createdAt }]);
+	});
+
+	it("blocks a backup whose schedule or occurrence points at something missing", () => {
+		const { budget, checking } = seedRentBudget();
+		schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "monthly",
+			nextDate: "2026-03-01",
+			amount: -150_000,
+			memo: "Rent",
+		});
+		schedules.catchUp(budget.id, new Date("2026-03-01T18:00:00Z"));
+		const backup = JSON.parse(backupOf(budget.id));
+		const before = rowCounts(db);
+
+		const missingCategory = structuredClone(backup);
+		missingCategory.scheduledTransactions[0].categoryId = "gone";
+		const orphanOccurrence = structuredClone(backup);
+		orphanOccurrence.scheduledTransactionOccurrences[0].scheduledTransactionId =
+			"gone";
+		const orphanSnapshot = structuredClone(backup);
+		orphanSnapshot.accountBalanceSnapshots = [
+			{ accountId: "gone", date: "2026-03-01", balance: 1, source: "manual" },
+		];
+
+		const missingLink = structuredClone(backup);
+		Object.assign(missingLink.scheduledTransactionOccurrences[0], {
+			status: "linked",
+			linkedTransactionId: "gone",
+		});
+
+		for (const damaged of [
+			missingCategory,
+			orphanOccurrence,
+			orphanSnapshot,
+			missingLink,
+		]) {
+			const preview = service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(damaged),
+			});
+			expect(preview.canCommit).toBe(false);
+			expect(preview.errors).toHaveLength(1);
+			expect(() =>
+				service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(damaged),
+					name: "Damaged",
+				}),
+			).toThrow();
+		}
+		expect(rowCounts(db)).toEqual(before);
 	});
 });

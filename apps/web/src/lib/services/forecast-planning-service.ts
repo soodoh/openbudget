@@ -8,6 +8,7 @@ import {
 	monthRange,
 } from "@/lib/contracts/common";
 import {
+	canHoldForecastPlanned,
 	type ForecastMonthSummary,
 	type ForecastPlannedPreview,
 	type ForecastPlannedResult,
@@ -384,7 +385,7 @@ function planPlannedEdit(
 			tx,
 			budgetId,
 			target.categoryId,
-			["income", "expense"],
+			canHoldForecastPlanned,
 			"Credit card payment Categories have no Planned amount",
 		);
 	}

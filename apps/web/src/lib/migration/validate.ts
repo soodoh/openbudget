@@ -1,20 +1,36 @@
+import { referenceMonthlyIncomeModeRefusal } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
+	type CategoryGroupKind,
 	categoryGroupKindRefusal,
 	isValidDay,
 	isValidMonth,
+	isValidReferenceMonthlyIncome,
 	isValidTimezone,
+	linkedAccountModeRefusal,
+	REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 	TARGET_CADENCE_LABELS,
 } from "@/lib/contracts/common";
 import {
+	budgetingScopeModeRefusal,
+	canHoldForecastPlanned,
+	flexBucketModeRefusal,
+	flexLayoutInitializedModeRefusal,
+	forecastLayoutModeRefusal,
 	forecastPlanTargetKey,
 	isForecastExpenseGroup,
 	isSameForecastPlanTarget,
 	moveRolloverInput,
+	rolloverModeRefusal,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
-import { canFundCardPayoff } from "@/lib/contracts/planning";
+import {
+	canFundCardPayoff,
+	scheduleDateProblem,
+	scheduleSplitProblem,
+} from "@/lib/contracts/planning";
+import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -26,11 +42,22 @@ import {
 
 const MAX_REPORTED_ERRORS = 20;
 
+/** A Category Group kind rule for plan targets, with the wording of its refusal. */
+interface CategoryKindRule {
+	isAllowedKind: (kind: CategoryGroupKind) => boolean;
+	describeRefusal: (categoryName: string) => string;
+}
+
 /**
  * Checks the IR's internal consistency before anything is written: refs are
- * unique and resolve, splits add up, transfers point back at each other, and
- * nothing would break a unique index. Returns the problems found (empty when
- * the IR can be committed). Source-independent: adapters only map fields.
+ * unique and resolve, splits add up, transfers point back at each other,
+ * nothing would break a unique index, sections only the other Budget Mode uses
+ * are empty, Budget settings the Budget Mode can't hold are unset, and
+ * Assigned, Planned, Move/Reset Rollover, Target, Target Snooze, Scheduled
+ * Transaction and Account Balance Snapshot rows pass the owning service's
+ * rules.
+ * Returns the problems found (empty when the IR can be committed).
+ * Source-independent: adapters only map fields. The README lists the checks.
  */
 export function validateNormalizedImport(
 	data: NormalizedBudgetImport,
@@ -61,6 +88,11 @@ export function validateNormalizedImport(
 		data.transactions.flatMap(({ splits }) => splits),
 		"split lines",
 	);
+	const schedules = refs(data.scheduledTransactions, "Scheduled Transactions");
+	refs(
+		data.scheduledTransactions.flatMap(({ splits }) => splits),
+		"Scheduled Transaction split lines",
+	);
 
 	const requireRef = (
 		map: ReadonlyMap<string, unknown>,
@@ -72,16 +104,44 @@ export function validateNormalizedImport(
 			fail(`${owner} refers to a missing ${kind} (${ref}).`);
 	};
 
-	for (const group of data.categoryGroups) {
-		const refusal = categoryGroupKindRefusal(data.budget.mode, group.kind);
-		if (refusal !== null) fail(`Category Group "${group.name}": ${refusal}`);
-	}
+	const failRefusals = (owner: string, refusals: (string | null)[]) => {
+		for (const refusal of refusals)
+			if (refusal !== null) fail(`${owner}: ${refusal}`);
+	};
+	const mode = data.budget.mode;
+
+	failRefusals("The Budget", [
+		// null means "unset", which every Budget Mode can hold.
+		data.budget.referenceMonthlyIncome === null
+			? null
+			: referenceMonthlyIncomeModeRefusal(mode),
+		isValidReferenceMonthlyIncome(data.budget.referenceMonthlyIncome)
+			? null
+			: REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
+		forecastLayoutModeRefusal(mode, data.budget.forecastLayout),
+		flexLayoutInitializedModeRefusal(mode, data.budget.flexLayoutInitialized),
+	]);
+	for (const group of data.categoryGroups)
+		failRefusals(`Category Group "${group.name}"`, [
+			categoryGroupKindRefusal(mode, group.kind),
+			budgetingScopeModeRefusal(mode, group.budgetingScope),
+			flexBucketModeRefusal(mode, group.flexBucket),
+			rolloverModeRefusal(mode, group.rollover),
+		]);
+	failRefusals("The Flex Budget", [
+		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
+	]);
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
 		const owner = `Category "${cat.name}"`;
 		requireRef(groups, cat.groupRef, owner, "Category Group");
 		requireRef(accounts, cat.linkedAccountRef, owner, "account");
+		failRefusals(owner, [
+			cat.linkedAccountRef === null ? null : linkedAccountModeRefusal(mode),
+			flexBucketModeRefusal(mode, cat.flexBucket),
+			rolloverModeRefusal(mode, cat.rollover),
+		]);
 		if (cat.linkedAccountRef !== null) {
 			if (linkedAccounts.has(cat.linkedAccountRef))
 				fail(
@@ -124,6 +184,7 @@ export function validateNormalizedImport(
 			owner,
 			"Category",
 		);
+		requireRef(schedules, tx.scheduleRef, owner, "Scheduled Transaction");
 		for (const tagRef of tx.tagRefs) requireRef(tags, tagRef, owner, "Tag");
 		uniquePerAccount(tx, "importId");
 		uniquePerAccount(tx, "externalTransactionId");
@@ -180,6 +241,102 @@ export function validateNormalizedImport(
 		return false;
 	};
 
+	/** How many linked occurrences, in any schedule, Link each transaction. */
+	const linkCounts = new Map<string, number>();
+	for (const { occurrences } of data.scheduledTransactions)
+		for (const { status, linkedTransactionRef } of occurrences)
+			if (status === "linked" && linkedTransactionRef !== null)
+				linkCounts.set(
+					linkedTransactionRef,
+					(linkCounts.get(linkedTransactionRef) ?? 0) + 1,
+				);
+
+	for (const schedule of data.scheduledTransactions) {
+		const owner = `Scheduled Transaction ${schedule.ref}`;
+		if (!isValidDay(schedule.nextDate))
+			fail(`${owner} has an invalid next date ${schedule.nextDate}.`);
+		if (schedule.endDate !== null && !isValidDay(schedule.endDate))
+			fail(`${owner} has an invalid end date ${schedule.endDate}.`);
+		const rangeProblem = scheduleDateProblem(schedule);
+		if (rangeProblem) fail(`${owner}: ${rangeProblem}.`);
+		if (
+			schedule.anchorDay !== null &&
+			(schedule.anchorDay < 1 || schedule.anchorDay > 31)
+		)
+			fail(`${owner} has an invalid anchor day ${schedule.anchorDay}.`);
+		const splitProblem = scheduleSplitProblem(
+			{
+				amount: schedule.amount,
+				hasCategory: schedule.categoryRef !== null,
+				hasTransfer: schedule.transferAccountRef !== null,
+			},
+			schedule.splits.map(({ amount }) => amount),
+		);
+		if (splitProblem) fail(`${owner}: ${splitProblem}.`);
+		requireRef(accounts, schedule.accountRef, owner, "account");
+		requireRef(accounts, schedule.transferAccountRef, owner, "account");
+		if (schedule.transferAccountRef === schedule.accountRef)
+			fail(`${owner} transfers to its own account.`);
+		requireRef(payees, schedule.payeeRef, owner, "Payee");
+		requireRef(categories, schedule.categoryRef, owner, "Category");
+		for (const tagRef of schedule.tagRefs)
+			requireRef(tags, tagRef, owner, "Tag");
+		for (const { date, status, linkedTransactionRef } of schedule.occurrences) {
+			if (!isValidDay(date))
+				fail(`${owner} has an occurrence on an invalid date ${date}.`);
+			if (status !== "linked" && linkedTransactionRef !== null)
+				fail(
+					`${owner}'s ${status} occurrence on ${date} has a linked transaction.`,
+				);
+			requireRef(
+				transactions,
+				linkedTransactionRef,
+				`${owner}'s occurrence on ${date}`,
+				"transaction",
+			);
+			const linked =
+				linkedTransactionRef === null
+					? undefined
+					: transactions.get(linkedTransactionRef);
+			if (!linked) continue;
+			const linkProblem = occurrenceLinkProblem({
+				postedFromSchedule: linked.scheduleRef !== null,
+				heldByAnotherLink: (linkCounts.get(linked.ref) ?? 0) > 1,
+			});
+			if (linkProblem)
+				fail(`${owner}'s occurrence on ${date}: ${linkProblem}.`);
+		}
+		if (
+			new Set(schedule.occurrences.map(({ date }) => date)).size !==
+			schedule.occurrences.length
+		)
+			fail(`${owner} records the same occurrence date twice.`);
+		for (const line of schedule.splits) {
+			const lineOwner = `Scheduled Transaction split line ${line.ref}`;
+			requireRef(payees, line.payeeRef, lineOwner, "Payee");
+			requireRef(categories, line.categoryRef, lineOwner, "Category");
+			requireRef(accounts, line.transferAccountRef, lineOwner, "account");
+			if (line.transferAccountRef === schedule.accountRef)
+				fail(`${lineOwner} transfers to its schedule's own account.`);
+			for (const tagRef of line.tagRefs)
+				requireRef(tags, tagRef, lineOwner, "Tag");
+		}
+	}
+
+	const snapshotKeys = new Set<string>();
+	for (const snapshot of data.balanceSnapshots) {
+		const owner = "An Account Balance Snapshot";
+		requireRef(accounts, snapshot.accountRef, owner, "account");
+		if (!isValidDay(snapshot.date))
+			fail(`${owner} has an invalid date ${snapshot.date}.`);
+		const key = `${snapshot.accountRef}\u0000${snapshot.date}`;
+		if (snapshotKeys.has(key))
+			fail(
+				`An account has two Account Balance Snapshots for ${snapshot.date}.`,
+			);
+		snapshotKeys.add(key);
+	}
+
 	const assigned = new Set<string>();
 	if (modeAllows(data.assignments, "zero_based", "Assigned amounts"))
 		for (const a of data.assignments) {
@@ -198,12 +355,26 @@ export function validateNormalizedImport(
 
 	/**
 	 * Reports a target whose Category or group is missing, or whose group
-	 * isn't an expense group; returns the target.
+	 * isn't an expense group; returns the target. `categoryKindRule` also
+	 * restricts which Category Group kinds a Category target may be in.
 	 */
-	const checkedTarget = (target: NormalizedPlanTarget, owner: string) =>
+	const checkedTarget = (
+		target: NormalizedPlanTarget,
+		owner: string,
+		categoryKindRule?: CategoryKindRule,
+	) =>
 		resolvePlanTarget(target, {
 			category: (ref) => {
 				requireRef(categories, ref, owner, "Category");
+				const cat = categories.get(ref);
+				const kind = cat && groups.get(cat.groupRef)?.kind;
+				if (
+					cat &&
+					kind &&
+					categoryKindRule &&
+					!categoryKindRule.isAllowedKind(kind)
+				)
+					fail(`${owner} ${categoryKindRule.describeRefusal(cat.name)}`);
 				return ref;
 			},
 			group: (ref) => {
@@ -216,14 +387,29 @@ export function validateNormalizedImport(
 				return ref;
 			},
 		});
-	const checkedTargetKey = (target: NormalizedPlanTarget, owner: string) =>
-		forecastPlanTargetKey(checkedTarget(target, owner));
+	const checkedTargetKey = (
+		target: NormalizedPlanTarget,
+		owner: string,
+		categoryKindRule?: CategoryKindRule,
+	) => forecastPlanTargetKey(checkedTarget(target, owner, categoryKindRule));
+	/** The Category kind rule the Rollover services apply to a Move or Reset. */
+	const rolloverCategoryRule: CategoryKindRule = {
+		isAllowedKind: isForecastExpenseGroup,
+		describeRefusal: (name: string) =>
+			`refers to Category "${name}", which isn't an expense Category.`,
+	};
+	/** The Category kind rule `ForecastPlanningService` applies to a Planned write. */
+	const plannedCategoryRule: CategoryKindRule = {
+		isAllowedKind: canHoldForecastPlanned,
+		describeRefusal: (name: string) =>
+			`refers to Category "${name}", which is a Credit Card Payment Category.`,
+	};
 
 	const planned = new Set<string>();
 	if (modeAllows(data.plannedEntries, "forecast", "Planned amounts"))
 		for (const entry of data.plannedEntries) {
 			const owner = `Planned for ${entry.month}`;
-			const key = `${checkedTargetKey(entry.target, owner)}\u0000${entry.entryKind}\u0000${entry.month}`;
+			const key = `${checkedTargetKey(entry.target, owner, plannedCategoryRule)}\u0000${entry.entryKind}\u0000${entry.month}`;
 			requireMonth(entry.month, "Planned");
 			if (!setForecastPlannedInput.shape.amount.safeParse(entry.amount).success)
 				fail(`${owner} is negative (${entry.amount}).`);
@@ -236,8 +422,8 @@ export function validateNormalizedImport(
 	if (modeAllows(data.rolloverMoves, "forecast", "Move Rollovers"))
 		for (const move of data.rolloverMoves) {
 			const owner = `A Move Rollover in ${move.month}`;
-			const from = checkedTarget(move.from, owner);
-			const to = checkedTarget(move.to, owner);
+			const from = checkedTarget(move.from, owner, rolloverCategoryRule);
+			const to = checkedTarget(move.to, owner, rolloverCategoryRule);
 			requireMonth(move.month, "A Move Rollover");
 			if (!moveRolloverInput.shape.amount.safeParse(move.amount).success)
 				fail(`${owner} moves an amount of 0.`);
@@ -248,7 +434,7 @@ export function validateNormalizedImport(
 	if (modeAllows(data.rolloverResets, "forecast", "Reset Rollovers"))
 		for (const reset of data.rolloverResets) {
 			const owner = `A Reset Rollover in ${reset.month}`;
-			const key = `${checkedTargetKey(reset.target, owner)}\u0000${reset.month}`;
+			const key = `${checkedTargetKey(reset.target, owner, rolloverCategoryRule)}\u0000${reset.month}`;
 			requireMonth(reset.month, "A Reset Rollover");
 			if (resets.has(key))
 				fail(

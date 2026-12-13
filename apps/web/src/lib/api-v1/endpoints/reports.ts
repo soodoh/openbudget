@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { isValidMonth } from "@/lib/contracts/common";
+import {
+	exceedsReportRangeCap,
+	isValidMonth,
+	MAX_REPORT_MONTHS,
+} from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
-import {
-	ReportService,
-	ReportServiceError,
-} from "@/lib/services/report-service";
+import { ReportService } from "@/lib/services/report-service";
 import { apiV1Component } from "../components";
 import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
 import { currencyFields } from "../schemas";
@@ -20,13 +21,24 @@ const monthRangeQuery = z
 			.string()
 			.refine(isValidMonth, "expected YYYY-MM")
 			.describe(
-				"Last month of the report, as `YYYY-MM`. Not before `start_month`.",
+				`Last month of the report, as \`YYYY-MM\`. Not before \`start_month\`. The range from \`start_month\` to \`end_month\`, counting both, may cover at most ${MAX_REPORT_MONTHS} months.`,
 			),
 	})
 	.refine((query) => query.start_month <= query.end_month, {
 		path: ["end_month"],
 		message: "must not be before start_month",
-	});
+	})
+	.refine(
+		(query) =>
+			!isValidMonth(query.start_month) ||
+			!isValidMonth(query.end_month) ||
+			query.start_month > query.end_month ||
+			!exceedsReportRangeCap(query.start_month, query.end_month),
+		{
+			path: ["end_month"],
+			message: `range must cover at most ${MAX_REPORT_MONTHS} months, counting start_month and end_month`,
+		},
+	);
 
 const minorUnits = (description: string) => z.int().describe(description);
 
@@ -115,21 +127,6 @@ function currencyOf(
 	};
 }
 
-/**
- * Safety net behind the query schema: maps a range problem the service still
- * finds to `400 invalid_request`, since the service's message uses internal names.
- */
-function rangeErrorsAs400<T>(report: () => T): T {
-	try {
-		return report();
-	} catch (error) {
-		if (error instanceof ReportServiceError) {
-			throw new ApiV1Error(400, "invalid_request", `query: ${error.message}`);
-		}
-		throw error;
-	}
-}
-
 const reportDescription =
 	"Takes the same month range as the in-app report and gives the same totals.";
 
@@ -146,12 +143,10 @@ export const getSpendingReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1SpendingReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getSpendingBreakdown(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getSpendingBreakdown(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {
@@ -182,12 +177,10 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1IncomeExpenseReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getIncomeExpense(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getIncomeExpense(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {
@@ -218,12 +211,10 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getNetWorth(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getNetWorth(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {

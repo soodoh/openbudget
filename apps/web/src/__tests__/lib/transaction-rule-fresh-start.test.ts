@@ -461,6 +461,81 @@ describe("Fresh Start Transaction Rules", () => {
 		]);
 	});
 
+	it("names a lost reference to a deleted Tag or Category generically, never by its row id", () => {
+		const travelId = new TagService(db).create(
+			sourceId,
+			{ name: "Travel" },
+			"owner",
+		).id;
+		const categories = new CategoryService(db);
+		const group = categories.createGroup(sourceId, { name: "Trips" });
+		const flightsId = categories.createCategory(sourceId, group.id, {
+			name: "Flights",
+		}).id;
+		addRule("Trips", {
+			conditions: [
+				{ field: "tags", operator: "has_any", tagIds: [travelId] },
+				{ field: "category", operator: "is", categoryIds: [flightsId] },
+			],
+			actions: { setHidden: true },
+		});
+		addRule("Card payments", {
+			conditions: [
+				{ field: "account", operator: "is", accountIds: [chaseVisaId] },
+			],
+			actions: {
+				classification: {
+					type: "setCategory",
+					categoryId: chaseVisaCategoryId,
+				},
+			},
+		});
+		new TagService(db).delete(sourceId, travelId);
+		categories.deleteCategory(sourceId, flightsId);
+
+		const targetId = freshStart("forecast");
+
+		const [trips, cardPayments] = rules.list(targetId);
+		expect(trips).toMatchObject({ enabled: false, hasWarning: true });
+		expect(trips.warningMessage).toBe(
+			"Not carried over by Fresh Start: a deleted Tag, a deleted Category.",
+		);
+		expect(trips.warningMessage).not.toContain(travelId);
+		expect(trips.warningMessage).not.toContain(flightsId);
+		expect(cardPayments.warningMessage).toContain('Category "Chase Visa"');
+	});
+
+	it("names a lost Member Attribution to a deleted user generically", () => {
+		db.insert(schema.transactionRule)
+			.values({
+				id: "attributed",
+				budgetId: sourceId,
+				name: "Gone",
+				priority: 0,
+				conditions: [
+					{
+						field: "memberAttribution",
+						enabled: true,
+						operator: "is",
+						userIds: ["ghost"],
+					},
+				],
+				actions: {
+					classification: { type: "unchanged" },
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		const targetId = freshStart("zero_based");
+
+		const [gone] = rules.list(targetId);
+		expect(gone.warningMessage).toBe(
+			"Not carried over by Fresh Start: Member Attribution to a deleted user.",
+		);
+	});
+
 	it("leaves the original Budget's rules unchanged", () => {
 		addWorkedExampleRules();
 		const before = rules.list(sourceId);

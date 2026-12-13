@@ -6,14 +6,18 @@ import { budget } from "../../db/schema";
 
 type BudgetSelectDb = Pick<BunSQLiteDatabase<typeof schema>, "select">;
 
-function requireBudgetMode(
+/**
+ * Throws 404 when the Budget is missing, and 422 with `refusal(mode)` when that
+ * returns a message (a contracts `*ModeRefusal` predicate), so a service and
+ * Migration Import share both the rule and the lookup.
+ */
+export function requireModeAllows(
 	db: BudgetSelectDb,
 	budgetId: string,
-	expectedMode: BudgetMode,
+	refusal: (mode: BudgetMode) => string | null,
 	options: {
-		message: string;
 		createError?: (message: string, status: 404 | 422) => unknown;
-	},
+	} = {},
 ): void {
 	const createError =
 		options.createError ??
@@ -27,9 +31,27 @@ function requireBudgetMode(
 	if (!row) {
 		throw createError("Budget not found", 404);
 	}
-	if (row.mode !== expectedMode) {
-		throw createError(options.message, 422);
+	const message = refusal(row.mode);
+	if (message !== null) {
+		throw createError(message, 422);
 	}
+}
+
+function requireBudgetMode(
+	db: BudgetSelectDb,
+	budgetId: string,
+	expectedMode: BudgetMode,
+	options: {
+		message: string;
+		createError?: (message: string, status: 404 | 422) => unknown;
+	},
+): void {
+	requireModeAllows(
+		db,
+		budgetId,
+		(mode) => (mode === expectedMode ? null : options.message),
+		options,
+	);
 }
 
 export function requireZeroBasedMode(

@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import {
+	accountBalanceSnapshot,
 	budget,
 	category,
 	categoryGroup,
@@ -12,6 +13,7 @@ import {
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionOccurrence,
 	scheduledTransactionSplit,
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
@@ -34,16 +36,14 @@ import { UserSettingsService } from "@/lib/services/user-settings-service";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class ExportServiceError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
+export class ExportServiceError extends ServiceError {
+	constructor(status: ServiceError["status"], message: string) {
+		super(status, message);
 		this.name = "ExportServiceError";
-		this.status = status;
 	}
 }
 
@@ -93,6 +93,7 @@ export interface BudgetBackup {
 	appVersion: string;
 	budget: BackupBudget;
 	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
@@ -105,6 +106,10 @@ export interface BudgetBackup {
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<
 		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
+	>;
+	/** Which occurrence dates each schedule already posted. */
+	scheduledTransactionOccurrences: Array<
+		typeof scheduledTransactionOccurrence.$inferSelect
 	>;
 	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
 	scheduledTransactionSplits: Array<
@@ -184,10 +189,9 @@ export function formatMinorUnitsForCsv(
 	currencyCode: string,
 ): string {
 	if (!Number.isSafeInteger(amount)) {
-		throw new ExportServiceError(
-			500,
-			`Amount must be a safe integer in minor units: ${amount}`,
-		);
+		// A broken invariant, not a client error. It is a plain Error because
+		// ServiceError has no 500 status; /api/v1 answers it as internal_error.
+		throw new Error(`Amount must be a safe integer in minor units: ${amount}`);
 	}
 	const exponent = getMinorUnitExponent(currencyCode);
 	const negative = amount < 0;
@@ -652,6 +656,49 @@ export class ExportService {
 					.where(
 						inArray(scheduledTransactionSplit.scheduledTransactionId, chunk),
 					)
+					// Insertion order is the line order the schedule shows.
+					.orderBy(sql`${scheduledTransactionSplit}.rowid`)
+					.all(),
+			);
+		}
+
+		const scheduledTransactionOccurrences: Array<
+			typeof scheduledTransactionOccurrence.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(scheduleIds)) {
+			appendRows(
+				scheduledTransactionOccurrences,
+				this.db
+					.select()
+					.from(scheduledTransactionOccurrence)
+					.where(
+						inArray(
+							scheduledTransactionOccurrence.scheduledTransactionId,
+							chunk,
+						),
+					)
+					.orderBy(
+						asc(scheduledTransactionOccurrence.scheduledTransactionId),
+						asc(scheduledTransactionOccurrence.occurrenceDate),
+					)
+					.all(),
+			);
+		}
+
+		const accountBalanceSnapshots: Array<
+			typeof accountBalanceSnapshot.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				accountBalanceSnapshots,
+				this.db
+					.select()
+					.from(accountBalanceSnapshot)
+					.where(inArray(accountBalanceSnapshot.accountId, chunk))
+					.orderBy(
+						asc(accountBalanceSnapshot.accountId),
+						asc(accountBalanceSnapshot.date),
+					)
 					.all(),
 			);
 		}
@@ -723,6 +770,7 @@ export class ExportService {
 			appVersion,
 			budget: scrubBudget(budgetRow),
 			accounts: accounts.map(withoutSyncState),
+			accountBalanceSnapshots,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),
@@ -734,6 +782,7 @@ export class ExportService {
 			splits,
 			transactionSplitTags,
 			scheduledTransactions: scheduledTransactions.map(withoutSyncState),
+			scheduledTransactionOccurrences,
 			scheduledTransactionTags,
 			scheduledTransactionSplits,
 			scheduledTransactionSplitTags,

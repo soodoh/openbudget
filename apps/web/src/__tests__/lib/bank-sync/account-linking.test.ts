@@ -13,12 +13,19 @@ import { CategoryService } from "@/lib/services/category-service";
 import { ServiceError } from "@/lib/services/payee-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { testConfig } from "../../test-config";
 import { createTestDb } from "../../test-utils";
 import {
 	fakeProvider,
 	providerAccount,
 	providerTransaction,
 } from "./fake-provider";
+
+// Syncs drain the Attachment deletion queue, which reads the instance config.
+vi.mock("@/server/config", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/server/config")>()),
+	getConfig: () => testConfig(),
+}));
 
 const KEY = "q6iY8wF0r5bJ1m4v2Zs7Tn9cXeL3dKpQhRjUoGaWbEY=";
 const NOW = new Date("2025-12-01T12:00:00Z");

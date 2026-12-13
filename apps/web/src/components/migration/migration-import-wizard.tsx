@@ -41,6 +41,8 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["assignedMonths", "Months with Assigned"],
 	["targets", "Targets"],
 	["targetSnoozes", "Target Snoozes"],
+	["scheduledTransactions", "Scheduled Transactions"],
+	["balanceSnapshots", "Account Balance Snapshots"],
 ];
 
 /**
@@ -232,6 +234,12 @@ function MigrationPreviewStep({
 							required
 						/>
 					</div>
+					{preview.sourceFormat && (
+						<p className="text-muted-foreground text-sm">
+							File format:{" "}
+							<Badge variant="secondary">{preview.sourceFormat}</Badge>
+						</p>
+					)}
 					<Card>
 						<CardHeader>
 							<CardTitle>Budget Mode</CardTitle>

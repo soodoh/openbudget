@@ -46,6 +46,9 @@ export const queryKeys = {
 	payeeCatalog: (budgetId: string) =>
 		["payees", budgetId, { include: "references" }] as const,
 	tags: (budgetId: string) => ["tags", budgetId] as const,
+	/** One transaction's Attachments; Attachment writes also refresh the Register's rows. */
+	transactionAttachments: (budgetId: string, transactionId: string) =>
+		["transaction-attachments", budgetId, transactionId] as const,
 	transactions,
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
@@ -56,6 +59,9 @@ export const queryKeys = {
 	recurring,
 	recurringMonth: (budgetId: string, month: Month) =>
 		[...recurring(budgetId), month] as const,
+	/** Nested under `recurring` so ledger and schedule edits refresh it. */
+	recurringDetected: (budgetId: string) =>
+		[...recurring(budgetId), "detected"] as const,
 	/** Nested under `recurring` so ledger edits refresh the Link picker too. */
 	recurringLinkCandidates: (
 		budgetId: string,

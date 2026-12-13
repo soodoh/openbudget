@@ -25,7 +25,7 @@ export type ApiV1Method = (typeof API_V1_METHODS)[number];
 
 /** Descriptions of error responses, by HTTP status. */
 export type ApiV1ErrorResponses = Partial<
-	Record<400 | 403 | 404 | 409 | 422, string>
+	Record<400 | 403 | 404 | 409 | 410 | 422, string>
 >;
 
 /** The Budget a Budget-scoped request reached, as checked on this request. */

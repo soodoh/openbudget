@@ -212,6 +212,51 @@ export interface ScheduledTransactionDto {
 	splits: ScheduledSplitDto[];
 }
 
+/**
+ * The date rules every Scheduled Transaction obeys, whether it is saved through
+ * the service or restored from a backup. Returns the problem, or null.
+ */
+export function scheduleDateProblem({
+	frequency,
+	intervalDays,
+	endDate,
+	nextDate,
+}: {
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+	endDate: Day | string | null;
+	nextDate: Day | string;
+}): string | null {
+	if (
+		frequency === "custom_days" &&
+		(intervalDays === null || intervalDays < 1)
+	)
+		return "Custom schedules require interval days";
+	if (endDate !== null && endDate < nextDate)
+		return "End date must be on or after the next occurrence";
+	return null;
+}
+
+/**
+ * The split rules every Scheduled Transaction obeys: a split schedule has no
+ * parent category or top-level transfer, and its lines sum to its amount (the
+ * sum is a BigInt so it can't lose precision). Returns the problem, or null.
+ */
+export function scheduleSplitProblem(
+	schedule: { amount: number; hasCategory: boolean; hasTransfer: boolean },
+	splitAmounts: readonly number[],
+): string | null {
+	if (splitAmounts.length === 0) return null;
+	if (schedule.hasCategory)
+		return "A split schedule cannot have a parent category";
+	if (schedule.hasTransfer)
+		return "A split schedule cannot have a top-level transfer";
+	const total = splitAmounts.reduce((sum, amount) => sum + BigInt(amount), 0n);
+	if (total !== BigInt(schedule.amount))
+		return "Split amounts must sum to the scheduled amount";
+	return null;
+}
+
 export const createScheduledInput = z.object({
 	accountId: z.string(),
 	transferAccountId: z.string().min(1).nullable().optional(),

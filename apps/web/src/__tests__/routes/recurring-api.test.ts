@@ -2,7 +2,10 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
-import type { RecurringMonthDto } from "@/lib/contracts/recurring";
+import type {
+	DetectedRecurringCandidateDto,
+	RecurringMonthDto,
+} from "@/lib/contracts/recurring";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
 
@@ -61,7 +64,14 @@ describe("Recurring month API", () => {
 		return budgetId;
 	}
 
-	async function getMonth(budgetId: string, query: string): Promise<Response> {
+	/** Imports a route module once the mocks are in place, and calls its GET. */
+	async function get(
+		route: () => Promise<{
+			Route: { options: { server?: { handlers?: unknown } } };
+		}>,
+		budgetId: string,
+		path: string,
+	): Promise<Response> {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth-middleware", () => ({
 			requireSession: vi.fn(async () => ({ user: { id: userId } })),
@@ -70,22 +80,25 @@ describe("Recurring month API", () => {
 				budgetRole: actorRole,
 			})),
 		}));
-		const routeModule = await import(
-			"@/routes/api/budgets/$budgetId/recurring"
-		);
-		const handlers = routeModule.Route.options.server?.handlers as
+		const handlers = (await route()).Route.options.server?.handlers as
 			| Record<string, RouteHandler>
 			| undefined;
 		const handler = handlers?.GET;
 		if (!handler) throw new Error("Missing GET route handler");
 		const res = await handler({
-			request: new Request(
-				`http://localhost/api/budgets/${budgetId}/recurring${query}`,
-			),
+			request: new Request(`http://localhost/api/budgets/${budgetId}/${path}`),
 			params: { budgetId },
 		});
 		if (!(res instanceof Response)) throw new Error("Expected Response");
 		return res;
+	}
+
+	function getMonth(budgetId: string, query: string): Promise<Response> {
+		return get(
+			() => import("@/routes/api/budgets/$budgetId/recurring"),
+			budgetId,
+			`recurring${query}`,
+		);
 	}
 
 	it.each(["zero_based", "forecast"] as const)(
@@ -120,4 +133,49 @@ describe("Recurring month API", () => {
 			expect((await getMonth(budgetId, query)).status).toBe(400);
 		}
 	});
+
+	it.each(["zero_based", "forecast"] as const)(
+		"lets a Viewer read Detected Recurring candidates in %s mode",
+		async (mode) => {
+			actorRole = "viewer";
+			const budgetId = seedBudget(mode);
+			const account = db.select().from(schema.financialAccount).get();
+			const payeeId = generateId();
+			db.insert(schema.payee)
+				.values({ id: payeeId, budgetId, name: "Apple" })
+				.run();
+			for (const date of ["2026-01-03", "2026-02-03", "2026-03-03"]) {
+				db.insert(schema.transaction)
+					.values({
+						id: generateId(),
+						accountId: account?.id ?? "",
+						payeeId,
+						date,
+						amount: -299,
+					})
+					.run();
+			}
+			const res = await get(
+				() => import("@/routes/api/budgets/$budgetId/recurring.detected"),
+				budgetId,
+				"recurring/detected",
+			);
+
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as DetectedRecurringCandidateDto[];
+			expect(body).toMatchObject([
+				{
+					patternKey: '["apple","monthly","-299"]',
+					payeeId,
+					frequency: "monthly",
+					suggestedAutoPost: true,
+					history: [
+						{ date: "2026-01-03" },
+						{ date: "2026-02-03" },
+						{ date: "2026-03-03" },
+					],
+				},
+			]);
+		},
+	);
 });

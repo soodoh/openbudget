@@ -1,15 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Day, Month } from "../contracts/common";
+import type { ScheduledOccurrenceInput } from "../contracts/planning";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
 } from "../contracts/query-keys";
 import type {
+	DetectedRecurringCandidateDto,
 	LinkScheduledOccurrenceInput,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
 } from "../contracts/recurring";
-import type { LinkOccurrenceResult } from "../services/scheduled-transaction-service";
+import type {
+	LinkOccurrenceResult,
+	UndoOccurrenceOverrideResult,
+} from "../services/scheduled-transaction-service";
 import { readErrorMessage } from "./read-error-message";
 
 export function useRecurringMonth(budgetId: string, month: Month) {
@@ -29,6 +34,25 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;
+		},
+	});
+}
+
+/** The Detected Recurring candidates found in the budget's ledger. */
+export function useDetectedRecurring(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.recurringDetected(budgetId),
+		queryFn: async () => {
+			const res = await fetch(`/api/budgets/${budgetId}/recurring/detected`);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(
+						res,
+						"Failed to fetch Detected Recurring candidates",
+					),
+				);
+			}
+			return res.json() as Promise<DetectedRecurringCandidateDto[]>;
 		},
 	});
 }
@@ -84,6 +108,36 @@ export function useLinkScheduledOccurrence(budgetId: string) {
 				);
 			}
 			return res.json() as Promise<LinkOccurrenceResult>;
+		},
+		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
+	});
+}
+
+/** Undo skip / Unlink: removes one occurrence's Skip or Link. */
+export function useUndoScheduledOccurrenceOverride(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({
+			scheduleId,
+			occurrenceDate,
+		}: ScheduledOccurrenceInput & { scheduleId: string }) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/scheduled-transactions/${scheduleId}/undo`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ occurrenceDate }),
+				},
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(
+						res,
+						"Failed to undo scheduled occurrence override",
+					),
+				);
+			}
+			return res.json() as Promise<UndoOccurrenceOverrideResult>;
 		},
 		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
 	});
