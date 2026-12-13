@@ -22,6 +22,8 @@ export interface AccountSummary {
 	closed: boolean;
 	notes: string | null;
 	sortOrder: number;
+	/** Member Attribution: the member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -33,6 +35,7 @@ export interface CreateAccountInput {
 	type: AccountType;
 	onBudget?: boolean;
 	notes?: string | null;
+	attributedUserId?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -44,6 +47,9 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+	attributedUserId?: string | null;
+	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
+	applyAttributionToExisting?: boolean;
 }
 
 export interface AccountBalanceSnapshotDto {
@@ -199,6 +205,8 @@ export interface SplitDraft {
 	amount: Minor;
 	memo?: string | null;
 	tagIds?: string[];
+	/** Member Attribution override; omitted keeps the line's, or inherits the parent's. */
+	attributedUserId?: string | null;
 }
 
 export interface TransactionSplitDto {
@@ -211,6 +219,8 @@ export interface TransactionSplitDto {
 	categoryName: string | null;
 	amount: Minor;
 	memo: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
 	tags: TagReference[];
 }
 
@@ -233,6 +243,8 @@ export interface TransactionDto {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
 	splitTransferParent?: {
@@ -275,6 +287,7 @@ export interface CreateTransactionInput {
 	reviewStatus?: ReviewStatus;
 	reviewerId?: string | null;
 	reviewNote?: string | null;
+	attributedUserId?: string | null;
 	isHidden?: boolean;
 	transferAccountId?: string | null;
 	tagIds?: string[];

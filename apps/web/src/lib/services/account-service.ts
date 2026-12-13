@@ -7,6 +7,7 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
+	transactionSplit,
 } from "@/db/schema";
 import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
@@ -29,6 +30,7 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
+import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -45,6 +47,8 @@ const accountFields = z.object({
 	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
 	notes: z.string().nullable().optional(),
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId: z.string().min(1).nullable().optional(),
 });
 const createInput = accountFields.extend({
 	openingBalance: z
@@ -59,6 +63,8 @@ const createInput = accountFields.extend({
 const updateInput = accountFields.partial().extend({
 	closed: z.boolean().optional(),
 	sortOrder: z.number().int().optional(),
+	/** Also re-attribute the account's existing transactions and inherited splits. */
+	applyAttributionToExisting: z.boolean().optional(),
 });
 const reconcileInput = z.object({
 	accountId: z.string().min(1),
@@ -102,6 +108,7 @@ function accountSummaries(
 			closed: financialAccount.closed,
 			notes: financialAccount.notes,
 			sortOrder: financialAccount.sortOrder,
+			attributedUserId: financialAccount.attributedUserId,
 			workingBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
 			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
@@ -210,6 +217,7 @@ export function requireOpenAccounts(
 			type: financialAccount.type,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			attributedUserId: financialAccount.attributedUserId,
 		})
 		.from(financialAccount)
 		.where(
@@ -242,6 +250,37 @@ function hasTransactions(db: DbExecutor, accountId: string): boolean {
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
  * Budget gets an on-budget credit card. Returns the new account id.
  */
+/**
+ * Retroactive Member Attribution: every transaction in the account takes the
+ * new attribution, and so does each split line that still carried its parent's
+ * (a line the user overrode keeps its own).
+ */
+function reattributeExisting(
+	tx: DbExecutor,
+	accountId: string,
+	attributedUserId: string | null,
+) {
+	tx.update(transactionSplit)
+		.set({ attributedUserId })
+		.where(
+			and(
+				inArray(
+					transactionSplit.transactionId,
+					tx
+						.select({ id: transaction.id })
+						.from(transaction)
+						.where(eq(transaction.accountId, accountId)),
+				),
+				sql`${transactionSplit.attributedUserId} is (select ${transaction.attributedUserId} from ${transaction} where ${transaction.id} = ${transactionSplit.transactionId})`,
+			),
+		)
+		.run();
+	tx.update(transaction)
+		.set({ attributedUserId })
+		.where(eq(transaction.accountId, accountId))
+		.run();
+}
+
 export function insertAccount(
 	tx: DbExecutor,
 	budgetId: string,
@@ -250,6 +289,7 @@ export function insertAccount(
 		type: AccountType;
 		onBudget: boolean;
 		notes: string | null;
+		attributedUserId?: string | null;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
@@ -386,7 +426,14 @@ export class AccountService {
 		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
-			const id = insertAccount(tx, budgetId, { name, type, onBudget, notes });
+			requireAttributionMember(tx, budgetId, parsed.attributedUserId);
+			const id = insertAccount(tx, budgetId, {
+				name,
+				type,
+				onBudget,
+				notes,
+				attributedUserId: parsed.attributedUserId ?? null,
+			});
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
@@ -439,8 +486,17 @@ export class AccountService {
 						409,
 						"Cannot change account type or on-budget status with transaction history",
 					);
+				const { applyAttributionToExisting, ...accountInput } = input;
+				requireAttributionMember(tx, budgetId, input.attributedUserId);
+				if (
+					applyAttributionToExisting &&
+					input.attributedUserId !== undefined &&
+					input.attributedUserId !== current.attributedUserId
+				) {
+					reattributeExisting(tx, accountId, input.attributedUserId);
+				}
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
-					...input,
+					...accountInput,
 					onBudget: nextOnBudget,
 					updatedAt: new Date(),
 				};

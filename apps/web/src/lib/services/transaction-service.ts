@@ -6,6 +6,7 @@ import {
 	gte,
 	inArray,
 	isNotNull,
+	isNull,
 	lte,
 	or,
 	type SQL,
@@ -44,6 +45,7 @@ import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
+import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -81,6 +83,7 @@ const split = z.object({
 	amount: minor,
 	memo: memo.optional(),
 	tagIds: tagIdList.optional(),
+	attributedUserId: nullableId.optional(),
 });
 const createInput = z.object({
 	accountId: id,
@@ -95,6 +98,7 @@ const createInput = z.object({
 	reviewStatus: reviewStatus.optional(),
 	reviewerId: nullableId.optional(),
 	reviewNote,
+	attributedUserId: nullableId.optional(),
 	isHidden: z.boolean().optional(),
 	transferAccountId: nullableId.optional(),
 	tagIds: tagIdList.optional(),
@@ -982,6 +986,9 @@ function saveSplits(
 		"id" | "accountId" | "date" | "scheduledTransactionId"
 	> & {
 		previousAccountId?: string;
+		/** The parent's Member Attribution now, and before this save. */
+		attributedUserId: string | null;
+		previousAttributedUserId: string | null;
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
@@ -999,8 +1006,20 @@ function saveSplits(
 			visited.add(line.id);
 		}
 		const old = line.id ? before.get(line.id) : undefined;
+		// An explicit value (null is Shared) is an override; otherwise a line
+		// keeps its own, or follows the parent when it still inherited it.
+		const lineAttribution =
+			"attributedUserId" in line && line.attributedUserId !== undefined
+				? line.attributedUserId
+				: old
+					? old.attributedUserId === parent.previousAttributedUserId
+						? parent.attributedUserId
+						: old.attributedUserId
+					: parent.attributedUserId;
+		requireAttributionMember(db, budgetId, lineAttribution);
 		return {
 			...line,
+			attributedUserId: lineAttribution,
 			id: line.id ?? generateId(),
 			categoryId: line.categoryId ?? null,
 			payeeId:
@@ -1094,6 +1113,7 @@ function saveSplits(
 			transferTransactionId: counterpartId,
 			amount: line.amount,
 			memo: line.memo,
+			attributedUserId: line.attributedUserId,
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
@@ -1271,6 +1291,14 @@ function saveEntry(
 	if (input.reviewerId !== undefined) {
 		requireReviewer(db, budgetId, input.reviewerId);
 	}
+	requireAttributionMember(db, budgetId, input.attributedUserId);
+	// A new row inherits its account's Member Attribution; an edit keeps its own.
+	const nextAttributedUserId =
+		input.attributedUserId !== undefined
+			? input.attributedUserId
+			: current
+				? current.attributedUserId
+				: (accounts[accountId].attributedUserId ?? null);
 
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
@@ -1304,6 +1332,7 @@ function saveEntry(
 		reviewStatus: nextReviewStatus,
 		reviewerId: nextReviewerId,
 		reviewNote: nextReviewNote,
+		attributedUserId: nextAttributedUserId,
 		isHidden,
 	};
 	const link = {
@@ -1334,6 +1363,7 @@ function saveEntry(
 						reviewStatus: nextReviewStatus,
 						reviewerId: nextReviewerId,
 						reviewNote: nextReviewNote,
+						attributedUserId: accounts[destination.id].attributedUserId ?? null,
 						isHidden,
 						memo,
 					},
@@ -1371,10 +1401,30 @@ function saveEntry(
 				previousAccountId: current?.accountId,
 				date,
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
+				attributedUserId: nextAttributedUserId,
+				previousAttributedUserId: current?.attributedUserId ?? null,
 			},
 			previousSplits,
 			replacementSplits,
 		);
+	}
+	if (
+		current &&
+		replacementSplits === undefined &&
+		nextAttributedUserId !== current.attributedUserId
+	) {
+		// Lines that still carried the old attribution follow the parent.
+		db.update(transactionSplit)
+			.set({ attributedUserId: nextAttributedUserId })
+			.where(
+				and(
+					eq(transactionSplit.transactionId, entryId),
+					current.attributedUserId === null
+						? isNull(transactionSplit.attributedUserId)
+						: eq(transactionSplit.attributedUserId, current.attributedUserId),
+				),
+			)
+			.run();
 	}
 	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
 	const payeeChanged = Boolean(current) && savedPayeeId !== current?.payeeId;
