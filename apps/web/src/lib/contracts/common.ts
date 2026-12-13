@@ -47,11 +47,7 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 	};
 
 export type CategoryPlanStatus =
-	| "none"
-	| "funded"
-	| "underfunded"
-	| "overspent"
-	| "upcoming_shortfall";
+	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
 
 export const AVAILABLE_STATUS_LABELS: Record<
 	Exclude<CategoryPlanStatus, "none"> | "credit_overspending" | "snoozed",

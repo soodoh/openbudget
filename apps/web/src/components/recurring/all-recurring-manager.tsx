@@ -18,7 +18,7 @@ import {
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
-import { useFormatAmount } from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useRecurringScheduleHistory } from "@/lib/hooks/use-recurring";
@@ -64,14 +64,20 @@ export function AllRecurringManager({
 	const { data: tags = [] } = useTags(budgetId);
 	const { data: grid } = useBudgetGrid(budgetId, month);
 	const update = useUpdateScheduledTransaction(budgetId);
+	const amountEditsLocked = useAmountEditsLocked(readOnly);
 	const [editing, setEditing] = useState<ScheduledTransactionDto | null>(null);
 	const [dialogOpen, setDialogOpen] = useState(false);
-	const canAdd = !readOnly && Boolean(accounts?.some(({ closed }) => !closed));
-	const canEdit = !readOnly && accounts !== undefined;
+	if (amountEditsLocked && (dialogOpen || editing !== null)) {
+		setDialogOpen(false);
+		setEditing(null);
+	}
+	const canAdd =
+		!amountEditsLocked && Boolean(accounts?.some(({ closed }) => !closed));
+	const canEdit = !amountEditsLocked && accounts !== undefined;
 
 	return (
 		<div className="space-y-5">
-			{!readOnly && (
+			{!amountEditsLocked && (
 				<div className="flex justify-end">
 					<Button
 						type="button"
@@ -79,6 +85,7 @@ export function AllRecurringManager({
 						variant="outline"
 						disabled={!canAdd}
 						onClick={() => {
+							if (amountEditsLocked || !canAdd) return;
 							setEditing(null);
 							setDialogOpen(true);
 						}}
@@ -134,10 +141,11 @@ export function AllRecurringManager({
 											currency={currency}
 											schedule={schedule}
 											readOnly={readOnly}
+											amountEditsLocked={amountEditsLocked}
 											canEdit={canEdit}
 											pending={update.isPending}
 											onEdit={() => {
-												if (!accounts) return;
+												if (amountEditsLocked || !accounts) return;
 												setEditing(schedule);
 												setDialogOpen(true);
 											}}
@@ -156,7 +164,7 @@ export function AllRecurringManager({
 					);
 				})
 			)}
-			{!readOnly && accounts && (
+			{!amountEditsLocked && accounts && (
 				<ScheduledFormDialog
 					budgetId={budgetId}
 					budgetMode={budgetMode}
@@ -167,7 +175,10 @@ export function AllRecurringManager({
 					timezone={timezone}
 					schedule={editing}
 					open={dialogOpen}
-					onOpenChange={setDialogOpen}
+					onOpenChange={(open) => {
+						setDialogOpen(open);
+						if (!open) setEditing(null);
+					}}
 				/>
 			)}
 		</div>
@@ -180,6 +191,7 @@ function ScheduleRow({
 	currency,
 	schedule,
 	readOnly,
+	amountEditsLocked,
 	canEdit,
 	pending,
 	onEdit,
@@ -190,6 +202,7 @@ function ScheduleRow({
 	currency: string;
 	schedule: ScheduledTransactionDto;
 	readOnly: boolean;
+	amountEditsLocked: boolean;
 	canEdit: boolean;
 	pending: boolean;
 	onEdit: () => void;
@@ -257,26 +270,26 @@ function ScheduleRow({
 						)}
 						History
 					</Button>
+					{!amountEditsLocked && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							aria-label={`Edit ${name}`}
+							disabled={!canEdit}
+							onClick={onEdit}
+						>
+							<Pencil aria-hidden="true" />
+							Edit
+						</Button>
+					)}
 					{!readOnly && (
-						<>
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								aria-label={`Edit ${name}`}
-								disabled={!canEdit}
-								onClick={onEdit}
-							>
-								<Pencil aria-hidden="true" />
-								Edit
-							</Button>
-							<ScheduleLifecycleActions
-								status={schedule.status}
-								name={name}
-								disabled={pending}
-								onStatus={onStatus}
-							/>
-						</>
+						<ScheduleLifecycleActions
+							status={schedule.status}
+							name={name}
+							disabled={pending}
+							onStatus={onStatus}
+						/>
 					)}
 				</div>
 			</div>

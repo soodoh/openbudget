@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { RecurringMonthDto } from "@/lib/contracts/recurring";
 import {
 	DEFAULT_ACCOUNTS,
@@ -480,8 +480,8 @@ it("hides every occurrence action from a Viewer in the List", async () => {
 	await expect.element(row.getByRole("button")).not.toBeInTheDocument();
 });
 
-it("masks schedule amounts and history amounts under Hide Amounts", async () => {
-	await renderRecurring({
+it("masks schedule amounts and history amounts, locks Add and Edit, and keeps lifecycle actions under Hide Amounts", async () => {
+	const api = await renderRecurring({
 		schedules: SCHEDULES,
 		history: { music: [historyEntry({ scheduleId: "music" })] },
 	});
@@ -491,6 +491,12 @@ it("masks schedule amounts and history amounts under Hide Amounts", async () => 
 		.first()
 		.click();
 	await expect.element(scheduleRow("music")).toMatchTextContent("$2.99");
+	await expect
+		.element(page.getByRole("button", { name: "Add schedule" }))
+		.toBeVisible();
+	await expect
+		.element(scheduleRow("music").getByRole("button", { name: "Edit Apple" }))
+		.toBeVisible();
 
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
 
@@ -498,4 +504,78 @@ it("masks schedule amounts and history amounts under Hide Amounts", async () => 
 	await expect.element(active).not.toMatchTextContent("$");
 	await expect.element(active).not.toMatchTextContent(/\d\.\d\d/);
 	await expect.element(scheduleRow("music")).toMatchTextContent("••••••");
+	await expect
+		.element(page.getByRole("button", { name: "Add schedule" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("button", { name: /^Edit / }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(scheduleRow("music").getByRole("button", { name: "Pause Apple" }))
+		.toBeVisible();
+	await expect
+		.element(scheduleRow("gym").getByRole("button", { name: "Resume Gym" }))
+		.toBeVisible();
+	await expect
+		.element(scheduleRow("music").getByRole("button", { name: "End Apple" }))
+		.toBeVisible();
+
+	await scheduleRow("music")
+		.getByRole("button", { name: "Pause Apple" })
+		.click();
+	await expect
+		.element(section("paused").getByTestId("all-recurring-schedule-music"))
+		.toBeVisible();
+	expect(api.writes).toEqual([
+		{
+			method: "PATCH",
+			path: "/api/budgets/budget/scheduled-transactions/music",
+			body: { status: "paused" },
+		},
+	]);
+});
+
+it("immediately closes and resets an open schedule editor dialog when Hide Amounts toggles on", async () => {
+	const api = await renderRecurring({ schedules: SCHEDULES });
+	await openAllRecurring();
+
+	await scheduleRow("storage")
+		.getByRole("button", { name: "Edit Apple" })
+		.click();
+	await expect
+		.element(page.getByRole("heading", { name: "Edit Scheduled Transaction" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByLabelText("Outflow (USD)"))
+		.toHaveValue("9.99");
+
+	await userEvent.keyboard("{Alt>}{Shift>}H{/Shift}{/Alt}");
+
+	await expect
+		.element(page.getByRole("button", { name: "Hide Amounts" }))
+		.toHaveAttribute("aria-pressed", "true");
+	await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+	await expect
+		.element(page.getByLabelText("Outflow (USD)"))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("button", { name: "Add schedule" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("button", { name: /^Edit / }))
+		.not.toBeInTheDocument();
+
+	// Turning Hide Amounts back off restores Add/Edit without reopening the closed dialog.
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+	await expect
+		.element(page.getByRole("button", { name: "Hide Amounts" }))
+		.toHaveAttribute("aria-pressed", "false");
+	await expect
+		.element(page.getByRole("button", { name: "Add schedule" }))
+		.toBeVisible();
+	await expect
+		.element(scheduleRow("storage").getByRole("button", { name: "Edit Apple" }))
+		.toBeVisible();
+	await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+	expect(api.writes).toEqual([]);
 });
