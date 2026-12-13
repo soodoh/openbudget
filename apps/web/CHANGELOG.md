@@ -1,5 +1,15 @@
 # web
 
+## 0.25.0
+
+### Minor Changes
+
+- 48cfb70: Add an orphan sweep that keeps Attachment storage in line with the database after a crash or an interrupted delete.
+  - Every 24 hours (waiting one interval after startup before the first run), it deletes every file still queued for deletion and every file with no Attachment that is older than 1 hour. A file it cannot delete is logged and retried on the next run.
+  - `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS` sets how often it runs (`0` turns it off), and `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS` sets how old a file must be before it counts as an orphan.
+- 7165d6f: Single-account Register CSV import now auto-detects Monarch Money Transactions CSV exports (`Date`, `Merchant`, `Category`, `Account`, `Original Statement`, `Notes`, `Amount`, `Tags`, plus optional `Owner`, `Hidden`, and `Id`), mapping `Merchant` to Payee, `Original Statement` to immutable Original Statement, `Notes` to memo, `Amount` to single signed amount, and `Id` (when present) to `importId`. The Register Import dialog also exposes an optional Original Statement column selector and shows a detected-preset indicator while keeping manual overrides and saved mapping presets unchanged.
+- d38b314: Add an All Recurring tab to the Recurring page. It groups every Scheduled Transaction into Active, Paused and Ended, and each schedule expands to the occurrences it posted or had linked. Owners and Editors can add and edit schedules there with the register's schedule editor, and Pause, Resume or End a schedule from the tab or from one of its occurrences in the List or Calendar day agenda. Viewers get a read-only tab.
+
 ## 0.24.0
 
 ### Minor Changes
