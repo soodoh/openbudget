@@ -871,7 +871,15 @@ async function checkStandardBudget(
 		[{ entryKind: "opening", date: `${freshMonth}-01`, amount: assets }],
 	);
 
-	for (const section of ["", "/accounts", "/reflect", "/settings"]) {
+	for (const section of [
+		"",
+		"/dashboard",
+		"/budget",
+		"/recurring",
+		"/reports",
+		"/accounts",
+		"/settings",
+	]) {
 		const pagePath = `/budgets/${budget.id}${section}`;
 		const page = await owner.request(pagePath);
 		assert.match(
@@ -887,6 +895,17 @@ async function checkStandardBudget(
 			`${pagePath} renders the authenticated shell`,
 		);
 	}
+	const legacyReflect = await owner.request(
+		`/budgets/${budget.id}/reflect`,
+		"GET",
+		undefined,
+		307,
+	);
+	assert.equal(
+		new URL(legacyReflect.headers.get("location") ?? "", baseURL).pathname,
+		`/budgets/${budget.id}/reports`,
+		"/reflect redirects to /reports",
+	);
 }
 
 try {

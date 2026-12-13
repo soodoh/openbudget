@@ -47,11 +47,7 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 	};
 
 export type CategoryPlanStatus =
-	| "none"
-	| "funded"
-	| "underfunded"
-	| "overspent"
-	| "upcoming_shortfall";
+	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
 
 export const AVAILABLE_STATUS_LABELS: Record<
 	Exclude<CategoryPlanStatus, "none"> | "credit_overspending" | "snoozed",
@@ -1312,3 +1308,48 @@ export const SYNC_ENTITY_TYPES = [
 	"scheduled_transaction",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
+
+/** Per-user per-**Budget** landing tab options when opening `/budgets/$budgetId`. */
+export const DASHBOARD_LANDING_TABS = [
+	"auto",
+	"dashboard",
+	"budget",
+	"recurring",
+	"reports",
+	"accounts",
+] as const;
+export type DashboardLandingTab = (typeof DASHBOARD_LANDING_TABS)[number];
+export type ResolvedDashboardLandingTab = Exclude<DashboardLandingTab, "auto">;
+export const DASHBOARD_LANDING_TAB_LABELS: Record<
+	ResolvedDashboardLandingTab,
+	string
+> = {
+	dashboard: "Dashboard",
+	budget: "Budget",
+	recurring: "Recurring",
+	reports: "Reports",
+	accounts: "All Accounts",
+};
+
+/** Canonical widget identifiers for the customizable **Dashboard**. */
+export const DASHBOARD_WIDGET_IDS = [
+	"budget_snapshot",
+	"goals_progress",
+	"net_worth",
+	"cash_flow",
+	"upcoming_recurring",
+	"recent_transactions",
+	"accounts_summary",
+	"investments_summary",
+] as const;
+export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
+export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
+	budget_snapshot: "Budget Snapshot",
+	goals_progress: "Goals Progress",
+	net_worth: "Net Worth Trend",
+	cash_flow: "Cash Flow / Spending Trend",
+	upcoming_recurring: "Upcoming Recurring",
+	recent_transactions: "Recent Transactions",
+	accounts_summary: "Accounts Summary",
+	investments_summary: "Investments Summary",
+};

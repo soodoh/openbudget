@@ -1,4 +1,5 @@
 import {
+	Calculator,
 	CalendarSync,
 	ChartNoAxesCombined,
 	LayoutDashboard,
@@ -8,10 +9,16 @@ import {
 
 export const workspaceNavigation = [
 	{
-		label: "Plan",
-		to: "/budgets/$budgetId",
+		label: "Dashboard",
+		to: "/budgets/$budgetId/dashboard",
 		icon: LayoutDashboard,
-		section: "",
+		section: "dashboard",
+	},
+	{
+		label: "Budget",
+		to: "/budgets/$budgetId/budget",
+		icon: Calculator,
+		section: "budget",
 	},
 	{
 		label: "Recurring",
@@ -20,10 +27,10 @@ export const workspaceNavigation = [
 		section: "recurring",
 	},
 	{
-		label: "Reflect",
-		to: "/budgets/$budgetId/reflect",
+		label: "Reports",
+		to: "/budgets/$budgetId/reports",
 		icon: ChartNoAxesCombined,
-		section: "reflect",
+		section: "reports",
 	},
 	{
 		label: "All Accounts",

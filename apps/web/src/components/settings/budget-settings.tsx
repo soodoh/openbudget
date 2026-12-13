@@ -1,4 +1,5 @@
 import { BankSyncSettingsLink } from "@/components/settings/bank-sync-settings-link";
+import { DashboardPreferencesSettings } from "@/components/settings/dashboard-preferences-settings";
 import { DeleteBudgetSettings } from "@/components/settings/delete-budget-settings";
 import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
@@ -36,6 +37,7 @@ export function BudgetSettings({
 				</p>
 			</div>
 			<GeneralSettings budget={budget} />
+			<DashboardPreferencesSettings budget={budget} />
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />
 			<RulesSettingsLink budgetId={budget.id} />
