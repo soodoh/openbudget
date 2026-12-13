@@ -1275,3 +1275,13 @@ export const SYNC_ENTITY_TYPES = [
 	"scheduled_transaction",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
+
+/** Built-in single-account Register Import CSV presets auto-detected from headers. */
+export const BUILT_IN_IMPORT_PRESETS = ["ynab_register_csv"] as const;
+export type BuiltInImportPresetId = (typeof BUILT_IN_IMPORT_PRESETS)[number];
+export const BUILT_IN_IMPORT_PRESET_LABELS: Record<
+	BuiltInImportPresetId,
+	string
+> = {
+	ynab_register_csv: "YNAB Register CSV",
+};

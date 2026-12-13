@@ -5,6 +5,7 @@ import {
 	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
 	type BudgetRole,
+	type BuiltInImportPresetId,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
 	isValidDay,
@@ -320,6 +321,7 @@ export interface ImportRowPreview {
 export interface ImportPreviewResponse {
 	columns: string[];
 	rows: ImportRowPreview[];
+	detectedPreset?: BuiltInImportPresetId | null;
 }
 
 export interface ImportCommitInput {

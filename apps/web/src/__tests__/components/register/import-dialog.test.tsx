@@ -2,21 +2,30 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ImportDialog } from "@/components/register/import-dialog";
-import { guessCsvColumnMapClient } from "@/components/register/register-constants";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type {
 	ImportCommitResponse,
+	ImportMappingDto,
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
+import { detectCsvImportColumns } from "@/lib/csv-import";
 
-const { previewMutate, commitMutate, createMappingMutate } = vi.hoisted(() => ({
+const {
+	previewMutate,
+	commitMutate,
+	createMappingMutate,
+	useImportMappingsMock,
+} = vi.hoisted(() => ({
 	previewMutate: vi.fn(),
 	commitMutate: vi.fn(),
 	createMappingMutate: vi.fn(),
+	useImportMappingsMock: vi.fn((): { data: ImportMappingDto[] } => ({
+		data: [],
+	})),
 }));
 
 vi.mock("@/lib/hooks/use-imports", () => ({
-	useImportMappings: () => ({ data: [] }),
+	useImportMappings: useImportMappingsMock,
 	useCreateImportMapping: () => ({
 		mutate: createMappingMutate,
 		isPending: false,
@@ -60,6 +69,8 @@ beforeEach(() => {
 	previewMutate.mockReset();
 	commitMutate.mockReset();
 	createMappingMutate.mockReset();
+	useImportMappingsMock.mockReset();
+	useImportMappingsMock.mockReturnValue({ data: [] });
 });
 
 describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
@@ -340,7 +351,8 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 
 	it("auto-maps split Debit Amount / Credit Amount columns and bank import ID headers without reversing debits", async () => {
 		expect(
-			guessCsvColumnMapClient(["Date", "Debit Amount", "Credit Amount"]),
+			detectCsvImportColumns(["Date", "Debit Amount", "Credit Amount"])
+				.columnMap,
 		).toEqual({
 			date: "Date",
 			outflow: "Debit Amount",
@@ -357,7 +369,8 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 			"ID",
 		]) {
 			expect(
-				guessCsvColumnMapClient(["Date", "Payee", "Amount", idHeader]).importId,
+				detectCsvImportColumns(["Date", "Payee", "Amount", idHeader]).columnMap
+					.importId,
 			).toBe(idHeader);
 		}
 
@@ -482,5 +495,261 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 		);
 
 		await expect.element(page.getByTestId("import-summary")).toBeVisible();
+	});
+
+	it("auto-detects YNAB Register CSV preset on file upload and paste, selects split Inflow/Outflow mode, and clears indicator on non-YNAB CSV", async () => {
+		const ynabCsv = `\uFEFF${[
+			"Account,Flag,Date,Payee,Category Group/Category,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			'Checking,,03/15/2026,Grocery Store,Everyday: Groceries,Everyday,Groceries,Weekly shop,"$42.50","$0.00",Cleared',
+			'Checking,Blue,03/16/2026,Employer,Inflow: Ready to Assign,Inflow,Ready to Assign,Paycheck,"$0.00","$1,250.00",Reconciled',
+		].join("\n")}`;
+
+		previewMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				columns: [
+					"Account",
+					"Flag",
+					"Date",
+					"Payee",
+					"Category Group/Category",
+					"Category Group",
+					"Category",
+					"Memo",
+					"Outflow",
+					"Inflow",
+					"Cleared",
+				],
+				detectedPreset: "ynab_register_csv",
+				rows: [
+					{
+						rowNumber: 1,
+						date: "2026-03-15",
+						amount: -4250,
+						payeeName: "Grocery Store",
+						originalStatement: "Grocery Store",
+						memo: "Weekly shop",
+						importId: "csv:1",
+						status: "ready",
+						error: null,
+					},
+				],
+			});
+		});
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		// Upload a YNAB Register CSV file via the file input
+		const fileInput = document.querySelector(
+			'input[type="file"][aria-label="Choose import file"]',
+		) as HTMLInputElement;
+		const file = new File([ynabCsv], "YNAB-Register.csv", {
+			type: "text/csv",
+		});
+		const dt = new DataTransfer();
+		dt.items.add(file);
+		Object.defineProperty(fileInput, "files", {
+			value: dt.files,
+			configurable: true,
+		});
+		fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+		await expect.element(page.getByTestId("detected-csv-preset")).toBeVisible();
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.toMatchTextContent("YNAB Register CSV");
+
+		// Split Inflow / Outflow mode auto-selected and columns mapped
+		await expect
+			.element(page.getByLabelText("Date Column"))
+			.toMatchTextContent("Date");
+		await expect
+			.element(page.getByLabelText("Payee Column"))
+			.toMatchTextContent("Payee");
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Memo");
+		await expect
+			.element(page.getByLabelText("Outflow Column"))
+			.toMatchTextContent("Outflow");
+		await expect
+			.element(page.getByLabelText("Inflow Column"))
+			.toMatchTextContent("Inflow");
+		await expect
+			.element(page.getByLabelText("Amount Column"))
+			.not.toBeInTheDocument();
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		expect(previewMutate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Memo",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			}),
+			expect.any(Object),
+		);
+
+		// Switching to Paste Text and pasting a standard single-amount bank CSV clears the YNAB indicator
+		await page.getByRole("button", { name: "Paste Text" }).click();
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill("Date,Payee,Amount\n2026-03-20,Coffee,-5.00");
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Amount Column"))
+			.toMatchTextContent("Amount");
+	});
+
+	it("preserves manual column overrides and user-saved mapping presets when importing a YNAB Register CSV", async () => {
+		useImportMappingsMock.mockReturnValue({
+			data: [
+				{
+					id: "preset-ynab-cleared",
+					budgetId: "budget-1",
+					name: "YNAB Cleared Notes",
+					fileType: "csv",
+					columnMap: {
+						date: "Date",
+						payee: "Payee",
+						memo: "Cleared",
+						outflow: "Outflow",
+						inflow: "Inflow",
+					},
+				},
+			],
+		});
+
+		const ynabCsv = [
+			"Account,Flag,Date,Payee,Category Group/Category,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			'Checking,,03/15/2026,Grocery Store,Everyday: Groceries,Everyday,Groceries,Weekly shop,"$42.50","$0.00",Cleared',
+		].join("\n");
+
+		previewMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				columns: [
+					"Account",
+					"Flag",
+					"Date",
+					"Payee",
+					"Category Group/Category",
+					"Category Group",
+					"Category",
+					"Memo",
+					"Outflow",
+					"Inflow",
+					"Cleared",
+				],
+				detectedPreset: "ynab_register_csv",
+				rows: [
+					{
+						rowNumber: 1,
+						date: "2026-03-15",
+						amount: -4250,
+						payeeName: "Grocery Store",
+						originalStatement: "Grocery Store",
+						memo: "Everyday: Groceries",
+						importId: "csv:1",
+						status: "ready",
+						error: null,
+					},
+				],
+			});
+		});
+		commitMutate.mockImplementation((_input, opts) => {
+			opts?.onSuccess?.({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+		});
+
+		await render(
+			<ImportDialog
+				budgetId="budget-1"
+				accounts={accounts}
+				defaultAccountId="acc-checking"
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await page.getByRole("button", { name: "Paste Text" }).click();
+		await page.getByLabelText("Paste CSV or OFX Contents").fill(ynabCsv);
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.toHaveTextContent("Detected preset: YNAB Register CSV");
+
+		// Manually override Memo Column to Category Group/Category
+		await page.getByLabelText("Memo Column").click();
+		await page
+			.getByRole("option", { name: "Category Group/Category", exact: true })
+			.click();
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.toHaveTextContent("Detected preset: YNAB Register CSV (customized)");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		expect(previewMutate).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Category Group/Category",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			}),
+			expect.any(Object),
+		);
+
+		// Load a saved user preset -> applies saved columnMap unchanged and hides auto-detected badge
+		await page.getByLabelText("Saved mapping preset").click();
+		await page
+			.getByRole("option", { name: "YNAB Cleared Notes", exact: true })
+			.click();
+
+		await expect
+			.element(page.getByTestId("detected-csv-preset"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Cleared");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		await page.getByRole("button", { name: "Confirm Import (1)" }).click();
+
+		const expectedSavedMap = {
+			date: "Date",
+			payee: "Payee",
+			memo: "Cleared",
+			outflow: "Outflow",
+			inflow: "Inflow",
+		};
+		expect(previewMutate).toHaveBeenLastCalledWith(
+			expect.objectContaining({ columnMap: expectedSavedMap }),
+			expect.any(Object),
+		);
+		expect(commitMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ columnMap: expectedSavedMap }),
+			expect.any(Object),
+		);
 	});
 });

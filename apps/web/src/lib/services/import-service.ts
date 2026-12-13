@@ -8,7 +8,12 @@ import {
 	importMapping,
 	transaction,
 } from "@/db/schema";
-import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
+import {
+	type BuiltInImportPresetId,
+	type Day,
+	isValidDay,
+	type Minor,
+} from "@/lib/contracts/common";
 import type {
 	ImportColumnMap,
 	ImportCommitInput,
@@ -18,6 +23,7 @@ import type {
 	ImportPreviewResponse,
 	ImportRowPreview,
 } from "@/lib/contracts/planning";
+import { detectCsvImportColumns } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
@@ -133,14 +139,6 @@ interface ParsedCandidateRow {
 
 function isValidFileType(value: unknown): value is ImportFileType {
 	return value === "csv" || value === "ofx";
-}
-
-function normalizeHeader(header: string): string {
-	return header
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
 }
 
 function normalizeTextForHash(value: string | null): string {
@@ -298,108 +296,6 @@ export function parseCsv(
 	return rows;
 }
 
-export function guessCsvColumnMap(columns: string[]): ImportColumnMap {
-	const normalized = columns.map((col) => ({
-		original: col,
-		norm: normalizeHeader(col),
-	}));
-
-	const findExact = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm === candidate);
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const findContains = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm.includes(candidate));
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const date =
-		findExact([
-			"date",
-			"transaction date",
-			"trans date",
-			"posting date",
-			"post date",
-			"posted date",
-			"txn date",
-		]) ??
-		findContains(["date"]) ??
-		"";
-
-	const payee =
-		findExact([
-			"payee",
-			"description",
-			"merchant",
-			"name",
-			"vendor",
-			"payee name",
-			"counterparty",
-		]) ?? findContains(["payee", "description", "merchant"]);
-
-	const memo =
-		findExact(["memo", "note", "notes", "reference", "details", "comment"]) ??
-		findContains(["memo", "note"]);
-
-	const inflow =
-		findExact([
-			"inflow",
-			"credit",
-			"deposit",
-			"deposits",
-			"credit amount",
-			"money in",
-		]) ?? findContains(["inflow", "credit", "deposit"]);
-
-	const outflow =
-		findExact([
-			"outflow",
-			"debit",
-			"withdrawal",
-			"withdrawals",
-			"debit amount",
-			"money out",
-		]) ?? findContains(["outflow", "debit", "withdrawal"]);
-
-	const amount =
-		findExact([
-			"amount",
-			"value",
-			"total",
-			"net amount",
-			"transaction amount",
-		]) ?? (!inflow && !outflow ? findContains(["amount"]) : undefined);
-
-	const importId = findExact([
-		"import id",
-		"importid",
-		"fitid",
-		"transaction id",
-		"txn id",
-		"reference id",
-	]);
-
-	const map: ImportColumnMap = { date };
-	if (amount) {
-		map.amount = amount;
-	} else {
-		if (inflow) map.inflow = inflow;
-		if (outflow) map.outflow = outflow;
-	}
-	if (payee) map.payee = payee;
-	if (memo) map.memo = memo;
-	if (importId) map.importId = importId;
-
-	return map;
-}
-
 export function parseImportDate(raw: string): Day | null {
 	const value = raw.trim();
 	if (!value) return null;
@@ -432,6 +328,20 @@ export function parseOfxDate(raw: string): Day | null {
 }
 
 const VALID_AMOUNT_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const CURRENCY_SYMBOL_SOURCE = String.raw`(?:[A-Z]{1,2}\p{Sc}|\p{Sc}|SFr\.|Fr\.|kr\.|kr|Kč|Ft|Rp|RM|zł|lei|KD|BD|JD|DH|SR|R|د\.إ\.?|ر\.س\.?|د\.ك\.?|د\.ب\.?|د\.أ\.?|ر\.ع\.?)`;
+const PREFIX_ISO_RE = new RegExp(
+	String.raw`^[A-Z]{3}(?=[\s+-]|${CURRENCY_SYMBOL_SOURCE}|\d)`,
+	"u",
+);
+const SUFFIX_ISO_RE = /(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/;
+const PREFIX_SYMBOL_RE = new RegExp(
+	String.raw`^(${CURRENCY_SYMBOL_SOURCE})(?=[\s+-]|\d)`,
+	"u",
+);
+const SUFFIX_SYMBOL_RE = new RegExp(
+	String.raw`(?:\s+|(?<=\d))(${CURRENCY_SYMBOL_SOURCE})$`,
+	"u",
+);
 
 /**
  * Parses currency-formatted amount strings (symbols, commas, leading +/-,
@@ -441,7 +351,7 @@ export function parseImportAmount(
 	raw: string,
 	currencyCode: string,
 ): Minor | null {
-	let value = raw.trim();
+	let value = raw.replace(/[\u200E\u200F\u061C]/g, "").trim();
 	if (!value) return null;
 
 	let negative = false;
@@ -477,23 +387,24 @@ export function parseImportAmount(
 	let hasPrefixIso = false;
 	let hasPrefixSymbol = false;
 
-	if (/^[A-Z]{3}(?=[\s+-]|[$€£¥₹]|\d)/.test(value)) {
+	if (PREFIX_ISO_RE.test(value)) {
 		hasPrefixIso = true;
 		value = value.slice(3).trimStart();
 		if (!consumeSign()) return null;
 	}
 
-	if (/^[$€£¥₹]/.test(value)) {
+	const prefixSymbolMatch = PREFIX_SYMBOL_RE.exec(value);
+	if (prefixSymbolMatch) {
 		hasPrefixSymbol = true;
-		value = value.slice(1).trimStart();
+		value = value.slice(prefixSymbolMatch[1].length).trimStart();
 		if (!consumeSign()) return null;
 	}
 
-	if (!hasPrefixIso && /(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/.test(value)) {
-		value = value.replace(/(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/, "").trimEnd();
+	if (!hasPrefixIso && SUFFIX_ISO_RE.test(value)) {
+		value = value.replace(SUFFIX_ISO_RE, "").trimEnd();
 	}
-	if (!hasPrefixSymbol && /[$€£¥₹]$/.test(value)) {
-		value = value.slice(0, -1).trimEnd();
+	if (!hasPrefixSymbol && SUFFIX_SYMBOL_RE.test(value)) {
+		value = value.replace(SUFFIX_SYMBOL_RE, "").trimEnd();
 	}
 
 	if (!VALID_AMOUNT_NUMBER_RE.test(value)) {
@@ -707,7 +618,11 @@ export class ImportService {
 		contents: string,
 		currencyCode: string,
 		columnMap?: ImportColumnMap,
-	): { columns: string[]; candidates: ParsedCandidateRow[] } {
+	): {
+		columns: string[];
+		candidates: ParsedCandidateRow[];
+		detectedPreset: BuiltInImportPresetId | null;
+	} {
 		if (!isValidFileType(fileType)) {
 			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
 		}
@@ -731,7 +646,10 @@ export class ImportService {
 		}
 
 		if (fileType === "ofx") {
-			return this.parseOfxCandidates(contents, currencyCode);
+			return {
+				...this.parseOfxCandidates(contents, currencyCode),
+				detectedPreset: null,
+			};
 		}
 		return this.parseCsvCandidates(contents, currencyCode, columnMap);
 	}
@@ -740,10 +658,14 @@ export class ImportService {
 		contents: string,
 		currencyCode: string,
 		providedMap?: ImportColumnMap,
-	): { columns: string[]; candidates: ParsedCandidateRow[] } {
+	): {
+		columns: string[];
+		candidates: ParsedCandidateRow[];
+		detectedPreset: BuiltInImportPresetId | null;
+	} {
 		const parsedRows = parseCsv(contents, { maxDataRows: MAX_IMPORT_ROWS });
 		if (parsedRows.length === 0) {
-			return { columns: [], candidates: [] };
+			return { columns: [], candidates: [], detectedPreset: null };
 		}
 
 		const columns = parsedRows[0].map((col) => col.trim());
@@ -756,7 +678,8 @@ export class ImportService {
 			}
 		});
 
-		const columnMap = providedMap ?? guessCsvColumnMap(columns);
+		const detection = detectCsvImportColumns(columns);
+		const columnMap = providedMap ?? detection.columnMap;
 		const getCell = (row: string[], columnName?: string): string => {
 			if (!columnName) return "";
 			const idx = colIndex.get(columnName);
@@ -856,7 +779,7 @@ export class ImportService {
 			};
 		});
 
-		return { columns, candidates };
+		return { columns, candidates, detectedPreset: detection.detectedPreset };
 	}
 
 	private parseOfxCandidates(
@@ -1019,7 +942,7 @@ export class ImportService {
 
 	preview(budgetId: string, input: ImportPreviewInput): ImportPreviewResponse {
 		const { currency } = this.getAccountAndCurrency(budgetId, input.accountId);
-		const { columns, candidates } = this.validateBoundsAndParse(
+		const { columns, candidates, detectedPreset } = this.validateBoundsAndParse(
 			input.fileType,
 			input.contents,
 			currency,
@@ -1034,7 +957,7 @@ export class ImportService {
 			candidates,
 			existingImportIds,
 		);
-		return { columns, rows };
+		return { columns, rows, detectedPreset };
 	}
 
 	commit(budgetId: string, input: ImportCommitInput): ImportCommitResponse {
