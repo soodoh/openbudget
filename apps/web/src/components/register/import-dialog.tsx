@@ -34,7 +34,13 @@ import type {
 	ImportFileType,
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
-import { detectCsvColumns, extractCsvHeaders } from "@/lib/csv-import";
+import {
+	type BuiltInCsvPreset,
+	type CsvAmountMode,
+	detectCsvColumns,
+	extractCsvHeaders,
+	inferCsvAmountMode,
+} from "@/lib/csv-import";
 import { formatCurrency } from "@/lib/currency";
 import {
 	useCommitImport,
@@ -46,6 +52,19 @@ import { cn } from "@/lib/utils";
 
 const UNMAPPED_VALUE = "__unmapped__";
 const NO_PRESET_VALUE = "__none__";
+
+function hasAnyMappedCsvColumn(columnMap: ImportColumnMap): boolean {
+	return Boolean(
+		columnMap.date ||
+			columnMap.amount ||
+			columnMap.inflow ||
+			columnMap.outflow ||
+			columnMap.payee ||
+			columnMap.originalStatement ||
+			columnMap.memo ||
+			columnMap.importId,
+	);
+}
 
 interface ImportDialogProps {
 	budgetId: string;
@@ -80,8 +99,11 @@ export function ImportDialog({
 
 	// CSV Column mapping state
 	const [selectedPresetId, setSelectedPresetId] = useState("");
+	const [detectedPreset, setDetectedPreset] = useState<BuiltInCsvPreset | null>(
+		null,
+	);
 	const [presetName, setPresetName] = useState("");
-	const [amountMode, setAmountMode] = useState<"single" | "split">("single");
+	const [amountMode, setAmountMode] = useState<CsvAmountMode>("single");
 	const [columnMap, setColumnMap] = useState<ImportColumnMap>({ date: "" });
 
 	// Preview & commit results
@@ -128,6 +150,7 @@ export function ImportDialog({
 		setContents("");
 		setInputMode("file");
 		setSelectedPresetId("");
+		setDetectedPreset(null);
 		setPresetName("");
 		setAmountMode("single");
 		setColumnMap({ date: "" });
@@ -150,10 +173,13 @@ export function ImportDialog({
 		return extractCsvHeaders(contents);
 	}, [fileType, preview, contents]);
 
-	const detectedPreset = useMemo(() => {
-		if (fileType !== "csv" || detectedColumns.length === 0) return null;
-		return detectCsvColumns(detectedColumns).preset;
-	}, [fileType, detectedColumns]);
+	function applyDetectedCsvHeaders(headers: readonly string[]) {
+		const detected = detectCsvColumns(headers);
+		setColumnMap(detected.columnMap);
+		setAmountMode(detected.amountMode);
+		setDetectedPreset(detected.preset);
+		setSelectedPresetId("");
+	}
 
 	function applyContents(nextContents: string, nextFileName?: string) {
 		setContents(nextContents);
@@ -178,11 +204,13 @@ export function ImportDialog({
 		if (detectedType === "csv" && nextContents.trim()) {
 			const headers = extractCsvHeaders(nextContents);
 			if (headers.length > 0) {
-				const detected = detectCsvColumns(headers);
-				setColumnMap(detected.columnMap);
-				setAmountMode(detected.amountMode);
-				setSelectedPresetId("");
+				applyDetectedCsvHeaders(headers);
+			} else {
+				setColumnMap({ date: "" });
+				setDetectedPreset(null);
 			}
+		} else {
+			setDetectedPreset(null);
 		}
 	}
 
@@ -214,13 +242,9 @@ export function ImportDialog({
 		const preset = csvMappings.find((m) => m.id === presetId);
 		if (!preset) return;
 		setSelectedPresetId(preset.id);
+		setDetectedPreset(null);
 		setColumnMap(preset.columnMap);
-		setAmountMode(
-			!preset.columnMap.amount &&
-				(preset.columnMap.inflow || preset.columnMap.outflow)
-				? "split"
-				: "single",
-		);
+		setAmountMode(inferCsvAmountMode(preset.columnMap));
 		invalidatePreview();
 	}
 
@@ -260,6 +284,7 @@ export function ImportDialog({
 				onSuccess: (created) => {
 					setPresetName("");
 					setSelectedPresetId(created.id);
+					setDetectedPreset(null);
 				},
 				onError: (err) => {
 					setError(
@@ -302,11 +327,9 @@ export function ImportDialog({
 				if (
 					fileType === "csv" &&
 					result.columns.length > 0 &&
-					!columnMap.date
+					!hasAnyMappedCsvColumn(columnMap)
 				) {
-					const detected = detectCsvColumns(result.columns);
-					setColumnMap(detected.columnMap);
-					setAmountMode(detected.amountMode);
+					applyDetectedCsvHeaders(result.columns);
 				}
 			},
 			onError: (err) => {
@@ -435,6 +458,17 @@ export function ImportDialog({
 										if (val === "csv" || val === "ofx") {
 											setFileType(val);
 											invalidatePreview();
+											if (val === "ofx") {
+												setDetectedPreset(null);
+											} else if (
+												contents.trim() &&
+												!hasAnyMappedCsvColumn(columnMap)
+											) {
+												const headers = extractCsvHeaders(contents);
+												if (headers.length > 0) {
+													applyDetectedCsvHeaders(headers);
+												}
+											}
 										}
 									}}
 								>
@@ -548,12 +582,12 @@ export function ImportDialog({
 											<p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 												CSV Column Mapping
 											</p>
-											{detectedPreset && !selectedPresetId && (
+											{detectedPreset && (
 												<Badge
 													variant="secondary"
 													data-testid="csv-detected-preset"
 												>
-													Detected: {detectedPreset.label}
+													Detected: {detectedPreset}
 												</Badge>
 											)}
 										</div>

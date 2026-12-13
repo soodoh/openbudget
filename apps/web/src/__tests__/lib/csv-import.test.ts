@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { detectCsvColumns, extractCsvHeaders } from "@/lib/csv-import";
+import {
+	detectCsvColumns,
+	extractCsvHeaders,
+	inferCsvAmountMode,
+} from "@/lib/csv-import";
 
 describe("detectCsvColumns", () => {
 	it("detects Monarch Money Transactions CSV headers without optional Owner/Hidden/Id", () => {
@@ -8,10 +12,7 @@ describe("detectCsvColumns", () => {
 		);
 
 		expect(detectCsvColumns(columns)).toEqual({
-			preset: {
-				id: "monarch_transactions",
-				label: "Monarch Money",
-			},
+			preset: "Monarch Money",
 			amountMode: "single",
 			columnMap: {
 				date: "Date",
@@ -39,10 +40,7 @@ describe("detectCsvColumns", () => {
 		];
 
 		expect(detectCsvColumns(columns)).toEqual({
-			preset: {
-				id: "monarch_transactions",
-				label: "Monarch Money",
-			},
+			preset: "Monarch Money",
 			amountMode: "single",
 			columnMap: {
 				date: "Date",
@@ -69,10 +67,7 @@ describe("detectCsvColumns", () => {
 		];
 
 		expect(detectCsvColumns(columns)).toEqual({
-			preset: {
-				id: "monarch_transactions",
-				label: "Monarch Money",
-			},
+			preset: "Monarch Money",
 			amountMode: "single",
 			columnMap: {
 				date: "date",
@@ -118,5 +113,12 @@ describe("detectCsvColumns", () => {
 				importId: "FITID",
 			},
 		});
+
+		expect(inferCsvAmountMode({ date: "Date", outflow: "Debit" })).toBe(
+			"split",
+		);
+		expect(inferCsvAmountMode({ date: "Date", amount: "Amount" })).toBe(
+			"single",
+		);
 	});
 });

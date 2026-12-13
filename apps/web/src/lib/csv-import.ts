@@ -1,16 +1,18 @@
 import type { ImportColumnMap } from "@/lib/contracts/planning";
 
-export type BuiltInCsvPresetId = "monarch_transactions";
-
-export interface BuiltInCsvPresetMatch {
-	id: BuiltInCsvPresetId;
-	label: string;
-}
+export type BuiltInCsvPreset = "Monarch Money";
+export type CsvAmountMode = "single" | "split";
 
 export interface CsvColumnDetectionResult {
-	preset: BuiltInCsvPresetMatch | null;
+	preset: BuiltInCsvPreset | null;
 	columnMap: ImportColumnMap;
-	amountMode: "single" | "split";
+	amountMode: CsvAmountMode;
+}
+
+export function inferCsvAmountMode(columnMap: ImportColumnMap): CsvAmountMode {
+	return !columnMap.amount && (columnMap.inflow || columnMap.outflow)
+		? "split"
+		: "single";
 }
 
 function normalizeHeader(header: string): string {
@@ -132,10 +134,7 @@ export function detectCsvColumns(
 			...(monarchId ? { importId: monarchId } : {}),
 		};
 		return {
-			preset: {
-				id: "monarch_transactions",
-				label: "Monarch Money",
-			},
+			preset: "Monarch Money",
 			columnMap,
 			amountMode: "single",
 		};
@@ -223,15 +222,10 @@ export function detectCsvColumns(
 	if (memo) columnMap.memo = memo;
 	if (importId) columnMap.importId = importId;
 
-	const amountMode: "single" | "split" =
-		!columnMap.amount && (columnMap.inflow || columnMap.outflow)
-			? "split"
-			: "single";
-
 	return {
 		preset: null,
 		columnMap,
-		amountMode,
+		amountMode: inferCsvAmountMode(columnMap),
 	};
 }
 

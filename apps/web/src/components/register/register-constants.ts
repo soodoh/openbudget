@@ -1,11 +1,5 @@
 import type { GridCategory, GridGroup } from "@/lib/contracts/budget";
 import type { Day, Month } from "@/lib/contracts/common";
-import {
-	extractCsvHeaders,
-	guessCsvColumnMap as guessCsvColumnMapClient,
-} from "@/lib/csv-import";
-
-export { extractCsvHeaders, guessCsvColumnMapClient };
 
 export function getTodayDay(): Day {
 	const now = new Date();

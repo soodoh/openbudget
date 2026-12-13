@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ImportDialog } from "@/components/register/import-dialog";
-import { guessCsvColumnMapClient } from "@/components/register/register-constants";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type {
 	ImportCommitResponse,
 	ImportMappingDto,
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
+import { guessCsvColumnMap } from "@/lib/csv-import";
 
 const {
 	previewMutate,
@@ -348,7 +348,7 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 
 	it("auto-maps split Debit Amount / Credit Amount columns and bank import ID headers without reversing debits", async () => {
 		expect(
-			guessCsvColumnMapClient(["Date", "Debit Amount", "Credit Amount"]),
+			guessCsvColumnMap(["Date", "Debit Amount", "Credit Amount"]),
 		).toEqual({
 			date: "Date",
 			outflow: "Debit Amount",
@@ -365,7 +365,7 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 			"ID",
 		]) {
 			expect(
-				guessCsvColumnMapClient(["Date", "Payee", "Amount", idHeader]).importId,
+				guessCsvColumnMap(["Date", "Payee", "Amount", idHeader]).importId,
 			).toBe(idHeader);
 		}
 
@@ -591,29 +591,6 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 			.element(page.getByLabelText("Amount Column"))
 			.toMatchTextContent("Amount");
 
-		// Manually override Memo Column to "Tags" and verify it is preserved through preview and commit
-		await page.getByLabelText("Memo Column").click();
-		await page.getByRole("option", { name: "Tags", exact: true }).click();
-		await expect
-			.element(page.getByLabelText("Memo Column"))
-			.toMatchTextContent("Tags");
-
-		await page.getByRole("button", { name: "Preview Import" }).click();
-
-		expect(previewMutate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				columnMap: {
-					date: "Date",
-					payee: "Merchant",
-					originalStatement: "Original Statement",
-					memo: "Tags",
-					amount: "Amount",
-					importId: "Id",
-				},
-			}),
-			expect.any(Object),
-		);
-
 		// Loading a saved user mapping preset applies the saved mapping and hides the auto-detected badge
 		await page.getByLabelText("Saved mapping preset").click();
 		await page
@@ -632,6 +609,15 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 		await expect
 			.element(page.getByLabelText("Memo Column"))
 			.toMatchTextContent("Category");
+
+		// Switching Saved mapping preset back to Custom Mapping does not falsely re-display Detected: Monarch Money
+		await page.getByLabelText("Saved mapping preset").click();
+		await page
+			.getByRole("option", { name: "Custom Mapping", exact: true })
+			.click();
+		await expect
+			.element(page.getByTestId("csv-detected-preset"))
+			.not.toBeInTheDocument();
 
 		// Pasting an 8-column Monarch CSV without Id detects Monarch Money with Import ID unmapped
 		await page
@@ -664,6 +650,37 @@ describe("ImportDialog CSV/OFX preview, commit, and error handling", () => {
 		await expect
 			.element(page.getByLabelText("Original Statement Column"))
 			.toMatchTextContent("Not mapped");
+
+		// Re-pasting Monarch CSV, manually overriding Memo Column to "Tags", and committing preserves the override across preview and commit
+		await page
+			.getByLabelText("Paste CSV or OFX Contents")
+			.fill(monarchCsvWithId);
+		await page.getByLabelText("Memo Column").click();
+		await page.getByRole("option", { name: "Tags", exact: true }).click();
+		await expect
+			.element(page.getByLabelText("Memo Column"))
+			.toMatchTextContent("Tags");
+
+		await page.getByRole("button", { name: "Preview Import" }).click();
+		await page.getByRole("button", { name: "Confirm Import (1)" }).click();
+
+		const expectedOverriddenMap = {
+			date: "Date",
+			payee: "Merchant",
+			originalStatement: "Original Statement",
+			memo: "Tags",
+			amount: "Amount",
+			importId: "Id",
+		};
+		expect(previewMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ columnMap: expectedOverriddenMap }),
+			expect.any(Object),
+		);
+		expect(commitMutate).toHaveBeenCalledWith(
+			expect.objectContaining({ columnMap: expectedOverriddenMap }),
+			expect.any(Object),
+		);
+		await expect.element(page.getByTestId("import-summary")).toBeVisible();
 	});
 
 	it("detects Monarch preset on CSV file upload, supports clearing Original Statement override on commit, and saves Original Statement in user presets", async () => {

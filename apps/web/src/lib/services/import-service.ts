@@ -21,9 +21,6 @@ import type {
 import { guessCsvColumnMap } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
-
-export { guessCsvColumnMap };
-
 import {
 	ingestPostedRows,
 	type PostedRow,

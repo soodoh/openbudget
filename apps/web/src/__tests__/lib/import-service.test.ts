@@ -217,6 +217,29 @@ describe("ImportService", () => {
 				amount: -1425,
 				status: "ready",
 			});
+
+			expect(
+				service.commit(budgetId, {
+					accountId,
+					fileType: "csv",
+					contents: csv,
+					columnMap: saved.columnMap,
+				}),
+			).toEqual({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+
+			expect(new TransactionService(db).list(budgetId).transactions).toEqual([
+				expect.objectContaining({
+					date: "2026-03-20",
+					payeeName: "Corner Market",
+					originalStatement: "POS DEBIT CORNER MKT 881",
+					memo: "Snacks",
+					amount: -1425,
+				}),
+			]);
 		});
 	});
 
