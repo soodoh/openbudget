@@ -39,9 +39,7 @@ import {
 } from "./weekly-target-fields";
 
 type EditableTargetInput =
-	| MonthlyTargetInput
-	| WeeklyTargetInput
-	| DatedTargetInput;
+	MonthlyTargetInput | WeeklyTargetInput | DatedTargetInput;
 type TargetFunding = Omit<
 	Parameters<typeof computeTargetProgress>[0],
 	"target"
