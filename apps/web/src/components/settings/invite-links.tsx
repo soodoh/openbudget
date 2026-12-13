@@ -119,7 +119,7 @@ export function InviteLinks({ budgetId }: { budgetId: string }) {
 					<div className="flex flex-wrap items-center gap-2">
 						<input
 							readOnly
-							aria-label="Invite link"
+							aria-label="One-time invite link"
 							className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 font-mono text-xs"
 							value={created.url}
 							onFocus={(event) => event.currentTarget.select()}

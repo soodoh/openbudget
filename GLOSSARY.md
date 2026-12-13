@@ -254,6 +254,14 @@ _Avoid_: Merge, dedup, link
 The access level granted to a member on a **Budget** — `Owner` (full administration), `Editor` (ledger and planning edits), or `Viewer` (read-only access).
 _Avoid_: Permission level, household role
 
+**Shareable Invite Link**:
+A single-use, 14-day URL an `Owner` creates for an `Editor` or `Viewer` **Budget Role**. It needs no email: an existing or newly registered user redeems it after signing in, and the server keeps only its hash.
+_Avoid_: Invitation email, invite code
+
+**Member Avatar**:
+How a member looks to the people they share a **Budget** with: their initials on a color chosen for them, an emoji, or an uploaded image.
+_Avoid_: Profile picture
+
 **Member Attribution**:
 An optional ownership tag (`Shared` or a specific **Budget** member) on an account, transaction, or split line used to slice and filter accounts, register rows, and reports without restricting visibility.
 _Avoid_: Account owner, transaction owner, shared view tag

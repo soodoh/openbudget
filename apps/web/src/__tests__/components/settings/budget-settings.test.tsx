@@ -49,6 +49,13 @@ const memberUrl = "/api/budgets/original/members";
 const tagsUrl = "/api/budgets/original/tags";
 
 async function renderSettings() {
+	// An Owner's Sharing card lists pending invite links; none exist unless a test says so.
+	const stubbedFetch = globalThis.fetch;
+	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+		!init?.method && url === `${memberUrl.replace("/members", "")}/invites`
+			? Promise.resolve(Response.json([]))
+			: stubbedFetch(url, init),
+	);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});

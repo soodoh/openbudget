@@ -1,0 +1,254 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { ReviewQueuePage } from "@/components/review/review-queue-page";
+import type { ReviewQueueSummary } from "@/lib/contracts/budget";
+import type { TransactionDto } from "@/lib/contracts/ledger";
+import type { BudgetMemberDto } from "@/lib/contracts/planning";
+import { HideAmountsProvider } from "@/lib/hide-amounts";
+
+const member = (
+	userId: string,
+	name: string,
+	role: BudgetMemberDto["role"],
+): BudgetMemberDto => ({
+	id: `m-${userId}`,
+	budgetId: "b",
+	userId,
+	name,
+	email: `${userId}@example.com`,
+	role,
+	avatarMode: "initials_color",
+	avatarEmoji: null,
+	hasAvatarImage: false,
+});
+const members = [
+	member("ana", "Ana", "owner"),
+	member("bo", "Bo", "editor"),
+	member("vi", "Vi", "viewer"),
+];
+const summary: ReviewQueueSummary = {
+	total: 3,
+	assignedToMe: 1,
+	anyone: 1,
+	byReviewer: [{ userId: "bo", count: 1 }],
+	groups: { uncategorized: 1, matchedImports: 0, transfers: 0 },
+};
+
+function row(
+	id: string,
+	payeeName: string,
+	extra: Partial<TransactionDto> = {},
+) {
+	return {
+		id,
+		accountId: "a",
+		accountName: "Checking",
+		date: "2026-01-05",
+		amount: -1250,
+		payeeId: `p-${id}`,
+		payeeName,
+		categoryId: "c",
+		categoryName: "Dining",
+		memo: null,
+		originalStatement: null,
+		cleared: true,
+		reconciled: false,
+		reviewStatus: "needs_review",
+		reviewerId: "ana",
+		reviewNote: null,
+		isHidden: false,
+		transferTransactionId: null,
+		scheduledTransactionId: null,
+		importId: null,
+		entryKind: "normal",
+		tags: [],
+		splits: [],
+		...extra,
+	} satisfies TransactionDto;
+}
+
+/** Answers the page's reads; every write is recorded and answered ok. */
+function stubFetch(rows: TransactionDto[]) {
+	const writes = vi.fn();
+	const reads: URL[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (init?.method && init.method !== "GET") {
+				writes(url, init.method, JSON.parse(String(init.body)));
+				return Response.json({ ok: true, count: 1 });
+			}
+			if (url === "/api/budgets/b/members") return Response.json(members);
+			if (url === "/api/budgets/b/review-queue/summary")
+				return Response.json(summary);
+			if (url.startsWith("/api/budgets/b/transactions?")) {
+				reads.push(new URL(url, "http://localhost"));
+				return Response.json({
+					transactions: rows,
+					nextCursor: null,
+					hiddenCount: 0,
+				});
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+	return { writes, reads };
+}
+
+function renderQueue({
+	readOnly = false,
+	hideAmounts = false,
+}: {
+	readOnly?: boolean;
+	hideAmounts?: boolean;
+} = {}) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>
+			<HideAmountsProvider hideAmounts={hideAmounts}>
+				<ReviewQueuePage
+					budgetId="b"
+					currency="USD"
+					currentUserId="ana"
+					readOnly={readOnly}
+				/>
+			</HideAmountsProvider>
+		</QueryClientProvider>,
+	);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("shows the assignee tabs with their counts and loads the member's queue first", async () => {
+	const { reads } = stubFetch([row("t1", "Cafe")]);
+	await renderQueue();
+	await expect
+		.element(page.getByRole("tab", { name: "Assigned to Me (1)" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("tab", { name: "Anyone / Unassigned (1)" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("tab", { name: "Assigned to Bo (1)" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("tab", { name: "All Needs Review (3)" }))
+		.toBeVisible();
+	await expect.element(page.getByText("Cafe")).toBeVisible();
+	expect(reads[0].searchParams.get("reviewStatus")).toBe("needs_review");
+	expect(reads[0].searchParams.get("reviewerId")).toBe("ana");
+});
+
+it("asks for Anyone rows on the Anyone tab", async () => {
+	const { reads } = stubFetch([row("t1", "Cafe", { reviewerId: null })]);
+	await renderQueue();
+	await page.getByRole("tab", { name: /Anyone \/ Unassigned/ }).click();
+	await vi.waitFor(() =>
+		expect(reads.at(-1)?.searchParams.get("reviewerId")).toBe("none"),
+	);
+});
+
+it("clears a row with one click", async () => {
+	const { writes } = stubFetch([row("t1", "Cafe")]);
+	await renderQueue();
+	await page.getByRole("button", { name: "Mark Cafe reviewed" }).click();
+	await vi.waitFor(() =>
+		expect(writes).toHaveBeenCalledWith(
+			"/api/budgets/b/transactions/bulk",
+			"POST",
+			{
+				transactionIds: ["t1"],
+				action: "set_review_status",
+				reviewStatus: "reviewed",
+			},
+		),
+	);
+});
+
+it("reassigns the Reviewer from the row, offering only Owners and Editors", async () => {
+	const { writes } = stubFetch([row("t1", "Cafe")]);
+	await renderQueue();
+	const reviewer = page.getByRole("combobox", { name: "Reviewer for Cafe" });
+	await expect.element(reviewer).toBeVisible();
+	await expect
+		.element(page.getByRole("option", { name: "Vi" }))
+		.not.toBeInTheDocument();
+	await reviewer.selectOptions("bo");
+	await vi.waitFor(() =>
+		expect(writes).toHaveBeenCalledWith(
+			"/api/budgets/b/transactions/bulk",
+			"POST",
+			{ transactionIds: ["t1"], action: "set_reviewer", reviewerId: "bo" },
+		),
+	);
+});
+
+it("marks several selected rows reviewed or reassigns them together", async () => {
+	const { writes } = stubFetch([row("t1", "Cafe"), row("t2", "Market")]);
+	await renderQueue();
+	await page.getByRole("checkbox", { name: "Select Cafe" }).click();
+	await page.getByRole("checkbox", { name: "Select Market" }).click();
+	await expect.element(page.getByText("2 selected")).toBeVisible();
+	await page.getByRole("button", { name: "Mark Reviewed" }).click();
+	await vi.waitFor(() =>
+		expect(writes).toHaveBeenCalledWith(
+			"/api/budgets/b/transactions/bulk",
+			"POST",
+			{
+				transactionIds: ["t1", "t2"],
+				action: "set_review_status",
+				reviewStatus: "reviewed",
+			},
+		),
+	);
+});
+
+it("groups by Payee and by Uncategorized", async () => {
+	stubFetch([
+		row("t1", "Cafe"),
+		row("t2", "Cafe"),
+		row("t3", "Market", { categoryId: null, categoryName: null }),
+	]);
+	await renderQueue();
+	await page.getByRole("button", { name: "By Payee" }).click();
+	await expect
+		.element(page.getByRole("heading", { name: "Cafe" }))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Uncategorized" }).click();
+	await expect
+		.element(page.getByRole("list", { name: "Uncategorized transactions" }))
+		.toBeVisible();
+});
+
+it("hides amounts when Hide Amounts is on", async () => {
+	stubFetch([row("t1", "Cafe")]);
+	await renderQueue({ hideAmounts: true });
+	await expect.element(page.getByText("Cafe")).toBeVisible();
+	await expect.element(page.getByText("••••••")).toBeVisible();
+	await expect.element(page.getByText("$12.50")).not.toBeInTheDocument();
+});
+
+it("is read-only for a Viewer", async () => {
+	stubFetch([row("t1", "Cafe")]);
+	await renderQueue({ readOnly: true });
+	await expect.element(page.getByText("Cafe")).toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Mark Cafe reviewed" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("checkbox", { name: "Select Cafe" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("combobox", { name: "Reviewer for Cafe" }))
+		.not.toBeInTheDocument();
+});
+
+it("says so when nothing needs review", async () => {
+	stubFetch([]);
+	await renderQueue();
+	await expect.element(page.getByText("Nothing to review")).toBeVisible();
+});
