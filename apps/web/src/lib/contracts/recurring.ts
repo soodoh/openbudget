@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	type Day,
+	type DetectedRecurringFrequency,
 	isValidMonth,
 	type Minor,
 	type Month,
@@ -179,6 +180,42 @@ export function summarizeRecurringOccurrences(
 		summary.net += expectedAmount;
 	}
 	return summary;
+}
+
+/** One ledger transaction of a Detected Recurring candidate's history. */
+export interface DetectedRecurringTransactionDto {
+	transactionId: string;
+	date: Day;
+	amount: Minor;
+}
+
+/**
+ * A recurring pattern found in the ledger by local cadence detection that no
+ * Scheduled Transaction covers yet. The account and Category are those of its
+ * latest transaction.
+ */
+export interface DetectedRecurringCandidateDto {
+	/**
+	 * The pattern's fingerprint: normalised Payee name, cadence, and amount
+	 * bucket (the exact amount, or `-*` / `+*` for a Payee's stream of varying
+	 * amounts), as a JSON array. Stable while the pattern continues.
+	 */
+	patternKey: string;
+	payeeId: string;
+	payeeName: string;
+	frequency: DetectedRecurringFrequency;
+	/** The latest transaction's amount: the suggested scheduled amount. */
+	amount: Minor;
+	minAmount: Minor;
+	maxAmount: Minor;
+	/** Off when the amounts vary more than narrowly (such as a utility bill). */
+	suggestedAutoPost: boolean;
+	accountId: string;
+	accountName: string;
+	categoryId: string | null;
+	categoryName: string | null;
+	/** The transactions that form the pattern, oldest first. */
+	history: DetectedRecurringTransactionDto[];
 }
 
 export interface RecurringMonthDto {

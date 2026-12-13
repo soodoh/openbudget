@@ -3,6 +3,7 @@ import {
 	formatMonth,
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
+import { DetectedRecurringList } from "@/components/recurring/detected-recurring-list";
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
 	formatDueDate,
@@ -17,6 +18,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	type Month,
 	monthFromDay,
@@ -64,12 +66,14 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 	{ id: "list", label: "List" },
 ];
 
+type RecurringTab = "schedule" | "detected";
+
 /**
- * The top-level Recurring page: every Scheduled Transaction occurrence in
- * the viewed month, with its confirmation-gated status, narrowed by type pill
- * and totalled in a summary strip, as a Calendar or a List. Owners and
- * Editors can Skip an occurrence or Link an existing transaction to it, and
- * undo either; Viewers only read.
+ * The top-level Recurring page: the viewed month's Scheduled Transaction
+ * occurrences (Calendar or List), and the Detected Recurring candidates that
+ * local cadence detection finds in the ledger. Owners and Editors can Skip an
+ * occurrence or Link an existing transaction to it, and undo either; Viewers
+ * only read.
  */
 export function RecurringPage({
 	budgetId,
@@ -80,6 +84,53 @@ export function RecurringPage({
 	budgetId: string;
 	currency: string;
 	/** The budget's timezone: the page opens on its current month. */
+	timezone: string;
+	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
+	readOnly: boolean;
+}) {
+	const [tab, setTab] = useState<RecurringTab>("schedule");
+	return (
+		<div className="mx-auto max-w-4xl space-y-5">
+			<div>
+				<h1 className="text-2xl font-semibold">Recurring</h1>
+				<p className="text-sm text-muted-foreground">
+					Bills, income, and transfers from your Scheduled Transactions.
+				</p>
+			</div>
+			<Tabs
+				value={tab}
+				onValueChange={(value) => setTab(value as RecurringTab)}
+				className="gap-5"
+			>
+				<TabsList aria-label="Recurring">
+					<TabsTrigger value="schedule">Schedule</TabsTrigger>
+					<TabsTrigger value="detected">Detected Recurring</TabsTrigger>
+				</TabsList>
+				<TabsContent value="schedule" className="space-y-5">
+					<RecurringSchedule
+						budgetId={budgetId}
+						currency={currency}
+						timezone={timezone}
+						readOnly={readOnly}
+					/>
+				</TabsContent>
+				<TabsContent value="detected">
+					<DetectedRecurringList budgetId={budgetId} currency={currency} />
+				</TabsContent>
+			</Tabs>
+		</div>
+	);
+}
+
+/** The viewed month's occurrences, as a Calendar or a List. */
+function RecurringSchedule({
+	budgetId,
+	currency,
+	timezone,
+	readOnly,
+}: {
+	budgetId: string;
+	currency: string;
 	timezone: string;
 	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
 	readOnly: boolean;
@@ -117,14 +168,8 @@ export function RecurringPage({
 	};
 
 	return (
-		<div className="mx-auto max-w-4xl space-y-5">
-			<div className="flex flex-wrap items-end justify-between gap-3">
-				<div>
-					<h1 className="text-2xl font-semibold">Recurring</h1>
-					<p className="text-sm text-muted-foreground">
-						Bills, income, and transfers from your Scheduled Transactions.
-					</p>
-				</div>
+		<>
+			<div className="flex flex-wrap items-center justify-end gap-3">
 				<div className="flex flex-wrap items-center gap-2">
 					<fieldset
 						aria-label="View"
@@ -220,7 +265,7 @@ export function RecurringPage({
 					onClose={() => setLinking(null)}
 				/>
 			)}
-		</div>
+		</>
 	);
 }
 

@@ -6,6 +6,7 @@ import {
 	queryKeys,
 } from "../contracts/query-keys";
 import type {
+	DetectedRecurringCandidateDto,
 	LinkScheduledOccurrenceInput,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
@@ -33,6 +34,25 @@ export function useRecurringMonth(budgetId: string, month: Month) {
 				);
 			}
 			return res.json() as Promise<RecurringMonthDto>;
+		},
+	});
+}
+
+/** The Detected Recurring candidates found in the budget's ledger. */
+export function useDetectedRecurring(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.recurringDetected(budgetId),
+		queryFn: async () => {
+			const res = await fetch(`/api/budgets/${budgetId}/recurring/detected`);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(
+						res,
+						"Failed to fetch Detected Recurring candidates",
+					),
+				);
+			}
+			return res.json() as Promise<DetectedRecurringCandidateDto[]>;
 		},
 	});
 }
