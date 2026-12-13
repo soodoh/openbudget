@@ -128,6 +128,10 @@ describe("avatar routes", () => {
 		expect((await settings("PUT", { mode: "emoji", emoji: "hi" })).status).toBe(
 			400,
 		);
+		expect((await settings("PUT", { mode: "bogus" })).status).toBe(400);
+		expect((await settings("PUT", { mode: "emoji", emoji: 123 })).status).toBe(
+			400,
+		);
 	});
 
 	it("uploads an image and serves it to members who share a Budget", async () => {

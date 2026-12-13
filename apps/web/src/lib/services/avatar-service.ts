@@ -1,14 +1,23 @@
 import { and, eq, exists } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { budgetMember, user } from "@/db/schema";
+import { attachmentStorageDeletion, budgetMember, user } from "@/db/schema";
 import { detectAttachmentType } from "@/lib/attachments/file-type";
 import { formatBytes } from "@/lib/attachments/limits";
-import type { MemberAvatarDto } from "@/lib/contracts/budget";
-import { AVATAR_MODES, type AvatarMode } from "@/lib/contracts/common";
+import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
+import {
+	type AvatarAppearanceInput,
+	avatarAppearanceInput,
+	type MemberAvatarDto,
+} from "@/lib/contracts/budget";
 import { generateId } from "@/lib/id";
-import { type LedgerDb, ServiceError } from "@/lib/services/payee-service";
+import {
+	type LedgerDb,
+	ledgerInput,
+	ServiceError,
+} from "@/lib/services/payee-service";
 import {
 	type AttachmentStorage,
+	avatarStorageKey,
 	createAttachmentStorage,
 	type StoredObject,
 } from "@/lib/storage/attachment-storage";
@@ -18,11 +27,10 @@ import type { AppConfig } from "@/server/config";
 const AVATAR_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 type AvatarImageType = (typeof AVATAR_IMAGE_TYPES)[number];
 
-export interface AvatarAppearanceInput {
-	mode: AvatarMode;
-	/** Required when `mode` is `emoji`. */
-	emoji?: string | null;
-}
+export {
+	type AvatarAppearanceInput,
+	avatarAppearanceInput,
+} from "@/lib/contracts/budget";
 
 export interface AvatarLimits {
 	maxBytes: number;
@@ -38,11 +46,6 @@ const EMOJI = /\p{Extended_Pictographic}/u;
 function isSingleEmoji(value: string): boolean {
 	const parts = [...graphemes.segment(value)];
 	return parts.length === 1 && EMOJI.test(value);
-}
-
-/** Where a member's uploaded avatar lives: `avatars/<userId>/<imageId>`. */
-function avatarStorageKey(userId: string, imageId: string): string {
-	return `avatars/${userId}/${imageId}`;
 }
 
 /**
@@ -71,10 +74,9 @@ export class AvatarService {
 
 	async setAppearance(
 		userId: string,
-		input: AvatarAppearanceInput,
+		rawInput: AvatarAppearanceInput,
 	): Promise<void> {
-		if (!AVATAR_MODES.includes(input?.mode))
-			throw new ServiceError(400, "Choose initials, an emoji, or an image");
+		const input = ledgerInput(avatarAppearanceInput, rawInput);
 		const current = this.requireUser(userId);
 		if (input.mode === "emoji") {
 			const emoji = input.emoji?.trim();
@@ -97,7 +99,8 @@ export class AvatarService {
 				.run();
 			return;
 		}
-		// Initials: forget the emoji and drop any stored upload.
+		// Initials: forget the emoji and drop any stored upload. The user update
+		// trigger queues `current.avatarImageKey` in `attachment_storage_deletion`.
 		this.db
 			.update(user)
 			.set({
@@ -108,7 +111,9 @@ export class AvatarService {
 			})
 			.where(eq(user.id, userId))
 			.run();
-		await this.discard(current.avatarImageKey);
+		if (current.avatarImageKey) {
+			await deleteQueuedAttachmentFiles(this.db, this.storage);
+		}
 	}
 
 	async uploadImage(userId: string, bytes: Uint8Array): Promise<void> {
@@ -127,7 +132,7 @@ export class AvatarService {
 		const key = avatarStorageKey(userId, generateId());
 		await this.storage.put(key, bytes, mimeType);
 		try {
-			this.db
+			const updated = this.db
 				.update(user)
 				.set({
 					avatarMode: "uploaded_image",
@@ -135,12 +140,16 @@ export class AvatarService {
 					avatarImageMimeType: mimeType,
 				})
 				.where(eq(user.id, userId))
-				.run();
+				.returning({ id: user.id })
+				.get();
+			if (!updated) throw new ServiceError(404, "User not found");
 		} catch (error) {
-			await this.discard(key);
+			await this.queueAndDrain(key);
 			throw error;
 		}
-		await this.discard(current.avatarImageKey);
+		if (current.avatarImageKey) {
+			await deleteQueuedAttachmentFiles(this.db, this.storage);
+		}
 	}
 
 	/** The image of `ownerId`, for `requesterId`: themselves or a fellow member. */
@@ -200,10 +209,20 @@ export class AvatarService {
 		return row;
 	}
 
-	/** Best effort: a leftover file is harmless and never read again. */
-	private async discard(key: string | null): Promise<void> {
-		if (!key) return;
-		await this.storage.delete(key).catch(() => undefined);
+	/** Queues an unwritten upload key in `attachment_storage_deletion`, then drains. */
+	private async queueAndDrain(key: string): Promise<void> {
+		try {
+			this.db
+				.insert(attachmentStorageDeletion)
+				.values({ storageKey: key })
+				.onConflictDoNothing()
+				.run();
+		} catch {
+			// If SQLite itself is unavailable, try deleting directly; orphan sweep backs this up.
+			await this.storage.delete(key).catch(() => undefined);
+			return;
+		}
+		await deleteQueuedAttachmentFiles(this.db, this.storage);
 	}
 }
 

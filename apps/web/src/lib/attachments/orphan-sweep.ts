@@ -1,9 +1,14 @@
 import { eq } from "drizzle-orm";
-import { attachmentStorageDeletion, transactionAttachment } from "@/db/schema";
+import {
+	attachmentStorageDeletion,
+	transactionAttachment,
+	user,
+} from "@/db/schema";
 import type { LedgerDb } from "@/lib/services/payee-service";
 import {
 	type AttachmentStorage,
 	createAttachmentStorage,
+	isAvatarStorageKey,
 } from "@/lib/storage/attachment-storage";
 import { getConfig } from "@/server/config";
 import {
@@ -52,7 +57,7 @@ export async function sweepAttachmentStorage(
 		if (alreadyFailed.has(key) || !(lastModified.getTime() < cutoff)) continue;
 		// Checked per key, right before the delete, so a row written since the
 		// listing still protects its file.
-		if (hasAttachmentRow(db, key)) continue;
+		if (hasStoredFileOwner(db, key)) continue;
 		try {
 			await storage.delete(key);
 		} catch (error) {
@@ -108,7 +113,16 @@ export function startAttachmentOrphanSweep(
 	return () => clearInterval(timer);
 }
 
-function hasAttachmentRow(db: LedgerDb, key: string): boolean {
+function hasStoredFileOwner(db: LedgerDb, key: string): boolean {
+	if (isAvatarStorageKey(key)) {
+		return (
+			db
+				.select({ id: user.id })
+				.from(user)
+				.where(eq(user.avatarImageKey, key))
+				.get() !== undefined
+		);
+	}
 	return (
 		db
 			.select({ id: transactionAttachment.id })

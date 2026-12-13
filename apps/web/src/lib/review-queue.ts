@@ -4,16 +4,16 @@ import type {
 	TransactionListFilter,
 } from "@/lib/contracts/ledger";
 
-/** Who a Review Queue tab shows: the member, Anyone, a named member, or all. */
-export type ReviewAssignee =
+/** Who a Review Queue tab shows: the current Reviewer, Anyone, a named Reviewer, or all. */
+export type ReviewerScope =
 	| { kind: "me" }
 	| { kind: "anyone" }
 	| { kind: "member"; userId: string }
 	| { kind: "all" };
 
-/** The list filter behind an assignee tab. */
+/** The list filter behind a Reviewer tab. */
 export function reviewQueueFilter(
-	assignee: ReviewAssignee,
+	reviewer: ReviewerScope,
 	myUserId: string,
 ): TransactionListFilter {
 	const base: TransactionListFilter = {
@@ -21,13 +21,13 @@ export function reviewQueueFilter(
 		// Opening and Adjustment rows never need review, hidden rows stay hidden.
 		isHidden: false,
 	};
-	switch (assignee.kind) {
+	switch (reviewer.kind) {
 		case "me":
 			return { ...base, reviewerId: myUserId };
 		case "anyone":
 			return { ...base, reviewerId: "none" };
 		case "member":
-			return { ...base, reviewerId: assignee.userId };
+			return { ...base, reviewerId: reviewer.userId };
 		case "all":
 			return base;
 	}
@@ -121,7 +121,7 @@ export function groupReviewRows(
 
 // --- Mobile quick review -----------------------------------------------
 
-export type QuickReviewAction = "approve" | "skip" | "reassign";
+export type QuickReviewAction = "mark_reviewed" | "skip" | "reassign";
 
 /** What a row looked like before an action, so Undo can put it back. */
 interface QuickReviewPrior {
@@ -160,7 +160,7 @@ export function quickReviewCommand(
 ): BulkTransactionInput | null {
 	const card = currentCard(state);
 	if (!card || action === "skip") return null;
-	return action === "approve"
+	return action === "mark_reviewed"
 		? {
 				transactionIds: [card.id],
 				action: "set_review_status",
@@ -195,9 +195,9 @@ export function advanceQuickReview(
 }
 
 /**
- * Steps back one card. `revert` is the server call that restores the row: an
- * approved card goes back to Needs Review with its note, a reassigned one to
- * its old Reviewer. A skipped card needs no call.
+ * Steps back one card. `revert` is the server call that restores the row: a
+ * marked-reviewed card goes back to Needs Review with its note, a reassigned
+ * one to its old Reviewer. A skipped card needs no call.
  */
 export function undoQuickReview(state: QuickReviewState): {
 	state: QuickReviewState;
@@ -210,7 +210,7 @@ export function undoQuickReview(state: QuickReviewState): {
 		cursor: state.cursor - 1,
 		history: state.history.slice(0, -1),
 	};
-	if (last.action === "approve") {
+	if (last.action === "mark_reviewed") {
 		return {
 			state: next,
 			revert: {
@@ -235,13 +235,13 @@ export function undoQuickReview(state: QuickReviewState): {
 }
 
 /** Tab values: `me`, `anyone`, `all`, or `member:<userId>`. */
-export function assigneeToTab(assignee: ReviewAssignee): string {
-	return assignee.kind === "member"
-		? `member:${assignee.userId}`
-		: assignee.kind;
+export function reviewerScopeToTab(reviewer: ReviewerScope): string {
+	return reviewer.kind === "member"
+		? `member:${reviewer.userId}`
+		: reviewer.kind;
 }
 
-export function tabToAssignee(tab: string): ReviewAssignee {
+export function tabToReviewerScope(tab: string): ReviewerScope {
 	if (tab.startsWith("member:")) {
 		return { kind: "member", userId: tab.slice("member:".length) };
 	}

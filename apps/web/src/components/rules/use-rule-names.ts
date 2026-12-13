@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { getCurrentMonth } from "@/components/register/register-constants";
+import { showsAttribution } from "@/lib/budget-groups";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
@@ -16,6 +17,7 @@ export function useRuleNames(
 	budgetId: string,
 	mode: BudgetMode,
 	currency: string,
+	showAttributionOnSolo?: boolean,
 ): RuleNames {
 	const [month] = useState(getCurrentMonth);
 	const payees = usePayees(budgetId).data;
@@ -37,9 +39,19 @@ export function useRuleNames(
 					.filter(({ role }) => role !== "viewer")
 					.map(({ userId, name }) => [userId, name]),
 			),
+			showAttribution: showsAttribution({ members, showAttributionOnSolo }),
 			currency,
 			mode,
 		}),
-		[payees, accounts, tags, groups, members, currency, mode],
+		[
+			payees,
+			accounts,
+			tags,
+			groups,
+			members,
+			showAttributionOnSolo,
+			currency,
+			mode,
+		],
 	);
 }

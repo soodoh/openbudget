@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,8 +52,8 @@ export function EditAccountDialog({
 		isTrackingAccountType(account.type) ? account.type : "other_asset",
 	);
 	const [notes, setNotes] = useState(account.notes ?? "");
-	const [attributedUserId, setAttributedUserId] = useState(
-		account.attributedUserId ?? "",
+	const [attributedUserId, setAttributedUserId] = useState<string | null>(
+		account.attributedUserId ?? null,
 	);
 	const [applyToExisting, setApplyToExisting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function EditAccountDialog({
 				setSubtype(account.type);
 			}
 			setNotes(account.notes ?? "");
-			setAttributedUserId(account.attributedUserId ?? "");
+			setAttributedUserId(account.attributedUserId ?? null);
 			setApplyToExisting(false);
 			setError(null);
 		}
@@ -88,14 +89,14 @@ export function EditAccountDialog({
 		const normalizedNotes = notes.trim() || null;
 		const attributionChanged =
 			attributionMembers !== undefined &&
-			attributedUserId !== (account.attributedUserId ?? "");
+			attributedUserId !== (account.attributedUserId ?? null);
 		updateAccount.mutate(
 			{
 				accountId: account.id,
 				name: trimmed,
 				...(attributionChanged
 					? {
-							attributedUserId: attributedUserId || null,
+							attributedUserId,
 							...(applyToExisting ? { applyAttributionToExisting: true } : {}),
 						}
 					: {}),
@@ -161,19 +162,13 @@ export function EditAccountDialog({
 							<Label htmlFor="edit-account-attribution">
 								Member Attribution
 							</Label>
-							<select
+							<MemberAttributionSelect
 								id="edit-account-attribution"
-								className="h-8 w-full rounded-lg border bg-background px-2 text-sm"
+								className="w-full"
+								members={attributionMembers}
 								value={attributedUserId}
-								onChange={(e) => setAttributedUserId(e.target.value)}
-							>
-								<option value="">Shared</option>
-								{attributionMembers.map((member) => (
-									<option key={member.userId} value={member.userId}>
-										{member.name}
-									</option>
-								))}
-							</select>
+								onChange={(next) => setAttributedUserId(next ?? null)}
+							/>
 							<Label className="flex items-center gap-2 text-sm font-normal">
 								<input
 									type="checkbox"

@@ -201,6 +201,13 @@ function mapClassification(
 							? null
 							: map({ kind: "payee", id: line.payeeId, site: "splitLine" }),
 					tagIds: mapList("tag", "splitLine", line.tagIds),
+					...(typeof line.attributedUserId === "string" && {
+						attributedUserId: map({
+							kind: "memberAttribution",
+							id: line.attributedUserId,
+							site: "splitLine",
+						}),
+					}),
 				})),
 			};
 	}

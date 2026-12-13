@@ -8,6 +8,7 @@ import {
 	type BudgetRole,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
+	INVITE_ROLES,
 	type InviteRole,
 	isValidDay,
 	isValidDayOfMonth,
@@ -459,11 +460,27 @@ export type BudgetInviteSummary = Omit<
 	"createdAt" | "expiresAt"
 > & { createdAt: string; expiresAt: string };
 
-export interface TransferOwnershipInput {
-	targetUserId: string;
+export const createInviteInput = z.object({
+	role: z.enum(INVITE_ROLES, {
+		error: "Invites grant the Editor or Viewer role",
+	}),
+});
+export type CreateInviteInput = z.infer<typeof createInviteInput>;
+
+export const redeemInviteInput = z.object({
+	token: z.string().trim().min(1, "An invite token is required"),
+});
+export type RedeemInviteInput = z.infer<typeof redeemInviteInput>;
+
+export const transferOwnershipInput = z.object({
+	targetUserId: z
+		.string()
+		.trim()
+		.min(1, "Choose a member to transfer ownership to"),
 	/** Stay an Owner beside the new one instead of stepping down to Editor. */
-	keepCoOwner?: boolean;
-}
+	keepCoOwner: z.boolean().optional(),
+});
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipInput>;
 
 export interface UpdateMemberRoleInput {
 	role: BudgetRole;

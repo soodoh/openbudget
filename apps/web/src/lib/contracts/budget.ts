@@ -1,18 +1,20 @@
-import type {
-	AvatarMode,
-	BudgetMode,
-	BudgetRole,
-	CategoryPlanStatus,
-	Day,
-	FlexBucket,
-	ForecastLayout,
-	LegacyDatedTargetType,
-	Minor,
-	Month,
-	TargetCadence,
-	TargetIntervalUnit,
-	TargetRolloverBehavior,
-	TargetType,
+import { z } from "zod";
+import {
+	AVATAR_MODES,
+	type AvatarMode,
+	type BudgetMode,
+	type BudgetRole,
+	type CategoryPlanStatus,
+	type Day,
+	type FlexBucket,
+	type ForecastLayout,
+	type LegacyDatedTargetType,
+	type Minor,
+	type Month,
+	type TargetCadence,
+	type TargetIntervalUnit,
+	type TargetRolloverBehavior,
+	type TargetType,
 } from "./common";
 
 /**
@@ -173,6 +175,15 @@ export interface MemberAvatarDto {
 	avatarEmoji: string | null;
 	hasAvatarImage: boolean;
 }
+
+export const avatarAppearanceInput = z.object({
+	mode: z.enum(AVATAR_MODES, {
+		error: "Choose initials, an emoji, or an image",
+	}),
+	/** Required when `mode` is `emoji`. */
+	emoji: z.string().nullable().optional(),
+});
+export type AvatarAppearanceInput = z.infer<typeof avatarAppearanceInput>;
 
 export interface BudgetSummary extends Partial<BudgetCollaborationSettings> {
 	id: string;

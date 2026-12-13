@@ -16,7 +16,7 @@ export function useReviewQueueSummary(budgetId: string) {
 	});
 }
 
-/** The queue's rows for one assignee tab (see `reviewQueueFilter`). */
+/** The Review Queue's rows for one Reviewer tab (see `reviewQueueFilter`). */
 export function useReviewQueueRows(
 	budgetId: string,
 	filter: TransactionListFilter,

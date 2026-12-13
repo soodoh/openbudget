@@ -65,12 +65,14 @@ export function RulesSettings({
 	role,
 	mode,
 	currency,
+	showAttributionOnSolo,
 	initialEditor,
 }: {
 	budgetId: string;
 	role: BudgetRole;
 	mode: BudgetMode;
 	currency: string;
+	showAttributionOnSolo?: boolean;
 	/** Opens the editor on load: a saved rule or a pre-filled new rule. */
 	initialEditor?: RuleEditorTarget;
 }) {
@@ -84,7 +86,7 @@ export function RulesSettings({
 	const readOnly = role === "viewer";
 	const rulesQuery = useTransactionRules(budgetId);
 	const matches = useTransactionRuleMatches(budgetId).data;
-	const names = useRuleNames(budgetId, mode, currency);
+	const names = useRuleNames(budgetId, mode, currency, showAttributionOnSolo);
 	const updateRule = useUpdateTransactionRule(budgetId);
 	const deleteRule = useDeleteTransactionRule(budgetId);
 	const reorderRules = useReorderTransactionRules(budgetId);

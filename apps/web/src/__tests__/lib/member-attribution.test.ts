@@ -277,4 +277,47 @@ describe("Member Attribution", () => {
 			.get();
 		expect(counterpart?.attributedUserId).toBeNull();
 	});
+
+	it("preserves transaction and split attribution when duplicating entries and updates split-only attribution edits", () => {
+		const split = transactions.create("b", {
+			accountId: sam,
+			date: "2026-01-01",
+			amount: -200,
+			splits: [
+				{ amount: -100, categoryId: "c" },
+				{ amount: -100, categoryId: "c", attributedUserId: "ana" },
+			],
+		});
+		// Editing only a split line's attribution persists instead of treating splits as unchanged.
+		const reattributed = transactions.update("b", split.id, {
+			splits: [
+				{
+					id: split.splits[0].id,
+					amount: -100,
+					categoryId: "c",
+					attributedUserId: null,
+				},
+				{
+					id: split.splits[1].id,
+					amount: -100,
+					categoryId: "c",
+					attributedUserId: "ana",
+				},
+			],
+		});
+		expect(
+			reattributed.splits.map((line) => line.attributedUserId).sort(),
+		).toEqual([null, "ana"].sort());
+
+		transactions.bulkAction("b", {
+			action: "duplicate",
+			transactionIds: [split.id],
+		});
+		const all = transactions.list("b", { accountId: sam }).transactions;
+		const copy = all.find((entry) => entry.id !== split.id);
+		expect(copy?.attributedUserId).toBe("bo");
+		expect(copy?.splits.map((line) => line.attributedUserId).sort()).toEqual(
+			[null, "ana"].sort(),
+		);
+	});
 });

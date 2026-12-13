@@ -1222,4 +1222,76 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			]);
 		});
 	});
+
+	it("scrubs per-split Auto-Split Member Attribution to Shared on export and restores formatVersion 6 backups", () => {
+		const { budgetId, add } = seedBudget();
+		const partnerId = insertUser(db, "Partner");
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId,
+				userId: partnerId,
+				role: "editor",
+			})
+			.run();
+		const food = add.category("Food");
+		const gear = add.category("Gear");
+		rules.create(
+			budgetId,
+			{
+				name: "Split attribution",
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "MARKET",
+					},
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: food,
+								attributedUserId: partnerId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: gear,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+
+		const exportedJson = backupOf(budgetId);
+		expect(exportedJson).not.toContain(partnerId);
+		const restored = restore(exportedJson);
+		const restoredRules = rules.list(restored.id);
+		expect(restoredRules).toHaveLength(1);
+		if (restoredRules[0].actions.classification.type === "autoSplit") {
+			expect(
+				restoredRules[0].actions.classification.lines.map(
+					(line) => line.attributedUserId,
+				),
+			).toEqual([null, undefined]);
+		} else {
+			expect.unreachable();
+		}
+
+		// A formatVersion 6 backup without per-split attributedUserId upgrades cleanly.
+		const v6 = backupAtVersion(JSON.parse(exportedJson), 6);
+		const v6Rules = v6.transactionRules as Array<{
+			actions: { classification: { lines: Array<Record<string, unknown>> } };
+		}>;
+		for (const line of v6Rules[0].actions.classification.lines) {
+			delete line.attributedUserId;
+		}
+		const restoredV6 = restore(JSON.stringify(v6));
+		expect(rules.list(restoredV6.id)).toHaveLength(1);
+	});
 });

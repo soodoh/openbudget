@@ -690,6 +690,27 @@ const FORMAT_6 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 7: version 6 plus per-split Member
+ * Attribution (`attributedUserId`) on Auto-Split Transaction Rule lines.
+ * Frozen: never edit this constant.
+ */
+const FORMAT_7 = {
+	...FORMAT_6,
+	transactionRules: {
+		...FORMAT_6.transactionRules,
+		nested: {
+			...FORMAT_6.transactionRules.nested,
+			fields: [
+				"actions.addTagIds[]",
+				"actions.classification.categoryId",
+				"actions.classification.lines[].attributedUserId",
+				...FORMAT_6.transactionRules.nested.fields.slice(2),
+			],
+		},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -705,6 +726,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	4: FORMAT_4,
 	5: FORMAT_5,
 	6: FORMAT_6,
+	7: FORMAT_7,
 };
 
 /**
@@ -777,6 +799,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
 	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
 	6: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
+	7: "108b5914c4e8935a18926defc7aab32a84cf4976a59b6f24dee8a2943ac4f4a9",
 };
 
 /**

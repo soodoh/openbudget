@@ -1,6 +1,10 @@
 import { Check, Layers, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { QuickReview } from "@/components/review/quick-review";
+import {
+	eligibleReviewers,
+	ReviewerSelect,
+} from "@/components/reviewer-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +16,10 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+	type BudgetMode,
+	UNCATEGORIZED_TRANSACTION_LABELS,
+} from "@/lib/contracts/common";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useFormatAmount } from "@/lib/hide-amounts";
@@ -30,45 +38,41 @@ import {
 	REVIEW_GROUPINGS,
 	type ReviewGrouping,
 	reviewQueueFilter,
-	tabToAssignee,
+	tabToReviewerScope,
 } from "@/lib/review-queue";
 
-const ANYONE = "";
-
-/** Who can review: Owner and Editor members. */
-function reviewers(members: readonly BudgetMemberDto[]) {
-	return members.filter((member) => member.role !== "viewer");
-}
-
 /**
- * The Review Queue: every `Needs Review` transaction in one inbox, filtered by
- * assignee, grouped YNAB-style, with one-click and bulk Mark Reviewed and
+ * The Review Queue: every `Needs Review` transaction in one queue, filtered by
+ * Reviewer, grouped YNAB-style, with one-click and bulk Mark Reviewed and
  * Reassign. Viewers read it but cannot change anything.
  */
 export function ReviewQueuePage({
 	budgetId,
+	budgetMode = "zero_based",
 	currency,
 	currentUserId,
 	readOnly,
 }: {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	currency: string;
 	currentUserId: string;
 	readOnly: boolean;
 }) {
 	const members = useMembers(budgetId).data ?? [];
+	const reviewers = eligibleReviewers(members);
 	const summary = useReviewQueueSummary(budgetId).data;
 	const [tab, setTab] = useState("me");
 	const [grouping, setGrouping] = useState<ReviewGrouping>("none");
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const [quick, setQuick] = useState(false);
-	const assignee = tabToAssignee(tab);
+	const reviewerScope = tabToReviewerScope(tab);
 	const rows = useReviewQueueRows(
 		budgetId,
-		reviewQueueFilter(assignee, currentUserId),
+		reviewQueueFilter(reviewerScope, currentUserId),
 	);
 	const bulk = useBulkTransactionAction(budgetId);
-	const [reassignTo, setReassignTo] = useState(ANYONE);
+	const [reassignTo, setReassignTo] = useState<string | null>(null);
 	const transactions = rows.data?.transactions ?? [];
 	const groups = groupReviewRows(transactions, grouping);
 	const nameOf = (userId: string) =>
@@ -150,9 +154,10 @@ export function ReviewQueuePage({
 				<QuickReview
 					key={tab}
 					budgetId={budgetId}
+					budgetMode={budgetMode}
 					currency={currency}
 					cards={transactions}
-					reviewers={reviewers(members)}
+					reviewers={reviewers}
 					readOnly={readOnly}
 					loading={rows.isPending}
 				/>
@@ -190,7 +195,7 @@ export function ReviewQueuePage({
 							</Button>
 							<ReviewerSelect
 								label="Reassign selected to"
-								members={reviewers(members)}
+								members={reviewers}
 								value={reassignTo}
 								onChange={setReassignTo}
 							/>
@@ -199,7 +204,7 @@ export function ReviewQueuePage({
 								size="sm"
 								variant="outline"
 								disabled={bulk.isPending}
-								onClick={() => reassign([...selected], reassignTo || null)}
+								onClick={() => reassign([...selected], reassignTo)}
 							>
 								Reassign
 							</Button>
@@ -258,8 +263,9 @@ export function ReviewQueuePage({
 												key={row.id}
 												row={row}
 												budgetId={budgetId}
+												budgetMode={budgetMode}
 												currency={currency}
-												reviewers={reviewers(members)}
+												reviewers={reviewers}
 												readOnly={readOnly}
 												selected={selected.has(row.id)}
 												onToggle={() => toggle(row.id)}
@@ -280,40 +286,10 @@ export function ReviewQueuePage({
 	);
 }
 
-function ReviewerSelect({
-	label,
-	members,
-	value,
-	onChange,
-	disabled,
-}: {
-	label: string;
-	members: readonly BudgetMemberDto[];
-	value: string;
-	onChange: (value: string) => void;
-	disabled?: boolean;
-}) {
-	return (
-		<select
-			aria-label={label}
-			className="h-8 rounded-lg border bg-background px-2 text-sm"
-			value={value}
-			disabled={disabled}
-			onChange={(event) => onChange(event.target.value)}
-		>
-			<option value={ANYONE}>Anyone</option>
-			{members.map((member) => (
-				<option key={member.userId} value={member.userId}>
-					{member.name}
-				</option>
-			))}
-		</select>
-	);
-}
-
 function QueueRow({
 	row,
 	budgetId,
+	budgetMode,
 	currency,
 	reviewers: members,
 	readOnly,
@@ -324,6 +300,7 @@ function QueueRow({
 }: {
 	row: TransactionDto;
 	budgetId: string;
+	budgetMode: BudgetMode;
 	currency: string;
 	reviewers: readonly BudgetMemberDto[];
 	readOnly: boolean;
@@ -336,6 +313,13 @@ function QueueRow({
 	const update = useUpdateTransaction(budgetId);
 	const [note, setNote] = useState(row.reviewNote ?? "");
 	const payee = row.payeeName ?? row.originalStatement ?? "No payee";
+	const classification =
+		row.splits.length > 0
+			? `Split (${row.splits.length})`
+			: (row.categoryName ??
+				(row.transferTransactionId
+					? "Transfer"
+					: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]));
 
 	function saveNote() {
 		const next = note.trim();
@@ -360,9 +344,7 @@ function QueueRow({
 			<div className="min-w-0 flex-1 basis-48">
 				<p className="break-words font-medium">{payee}</p>
 				<p className="text-xs text-muted-foreground">
-					{row.date} · {row.accountName} ·{" "}
-					{row.categoryName ??
-						(row.transferTransactionId ? "Transfer" : "Uncategorized")}
+					{row.date} · {row.accountName} · {classification}
 				</p>
 			</div>
 			<span className="tabular-nums">{formatAmount(row.amount, currency)}</span>
@@ -384,8 +366,8 @@ function QueueRow({
 					<ReviewerSelect
 						label={`Reviewer for ${payee}`}
 						members={members}
-						value={row.reviewerId ?? ANYONE}
-						onChange={(value) => onReassign(value || null)}
+						value={row.reviewerId}
+						onChange={onReassign}
 					/>
 					<Button
 						type="button"

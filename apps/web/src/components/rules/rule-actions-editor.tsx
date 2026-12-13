@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
+import { ReviewerSelect } from "@/components/reviewer-select";
 import { Input } from "@/components/ui/input";
 import {
 	RULE_MEMO_MODE_LABELS,
@@ -12,13 +14,14 @@ import type {
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleAttribution,
+	type RuleNames,
+} from "@/lib/transaction-rule-summary";
 import { AutoSplitEditor, newAutoSplit } from "./auto-split-editor";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 const LEAVE = "";
-/** Select value for Member Attribution "Shared" (the action sets `userId: null`). */
-const SHARED = "__shared__";
 
 function ActionRow({
 	label,
@@ -252,40 +255,31 @@ export function RuleActionsEditor({
 				</select>
 			</ActionRow>
 
-			{(names.members.size > 1 || actions.setMemberAttribution) && (
+			{(canShowRuleAttribution(names) || actions.setMemberAttribution) && (
 				<ActionRow label="Member Attribution" htmlFor="rule-attribution">
-					<select
+					<MemberAttributionSelect
 						id="rule-attribution"
+						members={[...names.members].map(([userId, name]) => ({
+							userId,
+							name,
+						}))}
 						value={
 							actions.setMemberAttribution === undefined
-								? LEAVE
-								: (actions.setMemberAttribution.userId ?? SHARED)
+								? undefined
+								: actions.setMemberAttribution.userId
 						}
+						inheritLabel="Leave unchanged"
 						disabled={readOnly}
-						onChange={(event) => {
+						onChange={(next) => {
 							const { setMemberAttribution: _attribution, ...rest } = actions;
-							const value = event.target.value;
 							onChange(
-								value === LEAVE
+								next === undefined
 									? rest
-									: {
-											...rest,
-											setMemberAttribution: {
-												userId: value === SHARED ? null : value,
-											},
-										},
+									: { ...rest, setMemberAttribution: { userId: next } },
 							);
 						}}
 						className={selectClass}
-					>
-						<option value={LEAVE}>Leave unchanged</option>
-						<option value={SHARED}>Shared</option>
-						{[...names.members].map(([id, name]) => (
-							<option key={id} value={id}>
-								{name}
-							</option>
-						))}
-					</select>
+					/>
 				</ActionRow>
 			)}
 
@@ -315,27 +309,23 @@ export function RuleActionsEditor({
 					<option value="reviewed">Mark Reviewed</option>
 				</select>
 				{review?.status === "needs_review" && (
-					<select
-						aria-label="Reviewer"
-						value={review.reviewerId ?? LEAVE}
+					<ReviewerSelect
+						label="Reviewer"
+						members={[...(names.reviewers ?? names.members)].map(
+							([userId, name]) => ({ userId, name }),
+						)}
+						value={review.reviewerId}
 						disabled={readOnly}
-						onChange={(event) =>
+						onChange={(reviewerId) =>
 							patch({
 								setReviewStatus: {
 									status: "needs_review",
-									reviewerId: event.target.value || null,
+									reviewerId,
 								},
 							})
 						}
 						className={selectClass}
-					>
-						<option value={LEAVE}>Anyone</option>
-						{[...(names.reviewers ?? names.members)].map(([id, name]) => (
-							<option key={id} value={id}>
-								{name}
-							</option>
-						))}
-					</select>
+					/>
 				)}
 			</ActionRow>
 		</section>

@@ -1011,8 +1011,7 @@ function readLegacyBackup(record: Record<string, unknown>): LegacyRead {
 /**
  * Reads a formatVersion 5 file as version 6. Version 5 had no Transaction
  * Rules, Focused Views or import mappings, so the Budget restores without
- * them; the caller rejects an older file that has them. The next bump chains
- * this through an `upgradeFromVersion6`.
+ * them; the caller rejects an older file that has them.
  */
 function upgradeFromVersion5(
 	record: Record<string, unknown>,
@@ -1021,6 +1020,20 @@ function upgradeFromVersion5(
 		...record,
 		...Object.fromEntries(RULES_AND_VIEWS_SECTIONS.map((s) => [s, []])),
 		formatVersion: 6,
+	};
+}
+
+/**
+ * Reads a formatVersion 6 file as version 7. Version 7 adds optional per-split
+ * `attributedUserId` on Auto-Split Transaction Rule lines; version 6 rules
+ * omit it (inheriting the row's Member Attribution).
+ */
+function upgradeFromVersion6(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		formatVersion: 7,
 	};
 }
 
@@ -1324,6 +1337,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 3) upgraded = upgradeFromVersion3(upgraded);
 	if (formatVersion <= 4) upgraded = upgradeFromVersion4(upgraded);
 	if (formatVersion <= 5) upgraded = upgradeFromVersion5(upgraded);
+	if (formatVersion <= 6) upgraded = upgradeFromVersion6(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1347,7 +1361,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 6, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 7, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

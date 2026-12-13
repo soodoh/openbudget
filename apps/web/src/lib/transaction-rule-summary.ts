@@ -24,8 +24,15 @@ export interface RuleNames {
 	members: ReadonlyMap<string, string>;
 	/** Owner and Editor members, who can be a Reviewer; `members` when absent. */
 	reviewers?: ReadonlyMap<string, string>;
+	/** Whether Member Attribution controls show (shared Budget or `showAttributionOnSolo`). */
+	showAttribution?: boolean;
 	currency: string;
 	mode: BudgetMode;
+}
+
+/** Whether Member Attribution rule controls should be offered for `names`. */
+export function canShowRuleAttribution(names: RuleNames): boolean {
+	return names.showAttribution ?? names.members.size > 1;
 }
 
 function namesOf(
@@ -111,14 +118,24 @@ export function describeRuleActions(
 		case "autoSplit":
 			parts.push(
 				`Auto-Split (${classification.lines
-					.map(
-						(line) =>
-							`${
-								line.share.type === "percent"
-									? `${line.share.basisPoints / 100}%`
-									: formatCurrency(line.share.amount, names.currency)
-							} ${names.categories.get(line.categoryId) ?? "Unknown Category"}`,
-					)
+					.map((line) => {
+						const share =
+							line.share.type === "percent"
+								? `${line.share.basisPoints / 100}%`
+								: formatCurrency(line.share.amount, names.currency);
+						const categoryName =
+							names.categories.get(line.categoryId) ?? "Unknown Category";
+						const attribution =
+							line.attributedUserId === undefined
+								? ""
+								: ` [${
+										line.attributedUserId === null
+											? "Shared"
+											: (names.members.get(line.attributedUserId) ??
+												"Unknown member")
+									}]`;
+						return `${share} ${categoryName}${attribution}`;
+					})
 					.join(" / ")})`,
 			);
 			break;

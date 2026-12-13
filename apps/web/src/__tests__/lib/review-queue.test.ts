@@ -79,15 +79,34 @@ describe("Review Queue", () => {
 			expect(ids("none")).toEqual([flagged.anyone]);
 		});
 
-		it("lists rows by Member Attribution, with shared meaning Shared", () => {
+		it("lists rows by Member Attribution, including split-level attribution overrides", () => {
 			flag("bos", { attributedUserId: "bo" });
 			flag("shared", { attributedUserId: null });
+			flag("splitWithBo", {
+				categoryId: null,
+				attributedUserId: "ana",
+				splits: [
+					{ amount: -60, categoryId: "c" },
+					{ amount: -40, categoryId: "c", attributedUserId: "bo" },
+				],
+			});
+			flag("splitWithShared", {
+				categoryId: null,
+				attributedUserId: "ana",
+				splits: [
+					{ amount: -60, categoryId: "c" },
+					{ amount: -40, categoryId: "c", attributedUserId: null },
+				],
+			});
 			const ids = (attributedUserId: string) =>
 				transactions
 					.list("b", { attributedUserId })
-					.transactions.map((row) => row.id);
-			expect(ids("bo")).toEqual([flagged.bos]);
-			expect(ids("shared")).toEqual([flagged.shared]);
+					.transactions.map((row) => row.id)
+					.sort();
+			expect(ids("bo")).toEqual([flagged.bos, flagged.splitWithBo].sort());
+			expect(ids("shared")).toEqual(
+				[flagged.shared, flagged.splitWithShared].sort(),
+			);
 		});
 	});
 
@@ -207,14 +226,21 @@ describe("Review Queue", () => {
 			expect(summary.groups.transfers).toBe(2);
 		});
 
-		it("never counts reviewed rows or hidden-from-queue entries", () => {
+		it("never counts reviewed rows or hidden Needs Review entries", () => {
 			transactions.create("b", {
 				accountId: checking,
 				date: "2026-01-10",
 				amount: -100,
 				categoryId: "c",
 			});
-			expect(queue.summary("b", "ana").total).toBe(0);
+			flag("hidden", { reviewerId: "ana", isHidden: true });
+			expect(queue.summary("b", "ana")).toEqual({
+				total: 0,
+				assignedToMe: 0,
+				anyone: 0,
+				byReviewer: [],
+				groups: { uncategorized: 0, matchedImports: 0, transfers: 0 },
+			});
 		});
 	});
 });

@@ -12,7 +12,10 @@ import {
 	type RuleConditionField,
 } from "@/lib/contracts/common";
 import type { RuleCondition } from "@/lib/contracts/transaction-rules";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleAttribution,
+	type RuleNames,
+} from "@/lib/transaction-rule-summary";
 import {
 	blankCondition,
 	operatorsFor,
@@ -104,9 +107,9 @@ function RuleConditionRow({
 	onRemove?: () => void;
 }) {
 	const field: RuleConditionField = condition.field;
-	// Member Attribution is offered on shared Budgets, or where a rule already uses it.
+	// Member Attribution is offered when enabled on the Budget, or where a rule already uses it.
 	const fieldOptions: readonly RuleConditionField[] =
-		names.members.size > 1 || field === "memberAttribution"
+		canShowRuleAttribution(names) || field === "memberAttribution"
 			? [...RULE_CONDITION_FIELDS, "memberAttribution"]
 			: RULE_CONDITION_FIELDS;
 	const label = `Condition ${index + 1}`;

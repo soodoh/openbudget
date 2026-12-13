@@ -1,5 +1,6 @@
 import { Check, SkipForward, Undo2, UserRound } from "lucide-react";
 import { useState } from "react";
+import { ReviewerSelect } from "@/components/reviewer-select";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -9,6 +10,10 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
+import {
+	type BudgetMode,
+	UNCATEGORIZED_TRANSACTION_LABELS,
+} from "@/lib/contracts/common";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useFormatAmount } from "@/lib/hide-amounts";
@@ -23,18 +28,19 @@ import {
 } from "@/lib/review-queue";
 
 const LABELS: Record<QuickReviewAction, string> = {
-	approve: "Marked reviewed",
+	mark_reviewed: "Marked reviewed",
 	skip: "Skipped",
 	reassign: "Reassigned",
 };
 
 /**
- * Card-by-card triage for a phone: Approve (Mark Reviewed), Skip, or Reassign,
- * one transaction at a time, with Undo for the last step. Amounts follow Hide
+ * Card-by-card triage for a phone: Mark Reviewed, Skip, or Reassign, one
+ * transaction at a time, with Undo for the last step. Amounts follow Hide
  * Amounts, and nothing here edits one.
  */
 export function QuickReview({
 	budgetId,
+	budgetMode = "zero_based",
 	currency,
 	cards,
 	reviewers,
@@ -42,6 +48,7 @@ export function QuickReview({
 	loading,
 }: {
 	budgetId: string;
+	budgetMode?: BudgetMode;
 	currency: string;
 	cards: readonly TransactionDto[];
 	reviewers: readonly BudgetMemberDto[];
@@ -50,9 +57,9 @@ export function QuickReview({
 }) {
 	const formatAmount = useFormatAmount();
 	const bulk = useBulkTransactionAction(budgetId);
-	// The deck is fixed when review starts; approved cards leave the server queue.
+	// The deck is fixed when review starts; marked-reviewed cards leave the server queue.
 	const [state, setState] = useState(() => startQuickReview(cards));
-	const [reassignTo, setReassignTo] = useState("");
+	const [reassignTo, setReassignTo] = useState<string | null>(null);
 	const [last, setLast] = useState<QuickReviewAction | null>(null);
 	const card = currentCard(state);
 
@@ -66,11 +73,7 @@ export function QuickReview({
 	}
 
 	function act(action: QuickReviewAction) {
-		const command = quickReviewCommand(
-			state,
-			action,
-			reassignTo === "" ? null : reassignTo,
-		);
+		const command = quickReviewCommand(state, action, reassignTo);
 		const advance = () => {
 			setState((current) => advanceQuickReview(current, action));
 			setLast(action);
@@ -127,6 +130,13 @@ export function QuickReview({
 	}
 
 	const payee = card.payeeName ?? card.originalStatement ?? "No payee";
+	const classification =
+		card.splits.length > 0
+			? `Split (${card.splits.length})`
+			: (card.categoryName ??
+				(card.transferTransactionId
+					? "Transfer"
+					: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]));
 	return (
 		<div className="mx-auto max-w-md space-y-3">
 			<p className="text-center text-sm text-muted-foreground">
@@ -143,10 +153,7 @@ export function QuickReview({
 					<p className="text-2xl font-semibold tabular-nums">
 						{formatAmount(card.amount, currency)}
 					</p>
-					<p className="text-sm text-muted-foreground">
-						{card.categoryName ??
-							(card.transferTransactionId ? "Transfer" : "Uncategorized")}
-					</p>
+					<p className="text-sm text-muted-foreground">{classification}</p>
 					{card.reviewNote && <p className="text-sm">“{card.reviewNote}”</p>}
 				</CardContent>
 				<CardFooter className="flex-wrap gap-2">
@@ -154,9 +161,9 @@ export function QuickReview({
 						<Button
 							type="button"
 							disabled={bulk.isPending}
-							onClick={() => act("approve")}
+							onClick={() => act("mark_reviewed")}
 						>
-							<Check /> Approve
+							<Check /> Mark Reviewed
 						</Button>
 					)}
 					<Button
@@ -171,19 +178,13 @@ export function QuickReview({
 				{!readOnly && (
 					<CardFooter className="flex-wrap gap-2 border-t">
 						<UserRound className="size-4 text-muted-foreground" aria-hidden />
-						<select
-							aria-label="Reassign to"
-							className="h-8 flex-1 rounded-lg border bg-background px-2 text-sm"
+						<ReviewerSelect
+							label="Reassign to"
+							members={reviewers}
 							value={reassignTo}
-							onChange={(event) => setReassignTo(event.target.value)}
-						>
-							<option value="">Anyone</option>
-							{reviewers.map((member) => (
-								<option key={member.userId} value={member.userId}>
-									{member.name}
-								</option>
-							))}
-						</select>
+							onChange={setReassignTo}
+							className="flex-1"
+						/>
 						<Button
 							type="button"
 							variant="outline"

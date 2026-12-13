@@ -1,7 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Star } from "lucide-react";
 import { useState } from "react";
-import { MemberAvatar } from "@/components/member-avatar";
+import {
+	groupByMemberAttribution,
+	MemberAttributionBadge,
+	MemberAttributionFilterSelect,
+	MemberAttributionGroupButton,
+} from "@/components/member-attribution-controls";
 import { AddAccountDialog } from "@/components/navigation/add-account-dialog";
 import {
 	Collapsible,
@@ -20,7 +25,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { showsAttribution } from "@/lib/budget-groups";
-import type { BudgetSummary, MemberAvatarDto } from "@/lib/contracts/budget";
+import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -63,6 +68,7 @@ export function SidebarAccounts({
 	};
 	const attribution = showsAttribution(budget) ? (budget.members ?? []) : null;
 	const [attributionFilter, setAttributionFilter] = useState("");
+	const [groupByAttribution, setGroupByAttribution] = useState(false);
 	// Member Attribution slices the list; Budget-wide totals stay on the Budget.
 	const visibleAccounts = attributionFilter
 		? accounts.filter((account) =>
@@ -74,29 +80,40 @@ export function SidebarAccounts({
 	const starred = visibleAccounts.filter((account) =>
 		starControls?.ids.has(account.id),
 	);
-	const groups: AccountSection[] = [
-		{
-			title: "Budget Accounts",
-			accounts: visibleAccounts.filter(
-				(account) => account.onBudget && !account.closed,
+	const closedSection: AccountSection = {
+		title: "Closed Accounts",
+		accounts: visibleAccounts.filter((account) => account.closed),
+		collapse: {
+			defaultOpen: accounts.some(
+				(account) => account.closed && account.id === accountId,
 			),
 		},
-		{
-			title: "Tracking Accounts",
-			accounts: visibleAccounts.filter(
-				(account) => !account.onBudget && !account.closed,
-			),
-		},
-		{
-			title: "Closed Accounts",
-			accounts: visibleAccounts.filter((account) => account.closed),
-			collapse: {
-				defaultOpen: accounts.some(
-					(account) => account.closed && account.id === accountId,
-				),
-			},
-		},
-	];
+	};
+	const openAccounts = visibleAccounts.filter((account) => !account.closed);
+	const groups: AccountSection[] =
+		groupByAttribution && attribution
+			? [
+					...groupByMemberAttribution(
+						openAccounts,
+						attribution,
+						(account) => account.attributedUserId,
+					).map((section) => ({
+						title: section.label,
+						accounts: section.items,
+					})),
+					closedSection,
+				]
+			: [
+					{
+						title: "Budget Accounts",
+						accounts: openAccounts.filter((account) => account.onBudget),
+					},
+					{
+						title: "Tracking Accounts",
+						accounts: openAccounts.filter((account) => !account.onBudget),
+					},
+					closedSection,
+				];
 	if (starred.length) {
 		groups.unshift({
 			title: "Starred",
@@ -121,21 +138,21 @@ export function SidebarAccounts({
 			) : (
 				<>
 					{attribution && (
-						<div className="px-3 pt-2">
-							<select
-								aria-label="Filter accounts by Member Attribution"
-								className="h-7 w-full rounded-lg border bg-sidebar px-2 text-xs"
+						<div className="flex items-center gap-1.5 px-3 pt-2">
+							<MemberAttributionFilterSelect
+								ariaLabel="Filter accounts by Member Attribution"
+								members={attribution}
 								value={attributionFilter}
-								onChange={(event) => setAttributionFilter(event.target.value)}
-							>
-								<option value="">All members</option>
-								<option value="shared">Shared</option>
-								{attribution.map((member) => (
-									<option key={member.userId} value={member.userId}>
-										{member.name}
-									</option>
-								))}
-							</select>
+								onChange={setAttributionFilter}
+								className="min-w-0 flex-1 bg-sidebar"
+							/>
+							<MemberAttributionGroupButton
+								ariaLabel="Group accounts by Member Attribution"
+								active={groupByAttribution}
+								onToggle={() => setGroupByAttribution((prev) => !prev)}
+								compact
+								className="size-7 shrink-0"
+							/>
 						</div>
 					)}
 					{groups.map((group) => (
@@ -163,30 +180,6 @@ export function SidebarAccounts({
 			)}
 		</div>
 	);
-}
-
-/** Whose account this is: their avatar, or a Shared marker. */
-function AccountAttribution({
-	members,
-	userId,
-}: {
-	members: readonly MemberAvatarDto[];
-	userId: string | null;
-}) {
-	const member = userId
-		? members.find((candidate) => candidate.userId === userId)
-		: undefined;
-	if (!member) {
-		return (
-			<span
-				className="shrink-0 text-[10px] text-muted-foreground"
-				title="Shared"
-			>
-				Shared
-			</span>
-		);
-	}
-	return <MemberAvatar member={member} size="sm" />;
 }
 
 function AccountGroup({
@@ -239,9 +232,10 @@ function AccountGroup({
 									onClick={() => setOpenMobile(false)}
 								>
 									{showsAttribution(budget) && (
-										<AccountAttribution
+										<MemberAttributionBadge
 											members={budget.members ?? []}
 											userId={account.attributedUserId ?? null}
+											className="text-[10px]"
 										/>
 									)}
 									<span className="min-w-0 flex-1 truncate">

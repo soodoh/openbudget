@@ -820,6 +820,7 @@ function duplicateEntries(
 			payeeId: row.payeeId,
 			categoryId: row.categoryId,
 			memo: row.memo,
+			attributedUserId: row.attributedUserId,
 			transferTransactionId: row.transferTransactionId
 				? copyId(row.transferTransactionId)
 				: null,
@@ -848,6 +849,7 @@ function duplicateEntries(
 					: null,
 				amount: line.amount,
 				memo: line.memo,
+				attributedUserId: line.attributedUserId,
 				createdAt: now,
 				updatedAt: now,
 			})
@@ -988,6 +990,8 @@ function sameSplitDrafts(
 				(draft.payeeId === undefined || draft.payeeId === line.payeeId) &&
 				(draft.transferAccountId === undefined ||
 					draft.transferAccountId === line.transferAccountId) &&
+				(draft.attributedUserId === undefined ||
+					draft.attributedUserId === (line.attributedUserId ?? null)) &&
 				draft.amount === line.amount &&
 				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
 				tagIds.size === line.tags.length &&
@@ -1347,10 +1351,17 @@ function saveEntry(
 						nextAttributedUserId,
 					),
 				});
+	const explicitlyAssignedOnCreate =
+		!current &&
+		!isSplitCounterpart &&
+		input.reviewerId !== undefined &&
+		input.reviewerId !== null;
 	const nextReviewStatus =
 		input.reviewStatus ??
 		current?.reviewStatus ??
-		newEntryReview?.reviewStatus ??
+		(explicitlyAssignedOnCreate
+			? "needs_review"
+			: newEntryReview?.reviewStatus) ??
 		"reviewed";
 	const nextReviewerId =
 		input.reviewerId !== undefined
@@ -1668,8 +1679,16 @@ export class TransactionService {
 			f.attributedUserId === undefined
 				? undefined
 				: f.attributedUserId === SHARED_FILTER
-					? isNull(transaction.attributedUserId)
-					: eq(transaction.attributedUserId, f.attributedUserId),
+					? or(
+							isNull(transaction.attributedUserId),
+							splitMatch(isNull(transactionSplit.attributedUserId)),
+						)
+					: or(
+							eq(transaction.attributedUserId, f.attributedUserId),
+							splitMatch(
+								eq(transactionSplit.attributedUserId, f.attributedUserId),
+							),
+						),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),

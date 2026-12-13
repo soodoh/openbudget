@@ -28,4 +28,17 @@ ALTER TABLE `transaction_split` ADD `attributed_user_id` text REFERENCES `user`(
 ALTER TABLE `user` ADD `avatar_mode` text DEFAULT 'initials_color' NOT NULL;--> statement-breakpoint
 ALTER TABLE `user` ADD `avatar_emoji` text;--> statement-breakpoint
 ALTER TABLE `user` ADD `avatar_image_key` text;--> statement-breakpoint
-ALTER TABLE `user` ADD `avatar_image_mime_type` text;
+ALTER TABLE `user` ADD `avatar_image_mime_type` text;--> statement-breakpoint
+-- Queues a user's uploaded Member Avatar key when their user row is deleted or
+-- their avatar_image_key is cleared or replaced, so AttachmentStorage drains
+-- and the orphan sweep remove the file reliably (ADR-0003).
+CREATE TRIGGER `user_delete_queue_avatar_storage_deletion` AFTER DELETE ON `user`
+WHEN OLD.avatar_image_key IS NOT NULL
+BEGIN
+	INSERT OR IGNORE INTO attachment_storage_deletion (storage_key) VALUES (OLD.avatar_image_key);
+END;--> statement-breakpoint
+CREATE TRIGGER `user_update_queue_avatar_storage_deletion` AFTER UPDATE OF `avatar_image_key` ON `user`
+WHEN OLD.avatar_image_key IS NOT NULL AND OLD.avatar_image_key IS NOT NEW.avatar_image_key
+BEGIN
+	INSERT OR IGNORE INTO attachment_storage_deletion (storage_key) VALUES (OLD.avatar_image_key);
+END;

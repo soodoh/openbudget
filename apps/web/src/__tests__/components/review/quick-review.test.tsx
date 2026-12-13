@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QuickReview } from "@/components/review/quick-review";
+import type { BudgetMode } from "@/lib/contracts/common";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { HideAmountsProvider } from "@/lib/hide-amounts";
@@ -66,7 +67,15 @@ function stubWrites() {
 
 function renderCards(
 	cards: TransactionDto[],
-	{ readOnly = false, hideAmounts = false } = {},
+	{
+		budgetMode = "zero_based",
+		readOnly = false,
+		hideAmounts = false,
+	}: {
+		budgetMode?: BudgetMode;
+		readOnly?: boolean;
+		hideAmounts?: boolean;
+	} = {},
 ) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -76,6 +85,7 @@ function renderCards(
 			<HideAmountsProvider hideAmounts={hideAmounts}>
 				<QuickReview
 					budgetId="b"
+					budgetMode={budgetMode}
 					currency="USD"
 					cards={cards}
 					reviewers={[bo]}
@@ -89,11 +99,11 @@ function renderCards(
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("approves a card, moves to the next, and offers Undo", async () => {
+it("marks a card reviewed, moves to the next, and offers Undo", async () => {
 	const writes = stubWrites();
 	await renderCards([card("t1", "Cafe"), card("t2", "Market")]);
 	await expect.element(page.getByText("1 of 2")).toBeVisible();
-	await page.getByRole("button", { name: "Approve" }).click();
+	await page.getByRole("button", { name: "Mark Reviewed" }).click();
 	await expect.element(page.getByText("Market")).toBeVisible();
 	await expect.element(page.getByText("Marked reviewed")).toBeVisible();
 	expect(writes).toHaveBeenCalledWith(
@@ -107,10 +117,10 @@ it("approves a card, moves to the next, and offers Undo", async () => {
 	);
 });
 
-it("undoes an approval, restoring Needs Review and the note", async () => {
+it("undoes Mark Reviewed, restoring Needs Review and the note", async () => {
 	const writes = stubWrites();
 	await renderCards([card("t1", "Cafe", { reviewNote: "split it?" })]);
-	await page.getByRole("button", { name: "Approve" }).click();
+	await page.getByRole("button", { name: "Mark Reviewed" }).click();
 	await expect.element(page.getByText("All caught up")).toBeVisible();
 	await page.getByRole("button", { name: "Undo" }).click();
 	await expect.element(page.getByText("Cafe")).toBeVisible();
@@ -163,16 +173,36 @@ it("masks the amount under Hide Amounts and never edits it", async () => {
 		.not.toBeInTheDocument();
 });
 
-it("lets a Viewer skip but not approve or reassign", async () => {
+it("lets a Viewer skip but not mark reviewed or reassign", async () => {
 	stubWrites();
 	await renderCards([card("t1", "Cafe")], { readOnly: true });
 	await expect
 		.element(page.getByRole("button", { name: "Skip" }))
 		.toBeVisible();
 	await expect
-		.element(page.getByRole("button", { name: "Approve" }))
+		.element(page.getByRole("button", { name: "Mark Reviewed" }))
 		.not.toBeInTheDocument();
 	await expect
 		.element(page.getByRole("combobox", { name: "Reassign to" }))
 		.not.toBeInTheDocument();
+});
+
+it("labels uncategorized cards Ready to Assign in Zero-Based Mode and Uncategorized in Forecast Mode", async () => {
+	stubWrites();
+	const zeroBased = await renderCards(
+		[card("t1", "Cafe", { categoryId: null, categoryName: null })],
+		{ budgetMode: "zero_based" },
+	);
+	await expect
+		.element(page.getByText("Ready to Assign", { exact: true }))
+		.toBeVisible();
+	await zeroBased.unmount();
+
+	await renderCards(
+		[card("t1", "Cafe", { categoryId: null, categoryName: null })],
+		{ budgetMode: "forecast" },
+	);
+	await expect
+		.element(page.getByText("Uncategorized", { exact: true }))
+		.toBeVisible();
 });

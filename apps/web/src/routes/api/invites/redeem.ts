@@ -1,8 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireSession } from "@/lib/auth-middleware";
+import { redeemInviteInput } from "@/lib/contracts/planning";
 import { InviteService } from "@/lib/services/invite-service";
-import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
+import {
+	ledgerInput,
+	ledgerResponse,
+	readLedgerJson,
+} from "@/lib/services/payee-service";
 
 const service = new InviteService(db);
 
@@ -16,8 +21,11 @@ export const Route = createFileRoute("/api/invites/redeem")({
 			POST: ({ request }) =>
 				ledgerResponse(async () => {
 					const session = await requireSession(request);
-					const body = (await readLedgerJson(request)) as { token?: unknown };
-					return service.redeem(String(body?.token ?? ""), session.user.id);
+					const { token } = ledgerInput(
+						redeemInviteInput,
+						await readLedgerJson(request),
+					);
+					return service.redeem(token, session.user.id);
 				}),
 		},
 	},

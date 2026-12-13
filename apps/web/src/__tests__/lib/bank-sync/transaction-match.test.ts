@@ -421,4 +421,56 @@ describe("Transaction Match", () => {
 			cleared: true,
 		});
 	});
+
+	it("assigns the attributed Reviewer on a Transaction Match when autoAssignReviewerFromAttribution is on", async () => {
+		db.insert(schema.user)
+			.values({ id: "bo", name: "Bo", email: "bo@example.com" })
+			.run();
+		db.insert(schema.budgetMember)
+			.values([
+				{ id: "m-owner", budgetId: "budget", userId: "owner", role: "owner" },
+				{ id: "m-bo", budgetId: "budget", userId: "bo", role: "editor" },
+			])
+			.run();
+		db.update(schema.budget)
+			.set({ autoAssignReviewerFromAttribution: true })
+			.where(eq(schema.budget.id, "budget"))
+			.run();
+		const groceries = category("Groceries");
+		const manual = ledger.create(
+			"budget",
+			{
+				accountId,
+				date: "2025-12-01",
+				amount: -2_500,
+				categoryId: groceries.id,
+				attributedUserId: "bo",
+			},
+			"owner",
+		);
+		expect(manual).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			attributedUserId: "bo",
+		});
+		posted({
+			externalTransactionId: "M-ATTR",
+			date: "2025-12-02",
+			amount: -2_500,
+		});
+
+		await sync();
+
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "matched",
+			reviewStatus: "needs_review",
+			reviewerId: "bo",
+		});
+		unmatchTransaction(db, "budget", manual.id, "owner");
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "none",
+			reviewStatus: "reviewed",
+			reviewerId: null,
+		});
+	});
 });

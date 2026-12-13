@@ -126,9 +126,11 @@ describe("household collaboration routes", () => {
 		expect(JSON.stringify(listed)).not.toContain(token);
 	});
 
-	it("rejects an Owner-role invite", async () => {
+	it("rejects an Owner-role invite and malformed payloads", async () => {
 		const response = await invites("POST", { role: "owner" }, ids.owner);
 		expect(response.status).toBe(400);
+		expect((await invites("POST", {}, ids.owner)).status).toBe(400);
+		expect((await redeem("   ", ids.newcomer)).status).toBe(400);
 	});
 
 	it("redeems once for a signed-in user, then rejects reuse", async () => {
@@ -193,10 +195,19 @@ describe("household collaboration routes", () => {
 		]);
 	});
 
-	it("limits Transfer Ownership to an Owner", async () => {
+	it("limits Transfer Ownership to an Owner and validates payload shape", async () => {
 		expect(
 			(await transfer({ targetUserId: ids.viewer }, ids.editor)).status,
 		).toBe(403);
+		expect((await transfer({ targetUserId: "" }, ids.owner)).status).toBe(400);
+		expect(
+			(
+				await transfer(
+					{ targetUserId: ids.editor, keepCoOwner: "yes" },
+					ids.owner,
+				)
+			).status,
+		).toBe(400);
 	});
 
 	it("lets an Editor, not a Viewer, change the auto-flag preferences", async () => {

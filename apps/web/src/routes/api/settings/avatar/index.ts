@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireSession } from "@/lib/auth-middleware";
+import { avatarAppearanceInput } from "@/lib/contracts/budget";
+import { createAvatarService } from "@/lib/services/avatar-service";
 import {
-	type AvatarAppearanceInput,
-	createAvatarService,
-} from "@/lib/services/avatar-service";
-import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
+	ledgerInput,
+	ledgerResponse,
+	readLedgerJson,
+} from "@/lib/services/payee-service";
 import { getConfig } from "@/server/config";
 
 /** Sets how the signed-in user's Member Avatar looks: initials, an emoji, or the uploaded image. */
@@ -20,9 +22,10 @@ export const Route = createFileRoute("/api/settings/avatar/")({
 			PUT: ({ request }) =>
 				ledgerResponse(async () => {
 					const { user } = await requireSession(request);
-					const input = (await readLedgerJson(
-						request,
-					)) as AvatarAppearanceInput;
+					const input = ledgerInput(
+						avatarAppearanceInput,
+						await readLedgerJson(request),
+					);
 					await createAvatarService(db, getConfig()).setAppearance(
 						user.id,
 						input,

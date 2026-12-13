@@ -13,7 +13,7 @@ export function writeRuleSplitLines(
 	db: DbExecutor,
 	transactionId: string,
 	lines: readonly RuleSplitLine[],
-	/** The parent's Member Attribution, which each new line inherits. */
+	/** The parent's Member Attribution, which lines without an override inherit. */
 	attributedUserId: string | null = null,
 ): void {
 	if (lines.length === 0) return;
@@ -28,7 +28,10 @@ export function writeRuleSplitLines(
 				payeeId: line.payee?.id ?? null,
 				amount: line.amount,
 				memo: line.memo,
-				attributedUserId,
+				attributedUserId:
+					line.attributedUserId !== undefined
+						? line.attributedUserId
+						: attributedUserId,
 				createdAt: now,
 				updatedAt: now,
 			})),

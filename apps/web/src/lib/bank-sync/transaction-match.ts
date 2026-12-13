@@ -22,7 +22,10 @@ import {
 	ServiceError,
 } from "@/lib/services/payee-service";
 import { ingestPostedRow } from "@/lib/services/posted-row-ingestion";
-import { loadReviewPolicy } from "@/lib/services/review-policy";
+import {
+	attributedReviewerId,
+	loadReviewPolicy,
+} from "@/lib/services/review-policy";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
 
 /** A posted row matches an entry dated at most this many days away. */
@@ -103,6 +106,8 @@ export function applyMatch(
 			cleared: transaction.cleared,
 			originalStatement: transaction.originalStatement,
 			reviewStatus: transaction.reviewStatus,
+			reviewerId: transaction.reviewerId,
+			attributedUserId: transaction.attributedUserId,
 			budgetId: financialAccount.budgetId,
 		})
 		.from(transaction)
@@ -112,9 +117,23 @@ export function applyMatch(
 	if (!entry) throw new Error(`Match candidate ${transactionId} not found`);
 	// A Transaction Match is an imported row, so autoFlagImported decides
 	// whether it lands in the Review Queue; off keeps the user's own status.
-	const flagMatch = loadReviewPolicy(tx, entry.budgetId).autoFlagImported;
+	const policy = loadReviewPolicy(tx, entry.budgetId);
+	const matchedReview = policy.autoFlagImported
+		? {
+				reviewStatus: "needs_review" as const,
+				reviewerId:
+					entry.reviewerId ??
+					(policy.autoAssignReviewerFromAttribution
+						? attributedReviewerId(tx, entry.budgetId, entry.attributedUserId)
+						: null),
+			}
+		: {};
 	const snapshot: TransactionMatchSnapshot = {
-		previous: entry,
+		previous: {
+			cleared: entry.cleared,
+			originalStatement: entry.originalStatement,
+			reviewStatus: entry.reviewStatus,
+		},
 		imported: {
 			externalTransactionId: row.externalTransactionId,
 			date: row.date,
@@ -128,7 +147,7 @@ export function applyMatch(
 		.set({
 			cleared: true,
 			originalStatement: row.originalStatement,
-			...(flagMatch && { reviewStatus: "needs_review" as const }),
+			...matchedReview,
 			bankConnectionId,
 			externalTransactionId: row.externalTransactionId,
 			matchState: "matched",
@@ -189,6 +208,7 @@ export function unmatchTransaction(
 			tx.update(transaction)
 				.set({
 					...previous,
+					...(previous.reviewStatus === "reviewed" && { reviewerId: null }),
 					bankConnectionId: null,
 					externalTransactionId: null,
 					matchState: "none",

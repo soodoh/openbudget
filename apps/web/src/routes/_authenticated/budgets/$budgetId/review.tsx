@@ -22,6 +22,7 @@ function ReviewRoute(): React.ReactElement {
 		<ReviewQueuePage
 			key={budget.id}
 			budgetId={budget.id}
+			budgetMode={budget.mode}
 			currency={budget.currency}
 			currentUserId={session.user.id}
 			readOnly={budget.role === "viewer"}

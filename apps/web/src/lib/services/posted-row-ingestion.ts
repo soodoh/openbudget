@@ -125,21 +125,29 @@ export function ingestPostedRow(
 		entryKind: "normal",
 	});
 	const result = { ...evaluation.after };
-	// A row the rules left categorized-less and unflagged still needs a look.
-	if (
-		result.reviewStatus === "reviewed" &&
-		initial.reviewStatus === "reviewed" &&
-		result.categoryId === null &&
-		result.transferAccountId === null &&
-		!result.splitLines &&
-		accountRow?.onBudget !== false
-	) {
+	const ruleSetReview = ruleSet.rules.some(
+		(rule) =>
+			evaluation.matchedRuleIds.includes(rule.id) &&
+			rule.actions.setReviewStatus !== undefined,
+	);
+	// Unless a matched rule explicitly set reviewStatus, re-decide from the
+	// post-rule classification and final Member Attribution.
+	if (!ruleSetReview) {
+		const uncategorized =
+			accountRow?.onBudget !== false &&
+			result.categoryId === null &&
+			result.transferAccountId === null &&
+			!result.splitLines;
 		Object.assign(
 			result,
 			decideNewRowReview(policy, {
 				origin: "imported",
-				uncategorized: true,
-				attributedReviewerId: attributedReviewer,
+				uncategorized,
+				attributedReviewerId: attributedReviewerId(
+					tx,
+					account.budgetId,
+					result.attributedUserId,
+				),
 			}),
 		);
 	}

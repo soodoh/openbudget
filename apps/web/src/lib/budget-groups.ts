@@ -1,9 +1,9 @@
 import type { BudgetSummary } from "@/lib/contracts/budget";
 
 /** A Budget with more than one member is Shared; otherwise it is Personal. */
-export function isSharedBudget(
-	budget: Pick<BudgetSummary, "members">,
-): boolean {
+export function isSharedBudget(budget: {
+	members?: readonly unknown[];
+}): boolean {
 	return (budget.members?.length ?? 0) > 1;
 }
 
@@ -11,9 +11,10 @@ export function isSharedBudget(
  * Member Attribution chrome shows on Shared Budgets, and on a solo Budget only
  * when the Budget turned it on (Budget Settings).
  */
-export function showsAttribution(
-	budget: Pick<BudgetSummary, "members" | "showAttributionOnSolo">,
-): boolean {
+export function showsAttribution(budget: {
+	members?: readonly unknown[];
+	showAttributionOnSolo?: boolean;
+}): boolean {
 	return isSharedBudget(budget) || budget.showAttributionOnSolo === true;
 }
 

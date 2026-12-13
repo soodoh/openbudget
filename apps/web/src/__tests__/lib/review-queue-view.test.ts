@@ -5,8 +5,10 @@ import {
 	currentCard,
 	groupReviewRows,
 	quickReviewCommand,
+	reviewerScopeToTab,
 	reviewQueueFilter,
 	startQuickReview,
+	tabToReviewerScope,
 	undoQuickReview,
 } from "@/lib/review-queue";
 
@@ -40,7 +42,7 @@ function row(id: string, extra: Partial<TransactionDto> = {}): TransactionDto {
 }
 
 describe("reviewQueueFilter", () => {
-	it("maps each assignee tab to a Needs Review filter", () => {
+	it("maps each Reviewer tab to a Needs Review filter", () => {
 		expect(reviewQueueFilter({ kind: "me" }, "ana")).toEqual({
 			reviewStatus: "needs_review",
 			isHidden: false,
@@ -55,6 +57,12 @@ describe("reviewQueueFilter", () => {
 		expect(reviewQueueFilter({ kind: "all" }, "ana")).toEqual({
 			reviewStatus: "needs_review",
 			isHidden: false,
+		});
+		expect(
+			tabToReviewerScope(reviewerScopeToTab({ kind: "member", userId: "bo" })),
+		).toEqual({
+			kind: "member",
+			userId: "bo",
 		});
 	});
 });
@@ -129,14 +137,16 @@ describe("quick review", () => {
 		expect(currentCard(startQuickReview([]))).toBeNull();
 	});
 
-	it("approves with a reviewed bulk command and moves on", () => {
+	it("marks reviewed with a bulk command and moves on", () => {
 		const state = startQuickReview(cards);
-		expect(quickReviewCommand(state, "approve")).toEqual({
+		expect(quickReviewCommand(state, "mark_reviewed")).toEqual({
 			transactionIds: ["one"],
 			action: "set_review_status",
 			reviewStatus: "reviewed",
 		});
-		expect(currentCard(advanceQuickReview(state, "approve"))?.id).toBe("two");
+		expect(currentCard(advanceQuickReview(state, "mark_reviewed"))?.id).toBe(
+			"two",
+		);
 	});
 
 	it("skips without a server call", () => {
@@ -156,9 +166,12 @@ describe("quick review", () => {
 		});
 	});
 
-	it("undoes an approval by restoring Needs Review and the note", () => {
-		const approved = advanceQuickReview(startQuickReview(cards), "approve");
-		const { state, revert } = undoQuickReview(approved);
+	it("undoes Mark Reviewed by restoring Needs Review and the note", () => {
+		const reviewed = advanceQuickReview(
+			startQuickReview(cards),
+			"mark_reviewed",
+		);
+		const { state, revert } = undoQuickReview(reviewed);
 		expect(revert).toEqual({
 			transactionIds: ["one"],
 			action: "set_review_status",
@@ -187,7 +200,7 @@ describe("quick review", () => {
 
 	it("undoes several steps in reverse order and stops at the start", () => {
 		let state = startQuickReview(cards);
-		state = advanceQuickReview(state, "approve");
+		state = advanceQuickReview(state, "mark_reviewed");
 		state = advanceQuickReview(state, "skip");
 		const first = undoQuickReview(state);
 		expect(currentCard(first.state)?.id).toBe("two");
@@ -202,7 +215,7 @@ describe("quick review", () => {
 	it("does nothing once every card is done", () => {
 		const done = advanceQuickReview(startQuickReview([row("only")]), "skip");
 		expect(currentCard(done)).toBeNull();
-		expect(advanceQuickReview(done, "approve")).toBe(done);
-		expect(quickReviewCommand(done, "approve")).toBeNull();
+		expect(advanceQuickReview(done, "mark_reviewed")).toBe(done);
+		expect(quickReviewCommand(done, "mark_reviewed")).toBeNull();
 	});
 });

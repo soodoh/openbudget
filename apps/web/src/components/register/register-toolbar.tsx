@@ -13,9 +13,14 @@ import {
 	Search,
 	Tag,
 	Trash2,
+	Users,
 	X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+	MemberAttributionFilterSelect,
+	MemberAttributionGroupButton,
+} from "@/components/member-attribution-controls";
 import { TagLabel } from "@/components/tags/tag-label";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -85,6 +90,8 @@ export interface RegisterFilterState {
 	hasAttachments: boolean;
 	/** A member's user ID, `shared`, or empty for every row (Member Attribution). */
 	attributedUserId?: string;
+	/** Groups visible Register rows under Member Attribution headings. */
+	groupByAttribution?: boolean;
 }
 
 const ALL_VALUE = "__all__";
@@ -217,6 +224,7 @@ export function RegisterToolbar({
 			tagFilterMode: "any",
 			hasAttachments: false,
 			attributedUserId: "",
+			groupByAttribution: filters.groupByAttribution,
 		});
 	}
 
@@ -388,22 +396,25 @@ export function RegisterToolbar({
 				</div>
 
 				{attributionMembers && (
-					<select
-						aria-label="Member Attribution"
-						className="h-7 rounded-lg border bg-background px-2 text-xs"
-						value={filters.attributedUserId ?? ""}
-						onChange={(event) =>
-							patchFilters({ attributedUserId: event.target.value })
-						}
-					>
-						<option value="">All members</option>
-						<option value="shared">Shared</option>
-						{attributionMembers.map((member) => (
-							<option key={member.userId} value={member.userId}>
-								{member.name}
-							</option>
-						))}
-					</select>
+					<>
+						<MemberAttributionFilterSelect
+							ariaLabel="Member Attribution"
+							members={attributionMembers}
+							value={filters.attributedUserId ?? ""}
+							onChange={(attributedUserId) =>
+								patchFilters({ attributedUserId })
+							}
+						/>
+						<MemberAttributionGroupButton
+							ariaLabel="Group transactions by Member Attribution"
+							active={Boolean(filters.groupByAttribution)}
+							onToggle={() =>
+								patchFilters({
+									groupByAttribution: !filters.groupByAttribution,
+								})
+							}
+						/>
+					</>
 				)}
 
 				<Button
@@ -626,6 +637,52 @@ export function RegisterToolbar({
 								))}
 						</DropdownMenuContent>
 					</DropdownMenu>
+
+					{attributionMembers && (
+						<DropdownMenu>
+							<DropdownMenuTrigger
+								render={
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={bulkAction.isPending}
+									/>
+								}
+							>
+								<Users className="size-3.5" />
+								Set Attribution
+							</DropdownMenuTrigger>
+							<DropdownMenuContent className="max-h-72 w-48">
+								<DropdownMenuItem
+									onClick={() =>
+										runBulk({
+											transactionIds: selectedIds,
+											action: "set_attribution",
+											attributedUserId: null,
+										})
+									}
+								>
+									Shared
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								{attributionMembers.map((member) => (
+									<DropdownMenuItem
+										key={member.userId}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "set_attribution",
+												attributedUserId: member.userId,
+											})
+										}
+									>
+										{member.name}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					)}
 
 					<DropdownMenu>
 						<DropdownMenuTrigger

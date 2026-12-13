@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { MemberService } from "@/lib/services/member-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { ingestPostedRows } from "@/lib/services/posted-row-ingestion";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
@@ -239,5 +241,152 @@ describe("Transaction Rules and Member Attribution", () => {
 		expect(preview.total).toBe(1);
 		expect(preview.rows[0].before.attributedUserId).toBeNull();
 		expect(preview.rows[0].after.attributedUserId).toBe("bo");
+	});
+
+	it("applies per-split Set Member Attribution on Auto-Split rules, previews it, and falls back to Shared on member removal", () => {
+		const categories = new CategoryService(db);
+		const group = categories.createGroup("b", { name: "Everyday" });
+		const food = categories.createCategory("b", group.id, {
+			name: "Food",
+		}).id;
+		const gear = categories.createCategory("b", group.id, {
+			name: "Gear",
+		}).id;
+
+		expect(() =>
+			rules.create(
+				"b",
+				{
+					name: "Outsider split",
+					conditions: [{ field: "payee", operator: "is", payeeIds: [payeeId] }],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: food,
+									attributedUserId: "outsider",
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: gear,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+					},
+				},
+				"owner",
+			),
+		).toThrow(expect.objectContaining({ status: 404 }));
+
+		new AccountService(db).update("b", checking, { attributedUserId: "ana" });
+		const rule = rules.create(
+			"b",
+			{
+				name: "Split between Shared, Bo, and inherited Ana",
+				conditions: [{ field: "payee", operator: "is", payeeIds: [payeeId] }],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: food,
+								attributedUserId: null,
+								share: { type: "percent", basisPoints: 4000 },
+							},
+							{
+								categoryId: gear,
+								attributedUserId: "bo",
+								share: { type: "percent", basisPoints: 4000 },
+							},
+							{
+								categoryId: food,
+								share: { type: "percent", basisPoints: 2000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+
+		const [importedId] = db.transaction((tx) =>
+			ingestPostedRows(
+				tx,
+				{ id: checking, budgetId: "b" },
+				[
+					{
+						date: "2026-01-06",
+						amount: -1000,
+						originalStatement: "CORNER SHOP",
+						payeeName: "Corner Shop",
+						memo: null,
+						externalId: "e-split",
+					},
+				],
+				{ cleared: false },
+			),
+		);
+		const imported = ledger.getById("b", importedId);
+		expect(imported.attributedUserId).toBe("ana");
+		expect(imported.splits.map((s) => s.attributedUserId)).toEqual([
+			null,
+			"bo",
+			"ana",
+		]);
+
+		const existing = ledger.create("b", {
+			accountId: checking,
+			date: "2026-01-07",
+			amount: -1000,
+			payeeId,
+		});
+		const preview = rules.preview("b", {
+			ruleId: rule.id,
+			rule: {
+				name: rule.name,
+				conditions: rule.conditions,
+				actions: rule.actions,
+			},
+			position: 0,
+		});
+		const previewCard = preview.rows.find(
+			(r) => r.transactionId === existing.id,
+		);
+		expect(
+			previewCard?.after.splitLines?.map((l) => l.attributedUserId),
+		).toEqual([null, "bo", undefined]);
+
+		const { previewVersion } = apply.preview(
+			"b",
+			{ ruleId: rule.id },
+			"editor",
+		);
+		const batch = apply.apply(
+			"b",
+			{ ruleId: rule.id, previewVersion },
+			"editor",
+		);
+		expect(
+			ledger.getById("b", existing.id).splits.map((s) => s.attributedUserId),
+		).toEqual([null, "bo", "ana"]);
+
+		apply.undo("b", { batchId: batch.batchId ?? "" }, "editor");
+		expect(ledger.getById("b", existing.id).splits).toEqual([]);
+
+		// Removing Bo falls Bo's split line back to Shared (`null`) while keeping inherited lines intact.
+		new MemberService(db).remove("b", "m2");
+		const updatedRule = rules.list("b").find((r) => r.id === rule.id);
+		expect(updatedRule?.hasWarning).toBe(true);
+		if (updatedRule?.actions.classification.type === "autoSplit") {
+			expect(
+				updatedRule.actions.classification.lines.map((l) => l.attributedUserId),
+			).toEqual([null, null, undefined]);
+		} else {
+			expect.unreachable();
+		}
 	});
 });

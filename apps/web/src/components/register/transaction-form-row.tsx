@@ -6,6 +6,7 @@ import {
 	Split,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	autofillCategoryId,
 	type BudgetMode,
@@ -66,6 +67,7 @@ interface TransactionFormRowProps {
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags?: TagSummary[];
+	attributionMembers?: readonly MemberAvatarDto[];
 	currency: string;
 	defaultAccountId?: string;
 	initialTransferAccountId?: string;
@@ -83,6 +85,7 @@ function initialSplitsFromTransaction(
 	if (!tx || tx.splits.length === 0) {
 		return [createEmptySplitLine(0), createEmptySplitLine(1)];
 	}
+	const parentAttribution = tx.attributedUserId ?? null;
 	return tx.splits.map((s) => ({
 		id: s.id,
 		persistedId: s.id,
@@ -93,6 +96,10 @@ function initialSplitsFromTransaction(
 		...splitAmountInputs(s.amount, currency),
 		tagIds: s.tags.map((t) => t.id),
 		selectedTags: s.tags,
+		...(s.attributedUserId !== undefined &&
+		s.attributedUserId !== parentAttribution
+			? { attributedUserId: s.attributedUserId }
+			: {}),
 	}));
 }
 
@@ -102,6 +109,7 @@ export function TransactionFormRow({
 	accounts,
 	groups,
 	tags: tagsProp,
+	attributionMembers,
 	currency,
 	defaultAccountId,
 	initialTransferAccountId,
@@ -174,6 +182,14 @@ export function TransactionFormRow({
 	const [tagIds, setTagIds] = useState<string[]>(
 		() => transaction?.tags.map((t) => t.id) ?? [],
 	);
+	const [attributedUserId, setAttributedUserId] = useState<string | null>(
+		() => {
+			if (transaction) return transaction.attributedUserId ?? null;
+			const acct = accounts.find((a) => a.id === initialAccountId);
+			return acct?.attributedUserId ?? null;
+		},
+	);
+	const [attributionDirty, setAttributionDirty] = useState(false);
 	const [validationError, setValidationError] = useState<string | null>(null);
 	const splitPreferenceKey = `openbudget:register:split-editor:${budgetId}`;
 	const [splitEditorExpanded, setSplitEditorExpanded] = useState(() => {
@@ -198,9 +214,21 @@ export function TransactionFormRow({
 
 	useEffect(() => {
 		if (!accountId && openAccounts.length > 0) {
-			setAccountId(defaultAccountId ?? openAccounts[0].id);
+			const fallback = defaultAccountId ?? openAccounts[0].id;
+			setAccountId(fallback);
+			if (!isEdit && !attributionDirty) {
+				const acct = accounts.find((a) => a.id === fallback);
+				setAttributedUserId(acct?.attributedUserId ?? null);
+			}
 		}
-	}, [accountId, defaultAccountId, openAccounts]);
+	}, [
+		accountId,
+		accounts,
+		attributionDirty,
+		defaultAccountId,
+		isEdit,
+		openAccounts,
+	]);
 
 	useEffect(() => {
 		function handleOutsideClick(event: MouseEvent) {
@@ -287,6 +315,9 @@ export function TransactionFormRow({
 						accounts,
 						source: sourceAccount,
 						budgetMode,
+						...(attributionMembers
+							? { parentAttributedUserId: attributedUserId }
+							: {}),
 					})
 				: null,
 		[
@@ -297,6 +328,8 @@ export function TransactionFormRow({
 			accounts,
 			sourceAccount,
 			budgetMode,
+			attributionMembers,
+			attributedUserId,
 		],
 	);
 
@@ -467,6 +500,13 @@ export function TransactionFormRow({
 				payload.isHidden = isHidden;
 			}
 
+			if (
+				attributionMembers &&
+				attributedUserId !== (transaction.attributedUserId ?? null)
+			) {
+				payload.attributedUserId = attributedUserId;
+			}
+
 			if (!isTransfer) {
 				payload.payeeId = resolvedPayeeId;
 				if (resolvedPayeeName) {
@@ -524,6 +564,10 @@ export function TransactionFormRow({
 			reviewStatus: "reviewed",
 			tagIds,
 			...(isHidden ? { isHidden: true } : {}),
+			...(attributionMembers &&
+			attributedUserId !== (sourceAccount?.attributedUserId ?? null)
+				? { attributedUserId }
+				: {}),
 		};
 
 		if (isTransfer) {
@@ -667,6 +711,10 @@ export function TransactionFormRow({
 							onValueChange={(val) => {
 								if (!val || val === NO_ACCOUNT_VALUE) return;
 								setAccountId(val);
+								if (!isEdit && !attributionDirty) {
+									const acct = accounts.find((a) => a.id === val);
+									setAttributedUserId(acct?.attributedUserId ?? null);
+								}
 								if (transferAccountId === val) {
 									setTransferAccountId("");
 								}
@@ -974,6 +1022,24 @@ export function TransactionFormRow({
 					/>
 				</div>
 
+				{attributionMembers && (
+					<div className="space-y-1">
+						<Label htmlFor={`${formId}-attribution`} className="text-xs">
+							Member Attribution
+						</Label>
+						<MemberAttributionSelect
+							id={`${formId}-attribution`}
+							className="w-full"
+							members={attributionMembers}
+							value={attributedUserId}
+							onChange={(next) => {
+								setAttributionDirty(true);
+								setAttributedUserId(next ?? null);
+							}}
+						/>
+					</div>
+				)}
+
 				<div className="flex flex-col justify-end space-y-1">
 					<Button
 						type="button"
@@ -1040,6 +1106,7 @@ export function TransactionFormRow({
 							currency={currency}
 							groups={groups}
 							tags={budgetTags}
+							attributionMembers={attributionMembers}
 							payees={payees}
 							accounts={accounts}
 							source={sourceAccount}

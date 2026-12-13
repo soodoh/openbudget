@@ -1,9 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import type { TransferOwnershipInput } from "@/lib/contracts/planning";
+import { transferOwnershipInput } from "@/lib/contracts/planning";
 import { MemberService } from "@/lib/services/member-service";
-import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
+import {
+	ledgerInput,
+	ledgerResponse,
+	readLedgerJson,
+} from "@/lib/services/payee-service";
 
 const service = new MemberService(db);
 
@@ -19,11 +23,11 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"owner",
 					);
-					service.transferOwnership(
-						params.budgetId,
-						access.user.id,
-						(await readLedgerJson(request)) as TransferOwnershipInput,
+					const input = ledgerInput(
+						transferOwnershipInput,
+						await readLedgerJson(request),
 					);
+					service.transferOwnership(params.budgetId, access.user.id, input);
 					return { ok: true };
 				}),
 		},

@@ -63,6 +63,8 @@ export interface RuleSplitLine {
 	payee: { id: string; name: string } | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: Minor;
 	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
@@ -660,11 +662,20 @@ function autoSplitLines(
 		const linePayee = line.payeeId
 			? catalog.payeesById.get(line.payeeId)
 			: undefined;
+		const lineAttribution =
+			line.attributedUserId === null ||
+			(typeof line.attributedUserId === "string" &&
+				catalog.memberIds.has(line.attributedUserId))
+				? line.attributedUserId
+				: undefined;
 		return {
 			categoryId: line.categoryId,
 			payee: linePayee ? { id: linePayee.id, name: linePayee.name } : null,
 			memo: line.memo,
 			tagIds: line.tagIds.filter((tagId) => catalog.tagIds.has(tagId)),
+			...(lineAttribution !== undefined && {
+				attributedUserId: lineAttribution,
+			}),
 			amount: allocation.amounts[index],
 			residual: index === allocation.residualIndex ? allocation.residual : 0,
 		};

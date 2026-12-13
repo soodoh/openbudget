@@ -19,6 +19,7 @@ export class ReviewQueueService {
 			eq(financialAccount.budgetId, budgetId),
 			eq(transaction.reviewStatus, "needs_review"),
 			eq(transaction.entryKind, "normal"),
+			eq(transaction.isHidden, false),
 		);
 		const count = (where?: ReturnType<typeof and>) =>
 			this.db

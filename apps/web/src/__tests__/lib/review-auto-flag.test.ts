@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
 import { ingestPostedRows } from "@/lib/services/posted-row-ingestion";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -108,10 +109,22 @@ describe("Review Queue auto-flag preferences", () => {
 			expect(create().reviewStatus).toBe("reviewed");
 		});
 
-		it("let an explicit status win", () => {
+		it("let an explicit status or assigned Reviewer win", () => {
 			expect(create({ reviewStatus: "reviewed" }).reviewStatus).toBe(
 				"reviewed",
 			);
+			// Assigning a Reviewer on a categorized manual entry puts it in the Review Queue.
+			expect(
+				create({
+					categoryId: "c",
+					reviewerId: "bo",
+					reviewNote: "Double-check receipt",
+				}),
+			).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: "bo",
+				reviewNote: "Double-check receipt",
+			});
 		});
 
 		it("assign the attributed Reviewer only when the Budget opts in", () => {
@@ -172,12 +185,65 @@ describe("Review Queue auto-flag preferences", () => {
 			expect(importRow("x4")?.reviewStatus).toBe("reviewed");
 		});
 
-		it("take the attributed Reviewer when the Budget opts in", () => {
-			accounts.update("b", checking, { attributedUserId: "bo" });
+		it("take the attributed Reviewer when the Budget opts in, including after a Set Member Attribution rule", () => {
+			accounts.update("b", checking, { attributedUserId: "ana" });
 			setPreferences({ autoAssignReviewerFromAttribution: true });
 			expect(importRow("x5")).toMatchObject({
 				reviewStatus: "needs_review",
+				reviewerId: "ana",
+			});
+
+			const rules = new TransactionRuleService(db);
+			rules.create(
+				"b",
+				{
+					name: "Bo's coffee",
+					conditions: [
+						{
+							field: "originalStatement",
+							operator: "contains",
+							value: "COFFEE",
+						},
+					],
+					actions: {
+						setMemberAttribution: { userId: "bo" },
+					},
+				},
+				"owner",
+			);
+			expect(importRow("x6")).toMatchObject({
+				attributedUserId: "bo",
+				reviewStatus: "needs_review",
 				reviewerId: "bo",
+			});
+		});
+
+		it("honors a rule's explicit Reviewed status even when autoFlagImported is off and the row stays uncategorized", () => {
+			setPreferences({
+				autoFlagImported: false,
+				autoFlagUncategorized: true,
+			});
+			const rules = new TransactionRuleService(db);
+			rules.create(
+				"b",
+				{
+					name: "Auto-clear coffee",
+					conditions: [
+						{
+							field: "originalStatement",
+							operator: "contains",
+							value: "COFFEE",
+						},
+					],
+					actions: {
+						setReviewStatus: { status: "reviewed" },
+					},
+				},
+				"owner",
+			);
+			expect(importRow("x7")).toMatchObject({
+				reviewStatus: "reviewed",
+				reviewerId: null,
 			});
 		});
 	});

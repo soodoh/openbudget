@@ -182,6 +182,7 @@ export function stubRulesApi(
 		undo = () => ({ restoredCount: 0 }),
 		xray = () => makeXRay(),
 		transactions = [],
+		members = [],
 	}: {
 		preview?: (body: PreviewTransactionRuleInput) => TransactionRulePreview;
 		applyPreview?: (body: {
@@ -194,6 +195,15 @@ export function stubRulesApi(
 		xray?: (body: TransactionXRayInput) => TransactionXRay;
 		/** Ledger rows the X-Ray picker lists. */
 		transactions?: TransactionDto[];
+		/** Budget members returned by `/api/budgets/:id/members`. */
+		members?: Array<{
+			id: string;
+			budgetId: string;
+			userId: string;
+			name: string;
+			email: string;
+			role: BudgetRole;
+		}>;
 	} = {},
 ) {
 	let rules = initial;
@@ -215,7 +225,7 @@ export function stubRulesApi(
 				if (url === `/api/budgets/${budgetId}/accounts`)
 					return Response.json(catalog.accounts);
 				if (url === `/api/budgets/${budgetId}/members`)
-					return Response.json([]);
+					return Response.json(members);
 				if (url === `/api/budgets/${budgetId}/tags`)
 					return Response.json(catalog.tags);
 				if (url.startsWith(`/api/budgets/${budgetId}/grid`))
@@ -281,8 +291,13 @@ export async function renderRulesSettings(
 	role: BudgetRole,
 	{
 		mode = "zero_based",
+		showAttributionOnSolo,
 		initialEditor,
-	}: { mode?: BudgetMode; initialEditor?: RuleEditorTarget } = {},
+	}: {
+		mode?: BudgetMode;
+		showAttributionOnSolo?: boolean;
+		initialEditor?: RuleEditorTarget;
+	} = {},
 ) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -305,6 +320,7 @@ export async function renderRulesSettings(
 						role={role}
 						mode={mode}
 						currency="USD"
+						showAttributionOnSolo={showAttributionOnSolo}
 						initialEditor={initialEditor}
 					/>
 				),

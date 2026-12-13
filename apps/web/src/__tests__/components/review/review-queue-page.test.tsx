@@ -4,6 +4,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ReviewQueuePage } from "@/components/review/review-queue-page";
 import type { ReviewQueueSummary } from "@/lib/contracts/budget";
+import type { BudgetMode } from "@/lib/contracts/common";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { HideAmountsProvider } from "@/lib/hide-amounts";
@@ -98,9 +99,11 @@ function stubFetch(rows: TransactionDto[]) {
 }
 
 function renderQueue({
+	budgetMode = "zero_based",
 	readOnly = false,
 	hideAmounts = false,
 }: {
+	budgetMode?: BudgetMode;
 	readOnly?: boolean;
 	hideAmounts?: boolean;
 } = {}) {
@@ -112,6 +115,7 @@ function renderQueue({
 			<HideAmountsProvider hideAmounts={hideAmounts}>
 				<ReviewQueuePage
 					budgetId="b"
+					budgetMode={budgetMode}
 					currency="USD"
 					currentUserId="ana"
 					readOnly={readOnly}
@@ -123,7 +127,7 @@ function renderQueue({
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows the assignee tabs with their counts and loads the member's queue first", async () => {
+it("shows the Reviewer tabs with their counts and loads the member's queue first", async () => {
 	const { reads } = stubFetch([row("t1", "Cafe")]);
 	await renderQueue();
 	await expect
@@ -251,4 +255,17 @@ it("says so when nothing needs review", async () => {
 	stubFetch([]);
 	await renderQueue();
 	await expect.element(page.getByText("Nothing to review")).toBeVisible();
+});
+
+it("labels uncategorized rows Ready to Assign in Zero-Based Mode and Uncategorized in Forecast Mode", async () => {
+	stubFetch([row("t1", "Market", { categoryId: null, categoryName: null })]);
+	const zeroBased = await renderQueue({ budgetMode: "zero_based" });
+	await expect.element(page.getByText(/Ready to Assign/)).toBeVisible();
+	await zeroBased.unmount();
+
+	stubFetch([row("t1", "Market", { categoryId: null, categoryName: null })]);
+	await renderQueue({ budgetMode: "forecast" });
+	await expect
+		.element(page.getByText(/Checking · Uncategorized/))
+		.toBeVisible();
 });

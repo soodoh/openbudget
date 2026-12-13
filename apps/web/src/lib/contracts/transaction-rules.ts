@@ -128,6 +128,8 @@ export const autoSplitLineSchema = z.object({
 	payeeId: id.nullable().default(null),
 	memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable().default(null),
 	tagIds: z.array(id).default([]),
+	/** `null` sets the split line to Shared; omitted inherits the row's Member Attribution. */
+	attributedUserId: id.nullable().optional(),
 	share: z.discriminatedUnion("type", [
 		z.object({ type: z.literal("fixed"), amount: magnitude }),
 		z.object({
@@ -320,6 +322,8 @@ export interface RulePreviewSplitLine {
 	payeeName: string | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: number;
 	/** Rounding leftover added to this line (shown as `+1¢`), else 0. */
