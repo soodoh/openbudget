@@ -1,13 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import {
-	AmountsWorkspace,
-	stubAmountsWorkspaceFetch,
-} from "@/__tests__/components/amounts-workspace";
+import { renderRecurring } from "@/__tests__/components/recurring/all-recurring-harness";
 import { formatMonth } from "@/components/budget/month-navigator";
-import { RecurringPage } from "@/components/recurring/recurring-page";
 import {
 	addMonths,
 	lastDayOfMonth,
@@ -170,6 +164,7 @@ const DETECTED: DetectedRecurringCandidateDto[] = [
 	}),
 ];
 
+/** Renders the Recurring page through the shared harness; returns its requests. */
 async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
@@ -187,36 +182,15 @@ async function renderPage(
 		fetchDetected?: () => Promise<Response>;
 	} = {},
 ) {
-	const requests = vi.fn(async (url: string, init?: RequestInit) => {
-		const [path, query] = url.split("?");
-		if (path === "/api/budgets/budget/recurring/detected") {
-			return fetchDetected();
-		}
-		if (path === "/api/budgets/budget/recurring") {
-			return fetchMonth(new URLSearchParams(query).get("month") as Month);
-		}
-		if (path.startsWith("/api/budgets/budget/scheduled-transactions/")) {
-			return write(url, init);
-		}
-		throw new Error(`Unexpected request ${url}`);
+	const api = await renderRecurring({
+		schedules: [],
+		fetchMonth,
+		fetchDetected,
+		write,
+		timezone,
+		readOnly,
 	});
-	stubAmountsWorkspaceFetch(requests);
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	await render(
-		<QueryClientProvider client={client}>
-			<AmountsWorkspace>
-				<RecurringPage
-					budgetId="budget"
-					currency="USD"
-					timezone={timezone}
-					readOnly={readOnly}
-				/>
-			</AmountsWorkspace>
-		</QueryClientProvider>,
-	);
-	return requests;
+	return api.requests;
 }
 
 function row(scheduleId: string, dueDate: string) {
@@ -1041,7 +1015,7 @@ it("lets an Editor Skip an occurrence from the mobile day agenda, but not a post
 		.not.toBeInTheDocument();
 });
 
-it("shows Viewers no Skip or Link actions in the mobile day agenda", async () => {
+it("shows Viewers no Skip, Link, Pause, Resume or End actions in the mobile day agenda", async () => {
 	await page.viewport(390, 844);
 	const month = getCurrentMonth();
 	await renderPage(async (m) => Response.json(workedExampleMonth(m)));
@@ -1054,7 +1028,9 @@ it("shows Viewers no Skip or Link actions in the mobile day agenda", async () =>
 		.element(agenda.getByTestId(`recurring-occurrence-paycheck-${month}-20`))
 		.toBeVisible();
 	await expect
-		.element(page.getByRole("button", { name: /^(Skip|Link)/ }))
+		.element(
+			page.getByRole("button", { name: /^(Skip|Link|Pause|Resume|End)/ }),
+		)
 		.not.toBeInTheDocument();
 });
 

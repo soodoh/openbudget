@@ -3,6 +3,7 @@ import {
 	formatMonth,
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
+import { AllRecurringManager } from "@/components/recurring/all-recurring-manager";
 import { DetectedRecurringList } from "@/components/recurring/detected-recurring-list";
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+	type BudgetMode,
 	type Month,
 	monthFromDay,
 	RECURRING_TYPE_FILTERS,
@@ -38,7 +40,10 @@ import {
 	useRecurringMonth,
 	useUndoScheduledOccurrenceOverride,
 } from "@/lib/hooks/use-recurring";
-import { useSkipScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
+import {
+	useSkipScheduledOccurrence,
+	useUpdateScheduledTransaction,
+} from "@/lib/hooks/use-scheduled-transactions";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
 /**
@@ -66,26 +71,29 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 	{ id: "list", label: "List" },
 ];
 
-type RecurringTab = "schedule" | "detected";
+type RecurringTab = "schedule" | "all" | "detected";
 
 /**
  * The top-level Recurring page: the viewed month's Scheduled Transaction
- * occurrences (Calendar or List), and the Detected Recurring candidates that
- * local cadence detection finds in the ledger. Owners and Editors can Skip an
- * occurrence or Link an existing transaction to it, and undo either; Viewers
- * only read.
+ * occurrences (Calendar or List), the All Recurring manager that groups every
+ * schedule as Active, Paused or Ended, and the Detected Recurring candidates
+ * that local cadence detection finds in the ledger. Owners and Editors can Skip
+ * or Link an occurrence and undo either, Pause, Resume or End its schedule, and
+ * create or edit schedules; Viewers only read.
  */
 export function RecurringPage({
 	budgetId,
+	budgetMode,
 	currency,
 	timezone,
 	readOnly,
 }: {
 	budgetId: string;
+	budgetMode: BudgetMode;
 	currency: string;
 	/** The budget's timezone: the page opens on its current month. */
 	timezone: string;
-	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
+	/** Viewer: hides every write action. */
 	readOnly: boolean;
 }) {
 	const [tab, setTab] = useState<RecurringTab>("schedule");
@@ -104,6 +112,7 @@ export function RecurringPage({
 			>
 				<TabsList aria-label="Recurring">
 					<TabsTrigger value="schedule">Schedule</TabsTrigger>
+					<TabsTrigger value="all">All Recurring</TabsTrigger>
 					<TabsTrigger value="detected">Detected Recurring</TabsTrigger>
 				</TabsList>
 				<TabsContent value="schedule" className="space-y-5">
@@ -111,6 +120,16 @@ export function RecurringPage({
 						budgetId={budgetId}
 						currency={currency}
 						timezone={timezone}
+						readOnly={readOnly}
+					/>
+				</TabsContent>
+				<TabsContent value="all">
+					<AllRecurringManager
+						budgetId={budgetId}
+						budgetMode={budgetMode}
+						currency={currency}
+						timezone={timezone}
+						month={monthFromDay(getTodayInTimezone(timezone))}
 						readOnly={readOnly}
 					/>
 				</TabsContent>
@@ -146,50 +165,63 @@ function RecurringSchedule({
 		: [];
 	const skip = useSkipScheduledOccurrence(budgetId);
 	const undo = useUndoScheduledOccurrenceOverride(budgetId);
+	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
-	const actionError = skip.error ?? undo.error;
+	const actionError = skip.error ?? undo.error ?? updateSchedule.error;
 	const actionsFor = (
 		occurrence: RecurringOccurrenceDto,
 	): OccurrenceActions | null => {
 		if (readOnly) return null;
-		const target = {
-			scheduleId: occurrence.scheduleId,
-			occurrenceDate: occurrence.dueDate,
+		const { scheduleId } = occurrence;
+		const target = { scheduleId, occurrenceDate: occurrence.dueDate };
+		// Only one mutation's error shows at a time.
+		const resetErrors = () => {
+			skip.reset();
+			undo.reset();
+			updateSchedule.reset();
 		};
 		const overridable = canOverride(occurrence);
 		const undoable = canUndo(occurrence);
-		if (!overridable && !undoable) return null;
 		return {
-			pending: skip.isPending || undo.isPending,
-			onSkip: overridable ? () => skip.mutate(target) : null,
+			pending: skip.isPending || undo.isPending || updateSchedule.isPending,
+			onSkip: overridable
+				? () => {
+						resetErrors();
+						skip.mutate(target);
+					}
+				: null,
 			onLink: overridable ? () => setLinking(occurrence) : null,
-			onUndo: undoable ? () => undo.mutate(target) : null,
+			onUndo: undoable
+				? () => {
+						resetErrors();
+						undo.mutate(target);
+					}
+				: null,
+			onStatus: (status) => {
+				resetErrors();
+				updateSchedule.mutate({ scheduleId, status });
+			},
 		};
 	};
 
 	return (
 		<>
-			<div className="flex flex-wrap items-center justify-end gap-3">
-				<div className="flex flex-wrap items-center gap-2">
-					<fieldset
-						aria-label="View"
-						className="flex min-w-0 gap-1 border-0 p-0"
-					>
-						{RECURRING_VIEWS.map(({ id, label }) => (
-							<Button
-								key={id}
-								type="button"
-								size="sm"
-								variant={view === id ? "default" : "outline"}
-								aria-pressed={view === id}
-								onClick={() => setView(id)}
-							>
-								{label}
-							</Button>
-						))}
-					</fieldset>
-					<MonthNavigator month={month} onMonthChange={setMonth} />
-				</div>
+			<div className="flex flex-wrap items-center justify-end gap-2">
+				<fieldset aria-label="View" className="flex min-w-0 gap-1 border-0 p-0">
+					{RECURRING_VIEWS.map(({ id, label }) => (
+						<Button
+							key={id}
+							type="button"
+							size="sm"
+							variant={view === id ? "default" : "outline"}
+							aria-pressed={view === id}
+							onClick={() => setView(id)}
+						>
+							{label}
+						</Button>
+					))}
+				</fieldset>
+				<MonthNavigator month={month} onMonthChange={setMonth} />
 			</div>
 			{actionError && (
 				<p role="alert" className="text-sm text-destructive">
