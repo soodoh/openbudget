@@ -45,6 +45,7 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		tagFilterMode: (query.get("tagFilterMode") ?? undefined) as
 			| TagFilterMode
 			| undefined,
+		hasAttachments: bool("hasAttachments"),
 		search: query.get("search") ?? undefined,
 		cursor: query.get("cursor") ?? undefined,
 		limit: limit === null ? undefined : Number(limit),

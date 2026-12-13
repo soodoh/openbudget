@@ -115,6 +115,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 	endDate: "",
 	tagIds: [],
 	tagFilterMode: "any",
+	hasAttachments: false,
 };
 
 export function TransactionRegister(props: TransactionRegisterProps) {
@@ -200,7 +201,9 @@ function TransactionRegisterInner({
 	const [rowError, setRowError] = useState<string | null>(null);
 	const [rowToDelete, setRowToDelete] = useState<TransactionDto | null>(null);
 	/** The row whose Attachments panel is open. */
-	const [attachmentsRowId, setAttachmentsRowId] = useState<string | null>(null);
+	const [attachmentsRow, setAttachmentsRow] = useState<TransactionDto | null>(
+		null,
+	);
 
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
 	const [isReconciling, setIsReconciling] = useState(false);
@@ -273,6 +276,7 @@ function TransactionRegisterInner({
 			f.tagIds = filters.tagIds;
 			f.tagFilterMode = filters.tagFilterMode;
 		}
+		if (filters.hasAttachments) f.hasAttachments = true;
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
@@ -319,10 +323,6 @@ function TransactionRegisterInner({
 		}
 		return merged;
 	}, [txPages]);
-
-	const attachmentsRow = attachmentsRowId
-		? visibleTransactions.find((tx) => tx.id === attachmentsRowId)
-		: undefined;
 
 	const hiddenCount = txPages?.pages[0]?.hiddenCount ?? 0;
 
@@ -641,7 +641,7 @@ function TransactionRegisterInner({
 					budgetId={budgetId}
 					transaction={attachmentsRow}
 					readOnly={!canEdit}
-					onClose={() => setAttachmentsRowId(null)}
+					onClose={() => setAttachmentsRow(null)}
 				/>
 			)}
 
@@ -814,6 +814,7 @@ function TransactionRegisterInner({
 									accountById.get(tx.accountId)?.closed !== false;
 								const rowReadOnly = txAccountClosed || !canEdit;
 								const canHideRow = tx.entryKind === "normal";
+								const attachmentCount = tx.attachmentCount ?? 0;
 								const hideActionLabel = tx.isHidden
 									? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
 									: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
@@ -991,6 +992,22 @@ function TransactionRegisterInner({
 																	{REVIEW_STATUS_LABELS.needs_review}
 																</Button>
 															))}
+														{attachmentCount > 0 && (
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																data-testid={`attachments-badge-${tx.id}`}
+																aria-label={`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
+																onClick={() => setAttachmentsRow(tx)}
+																className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+															>
+																<Paperclip className="size-2.5" />
+																{attachmentCount > 1 && (
+																	<span>{attachmentCount}</span>
+																)}
+															</Button>
+														)}
 														{tx.isHidden && (
 															<Badge
 																variant="outline"
@@ -1172,7 +1189,7 @@ function TransactionRegisterInner({
 														variant="ghost"
 														size="icon-xs"
 														aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
-														onClick={() => setAttachmentsRowId(tx.id)}
+														onClick={() => setAttachmentsRow(tx)}
 													>
 														<Paperclip className="size-3.5" />
 													</Button>

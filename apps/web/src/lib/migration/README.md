@@ -40,6 +40,16 @@ source.
   or the Flex Budget in Zero-Based Mode (`flexBucketModeRefusal`,
   `budgetingScopeModeRefusal`, `rolloverModeRefusal` in
   `lib/contracts/forecast.ts`).
+- Budget settings the Budget Mode can't hold are refused: a Reference Monthly
+  Income in Forecast Mode (`referenceMonthlyIncomeModeRefusal` in
+  `lib/contracts/budget.ts`, also used by `BudgetService.update`), and a Forecast
+  Layout other than Flex or an initialized Flex Layout in Zero-Based Mode
+  (`forecastLayoutModeRefusal`, `flexLayoutInitializedModeRefusal` in
+  `lib/contracts/forecast.ts`).
+- A Reference Monthly Income is `null` or a nonnegative Minor amount
+  (`isValidReferenceMonthlyIncome` in `lib/contracts/common.ts`, also used by
+  `BudgetService.update`). A bad value is reported even when the Budget Mode
+  gate above also refuses the setting.
 - At most one Credit Card Payment Category per card; Tag names are unique.
 - Transfers point back at each other, including split transfer lines. Split
   lines add up to the transaction amount.
@@ -62,8 +72,11 @@ source.
   - Snoozes: a Target exists, and one per Target and month.
 - Scheduled Transactions: dates (`isValidDay`), the custom interval and date
   range (`scheduleDateProblem`), an anchor day of 1–31, splits
-  (`scheduleSplitProblem`), refs, occurrences, and no transfer to their own
-  account.
+  (`scheduleSplitProblem`), refs, occurrences, no Occurrence Link to a
+  transaction posted from a schedule or already Linked by another occurrence
+  (`occurrenceLinkProblem`; the Link action ignores a stale Link, an import
+  counts any other linked occurrence; they agree on app-made data because
+  `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
 
 ## Adding a source (YNAB, Monarch)
@@ -84,12 +97,11 @@ A new validation rule is tested on the IR itself: add failing rows to
 (`makeNormalizedImport({ mode: "forecast", categoryGroups: [...] })`). The
 builder returns the full `NormalizedBudgetImport`, so adding a required field
 to the budget, a new section, or a row type with a `make*` builder is a type
-error there until it gets a default. Planned entries, Move/Reset Rollovers,
-Targets, Target Snoozes, Scheduled Transactions, Account Balance Snapshots and
-tombstones have no row builder yet, so a new field on those row types isn't a
-type error; add a builder when a test needs one. Keep an end-to-end
-case through `MigrationImportService` only where the adapter's mapping is part
-of the behavior.
+error there until it gets a default. Synced-transaction tombstones have no row
+builder yet, so a new field on that row type isn't a type error; add a builder
+when a test needs one. Keep an end-to-end case through
+`MigrationImportService` only where the adapter's mapping is part of the
+behavior.
 
 Don't touch `commit.ts` to add a source. Only a new _kind of data_ (for
 example Scheduled Transactions) needs a new IR field, a validation
@@ -150,13 +162,23 @@ or to an enum's values bumps `BACKUP_FORMAT_VERSION`** (`lib/contracts/export.ts
 A bump must keep earlier `formatVersion` files restorable: teach the adapter the
 new field or value, and keep a branch for each older version.
 
-| `formatVersion` | Written by                                     | Adds                                                                                                        |
-| --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                            | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14+                               | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | The release that includes this change          | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | The release that includes the schedule restore | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
-| 6               | The release that includes the rules restore    | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
+Any `formatVersion` on `main` counts as released. Every merge to `main` with a
+changeset is released immediately, and every push publishes an `edge` image, so
+there is no merged-but-unreleased format to edit. Parallel PRs that each change
+the backup format bump in merge order: whichever merges second rebases onto the
+new version and adds the next one.
+
+| `formatVersion` | Written by                                  | Adds                                                                                                        |
+| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
+
+Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
+release that includes this change" in the table, and a docs follow-up fills in
+the number once it ships.
 
 `upgradeFromVersion2` reads a version 2 file as version 3 with empty Forecast
 planning sections. When that Budget is in Forecast Mode the preview warns, since

@@ -6,6 +6,7 @@ import {
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
 	formatDueDate,
+	type OccurrenceActions,
 	OccurrenceRow,
 } from "@/components/recurring/recurring-occurrence-row";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ import {
 	useLinkScheduledOccurrence,
 	useRecurringLinkCandidates,
 	useRecurringMonth,
+	useUndoScheduledOccurrenceOverride,
 } from "@/lib/hooks/use-recurring";
 import { useSkipScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
@@ -50,6 +52,11 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 	);
 }
 
+/** Whether an Editor can Undo skip or Unlink: an Active schedule's override. */
+function canUndo(occurrence: RecurringOccurrenceDto): boolean {
+	return occurrence.scheduleStatus === "active" && occurrence.override !== null;
+}
+
 type RecurringView = "calendar" | "list";
 
 const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
@@ -60,8 +67,9 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 /**
  * The top-level Recurring page: every Scheduled Transaction occurrence in
  * the viewed month, with its confirmation-gated status, narrowed by type pill
- * and totalled in a summary strip, as a Calendar or a List. Owners and Editors can Skip an occurrence
- * or Link an existing transaction to it; Viewers only read.
+ * and totalled in a summary strip, as a Calendar or a List. Owners and
+ * Editors can Skip an occurrence or Link an existing transaction to it, and
+ * undo either; Viewers only read.
  */
 export function RecurringPage({
 	budgetId,
@@ -73,7 +81,7 @@ export function RecurringPage({
 	currency: string;
 	/** The budget's timezone: the page opens on its current month. */
 	timezone: string;
-	/** Viewer: hides Skip and Link. */
+	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
 	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>
@@ -86,20 +94,27 @@ export function RecurringPage({
 		? filterRecurringOccurrences(data.occurrences, filter)
 		: [];
 	const skip = useSkipScheduledOccurrence(budgetId);
+	const undo = useUndoScheduledOccurrenceOverride(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
-	const actionError = skip.error;
-	const actionsFor = (occurrence: RecurringOccurrenceDto) =>
-		!readOnly && canOverride(occurrence)
-			? {
-					pending: skip.isPending,
-					onSkip: () =>
-						skip.mutate({
-							scheduleId: occurrence.scheduleId,
-							occurrenceDate: occurrence.dueDate,
-						}),
-					onLink: () => setLinking(occurrence),
-				}
-			: null;
+	const actionError = skip.error ?? undo.error;
+	const actionsFor = (
+		occurrence: RecurringOccurrenceDto,
+	): OccurrenceActions | null => {
+		if (readOnly) return null;
+		const target = {
+			scheduleId: occurrence.scheduleId,
+			occurrenceDate: occurrence.dueDate,
+		};
+		const overridable = canOverride(occurrence);
+		const undoable = canUndo(occurrence);
+		if (!overridable && !undoable) return null;
+		return {
+			pending: skip.isPending || undo.isPending,
+			onSkip: overridable ? () => skip.mutate(target) : null,
+			onLink: overridable ? () => setLinking(occurrence) : null,
+			onUndo: undoable ? () => undo.mutate(target) : null,
+		};
+	};
 
 	return (
 		<div className="mx-auto max-w-4xl space-y-5">

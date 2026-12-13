@@ -367,6 +367,25 @@ export const ATTACHMENT_MIME_TYPES = [
 	"application/pdf",
 ] as const;
 export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+/**
+ * The Attachment types every mainstream browser can draw in an `<img>`; the
+ * rest (HEIC, PDF) open in a new tab instead. A subset of
+ * `ATTACHMENT_MIME_TYPES`, enforced by its type.
+ */
+export const PREVIEWABLE_ATTACHMENT_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+] as const satisfies readonly AttachmentMimeType[];
+export type PreviewableAttachmentMimeType =
+	(typeof PREVIEWABLE_ATTACHMENT_MIME_TYPES)[number];
+export function isPreviewableAttachmentType(
+	mimeType: string,
+): mimeType is PreviewableAttachmentMimeType {
+	return (PREVIEWABLE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(
+		mimeType,
+	);
+}
 export const ATTACHMENT_MIME_TYPE_LABELS: Record<AttachmentMimeType, string> = {
 	"image/jpeg": "JPEG",
 	"image/png": "PNG",
@@ -451,6 +470,19 @@ export const SCHEDULED_OCCURRENCE_STATUSES = [
 ] as const;
 export type ScheduledOccurrenceStatus =
 	(typeof SCHEDULED_OCCURRENCE_STATUSES)[number];
+/** A user override on the Recurring page, which Undo skip / Unlink removes. */
+export type RecurringOccurrenceOverride = Exclude<
+	ScheduledOccurrenceStatus,
+	"posted"
+>;
+/** The action that removes each override on the Recurring page. */
+export const RECURRING_OVERRIDE_UNDO_LABELS: Record<
+	RecurringOccurrenceOverride,
+	string
+> = {
+	skipped: "Undo skip",
+	linked: "Unlink",
+};
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
 	active: "Active",
 	paused: "Paused",
@@ -710,6 +742,21 @@ export function chunkDayRange(
 export function isValidMinor(value: unknown): value is Minor {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
+
+/**
+ * Whether `value` can be a Budget's **Reference Monthly Income**: unset
+ * (`null`) or a nonnegative Minor amount. The one rule behind both
+ * `BudgetService.update`'s 400 and Migration Import's blocking preview error;
+ * both report {@link REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE}.
+ */
+export function isValidReferenceMonthlyIncome(
+	value: unknown,
+): value is Minor | null {
+	return value === null || (isValidMinor(value) && value >= 0);
+}
+
+export const REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE =
+	"Reference Monthly Income must be a nonnegative integer amount";
 
 const FALLBACK_TIMEZONES = [
 	"UTC",

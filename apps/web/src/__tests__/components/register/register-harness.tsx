@@ -85,6 +85,15 @@ export interface RegisterApiOptions {
 		file: File,
 		current: AttachmentSummary[],
 	) => AttachmentSummary | { status: number; error: string };
+	/**
+	 * Makes fetching an Attachment's file fail. Return `{ status, body }` to
+	 * reject it: an object `body` is sent as JSON (the API's `{ error }` shape),
+	 * a string as raw text, and none as an empty body. Return nothing to serve
+	 * the file. By default every file is served.
+	 */
+	failAttachmentFile?: (
+		attachmentId: string,
+	) => { status: number; body?: unknown } | undefined;
 }
 
 export function makeAttachment(
@@ -143,6 +152,7 @@ export function stubRegisterApi(
 		enterNow,
 		attachments = {},
 		uploadAttachment,
+		failAttachmentFile,
 	}: RegisterApiOptions = {},
 ) {
 	let transactions = rows;
@@ -151,6 +161,7 @@ export function stubRegisterApi(
 	const mutations = vi.fn();
 	const attachmentUploads: File[] = [];
 	const attachmentDeletes: string[] = [];
+	const transactionListRequests: string[] = [];
 	const previews: PreviewTransactionRuleInput[] = [];
 	const api = registerApi;
 	vi.stubGlobal(
@@ -186,12 +197,30 @@ export function stubRegisterApi(
 							linkedCategoryId: null,
 						},
 					]);
-				if (url.startsWith(`${api}/transactions?`))
+				if (url.startsWith(`${api}/transactions?`)) {
+					const params = new URL(url, "http://localhost").searchParams;
+					transactionListRequests.push(url);
+					const tagIds = params.getAll("tagIds");
+					const counted = transactions
+						.map((tx) => ({
+							...tx,
+							attachmentCount:
+								attachmentsByTransaction.get(tx.id)?.length ??
+								tx.attachmentCount,
+						}))
+						.filter(
+							(tx) =>
+								(params.get("hasAttachments") !== "true" ||
+									(tx.attachmentCount ?? 0) > 0) &&
+								(tagIds.length === 0 ||
+									tx.tags.some((tag) => tagIds.includes(tag.id))),
+						);
 					return Response.json({
-						transactions,
+						transactions: counted,
 						nextCursor: null,
 						hiddenCount: 0,
 					});
+				}
 				if (url.startsWith(`${api}/grid?`))
 					return Response.json({
 						currency: "USD",
@@ -240,6 +269,14 @@ export function stubRegisterApi(
 			}
 			const attachmentFile = /\/attachments\/([^/]+)$/.exec(url);
 			if (attachmentFile && method === "GET") {
+				const failure = failAttachmentFile?.(attachmentFile[1]);
+				if (failure) {
+					if (failure.body === undefined)
+						return new Response(null, { status: failure.status });
+					return typeof failure.body === "string"
+						? new Response(failure.body, { status: failure.status })
+						: Response.json(failure.body, { status: failure.status });
+				}
 				return new Response(
 					new Blob(["%PDF-1.4"], { type: "application/pdf" }),
 				);
@@ -314,7 +351,13 @@ export function stubRegisterApi(
 			throw new Error(`Unexpected request ${method} ${url}`);
 		}),
 	);
-	return { mutations, previews, attachmentUploads, attachmentDeletes };
+	return {
+		mutations,
+		previews,
+		attachmentUploads,
+		attachmentDeletes,
+		transactionListRequests,
+	};
 }
 
 export interface RenderRegisterOptions {

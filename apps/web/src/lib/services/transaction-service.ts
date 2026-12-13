@@ -20,6 +20,7 @@ import {
 	financialAccount,
 	payee,
 	transaction,
+	transactionAttachment,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
@@ -114,6 +115,7 @@ const filterInput = z
 		isHidden: z.boolean(),
 		tagIds: tagIdList,
 		tagFilterMode: z.enum(TAG_FILTER_MODES),
+		hasAttachments: z.boolean(),
 		search: z.string(),
 		cursor: id,
 		limit: z.number().int().positive(),
@@ -839,6 +841,25 @@ function toDtos(
 	const ids = rows.map((row) => row.id);
 	const splitMap = splitsByEntry(db, ids);
 	const tagMap = loadTagsByOwnerId(db, "transaction", ids);
+	const attachmentCounts = new Map(
+		ids.length === 0
+			? []
+			: db
+					.select({
+						transactionId: transactionAttachment.transactionId,
+						count: sql<number>`count(*)`,
+					})
+					.from(transactionAttachment)
+					.where(
+						and(
+							eq(transactionAttachment.budgetId, budgetId),
+							inArray(transactionAttachment.transactionId, ids),
+						),
+					)
+					.groupBy(transactionAttachment.transactionId)
+					.all()
+					.map(({ transactionId, count }) => [transactionId, count]),
+	);
 	const parentLinks = rows.some((row) => row.transferTransactionId)
 		? db
 				.select({
@@ -888,6 +909,7 @@ function toDtos(
 			...row,
 			reconciliationVersion: row.reconciled ? updatedAt.getTime() : undefined,
 			splitTransferParent: parents.get(row.id),
+			attachmentCount: attachmentCounts.get(row.id) ?? 0,
 			tags: tagMap.get(row.id) ?? [],
 			splits: splitMap.get(row.id) ?? [],
 		}),
@@ -1526,6 +1548,13 @@ export class TransactionService {
 					: tagFilterMode === "exclude"
 						? sql`not ${hasAnyTag(filterTagIds)}`
 						: hasAnyTag(filterTagIds);
+		const attachmentMatch =
+			f.hasAttachments === undefined
+				? undefined
+				: sql`${f.hasAttachments ? sql`` : sql`not `}exists (
+					select 1 from ${transactionAttachment}
+					where ${transactionAttachment.transactionId} = ${transaction.id}
+				)`;
 		const { cleared, reviewStatus: statusFilter, reconciled, isHidden } = f;
 		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
@@ -1542,6 +1571,7 @@ export class TransactionService {
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
 			tagMatch || undefined,
+			attachmentMatch,
 			search || undefined,
 		);
 		const where = and(

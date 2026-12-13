@@ -46,10 +46,16 @@ async function uploadAttachment(
 
 function useRefreshAttachments(budgetId: string, transactionId: string) {
 	const client = useQueryClient();
-	return () =>
-		client.invalidateQueries({
+	return () => {
+		// The Register's rows carry the Attachment count and filter on it. Don't
+		// hold the panel's mutation open while the whole list refetches.
+		void client.invalidateQueries({
+			queryKey: queryKeys.transactions(budgetId),
+		});
+		return client.invalidateQueries({
 			queryKey: queryKeys.transactionAttachments(budgetId, transactionId),
 		});
+	};
 }
 
 export function useUploadAttachment(budgetId: string, transactionId: string) {
