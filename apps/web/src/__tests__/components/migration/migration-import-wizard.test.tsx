@@ -49,6 +49,9 @@ const preview: MigrationPreview = {
 		targetSnoozes: 0,
 		scheduledTransactions: 1,
 		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
 	},
 	accounts: [
 		{
