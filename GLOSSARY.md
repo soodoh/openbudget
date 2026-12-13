@@ -209,11 +209,11 @@ A planned future or repeating ledger template (bill, income, or transfer) with a
 _Avoid_: Recurring bill, subscription, reminder
 
 **Occurrence Link**:
-A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution.
+A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence, and an occurrence with a live Link can't be posted. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution. The Recurring page's Unlink action removes it, distinct from unlinking a transfer pairing.
 _Avoid_: Match, manual match, pairing
 
 **Skipped Occurrence**:
-An occurrence of a **Scheduled Transaction** the user chose not to pay: it never posts, never counts as Missed, and stays visible as Skipped.
+An occurrence of a **Scheduled Transaction** the user chose not to pay: it never auto-posts, never counts as Missed, and stays visible as Skipped, even after its schedule is Paused or Ended. Posting it by hand replaces the Skip. The Recurring page's Undo skip action removes it, as Unlink removes an **Occurrence Link**; undoing either before the schedule's next date makes that occurrence the next one again, unless a cadence edit since has left it off the schedule.
 _Avoid_: Dismissed, cancelled occurrence
 
 ### Reporting & Overview
@@ -273,8 +273,11 @@ A guided, atomic import from an external budgeting platform (YNAB or Monarch Mon
 _Avoid_: Bulk import, onboarding sync, restore merge
 
 **Budget Backup**:
-A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume.
+A versioned, metadata-only JSON file of one **Budget** (`formatVersion`, `exportedAt`, `appVersion` plus the budget data) that a **Migration Import** restores into a new **Budget**. It leaves out secrets, **Bank Connections**, memberships and binary **Attachments**, so it is not a backup of the instance's data volume. A **Migration Import** also reads the unversioned exports older builds wrote (OpenBudget 0.2 to 0.6) and labels them a "Legacy backup" in the preview.
 _Avoid_: Snapshot, JSON snapshot, full budget snapshot
+
+**Released backup format**:
+Any **Budget Backup** `formatVersion` that has reached `main`. Releases are cut on every merge with a changeset, so there is no unreleased-but-merged format: a later change to the backup format adds the next `formatVersion` instead of editing one.
 
 **Personal Access Token**:
 A user-owned bearer credential scoped to one or more **Budgets** and a `read` or `read-write` capability, bounded by the user's live **Budget Role** and excluded from workspace administration.

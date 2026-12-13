@@ -52,7 +52,7 @@ export function backupContractProblems(
 			`There is no frozen contract for backup formatVersion ${formatVersion}. Add one: ${addVersionSteps(formatVersion)}. Leave the earlier versions' entries alone, and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
 		];
 	}
-	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
+	const next = `Any formatVersion on main counts as released: every merge with a changeset ships at once, so there is no unreleased version to edit. Parallel PRs that each change the backup format bump in merge order: whichever merges second rebases onto the new version and adds the next one. If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
 	const problems: string[] = [];
 	const note = (what: string) => problems.push(`${what} ${next}`);
 	const missingFrom = (

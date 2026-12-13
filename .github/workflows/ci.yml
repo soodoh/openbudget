@@ -102,6 +102,9 @@ jobs:
       - name: Test workflow scripts
         run: bun run test:workflow
 
+      - name: Check changesets
+        run: bun run check:changesets
+
   typecheck:
     name: Typecheck
     needs: scope

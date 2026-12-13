@@ -1,5 +1,78 @@
 # web
 
+## 0.23.0
+
+### Minor Changes
+
+- 7c7caf2: Cap report month ranges at 60 months, counting both end months, on the server.
+  - The in-app report endpoints (`/api/budgets/{budgetId}/reports/spending-breakdown`, `income-expense` and `net-worth`) answer `400` with an `error` message for a longer range.
+  - The `/api/v1` report endpoints answer `400 invalid_request` with `query.end_month: range must cover at most 60 months, counting start_month and end_month`. The limit is stated in `/api/v1/openapi.json`.
+  - Ranges of exactly 60 months still succeed. The Reflect page already enforced the same limit in the browser.
+
+## 0.22.0
+
+### Minor Changes
+
+- 7a50bbc: Manage accounts over `/api/v1`: list, create and update them, and record account balance snapshots in integer minor units. The account list supports Delta Sync: `?since_revision=<n>` returns `{ data, deleted_ids, revision }`, and answers `410` with `cursor_expired` once pruning has removed the deletes the cursor needs. The new endpoints are in `/api/v1/openapi.json`.
+
+## 0.21.4
+
+### Patch Changes
+
+- e1a6606: Restoring a backup now blocks a negative or non-integer Reference Monthly Income. The preview names the setting and can't be committed, as the Budget settings API already refuses the same value.
+
+## 0.21.3
+
+### Patch Changes
+
+- 7f48d63: Restoring a backup now blocks Budget settings its Budget Mode can't hold. A Forecast backup can't have a Reference Monthly Income. A Zero-Based backup can't have a Category Layout or an initialized Flex Layout. The preview names the setting and can't be committed.
+
+## 0.21.2
+
+### Patch Changes
+
+- a434738: Fresh Start warnings on Transaction Rules no longer show a raw row id when a rule referenced a Tag, Category, Payee or Account that was already deleted. They now read "a deleted Tag" (or Category, Payee, Account), and "Member Attribution to a deleted user" for a deleted member.
+
+## 0.21.1
+
+### Patch Changes
+
+- d3eaed1: Restoring a JSON backup now blocks an Occurrence Link the app could never have made: two occurrences linking the same transaction, or a Link to a transaction posted from a Scheduled Transaction. The Link action refuses the same cases through one shared rule.
+
+## 0.21.0
+
+### Minor Changes
+
+- adac215: Register rows with Attachments now show a paperclip badge (with the count when there is more than one) that opens the Attachments panel, and the toolbar has a Has Attachments filter that combines with the other filters. Counts load with the rows.
+
+## 0.20.1
+
+### Patch Changes
+
+- 666be01: Fix the Attachments panel offering a broken **Preview** for HEIC photos. Only JPEG, PNG and WebP Attachments open in the lightbox; HEIC and PDF Attachments get **Open**, which loads the file in a new tab. When **Open** fails, the panel now shows the server's error message (for example "Attachment file not found") instead of only the status code.
+
+## 0.20.0
+
+### Minor Changes
+
+- 1f1098d: Older OpenBudget JSON exports that have no `formatVersion` now restore through the import wizard instead of being refused.
+  - A v0.2.0 export restores as a Zero-Based Mode Budget. Flag colors become Tags, unapproved transactions become `needs_review` (starting balances stay reviewed), and `tracking` accounts become typed, off-budget Tracking Accounts. The preview reads "Legacy backup (v0.2.0)".
+  - An export from v0.3.0 or later that predates `formatVersion` keeps its own Budget Mode, so a Forecast Mode budget restores as Forecast Mode. The preview labels it a legacy backup.
+  - Targets and Scheduled Transactions in these files restore the same way as in a current backup. Their posting history, Forecast planning and Target Snoozes weren't exported then, so the preview warns where that matters.
+- 102da47: Undo a Skip or Link on a Recurring occurrence: a skipped occurrence offers Undo skip and a linked one offers Unlink, which return it to automatic resolution. Undoing one before the schedule's next date moves the next date back to it, so it can be posted, skipped or linked again (or auto-posted by catch-up). Advancing the next date now also steps over occurrences already posted. Viewers see no undo actions.
+
+## 0.19.2
+
+### Patch Changes
+
+- ad48e29: Posting a Recurring occurrence that already has a live Link now fails with a 409 instead of silently replacing the Link, so one transaction can no longer pay two occurrences. Skipped occurrences stay visible on Paused and Ended schedules.
+
+## 0.19.1
+
+### Patch Changes
+
+- 72ac534: Fix scheduled-outflow projections (Targets, Auto-Assign, and Forecast Quick Fill from scheduled transactions) still counting a future Recurring occurrence that was skipped or linked to an existing transaction. A linked occurrence is projected again if its transaction is deleted.
+
 ## 0.19.0
 
 ### Minor Changes

@@ -234,6 +234,12 @@ function MigrationPreviewStep({
 							required
 						/>
 					</div>
+					{preview.sourceFormat && (
+						<p className="text-muted-foreground text-sm">
+							File format:{" "}
+							<Badge variant="secondary">{preview.sourceFormat}</Badge>
+						</p>
+					)}
 					<Card>
 						<CardHeader>
 							<CardTitle>Budget Mode</CardTitle>

@@ -267,6 +267,40 @@ export function isUpcomingOccurrence(
 }
 
 /**
+ * Whether `date`, before `nextDate`, is an occurrence of the schedule's
+ * current cadence: it falls on the cadence's day, and stepping the cadence
+ * forward from it lands on `nextDate`. An occurrence recorded before a cadence
+ * edit is not.
+ */
+export function isPastOccurrence(
+	schedule: OccurrenceSchedule,
+	date: Day,
+): boolean {
+	const { frequency, intervalDays, nextDate } = schedule;
+	if (!isValidDay(date) || !isValidDay(nextDate) || date >= nextDate) {
+		return false;
+	}
+	const anchorDay = resolveAnchorDay(nextDate, schedule.anchorDay);
+	const month = monthFromDay(date);
+	if (frequency === "twice_a_month") {
+		const days = twiceAMonthDays(anchorDay).map((target) =>
+			clampDayToMonth(month, target),
+		);
+		if (!days.includes(date)) return false;
+	} else if (
+		monthInterval(frequency) !== null &&
+		date !== clampDayToMonth(month, anchorDay)
+	) {
+		return false;
+	}
+	let day: Day | null = date;
+	while (day !== null && day < nextDate) {
+		day = advanceScheduledDate(day, frequency, intervalDays, anchorDay);
+	}
+	return day === nextDate;
+}
+
+/**
  * Whether a Skip or Link recorded for `date` is stale: an Active schedule's
  * cadence was edited so `date`, due on or after `nextDate`, is no longer one
  * of its occurrences. A stale override neither shows nor holds its linked

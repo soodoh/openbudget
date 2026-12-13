@@ -8,6 +8,7 @@ import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ForecastActualService } from "@/lib/services/forecast-actual-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 type RouteHandler = (args: {
@@ -155,10 +156,12 @@ describe("Transaction hide RBAC and special-entry guards API", () => {
 	afterEach(() => {
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
+		vi.doUnmock("@/server/config");
 	});
 
 	async function loadHandlers() {
 		vi.doMock("@/db", () => ({ db }));
+		mockConfig();
 		vi.doMock("@/lib/auth", () => ({
 			auth: {
 				api: {
