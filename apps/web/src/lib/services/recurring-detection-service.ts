@@ -13,6 +13,7 @@ import {
 	financialAccount,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionOccurrence,
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
@@ -28,6 +29,7 @@ import {
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
 import { getTodayInTimezone } from "../planning/occurrences";
 import { type DbExecutor, requireBudget } from "./payee-service";
+import { liveLink } from "./scheduled-occurrence-overrides";
 
 /** A stream needs at least this many transactions to be proposed. */
 const MIN_DETECTED_TRANSACTIONS = 3;
@@ -129,8 +131,8 @@ function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
 /**
  * The ledger rows detection reads: visible, normal (not opening or
  * adjustment), non-zero rows with a Payee, dated in the window up to today.
- * Transfers stay out, including split ones, and so do rows a schedule posted,
- * which are already scheduled.
+ * Transfers stay out, including split ones, and so do rows a schedule posted
+ * or a live Occurrence Link resolves, which are already scheduled.
  */
 function loadDetectionRows(
 	db: DbExecutor,
@@ -171,6 +173,23 @@ function loadDetectionRows(
 							and(
 								eq(transactionSplit.transactionId, transaction.id),
 								isNotNull(transactionSplit.transferTransactionId),
+							),
+						),
+				),
+				notExists(
+					db
+						.select({
+							linkedTransactionId:
+								scheduledTransactionOccurrence.linkedTransactionId,
+						})
+						.from(scheduledTransactionOccurrence)
+						.where(
+							and(
+								eq(
+									scheduledTransactionOccurrence.linkedTransactionId,
+									transaction.id,
+								),
+								liveLink,
 							),
 						),
 				),

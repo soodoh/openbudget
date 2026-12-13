@@ -287,6 +287,69 @@ describe("RecurringDetectionService", () => {
 			expect(detect()).toEqual([]);
 		});
 
+		it("ignores rows resolved by a live Occurrence Link even when the schedule's amount differs", () => {
+			const schedules = new ScheduledTransactionService(db);
+			const repriced = schedule({
+				amount: -1_099,
+				nextDate: "2026-01-10",
+				autoPost: false,
+			});
+			const appleLinks = (
+				["2026-01-10", "2026-02-10", "2026-03-10"] as const
+			).map((date) => [date, ledgerRow({ date, amount: -999 })] as const);
+
+			const utility = schedule({
+				payeeId: "power",
+				amount: -20_000,
+				nextDate: "2026-01-05",
+				autoPost: false,
+			});
+			const utilityLinks = (
+				[
+					["2026-01-05", "2026-01-06", -9_830],
+					["2026-02-05", "2026-02-05", -12_004],
+					["2026-03-05", "2026-03-05", -7_150],
+				] as const
+			).map(
+				([dueDate, date, amount]) =>
+					[dueDate, ledgerRow({ payeeId: "power", date, amount })] as const,
+			);
+
+			// Neither schedule's stored amount covers its stream on amount alone.
+			expect(detect().map(({ patternKey }) => patternKey)).toEqual([
+				'["apple","monthly","-999"]',
+				'["city power","monthly","-*"]',
+			]);
+
+			for (const [dueDate, transactionId] of appleLinks) {
+				schedules.linkOccurrence(
+					"budget",
+					repriced,
+					dueDate,
+					transactionId,
+					"editor",
+				);
+			}
+			for (const [dueDate, transactionId] of utilityLinks) {
+				schedules.linkOccurrence(
+					"budget",
+					utility,
+					dueDate,
+					transactionId,
+					"editor",
+				);
+			}
+			expect(detect()).toEqual([]);
+
+			// Unlinking frees the rows back into detection.
+			for (const [dueDate] of appleLinks) {
+				schedules.undoOccurrenceOverride("budget", repriced, dueDate, "editor");
+			}
+			expect(detect().map(({ patternKey }) => patternKey)).toEqual([
+				'["apple","monthly","-999"]',
+			]);
+		});
+
 		it("proposes a variable-amount stream on a consistent cadence with autoPost off", () => {
 			const bills: [string, number][] = [
 				["2025-12-05", -4_512],
