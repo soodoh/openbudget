@@ -97,14 +97,14 @@ function stubApi(previewBody: MigrationPreview) {
 	return fetchMock;
 }
 
-async function renderWizard() {
+async function renderWizard(queryClient = new QueryClient()) {
 	const onCommitted = vi.fn();
 	await render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={queryClient}>
 			<MigrationImportWizard onCommitted={onCommitted} />
 		</QueryClientProvider>,
 	);
-	return onCommitted;
+	return { onCommitted, queryClient };
 }
 
 async function uploadBackup() {
@@ -115,7 +115,7 @@ async function uploadBackup() {
 
 it("uploads a backup, previews it without a mode choice, and restores it under the chosen name", async () => {
 	const fetchMock = stubApi(preview);
-	const onCommitted = await renderWizard();
+	const { onCommitted } = await renderWizard();
 
 	await expect
 		.element(page.getByRole("radio", { name: "OpenBudget JSON Backup" }))
@@ -189,7 +189,7 @@ it("shows the newer-OpenBudget error and blocks the restore", async () => {
 		counts: null,
 		accounts: [],
 	});
-	const onCommitted = await renderWizard();
+	const { onCommitted } = await renderWizard();
 
 	await uploadBackup();
 
@@ -360,7 +360,7 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 	});
 	vi.stubGlobal("fetch", fetchMock);
 
-	const onCommitted = await renderWizard();
+	const { onCommitted, queryClient } = await renderWizard();
 
 	await page.getByRole("radio", { name: "YNAB" }).click();
 	await expect.element(page.getByText("Connect YNAB API (PAT)")).toBeVisible();
@@ -448,10 +448,20 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 		}),
 	);
 
-	// Zero browser storage persistence
+	// Zero browser storage persistence and mutation cache evicted (gcTime: 0)
 	expect(localSetItem).not.toHaveBeenCalled();
 	expect(JSON.stringify(window.localStorage)).not.toContain(secretPat);
 	expect(JSON.stringify(window.sessionStorage)).not.toContain(secretPat);
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secretPat);
+	});
 	localSetItem.mockRestore();
 });
 
@@ -475,7 +485,7 @@ it("clears the in-memory YNAB PAT when resetting from Preview", async () => {
 		),
 	);
 
-	await renderWizard();
+	const { queryClient } = await renderWizard();
 
 	await page.getByRole("radio", { name: "YNAB" }).click();
 	await page.getByLabelText("YNAB Personal Access Token").fill(secretPat);
@@ -489,4 +499,84 @@ it("clears the in-memory YNAB PAT when resetting from Preview", async () => {
 	await page.getByRole("button", { name: "Start over" }).click();
 	const tokenInput = page.getByLabelText("YNAB Personal Access Token");
 	await expect.element(tokenInput).toHaveValue("");
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secretPat);
+	});
+});
+
+it("renders Preview errors safely without crashing when the source currency is unsupported", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) =>
+			url === "/api/budgets/import/ynab/plans"
+				? Response.json({
+						plans: [
+							{
+								id: "plan-bad-currency",
+								name: "Bad Currency Plan",
+								lastModifiedOn: null,
+								currencyCode: "NOT_ISO",
+							},
+						],
+					})
+				: Response.json({
+						...ynabPreview,
+						canCommit: false,
+						errors: ["The currency NOT_ISO isn't supported."],
+						budget: {
+							name: "Bad Currency Plan",
+							currency: "NOT_ISO",
+							mode: "zero_based",
+							timezone: "UTC",
+							forecastLayout: "flex",
+						},
+						accounts: [
+							{
+								ref: "acc-checking",
+								name: "Checking",
+								type: "checking",
+								sourceAccountType: "checking",
+								canOverrideAsCreditCard: false,
+								family: "budget",
+								onBudget: true,
+								closed: false,
+								transactionCount: 1,
+								balance: 150_000,
+								sourceBalance: 140_000,
+								matches: false,
+							},
+						],
+					}),
+		),
+	);
+
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByLabelText("YNAB Personal Access Token").fill("pat-token");
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByText("The currency NOT_ISO isn't supported."))
+		.toBeVisible();
+	const balances = page.getByRole("table", { name: "Account balances" });
+	await expect
+		.element(
+			balances.getByRole("row", {
+				name: /Checking.*1500\.00 NOT_ISO.*Source shows 1400\.00 NOT_ISO/,
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Import Budget" }))
+		.toBeDisabled();
 });

@@ -1,9 +1,9 @@
 import {
 	type AccountType,
+	isValidTagColor,
 	type Minor,
 	type ReviewStatus,
 	TAG_COLOR_LABELS,
-	TAG_COLORS,
 	type TagColor,
 } from "@/lib/contracts/common";
 import {
@@ -11,12 +11,7 @@ import {
 	YNAB_LOAN_SUBTYPE_LABELS,
 	type YnabLoanAccountType,
 } from "@/lib/contracts/migration";
-import {
-	formatCurrency,
-	formatMinorForInput,
-	getMinorUnitExponent,
-	isSupportedCurrency,
-} from "@/lib/currency";
+import { formatSafeCurrency, getMinorUnitExponent } from "@/lib/currency";
 import type { NormalizedTag } from "./normalized-import";
 
 export { YNAB_LOAN_SUBTYPE_LABELS, type YnabLoanAccountType };
@@ -33,8 +28,6 @@ export const YNAB_FLAG_COLORS = [
 const YNAB_FLAG_COLOR_ORDER = new Map<string, number>(
 	YNAB_FLAG_COLORS.map((color, index) => [color, index]),
 );
-
-const TAG_COLOR_SET = new Set<string>(TAG_COLORS);
 
 const INTERNAL_MASTER_GROUP_NAMES = new Set(["internal master category"]);
 
@@ -68,9 +61,11 @@ export function milliunitsToMinor(
 
 /**
  * Converts split milliunit amounts into exact minor units whose sum equals
- * `parentMinor`. When sub-minor rounding leaves a residual, adjusts lines by
- * largest remainder and prefers non-transfer lines so transfer splits stay
- * aligned with their counterparts.
+ * `parentMinor` when the discrepancy is a genuine sub-minor rounding residual
+ * (`|diff| <= splits.length`). Adjusts lines by largest remainder and prefers
+ * non-transfer lines so transfer splits stay aligned with their counterparts.
+ * Larger discrepancies are left unadjusted so `validateNormalizedImport`
+ * blocks corrupt split totals instead of masking them or looping `O(|diff|)`.
  */
 export function reconcileSplitMinorAmounts(
 	parentMinor: Minor,
@@ -83,8 +78,8 @@ export function reconcileSplitMinorAmounts(
 	const amounts = splits.map(({ milliunits }) =>
 		milliunitsToMinor(milliunits, currencyCode),
 	);
-	let diff = parentMinor - amounts.reduce((sum, n) => sum + n, 0);
-	if (diff === 0) return amounts;
+	const diff = parentMinor - amounts.reduce((sum, n) => sum + n, 0);
+	if (diff === 0 || Math.abs(diff) > splits.length) return amounts;
 
 	const residuals = splits.map(({ milliunits }, index) => ({
 		index,
@@ -93,20 +88,22 @@ export function reconcileSplitMinorAmounts(
 	}));
 
 	const step = diff > 0 ? 1 : -1;
-	const preferred = residuals.filter((r) => !r.isTransfer);
-	const candidates = preferred.length > 0 ? preferred : residuals;
-	const ordered = [...candidates].sort((a, b) =>
+	const byResidual = (
+		a: (typeof residuals)[number],
+		b: (typeof residuals)[number],
+	) =>
 		step > 0
 			? b.residual - a.residual || a.index - b.index
-			: a.residual - b.residual || a.index - b.index,
-	);
+			: a.residual - b.residual || a.index - b.index;
+	const ordered = [
+		...residuals.filter((r) => !r.isTransfer).sort(byResidual),
+		...residuals.filter((r) => r.isTransfer).sort(byResidual),
+	];
 
-	let cursor = 0;
-	while (diff !== 0) {
-		const target = ordered[cursor % ordered.length];
+	const adjustments = Math.abs(diff);
+	for (let i = 0; i < adjustments; i += 1) {
+		const target = ordered[i];
 		amounts[target.index] = normalizeZero(amounts[target.index] + step);
-		diff -= step;
-		cursor += 1;
 	}
 	return amounts;
 }
@@ -232,13 +229,6 @@ export function normalizeYnabText(
 	return trimmed.length > 0 ? trimmed : null;
 }
 
-function formatSafeCurrency(minor: Minor, currency: string): string {
-	if (isSupportedCurrency(currency)) {
-		return formatCurrency(minor, currency);
-	}
-	return `${formatMinorForInput(minor, currency)} ${currency}`;
-}
-
 /**
  * Formats YNAB loan account metadata (subtype, latest APR, latest minimum
  * monthly payment) into account `notes`, preserving any existing note text.
@@ -301,7 +291,7 @@ export function mapYnabApprovedStatus(
 
 export function mapYnabFlagColorToTagColor(flagColor: string): TagColor {
 	const normalized = flagColor.trim().toLowerCase();
-	return TAG_COLOR_SET.has(normalized) ? (normalized as TagColor) : "slate";
+	return isValidTagColor(normalized) ? normalized : "slate";
 }
 
 interface FlagEntry {

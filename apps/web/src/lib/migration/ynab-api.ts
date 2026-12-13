@@ -687,14 +687,12 @@ export function mapYnabPlanToNormalizedImport(
 
 	const subtransactionsByParent = new Map<string, YnabSubtransaction[]>();
 	const seenSubIds = new Set<string>();
-	const subTxToParentId = new Map<string, string>();
 
 	const collectSub = (parentId: string, sub: YnabSubtransaction) => {
 		if (sub.deleted) return;
 		if (!keptTxById.has(parentId)) return;
 		if (seenSubIds.has(sub.id)) return;
 		seenSubIds.add(sub.id);
-		subTxToParentId.set(sub.id, parentId);
 		const list = subtransactionsByParent.get(parentId) ?? [];
 		list.push(sub);
 		subtransactionsByParent.set(parentId, list);
@@ -709,6 +707,22 @@ export function mapYnabPlanToNormalizedImport(
 		}
 	}
 
+	// Non-split counterparts that explicitly point at a subtransaction ID
+	// (used in Pass 1 when the split line itself omitted transfer_transaction_id).
+	const counterpartBySubId = new Map<
+		string,
+		(typeof keptTransactions)[number]
+	>();
+	for (const tx of keptTransactions) {
+		if ((subtransactionsByParent.get(tx.id)?.length ?? 0) > 0) continue;
+		if (
+			tx.transfer_transaction_id &&
+			seenSubIds.has(tx.transfer_transaction_id)
+		) {
+			counterpartBySubId.set(tx.transfer_transaction_id, tx);
+		}
+	}
+
 	// Pair reciprocal transfers (both split transfers and regular transfers)
 	const txTransferRef = new Map<string, string>();
 	const splitTransferRef = new Map<string, string>();
@@ -718,7 +732,19 @@ export function mapYnabPlanToNormalizedImport(
 	for (const tx of keptTransactions) {
 		const subs = subtransactionsByParent.get(tx.id) ?? [];
 		for (const sub of subs) {
-			if (!sub.transfer_transaction_id) continue;
+			if (!sub.transfer_transaction_id) {
+				const fallbackCounterpart = counterpartBySubId.get(sub.id);
+				if (
+					fallbackCounterpart &&
+					fallbackCounterpart.id !== tx.id &&
+					!txTransferRef.has(fallbackCounterpart.id) &&
+					sub.transfer_account_id === fallbackCounterpart.account_id
+				) {
+					splitTransferRef.set(sub.id, fallbackCounterpart.id);
+					txTransferRef.set(fallbackCounterpart.id, tx.id);
+				}
+				continue;
+			}
 			const counterpart = keptTxById.get(sub.transfer_transaction_id);
 			const counterpartSubs = counterpart
 				? (subtransactionsByParent.get(counterpart.id) ?? [])
@@ -749,10 +775,7 @@ export function mapYnabPlanToNormalizedImport(
 		if (txTransferRef.has(tx.id)) continue;
 		if (!tx.transfer_transaction_id) continue;
 
-		const targetId =
-			subTxToParentId.get(tx.transfer_transaction_id) ??
-			tx.transfer_transaction_id;
-		const other = keptTxById.get(targetId);
+		const other = keptTxById.get(tx.transfer_transaction_id);
 		const otherSubs = other
 			? (subtransactionsByParent.get(other.id) ?? [])
 			: [];

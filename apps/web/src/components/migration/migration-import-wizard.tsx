@@ -22,7 +22,7 @@ import {
 	type MigrationSourceId,
 	type YnabPlanSummary,
 } from "@/lib/contracts/migration";
-import { formatCurrency } from "@/lib/currency";
+import { formatSafeCurrency } from "@/lib/currency";
 import {
 	useCommitMigrationImport,
 	useListYnabPlans,
@@ -546,7 +546,7 @@ function MigrationPreviewStep({
 												{account.transactionCount}
 											</td>
 											<td className="py-1 text-right tabular-nums">
-												{formatCurrency(account.balance, currency)}
+												{formatSafeCurrency(account.balance, currency)}
 											</td>
 											<td className="py-1 text-right">
 												{account.matches ? (
@@ -556,7 +556,7 @@ function MigrationPreviewStep({
 												) : (
 													<span className="text-destructive">
 														Source shows{" "}
-														{formatCurrency(
+														{formatSafeCurrency(
 															account.sourceBalance ?? 0,
 															currency,
 														)}

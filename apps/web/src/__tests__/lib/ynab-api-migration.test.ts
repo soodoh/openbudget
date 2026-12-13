@@ -1392,4 +1392,149 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		expect(counterpart?.transferTransactionId).toBe(parent?.id);
 		expect(counterpart?.categoryId).toBeNull();
 	});
+
+	it("blocks unbalanced corrupt split sums and pairs split transfers when only counterpart points at subtransaction ID", async () => {
+		// Case 1: Corrupt split total must be rejected by validation (not masked).
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Corrupt Split Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-1",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: -100_000,
+					deleted: false,
+				},
+			],
+			category_groups: [],
+			categories: [],
+			payees: [],
+			transactions: [
+				{
+					id: "tx-corrupt",
+					date: "2026-01-01",
+					amount: -100_000,
+					cleared: "cleared",
+					approved: true,
+					account_id: "acc-1",
+					deleted: false,
+				},
+			],
+			subtransactions: [
+				{
+					id: "sub-a",
+					transaction_id: "tx-corrupt",
+					amount: -20_000,
+					deleted: false,
+				},
+				{
+					id: "sub-b",
+					transaction_id: "tx-corrupt",
+					amount: -30_000,
+					deleted: false,
+				},
+			],
+			months: [],
+		});
+
+		const before = rowCounts(db);
+		const corruptPreview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(corruptPreview.canCommit).toBe(false);
+		expect(corruptPreview.errors).toEqual([
+			"Transaction tx-corrupt's split lines don't add up to its amount.",
+		]);
+		await expect(
+			service.commit(userId, {
+				source: "ynab",
+				ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+				name: "Corrupt",
+			}),
+		).rejects.toThrow(MigrationImportError);
+		expect(rowCounts(db)).toEqual(before);
+
+		// Case 2: Split line omits transfer_transaction_id while counterpart points at sub.id.
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Asymmetric Split Transfer Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: -100_000,
+					deleted: false,
+				},
+				{
+					id: "acc-savings",
+					name: "Savings",
+					type: "savings",
+					on_budget: true,
+					closed: false,
+					balance: 40_000,
+					deleted: false,
+				},
+			],
+			category_groups: [],
+			categories: [],
+			payees: [],
+			transactions: [
+				{
+					id: "tx-parent",
+					date: "2026-01-05",
+					amount: -100_000,
+					cleared: "cleared",
+					approved: true,
+					account_id: "acc-checking",
+					deleted: false,
+				},
+				{
+					id: "tx-savings-in",
+					date: "2026-01-05",
+					amount: 40_000,
+					cleared: "cleared",
+					approved: true,
+					account_id: "acc-savings",
+					transfer_account_id: "acc-checking",
+					transfer_transaction_id: "sub-xfer",
+					deleted: false,
+				},
+			],
+			subtransactions: [
+				{
+					id: "sub-other",
+					transaction_id: "tx-parent",
+					amount: -60_000,
+					deleted: false,
+				},
+				{
+					id: "sub-xfer",
+					transaction_id: "tx-parent",
+					amount: -40_000,
+					transfer_account_id: "acc-savings",
+					transfer_transaction_id: null,
+					deleted: false,
+				},
+			],
+			months: [],
+		});
+
+		const asymPreview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(asymPreview.canCommit).toBe(true);
+		expect(asymPreview.errors).toEqual([]);
+		expect(asymPreview.counts?.transfers).toBe(1);
+		expect(asymPreview.warnings).toEqual([]);
+	});
 });

@@ -1,10 +1,11 @@
 import { z } from "zod";
-import type {
-	AccountType,
-	BudgetMode,
-	ForecastLayout,
-	Minor,
-	TagColor,
+import {
+	ACCOUNT_TYPE_LABELS,
+	type AccountType,
+	type BudgetMode,
+	type ForecastLayout,
+	type Minor,
+	type TagColor,
 } from "./common";
 
 /**
@@ -61,13 +62,13 @@ export type YnabLoanAccountType = keyof typeof YNAB_LOAN_SUBTYPE_LABELS;
 
 /** Display labels for source-platform account types shown in Migration Preview. */
 export const MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS: Record<string, string> = {
-	checking: "Checking",
-	savings: "Savings",
-	cash: "Cash",
-	creditCard: "Credit Card",
+	checking: ACCOUNT_TYPE_LABELS.checking,
+	savings: ACCOUNT_TYPE_LABELS.savings,
+	cash: ACCOUNT_TYPE_LABELS.cash,
+	creditCard: ACCOUNT_TYPE_LABELS.credit_card,
 	lineOfCredit: "Line of Credit",
-	otherAsset: "Other Asset",
-	otherLiability: "Other Liability",
+	otherAsset: ACCOUNT_TYPE_LABELS.other_asset,
+	otherLiability: ACCOUNT_TYPE_LABELS.other_liability,
 	...YNAB_LOAN_SUBTYPE_LABELS,
 };
 

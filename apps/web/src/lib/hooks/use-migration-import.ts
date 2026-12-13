@@ -27,6 +27,7 @@ async function postMigration<T>(path: string, input: object): Promise<T> {
 /** Lists sanitized YNAB plans using a transient in-memory PAT. */
 export function useListYnabPlans() {
 	return useMutation({
+		gcTime: 0,
 		mutationFn: (input: YnabListPlansInput) =>
 			postMigration<{ plans: YnabPlanSummary[] }>("/ynab/plans", input),
 	});
@@ -35,6 +36,7 @@ export function useListYnabPlans() {
 /** Parse & Stage a migration source. The server writes nothing. */
 export function useMigrationPreview() {
 	return useMutation({
+		gcTime: 0,
 		mutationFn: (input: MigrationPreviewInput) =>
 			postMigration<MigrationPreview>("/preview", input),
 	});
@@ -44,6 +46,7 @@ export function useMigrationPreview() {
 export function useCommitMigrationImport() {
 	const queryClient = useQueryClient();
 	return useMutation({
+		gcTime: 0,
 		mutationFn: (input: MigrationCommitInput) =>
 			postMigration<MigrationCommitResult>("", input),
 		onSuccess: () =>

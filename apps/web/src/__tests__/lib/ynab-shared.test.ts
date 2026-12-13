@@ -8,6 +8,7 @@ import {
 	mapYnabAccountType,
 	mapYnabApprovedStatus,
 	mapYnabClearedState,
+	mapYnabFlagColorToTagColor,
 	milliunitsToMinor,
 	reconcileSplitMinorAmounts,
 } from "@/lib/migration/ynab-shared";
@@ -69,6 +70,19 @@ describe("YNAB shared migration helpers", () => {
 			expect(withTransfer.reduce((sum, n) => sum + n, 0)).toBe(-100);
 			expect(withTransfer[1]).toBe(-33);
 			expect(withTransfer).toEqual([-34, -33, -33]);
+		});
+
+		it("leaves corrupt split discrepancies unadjusted instead of looping O(|diff|) or masking errors", () => {
+			// Discrepancy of 99,998,000 cents across 2 splits is far beyond rounding error.
+			const corrupt = reconcileSplitMinorAmounts(
+				-100_000_000,
+				[
+					{ milliunits: -10_000, isTransfer: false },
+					{ milliunits: -10_000, isTransfer: false },
+				],
+				"USD",
+			);
+			expect(corrupt).toEqual([-1_000, -1_000]);
 		});
 	});
 
@@ -216,6 +230,8 @@ describe("YNAB shared migration helpers", () => {
 			});
 			expect(mapYnabApprovedStatus(false)).toBe("needs_review");
 			expect(mapYnabApprovedStatus(true)).toBe("reviewed");
+			expect(mapYnabFlagColorToTagColor("Purple")).toBe("purple");
+			expect(mapYnabFlagColorToTagColor("unknown_color")).toBe("slate");
 		});
 	});
 });
