@@ -55,10 +55,10 @@ const quoteCurrencySchema = z
 		"Expected a 3-letter ISO 4217 currency code",
 	);
 
-export const createHoldingInputSchema = z.object({
+const holdingBaseFields = {
 	symbol: symbolSchema,
 	name: z.string().trim().min(1, "Holding name is required").max(120),
-	assetClass: z.enum(INVESTMENT_ASSET_CLASSES).default("other"),
+	assetClass: z.enum(INVESTMENT_ASSET_CLASSES),
 	quantity: z
 		.string()
 		.trim()
@@ -66,37 +66,37 @@ export const createHoldingInputSchema = z.object({
 			isValidHoldingQuantity,
 			"Quantity must be a non-negative decimal with up to 18 decimal places",
 		),
-	averageCostBasis: minorNonNegativeSchema.default(0),
-	quoteCurrency: quoteCurrencySchema.optional(),
-	pricingSource: z.enum(HOLDING_PRICING_SOURCES).optional(),
-	manualPrice: minorNonNegativeSchema.nullable().optional(),
-	externalHoldingId: z.string().trim().min(1).max(200).nullable().optional(),
+	averageCostBasis: minorNonNegativeSchema,
+	quoteCurrency: quoteCurrencySchema,
+	pricingSource: z.enum(HOLDING_PRICING_SOURCES),
+	manualPrice: minorNonNegativeSchema.nullable(),
+	externalHoldingId: z.string().trim().min(1).max(200).nullable(),
+};
+
+export const createHoldingInputSchema = z.object({
+	symbol: holdingBaseFields.symbol,
+	name: holdingBaseFields.name,
+	assetClass: holdingBaseFields.assetClass.default("other"),
+	quantity: holdingBaseFields.quantity,
+	averageCostBasis: holdingBaseFields.averageCostBasis.default(0),
+	quoteCurrency: holdingBaseFields.quoteCurrency.optional(),
+	pricingSource: holdingBaseFields.pricingSource.optional(),
+	manualPrice: holdingBaseFields.manualPrice.optional(),
+	externalHoldingId: holdingBaseFields.externalHoldingId.optional(),
 });
 
 export type CreateHoldingInput = z.input<typeof createHoldingInputSchema>;
 
 export const updateHoldingInputSchema = z.object({
-	symbol: symbolSchema,
-	name: z
-		.string()
-		.trim()
-		.min(1, "Holding name is required")
-		.max(120)
-		.optional(),
-	assetClass: z.enum(INVESTMENT_ASSET_CLASSES).optional(),
-	quantity: z
-		.string()
-		.trim()
-		.refine(
-			isValidHoldingQuantity,
-			"Quantity must be a non-negative decimal with up to 18 decimal places",
-		)
-		.optional(),
-	averageCostBasis: minorNonNegativeSchema.optional(),
-	quoteCurrency: quoteCurrencySchema.optional(),
-	pricingSource: z.enum(HOLDING_PRICING_SOURCES).optional(),
-	manualPrice: minorNonNegativeSchema.nullable().optional(),
-	externalHoldingId: z.string().trim().min(1).max(200).nullable().optional(),
+	symbol: holdingBaseFields.symbol,
+	name: holdingBaseFields.name.optional(),
+	assetClass: holdingBaseFields.assetClass.optional(),
+	quantity: holdingBaseFields.quantity.optional(),
+	averageCostBasis: holdingBaseFields.averageCostBasis.optional(),
+	quoteCurrency: holdingBaseFields.quoteCurrency.optional(),
+	pricingSource: holdingBaseFields.pricingSource.optional(),
+	manualPrice: holdingBaseFields.manualPrice.optional(),
+	externalHoldingId: holdingBaseFields.externalHoldingId.optional(),
 });
 
 export type UpdateHoldingInput = z.input<typeof updateHoldingInputSchema>;
@@ -199,6 +199,7 @@ export interface InvestmentPortfolioAccountItem {
 	unrealizedGainLoss: Minor;
 	unrealizedGainLossPercent: string | null;
 	holdingsCount: number;
+	pricedHoldingsCount: number;
 	unpricedHoldingsCount: number;
 	fxUnavailableCount: number;
 }

@@ -540,7 +540,10 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 		expect(created).toMatchObject({
 			type: "inv_brokerage",
 			onBudget: false,
+			valuationMode: "balance_only",
 		});
+		expect(created.workingBalance).toBe(created.clearedBalance);
+		expect(created.workingBalance).not.toBe(0);
 	});
 });
 

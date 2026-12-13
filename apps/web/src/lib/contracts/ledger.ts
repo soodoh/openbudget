@@ -48,8 +48,6 @@ export interface UpdateAccountInput {
 	onBudget?: boolean;
 	closed?: boolean;
 	notes?: string | null;
-	valuationMode?: InvestmentValuationMode;
-	cashSettlementBalance?: Minor;
 	sortOrder?: number;
 }
 

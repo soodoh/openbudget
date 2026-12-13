@@ -31,6 +31,8 @@ import {
 import {
 	buildAssetAllocation,
 	type HoldingRow,
+	safeAddMinor,
+	summarizeValuatedHoldings,
 	valuateHoldings,
 } from "@/lib/investments/valuation";
 import { requireAccount } from "./account-service";
@@ -73,7 +75,7 @@ function requireOpenInvestmentAccount(account: { closed: boolean }): void {
 	if (account.closed) {
 		throw new InvestmentServiceError(
 			409,
-			"Cannot modify holdings on a closed investment account",
+			"Cannot modify a closed investment account",
 		);
 	}
 }
@@ -118,17 +120,6 @@ function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 			a.id.localeCompare(b.id)
 		);
 	});
-}
-
-function safeAdd(a: Minor, b: Minor): Minor {
-	const sum = a + b;
-	if (!Number.isSafeInteger(sum)) {
-		throw new InvestmentServiceError(
-			400,
-			"Investment valuation exceeds safe integer range",
-		);
-	}
-	return sum;
 }
 
 export class InvestmentService {
@@ -190,61 +181,40 @@ export class InvestmentService {
 			(acc) => {
 				const ledger = ledgerBalances.get(acc.id)?.working ?? 0;
 				const accHoldings = holdingsByAccount.get(acc.id) ?? [];
+				const accTotals = summarizeValuatedHoldings(accHoldings);
 
-				let accHoldingsMarketValue = 0;
-				let accCostBasis = 0;
-				let accPricedCostBasis = 0;
-				let accGainLoss = 0;
-				let accUnpriced = 0;
-				let accFxUnavailable = 0;
-
-				for (const h of accHoldings) {
-					if (h.priceUnavailable) accUnpriced += 1;
-					if (h.fxUnavailable) accFxUnavailable += 1;
-					if (h.totalCostBasis !== null) {
-						accCostBasis = safeAdd(accCostBasis, h.totalCostBasis);
-					}
-					if (h.marketValue !== null) {
-						accHoldingsMarketValue = safeAdd(
-							accHoldingsMarketValue,
-							h.marketValue,
-						);
-					}
-					if (h.unrealizedGainLoss !== null && h.totalCostBasis !== null) {
-						accPricedCostBasis = safeAdd(accPricedCostBasis, h.totalCostBasis);
-						accGainLoss = safeAdd(accGainLoss, h.unrealizedGainLoss);
-					}
-				}
-
-				const holdingsTotal = safeAdd(
-					accHoldingsMarketValue,
+				const holdingsTotal = safeAddMinor(
+					accTotals.holdingsMarketValue,
 					acc.cashSettlementBalance,
 				);
 				const workingBalance =
 					acc.valuationMode === "holdings" ? holdingsTotal : ledger;
 
 				if (!acc.closed) {
-					totalValue = safeAdd(totalValue, workingBalance);
+					totalValue = safeAddMinor(totalValue, workingBalance);
 					if (acc.valuationMode === "holdings") {
-						totalHoldingsValue = safeAdd(
+						totalHoldingsValue = safeAddMinor(
 							totalHoldingsValue,
-							accHoldingsMarketValue,
+							accTotals.holdingsMarketValue,
 						);
-						totalCashSettlement = safeAdd(
+						totalCashSettlement = safeAddMinor(
 							totalCashSettlement,
 							acc.cashSettlementBalance,
 						);
-						totalCostBasis = safeAdd(totalCostBasis, accCostBasis);
-						totalPricedCostBasis = safeAdd(
+						totalCostBasis = safeAddMinor(
+							totalCostBasis,
+							accTotals.totalCostBasis,
+						);
+						totalPricedCostBasis = safeAddMinor(
 							totalPricedCostBasis,
-							accPricedCostBasis,
+							accTotals.pricedCostBasis,
 						);
-						totalUnrealizedGainLoss = safeAdd(
+						totalUnrealizedGainLoss = safeAddMinor(
 							totalUnrealizedGainLoss,
-							accGainLoss,
+							accTotals.unrealizedGainLoss,
 						);
-						unpricedHoldingsCount += accUnpriced;
-						fxUnavailableCount += accFxUnavailable;
+						unpricedHoldingsCount += accTotals.unpricedHoldingsCount;
+						fxUnavailableCount += accTotals.fxUnavailableCount;
 						openHoldingsForAllocation.push(...accHoldings);
 					}
 				}
@@ -259,19 +229,14 @@ export class InvestmentService {
 					cashSettlementBalance: acc.cashSettlementBalance,
 					ledgerBalance: ledger,
 					workingBalance,
-					holdingsMarketValue: accHoldingsMarketValue,
-					totalCostBasis: accCostBasis,
-					unrealizedGainLoss: accGainLoss,
-					unrealizedGainLossPercent:
-						accPricedCostBasis > 0
-							? computePercentageString(
-									BigInt(accGainLoss),
-									BigInt(accPricedCostBasis),
-								)
-							: null,
+					holdingsMarketValue: accTotals.holdingsMarketValue,
+					totalCostBasis: accTotals.totalCostBasis,
+					unrealizedGainLoss: accTotals.unrealizedGainLoss,
+					unrealizedGainLossPercent: accTotals.unrealizedGainLossPercent,
 					holdingsCount: accHoldings.length,
-					unpricedHoldingsCount: accUnpriced,
-					fxUnavailableCount: accFxUnavailable,
+					pricedHoldingsCount: accTotals.pricedHoldingsCount,
+					unpricedHoldingsCount: accTotals.unpricedHoldingsCount,
+					fxUnavailableCount: accTotals.fxUnavailableCount,
 				};
 			},
 		);
@@ -537,7 +502,7 @@ export class InvestmentService {
 			rows,
 			resolvers: this.resolvers,
 		});
-		const holdingsValuationTotal = safeAdd(
+		const holdingsValuationTotal = safeAddMinor(
 			valued.holdingsMarketValue,
 			account.cashSettlementBalance,
 		);

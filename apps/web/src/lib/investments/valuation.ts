@@ -25,19 +25,23 @@ import {
 
 export type HoldingRow = typeof investmentHolding.$inferSelect;
 
-export interface ValuatedHoldingsSummary {
-	holdings: HoldingDto[];
+export interface HoldingTotals {
 	holdingsMarketValue: Minor;
 	totalCostBasis: Minor;
 	pricedCostBasis: Minor;
 	unrealizedGainLoss: Minor;
 	unrealizedGainLossPercent: string | null;
+	pricedHoldingsCount: number;
 	unpricedHoldingsCount: number;
 	fxUnavailableCount: number;
+}
+
+export interface ValuatedHoldingsSummary extends HoldingTotals {
+	holdings: HoldingDto[];
 	allocation: AssetAllocationSlice[];
 }
 
-function safeAddMinor(a: Minor, b: Minor): Minor {
+export function safeAddMinor(a: Minor, b: Minor): Minor {
 	const sum = a + b;
 	if (!Number.isSafeInteger(sum)) {
 		throw new ServiceError(
@@ -46,6 +50,54 @@ function safeAddMinor(a: Minor, b: Minor): Minor {
 		);
 	}
 	return sum;
+}
+
+export function summarizeValuatedHoldings(
+	holdings: readonly HoldingDto[],
+): HoldingTotals {
+	let holdingsMarketValue = 0;
+	let totalCostBasis = 0;
+	let pricedCostBasis = 0;
+	let unrealizedGainLoss = 0;
+	let pricedHoldingsCount = 0;
+	let unpricedHoldingsCount = 0;
+	let fxUnavailableCount = 0;
+
+	for (const h of holdings) {
+		if (h.priceUnavailable) unpricedHoldingsCount += 1;
+		if (h.fxUnavailable) fxUnavailableCount += 1;
+		if (h.totalCostBasis !== null) {
+			totalCostBasis = safeAddMinor(totalCostBasis, h.totalCostBasis);
+		}
+		if (h.marketValue !== null) {
+			holdingsMarketValue = safeAddMinor(holdingsMarketValue, h.marketValue);
+			pricedHoldingsCount += 1;
+		}
+		if (h.unrealizedGainLoss !== null && h.totalCostBasis !== null) {
+			pricedCostBasis = safeAddMinor(pricedCostBasis, h.totalCostBasis);
+			unrealizedGainLoss = safeAddMinor(
+				unrealizedGainLoss,
+				h.unrealizedGainLoss,
+			);
+		}
+	}
+
+	return {
+		holdingsMarketValue,
+		totalCostBasis,
+		pricedCostBasis,
+		unrealizedGainLoss,
+		unrealizedGainLossPercent:
+			pricedCostBasis > 0
+				? computePercentageString(
+						BigInt(unrealizedGainLoss),
+						BigInt(pricedCostBasis),
+					)
+				: null,
+		pricedHoldingsCount,
+		unpricedHoldingsCount,
+		fxUnavailableCount,
+	};
 }
 
 export function buildAssetAllocation(
@@ -87,13 +139,7 @@ export function valuateHoldings({
 	if (rows.length === 0) {
 		return {
 			holdings: [],
-			holdingsMarketValue: 0,
-			totalCostBasis: 0,
-			pricedCostBasis: 0,
-			unrealizedGainLoss: 0,
-			unrealizedGainLossPercent: null,
-			unpricedHoldingsCount: 0,
-			fxUnavailableCount: 0,
+			...summarizeValuatedHoldings([]),
 			allocation: [],
 		};
 	}
@@ -111,13 +157,6 @@ export function valuateHoldings({
 		})),
 	);
 
-	let holdingsMarketValue = 0;
-	let totalCostBasis = 0;
-	let pricedCostBasis = 0;
-	let unrealizedGainLoss = 0;
-	let unpricedHoldingsCount = 0;
-	let fxUnavailableCount = 0;
-
 	const holdings: HoldingDto[] = rows.map((row) => {
 		const quoteCurrency = row.quoteCurrency.toUpperCase();
 		const quoteExp = getMinorUnitExponent(quoteCurrency);
@@ -127,9 +166,6 @@ export function valuateHoldings({
 		const resolvedFx = rates.get(fxPairKey(quoteCurrency, budgetCurrency));
 		const fxRate = resolvedFx?.rate ?? null;
 		const fxUnavailable = fxRate === null;
-
-		if (priceUnavailable) unpricedHoldingsCount += 1;
-		if (fxUnavailable) fxUnavailableCount += 1;
 
 		let holdingCostBasis: Minor | null = null;
 		let holdingMarketValue: Minor | null = null;
@@ -145,7 +181,6 @@ export function valuateHoldings({
 					budgetCurrencyExponent: budgetExp,
 					fxRate,
 				});
-				totalCostBasis = safeAddMinor(totalCostBasis, holdingCostBasis);
 
 				if (effectivePrice !== null) {
 					holdingMarketValue = computeConvertedMinorValue({
@@ -155,10 +190,6 @@ export function valuateHoldings({
 						budgetCurrencyExponent: budgetExp,
 						fxRate,
 					});
-					holdingsMarketValue = safeAddMinor(
-						holdingsMarketValue,
-						holdingMarketValue,
-					);
 					holdingGainLoss = holdingMarketValue - holdingCostBasis;
 					if (!Number.isSafeInteger(holdingGainLoss)) {
 						throw new ServiceError(
@@ -166,11 +197,6 @@ export function valuateHoldings({
 							"Investment gain/loss exceeds safe integer range",
 						);
 					}
-					pricedCostBasis = safeAddMinor(pricedCostBasis, holdingCostBasis);
-					unrealizedGainLoss = safeAddMinor(
-						unrealizedGainLoss,
-						holdingGainLoss,
-					);
 					holdingGainLossPercent =
 						holdingCostBasis > 0
 							? computePercentageString(
@@ -215,23 +241,9 @@ export function valuateHoldings({
 		};
 	});
 
-	const unrealizedGainLossPercent =
-		pricedCostBasis > 0
-			? computePercentageString(
-					BigInt(unrealizedGainLoss),
-					BigInt(pricedCostBasis),
-				)
-			: null;
-
 	return {
 		holdings,
-		holdingsMarketValue,
-		totalCostBasis,
-		pricedCostBasis,
-		unrealizedGainLoss,
-		unrealizedGainLossPercent,
-		unpricedHoldingsCount,
-		fxUnavailableCount,
+		...summarizeValuatedHoldings(holdings),
 		allocation: buildAssetAllocation(holdings),
 	};
 }

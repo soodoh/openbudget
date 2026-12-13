@@ -1,13 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import { updateInvestmentAccountSettingsInputSchema } from "@/lib/contracts/investments";
+import type { UpdateInvestmentAccountSettingsInput } from "@/lib/contracts/investments";
 import { InvestmentService } from "@/lib/services/investment-service";
-import {
-	ledgerInput,
-	ledgerResponse,
-	readLedgerJson,
-} from "@/lib/services/payee-service";
+import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
 
 const service = new InvestmentService(db);
 
@@ -28,14 +24,12 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					const body = ledgerInput(
-						updateInvestmentAccountSettingsInputSchema,
-						await readLedgerJson(request),
-					);
 					return service.updateAccountSettings(
 						params.budgetId,
 						params.accountId,
-						body,
+						(await readLedgerJson(
+							request,
+						)) as UpdateInvestmentAccountSettingsInput,
 						access.budgetRole,
 					);
 				}),

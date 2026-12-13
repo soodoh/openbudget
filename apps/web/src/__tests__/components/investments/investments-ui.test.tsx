@@ -145,6 +145,7 @@ function buildPortfolio(): InvestmentPortfolioSummary {
 				unrealizedGainLoss: 246_913,
 				unrealizedGainLossPercent: "33.33",
 				holdingsCount: 1,
+				pricedHoldingsCount: 1,
 				unpricedHoldingsCount: 0,
 				fxUnavailableCount: 0,
 			},
@@ -163,6 +164,7 @@ function buildPortfolio(): InvestmentPortfolioSummary {
 				unrealizedGainLoss: 0,
 				unrealizedGainLossPercent: null,
 				holdingsCount: 0,
+				pricedHoldingsCount: 0,
 				unpricedHoldingsCount: 0,
 				fxUnavailableCount: 0,
 			},
@@ -435,7 +437,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 		).toBe(true);
 	});
 
-	it("renders strictly read-only controls for Viewer and masks all figures and allocation tooltips under Hide Amounts", async () => {
+	it("renders strictly read-only controls for Viewer even when Hide Amounts is off", async () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (url: string) => {
@@ -452,10 +454,12 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				accountId="inv-crypto"
 				readOnly={true}
 			/>,
-			{ hideAmounts: true },
+			{ hideAmounts: false },
 		);
 
-		// Viewer read-only enforcement
+		await expect
+			.element(page.getByTestId("investment-working-balance"))
+			.toHaveTextContent("$9,901.54");
 		await expect
 			.element(page.getByRole("button", { name: "Add Holding" }))
 			.not.toBeInTheDocument();
@@ -468,6 +472,14 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			)
 			.not.toBeInTheDocument();
 		await expect
+			.element(page.getByRole("button", { name: "Edit holding Bitcoin" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: "Set manual price for Bitcoin" }),
+			)
+			.not.toBeInTheDocument();
+		await expect
 			.element(page.getByRole("button", { name: "Delete holding Bitcoin" }))
 			.not.toBeInTheDocument();
 		await expect
@@ -477,8 +489,41 @@ describe("Investments Portfolio & Account Detail UI", () => {
 					.getByRole("button", { name: "Balance Only" }),
 			)
 			.toBeDisabled();
+	});
 
-		// Hide Amounts masks balances, quantities, cost basis, prices, market values, gains, and chart tooltips
+	it("masks all balances, quantities, prices, cost basis, gains, and allocation tooltips under Hide Amounts", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets/b1/investments/inv-crypto") {
+					return Response.json(buildWorkedExampleDetail());
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={false}
+			/>,
+			{ hideAmounts: true },
+		);
+
+		// Hide Amounts locks amount mutation controls and masks every monetary & quantity figure
+		await expect
+			.element(page.getByRole("button", { name: "Add Holding" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				page.getByRole("button", { name: "Edit cash settlement balance" }),
+			)
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Delete holding Bitcoin" }))
+			.not.toBeInTheDocument();
+
 		await expect
 			.element(page.getByTestId("investment-working-balance"))
 			.toHaveTextContent(AMOUNT_MASK);

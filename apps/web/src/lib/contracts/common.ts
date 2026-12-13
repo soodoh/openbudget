@@ -257,6 +257,37 @@ export function isOffBudgetOnlyAccountType(value: unknown): boolean {
 	return isTrackingAccountType(value) || isInvestmentAccountType(value);
 }
 
+/**
+ * Shared off-budget invariant for account creation, updates, and Migration
+ * Import validation. Returns the refusal reason, or `null` when allowed.
+ */
+export function accountOnBudgetRefusal(
+	type: AccountType,
+	onBudget: boolean,
+): string | null {
+	if (!onBudget) return null;
+	if (isTrackingAccountType(type))
+		return "Tracking accounts must be off-budget";
+	if (isInvestmentAccountType(type))
+		return "Investment accounts must be off-budget";
+	return null;
+}
+
+export function accountClassificationLabel(account: {
+	onBudget: boolean;
+	type: AccountType;
+}): string {
+	if (account.onBudget) return "On-Budget";
+	if (isInvestmentAccountType(account.type)) return "Investment";
+	return "Tracking";
+}
+
+export function offBudgetSubtypeFieldLabel(type: AccountType): string {
+	return isInvestmentAccountType(type)
+		? "Investment Account Subtype"
+		: "Tracking Account Subtype";
+}
+
 export function isBudgetAccountType(
 	value: unknown,
 ): value is BudgetAccountType {

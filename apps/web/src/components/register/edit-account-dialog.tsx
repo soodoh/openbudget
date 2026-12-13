@@ -24,6 +24,7 @@ import {
 	type InvestmentAccountType,
 	isInvestmentAccountType,
 	isTrackingAccountType,
+	offBudgetSubtypeFieldLabel,
 	TRACKING_ACCOUNT_TYPES,
 	type TrackingAccountType,
 } from "@/lib/contracts/common";
@@ -151,9 +152,7 @@ export function EditAccountDialog({
 					{(isTracking || isInvestment) && (
 						<div className="space-y-1.5">
 							<Label htmlFor="edit-account-subtype">
-								{isInvestment
-									? "Investment Account Subtype"
-									: "Tracking Account Subtype"}
+								{offBudgetSubtypeFieldLabel(account.type)}
 							</Label>
 							<Select
 								value={subtype}

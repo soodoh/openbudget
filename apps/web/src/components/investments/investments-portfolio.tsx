@@ -8,15 +8,10 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	INVESTMENT_VALUATION_MODE_LABELS,
 } from "@/lib/contracts/common";
-import {
-	AMOUNT_MASK,
-	useAmountEditsLocked,
-	useFormatAmount,
-	useHideAmounts,
-} from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { useInvestmentPortfolio } from "@/lib/hooks/use-investments";
-import { cn } from "@/lib/utils";
 import { AssetAllocationChart } from "./asset-allocation-chart";
+import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface InvestmentsPortfolioProps {
 	budgetId: string;
@@ -29,7 +24,6 @@ export function InvestmentsPortfolio({
 	currency,
 	readOnly,
 }: InvestmentsPortfolioProps) {
-	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const {
@@ -139,35 +133,13 @@ export function InvestmentsPortfolio({
 						<p className="text-xs text-muted-foreground">
 							Unrealized Gain / Loss
 						</p>
-						<p
-							className={cn(
-								"font-mono text-lg font-semibold tabular-nums",
-								hideAmounts
-									? ""
-									: gain > 0
-										? "text-emerald-600 dark:text-emerald-400"
-										: gain < 0
-											? "text-destructive"
-											: "",
-							)}
-							data-testid="portfolio-unrealized-gain"
-						>
-							{hideAmounts ? (
-								AMOUNT_MASK
-							) : (
-								<>
-									{gain > 0 ? "+" : ""}
-									{formatAmount(gain, displayCurrency)}
-								</>
-							)}
-						</p>
-						<p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-							{hideAmounts
-								? AMOUNT_MASK
-								: gainPct !== null
-									? `${gain > 0 && !gainPct.startsWith("-") ? "+" : ""}${gainPct}%`
-									: "—"}
-						</p>
+						<UnrealizedGainLoss
+							gain={gain}
+							percent={gainPct}
+							currency={displayCurrency}
+							layout="kpi"
+							testId="portfolio-unrealized-gain"
+						/>
 					</CardContent>
 				</Card>
 			</div>
@@ -238,30 +210,15 @@ export function InvestmentsPortfolio({
 											</td>
 											<td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
 												{acc.valuationMode !== "holdings" ||
-												acc.holdingsCount === 0 ? (
+												acc.pricedHoldingsCount === 0 ? (
 													<span className="text-muted-foreground">—</span>
-												) : hideAmounts ? (
-													AMOUNT_MASK
 												) : (
-													<span
-														className={cn(
-															"font-medium",
-															acc.unrealizedGainLoss > 0
-																? "text-emerald-600 dark:text-emerald-400"
-																: acc.unrealizedGainLoss < 0
-																	? "text-destructive"
-																	: "text-muted-foreground",
-														)}
-													>
-														{acc.unrealizedGainLoss > 0 ? "+" : ""}
-														{formatAmount(
-															acc.unrealizedGainLoss,
-															displayCurrency,
-														)}
-														{acc.unrealizedGainLossPercent !== null
-															? ` (${acc.unrealizedGainLoss > 0 && !acc.unrealizedGainLossPercent.startsWith("-") ? "+" : ""}${acc.unrealizedGainLossPercent}%)`
-															: ""}
-													</span>
+													<UnrealizedGainLoss
+														gain={acc.unrealizedGainLoss}
+														percent={acc.unrealizedGainLossPercent}
+														currency={displayCurrency}
+														layout="inline"
+													/>
 												)}
 											</td>
 											<td className="py-2.5 pl-3 text-right font-mono text-xs font-semibold tabular-nums">

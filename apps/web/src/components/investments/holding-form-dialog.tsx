@@ -142,20 +142,20 @@ export function HoldingFormDialog({
 
 		setError(null);
 		const normalizedSymbol = symbol.trim() ? symbol.trim().toUpperCase() : null;
+		const payload = {
+			symbol: normalizedSymbol,
+			name: trimmedName,
+			assetClass,
+			quantity: trimmedQty,
+			quoteCurrency,
+			averageCostBasis: parsedCost,
+			pricingSource,
+			manualPrice: parsedManualPrice,
+		};
 
 		if (holding) {
 			updateHolding.mutate(
-				{
-					holdingId: holding.id,
-					symbol: normalizedSymbol,
-					name: trimmedName,
-					assetClass,
-					quantity: trimmedQty,
-					quoteCurrency,
-					averageCostBasis: parsedCost,
-					pricingSource,
-					manualPrice: parsedManualPrice,
-				},
+				{ holdingId: holding.id, ...payload },
 				{
 					onSuccess: () => onOpenChange(false),
 					onError: (err) =>
@@ -165,25 +165,13 @@ export function HoldingFormDialog({
 				},
 			);
 		} else {
-			createHolding.mutate(
-				{
-					symbol: normalizedSymbol,
-					name: trimmedName,
-					assetClass,
-					quantity: trimmedQty,
-					quoteCurrency,
-					averageCostBasis: parsedCost,
-					pricingSource,
-					manualPrice: parsedManualPrice,
-				},
-				{
-					onSuccess: () => onOpenChange(false),
-					onError: (err) =>
-						setError(
-							err instanceof Error ? err.message : "Failed to add holding",
-						),
-				},
-			);
+			createHolding.mutate(payload, {
+				onSuccess: () => onOpenChange(false),
+				onError: (err) =>
+					setError(
+						err instanceof Error ? err.message : "Failed to add holding",
+					),
+			});
 		}
 	}
 
@@ -206,7 +194,7 @@ export function HoldingFormDialog({
 					</DialogTitle>
 					<DialogDescription>
 						Track stocks, ETFs, crypto (up to 8+ decimals), or custom-priced
-						assets without a ticker symbol.
+						assets without a symbol.
 					</DialogDescription>
 				</DialogHeader>
 

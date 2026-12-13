@@ -18,20 +18,15 @@ import {
 	type InvestmentValuationMode,
 } from "@/lib/contracts/common";
 import { formatMinorForInput } from "@/lib/currency";
-import {
-	AMOUNT_MASK,
-	useAmountEditsLocked,
-	useFormatAmount,
-	useHideAmounts,
-} from "@/lib/hide-amounts";
+import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
 	useInvestmentAccountDetail,
 	useUpdateInvestmentAccountSettings,
 } from "@/lib/hooks/use-investments";
 import { evaluateMinorExpression } from "@/lib/math-expression";
-import { cn } from "@/lib/utils";
 import { AssetAllocationChart } from "./asset-allocation-chart";
 import { HoldingsTable } from "./holdings-table";
+import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface InvestmentAccountDetailProps {
 	budgetId: string;
@@ -44,7 +39,6 @@ export function InvestmentAccountDetailView({
 	accountId,
 	readOnly,
 }: InvestmentAccountDetailProps) {
-	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const {
@@ -357,35 +351,13 @@ export function InvestmentAccountDetailView({
 							<p className="text-xs text-muted-foreground">
 								Unrealized Gain / Loss
 							</p>
-							<p
-								className={cn(
-									"font-mono text-lg font-semibold tabular-nums",
-									hideAmounts
-										? ""
-										: gain > 0
-											? "text-emerald-600 dark:text-emerald-400"
-											: gain < 0
-												? "text-destructive"
-												: "",
-								)}
-								data-testid="investment-unrealized-gain"
-							>
-								{hideAmounts ? (
-									AMOUNT_MASK
-								) : (
-									<>
-										{gain > 0 ? "+" : ""}
-										{formatAmount(gain, budgetCurrency)}
-									</>
-								)}
-							</p>
-							<p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-								{hideAmounts
-									? AMOUNT_MASK
-									: gainPct !== null
-										? `${gain > 0 && !gainPct.startsWith("-") ? "+" : ""}${gainPct}%`
-										: "—"}
-							</p>
+							<UnrealizedGainLoss
+								gain={gain}
+								percent={gainPct}
+								currency={budgetCurrency}
+								layout="kpi"
+								testId="investment-unrealized-gain"
+							/>
 						</CardContent>
 					</Card>
 				</div>

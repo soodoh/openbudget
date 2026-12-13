@@ -13,6 +13,7 @@ import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions
 import {
 	ACCOUNT_TYPES,
 	type AccountType,
+	accountOnBudgetRefusal,
 	type BudgetRole,
 	type Day,
 	INVESTMENT_VALUATION_MODES,
@@ -38,7 +39,10 @@ import {
 	defaultInvestmentValuationResolvers,
 	type InvestmentValuationResolvers,
 } from "@/lib/investments/resolvers";
-import { computeHoldingsMarketValueByAccount } from "@/lib/investments/valuation";
+import {
+	computeHoldingsMarketValueByAccount,
+	safeAddMinor,
+} from "@/lib/investments/valuation";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -55,13 +59,13 @@ const accountFields = z.object({
 	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
 	notes: z.string().nullable().optional(),
+});
+const createInput = accountFields.extend({
 	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
 	cashSettlementBalance: z
 		.number()
 		.refine(isValidMinor, "Expected integer minor units")
 		.optional(),
-});
-const createInput = accountFields.extend({
 	openingBalance: z
 		.number()
 		.refine(isValidMinor, "Expected integer minor units")
@@ -183,7 +187,7 @@ function applyInvestmentValuations(
 		}
 		const holdingsValue = marketValueByAccount.get(summary.id) ?? 0;
 		const cashSettlement = summary.cashSettlementBalance ?? 0;
-		const total = holdingsValue + cashSettlement;
+		const total = safeAddMinor(holdingsValue, cashSettlement);
 		return {
 			...summary,
 			workingBalance: total,
@@ -482,15 +486,22 @@ export class AccountService {
 			valuationMode,
 			cashSettlementBalance,
 		} = parsed;
-		if (isTrackingAccountType(type) && parsed.onBudget === true) {
-			throw new ServiceError(422, "Tracking accounts must be off-budget");
-		}
-		if (isInvestmentAccountType(type) && parsed.onBudget === true) {
-			throw new ServiceError(422, "Investment accounts must be off-budget");
-		}
 		const onBudget = isOffBudgetOnlyAccountType(type)
-			? false
+			? (parsed.onBudget ?? false)
 			: (parsed.onBudget ?? true);
+		const onBudgetRefusal = accountOnBudgetRefusal(type, onBudget);
+		if (onBudgetRefusal) {
+			throw new ServiceError(422, onBudgetRefusal);
+		}
+		if (
+			!isInvestmentAccountType(type) &&
+			(valuationMode !== undefined || cashSettlementBalance !== undefined)
+		) {
+			throw new ServiceError(
+				422,
+				"Valuation mode and cash settlement balance apply only to investment accounts",
+			);
+		}
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
 			const id = insertAccount(tx, budgetId, {
@@ -538,11 +549,9 @@ export class AccountService {
 						: nextIsOffBudgetOnly
 							? false
 							: current.onBudget;
-				if (nextIsTracking && nextOnBudget) {
-					throw new ServiceError(422, "Tracking accounts must be off-budget");
-				}
-				if (nextIsInvestment && nextOnBudget) {
-					throw new ServiceError(422, "Investment accounts must be off-budget");
+				const onBudgetRefusal = accountOnBudgetRefusal(nextType, nextOnBudget);
+				if (onBudgetRefusal) {
+					throw new ServiceError(422, onBudgetRefusal);
 				}
 				const classificationChanged =
 					nextType !== current.type || nextOnBudget !== current.onBudget;

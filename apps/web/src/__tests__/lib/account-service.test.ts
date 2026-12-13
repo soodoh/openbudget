@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { INVESTMENT_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { AccountService } from "@/lib/services/account-service";
+import { InvestmentService } from "@/lib/services/investment-service";
 import { createTestDb } from "../test-utils";
 
 describe("AccountService", () => {
@@ -746,13 +747,15 @@ describe("AccountService", () => {
 			service.delete("budget", holdingsOnlyAccount.id, "editor"),
 		).toThrow(expect.objectContaining({ status: 409 }));
 
-		// Toggling to balance_only reports ledger balance ($500.00) while keeping holdings intact
-		const balanceOnly = service.update(
+		// Toggling to balance_only via InvestmentService reports ledger balance ($500.00) while keeping holdings intact
+		const investments = new InvestmentService(db);
+		investments.updateAccountSettings(
 			"budget",
 			crypto.id,
 			{ valuationMode: "balance_only" },
 			"editor",
 		);
+		const balanceOnly = service.getById("budget", crypto.id);
 		expect(balanceOnly).toMatchObject({
 			valuationMode: "balance_only",
 			workingBalance: 50_000,

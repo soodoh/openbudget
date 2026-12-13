@@ -15,8 +15,8 @@ import {
 	useHideAmounts,
 } from "@/lib/hide-amounts";
 import { useDeleteHolding } from "@/lib/hooks/use-investments";
-import { cn } from "@/lib/utils";
 import { HoldingFormDialog } from "./holding-form-dialog";
+import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface HoldingsTableProps {
 	budgetId: string;
@@ -224,33 +224,12 @@ export function HoldingsTable({
 											className="px-3 py-2.5 text-right font-mono text-xs tabular-nums"
 											data-testid={`holding-gain-${holding.id}`}
 										>
-											{gain === null ? (
-												<span className="text-muted-foreground">—</span>
-											) : hideAmounts ? (
-												<span>{AMOUNT_MASK}</span>
-											) : (
-												<div
-													className={cn(
-														"flex flex-col items-end font-medium",
-														gain > 0
-															? "text-emerald-600 dark:text-emerald-400"
-															: gain < 0
-																? "text-destructive"
-																: "text-muted-foreground",
-													)}
-												>
-													<span>
-														{gain > 0 ? "+" : ""}
-														{formatAmount(gain, budgetCurrency)}
-													</span>
-													{gainPct !== null && (
-														<span className="text-[11px]">
-															{gain > 0 && !gainPct.startsWith("-") ? "+" : ""}
-															{gainPct}%
-														</span>
-													)}
-												</div>
-											)}
+											<UnrealizedGainLoss
+												gain={gain}
+												percent={gainPct}
+												currency={budgetCurrency}
+												layout="stacked"
+											/>
 										</td>
 										{!editsLocked && (
 											<td className="px-3 py-2.5 text-right whitespace-nowrap">

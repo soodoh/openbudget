@@ -56,6 +56,7 @@ import {
 	addDays,
 	type BudgetRole,
 	type Day,
+	isInvestmentAccountType,
 	isOffBudgetOnlyAccountType,
 	isValidDay,
 	type Minor,
@@ -276,6 +277,14 @@ export class BankAccountLinkService {
 										type: link.target.type,
 										onBudget: !isOffBudgetOnlyAccountType(link.target.type),
 										notes: null,
+										...(isInvestmentAccountType(link.target.type)
+											? {
+													valuationMode:
+														link.syncMode === "balance_only"
+															? "balance_only"
+															: "holdings",
+												}
+											: {}),
 									});
 						if (link.target.kind === "new") created.set(link.id, accountId);
 						fetchedLinks.push({ id: link.id, accountId });

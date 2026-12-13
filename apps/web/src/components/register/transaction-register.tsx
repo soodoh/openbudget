@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	ACCOUNT_TYPE_LABELS,
+	accountClassificationLabel,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isInvestmentAccountType,
@@ -1330,11 +1331,7 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget
-												? "On-Budget"
-												: isInvestmentAccount
-													? "Investment"
-													: "Tracking"}
+											{accountClassificationLabel(currentAccount)}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>
