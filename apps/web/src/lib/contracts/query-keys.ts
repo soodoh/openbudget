@@ -80,6 +80,10 @@ export const queryKeys = {
 	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
 		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
+	/** Nested under `transactions` so every ledger write refreshes the badge. */
+	reviewQueueSummary: (budgetId: string) =>
+		[...transactions(budgetId), "review-queue-summary"] as const,
+	invites: (budgetId: string) => ["budget-invites", budgetId] as const,
 	transactionRules,
 	/** Nested under `transactionRules` so rule writes refresh the counts too. */
 	transactionRuleMatches: (budgetId: string) =>

@@ -17,6 +17,11 @@ const updateBudgetSchema = z.object({
 	timezone: z.unknown().optional(),
 	mode: z.unknown().optional(),
 	referenceMonthlyIncome: z.int().nonnegative().nullable().optional(),
+	showAttributionOnSolo: z.boolean().optional(),
+	autoFlagImported: z.boolean().optional(),
+	autoFlagScheduled: z.boolean().optional(),
+	autoFlagUncategorized: z.boolean().optional(),
+	autoAssignReviewerFromAttribution: z.boolean().optional(),
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId")({
@@ -55,7 +60,12 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 					input.data.name !== undefined ||
 					input.data.currency !== undefined ||
 					input.data.timezone !== undefined ||
-					input.data.referenceMonthlyIncome !== undefined;
+					input.data.referenceMonthlyIncome !== undefined ||
+					Object.entries(input.data).some(([key, value]) =>
+						key.startsWith("auto") || key === "showAttributionOnSolo"
+							? value !== undefined
+							: false,
+					);
 				try {
 					budgetService.update(params.budgetId, input.data, access.budgetRole);
 				} catch (error) {

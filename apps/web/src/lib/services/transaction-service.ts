@@ -121,6 +121,8 @@ const filterInput = z
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
 		reviewStatus,
+		reviewerId: id,
+		attributedUserId: id,
 		isHidden: z.boolean(),
 		tagIds: tagIdList,
 		tagFilterMode: z.enum(TAG_FILTER_MODES),
@@ -174,6 +176,14 @@ const bulkInput = z.discriminatedUnion("action", [
 		action: z.literal("set_review_note"),
 		reviewNote: z.string().nullable(),
 	}),
+	selection.extend({
+		action: z.literal("set_reviewer"),
+		reviewerId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_attribution"),
+		attributedUserId: nullableId,
+	}),
 	selection.extend({ action: z.literal("set_memo"), memo }),
 	selection.extend({
 		action: z.literal("set_hidden"),
@@ -194,6 +204,10 @@ const bulkInput = z.discriminatedUnion("action", [
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
 const immediate = { behavior: "immediate" } as const;
+/** Reviewer filter value for Anyone (no Reviewer assigned). */
+const NO_MEMBER_FILTER = "none";
+/** Member Attribution filter value for Shared. */
+const SHARED_FILTER = "shared";
 
 function decodeCursor(cursor: string) {
 	try {
@@ -1646,6 +1660,16 @@ export class TransactionService {
 			statusFilter === undefined
 				? undefined
 				: eq(transaction.reviewStatus, statusFilter),
+			f.reviewerId === undefined
+				? undefined
+				: f.reviewerId === NO_MEMBER_FILTER
+					? isNull(transaction.reviewerId)
+					: eq(transaction.reviewerId, f.reviewerId),
+			f.attributedUserId === undefined
+				? undefined
+				: f.attributedUserId === SHARED_FILTER
+					? isNull(transaction.attributedUserId)
+					: eq(transaction.attributedUserId, f.attributedUserId),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
@@ -1827,6 +1851,43 @@ export class TransactionService {
 					accounts,
 					splits,
 				);
+			} else if (input.action === "set_reviewer") {
+				requireReviewer(db, budgetId, input.reviewerId);
+				if (
+					input.reviewerId !== null &&
+					rows.some(
+						(row) =>
+							row.entryKind !== "normal" || row.reviewStatus !== "needs_review",
+					)
+				) {
+					throw new ServiceError(
+						422,
+						"Only transactions that need review can be assigned a reviewer",
+					);
+				}
+				db.update(transaction)
+					.set({ reviewerId: input.reviewerId })
+					.where(inArray(transaction.id, ids))
+					.run();
+			} else if (input.action === "set_attribution") {
+				requireAttributionMember(db, budgetId, input.attributedUserId);
+				for (const row of rows) {
+					db.update(transactionSplit)
+						.set({ attributedUserId: input.attributedUserId })
+						.where(
+							and(
+								eq(transactionSplit.transactionId, row.id),
+								row.attributedUserId === null
+									? isNull(transactionSplit.attributedUserId)
+									: eq(transactionSplit.attributedUserId, row.attributedUserId),
+							),
+						)
+						.run();
+				}
+				db.update(transaction)
+					.set({ attributedUserId: input.attributedUserId })
+					.where(inArray(transaction.id, ids))
+					.run();
 			} else if (input.action === "add_tags") {
 				const tagIds = requireTags(db, budgetId, input.tagIds);
 				const pairs = ids.flatMap((transactionId) =>

@@ -173,13 +173,26 @@ export interface BudgetSummary {
 	role: BudgetRole;
 }
 
-export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
+/** Per-Budget Review Queue auto-flag preferences and attribution chrome. */
+export interface BudgetCollaborationSettings {
+	/** Show Member Attribution chrome even on a single-member Budget. */
+	showAttributionOnSolo: boolean;
+	autoFlagImported: boolean;
+	autoFlagScheduled: boolean;
+	autoFlagUncategorized: boolean;
+	autoAssignReviewerFromAttribution: boolean;
+}
+
+export interface BudgetDetails
+	extends Omit<BudgetSummary, "role">,
+		Partial<BudgetCollaborationSettings> {
 	referenceMonthlyIncome: Minor | null;
 	/** Meaningful only in Forecast Mode. */
 	forecastLayout: ForecastLayout;
 }
 
-export interface UpdateBudgetInput {
+export interface UpdateBudgetInput
+	extends Partial<BudgetCollaborationSettings> {
 	name?: string;
 	currency?: string;
 	timezone?: string;

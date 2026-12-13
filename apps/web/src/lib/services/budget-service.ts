@@ -27,6 +27,7 @@ import {
 	STARTER_TAGS,
 } from "../budget-templates";
 import type {
+	BudgetCollaborationSettings,
 	BudgetTemplateId,
 	FreshStartInput,
 	UpdateBudgetInput,
@@ -93,6 +94,14 @@ export interface BudgetServiceOptions {
 	/** The clock Fresh Start checks Bank Sync leases against. */
 	now?: () => Date;
 }
+
+const COLLABORATION_SETTING_KEYS = [
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const satisfies readonly (keyof BudgetCollaborationSettings)[];
 
 const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 
@@ -295,6 +304,13 @@ export class BudgetService {
 		if (input.name !== undefined) changes.name = input.name;
 		if (input.currency !== undefined) changes.currency = input.currency;
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
+		for (const key of COLLABORATION_SETTING_KEYS) {
+			const value = input[key];
+			if (value === undefined) continue;
+			if (typeof value !== "boolean")
+				throw new BudgetServiceError(`${key} must be true or false`, 400);
+			changes[key] = value;
+		}
 		const { referenceMonthlyIncome } = input;
 		if (referenceMonthlyIncome !== undefined) {
 			requireModeAllows(this.db, budgetId, referenceMonthlyIncomeModeRefusal, {
