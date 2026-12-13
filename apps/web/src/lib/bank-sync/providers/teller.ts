@@ -22,6 +22,7 @@ import {
 	TELLER_ENVIRONMENTS,
 	type TellerEnvironment,
 } from "@/lib/contracts/common";
+import { negateMinor } from "@/lib/currency";
 import { type SafeFetchDeps, safeFetch, UnsafeUrlError } from "@/lib/net/ssrf";
 import { parseImportAmount } from "@/lib/services/import-service";
 
@@ -106,6 +107,16 @@ const tellerSetupSchema = z.object({
 	environment: z.enum(TELLER_ENVIRONMENTS),
 	certificate: z.string().trim().min(1),
 	privateKey: z.string().trim().min(1),
+	institutionName: z.string().trim().min(1).nullish(),
+});
+
+const tellerPartialReconnectSchema = z.object({
+	applicationId: z.string().trim().min(1).optional(),
+	accessToken: z.string().trim().min(1),
+	enrollmentId: z.string().trim().min(1).optional(),
+	environment: z.enum(TELLER_ENVIRONMENTS).optional(),
+	certificate: z.string().trim().min(1).optional(),
+	privateKey: z.string().trim().min(1).optional(),
 	institutionName: z.string().trim().min(1).nullish(),
 });
 
@@ -302,10 +313,6 @@ async function fetchTellerAccountList(
 	return parsed.data;
 }
 
-function negateMinor(value: Minor): Minor {
-	return value === 0 ? 0 : -value;
-}
-
 function toMinor(raw: string, currency: string): Minor {
 	const value = parseImportAmount(raw, currency);
 	if (value === null) {
@@ -442,22 +449,76 @@ async function fetchAccountTransactions(
 export function createTellerProvider(
 	deps: SafeFetchDeps = {},
 ): BankSyncProvider {
+	async function verifyAndPack(rawSetupInput: string) {
+		const { credentials, institutionName } = parseSetupInput(rawSetupInput);
+		const accounts = await fetchTellerAccountList(credentials, deps, "setup");
+		const institution =
+			institutionName ??
+			accounts.find((account) => account.institution?.name)?.institution
+				?.name ??
+			TELLER_ENVIRONMENT_LABELS[credentials.environment];
+		return {
+			credentials: JSON.stringify(credentials),
+			displayName: `Teller (${institution})`,
+		};
+	}
+
 	return {
 		id: "teller",
 		maxWindowDays: TELLER_MAX_WINDOW_DAYS,
 
-		async connect(setupInput) {
-			const { credentials, institutionName } = parseSetupInput(setupInput);
-			const accounts = await fetchTellerAccountList(credentials, deps, "setup");
-			const institution =
-				institutionName ??
-				accounts.find((account) => account.institution?.name)?.institution
-					?.name ??
-				TELLER_ENVIRONMENT_LABELS[credentials.environment];
+		connect: verifyAndPack,
+
+		async createReconnectSession({ credentials }) {
+			const stored = parseTellerStoredCredentials(credentials);
 			return {
-				credentials: JSON.stringify(credentials),
-				displayName: `Teller (${institution})`,
+				provider: "teller",
+				applicationId: stored.applicationId ?? null,
+				environment: stored.environment,
+				enrollmentId: stored.enrollmentId,
 			};
+		},
+
+		async reconnect({ existingCredentials, existingSyncState, setupInput }) {
+			if (!setupInput) {
+				throw new BankSyncProviderError(
+					"setup",
+					"Complete Teller Connect to reconnect this enrollment.",
+				);
+			}
+			let mergedPayload = setupInput;
+			let parsedJson: unknown;
+			try {
+				parsedJson = JSON.parse(setupInput);
+			} catch {
+				parsedJson = undefined;
+			}
+			const partial = tellerPartialReconnectSchema.safeParse(parsedJson);
+			if (
+				partial.success &&
+				(!partial.data.certificate || !partial.data.privateKey)
+			) {
+				if (!existingCredentials) {
+					throw new BankSyncProviderError(
+						"auth",
+						"The saved credentials can no longer be decrypted. Upload your PEM certificate and private key again to reconnect.",
+					);
+				}
+				const stored = parseTellerStoredCredentials(existingCredentials);
+				mergedPayload = JSON.stringify({
+					applicationId: partial.data.applicationId ?? stored.applicationId,
+					environment: partial.data.environment ?? stored.environment,
+					enrollmentId: partial.data.enrollmentId ?? stored.enrollmentId,
+					accessToken: partial.data.accessToken,
+					certificate: partial.data.certificate ?? stored.certificate,
+					privateKey: partial.data.privateKey ?? stored.privateKey,
+					...(partial.data.institutionName
+						? { institutionName: partial.data.institutionName }
+						: {}),
+				});
+			}
+			const { credentials } = await verifyAndPack(mergedPayload);
+			return { credentials, nextSyncState: existingSyncState };
 		},
 
 		async fetch(req: FetchRequest): Promise<FetchResult> {

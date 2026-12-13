@@ -155,7 +155,7 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 		});
 		const accountId = linked.links[0].accountId;
 
-		// Pending hold is visible in Pending Transactions, not in ledger balance.
+		// Pending Transaction is visible in Pending Transactions, not in ledger balance.
 		const pendingList = listPendingTransactions(db, "budget", { now: NOW });
 		expect(pendingList).toHaveLength(1);
 		expect(pendingList[0]).toMatchObject({
@@ -163,7 +163,7 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 			payeeName: "Blue Bottle",
 		});
 
-		// User promotes the pending hold via Enter Now; next sync posts under a NEW Teller ID 2 days later.
+		// User promotes the Pending Transaction via Enter Now; next sync posts under a NEW Teller ID 2 days later.
 		const entered = enterPendingTransaction(
 			db,
 			"budget",
@@ -485,7 +485,9 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 			.from(schema.bankConnection)
 			.where(eq(schema.bankConnection.id, connection.id))
 			.get();
-		expect(storedAfterLink?.syncState).toEqual({ cursor: "cursor-v1" });
+		expect(storedAfterLink?.syncState).toEqual({
+			cursors: { plaid_acc_1: "cursor-v1" },
+		});
 		expect(listPendingTransactions(db, "budget", { now: NOW })).toHaveLength(2);
 
 		// Reconcile ONLY `plaid_tx_reconciled`, and delete `plaid_tx_to_delete` (writing a tombstone).
@@ -511,7 +513,7 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 		});
 
 		expect(syncCalls).toEqual([undefined, "cursor-v1"]);
-		// Both pending holds (the posted bistro hold and the voided gas hold) are gone!
+		// Both Pending Transactions (the posted bistro one and the voided gas one) are gone!
 		expect(listPendingTransactions(db, "budget", { now: NOW })).toEqual([]);
 
 		const afterSecond = ledger
@@ -618,5 +620,181 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 		]);
 		expect(allJson).not.toContain(PLAID_SECRET);
 		expect(allJson).not.toContain(PLAID_ACCESS_TOKEN);
+	});
+
+	it("BYO Plaid multi-account cursor isolation: per-account Sync Now and later account linking never drop sibling account deltas", async () => {
+		const fetchMock = vi.fn(
+			async (pinnedUrl: string, init: BunFetchRequestInit) => {
+				const url = new URL(pinnedUrl);
+				url.host = new Headers(init.headers).get("host") ?? url.host;
+				const body = JSON.parse(String(init.body ?? "{}")) as Record<
+					string,
+					unknown
+				>;
+
+				if (url.pathname === "/item/public_token/exchange") {
+					return Response.json({
+						access_token: PLAID_ACCESS_TOKEN,
+						item_id: "item_multi_1",
+					});
+				}
+				if (url.pathname === "/accounts/get") {
+					return Response.json({
+						accounts: [
+							{
+								account_id: "plaid_a",
+								name: "Checking A",
+								type: "depository",
+								balances: { current: 500.0, iso_currency_code: "USD" },
+							},
+							{
+								account_id: "plaid_b",
+								name: "Savings B",
+								type: "depository",
+								balances: { current: 800.0, iso_currency_code: "USD" },
+							},
+						],
+					});
+				}
+				if (url.pathname === "/transactions/sync") {
+					const cursor = body.cursor as string | undefined;
+					if (!cursor) {
+						return Response.json({
+							accounts: [],
+							added: [
+								{
+									transaction_id: "tx_a_init",
+									account_id: "plaid_a",
+									amount: 10.0,
+									iso_currency_code: "USD",
+									date: "2025-12-01",
+									name: "INIT A",
+									pending: false,
+								},
+								{
+									transaction_id: "tx_b_init",
+									account_id: "plaid_b",
+									amount: 20.0,
+									iso_currency_code: "USD",
+									date: "2025-12-01",
+									name: "INIT B",
+									pending: false,
+								},
+							],
+							modified: [],
+							removed: [],
+							next_cursor: "c1",
+							has_more: false,
+						});
+					}
+					if (cursor === "c1") {
+						return Response.json({
+							accounts: [],
+							added: [
+								{
+									transaction_id: "tx_a_delta",
+									account_id: "plaid_a",
+									amount: 15.0,
+									iso_currency_code: "USD",
+									date: "2025-12-02",
+									name: "DELTA A",
+									pending: false,
+								},
+								{
+									transaction_id: "tx_b_delta",
+									account_id: "plaid_b",
+									amount: 25.0,
+									iso_currency_code: "USD",
+									date: "2025-12-02",
+									name: "DELTA B",
+									pending: false,
+								},
+							],
+							modified: [],
+							removed: [],
+							next_cursor: "c2",
+							has_more: false,
+						});
+					}
+					return Response.json({
+						accounts: [],
+						added: [],
+						modified: [],
+						removed: [],
+						next_cursor: "c2",
+						has_more: false,
+					});
+				}
+				return new Response("Not Found", { status: 404 });
+			},
+		);
+
+		const providerDeps = { fetch: fetchMock, lookup: publicLookup };
+		const connections = new BankConnectionService(db, {
+			vault: () => vault,
+			provider: providerDeps,
+		});
+		const links = new BankAccountLinkService(db, {
+			vault: () => vault,
+			providerDeps,
+			now: () => NOW,
+		});
+
+		const connection = await connections.connect("budget", "owner", {
+			provider: "plaid",
+			setupToken: JSON.stringify({
+				clientId: PLAID_CLIENT_ID,
+				secret: PLAID_SECRET,
+				environment: "sandbox",
+				publicToken: "public-multi-1",
+			}),
+		});
+
+		// Link Checking A first, then link Savings B afterwards.
+		const linkedA = await links.link("budget", connection.id, "owner", {
+			links: [
+				{
+					externalAccountId: "plaid_a",
+					target: { kind: "new", name: "Checking A", type: "checking" },
+					syncStartDate: "2025-12-01",
+				},
+			],
+		});
+		const linkedB = await links.link("budget", connection.id, "owner", {
+			links: [
+				{
+					externalAccountId: "plaid_b",
+					target: { kind: "new", name: "Savings B", type: "savings" },
+					syncStartDate: "2025-12-01",
+				},
+			],
+		});
+
+		// Per-account sync on Checking A ONLY: must NOT drop Savings B's c1 -> c2 delta!
+		await syncConnection(db, connection.id, {
+			clock: () => NOW,
+			deps: { vault: () => vault, providerDeps },
+			linkIds: [linkedA.links[0].id],
+		});
+
+		const rowsBBeforeFullSync = ledger
+			.list("budget", { accountId: linkedB.links[0].accountId })
+			.transactions.filter((r) => r.entryKind === "normal");
+		expect(rowsBBeforeFullSync.map((r) => r.externalTransactionId)).toEqual([
+			"tx_b_init",
+		]);
+
+		// Next connection-wide sync picks up Savings B's c1 -> c2 delta (`tx_b_delta`)!
+		await syncConnection(db, connection.id, {
+			clock: () => NOW,
+			deps: { vault: () => vault, providerDeps },
+		});
+
+		const rowsBAfterFullSync = ledger
+			.list("budget", { accountId: linkedB.links[0].accountId })
+			.transactions.filter((r) => r.entryKind === "normal");
+		expect(rowsBAfterFullSync.map((r) => r.externalTransactionId)).toEqual(
+			expect.arrayContaining(["tx_b_init", "tx_b_delta"]),
+		);
 	});
 });

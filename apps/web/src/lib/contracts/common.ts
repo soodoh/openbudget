@@ -1153,6 +1153,17 @@ export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
 	teller: "Teller",
 	plaid: "Plaid",
 };
+export const BANK_SYNC_CONNECT_LABELS: Record<BankSyncProviderId, string> = {
+	simplefin: "Connect SimpleFIN",
+	teller: "Connect Teller",
+	plaid: "Connect Plaid",
+};
+export const BANK_SYNC_REPLACE_CREDENTIALS_LABELS: Partial<
+	Record<BankSyncProviderId, string>
+> = {
+	teller: "Replace mTLS certificate",
+	plaid: "Update API keys",
+};
 
 export const TELLER_ENVIRONMENTS = [
 	"sandbox",

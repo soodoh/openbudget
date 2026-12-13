@@ -14,6 +14,11 @@ import type {
 	BankSyncStatus,
 } from "@/lib/contracts/bank-sync";
 import {
+	BANK_SYNC_CONNECT_LABELS,
+	BANK_SYNC_PROVIDERS,
+	type BankSyncProviderId,
+} from "@/lib/contracts/common";
+import {
 	useBankSyncOverview,
 	useConnectBank,
 	useCreatePlaidLinkToken,
@@ -158,37 +163,30 @@ function BankConnections({
 function ConnectProviderButtons({ budgetId }: { budgetId: string }) {
 	const connect = useConnectBank(budgetId);
 	const createPlaidToken = useCreatePlaidLinkToken(budgetId);
-	const [activeDialog, setActiveDialog] = useState<
-		"simplefin" | "teller" | "plaid" | null
-	>(null);
+	const [activeDialog, setActiveDialog] = useState<BankSyncProviderId | null>(
+		null,
+	);
 
 	return (
 		<>
 			<div className="flex flex-wrap justify-center gap-2">
-				<Button type="button" onClick={() => setActiveDialog("simplefin")}>
-					Connect SimpleFIN
-				</Button>
-				<Button
-					type="button"
-					variant="outline"
-					onClick={() => setActiveDialog("teller")}
-				>
-					Connect Teller
-				</Button>
-				<Button
-					type="button"
-					variant="outline"
-					onClick={() => setActiveDialog("plaid")}
-				>
-					Connect Plaid
-				</Button>
+				{BANK_SYNC_PROVIDERS.map((provider, index) => (
+					<Button
+						key={provider}
+						type="button"
+						variant={index === 0 ? "default" : "outline"}
+						onClick={() => setActiveDialog(provider)}
+					>
+						{BANK_SYNC_CONNECT_LABELS[provider]}
+					</Button>
+				))}
 			</div>
 			<SetupTokenDialog
 				open={activeDialog === "simplefin"}
 				onOpenChange={(open) => {
 					if (!open) setActiveDialog(null);
 				}}
-				title="Connect SimpleFIN"
+				title={BANK_SYNC_CONNECT_LABELS.simplefin}
 				submitLabel="Connect"
 				onSubmit={(setupToken) =>
 					connect.mutateAsync({ provider: "simplefin", setupToken })

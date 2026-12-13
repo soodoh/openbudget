@@ -27,6 +27,7 @@ import type {
 import {
 	BANK_CONNECTION_STATUS_LABELS,
 	BANK_SYNC_PROVIDER_LABELS,
+	BANK_SYNC_REPLACE_CREDENTIALS_LABELS,
 	TELLER_DISCONNECT_QUOTA_WARNING,
 	type TellerEnvironment,
 } from "@/lib/contracts/common";
@@ -200,6 +201,31 @@ function ConnectionProblem({
 	const [reconnectError, setReconnectError] = useState<string | null>(null);
 	const [launchingUpdate, setLaunchingUpdate] = useState(false);
 
+	const replaceCredentialsLabel =
+		BANK_SYNC_REPLACE_CREDENTIALS_LABELS[connection.provider];
+
+	async function openReplaceCredentialsDialog() {
+		setReconnectError(null);
+		if (connection.provider === "teller") {
+			setLaunchingUpdate(true);
+			try {
+				const session = await createSession.mutateAsync(connection.id);
+				if (session.provider === "teller") {
+					setTellerDefaults({
+						applicationId: session.applicationId ?? "",
+						environment: session.environment,
+						enrollmentId: session.enrollmentId,
+					});
+				}
+			} catch {
+				setTellerDefaults(null);
+			} finally {
+				setLaunchingUpdate(false);
+			}
+		}
+		setOpen(true);
+	}
+
 	async function startReconnect() {
 		if (connection.provider === "simplefin") {
 			setOpen(true);
@@ -264,16 +290,15 @@ function ConnectionProblem({
 								>
 									{launchingUpdate ? "Opening…" : "Reconnect"}
 								</Button>
-								{connection.provider !== "simplefin" && (
+								{replaceCredentialsLabel && (
 									<Button
 										type="button"
 										size="sm"
 										variant="outline"
-										onClick={() => setOpen(true)}
+										disabled={launchingUpdate || reconnect.isPending}
+										onClick={() => void openReplaceCredentialsDialog()}
 									>
-										{connection.provider === "teller"
-											? "Replace mTLS certificate"
-											: "Update API keys"}
+										{replaceCredentialsLabel}
 									</Button>
 								)}
 							</div>

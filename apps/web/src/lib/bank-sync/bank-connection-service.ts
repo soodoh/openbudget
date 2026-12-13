@@ -15,11 +15,7 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
-import {
-	createPlaidLinkToken,
-	parsePlaidStoredCredentials,
-} from "@/lib/bank-sync/providers/plaid";
-import { parseTellerStoredCredentials } from "@/lib/bank-sync/providers/teller";
+import { createPlaidLinkToken } from "@/lib/bank-sync/providers/plaid";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	type BankSyncProvider,
@@ -200,8 +196,8 @@ async function fetchAccounts(
 	}
 }
 
-/** Maps a setup failure (nothing saved yet) to an HTTP error. */
-async function mapProviderCall<T>(call: () => Promise<T>): Promise<T> {
+/** Maps a setup or reconnect failure to an HTTP error. */
+async function runProviderCall<T>(call: () => Promise<T>): Promise<T> {
 	try {
 		return await call();
 	} catch (error) {
@@ -216,91 +212,33 @@ async function mapProviderCall<T>(call: () => Promise<T>): Promise<T> {
 }
 
 function claimCredentials(provider: BankSyncProvider, token: string) {
-	return mapProviderCall(() => provider.connect(token));
+	return runProviderCall(() => provider.connect(token));
 }
 
-const tellerPartialReconnectSchema = z.object({
-	accessToken: z.string().trim().min(1),
-	enrollmentId: z.string().trim().min(1).optional(),
-	applicationId: z.string().trim().min(1).optional(),
-	environment: z.string().trim().min(1).optional(),
-	certificate: z.string().trim().min(1).optional(),
-	privateKey: z.string().trim().min(1).optional(),
-	institutionName: z.string().trim().min(1).nullish(),
-});
-
-function mergeTellerReconnectPayload(
+function tryOpenCredentials(
 	vault: Vault,
-	encryptedExisting: string,
-	rawInput: string,
+	encryptedCredentials: string,
+): string | null {
+	try {
+		return vault.open(encryptedCredentials);
+	} catch (error) {
+		if (error instanceof VaultError) return null;
+		throw error;
+	}
+}
+
+function requireOpenCredentials(
+	vault: Vault,
+	encryptedCredentials: string,
 ): string {
-	let parsedJson: unknown;
-	try {
-		parsedJson = JSON.parse(rawInput);
-	} catch {
-		return rawInput;
+	const opened = tryOpenCredentials(vault, encryptedCredentials);
+	if (opened === null) {
+		throw new ServiceError(
+			409,
+			"The saved credentials can no longer be decrypted. Reconnect with fresh credentials to continue.",
+		);
 	}
-	const partial = tellerPartialReconnectSchema.safeParse(parsedJson);
-	if (
-		!partial.success ||
-		(partial.data.certificate && partial.data.privateKey)
-	) {
-		return rawInput;
-	}
-	let opened: string;
-	try {
-		opened = vault.open(encryptedExisting);
-	} catch (error) {
-		if (error instanceof VaultError) {
-			throw new ServiceError(
-				409,
-				"The saved credentials can no longer be decrypted. Upload your PEM certificate and private key again to reconnect.",
-			);
-		}
-		throw error;
-	}
-	const stored = mapSyncProviderError(() =>
-		parseTellerStoredCredentials(opened),
-	);
-	return JSON.stringify({
-		applicationId: partial.data.applicationId ?? stored.applicationId,
-		environment: partial.data.environment ?? stored.environment,
-		enrollmentId: partial.data.enrollmentId ?? stored.enrollmentId,
-		accessToken: partial.data.accessToken,
-		certificate: partial.data.certificate ?? stored.certificate,
-		privateKey: partial.data.privateKey ?? stored.privateKey,
-		...(partial.data.institutionName
-			? { institutionName: partial.data.institutionName }
-			: {}),
-	});
-}
-
-function mapSyncProviderError<T>(fn: () => T): T {
-	try {
-		return fn();
-	} catch (error) {
-		if (error instanceof BankSyncProviderError) {
-			throw new ServiceError(
-				error.kind === "transient" ? 503 : 422,
-				error.message,
-			);
-		}
-		throw error;
-	}
-}
-
-function samePlaidItem(
-	vault: Vault,
-	encryptedExisting: string,
-	newCredentials: string,
-): boolean {
-	try {
-		const previous = parsePlaidStoredCredentials(vault.open(encryptedExisting));
-		const next = parsePlaidStoredCredentials(newCredentials);
-		return previous.itemId === next.itemId;
-	} catch {
-		return false;
-	}
+	return opened;
 }
 
 export class BankConnectionService {
@@ -361,7 +299,7 @@ export class BankConnectionService {
 		this.vault();
 		requireBudget(this.db, budgetId);
 		const input = ledgerInput(createPlaidLinkTokenInput, draft);
-		return mapProviderCall(() =>
+		return runProviderCall(() =>
 			createPlaidLinkToken(
 				{
 					mode: "initial",
@@ -387,57 +325,21 @@ export class BankConnectionService {
 		requireBankSyncOwner(actorRole);
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
-		if (existing.provider === "simplefin") {
+		const provider = this.provider(existing);
+		if (!provider.createReconnectSession) {
 			throw new ServiceError(
 				422,
-				"SimpleFIN reconnects with a new Setup Token",
+				"This Bank Connection reconnects with a new Setup Token",
 			);
 		}
-		let opened: string;
-		try {
-			opened = vault.open(existing.encryptedCredentials);
-		} catch (error) {
-			if (error instanceof VaultError) {
-				throw new ServiceError(
-					409,
-					"The saved credentials can no longer be decrypted. Reconnect with fresh credentials to continue.",
-				);
-			}
-			throw error;
-		}
-		if (existing.provider === "teller") {
-			const stored = mapSyncProviderError(() =>
-				parseTellerStoredCredentials(opened),
-			);
-			return {
-				provider: "teller",
-				applicationId: stored.applicationId ?? null,
-				environment: stored.environment,
-				enrollmentId: stored.enrollmentId,
-			};
-		}
-		const stored = mapSyncProviderError(() =>
-			parsePlaidStoredCredentials(opened),
+		const credentials = requireOpenCredentials(
+			vault,
+			existing.encryptedCredentials,
 		);
-		const token = await mapProviderCall(() =>
-			createPlaidLinkToken(
-				{
-					mode: "update",
-					clientId: stored.clientId,
-					secret: stored.secret,
-					environment: stored.environment,
-					accessToken: stored.accessToken,
-					clientUserId: budgetId,
-				},
-				this.deps.provider,
-			),
+		const createSession = provider.createReconnectSession;
+		return runProviderCall(() =>
+			createSession({ credentials, clientUserId: budgetId }),
 		);
-		return {
-			provider: "plaid",
-			environment: stored.environment,
-			linkToken: token.linkToken,
-			expiration: token.expiration,
-		};
 	}
 
 	/** Replaces or re-validates credentials while preserving connection identity and cursor state. */
@@ -452,61 +354,54 @@ export class BankConnectionService {
 		const input = ledgerInput(reconnectBankInput, draft);
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
 		const provider = this.provider(existing);
+		const existingCredentials = tryOpenCredentials(
+			vault,
+			existing.encryptedCredentials,
+		);
 
-		if (!input.setupToken) {
-			if (existing.provider !== "plaid") {
+		let nextCredentials: string | null;
+		let nextSyncState: unknown = existing.syncState ?? null;
+		if (provider.reconnect) {
+			const reconnectProvider = provider.reconnect;
+			const resolved = await runProviderCall(() =>
+				reconnectProvider({
+					existingCredentials,
+					existingSyncState: existing.syncState ?? null,
+					setupInput: input.setupToken,
+				}),
+			);
+			nextCredentials = resolved.credentials;
+			nextSyncState = resolved.nextSyncState;
+		} else {
+			if (!input.setupToken) {
 				throw new ServiceError(422, "Enter a Setup Token to reconnect");
 			}
-			let credentials: string;
-			try {
-				credentials = vault.open(existing.encryptedCredentials);
-			} catch (error) {
-				if (error instanceof VaultError) {
-					throw new ServiceError(
-						409,
-						"The saved credentials can no longer be decrypted. Enter your BYO Plaid credentials again to reconnect.",
-					);
-				}
-				throw error;
-			}
-			const outcome = await fetchAccounts(
-				provider,
-				credentials,
-				existing.syncState ?? null,
-			);
-			const updated = this.save(
-				budgetId,
-				connectionId,
-				connectionHealth(outcome),
-			);
-			if (!outcome.ok) {
-				throw new ServiceError(
-					outcome.error.kind === "transient" ? 503 : 422,
-					outcome.error.message,
-				);
-			}
-			return updated;
+			nextCredentials = (await claimCredentials(provider, input.setupToken))
+				.credentials;
 		}
 
-		const setupPayload =
-			existing.provider === "teller"
-				? mergeTellerReconnectPayload(
-						vault,
-						existing.encryptedCredentials,
-						input.setupToken,
-					)
-				: input.setupToken;
-		const { credentials } = await claimCredentials(provider, setupPayload);
-		const keepSyncState =
-			existing.provider !== "plaid" ||
-			samePlaidItem(vault, existing.encryptedCredentials, credentials);
-		const nextSyncState = keepSyncState ? (existing.syncState ?? null) : null;
-		const outcome = await fetchAccounts(provider, credentials, nextSyncState);
-		return this.save(budgetId, connectionId, {
-			encryptedCredentials: vault.seal(credentials),
-			...(keepSyncState ? {} : { syncState: null }),
+		const activeCredentials =
+			nextCredentials ??
+			requireOpenCredentials(vault, existing.encryptedCredentials);
+		const outcome = await fetchAccounts(
+			provider,
+			activeCredentials,
+			nextSyncState,
+		);
+		const saved = this.save(budgetId, connectionId, {
+			...(nextCredentials !== null
+				? { encryptedCredentials: vault.seal(nextCredentials) }
+				: {}),
+			syncState: nextSyncState,
 			...connectionHealth(outcome),
 		});
+		if (nextCredentials === null && !outcome.ok) {
+			throw new ServiceError(
+				outcome.error.kind === "transient" ? 503 : 422,
+				outcome.error.message,
+			);
+		}
+		return saved;
 	}
 
 	/** Re-reads the provider's account list and records the connection's health. */
@@ -518,11 +413,11 @@ export class BankConnectionService {
 		requireWriteRole(actorRole, "Viewers cannot check Bank Connections");
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
-		let credentials: string;
-		try {
-			credentials = vault.open(existing.encryptedCredentials);
-		} catch (error) {
-			if (!(error instanceof VaultError)) throw error;
+		const credentials = tryOpenCredentials(
+			vault,
+			existing.encryptedCredentials,
+		);
+		if (credentials === null) {
 			return this.save(budgetId, connectionId, {
 				status: "reconnect_required",
 				lastError:

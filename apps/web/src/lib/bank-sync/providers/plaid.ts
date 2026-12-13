@@ -28,7 +28,7 @@ import {
 	type PlaidEnvironment,
 } from "@/lib/contracts/common";
 import { getVault, type Vault, VaultError } from "@/lib/crypto/vault";
-import { toMinorUnits } from "@/lib/currency";
+import { negateMinor, toMinorUnits } from "@/lib/currency";
 import { type SafeFetchDeps, safeFetch, UnsafeUrlError } from "@/lib/net/ssrf";
 
 export const PLAID_API_VERSION = "2020-09-14";
@@ -198,8 +198,10 @@ const transactionsSyncResponseSchema = z.object({
 });
 
 const plaidSyncStateSchema = z.object({
-	cursor: z.string(),
+	cursor: z.string().optional(),
+	cursors: z.record(z.string(), z.string()).optional(),
 });
+type PlaidSyncState = z.infer<typeof plaidSyncStateSchema>;
 
 const plaidSecuritySchema = z.object({
 	security_id: z.string().min(1),
@@ -370,7 +372,8 @@ async function plaidPost(
 	deps: SafeFetchDeps,
 	context: "setup" | "fetch",
 ): Promise<
-	{ ok: true; body: unknown } | { ok: false; status: number; body: unknown }
+	| { ok: true; body: unknown; rawText: string }
+	| { ok: false; status: number; body: unknown }
 > {
 	const url = `${PLAID_BASE_URLS[environment]}${path}`;
 	let response: Response;
@@ -401,9 +404,11 @@ async function plaidPost(
 		);
 	}
 
+	let rawText = "";
 	let body: unknown;
 	try {
-		body = await response.json();
+		rawText = await response.text();
+		body = rawText ? JSON.parse(rawText) : undefined;
 	} catch {
 		body = undefined;
 	}
@@ -411,7 +416,7 @@ async function plaidPost(
 	if (!response.ok) {
 		return { ok: false, status: response.status, body };
 	}
-	return { ok: true, body };
+	return { ok: true, body, rawText };
 }
 
 /**
@@ -483,12 +488,16 @@ function normalizeOptionalDay(value: string | null | undefined): Day | null {
 	return value && isValidDay(value) ? value : null;
 }
 
-function formatDecimalQuantity(quantity: number): string {
-	if (quantity === 0) return "0";
-	const raw = String(quantity);
-	if (!/[eE]/.test(raw)) return raw;
-	const sign = quantity < 0 ? "-" : "";
-	const [mantissa, expText] = raw.replace(/^-/, "").split(/[eE]/);
+function normalizeDecimalToken(rawToken: string): string {
+	const trimmed = rawToken.trim();
+	if (/^-?0(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(trimmed)) return "0";
+	if (!/[eE]/.test(trimmed)) {
+		return trimmed.includes(".")
+			? trimmed.replace(/\.?0+$/, "") || "0"
+			: trimmed;
+	}
+	const sign = trimmed.startsWith("-") ? "-" : "";
+	const [mantissa, expText] = trimmed.replace(/^[+-]/, "").split(/[eE]/);
 	const exp = Number(expText);
 	const [whole, frac = ""] = mantissa.split(".");
 	const digits = whole + frac;
@@ -506,6 +515,153 @@ function formatDecimalQuantity(quantity: number): string {
 		/\.?0+$/,
 		"",
 	);
+}
+
+function formatDecimalQuantity(quantity: number): string {
+	return normalizeDecimalToken(String(quantity));
+}
+
+/**
+ * Reads exact raw numeric tokens for each entry's top-level `"quantity"` inside
+ * the root `"holdings"` array before IEEE-754 float64 parsing can round >15-digit
+ * fractional or 18-decimal crypto quantities.
+ */
+function extractRawHoldingQuantities(rawJson: string): (string | undefined)[] {
+	const results: (string | undefined)[] = [];
+	let index = 0;
+	const len = rawJson.length;
+	const skipWs = () => {
+		while (index < len && /\s/.test(rawJson[index])) index += 1;
+	};
+	const readString = (): string | null => {
+		if (rawJson[index] !== '"') return null;
+		let out = "";
+		index += 1;
+		while (index < len) {
+			const ch = rawJson[index];
+			if (ch === "\\") {
+				const next = rawJson[index + 1];
+				if (next === "u") {
+					const hex = rawJson.slice(index + 2, index + 6);
+					out += String.fromCharCode(Number.parseInt(hex, 16));
+					index += 6;
+				} else {
+					out += next ?? "";
+					index += 2;
+				}
+				continue;
+			}
+			if (ch === '"') {
+				index += 1;
+				return out;
+			}
+			out += ch;
+			index += 1;
+		}
+		return null;
+	};
+	const skipValue = () => {
+		skipWs();
+		const ch = rawJson[index];
+		if (ch === '"') {
+			readString();
+			return;
+		}
+		if (ch === "{" || ch === "[") {
+			let depth = 0;
+			while (index < len) {
+				const cur = rawJson[index];
+				if (cur === '"') {
+					readString();
+					continue;
+				}
+				if (cur === "{" || cur === "[") depth += 1;
+				else if (cur === "}" || cur === "]") {
+					depth -= 1;
+					if (depth === 0) {
+						index += 1;
+						return;
+					}
+				}
+				index += 1;
+			}
+			return;
+		}
+		while (index < len && !/[\s,\]}]/.test(rawJson[index])) index += 1;
+	};
+
+	skipWs();
+	if (rawJson[index] !== "{") return results;
+	index += 1;
+	while (index < len) {
+		skipWs();
+		if (rawJson[index] === "}") break;
+		const key = readString();
+		if (key === null) break;
+		skipWs();
+		if (rawJson[index] === ":") index += 1;
+		skipWs();
+		if (key === "holdings" && rawJson[index] === "[") {
+			index += 1;
+			while (index < len) {
+				skipWs();
+				if (rawJson[index] === "]") {
+					index += 1;
+					return results;
+				}
+				if (rawJson[index] === "{") {
+					index += 1;
+					let quantityToken: string | undefined;
+					while (index < len) {
+						skipWs();
+						if (rawJson[index] === "}") {
+							index += 1;
+							break;
+						}
+						const field = readString();
+						if (field === null) break;
+						skipWs();
+						if (rawJson[index] === ":") index += 1;
+						skipWs();
+						if (field === "quantity" && /[-0-9]/.test(rawJson[index] ?? "")) {
+							const start = index;
+							while (index < len && !/[\s,}]/.test(rawJson[index])) index += 1;
+							quantityToken = normalizeDecimalToken(
+								rawJson.slice(start, index),
+							);
+						} else {
+							skipValue();
+						}
+						skipWs();
+						if (rawJson[index] === ",") index += 1;
+					}
+					results.push(quantityToken);
+				} else {
+					skipValue();
+				}
+				skipWs();
+				if (rawJson[index] === ",") index += 1;
+			}
+			return results;
+		}
+		skipValue();
+		skipWs();
+		if (rawJson[index] === ",") index += 1;
+	}
+	return results;
+}
+
+/**
+ * True for Plaid's synthetic uninvested settlement-cash rows (`CUR:USD` or
+ * untickered `type: "cash"`). Traded money-market funds (e.g. `SPAXX`) carry a
+ * real ticker and remain `cash_equiv` Holdings instead of settlement cash.
+ */
+function isSyntheticSettlementCash(
+	security: PlaidRawSecurity | undefined,
+): boolean {
+	if (security?.type?.toLowerCase().trim() !== "cash") return false;
+	const ticker = security.ticker_symbol?.trim().toUpperCase() ?? "";
+	return ticker === "" || ticker.startsWith("CUR:");
 }
 
 function classifyPlaidAssetClass(
@@ -536,10 +692,6 @@ export function fetchInvestmentsHoldings(
 	deps: SafeFetchDeps = {},
 ): Promise<PlaidInvestmentsHoldingsResult> {
 	return createPlaidProvider(deps).fetchInvestmentsHoldings(connection);
-}
-
-function negateMinor(value: Minor): Minor {
-	return value === 0 ? 0 : -value;
 }
 
 function resolveCurrency(
@@ -616,9 +768,9 @@ function mapPlaidTransaction(
 	};
 }
 
-function readSyncCursor(syncState: unknown): string {
+function readSyncState(syncState: unknown): PlaidSyncState {
 	const parsed = plaidSyncStateSchema.safeParse(syncState);
-	return parsed.success ? parsed.data.cursor : "";
+	return parsed.success ? parsed.data : {};
 }
 
 async function fetchPlaidAccounts(
@@ -812,6 +964,7 @@ export function createPlaidProvider(
 			);
 		}
 
+		const rawQuantities = extractRawHoldingQuantities(res.rawText);
 		const securities = new Map<string, PlaidRawSecurity>(
 			parsed.data.securities.map((sec) => [sec.security_id, sec]),
 		);
@@ -825,17 +978,44 @@ export function createPlaidProvider(
 			]),
 		);
 		const holdingIdCounts = new Map<string, number>();
-		const cashByAccount = new Map<string, Minor>();
+		const syntheticCashByAccount = new Map<string, Minor>();
+		const nonCashSameCurrencyValueByAccount = new Map<string, Minor>();
+		const hasForeignHoldingByAccount = new Map<string, boolean>();
 		const holdings: PlaidInvestmentHolding[] = [];
 
-		for (const row of parsed.data.holdings) {
+		for (const [rowIndex, row] of parsed.data.holdings.entries()) {
 			const security = securities.get(row.security_id);
+			const accountCurrency = accountCurrencies.get(row.account_id);
 			const quoteCurrency = resolveCurrency(
-				row.iso_currency_code ??
-					security?.iso_currency_code ??
-					accountCurrencies.get(row.account_id),
+				row.iso_currency_code ?? security?.iso_currency_code ?? accountCurrency,
 				row.unofficial_currency_code ?? security?.unofficial_currency_code,
 			);
+			const institutionValue = toMinorUnits(
+				row.institution_value,
+				quoteCurrency,
+			);
+
+			if (isSyntheticSettlementCash(security)) {
+				if (!accountCurrency || quoteCurrency === accountCurrency) {
+					syntheticCashByAccount.set(
+						row.account_id,
+						(syntheticCashByAccount.get(row.account_id) ?? 0) +
+							institutionValue,
+					);
+				}
+				continue;
+			}
+
+			if (accountCurrency && quoteCurrency !== accountCurrency) {
+				hasForeignHoldingByAccount.set(row.account_id, true);
+			} else {
+				nonCashSameCurrencyValueByAccount.set(
+					row.account_id,
+					(nonCashSameCurrencyValueByAccount.get(row.account_id) ?? 0) +
+						institutionValue,
+				);
+			}
+
 			const isCashEquivalent = Boolean(
 				security?.is_cash_equivalent || security?.type === "cash",
 			);
@@ -854,10 +1034,6 @@ export function createPlaidProvider(
 				row.institution_price,
 				quoteCurrency,
 			);
-			const institutionValue = toMinorUnits(
-				row.institution_value,
-				quoteCurrency,
-			);
 			const costBasis =
 				row.cost_basis != null
 					? toMinorUnits(row.cost_basis, quoteCurrency)
@@ -871,16 +1047,6 @@ export function createPlaidProvider(
 					? toMinorUnits(security.close_price, quoteCurrency)
 					: null;
 
-			if (
-				isCashEquivalent &&
-				quoteCurrency === accountCurrencies.get(row.account_id)
-			) {
-				cashByAccount.set(
-					row.account_id,
-					(cashByAccount.get(row.account_id) ?? 0) + institutionValue,
-				);
-			}
-
 			holdings.push({
 				externalHoldingId,
 				externalAccountId: row.account_id,
@@ -893,7 +1059,8 @@ export function createPlaidProvider(
 				securityType: security?.type?.trim() || null,
 				assetClass,
 				isCashEquivalent,
-				quantity: formatDecimalQuantity(row.quantity),
+				quantity:
+					rawQuantities[rowIndex] ?? formatDecimalQuantity(row.quantity),
 				quoteCurrency,
 				institutionPrice,
 				institutionPriceAsOf: normalizeOptionalDay(row.institution_price_as_of),
@@ -916,16 +1083,28 @@ export function createPlaidProvider(
 				const rawCurrent =
 					account.balances.current ?? account.balances.available ?? 0;
 				const currentMinor = toMinorUnits(rawCurrent, currency);
+				const balance = isPlaidDebtAccount(account)
+					? negateMinor(currentMinor)
+					: currentMinor;
+				const syntheticCash = syntheticCashByAccount.get(account.account_id);
+				const hasForeign =
+					hasForeignHoldingByAccount.get(account.account_id) === true;
+				const holdingsSum =
+					nonCashSameCurrencyValueByAccount.get(account.account_id) ?? 0;
+				const inferredUninvestedCash =
+					syntheticCash !== undefined
+						? syntheticCash
+						: !hasForeign && balance > holdingsSum
+							? balance - holdingsSum
+							: 0;
 				return {
 					externalAccountId: account.account_id,
 					name: account.name,
 					type: account.type,
 					subtype: account.subtype?.trim() || null,
 					currency,
-					balance: isPlaidDebtAccount(account)
-						? negateMinor(currentMinor)
-						: currentMinor,
-					cashSettlementBalance: cashByAccount.get(account.account_id) ?? 0,
+					balance,
+					cashSettlementBalance: inferredUninvestedCash,
 				};
 			},
 		);
@@ -933,62 +1112,117 @@ export function createPlaidProvider(
 		return { accounts, holdings };
 	}
 
+	async function exchangeSetupInput(setupInput: string) {
+		let parsedJson: unknown;
+		try {
+			parsedJson = JSON.parse(setupInput);
+		} catch {
+			throw new BankSyncProviderError(
+				"setup",
+				"Invalid Plaid setup payload. Complete the Plaid Link wizard to connect.",
+			);
+		}
+		const parsed = plaidSetupSchema.safeParse(parsedJson);
+		if (!parsed.success) {
+			throw new BankSyncProviderError(
+				"setup",
+				"Plaid setup requires clientId, secret, environment, and a publicToken from Plaid Link.",
+			);
+		}
+		const { clientId, secret, environment, publicToken, institutionName } =
+			parsed.data;
+		const res = await plaidPost(
+			environment,
+			"/item/public_token/exchange",
+			{
+				client_id: clientId,
+				secret,
+				public_token: publicToken,
+			},
+			deps,
+			"setup",
+		);
+		if (!res.ok) {
+			throw classifyPlaidFailure(res.status, res.body, "setup");
+		}
+		const exchanged = exchangeResponseSchema.safeParse(res.body);
+		if (!exchanged.success) {
+			throw new BankSyncProviderError(
+				"provider",
+				"Plaid returned a token exchange response OpenBudget could not read",
+			);
+		}
+		const stored: PlaidStoredCredentials = {
+			clientId,
+			secret,
+			environment,
+			accessToken: exchanged.data.access_token,
+			itemId: exchanged.data.item_id,
+			...(institutionName ? { institutionName } : {}),
+		};
+		const label = institutionName ?? PLAID_ENVIRONMENT_LABELS[environment];
+		return {
+			stored,
+			credentials: JSON.stringify(stored),
+			displayName: `Plaid (${label})`,
+		};
+	}
+
 	return {
 		id: "plaid",
 		fetchInvestmentsHoldings,
 
 		async connect(setupInput) {
-			let parsedJson: unknown;
-			try {
-				parsedJson = JSON.parse(setupInput);
-			} catch {
-				throw new BankSyncProviderError(
-					"setup",
-					"Invalid Plaid setup payload. Complete the Plaid Link wizard to connect.",
-				);
-			}
-			const parsed = plaidSetupSchema.safeParse(parsedJson);
-			if (!parsed.success) {
-				throw new BankSyncProviderError(
-					"setup",
-					"Plaid setup requires clientId, secret, environment, and a publicToken from Plaid Link.",
-				);
-			}
-			const { clientId, secret, environment, publicToken, institutionName } =
-				parsed.data;
-			const res = await plaidPost(
-				environment,
-				"/item/public_token/exchange",
+			const { credentials, displayName } = await exchangeSetupInput(setupInput);
+			return { credentials, displayName };
+		},
+
+		async createReconnectSession({ credentials, clientUserId }) {
+			const stored = parsePlaidStoredCredentials(credentials);
+			const token = await createPlaidLinkToken(
 				{
-					client_id: clientId,
-					secret,
-					public_token: publicToken,
+					mode: "update",
+					clientId: stored.clientId,
+					secret: stored.secret,
+					environment: stored.environment,
+					accessToken: stored.accessToken,
+					clientUserId,
 				},
 				deps,
-				"setup",
 			);
-			if (!res.ok) {
-				throw classifyPlaidFailure(res.status, res.body, "setup");
-			}
-			const exchanged = exchangeResponseSchema.safeParse(res.body);
-			if (!exchanged.success) {
-				throw new BankSyncProviderError(
-					"provider",
-					"Plaid returned a token exchange response OpenBudget could not read",
-				);
-			}
-			const stored: PlaidStoredCredentials = {
-				clientId,
-				secret,
-				environment,
-				accessToken: exchanged.data.access_token,
-				itemId: exchanged.data.item_id,
-				...(institutionName ? { institutionName } : {}),
-			};
-			const label = institutionName ?? PLAID_ENVIRONMENT_LABELS[environment];
 			return {
-				credentials: JSON.stringify(stored),
-				displayName: `Plaid (${label})`,
+				provider: "plaid",
+				environment: stored.environment,
+				linkToken: token.linkToken,
+				expiration: token.expiration,
+			};
+		},
+
+		async reconnect({ existingCredentials, existingSyncState, setupInput }) {
+			if (!setupInput) {
+				if (!existingCredentials) {
+					throw new BankSyncProviderError(
+						"auth",
+						"The saved credentials can no longer be decrypted. Enter your BYO Plaid credentials again to reconnect.",
+					);
+				}
+				parsePlaidStoredCredentials(existingCredentials);
+				return { credentials: null, nextSyncState: existingSyncState };
+			}
+			const { stored, credentials } = await exchangeSetupInput(setupInput);
+			let sameItem = false;
+			if (existingCredentials) {
+				try {
+					sameItem =
+						parsePlaidStoredCredentials(existingCredentials).itemId ===
+						stored.itemId;
+				} catch {
+					sameItem = false;
+				}
+			}
+			return {
+				credentials,
+				nextSyncState: sameItem ? existingSyncState : null,
 			};
 		},
 
@@ -1010,16 +1244,82 @@ export function createPlaidProvider(
 				};
 			}
 
-			const initialCursor = readSyncCursor(req.syncState);
-			const { syncedAccounts, staged, removedIds, nextCursor } =
-				await fetchTransactionsSync(credentials, initialCursor, deps);
+			const priorState = readSyncState(req.syncState);
+			const mergedAccounts = new Map<string, PlaidRawAccount>(
+				baseAccounts.map((account) => [account.account_id, account]),
+			);
+			const requestedAccountIds =
+				req.externalAccountIds && req.externalAccountIds.length > 0
+					? [...new Set(req.externalAccountIds)]
+					: null;
 
-			const mergedAccounts = new Map<string, PlaidRawAccount>();
-			for (const account of baseAccounts) {
-				mergedAccounts.set(account.account_id, account);
+			if (!requestedAccountIds) {
+				const initialCursor = priorState.cursor ?? "";
+				const { syncedAccounts, staged, removedIds, nextCursor } =
+					await fetchTransactionsSync(credentials, initialCursor, deps);
+				for (const [id, account] of syncedAccounts) {
+					mergedAccounts.set(id, account);
+				}
+				const accounts = [...mergedAccounts.values()].map((account) =>
+					mapPlaidAccount(account, institution, balanceDate),
+				);
+				const accountCurrencies = new Map(
+					accounts.map((account) => [
+						account.externalAccountId,
+						account.currency,
+					]),
+				);
+				return {
+					accounts,
+					transactions: staged.map(({ row, modified }) =>
+						mapPlaidTransaction(row, accountCurrencies, modified),
+					),
+					removedExternalTransactionIds: removedIds,
+					nextSyncState: nextCursor ? { cursor: nextCursor } : req.syncState,
+					providerErrors: [],
+				};
 			}
-			for (const [id, account] of syncedAccounts) {
-				mergedAccounts.set(id, account);
+
+			// Group requested accounts by their individual cursor so per-account Sync Now
+			// or newly linked accounts never drop deltas for unrequested sibling accounts.
+			const cursorGroups = new Map<string, Set<string>>();
+			for (const accountId of requestedAccountIds) {
+				const accountCursor = priorState.cursors
+					? (priorState.cursors[accountId] ?? "")
+					: (priorState.cursor ?? "");
+				const group = cursorGroups.get(accountCursor) ?? new Set<string>();
+				group.add(accountId);
+				cursorGroups.set(accountCursor, group);
+			}
+
+			const nextCursors: Record<string, string> = {
+				...(priorState.cursors ?? {}),
+			};
+			const collectedStaged: {
+				row: PlaidRawTransaction;
+				modified: boolean;
+			}[] = [];
+			const collectedRemoved = new Set<string>();
+
+			for (const [groupCursor, groupAccountIds] of cursorGroups) {
+				const { syncedAccounts, staged, removedIds, nextCursor } =
+					await fetchTransactionsSync(credentials, groupCursor, deps);
+				for (const [id, account] of syncedAccounts) {
+					mergedAccounts.set(id, account);
+				}
+				for (const entry of staged) {
+					if (groupAccountIds.has(entry.row.account_id)) {
+						collectedStaged.push(entry);
+					}
+				}
+				for (const removedId of removedIds) {
+					collectedRemoved.add(removedId);
+				}
+				if (nextCursor) {
+					for (const accountId of groupAccountIds) {
+						nextCursors[accountId] = nextCursor;
+					}
+				}
 			}
 
 			const accounts = [...mergedAccounts.values()].map((account) =>
@@ -1031,20 +1331,18 @@ export function createPlaidProvider(
 					account.currency,
 				]),
 			);
-			const allowed = req.externalAccountIds
-				? new Set(req.externalAccountIds)
-				: null;
-			const transactions = staged
-				.filter(({ row }) => !allowed || allowed.has(row.account_id))
-				.map(({ row, modified }) =>
-					mapPlaidTransaction(row, accountCurrencies, modified),
-				);
+			const transactions = collectedStaged.map(({ row, modified }) =>
+				mapPlaidTransaction(row, accountCurrencies, modified),
+			);
 
 			return {
 				accounts,
 				transactions,
-				removedExternalTransactionIds: removedIds,
-				nextSyncState: nextCursor ? { cursor: nextCursor } : req.syncState,
+				removedExternalTransactionIds: [...collectedRemoved],
+				nextSyncState:
+					Object.keys(nextCursors).length > 0
+						? { cursors: nextCursors }
+						: req.syncState,
 				providerErrors: [],
 			};
 		},

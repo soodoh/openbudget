@@ -101,6 +101,62 @@ it("launches Teller Connect with uploaded/pasted mTLS PEM cert & key and shows t
 	await expect.element(page.getByText("No bank connections yet")).toBeVisible();
 });
 
+it("preloads the disconnected Teller enrollmentId when replacing an mTLS certificate so lifetime quota is preserved", async () => {
+	const tellerSetup = vi.fn((config: Record<string, unknown>) => ({
+		open: () => {
+			const onSuccess = config.onSuccess as (enrollment: unknown) => void;
+			onSuccess({
+				accessToken: "token_teller_rotated_1",
+				enrollment: {
+					id: "enr_stub_1",
+					institution: { name: "Chase" },
+				},
+			});
+		},
+	}));
+	Object.assign(window, { TellerConnect: { setup: tellerSetup } });
+
+	const { requests } = stubBankSyncApi({
+		role: "owner",
+		status: enabledStatus,
+		connections: [
+			makeConnection({
+				id: "conn-teller-reconnect",
+				provider: "teller",
+				displayName: "Teller (Chase)",
+				status: "reconnect_required",
+				lastError:
+					"This Teller enrollment is disconnected. Reconnect Teller to continue.",
+			}),
+		],
+	});
+	await renderBankSyncSettings();
+
+	await page.getByRole("button", { name: "Replace mTLS certificate" }).click();
+	const dialog = page.getByRole("dialog");
+	await expect
+		.element(dialog.getByLabelText("Application ID"))
+		.toHaveValue("app_stub_1");
+	await dialog.getByLabelText("Client Certificate (PEM)").fill(CERT);
+	await dialog.getByLabelText("Private Key (PEM)").fill(KEY);
+	await dialog.getByRole("button", { name: "Launch Teller Connect" }).click();
+
+	await expect.element(page.getByText("Connected")).toBeVisible();
+	expect(tellerSetup).toHaveBeenCalledWith(
+		expect.objectContaining({
+			applicationId: "app_stub_1",
+			environment: "development",
+			enrollmentId: "enr_stub_1",
+		}),
+	);
+	expect(
+		requests(
+			"POST",
+			`${connectionsUrl}/conn-teller-reconnect/reconnect-session`,
+		),
+	).toHaveLength(1);
+});
+
 it("connects BYO Plaid via Plaid Link and launches Plaid Link Update Mode from the Reconnect banner on ITEM_LOGIN_REQUIRED", async () => {
 	const destroy = vi.fn();
 	const plaidCreate = vi.fn((config: Record<string, unknown>) => ({

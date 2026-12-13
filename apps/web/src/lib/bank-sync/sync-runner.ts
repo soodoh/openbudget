@@ -119,6 +119,7 @@ export async function fetchSyncRange(
 	credentials: string,
 	syncState: unknown,
 	range: SyncRange,
+	externalAccountIds?: readonly string[],
 ): Promise<ProviderFetchOutcome> {
 	const windows = !range
 		? []
@@ -129,6 +130,10 @@ export async function fetchSyncRange(
 					Math.min(provider.maxWindowDays, MAX_SYNC_WINDOW_DAYS),
 				)
 			: [range];
+	const accountScope =
+		externalAccountIds && externalAccountIds.length > 0
+			? [...externalAccountIds]
+			: undefined;
 	try {
 		if (windows.length === 0) {
 			return {
@@ -147,6 +152,7 @@ export async function fetchSyncRange(
 				credentials,
 				syncState: state,
 				window,
+				...(accountScope ? { externalAccountIds: accountScope } : {}),
 			});
 			state = result.nextSyncState;
 			results.push(result);
@@ -452,11 +458,15 @@ export async function runConnectionSync(
 		links,
 		budgetToday(db, connection.budgetId, clock()),
 	);
+	const transactionAccountIds = links
+		.filter((link) => importsTransactions(link.syncMode))
+		.map((link) => link.externalAccountId);
 	const outcome = await fetchSyncRange(
 		resolveSyncProvider(deps, connection.provider),
 		opened.credentials,
 		connection.syncState ?? null,
 		range,
+		transactionAccountIds,
 	);
 	try {
 		const outcomes = db.transaction(

@@ -546,117 +546,162 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 		institutionName: "Fidelity",
 	});
 
-	const holdingsPayload = {
-		accounts: [
+	const holdingsRawBody = `{
+		"accounts": [
 			{
-				account_id: "inv_brk_1",
-				name: "Individual Brokerage",
-				type: "investment",
-				subtype: "brokerage",
-				balances: {
-					current: 15842.34,
-					available: 1200.0,
-					iso_currency_code: "USD",
-					unofficial_currency_code: null,
-				},
+				"account_id": "inv_brk_1",
+				"name": "Individual Brokerage",
+				"type": "investment",
+				"subtype": "brokerage",
+				"balances": {
+					"current": 15842.34,
+					"available": 350.0,
+					"iso_currency_code": "USD",
+					"unofficial_currency_code": null
+				}
 			},
+			{
+				"account_id": "inv_ira_2",
+				"name": "Roth IRA",
+				"type": "investment",
+				"subtype": "roth",
+				"balances": {
+					"current": 5500.0,
+					"available": 500.0,
+					"iso_currency_code": "USD",
+					"unofficial_currency_code": null
+				}
+			}
 		],
-		securities: [
+		"securities": [
 			{
-				security_id: "sec_vti",
-				ticker_symbol: "VTI",
-				name: "Vanguard Total Stock Market ETF",
-				type: "etf",
-				is_cash_equivalent: false,
-				close_price: 280.5,
-				close_price_as_of: "2025-12-04",
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"security_id": "sec_vti",
+				"ticker_symbol": "VTI",
+				"name": "Vanguard Total Stock Market ETF",
+				"type": "etf",
+				"is_cash_equivalent": false,
+				"close_price": 280.5,
+				"close_price_as_of": "2025-12-04",
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
 			{
-				security_id: "sec_shop_ca",
-				ticker_symbol: "SHOP.TO",
-				name: "Shopify Inc",
-				type: "equity",
-				is_cash_equivalent: false,
-				close_price: 148.2,
-				close_price_as_of: "2025-12-04",
-				iso_currency_code: "CAD",
-				unofficial_currency_code: null,
+				"security_id": "sec_shop_ca",
+				"ticker_symbol": "SHOP.TO",
+				"name": "Shopify Inc",
+				"type": "equity",
+				"is_cash_equivalent": false,
+				"close_price": 148.2,
+				"close_price_as_of": "2025-12-04",
+				"iso_currency_code": "CAD",
+				"unofficial_currency_code": null
 			},
 			{
-				security_id: "sec_btc",
-				ticker_symbol: "BTC",
-				name: "Bitcoin",
-				type: "cryptocurrency",
-				is_cash_equivalent: false,
-				close_price: 98500.0,
-				close_price_as_of: "2025-12-05",
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"security_id": "sec_eth",
+				"ticker_symbol": "ETH",
+				"name": "Ethereum",
+				"type": "cryptocurrency",
+				"is_cash_equivalent": false,
+				"close_price": 3800.0,
+				"close_price_as_of": "2025-12-05",
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
 			{
-				security_id: "sec_cash",
-				ticker_symbol: "SPAXX",
-				name: "Fidelity Government Money Market",
-				type: "cash",
-				is_cash_equivalent: true,
-				close_price: 1.0,
-				close_price_as_of: "2025-12-05",
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"security_id": "sec_spaxx",
+				"ticker_symbol": "SPAXX",
+				"name": "Fidelity Government Money Market",
+				"type": "cash",
+				"is_cash_equivalent": true,
+				"close_price": 1.0,
+				"close_price_as_of": "2025-12-05",
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
+			{
+				"security_id": "sec_cur_usd",
+				"ticker_symbol": "CUR:USD",
+				"name": "U S Dollar",
+				"type": "cash",
+				"is_cash_equivalent": true,
+				"close_price": 1.0,
+				"close_price_as_of": "2025-12-05",
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
+			}
 		],
-		holdings: [
+		"holdings": [
 			{
-				account_id: "inv_brk_1",
-				security_id: "sec_vti",
-				quantity: 42.125,
-				institution_price: 281.0,
-				institution_price_as_of: "2025-12-05",
-				institution_value: 11837.13,
-				cost_basis: 8425.0,
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"account_id": "inv_brk_1",
+				"security_id": "sec_vti",
+				"quantity": 42.125,
+				"institution_price": 281.0,
+				"institution_price_as_of": "2025-12-05",
+				"institution_value": 11837.13,
+				"cost_basis": 8425.0,
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
 			{
-				account_id: "inv_brk_1",
-				security_id: "sec_shop_ca",
-				quantity: 10,
-				institution_price: 148.2,
-				institution_price_as_of: "2025-12-04",
-				institution_value: 1482.0,
-				cost_basis: null,
-				iso_currency_code: "CAD",
-				unofficial_currency_code: null,
+				"account_id": "inv_brk_1",
+				"security_id": "sec_shop_ca",
+				"quantity": 10,
+				"institution_price": 148.2,
+				"institution_price_as_of": "2025-12-04",
+				"institution_value": 1482.0,
+				"cost_basis": null,
+				"iso_currency_code": "CAD",
+				"unofficial_currency_code": null
 			},
 			{
-				account_id: "inv_brk_1",
-				security_id: "sec_btc",
-				quantity: 0.00001234,
-				institution_price: 98500.0,
-				institution_price_as_of: "2025-12-05",
-				institution_value: 1.22,
-				cost_basis: 0.99,
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"account_id": "inv_brk_1",
+				"security_id": "sec_eth",
+				"quantity": 12.345678901234567891,
+				"institution_price": 3800.0,
+				"institution_price_as_of": "2025-12-05",
+				"institution_value": 1.22,
+				"cost_basis": 0.99,
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
 			{
-				account_id: "inv_brk_1",
-				security_id: "sec_cash",
-				quantity: 1200,
-				institution_price: 1.0,
-				institution_price_as_of: "2025-12-05",
-				institution_value: 1200.0,
-				cost_basis: 1200.0,
-				iso_currency_code: "USD",
-				unofficial_currency_code: null,
+				"account_id": "inv_brk_1",
+				"security_id": "sec_spaxx",
+				"quantity": 1200,
+				"institution_price": 1.0,
+				"institution_price_as_of": "2025-12-05",
+				"institution_value": 1200.0,
+				"cost_basis": 1200.0,
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
 			},
+			{
+				"account_id": "inv_brk_1",
+				"security_id": "sec_cur_usd",
+				"quantity": 350,
+				"institution_price": 1.0,
+				"institution_price_as_of": "2025-12-05",
+				"institution_value": 350.0,
+				"cost_basis": 350.0,
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
+			},
+			{
+				"account_id": "inv_ira_2",
+				"security_id": "sec_vti",
+				"quantity": 17.793594,
+				"institution_price": 281.0,
+				"institution_price_as_of": "2025-12-05",
+				"institution_value": 5000.0,
+				"cost_basis": 4000.0,
+				"iso_currency_code": "USD",
+				"unofficial_currency_code": null
+			}
 		],
-		request_id: "req-holdings-1",
-	};
+		"request_id": "req-holdings-1"
+	}`;
 
-	it("normalizes positions, decimal quantities (including 8-decimal crypto), cost basis, asset classes, and cash settlement balance from a vault-encrypted connection", async () => {
+	it("normalizes Holdings, lossless high-precision decimal quantities, cost basis, asset classes, and non-double-counted cashSettlementBalance", async () => {
 		const vault = createVault({ key: VAULT_KEY });
 		const { deps } = harness((url, body) => {
 			expect(url.pathname).toBe("/investments/holdings/get");
@@ -664,9 +709,12 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				client_id: CLIENT_ID,
 				secret: SECRET,
 				access_token: ACCESS_TOKEN,
-				options: { account_ids: ["inv_brk_1"] },
+				options: { account_ids: ["inv_brk_1", "inv_ira_2"] },
 			});
-			return Response.json(holdingsPayload);
+			return new Response(holdingsRawBody, {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
 		});
 		const plaid = createPlaidProvider(deps);
 
@@ -674,7 +722,7 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 			provider: "plaid",
 			encryptedCredentials: vault.seal(storedCredentials),
 			vault: () => vault,
-			externalAccountIds: ["inv_brk_1"],
+			externalAccountIds: ["inv_brk_1", "inv_ira_2"],
 		});
 
 		expect(result.accounts).toEqual([
@@ -685,7 +733,18 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				subtype: "brokerage",
 				currency: "USD",
 				balance: 1_584_234,
-				cashSettlementBalance: 120_000,
+				// Synthetic CUR:USD ($350) goes into cashSettlementBalance; SPAXX ($1,200) stays a cash_equiv Holding without double-counting.
+				cashSettlementBalance: 35_000,
+			},
+			{
+				externalAccountId: "inv_ira_2",
+				name: "Roth IRA",
+				type: "investment",
+				subtype: "roth",
+				currency: "USD",
+				balance: 550_000,
+				// No CUR:USD holding: uninvested cash ($5,500 - $5,000 VTI = $500) is inferred cleanly.
+				cashSettlementBalance: 50_000,
 			},
 		]);
 		expect(result.holdings).toEqual([
@@ -728,28 +787,28 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				closePriceAsOf: "2025-12-04",
 			},
 			{
-				externalHoldingId: "inv_brk_1:sec_btc",
+				externalHoldingId: "inv_brk_1:sec_eth",
 				externalAccountId: "inv_brk_1",
-				securityId: "sec_btc",
-				symbol: "BTC",
-				name: "Bitcoin",
+				securityId: "sec_eth",
+				symbol: "ETH",
+				name: "Ethereum",
 				securityType: "cryptocurrency",
 				assetClass: "crypto",
 				isCashEquivalent: false,
-				quantity: "0.00001234",
+				quantity: "12.345678901234567891",
 				quoteCurrency: "USD",
-				institutionPrice: 9_850_000,
+				institutionPrice: 380_000,
 				institutionPriceAsOf: "2025-12-05",
 				institutionValue: 122,
 				costBasis: 99,
-				averageCostBasis: 8_022_690,
-				closePrice: 9_850_000,
+				averageCostBasis: 8,
+				closePrice: 380_000,
 				closePriceAsOf: "2025-12-05",
 			},
 			{
-				externalHoldingId: "inv_brk_1:sec_cash",
+				externalHoldingId: "inv_brk_1:sec_spaxx",
 				externalAccountId: "inv_brk_1",
-				securityId: "sec_cash",
+				securityId: "sec_spaxx",
 				symbol: "SPAXX",
 				name: "Fidelity Government Money Market",
 				securityType: "cash",
@@ -764,6 +823,25 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				averageCostBasis: 100,
 				closePrice: 100,
 				closePriceAsOf: "2025-12-05",
+			},
+			{
+				externalHoldingId: "inv_ira_2:sec_vti",
+				externalAccountId: "inv_ira_2",
+				securityId: "sec_vti",
+				symbol: "VTI",
+				name: "Vanguard Total Stock Market ETF",
+				securityType: "etf",
+				assetClass: "us_equity",
+				isCashEquivalent: false,
+				quantity: "17.793594",
+				quoteCurrency: "USD",
+				institutionPrice: 28_100,
+				institutionPriceAsOf: "2025-12-05",
+				institutionValue: 500_000,
+				costBasis: 400_000,
+				averageCostBasis: 22_480,
+				closePrice: 28_050,
+				closePriceAsOf: "2025-12-04",
 			},
 		]);
 	});

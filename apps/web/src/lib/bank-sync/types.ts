@@ -7,7 +7,10 @@
  * an opaque `syncState`, which the Bank Connection stores verbatim and hands
  * back on the next fetch.
  */
-import type { ProviderErrorMessage } from "@/lib/contracts/bank-sync";
+import type {
+	ProviderErrorMessage,
+	ReconnectSessionDto,
+} from "@/lib/contracts/bank-sync";
 import type { BankSyncProviderId, Day, Minor } from "@/lib/contracts/common";
 
 export type { ProviderErrorMessage };
@@ -83,12 +86,34 @@ export interface ConnectResult {
 	displayName: string;
 }
 
+export interface ReconnectProviderRequest {
+	/** Decrypted stored credentials, or null if the vault could no longer open them. */
+	existingCredentials: string | null;
+	existingSyncState: unknown;
+	setupInput?: string;
+}
+
+export interface ReconnectProviderResult {
+	/** Updated secret to seal in the vault, or null when stored credentials remain valid unchanged. */
+	credentials: string | null;
+	nextSyncState: unknown;
+}
+
 export interface BankSyncProvider {
 	readonly id: BankSyncProviderId;
 	/** Longest date window one fetch may request. */
 	readonly maxWindowDays?: number;
 	/** Exchanges the user's setup input (e.g. a Setup Token) for credentials. */
 	connect(setupInput: string): Promise<ConnectResult>;
+	/** Repairs or replaces credentials while deciding whether `existingSyncState` remains valid. */
+	reconnect?(
+		request: ReconnectProviderRequest,
+	): Promise<ReconnectProviderResult>;
+	/** Builds non-secret Update Mode widget parameters from stored vault credentials. */
+	createReconnectSession?(request: {
+		credentials: string;
+		clientUserId: string;
+	}): Promise<ReconnectSessionDto>;
 	fetch(request: FetchRequest): Promise<FetchResult>;
 }
 

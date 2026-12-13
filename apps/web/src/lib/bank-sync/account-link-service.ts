@@ -240,16 +240,17 @@ export class BankAccountLinkService {
 			throw new ServiceError(409, opened.error);
 		}
 		// Balance Only links import no history: they need balances only.
-		const [start] = planned
-			.filter((link) => importsTransactions(link.syncMode))
-			.map((link) => link.syncStartDate)
-			.sort();
+		const importingLinks = planned.filter((link) =>
+			importsTransactions(link.syncMode),
+		);
+		const [start] = importingLinks.map((link) => link.syncStartDate).sort();
 		const range = start && start <= today ? { start, end: today } : null;
 		const outcome = await fetchSyncRange(
 			resolveSyncProvider(deps, connection.provider),
 			opened.credentials,
-			range ? null : (connection.syncState ?? null),
+			connection.syncState ?? null,
 			range,
+			importingLinks.map((link) => link.externalAccountId),
 		);
 		if (!outcome.ok) {
 			this.db.transaction((tx) =>
