@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, ShieldCheck, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { getTagColorStyle } from "@/components/tags/tag-styles";
+import { TagPill } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ACCOUNT_TYPE_LABELS, TAG_COLOR_LABELS } from "@/lib/contracts/common";
 import {
+	MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS,
 	MIGRATION_SOURCES,
 	type MigrationPreview,
 	type MigrationPreviewCounts,
@@ -27,7 +28,6 @@ import {
 	useListYnabPlans,
 	useMigrationPreview,
 } from "@/lib/hooks/use-migration-import";
-import { YNAB_ACCOUNT_TYPE_LABELS } from "@/lib/migration/ynab-shared";
 import { cn } from "@/lib/utils";
 
 const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
@@ -518,8 +518,9 @@ function MigrationPreviewStep({
 								{preview.accounts.map((account) => {
 									const targetLabel = ACCOUNT_TYPE_LABELS[account.type];
 									const sourceTypeLabel = account.sourceAccountType
-										? (YNAB_ACCOUNT_TYPE_LABELS[account.sourceAccountType] ??
-											account.sourceAccountType)
+										? (MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS[
+												account.sourceAccountType
+											] ?? account.sourceAccountType)
 										: null;
 									const showSourceType =
 										sourceTypeLabel !== null && sourceTypeLabel !== targetLabel;
@@ -586,33 +587,23 @@ function MigrationPreviewStep({
 							</thead>
 							<tbody>
 								{preview.flagTagMappings.map((mapping) => {
-									const style = getTagColorStyle(mapping.tagColor);
 									const colorLabel = TAG_COLOR_LABELS[mapping.tagColor];
+									const key = `${mapping.flagColor}:${mapping.tagName}`;
 									return (
-										<tr
-											key={`${mapping.flagColor}:${mapping.tagName}`}
-											className="border-b last:border-0"
-										>
+										<tr key={key} className="border-b last:border-0">
 											<td className="py-1">
 												{colorLabel}
 												{mapping.flagName ? ` — ${mapping.flagName}` : ""}
 											</td>
 											<td className="py-1">
-												<span
-													className={cn(
-														"inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
-														style.pillClass,
-													)}
-												>
-													<span
-														className={cn(
-															"size-2 rounded-full",
-															style.dotClass,
-														)}
-														aria-hidden="true"
-													/>
-													{mapping.tagName}
-												</span>
+												<TagPill
+													tag={{
+														id: key,
+														name: mapping.tagName,
+														color: mapping.tagColor,
+														isArchived: false,
+													}}
+												/>
 											</td>
 											<td className="py-1 text-right tabular-nums">
 												{mapping.transactionCount}

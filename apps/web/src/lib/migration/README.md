@@ -4,8 +4,8 @@ A **Migration Import** turns one source file into a brand-new **Budget** that
 only the importing user owns. It never merges into an existing Budget.
 
 ```
-source file ──adapter.parse──▶ NormalizedBudgetImport ──validate──▶ preview
-                                                         └────────▶ commitNormalizedImport (one SQLite transaction)
+source payload ──adapter.load──▶ NormalizedBudgetImport ──validate──▶ preview
+                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
 | File                             | Role                                                                                                                                                              |
@@ -19,10 +19,12 @@ source file ──adapter.parse──▶ NormalizedBudgetImport ──validate�
 | `commit.ts`                      | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
 | `migration-import-service.ts`    | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
 
-Routes: `POST /api/budgets/import/preview` (writes nothing) and
-`POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
-`{ source, contents }`; the commit also takes `name`. The wizard is at
-`/budgets/import`.
+Routes: `POST /api/budgets/import/ynab/plans` (lists sanitized YNAB plans for an
+in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
+`POST /api/budgets/import` (commit, `201` with the new Budget's id). Preview and
+commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }` or
+`{ source: "ynab", ynabApi: { accessToken, planId } }`); commit also takes `name`.
+The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks
 

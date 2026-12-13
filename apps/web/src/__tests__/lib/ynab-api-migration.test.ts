@@ -716,6 +716,32 @@ describe("YNAB Direct API client & security", () => {
 		expect(errSpy).not.toHaveBeenCalled();
 	});
 
+	it("keeps timeout active while reading a stalled response body", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+				return {
+					ok: true,
+					status: 200,
+					type: "basic",
+					json: () =>
+						new Promise((_resolve, reject) => {
+							init?.signal?.addEventListener("abort", () => {
+								reject(new DOMException("Body timeout", "AbortError"));
+							});
+						}),
+				} as unknown as Response;
+			}),
+		);
+
+		await expect(
+			fetchYnabPlan(SECRET_PAT, PLAN_ID, { timeoutMs: 10 }),
+		).rejects.toMatchObject({
+			name: "YnabApiError",
+			status: 504,
+		});
+	});
+
 	it("sanitizes upstream HTTP and network errors so the PAT never appears in error text", async () => {
 		vi.stubGlobal(
 			"fetch",
@@ -1100,11 +1126,11 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		},
 	);
 
-	it("blocks commit and leaves zero new rows on validation failure", async () => {
+	it("blocks commit and leaves zero new rows on validation failure (including loan accounts with malformed currency)", async () => {
 		stubYnabPlan({
 			id: PLAN_ID,
 			name: "Bad Currency Plan",
-			currency_format: { iso_code: "ZZZ" },
+			currency_format: { iso_code: "NOT_ISO" },
 			accounts: [
 				{
 					id: "acc-1",
@@ -1113,6 +1139,17 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 					on_budget: true,
 					closed: false,
 					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-loan",
+					name: "Home Loan",
+					type: "mortgage",
+					on_budget: false,
+					closed: false,
+					balance: -100_000,
+					debt_interest_rates: { "2026-01-01": 6000 },
+					debt_minimum_payments: { "2026-01-01": 50_000 },
 					deleted: false,
 				},
 			],
@@ -1130,7 +1167,7 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
 		});
 		expect(preview.canCommit).toBe(false);
-		expect(preview.errors).toEqual(["The currency ZZZ isn't supported."]);
+		expect(preview.errors).toEqual(["The currency NOT_ISO isn't supported."]);
 
 		await expect(
 			service.commit(userId, {
@@ -1140,6 +1177,54 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			}),
 		).rejects.toThrow(MigrationImportError);
 		expect(rowCounts(db)).toEqual(before);
+	});
+
+	it("omits Credit Card Payments group when there are no creditCard accounts (e.g. only lineOfCredit)", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "LOC Only Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-loc",
+					name: "HELOC",
+					type: "lineOfCredit",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-loc-payment",
+					category_group_id: "grp-cc",
+					name: "HELOC",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			payees: [],
+			transactions: [],
+			subtransactions: [],
+			months: [],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(preview.canCommit).toBe(true);
+		expect(preview.counts?.categoryGroups).toBe(0);
+		expect(preview.counts?.categories).toBe(0);
 	});
 
 	it("handles parent-referenced split transfers, cross-boundary transfers, orphaned transfers, and duplicate import_ids", async () => {

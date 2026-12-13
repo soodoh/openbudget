@@ -48,6 +48,29 @@ export const MAX_YNAB_PLANS_REQUEST_BYTES = 16 * 1024;
 export const NEWER_BACKUP_MESSAGE =
 	"This backup was made by a newer version of OpenBudget. Update OpenBudget, then try again.";
 
+export const YNAB_LOAN_SUBTYPE_LABELS = {
+	mortgage: "Mortgage",
+	autoLoan: "Auto Loan",
+	studentLoan: "Student Loan",
+	personalLoan: "Personal Loan",
+	medicalDebt: "Medical Debt",
+	otherDebt: "Other Debt",
+} as const;
+
+export type YnabLoanAccountType = keyof typeof YNAB_LOAN_SUBTYPE_LABELS;
+
+/** Display labels for source-platform account types shown in Migration Preview. */
+export const MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS: Record<string, string> = {
+	checking: "Checking",
+	savings: "Savings",
+	cash: "Cash",
+	creditCard: "Credit Card",
+	lineOfCredit: "Line of Credit",
+	otherAsset: "Other Asset",
+	otherLiability: "Other Liability",
+	...YNAB_LOAN_SUBTYPE_LABELS,
+};
+
 /**
  * Strict allowlist for YNAB `plan_id` path segments (UUIDs or YNAB aliases like
  * `last-used` / `default`). Blocks path traversal, slashes, percent-encoding,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isValidMonth } from "@/lib/contracts/common";
+import { foldPayeeName, isValidMonth } from "@/lib/contracts/common";
 import {
 	BUDGETING_SCOPE_NOT_CONFIGURED,
 	FLEX_BUCKET_NOT_CONFIGURED,
@@ -256,53 +256,64 @@ async function fetchPinnedYnabJson(
 		controller.abort();
 	}, timeoutMs);
 
-	let response: Response;
 	try {
-		response = await fetch(url, {
-			method: "GET",
-			redirect: "manual",
-			headers: {
-				Authorization: `Bearer ${token}`,
-				Accept: "application/json",
-			},
-			signal: controller.signal,
-		});
-	} catch (error) {
-		if (
-			timedOut ||
-			(error instanceof DOMException && error.name === "AbortError")
-		) {
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				redirect: "manual",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					Accept: "application/json",
+				},
+				signal: controller.signal,
+			});
+		} catch (error) {
+			if (
+				timedOut ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				throw new YnabApiError(
+					504,
+					"YNAB API request timed out. Please try again.",
+				);
+			}
 			throw new YnabApiError(
-				504,
-				"YNAB API request timed out. Please try again.",
+				502,
+				"Could not reach the YNAB API. Check your network connection and try again.",
 			);
 		}
-		throw new YnabApiError(
-			502,
-			"Could not reach the YNAB API. Check your network connection and try again.",
-		);
+
+		if (
+			response.type === "opaqueredirect" ||
+			(response.status >= 300 && response.status < 400)
+		) {
+			throw new YnabApiError(
+				502,
+				"YNAB API returned an unexpected redirect response.",
+			);
+		}
+
+		if (!response.ok) {
+			throw mapUpstreamStatusToError(response.status);
+		}
+
+		try {
+			return await response.json();
+		} catch (error) {
+			if (
+				timedOut ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				throw new YnabApiError(
+					504,
+					"YNAB API request timed out. Please try again.",
+				);
+			}
+			throw new YnabApiError(502, "YNAB API returned an unreadable response.");
+		}
 	} finally {
 		clearTimeout(timer);
-	}
-
-	if (
-		response.type === "opaqueredirect" ||
-		(response.status >= 300 && response.status < 400)
-	) {
-		throw new YnabApiError(
-			502,
-			"YNAB API returned an unexpected redirect response.",
-		);
-	}
-
-	if (!response.ok) {
-		throw mapUpstreamStatusToError(response.status);
-	}
-
-	try {
-		return await response.json();
-	} catch {
-		throw new YnabApiError(502, "YNAB API returned an unreadable response.");
 	}
 }
 
@@ -517,7 +528,7 @@ export function mapYnabPlanToNormalizedImport(
 	const categories: NormalizedCategory[] = [];
 	const keptCategoryIds = new Set<string>();
 
-	if (creditCardAccounts.length > 0 || ynabCcCategories.length > 0) {
+	if (creditCardAccounts.length > 0) {
 		const ccGroupRef = ynabCcGroup?.id ?? "ynab:cc-payment-group";
 		const ccGroup: NormalizedCategoryGroup = {
 			ref: ccGroupRef,
@@ -571,24 +582,6 @@ export function mapYnabPlanToNormalizedImport(
 				keptCategoryIds.add(syntheticRef);
 			}
 		}
-
-		// Preserve any remaining non-deleted YNAB CC Payment categories unlinked
-		// (for example, a lineOfCredit payment category before override).
-		for (const leftover of ynabCcCategories) {
-			if (matchedYnabCcCatIds.has(leftover.id)) continue;
-			categories.push({
-				ref: leftover.id,
-				groupRef: ccGroupRef,
-				name: leftover.name.trim() || "Untitled Category",
-				sortOrder: ccCatOrder++,
-				isHidden: Boolean(leftover.hidden || ccGroup.isHidden),
-				notes: normalizeYnabText(leftover.note),
-				flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
-				rollover: ROLLOVER_NOT_CONFIGURED,
-				linkedAccountRef: null,
-			});
-			keptCategoryIds.add(leftover.id);
-		}
 	}
 
 	for (const group of keptRegularGroups) {
@@ -640,7 +633,7 @@ export function mapYnabPlanToNormalizedImport(
 			isHidden: false,
 		});
 		keptPayeeIds.add(rawPayee.id);
-		const folded = name.toLowerCase();
+		const folded = foldPayeeName(name);
 		if (!payeeRefByFoldedName.has(folded)) {
 			payeeRefByFoldedName.set(folded, rawPayee.id);
 		}
@@ -655,7 +648,7 @@ export function mapYnabPlanToNormalizedImport(
 		if (payeeId && keptPayeeIds.has(payeeId)) return payeeId;
 		const name = normalizeYnabText(payeeName);
 		if (!name || isYnabTransferPayeeName(name)) return null;
-		const folded = name.toLowerCase();
+		const folded = foldPayeeName(name);
 		const existing = payeeRefByFoldedName.get(folded);
 		if (existing) return existing;
 		const syntheticRef = `ynab:payee:${payees.length}`;
@@ -788,6 +781,15 @@ export function mapYnabPlanToNormalizedImport(
 	const seenImportIds = new Set<string>();
 	const transactions: NormalizedTransaction[] = [];
 
+	function resolveTransferTargetAccount(
+		transferRef: string | null,
+		fallbackAccountId: string | null | undefined,
+	): NormalizedAccount | undefined {
+		const counterpart = transferRef ? keptTxById.get(transferRef) : undefined;
+		if (counterpart) return accountByRef.get(counterpart.account_id);
+		return fallbackAccountId ? accountByRef.get(fallbackAccountId) : undefined;
+	}
+
 	for (const rawTx of keptTransactions) {
 		const account = accountByRef.get(rawTx.account_id);
 		if (!account) continue;
@@ -796,14 +798,14 @@ export function mapYnabPlanToNormalizedImport(
 		const parentAmount = milliunitsToMinor(rawTx.amount, currency);
 		const transferRef =
 			rawSubs.length === 0 ? (txTransferRef.get(rawTx.id) ?? null) : null;
-		const transferCounterpart = transferRef
-			? keptTxById.get(transferRef)
-			: undefined;
-		const transferTargetAccount = transferCounterpart
-			? accountByRef.get(transferCounterpart.account_id)
-			: rawTx.transfer_account_id
-				? accountByRef.get(rawTx.transfer_account_id)
-				: undefined;
+		const transferTargetAccount = resolveTransferTargetAccount(
+			transferRef,
+			rawTx.transfer_account_id,
+		);
+
+		const txCountedFlagRefs = new Set<string>();
+		const flagTagRef = flagRegistry.register(rawTx.flag_color, rawTx.flag_name);
+		if (flagTagRef) txCountedFlagRefs.add(flagTagRef);
 
 		const splitAmounts = reconcileSplitMinorAmounts(
 			parentAmount,
@@ -816,17 +818,22 @@ export function mapYnabPlanToNormalizedImport(
 
 		const splits: NormalizedSplit[] = rawSubs.map((sub, index) => {
 			const subTransferRef = splitTransferRef.get(sub.id) ?? null;
-			const subCounterpart = subTransferRef
-				? keptTxById.get(subTransferRef)
-				: undefined;
-			const subTargetAccount = subCounterpart
-				? accountByRef.get(subCounterpart.account_id)
-				: sub.transfer_account_id
-					? accountByRef.get(sub.transfer_account_id)
-					: undefined;
-			const subFlagTag = flagRegistry.register(sub.flag_color, sub.flag_name, {
-				countTransaction: false,
-			});
+			const subTargetAccount = resolveTransferTargetAccount(
+				subTransferRef,
+				sub.transfer_account_id,
+			);
+			const peekedSubFlagRef = flagRegistry.register(
+				sub.flag_color,
+				sub.flag_name,
+				{ countTransaction: false },
+			);
+			const subFlagTag =
+				peekedSubFlagRef && !txCountedFlagRefs.has(peekedSubFlagRef)
+					? flagRegistry.register(sub.flag_color, sub.flag_name, {
+							countTransaction: true,
+						})
+					: peekedSubFlagRef;
+			if (subFlagTag) txCountedFlagRefs.add(subFlagTag);
 
 			return {
 				ref: sub.id,
@@ -847,7 +854,6 @@ export function mapYnabPlanToNormalizedImport(
 			};
 		});
 
-		const flagTagRef = flagRegistry.register(rawTx.flag_color, rawTx.flag_name);
 		const { cleared, reconciled } = mapYnabClearedState(rawTx.cleared);
 
 		let importId = normalizeYnabText(rawTx.import_id);

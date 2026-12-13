@@ -6,31 +6,20 @@ import {
 	TAG_COLORS,
 	type TagColor,
 } from "@/lib/contracts/common";
-import type { MigrationFlagTagMapping } from "@/lib/contracts/migration";
-import { formatCurrency, getMinorUnitExponent } from "@/lib/currency";
+import {
+	type MigrationFlagTagMapping,
+	YNAB_LOAN_SUBTYPE_LABELS,
+	type YnabLoanAccountType,
+} from "@/lib/contracts/migration";
+import {
+	formatCurrency,
+	formatMinorForInput,
+	getMinorUnitExponent,
+	isSupportedCurrency,
+} from "@/lib/currency";
 import type { NormalizedTag } from "./normalized-import";
 
-export const YNAB_LOAN_SUBTYPE_LABELS = {
-	mortgage: "Mortgage",
-	autoLoan: "Auto Loan",
-	studentLoan: "Student Loan",
-	personalLoan: "Personal Loan",
-	medicalDebt: "Medical Debt",
-	otherDebt: "Other Debt",
-} as const;
-
-export type YnabLoanAccountType = keyof typeof YNAB_LOAN_SUBTYPE_LABELS;
-
-export const YNAB_ACCOUNT_TYPE_LABELS: Record<string, string> = {
-	checking: "Checking",
-	savings: "Savings",
-	cash: "Cash",
-	creditCard: "Credit Card",
-	lineOfCredit: "Line of Credit",
-	otherAsset: "Other Asset",
-	otherLiability: "Other Liability",
-	...YNAB_LOAN_SUBTYPE_LABELS,
-};
+export { YNAB_LOAN_SUBTYPE_LABELS, type YnabLoanAccountType };
 
 export const YNAB_FLAG_COLORS = [
 	"red",
@@ -138,110 +127,83 @@ export interface MappedYnabAccountType {
 	unknownType: boolean;
 }
 
+const KNOWN_YNAB_ACCOUNT_MAPPINGS: Record<
+	string,
+	Pick<MappedYnabAccountType, "type" | "onBudget" | "canOverrideAsCreditCard">
+> = {
+	checking: {
+		type: "checking",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	savings: {
+		type: "savings",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	cash: { type: "cash", onBudget: true, canOverrideAsCreditCard: false },
+	creditCard: {
+		type: "credit_card",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	otherAsset: {
+		type: "other_asset",
+		onBudget: false,
+		canOverrideAsCreditCard: false,
+	},
+	otherLiability: {
+		type: "other_liability",
+		onBudget: false,
+		canOverrideAsCreditCard: false,
+	},
+	lineOfCredit: {
+		type: "other_liability",
+		onBudget: false,
+		canOverrideAsCreditCard: true,
+	},
+};
+
 export function mapYnabAccountType(
 	ynabType: string,
 	fallback?: { onBudget?: boolean; balance?: number },
 ): MappedYnabAccountType {
-	switch (ynabType) {
-		case "checking":
-			return {
-				type: "checking",
-				onBudget: true,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "savings":
-			return {
-				type: "savings",
-				onBudget: true,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "cash":
-			return {
-				type: "cash",
-				onBudget: true,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "creditCard":
-			return {
-				type: "credit_card",
-				onBudget: true,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "otherAsset":
-			return {
-				type: "other_asset",
-				onBudget: false,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "otherLiability":
-			return {
-				type: "other_liability",
-				onBudget: false,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		case "lineOfCredit":
-			return {
-				type: "other_liability",
-				onBudget: false,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: true,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: false,
-			};
-		default: {
-			if (isYnabLoanAccountType(ynabType)) {
-				return {
-					type: "other_liability",
-					onBudget: false,
-					sourceAccountType: ynabType,
-					canOverrideAsCreditCard: false,
-					isLoan: true,
-					loanSubtypeLabel: YNAB_LOAN_SUBTYPE_LABELS[ynabType],
-					unknownType: false,
-				};
-			}
-			const onBudget = Boolean(fallback?.onBudget);
-			const type: AccountType = onBudget
-				? "checking"
-				: (fallback?.balance ?? 0) < 0
-					? "other_liability"
-					: "other_asset";
-			return {
-				type,
-				onBudget,
-				sourceAccountType: ynabType,
-				canOverrideAsCreditCard: false,
-				isLoan: false,
-				loanSubtypeLabel: null,
-				unknownType: true,
-			};
-		}
+	const known = KNOWN_YNAB_ACCOUNT_MAPPINGS[ynabType];
+	if (known) {
+		return {
+			...known,
+			sourceAccountType: ynabType,
+			isLoan: false,
+			loanSubtypeLabel: null,
+			unknownType: false,
+		};
 	}
+	if (isYnabLoanAccountType(ynabType)) {
+		return {
+			type: "other_liability",
+			onBudget: false,
+			sourceAccountType: ynabType,
+			canOverrideAsCreditCard: false,
+			isLoan: true,
+			loanSubtypeLabel: YNAB_LOAN_SUBTYPE_LABELS[ynabType],
+			unknownType: false,
+		};
+	}
+	const onBudget = Boolean(fallback?.onBudget);
+	const type: AccountType = onBudget
+		? "checking"
+		: (fallback?.balance ?? 0) < 0
+			? "other_liability"
+			: "other_asset";
+	return {
+		type,
+		onBudget,
+		sourceAccountType: ynabType,
+		canOverrideAsCreditCard: false,
+		isLoan: false,
+		loanSubtypeLabel: null,
+		unknownType: true,
+	};
 }
 
 function latestPeriodicValue(
@@ -270,6 +232,13 @@ export function normalizeYnabText(
 	return trimmed.length > 0 ? trimmed : null;
 }
 
+function formatSafeCurrency(minor: Minor, currency: string): string {
+	if (isSupportedCurrency(currency)) {
+		return formatCurrency(minor, currency);
+	}
+	return `${formatMinorForInput(minor, currency)} ${currency}`;
+}
+
 /**
  * Formats YNAB loan account metadata (subtype, latest APR, latest minimum
  * monthly payment) into account `notes`, preserving any existing note text.
@@ -290,7 +259,7 @@ export function formatYnabLoanNotes(params: {
 	if (latestMinPayment !== null) {
 		const minor = milliunitsToMinor(latestMinPayment, params.currency);
 		lines.push(
-			`Minimum Monthly Payment: ${formatCurrency(minor, params.currency)}`,
+			`Minimum Monthly Payment: ${formatSafeCurrency(minor, params.currency)}`,
 		);
 	}
 	const existing = normalizeYnabText(params.existingNote);
