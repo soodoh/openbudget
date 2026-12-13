@@ -11,7 +11,11 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GridCategory } from "@/lib/contracts/budget";
-import type { BudgetMode, BuiltInFocusedView } from "@/lib/contracts/common";
+import type {
+	BudgetMode,
+	BuiltInFocusedView,
+	Month,
+} from "@/lib/contracts/common";
 import type { FocusedViewSelection } from "@/lib/contracts/focused-views";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
@@ -20,6 +24,7 @@ import { BudgetError } from "./budget-error";
 import { BudgetGrid } from "./budget-grid";
 import { CategoryInspector } from "./category-inspector";
 import { filterBudgetGrid } from "./focused-views";
+import { ForecastBudgetView } from "./forecast-budget-view";
 import { getCurrentMonth, MonthNavigator } from "./month-navigator";
 import { MoveMoneyDialog, type MoveMoneyPreset } from "./move-money-dialog";
 import { ReadyToAssign } from "./ready-to-assign";
@@ -43,14 +48,57 @@ export function BudgetView({
 	budgetId,
 	readOnly,
 	mode,
+	initialMonth,
+	currency,
 }: {
 	budgetId: string;
 	readOnly: boolean;
 	mode: BudgetMode | undefined;
+	initialMonth?: Month;
+	currency?: string;
+}) {
+	if (mode === undefined) {
+		return (
+			<div className="space-y-4">
+				<Skeleton className="h-16 w-full" />
+				<Skeleton className="h-64 w-full" />
+			</div>
+		);
+	}
+	if (mode === "forecast") {
+		return (
+			<ForecastBudgetView
+				budgetId={budgetId}
+				readOnly={readOnly}
+				initialMonth={initialMonth}
+				currency={currency}
+			/>
+		);
+	}
+	return (
+		<ZeroBasedBudgetView
+			budgetId={budgetId}
+			readOnly={readOnly}
+			mode={mode}
+			initialMonth={initialMonth}
+		/>
+	);
+}
+
+function ZeroBasedBudgetView({
+	budgetId,
+	readOnly,
+	mode,
+	initialMonth,
+}: {
+	budgetId: string;
+	readOnly: boolean;
+	mode: BudgetMode;
+	initialMonth?: Month;
 }) {
 	const isZeroBased = mode === "zero_based";
 	const amountLocked = useAmountEditsLocked(readOnly);
-	const [month, setMonth] = useState(getCurrentMonth);
+	const [month, setMonth] = useState(() => initialMonth ?? getCurrentMonth());
 	const [view, setView] = useState<FocusedViewSelection>("all");
 	const [search, setSearch] = useState("");
 	const [selection, setSelection] = useState<Set<string>>(new Set());

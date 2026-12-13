@@ -4,6 +4,7 @@ import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
+const forecast = (budgetId: string) => ["forecast", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
 const recurring = (budgetId: string) => ["recurring", budgetId] as const;
@@ -26,6 +27,15 @@ export const queryKeys = {
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,
+	forecast,
+	forecastMonth: (budgetId: string, month: Month) =>
+		[...forecast(budgetId), "month", month] as const,
+	forecastCalendar: (budgetId: string, year: number) =>
+		[...forecast(budgetId), "calendar", year] as const,
+	forecastStructure: (budgetId: string, month?: Month) =>
+		month === undefined
+			? ([...forecast(budgetId), "structure"] as const)
+			: ([...forecast(budgetId), "structure", month] as const),
 	recentMoves: (budgetId: string, categoryId?: string) =>
 		categoryId === undefined
 			? (["recent-moves", budgetId] as const)
@@ -105,6 +115,7 @@ export async function invalidateBudgetFinancialQueries(
 ): Promise<void> {
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
+		queryKeys.forecast(budgetId),
 		queryKeys.accounts(budgetId),
 		queryKeys.accountSnapshots(budgetId),
 		queryKeys.payees(budgetId),

@@ -46,6 +46,47 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 		money_available: "Money Available",
 	};
 
+export const FORECAST_BUILT_IN_FOCUSED_VIEWS = [
+	"all",
+	"overspent",
+	"under_budget",
+] as const;
+export type ForecastBuiltInFocusedView =
+	(typeof FORECAST_BUILT_IN_FOCUSED_VIEWS)[number];
+export const FORECAST_BUILT_IN_FOCUSED_VIEW_LABELS: Record<
+	ForecastBuiltInFocusedView,
+	string
+> = {
+	all: "All",
+	overspent: "Overspent",
+	under_budget: "Under Budget",
+};
+
+export const FORECAST_CALENDAR_HORIZONS = ["monthly", "yearly"] as const;
+export type ForecastCalendarHorizon =
+	(typeof FORECAST_CALENDAR_HORIZONS)[number];
+export const FORECAST_CALENDAR_HORIZON_LABELS: Record<
+	ForecastCalendarHorizon,
+	string
+> = {
+	monthly: "Monthly",
+	yearly: "Yearly",
+};
+
+export const FORECAST_ANNUAL_TOTAL_MODES = [
+	"projected_actual",
+	"full_year_planned",
+] as const;
+export type ForecastAnnualTotalMode =
+	(typeof FORECAST_ANNUAL_TOTAL_MODES)[number];
+export const FORECAST_ANNUAL_TOTAL_MODE_LABELS: Record<
+	ForecastAnnualTotalMode,
+	string
+> = {
+	projected_actual: "Projected Actual",
+	full_year_planned: "Full-Year Planned",
+};
+
 export type CategoryPlanStatus =
 	| "none"
 	| "funded"

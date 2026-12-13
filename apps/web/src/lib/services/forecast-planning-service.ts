@@ -14,6 +14,8 @@ import {
 	type ForecastPlannedResult,
 	type ForecastQuickFillInput,
 	type ForecastQuickFillResult,
+	type ForecastStructureGroup,
+	type ForecastWorkspaceStructure,
 	type ForecastYearlyCalendar,
 	forecastPlanTargetKey,
 	type SetForecastPlannedInput,
@@ -34,6 +36,7 @@ import {
 	QUICK_FILL_AVERAGE_MONTHS,
 } from "@/lib/planning/forecast-quick-fill";
 import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { computeForecastActuals } from "./forecast-actual-service";
 import {
 	requireFlexBudgetInFlexLayout,
@@ -167,6 +170,62 @@ export class ForecastPlanningService {
 			read: true,
 		});
 		return computeForecastMonth(this.db, budgetId, forecastLayout, month);
+	}
+
+	/**
+	 * Workspace metadata for the Forecast UI: currency, timezone, today's date,
+	 * planning Category Groups and Categories, Rollover settings, and (when
+	 * `month` is passed) the Flex-bucket expense rows rolled into Flex Budget.
+	 */
+	getWorkspaceStructure(
+		budgetId: string,
+		month?: Month,
+		now = new Date(),
+	): ForecastWorkspaceStructure {
+		const { currency, timezone } = requireForecastPlanning(this.db, budgetId, {
+			read: true,
+		});
+		const structure = loadForecastStructure(this.db, budgetId);
+		const groups: ForecastStructureGroup[] = structure.groups.flatMap(
+			(group) => {
+				if (!canHoldForecastPlanned(group.kind)) return [];
+				return [
+					{
+						id: group.id,
+						name: group.name,
+						kind: group.kind,
+						isHidden: group.isHidden,
+						budgetingScope: group.budgetingScope,
+						flexBucket: group.flexBucket,
+						categories: structure.categories.filter(
+							(cat) => cat.groupId === group.id,
+						),
+					},
+				];
+			},
+		);
+		const rolloverSettings = Object.fromEntries(
+			loadRolloverSettings(this.db, budgetId),
+		);
+		const flexRows =
+			month === undefined
+				? undefined
+				: computeForecastMonth(
+						this.db,
+						budgetId,
+						"category",
+						month,
+					).rows.filter(
+						(row) => row.groupKind === "expense" && row.flexBucket === "flex",
+					);
+		return {
+			currency,
+			timezone,
+			today: getTodayInTimezone(timezone, now),
+			groups,
+			rolloverSettings,
+			...(flexRows !== undefined && { flexRows }),
+		};
 	}
 
 	/**
