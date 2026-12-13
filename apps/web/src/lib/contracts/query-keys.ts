@@ -37,8 +37,8 @@ export const queryKeys = {
 		["bank-sync", budgetId, "pending"] as const,
 	starredAccounts: (userId: string, budgetId: string) =>
 		["starred-accounts", userId, budgetId] as const,
-	dashboardPreferences: (budgetId: string) =>
-		["dashboard-preferences", budgetId] as const,
+	dashboardPreferences: (userId: string, budgetId: string) =>
+		["dashboard-preferences", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
 		accountId === undefined
 			? (["account-snapshots", budgetId] as const)

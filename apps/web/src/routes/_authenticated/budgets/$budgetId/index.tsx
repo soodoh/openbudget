@@ -7,5 +7,12 @@ export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
 
 function BudgetLandingPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
-	return <BudgetLandingRedirect key={budgetId} budgetId={budgetId} />;
+	const { session } = Route.useRouteContext();
+	return (
+		<BudgetLandingRedirect
+			key={`${session.user.id}:${budgetId}`}
+			userId={session.user.id}
+			budgetId={budgetId}
+		/>
+	);
 }

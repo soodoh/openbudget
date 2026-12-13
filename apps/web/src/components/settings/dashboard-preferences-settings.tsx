@@ -33,13 +33,15 @@ import {
 } from "@/lib/hooks/use-dashboard-preferences";
 
 export function DashboardPreferencesSettings({
+	userId,
 	budget,
 }: {
+	userId: string;
 	budget: BudgetSummary;
 }): React.ReactElement {
-	const preferences = useDashboardPreferences(budget.id);
-	const updatePreferences = useUpdateDashboardPreferences(budget.id);
-	const resetPreferences = useResetDashboardPreferences(budget.id);
+	const preferences = useDashboardPreferences(userId, budget.id);
+	const updatePreferences = useUpdateDashboardPreferences(userId, budget.id);
+	const resetPreferences = useResetDashboardPreferences(userId, budget.id);
 	const saving = updatePreferences.isPending || resetPreferences.isPending;
 
 	const autoLabel = formatAutoLandingTabLabel(budget.mode);

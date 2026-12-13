@@ -1,13 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import { updateDashboardPreferencesInput } from "@/lib/contracts/dashboard";
+import type { UpdateDashboardPreferencesInput } from "@/lib/contracts/dashboard";
 import { DashboardPreferencesService } from "@/lib/services/dashboard-preferences-service";
-import {
-	ledgerInput,
-	ledgerResponse,
-	readLedgerJson,
-} from "@/lib/services/payee-service";
+import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
 
 const preferences = new DashboardPreferencesService(db);
 
@@ -26,11 +22,11 @@ export const Route = createFileRoute(
 			PUT: ({ request, params: { budgetId } }) =>
 				ledgerResponse(async () => {
 					const { user } = await requireBudgetAccess(request, budgetId);
-					const input = ledgerInput(
-						updateDashboardPreferencesInput,
-						await readLedgerJson(request),
+					return preferences.update(
+						user.id,
+						budgetId,
+						(await readLedgerJson(request)) as UpdateDashboardPreferencesInput,
 					);
-					return preferences.update(user.id, budgetId, input);
 				}),
 		},
 	},

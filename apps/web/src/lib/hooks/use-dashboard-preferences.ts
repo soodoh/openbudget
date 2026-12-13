@@ -10,18 +10,26 @@ function preferencesUrl(budgetId: string): string {
 	return `/api/budgets/${encodeURIComponent(budgetId)}/dashboard/preferences`;
 }
 
-export function useDashboardPreferences(budgetId: string) {
+export function useDashboardPreferences(
+	userId: string,
+	budgetId: string,
+	options?: { refetchOnMount?: boolean | "always" },
+) {
 	return useQuery({
-		queryKey: queryKeys.dashboardPreferences(budgetId),
+		queryKey: queryKeys.dashboardPreferences(userId, budgetId),
 		queryFn: () =>
 			ledgerRequest<DashboardPreferences>(preferencesUrl(budgetId)),
-		enabled: Boolean(budgetId),
+		enabled: Boolean(userId && budgetId),
+		refetchOnMount: options?.refetchOnMount,
 	});
 }
 
-export function useUpdateDashboardPreferences(budgetId: string) {
+export function useUpdateDashboardPreferences(
+	userId: string,
+	budgetId: string,
+) {
 	const queryClient = useQueryClient();
-	const queryKey = queryKeys.dashboardPreferences(budgetId);
+	const queryKey = queryKeys.dashboardPreferences(userId, budgetId);
 	return useMutation({
 		mutationFn: (input: UpdateDashboardPreferencesInput) =>
 			ledgerRequest<DashboardPreferences>(
@@ -36,9 +44,9 @@ export function useUpdateDashboardPreferences(budgetId: string) {
 	});
 }
 
-export function useResetDashboardPreferences(budgetId: string) {
+export function useResetDashboardPreferences(userId: string, budgetId: string) {
 	const queryClient = useQueryClient();
-	const queryKey = queryKeys.dashboardPreferences(budgetId);
+	const queryKey = queryKeys.dashboardPreferences(userId, budgetId);
 	return useMutation({
 		mutationFn: () =>
 			ledgerRequest<DashboardPreferences>(

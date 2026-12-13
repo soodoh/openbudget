@@ -155,6 +155,38 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 			params: { budgetId: zeroBasedBudgetId },
 		});
 		expect(outsiderReset.status).toBe(403);
+
+		// Missing budgets are rejected with 403 by requireBudgetAccess across all endpoints.
+		activeUserId = ownerId;
+		const missingGet = await getPrefs({
+			request: new Request(
+				"http://localhost/api/budgets/missing/dashboard/preferences",
+			),
+			params: { budgetId: "missing" },
+		});
+		expect(missingGet.status).toBe(403);
+
+		const missingPut = await putPrefs({
+			request: new Request(
+				"http://localhost/api/budgets/missing/dashboard/preferences",
+				{
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ defaultLandingTab: "reports" }),
+				},
+			),
+			params: { budgetId: "missing" },
+		});
+		expect(missingPut.status).toBe(403);
+
+		const missingReset = await resetPrefs({
+			request: new Request(
+				"http://localhost/api/budgets/missing/dashboard/preferences/reset",
+				{ method: "POST" },
+			),
+			params: { budgetId: "missing" },
+		});
+		expect(missingReset.status).toBe(403);
 	});
 
 	it("allows Owner, Editor, and Viewer to read, update, and reset their own preferences without affecting other members", async () => {
@@ -216,6 +248,43 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 			hiddenWidgetIds: [],
 		});
 
+		// Owner updates their own preferences on Zero-Based Budget without affecting Viewer.
+		activeUserId = ownerId;
+		const ownerPut = await putPrefs({
+			request: new Request(
+				`http://localhost/api/budgets/${zeroBasedBudgetId}/dashboard/preferences`,
+				{
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						defaultLandingTab: "recurring",
+						hiddenWidgetIds: ["cash_flow"],
+					}),
+				},
+			),
+			params: { budgetId: zeroBasedBudgetId },
+		});
+		expect(ownerPut.status).toBe(200);
+		expect(await ownerPut.json()).toMatchObject({
+			defaultLandingTab: "recurring",
+			resolvedLandingTab: "recurring",
+			hiddenWidgetIds: ["cash_flow"],
+		});
+
+		// Viewer still sees their own Zero-Based preferences after Owner's update.
+		activeUserId = viewerId;
+		const viewerStillSaved = await getPrefs({
+			request: new Request(
+				`http://localhost/api/budgets/${zeroBasedBudgetId}/dashboard/preferences`,
+			),
+			params: { budgetId: zeroBasedBudgetId },
+		});
+		expect(await viewerStillSaved.json()).toMatchObject({
+			defaultLandingTab: "dashboard",
+			resolvedLandingTab: "dashboard",
+			hiddenWidgetIds: ["accounts_summary"],
+		});
+
 		// Editor updates Forecast Budget preferences.
 		activeUserId = editorId;
 		const editorPut = await putPrefs({
@@ -257,7 +326,7 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 			],
 		});
 
-		// Viewer resets their preferences back to mode defaults; Editor's Forecast prefs stay intact.
+		// Viewer resets their preferences back to mode defaults; Owner's and Editor's stay intact.
 		activeUserId = viewerId;
 		const viewerReset = await resetPrefs({
 			request: new Request(
@@ -274,6 +343,35 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 			hiddenWidgetIds: [],
 		});
 
+		activeUserId = ownerId;
+		const ownerStillSaved = await getPrefs({
+			request: new Request(
+				`http://localhost/api/budgets/${zeroBasedBudgetId}/dashboard/preferences`,
+			),
+			params: { budgetId: zeroBasedBudgetId },
+		});
+		expect(await ownerStillSaved.json()).toMatchObject({
+			defaultLandingTab: "recurring",
+			resolvedLandingTab: "recurring",
+			hiddenWidgetIds: ["cash_flow"],
+		});
+
+		// Owner resets their Zero-Based preferences; Editor's Forecast preferences stay intact.
+		const ownerReset = await resetPrefs({
+			request: new Request(
+				`http://localhost/api/budgets/${zeroBasedBudgetId}/dashboard/preferences/reset`,
+				{ method: "POST" },
+			),
+			params: { budgetId: zeroBasedBudgetId },
+		});
+		expect(ownerReset.status).toBe(200);
+		expect(await ownerReset.json()).toEqual({
+			defaultLandingTab: "auto",
+			resolvedLandingTab: "budget",
+			widgetOrder: [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.zero_based],
+			hiddenWidgetIds: [],
+		});
+
 		activeUserId = editorId;
 		const editorGet = await getPrefs({
 			request: new Request(
@@ -284,6 +382,22 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 		expect(await editorGet.json()).toMatchObject({
 			defaultLandingTab: "reports",
 			resolvedLandingTab: "reports",
+		});
+
+		// Editor resets their Forecast preferences back to Forecast mode defaults.
+		const editorReset = await resetPrefs({
+			request: new Request(
+				`http://localhost/api/budgets/${forecastBudgetId}/dashboard/preferences/reset`,
+				{ method: "POST" },
+			),
+			params: { budgetId: forecastBudgetId },
+		});
+		expect(editorReset.status).toBe(200);
+		expect(await editorReset.json()).toEqual({
+			defaultLandingTab: "auto",
+			resolvedLandingTab: "dashboard",
+			widgetOrder: [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.forecast],
+			hiddenWidgetIds: [],
 		});
 	});
 

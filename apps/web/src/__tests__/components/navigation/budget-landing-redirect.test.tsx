@@ -18,18 +18,27 @@ import {
 	type DashboardPreferences,
 	normalizeDashboardPreferences,
 } from "@/lib/contracts/dashboard";
+import { queryKeys } from "@/lib/contracts/query-keys";
 import { Route as ReflectRoute } from "@/routes/_authenticated/budgets/$budgetId/reflect";
 
 afterEach(() => vi.unstubAllGlobals());
 
 async function renderLandingRouter(
 	initialPath: string,
-	prefsResponse: DashboardPreferences | Response,
+	prefsResponse:
+		| DashboardPreferences
+		| Response
+		| ((url: string) => Promise<Response> | Response),
+	options?: { userId?: string; client?: QueryClient },
 ) {
+	const userId = options?.userId ?? "user-1";
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
 			if (url.endsWith("/dashboard/preferences")) {
+				if (typeof prefsResponse === "function") {
+					return prefsResponse(url);
+				}
 				return prefsResponse instanceof Response
 					? prefsResponse
 					: Response.json(prefsResponse);
@@ -38,9 +47,11 @@ async function renderLandingRouter(
 		}),
 	);
 
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
+	const client =
+		options?.client ??
+		new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
 	const root = createRootRoute({
 		component: () => (
 			<QueryClientProvider client={client}>
@@ -61,7 +72,7 @@ async function renderLandingRouter(
 					component: () => {
 						const { budgetId } = useParams({ strict: false });
 						return budgetId ? (
-							<BudgetLandingRedirect budgetId={budgetId} />
+							<BudgetLandingRedirect userId={userId} budgetId={budgetId} />
 						) : null;
 					},
 				}),
@@ -105,8 +116,8 @@ async function renderLandingRouter(
 		]),
 		history: createMemoryHistory({ initialEntries: [initialPath] }),
 	});
-	await render(<RouterProvider router={router} />);
-	return router;
+	const rendered = await render(<RouterProvider router={router} />);
+	return { router, client, unmount: rendered.unmount };
 }
 
 function prefs(
@@ -117,7 +128,7 @@ function prefs(
 }
 
 it("redirects /budgets/$budgetId with auto preference to /budget in Zero-Based Mode", async () => {
-	const router = await renderLandingRouter(
+	const { router } = await renderLandingRouter(
 		"/budgets/zb-1",
 		prefs("zero_based", "auto"),
 	);
@@ -128,7 +139,7 @@ it("redirects /budgets/$budgetId with auto preference to /budget in Zero-Based M
 });
 
 it("redirects /budgets/$budgetId with auto preference to /dashboard in Forecast Mode", async () => {
-	const router = await renderLandingRouter(
+	const { router } = await renderLandingRouter(
 		"/budgets/fc-1",
 		prefs("forecast", "auto"),
 	);
@@ -139,18 +150,18 @@ it("redirects /budgets/$budgetId with auto preference to /dashboard in Forecast 
 });
 
 it("honors explicit landing tab overrides over the Budget Mode default", async () => {
-	const reportsRouter = await renderLandingRouter(
+	const { router } = await renderLandingRouter(
 		"/budgets/zb-2",
 		prefs("zero_based", "reports"),
 	);
 	await expect
 		.element(page.getByRole("heading", { name: "Reports View" }))
 		.toBeVisible();
-	expect(reportsRouter.state.location.pathname).toBe("/budgets/zb-2/reports");
+	expect(router.state.location.pathname).toBe("/budgets/zb-2/reports");
 });
 
 it("redirects Zero-Based Budget to /dashboard when the user overrides defaultLandingTab to dashboard", async () => {
-	const router = await renderLandingRouter(
+	const { router } = await renderLandingRouter(
 		"/budgets/zb-3",
 		prefs("zero_based", "dashboard"),
 	);
@@ -158,6 +169,63 @@ it("redirects Zero-Based Budget to /dashboard when the user overrides defaultLan
 		.element(page.getByRole("heading", { name: "Dashboard View" }))
 		.toBeVisible();
 	expect(router.state.location.pathname).toBe("/budgets/zb-3/dashboard");
+});
+
+it("isolates cached landing preferences by userId on a shared QueryClient", async () => {
+	const sharedClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	sharedClient.setQueryData(
+		queryKeys.dashboardPreferences("user-a", "shared-budget"),
+		prefs("zero_based", "reports"),
+	);
+
+	const userBResponse = Promise.withResolvers<Response>();
+	const { router } = await renderLandingRouter(
+		"/budgets/shared-budget",
+		() => userBResponse.promise,
+		{ userId: "user-b", client: sharedClient },
+	);
+
+	// User B waits for their own fetch instead of reusing User A's cached Reports tab.
+	await expect
+		.element(page.getByRole("status"))
+		.toHaveTextContent("Opening budget…");
+	expect(router.state.location.pathname).toBe("/budgets/shared-budget");
+
+	userBResponse.resolve(Response.json(prefs("zero_based", "auto")));
+	await expect
+		.element(page.getByRole("heading", { name: "Budget Grid View" }))
+		.toBeVisible();
+	expect(router.state.location.pathname).toBe("/budgets/shared-budget/budget");
+});
+
+it("waits for a fresh preference check instead of redirecting on stale cached data", async () => {
+	const sharedClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	sharedClient.setQueryData(
+		queryKeys.dashboardPreferences("user-a", "zb-stale"),
+		prefs("zero_based", "reports"),
+	);
+
+	const freshResponse = Promise.withResolvers<Response>();
+	const { router } = await renderLandingRouter(
+		"/budgets/zb-stale",
+		() => freshResponse.promise,
+		{ userId: "user-a", client: sharedClient },
+	);
+
+	await expect
+		.element(page.getByRole("status"))
+		.toHaveTextContent("Opening budget…");
+	expect(router.state.location.pathname).toBe("/budgets/zb-stale");
+
+	freshResponse.resolve(Response.json(prefs("zero_based", "accounts")));
+	await expect
+		.element(page.getByRole("heading", { name: "All Accounts View" }))
+		.toBeVisible();
+	expect(router.state.location.pathname).toBe("/budgets/zb-stale/accounts");
 });
 
 it("shows an error alert when dashboard preferences fail to load", async () => {

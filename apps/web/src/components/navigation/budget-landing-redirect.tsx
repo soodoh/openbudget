@@ -3,13 +3,19 @@ import { DASHBOARD_LANDING_TAB_ROUTES } from "@/lib/contracts/dashboard";
 import { useDashboardPreferences } from "@/lib/hooks/use-dashboard-preferences";
 
 export function BudgetLandingRedirect({
+	userId,
 	budgetId,
 }: {
+	userId: string;
 	budgetId: string;
 }): React.ReactElement {
-	const { data, isPending, isError } = useDashboardPreferences(budgetId);
+	const { data, isPending, isFetching, isError } = useDashboardPreferences(
+		userId,
+		budgetId,
+		{ refetchOnMount: "always" },
+	);
 
-	if (isPending) {
+	if (isPending || isFetching) {
 		return <p role="status">Opening budget…</p>;
 	}
 	if (isError || !data) {

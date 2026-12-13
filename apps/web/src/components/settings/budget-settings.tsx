@@ -12,9 +12,11 @@ import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export function BudgetSettings({
 	budgetId,
+	userId,
 	signedInEmail,
 }: {
 	budgetId: string;
+	userId: string;
 	signedInEmail: string;
 }) {
 	const { data: budgets, isPending, isError } = useBudgets();
@@ -37,7 +39,7 @@ export function BudgetSettings({
 				</p>
 			</div>
 			<GeneralSettings budget={budget} />
-			<DashboardPreferencesSettings budget={budget} />
+			<DashboardPreferencesSettings userId={userId} budget={budget} />
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />
 			<RulesSettingsLink budgetId={budget.id} />

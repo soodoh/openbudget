@@ -12,6 +12,7 @@ function BudgetSettingsPage(): React.ReactElement {
 		<BudgetSettings
 			key={budgetId}
 			budgetId={budgetId}
+			userId={session.user.id}
 			signedInEmail={session.user.email}
 		/>
 	);

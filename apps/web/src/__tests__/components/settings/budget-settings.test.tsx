@@ -57,7 +57,9 @@ const defaultDashboardPrefs = (mode: BudgetMode = "zero_based") =>
 async function renderSettings(options?: {
 	useLandingResolver?: boolean;
 	initialPath?: string;
+	userId?: string;
 }) {
+	const userId = options?.userId ?? owner.userId;
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -78,6 +80,7 @@ async function renderSettings(options?: {
 		component: () => (
 			<BudgetSettings
 				budgetId={useParams({ strict: false }).budgetId ?? ""}
+				userId={userId}
 				signedInEmail={owner.email}
 			/>
 		),
@@ -106,7 +109,9 @@ async function renderSettings(options?: {
 					component: () => {
 						const { budgetId } = useParams({ strict: false });
 						if (options?.useLandingResolver && budgetId) {
-							return <BudgetLandingRedirect budgetId={budgetId} />;
+							return (
+								<BudgetLandingRedirect userId={userId} budgetId={budgetId} />
+							);
 						}
 						return <h1>Budget</h1>;
 					},

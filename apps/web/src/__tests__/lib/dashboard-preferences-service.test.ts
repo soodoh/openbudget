@@ -163,6 +163,26 @@ describe("DashboardPreferencesService", () => {
 		});
 		expect(service.get(ownerId, forecastBudgetId)).toEqual(ownerUpdated);
 		expect(service.get(editorId, forecastBudgetId)).toEqual(editorUpdated);
+
+		// Resetting Editor only resets Editor's preferences; Owner remains untouched.
+		const editorReset = service.reset(editorId, forecastBudgetId);
+		expect(editorReset).toEqual({
+			defaultLandingTab: "auto",
+			resolvedLandingTab: "dashboard",
+			widgetOrder: [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.forecast],
+			hiddenWidgetIds: [],
+		});
+		expect(service.get(ownerId, forecastBudgetId)).toEqual(ownerUpdated);
+
+		// Resetting Owner restores Owner's Forecast defaults.
+		const ownerReset = service.reset(ownerId, forecastBudgetId);
+		expect(ownerReset).toEqual({
+			defaultLandingTab: "auto",
+			resolvedLandingTab: "dashboard",
+			widgetOrder: [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.forecast],
+			hiddenWidgetIds: [],
+		});
+		expect(service.get(ownerId, forecastBudgetId)).toEqual(ownerReset);
 	});
 
 	it("rejects non-members with 403 and missing budgets with 404 via ServiceError", () => {
@@ -183,12 +203,21 @@ describe("DashboardPreferencesService", () => {
 			}
 		}
 
-		try {
-			service.get(ownerId, "missing-budget-id");
-			expect.unreachable("should throw 404");
-		} catch (err) {
-			expect(err).toBeInstanceOf(ServiceError);
-			expect((err as ServiceError).status).toBe(404);
+		for (const action of [
+			() => service.get(ownerId, "missing-budget-id"),
+			() =>
+				service.update(ownerId, "missing-budget-id", {
+					defaultLandingTab: "reports",
+				}),
+			() => service.reset(ownerId, "missing-budget-id"),
+		]) {
+			try {
+				action();
+				expect.unreachable("should throw 404");
+			} catch (err) {
+				expect(err).toBeInstanceOf(ServiceError);
+				expect((err as ServiceError).status).toBe(404);
+			}
 		}
 	});
 
