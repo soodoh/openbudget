@@ -1039,7 +1039,13 @@ export const RULE_CONDITION_FIELDS = [
 	"memo",
 	"tags",
 ] as const;
-export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+/**
+ * A criterion can also test Member Attribution; the editor offers it only on a
+ * Budget that shows attribution chrome, so it is not in the menu list above.
+ */
+export type RuleConditionField =
+	| (typeof RULE_CONDITION_FIELDS)[number]
+	| "memberAttribution";
 export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	originalStatement: "Original Statement",
 	payee: "Payee",
@@ -1048,6 +1054,7 @@ export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	category: "Category",
 	memo: "Memo",
 	tags: "Tags",
+	memberAttribution: "Member Attribution",
 };
 
 export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;

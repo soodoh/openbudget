@@ -230,6 +230,24 @@ export function RulePreviewCard({
 						}
 					/>
 				)}
+				{(before.attributedUserId ?? null) !==
+					(after.attributedUserId ?? null) && (
+					<Diff
+						label="Member Attribution"
+						before={
+							before.attributedUserId
+								? (names.members.get(before.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
+						}
+						after={
+							after.attributedUserId
+								? (names.members.get(after.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
+						}
+					/>
+				)}
 				{(before.reviewStatus !== after.reviewStatus ||
 					before.reviewerId !== after.reviewerId) && (
 					<Diff

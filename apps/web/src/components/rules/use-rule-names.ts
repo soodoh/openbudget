@@ -32,6 +32,11 @@ export function useRuleNames(
 			members: new Map(
 				(members ?? []).map(({ userId, name }) => [userId, name]),
 			),
+			reviewers: new Map(
+				(members ?? [])
+					.filter(({ role }) => role !== "viewer")
+					.map(({ userId, name }) => [userId, name]),
+			),
 			currency,
 			mode,
 		}),

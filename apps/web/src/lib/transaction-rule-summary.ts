@@ -20,7 +20,10 @@ export interface RuleNames {
 	accounts: ReadonlyMap<string, string>;
 	categories: ReadonlyMap<string, string>;
 	tags: ReadonlyMap<string, string>;
+	/** Every member: any of them can hold Member Attribution. */
 	members: ReadonlyMap<string, string>;
+	/** Owner and Editor members, who can be a Reviewer; `members` when absent. */
+	reviewers?: ReadonlyMap<string, string>;
 	currency: string;
 	mode: BudgetMode;
 }
@@ -140,6 +143,16 @@ export function describeRuleActions(
 			(actions.setHidden
 				? TRANSACTION_HIDE_ACTION_LABELS
 				: TRANSACTION_UNHIDE_ACTION_LABELS)[names.mode],
+		);
+	}
+	if (actions.setMemberAttribution) {
+		const { userId } = actions.setMemberAttribution;
+		parts.push(
+			`Member Attribution → ${
+				userId === null
+					? "Shared"
+					: (names.members.get(userId) ?? "Unknown member")
+			}`,
 		);
 	}
 	if (actions.setReviewStatus?.status === "reviewed") {

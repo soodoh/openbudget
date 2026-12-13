@@ -17,6 +17,8 @@ import { AutoSplitEditor, newAutoSplit } from "./auto-split-editor";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 const LEAVE = "";
+/** Select value for Member Attribution "Shared" (the action sets `userId: null`). */
+const SHARED = "__shared__";
 
 function ActionRow({
 	label,
@@ -250,6 +252,43 @@ export function RuleActionsEditor({
 				</select>
 			</ActionRow>
 
+			{(names.members.size > 1 || actions.setMemberAttribution) && (
+				<ActionRow label="Member Attribution" htmlFor="rule-attribution">
+					<select
+						id="rule-attribution"
+						value={
+							actions.setMemberAttribution === undefined
+								? LEAVE
+								: (actions.setMemberAttribution.userId ?? SHARED)
+						}
+						disabled={readOnly}
+						onChange={(event) => {
+							const { setMemberAttribution: _attribution, ...rest } = actions;
+							const value = event.target.value;
+							onChange(
+								value === LEAVE
+									? rest
+									: {
+											...rest,
+											setMemberAttribution: {
+												userId: value === SHARED ? null : value,
+											},
+										},
+							);
+						}}
+						className={selectClass}
+					>
+						<option value={LEAVE}>Leave unchanged</option>
+						<option value={SHARED}>Shared</option>
+						{[...names.members].map(([id, name]) => (
+							<option key={id} value={id}>
+								{name}
+							</option>
+						))}
+					</select>
+				</ActionRow>
+			)}
+
 			<ActionRow label="Review" htmlFor="rule-review">
 				<select
 					id="rule-review"
@@ -291,7 +330,7 @@ export function RuleActionsEditor({
 						className={selectClass}
 					>
 						<option value={LEAVE}>Anyone</option>
-						{[...names.members].map(([id, name]) => (
+						{[...(names.reviewers ?? names.members)].map(([id, name]) => (
 							<option key={id} value={id}>
 								{name}
 							</option>

@@ -47,6 +47,7 @@ const OPERATORS: Record<RuleConditionField, readonly RuleConditionOperator[]> =
 		category: [...RULE_MEMBERSHIP_OPERATORS, ...RULE_CATEGORY_STATE_OPERATORS],
 		memo: [...RULE_CONTAINS_OPERATORS, ...RULE_MEMO_STATE_OPERATORS],
 		tags: RULE_TAG_OPERATORS,
+		memberAttribution: RULE_MEMBERSHIP_OPERATORS,
 	};
 
 /** The operators an IF criterion offers. */
@@ -151,6 +152,13 @@ export function withOperator(
 				enabled,
 				operator: operator as (typeof RULE_TAG_OPERATORS)[number],
 				tagIds: ids("tagIds"),
+			};
+		case "memberAttribution":
+			return {
+				field,
+				enabled,
+				operator: operator as (typeof RULE_MEMBERSHIP_OPERATORS)[number],
+				userIds: ids("userIds"),
 			};
 	}
 }

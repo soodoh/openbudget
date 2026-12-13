@@ -39,7 +39,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
 	canDuplicateEntryKind,
@@ -86,6 +86,8 @@ export interface RegisterFilterState {
 	tagFilterMode: TagFilterMode;
 	/** Keeps only rows that have at least one Attachment. */
 	hasAttachments: boolean;
+	/** A member's user ID, `shared`, or empty for every row (Member Attribution). */
+	attributedUserId?: string;
 }
 
 const ALL_VALUE = "__all__";
@@ -99,6 +101,8 @@ interface RegisterToolbarProps {
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags: TagSummary[];
+	/** The Budget's members, when Member Attribution chrome is on. */
+	attributionMembers?: readonly MemberAvatarDto[];
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
@@ -121,6 +125,7 @@ export function RegisterToolbar({
 	accounts,
 	groups,
 	tags,
+	attributionMembers,
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
@@ -196,7 +201,8 @@ export function RegisterToolbar({
 		Boolean(filters.startDate) ||
 		Boolean(filters.endDate) ||
 		filters.tagIds.length > 0 ||
-		filters.hasAttachments;
+		filters.hasAttachments ||
+		Boolean(filters.attributedUserId);
 
 	function patchFilters(patch: Partial<RegisterFilterState>) {
 		onFiltersChange({ ...filters, ...patch });
@@ -213,6 +219,7 @@ export function RegisterToolbar({
 			tagIds: [],
 			tagFilterMode: "any",
 			hasAttachments: false,
+			attributedUserId: "",
 		});
 	}
 
@@ -382,6 +389,25 @@ export function RegisterToolbar({
 						</Select>
 					)}
 				</div>
+
+				{attributionMembers && (
+					<select
+						aria-label="Member Attribution"
+						className="h-7 rounded-lg border bg-background px-2 text-xs"
+						value={filters.attributedUserId ?? ""}
+						onChange={(event) =>
+							patchFilters({ attributedUserId: event.target.value })
+						}
+					>
+						<option value="">All members</option>
+						<option value="shared">Shared</option>
+						{attributionMembers.map((member) => (
+							<option key={member.userId} value={member.userId}>
+								{member.name}
+							</option>
+						))}
+					</select>
+				)}
 
 				<Button
 					type="button"

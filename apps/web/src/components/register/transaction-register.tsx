@@ -23,6 +23,7 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { MemberAvatar } from "@/components/member-avatar";
 import { BankSyncBadges } from "@/components/register/bank-sync-badges";
 import {
 	MakeRuleButton,
@@ -45,6 +46,8 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { showsAttribution } from "@/lib/budget-groups";
+import type { MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	ACCOUNT_TYPE_LABELS,
 	type BudgetMode,
@@ -116,6 +119,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 	tagIds: [],
 	tagFilterMode: "any",
 	hasAttachments: false,
+	attributedUserId: "",
 };
 
 export function TransactionRegister(props: TransactionRegisterProps) {
@@ -124,6 +128,36 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}`}
 			{...props}
 		/>
+	);
+}
+
+/** Who a row is attributed to: their avatar, or Shared. */
+function AttributionBadge({
+	transactionId,
+	userId,
+	members,
+}: {
+	transactionId: string;
+	userId: string | null;
+	members: readonly MemberAvatarDto[];
+}) {
+	const member = userId
+		? members.find((candidate) => candidate.userId === userId)
+		: undefined;
+	return (
+		<span
+			data-testid={`attribution-badge-${transactionId}`}
+			className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+		>
+			{member ? (
+				<>
+					<MemberAvatar member={member} size="sm" />
+					<span className="sr-only">Attributed to {member.name}</span>
+				</>
+			) : (
+				"Shared"
+			)}
+		</span>
 	);
 }
 
@@ -220,6 +254,11 @@ function TransactionRegisterInner({
 		[budgets, budgetId],
 	);
 	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
+	// Member Attribution chrome: Shared Budgets, or a solo Budget that opted in.
+	const attributionMembers =
+		currentBudget && showsAttribution(currentBudget)
+			? currentBudget.members
+			: undefined;
 	const canEdit =
 		currentBudget?.role === "owner" || currentBudget?.role === "editor";
 	const formatAmount = useFormatAmount();
@@ -277,6 +316,7 @@ function TransactionRegisterInner({
 			f.tagFilterMode = filters.tagFilterMode;
 		}
 		if (filters.hasAttachments) f.hasAttachments = true;
+		if (filters.attributedUserId) f.attributedUserId = filters.attributedUserId;
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
@@ -613,6 +653,7 @@ function TransactionRegisterInner({
 						accounts={accounts}
 						groups={groups}
 						tags={tags}
+						attributionMembers={attributionMembers}
 						showAccountFilter={isAllAccounts}
 						selectedTransactions={selectedTransactions}
 						onClearSelection={() => setSelectedIds(new Set())}
@@ -951,6 +992,13 @@ function TransactionRegisterInner({
 															readOnly={rowReadOnly}
 															onError={setRowError}
 														/>
+														{attributionMembers && (
+															<AttributionBadge
+																transactionId={tx.id}
+																userId={tx.attributedUserId ?? null}
+																members={attributionMembers}
+															/>
+														)}
 														{tx.reviewStatus === "needs_review" && (
 															<NeedsReviewBadge transactionId={tx.id} />
 														)}
@@ -1494,6 +1542,7 @@ function TransactionRegisterInner({
 							<EditAccountDialog
 								budgetId={budgetId}
 								account={currentAccount}
+								attributionMembers={attributionMembers}
 								open={editAccountOpen}
 								onOpenChange={setEditAccountOpen}
 							/>
