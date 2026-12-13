@@ -1,5 +1,7 @@
 import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
+import type { TargetDefinition } from "@/lib/contracts/budget";
 import type {
+	AccountBalanceSnapshotSource,
 	AccountType,
 	BankSyncProviderId,
 	BudgetingScope,
@@ -9,14 +11,21 @@ import type {
 	EntryKind,
 	FlexBucket,
 	ForecastLayout,
+	ForecastPlanEntryKind,
 	Minor,
 	Month,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
+	ScheduledOccurrenceStatus,
+	ScheduleFrequency,
+	ScheduleStatus,
 	TagColor,
 	TransactionMatchState,
 } from "@/lib/contracts/common";
-import type { RolloverPeriod } from "@/lib/contracts/forecast";
+import type {
+	ForecastPlanTarget,
+	RolloverColumns,
+} from "@/lib/contracts/forecast";
 
 /**
  * The source-independent **Migration Import** IR. Every source adapter
@@ -44,19 +53,25 @@ export interface NormalizedBudgetImport {
 	transactions: NormalizedTransaction[];
 	/** Monthly **Assigned** (Zero-Based Mode), one per Category and month. */
 	assignments: NormalizedAssignment[];
+	/** Forecast Mode **Planned** entries: sparse, as the planning store keeps them. */
+	plannedEntries: NormalizedPlannedEntry[];
+	/** Forecast Mode **Move Rollover** history. */
+	rolloverMoves: NormalizedRolloverMove[];
+	/** Forecast Mode **Reset Rollover** history. */
+	rolloverResets: NormalizedRolloverReset[];
+	/** Zero-Based Mode **Targets**, at most one per Category. */
+	targets: NormalizedTarget[];
+	/** **Target Snoozes**: a Target's Category and the month it is snoozed. */
+	targetSnoozes: NormalizedTargetSnooze[];
+	scheduledTransactions: NormalizedScheduledTransaction[];
+	/** One per account and day. */
+	balanceSnapshots: NormalizedBalanceSnapshot[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 }
 
 /** Forecast Mode **Rollover** settings, keyed like the schema's columns. */
-export interface NormalizedRollover {
-	rolloverEnabled: boolean;
-	rolloverConfigured: boolean;
-	rolloverStartMonth: Month | null;
-	rolloverStartBalance: Minor;
-	rolloverDisabledFromMonth: Month | null;
-	rolloverEarlierPeriods: RolloverPeriod[];
-}
+export type NormalizedRollover = RolloverColumns;
 
 export interface NormalizedBudget {
 	/** The source's Budget name; the user may rename it on commit. */
@@ -167,6 +182,8 @@ export interface NormalizedTransaction {
 	/** What Unlink restores on an auto-paired transfer. */
 	transferPairSnapshot: { categoryRef: string | null } | null;
 	transferPairUnlinked: boolean;
+	/** The **Scheduled Transaction** that posted this row, if any. */
+	scheduleRef: string | null;
 	/** Keeps the Register's same-day order; omitted means "now". */
 	createdAt: Date | null;
 	tagRefs: string[];
@@ -174,10 +191,129 @@ export interface NormalizedTransaction {
 	splits: NormalizedSplit[];
 }
 
+export interface NormalizedScheduledSplit {
+	ref: string;
+	categoryRef: string | null;
+	payeeRef: string | null;
+	/** A split transfer line: the account the line moves money to. */
+	transferAccountRef: string | null;
+	amount: Minor;
+	memo: string | null;
+	tagRefs: string[];
+}
+
+/**
+ * A **Scheduled Transaction** with its lifecycle (`status`, `nextDate`,
+ * `autoPost`) and the occurrence ledger: the dates it already posted, which
+ * stop the lazy catch-up from posting them again.
+ */
+export interface NormalizedScheduledTransaction {
+	ref: string;
+	accountRef: string;
+	transferAccountRef: string | null;
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+	nextDate: Day;
+	endDate: Day | null;
+	anchorDay: number | null;
+	autoPost: boolean;
+	status: ScheduleStatus;
+	amount: Minor;
+	payeeRef: string | null;
+	categoryRef: string | null;
+	memo: string | null;
+	createdAt: Date | null;
+	tagRefs: string[];
+	splits: NormalizedScheduledSplit[];
+	/** The recorded occurrences: posted, skipped, or linked to a transaction. */
+	occurrences: NormalizedScheduleOccurrence[];
+}
+
+export interface NormalizedScheduleOccurrence {
+	date: Day;
+	status: ScheduledOccurrenceStatus;
+	/** The transaction a `linked` occurrence points at; null once it was deleted. */
+	linkedTransactionRef: string | null;
+}
+
+export interface NormalizedBalanceSnapshot {
+	accountRef: string;
+	date: Day;
+	balance: Minor;
+	source: AccountBalanceSnapshotSource;
+	createdAt: Date | null;
+}
+
 export interface NormalizedAssignment {
 	categoryRef: string;
 	month: Month;
 	assigned: Minor;
+}
+
+/**
+ * A Forecast Mode plan target (`ForecastPlanTarget`) by ref: a Category, a
+ * `By Group` Category Group, or the Budget's Flex Budget.
+ */
+export type NormalizedPlanTarget =
+	| { kind: "category"; categoryRef: string }
+	| { kind: "category_group"; groupRef: string }
+	| { kind: "flex_budget" };
+
+/**
+ * `target` as a `ForecastPlanTarget`, its Category or group ref mapped
+ * through `resolve` (to a new id on commit, or checked by validation).
+ */
+export function resolvePlanTarget(
+	target: NormalizedPlanTarget,
+	resolve: { category(ref: string): string; group(ref: string): string },
+): ForecastPlanTarget {
+	switch (target.kind) {
+		case "category":
+			return {
+				kind: "category",
+				categoryId: resolve.category(target.categoryRef),
+			};
+		case "category_group":
+			return {
+				kind: "category_group",
+				groupId: resolve.group(target.groupRef),
+			};
+		case "flex_budget":
+			return { kind: "flex_budget" };
+	}
+}
+
+export interface NormalizedPlannedEntry {
+	target: NormalizedPlanTarget;
+	/** `month` overrides one month; `from` applies until the next `from`. */
+	entryKind: ForecastPlanEntryKind;
+	month: Month;
+	amount: Minor;
+}
+
+export interface NormalizedRolloverMove {
+	from: NormalizedPlanTarget;
+	to: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: taken from `from`'s Remaining, given to `to`'s. */
+	amount: Minor;
+}
+
+export interface NormalizedRolloverReset {
+	target: NormalizedPlanTarget;
+	month: Month;
+	/** Signed: the target's prior Rollover from `month`. */
+	balance: Minor;
+}
+
+/** A **Target**'s definition on the Category it belongs to. */
+export interface NormalizedTarget extends TargetDefinition {
+	categoryRef: string;
+}
+
+export interface NormalizedTargetSnooze {
+	categoryRef: string;
+	month: Month;
 }
 
 export interface NormalizedSyncedTransactionTombstone {

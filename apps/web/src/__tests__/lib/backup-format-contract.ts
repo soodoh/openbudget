@@ -52,7 +52,7 @@ export function backupContractProblems(
 			`There is no frozen contract for backup formatVersion ${formatVersion}. Add one: ${addVersionSteps(formatVersion)}. Leave the earlier versions' entries alone, and teach the OpenBudget JSON adapter this version while it keeps reading the older ones.`,
 		];
 	}
-	const next = `If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
+	const next = `Any formatVersion on main counts as released: every merge with a changeset ships at once, so there is no unreleased version to edit. Parallel PRs that each change the backup format bump in merge order: whichever merges second rebases onto the new version and adds the next one. If this is intentional, bump BACKUP_FORMAT_VERSION (currently ${formatVersion}), teach the OpenBudget JSON adapter (sources/openbudget-json.ts) the change while it keeps reading earlier formatVersion files, and update the frozen contract: ${addVersionSteps(formatVersion + 1)}. Don't edit an existing version's entry.`;
 	const problems: string[] = [];
 	const note = (what: string) => problems.push(`${what} ${next}`);
 	const missingFrom = (
@@ -451,6 +451,110 @@ const FORMAT_2 = {
 	},
 } satisfies BackupFormatContract;
 
+const PLAN_TARGET_KINDS = ["category", "category_group", "flex_budget"];
+
+/**
+ * The contract of backup `formatVersion` 3: version 2 plus Forecast Mode
+ * planning state (Planned, Move Rollover, Reset Rollover). Frozen: never edit
+ * this constant.
+ */
+const FORMAT_3 = {
+	...FORMAT_2,
+	forecastPlanEntries: {
+		fields: [
+			"amount",
+			"budgetId",
+			"categoryGroupId",
+			"categoryId",
+			"createdAt",
+			"entryKind",
+			"id",
+			"month",
+			"targetKey",
+			"targetKind",
+			"updatedAt",
+		],
+		enums: { entryKind: ["from", "month"], targetKind: PLAN_TARGET_KINDS },
+	},
+	forecastRolloverMoves: {
+		fields: [
+			"amount",
+			"budgetId",
+			"createdAt",
+			"fromCategoryGroupId",
+			"fromCategoryId",
+			"fromTargetKey",
+			"fromTargetKind",
+			"id",
+			"month",
+			"toCategoryGroupId",
+			"toCategoryId",
+			"toTargetKey",
+			"toTargetKind",
+		],
+		enums: {
+			fromTargetKind: PLAN_TARGET_KINDS,
+			toTargetKind: PLAN_TARGET_KINDS,
+		},
+	},
+	forecastRolloverResets: {
+		fields: [
+			"balance",
+			"budgetId",
+			"categoryGroupId",
+			"categoryId",
+			"createdAt",
+			"id",
+			"month",
+			"targetKey",
+			"targetKind",
+		],
+		enums: { targetKind: PLAN_TARGET_KINDS },
+	},
+} satisfies BackupFormatContract;
+
+/**
+ * The contract of backup `formatVersion` 4: version 3 plus Target Snoozes.
+ * Frozen: never edit this constant.
+ */
+const FORMAT_4 = {
+	...FORMAT_3,
+	targetSnoozes: {
+		fields: ["categoryId", "createdAt", "id", "month", "updatedAt"],
+		enums: {},
+	},
+} satisfies BackupFormatContract;
+
+/**
+ * The contract of backup `formatVersion` 5: version 4 plus the sections a
+ * restore needs to bring Scheduled Transactions' posting history and Account
+ * Balance Snapshots back. Frozen: never edit this constant.
+ */
+const FORMAT_5 = {
+	...FORMAT_4,
+	accountBalanceSnapshots: {
+		fields: [
+			"accountId",
+			"balance",
+			"createdAt",
+			"date",
+			"id",
+			"source",
+			"updatedAt",
+		],
+		enums: { source: ["csv", "manual", "migration", "sync", "valuation"] },
+	},
+	scheduledTransactionOccurrences: {
+		fields: [
+			"linkedTransactionId",
+			"occurrenceDate",
+			"scheduledTransactionId",
+			"status",
+		],
+		enums: { status: ["linked", "posted", "skipped"] },
+	},
+} satisfies BackupFormatContract;
+
 /**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
@@ -463,7 +567,48 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	Record<number, BackupFormatContract>
 > = {
 	2: FORMAT_2,
+	3: FORMAT_3,
+	4: FORMAT_4,
+	5: FORMAT_5,
 };
+
+/**
+ * The top-level keys of a Budget Backup that describe the file rather than the
+ * budget. Every other key is a section.
+ */
+export const ENVELOPE_KEYS = [
+	"formatVersion",
+	"exportedAt",
+	"appVersion",
+] as const;
+export type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
+
+/**
+ * `backup`, a parsed current Budget Backup, as a `formatVersion` `version` file:
+ * the envelope plus only the sections `BACKUP_FORMAT_CONTRACTS[version]`
+ * promised, with `formatVersion` set to `version`. Doesn't change `backup`.
+ *
+ * Build every older-version restore fixture with this, then make at most one
+ * deliberate change for a damaged file, so a new version never means editing
+ * the fixtures. Throws for a version with no frozen contract.
+ */
+export function backupAtVersion(
+	backup: Record<string, unknown>,
+	version: number,
+): Record<string, unknown> {
+	const contract = BACKUP_FORMAT_CONTRACTS[version];
+	if (!contract)
+		throw new Error(
+			`No frozen contract for backup formatVersion ${version}, so a fixture can't be built at it. Known versions: ${Object.keys(BACKUP_FORMAT_CONTRACTS).join(", ")}.`,
+		);
+	const kept = new Set<string>([...ENVELOPE_KEYS, ...Object.keys(contract)]);
+	return {
+		...Object.fromEntries(
+			Object.entries(backup).filter(([key]) => kept.has(key)),
+		),
+		formatVersion: version,
+	};
+}
 
 /** `value` as JSON with every object's keys sorted, so key order never shows. */
 function canonicalJson(value: unknown): string {
@@ -493,6 +638,9 @@ export function fingerprintBackupContract(
  */
 export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	2: "53e14811f710f02d532898860428be4e6b00e82e38805054a3c036a83afb7c00",
+	3: "46379afad9ad779e410463911c025959a094281dace0ded8b5627f95a02bd822",
+	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
+	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
 };
 
 /**

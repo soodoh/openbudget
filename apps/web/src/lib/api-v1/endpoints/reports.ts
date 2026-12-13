@@ -2,10 +2,7 @@ import { z } from "zod";
 import { isValidMonth } from "@/lib/contracts/common";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { BudgetService } from "@/lib/services/budget-service";
-import {
-	ReportService,
-	ReportServiceError,
-} from "@/lib/services/report-service";
+import { ReportService } from "@/lib/services/report-service";
 import { apiV1Component } from "../components";
 import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
 import { currencyFields } from "../schemas";
@@ -115,21 +112,6 @@ function currencyOf(
 	};
 }
 
-/**
- * Safety net behind the query schema: maps a range problem the service still
- * finds to `400 invalid_request`, since the service's message uses internal names.
- */
-function rangeErrorsAs400<T>(report: () => T): T {
-	try {
-		return report();
-	} catch (error) {
-		if (error instanceof ReportServiceError) {
-			throw new ApiV1Error(400, "invalid_request", `query: ${error.message}`);
-		}
-		throw error;
-	}
-}
-
 const reportDescription =
 	"Takes the same month range as the in-app report and gives the same totals.";
 
@@ -146,12 +128,10 @@ export const getSpendingReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1SpendingReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getSpendingBreakdown(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getSpendingBreakdown(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {
@@ -182,12 +162,10 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1IncomeExpenseReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getIncomeExpense(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getIncomeExpense(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {
@@ -218,12 +196,10 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
 	({ db, budget, query }) => {
-		const report = rangeErrorsAs400(() =>
-			new ReportService(db).getNetWorth(
-				budget.id,
-				query.start_month,
-				query.end_month,
-			),
+		const report = new ReportService(db).getNetWorth(
+			budget.id,
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {

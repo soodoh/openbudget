@@ -17,20 +17,21 @@ import {
 	categoryGroupKindRefusal,
 	type FlexBucket,
 	isValidCategoryGroupKind,
+	linkedAccountModeRefusal,
 } from "../contracts/common";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
 import { assignFlexBucket } from "./forecast-settings-service";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
 
-export class CategoryServiceError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 404 | 422,
-	) {
-		super(message);
+export class CategoryServiceError extends ServiceError {
+	declare readonly status: 400 | 404 | 422;
+
+	constructor(message: string, status: 400 | 404 | 422) {
+		super(status, message);
 	}
 }
 
@@ -62,12 +63,8 @@ function assertLinkedAccountAllowed(
 	linkedAccountId: string | null | undefined,
 ): void {
 	if (linkedAccountId === undefined || linkedAccountId === null) return;
-	if (mode === "forecast") {
-		throw new CategoryServiceError(
-			"Linked Credit Card Payment categories are not allowed in Forecast Mode",
-			422,
-		);
-	}
+	const refusal = linkedAccountModeRefusal(mode);
+	if (refusal !== null) throw new CategoryServiceError(refusal, 422);
 	if (groupKind !== "cc_payment") {
 		throw new CategoryServiceError(
 			"Account-linked categories must belong to a Credit Card Payment category group",

@@ -24,6 +24,7 @@ import {
 	ingestPostedRows,
 	type PostedRow,
 } from "@/lib/services/posted-row-ingestion";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -31,13 +32,10 @@ export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 export const MAX_IMPORT_REQUEST_BYTES = 7 * 1024 * 1024;
 export const MAX_IMPORT_ROWS = 5000;
 
-export class ImportServiceError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
+export class ImportServiceError extends ServiceError {
+	constructor(status: ServiceError["status"], message: string) {
+		super(status, message);
 		this.name = "ImportServiceError";
-		this.status = status;
 	}
 }
 

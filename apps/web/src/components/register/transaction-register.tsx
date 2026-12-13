@@ -13,6 +13,7 @@ import {
 	Flag,
 	Lock,
 	MessageSquare,
+	Paperclip,
 	Pencil,
 	Plus,
 	Scale,
@@ -55,6 +56,7 @@ import {
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
 	ConfirmedSplitRemoval,
@@ -81,6 +83,7 @@ import {
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
 import { AccountBalanceHistory } from "./account-balance-history";
+import { AttachmentsSheet } from "./attachments-sheet";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
@@ -112,6 +115,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 	endDate: "",
 	tagIds: [],
 	tagFilterMode: "any",
+	hasAttachments: false,
 };
 
 export function TransactionRegister(props: TransactionRegisterProps) {
@@ -196,6 +200,10 @@ function TransactionRegisterInner({
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 	const [rowError, setRowError] = useState<string | null>(null);
 	const [rowToDelete, setRowToDelete] = useState<TransactionDto | null>(null);
+	/** The row whose Attachments panel is open. */
+	const [attachmentsRow, setAttachmentsRow] = useState<TransactionDto | null>(
+		null,
+	);
 
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
 	const [isReconciling, setIsReconciling] = useState(false);
@@ -268,6 +276,7 @@ function TransactionRegisterInner({
 			f.tagIds = filters.tagIds;
 			f.tagFilterMode = filters.tagFilterMode;
 		}
+		if (filters.hasAttachments) f.hasAttachments = true;
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
@@ -627,6 +636,15 @@ function TransactionRegisterInner({
 				/>
 			)}
 
+			{attachmentsRow && (
+				<AttachmentsSheet
+					budgetId={budgetId}
+					transaction={attachmentsRow}
+					readOnly={!canEdit}
+					onClose={() => setAttachmentsRow(null)}
+				/>
+			)}
+
 			{/* Reconciliation Mode Banner */}
 			{canEditAmounts && rowToDelete && (
 				<DeleteTransactionsDialog
@@ -796,6 +814,7 @@ function TransactionRegisterInner({
 									accountById.get(tx.accountId)?.closed !== false;
 								const rowReadOnly = txAccountClosed || !canEdit;
 								const canHideRow = tx.entryKind === "normal";
+								const attachmentCount = tx.attachmentCount ?? 0;
 								const hideActionLabel = tx.isHidden
 									? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
 									: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
@@ -973,6 +992,22 @@ function TransactionRegisterInner({
 																	{REVIEW_STATUS_LABELS.needs_review}
 																</Button>
 															))}
+														{attachmentCount > 0 && (
+															<Button
+																type="button"
+																variant="ghost"
+																size="xs"
+																data-testid={`attachments-badge-${tx.id}`}
+																aria-label={`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
+																onClick={() => setAttachmentsRow(tx)}
+																className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+															>
+																<Paperclip className="size-2.5" />
+																{attachmentCount > 1 && (
+																	<span>{attachmentCount}</span>
+																)}
+															</Button>
+														)}
 														{tx.isHidden && (
 															<Badge
 																variant="outline"
@@ -1019,7 +1054,7 @@ function TransactionRegisterInner({
 													</span>
 												) : (
 													<span className="text-muted-foreground">
-														Ready to Assign
+														{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
 													</span>
 												)}
 											</td>
@@ -1153,6 +1188,16 @@ function TransactionRegisterInner({
 														type="button"
 														variant="ghost"
 														size="icon-xs"
+														aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
+														onClick={() => setAttachmentsRow(tx)}
+													>
+														<Paperclip className="size-3.5" />
+													</Button>
+
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-xs"
 														aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
 														disabled={rowReadOnly || !canEditAmounts}
 														onClick={() => {
@@ -1215,7 +1260,8 @@ function TransactionRegisterInner({
 														↳ {index + 1}.{" "}
 														{split.transferAccountId
 															? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
-															: (split.categoryName ?? "Ready to Assign")}
+															: (split.categoryName ??
+																UNCATEGORIZED_TRANSACTION_LABELS[budgetMode])}
 													</td>
 													<td className="px-3 py-1.5">{split.memo ?? ""}</td>
 													<td className="px-3 py-1.5">

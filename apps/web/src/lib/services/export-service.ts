@@ -2,19 +2,25 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import {
+	accountBalanceSnapshot,
 	budget,
 	category,
 	categoryGroup,
 	financialAccount,
+	forecastPlanEntry,
+	forecastRolloverMove,
+	forecastRolloverReset,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
+	scheduledTransactionOccurrence,
 	scheduledTransactionSplit,
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	syncedTransactionTombstone,
 	tag,
 	target,
+	targetSnooze,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
@@ -30,16 +36,14 @@ import { UserSettingsService } from "@/lib/services/user-settings-service";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class ExportServiceError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
+export class ExportServiceError extends ServiceError {
+	constructor(status: ServiceError["status"], message: string) {
+		super(status, message);
 		this.name = "ExportServiceError";
-		this.status = status;
 	}
 }
 
@@ -89,9 +93,11 @@ export interface BudgetBackup {
 	appVersion: string;
 	budget: BackupBudget;
 	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
+	targetSnoozes: Array<typeof targetSnooze.$inferSelect>;
 	payees: Array<WithoutSyncState<typeof payee.$inferSelect>>;
 	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
 	transactions: BackupTransaction[];
@@ -101,6 +107,10 @@ export interface BudgetBackup {
 	scheduledTransactions: Array<
 		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
 	>;
+	/** Which occurrence dates each schedule already posted. */
+	scheduledTransactionOccurrences: Array<
+		typeof scheduledTransactionOccurrence.$inferSelect
+	>;
 	scheduledTransactionTags: Array<typeof scheduledTransactionTag.$inferSelect>;
 	scheduledTransactionSplits: Array<
 		typeof scheduledTransactionSplit.$inferSelect
@@ -109,6 +119,12 @@ export interface BudgetBackup {
 		typeof scheduledTransactionSplitTag.$inferSelect
 	>;
 	monthlyBudgets: Array<WithoutSyncState<typeof monthlyBudget.$inferSelect>>;
+	/** Forecast Mode **Planned** entries (Categories, groups, Flex Budget). */
+	forecastPlanEntries: Array<
+		WithoutSyncState<typeof forecastPlanEntry.$inferSelect>
+	>;
+	forecastRolloverMoves: Array<typeof forecastRolloverMove.$inferSelect>;
+	forecastRolloverResets: Array<typeof forecastRolloverReset.$inferSelect>;
 	syncedTransactionTombstones: Array<
 		typeof syncedTransactionTombstone.$inferSelect
 	>;
@@ -173,10 +189,9 @@ export function formatMinorUnitsForCsv(
 	currencyCode: string,
 ): string {
 	if (!Number.isSafeInteger(amount)) {
-		throw new ExportServiceError(
-			500,
-			`Amount must be a safe integer in minor units: ${amount}`,
-		);
+		// A broken invariant, not a client error. It is a plain Error because
+		// ServiceError has no 500 status; /api/v1 answers it as internal_error.
+		throw new Error(`Amount must be a safe integer in minor units: ${amount}`);
 	}
 	const exponent = getMinorUnitExponent(currencyCode);
 	const negative = amount < 0;
@@ -509,6 +524,7 @@ export class ExportService {
 
 		const categoryIds = categories.map((c) => c.id);
 		const targets: ExportedTarget[] = [];
+		const targetSnoozes: Array<typeof targetSnooze.$inferSelect> = [];
 		const monthlyBudgets: Array<typeof monthlyBudget.$inferSelect> = [];
 		for (const chunk of chunkArray(categoryIds)) {
 			appendRows(
@@ -519,6 +535,15 @@ export class ExportService {
 					.where(inArray(target.categoryId, chunk))
 					.all()
 					.map((row) => ({ ...row, type: toTargetSpec(row).type })),
+			);
+			appendRows(
+				targetSnoozes,
+				this.db
+					.select()
+					.from(targetSnooze)
+					.where(inArray(targetSnooze.categoryId, chunk))
+					.orderBy(asc(targetSnooze.month))
+					.all(),
 			);
 			appendRows(
 				monthlyBudgets,
@@ -631,6 +656,49 @@ export class ExportService {
 					.where(
 						inArray(scheduledTransactionSplit.scheduledTransactionId, chunk),
 					)
+					// Insertion order is the line order the schedule shows.
+					.orderBy(sql`${scheduledTransactionSplit}.rowid`)
+					.all(),
+			);
+		}
+
+		const scheduledTransactionOccurrences: Array<
+			typeof scheduledTransactionOccurrence.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(scheduleIds)) {
+			appendRows(
+				scheduledTransactionOccurrences,
+				this.db
+					.select()
+					.from(scheduledTransactionOccurrence)
+					.where(
+						inArray(
+							scheduledTransactionOccurrence.scheduledTransactionId,
+							chunk,
+						),
+					)
+					.orderBy(
+						asc(scheduledTransactionOccurrence.scheduledTransactionId),
+						asc(scheduledTransactionOccurrence.occurrenceDate),
+					)
+					.all(),
+			);
+		}
+
+		const accountBalanceSnapshots: Array<
+			typeof accountBalanceSnapshot.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				accountBalanceSnapshots,
+				this.db
+					.select()
+					.from(accountBalanceSnapshot)
+					.where(inArray(accountBalanceSnapshot.accountId, chunk))
+					.orderBy(
+						asc(accountBalanceSnapshot.accountId),
+						asc(accountBalanceSnapshot.date),
+					)
 					.all(),
 			);
 		}
@@ -666,15 +734,47 @@ export class ExportService {
 			);
 		}
 
+		const forecastPlanEntries = this.db
+			.select()
+			.from(forecastPlanEntry)
+			.where(eq(forecastPlanEntry.budgetId, budgetId))
+			.orderBy(
+				asc(forecastPlanEntry.targetKey),
+				asc(forecastPlanEntry.month),
+				asc(forecastPlanEntry.entryKind),
+			)
+			.all();
+		const forecastRolloverMoves = this.db
+			.select()
+			.from(forecastRolloverMove)
+			.where(eq(forecastRolloverMove.budgetId, budgetId))
+			.orderBy(
+				asc(forecastRolloverMove.month),
+				asc(forecastRolloverMove.createdAt),
+				asc(forecastRolloverMove.id),
+			)
+			.all();
+		const forecastRolloverResets = this.db
+			.select()
+			.from(forecastRolloverReset)
+			.where(eq(forecastRolloverReset.budgetId, budgetId))
+			.orderBy(
+				asc(forecastRolloverReset.targetKey),
+				asc(forecastRolloverReset.month),
+			)
+			.all();
+
 		return {
 			formatVersion: BACKUP_FORMAT_VERSION,
 			exportedAt: new Date().toISOString(),
 			appVersion,
 			budget: scrubBudget(budgetRow),
 			accounts: accounts.map(withoutSyncState),
+			accountBalanceSnapshots,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),
+			targetSnoozes,
 			payees: payees.map(withoutSyncState),
 			tags: tags.map(withoutSyncState),
 			transactions: transactions.map(scrubTransaction),
@@ -682,10 +782,14 @@ export class ExportService {
 			splits,
 			transactionSplitTags,
 			scheduledTransactions: scheduledTransactions.map(withoutSyncState),
+			scheduledTransactionOccurrences,
 			scheduledTransactionTags,
 			scheduledTransactionSplits,
 			scheduledTransactionSplitTags,
 			monthlyBudgets: monthlyBudgets.map(withoutSyncState),
+			forecastPlanEntries: forecastPlanEntries.map(withoutSyncState),
+			forecastRolloverMoves,
+			forecastRolloverResets,
 			syncedTransactionTombstones,
 		};
 	}

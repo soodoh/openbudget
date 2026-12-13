@@ -22,7 +22,7 @@
 		"typecheck": "turbo typecheck",
 		"check:skills": "bash scripts/check-skills-lock.sh",
 		"check:changesets": "bash scripts/check-changesets.sh",
-		"check:agent": "bun run check:skills && bun run check:changesets && bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run && bun run test:smoke",
+		"check:agent": "bun install --frozen-lockfile && bun run check:skills && bun run check:changesets && bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run && bun run test:smoke",
 		"prepare": "test ! -e .git || lefthook install",
 		"changeset": "changeset",
 		"version": "changeset version"

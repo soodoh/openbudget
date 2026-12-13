@@ -24,16 +24,14 @@ import {
 	loadOnBudgetVisibleNormalLineItems,
 	validateMonthRange,
 } from "./ledger-line-items";
+import { ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class ReportServiceError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
+export class ReportServiceError extends ServiceError {
+	constructor(status: ServiceError["status"], message: string) {
+		super(status, message);
 		this.name = "ReportServiceError";
-		this.status = status;
 	}
 }
 

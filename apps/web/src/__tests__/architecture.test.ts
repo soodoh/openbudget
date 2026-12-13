@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+	BUDGET_MODE_LABELS,
+	FORECAST_LAYOUT_LABELS,
+	TRANSACTION_HIDDEN_BADGE_LABELS,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
+	UNCATEGORIZED_TRANSACTION_LABELS,
+} from "@/lib/contracts/common";
 
 const srcRoot = join(import.meta.dirname, "..");
 const servicesDir = join(srcRoot, "lib/services");
@@ -15,7 +23,209 @@ function countLedgerInserts(source: string): number {
 	return source.match(LEDGER_INSERT)?.length ?? 0;
 }
 
+// Display-label maps whose values must not be retyped as whole string literals.
+const LITERAL_BANNED_LABEL_MAPS = {
+	BUDGET_MODE_LABELS,
+	FORECAST_LAYOUT_LABELS,
+	TRANSACTION_HIDE_ACTION_LABELS,
+	TRANSACTION_UNHIDE_ACTION_LABELS,
+	TRANSACTION_HIDDEN_BADGE_LABELS,
+} as const;
+
+// `"…"`, `'…'`, or a template literal. Templates are tokenized whole, `${}`
+// included, so an interpolated template can't misalign the quote pairing for
+// the literals after it. The whole literal is compared against the label
+// values, so a longer string or an interpolated template never matches.
+const STRING_LITERAL =
+	/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
+
+function findHardcodedLabels(source: string): string[] {
+	const found: string[] = [];
+	for (const [mapName, labels] of Object.entries(LITERAL_BANNED_LABEL_MAPS)) {
+		const values = new Set<string>(Object.values(labels));
+		for (const match of source.matchAll(STRING_LITERAL)) {
+			const text = match[1] ?? match[2] ?? match[3] ?? "";
+			if (values.has(text)) found.push(mapName);
+		}
+	}
+	return found;
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const UNCATEGORIZED_TERNARY = (() => {
+	const [first, second] = Object.values(UNCATEGORIZED_TRANSACTION_LABELS).map(
+		(label) => {
+			const text = escapeRegExp(label);
+			return `(?:"${text}"|'${text}'|\`${text}\`)`;
+		},
+	);
+	return new RegExp(
+		`\\?\\s*${first}\\s*:\\s*${second}|\\?\\s*${second}\\s*:\\s*${first}`,
+	);
+})();
+
+function hasUncategorizedTernary(source: string): boolean {
+	return UNCATEGORIZED_TERNARY.test(source);
+}
+
+const EXPORTED_ERROR_CLASS =
+	/export\s+(?:abstract\s+)?class\s+(\w*Error)\b(?:\s+extends\s+(\w+))?/g;
+
+// Exported `*Error` classes that do not reach `ServiceError` through their
+// `extends` chain, as `{ file, name }`. `ServiceError` itself is the root.
+function findErrorsOutsideServiceError(
+	sources: Record<string, string>,
+): { file: string; name: string }[] {
+	const parentOf = new Map<string, string | undefined>();
+	const declaredIn = new Map<string, string>();
+	for (const [file, source] of Object.entries(sources)) {
+		for (const match of source.matchAll(EXPORTED_ERROR_CLASS)) {
+			parentOf.set(match[1], match[2]);
+			declaredIn.set(match[1], file);
+		}
+	}
+	const reachesServiceError = (name: string, seen = new Set<string>()) => {
+		if (name === "ServiceError") return true;
+		const parent = parentOf.get(name);
+		if (!parent || seen.has(name)) return false;
+		return reachesServiceError(parent, seen.add(name));
+	};
+	return [...parentOf.keys()]
+		.filter((name) => !reachesServiceError(name))
+		.map((name) => ({ file: declaredIn.get(name) ?? "", name }));
+}
+
 describe("architecture guardrails", () => {
+	it("finds exported service error classes that do not extend ServiceError", () => {
+		expect(
+			findErrorsOutsideServiceError({
+				"a.ts": `export class ServiceError extends Error {}
+export class FooError extends ServiceError {}
+export class BarError extends FooError {}
+export abstract class BazError extends BarError {}`,
+			}),
+		).toEqual([]);
+		expect(
+			findErrorsOutsideServiceError({
+				"a.ts": `export class ServiceError extends Error {}
+export class FooError extends Error {}
+export class BarError extends FooError {}
+export class PlainError {}
+class LocalError extends Error {}`,
+			}),
+		).toEqual([
+			{ file: "a.ts", name: "FooError" },
+			{ file: "a.ts", name: "BarError" },
+			{ file: "a.ts", name: "PlainError" },
+		]);
+	});
+
+	it("makes every exported error class in lib/services extend ServiceError", () => {
+		const sources: Record<string, string> = {};
+		for (const file of readdirSync(servicesDir, { recursive: true })) {
+			const path = String(file).replaceAll("\\", "/");
+			if (!/\.tsx?$/.test(path)) continue;
+			sources[`lib/services/${path}`] = readFileSync(
+				join(servicesDir, path),
+				"utf8",
+			);
+		}
+		const offenders = findErrorsOutsideServiceError(sources).map(
+			({ file, name }) => `${name} (${file})`,
+		);
+		expect(
+			offenders,
+			"The /api/v1 dispatcher maps only ServiceError; anything else becomes a 500. Make these classes extend ServiceError:",
+		).toEqual([]);
+	});
+
+	it("finds hardcoded mode/layout/hide labels as whole string literals", () => {
+		expect(findHardcodedLabels(`const a = "Forecast Mode";`)).toEqual([
+			"BUDGET_MODE_LABELS",
+		]);
+		expect(findHardcodedLabels(`const a = 'Flex Layout';`)).toEqual([
+			"FORECAST_LAYOUT_LABELS",
+		]);
+		expect(findHardcodedLabels("const a = `Hide from reports`;")).toEqual([
+			"TRANSACTION_HIDE_ACTION_LABELS",
+		]);
+		expect(findHardcodedLabels(`x = "Show in reports"`)).toEqual([
+			"TRANSACTION_UNHIDE_ACTION_LABELS",
+		]);
+		expect(findHardcodedLabels(`x = "Hidden from budget & reports"`)).toEqual([
+			"TRANSACTION_HIDDEN_BADGE_LABELS",
+		]);
+		// Text inside a longer string or template does not count.
+		expect(findHardcodedLabels(`x = "Switch to Forecast Mode now"`)).toEqual(
+			[],
+		);
+		expect(findHardcodedLabels(`x = \`in \${mode} Forecast Mode\``)).toEqual(
+			[],
+		);
+		// A literal after an interpolated template is still found.
+		expect(
+			findHardcodedLabels(`a = \`x \${y}\`; b = \`Forecast Mode\`;`),
+		).toEqual(["BUDGET_MODE_LABELS"]);
+	});
+
+	it("finds an uncategorized-label ternary, in either order and across lines", () => {
+		expect(
+			hasUncategorizedTernary(
+				`mode === "forecast" ? "Uncategorized" : "Ready to Assign"`,
+			),
+		).toBe(true);
+		expect(
+			hasUncategorizedTernary(
+				`mode === "zero_based" ? 'Ready to Assign' : 'Uncategorized'`,
+			),
+		).toBe(true);
+		expect(
+			hasUncategorizedTernary(
+				`isForecast\n\t? "Uncategorized"\n\t: "Ready to Assign"`,
+			),
+		).toBe(true);
+		expect(
+			hasUncategorizedTernary("ok ? `Uncategorized` : `Ready to Assign`"),
+		).toBe(true);
+		expect(hasUncategorizedTernary(`label = "Ready to Assign"`)).toBe(false);
+		expect(
+			hasUncategorizedTernary(`ok ? "Uncategorized" : "Something else"`),
+		).toBe(false);
+		expect(hasUncategorizedTernary(`ok ? "Ready to Assign" : "None"`)).toBe(
+			false,
+		);
+	});
+
+	it("takes mode/layout/hide display labels from lib/contracts/common.ts", () => {
+		const offenders: string[] = [];
+		for (const file of readdirSync(srcRoot, { recursive: true })) {
+			const path = String(file).replaceAll("\\", "/");
+			if (!/\.tsx?$/.test(path)) continue;
+			if (path.startsWith("__tests__/") || path.includes("/__tests__/")) {
+				continue;
+			}
+			if (/\.test\.tsx?$/.test(path) || path === "lib/contracts/common.ts") {
+				continue;
+			}
+			const source = readFileSync(join(srcRoot, path), "utf8");
+			for (const mapName of new Set(findHardcodedLabels(source))) {
+				offenders.push(`${path}: use ${mapName} from lib/contracts/common`);
+			}
+			if (hasUncategorizedTernary(source)) {
+				offenders.push(
+					`${path}: use UNCATEGORIZED_TRANSACTION_LABELS from lib/contracts/common`,
+				);
+			}
+		}
+		expect(
+			offenders,
+			"Import display labels from lib/contracts/common instead of hardcoding mode/kind ternaries",
+		).toEqual([]);
+	});
+
 	it("counts ledger transaction inserts, including through insert helpers", () => {
 		expect(countLedgerInserts("tx.insert(transaction)")).toBe(1);
 		expect(countLedgerInserts("db.insert( transaction )")).toBe(1);

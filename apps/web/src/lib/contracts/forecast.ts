@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
 	BUDGETING_SCOPES,
+	type BudgetingScope,
+	type BudgetMode,
 	type CategoryGroupKind,
 	FLEX_BUCKETS,
 	type FlexBucket,
@@ -51,6 +53,33 @@ export function forecastPlanTargetKey(target: ForecastPlanTarget): string {
 		case "flex_budget":
 			return "flex_budget";
 	}
+}
+
+/** Whether two plan targets are the same row; a Move Rollover needs two different ones. */
+export function isSameForecastPlanTarget(
+	a: ForecastPlanTarget,
+	b: ForecastPlanTarget,
+): boolean {
+	return forecastPlanTargetKey(a) === forecastPlanTargetKey(b);
+}
+
+/**
+ * Whether a Category Group of `kind` can be a plan target (Planned, Rollover,
+ * Move and Reset Rollover, Group-Level Budgeting): only expense groups. Also
+ * the Category rule for Flex Bucket and Rollover in `requireForecastCategory`.
+ */
+export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
+	return kind === "expense";
+}
+
+/**
+ * Whether a Category in a Category Group of `kind` can hold a Planned amount:
+ * income and expense Categories can, Credit Card Payment Categories never do.
+ */
+export function canHoldForecastPlanned(
+	kind: CategoryGroupKind,
+): kind is PlanningGroupKind {
+	return kind !== "cc_payment";
 }
 
 const forecastMonth = z.string().refine(isValidMonth, "Expected YYYY-MM");
@@ -197,6 +226,115 @@ export interface RolloverSettings {
 	startBalance: Minor;
 	disabledFromMonth: Month | null;
 	earlierPeriods: RolloverPeriod[];
+}
+
+/** A stored **Rollover**, keyed like the schema's columns. */
+export interface RolloverColumns {
+	rolloverEnabled: boolean;
+	rolloverConfigured: boolean;
+	rolloverStartMonth: Month | null;
+	rolloverStartBalance: Minor;
+	rolloverDisabledFromMonth: Month | null;
+	rolloverEarlierPeriods: RolloverPeriod[];
+}
+
+/**
+ * What a row stores when opt-in **Rollover** was never configured: the
+ * schema's column defaults (`rolloverColumns()` in `db/schema.ts`; keep the two
+ * in sync), and all a Zero-Based Budget ever holds.
+ */
+export const ROLLOVER_NOT_CONFIGURED: Readonly<RolloverColumns> = {
+	rolloverEnabled: false,
+	rolloverConfigured: false,
+	rolloverStartMonth: null,
+	rolloverStartBalance: 0,
+	rolloverDisabledFromMonth: null,
+	rolloverEarlierPeriods: [],
+};
+
+/** The **Flex Bucket** and **Budgeting Scope** a row stores when neither was set. */
+export const FLEX_BUCKET_NOT_CONFIGURED: FlexBucket = "flex";
+export const BUDGETING_SCOPE_NOT_CONFIGURED: BudgetingScope = "by_category";
+
+function isRolloverNotConfigured(rollover: RolloverColumns): boolean {
+	return (
+		rollover.rolloverEnabled === ROLLOVER_NOT_CONFIGURED.rolloverEnabled &&
+		rollover.rolloverConfigured ===
+			ROLLOVER_NOT_CONFIGURED.rolloverConfigured &&
+		rollover.rolloverStartMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartMonth &&
+		rollover.rolloverStartBalance ===
+			ROLLOVER_NOT_CONFIGURED.rolloverStartBalance &&
+		rollover.rolloverDisabledFromMonth ===
+			ROLLOVER_NOT_CONFIGURED.rolloverDisabledFromMonth &&
+		rollover.rolloverEarlierPeriods.length === 0
+	);
+}
+
+/**
+ * Why a row can't hold a **Flex Bucket** other than the default in a `mode`
+ * Budget, or null when it can. Only Forecast Budgets use Flex Buckets; a
+ * Zero-Based row always stores the default.
+ */
+export function flexBucketModeRefusal(
+	mode: BudgetMode,
+	bucket: FlexBucket,
+): string | null {
+	return mode === "zero_based" && bucket !== FLEX_BUCKET_NOT_CONFIGURED
+		? "Flex Buckets are only allowed in Forecast Mode"
+		: null;
+}
+
+/**
+ * Why a `mode` Budget can't hold this **Forecast Layout**, or null. Only
+ * Forecast Budgets can set one (`ForecastSettingsService.setLayout` is gated
+ * to Forecast Mode); a Zero-Based Budget always stores the default, `flex`.
+ * Migration Import's blocking preview error; no service writes it in Zero-Based.
+ */
+export function forecastLayoutModeRefusal(
+	mode: BudgetMode,
+	layout: ForecastLayout,
+): string | null {
+	return mode === "zero_based" && layout !== "flex"
+		? "Category Layout is only allowed in Forecast Mode"
+		: null;
+}
+
+/**
+ * Why a `mode` Budget can't have its Flex Layout initialized, or null. A
+ * Zero-Based Budget always stores `false`; only `setLayout`, which is gated to
+ * Forecast Mode, sets it. Migration Import's blocking preview error.
+ */
+export function flexLayoutInitializedModeRefusal(
+	mode: BudgetMode,
+	flexLayoutInitialized: boolean,
+): string | null {
+	return mode === "zero_based" && flexLayoutInitialized
+		? "An initialized Flex Layout is only allowed in Forecast Mode"
+		: null;
+}
+
+/** Why a group can't use `scope` in a `mode` Budget (`By Group` is Forecast only), or null. */
+export function budgetingScopeModeRefusal(
+	mode: BudgetMode,
+	scope: BudgetingScope,
+): string | null {
+	return mode === "zero_based" && scope !== BUDGETING_SCOPE_NOT_CONFIGURED
+		? "Group-Level Budgeting (By Group) is only allowed in Forecast Mode"
+		: null;
+}
+
+/**
+ * Why a row can't hold this opt-in, signed **Rollover** in a `mode` Budget
+ * (Forecast only; Zero-Based has its own mandatory envelope Rollover), or null.
+ */
+export function rolloverModeRefusal(
+	mode: BudgetMode,
+	rollover: RolloverColumns,
+): string | null {
+	return mode === "zero_based" && !isRolloverNotConfigured(rollover)
+		? "Opt-in Rollover is only allowed in Forecast Mode"
+		: null;
 }
 
 /**

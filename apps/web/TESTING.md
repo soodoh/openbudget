@@ -39,7 +39,19 @@ cd apps/web && bun run test:run src/__tests__/components/register/transaction-re
 
 Run Vitest through these scripts. Starting it another way (`bunx vitest`,
 `npx vitest`) runs it under Node, so the config throws an error naming
-`bun run test:run`.
+`bun run test:run`. `bun test` (Bun's own runner) is refused too:
+`apps/web/bunfig.toml` preloads `scripts/refuse-bun-test.ts`, which prints
+the same pointer and exits 1 before any test runs. This applies when `bun test`
+is run from `apps/web`; the root `smoke:container` script is unaffected.
+
+When Vitest detects an agent (built-in behavior, not set in
+`vitest.config.ts`), it uses the `minimal` reporter with
+`silent: "passed-only"`, which hides console output from passing tests,
+including `console.log`. Add `--silent=false` to see it:
+
+```sh
+cd apps/web && bun run test:run <file> --silent=false
+```
 
 ## Test suites
 
@@ -75,6 +87,32 @@ Run Vitest through these scripts. Starting it another way (`bunx vitest`,
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
+
+## Console output
+
+Both Vitest projects load `src/__tests__/console-guard.ts`. A test fails if code
+under test calls `console.error` or `console.warn` and the test did not opt in;
+the failure shows the logged arguments and where they were logged. Calls from
+a test file's `afterAll` fail the file; calls after the file's last hook can't
+fail anything and go to the real console.
+`console.log`, `info` and `debug` are not guarded.
+
+To opt in, spy on the method in the test and assert on the calls:
+
+```ts
+const error = vi.spyOn(console, "error").mockImplementation(() => {});
+// ...exercise the code...
+expect(error).toHaveBeenCalledWith(expect.stringContaining("expected message"));
+```
+
+While your spy is installed, calls are yours, with or without
+`mockImplementation`. The guard is not a spy, so `vi.restoreAllMocks()` and
+`vi.resetModules()` don't remove it. Don't opt in only to silence noise: a
+stray `InstanceConfigError` or config warning means the test needs injected
+config (`mockConfig` / `testConfig`).
+
+To see console output from passing tests, see
+[Run tests](#run-tests) (`--silent=false`).
 
 ## Behavior coverage
 

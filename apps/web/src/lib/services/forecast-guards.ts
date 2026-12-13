@@ -5,9 +5,9 @@ import type {
 	CategoryGroupKind,
 	ForecastLayout,
 } from "@/lib/contracts/common";
-import type {
-	ForecastPlanTarget,
-	PlanningGroupKind,
+import {
+	type ForecastPlanTarget,
+	isForecastExpenseGroup,
 } from "@/lib/contracts/forecast";
 import { requireForecastMode } from "./budget-mode-guard";
 import {
@@ -68,19 +68,22 @@ export function requireForecastExpenseGroup(
 		)
 		.get();
 	if (!group) throw new ServiceError(404, "Category Group not found");
-	if (group.kind !== "expense") throw new ServiceError(422, notExpenseMessage);
+	if (!isForecastExpenseGroup(group.kind))
+		throw new ServiceError(422, notExpenseMessage);
 }
 
 /**
  * Validates that `categoryId` is a Category of the budget whose Category Group
- * kind is one of `kinds`: 404 when missing, 422 with `notAllowedMessage`
- * otherwise. Expense-only settings (Flex Bucket, Rollover) pass `["expense"]`.
+ * kind satisfies `isAllowedKind`: 404 when missing, 422 with
+ * `notAllowedMessage` otherwise. Pass a rule from `lib/contracts/forecast.ts`
+ * (`isForecastExpenseGroup` for Flex Bucket and Rollover, `canHoldForecastPlanned`
+ * for Planned) so Migration Import validation can apply the same one.
  */
 export function requireForecastCategory(
 	db: DbExecutor,
 	budgetId: string,
 	categoryId: string,
-	kinds: readonly PlanningGroupKind[],
+	isAllowedKind: (kind: CategoryGroupKind) => boolean,
 	notAllowedMessage: string,
 ): void {
 	const row = db
@@ -92,9 +95,7 @@ export function requireForecastCategory(
 		)
 		.get();
 	if (!row) throw new ServiceError(404, "Category not found");
-	if (!(kinds as readonly CategoryGroupKind[]).includes(row.kind)) {
-		throw new ServiceError(422, notAllowedMessage);
-	}
+	if (!isAllowedKind(row.kind)) throw new ServiceError(422, notAllowedMessage);
 }
 
 /**

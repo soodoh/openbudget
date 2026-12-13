@@ -1355,6 +1355,124 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.toMatchTextContent("Hidden from budget & reports");
 	});
 
+	it.each([
+		{
+			mode: "zero_based",
+			label: "Ready to Assign",
+			otherLabel: "Uncategorized",
+		},
+		{
+			mode: "forecast",
+			label: "Uncategorized",
+			otherLabel: "Ready to Assign",
+		},
+	] as const)(
+		"labels uncategorized rows, split lines, the edit Category select, and the bulk Categorize clear item as '$label' in $mode mode",
+		async ({ mode, label, otherLabel }) => {
+			const uncategorizedTx: TransactionDto = {
+				...mockTransactions[1],
+				id: "tx-uncat",
+				payeeName: "Corner Store",
+				categoryId: null,
+				categoryName: null,
+				tags: [],
+			};
+			const splitTx: TransactionDto = {
+				...mockTransactions[1],
+				id: "tx-split-uncat",
+				payeeName: "Department Store",
+				categoryId: null,
+				categoryName: null,
+				tags: [],
+				splits: [
+					{
+						id: "sp-cat",
+						transactionId: "tx-split-uncat",
+						payeeId: null,
+						transferTransactionId: null,
+						transferAccountId: null,
+						categoryId: "cat-util",
+						categoryName: "Utilities",
+						amount: -3000,
+						memo: null,
+						tags: [],
+					},
+					{
+						id: "sp-uncat",
+						transactionId: "tx-split-uncat",
+						payeeId: null,
+						transferTransactionId: null,
+						transferAccountId: null,
+						categoryId: null,
+						categoryName: null,
+						amount: -2000,
+						memo: null,
+						tags: [],
+					},
+				],
+			};
+			ledgerRequestMock.mockResolvedValue({
+				transactions: [uncategorizedTx, splitTx],
+				nextCursor: null,
+				hiddenCount: 0,
+			} satisfies TransactionListResponse);
+			useBudgetsMock.mockReturnValue({
+				data: [{ ...zeroBasedBudget, mode }],
+				isLoading: false,
+			});
+
+			const { renderResult } = renderRegister({
+				budgetId: "budget-1",
+				accountId: "acc-checking",
+			});
+			await renderResult;
+
+			// Category cell of a non-split, non-transfer row with no Category
+			await expect
+				.element(page.getByTestId("transaction-row-tx-uncat"))
+				.toMatchTextContent(label);
+			await expect
+				.element(page.getByTestId("transaction-row-tx-uncat"))
+				.not.toMatchTextContent(otherLabel);
+
+			// Expanded split line with no Category
+			await page
+				.getByTestId("transaction-row-tx-split-uncat")
+				.getByRole("button", { name: /Split \(2\)/ })
+				.click();
+			await expect
+				.element(page.getByTestId("split-row-sp-uncat"))
+				.toMatchTextContent(`2. ${label}`);
+			await expect
+				.element(page.getByTestId("split-row-sp-cat"))
+				.toMatchTextContent(/1\. Utilities/);
+
+			// Bulk Categorize clear-Category item still sends categoryId: null
+			await page.getByLabelText("Select transaction Corner Store").click();
+			await page
+				.getByTestId("bulk-action-bar")
+				.getByRole("button", { name: "Categorize" })
+				.click();
+			await page.getByRole("menuitem", { name: label, exact: true }).click();
+			expect(bulkMutate).toHaveBeenCalledWith(
+				{
+					transactionIds: ["tx-uncat"],
+					action: "set_category",
+					categoryId: null,
+				},
+				expect.any(Object),
+			);
+
+			// Edit row's Category trigger
+			await page.getByLabelText("Edit transaction Corner Store").click();
+			await expect
+				.element(
+					page.getByTestId("edit-transaction-form").getByLabelText("Category"),
+				)
+				.toMatchTextContent(label);
+		},
+	);
+
 	it("always displays hidden rows with a clear badge upon entering Reconciliation regardless of default toggle", async () => {
 		const hiddenTx: TransactionDto = {
 			...mockTransactions[1],
