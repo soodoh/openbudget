@@ -52,6 +52,7 @@ import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 import {
 	listRuleReferences,
+	mapRuleReferences,
 	type RuleReferenceKind,
 	type RuleReferenceSite,
 } from "@/lib/transaction-rule-references";
@@ -149,32 +150,52 @@ function requireRuleReferences(
 }
 
 /**
- * Flags the Budget's rules that name a member who just left it, as Reviewer
- * or Member Attribution, so Needs Attention lists them until they are fixed.
+ * Falls the Budget's rules back off a member and flags them so Needs
+ * Attention lists them until they are fixed. A member who left the Budget
+ * (`removed`) loses both kinds of reference; a member demoted to Viewer
+ * (`demoted`) can still hold Member Attribution, so only Reviewer references
+ * go. A Reviewer becomes Anyone and a Member Attribution becomes Shared. A
+ * criterion that named only that member is dropped, which would widen the
+ * rule, so such a rule is switched off.
  */
-export function flagRulesNamingRemovedMember(
+export function fallBackRulesNamingMember(
 	db: DbExecutor,
 	budgetId: string,
 	member: { userId: string; name: string },
+	change: "removed" | "demoted",
 ) {
-	const warning = `Member "${member.name}" was removed from this Budget.`;
+	const kinds: RuleReferenceKind[] =
+		change === "removed" ? ["reviewer", "memberAttribution"] : ["reviewer"];
+	const warning =
+		change === "removed"
+			? `Member "${member.name}" was removed from this Budget.`
+			: `Member "${member.name}" is now a Viewer and cannot be a Reviewer.`;
 	for (const rule of db
 		.select()
 		.from(transactionRule)
 		.where(eq(transactionRule.budgetId, budgetId))
 		.all()) {
 		const names = listRuleReferences(rule).some(
-			(ref) =>
-				(ref.kind === "reviewer" || ref.kind === "memberAttribution") &&
-				ref.id === member.userId,
+			(ref) => kinds.includes(ref.kind) && ref.id === member.userId,
 		);
 		if (!names) continue;
+		const next = mapRuleReferences(rule, (ref) =>
+			kinds.includes(ref.kind) && ref.id === member.userId ? null : ref.id,
+		);
+		const widened = next.conditions.length < rule.conditions.length;
 		db.update(transactionRule)
 			.set({
+				conditions: next.conditions,
+				actions: next.actions,
+				...(widened && { enabled: false }),
 				hasWarning: true,
-				warningMessage: rule.warningMessage
-					? `${rule.warningMessage} ${warning}`
-					: warning,
+				warningMessage: [
+					rule.warningMessage,
+					warning,
+					widened && "The rule is off because its criteria named this member.",
+				]
+					.filter(Boolean)
+					.join(" "),
 				updatedAt: new Date(),
 			})
 			.where(eq(transactionRule.id, rule.id))

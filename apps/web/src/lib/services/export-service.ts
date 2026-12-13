@@ -73,11 +73,36 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
  * still reads it after a restore. Add a column here to drop it; the types and
  * the removal both follow this list.
  */
-const DROPPED_BUDGET_COLUMNS = ["createdBy"] as const;
-const DROPPED_TRANSACTION_COLUMNS = ["reviewerId", "bankConnectionId"] as const;
+const DROPPED_BUDGET_COLUMNS = [
+	"createdBy",
+	// Household collaboration settings: restored Budgets start from the defaults.
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const;
+/** Member Attribution names a user of this instance, so a backup leaves it out. */
+const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId"] as const;
+const DROPPED_TRANSACTION_COLUMNS = [
+	"reviewerId",
+	"bankConnectionId",
+	"attributedUserId",
+] as const;
+const DROPPED_SPLIT_COLUMNS = ["attributedUserId"] as const;
 
 type BackupBudget = WithoutSyncState<
 	Omit<typeof budget.$inferSelect, (typeof DROPPED_BUDGET_COLUMNS)[number]>
+>;
+type BackupAccount = WithoutSyncState<
+	Omit<
+		typeof financialAccount.$inferSelect,
+		(typeof DROPPED_ACCOUNT_COLUMNS)[number]
+	>
+>;
+type BackupSplit = Omit<
+	typeof transactionSplit.$inferSelect,
+	(typeof DROPPED_SPLIT_COLUMNS)[number]
 >;
 type BackupTransaction = WithoutSyncState<
 	Omit<
@@ -92,7 +117,7 @@ export interface BudgetBackup {
 	exportedAt: string;
 	appVersion: string;
 	budget: BackupBudget;
-	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	accounts: BackupAccount[];
 	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
@@ -102,7 +127,7 @@ export interface BudgetBackup {
 	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
 	transactions: BackupTransaction[];
 	transactionTags: Array<typeof transactionTag.$inferSelect>;
-	splits: Array<typeof transactionSplit.$inferSelect>;
+	splits: BackupSplit[];
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<
 		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
@@ -769,7 +794,9 @@ export class ExportService {
 			exportedAt: new Date().toISOString(),
 			appVersion,
 			budget: scrubBudget(budgetRow),
-			accounts: accounts.map(withoutSyncState),
+			accounts: accounts.map((row) =>
+				withoutSyncState(withoutColumns(row, DROPPED_ACCOUNT_COLUMNS)),
+			),
 			accountBalanceSnapshots,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
@@ -779,7 +806,7 @@ export class ExportService {
 			tags: tags.map(withoutSyncState),
 			transactions: transactions.map(scrubTransaction),
 			transactionTags,
-			splits,
+			splits: splits.map((row) => withoutColumns(row, DROPPED_SPLIT_COLUMNS)),
 			transactionSplitTags,
 			scheduledTransactions: scheduledTransactions.map(withoutSyncState),
 			scheduledTransactionOccurrences,

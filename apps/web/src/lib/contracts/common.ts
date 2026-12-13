@@ -4,6 +4,20 @@ export type Day = string;
 export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
 export type BudgetRole = (typeof BUDGET_ROLES)[number];
 
+/** Roles a Shareable Invite Link can grant; an Owner is added directly. */
+export const INVITE_ROLES = ["editor", "viewer"] as const;
+export type InviteRole = (typeof INVITE_ROLES)[number];
+
+/** A Shareable Invite Link stays redeemable for 14 days. */
+export const INVITE_LIFETIME_DAYS = 14;
+
+export const AVATAR_MODES = [
+	"initials_color",
+	"emoji",
+	"uploaded_image",
+] as const;
+export type AvatarMode = (typeof AVATAR_MODES)[number];
+
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
 export const AUTO_ASSIGN_STRATEGIES = [

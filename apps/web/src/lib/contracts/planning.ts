@@ -4,6 +4,7 @@ import {
 	type AccountType,
 	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
+	type AvatarMode,
 	type BudgetRole,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
@@ -403,11 +404,21 @@ export interface BudgetMemberDto {
 	name: string;
 	email: string;
 	role: BudgetRole;
+	avatarMode: AvatarMode;
+	avatarEmoji: string | null;
+	/** Whether an uploaded Member Avatar exists to serve. */
+	hasAvatarImage: boolean;
 }
 
 export interface AddMemberInput {
 	email: string;
 	role: BudgetRole;
+}
+
+export interface TransferOwnershipInput {
+	targetUserId: string;
+	/** Stay an Owner beside the new one instead of stepping down to Editor. */
+	keepCoOwner?: boolean;
 }
 
 export interface UpdateMemberRoleInput {

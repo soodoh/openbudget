@@ -54,7 +54,18 @@ export class ServiceError extends Error {
 	 * `headers` are extra response headers (such as `Retry-After`).
 	 */
 	constructor(
-		readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 503,
+		readonly status:
+			| 400
+			| 401
+			| 403
+			| 404
+			| 409
+			| 410
+			| 413
+			| 415
+			| 422
+			| 429
+			| 503,
 		message: string,
 		readonly details?: Record<string, unknown>,
 		readonly headers?: Record<string, string>,

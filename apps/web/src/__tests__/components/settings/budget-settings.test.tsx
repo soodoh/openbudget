@@ -41,6 +41,9 @@ const owner: BudgetMemberDto = {
 	name: "Casey",
 	email: "casey@example.com",
 	role: "owner",
+	avatarMode: "initials_color",
+	avatarEmoji: null,
+	hasAvatarImage: false,
 };
 const memberUrl = "/api/budgets/original/members";
 const tagsUrl = "/api/budgets/original/tags";
