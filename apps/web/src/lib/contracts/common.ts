@@ -1457,3 +1457,24 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	accounts_summary: "Accounts Summary",
 	investments_summary: "Investments Summary",
 };
+
+/** Canonical account families aggregated by the **Dashboard** Accounts Summary band. */
+export const DASHBOARD_ACCOUNT_FAMILIES = [
+	"cash",
+	"credit_cards",
+	"loans",
+	"investments",
+	"tracking",
+] as const;
+export type DashboardAccountFamily =
+	(typeof DASHBOARD_ACCOUNT_FAMILIES)[number];
+export const DASHBOARD_ACCOUNT_FAMILY_LABELS: Record<
+	DashboardAccountFamily,
+	string
+> = {
+	cash: "Cash",
+	credit_cards: "Credit Cards",
+	loans: "Loans",
+	investments: "Investments",
+	tracking: "Tracking",
+};
