@@ -57,7 +57,11 @@ export function GoalsPage({
 		isPending: goalsPending,
 		error: goalsError,
 	} = useGoals(budgetId);
-	const { data: forecastMonth } = useForecastMonth(budgetId, currentMonth);
+	const {
+		data: forecastMonth,
+		isPending: forecastPending,
+		error: forecastError,
+	} = useForecastMonth(budgetId, currentMonth);
 
 	const createGoal = useCreateGoal(budgetId);
 	const updateGoal = useUpdateGoal(budgetId);
@@ -130,14 +134,19 @@ export function GoalsPage({
 		}
 	}
 
-	async function handleGoalUpdate(goalId: string, input: UpdateGoalInput) {
+	async function handleGoalUpdate(
+		goalId: string,
+		input: UpdateGoalInput,
+	): Promise<boolean> {
 		setMutationError(null);
 		try {
 			await updateGoal.mutateAsync({ goalId, input });
+			return true;
 		} catch (err) {
 			setMutationError(
 				err instanceof Error ? err.message : "Could not update Goal",
 			);
+			return false;
 		}
 	}
 
@@ -169,9 +178,11 @@ export function GoalsPage({
 	const basePlannedGoals =
 		forecastMonth?.totals.plannedGoals ?? goalsData?.totalPlannedGoals ?? 0;
 	const livePlannedGoals = Math.max(0, basePlannedGoals + previewMonthlyDelta);
-	const expectedIncome = forecastMonth?.totals.expectedIncome ?? 0;
-	const plannedExpenses = forecastMonth?.totals.plannedExpenses ?? 0;
-	const liveLeftToBudget = expectedIncome - plannedExpenses - livePlannedGoals;
+	const liveLeftToBudget = forecastMonth
+		? forecastMonth.totals.expectedIncome -
+			forecastMonth.totals.plannedExpenses -
+			livePlannedGoals
+		: null;
 
 	return (
 		<div className="space-y-4">
@@ -208,17 +219,33 @@ export function GoalsPage({
 					</div>
 					<div className="flex items-center gap-1.5">
 						<span className="text-muted-foreground">Left to Budget:</span>
-						<span
-							data-testid="ribbon-left-to-budget"
-							className={cn(
-								"font-semibold tabular-nums",
-								liveLeftToBudget < 0
-									? "text-destructive"
-									: "text-emerald-700 dark:text-emerald-400",
-							)}
-						>
-							{formatAmount(liveLeftToBudget, currency)}
-						</span>
+						{liveLeftToBudget !== null ? (
+							<span
+								data-testid="ribbon-left-to-budget"
+								className={cn(
+									"font-semibold tabular-nums",
+									liveLeftToBudget < 0
+										? "text-destructive"
+										: "text-emerald-700 dark:text-emerald-400",
+								)}
+							>
+								{formatAmount(liveLeftToBudget, currency)}
+							</span>
+						) : forecastError ? (
+							<span
+								data-testid="ribbon-left-to-budget"
+								className="font-semibold text-muted-foreground"
+							>
+								Unavailable
+							</span>
+						) : forecastPending ? (
+							<span
+								data-testid="ribbon-left-to-budget"
+								className="font-semibold text-muted-foreground"
+							>
+								Loading…
+							</span>
+						) : null}
 					</div>
 				</div>
 			</div>
@@ -235,6 +262,12 @@ export function GoalsPage({
 			{goalsError && (
 				<p role="alert" className="text-sm text-destructive">
 					{goalsError.message}
+				</p>
+			)}
+
+			{forecastError && (
+				<p role="alert" className="text-sm text-destructive">
+					{forecastError.message}
 				</p>
 			)}
 
@@ -306,9 +339,7 @@ export function GoalsPage({
 								readOnly={readOnly}
 								amountLocked={amountLocked}
 								onEdit={() => openEditDialog(selectedGoal)}
-								onUpdate={(input) =>
-									void handleGoalUpdate(selectedGoal.id, input)
-								}
+								onUpdate={(input) => handleGoalUpdate(selectedGoal.id, input)}
 								onDelete={() => void handleGoalDelete(selectedGoal.id)}
 								onPreviewMonthlyPlannedDelta={setPreviewMonthlyDelta}
 							/>

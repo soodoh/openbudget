@@ -43,36 +43,57 @@ export function SaveUpGoalCanvas({
 	readOnly: boolean;
 	amountLocked: boolean;
 	onEdit: () => void;
-	onUpdate: (input: UpdateGoalInput) => void;
+	onUpdate: (input: UpdateGoalInput) => Promise<boolean>;
 	onDelete: () => void;
 	onPreviewMonthlyPlannedDelta: (delta: Minor) => void;
 }) {
 	const formatAmount = useFormatAmount();
+	const persistedGrowthBps = goal.expectedAnnualGrowthBps ?? 0;
 	const [draftMonthlyPlanned, setDraftMonthlyPlanned] = useState(
 		goal.monthlyPlanned,
 	);
-	const [draftGrowthBps, setDraftGrowthBps] = useState(
-		goal.expectedAnnualGrowthBps ?? 0,
-	);
+	const [draftGrowthBps, setDraftGrowthBps] = useState(persistedGrowthBps);
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pendingPatchRef = useRef<UpdateGoalInput | null>(null);
+	const persistedMonthlyRef = useRef(goal.monthlyPlanned);
+	const persistedGrowthRef = useRef(persistedGrowthBps);
+	persistedMonthlyRef.current = goal.monthlyPlanned;
+	persistedGrowthRef.current = persistedGrowthBps;
 
-	// Sync drafts when the goal's persisted values change.
+	// Sync each slider draft independently when its persisted field changes.
 	useEffect(() => {
 		setDraftMonthlyPlanned(goal.monthlyPlanned);
-		setDraftGrowthBps(goal.expectedAnnualGrowthBps ?? 0);
 		onPreviewMonthlyPlannedDelta(0);
-	}, [
-		goal.monthlyPlanned,
-		goal.expectedAnnualGrowthBps,
-		onPreviewMonthlyPlannedDelta,
-	]);
+	}, [goal.monthlyPlanned, onPreviewMonthlyPlannedDelta]);
+
+	useEffect(() => {
+		setDraftGrowthBps(persistedGrowthBps);
+	}, [persistedGrowthBps]);
 
 	useEffect(() => {
 		return () => {
 			if (debounceRef.current) clearTimeout(debounceRef.current);
 		};
 	}, []);
+
+	async function commitPatch(toSend: UpdateGoalInput) {
+		const ok = await onUpdate(toSend);
+		if (!ok) {
+			if (
+				toSend.monthlyPlanned !== undefined &&
+				pendingPatchRef.current?.monthlyPlanned === undefined
+			) {
+				setDraftMonthlyPlanned(persistedMonthlyRef.current);
+				onPreviewMonthlyPlannedDelta(0);
+			}
+			if (
+				toSend.expectedAnnualGrowthBps !== undefined &&
+				pendingPatchRef.current?.expectedAnnualGrowthBps === undefined
+			) {
+				setDraftGrowthBps(persistedGrowthRef.current);
+			}
+		}
+	}
 
 	function scheduleCommit(patch: UpdateGoalInput) {
 		pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
@@ -81,7 +102,7 @@ export function SaveUpGoalCanvas({
 			if (pendingPatchRef.current) {
 				const toSend = pendingPatchRef.current;
 				pendingPatchRef.current = null;
-				onUpdate(toSend);
+				void commitPatch(toSend);
 			}
 		}, 200);
 	}
@@ -94,7 +115,7 @@ export function SaveUpGoalCanvas({
 		if (pendingPatchRef.current) {
 			const toSend = pendingPatchRef.current;
 			pendingPatchRef.current = null;
-			onUpdate(toSend);
+			void commitPatch(toSend);
 		}
 	}
 
@@ -109,15 +130,17 @@ export function SaveUpGoalCanvas({
 		contributionsLinked: goal.projection.contributionsLinked,
 	});
 
+	// Compute slider bounds from persisted goal values so track scale stays
+	// stable while dragging.
 	const step = sliderStepForCurrency(currency);
 	const maxMonthlySlider = Math.max(
 		step * 80,
-		draftMonthlyPlanned * 2,
 		goal.monthlyPlanned * 2,
-		Math.ceil(((liveProjection.requiredMonthlyToHitTarget ?? 0) * 1.5) / step) *
-			step,
+		Math.ceil(
+			((goal.projection.requiredMonthlyToHitTarget ?? 0) * 1.5) / step,
+		) * step,
 	);
-	const maxGrowthSlider = Math.max(1200, draftGrowthBps);
+	const maxGrowthSlider = Math.max(1200, persistedGrowthBps);
 	const isActive = !goal.isArchived && !goal.isCompleted;
 
 	return (
@@ -183,7 +206,9 @@ export function SaveUpGoalCanvas({
 								size="sm"
 								variant="outline"
 								disabled={readOnly}
-								onClick={() => onUpdate({ isCompleted: !goal.isCompleted })}
+								onClick={() =>
+									void onUpdate({ isCompleted: !goal.isCompleted })
+								}
 								className="h-8 gap-1 text-xs"
 							>
 								{goal.isCompleted ? (
@@ -203,7 +228,7 @@ export function SaveUpGoalCanvas({
 								size="sm"
 								variant="outline"
 								disabled={readOnly}
-								onClick={() => onUpdate({ isArchived: !goal.isArchived })}
+								onClick={() => void onUpdate({ isArchived: !goal.isArchived })}
 								className="h-8 gap-1 text-xs"
 							>
 								{goal.isArchived ? (
@@ -351,7 +376,7 @@ export function SaveUpGoalCanvas({
 									aria-valuetext={`${(draftGrowthBps / 100).toFixed(1)}%`}
 									min={0}
 									max={maxGrowthSlider}
-									step={50}
+									step={10}
 									disabled={readOnly}
 									value={draftGrowthBps}
 									onChange={(e) => {

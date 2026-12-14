@@ -59,7 +59,7 @@ export const updateGoalInput = z
 		isCompleted: z.boolean().optional(),
 		isArchived: z.boolean().optional(),
 	})
-	.refine((data) => Object.keys(data).length > 0, {
+	.refine((data) => Object.values(data).some((value) => value !== undefined), {
 		message: "Provide at least one field to update",
 	});
 export type UpdateGoalInput = z.infer<typeof updateGoalInput>;

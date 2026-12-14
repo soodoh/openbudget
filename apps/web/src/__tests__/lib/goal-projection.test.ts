@@ -153,4 +153,27 @@ describe("Save Up Goal compounding projection math", () => {
 		expect(past.remainingToTarget).toBe(300_000);
 		expect(past.progressPct).toBe(40);
 	});
+
+	it("clamps far-future dates and extreme growth rates to finite safe integers quickly", () => {
+		const startedAt = performance.now();
+		const extreme = computeSaveUpProjection({
+			targetAmount: 10_000_000,
+			targetDate: "9999-12-31",
+			monthlyPlanned: 50_000,
+			expectedAnnualGrowthBps: 10_000, // 100% APR
+			currentMonth: "2026-05",
+			netFunded: 100_000,
+		});
+		const elapsedMs = performance.now() - startedAt;
+
+		expect(elapsedMs).toBeLessThan(100);
+		expect(Number.isSafeInteger(extreme.projectedAtTarget)).toBe(true);
+		expect(extreme.projectedAtTarget).toBe(Number.MAX_SAFE_INTEGER);
+		expect(Number.isSafeInteger(extreme.requiredMonthlyToHitTarget)).toBe(true);
+		expect(extreme.status).toBe("ahead");
+		expect(extreme.projectionCurve).toHaveLength(7);
+		for (const pt of extreme.projectionCurve) {
+			expect(Number.isSafeInteger(pt.balance)).toBe(true);
+		}
+	});
 });

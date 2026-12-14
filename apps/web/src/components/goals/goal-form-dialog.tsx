@@ -137,6 +137,7 @@ export function GoalFormDialog({
 						<div className="space-y-1.5">
 							<Label htmlFor="goal-target-amount">Target amount</Label>
 							<MoneyInput
+								id="goal-target-amount"
 								label="Target amount"
 								value={targetAmount}
 								currency={currency}
@@ -147,6 +148,7 @@ export function GoalFormDialog({
 						<div className="space-y-1.5">
 							<Label htmlFor="goal-monthly-planned">Monthly Planned</Label>
 							<MoneyInput
+								id="goal-monthly-planned"
 								label="Monthly Planned"
 								value={monthlyPlanned}
 								currency={currency}

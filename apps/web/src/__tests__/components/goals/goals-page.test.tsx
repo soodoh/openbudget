@@ -48,7 +48,13 @@ function makeGoal(
 	};
 }
 
-function createGoalsApiStub(initialGoals: GoalDto[]) {
+function createGoalsApiStub(
+	initialGoals: GoalDto[],
+	options: {
+		patchFailureMessage?: string;
+		forecastMonthResponse?: () => Promise<Response> | Response;
+	} = {},
+) {
 	let goals = initialGoals.map((g) => ({ ...g }));
 	const calls: Array<{ method: string; url: string; body?: unknown }> = [];
 
@@ -134,6 +140,12 @@ function createGoalsApiStub(initialGoals: GoalDto[]) {
 				new RegExp(`^/api/budgets/${BUDGET_ID}/goals/([^/]+)$`),
 			);
 			if (itemMatch && method === "PATCH") {
+				if (options.patchFailureMessage) {
+					return Response.json(
+						{ error: options.patchFailureMessage },
+						{ status: 500 },
+					);
+				}
 				const goalId = itemMatch[1];
 				const patch = body as UpdateGoalInput;
 				goals = goals.map((g) => {
@@ -176,6 +188,9 @@ function createGoalsApiStub(initialGoals: GoalDto[]) {
 				url.startsWith(`/api/budgets/${BUDGET_ID}/forecast/month`) &&
 				method === "GET"
 			) {
+				if (options.forecastMonthResponse) {
+					return options.forecastMonthResponse();
+				}
 				return Response.json(forecastSummary());
 			}
 			throw new Error(`Unexpected request: ${method} ${url}`);
@@ -191,15 +206,22 @@ async function renderGoalsPage({
 	hideAmounts = false,
 	width = 1280,
 	height = 800,
+	patchFailureMessage,
+	forecastMonthResponse,
 }: {
 	goals: GoalDto[];
 	readOnly?: boolean;
 	hideAmounts?: boolean;
 	width?: number;
 	height?: number;
+	patchFailureMessage?: string;
+	forecastMonthResponse?: () => Promise<Response> | Response;
 }) {
 	await page.viewport(width, height);
-	const api = createGoalsApiStub(goals);
+	const api = createGoalsApiStub(goals, {
+		patchFailureMessage,
+		forecastMonthResponse,
+	});
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -345,15 +367,21 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 		const monthlySlider = page.getByRole("slider", {
 			name: "Monthly Planned",
 		});
-		await monthlySlider.fill("100000");
+		const initialMax = (await monthlySlider.element()).getAttribute("max");
+		await monthlySlider.fill("150000");
 
-		// Ribbon updates immediately with the slider preview ($1,000/mo; Left to Budget $4,500)
+		// Slider max stays stable while dragging past 50% (does not double mid-drag)
+		expect((await monthlySlider.element()).getAttribute("max")).toBe(
+			initialMax,
+		);
+
+		// Ribbon updates immediately with the slider preview ($1,500/mo; Left to Budget $4,000)
 		await expect
 			.element(page.getByTestId("ribbon-planned-goals"))
-			.toHaveTextContent("$1,000.00/mo");
+			.toHaveTextContent("$1,500.00/mo");
 		await expect
 			.element(page.getByTestId("ribbon-left-to-budget"))
-			.toHaveTextContent("$4,500.00");
+			.toHaveTextContent("$4,000.00");
 
 		await vi.waitFor(() => {
 			expect(
@@ -361,10 +389,97 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 					(c) =>
 						c.method === "PATCH" &&
 						c.url.endsWith("/goals/goal-ef") &&
-						(c.body as UpdateGoalInput).monthlyPlanned === 100_000,
+						(c.body as UpdateGoalInput).monthlyPlanned === 150_000,
 				),
 			).toBe(true);
 		});
+
+		// Growth slider supports 0.1% (10 bps) precision without snapping 4.2% away
+		const growthSlider = page.getByRole("slider", {
+			name: "Expected Annual Growth",
+		});
+		await expect.element(growthSlider).toHaveAttribute("step", "10");
+		await growthSlider.fill("420");
+		await expect
+			.element(growthSlider)
+			.toHaveAttribute("aria-valuetext", "4.2%");
+	});
+
+	it("reverts slider draft and Forecast ribbon when a slider PATCH fails", async () => {
+		await renderGoalsPage({
+			patchFailureMessage: "Server error saving goal",
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					monthlyPlanned: 50_000,
+					expectedAnnualGrowthBps: 420,
+				}),
+			],
+		});
+
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$500.00/mo");
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.toHaveTextContent("$5,000.00");
+
+		const monthlySlider = page.getByRole("slider", {
+			name: "Monthly Planned",
+		});
+		await monthlySlider.fill("100000");
+
+		// After failed PATCH, error is shown and slider + ribbon revert to persisted $500 / $5,000
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Server error saving goal");
+		await expect
+			.element(monthlySlider)
+			.toHaveAttribute("aria-valuetext", "$500.00");
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$500.00/mo");
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.toHaveTextContent("$5,000.00");
+	});
+
+	it("shows Loading and Unavailable states for Left to Budget instead of negative amounts when Forecast Month is pending or errors", async () => {
+		const deferredForecast = Promise.withResolvers<Response>();
+		await renderGoalsPage({
+			forecastMonthResponse: () => deferredForecast.promise,
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					monthlyPlanned: 65_000,
+				}),
+			],
+		});
+
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$650.00/mo");
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.toHaveTextContent("Loading…");
+
+		deferredForecast.resolve(
+			Response.json(
+				{ error: "Forecast Month service unavailable" },
+				{ status: 503 },
+			),
+		);
+
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.toHaveTextContent("Unavailable");
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Forecast Month service unavailable");
 	});
 
 	it("drills into detail on mobile with Back to Goals list bar", async () => {
@@ -415,6 +530,14 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 					name: "Emergency Fund",
 					targetAmount: 2_000_000,
 					monthlyPlanned: 65_000,
+					sortOrder: 0,
+				}),
+				makeGoal({
+					id: "goal-trip",
+					name: "Japan Trip",
+					targetAmount: 800_000,
+					monthlyPlanned: 35_000,
+					sortOrder: 1,
 				}),
 			],
 		});
@@ -423,6 +546,20 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 		await expect
 			.element(page.getByRole("button", { name: "New Goal" }))
 			.toBeDisabled();
+		// PlannerRail reorder, edit, and archive controls are all disabled
+		await expect
+			.element(page.getByRole("button", { name: "Move Emergency Fund down" }))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Move Japan Trip up" }))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Edit Emergency Fund" }))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole("button", { name: "Archive Emergency Fund" }))
+			.toBeDisabled();
+		// Canvas action controls and sliders are all disabled
 		await expect
 			.element(page.getByRole("button", { name: "Edit", exact: true }))
 			.toBeDisabled();

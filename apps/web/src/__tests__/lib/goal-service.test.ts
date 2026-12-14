@@ -282,4 +282,20 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 		expect(updatedMonth.totals.plannedGoals).toBe(150_000);
 		expect(updatedMonth.totals.leftToBudget).toBe(450_000);
 	});
+
+	it("rejects all-undefined update payloads with 400 instead of throwing an unhandled Drizzle error", () => {
+		const budgetId = seedBudget("forecast");
+		const created = goals.create(
+			budgetId,
+			{ name: "Emergency Fund", targetAmount: 500_000, monthlyPlanned: 25_000 },
+			"owner",
+			NOW,
+		);
+
+		expect(() =>
+			goals.update(budgetId, created.id, { name: undefined }, "owner", NOW),
+		).toThrowError(
+			expect.objectContaining({ status: 400 }) as unknown as Error,
+		);
+	});
 });

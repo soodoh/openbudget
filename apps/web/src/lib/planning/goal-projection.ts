@@ -14,11 +14,16 @@ import type {
 const PROJECTION_CURVE_POINTS = 7;
 const DEFAULT_UNDATED_HORIZON_MONTHS = 12;
 const MAX_COMPLETION_MONTHS = 600;
+/** Exact month-by-month compounding loop cap (100 years); beyond this uses bounded closed-form math. */
+const MAX_LOOP_MONTHS = 1_200;
+const MAX_SAFE_BALANCE = Number.MAX_SAFE_INTEGER;
 
 /**
  * Monthly compounding future value in integer minor units (validated prototype
  * formula from `d10fea9`): each month applies `annualRateBps / 10_000 / 12`
- * rounded to the nearest minor unit, then adds `monthlyMinor`.
+ * rounded to the nearest minor unit, then adds `monthlyMinor`. Clamps at
+ * `Number.MAX_SAFE_INTEGER` and bounds loop iterations so far-future target
+ * dates remain finite and fast.
  */
 export function projectFutureValueMinor(
 	startingMinor: Minor,
@@ -26,11 +31,40 @@ export function projectFutureValueMinor(
 	months: number,
 	annualRateBps: number,
 ): Minor {
+	let balance = Math.min(MAX_SAFE_BALANCE, Math.max(0, startingMinor));
+	if (months <= 0) return balance;
+	const contribution = Math.max(0, monthlyMinor);
 	const r = Math.max(0, annualRateBps) / 10_000 / 12;
-	let balance = Math.max(0, startingMinor);
-	for (let m = 0; m < months; m++) {
-		balance = Math.round(balance * (1 + r)) + monthlyMinor;
+
+	if (r === 0) {
+		const linear = balance + contribution * months;
+		return !Number.isFinite(linear) || linear >= MAX_SAFE_BALANCE
+			? MAX_SAFE_BALANCE
+			: Math.round(linear);
 	}
+
+	if (balance === 0 && contribution === 0) return 0;
+
+	const loopMonths = Math.min(months, MAX_LOOP_MONTHS);
+	for (let m = 0; m < loopMonths; m++) {
+		const next = Math.round(balance * (1 + r)) + contribution;
+		if (!Number.isFinite(next) || next >= MAX_SAFE_BALANCE) {
+			return MAX_SAFE_BALANCE;
+		}
+		balance = next;
+	}
+
+	const remainingMonths = months - loopMonths;
+	if (remainingMonths > 0) {
+		const factor = (1 + r) ** remainingMonths;
+		if (!Number.isFinite(factor)) return MAX_SAFE_BALANCE;
+		const future = balance * factor + contribution * ((factor - 1) / r);
+		if (!Number.isFinite(future) || future >= MAX_SAFE_BALANCE) {
+			return MAX_SAFE_BALANCE;
+		}
+		return Math.round(future);
+	}
+
 	return balance;
 }
 
@@ -81,7 +115,7 @@ export function solveMonthsToTarget(
 	if (monthlyMinor <= 0 && (balance <= 0 || rate <= 0)) return null;
 	for (let m = 1; m <= MAX_COMPLETION_MONTHS; m++) {
 		const next = Math.round(balance * (1 + rate)) + monthlyMinor;
-		if (next >= targetMinor) return m;
+		if (!Number.isFinite(next) || next >= targetMinor) return m;
 		if (next <= balance) return null;
 		balance = next;
 	}
@@ -168,7 +202,7 @@ export function computeSaveUpProjection(
 
 	const curveHorizon =
 		monthsRemaining !== null
-			? monthsRemaining
+			? Math.min(monthsRemaining, MAX_LOOP_MONTHS)
 			: projectedCompletionMonths !== null && projectedCompletionMonths > 0
 				? projectedCompletionMonths
 				: DEFAULT_UNDATED_HORIZON_MONTHS;
