@@ -31,13 +31,13 @@ import {
 	getTodayInTimezone,
 	isStaleOverride,
 } from "../planning/occurrences";
-import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 import {
 	liveLinkedTransactionId,
 	loadLivePostedOccurrenceDates,
 	minCostMaximumMatching,
 	withPostedFor,
-} from "./scheduled-occurrence-overrides";
+} from "./occurrence-state";
+import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 
 export { loadLivePostedOccurrenceDates };
 
