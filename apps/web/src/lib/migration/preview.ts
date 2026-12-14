@@ -34,7 +34,11 @@ function modeSummary(
 			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
 			: BUDGET_MODE_LABELS[mode];
 	if (source === "ynab") {
-		return `${label} (default for YNAB imports). To switch modes later, use Fresh Start.`;
+		const reason =
+			mode === "zero_based"
+				? "default for YNAB imports"
+				: "chosen in this Preview";
+		return `${label} (${reason}). To switch modes later, use Fresh Start.`;
 	}
 	if (source === "monarch") {
 		return `${label} (default for Monarch Money). To switch modes later, use Fresh Start.`;

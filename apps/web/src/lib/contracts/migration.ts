@@ -134,6 +134,37 @@ export const ynabZipSourceInput = z.object({
 });
 export type YnabZipSourceInput = z.infer<typeof ynabZipSourceInput>;
 
+/** The **Budget Modes** a YNAB Migration Import can target. */
+export const YNAB_IMPORT_TARGET_MODES = [
+	"zero_based",
+	"forecast",
+] as const satisfies readonly BudgetMode[];
+
+/**
+ * Preview overrides for a YNAB **Migration Import** (Direct API or Export
+ * ZIP). Preview and Commit both stage with the same options, so the commit
+ * writes exactly what the preview showed.
+ */
+export const ynabImportOptionsSchema = z.object({
+	/**
+	 * Refs (`MigrationPreviewAccount.ref`) of `lineOfCredit` accounts to import
+	 * as Credit Card **Budget Accounts** instead of the default Other Liability
+	 * **Tracking Account**. Refs of other accounts are ignored.
+	 */
+	lineOfCreditAsCreditCard: z
+		.array(z.string().min(1).max(256))
+		.max(1000)
+		.optional(),
+	/** The new Budget's **Budget Mode**; defaults to Zero-Based Mode. */
+	targetMode: z.enum(YNAB_IMPORT_TARGET_MODES).optional(),
+	/**
+	 * Forecast Mode only: seed monthly **Planned** from the latest month's
+	 * positive expense **Assigned**.
+	 */
+	seedForecastPlanned: z.boolean().optional(),
+});
+export type YnabImportOptions = z.infer<typeof ynabImportOptionsSchema>;
+
 const openBudgetJsonPreviewInput = z.object({
 	source: z.literal("openbudget_json"),
 	contents: z.string(),
@@ -143,12 +174,14 @@ const ynabApiPreviewInput = z.object({
 	source: z.literal("ynab"),
 	ynabApi: ynabApiSourceInput,
 	ynabZip: z.undefined().optional(),
+	ynabOptions: ynabImportOptionsSchema.optional(),
 });
 
 const ynabZipPreviewInput = z.object({
 	source: z.literal("ynab"),
 	ynabZip: ynabZipSourceInput,
 	ynabApi: z.undefined().optional(),
+	ynabOptions: ynabImportOptionsSchema.optional(),
 });
 
 const monarchPreviewInput = z.object({
