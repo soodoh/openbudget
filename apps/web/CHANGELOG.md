@@ -1,5 +1,11 @@
 # web
 
+## 0.29.3
+
+### Patch Changes
+
+- e5831f9: Editing a Scheduled Transaction's frequency without changing its next date now reanchors to that date's day of the month when the old anchor day no longer fits the new cadence (for example, changing a 1st-and-15th twice-a-month schedule on the 15th to monthly), while preserving month-end clamping across month-based frequency edits.
+
 ## 0.29.2
 
 ### Patch Changes
