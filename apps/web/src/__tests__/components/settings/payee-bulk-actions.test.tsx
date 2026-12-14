@@ -145,3 +145,50 @@ it("offers Viewers no bulk actions", async () => {
 		.element(page.getByRole("button", { name: "Delete", exact: true }))
 		.not.toBeInTheDocument();
 });
+
+it("excludes Transaction Rule-referenced payees from Select Unused and blocks deleting them while allowing setPayeeName-only unused payees", async () => {
+	const costco = makePayee({
+		id: "p-costco",
+		name: "Costco",
+		references: payeeCounts({ transactionRules: 1 }),
+	});
+	const unused = makePayee({
+		id: "p-unused",
+		name: "Unused",
+		references: payeeCounts(),
+	});
+	const { mutations } = stubPayeesApi([costco, unused, opening]);
+	await renderPayeesSettings("owner");
+
+	await page.getByRole("button", { name: "Select Unused" }).click();
+	await expect.element(checkbox("Unused")).toBeChecked();
+	await expect.element(checkbox("Costco")).not.toBeChecked();
+	await expect.element(checkbox("Starting Balance")).not.toBeChecked();
+	await expect.element(page.getByText("1 selected")).toBeVisible();
+
+	// Adding Costco to the selection blocks bulk Delete in the confirmation dialog.
+	await checkbox("Costco").click();
+	await page.getByRole("button", { name: "Delete", exact: true }).click();
+	const blockedDialog = page.getByRole("dialog", { name: "Delete 2 payees" });
+	await expect
+		.element(blockedDialog.getByRole("alert"))
+		.toMatchTextContent('"Costco"');
+	await expect
+		.element(blockedDialog.getByRole("button", { name: "Delete payees" }))
+		.toBeDisabled();
+	await blockedDialog.getByRole("button", { name: "Close" }).first().click();
+	expect(mutations).not.toHaveBeenCalled();
+
+	// Unchecking Costco allows deleting Unused cleanly.
+	await checkbox("Costco").click();
+	await page.getByRole("button", { name: "Delete", exact: true }).click();
+	const confirmDialog = page.getByRole("dialog", { name: "Delete 1 payee" });
+	await confirmDialog.getByRole("button", { name: "Delete payees" }).click();
+	await expect.element(confirmDialog).not.toBeInTheDocument();
+	expect(mutations).toHaveBeenCalledWith(`${payeesUrl}/bulk`, "POST", {
+		action: "delete",
+		payeeIds: [unused.id],
+	});
+	await expect.element(payeeList().getByText("Unused")).not.toBeInTheDocument();
+	await expect.element(payeeList().getByText("Costco")).toBeVisible();
+});

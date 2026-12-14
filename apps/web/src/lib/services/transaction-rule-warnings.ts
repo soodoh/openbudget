@@ -101,8 +101,8 @@ export function pruneAndFlagRulesNamingDeletedRows(
 }
 
 /**
- * Flags the Budget's rules that name a deleted Category, Tag, Payee or account
- * so Needs Attention lists them until fixed references are saved.
+ * Flags the Budget's rules that name a deleted Category or Tag so Needs
+ * Attention lists them until fixed references are saved.
  */
 export function flagRulesNamingDeletedRows(
 	db: DbExecutor,

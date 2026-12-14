@@ -140,6 +140,20 @@ export function stubPayeesApi(
 
 			if (method === "POST" && url === `${payeesUrl}/bulk`) {
 				const ids: string[] = body.payeeIds;
+				if (body.action === "delete") {
+					const used = payees.filter(
+						({ id, references }) => ids.includes(id) && references.total > 0,
+					);
+					if (used.length > 0) {
+						const names = used.map(({ name }) => `"${name}"`).join(", ");
+						return Response.json(
+							{
+								error: `${names} ${used.length === 1 ? "is" : "are"} still used and can't be deleted`,
+							},
+							{ status: 409 },
+						);
+					}
+				}
 				payees =
 					body.action === "delete"
 						? payees.filter(({ id }) => !ids.includes(id))
