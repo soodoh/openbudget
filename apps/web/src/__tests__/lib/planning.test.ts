@@ -5,6 +5,7 @@ import {
 	expandOccurrencesInMonth,
 	getTodayInTimezone,
 	isAnchoredDay,
+	usesAnchorDay,
 } from "@/lib/planning/occurrences";
 import {
 	targetDefinitionFromInput,
@@ -390,7 +391,32 @@ describe("expandOccurrencesInMonth", () => {
 	});
 });
 
-describe("isAnchoredDay", () => {
+describe("usesAnchorDay and isAnchoredDay", () => {
+	it("identifies anchored vs non-anchored cadences in usesAnchorDay", () => {
+		for (const frequency of [
+			"twice_a_month",
+			"monthly",
+			"every_other_month",
+			"every_3_months",
+			"every_4_months",
+			"twice_a_year",
+			"yearly",
+			"every_other_year",
+		] as const) {
+			expect(usesAnchorDay(frequency)).toBe(true);
+		}
+		for (const frequency of [
+			"once",
+			"daily",
+			"weekly",
+			"biweekly",
+			"every_4_weeks",
+			"custom_days",
+		] as const) {
+			expect(usesAnchorDay(frequency)).toBe(false);
+		}
+	});
+
 	it("matches month-based cadences on the anchor day or clamped month end", () => {
 		for (const frequency of [
 			"monthly",
@@ -427,7 +453,7 @@ describe("isAnchoredDay", () => {
 		expect(isAnchoredDay("2026-03-31", "twice_a_month", 16)).toBe(true);
 	});
 
-	it("accepts any valid anchor day for day-based and one-time cadences and rejects invalid inputs", () => {
+	it("returns false for non-anchored cadences and invalid inputs", () => {
 		for (const frequency of [
 			"once",
 			"daily",
@@ -436,15 +462,16 @@ describe("isAnchoredDay", () => {
 			"every_4_weeks",
 			"custom_days",
 		] as const) {
-			expect(isAnchoredDay("2026-02-15", frequency, 1)).toBe(true);
-			expect(isAnchoredDay("2026-02-15", frequency, 31)).toBe(true);
+			expect(isAnchoredDay("2026-02-15", frequency, 15)).toBe(false);
+			expect(isAnchoredDay("2026-02-28", frequency, 31)).toBe(false);
 		}
 
 		expect(isAnchoredDay("2026-02-30", "monthly", 28)).toBe(false);
-		expect(isAnchoredDay("2026-02-30", "weekly", 1)).toBe(false);
 		for (const invalidAnchor of [0, 32, 1.5, Number.NaN]) {
 			expect(isAnchoredDay("2026-02-15", "monthly", invalidAnchor)).toBe(false);
-			expect(isAnchoredDay("2026-02-15", "weekly", invalidAnchor)).toBe(false);
+			expect(isAnchoredDay("2026-02-15", "twice_a_month", invalidAnchor)).toBe(
+				false,
+			);
 		}
 	});
 });

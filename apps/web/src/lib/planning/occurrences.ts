@@ -263,9 +263,17 @@ export function isUpcomingOccurrence(
 }
 
 /**
- * Whether `date` sits on `anchorDay` (clamped to `date`'s month) for
- * `frequency`. Cadences that do not use an anchor day always match when both
- * `date` and `anchorDay` are valid.
+ * Whether `frequency` anchors occurrences to a day of the month
+ * (`twice_a_month` and month-based cadences).
+ */
+export function usesAnchorDay(frequency: ScheduleFrequency): boolean {
+	return frequency === "twice_a_month" || monthInterval(frequency) !== null;
+}
+
+/**
+ * Whether `date` sits on `anchorDay` (clamped to `date`'s month) for an
+ * anchored `frequency` (`twice_a_month` or month-based). Non-anchored
+ * cadences return `false`.
  */
 export function isAnchoredDay(
 	date: Day,
@@ -284,7 +292,7 @@ export function isAnchoredDay(
 	if (monthInterval(frequency) !== null) {
 		return clampDayToMonth(month, anchorDay) === date;
 	}
-	return true;
+	return false;
 }
 
 /**
@@ -302,7 +310,7 @@ export function canRewindNextDate(
 		return false;
 	}
 	const anchorDay = resolveAnchorDay(nextDate, schedule.anchorDay);
-	if (!isAnchoredDay(date, frequency, anchorDay)) {
+	if (usesAnchorDay(frequency) && !isAnchoredDay(date, frequency, anchorDay)) {
 		return false;
 	}
 	let day: Day | null = date;

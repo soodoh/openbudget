@@ -58,6 +58,7 @@ import {
 	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -256,6 +257,7 @@ export class ScheduledTransactionService {
 				} = input;
 				const anchorDay =
 					nextDate === current.nextDate &&
+					usesAnchorDay(current.frequency) &&
 					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
