@@ -604,21 +604,20 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 		const handleEl = page
 			.getByRole("button", { name: "Drag to reorder Accounts Summary" })
 			.element() as HTMLElement;
-		const targetBandEl = document.querySelectorAll<HTMLElement>(
+		const bands = document.querySelectorAll<HTMLElement>(
 			"[data-dashboard-band]",
-		)[0];
+		);
+		const targetBandEl = bands[0];
+		const draggedBandEl = bands[1];
+		targetBandEl.scrollIntoView({ block: "start" });
+
 		const handleRect = handleEl.getBoundingClientRect();
 		const targetRect = targetBandEl.getBoundingClientRect();
 
 		const startX = handleRect.left + handleRect.width / 2;
 		const startY = handleRect.top + handleRect.height / 2;
 		const endX = targetRect.left + targetRect.width / 2;
-		const endY = targetRect.top + targetRect.height / 2;
-
-		const nextFrame = () =>
-			new Promise<void>((resolve) => {
-				requestAnimationFrame(() => resolve());
-			});
+		const endY = targetRect.top + 4;
 
 		handleEl.dispatchEvent(
 			new PointerEvent("pointerdown", {
@@ -633,8 +632,7 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 				clientY: startY,
 			}),
 		);
-		await nextFrame();
-		// Move past the 5px activation constraint, then onto the top band
+		// Move past the 5px PointerSensor activation constraint and wait for drag activation
 		document.dispatchEvent(
 			new PointerEvent("pointermove", {
 				bubbles: true,
@@ -647,7 +645,9 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 				clientY: startY - 12,
 			}),
 		);
-		await nextFrame();
+		await vi.waitFor(() => expect(draggedBandEl.className).toContain("ring-2"));
+
+		// Move over the top band and wait until @dnd-kit displaces it before releasing
 		document.dispatchEvent(
 			new PointerEvent("pointermove", {
 				bubbles: true,
@@ -660,7 +660,10 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 				clientY: endY,
 			}),
 		);
-		await nextFrame();
+		await vi.waitFor(() =>
+			expect(targetBandEl.style.transform).toMatch(/translate3d\(0px,\s*[1-9]/),
+		);
+
 		document.dispatchEvent(
 			new PointerEvent("pointerup", {
 				bubbles: true,
