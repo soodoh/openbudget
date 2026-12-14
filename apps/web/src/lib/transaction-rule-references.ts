@@ -7,6 +7,13 @@ import type {
 /** The kinds that name a row of the Budget, rather than a user. */
 export type RuleRowReferenceKind = "payee" | "category" | "account" | "tag";
 
+export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
+	account: "Account",
+	category: "Category",
+	payee: "Payee",
+	tag: "Tag",
+};
+
 /** The kinds that name a user rather than a row of the Budget. */
 export type RuleUserReferenceKind = "reviewer" | "memberAttribution";
 
@@ -218,6 +225,14 @@ export function ruleReferenceIds(
 				.map((reference) => reference.id),
 		),
 	];
+}
+
+/** The Needs Attention message placed on rules naming a deleted Budget row. */
+export function deletedRowRuleWarning(
+	kind: RuleRowReferenceKind,
+	name: string,
+): string {
+	return `${RULE_ROW_REFERENCE_LABELS[kind]} "${name}" was deleted.`;
 }
 
 /** The Needs Attention message placed on rules naming a member who left the Budget. */

@@ -1,17 +1,22 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	budget,
+	category,
+	categoryGroup,
 	financialAccount,
 	scheduledTransaction,
 	scheduledTransactionTag,
 	tag,
 	transaction,
+	transactionRule,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
 	user,
 } from "@/db/schema";
 import { TagService } from "@/lib/services/tag-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 
 describe("TagService", () => {
@@ -354,5 +359,137 @@ describe("TagService", () => {
 		expect(db.select().from(scheduledTransactionTag).all()).toEqual([
 			{ scheduledTransactionId: "sched-1", tagId: business.id },
 		]);
+	});
+
+	it("flags Transaction Rules naming a deleted Tag in criteria, Add/Remove Tags, or Auto-Split lines", () => {
+		db.insert(categoryGroup)
+			.values({ id: "group", budgetId: "budget", name: "Group" })
+			.run();
+		db.insert(category)
+			.values([
+				{ id: "cat-a", groupId: "group", name: "Food" },
+				{ id: "cat-b", groupId: "group", name: "Home" },
+			])
+			.run();
+
+		const bulk = service.create("budget", { name: "Bulk" });
+		const online = service.create("budget", { name: "Online" });
+		const rules = new TransactionRuleService(db);
+
+		const criterionRule = rules.create(
+			"budget",
+			{
+				name: "Has Bulk tag",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_any",
+						tagIds: [bulk.id, online.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const addTagRule = rules.create(
+			"budget",
+			{
+				name: "Add Bulk tag",
+				conditions: [{ field: "memo", operator: "contains", value: "WARE" }],
+				actions: { addTagIds: [bulk.id] },
+			},
+			"owner",
+		);
+		const removeTagRule = rules.create(
+			"budget",
+			{
+				name: "Remove Bulk tag",
+				conditions: [{ field: "memo", operator: "contains", value: "SMALL" }],
+				actions: { removeTagIds: [bulk.id] },
+			},
+			"owner",
+		);
+		const splitLineTagRule = rules.create(
+			"budget",
+			{
+				name: "Split with Bulk tag",
+				conditions: [{ field: "memo", operator: "contains", value: "SPLIT" }],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "cat-a",
+								tagIds: [bulk.id],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: "cat-b",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+		db.update(transactionRule)
+			.set({
+				hasWarning: true,
+				warningMessage: "Existing warning.",
+			})
+			.where(eq(transactionRule.id, splitLineTagRule.id))
+			.run();
+
+		const unrelatedRule = rules.create(
+			"budget",
+			{
+				name: "Online only",
+				conditions: [{ field: "memo", operator: "contains", value: "WEB" }],
+				actions: { addTagIds: [online.id] },
+			},
+			"owner",
+		);
+		const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
+		db.update(transactionRule)
+			.set({ updatedAt: pinnedUpdatedAt })
+			.where(eq(transactionRule.id, unrelatedRule.id))
+			.run();
+
+		// Refused delete (wrong budget / viewer) flags nothing.
+		expect(() => service.delete("other", bulk.id, "owner")).toThrow(
+			expect.objectContaining({ status: 404 }),
+		);
+		expect(() => service.delete("budget", bulk.id, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(
+			rules
+				.list("budget")
+				.filter((rule) => rule.id !== splitLineTagRule.id)
+				.every((rule) => !rule.hasWarning && rule.warningMessage === null),
+		).toBe(true);
+
+		service.delete("budget", bulk.id, "owner");
+
+		const byId = new Map(rules.list("budget").map((rule) => [rule.id, rule]));
+		for (const id of [criterionRule.id, addTagRule.id, removeTagRule.id]) {
+			expect(byId.get(id)).toMatchObject({
+				enabled: true,
+				hasWarning: true,
+				warningMessage: 'Tag "Bulk" was deleted.',
+			});
+		}
+		expect(byId.get(splitLineTagRule.id)).toMatchObject({
+			enabled: true,
+			hasWarning: true,
+			warningMessage: 'Existing warning. Tag "Bulk" was deleted.',
+		});
+		expect(byId.get(unrelatedRule.id)).toMatchObject({
+			hasWarning: false,
+			warningMessage: null,
+			updatedAt: pinnedUpdatedAt.toISOString(),
+		});
 	});
 });

@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
+import { ruleMatchesFilter } from "@/lib/transaction-rule-summary";
 import { createTestDb } from "../test-utils";
 
 describe("CategoryService", () => {
@@ -742,6 +744,250 @@ describe("CategoryService", () => {
 			expect(() =>
 				service.moveCategory(budgetId, cardPayment.id, zbExpense.id, 0),
 			).toThrow(expect.objectContaining({ status: 422 }));
+		});
+	});
+
+	describe("Transaction Rule warnings on delete", () => {
+		it("flags every Transaction Rule naming a deleted Category, with or without reassignToCategoryId, and clears on save", () => {
+			const rules = new TransactionRuleService(db);
+			const group = service.createGroup(budgetId, { name: "Everyday" });
+			const groceries = service.createCategory(budgetId, group.id, {
+				name: "Groceries",
+			});
+			const dining = service.createCategory(budgetId, group.id, {
+				name: "Dining Out",
+			});
+			const household = service.createCategory(budgetId, group.id, {
+				name: "Household",
+			});
+
+			const setCategoryRule = rules.create(
+				budgetId,
+				{
+					name: "Market",
+					conditions: [{ field: "memo", operator: "contains", value: "MKT" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: groceries.id },
+					},
+				},
+				"owner",
+			);
+			const criterionRule = rules.create(
+				budgetId,
+				{
+					name: "Already groceries",
+					conditions: [
+						{
+							field: "category",
+							operator: "is",
+							categoryIds: [groceries.id, household.id],
+						},
+					],
+					actions: { setHidden: true },
+				},
+				"owner",
+			);
+			const splitRule = rules.create(
+				budgetId,
+				{
+					name: "Superstore split",
+					enabled: false,
+					conditions: [{ field: "memo", operator: "contains", value: "SUPER" }],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: dining.id,
+									share: { type: "percent", basisPoints: 6000 },
+								},
+								{
+									categoryId: household.id,
+									share: { type: "percent", basisPoints: 4000 },
+								},
+							],
+						},
+					},
+				},
+				"owner",
+			);
+			const existingWarningTimestamp = new Date("2025-01-02T00:00:00.000Z");
+			db.update(schema.transactionRule)
+				.set({
+					hasWarning: true,
+					warningMessage: 'Member "Alex" was removed from this Budget.',
+					updatedAt: existingWarningTimestamp,
+				})
+				.where(eq(schema.transactionRule.id, splitRule.id))
+				.run();
+
+			const unrelatedRule = rules.create(
+				budgetId,
+				{
+					name: "Household memo",
+					conditions: [{ field: "memo", operator: "contains", value: "SOAP" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: household.id },
+					},
+				},
+				"owner",
+			);
+			const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
+			db.update(schema.transactionRule)
+				.set({ updatedAt: pinnedUpdatedAt })
+				.where(eq(schema.transactionRule.id, unrelatedRule.id))
+				.run();
+
+			// Refused delete (reassigning to itself) flags nothing.
+			expect(() =>
+				service.deleteCategory(budgetId, groceries.id, groceries.id),
+			).toThrow(expect.objectContaining({ status: 400 }));
+			expect(
+				rules
+					.list(budgetId)
+					.filter((rule) => rule.id !== splitRule.id)
+					.every((rule) => !rule.hasWarning && rule.warningMessage === null),
+			).toBe(true);
+
+			// Delete without reassignToCategoryId flags setCategory and criterion rules.
+			service.deleteCategory(budgetId, groceries.id);
+
+			// Delete with reassignToCategoryId still flags rules (does not repoint them)
+			// and appends to any existing warningMessage.
+			service.deleteCategory(budgetId, dining.id, household.id);
+
+			const listed = rules.list(budgetId);
+			const byId = new Map(listed.map((rule) => [rule.id, rule]));
+
+			expect(byId.get(setCategoryRule.id)).toMatchObject({
+				enabled: true,
+				conditions: setCategoryRule.conditions,
+				actions: setCategoryRule.actions,
+				hasWarning: true,
+				warningMessage: 'Category "Groceries" was deleted.',
+			});
+			expect(byId.get(criterionRule.id)).toMatchObject({
+				enabled: true,
+				conditions: criterionRule.conditions,
+				actions: criterionRule.actions,
+				hasWarning: true,
+				warningMessage: 'Category "Groceries" was deleted.',
+			});
+			expect(byId.get(splitRule.id)).toMatchObject({
+				enabled: false,
+				conditions: splitRule.conditions,
+				actions: splitRule.actions,
+				hasWarning: true,
+				warningMessage:
+					'Member "Alex" was removed from this Budget. Category "Dining Out" was deleted.',
+			});
+			expect(byId.get(unrelatedRule.id)).toMatchObject({
+				hasWarning: false,
+				warningMessage: null,
+				updatedAt: pinnedUpdatedAt.toISOString(),
+			});
+
+			expect(
+				listed
+					.filter((rule) => ruleMatchesFilter(rule, "needs_attention"))
+					.map((rule) => rule.id),
+			).toEqual([setCategoryRule.id, criterionRule.id, splitRule.id]);
+
+			const fixed = rules.update(
+				budgetId,
+				setCategoryRule.id,
+				{
+					actions: {
+						classification: { type: "setCategory", categoryId: household.id },
+					},
+				},
+				"owner",
+			);
+			expect(fixed).toMatchObject({
+				hasWarning: false,
+				warningMessage: null,
+			});
+			expect(ruleMatchesFilter(fixed, "needs_attention")).toBe(false);
+		});
+
+		it("flags Transaction Rules naming any Category in a deleted Category Group", () => {
+			const rules = new TransactionRuleService(db);
+			const subscriptions = service.createGroup(budgetId, {
+				name: "Subscriptions",
+			});
+			const streaming = service.createCategory(budgetId, subscriptions.id, {
+				name: "Streaming",
+			});
+			const music = service.createCategory(budgetId, subscriptions.id, {
+				name: "Music",
+			});
+			const otherGroup = service.createGroup(budgetId, { name: "Bills" });
+			const internet = service.createCategory(budgetId, otherGroup.id, {
+				name: "Internet",
+			});
+
+			const bothRule = rules.create(
+				budgetId,
+				{
+					name: "Bundle split",
+					conditions: [
+						{
+							field: "category",
+							operator: "is_not",
+							categoryIds: [streaming.id],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: streaming.id,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: music.id,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+					},
+				},
+				"owner",
+			);
+			const unrelatedRule = rules.create(
+				budgetId,
+				{
+					name: "ISP",
+					conditions: [{ field: "memo", operator: "contains", value: "FIBER" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: internet.id },
+					},
+				},
+				"owner",
+			);
+			const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
+			db.update(schema.transactionRule)
+				.set({ updatedAt: pinnedUpdatedAt })
+				.where(eq(schema.transactionRule.id, unrelatedRule.id))
+				.run();
+
+			service.deleteGroup(budgetId, subscriptions.id);
+
+			const byId = new Map(rules.list(budgetId).map((rule) => [rule.id, rule]));
+			expect(byId.get(bothRule.id)).toMatchObject({
+				enabled: true,
+				hasWarning: true,
+				warningMessage:
+					'Category "Streaming" was deleted. Category "Music" was deleted.',
+			});
+			expect(byId.get(unrelatedRule.id)).toMatchObject({
+				hasWarning: false,
+				warningMessage: null,
+				updatedAt: pinnedUpdatedAt.toISOString(),
+			});
 		});
 	});
 });

@@ -15,6 +15,7 @@ import type {
 import { generateId } from "@/lib/id";
 import {
 	mapRuleReferences,
+	RULE_ROW_REFERENCE_LABELS,
 	type RuleReference,
 	type RuleReferenceKind,
 	ruleReferenceIds,
@@ -41,10 +42,7 @@ type LostReferenceKind = Exclude<RuleReferenceKind, "reviewer">;
  * listed: the rule assigns Anyone instead, which the new Budget allows.
  */
 const LOST_REFERENCE_LABELS: Record<LostReferenceKind, string> = {
-	account: "Account",
-	category: "Category",
-	payee: "Payee",
-	tag: "Tag",
+	...RULE_ROW_REFERENCE_LABELS,
 	memberAttribution: "Member Attribution",
 };
 

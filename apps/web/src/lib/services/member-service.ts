@@ -5,7 +5,7 @@ import { budgetMember, user } from "../../db/schema";
 import type { BudgetRole } from "../contracts/common";
 import type { AddMemberInput, BudgetMemberDto } from "../contracts/planning";
 import { generateId } from "../id";
-import { flagRulesNamingRemovedMember } from "./transaction-rule-service";
+import { flagRulesNamingRemovedMember } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 const roles: BudgetRole[] = ["owner", "editor", "viewer"];
