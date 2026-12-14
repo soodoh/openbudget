@@ -51,7 +51,7 @@ export function buildForecastFormulaBreakdown({
 	if (row.rolloverActive) {
 		const moved = inMonthRolloverMove(row);
 		const movedPart =
-			moved !== 0
+			hideAmounts || moved !== 0
 				? ` + Move Rollover (${formatSignedForecastAmount(moved, currency, formatAmount, hideAmounts)})`
 				: "";
 		return `Prior Rollover (${formatSignedForecastAmount(row.rolloverCarry, currency, formatAmount, hideAmounts)}) + Planned (${formatAmount(row.planned, currency)})${movedPart} − Actual (${formatAmount(row.actual, currency)}) = Remaining (${formatAmount(row.remaining, currency)})`;

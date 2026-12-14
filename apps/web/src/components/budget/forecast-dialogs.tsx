@@ -195,7 +195,7 @@ export function ForecastQuickFillMenu({
 							<p className="text-[11px] text-muted-foreground">
 								{target
 									? "Populate this row's Planned amount."
-									: "Populate all visible planned rows in the active layout."}
+									: "Populate Planned for every row in the active layout, including rows hidden by the current view."}
 							</p>
 						</div>
 						<div className="space-y-1">

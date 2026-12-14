@@ -199,7 +199,9 @@ export function ForecastBudgetView({
 			? month
 			: calendarData?.currentMonth.slice(0, 4) === String(year)
 				? calendarData.currentMonth
-				: `${String(year).padStart(4, "0")}-01`;
+				: year < Number(today.slice(0, 4))
+					? `${String(year).padStart(4, "0")}-12`
+					: `${String(year).padStart(4, "0")}-01`;
 
 	const filteredCalendarRows = calendarData
 		? filterForecastCalendarRows({

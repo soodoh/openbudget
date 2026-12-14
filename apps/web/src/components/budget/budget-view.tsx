@@ -79,7 +79,6 @@ export function BudgetView({
 		<ZeroBasedBudgetView
 			budgetId={budgetId}
 			readOnly={readOnly}
-			mode={mode}
 			initialMonth={initialMonth}
 		/>
 	);
@@ -88,15 +87,12 @@ export function BudgetView({
 function ZeroBasedBudgetView({
 	budgetId,
 	readOnly,
-	mode,
 	initialMonth,
 }: {
 	budgetId: string;
 	readOnly: boolean;
-	mode: BudgetMode;
 	initialMonth?: Month;
 }) {
-	const isZeroBased = mode === "zero_based";
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const [month, setMonth] = useState(() => initialMonth ?? getCurrentMonth());
 	const [view, setView] = useState<FocusedViewSelection>("all");
@@ -124,7 +120,7 @@ function ZeroBasedBudgetView({
 		refetch,
 	} = useBudgetGrid(budgetId, month);
 
-	const focusedViews = useFocusedViews(budgetId, isZeroBased);
+	const focusedViews = useFocusedViews(budgetId);
 	const savedViews = focusedViews.data;
 	let gridView: BuiltInFocusedView | ReadonlySet<string>;
 	if (typeof view === "string") {
@@ -140,7 +136,7 @@ function ZeroBasedBudgetView({
 	}
 	const filteredGrid = data && filterBudgetGrid(data.groups, gridView, search);
 	const scopedCategories =
-		isZeroBased && view !== "all"
+		view !== "all"
 			? filteredGrid?.visibleGroups.flatMap((group) => group.categories)
 			: undefined;
 	const selectedCategories = (
@@ -198,7 +194,7 @@ function ZeroBasedBudgetView({
 			budgetId={budgetId}
 			gridData={data}
 			readOnly={readOnly}
-			mode={mode}
+			mode="zero_based"
 			assignmentPending={history.pending}
 			selectedCategories={selectedCategories}
 			scopedCategories={scopedCategories}
@@ -260,12 +256,12 @@ function ZeroBasedBudgetView({
 							</div>
 						</SheetContent>
 					</Sheet>
-					{isZeroBased && data && (
+					{data && (
 						<RecentMovesDrawer budgetId={budgetId} currency={data.currency} />
 					)}
 				</div>
 				{!sheetOpen && alert}
-				{isZeroBased && focusedViews.isError && (
+				{focusedViews.isError && (
 					<div className="flex items-center gap-2 text-sm">
 						<p role="alert">Saved Focused Views could not be loaded.</p>
 						<Button
@@ -296,7 +292,6 @@ function ZeroBasedBudgetView({
 						<BudgetGrid
 							gridData={data}
 							{...filteredGrid}
-							isZeroBased={isZeroBased}
 							view={view}
 							savedViews={savedViews}
 							onViewChange={setView}

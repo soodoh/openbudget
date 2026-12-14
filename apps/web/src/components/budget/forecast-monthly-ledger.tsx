@@ -107,15 +107,23 @@ export function ForecastMonthlyLedger({
 							<AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
 							<span>
 								<strong>{`${UNCATEGORIZED_TRANSACTION_LABELS.forecast} activity in ${formatShortMonth(month, true)}:`}</strong>
-								{uncategorized.outflow > 0 && (
+								{hideAmounts ? (
 									<span className="ml-1.5 tabular-nums">
-										{`Outflows ${formatAmount(uncategorized.outflow, currency)}`}
+										{formatAmount(0, currency)}
 									</span>
-								)}
-								{uncategorized.inflow > 0 && (
-									<span className="ml-1.5 tabular-nums">
-										{`Inflows ${formatAmount(uncategorized.inflow, currency)}`}
-									</span>
+								) : (
+									<>
+										{uncategorized.outflow > 0 && (
+											<span className="ml-1.5 tabular-nums">
+												{`Outflows ${formatAmount(uncategorized.outflow, currency)}`}
+											</span>
+										)}
+										{uncategorized.inflow > 0 && (
+											<span className="ml-1.5 tabular-nums">
+												{`Inflows ${formatAmount(uncategorized.inflow, currency)}`}
+											</span>
+										)}
+									</>
 								)}
 								<span className="ml-1.5 text-amber-900/80 dark:text-amber-200/80">
 									(included in Actual Cash Flow)

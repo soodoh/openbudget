@@ -320,7 +320,9 @@ export function ForecastRowAccordion({
 							id={startMonthId}
 							aria-label={`Rollover start month for ${row.name}`}
 							value={startMonthDraft}
-							disabled={amountLocked || setRollover.isPending}
+							disabled={
+								amountLocked || setRollover.isPending || inClosedHistoricalSpan
+							}
 							onChange={(event) => setStartMonthDraft(event.target.value)}
 							placeholder="YYYY-MM"
 							className="h-7 w-24 px-2 text-xs tabular-nums"
@@ -337,7 +339,11 @@ export function ForecastRowAccordion({
 								id={startBalanceId}
 								aria-label={`Rollover starting balance for ${row.name}`}
 								value={startBalanceDraft}
-								disabled={amountLocked || setRollover.isPending}
+								disabled={
+									amountLocked ||
+									setRollover.isPending ||
+									inClosedHistoricalSpan
+								}
 								onChange={(event) => setStartBalanceDraft(event.target.value)}
 								placeholder="0.00"
 								className="h-7 w-24 px-2 text-right text-xs tabular-nums"
@@ -352,11 +358,13 @@ export function ForecastRowAccordion({
 						disabled={
 							amountLocked ||
 							setRollover.isPending ||
+							inClosedHistoricalSpan ||
 							!isValidMonth(startMonthDraft) ||
 							parsedStartBalance === null
 						}
 						onClick={() => {
 							if (
+								inClosedHistoricalSpan ||
 								!isValidMonth(startMonthDraft) ||
 								parsedStartBalance === null
 							) {

@@ -234,6 +234,12 @@ export class ForecastPlanningService {
 	 * January through December computed in one pass of the month query's
 	 * range calculation, so every month equals the month query. `now` pins the
 	 * current month (budget timezone) for `annualProjectedActual`.
+	 *
+	 * Known gap: in Flex Layout the calendar's `hiddenActiveCategories` lists
+	 * only what the Flex Layout month query reports, so a hidden Flex-bucket
+	 * category with Actual is not added back as it is in the monthly view
+	 * (`ForecastStructure.hiddenFlexRows`); it appears in the Category Layout
+	 * calendar footer only.
 	 */
 	getYearlyCalendar(
 		budgetId: string,

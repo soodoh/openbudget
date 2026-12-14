@@ -14,7 +14,7 @@ import type {
 	TargetSpec,
 	TargetsSummary,
 } from "@/lib/contracts/budget";
-import { addMonths, type BudgetMode } from "@/lib/contracts/common";
+import { addMonths } from "@/lib/contracts/common";
 import type {
 	SavedFocusedView,
 	SaveFocusedViewInput,
@@ -264,77 +264,6 @@ async function renderBudget(
 		}
 		if (path === "grid")
 			return Response.json(snapshot(url.searchParams.get("month") ?? month));
-		if (path === "forecast/month") {
-			const requestedMonth = url.searchParams.get("month") ?? month;
-			return Response.json({
-				month: requestedMonth,
-				layout: "flex",
-				rows: [
-					{
-						target: { kind: "flex_budget" },
-						name: "Flex Budget",
-						groupId: null,
-						groupName: null,
-						groupKind: "expense",
-						flexBucket: "flex",
-						planned: 10000,
-						actual: 4500,
-						rolloverActive: false,
-						rolloverCarry: 0,
-						remaining: 5500,
-					},
-				],
-				hiddenActiveCategories: [],
-				uncategorized: { inflow: 0, outflow: 0 },
-				totals: {
-					expectedIncome: 10000,
-					plannedExpenses: 10000,
-					plannedGoals: 0,
-					leftToBudget: 0,
-					actualIncome: 10000,
-					actualExpenses: 4500,
-					actualCashFlow: 5500,
-				},
-			});
-		}
-		if (path === "forecast/structure") {
-			return Response.json({
-				currency,
-				timezone: "UTC",
-				today: `${month}-15`,
-				groups: groups.map((g) => ({
-					id: g.id,
-					name: g.name,
-					kind: "expense",
-					isHidden: g.isHidden,
-					budgetingScope: "by_category",
-					flexBucket: "flex",
-					categories: g.categories.map((cat) => ({
-						id: cat.id,
-						groupId: g.id,
-						name: cat.name,
-						isHidden: cat.isHidden,
-						flexBucket: "flex",
-					})),
-				})),
-				rolloverSettings: {},
-				flexRows: [
-					{
-						target: { kind: "category", categoryId: "groceries" },
-						name: "Groceries",
-						groupId: "essentials",
-						groupName: "Essentials",
-						groupKind: "expense",
-						flexBucket: "flex",
-						planned: 10000,
-						actual: 2000,
-						rolloverActive: false,
-						rolloverCarry: 0,
-						remaining: 8000,
-					},
-				],
-			});
-		}
 		if (path === "focused-views") {
 			if (method === "GET") return Response.json(savedViews);
 			if (method === "POST") {
@@ -562,12 +491,10 @@ async function renderBudget(
 
 	type BudgetOptions = {
 		readOnly?: boolean;
-		mode?: BudgetMode;
 		differentiateWithoutColor?: boolean;
 	};
 	async function mountBudget({
 		readOnly = false,
-		mode = "zero_based",
 		differentiateWithoutColor = false,
 	}: BudgetOptions = {}) {
 		const client = new QueryClient({
@@ -577,18 +504,16 @@ async function renderBudget(
 			<QueryClientProvider client={client}>
 				<AmountsWorkspace>
 					<DifferentiateWithoutColorProvider value={differentiateWithoutColor}>
-						<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+						<BudgetView
+							budgetId="budget"
+							readOnly={readOnly}
+							mode="zero_based"
+						/>
 					</DifferentiateWithoutColorProvider>
 				</AmountsWorkspace>
 			</QueryClientProvider>,
 		);
-		await expect
-			.element(
-				mode === "forecast"
-					? page.getByRole("region", { name: "Forecast Command Ledger" })
-					: grid(),
-			)
-			.toBeVisible();
+		await expect.element(grid()).toBeVisible();
 		return { screen, client };
 	}
 	let mounted = await mountBudget();
@@ -1315,20 +1240,6 @@ describe("BudgetView", () => {
 		await expect
 			.element(drawer.getByRole("button", { name: "Move Money", exact: true }))
 			.not.toBeInTheDocument();
-	});
-
-	it("does not offer the Target editor to a Forecast Mode Editor", async () => {
-		const server = await renderBudget();
-		await server.reload({ mode: "forecast" });
-		await button("Groceries").click();
-		await expect
-			.element(page.getByRole("region", { name: "Groceries settings" }))
-			.toBeVisible();
-		await expect.element(inspector()).not.toBeInTheDocument();
-		await expect
-			.element(page.getByRole("combobox", { name: "Target cadence" }))
-			.not.toBeInTheDocument();
-		await expect.element(button("Create Target")).not.toBeInTheDocument();
 	});
 
 	it("creates, edits, reloads and deletes a Monthly Target in the Inspector", async () => {
@@ -2080,22 +1991,6 @@ describe("BudgetView", () => {
 		await expect
 			.element(inspector().getByRole("heading", { name: "Rent" }))
 			.toBeVisible();
-	});
-
-	it("renders Forecast Focused Views without Zero-Based Target views or Inspector in Forecast Mode", async () => {
-		const server = await renderBudget();
-		await server.reload({ mode: "forecast" });
-		const filters = page.getByRole("group", { name: "Focused Views" });
-		await expect
-			.element(filters.getByRole("button", { name: "Snoozed" }))
-			.not.toBeInTheDocument();
-		await expect
-			.element(filters.getByRole("button", { name: "Overfunded" }))
-			.not.toBeInTheDocument();
-		await filters
-			.getByRole("button", { name: "Under Budget", exact: true })
-			.click();
-		await expect.element(inspector()).not.toBeInTheDocument();
 	});
 
 	it("keeps in-scope checks in charge and drops checks that leave the Focused View", async () => {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { Month } from "@/lib/contracts/common";
 import type {
 	BudgetingScopeResult,
@@ -22,34 +22,20 @@ import type {
 	SetForecastPlannedInput,
 	SetRolloverInput,
 } from "@/lib/contracts/forecast";
-import {
-	invalidateBudgetFinancialQueries,
-	queryKeys,
-} from "@/lib/contracts/query-keys";
-import { readErrorMessage } from "./read-error-message";
+import { queryKeys } from "@/lib/contracts/query-keys";
+import { ledgerRequest, useLedgerMutation } from "./use-accounts";
 
-async function forecastRequest<T>(
+function forecastRequest<T>(
 	budgetId: string,
 	path: string,
 	method: "GET" | "POST" | "PUT" = "GET",
 	body?: unknown,
 ): Promise<T> {
-	const res = await fetch(
+	return ledgerRequest<T>(
 		`/api/budgets/${encodeURIComponent(budgetId)}/forecast${path}`,
-		{
-			method,
-			...(body === undefined
-				? {}
-				: {
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(body),
-					}),
-		},
+		method,
+		body,
 	);
-	if (!res.ok) {
-		throw new Error(await readErrorMessage(res, "Forecast request failed."));
-	}
-	return res.json() as Promise<T>;
 }
 
 export function useForecastMonth(
@@ -102,17 +88,6 @@ export function useForecastCalendar(
 	});
 }
 
-function useForecastMutation<Input, Output>(
-	budgetId: string,
-	mutate: (input: Input) => Promise<Output>,
-) {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: mutate,
-		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
-	});
-}
-
 export function usePreviewForecastPlanned(budgetId: string) {
 	return useMutation({
 		mutationFn: (input: SetForecastPlannedInput) =>
@@ -126,25 +101,25 @@ export function usePreviewForecastPlanned(budgetId: string) {
 }
 
 export function useSetForecastPlanned(budgetId: string) {
-	return useForecastMutation(budgetId, (input: SetForecastPlannedInput) =>
+	return useLedgerMutation(budgetId, (input: SetForecastPlannedInput) =>
 		forecastRequest<ForecastPlannedResult>(budgetId, "/plans", "PUT", input),
 	);
 }
 
 export function useSetForecastLayout(budgetId: string) {
-	return useForecastMutation(budgetId, (input: SetForecastLayoutInput) =>
+	return useLedgerMutation(budgetId, (input: SetForecastLayoutInput) =>
 		forecastRequest<ForecastLayoutResult>(budgetId, "/layout", "PUT", input),
 	);
 }
 
 export function useSetFlexBucket(budgetId: string) {
-	return useForecastMutation(budgetId, (input: SetFlexBucketInput) =>
+	return useLedgerMutation(budgetId, (input: SetFlexBucketInput) =>
 		forecastRequest<FlexBucketResult>(budgetId, "/flex-buckets", "PUT", input),
 	);
 }
 
 export function useSetBudgetingScope(budgetId: string) {
-	return useForecastMutation(budgetId, (input: SetBudgetingScopeInput) =>
+	return useLedgerMutation(budgetId, (input: SetBudgetingScopeInput) =>
 		forecastRequest<BudgetingScopeResult>(
 			budgetId,
 			"/budgeting-scope",
@@ -167,7 +142,7 @@ export function usePreviewForecastQuickFill(budgetId: string) {
 }
 
 export function useForecastQuickFill(budgetId: string) {
-	return useForecastMutation(budgetId, (input: ForecastQuickFillInput) =>
+	return useLedgerMutation(budgetId, (input: ForecastQuickFillInput) =>
 		forecastRequest<ForecastQuickFillResult>(
 			budgetId,
 			"/quick-fill",
@@ -178,13 +153,13 @@ export function useForecastQuickFill(budgetId: string) {
 }
 
 export function useSetForecastRollover(budgetId: string) {
-	return useForecastMutation(budgetId, (input: SetRolloverInput) =>
+	return useLedgerMutation(budgetId, (input: SetRolloverInput) =>
 		forecastRequest<RolloverResult>(budgetId, "/rollover", "PUT", input),
 	);
 }
 
 export function useMoveForecastRollover(budgetId: string) {
-	return useForecastMutation(budgetId, (input: MoveRolloverInput) =>
+	return useLedgerMutation(budgetId, (input: MoveRolloverInput) =>
 		forecastRequest<MoveRolloverResult>(
 			budgetId,
 			"/rollover/move",
@@ -195,7 +170,7 @@ export function useMoveForecastRollover(budgetId: string) {
 }
 
 export function useResetForecastRollover(budgetId: string) {
-	return useForecastMutation(budgetId, (input: ResetRolloverInput) =>
+	return useLedgerMutation(budgetId, (input: ResetRolloverInput) =>
 		forecastRequest<ResetRolloverResult>(
 			budgetId,
 			"/rollover/reset",

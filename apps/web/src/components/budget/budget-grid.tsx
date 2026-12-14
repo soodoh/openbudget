@@ -18,7 +18,6 @@ import type { GridCategory, GridData, GridGroup } from "@/lib/contracts/budget";
 import {
 	BUILT_IN_FOCUSED_VIEW_LABELS,
 	BUILT_IN_FOCUSED_VIEWS,
-	type BuiltInFocusedView,
 } from "@/lib/contracts/common";
 import type {
 	FocusedViewSelection,
@@ -41,19 +40,10 @@ import { CategoryGroupRow } from "./category-group-row";
 import { FocusedViewsToolbar } from "./focused-views-toolbar";
 import { GridHeader } from "./grid-header";
 
-// Leave the existing display filters unchanged outside Zero-Based Mode.
-const legacyGridFilters = [
-	"all",
-	"underfunded",
-	"overspent",
-	"money_available",
-] as const;
-
 interface BudgetGridProps {
 	gridData: GridData;
 	visibleGroups: GridGroup[];
 	filtered: boolean;
-	isZeroBased: boolean;
 	view: FocusedViewSelection;
 	savedViews?: SavedFocusedView[];
 	onViewChange: (view: FocusedViewSelection) => void;
@@ -79,7 +69,6 @@ export function BudgetGrid({
 	gridData,
 	visibleGroups,
 	filtered,
-	isZeroBased,
 	view,
 	savedViews,
 	onViewChange,
@@ -120,10 +109,7 @@ export function BudgetGrid({
 	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
 	const setCategoryHidden = useSetCategoryHidden(budgetId);
 	const deleteGroup = useDeleteCategoryGroup(budgetId);
-	const builtInViews: readonly BuiltInFocusedView[] = isZeroBased
-		? BUILT_IN_FOCUSED_VIEWS
-		: legacyGridFilters;
-	const showHiddenCategories = !isZeroBased || view === "all";
+	const showHiddenCategories = view === "all";
 	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
 	const hiddenCategories = gridData.groups
 		.filter((group) => !group.isHidden)
@@ -248,13 +234,11 @@ export function BudgetGrid({
 			<FocusedViewsToolbar
 				budgetId={budgetId}
 				groups={gridData.groups}
-				builtInViews={builtInViews}
+				builtInViews={BUILT_IN_FOCUSED_VIEWS}
 				builtInLabels={BUILT_IN_FOCUSED_VIEW_LABELS}
 				view={view}
 				onViewChange={onViewChange}
 				savedViews={savedViews}
-				showSavedViews={isZeroBased}
-				ariaLabel={isZeroBased ? "Focused Views" : "Budget views"}
 				readOnly={readOnly}
 				search={search}
 				onSearchChange={onSearchChange}
@@ -345,7 +329,7 @@ export function BudgetGrid({
 								{!visibleGroups.length && (
 									<p className="px-3 py-2 text-sm text-muted-foreground">
 										{filtered
-											? isZeroBased && view !== "all"
+											? view !== "all"
 												? "No categories match this Focused View."
 												: "No categories match your filters."
 											: "No visible category groups."}
