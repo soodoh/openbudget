@@ -1,25 +1,41 @@
 /**
  * Occurrence State: the one place that answers *what state is occurrence
- * (schedule, date) in?* This module holds the recorded tier: what the
- * schedule's recorded occurrences (posted, Skip, Link) and their ledger rows
- * say, without Transaction Match or Payee matching.
+ * (schedule, date) in?* It holds both tiers of the resolution engine:
+ * - the recorded tier (`loadRecordedOccurrences`): what the schedule's
+ *   recorded occurrences (posted, Skip, Link) and their ledger rows say;
+ * - the automatic tier (`resolveMonth`, `resolveOccurrence`): Transaction
+ *   Match and Payee rows paired with open occurrences by global matching.
+ * Write policy (which state allows which action) stays with the callers.
  */
-import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, asc, between, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+	category,
+	financialAccount,
+	payee,
 	scheduledTransaction,
 	scheduledTransactionOccurrence,
 	transaction,
 } from "@/db/schema";
 import {
+	addDays,
+	addMonths,
 	type Day,
 	dayDistance,
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+	type RecurringOccurrenceOverride,
 	type RecurringResolutionSource,
 	type ScheduledOccurrenceStatus,
 	type ScheduleFrequency,
 	type ScheduleStatus,
 } from "../contracts/common";
-import { isStaleOverride, isUpcomingOccurrence } from "../planning/occurrences";
+import {
+	expandOccurrencesInMonth,
+	isStaleOverride,
+	isUpcomingOccurrence,
+} from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
 
 const linkedTransaction = alias(transaction, "linked_transaction");
@@ -39,7 +55,7 @@ export type OccurrenceSchedule = {
 };
 
 /** The ledger columns an occurrence's resolving row is read with. */
-export const ledgerColumns = {
+const ledgerColumns = {
 	id: transaction.id,
 	accountId: transaction.accountId,
 	date: transaction.date,
@@ -118,7 +134,7 @@ function occurrenceKey(scheduleId: string, dueDate: string): string {
 	return `${scheduleId}|${dueDate}`;
 }
 
-export interface PostedLedgerRowCandidate {
+interface PostedLedgerRowCandidate {
 	id: string;
 	accountId: string;
 	date: string;
@@ -147,191 +163,12 @@ export const liveLink = sql<boolean>`(${and(
 
 /**
  * The linked transaction id when the occurrence has a `liveLink`, or null.
- * The Recurring read model selects this so it shares the same visibility rule
- * as `resolvedByOverride`.
+ * `resolveMonth` selects this so its Links share the recorded tier's
+ * visibility rule.
  */
-export const liveLinkedTransactionId = sql<
+const liveLinkedTransactionId = sql<
 	string | null
 >`case when ${liveLink} then ${scheduledTransactionOccurrence.linkedTransactionId} else null end`;
-
-/**
- * A Skip, or a Link whose transaction still exists and is not hidden, resolves
- * its occurrence. A Link whose transaction was deleted or hidden reverts to
- * automatic resolution. `nextDate` advancement, auto-post catch-up, and the
- * scheduled projections share this rule so they cannot drift.
- */
-export const resolvedByOverride = or(
-	eq(scheduledTransactionOccurrence.status, "skipped"),
-	liveLink,
-);
-
-/**
- * An occurrence already recorded as posted, or resolved by an override. A
- * posted one can lie on or after `nextDate` once an undo moves `nextDate` back
- * before it or it is entered early; while its posted ledger row still exists,
- * it must neither be posted again nor projected.
- */
-const resolvedOccurrence = or(
-	eq(scheduledTransactionOccurrence.status, "posted"),
-	resolvedByOverride,
-);
-
-/**
- * The dates resolved by a Skip, a live Link, or a posted occurrence whose
- * ledger row still exists, per schedule id. With `after`, only dates later
- * than it. Schedules with none are absent. `nextDate` advancement and undo
- * rewind use it until they move to `loadRecordedOccurrences`, whose
- * `resolvedDates` also applies the stale rule.
- */
-export function loadResolvedOccurrenceDates(
-	db: DbExecutor,
-	scheduleIds: readonly string[],
-	options: { after?: Day } = {},
-): Map<string, Set<Day>> {
-	const byScheduleId = new Map<string, Set<Day>>();
-	if (scheduleIds.length === 0) return byScheduleId;
-	// Load candidate overrides after `options.after` alongside all recorded
-	// `posted` dates of the requested schedules in one query so `withPostedFor`
-	// keeps earlier re-dated posts paired with their own occurrences without a
-	// second occurrence query.
-	const rows = db
-		.select({
-			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
-			accountId: scheduledTransaction.accountId,
-			date: scheduledTransactionOccurrence.occurrenceDate,
-			status: scheduledTransactionOccurrence.status,
-		})
-		.from(scheduledTransactionOccurrence)
-		.innerJoin(
-			scheduledTransaction,
-			eq(
-				scheduledTransaction.id,
-				scheduledTransactionOccurrence.scheduledTransactionId,
-			),
-		)
-		.where(
-			and(
-				inArray(
-					scheduledTransactionOccurrence.scheduledTransactionId,
-					scheduleIds as string[],
-				),
-				options.after === undefined
-					? resolvedOccurrence
-					: or(
-							eq(scheduledTransactionOccurrence.status, "posted"),
-							and(
-								gt(
-									scheduledTransactionOccurrence.occurrenceDate,
-									options.after,
-								),
-								resolvedByOverride,
-							),
-						),
-			),
-		)
-		.orderBy(
-			asc(scheduledTransactionOccurrence.scheduledTransactionId),
-			asc(scheduledTransactionOccurrence.occurrenceDate),
-		)
-		.all();
-	const inWindow = (date: string) =>
-		options.after === undefined || date > options.after;
-	const postedInWindow = new Set<string>();
-	for (const { scheduleId, date, status } of rows) {
-		if (status === "posted" && inWindow(date)) {
-			postedInWindow.add(scheduleId);
-		}
-	}
-	const livePosted =
-		postedInWindow.size === 0
-			? undefined
-			: resolveLivePostedOccurrenceDates(
-					db,
-					rows
-						.filter(
-							({ scheduleId, status }) =>
-								status === "posted" && postedInWindow.has(scheduleId),
-						)
-						.map(({ scheduleId, accountId, date }) => ({
-							scheduleId,
-							accountId,
-							date: date as Day,
-						})),
-				);
-	for (const { scheduleId, date, status } of rows) {
-		if (!inWindow(date)) continue;
-		if (status === "posted" && !livePosted?.get(scheduleId)?.has(date as Day)) {
-			continue;
-		}
-		const dates = byScheduleId.get(scheduleId) ?? new Set<Day>();
-		dates.add(date as Day);
-		byScheduleId.set(scheduleId, dates);
-	}
-	return byScheduleId;
-}
-
-/**
- * The posted occurrence dates, per schedule id, that still have a live,
- * visible ledger row posted for them (even if the ledger row's date was
- * edited since). Schedules with none are absent.
- */
-export function loadLivePostedOccurrenceDates(
-	db: DbExecutor,
-	scheduleIds: readonly string[],
-): Map<string, Set<Day>> {
-	const ids = [...new Set(scheduleIds)];
-	if (ids.length === 0) return new Map();
-	const postedRows = db
-		.select({
-			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
-			accountId: scheduledTransaction.accountId,
-			date: scheduledTransactionOccurrence.occurrenceDate,
-		})
-		.from(scheduledTransactionOccurrence)
-		.innerJoin(
-			scheduledTransaction,
-			eq(
-				scheduledTransaction.id,
-				scheduledTransactionOccurrence.scheduledTransactionId,
-			),
-		)
-		.where(
-			and(
-				inArray(scheduledTransactionOccurrence.scheduledTransactionId, ids),
-				eq(scheduledTransactionOccurrence.status, "posted"),
-			),
-		)
-		.orderBy(
-			asc(scheduledTransactionOccurrence.scheduledTransactionId),
-			asc(scheduledTransactionOccurrence.occurrenceDate),
-		)
-		.all();
-	return resolveLivePostedOccurrenceDates(
-		db,
-		postedRows.map(({ scheduleId, accountId, date }) => ({
-			scheduleId,
-			accountId,
-			date: date as Day,
-		})),
-	);
-}
-
-/**
- * Queries visible ledger rows once for the schedules in `postedRows` and
- * returns the occurrence dates that still have a live posted row (even if
- * re-dated). Schedules with none are absent.
- */
-function resolveLivePostedOccurrenceDates(
-	db: DbExecutor,
-	postedRows: readonly RecordedPostedOccurrence[],
-): Map<string, Set<Day>> {
-	return new Map(
-		[...loadPostedRows(db, postedRows)].map(([scheduleId, rows]) => [
-			scheduleId,
-			new Set(rows.keys()),
-		]),
-	);
-}
 
 /**
  * Queries the visible ledger rows of the schedules in `postedRows` once and
@@ -555,6 +392,524 @@ export function loadRecordedOccurrences(
 	};
 }
 
+/**
+ * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
+ * most this many days away.
+ */
+export const RECURRING_MATCH_WINDOW_DAYS = 7;
+
+const transferAccount = alias(financialAccount, "recurring_transfer_account");
+
+/**
+ * Every Scheduled Transaction of the budget with its display joins, in id
+ * order: the one budget-schedule query the Recurring read model and the
+ * automatic tier share.
+ */
+export function loadBudgetSchedules(db: DbExecutor, budgetId: string) {
+	return db
+		.select({
+			id: scheduledTransaction.id,
+			accountId: scheduledTransaction.accountId,
+			accountName: financialAccount.name,
+			transferAccountName: transferAccount.name,
+			frequency: scheduledTransaction.frequency,
+			intervalDays: scheduledTransaction.intervalDays,
+			nextDate: scheduledTransaction.nextDate,
+			endDate: scheduledTransaction.endDate,
+			anchorDay: scheduledTransaction.anchorDay,
+			status: scheduledTransaction.status,
+			amount: scheduledTransaction.amount,
+			payeeId: scheduledTransaction.payeeId,
+			payeeName: payee.name,
+			categoryName: category.name,
+		})
+		.from(scheduledTransaction)
+		.innerJoin(
+			financialAccount,
+			eq(financialAccount.id, scheduledTransaction.accountId),
+		)
+		.leftJoin(
+			transferAccount,
+			eq(transferAccount.id, scheduledTransaction.transferAccountId),
+		)
+		.leftJoin(payee, eq(payee.id, scheduledTransaction.payeeId))
+		.leftJoin(category, eq(category.id, scheduledTransaction.categoryId))
+		.where(eq(financialAccount.budgetId, budgetId))
+		.orderBy(asc(scheduledTransaction.id))
+		.all();
+}
+
+/** An `OccurrenceSchedule` with the names the Recurring page shows. */
+export type BudgetSchedule = ReturnType<typeof loadBudgetSchedules>[number];
+
+/** One occurrence due in the month `resolveMonth` resolved. */
+export interface ResolvedOccurrence {
+	schedule: BudgetSchedule;
+	dueDate: Day;
+	/**
+	 * The Skip or Link recorded for it, if any. A Link whose transaction is
+	 * hidden or deleted stays here while its state falls back to `auto` or
+	 * `open`.
+	 */
+	override: RecurringOccurrenceOverride | null;
+	/** Never `off_schedule`: the month holds only occurrences of the schedule. */
+	state: OccurrenceState;
+}
+
+type LedgerRow = OccurrenceLedgerRow & {
+	/** For a linked row: the recorded occurrence it was posted for. */
+	postedFor: Day | null;
+};
+
+interface MonthOccurrence {
+	schedule: BudgetSchedule;
+	dueDate: Day;
+	/**
+	 * Skipped or Linked on the Recurring page. A Skip never resolves and is
+	 * never Missed; a Link whose transaction is gone resolves automatically.
+	 */
+	override: RecurringOccurrenceOverride | null;
+	resolution: { row: LedgerRow; via: RecurringResolutionSource } | null;
+}
+
+interface RecordedOccurrenceListing {
+	date: Day;
+	status: ScheduledOccurrenceStatus;
+	liveLinkedTransactionId: string | null;
+}
+
+/** Every recorded occurrence of the schedules, whatever their status, by schedule. */
+function loadRecordedOccurrenceListings(
+	db: DbExecutor,
+	scheduleIds: string[],
+): Map<string, RecordedOccurrenceListing[]> {
+	const bySchedule = new Map<string, RecordedOccurrenceListing[]>();
+	if (scheduleIds.length === 0) return bySchedule;
+	const rows = db
+		.select({
+			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+			date: scheduledTransactionOccurrence.occurrenceDate,
+			status: scheduledTransactionOccurrence.status,
+			liveLinkedTransactionId,
+		})
+		.from(scheduledTransactionOccurrence)
+		.where(
+			inArray(
+				scheduledTransactionOccurrence.scheduledTransactionId,
+				scheduleIds,
+			),
+		)
+		.all();
+	for (const { scheduleId, ...occurrence } of rows) {
+		const list = bySchedule.get(scheduleId);
+		if (list) list.push(occurrence);
+		else bySchedule.set(scheduleId, [occurrence]);
+	}
+	return bySchedule;
+}
+
+/**
+ * Ledger rows that can resolve an occurrence: the visible rows dated from
+ * `from` through `through`, linked or not. Hidden rows stay out, as they do
+ * everywhere in the ledger, and Pending Transactions live outside it, so
+ * neither resolves one. A linked row whose date was edited out of the range no
+ * longer resolves its occurrence.
+ */
+function loadLedgerRows(
+	db: DbExecutor,
+	budgetId: string,
+	from: Day,
+	through: Day,
+): OccurrenceLedgerRow[] {
+	return db
+		.select(ledgerColumns)
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				eq(transaction.isHidden, false),
+				between(transaction.date, from, through),
+			),
+		)
+		.all();
+}
+
+/** The ledger rows with these ids, wherever they are dated. */
+function loadLedgerRowsById(
+	db: DbExecutor,
+	budgetId: string,
+	ids: string[],
+): OccurrenceLedgerRow[] {
+	if (ids.length === 0) return [];
+	return db
+		.select(ledgerColumns)
+		.from(transaction)
+		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				inArray(transaction.id, ids),
+			),
+		)
+		.all();
+}
+
+/**
+ * Drops the records whose recorded state is `off_schedule`: an Active
+ * schedule's Skips, Links and orphaned posts due on or after `nextDate` that
+ * are no longer occurrences of it (its cadence was edited since), so they
+ * neither show nor hold a linked transaction. A posted record whose ledger row
+ * is still live stays as history. Only schedules with a stale-looking record
+ * load their recorded tier.
+ */
+function withoutStaleOverrides(
+	db: DbExecutor,
+	recorded: Map<string, RecordedOccurrenceListing[]>,
+	schedules: readonly BudgetSchedule[],
+): Map<string, RecordedOccurrenceListing[]> {
+	const suspect = schedules.filter((schedule) =>
+		(recorded.get(schedule.id) ?? []).some(({ date }) =>
+			isStaleOverride(schedule, date),
+		),
+	);
+	if (suspect.length === 0) return recorded;
+	const states = loadRecordedOccurrences(db, suspect);
+	const suspectIds = new Set(suspect.map(({ id }) => id));
+	return new Map(
+		[...recorded].map(([scheduleId, list]) => [
+			scheduleId,
+			suspectIds.has(scheduleId)
+				? list.filter(
+						({ date }) =>
+							states.stateOf(scheduleId, date).kind !== "off_schedule",
+					)
+				: list,
+		]),
+	);
+}
+
+function isConfirmed(row: OccurrenceLedgerRow): boolean {
+	return row.cleared || row.reviewStatus === "reviewed";
+}
+
+/** What the unlinked tiers (Transaction Match, Payee) ask of every row. */
+function isUnlinkedCandidate(
+	schedule: BudgetSchedule,
+	row: LedgerRow,
+): boolean {
+	return (
+		schedule.status === "active" &&
+		schedule.payeeId !== null &&
+		row.payeeId === schedule.payeeId &&
+		row.scheduledTransactionId === null &&
+		row.entryKind === "normal" &&
+		isConfirmed(row)
+	);
+}
+
+interface ResolutionTier {
+	via: RecurringResolutionSource;
+	accepts(occurrence: MonthOccurrence, row: LedgerRow): boolean;
+}
+
+/**
+ * Resolution order. Paused and Ended schedules only keep the rows linked to
+ * them; only Active schedules look further, and only at confirmed rows (an
+ * unconfirmed one would not change the status anyway).
+ */
+const RESOLUTION_TIERS: ResolutionTier[] = [
+	{
+		via: "schedule",
+		accepts: ({ schedule, dueDate }, row) =>
+			row.scheduledTransactionId === schedule.id && row.postedFor === dueDate,
+	},
+	{
+		// A bank row adopted by the user's own unlinked entry for the Payee.
+		via: "transaction_match",
+		accepts: ({ schedule, dueDate }, row) =>
+			isUnlinkedCandidate(schedule, row) &&
+			row.matchState === "matched" &&
+			row.accountId === schedule.accountId &&
+			row.amount === schedule.amount &&
+			dayDistance(row.date, dueDate) <= RECURRING_MATCH_WINDOW_DAYS,
+	},
+	{
+		via: "payee",
+		accepts: ({ schedule, dueDate }, row) =>
+			isUnlinkedCandidate(schedule, row) &&
+			Math.sign(row.amount) === Math.sign(schedule.amount) &&
+			row.amount !== 0 &&
+			dayDistance(row.date, dueDate) <= RECURRING_MATCH_WINDOW_DAYS,
+	},
+];
+
+/**
+ * Pairs still-unresolved occurrences with unclaimed rows the tier accepts.
+ * Each row resolves at most one occurrence. `reachable` holds every occurrence
+ * a loaded row could reach, including those too far from the month to compete.
+ *
+ * Between schedules, an exact amount wins: a row with the expected amount of
+ * any reachable occurrence of one schedule never pays another schedule's
+ * occurrence as an amount change. Within those pairs, resolves as many occurrences as possible,
+ * then prefers rows with the expected amount, then the nearest dates: a nearer
+ * row never leaves another of its schedule's occurrences unresolved when a
+ * different pairing would resolve both.
+ */
+function resolveTier(
+	occurrences: MonthOccurrence[],
+	reachable: MonthOccurrence[],
+	rows: LedgerRow[],
+	tier: ResolutionTier,
+	claimed: Set<string>,
+): void {
+	const open = occurrences.filter(
+		({ resolution, override }) => !resolution && override !== "skipped",
+	);
+	const free = rows.filter(({ id }) => !claimed.has(id));
+	const isExact = (occurrence: MonthOccurrence, row: LedgerRow) =>
+		row.amount === occurrence.schedule.amount && tier.accepts(occurrence, row);
+	// The schedules each row pays exactly, whether or not that occurrence is
+	// still open, or even competes in this view.
+	const exactFor = free.map(
+		(row) =>
+			new Set(
+				reachable
+					.filter((occurrence) => isExact(occurrence, row))
+					.map(({ schedule }) => schedule.id),
+			),
+	);
+	const pairs = (occurrence: MonthOccurrence, row: LedgerRow, index: number) =>
+		tier.accepts(occurrence, row) &&
+		(row.amount === occurrence.schedule.amount ||
+			[...exactFor[index]].every((id) => id === occurrence.schedule.id));
+	const edges = open.map((occurrence) =>
+		free.flatMap((row, index) =>
+			pairs(occurrence, row, index) ? [{ index, occurrence, row }] : [],
+		),
+	);
+	const distances = edges
+		.flat()
+		.map(({ occurrence, row }) => dayDistance(row.date, occurrence.dueDate));
+	// Any amount mismatch costs more than every date distance together.
+	const mismatch =
+		1 + Math.max(0, ...distances) * Math.min(open.length, free.length);
+	const cost = edges.map((list) =>
+		list.map(
+			({ occurrence, row }) =>
+				(row.amount === occurrence.schedule.amount ? 0 : mismatch) +
+				dayDistance(row.date, occurrence.dueDate),
+		),
+	);
+	const assignment = minCostMaximumMatching(
+		edges.map((list) => list.map(({ index }) => index)),
+		cost,
+		free.length,
+	);
+	assignment.forEach((rowIndex, occurrenceIndex) => {
+		if (rowIndex === null) return;
+		const row = free[rowIndex];
+		open[occurrenceIndex].resolution = { row, via: tier.via };
+		claimed.add(row.id);
+	});
+}
+
+function neighbouringMonths(month: Month): Month[] {
+	return [-1, 0, 1].flatMap((delta) => {
+		try {
+			return [addMonths(month, delta)];
+		} catch {
+			return [];
+		}
+	});
+}
+
+/** The `OccurrenceState` the month's matching left an occurrence in. */
+function monthStateOf({
+	override,
+	resolution,
+}: MonthOccurrence): OccurrenceState {
+	if (override === "skipped") return SKIPPED;
+	if (!resolution) return OPEN;
+	const { postedFor: _postedFor, ...row } = resolution.row;
+	switch (resolution.via) {
+		case "schedule":
+			return { kind: "posted", row };
+		case "link":
+			return { kind: "linked", row };
+		case "transaction_match":
+		case "payee":
+			return { kind: "auto", via: resolution.via, row };
+	}
+}
+
+/**
+ * The automatic tier: every occurrence of the budget's schedules due in
+ * `month`, with its full `OccurrenceState`, as the Recurring page shows it.
+ *
+ * Occurrences up to `RECURRING_MATCH_WINDOW_DAYS` outside the month compete
+ * for the same rows, so a row near a month boundary resolves the same
+ * occurrence in either month. Recorded Skips and live Links apply first, then
+ * each tier (posted row, Transaction Match, Payee) pairs open occurrences with
+ * unclaimed rows by global min-cost matching, so one row never pays two
+ * occurrences. Posted rows pair only against the rows dated from two weeks
+ * before the month's first day to two weeks after its last (unlike
+ * `loadRecordedOccurrences`, which pairs against all of them). Never writes.
+ */
+export function resolveMonth(
+	db: DbExecutor,
+	budgetId: string,
+	month: Month,
+): ResolvedOccurrence[] {
+	const first = `${month}-01`;
+	const last = lastDayOfMonth(month);
+	// Occurrences just outside the month compete for the same rows, so a
+	// row near a month boundary resolves the same occurrence in either view.
+	const from = addDays(first, -RECURRING_MATCH_WINDOW_DAYS);
+	const through = addDays(last, RECURRING_MATCH_WINDOW_DAYS);
+	// The rows those occurrences can reach, and every occurrence those rows
+	// can reach: the exact-amount rule must see an occurrence a row pays
+	// exactly even when it is too far from the month to compete.
+	const rowsFrom = addDays(from, -RECURRING_MATCH_WINDOW_DAYS);
+	const rowsThrough = addDays(through, RECURRING_MATCH_WINDOW_DAYS);
+	const reachFrom = addDays(rowsFrom, -RECURRING_MATCH_WINDOW_DAYS);
+	const reachThrough = addDays(rowsThrough, RECURRING_MATCH_WINDOW_DAYS);
+	// (Four weeks either side, so the neighbouring months below cover it.)
+
+	const schedules = loadBudgetSchedules(db, budgetId);
+	const scheduleById = new Map(schedules.map((row) => [row.id, row]));
+	const recorded = withoutStaleOverrides(
+		db,
+		loadRecordedOccurrenceListings(
+			db,
+			schedules.map(({ id }) => id),
+		),
+		schedules,
+	);
+	const posted = new Map(
+		[...recorded].map(([scheduleId, list]) => [
+			scheduleId,
+			list.filter(({ status }) => status === "posted").map(({ date }) => date),
+		]),
+	);
+	const occurrences = new Map<string, MonthOccurrence>();
+	const reachable = new Map<string, MonthOccurrence>();
+	const add = (schedule: BudgetSchedule, dueDate: Day) => {
+		const key = occurrenceKey(schedule.id, dueDate);
+		if (dueDate < reachFrom || dueDate > reachThrough || reachable.has(key)) {
+			return;
+		}
+		const occurrence: MonthOccurrence = {
+			schedule,
+			dueDate,
+			override: null,
+			resolution: null,
+		};
+		reachable.set(key, occurrence);
+		if (dueDate >= from && dueDate <= through) {
+			occurrences.set(key, occurrence);
+		}
+	};
+	for (const schedule of schedules) {
+		for (const nearMonth of neighbouringMonths(month)) {
+			for (const dueDate of expandOccurrencesInMonth(schedule, nearMonth)) {
+				add(schedule, dueDate);
+			}
+		}
+		for (const { date } of recorded.get(schedule.id) ?? []) {
+			add(schedule, date);
+		}
+	}
+
+	// Skips and Links recorded on the Recurring page apply before any
+	// automatic matching, and a linked row resolves nothing else. A Link
+	// whose transaction was deleted (or hidden) resolves automatically again.
+	const links = [...recorded].flatMap(([scheduleId, list]) =>
+		list.flatMap(({ date, liveLinkedTransactionId }) =>
+			liveLinkedTransactionId !== null
+				? [{ scheduleId, date, transactionId: liveLinkedTransactionId }]
+				: [],
+		),
+	);
+	const linkedRows = new Map(
+		loadLedgerRowsById(
+			db,
+			budgetId,
+			links.map(({ transactionId }) => transactionId),
+		).map((row) => [row.id, { ...row, postedFor: null }]),
+	);
+	const claimed = new Set(links.map(({ transactionId }) => transactionId));
+	for (const { scheduleId, date, transactionId } of links) {
+		const occurrence = reachable.get(occurrenceKey(scheduleId, date));
+		const row = linkedRows.get(transactionId);
+		if (occurrence && row) occurrence.resolution = { row, via: "link" };
+	}
+	for (const [scheduleId, list] of recorded) {
+		for (const { date, status } of list) {
+			const occurrence = reachable.get(occurrenceKey(scheduleId, date));
+			if (occurrence && status !== "posted") occurrence.override = status;
+		}
+	}
+	const competing = [...reachable.values()].filter(
+		({ override, resolution }) =>
+			override !== "skipped" && resolution?.via !== "link",
+	);
+
+	const rows = withPostedFor(
+		loadLedgerRows(db, budgetId, rowsFrom, rowsThrough),
+		scheduleById,
+		posted,
+	);
+	// A stable order, so equally good pairings always resolve the same way.
+	const candidates = [...occurrences.values()].sort(
+		(a, b) =>
+			a.dueDate.localeCompare(b.dueDate) ||
+			a.schedule.id.localeCompare(b.schedule.id),
+	);
+	rows.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+	for (const tier of RESOLUTION_TIERS) {
+		resolveTier(candidates, competing, rows, tier, claimed);
+	}
+	return candidates
+		.filter(({ dueDate }) => dueDate >= first && dueDate <= last)
+		.map((occurrence) => ({
+			schedule: occurrence.schedule,
+			dueDate: occurrence.dueDate,
+			override: occurrence.override,
+			state: monthStateOf(occurrence),
+		}));
+}
+
+/**
+ * The full state of one occurrence: the recorded tier first, and the month's
+ * automatic tier (`resolveMonth`) only when that is `open`.
+ *
+ * Cost: when the recorded state is `open`, this runs the global min-cost
+ * matching over every schedule of the budget in the date's month
+ * neighbourhood, as `resolveMonth` does. That is inherent: whether a row pays
+ * this occurrence depends on every other occurrence competing for it, so a
+ * per-occurrence check would let one row pay two. Otherwise it costs only the
+ * recorded tier's few batch queries for this schedule.
+ */
+export function resolveOccurrence(
+	db: DbExecutor,
+	budgetId: string,
+	schedule: OccurrenceSchedule,
+	date: Day,
+): OccurrenceState {
+	const recorded = loadRecordedOccurrences(db, [schedule]).stateOf(
+		schedule.id,
+		date,
+	);
+	if (recorded.kind !== "open") return recorded;
+	return (
+		resolveMonth(db, budgetId, monthFromDay(date)).find(
+			(occurrence) =>
+				occurrence.schedule.id === schedule.id && occurrence.dueDate === date,
+		)?.state ?? recorded
+	);
+}
+
 function nearest(dates: Day[], date: Day): Day | undefined {
 	return dates.reduce<Day | undefined>(
 		(best, candidate) =>
@@ -578,7 +933,7 @@ function nearest(dates: Day[], date: Day): Day | undefined {
  * rows near the viewed month are loaded, so a recorded occurrence far outside
  * it counts as without a row on its own date.
  */
-export function withPostedFor<T extends PostedLedgerRowCandidate>(
+function withPostedFor<T extends PostedLedgerRowCandidate>(
 	rows: T[],
 	schedules: ReadonlyMap<string, { accountId: string }>,
 	recorded: ReadonlyMap<string, Day[]>,
@@ -639,7 +994,7 @@ export function withPostedFor<T extends PostedLedgerRowCandidate>(
  * lists each left node's right nodes, and `cost` their costs. Returns each left
  * node's right node, or null. Ties resolve by input order.
  */
-export function minCostMaximumMatching(
+function minCostMaximumMatching(
 	adjacent: number[][],
 	cost: number[][],
 	rightCount: number,

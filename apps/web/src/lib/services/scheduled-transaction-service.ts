@@ -61,7 +61,8 @@ import {
 import { requireAccount } from "./account-service";
 import {
 	loadRecordedOccurrences,
-	type RecordedOccurrenceState,
+	type OccurrenceState,
+	resolveOccurrence,
 } from "./occurrence-state";
 import {
 	type LedgerDb,
@@ -71,7 +72,6 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { isOccurrenceResolved } from "./recurring-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -948,12 +948,13 @@ function requireOccurrenceDate(
  * - skipped: Enter Now is refused unless it is `nextDate`, which is what the
  *   register offers, so an edit that makes a skipped occurrence next still lets
  *   it be entered by hand; Skip and Link replace the Skip;
+ * - auto (paid by a Transaction Match or Payee row): Enter Now is refused;
  * - open: both, including an orphaned post or a Link to a hidden or deleted
  *   row.
  */
 function occurrenceActionProblem(
 	action: "enter" | "override",
-	state: RecordedOccurrenceState,
+	state: OccurrenceState,
 	isNextDate: boolean,
 ): string | null {
 	switch (state.kind) {
@@ -969,22 +970,22 @@ function occurrenceActionProblem(
 			return action === "enter" && !isNextDate
 				? "Scheduled occurrence has been skipped"
 				: null;
+		case "auto":
+			return action === "enter"
+				? "Scheduled occurrence is already paid by a transaction. Refresh and try again."
+				: null;
 		case "open":
 			return null;
 	}
 }
 
-/** Throws the 409 `occurrenceActionProblem` gives for `action` on the occurrence. */
+/** Throws the 409 `occurrenceActionProblem` gives for `action` in `state`. */
 function requireOccurrenceAction(
-	db: Db,
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 	action: "enter" | "override",
+	state: OccurrenceState,
 ): void {
-	const state = loadRecordedOccurrences(db, [schedule]).stateOf(
-		schedule.id,
-		occurrenceDate,
-	);
 	const problem = occurrenceActionProblem(
 		action,
 		state,
@@ -1005,13 +1006,12 @@ function requireEnterableOccurrence(
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
-	requireOccurrenceAction(db, schedule, occurrenceDate, "enter");
-	if (isOccurrenceResolved(db, budgetId, schedule.id, occurrenceDate)) {
-		throw new ServiceError(
-			409,
-			"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
-		);
-	}
+	requireOccurrenceAction(
+		schedule,
+		occurrenceDate,
+		"enter",
+		resolveOccurrence(db, budgetId, schedule, occurrenceDate),
+	);
 }
 
 /** Throws unless Skip or Link may override the occurrence. */
@@ -1020,7 +1020,15 @@ function requireOverridableOccurrence(
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
-	requireOccurrenceAction(db, schedule, occurrenceDate, "override");
+	requireOccurrenceAction(
+		schedule,
+		occurrenceDate,
+		"override",
+		loadRecordedOccurrences(db, [schedule]).stateOf(
+			schedule.id,
+			occurrenceDate,
+		),
+	);
 }
 
 /** A Skip, or a Link to an existing ledger transaction. */
