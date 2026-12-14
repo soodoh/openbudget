@@ -21,6 +21,7 @@ import {
 	undoTransactionRuleApplyInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
+import { propagateAttributionToInheritedSplits } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -354,6 +355,7 @@ function writeRuleOutcome(
 			isHidden: after.isHidden,
 			reviewStatus: after.reviewStatus,
 			reviewerId: after.reviewerId,
+			attributedUserId: after.attributedUserId ?? null,
 			updatedAt: new Date(),
 		})
 		.where(eq(transaction.id, transactionId))
@@ -366,9 +368,22 @@ function writeRuleOutcome(
 			.values(after.tagIds.map((tagId) => ({ transactionId, tagId })))
 			.run();
 	}
-	// Set only on rows the rules split; already-split rows keep their lines.
+	// Set only on rows the rules split; already-split rows keep their lines,
+	// with inherited split lines following any parent attribution change.
 	if (after.splitLines) {
-		writeRuleSplitLines(db, transactionId, after.splitLines);
+		writeRuleSplitLines(
+			db,
+			transactionId,
+			after.splitLines,
+			after.attributedUserId ?? null,
+		);
+	} else if (before.isSplit) {
+		propagateAttributionToInheritedSplits(
+			db,
+			transactionId,
+			before.attributedUserId ?? null,
+			after.attributedUserId ?? null,
+		);
 	}
 	if (
 		!linkedInBatch &&

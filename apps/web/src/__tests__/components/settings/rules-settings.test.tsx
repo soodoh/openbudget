@@ -221,3 +221,99 @@ it("shows a Viewer the table without mutation controls", async () => {
 		page.getByRole("button", { name: /Stop further rules|Delete/ }).elements(),
 	).toEqual([]);
 });
+
+it("filters rules by Member Attribution on a shared Budget", async () => {
+	const member = (id: string, name: string, role: "owner" | "editor") => ({
+		id: `m-${id}`,
+		budgetId: "budget-1",
+		userId: id,
+		name,
+		email: `${id}@example.com`,
+		role,
+	});
+	const partnerCard = makeRule({
+		id: "r-partner",
+		name: "Partner's card",
+		conditions: [
+			{
+				field: "memberAttribution",
+				enabled: true,
+				operator: "is",
+				userIds: ["u-bo"],
+			},
+		],
+	});
+	const sharedRent = makeRule({
+		id: "r-shared",
+		name: "Rent is shared",
+		actions: {
+			classification: { type: "unchanged" },
+			addTagIds: [],
+			removeTagIds: [],
+			setMemberAttribution: { userId: null },
+		},
+	});
+	const splitToAna = makeRule({
+		id: "r-split",
+		name: "Split with Ana",
+		actions: {
+			classification: {
+				type: "autoSplit",
+				mode: "percent",
+				lines: [
+					{
+						categoryId: "c-coffee",
+						payeeId: null,
+						memo: null,
+						tagIds: [],
+						attributedUserId: "u-ana",
+						share: { type: "percent", basisPoints: 5000 },
+					},
+					{
+						categoryId: "c-coffee",
+						payeeId: null,
+						memo: null,
+						tagIds: [],
+						share: { type: "percent", basisPoints: 5000 },
+					},
+				],
+			},
+			addTagIds: [],
+			removeTagIds: [],
+		},
+	});
+	stubRulesApi(
+		[rename, partnerCard, sharedRent, splitToAna],
+		{},
+		{
+			members: [
+				member("u-ana", "Ana", "owner"),
+				member("u-bo", "Bo", "editor"),
+			],
+		},
+	);
+	await renderRulesSettings("owner");
+
+	const filter = page.getByLabelText("Member Attribution");
+	await expect.element(filter).toBeVisible();
+	expect(ruleNames()).toHaveLength(4);
+
+	await filter.selectOptions("Bo");
+	await vi.waitFor(() => expect(ruleNames()).toEqual([partnerCard.name]));
+
+	await filter.selectOptions("Shared");
+	await vi.waitFor(() => expect(ruleNames()).toEqual([sharedRent.name]));
+
+	await filter.selectOptions("Ana");
+	await vi.waitFor(() => expect(ruleNames()).toEqual([splitToAna.name]));
+
+	await filter.selectOptions("All members");
+	await vi.waitFor(() => expect(ruleNames()).toHaveLength(4));
+});
+
+it("hides the Member Attribution filter on a solo Budget", async () => {
+	stubRulesApi([rename]);
+	await renderRulesSettings("owner");
+	await expect.element(page.getByText(rename.name)).toBeVisible();
+	expect(page.getByLabelText("Member Attribution").elements()).toEqual([]);
+});

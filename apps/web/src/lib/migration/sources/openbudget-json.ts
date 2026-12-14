@@ -54,6 +54,7 @@ import {
 	type RuleReference,
 	type RuleRowReferenceKind,
 	reconcileDeadRuleReferences,
+	scrubRuleUserReferences,
 	withoutRemovedMemberWarnings,
 } from "@/lib/transaction-rule-references";
 import type {
@@ -1105,6 +1106,17 @@ function upgradeFromVersion7(
 	};
 }
 
+/**
+ * Reads a formatVersion 8 file as version 9. Version 9 adds optional per-split
+ * `attributedUserId` on Auto-Split Transaction Rule lines; version 8 rules
+ * omit it (inheriting the row's Member Attribution).
+ */
+function upgradeFromVersion8(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, formatVersion: 9 };
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1160,8 +1172,41 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 		return !known[reference.kind as RuleRowReferenceKind].has(reference.id);
 	};
 
+	// User references belong to the source instance: scrub them first, and drop
+	// a rule that matched only on Member Attribution (nothing would be left).
+	const droppedMemberOnly: Backup["transactionRules"] = [];
+	const scrubbedRules: Backup["transactionRules"] = [];
+	for (const rule of backup.transactionRules) {
+		if (rule.conditions.length === 0) {
+			scrubbedRules.push(rule);
+			continue;
+		}
+		// A rule holding invalid blank slots is left alone so validation rejects it.
+		if (
+			hasUnresolvedRuleReferences(rule) &&
+			!(!rule.enabled && rule.hasWarning)
+		) {
+			scrubbedRules.push(rule);
+			continue;
+		}
+		const scrubbed = scrubRuleUserReferences(rule);
+		if (scrubbed) scrubbedRules.push(scrubbed);
+		else droppedMemberOnly.push(rule);
+	}
+	const memberWarnings: MigrationWarning[] = [];
+	if (droppedMemberOnly.length > 0) {
+		const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+			droppedMemberOnly.map(({ name }) => `"${name}"`),
+		);
+		const one = droppedMemberOnly.length === 1;
+		memberWarnings.push({
+			code: "transaction_rules_dropped",
+			message: `${one ? "A Transaction Rule wasn't" : `${droppedMemberOnly.length} Transaction Rules weren't`} restored: ${names} matched only on Member Attribution, which backups don't include. Create ${one ? "it" : "them"} again in the new Budget.`,
+		});
+	}
+
 	const disabled: Backup["transactionRules"] = [];
-	const reconciledRules = backup.transactionRules.map((rawRule) => {
+	const reconciledRules = scrubbedRules.map((rawRule) => {
 		if (
 			hasUnresolvedRuleReferences(rawRule) &&
 			!(!rawRule.enabled && rawRule.hasWarning)
@@ -1196,7 +1241,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 	if (disabled.length === 0) {
 		return {
 			backup: { ...backup, transactionRules: reconciledRules },
-			warnings: [],
+			warnings: memberWarnings,
 		};
 	}
 
@@ -1207,6 +1252,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 	return {
 		backup: { ...backup, transactionRules: reconciledRules },
 		warnings: [
+			...memberWarnings,
 			{
 				code: "transaction_rules_disabled",
 				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag or account missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
@@ -1406,6 +1452,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 5) upgraded = upgradeFromVersion5(upgraded);
 	if (formatVersion <= 6) upgraded = upgradeFromVersion6(upgraded);
 	if (formatVersion <= 7) upgraded = upgradeFromVersion7(upgraded);
+	if (formatVersion <= 8) upgraded = upgradeFromVersion8(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1440,7 +1487,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 8, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 9, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

@@ -4,10 +4,13 @@ import {
 	type AccountType,
 	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
+	type AvatarMode,
 	type BudgetRole,
 	type BuiltInCsvPreset,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
+	INVITE_ROLES,
+	type InviteRole,
 	isValidDay,
 	isValidDayOfMonth,
 	isValidDayOfWeek,
@@ -443,12 +446,54 @@ export interface BudgetMemberDto {
 	name: string;
 	email: string;
 	role: BudgetRole;
+	avatarMode: AvatarMode;
+	avatarEmoji: string | null;
+	/** Whether an uploaded Member Avatar exists to serve. */
+	hasAvatarImage: boolean;
 }
 
 export interface AddMemberInput {
 	email: string;
 	role: BudgetRole;
 }
+
+/** A pending Shareable Invite Link, as the server holds it. */
+export interface BudgetInviteDto {
+	id: string;
+	budgetId: string;
+	role: InviteRole;
+	createdByUserId: string | null;
+	createdAt: Date;
+	expiresAt: Date;
+}
+
+/** A pending Shareable Invite Link as it arrives over JSON. */
+export type BudgetInviteSummary = Omit<
+	BudgetInviteDto,
+	"createdAt" | "expiresAt"
+> & { createdAt: string; expiresAt: string };
+
+export const createInviteInput = z.object({
+	role: z.enum(INVITE_ROLES, {
+		error: "Invites grant the Editor or Viewer role",
+	}),
+});
+export type CreateInviteInput = z.infer<typeof createInviteInput>;
+
+export const redeemInviteInput = z.object({
+	token: z.string().trim().min(1, "An invite token is required"),
+});
+export type RedeemInviteInput = z.infer<typeof redeemInviteInput>;
+
+export const transferOwnershipInput = z.object({
+	targetUserId: z
+		.string()
+		.trim()
+		.min(1, "Choose a member to transfer ownership to"),
+	/** Stay an Owner beside the new one instead of stepping down to Editor. */
+	keepCoOwner: z.boolean().optional(),
+});
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipInput>;
 
 export interface UpdateMemberRoleInput {
 	role: BudgetRole;

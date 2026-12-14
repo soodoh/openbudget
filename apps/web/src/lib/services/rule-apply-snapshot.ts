@@ -83,6 +83,7 @@ export function captureRuleApplyRows(
 				transferTransactionId: line.transferTransactionId,
 				amount: line.amount,
 				memo: line.memo,
+				attributedUserId: line.attributedUserId,
 				tagIds: tagsBySplit.get(line.id) ?? [],
 			});
 			splitsByRow.set(line.transactionId, list);
@@ -106,6 +107,7 @@ export function captureRuleApplyRows(
 				reviewStatus: row.reviewStatus,
 				reviewerId: row.reviewerId,
 				reviewNote: row.reviewNote,
+				attributedUserId: row.attributedUserId,
 				isHidden: row.isHidden,
 				tagIds: tagsByRow.get(row.id) ?? [],
 				splits: splitsByRow.get(row.id) ?? [],

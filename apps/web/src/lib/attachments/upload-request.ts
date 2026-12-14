@@ -28,17 +28,17 @@ function decodeMultipartFilename(name: string): string {
 }
 
 /**
- * Reads the body, refusing it once it passes `maxBytes` plus room for the
- * multipart framing.
+ * Reads `request`'s body stream up to `limit` bytes, cancelling the stream and
+ * throwing `onTooLarge()` as soon as either `Content-Length` or the streamed
+ * byte count exceeds `limit`.
  */
-async function readBody(
+export async function readBoundedBody(
 	request: Request,
-	maxBytes: number,
+	limit: number,
+	onTooLarge: () => ServiceError,
 ): Promise<Uint8Array<ArrayBuffer>> {
-	const limit = maxBytes + MULTIPART_OVERHEAD_BYTES;
-	const tooLarge = () => attachmentTooLarge(maxBytes);
 	const declared = Number(request.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > limit) throw tooLarge();
+	if (Number.isFinite(declared) && declared > limit) throw onTooLarge();
 	if (!request.body) return new Uint8Array();
 	const chunks: Uint8Array[] = [];
 	let total = 0;
@@ -49,7 +49,7 @@ async function readBody(
 		total += value.length;
 		if (total > limit) {
 			await reader.cancel();
-			throw tooLarge();
+			throw onTooLarge();
 		}
 		chunks.push(value);
 	}
@@ -60,6 +60,19 @@ async function readBody(
 		offset += chunk.length;
 	}
 	return body;
+}
+
+/**
+ * Reads the body, refusing it once it passes `maxBytes` plus room for the
+ * multipart framing.
+ */
+async function readBody(
+	request: Request,
+	maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+	return readBoundedBody(request, maxBytes + MULTIPART_OVERHEAD_BYTES, () =>
+		attachmentTooLarge(maxBytes),
+	);
 }
 
 /**

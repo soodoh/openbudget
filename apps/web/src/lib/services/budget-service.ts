@@ -17,6 +17,7 @@ import {
 	tag,
 	target,
 	transaction,
+	user,
 } from "../../db/schema";
 import {
 	isBankSyncRunning,
@@ -30,12 +31,14 @@ import {
 import type {
 	BudgetTemplateId,
 	FreshStartInput,
+	MemberAvatarDto,
 	UpdateBudgetInput,
 } from "../contracts/budget";
 import { referenceMonthlyIncomeModeRefusal } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
+	COLLABORATION_SETTING_KEYS,
 	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
 	isValidMonth,
@@ -230,11 +233,13 @@ export class BudgetService {
 			| "createdBy"
 			| "createdAt"
 			| "updatedAt"
+			| (typeof COLLABORATION_SETTING_KEYS)[number]
 		> & {
 			role: string;
+			members: MemberAvatarDto[];
 		}
 	> {
-		return this.db
+		const rows = this.db
 			.select({
 				id: budget.id,
 				name: budget.name,
@@ -244,6 +249,12 @@ export class BudgetService {
 				createdBy: budget.createdBy,
 				createdAt: budget.createdAt,
 				updatedAt: budget.updatedAt,
+				showAttributionOnSolo: budget.showAttributionOnSolo,
+				autoFlagImported: budget.autoFlagImported,
+				autoFlagScheduled: budget.autoFlagScheduled,
+				autoFlagUncategorized: budget.autoFlagUncategorized,
+				autoAssignReviewerFromAttribution:
+					budget.autoAssignReviewerFromAttribution,
 				role: budgetMember.role,
 			})
 			.from(budget)
@@ -255,6 +266,37 @@ export class BudgetService {
 				),
 			)
 			.all();
+		if (rows.length === 0) return [];
+		// Every member of each Budget, for the switcher's avatar stack.
+		const membersByBudget = new Map<string, MemberAvatarDto[]>();
+		for (const row of this.db
+			.select({
+				budgetId: budgetMember.budgetId,
+				userId: user.id,
+				name: user.name,
+				avatarMode: user.avatarMode,
+				avatarEmoji: user.avatarEmoji,
+				hasAvatarImage: sql<boolean>`${user.avatarImageKey} is not null`,
+			})
+			.from(budgetMember)
+			.innerJoin(user, eq(user.id, budgetMember.userId))
+			.where(
+				inArray(
+					budgetMember.budgetId,
+					rows.map((row) => row.id),
+				),
+			)
+			.orderBy(asc(budgetMember.createdAt), asc(budgetMember.id))
+			.all()) {
+			const { budgetId, ...member } = row;
+			const list = membersByBudget.get(budgetId) ?? [];
+			list.push({ ...member, hasAvatarImage: Boolean(member.hasAvatarImage) });
+			membersByBudget.set(budgetId, list);
+		}
+		return rows.map((row) => ({
+			...row,
+			members: membersByBudget.get(row.id) ?? [],
+		}));
 	}
 
 	getById(budgetId: string): typeof budget.$inferSelect | undefined {
@@ -296,6 +338,13 @@ export class BudgetService {
 		if (input.name !== undefined) changes.name = input.name;
 		if (input.currency !== undefined) changes.currency = input.currency;
 		if (input.timezone !== undefined) changes.timezone = input.timezone;
+		for (const key of COLLABORATION_SETTING_KEYS) {
+			const value = input[key];
+			if (value === undefined) continue;
+			if (typeof value !== "boolean")
+				throw new BudgetServiceError(`${key} must be true or false`, 400);
+			changes[key] = value;
+		}
 		const { referenceMonthlyIncome } = input;
 		if (referenceMonthlyIncome !== undefined) {
 			requireModeAllows(this.db, budgetId, referenceMonthlyIncomeModeRefusal, {
@@ -327,6 +376,7 @@ export class BudgetService {
 			flexBuckets,
 			rolloverStartingBalances,
 			moveBankConnections: moveConnections = false,
+			resetMemberAttribution = false,
 		}: FreshStartInput,
 		hooks?: FreshStartHooks,
 	): typeof budget.$inferSelect {
@@ -342,6 +392,12 @@ export class BudgetService {
 					mode: budget.mode,
 					timezone: budget.timezone,
 					referenceMonthlyIncome: budget.referenceMonthlyIncome,
+					showAttributionOnSolo: budget.showAttributionOnSolo,
+					autoFlagImported: budget.autoFlagImported,
+					autoFlagScheduled: budget.autoFlagScheduled,
+					autoFlagUncategorized: budget.autoFlagUncategorized,
+					autoAssignReviewerFromAttribution:
+						budget.autoAssignReviewerFromAttribution,
 				})
 				.from(budget)
 				.innerJoin(
@@ -376,7 +432,32 @@ export class BudgetService {
 					sourceMode === "zero_based" && targetMode === "zero_based"
 						? source.referenceMonthlyIncome
 						: null,
+				showAttributionOnSolo: source.showAttributionOnSolo,
+				autoFlagImported: source.autoFlagImported,
+				autoFlagScheduled: source.autoFlagScheduled,
+				autoFlagUncategorized: source.autoFlagUncategorized,
+				autoAssignReviewerFromAttribution:
+					source.autoAssignReviewerFromAttribution,
 			});
+			// Members and their roles carry over; the acting Owner already is one.
+			const carriedMembers = new Map<string, BudgetRole>();
+			for (const member of tx
+				.select()
+				.from(budgetMember)
+				.where(eq(budgetMember.budgetId, sourceBudgetId))
+				.orderBy(asc(budgetMember.createdAt), asc(budgetMember.id))
+				.all()) {
+				carriedMembers.set(member.userId, member.role as BudgetRole);
+				if (member.userId === userId) continue;
+				tx.insert(budgetMember)
+					.values({
+						id: generateId(),
+						budgetId: created.id,
+						userId: member.userId,
+						role: member.role,
+					})
+					.run();
+			}
 			const accountIds = new Map<string, string>();
 			const clonedOpenCreditCards: Array<{
 				targetAccountId: string;
@@ -407,6 +488,9 @@ export class BudgetService {
 						name: account.name,
 					});
 				}
+				const attributedUserId = resetMemberAttribution
+					? null
+					: account.attributedUserId;
 				tx.insert(financialAccount)
 					.values({
 						id,
@@ -418,6 +502,7 @@ export class BudgetService {
 						valuationMode: account.valuationMode,
 						cashSettlementBalance: account.cashSettlementBalance,
 						sortOrder: account.sortOrder,
+						attributedUserId,
 					})
 					.run();
 				// An Investment Account carries over its current Holdings and cash
@@ -454,6 +539,7 @@ export class BudgetService {
 							amount: balance,
 							date: startDate,
 							entryKind: "opening",
+							attributedUserId,
 							cleared: true,
 							reviewStatus: "reviewed",
 						})
@@ -915,6 +1001,8 @@ export class BudgetService {
 				sourceBudgetId,
 				targetBudgetId: created.id,
 				ownerId: userId,
+				carriedMembers,
+				keepMemberAttribution: !resetMemberAttribution,
 				accountIds,
 				categoryIds,
 				payeeIds,

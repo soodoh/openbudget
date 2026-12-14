@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import type { MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	ACCOUNT_TYPE_LABELS,
 	INVESTMENT_ACCOUNT_TYPES,
@@ -36,6 +38,8 @@ import { AccountNotesField } from "./account-notes-field";
 interface EditAccountDialogProps {
 	budgetId: string;
 	account: AccountSummary;
+	/** The Budget's members, when Member Attribution chrome is on. */
+	attributionMembers?: readonly MemberAvatarDto[];
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }
@@ -43,6 +47,7 @@ interface EditAccountDialogProps {
 export function EditAccountDialog({
 	budgetId,
 	account,
+	attributionMembers,
 	open,
 	onOpenChange,
 }: EditAccountDialogProps) {
@@ -53,8 +58,16 @@ export function EditAccountDialog({
 		TrackingAccountType | InvestmentAccountType
 	>(isOffBudgetOnlyAccountType(account.type) ? account.type : "other_asset");
 	const [notes, setNotes] = useState(account.notes ?? "");
+	const [attributedUserId, setAttributedUserId] = useState<string | null>(
+		account.attributedUserId ?? null,
+	);
+	const [applyToExisting, setApplyToExisting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const updateAccount = useUpdateAccount(budgetId);
+
+	const attributionChanged =
+		attributionMembers !== undefined &&
+		attributedUserId !== (account.attributedUserId ?? null);
 
 	useEffect(() => {
 		if (open) {
@@ -63,9 +76,17 @@ export function EditAccountDialog({
 				setSubtype(account.type);
 			}
 			setNotes(account.notes ?? "");
+			setAttributedUserId(account.attributedUserId ?? null);
+			setApplyToExisting(false);
 			setError(null);
 		}
-	}, [open, account.name, account.type, account.notes]);
+	}, [
+		open,
+		account.name,
+		account.type,
+		account.notes,
+		account.attributedUserId,
+	]);
 
 	function handleSave(e: React.FormEvent) {
 		e.preventDefault();
@@ -80,6 +101,12 @@ export function EditAccountDialog({
 			{
 				accountId: account.id,
 				name: trimmed,
+				...(attributionChanged
+					? {
+							attributedUserId,
+							...(applyToExisting ? { applyAttributionToExisting: true } : {}),
+						}
+					: {}),
 				...((isTracking || isInvestment) && subtype !== account.type
 					? { type: subtype }
 					: {}),
@@ -142,6 +169,41 @@ export function EditAccountDialog({
 							required
 						/>
 					</div>
+
+					{attributionMembers && (
+						<div className="space-y-1.5">
+							<Label htmlFor="edit-account-attribution">
+								Member Attribution
+							</Label>
+							<MemberAttributionSelect
+								id="edit-account-attribution"
+								className="w-full"
+								members={attributionMembers}
+								value={attributedUserId}
+								onChange={(next) => {
+									const normalized = next ?? null;
+									setAttributedUserId(normalized);
+									if (normalized === (account.attributedUserId ?? null)) {
+										setApplyToExisting(false);
+									}
+								}}
+							/>
+							<Label className="flex items-center gap-2 text-sm font-normal">
+								<input
+									type="checkbox"
+									className="size-4 accent-primary"
+									disabled={!attributionChanged}
+									checked={attributionChanged && applyToExisting}
+									onChange={(e) => setApplyToExisting(e.target.checked)}
+								/>
+								Also update existing transactions in this account
+							</Label>
+							<p className="text-xs text-muted-foreground">
+								New transactions follow this attribution. Existing ones keep
+								theirs unless you check the box.
+							</p>
+						</div>
+					)}
 
 					{(isTracking || isInvestment) && (
 						<div className="space-y-1.5">

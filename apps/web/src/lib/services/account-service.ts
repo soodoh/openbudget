@@ -9,6 +9,7 @@ import {
 	scheduledTransactionSplit,
 	transaction,
 	transactionRule,
+	transactionSplit,
 } from "@/db/schema";
 import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
@@ -49,6 +50,7 @@ import {
 	resolveInvestmentBalances,
 } from "@/lib/investments/valuation";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
+import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -65,6 +67,8 @@ const accountFields = z.object({
 	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
 	notes: z.string().nullable().optional(),
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId: z.string().min(1).nullable().optional(),
 });
 const createInput = accountFields.extend({
 	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
@@ -84,6 +88,8 @@ const createInput = accountFields.extend({
 const updateInput = accountFields.partial().extend({
 	closed: z.boolean().optional(),
 	sortOrder: z.number().int().optional(),
+	/** Also re-attribute the account's existing transactions and inherited splits. */
+	applyAttributionToExisting: z.boolean().optional(),
 });
 const reconcileInput = z.object({
 	accountId: z.string().min(1),
@@ -130,6 +136,7 @@ function accountSummaries(
 			valuationMode: financialAccount.valuationMode,
 			cashSettlementBalance: financialAccount.cashSettlementBalance,
 			sortOrder: financialAccount.sortOrder,
+			attributedUserId: financialAccount.attributedUserId,
 			workingBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
 			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
@@ -289,6 +296,7 @@ export function requireOpenAccounts(
 			type: financialAccount.type,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			attributedUserId: financialAccount.attributedUserId,
 		})
 		.from(financialAccount)
 		.where(
@@ -327,6 +335,37 @@ function hasHoldings(db: DbExecutor, accountId: string): boolean {
 }
 
 /**
+ * Retroactive Member Attribution: every transaction in the account takes the
+ * new attribution, and so does each split line that still carried its parent's
+ * (a line the user overrode keeps its own).
+ */
+function reattributeExisting(
+	tx: DbExecutor,
+	accountId: string,
+	attributedUserId: string | null,
+) {
+	tx.update(transactionSplit)
+		.set({ attributedUserId })
+		.where(
+			and(
+				inArray(
+					transactionSplit.transactionId,
+					tx
+						.select({ id: transaction.id })
+						.from(transaction)
+						.where(eq(transaction.accountId, accountId)),
+				),
+				sql`${transactionSplit.attributedUserId} is (select ${transaction.attributedUserId} from ${transaction} where ${transaction.id} = ${transactionSplit.transactionId})`,
+			),
+		)
+		.run();
+	tx.update(transaction)
+		.set({ attributedUserId })
+		.where(eq(transaction.accountId, accountId))
+		.run();
+}
+
+/**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
  * Budget gets an on-budget credit card. Returns the new account id.
@@ -339,6 +378,7 @@ export function insertAccount(
 		type: AccountType;
 		onBudget: boolean;
 		notes: string | null;
+		attributedUserId?: string | null;
 		valuationMode?: InvestmentValuationMode;
 		cashSettlementBalance?: Minor;
 	},
@@ -387,6 +427,7 @@ export function postSystemBalanceEntry(
 		sync?: { bankConnectionId: string; externalTransactionId: string };
 	},
 ) {
+	const { attributedUserId } = requireAccount(db, budgetId, entry.accountId);
 	const reconciled = entry.entryKind === "adjustment";
 	const name = !reconciled
 		? SYSTEM_PAYEE_NAMES.startingBalance
@@ -405,6 +446,7 @@ export function postSystemBalanceEntry(
 			id,
 			payeeId,
 			categoryId: null,
+			attributedUserId,
 			cleared: true,
 			reconciled,
 			reviewStatus: "reviewed",
@@ -527,11 +569,13 @@ export class AccountService {
 		}
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
+			requireAttributionMember(tx, budgetId, parsed.attributedUserId);
 			const id = insertAccount(tx, budgetId, {
 				name,
 				type,
 				onBudget,
 				notes,
+				attributedUserId: parsed.attributedUserId ?? null,
 				...(valuationMode !== undefined ? { valuationMode } : {}),
 				...(cashSettlementBalance !== undefined
 					? { cashSettlementBalance }
@@ -631,8 +675,17 @@ export class AccountService {
 				if (investmentSettingsRefusal) {
 					throw new ServiceError(422, investmentSettingsRefusal);
 				}
+				const { applyAttributionToExisting, ...accountInput } = input;
+				requireAttributionMember(tx, budgetId, input.attributedUserId);
+				if (
+					applyAttributionToExisting &&
+					input.attributedUserId !== undefined &&
+					input.attributedUserId !== current.attributedUserId
+				) {
+					reattributeExisting(tx, accountId, input.attributedUserId);
+				}
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
-					...input,
+					...accountInput,
 					onBudget: nextOnBudget,
 					...(leavingInvestment
 						? {

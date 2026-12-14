@@ -2,6 +2,7 @@ import {
 	Calculator,
 	CalendarSync,
 	ChartNoAxesCombined,
+	ClipboardCheck,
 	LayoutDashboard,
 	Settings,
 	TrendingUp,
@@ -34,6 +35,12 @@ export const workspaceNavigation = [
 		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
 		section: "reports",
+	},
+	{
+		label: "Review",
+		to: "/budgets/$budgetId/review",
+		icon: ClipboardCheck,
+		section: "review",
 	},
 	{
 		label: "Investments",

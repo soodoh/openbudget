@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { BankAccountLinkService } from "@/lib/bank-sync/account-link-service";
@@ -176,6 +177,25 @@ describe("Transaction Match", () => {
 			bankConnectionId: "connection",
 		});
 		expect(rows()[0]).not.toHaveProperty("matchedPreviousSnapshot");
+	});
+
+	it("keeps the user's own review status when autoFlagImported is off", async () => {
+		db.update(schema.budget)
+			.set({ autoFlagImported: false })
+			.where(eq(schema.budget.id, "budget"))
+			.run();
+		const { entered } = starbucksExample();
+		expect(entered.reviewStatus).toBe("reviewed");
+
+		await sync();
+
+		expect(rows()).toHaveLength(1);
+		expect(rows()[0]).toMatchObject({
+			id: entered.id,
+			matchState: "matched",
+			cleared: true,
+			reviewStatus: "reviewed",
+		});
 	});
 
 	const posted = (overrides: Parameters<typeof providerTransaction>[0]) =>
@@ -399,6 +419,92 @@ describe("Transaction Match", () => {
 			memo: "December rent",
 			scheduledTransactionId: rent.id,
 			cleared: true,
+		});
+	});
+
+	it("does not keep a Reviewer who is no longer a member when a Reviewed entry is matched", async () => {
+		db.insert(schema.user)
+			.values({ id: "gone", name: "Gone", email: "gone@example.com" })
+			.run();
+		const groceries = category("Groceries");
+		const manual = ledger.create(
+			"budget",
+			{
+				accountId,
+				date: "2025-12-01",
+				amount: -2_500,
+				categoryId: groceries.id,
+			},
+			"owner",
+		);
+		db.update(schema.transaction)
+			.set({ reviewerId: "gone" })
+			.where(eq(schema.transaction.id, manual.id))
+			.run();
+		posted({
+			externalTransactionId: "M-GONE",
+			date: "2025-12-02",
+			amount: -2_500,
+		});
+
+		await sync();
+
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "matched",
+			reviewStatus: "needs_review",
+			reviewerId: null,
+		});
+	});
+
+	it("assigns the attributed Reviewer on a Transaction Match when autoAssignReviewerFromAttribution is on", async () => {
+		db.insert(schema.user)
+			.values({ id: "bo", name: "Bo", email: "bo@example.com" })
+			.run();
+		db.insert(schema.budgetMember)
+			.values([
+				{ id: "m-owner", budgetId: "budget", userId: "owner", role: "owner" },
+				{ id: "m-bo", budgetId: "budget", userId: "bo", role: "editor" },
+			])
+			.run();
+		db.update(schema.budget)
+			.set({ autoAssignReviewerFromAttribution: true })
+			.where(eq(schema.budget.id, "budget"))
+			.run();
+		const groceries = category("Groceries");
+		const manual = ledger.create(
+			"budget",
+			{
+				accountId,
+				date: "2025-12-01",
+				amount: -2_500,
+				categoryId: groceries.id,
+				attributedUserId: "bo",
+			},
+			"owner",
+		);
+		expect(manual).toMatchObject({
+			reviewStatus: "reviewed",
+			reviewerId: null,
+			attributedUserId: "bo",
+		});
+		posted({
+			externalTransactionId: "M-ATTR",
+			date: "2025-12-02",
+			amount: -2_500,
+		});
+
+		await sync();
+
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "matched",
+			reviewStatus: "needs_review",
+			reviewerId: "bo",
+		});
+		unmatchTransaction(db, "budget", manual.id, "owner");
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "none",
+			reviewStatus: "reviewed",
+			reviewerId: null,
 		});
 	});
 });

@@ -30,6 +30,7 @@ import {
 	requireAccount,
 	requireOpenAccounts,
 } from "@/lib/services/account-service";
+import { requireAttributionMember } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -140,6 +141,9 @@ function requireRuleReferences(
 	for (const reviewerId of ids("reviewer")) {
 		requireReviewer(db, budgetId, reviewerId);
 	}
+	for (const userId of ids("memberAttribution")) {
+		requireAttributionMember(db, budgetId, userId);
+	}
 }
 
 /** Stands in for an unsaved rule's ID during a preview. */
@@ -166,6 +170,7 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 		isHidden: subject.isHidden,
 		reviewStatus: subject.reviewStatus,
 		reviewerId: subject.reviewerId,
+		attributedUserId: subject.attributedUserId ?? null,
 		...(subject.splitLines && {
 			splitLines: subject.splitLines.map(({ payee, ...line }) => ({
 				...line,

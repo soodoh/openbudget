@@ -53,6 +53,8 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		reviewStatus: (query.get("reviewStatus") ?? undefined) as
 			| ReviewStatus
 			| undefined,
+		reviewerId: query.get("reviewerId") ?? undefined,
+		attributedUserId: query.get("attributedUserId") ?? undefined,
 		isHidden: bool("isHidden"),
 		tagIds: rawTagIds.length > 0 ? rawTagIds : undefined,
 		tagFilterMode: (query.get("tagFilterMode") ?? undefined) as

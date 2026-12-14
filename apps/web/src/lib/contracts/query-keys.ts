@@ -17,6 +17,8 @@ export const queryKeys = {
 	budgets: () => ["budgets"] as const,
 	/** The signed-in user's Personal Access Tokens (Account Settings). */
 	personalAccessTokens: () => ["personal-access-tokens"] as const,
+	/** The signed-in member's own Member Avatar settings. */
+	myAvatar: () => ["my-avatar"] as const,
 	/** Read-before-confirm data for one Fresh Start review step. */
 	freshStartReview: (
 		budgetId: string,
@@ -108,6 +110,10 @@ export const queryKeys = {
 	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
 		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
+	/** Nested under `transactions` so every ledger write refreshes the badge. */
+	reviewQueueSummary: (budgetId: string) =>
+		[...transactions(budgetId), "review-queue-summary"] as const,
+	invites: (budgetId: string) => ["budget-invites", budgetId] as const,
 	transactionRules,
 	/** Nested under `transactionRules` so rule writes refresh the counts too. */
 	transactionRuleMatches: (budgetId: string) =>
