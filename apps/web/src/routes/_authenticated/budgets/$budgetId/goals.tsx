@@ -1,5 +1,6 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { GoalsPage } from "@/components/goals/goals-page";
+import { goalModeRefusal } from "@/lib/contracts/common";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export const Route = createFileRoute("/_authenticated/budgets/$budgetId/goals")(
@@ -18,7 +19,7 @@ function GoalsRoute(): React.ReactElement {
 			</p>
 		);
 	}
-	if (budget.mode !== "forecast") {
+	if (goalModeRefusal(budget.mode) !== null) {
 		return (
 			<Navigate
 				to="/budgets/$budgetId"

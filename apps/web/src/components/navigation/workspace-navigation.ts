@@ -9,8 +9,10 @@ import {
 	Wallet,
 } from "lucide-react";
 import {
+	BUDGET_MODES,
 	type BudgetMode,
 	DASHBOARD_LANDING_TAB_LABELS,
+	goalModeRefusal,
 } from "@/lib/contracts/common";
 import {
 	DASHBOARD_LANDING_TAB_ROUTES,
@@ -47,7 +49,7 @@ export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 		to: "/budgets/$budgetId/goals",
 		icon: Target,
 		section: "goals",
-		modes: ["forecast"],
+		modes: BUDGET_MODES.filter((mode) => goalModeRefusal(mode) === null),
 	},
 	{
 		label: DASHBOARD_LANDING_TAB_LABELS.recurring,
