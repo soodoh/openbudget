@@ -68,7 +68,9 @@ export const defaultPriceResolver: PriceResolver = {
 	resolvePrices(_budgetId, holdings) {
 		const results = new Map<string, ResolvedPrice>();
 		for (const holding of holdings) {
-			if (holding.pricingSource === "manual" && holding.manualPrice !== null) {
+			// A manual price is the holding's own price when the source is manual, and
+			// an explicit override of the market price otherwise.
+			if (holding.manualPrice !== null) {
 				results.set(holding.id, {
 					unitPrice: holding.manualPrice,
 					currency: holding.quoteCurrency,

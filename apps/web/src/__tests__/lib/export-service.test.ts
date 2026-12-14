@@ -932,6 +932,27 @@ describe("ExportService", () => {
 						balance: 1,
 					})
 					.run();
+				const investmentAccountId = generateId();
+				db.insert(schema.financialAccount)
+					.values({
+						id: investmentAccountId,
+						budgetId,
+						name: "Brokerage",
+						type: "inv_brokerage",
+						onBudget: false,
+						sortOrder: 1,
+					})
+					.run();
+				db.insert(schema.investmentHolding)
+					.values({
+						id: generateId(),
+						accountId: investmentAccountId,
+						name: "Index Fund",
+						quantity: "10",
+						pricingSource: "manual",
+						manualPrice: 100,
+					})
+					.run();
 				db.insert(schema.scheduledTransactionTag)
 					.values({ scheduledTransactionId: scheduleId, tagId })
 					.run();
@@ -1080,7 +1101,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(26);
+				expect(tables).toHaveLength(27);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);

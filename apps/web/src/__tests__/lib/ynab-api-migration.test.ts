@@ -829,6 +829,7 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			accounts: 10,
 			budgetAccounts: 5,
 			trackingAccounts: 5,
+			investmentAccounts: 0,
 			closedAccounts: 1,
 			transfers: 2, // 1 plain transfer + 1 split transfer
 			assignedMonths: 2,

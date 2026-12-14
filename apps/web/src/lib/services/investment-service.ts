@@ -14,10 +14,12 @@ import {
 	type InvestmentAccountDetail,
 	type InvestmentPortfolioAccountItem,
 	type InvestmentPortfolioSummary,
+	manualPriceRefusal,
 	type UpdateHoldingInput,
 	type UpdateInvestmentAccountSettingsInput,
 	updateHoldingInputSchema,
 	updateInvestmentAccountSettingsInputSchema,
+	usesHoldingsValuation,
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
 import {
@@ -31,6 +33,7 @@ import {
 import {
 	buildAssetAllocation,
 	type HoldingRow,
+	resolveInvestmentBalances,
 	safeAddMinor,
 	summarizeValuatedHoldings,
 	valuateHoldings,
@@ -110,6 +113,18 @@ function loadLedgerBalances(
 	return map;
 }
 
+/**
+ * A Holding change moves its account's `workingBalance` without touching the
+ * account row, so stamp the row. That bumps the **Budget Revision** and puts
+ * the account in the next Delta Sync.
+ */
+function touchAccount(db: DbExecutor, accountId: string): void {
+	db.update(financialAccount)
+		.set({ updatedAt: new Date() })
+		.where(eq(financialAccount.id, accountId))
+		.run();
+}
+
 function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 	return [...rows].sort((a, b) => {
 		const symA = a.symbol ?? "\uffff";
@@ -183,16 +198,16 @@ export class InvestmentService {
 				const accHoldings = holdingsByAccount.get(acc.id) ?? [];
 				const accTotals = summarizeValuatedHoldings(accHoldings);
 
-				const holdingsTotal = safeAddMinor(
-					accTotals.holdingsMarketValue,
-					acc.cashSettlementBalance,
-				);
-				const workingBalance =
-					acc.valuationMode === "holdings" ? holdingsTotal : ledger;
+				const workingBalance = resolveInvestmentBalances({
+					valuationMode: acc.valuationMode,
+					holdingsMarketValue: accTotals.holdingsMarketValue,
+					cashSettlementBalance: acc.cashSettlementBalance,
+					ledger: { working: ledger, cleared: ledger, uncleared: 0 },
+				}).working;
 
 				if (!acc.closed) {
 					totalValue = safeAddMinor(totalValue, workingBalance);
-					if (acc.valuationMode === "holdings") {
+					if (usesHoldingsValuation(acc.valuationMode)) {
 						totalHoldingsValue = safeAddMinor(
 							totalHoldingsValue,
 							accTotals.holdingsMarketValue,
@@ -288,11 +303,9 @@ export class InvestmentService {
 		const pricingSource =
 			parsed.pricingSource ??
 			(manualPrice !== null || symbol === null ? "manual" : "market");
-		if (pricingSource === "manual" && manualPrice === null) {
-			throw new InvestmentServiceError(
-				400,
-				"Manual price is required when pricing source is manual",
-			);
+		const manualPriceProblem = manualPriceRefusal(pricingSource, manualPrice);
+		if (manualPriceProblem) {
+			throw new InvestmentServiceError(400, manualPriceProblem);
 		}
 		const quantity = normalizeDecimalString(parsed.quantity);
 		const quoteCurrency = (
@@ -319,6 +332,7 @@ export class InvestmentService {
 						externalHoldingId: parsed.externalHoldingId ?? null,
 					})
 					.run();
+				touchAccount(tx, accountId);
 				const detail = this.buildAccountDetail(tx, budgetId, accountId);
 				const created = detail.holdings.find((h) => h.id === id);
 				if (!created) {
@@ -364,11 +378,12 @@ export class InvestmentService {
 					parsed.manualPrice !== undefined
 						? parsed.manualPrice
 						: existing.manualPrice;
-				if (nextPricingSource === "manual" && nextManualPrice === null) {
-					throw new InvestmentServiceError(
-						400,
-						"Manual price is required when pricing source is manual",
-					);
+				const manualPriceProblem = manualPriceRefusal(
+					nextPricingSource,
+					nextManualPrice,
+				);
+				if (manualPriceProblem) {
+					throw new InvestmentServiceError(400, manualPriceProblem);
 				}
 
 				const updateValues: Partial<typeof investmentHolding.$inferInsert> = {
@@ -395,6 +410,7 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
+				touchAccount(tx, accountId);
 				const detail = this.buildAccountDetail(tx, budgetId, accountId);
 				const updated = detail.holdings.find((h) => h.id === holdingId);
 				if (!updated) {
@@ -433,6 +449,7 @@ export class InvestmentService {
 				tx.delete(investmentHolding)
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
+				touchAccount(tx, accountId);
 			},
 			{ behavior: "immediate" },
 		);
@@ -504,7 +521,12 @@ export class InvestmentService {
 			valued.holdingsMarketValue,
 			account.cashSettlementBalance,
 		);
-		const isHoldingsMode = account.valuationMode === "holdings";
+		const balances = resolveInvestmentBalances({
+			valuationMode: account.valuationMode,
+			holdingsMarketValue: valued.holdingsMarketValue,
+			cashSettlementBalance: account.cashSettlementBalance,
+			ledger,
+		});
 
 		return {
 			account: {
@@ -518,13 +540,9 @@ export class InvestmentService {
 				sortOrder: account.sortOrder,
 				valuationMode: account.valuationMode,
 				cashSettlementBalance: account.cashSettlementBalance,
-				workingBalance: isHoldingsMode
-					? holdingsValuationTotal
-					: ledger.working,
-				clearedBalance: isHoldingsMode
-					? holdingsValuationTotal
-					: ledger.cleared,
-				unclearedBalance: isHoldingsMode ? 0 : ledger.uncleared,
+				workingBalance: balances.working,
+				clearedBalance: balances.cleared,
+				unclearedBalance: balances.uncleared,
 				linkedCategoryId: null,
 			},
 			budgetCurrency: budgetRow.currency,

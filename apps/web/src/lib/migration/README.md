@@ -93,6 +93,8 @@ source.
   counts any other linked occurrence; they agree on app-made data because
   `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
+- Investment Holdings: belong to an Investment Account, pass the Holding
+  input rules, and a manually priced Holding has a manual price.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
   when `enabled === false && hasWarning === true`), no unshipped feature
@@ -209,15 +211,15 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by                                  | Adds                                                                                                        |
-| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
-| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
-| 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules       |
-| 8               | The release that includes this change       | Off-budget Investment Account subtypes and per-account `valuationMode` and `cashSettlementBalance` fields   |
+| `formatVersion` | Written by                                  | Adds                                                                                                                             |
+| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                                       |
+| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                                      |
+| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                                                  |
+| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots`                      |
+| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                                                    |
+| 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules                            |
+| 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -252,7 +254,11 @@ criterion ID lists or Auto-Split line `categoryId: ""`) is reported as damaged.
 
 `upgradeFromVersion7` then reads a version 7 file as version 8, defaulting
 missing `valuationMode` and `cashSettlementBalance` fields on `accounts` rows
-to `"holdings"` and `0`.
+to `"holdings"` and `0`, with no `investmentHoldings`. A file older than
+version 8 that already has an `investmentHoldings` section is reported as
+damaged. A Holding must belong to an Investment Account and pass the same
+checks as one created in the app (`createHoldingInputSchema`, and a manual
+price when it is manually priced); otherwise the preview refuses the file.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only

@@ -56,6 +56,7 @@ import {
 	addDays,
 	type BudgetRole,
 	type Day,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
 	isInvestmentAccountType,
 	isOffBudgetOnlyAccountType,
 	isValidDay,
@@ -288,7 +289,7 @@ export class BankAccountLinkService {
 													valuationMode:
 														link.syncMode === "balance_only"
 															? "balance_only"
-															: "holdings",
+															: DEFAULT_INVESTMENT_VALUATION_MODE,
 												}
 											: {}),
 									});

@@ -1,11 +1,14 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { budget, user } from "@/db/schema";
+import { budget, budgetMember, user } from "@/db/schema";
 import {
 	fxPairKey,
 	type InvestmentValuationResolvers,
 } from "@/lib/investments/resolvers";
 import { AccountService } from "@/lib/services/account-service";
+import { BudgetService } from "@/lib/services/budget-service";
 import { InvestmentService } from "@/lib/services/investment-service";
+import { ReportService } from "@/lib/services/report-service";
 import { createTestDb } from "../test-utils";
 
 describe("InvestmentService", () => {
@@ -570,5 +573,236 @@ describe("InvestmentService", () => {
 		});
 		expect(accounts.list("budget-zb")[0].workingBalance).toBe(250_000);
 		expect(investments.getPortfolio("budget-zb").totalValue).toBe(250_000);
+	});
+
+	describe("Holdings-mode balances across features", () => {
+		function openWorkedExample() {
+			const crypto = accounts.create(
+				"budget-zb",
+				{
+					name: "Bitcoin Cold Storage",
+					type: "inv_crypto",
+					openingBalance: 50_000,
+					openingDate: "2026-01-01",
+					cashSettlementBalance: 2_500,
+				},
+				"editor",
+			);
+			const holding = investments.createHolding(
+				"budget-zb",
+				crypto.id,
+				{
+					symbol: "btc",
+					name: "Bitcoin",
+					assetClass: "crypto",
+					quantity: "0.12345678",
+					averageCostBasis: 6_000_000,
+					quoteCurrency: "USD",
+					pricingSource: "manual",
+					manualPrice: 8_000_000,
+				},
+				"editor",
+			);
+			return { crypto, holding };
+		}
+
+		it("refuses Reconcile on a Holdings-mode account and allows it in Balance Only mode", () => {
+			const { crypto } = openWorkedExample();
+			const refusal = expect.objectContaining({ status: 422 });
+			expect(() =>
+				accounts.reconcilePreview(
+					"budget-zb",
+					crypto.id,
+					"2026-02-01",
+					990_154,
+				),
+			).toThrow(refusal);
+			expect(() =>
+				accounts.reconcile("budget-zb", {
+					accountId: crypto.id,
+					date: "2026-02-01",
+					statementBalance: 990_154,
+					createAdjustment: true,
+				}),
+			).toThrow(refusal);
+			const ledgerCountBefore = accounts
+				.list("budget-zb")
+				.find((a) => a.id === crypto.id);
+			expect(ledgerCountBefore?.workingBalance).toBe(990_154);
+
+			investments.updateAccountSettings(
+				"budget-zb",
+				crypto.id,
+				{ valuationMode: "balance_only" },
+				"editor",
+			);
+			const preview = accounts.reconcilePreview(
+				"budget-zb",
+				crypto.id,
+				"2026-02-01",
+				50_000,
+			);
+			expect(preview).toMatchObject({ clearedBalance: 50_000, difference: 0 });
+		});
+
+		it("reports the Holdings valuation in net worth, as the sidebar does", () => {
+			const { crypto } = openWorkedExample();
+			const workingBalance = accounts
+				.list("budget-zb")
+				.find((a) => a.id === crypto.id)?.workingBalance;
+			expect(workingBalance).toBe(990_154);
+
+			const points = new ReportService(db).getNetWorth(
+				"budget-zb",
+				"2026-01",
+				"2026-03",
+			).points;
+			// The $500.00 ledger opening balance is not the account's value.
+			expect(points.map((p) => p.netWorth)).toEqual([
+				990_154, 990_154, 990_154,
+			]);
+
+			investments.updateAccountSettings(
+				"budget-zb",
+				crypto.id,
+				{ valuationMode: "balance_only" },
+				"editor",
+			);
+			expect(
+				new ReportService(db)
+					.getNetWorth("budget-zb", "2026-01", "2026-01")
+					.points.map((p) => p.netWorth),
+			).toEqual([50_000]);
+		});
+
+		it("puts the account in the next delta sync when a Holding changes its balance", () => {
+			const { crypto, holding } = openWorkedExample();
+			const revisionOf = () =>
+				db
+					.select({ revision: budget.revision })
+					.from(budget)
+					.where(eq(budget.id, "budget-zb"))
+					.get()?.revision ?? -1;
+			const changedSince = (revision: number) =>
+				accounts.list("budget-zb", revision).map((a) => a.id);
+
+			let since = revisionOf();
+			expect(changedSince(since)).toEqual([]);
+
+			investments.updateHolding(
+				"budget-zb",
+				crypto.id,
+				holding.id,
+				{ manualPrice: 9_000_000 },
+				"editor",
+			);
+			expect(changedSince(since)).toEqual([crypto.id]);
+
+			since = revisionOf();
+			const second = investments.createHolding(
+				"budget-zb",
+				crypto.id,
+				{ name: "Cash Note", quantity: "1", manualPrice: 100 },
+				"editor",
+			);
+			expect(changedSince(since)).toEqual([crypto.id]);
+
+			since = revisionOf();
+			investments.deleteHolding("budget-zb", crypto.id, second.id, "editor");
+			expect(changedSince(since)).toEqual([crypto.id]);
+		});
+
+		it("prices a market holding from its manual override", () => {
+			const { crypto } = openWorkedExample();
+			const overridden = investments.createHolding(
+				"budget-zb",
+				crypto.id,
+				{
+					symbol: "ETH",
+					name: "Ether",
+					assetClass: "crypto",
+					quantity: "2",
+					pricingSource: "market",
+					manualPrice: 300_000,
+				},
+				"editor",
+			);
+			expect(overridden).toMatchObject({
+				pricingSource: "market",
+				effectivePrice: 300_000,
+				priceUnavailable: false,
+				marketValue: 600_000,
+			});
+			const unpriced = investments.createHolding(
+				"budget-zb",
+				crypto.id,
+				{
+					symbol: "SOL",
+					name: "Solana",
+					assetClass: "crypto",
+					quantity: "2",
+					pricingSource: "market",
+				},
+				"editor",
+			);
+			expect(unpriced).toMatchObject({
+				effectivePrice: null,
+				priceUnavailable: true,
+			});
+		});
+
+		it("carries valuation mode, cash settlement and Holdings through Fresh Start", () => {
+			const { crypto } = openWorkedExample();
+			const balanceOnly = accounts.create(
+				"budget-zb",
+				{ name: "Old 401k", type: "inv_401k_403b", cashSettlementBalance: 100 },
+				"editor",
+			);
+			investments.updateAccountSettings(
+				"budget-zb",
+				balanceOnly.id,
+				{ valuationMode: "balance_only" },
+				"editor",
+			);
+
+			db.insert(budgetMember)
+				.values({
+					id: "member-owner",
+					budgetId: "budget-zb",
+					userId: "owner",
+					role: "owner",
+				})
+				.run();
+			const fresh = new BudgetService(db).freshStart("owner", "budget-zb", {
+				name: "Next Year",
+				month: "2027-01",
+			});
+
+			const carried = accounts.list(fresh.id);
+			const carriedCrypto = carried.find((a) => a.name === crypto.name);
+			expect(carriedCrypto).toMatchObject({
+				valuationMode: "holdings",
+				cashSettlementBalance: 2_500,
+				workingBalance: 990_154,
+			});
+			expect(carried.find((a) => a.name === "Old 401k")).toMatchObject({
+				valuationMode: "balance_only",
+				cashSettlementBalance: 100,
+			});
+			const holdings = investments.listHoldings(
+				fresh.id,
+				carriedCrypto?.id ?? "",
+			);
+			expect(holdings).toHaveLength(1);
+			expect(holdings[0]).toMatchObject({
+				symbol: "BTC",
+				quantity: "0.12345678",
+				manualPrice: 8_000_000,
+				marketValue: 987_654,
+			});
+			expect(holdings[0].id).not.toBe(crypto.id);
+			// The archived Budget keeps its own Holdings.
+			expect(investments.listHoldings("budget-zb", crypto.id)).toHaveLength(1);
+		});
 	});
 });

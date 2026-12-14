@@ -30,6 +30,7 @@ import {
 	type Minor,
 	SYSTEM_PAYEE_NAMES,
 } from "@/lib/contracts/common";
+import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import type {
 	AccountSummary,
 	CreateAccountInput,
@@ -45,7 +46,7 @@ import {
 } from "@/lib/investments/resolvers";
 import {
 	computeHoldingsMarketValueByAccount,
-	safeAddMinor,
+	resolveInvestmentBalances,
 } from "@/lib/investments/valuation";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 import {
@@ -172,7 +173,7 @@ function applyInvestmentValuations(
 	const holdingsAccounts = summaries.filter(
 		(summary) =>
 			isInvestmentAccountType(summary.type) &&
-			(summary.valuationMode ?? "holdings") === "holdings",
+			usesHoldingsValuation(summary.valuationMode),
 	);
 	if (holdingsAccounts.length === 0) return summaries;
 	const budgetRow = requireBudget(db, budgetId);
@@ -186,18 +187,25 @@ function applyInvestmentValuations(
 	return summaries.map((summary) => {
 		if (
 			!isInvestmentAccountType(summary.type) ||
-			(summary.valuationMode ?? "holdings") !== "holdings"
+			!usesHoldingsValuation(summary.valuationMode)
 		) {
 			return summary;
 		}
-		const holdingsValue = marketValueByAccount.get(summary.id) ?? 0;
-		const cashSettlement = summary.cashSettlementBalance ?? 0;
-		const total = safeAddMinor(holdingsValue, cashSettlement);
+		const balances = resolveInvestmentBalances({
+			valuationMode: summary.valuationMode,
+			holdingsMarketValue: marketValueByAccount.get(summary.id) ?? 0,
+			cashSettlementBalance: summary.cashSettlementBalance,
+			ledger: {
+				working: summary.workingBalance,
+				cleared: summary.clearedBalance,
+				uncleared: summary.unclearedBalance,
+			},
+		});
 		return {
 			...summary,
-			workingBalance: total,
-			clearedBalance: total,
-			unclearedBalance: 0,
+			workingBalance: balances.working,
+			clearedBalance: balances.cleared,
+			unclearedBalance: balances.uncleared,
 		};
 	});
 }
@@ -444,6 +452,26 @@ function summarizeCleared(
 		difference,
 		unreconciledCount: row?.unreconciledCount ?? 0,
 	};
+}
+
+/**
+ * Reconciliation compares a statement with the ledger's cleared entries. A
+ * Holdings-mode Investment Account's balance is a live valuation, not its
+ * ledger, so there is nothing for a statement to reconcile against.
+ */
+function requireReconcilable(account: {
+	type: string;
+	valuationMode: InvestmentValuationMode;
+}): void {
+	if (
+		isInvestmentAccountType(account.type) &&
+		usesHoldingsValuation(account.valuationMode)
+	) {
+		throw new ServiceError(
+			422,
+			"Reconciliation isn't available for Investment Accounts valued from Holdings. Switch to Balance Only to reconcile the ledger.",
+		);
+	}
 }
 
 export class AccountService {
@@ -740,7 +768,7 @@ export class AccountService {
 			date: asOfDate,
 			statementBalance,
 		});
-		requireAccount(this.db, budgetId, accountId);
+		requireReconcilable(requireAccount(this.db, budgetId, accountId));
 		return summarizeCleared(this.db, input);
 	}
 
@@ -750,6 +778,7 @@ export class AccountService {
 			(db) => {
 				const { accountId, date, statementBalance, createAdjustment } = input;
 				const account = requireAccount(db, budgetId, accountId);
+				requireReconcilable(account);
 				const { difference, unreconciledCount } = summarizeCleared(db, input);
 				let adjustmentTransactionId: string | null = null;
 				if (difference !== 0) {

@@ -13,6 +13,7 @@ import {
 	forecastRolloverMove,
 	forecastRolloverReset,
 	importMapping,
+	investmentHolding,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -30,8 +31,13 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import {
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+} from "@/lib/contracts/common";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
+import { normalizeDecimalString } from "@/lib/investments/decimal";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
 import {
@@ -154,8 +160,10 @@ export function commitNormalizedImport(
 					onBudget: account.onBudget,
 					closed: account.closed,
 					notes: account.notes,
-					valuationMode: account.valuationMode ?? "holdings",
-					cashSettlementBalance: account.cashSettlementBalance ?? 0,
+					valuationMode:
+						account.valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE,
+					cashSettlementBalance:
+						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
 					sortOrder: account.sortOrder,
 				})),
 			);
@@ -271,6 +279,23 @@ export function commitNormalizedImport(
 						tagId: tagId(ref),
 					})),
 				),
+			);
+			insertAll(
+				tx,
+				investmentHolding,
+				data.investmentHoldings.map((holding) => ({
+					id: generateId(),
+					accountId: accountId(holding.accountRef),
+					symbol: holding.symbol,
+					name: holding.name,
+					assetClass: holding.assetClass,
+					quantity: normalizeDecimalString(holding.quantity),
+					averageCostBasis: holding.averageCostBasis,
+					quoteCurrency: holding.quoteCurrency,
+					pricingSource: holding.pricingSource,
+					manualPrice: holding.manualPrice,
+					externalHoldingId: holding.externalHoldingId,
+				})),
 			);
 			insertAll(
 				tx,

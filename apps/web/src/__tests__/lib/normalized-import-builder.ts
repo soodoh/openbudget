@@ -417,6 +417,7 @@ export function makeNormalizedImport(
 		targetSnoozes: [],
 		scheduledTransactions: [],
 		balanceSnapshots: [],
+		investmentHoldings: [],
 		syncedTransactionTombstones: [],
 		transactionRules: [],
 		focusedViews: [],

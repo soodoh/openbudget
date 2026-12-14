@@ -60,6 +60,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import type {
 	ConfirmedSplitRemoval,
 	TransactionDto,
@@ -555,6 +556,13 @@ function TransactionRegisterInner({
 	const isClosedAccount = Boolean(currentAccount?.closed);
 	const isInvestmentAccount = Boolean(
 		currentAccount && isInvestmentAccountType(currentAccount.type),
+	);
+	// A Holdings-mode Investment Account's balance is a live valuation, so there
+	// is no ledger statement to reconcile.
+	const isHoldingsValuedAccount = Boolean(
+		currentAccount &&
+			isInvestmentAccountType(currentAccount.type) &&
+			usesHoldingsValuation(currentAccount.valuationMode),
 	);
 	const isTrackingAccount = Boolean(
 		currentAccount && isTrackingAccountType(currentAccount.type),
@@ -1381,23 +1389,27 @@ function TransactionRegisterInner({
 											Edit Account
 										</Button>
 									)}
-									<Button
-										type="button"
-										variant={isReconciling ? "secondary" : "outline"}
-										size="sm"
-										disabled={!canEditAmounts || Boolean(focusedTransactionId)}
-										onClick={() => {
-											setActiveTab("transactions");
-											if (isReconciling) {
-												setReconcileOpen(true);
-											} else {
-												setIsReconciling(true);
+									{!isHoldingsValuedAccount && (
+										<Button
+											type="button"
+											variant={isReconciling ? "secondary" : "outline"}
+											size="sm"
+											disabled={
+												!canEditAmounts || Boolean(focusedTransactionId)
 											}
-										}}
-									>
-										<Scale className="size-3.5" />
-										{isReconciling ? "Finish Reconciliation" : "Reconcile"}
-									</Button>
+											onClick={() => {
+												setActiveTab("transactions");
+												if (isReconciling) {
+													setReconcileOpen(true);
+												} else {
+													setIsReconciling(true);
+												}
+											}}
+										>
+											<Scale className="size-3.5" />
+											{isReconciling ? "Finish Reconciliation" : "Reconcile"}
+										</Button>
+									)}
 								</>
 							)}
 							<Button

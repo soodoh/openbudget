@@ -1,6 +1,7 @@
 import {
 	BUDGET_MODE_LABELS,
 	FORECAST_LAYOUT_LABELS,
+	isInvestmentAccountType,
 	isOffBudgetOnlyAccountType,
 } from "@/lib/contracts/common";
 import type {
@@ -84,9 +85,11 @@ export function buildMigrationPreview({
 				type: account.type,
 				sourceAccountType: metadata?.sourceAccountType ?? null,
 				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
-				family: isOffBudgetOnlyAccountType(account.type)
-					? ("tracking" as const)
-					: ("budget" as const),
+				family: isInvestmentAccountType(account.type)
+					? ("investment" as const)
+					: isOffBudgetOnlyAccountType(account.type)
+						? ("tracking" as const)
+						: ("budget" as const),
 				onBudget: account.onBudget,
 				closed: account.closed,
 				transactionCount,
@@ -153,6 +156,9 @@ export function buildMigrationPreview({
 			accounts: accounts.length,
 			budgetAccounts: accounts.filter(({ family }) => family === "budget")
 				.length,
+			investmentAccounts: accounts.filter(
+				({ family }) => family === "investment",
+			).length,
 			trackingAccounts: accounts.filter(({ family }) => family === "tracking")
 				.length,
 			closedAccounts: accounts.filter(({ closed }) => closed).length,
@@ -170,6 +176,7 @@ export function buildMigrationPreview({
 			targetSnoozes: data.targetSnoozes.length,
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
+			investmentHoldings: data.investmentHoldings.length,
 			transactionRules: data.transactionRules.length,
 			focusedViews: data.focusedViews.length,
 			importMappings: data.importMappings.length,

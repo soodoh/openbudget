@@ -1,13 +1,16 @@
 import { inArray } from "drizzle-orm";
 import { investmentHolding } from "@/db/schema";
 import {
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
 	INVESTMENT_ASSET_CLASS_LABELS,
 	type InvestmentAssetClass,
+	type InvestmentValuationMode,
 	type Minor,
 } from "@/lib/contracts/common";
-import type {
-	AssetAllocationSlice,
-	HoldingDto,
+import {
+	type AssetAllocationSlice,
+	type HoldingDto,
+	usesHoldingsValuation,
 } from "@/lib/contracts/investments";
 import { getMinorUnitExponent } from "@/lib/currency";
 import type { DbExecutor } from "@/lib/services/payee-service";
@@ -50,6 +53,31 @@ export function safeAddMinor(a: Minor, b: Minor): Minor {
 		);
 	}
 	return sum;
+}
+
+export interface InvestmentBalances {
+	working: Minor;
+	cleared: Minor;
+	uncleared: Minor;
+}
+
+/**
+ * The one rule for an Investment Account's balances: in `holdings` mode they
+ * are holdings market value plus cash settlement (all of it cleared); in
+ * `balance_only` mode they are the ledger's.
+ */
+export function resolveInvestmentBalances(input: {
+	valuationMode: InvestmentValuationMode | null | undefined;
+	holdingsMarketValue: Minor;
+	cashSettlementBalance: Minor | null | undefined;
+	ledger: InvestmentBalances;
+}): InvestmentBalances {
+	if (!usesHoldingsValuation(input.valuationMode)) return input.ledger;
+	const total = safeAddMinor(
+		input.holdingsMarketValue,
+		input.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
+	);
+	return { working: total, cleared: total, uncleared: 0 };
 }
 
 export function summarizeValuatedHoldings(

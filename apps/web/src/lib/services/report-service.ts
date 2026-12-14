@@ -5,12 +5,14 @@ import { financialAccount, transaction } from "@/db/schema";
 import {
 	type BudgetMode,
 	exceedsReportRangeCap,
+	isInvestmentAccountType,
 	lastDayOfMonth,
 	MAX_REPORT_MONTHS,
 	type Month,
 	monthFromDay,
 	monthRange,
 } from "@/lib/contracts/common";
+import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import type {
 	IncomeExpenseMonthRow,
 	IncomeExpenseReport,
@@ -19,6 +21,7 @@ import type {
 	SpendingBreakdownItem,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
+import { AccountService } from "./account-service";
 import {
 	type EffectiveLedgerLineItem,
 	type LedgerCategoryMeta,
@@ -225,13 +228,28 @@ export class ReportService {
 			)
 			.all();
 
-		const runningBalance = new Map<string, number>();
+		// A Holdings-mode Investment Account's balance is its live valuation, the
+		// same `workingBalance` the sidebar shows, not a ledger sum. Valuations
+		// aren't recorded over time, so it holds flat at today's value across the
+		// range and its ledger entries are left out.
+		const holdingsValued = new Map<string, number>();
+		for (const account of new AccountService(this.db).list(budgetId)) {
+			if (
+				isInvestmentAccountType(account.type) &&
+				usesHoldingsValuation(account.valuationMode)
+			) {
+				holdingsValued.set(account.id, account.workingBalance);
+			}
+		}
+
+		const runningBalance = new Map<string, number>(holdingsValued);
 		const monthlyDeltas = new Map<Month, Map<string, number>>();
 		for (const m of months) {
 			monthlyDeltas.set(m, new Map());
 		}
 
 		for (const tx of txRows) {
+			if (holdingsValued.has(tx.accountId)) continue;
 			const txMonth = monthFromDay(tx.date);
 			if (txMonth < startMonth) {
 				runningBalance.set(

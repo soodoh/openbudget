@@ -67,6 +67,7 @@ const SECTION_TABLES: Record<
 	budget: schema.budget,
 	accounts: schema.financialAccount,
 	accountBalanceSnapshots: schema.accountBalanceSnapshot,
+	investmentHoldings: schema.investmentHolding,
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
@@ -192,6 +193,27 @@ function exportFullBackup(): BudgetBackup {
 		.run();
 	db.insert(schema.accountBalanceSnapshot)
 		.values({ id: generateId(), accountId, date: "2026-03-01", balance: 1 })
+		.run();
+	const investmentAccountId = generateId();
+	db.insert(schema.financialAccount)
+		.values({
+			id: investmentAccountId,
+			budgetId,
+			name: "Brokerage",
+			type: "inv_brokerage",
+			onBudget: false,
+			sortOrder: 1,
+		})
+		.run();
+	db.insert(schema.investmentHolding)
+		.values({
+			id: generateId(),
+			accountId: investmentAccountId,
+			name: "Index Fund",
+			quantity: "10",
+			pricingSource: "manual",
+			manualPrice: 100,
+		})
 		.run();
 	db.insert(schema.scheduledTransactionTag)
 		.values({ scheduledTransactionId: scheduleId, tagId })

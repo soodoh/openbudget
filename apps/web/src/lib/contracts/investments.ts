@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+	DEFAULT_INVESTMENT_VALUATION_MODE,
 	HOLDING_PRICING_SOURCES,
 	type HoldingPricingSource,
 	INVESTMENT_ASSET_CLASSES,
@@ -11,6 +12,37 @@ import {
 	type Minor,
 } from "./common";
 import type { AccountSummary } from "./ledger";
+
+/**
+ * Whether an account's balance is its live holdings valuation (market value
+ * plus cash settlement) rather than its ledger sum. A missing mode on an
+ * Investment Account means the default, `holdings`. Non-investment accounts
+ * never reach this predicate.
+ */
+export function usesHoldingsValuation(
+	valuationMode: InvestmentValuationMode | null | undefined,
+): boolean {
+	return (
+		(valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE) ===
+		DEFAULT_INVESTMENT_VALUATION_MODE
+	);
+}
+
+/**
+ * The single rule for a manual-priced holding: it needs a manual price.
+ * Returns the refusal message, or `null` when the pricing is consistent.
+ */
+export const MANUAL_PRICE_REQUIRED_MESSAGE =
+	"Manual price is required when pricing source is manual";
+
+export function manualPriceRefusal(
+	pricingSource: HoldingPricingSource,
+	manualPrice: Minor | null,
+): string | null {
+	return pricingSource === "manual" && manualPrice === null
+		? MANUAL_PRICE_REQUIRED_MESSAGE
+		: null;
+}
 
 const QUANTITY_REGEX = /^\d+(?:\.\d{1,18})?$/;
 const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
