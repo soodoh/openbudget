@@ -849,11 +849,15 @@ describe("BudgetView", () => {
 			actorUserId: "editor",
 			actorNameSnapshot: "Sam Editor",
 			actorImage: null,
+			sourceTokenId: null,
+			sourceTokenName: null,
 			createdAt: "2026-03-17T13:20:00.000Z",
 		};
 		await renderBudget("USD", null, [
 			{
 				...metadata,
+				sourceTokenId: "token",
+				sourceTokenName: "iPhone Shortcut",
 				batchId: "transfer",
 				kind: "move",
 				moves: [
@@ -905,6 +909,10 @@ describe("BudgetView", () => {
 		await expect.element(autoBatch.getByText("$53.00")).toBeVisible();
 		await expect.element(autoBatch.getByText("$42.00")).toBeVisible();
 		const move = drawer.getByRole("article", { name: "Move Money" });
+		await expect
+			.element(move.getByText("via iPhone Shortcut", { exact: true }))
+			.toBeVisible();
+		await expect.element(autoBatch.getByText(/^via /)).not.toBeInTheDocument();
 		await expect.element(move.getByText(/Groceries.*Rent/s)).toBeVisible();
 		await expect
 			.element(move.getByText("$12.00", { exact: true }))

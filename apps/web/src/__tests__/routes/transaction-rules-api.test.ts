@@ -552,4 +552,186 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		expect((await api.update(otherRule.id, { name: "X" })).status).toBe(404);
 		expect((await api.remove(otherRule.id)).status).toBe(404);
 	});
+
+	describe("unresolved disabled+warned rules", () => {
+		function seedUnresolvedRule() {
+			const id = generateId();
+			db.insert(schema.transactionRule)
+				.values({
+					id,
+					budgetId,
+					name: "Broken rule",
+					priority: 0,
+					enabled: false,
+					stopProcessing: false,
+					hasWarning: true,
+					warningMessage: 'Category "Dining" was deleted.',
+					conditions: [
+						{
+							field: "category",
+							enabled: true,
+							operator: "is_not",
+							categoryIds: [],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: "",
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: groceriesId,
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				})
+				.run();
+			return id;
+		}
+
+		it("rejects empty criterion lists and blank Auto-Split categoryId on create and preview", async () => {
+			const api = await loadHandlers("owner");
+			const emptyCriterion = {
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [] },
+				],
+			};
+			const blankSplit = {
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{ categoryId: "", share: { type: "percent", basisPoints: 5000 } },
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			};
+
+			expect(
+				(await api.create(ruleInput(emptyCriterion as never))).status,
+			).toBe(400);
+			expect((await api.create(ruleInput(blankSplit as never))).status).toBe(
+				400,
+			);
+			expect(
+				(
+					await api.preview({
+						rule: ruleInput(emptyCriterion as never),
+						position: 0,
+					})
+				).status,
+			).toBe(400);
+			expect(
+				(
+					await api.preview({
+						rule: ruleInput(blankSplit as never),
+						position: 0,
+					})
+				).status,
+			).toBe(400);
+		});
+
+		it("allows metadata-only updates without clearing hasWarning, rejects enabling with 422, and rejects partial fixes leaving unresolved slots", async () => {
+			const api = await loadHandlers("editor");
+			const ruleId = seedUnresolvedRule();
+
+			// Metadata-only updates succeed and preserve enabled: false, hasWarning: true.
+			const renamed = await api.update(ruleId, {
+				name: "Renamed",
+				stopProcessing: true,
+			});
+			expect(renamed.status).toBe(200);
+			expect(await renamed.json()).toMatchObject({
+				name: "Renamed",
+				stopProcessing: true,
+				enabled: false,
+				hasWarning: true,
+				warningMessage: 'Category "Dining" was deleted.',
+			});
+
+			const keepDisabled = await api.update(ruleId, { enabled: false });
+			expect(keepDisabled.status).toBe(200);
+			expect(await keepDisabled.json()).toMatchObject({
+				enabled: false,
+				hasWarning: true,
+			});
+
+			// Direct enable fails with 422.
+			const enableRes = await api.update(ruleId, { enabled: true });
+			expect(enableRes.status).toBe(422);
+
+			// Partial update fixing only conditions fails because actions still holds categoryId: "".
+			const partialConditions = await api.update(ruleId, {
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [groceriesId] },
+				],
+			});
+			expect(partialConditions.status).toBe(400);
+
+			// Partial update fixing only actions fails because conditions still holds categoryIds: [].
+			const partialActions = await api.update(ruleId, {
+				actions: {
+					classification: { type: "setCategory", categoryId: groceriesId },
+				},
+			});
+			expect(partialActions.status).toBe(400);
+
+			// Rule still has its warning intact.
+			const [stillBroken] = await (await api.list()).json();
+			expect(stillBroken).toMatchObject({
+				name: "Renamed",
+				enabled: false,
+				hasWarning: true,
+			});
+
+			// Fixing both halves succeeds and clears hasWarning.
+			const fixed = await api.update(ruleId, {
+				enabled: true,
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [groceriesId] },
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			});
+			expect(fixed.status).toBe(200);
+			expect(await fixed.json()).toMatchObject({
+				enabled: true,
+				hasWarning: false,
+				warningMessage: null,
+			});
+		});
+	});
 });

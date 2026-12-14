@@ -18,7 +18,7 @@
 		"test:run": "turbo test:run",
 		"test:smoke": "turbo test:smoke",
 		"smoke:container": "bun test --timeout=900000 ./apps/web/scripts/container-smoke/container-contract.smoke.ts",
-		"test:workflow": "bash scripts/tests/ci-gate.test.sh && bash scripts/tests/release-tags.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh && bash scripts/tests/merge-into-integration.test.sh && bash scripts/tests/check-skills-lock.test.sh && bash scripts/tests/check-changesets.test.sh && bun run check:skills",
+		"test:workflow": "bash scripts/tests/ci-gate.test.sh && bash scripts/tests/release-tags.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh && bash scripts/tests/merge-into-integration.test.sh && bash scripts/tests/check-skills-lock.test.sh && bash scripts/tests/check-changesets.test.sh && bash scripts/tests/review-diff.test.sh && bun run check:skills",
 		"typecheck": "turbo typecheck",
 		"check:skills": "bash scripts/check-skills-lock.sh",
 		"check:changesets": "bash scripts/check-changesets.sh",

@@ -525,6 +525,88 @@ describe("evaluateTransactionRules", () => {
 			expect(result.steps[0].status).toBe("condition_not_met");
 			expect(result.after.tagIds).toEqual([]);
 		});
+
+		it.each([
+			[
+				"payee is []",
+				{ field: "payee", enabled: true, operator: "is", payeeIds: [] },
+			],
+			[
+				"payee is_not []",
+				{ field: "payee", enabled: true, operator: "is_not", payeeIds: [] },
+			],
+			[
+				"account is []",
+				{ field: "account", enabled: true, operator: "is", accountIds: [] },
+			],
+			[
+				"account is_not []",
+				{ field: "account", enabled: true, operator: "is_not", accountIds: [] },
+			],
+			[
+				"category is []",
+				{ field: "category", enabled: true, operator: "is", categoryIds: [] },
+			],
+			[
+				"category is_not []",
+				{
+					field: "category",
+					enabled: true,
+					operator: "is_not",
+					categoryIds: [],
+				},
+			],
+			[
+				"tags has_any []",
+				{ field: "tags", enabled: true, operator: "has_any", tagIds: [] },
+			],
+			[
+				"tags has_all []",
+				{ field: "tags", enabled: true, operator: "has_all", tagIds: [] },
+			],
+			[
+				"tags has_none []",
+				{ field: "tags", enabled: true, operator: "has_none", tagIds: [] },
+			],
+			[
+				"memberAttribution is_not []",
+				{
+					field: "memberAttribution",
+					enabled: true,
+					operator: "is_not",
+					userIds: [],
+				},
+			],
+		] as const)(
+			"treats empty list criterion %s as non-matching (defense in depth)",
+			(_label, condition) => {
+				const result = evaluateTransactionRules(
+					subject({
+						payee: { id: "amazon", name: "Amazon" },
+						categoryId: "groceries",
+						tagIds: ["online"],
+					}),
+					[
+						{
+							id: "empty-list-rule",
+							name: "Empty list",
+							priority: 0,
+							enabled: true,
+							stopProcessing: false,
+							conditions: [condition as never],
+							actions: {
+								classification: { type: "unchanged" },
+								addTagIds: ["gift"],
+								removeTagIds: [],
+							},
+						},
+					],
+					catalog,
+				);
+				expect(result.steps[0].status).toBe("condition_not_met");
+				expect(result.after.tagIds).toEqual(["online"]);
+			},
+		);
 	});
 
 	describe("cascade", () => {

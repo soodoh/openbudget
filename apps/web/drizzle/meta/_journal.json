@@ -341,8 +341,22 @@
     {
       "idx": 48,
       "version": "6",
-      "when": 1797234417912,
-      "tag": "0048_forecast_goals",
+      "when": 1797235490526,
+      "tag": "0048_recurring_detection_dismissal",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797247422390,
+      "tag": "0049_move_log_token_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797261486594,
+      "tag": "0050_forecast_goals",
       "breakpoints": true
     }
   ]

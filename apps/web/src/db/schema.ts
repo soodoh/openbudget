@@ -229,6 +229,10 @@ export const budgetMoveLog = sqliteTable(
 		amount: integer("amount").notNull(),
 		actorUserId: text("actor_user_id").notNull(),
 		actorNameSnapshot: text("actor_name_snapshot").notNull(),
+		// Set when a Personal Access Token made the move over /api/v1 (ADR-0008).
+		// Snapshots with no foreign key, so the history outlives the token.
+		sourceTokenId: text("source_token_id"),
+		sourceTokenName: text("source_token_name"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	},
 	(table) => [
@@ -844,6 +848,39 @@ export const scheduledTransactionOccurrence = sqliteTable(
 		index("scheduled_transaction_occurrence_linked_transaction_id_idx").on(
 			table.linkedTransactionId,
 		),
+	],
+);
+
+/**
+ * A **Detected Recurring** pattern a user dismissed, so it never resurfaces.
+ * Keyed by the candidate's `patternKey` fingerprint, not its Payee row: the
+ * dismissal outlives the Payee (`payeeId` is only a hint and is set null when
+ * the Payee is deleted or merged away).
+ */
+export const recurringDetectionDismissal = sqliteTable(
+	"recurring_detection_dismissal",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		payeeId: text("payee_id").references(() => payee.id, {
+			onDelete: "set null",
+		}),
+		patternKey: text("pattern_key").notNull(),
+		dismissedBy: text("dismissed_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("recurring_detection_dismissal_budget_pattern_idx").on(
+			table.budgetId,
+			table.patternKey,
+		),
+		index("recurring_detection_dismissal_payee_id_idx").on(table.payeeId),
 	],
 );
 

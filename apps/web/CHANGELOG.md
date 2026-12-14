@@ -1,5 +1,41 @@
 # web
 
+## 0.32.1
+
+### Patch Changes
+
+- 2408f63: Fix Skip, Link and Enter Now on a Recurring schedule disagreeing about dates a cadence edit left off the schedule on or after its next date: all three refuse such a date as not an occurrence (Skip and Link used to accept it, and a Link there dropped the live Link holding the transaction), and a stale posted date whose ledger row is still live reports it has already been posted.
+
+## 0.32.0
+
+### Minor Changes
+
+- ba2f972: Add single-transaction CRUD to `/api/v1` (`GET/POST/PATCH/DELETE /budgets/:budgetId/transactions`) with splits, transfers, Review Queue defaults (`needs_review` unless `reviewed` is passed), opt-in `apply_rules`, account/date/category/review-status filters, Delta Sync, and a `409 transaction_reconciled` lock on reconciled rows unless `allow_reconciled_override` is passed.
+
+## 0.31.0
+
+### Minor Changes
+
+- 39f0f95: Model explicit unresolved Transaction Rule references (`[]` criterion ID lists and Auto-Split line `categoryId: ""`) on disabled+warned rules and bump Budget Backup to `formatVersion` 7 so broken rules round-trip intact into Needs Attention instead of being dropped on restore.
+
+## 0.30.0
+
+### Minor Changes
+
+- 0e4a83d: Add to Recurring and persistent Dismiss for Detected Recurring candidates: Owners and Editors can promote a candidate into a Scheduled Transaction with an editable frequency and `autoPost`, or dismiss its pattern fingerprint (stored in the new `recurring_detection_dismissal` table, idempotent per Budget) so it never resurfaces. Viewers see the tab without actions and the new `POST /recurring/detected/promote` and `/dismiss` endpoints reject their writes.
+
+## 0.29.3
+
+### Patch Changes
+
+- e5831f9: Editing a Scheduled Transaction's frequency without changing its next date now reanchors to that date's day of the month when the old anchor day no longer fits the new cadence (for example, changing a 1st-and-15th twice-a-month schedule on the 15th to monthly), while preserving month-end clamping across month-based frequency edits.
+
+## 0.29.2
+
+### Patch Changes
+
+- b3a3b03: Prevent deleting a Payee or an account that is still referenced by a Transaction Rule (`409`), include Transaction Rules in Payee reference counts and Settings > Payees usage breakdowns, and omit the Register link when a Payee's only uses are Transaction Rules.
+
 ## 0.29.1
 
 ### Patch Changes

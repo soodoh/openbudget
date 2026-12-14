@@ -34,7 +34,10 @@ import {
 	TRANSACTION_RULE_FILTERS,
 	type TransactionRuleFilter,
 } from "@/lib/contracts/common";
-import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
+import {
+	ruleRequiresRepair,
+	type TransactionRuleDto,
+} from "@/lib/contracts/transaction-rules";
 import {
 	useDeleteTransactionRule,
 	useReorderTransactionRules,
@@ -384,8 +387,12 @@ export function RulesSettings({
 				rules={rules}
 				target={editor}
 				onTargetChange={setEditor}
-				renderFooterActions={({ ruleId, dirty, preview }) =>
-					ruleId && !dirty && !readOnly ? (
+				renderFooterActions={({ ruleId, dirty, preview }) => {
+					const savedRule = ruleId
+						? rules.find((rule) => rule.id === ruleId)
+						: undefined;
+					const blocked = !savedRule || ruleRequiresRepair(savedRule);
+					return ruleId && !dirty && !readOnly && !blocked ? (
 						<Button
 							type="button"
 							size="sm"
@@ -395,15 +402,15 @@ export function RulesSettings({
 								setEditor(null);
 								setApplyScope({
 									ruleId,
-									name: rules.find((rule) => rule.id === ruleId)?.name ?? null,
+									name: savedRule.name,
 								});
 							}}
 						>
 							<Play aria-hidden="true" className="size-3.5" />
 							Apply to {preview?.total ?? "…"}…
 						</Button>
-					) : null
-				}
+					) : null;
+				}}
 				renderPreviewCardActions={(row) => (
 					<Button
 						type="button"
