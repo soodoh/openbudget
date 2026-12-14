@@ -603,20 +603,22 @@ describe("resolveMonth and resolveOccurrence", () => {
 	});
 
 	describe("cost", () => {
-		/** The prepared statements that run while `fn` does. */
-		function statementsDuring(fn: () => void): string[] {
+		/** How many statements are prepared while `fn` runs. */
+		function statementsDuring(fn: () => void): number {
 			const prepare = vi.spyOn(Database.prototype, "prepare");
 			try {
 				fn();
-				return prepare.mock.calls.map(([query]) => query);
+				return prepare.mock.calls.length;
 			} finally {
 				prepare.mockRestore();
 			}
 		}
-		// Only the month's matching reads the budget's schedules with their
-		// display joins.
-		const runsMonthMatching = (statements: string[]) =>
-			statements.some((query) => query.includes("recurring_transfer_account"));
+		/** What the recorded tier alone costs for the occurrence. */
+		function recordedTierCost(s: OccurrenceSchedule, date: Day): number {
+			return statementsDuring(() => {
+				loadRecordedOccurrences(db, [s]).stateOf(s.id, date);
+			});
+		}
 
 		it("skips month matching when the recorded state is not open", () => {
 			const weekly = schedule("2026-05-04", { frequency: "weekly" });
@@ -625,11 +627,11 @@ describe("resolveMonth and resolveOccurrence", () => {
 			expect(current.nextDate).toBe("2026-05-04");
 
 			let state: unknown;
-			const statements = statementsDuring(() => {
+			const cost = statementsDuring(() => {
 				state = resolveOccurrence(db, "budget", current, "2026-05-11");
 			});
 			expect(state).toEqual({ kind: "skipped" });
-			expect(runsMonthMatching(statements)).toBe(false);
+			expect(cost).toBe(recordedTierCost(current, "2026-05-11"));
 			expect(() =>
 				schedules.postOccurrence("budget", weekly.id, "2026-05-11"),
 			).toThrow(
@@ -642,10 +644,10 @@ describe("resolveMonth and resolveOccurrence", () => {
 
 		it("runs month matching when the recorded state is open", () => {
 			const bill = schedule("2026-05-10");
-			const statements = statementsDuring(() => {
+			const cost = statementsDuring(() => {
 				resolveOccurrence(db, "budget", bill, "2026-05-10");
 			});
-			expect(runsMonthMatching(statements)).toBe(true);
+			expect(cost).toBeGreaterThan(recordedTierCost(bill, "2026-05-10"));
 		});
 	});
 });

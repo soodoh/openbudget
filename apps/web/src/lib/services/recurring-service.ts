@@ -11,6 +11,7 @@ import {
 } from "../contracts/recurring";
 import { getTodayInTimezone } from "../planning/occurrences";
 import {
+	isConfirmed,
 	loadBudgetSchedules,
 	loadRecordedOccurrences,
 	type OccurrenceLedgerRow,
@@ -93,10 +94,6 @@ export class RecurringService {
 				),
 			);
 	}
-}
-
-function isConfirmed(row: OccurrenceLedgerRow): boolean {
-	return row.cleared || row.reviewStatus === "reviewed";
 }
 
 /** How the Recurring page labels the row that resolves an occurrence. */

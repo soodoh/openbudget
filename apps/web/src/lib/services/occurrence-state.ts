@@ -589,7 +589,12 @@ function withoutStaleOverrides(
 	);
 }
 
-function isConfirmed(row: OccurrenceLedgerRow): boolean {
+/**
+ * Whether the ledger row is confirmed (cleared or reviewed). Only confirmed
+ * rows resolve an occurrence automatically; an unconfirmed resolving row
+ * leaves its occurrence awaiting confirmation.
+ */
+export function isConfirmed(row: OccurrenceLedgerRow): boolean {
 	return row.cleared || row.reviewStatus === "reviewed";
 }
 
