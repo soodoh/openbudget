@@ -24,19 +24,25 @@ import {
 	ServiceError,
 } from "./payee-service";
 import { RecurringDetectionService } from "./recurring-detection-service";
-import { ScheduledTransactionService } from "./scheduled-transaction-service";
+import {
+	dayOfMonth,
+	ScheduledTransactionService,
+} from "./scheduled-transaction-service";
 
 /**
- * The first date on `frequency`'s cadence after both the candidate's latest
- * transaction and today, so a promoted schedule never auto-posts a charge
- * the ledger already holds or one that is already past.
+ * The first date on `frequency`'s cadence strictly after both the
+ * candidate's latest transaction and today, stepping from the latest
+ * transaction's day of month (`anchorDay`). A promoted schedule so never
+ * auto-posts a charge the ledger already holds or one already due today or
+ * past: a charge still late within the cadence's tolerance is not entered
+ * for it, and the first occurrence is the next period.
  */
 function firstScheduledDateAfter(
 	latest: Day,
 	today: Day,
 	frequency: DetectedRecurringFrequency,
+	anchorDay: number,
 ): Day {
-	const anchorDay = Number(latest.slice(8));
 	let date = latest;
 	while (date <= today) {
 		const next = advanceScheduledDate(date, frequency, null, anchorDay);
@@ -50,7 +56,7 @@ function firstScheduledDateAfter(
 
 /**
  * The write side of the Detected Recurring tab (ADR-0006): promote a
- * candidate into a standard Scheduled Transaction, or dismiss its pattern for
+ * candidate (the **Add to Recurring** action) into a standard Scheduled Transaction, or dismiss its pattern for
  * good. Both act on the candidate local detection finds right now, so the
  * client never supplies the Payee, amount or account. Owners and Editors only.
  */
@@ -101,9 +107,11 @@ export class DetectedRecurringService {
 	}
 
 	/**
-	 * Creates one Scheduled Transaction for the candidate's Payee, account,
-	 * Category and latest amount, on the chosen frequency and `autoPost`. The
-	 * pattern then drops out of detection because a schedule covers it.
+	 * Add to Recurring: creates one Scheduled Transaction for the candidate's
+	 * Payee, account, Category and latest amount, on the chosen frequency and
+	 * `autoPost`. The pattern then drops out of detection because a schedule
+	 * covers it. The candidate check and the insert share one transaction, so
+	 * two promotes (or a dismiss) of one pattern cannot both succeed.
 	 */
 	promote(
 		budgetId: string,
@@ -112,25 +120,36 @@ export class DetectedRecurringService {
 		now = new Date(),
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
-		const { timezone } = requireBudget(this.db, budgetId);
-		const candidate = findCandidate(this.db, budgetId, patternKey, now);
-		const latest = candidate.history[candidate.history.length - 1];
-		return new ScheduledTransactionService(this.db).create(
-			budgetId,
-			{
-				accountId: candidate.accountId,
-				frequency,
-				nextDate: firstScheduledDateAfter(
-					latest.date,
-					getTodayInTimezone(timezone, now),
-					frequency,
-				),
-				autoPost,
-				amount: candidate.amount,
-				payeeId: candidate.payeeId,
-				categoryId: candidate.categoryId,
+		return this.db.transaction(
+			(tx) => {
+				const { timezone } = requireBudget(tx, budgetId);
+				const candidate = findCandidate(tx, budgetId, patternKey, now);
+				const latest = candidate.history[candidate.history.length - 1];
+				// The detected day of month, kept even where a short month clamps
+				// the first date (a charge on the 31st stays on the 31st).
+				const anchorDay = dayOfMonth(latest.date);
+				return new ScheduledTransactionService(this.db).createWithin(
+					tx,
+					budgetId,
+					{
+						accountId: candidate.accountId,
+						frequency,
+						nextDate: firstScheduledDateAfter(
+							latest.date,
+							getTodayInTimezone(timezone, now),
+							frequency,
+							anchorDay,
+						),
+						autoPost,
+						amount: candidate.amount,
+						payeeId: candidate.payeeId,
+						categoryId: candidate.categoryId,
+					},
+					actorRole,
+					anchorDay,
+				);
 			},
-			actorRole,
+			{ behavior: "immediate" },
 		);
 	}
 }

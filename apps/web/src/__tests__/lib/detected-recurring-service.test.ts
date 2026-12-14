@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
@@ -58,6 +59,8 @@ describe("DetectedRecurringService", () => {
 		db.insert(schema.payee)
 			.values([
 				{ id: "apple", budgetId: "budget", name: "Apple" },
+				{ id: "power", budgetId: "budget", name: "City Power" },
+				{ id: "gym", budgetId: "budget", name: "Gym" },
 				{ id: "other-apple", budgetId: "other", name: "Apple" },
 			])
 			.run();
@@ -251,6 +254,73 @@ describe("DetectedRecurringService", () => {
 				// Two weeks on from the 10th, then the first one after today.
 				nextDate: "2026-03-24",
 			});
+			expect(detectedKeys()).toEqual([APPLE_299]);
+		});
+
+		it("drops a varying-amount stream out of detection once promoted, on another frequency too", () => {
+			rows(["2026-01-06", "2026-02-05", "2026-03-05"], {
+				amount: -9_830,
+				payeeId: "power",
+			});
+			// Same Payee, so the varying stream is its three leftovers.
+			db.update(schema.transaction)
+				.set({ amount: -12_004 })
+				.where(eq(schema.transaction.date, "2026-02-05"))
+				.run();
+			db.update(schema.transaction)
+				.set({ amount: -4_512 })
+				.where(eq(schema.transaction.date, "2026-03-05"))
+				.run();
+			const key = '["city power","monthly","-*"]';
+			expect(detectedKeys()).toEqual([key]);
+
+			const created = promote(key, { frequency: "biweekly", autoPost: false });
+
+			expect(created).toMatchObject({
+				payeeId: "power",
+				amount: -4_512,
+				frequency: "biweekly",
+				autoPost: false,
+			});
+			expect(detectedKeys()).toEqual([]);
+		});
+
+		it("keeps a month-end stream on its day of month across a short month", () => {
+			// Charged on the last day: Oct 31, Nov 30, Dec 31, Jan 31.
+			rows(["2025-10-31", "2025-11-30", "2025-12-31", "2026-01-31"], {
+				amount: -4_000,
+				payeeId: "gym",
+			});
+			const february = new Date("2026-02-10T12:00:00Z");
+
+			const created = actions.promote(
+				"budget",
+				{
+					patternKey: '["gym","monthly","-4000"]',
+					frequency: "monthly",
+					autoPost: true,
+				},
+				"editor",
+				february,
+			);
+
+			expect(created).toMatchObject({
+				nextDate: "2026-02-28",
+				anchorDay: 31,
+			});
+		});
+
+		it("creates only one schedule when the same pattern is promoted twice", () => {
+			seedApple();
+			promote(APPLE_299);
+
+			expect(() => promote(APPLE_299)).toThrow(
+				expect.objectContaining({ status: 404 }),
+			);
+
+			expect(new ScheduledTransactionService(db).list("budget")).toHaveLength(
+				1,
+			);
 		});
 
 		it("rejects a pattern that is not detected, or already dismissed, with 404", () => {
