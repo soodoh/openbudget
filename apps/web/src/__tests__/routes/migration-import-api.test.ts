@@ -8,6 +8,7 @@ import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { ExportService } from "@/lib/services/export-service";
+import { buildZipArchive } from "../lib/zip-fixture";
 import { createTestDb } from "../test-utils";
 
 type Handler = (context: { request: Request }) => Promise<Response>;
@@ -389,5 +390,86 @@ describe("/api/budgets/import routes", () => {
 		);
 		expect(signedOut).toBeInstanceOf(Response);
 		expect((signedOut as Response).status).toBe(401);
+	});
+
+	it("previews and commits a YNAB Export ZIP over the import routes and rejects invalid payloads", async () => {
+		const { preview, commit } = await loadHandlers();
+
+		const zipBase64 = buildZipArchive([
+			{
+				name: "Offline - Plan.csv",
+				content:
+					'Month,Category Group,Category,Assigned\nMar 2026,Bills,Rent,"$1,200.00"\n',
+				method: "store",
+			},
+			{
+				name: "Offline - Register.csv",
+				content:
+					'Account,Flag,Date,Payee,Category Group,Category,Memo,Outflow,Inflow,Cleared\nChecking,Red,2026-03-01,Landlord,Bills,Rent,March,"$1,200.00","$0.00",Cleared\n',
+				method: "store",
+			},
+		]).toString("base64");
+
+		// Reject conflicting ynabApi + ynabZip payload -> 400
+		expect(
+			(
+				await preview(
+					post({
+						source: "ynab",
+						ynabApi: { accessToken: "pat", planId: "plan-1" },
+						ynabZip: { zipBase64 },
+					}),
+				)
+			).status,
+		).toBe(400);
+
+		// Reject missing both ynabApi and ynabZip -> 400
+		expect((await preview(post({ source: "ynab" }))).status).toBe(400);
+
+		// Preview YNAB Export ZIP without writing
+		const before = budgetCount();
+		const previewRes = await preview(
+			post({
+				source: "ynab",
+				ynabZip: { fileName: "Offline.zip", zipBase64 },
+			}),
+		);
+		expect(previewRes.status).toBe(200);
+		expect(await previewRes.json()).toMatchObject({
+			source: "ynab",
+			canCommit: true,
+			budget: { name: "Offline", currency: "USD", mode: "zero_based" },
+			counts: { accounts: 1, tags: 1, assignedMonths: 1 },
+		});
+		expect(budgetCount()).toBe(before);
+
+		// Commit YNAB Export ZIP -> 201
+		const commitRes = await commit(
+			post({
+				source: "ynab",
+				ynabZip: { fileName: "Offline.zip", zipBase64 },
+				name: "Offline Migrated",
+			}),
+		);
+		expect(commitRes.status).toBe(201);
+		expect(await commitRes.json()).toMatchObject({
+			name: "Offline Migrated",
+			mode: "zero_based",
+		});
+		expect(budgetCount()).toBe(before + 1);
+
+		// Corrupt ZIP on commit -> 422 without creating a Budget
+		const badCommitRes = await commit(
+			post({
+				source: "ynab",
+				ynabZip: {
+					fileName: "broken.zip",
+					zipBase64: Buffer.from("not-a-zip").toString("base64"),
+				},
+				name: "Should Fail",
+			}),
+		);
+		expect(badCommitRes.status).toBe(422);
+		expect(budgetCount()).toBe(before + 1);
 	});
 });

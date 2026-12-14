@@ -647,6 +647,127 @@ describe("Balance Only Sync Mode", () => {
 			expect(error.status).toBe(404);
 		});
 	});
+
+	it("updates Balance Only links alongside Transactions + Balance links on a mixed-mode SimpleFIN connection", async () => {
+		const epoch = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
+		let houseBalance = "405000.00";
+		let checkingBalance = "1200.00";
+		const fetchMock = vi.fn(async (pinnedUrl: string) => {
+			const params = new URL(pinnedUrl).searchParams;
+			const requestedAccounts = params.getAll("account");
+			const allAccounts = [
+				{
+					id: "HOUSE",
+					name: "Home Value",
+					currency: "USD",
+					balance: houseBalance,
+					"balance-date": epoch("2025-12-07"),
+					transactions: [
+						{
+							id: "HOUSE-IGNORED-TX",
+							posted: epoch("2025-12-06"),
+							amount: "-100.00",
+							description: "SHOULD NOT IMPORT ON BALANCE ONLY",
+						},
+					],
+				},
+				{
+					id: "CHK",
+					name: "Everyday Checking",
+					currency: "USD",
+					balance: checkingBalance,
+					"balance-date": epoch("2025-12-07"),
+					transactions: [
+						{
+							id: "CHK-TX-1",
+							posted: epoch("2025-12-06"),
+							amount: "-25.00",
+							description: "GROCERIES",
+						},
+					],
+				},
+			];
+			const filtered =
+				requestedAccounts.length > 0
+					? allAccounts.filter((acc) => requestedAccounts.includes(acc.id))
+					: allAccounts;
+			return Response.json({
+				errlist: [],
+				connections: [],
+				accounts: filtered,
+			});
+		});
+
+		const providerDeps = {
+			fetch: fetchMock,
+			lookup: async () => [{ address: "93.184.215.14", family: 4 as const }],
+		};
+		const realSimplefinLinks = new BankAccountLinkService(db, {
+			vault: () => vault,
+			providerDeps,
+			now: () => now,
+		});
+		const houseId = createHouse(40_000_000);
+
+		const { links: created } = await realSimplefinLinks.link(
+			"budget",
+			"connection",
+			"owner",
+			{
+				links: [
+					{
+						externalAccountId: "CHK",
+						target: { kind: "new", name: "Checking", type: "checking" },
+						syncStartDate: "2025-12-01",
+					},
+					{
+						externalAccountId: "HOUSE",
+						target: { kind: "existing", accountId: houseId },
+						syncMode: "balance_only",
+					},
+				],
+			},
+		);
+
+		const checkingLink = created.find((l) => l.externalAccountId === "CHK");
+		const houseLink = created.find((l) => l.externalAccountId === "HOUSE");
+		if (!checkingLink || !houseLink) throw new Error("Expected both links");
+
+		expect(houseLink.lastSyncedBalance).toBe(40_500_000);
+		expect(accounts.getById("budget", houseId).workingBalance).toBe(40_500_000);
+		expect(
+			rowsIn(houseId).some(
+				(row) => row.externalTransactionId === "HOUSE-IGNORED-TX",
+			),
+		).toBe(false);
+		expect(
+			rowsIn(checkingLink.accountId).some(
+				(row) => row.externalTransactionId === "CHK-TX-1",
+			),
+		).toBe(true);
+
+		// Subsequent connection sync updates HOUSE balance and snapshot too.
+		houseBalance = "408000.00";
+		checkingBalance = "1175.00";
+		const syncOutcome = await syncConnection(db, "connection", {
+			clock: () => now,
+			deps: { vault: () => vault, providerDeps },
+		});
+		expect(syncOutcome.status).toBe("synced");
+
+		const updatedHouseLink = realSimplefinLinks
+			.list("budget")
+			.find((l) => l.id === houseLink.id);
+		expect(updatedHouseLink?.lastSyncedBalance).toBe(40_800_000);
+		expect(accounts.getById("budget", houseId).workingBalance).toBe(40_800_000);
+		expect(snapshots.list("budget", houseId)).toEqual([
+			expect.objectContaining({
+				date: "2025-12-07",
+				balance: 40_800_000,
+				source: "sync",
+			}),
+		]);
+	});
 });
 
 async function serviceError(action: () => unknown): Promise<ServiceError> {

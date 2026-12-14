@@ -413,6 +413,7 @@ export function matchesCondition(
 		}
 		case "payee": {
 			if ("payeeIds" in condition) {
+				if (condition.payeeIds.length === 0) return false;
 				const isListed =
 					row.payee?.id != null && condition.payeeIds.includes(row.payee.id);
 				return condition.operator === "is" ? isListed : !isListed;
@@ -441,6 +442,7 @@ export function matchesCondition(
 			break;
 		}
 		case "account": {
+			if (condition.accountIds.length === 0) return false;
 			const isListed = condition.accountIds.includes(row.accountId);
 			return condition.operator === "is" ? isListed : !isListed;
 		}
@@ -450,6 +452,7 @@ export function matchesCondition(
 					row.categoryId === null && !row.isSplit && !row.transferAccountId
 				);
 			}
+			if (condition.categoryIds.length === 0) return false;
 			const isListed =
 				row.categoryId !== null &&
 				condition.categoryIds.includes(row.categoryId);
@@ -461,6 +464,7 @@ export function matchesCondition(
 			return condition.operator === "contains" ? contains : !contains;
 		}
 		case "tags": {
+			if (condition.tagIds.length === 0) return false;
 			const has = (tagId: string) => row.tagIds.includes(tagId);
 			switch (condition.operator) {
 				case "has_any":

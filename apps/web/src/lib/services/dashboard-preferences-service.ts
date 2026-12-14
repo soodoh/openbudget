@@ -25,7 +25,7 @@ export class DashboardPreferencesError extends ServiceError {
 	}
 }
 
-function requireBudgetForMember(
+export function requireBudgetForMember(
 	db: DbExecutor,
 	userId: string,
 	budgetId: string,
@@ -44,7 +44,7 @@ function requireBudgetForMember(
 	return budgetRow;
 }
 
-function readStoredPreferenceRow(
+export function readStoredPreferenceRow(
 	db: DbExecutor,
 	userId: string,
 	budgetId: string,

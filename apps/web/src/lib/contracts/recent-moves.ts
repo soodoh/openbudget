@@ -17,6 +17,9 @@ export interface BudgetMoveBatch {
 	actorUserId: string;
 	actorNameSnapshot: string;
 	actorImage: string | null;
+	/** The Personal Access Token that made the move over `/api/v1`; null in the web app. */
+	sourceTokenId: string | null;
+	sourceTokenName: string | null;
 	createdAt: string;
 	moves: BudgetMove[];
 }

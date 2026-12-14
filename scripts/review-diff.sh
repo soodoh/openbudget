@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+
 BASE="${1:-main}"
 HEAD_REF="${2:-HEAD}"
 git rev-parse --verify "$BASE" >/dev/null

@@ -17,6 +17,8 @@ import {
 	PayeeMergeService,
 } from "@/lib/services/payee-merge";
 import { PayeeService } from "@/lib/services/payee-service";
+import { transactionRulePayeeMergeHooks } from "@/lib/services/transaction-rule-payee-merge";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -169,6 +171,7 @@ describe("PayeeMergeService.merge", () => {
 			splits: 1,
 			scheduledTransactions: 1,
 			scheduledSplits: 0,
+			transactionRules: 0,
 			total: 5,
 		});
 		expect(new Set(referencedPayeeIds())).toEqual(new Set([survivor.id, null]));
@@ -214,9 +217,99 @@ describe("PayeeMergeService.merge", () => {
 			splits: 1,
 			scheduledTransactions: 1,
 			scheduledSplits: 2,
+			transactionRules: 0,
 			total: 7,
 		});
 		expect(new Set(referencedPayeeIds())).toEqual(new Set([survivor.id, null]));
+	});
+
+	it("repoints SQL foreign-key tables and JSON Transaction Rule references via merge hooks, updating rule reference counts", () => {
+		const survivor = addPayee("p-survivor", "Amazon");
+		const source = addPayee("p-source", "AMZN");
+		addTransaction("tx-source", source.id);
+		const rules = new TransactionRuleService(db);
+		const rule = rules.create(
+			"budget",
+			{
+				name: "Amazon split",
+				conditions: [
+					{
+						field: "payee",
+						operator: "is",
+						payeeIds: [source.id, survivor.id],
+					},
+				],
+				actions: {
+					setPayeeId: source.id,
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "coffee-budget",
+								payeeId: source.id,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: "dining-budget",
+								payeeId: null,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+
+		expect(service.referenceCounts("budget").get(source.id)).toEqual({
+			transactions: 1,
+			splits: 0,
+			scheduledTransactions: 0,
+			scheduledSplits: 0,
+			transactionRules: 1,
+			total: 2,
+		});
+
+		// Without hooks, SQL FK columns repoint cleanly without attempting a SQL UPDATE on transaction_rule.
+		// With transactionRulePayeeMergeHooks, JSON rule references repoint to the survivor in the same transaction.
+		merger.merge(
+			"budget",
+			{ survivorId: survivor.id, sourceIds: [source.id] },
+			"owner",
+			transactionRulePayeeMergeHooks,
+		);
+
+		expect(service.referenceCounts("budget").get(survivor.id)).toEqual({
+			transactions: 1,
+			splits: 0,
+			scheduledTransactions: 0,
+			scheduledSplits: 0,
+			transactionRules: 1,
+			total: 2,
+		});
+		expect(rules.list("budget")).toEqual([
+			expect.objectContaining({
+				id: rule.id,
+				conditions: [
+					{
+						field: "payee",
+						enabled: true,
+						operator: "is",
+						payeeIds: [survivor.id],
+					},
+				],
+				actions: expect.objectContaining({
+					setPayeeId: survivor.id,
+					classification: expect.objectContaining({
+						lines: [
+							expect.objectContaining({ payeeId: survivor.id }),
+							expect.objectContaining({ payeeId: null }),
+						],
+					}),
+				}),
+			}),
+		]);
 	});
 
 	it("rolls the whole merge back when a follow-up hook fails", () => {

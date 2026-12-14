@@ -337,6 +337,20 @@
       "when": 1797198161154,
       "tag": "0047_user_budget_dashboard_pref",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797235490526,
+      "tag": "0048_recurring_detection_dismissal",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797247422390,
+      "tag": "0049_move_log_token_source",
+      "breakpoints": true
     }
   ]
 }

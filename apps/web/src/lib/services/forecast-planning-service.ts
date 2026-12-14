@@ -48,7 +48,9 @@ import {
 } from "./forecast-guards";
 import {
 	applyForecastPlannedChange,
+	type ForecastPlanEntryRef,
 	loadForecastPlanEntries,
+	loadForecastPlanEntryRefs,
 	loadPlannedResolver,
 	planForecastPlannedEdit,
 } from "./forecast-plan-store";
@@ -312,6 +314,39 @@ export class ForecastPlanningService {
 				overwrittenMonths: change.overwrittenMonths,
 			};
 		});
+	}
+
+	/**
+	 * Sets Planned for several targets in one transaction, in order: a refusal
+	 * on any edit applies none. 400 when a target appears twice.
+	 */
+	setPlannedBatch(
+		budgetId: string,
+		inputs: readonly SetForecastPlannedInput[],
+		actorRole: BudgetRole,
+	): void {
+		const keys = new Set(
+			inputs.map((input) => forecastPlanTargetKey(input.target)),
+		);
+		if (keys.size !== inputs.length) {
+			throw new ServiceError(400, "Each target can appear once");
+		}
+		this.db.transaction((tx) => {
+			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
+			for (const input of inputs) {
+				const change = planPlannedEdit(tx, budgetId, input, actorRole);
+				applyForecastPlannedChange(tx, budgetId, input.target, change);
+			}
+		});
+	}
+
+	/**
+	 * The stored Planned entries of a budget, each with its target and the
+	 * **Budget Revision** it last changed at, so Delta Sync can tell which
+	 * planned rows changed.
+	 */
+	listPlanEntries(budgetId: string): ForecastPlanEntryRef[] {
+		return loadForecastPlanEntryRefs(this.db, budgetId);
 	}
 
 	/**

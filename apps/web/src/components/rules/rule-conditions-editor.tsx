@@ -8,6 +8,7 @@ import {
 	RULE_CONDITION_FIELD_LABELS,
 	RULE_CONDITION_FIELDS,
 	RULE_OPERATOR_LABELS,
+	RULE_UNSET_REFERENCE_LABEL,
 	type RuleAmountDirection,
 	type RuleConditionField,
 } from "@/lib/contracts/common";
@@ -241,6 +242,7 @@ function ConditionValue({
 		options,
 		selected: ids,
 		readOnly,
+		emptyLabel: RULE_UNSET_REFERENCE_LABEL,
 	});
 	switch (condition.field) {
 		case "payee":

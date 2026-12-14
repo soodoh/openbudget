@@ -5,10 +5,19 @@ import {
 	deletedRowRuleWarning,
 	isRowReference,
 	listRuleReferences,
+	type RuleReferenceKind,
 	type RuleRowReferenceKind,
+	reconcileDeadRuleReferences,
 	removedMemberRuleWarning,
-	ruleReferenceIds,
 } from "@/lib/transaction-rule-references";
+
+/** Appends warning sentences to a rule's existing warning, keeping the earlier reason. */
+export function joinWarnings(
+	existing: string | null,
+	added: readonly string[],
+): string {
+	return [...(existing ? [existing] : []), ...added].join(" ");
+}
 
 function appendRuleWarnings(
 	db: DbExecutor,
@@ -22,14 +31,10 @@ function appendRuleWarnings(
 		.all()) {
 		const added = warningsFor(rule);
 		if (added.length === 0) continue;
-		const warningMessage = [
-			...(rule.warningMessage ? [rule.warningMessage] : []),
-			...added,
-		].join(" ");
 		db.update(transactionRule)
 			.set({
 				hasWarning: true,
-				warningMessage,
+				warningMessage: joinWarnings(rule.warningMessage, added),
 				updatedAt: new Date(),
 			})
 			.where(eq(transactionRule.id, rule.id))
@@ -38,23 +43,49 @@ function appendRuleWarnings(
 }
 
 /**
- * Flags the Budget's rules that name a deleted Category, Tag, Payee or account
- * so Needs Attention lists them until fixed references are saved.
+ * Removes every reference to `deleted` rows from the Budget's Transaction
+ * Rules. Lossless slots are stripped silently. A rule that loses a reference
+ * in a non-lossless slot is left with an unresolved blank or stripped slot,
+ * turned off, and flagged with the deleted-row sentence appended to its
+ * warning so Needs Attention lists it until it is fixed and saved.
  */
-export function flagRulesNamingDeletedRows(
+export function transitionRulesNamingDeletedRows(
 	db: DbExecutor,
 	budgetId: string,
 	kind: RuleRowReferenceKind,
 	deleted: readonly { id: string; name: string }[],
 ): void {
 	if (deleted.length === 0) return;
-	appendRuleWarnings(db, budgetId, (rule) => {
-		const referencedIds = new Set(ruleReferenceIds(rule, kind));
-		if (referencedIds.size === 0) return [];
-		return deleted
-			.filter((row) => referencedIds.delete(row.id))
+	const deletedIds = new Set(deleted.map((row) => row.id));
+	const isDead = (reference: { kind: RuleReferenceKind; id: string }) =>
+		reference.kind === kind && deletedIds.has(reference.id);
+
+	for (const rule of db
+		.select()
+		.from(transactionRule)
+		.where(eq(transactionRule.budgetId, budgetId))
+		.all()) {
+		const reconciled = reconcileDeadRuleReferences(rule, isDead);
+		if (!reconciled.changed) continue;
+		const lostIds = new Set(reconciled.nonLosslessDead.map(({ id }) => id));
+		const added = deleted
+			.filter((row) => lostIds.has(row.id))
 			.map((row) => deletedRowRuleWarning(kind, row.name));
-	});
+
+		db.update(transactionRule)
+			.set({
+				conditions: reconciled.conditions,
+				actions: reconciled.actions,
+				...(added.length > 0 && {
+					enabled: false,
+					hasWarning: true,
+					warningMessage: joinWarnings(rule.warningMessage, added),
+				}),
+				updatedAt: new Date(),
+			})
+			.where(eq(transactionRule.id, rule.id))
+			.run();
+	}
 }
 
 /**
