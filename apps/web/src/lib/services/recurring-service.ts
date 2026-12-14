@@ -101,7 +101,7 @@ function loadSchedules(db: DbExecutor, budgetId: string) {
 interface RecordedOccurrence {
 	date: Day;
 	status: ScheduledOccurrenceStatus;
-	linkedTransactionId: string | null;
+	liveLinkedTransactionId: string | null;
 }
 
 /** Every recorded occurrence of the schedules, whatever their status, by schedule. */
@@ -116,7 +116,7 @@ function loadRecordedOccurrences(
 			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
 			date: scheduledTransactionOccurrence.occurrenceDate,
 			status: scheduledTransactionOccurrence.status,
-			linkedTransactionId: liveLinkedTransactionId,
+			liveLinkedTransactionId,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
@@ -694,9 +694,9 @@ export class RecurringService {
 		// automatic matching, and a linked row resolves nothing else. A Link
 		// whose transaction was deleted (or hidden) resolves automatically again.
 		const links = [...recorded].flatMap(([scheduleId, list]) =>
-			list.flatMap(({ date, linkedTransactionId }) =>
-				linkedTransactionId !== null
-					? [{ scheduleId, date, transactionId: linkedTransactionId }]
+			list.flatMap(({ date, liveLinkedTransactionId }) =>
+				liveLinkedTransactionId !== null
+					? [{ scheduleId, date, transactionId: liveLinkedTransactionId }]
 					: [],
 			),
 		);
@@ -796,8 +796,8 @@ export class RecurringService {
 			).get(schedule.id) ?? [];
 
 		const history = new Map<Day, Occurrence>();
-		const linkedIds = recorded.flatMap(({ linkedTransactionId }) =>
-			linkedTransactionId !== null ? [linkedTransactionId] : [],
+		const linkedIds = recorded.flatMap(({ liveLinkedTransactionId }) =>
+			liveLinkedTransactionId !== null ? [liveLinkedTransactionId] : [],
 		);
 		const linkedRows = new Map(
 			loadLedgerRowsById(this.db, budgetId, linkedIds).map((row) => [
@@ -806,10 +806,10 @@ export class RecurringService {
 			]),
 		);
 		// A Link wins over automatic resolution, as on the month view.
-		for (const { date, linkedTransactionId } of recorded) {
+		for (const { date, liveLinkedTransactionId } of recorded) {
 			const row =
-				linkedTransactionId !== null
-					? linkedRows.get(linkedTransactionId)
+				liveLinkedTransactionId !== null
+					? linkedRows.get(liveLinkedTransactionId)
 					: undefined;
 			if (row) {
 				history.set(date, {
