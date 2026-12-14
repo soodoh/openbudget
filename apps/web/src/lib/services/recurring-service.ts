@@ -256,49 +256,18 @@ function withoutStaleOverrides(
 }
 
 /**
- * The posted occurrence dates, per schedule id, that still have a live,
- * visible ledger row posted for them (even if the ledger row's date was
- * edited since). Schedules with none are absent.
+ * Given each schedule's `accountId` and all of its recorded `posted`
+ * occurrence dates, queries its visible ledger rows once and returns the
+ * occurrence dates that still have a live posted row (even if re-dated).
+ * Schedules with none are absent.
  */
-export function loadLivePostedOccurrenceDates(
+export function resolveLivePostedOccurrenceDates(
 	db: DbExecutor,
-	scheduleIds: readonly string[],
+	schedules: ReadonlyMap<string, Pick<ScheduleRow, "accountId">>,
+	posted: ReadonlyMap<string, Day[]>,
 ): Map<string, Set<Day>> {
 	const live = new Map<string, Set<Day>>();
-	const ids = [...new Set(scheduleIds)];
-	if (ids.length === 0) return live;
-	const schedules = new Map(
-		db
-			.select({
-				id: scheduledTransaction.id,
-				accountId: scheduledTransaction.accountId,
-			})
-			.from(scheduledTransaction)
-			.where(inArray(scheduledTransaction.id, ids))
-			.all()
-			.map((row) => [row.id, row]),
-	);
-	if (schedules.size === 0) return live;
-	const postedRows = db
-		.select({
-			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
-			date: scheduledTransactionOccurrence.occurrenceDate,
-		})
-		.from(scheduledTransactionOccurrence)
-		.where(
-			and(
-				inArray(scheduledTransactionOccurrence.scheduledTransactionId, ids),
-				eq(scheduledTransactionOccurrence.status, "posted"),
-			),
-		)
-		.all();
-	if (postedRows.length === 0) return live;
-	const posted = new Map<string, Day[]>();
-	for (const { scheduleId, date } of postedRows) {
-		const list = posted.get(scheduleId);
-		if (list) list.push(date as Day);
-		else posted.set(scheduleId, [date as Day]);
-	}
+	if (posted.size === 0) return live;
 	const rows = db
 		.select(ledgerColumns)
 		.from(transaction)
@@ -316,6 +285,54 @@ export function loadLivePostedOccurrenceDates(
 		live.set(row.scheduledTransactionId, dates);
 	}
 	return live;
+}
+
+/**
+ * The posted occurrence dates, per schedule id, that still have a live,
+ * visible ledger row posted for them (even if the ledger row's date was
+ * edited since). Schedules with none are absent.
+ */
+export function loadLivePostedOccurrenceDates(
+	db: DbExecutor,
+	scheduleIds: readonly string[],
+): Map<string, Set<Day>> {
+	const ids = [...new Set(scheduleIds)];
+	if (ids.length === 0) return new Map();
+	const postedRows = db
+		.select({
+			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+			accountId: scheduledTransaction.accountId,
+			date: scheduledTransactionOccurrence.occurrenceDate,
+		})
+		.from(scheduledTransactionOccurrence)
+		.innerJoin(
+			scheduledTransaction,
+			eq(
+				scheduledTransaction.id,
+				scheduledTransactionOccurrence.scheduledTransactionId,
+			),
+		)
+		.where(
+			and(
+				inArray(scheduledTransactionOccurrence.scheduledTransactionId, ids),
+				eq(scheduledTransactionOccurrence.status, "posted"),
+			),
+		)
+		.orderBy(
+			asc(scheduledTransactionOccurrence.scheduledTransactionId),
+			asc(scheduledTransactionOccurrence.occurrenceDate),
+		)
+		.all();
+	if (postedRows.length === 0) return new Map();
+	const schedules = new Map<string, Pick<ScheduleRow, "accountId">>();
+	const posted = new Map<string, Day[]>();
+	for (const { scheduleId, accountId, date } of postedRows) {
+		schedules.set(scheduleId, { accountId });
+		const list = posted.get(scheduleId);
+		if (list) list.push(date as Day);
+		else posted.set(scheduleId, [date as Day]);
+	}
+	return resolveLivePostedOccurrenceDates(db, schedules, posted);
 }
 
 /**
@@ -359,8 +376,8 @@ function nearest(dates: Day[], date: Day): Day | undefined {
  */
 function withPostedFor(
 	rows: LoadedLedgerRow[],
-	schedules: Map<string, Pick<ScheduleRow, "accountId">>,
-	recorded: Map<string, Day[]>,
+	schedules: ReadonlyMap<string, Pick<ScheduleRow, "accountId">>,
+	recorded: ReadonlyMap<string, Day[]>,
 ): LedgerRow[] {
 	const isLinked = (row: LoadedLedgerRow) =>
 		row.scheduledTransactionId !== null &&

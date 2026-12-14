@@ -1,9 +1,13 @@
-import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { scheduledTransactionOccurrence, transaction } from "@/db/schema";
+import {
+	scheduledTransaction,
+	scheduledTransactionOccurrence,
+	transaction,
+} from "@/db/schema";
 import type { Day } from "../contracts/common";
 import type { DbExecutor } from "./payee-service";
-import { loadLivePostedOccurrenceDates } from "./recurring-service";
+import { resolveLivePostedOccurrenceDates } from "./recurring-service";
 
 const linkedTransaction = alias(transaction, "linked_transaction");
 
@@ -66,13 +70,25 @@ export function loadResolvedOccurrenceDates(
 ): Map<string, Set<Day>> {
 	const byScheduleId = new Map<string, Set<Day>>();
 	if (scheduleIds.length === 0) return byScheduleId;
+	// Load candidate overrides after `options.after` alongside all recorded
+	// `posted` dates of the requested schedules in one query so `withPostedFor`
+	// keeps earlier re-dated posts paired with their own occurrences without a
+	// second occurrence query.
 	const rows = db
 		.select({
 			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+			accountId: scheduledTransaction.accountId,
 			date: scheduledTransactionOccurrence.occurrenceDate,
 			status: scheduledTransactionOccurrence.status,
 		})
 		.from(scheduledTransactionOccurrence)
+		.innerJoin(
+			scheduledTransaction,
+			eq(
+				scheduledTransaction.id,
+				scheduledTransactionOccurrence.scheduledTransactionId,
+			),
+		)
 		.where(
 			and(
 				inArray(
@@ -80,24 +96,47 @@ export function loadResolvedOccurrenceDates(
 					scheduleIds as string[],
 				),
 				options.after === undefined
-					? undefined
-					: gt(scheduledTransactionOccurrence.occurrenceDate, options.after),
-				resolvedOccurrence,
+					? resolvedOccurrence
+					: or(
+							eq(scheduledTransactionOccurrence.status, "posted"),
+							and(
+								gt(
+									scheduledTransactionOccurrence.occurrenceDate,
+									options.after,
+								),
+								resolvedByOverride,
+							),
+						),
 			),
 		)
+		.orderBy(
+			asc(scheduledTransactionOccurrence.scheduledTransactionId),
+			asc(scheduledTransactionOccurrence.occurrenceDate),
+		)
 		.all();
-	const postedScheduleIds = [
-		...new Set(
-			rows
-				.filter(({ status }) => status === "posted")
-				.map(({ scheduleId }) => scheduleId),
-		),
-	];
-	const livePosted =
-		postedScheduleIds.length === 0
-			? undefined
-			: loadLivePostedOccurrenceDates(db, postedScheduleIds);
+	const inWindow = (date: string) =>
+		options.after === undefined || date > options.after;
+	const postedInWindow = new Set<string>();
 	for (const { scheduleId, date, status } of rows) {
+		if (status === "posted" && inWindow(date)) {
+			postedInWindow.add(scheduleId);
+		}
+	}
+	let livePosted: Map<string, Set<Day>> | undefined;
+	if (postedInWindow.size > 0) {
+		const schedules = new Map<string, { accountId: string }>();
+		const posted = new Map<string, Day[]>();
+		for (const { scheduleId, accountId, date, status } of rows) {
+			if (status !== "posted" || !postedInWindow.has(scheduleId)) continue;
+			schedules.set(scheduleId, { accountId });
+			const list = posted.get(scheduleId);
+			if (list) list.push(date as Day);
+			else posted.set(scheduleId, [date as Day]);
+		}
+		livePosted = resolveLivePostedOccurrenceDates(db, schedules, posted);
+	}
+	for (const { scheduleId, date, status } of rows) {
+		if (!inWindow(date)) continue;
 		if (status === "posted" && !livePosted?.get(scheduleId)?.has(date as Day)) {
 			continue;
 		}
