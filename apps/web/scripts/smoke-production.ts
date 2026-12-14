@@ -651,6 +651,30 @@ async function checkStandardBudget(
 		{ id: second.id, ...empty },
 		{ id: first.id, ...weekly },
 	]);
+	// The backup carries saved Focused Views; nothing else changed since `original`.
+	const withViews = await owner<BudgetBackup>(jsonExportPath);
+	assert.deepEqual(
+		withViews.focusedViews.map(({ id, name, sortOrder }) => ({
+			id,
+			name,
+			sortOrder,
+		})),
+		[
+			{ id: second.id, name: empty.name, sortOrder: 0 },
+			{ id: first.id, name: weekly.name, sortOrder: 1 },
+		],
+	);
+	assert.deepEqual(withViews.focusedViewCategories, [
+		{ focusedViewId: first.id, categoryId: groceries.id },
+	]);
+	assert.deepEqual(
+		withoutExportedAt({
+			...withViews,
+			focusedViews: [],
+			focusedViewCategories: [],
+		}),
+		withoutExportedAt(original),
+	);
 	const originalAccounts = await owner<AccountSummary[]>(accountsPath);
 	assert.deepEqual(
 		await viewer<AccountSummary[]>(accountsPath),
@@ -702,14 +726,14 @@ async function checkStandardBudget(
 	}
 	assert.deepEqual(
 		withoutExportedAt(await owner<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 	);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
 	assert.deepEqual(
 		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 	);
 	for (const [csvPath, body] of csvExports) {
 		assert.equal(await viewer.text(csvPath), body);
@@ -812,7 +836,7 @@ async function checkStandardBudget(
 	await owner.request(jsonExportPath, "GET", undefined, 403);
 	assert.deepEqual(
 		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 		"Fresh Start leaves the original budget data untouched",
 	);
 	assert.deepEqual(await owner(membersPath), originalMembers);

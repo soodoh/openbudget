@@ -31,8 +31,7 @@ import {
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
 /** A database or an open transaction; enough for the read helpers here. */
 export type LedgerReadDb =
-	| LedgerQueryDb
-	| Parameters<Parameters<LedgerQueryDb["transaction"]>[0]>[0];
+	LedgerQueryDb | Parameters<Parameters<LedgerQueryDb["transaction"]>[0]>[0];
 
 export function validateMonthRange(
 	startMonth: string,

@@ -47,6 +47,9 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["targetSnoozes", "Target Snoozes"],
 	["scheduledTransactions", "Scheduled Transactions"],
 	["balanceSnapshots", "Account Balance Snapshots"],
+	["transactionRules", "Transaction Rules"],
+	["focusedViews", "Focused Views"],
+	["importMappings", "Import mappings"],
 ];
 
 /**
@@ -316,8 +319,8 @@ export function MigrationImportWizard({
 										setYnabPlans(null);
 										setSelectedYnabPlanId("");
 									}
-									if (listYnabPlans.error) listYnabPlans.reset();
-									if (preview.error) preview.reset();
+									if (listYnabPlans.status !== "idle") listYnabPlans.reset();
+									if (preview.status !== "idle") preview.reset();
 								}}
 							/>
 						</div>

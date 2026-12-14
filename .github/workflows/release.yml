@@ -81,6 +81,12 @@ jobs:
         if: steps.changesets.outputs.pending == 'true'
         run: bun run changeset version
 
+      # changeset version bumps workspace package.json versions; refresh bun.lock to match so the
+      # release commit leaves later non-frozen installs with a clean tree.
+      - name: Refresh bun.lock
+        if: steps.changesets.outputs.pending == 'true'
+        run: bun install --lockfile-only
+
       - name: Commit and push changes
         if: steps.changesets.outputs.pending == 'true'
         id: commit

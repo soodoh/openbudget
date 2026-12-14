@@ -1537,4 +1537,195 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		expect(asymPreview.counts?.transfers).toBe(1);
 		expect(asymPreview.warnings).toEqual([]);
 	});
+
+	it("matches hidden closed credit card payment categories via original_category_group_id without duplication", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Closed Card Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-closed-card",
+					name: "Old Visa",
+					type: "creditCard",
+					on_budget: true,
+					closed: true,
+					balance: 0,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "grp-hidden",
+					name: "Hidden Categories",
+					hidden: true,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-old-visa",
+					category_group_id: "grp-hidden",
+					original_category_group_id: "grp-cc",
+					name: "Old Visa",
+					hidden: true,
+					note: "Paid off and closed in 2025",
+					deleted: false,
+				},
+			],
+			payees: [],
+			transactions: [],
+			subtransactions: [],
+			months: [
+				{
+					month: "2026-01-01",
+					deleted: false,
+					categories: [
+						{ id: "cat-old-visa", budgeted: 25_000, deleted: false },
+					],
+				},
+			],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(preview.canCommit).toBe(true);
+		expect(preview.counts).toMatchObject({
+			categoryGroups: 1,
+			categories: 1,
+			assignedMonths: 1,
+		});
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Closed Card Migrated",
+		});
+
+		const groups = db
+			.select()
+			.from(schema.categoryGroup)
+			.where(eq(schema.categoryGroup.budgetId, committed.id))
+			.all();
+		expect(groups.map((g) => ({ name: g.name, kind: g.kind }))).toEqual([
+			{ name: "Credit Card Payments", kind: "cc_payment" },
+		]);
+
+		const [card] = new AccountService(db).list(committed.id);
+		const categories = db
+			.select()
+			.from(schema.category)
+			.where(eq(schema.category.groupId, groups[0].id))
+			.all();
+		expect(categories).toHaveLength(1);
+		expect(categories[0]).toMatchObject({
+			name: "Old Visa",
+			linkedAccountId: card.id,
+			isHidden: true,
+			notes: "Paid off and closed in 2025",
+		});
+
+		const assigned = db
+			.select()
+			.from(schema.monthlyBudget)
+			.where(eq(schema.monthlyBudget.categoryId, categories[0].id))
+			.all();
+		expect(
+			assigned.map((a) => ({ month: a.month, assigned: a.assigned })),
+		).toEqual([{ month: "2026-01", assigned: 2_500 }]);
+	});
+
+	it("pairs split lines with null transfer_transaction_id against parent-pointing counterparts and warns on unmatched transfer splits", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Split Transfer Null Link Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: -100_000,
+					deleted: false,
+				},
+				{
+					id: "acc-savings",
+					name: "Savings",
+					type: "savings",
+					on_budget: true,
+					closed: false,
+					balance: 40_000,
+					deleted: false,
+				},
+			],
+			category_groups: [],
+			categories: [],
+			payees: [],
+			transactions: [
+				{
+					id: "tx-parent",
+					date: "2026-01-05",
+					amount: -100_000,
+					cleared: "cleared",
+					approved: true,
+					account_id: "acc-checking",
+					deleted: false,
+				},
+				{
+					id: "tx-savings-in",
+					date: "2026-01-05",
+					amount: 40_000,
+					cleared: "cleared",
+					approved: true,
+					account_id: "acc-savings",
+					transfer_account_id: "acc-checking",
+					transfer_transaction_id: "tx-parent",
+					deleted: false,
+				},
+			],
+			subtransactions: [
+				{
+					id: "sub-matched-via-parent",
+					transaction_id: "tx-parent",
+					amount: -40_000,
+					transfer_account_id: "acc-savings",
+					transfer_transaction_id: null,
+					deleted: false,
+				},
+				{
+					id: "sub-orphaned-null-link",
+					transaction_id: "tx-parent",
+					amount: -60_000,
+					transfer_account_id: "acc-deleted",
+					transfer_transaction_id: null,
+					deleted: false,
+				},
+			],
+			months: [],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.counts?.transfers).toBe(1);
+		expect(preview.warnings).toContainEqual(
+			expect.objectContaining({
+				code: "ynab_orphaned_transfers_unlinked",
+				message: expect.stringContaining("1 transfer link"),
+			}),
+		);
+	});
 });

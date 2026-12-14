@@ -3,7 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MigrationImportWizard } from "@/components/migration/migration-import-wizard";
-import type { MigrationPreview } from "@/lib/contracts/migration";
+import type {
+	MigrationCommitResult,
+	MigrationPreview,
+	YnabPlanSummary,
+} from "@/lib/contracts/migration";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -50,6 +54,9 @@ const preview: MigrationPreview = {
 		targetSnoozes: 0,
 		scheduledTransactions: 1,
 		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
 	},
 	accounts: [
 		{
@@ -84,27 +91,55 @@ const preview: MigrationPreview = {
 	flagTagMappings: [],
 };
 
-function stubApi(previewBody: MigrationPreview) {
-	const fetchMock = vi.fn(async (url: string) =>
-		url === "/api/budgets/import/preview"
-			? Response.json(previewBody)
-			: Response.json(
-					{ id: "new-budget", name: "Home (restored)", mode: "zero_based" },
-					{ status: 201 },
-				),
-	);
+const DEFAULT_YNAB_PLANS: YnabPlanSummary[] = [
+	{
+		id: "plan-1",
+		name: "YNAB Household",
+		lastModifiedOn: "2026-03-10T12:00:00Z",
+		currencyCode: "USD",
+	},
+	{
+		id: "plan-2",
+		name: "Side Business",
+		lastModifiedOn: "2026-02-01T12:00:00Z",
+		currencyCode: "USD",
+	},
+];
+
+function stubApi(
+	previewBody: MigrationPreview,
+	options?: {
+		ynabPlans?: YnabPlanSummary[];
+		commitBody?: MigrationCommitResult;
+	},
+) {
+	const plans = options?.ynabPlans ?? DEFAULT_YNAB_PLANS;
+	const commitBody: MigrationCommitResult = options?.commitBody ?? {
+		id: "new-budget",
+		name: "Home (restored)",
+		mode: "zero_based",
+	};
+	const fetchMock = vi.fn(async (url: string) => {
+		if (url === "/api/budgets/import/ynab/plans") {
+			return Response.json({ plans });
+		}
+		if (url === "/api/budgets/import/preview") {
+			return Response.json(previewBody);
+		}
+		return Response.json(commitBody, { status: 201 });
+	});
 	vi.stubGlobal("fetch", fetchMock);
 	return fetchMock;
 }
 
 async function renderWizard(queryClient = new QueryClient()) {
 	const onCommitted = vi.fn();
-	await render(
+	const rendered = await render(
 		<QueryClientProvider client={queryClient}>
 			<MigrationImportWizard onCommitted={onCommitted} />
 		</QueryClientProvider>,
 	);
-	return { onCommitted, queryClient };
+	return { onCommitted, queryClient, unmount: rendered.unmount };
 }
 
 async function uploadBackup() {
@@ -265,6 +300,9 @@ const ynabPreview: MigrationPreview = {
 		targetSnoozes: 0,
 		scheduledTransactions: 0,
 		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
 	},
 	accounts: [
 		{
@@ -331,34 +369,13 @@ const ynabPreview: MigrationPreview = {
 it("connects YNAB via in-memory PAT without touching browser storage, previews Flag -> Tag and account mappings, and commits", async () => {
 	const secretPat = "ynab_wizard_secret_pat_never_store";
 	const localSetItem = vi.spyOn(Storage.prototype, "setItem");
-	const fetchMock = vi.fn(async (url: string) => {
-		if (url === "/api/budgets/import/ynab/plans") {
-			return Response.json({
-				plans: [
-					{
-						id: "plan-1",
-						name: "YNAB Household",
-						lastModifiedOn: "2026-03-10T12:00:00Z",
-						currencyCode: "USD",
-					},
-					{
-						id: "plan-2",
-						name: "Side Business",
-						lastModifiedOn: "2026-02-01T12:00:00Z",
-						currencyCode: "USD",
-					},
-				],
-			});
-		}
-		if (url === "/api/budgets/import/preview") {
-			return Response.json(ynabPreview);
-		}
-		return Response.json(
-			{ id: "new-ynab-budget", name: "YNAB Household", mode: "zero_based" },
-			{ status: 201 },
-		);
+	const fetchMock = stubApi(ynabPreview, {
+		commitBody: {
+			id: "new-ynab-budget",
+			name: "YNAB Household",
+			mode: "zero_based",
+		},
 	});
-	vi.stubGlobal("fetch", fetchMock);
 
 	const { onCommitted, queryClient } = await renderWizard();
 
@@ -467,23 +484,16 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 
 it("clears the in-memory YNAB PAT when resetting from Preview", async () => {
 	const secretPat = "ynab_wizard_secret_reset_test";
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string) =>
-			url === "/api/budgets/import/ynab/plans"
-				? Response.json({
-						plans: [
-							{
-								id: "plan-1",
-								name: "YNAB Household",
-								lastModifiedOn: null,
-								currencyCode: "USD",
-							},
-						],
-					})
-				: Response.json(ynabPreview),
-		),
-	);
+	stubApi(ynabPreview, {
+		ynabPlans: [
+			{
+				id: "plan-1",
+				name: "YNAB Household",
+				lastModifiedOn: null,
+				currencyCode: "USD",
+			},
+		],
+	});
 
 	const { queryClient } = await renderWizard();
 
@@ -511,50 +521,89 @@ it("clears the in-memory YNAB PAT when resetting from Preview", async () => {
 	});
 });
 
+it("evicts PAT mutation variables on token edit after plan load and on unmount", async () => {
+	const firstPat = "ynab_wizard_secret_first_pat";
+	const secondPat = "ynab_wizard_secret_unmount_pat";
+	stubApi(ynabPreview);
+
+	const { queryClient, unmount } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	const tokenInput = page.getByLabelText("YNAB Personal Access Token");
+	await tokenInput.fill(firstPat);
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+
+	// Editing the PAT input after a successful plan load drops the prior PAT from MutationCache.
+	await tokenInput.fill(secondPat);
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(firstPat);
+	});
+
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+
+	// Unmounting the wizard clears transient PAT variables from MutationCache.
+	await unmount();
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secondPat);
+	});
+});
+
 it("renders Preview errors safely without crashing when the source currency is unsupported", async () => {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string) =>
-			url === "/api/budgets/import/ynab/plans"
-				? Response.json({
-						plans: [
-							{
-								id: "plan-bad-currency",
-								name: "Bad Currency Plan",
-								lastModifiedOn: null,
-								currencyCode: "NOT_ISO",
-							},
-						],
-					})
-				: Response.json({
-						...ynabPreview,
-						canCommit: false,
-						errors: ["The currency NOT_ISO isn't supported."],
-						budget: {
-							name: "Bad Currency Plan",
-							currency: "NOT_ISO",
-							mode: "zero_based",
-							timezone: "UTC",
-							forecastLayout: "flex",
-						},
-						accounts: [
-							{
-								ref: "acc-checking",
-								name: "Checking",
-								type: "checking",
-								sourceAccountType: "checking",
-								canOverrideAsCreditCard: false,
-								family: "budget",
-								onBudget: true,
-								closed: false,
-								transactionCount: 1,
-								balance: 150_000,
-								sourceBalance: 140_000,
-								matches: false,
-							},
-						],
-					}),
-		),
+	stubApi(
+		{
+			...ynabPreview,
+			canCommit: false,
+			errors: ["The currency NOT_ISO isn't supported."],
+			budget: {
+				name: "Bad Currency Plan",
+				currency: "NOT_ISO",
+				mode: "zero_based",
+				timezone: "UTC",
+				forecastLayout: "flex",
+			},
+			accounts: [
+				{
+					ref: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					sourceAccountType: "checking",
+					canOverrideAsCreditCard: false,
+					family: "budget",
+					onBudget: true,
+					closed: false,
+					transactionCount: 1,
+					balance: 150_000,
+					sourceBalance: 140_000,
+					matches: false,
+				},
+			],
+		},
+		{
+			ynabPlans: [
+				{
+					id: "plan-bad-currency",
+					name: "Bad Currency Plan",
+					lastModifiedOn: null,
+					currencyCode: "NOT_ISO",
+				},
+			],
+		},
 	);
 
 	await renderWizard();

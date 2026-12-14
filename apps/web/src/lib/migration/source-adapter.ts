@@ -7,14 +7,7 @@ import type {
 import type { NormalizedBudgetImport } from "./normalized-import";
 
 export type MigrationImportErrorStatus =
-	| 400
-	| 401
-	| 403
-	| 404
-	| 422
-	| 429
-	| 502
-	| 504;
+	400 | 401 | 403 | 404 | 422 | 429 | 502 | 504;
 
 export class MigrationImportError extends Error {
 	constructor(

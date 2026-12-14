@@ -98,6 +98,7 @@ const ynabAccountSchema = z.object({
 const ynabCategorySchema = z.object({
 	id: z.string().min(1),
 	category_group_id: z.string().optional(),
+	original_category_group_id: z.string().nullable().optional(),
 	name: z.string(),
 	hidden: z.boolean().optional(),
 	note: z.string().nullable().optional(),
@@ -518,10 +519,16 @@ export function mapYnabPlanToNormalizedImport(
 	const creditCardAccounts = accounts.filter(
 		(account) => account.type === "credit_card" && account.onBudget,
 	);
+	const ynabCcCategoryIds = new Set<string>();
 	const ynabCcCategories = ynabCcGroup
-		? allRawCategories.filter(
-				(cat) => !cat.deleted && cat.category_group_id === ynabCcGroup?.id,
-			)
+		? allRawCategories.filter((cat) => {
+				if (cat.deleted) return false;
+				const belongsToCcGroup =
+					cat.category_group_id === ynabCcGroup?.id ||
+					cat.original_category_group_id === ynabCcGroup?.id;
+				if (belongsToCcGroup) ynabCcCategoryIds.add(cat.id);
+				return belongsToCcGroup;
+			})
 		: [];
 
 	const categoryGroups: NormalizedCategoryGroup[] = [];
@@ -584,18 +591,14 @@ export function mapYnabPlanToNormalizedImport(
 		}
 	}
 
-	for (const group of keptRegularGroups) {
-		categoryGroups.push({
-			...group,
-			sortOrder: categoryGroups.length,
-		});
-	}
-
 	const groupCatCounts = new Map<string, number>();
 	for (const rawCat of allRawCategories) {
 		if (rawCat.deleted) continue;
 		if (inflowOrInternalCategoryIds.has(rawCat.id)) continue;
 		if (keptCategoryIds.has(rawCat.id)) continue;
+		// Do not duplicate unlinked CC payment categories (e.g. a hidden
+		// lineOfCredit payment category) as expense categories under Hidden Categories.
+		if (ynabCcCategoryIds.has(rawCat.id)) continue;
 		const group = groupByRef.get(rawCat.category_group_id);
 		if (!group) continue;
 		const order = groupCatCounts.get(group.ref) ?? 0;
@@ -612,6 +615,19 @@ export function mapYnabPlanToNormalizedImport(
 			linkedAccountRef: null,
 		});
 		keptCategoryIds.add(rawCat.id);
+	}
+
+	for (const group of keptRegularGroups) {
+		if (
+			group.name.toLowerCase() === "hidden categories" &&
+			(groupCatCounts.get(group.ref) ?? 0) === 0
+		) {
+			continue;
+		}
+		categoryGroups.push({
+			...group,
+			sortOrder: categoryGroups.length,
+		});
 	}
 
 	// 3. Payees (skipping deleted and synthetic transfer payees)
@@ -707,19 +723,26 @@ export function mapYnabPlanToNormalizedImport(
 		}
 	}
 
-	// Non-split counterparts that explicitly point at a subtransaction ID
-	// (used in Pass 1 when the split line itself omitted transfer_transaction_id).
+	// Non-split counterparts indexed by transfer_transaction_id (subtransaction ID
+	// or split parent ID) so Pass 1 can pair split lines whose own
+	// transfer_transaction_id is omitted.
 	const counterpartBySubId = new Map<
 		string,
 		(typeof keptTransactions)[number]
 	>();
+	const counterpartsByParentId = new Map<
+		string,
+		Array<(typeof keptTransactions)[number]>
+	>();
 	for (const tx of keptTransactions) {
 		if ((subtransactionsByParent.get(tx.id)?.length ?? 0) > 0) continue;
-		if (
-			tx.transfer_transaction_id &&
-			seenSubIds.has(tx.transfer_transaction_id)
-		) {
+		if (!tx.transfer_transaction_id) continue;
+		if (seenSubIds.has(tx.transfer_transaction_id)) {
 			counterpartBySubId.set(tx.transfer_transaction_id, tx);
+		} else if (subtransactionsByParent.has(tx.transfer_transaction_id)) {
+			const list = counterpartsByParentId.get(tx.transfer_transaction_id) ?? [];
+			list.push(tx);
+			counterpartsByParentId.set(tx.transfer_transaction_id, list);
 		}
 	}
 
@@ -731,17 +754,35 @@ export function mapYnabPlanToNormalizedImport(
 	// First pass: split transfers
 	for (const tx of keptTransactions) {
 		const subs = subtransactionsByParent.get(tx.id) ?? [];
+		const parentCounterparts = counterpartsByParentId.get(tx.id) ?? [];
 		for (const sub of subs) {
 			if (!sub.transfer_transaction_id) {
-				const fallbackCounterpart = counterpartBySubId.get(sub.id);
-				if (
-					fallbackCounterpart &&
-					fallbackCounterpart.id !== tx.id &&
-					!txTransferRef.has(fallbackCounterpart.id) &&
-					sub.transfer_account_id === fallbackCounterpart.account_id
-				) {
+				if (!sub.transfer_account_id) continue;
+				const subIdMatch = counterpartBySubId.get(sub.id);
+				const eligibleSubIdMatch =
+					subIdMatch &&
+					subIdMatch.id !== tx.id &&
+					!txTransferRef.has(subIdMatch.id) &&
+					sub.transfer_account_id === subIdMatch.account_id
+						? subIdMatch
+						: undefined;
+				const eligibleParentMatches = parentCounterparts.filter(
+					(candidate) =>
+						candidate.id !== tx.id &&
+						!txTransferRef.has(candidate.id) &&
+						candidate.account_id === sub.transfer_account_id,
+				);
+				const fallbackCounterpart =
+					eligibleSubIdMatch ??
+					eligibleParentMatches.find(
+						(candidate) => candidate.amount === -sub.amount,
+					) ??
+					eligibleParentMatches[0];
+				if (fallbackCounterpart) {
 					splitTransferRef.set(sub.id, fallbackCounterpart.id);
 					txTransferRef.set(fallbackCounterpart.id, tx.id);
+				} else {
+					orphanedTransferCount += 1;
 				}
 				continue;
 			}
@@ -977,6 +1018,9 @@ export function mapYnabPlanToNormalizedImport(
 		targetSnoozes: [],
 		scheduledTransactions: [],
 		balanceSnapshots: [],
+		transactionRules: [],
+		focusedViews: [],
+		importMappings: [],
 		syncedTransactionTombstones: [],
 	};
 

@@ -47,11 +47,7 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 	};
 
 export type CategoryPlanStatus =
-	| "none"
-	| "funded"
-	| "underfunded"
-	| "overspent"
-	| "upcoming_shortfall";
+	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
 
 export const AVAILABLE_STATUS_LABELS: Record<
 	Exclude<CategoryPlanStatus, "none"> | "credit_overspending" | "snoozed",
@@ -456,6 +452,37 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	every_other_year: "Every Other Year",
 	custom_days: "Custom Days",
 };
+/** What a schedule's cadence reads as: "Monthly", or "Every 10d". */
+export function scheduleFrequencyLabel({
+	frequency,
+	intervalDays,
+}: {
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+}): string {
+	return frequency === "custom_days" && intervalDays
+		? `Every ${intervalDays}d`
+		: SCHEDULE_FREQUENCY_LABELS[frequency];
+}
+export function scheduleAutoPostLabel(autoPost: boolean): string {
+	return autoPost ? "Auto-post" : "Reminder only";
+}
+export function scheduleSplitLabel(splitCount: number): string {
+	return `Split (${splitCount})`;
+}
+/**
+ * The cadences local detection proposes for a Detected Recurring candidate:
+ * weekly, biweekly, monthly, quarterly and yearly.
+ */
+export const DETECTED_RECURRING_FREQUENCIES = [
+	"weekly",
+	"biweekly",
+	"monthly",
+	"every_3_months",
+	"yearly",
+] as const satisfies readonly ScheduleFrequency[];
+export type DetectedRecurringFrequency =
+	(typeof DETECTED_RECURRING_FREQUENCIES)[number];
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
 /**
@@ -978,6 +1005,30 @@ export function monthRange(startMonth: Month, endMonth: Month): Month[] {
 		if (month === endMonth) break;
 	}
 	return months;
+}
+
+/** Longest month range a report accepts, counting both end months. */
+export const MAX_REPORT_MONTHS = 60;
+
+/** Number of months from `startMonth` to `endMonth`, counting both. */
+export function monthSpan(startMonth: Month, endMonth: Month): number {
+	if (!isValidMonth(startMonth) || !isValidMonth(endMonth)) {
+		throw new RangeError("Expected valid start and end months");
+	}
+	return (
+		(Number(endMonth.slice(0, 4)) - Number(startMonth.slice(0, 4))) * 12 +
+		Number(endMonth.slice(5)) -
+		Number(startMonth.slice(5)) +
+		1
+	);
+}
+
+/** Whether a valid month range is longer than reports accept. */
+export function exceedsReportRangeCap(
+	startMonth: Month,
+	endMonth: Month,
+): boolean {
+	return monthSpan(startMonth, endMonth) > MAX_REPORT_MONTHS;
 }
 
 // --- Transaction Rules ---
