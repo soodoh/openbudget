@@ -13,6 +13,7 @@ import {
 	YNAB_API_BASE_URL,
 	YnabApiError,
 } from "@/lib/migration/ynab-api";
+import { advanceScheduledDate } from "@/lib/planning/occurrences";
 import { AccountService } from "@/lib/services/account-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TargetService } from "@/lib/services/target-service";
@@ -2672,5 +2673,221 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		expect(checkingTxs).toHaveLength(1);
 		expect(checkingTxs[0].tags.map((t) => t.id)).toEqual([tags[0].id]);
 		expect(sched.tags.map((t) => t.id)).toEqual([tags[0].id]);
+	});
+
+	it("preserves anchorDay from date_first for end-of-month clamping and twiceAMonth, flags deleted transfer payees as orphaned, and pluralizes CC snooze warnings", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Schedule Anchor & Deleted Transfer Payee Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-visa",
+					name: "Visa",
+					type: "creditCard",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-amex",
+					name: "Amex",
+					type: "creditCard",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-deleted",
+					name: "Closed Old Savings",
+					type: "savings",
+					on_budget: true,
+					closed: true,
+					balance: 0,
+					deleted: true,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-cc-visa",
+					category_group_id: "grp-cc",
+					name: "Visa",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target_month: "2026-09-01",
+					goal_snoozed_at: "2026-04-02T10:00:00Z",
+				},
+				{
+					id: "cat-cc-amex",
+					category_group_id: "grp-cc",
+					name: "Amex",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target_month: "2026-10-01",
+					goal_snoozed_at: "2026-04-03T10:00:00Z",
+				},
+			],
+			payees: [
+				{
+					id: "payee-xfer-deleted",
+					name: "Old Savings Account",
+					transfer_account_id: "acc-deleted",
+					deleted: true,
+				},
+			],
+			transactions: [],
+			subtransactions: [],
+			scheduled_transactions: [
+				// End-of-month clamping: created on Jan 31, next occurrence clamped to Feb 28
+				{
+					id: "sched-eom",
+					date_first: "2026-01-31",
+					date_next: "2026-02-28",
+					frequency: "monthly",
+					amount: -100_000,
+					memo: "End of month rent",
+					account_id: "acc-checking",
+					deleted: false,
+				},
+				// twiceAMonth created on 1st, next occurrence is the 15th -> must stay anchorDay 1 (1st/15th)
+				{
+					id: "sched-twice-month",
+					date_first: "2026-01-01",
+					date_next: "2026-04-15",
+					frequency: "twiceAMonth",
+					amount: 250_000,
+					memo: "Semi-monthly paycheck",
+					account_id: "acc-checking",
+					deleted: false,
+				},
+				// Drifted monthly schedule: date_next no longer matches date_first day -> falls back to nextDate day
+				{
+					id: "sched-drifted",
+					date_first: "2026-01-10",
+					date_next: "2026-04-20",
+					frequency: "monthly",
+					amount: -50_000,
+					memo: "Moved due date",
+					account_id: "acc-checking",
+					deleted: false,
+				},
+				// Transfer referenced ONLY via deleted transfer payee (transfer_account_id: null)
+				{
+					id: "sched-deleted-payee-xfer",
+					date_first: "2026-04-10",
+					date_next: "2026-04-10",
+					frequency: "monthly",
+					amount: -75_000,
+					memo: "Transfer to deleted savings",
+					account_id: "acc-checking",
+					payee_id: "payee-xfer-deleted",
+					payee_name: "Old Savings Account",
+					transfer_account_id: null,
+					deleted: false,
+				},
+			],
+			scheduled_subtransactions: [],
+			months: [],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "ynab_scheduled_orphaned_transfers_unlinked",
+					message: expect.stringContaining(
+						"1 Scheduled Transaction transfer target",
+					),
+				}),
+				expect.objectContaining({
+					code: "ynab_cc_target_snoozes_skipped",
+					message: expect.stringContaining(
+						"Omitted Target Snoozes on Credit Card Payment Categories (Visa, Amex)",
+					),
+				}),
+			]),
+		);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Anchor & Deleted Payee Committed",
+		});
+
+		const schedules = new ScheduledTransactionService(db).list(committed.id);
+		const byMemo = Object.fromEntries(schedules.map((s) => [s.memo ?? "", s]));
+
+		expect(byMemo["End of month rent"]).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		});
+		expect(
+			advanceScheduledDate(
+				byMemo["End of month rent"].nextDate,
+				byMemo["End of month rent"].frequency,
+				byMemo["End of month rent"].intervalDays,
+				byMemo["End of month rent"].anchorDay,
+			),
+		).toBe("2026-03-31");
+
+		expect(byMemo["Semi-monthly paycheck"]).toMatchObject({
+			frequency: "twice_a_month",
+			nextDate: "2026-04-15",
+			anchorDay: 1,
+		});
+		expect(
+			advanceScheduledDate(
+				byMemo["Semi-monthly paycheck"].nextDate,
+				byMemo["Semi-monthly paycheck"].frequency,
+				byMemo["Semi-monthly paycheck"].intervalDays,
+				byMemo["Semi-monthly paycheck"].anchorDay,
+			),
+		).toBe("2026-05-01");
+
+		expect(byMemo["Moved due date"]).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-04-20",
+			anchorDay: 20,
+		});
+
+		expect(byMemo["Transfer to deleted savings"]).toMatchObject({
+			transferAccountId: null,
+			payeeId: null,
+		});
+		// Ensure no bogus Payee was synthesized from the deleted transfer payee's name
+		const payees = db
+			.select()
+			.from(schema.payee)
+			.where(eq(schema.payee.budgetId, committed.id))
+			.all();
+		expect(payees).toEqual([]);
 	});
 });

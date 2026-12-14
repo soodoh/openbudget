@@ -18,6 +18,7 @@ import {
 	type ScheduleFrequency,
 	TAG_COLOR_LABELS,
 	type TagColor,
+	type TargetIntervalUnit,
 } from "@/lib/contracts/common";
 import {
 	type MigrationFlagTagMapping,
@@ -694,7 +695,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 	const buildDatedTarget = (options: {
 		cadence: "yearly" | "custom";
 		intervalCount?: number | null;
-		intervalUnit?: "months" | "years" | null;
+		intervalUnit?: TargetIntervalUnit | null;
 		intervalMonths: number | null;
 	}): MappedYnabGoalResult => {
 		const targetDate = resolveYnabTargetDate(

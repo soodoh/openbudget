@@ -77,6 +77,40 @@ function twiceAMonthDays(anchorDay: number): [number, number] {
 	return [anchorDay - 15, anchorDay];
 }
 
+/**
+ * Derives a schedule's `anchorDay` from an optional original start date
+ * (`firstDate`) and its current `nextDate`, preserving end-of-month clamping
+ * (e.g. `2026-01-31` → `2026-02-28` keeps `31`) and `twice_a_month` cadence
+ * anchors (e.g. `2026-01-01` → `2026-04-15` keeps `1`). Falls back to
+ * `nextDate`'s day when `firstDate` is absent, invalid, or no longer matches
+ * the occurrence day(s) implied in `monthFromDay(nextDate)`.
+ */
+export function deriveScheduleAnchorDay(
+	frequency: ScheduleFrequency,
+	nextDate: Day,
+	firstDate?: Day | null,
+): number {
+	const nextDay = Number(nextDate.slice(8));
+	if (!firstDate || !isValidDay(firstDate) || !isValidDay(nextDate)) {
+		return nextDay;
+	}
+	const firstDay = Number(firstDate.slice(8));
+	const nextMonth = monthFromDay(nextDate);
+	if (frequency === "twice_a_month") {
+		const [firstTarget, secondTarget] = twiceAMonthDays(firstDay);
+		return nextDate === clampDayToMonth(nextMonth, firstTarget) ||
+			nextDate === clampDayToMonth(nextMonth, secondTarget)
+			? firstDay
+			: nextDay;
+	}
+	if (monthInterval(frequency) !== null) {
+		return nextDate === clampDayToMonth(nextMonth, firstDay)
+			? firstDay
+			: nextDay;
+	}
+	return nextDay;
+}
+
 function addDays(day: Day, days: number): Day | null {
 	const date = new Date(Date.parse(day) + days * MS_PER_DAY);
 	if (Number.isNaN(date.getTime())) return null;

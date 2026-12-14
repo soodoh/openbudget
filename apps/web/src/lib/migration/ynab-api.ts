@@ -17,6 +17,7 @@ import {
 	type YnabPlanSummary,
 } from "@/lib/contracts/migration";
 import { canSnoozeCategoryTarget } from "@/lib/contracts/planning";
+import { deriveScheduleAnchorDay } from "@/lib/planning/occurrences";
 import type {
 	NormalizedAccount,
 	NormalizedAssignment,
@@ -705,11 +706,15 @@ export function mapYnabPlanToNormalizedImport(
 	const transferAccountByPayeeId = new Map<string, string>();
 
 	for (const rawPayee of plan.payees) {
-		if (rawPayee.deleted) continue;
+		// Record transfer payees even when deleted (deleting an account in YNAB
+		// marks its transfer payee deleted too) so scheduled rows referencing
+		// them by payee_id still detect orphaned transfers instead of silently
+		// dropping the transfer or synthesizing a regular Payee.
 		if (rawPayee.transfer_account_id) {
 			transferAccountByPayeeId.set(rawPayee.id, rawPayee.transfer_account_id);
 			continue;
 		}
+		if (rawPayee.deleted) continue;
 		if (isYnabTransferPayeeName(rawPayee.name)) continue;
 		const name = rawPayee.name.trim();
 		if (!name) continue;
@@ -1168,6 +1173,8 @@ export function mapYnabPlanToNormalizedImport(
 			skippedSchedules.push(`${label} (invalid date "${rawDate ?? ""}")`);
 			continue;
 		}
+		const rawFirstDate = normalizeYnabText(rawSched.date_first);
+		const firstDate = rawFirstDate ? rawFirstDate.slice(0, 10) : null;
 
 		const rawSubs = scheduledSubsByParent.get(rawSched.id) ?? [];
 		const parentAmount = milliunitsToMinor(rawSched.amount, currency);
@@ -1239,7 +1246,7 @@ export function mapYnabPlanToNormalizedImport(
 			intervalDays: null,
 			nextDate,
 			endDate: null,
-			anchorDay: Number(nextDate.slice(8)),
+			anchorDay: deriveScheduleAnchorDay(frequency, nextDate, firstDate),
 			autoPost: true,
 			status: "active",
 			amount: parentAmount,
@@ -1372,10 +1379,13 @@ export function mapYnabPlanToNormalizedImport(
 		});
 	}
 	if (skippedCcSnoozes.length > 0) {
-		const noun = skippedCcSnoozes.length === 1 ? "Category" : "Categories";
+		const snoozeNoun =
+			skippedCcSnoozes.length === 1 ? "Target Snooze" : "Target Snoozes";
+		const categoryNoun =
+			skippedCcSnoozes.length === 1 ? "Category" : "Categories";
 		warnings.push({
 			code: "ynab_cc_target_snoozes_skipped",
-			message: `Omitted Target Snooze on Credit Card Payment ${noun} (${skippedCcSnoozes.join(", ")}): OpenBudget does not allow snoozing Credit Card Payment Category Targets.`,
+			message: `Omitted ${snoozeNoun} on Credit Card Payment ${categoryNoun} (${skippedCcSnoozes.join(", ")}): OpenBudget does not allow snoozing Credit Card Payment Category Targets.`,
 		});
 	}
 	if (skippedOtherSnoozes.length > 0) {
