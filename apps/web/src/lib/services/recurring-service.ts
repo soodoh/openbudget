@@ -31,7 +31,14 @@ import {
 	isStaleOverride,
 } from "../planning/occurrences";
 import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
-import { liveLinkedTransactionId } from "./scheduled-occurrence-overrides";
+import {
+	liveLinkedTransactionId,
+	loadLivePostedOccurrenceDates,
+	minCostMaximumMatching,
+	withPostedFor,
+} from "./scheduled-occurrence-overrides";
+
+export { loadLivePostedOccurrenceDates };
 
 /**
  * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
@@ -256,86 +263,6 @@ function withoutStaleOverrides(
 }
 
 /**
- * Given each schedule's `accountId` and all of its recorded `posted`
- * occurrence dates, queries its visible ledger rows once and returns the
- * occurrence dates that still have a live posted row (even if re-dated).
- * Schedules with none are absent.
- */
-export function resolveLivePostedOccurrenceDates(
-	db: DbExecutor,
-	schedules: ReadonlyMap<string, Pick<ScheduleRow, "accountId">>,
-	posted: ReadonlyMap<string, Day[]>,
-): Map<string, Set<Day>> {
-	const live = new Map<string, Set<Day>>();
-	if (posted.size === 0) return live;
-	const rows = db
-		.select(ledgerColumns)
-		.from(transaction)
-		.where(
-			and(
-				inArray(transaction.scheduledTransactionId, [...posted.keys()]),
-				eq(transaction.isHidden, false),
-			),
-		)
-		.all();
-	for (const row of withPostedFor(rows, schedules, posted)) {
-		if (row.scheduledTransactionId === null || row.postedFor === null) continue;
-		const dates = live.get(row.scheduledTransactionId) ?? new Set<Day>();
-		dates.add(row.postedFor);
-		live.set(row.scheduledTransactionId, dates);
-	}
-	return live;
-}
-
-/**
- * The posted occurrence dates, per schedule id, that still have a live,
- * visible ledger row posted for them (even if the ledger row's date was
- * edited since). Schedules with none are absent.
- */
-export function loadLivePostedOccurrenceDates(
-	db: DbExecutor,
-	scheduleIds: readonly string[],
-): Map<string, Set<Day>> {
-	const ids = [...new Set(scheduleIds)];
-	if (ids.length === 0) return new Map();
-	const postedRows = db
-		.select({
-			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
-			accountId: scheduledTransaction.accountId,
-			date: scheduledTransactionOccurrence.occurrenceDate,
-		})
-		.from(scheduledTransactionOccurrence)
-		.innerJoin(
-			scheduledTransaction,
-			eq(
-				scheduledTransaction.id,
-				scheduledTransactionOccurrence.scheduledTransactionId,
-			),
-		)
-		.where(
-			and(
-				inArray(scheduledTransactionOccurrence.scheduledTransactionId, ids),
-				eq(scheduledTransactionOccurrence.status, "posted"),
-			),
-		)
-		.orderBy(
-			asc(scheduledTransactionOccurrence.scheduledTransactionId),
-			asc(scheduledTransactionOccurrence.occurrenceDate),
-		)
-		.all();
-	if (postedRows.length === 0) return new Map();
-	const schedules = new Map<string, Pick<ScheduleRow, "accountId">>();
-	const posted = new Map<string, Day[]>();
-	for (const { scheduleId, accountId, date } of postedRows) {
-		schedules.set(scheduleId, { accountId });
-		const list = posted.get(scheduleId);
-		if (list) list.push(date as Day);
-		else posted.set(scheduleId, [date as Day]);
-	}
-	return resolveLivePostedOccurrenceDates(db, schedules, posted);
-}
-
-/**
  * Whether the occurrence's own posted ledger row still resolves it: the row
  * the schedule posted for it, even if its date was edited since.
  */
@@ -349,84 +276,6 @@ export function hasPostedLedgerRow(
 			.get(schedule.id)
 			?.has(occurrenceDate) ?? false
 	);
-}
-
-function nearest(dates: Day[], date: Day): Day | undefined {
-	return dates.reduce<Day | undefined>(
-		(best, candidate) =>
-			best === undefined ||
-			dayDistance(candidate, date) < dayDistance(best, date) ||
-			(dayDistance(candidate, date) === dayDistance(best, date) &&
-				candidate < best)
-				? candidate
-				: best,
-		undefined,
-	);
-}
-
-/**
- * Ties each linked row in its schedule's account to the one recorded
- * occurrence it was posted for, independent of the viewed month: the
- * occurrence on its date or, for rows whose date was edited, one without a row
- * on its own date. A schedule's edited rows share those occurrences out
- * together, nearest dates first, so two of them never take the same one while
- * another stays free. So an old occurrence's row never pays a later one. Only
- * rows near the viewed month are loaded, so a recorded occurrence far outside
- * it counts as without a row on its own date.
- */
-function withPostedFor(
-	rows: LoadedLedgerRow[],
-	schedules: ReadonlyMap<string, Pick<ScheduleRow, "accountId">>,
-	recorded: ReadonlyMap<string, Day[]>,
-): LedgerRow[] {
-	const isLinked = (row: LoadedLedgerRow) =>
-		row.scheduledTransactionId !== null &&
-		schedules.get(row.scheduledTransactionId)?.accountId === row.accountId;
-	const onOwnDate = new Set(
-		rows
-			.filter(isLinked)
-			.map((row) => occurrenceKey(row.scheduledTransactionId ?? "", row.date)),
-	);
-	const postedFor = new Map<string, Day | null>();
-	const edited = new Map<string, LoadedLedgerRow[]>();
-	for (const row of rows) {
-		const scheduleId = row.scheduledTransactionId;
-		if (!isLinked(row) || scheduleId === null) continue;
-		if (recorded.get(scheduleId)?.includes(row.date)) {
-			postedFor.set(row.id, row.date);
-		} else {
-			edited.set(scheduleId, [...(edited.get(scheduleId) ?? []), row]);
-		}
-	}
-	for (const [scheduleId, scheduleRows] of edited) {
-		scheduleRows.sort(
-			(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
-		);
-		const dates = recorded.get(scheduleId) ?? [];
-		const open = dates.filter(
-			(date) => !onOwnDate.has(occurrenceKey(scheduleId, date)),
-		);
-		const assignment = minCostMaximumMatching(
-			scheduleRows.map(() => open.map((_, index) => index)),
-			scheduleRows.map((row) =>
-				open.map((date) => dayDistance(date, row.date)),
-			),
-			open.length,
-		);
-		scheduleRows.forEach((row, index) => {
-			const openIndex = assignment[index];
-			postedFor.set(
-				row.id,
-				openIndex === null
-					? (nearest(dates, row.date) ?? null)
-					: open[openIndex],
-			);
-		});
-	}
-	return rows.map((row) => ({
-		...row,
-		postedFor: postedFor.get(row.id) ?? null,
-	}));
 }
 
 function isConfirmed(row: LedgerRow): boolean {
@@ -549,76 +398,6 @@ function resolveTier(
 		open[occurrenceIndex].resolution = { row, via: tier.via };
 		claimed.add(row.id);
 	});
-}
-
-/**
- * Among the matchings of left nodes to right nodes with the most pairs, one
- * with the least total cost (successive shortest augmenting paths). `adjacent`
- * lists each left node's right nodes, and `cost` their costs. Returns each left
- * node's right node, or null. Ties resolve by input order.
- */
-function minCostMaximumMatching(
-	adjacent: number[][],
-	cost: number[][],
-	rightCount: number,
-): (number | null)[] {
-	const leftOf: (number | null)[] = Array(rightCount).fill(null);
-	const rightOf: (number | null)[] = adjacent.map(() => null);
-	const edgeCost = (left: number, right: number) =>
-		cost[left][adjacent[left].indexOf(right)];
-	for (;;) {
-		// Bellman-Ford from every unmatched left node over the residual graph:
-		// unmatched edges forward at their cost, matched ones back at minus it.
-		const leftDistance = rightOf.map((right) =>
-			right === null ? 0 : Number.POSITIVE_INFINITY,
-		);
-		const rightDistance: number[] = Array(rightCount).fill(
-			Number.POSITIVE_INFINITY,
-		);
-		const via: (number | null)[] = Array(rightCount).fill(null);
-		for (let changed = true; changed; ) {
-			changed = false;
-			adjacent.forEach((rights, left) => {
-				if (leftDistance[left] === Number.POSITIVE_INFINITY) return;
-				rights.forEach((right, index) => {
-					if (rightOf[left] === right) return;
-					const distance = leftDistance[left] + cost[left][index];
-					if (distance < rightDistance[right]) {
-						rightDistance[right] = distance;
-						via[right] = left;
-						changed = true;
-					}
-				});
-			});
-			leftOf.forEach((left, right) => {
-				if (left === null) return;
-				const distance = rightDistance[right] - edgeCost(left, right);
-				if (distance < leftDistance[left]) {
-					leftDistance[left] = distance;
-					changed = true;
-				}
-			});
-		}
-		let end: number | null = null;
-		for (let right = 0; right < rightCount; right++) {
-			if (
-				leftOf[right] === null &&
-				rightDistance[right] < Number.POSITIVE_INFINITY &&
-				(end === null || rightDistance[right] < rightDistance[end])
-			) {
-				end = right;
-			}
-		}
-		if (end === null) return rightOf;
-		// Augment: flip every edge on the path back to an unmatched left node.
-		for (let right: number | null = end; right !== null; ) {
-			const left = via[right] as number;
-			const previous = rightOf[left];
-			rightOf[left] = right;
-			leftOf[right] = left;
-			right = previous;
-		}
-	}
 }
 
 function neighbouringMonths(month: Month): Month[] {
