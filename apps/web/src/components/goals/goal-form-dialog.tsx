@@ -178,8 +178,8 @@ export function GoalFormDialog({
 								inputMode="decimal"
 								min={0}
 								max={100}
-								step="0.1"
-								placeholder="e.g. 4.2"
+								step="0.01"
+								placeholder="e.g. 4.25"
 								value={growthPctText}
 								onChange={(e) => setGrowthPctText(e.target.value)}
 							/>

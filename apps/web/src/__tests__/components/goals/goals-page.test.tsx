@@ -52,6 +52,11 @@ function createGoalsApiStub(
 	initialGoals: GoalDto[],
 	options: {
 		patchFailureMessage?: string;
+		patchResponse?: (
+			goalId: string,
+			patch: UpdateGoalInput,
+			applyDefault: () => Response,
+		) => Promise<Response> | Response;
 		forecastMonthResponse?: () => Promise<Response> | Response;
 	} = {},
 ) {
@@ -140,44 +145,50 @@ function createGoalsApiStub(
 				new RegExp(`^/api/budgets/${BUDGET_ID}/goals/([^/]+)$`),
 			);
 			if (itemMatch && method === "PATCH") {
-				if (options.patchFailureMessage) {
-					return Response.json(
-						{ error: options.patchFailureMessage },
-						{ status: 500 },
-					);
-				}
 				const goalId = itemMatch[1];
 				const patch = body as UpdateGoalInput;
-				goals = goals.map((g) => {
-					if (g.id !== goalId) return g;
-					const nextTargetAmount = patch.targetAmount ?? g.targetAmount;
-					const nextTargetDate =
-						patch.targetDate !== undefined ? patch.targetDate : g.targetDate;
-					const nextMonthlyPlanned = patch.monthlyPlanned ?? g.monthlyPlanned;
-					const nextGrowthBps =
-						patch.expectedAnnualGrowthBps !== undefined
-							? patch.expectedAnnualGrowthBps
-							: g.expectedAnnualGrowthBps;
-					return {
-						...g,
-						name: patch.name ?? g.name,
-						targetAmount: nextTargetAmount,
-						targetDate: nextTargetDate,
-						monthlyPlanned: nextMonthlyPlanned,
-						expectedAnnualGrowthBps: nextGrowthBps,
-						isCompleted: patch.isCompleted ?? g.isCompleted,
-						isArchived: patch.isArchived ?? g.isArchived,
-						projection: computeSaveUpProjection({
+				const applyDefault = () => {
+					if (options.patchFailureMessage) {
+						return Response.json(
+							{ error: options.patchFailureMessage },
+							{ status: 500 },
+						);
+					}
+					goals = goals.map((g) => {
+						if (g.id !== goalId) return g;
+						const nextTargetAmount = patch.targetAmount ?? g.targetAmount;
+						const nextTargetDate =
+							patch.targetDate !== undefined ? patch.targetDate : g.targetDate;
+						const nextMonthlyPlanned = patch.monthlyPlanned ?? g.monthlyPlanned;
+						const nextGrowthBps =
+							patch.expectedAnnualGrowthBps !== undefined
+								? patch.expectedAnnualGrowthBps
+								: g.expectedAnnualGrowthBps;
+						return {
+							...g,
+							name: patch.name ?? g.name,
 							targetAmount: nextTargetAmount,
 							targetDate: nextTargetDate,
 							monthlyPlanned: nextMonthlyPlanned,
 							expectedAnnualGrowthBps: nextGrowthBps,
-							currentMonth: CURRENT_MONTH,
-						}),
-					};
-				});
-				const updated = goals.find((g) => g.id === goalId);
-				return Response.json(updated);
+							isCompleted: patch.isCompleted ?? g.isCompleted,
+							isArchived: patch.isArchived ?? g.isArchived,
+							projection: computeSaveUpProjection({
+								targetAmount: nextTargetAmount,
+								targetDate: nextTargetDate,
+								monthlyPlanned: nextMonthlyPlanned,
+								expectedAnnualGrowthBps: nextGrowthBps,
+								currentMonth: CURRENT_MONTH,
+							}),
+						};
+					});
+					const updated = goals.find((g) => g.id === goalId);
+					return Response.json(updated);
+				};
+				if (options.patchResponse) {
+					return options.patchResponse(goalId, patch, applyDefault);
+				}
+				return applyDefault();
 			}
 			if (itemMatch && method === "DELETE") {
 				const goalId = itemMatch[1];
@@ -207,6 +218,7 @@ async function renderGoalsPage({
 	width = 1280,
 	height = 800,
 	patchFailureMessage,
+	patchResponse,
 	forecastMonthResponse,
 }: {
 	goals: GoalDto[];
@@ -215,11 +227,17 @@ async function renderGoalsPage({
 	width?: number;
 	height?: number;
 	patchFailureMessage?: string;
+	patchResponse?: (
+		goalId: string,
+		patch: UpdateGoalInput,
+		applyDefault: () => Response,
+	) => Promise<Response> | Response;
 	forecastMonthResponse?: () => Promise<Response> | Response;
 }) {
 	await page.viewport(width, height);
 	const api = createGoalsApiStub(goals, {
 		patchFailureMessage,
+		patchResponse,
 		forecastMonthResponse,
 	});
 	const client = new QueryClient({
@@ -480,6 +498,152 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 		await expect
 			.element(page.getByRole("alert"))
 			.toHaveTextContent("Forecast Month service unavailable");
+	});
+
+	it("supports basis-point (0.01%) growth precision when creating and editing Goals", async () => {
+		const api = await renderGoalsPage({
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					monthlyPlanned: 50_000,
+					expectedAnnualGrowthBps: 425,
+				}),
+			],
+		});
+
+		// Editing an existing goal with 425 bps (4.25%) without changing growth succeeds
+		await page
+			.getByRole("complementary", { name: "Goals Planner Rail" })
+			.getByRole("button", { name: "Edit Emergency Fund" })
+			.click();
+		const editDialog = page.getByRole("dialog", { name: "Edit Save Up Goal" });
+		await expect
+			.element(editDialog.getByLabelText("Expected annual growth % (optional)"))
+			.toHaveValue(4.25);
+		await editDialog.getByLabelText("Goal name").fill("Renamed Fund");
+		await editDialog.getByRole("button", { name: "Save changes" }).click();
+		await expect.element(editDialog).not.toBeInTheDocument();
+		expect(
+			api.calls.some(
+				(c) =>
+					c.method === "PATCH" &&
+					c.url.endsWith("/goals/goal-ef") &&
+					(c.body as UpdateGoalInput).name === "Renamed Fund" &&
+					(c.body as UpdateGoalInput).expectedAnnualGrowthBps === 425,
+			),
+		).toBe(true);
+
+		// Creating a new goal with 4.25% growth submits 425 bps
+		await page.getByRole("button", { name: "New Goal" }).click();
+		const createDialog = page.getByRole("dialog", { name: "New Save Up Goal" });
+		await createDialog.getByLabelText("Goal name").fill("Brokerage Reserve");
+		await createDialog.getByLabelText("Target amount").fill("5000");
+		await createDialog.getByLabelText("Monthly Planned").fill("200");
+		await createDialog
+			.getByLabelText("Expected annual growth % (optional)")
+			.fill("4.25");
+		await createDialog.getByRole("button", { name: "Create Goal" }).click();
+		await expect.element(createDialog).not.toBeInTheDocument();
+		expect(
+			api.calls.some(
+				(c) =>
+					c.method === "POST" &&
+					c.url.endsWith("/goals") &&
+					(c.body as CreateSaveUpGoalInput).expectedAnnualGrowthBps === 425,
+			),
+		).toBe(true);
+	});
+
+	it("ignores stale failed slider PATCHes across overlapping edits and goal switches", async () => {
+		const deferredPatches: Array<{
+			goalId: string;
+			patch: UpdateGoalInput;
+			resolve: (response: Response) => void;
+			applyDefault: () => Response;
+		}> = [];
+
+		await renderGoalsPage({
+			patchResponse: (goalId, patch, applyDefault) =>
+				new Promise<Response>((resolve) => {
+					deferredPatches.push({ goalId, patch, resolve, applyDefault });
+				}),
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					monthlyPlanned: 50_000,
+					sortOrder: 0,
+				}),
+				makeGoal({
+					id: "goal-trip",
+					name: "Japan Trip",
+					targetAmount: 800_000,
+					monthlyPlanned: 35_000,
+					sortOrder: 1,
+				}),
+			],
+		});
+
+		const monthlySlider = page.getByRole("slider", {
+			name: "Monthly Planned",
+		});
+
+		// 1) Overlapping edits on same goal: first request fails after second is in flight
+		await monthlySlider.fill("80000");
+		await (await monthlySlider.element()).blur();
+		await vi.waitFor(() => expect(deferredPatches).toHaveLength(1));
+
+		await monthlySlider.fill("120000");
+		await (await monthlySlider.element()).blur();
+		await vi.waitFor(() => expect(deferredPatches).toHaveLength(2));
+
+		// Older request fails — must NOT revert newer $1,200 slider or ribbon ($1,550/mo)
+		deferredPatches[0].resolve(
+			Response.json({ error: "Stale timeout" }, { status: 500 }),
+		);
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Stale timeout");
+		await expect
+			.element(monthlySlider)
+			.toHaveAttribute("aria-valuetext", "$1,200.00");
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$1,550.00/mo");
+
+		// 2) Switch to Japan Trip while Emergency Fund's second request is still in flight
+		await page
+			.getByRole("complementary", { name: "Goals Planner Rail" })
+			.getByRole("button", { name: /^Japan Trip/ })
+			.click();
+
+		const tripSlider = page.getByRole("slider", { name: "Monthly Planned" });
+		await tripSlider.fill("75000"); // +$400 preview -> $500 + $750 = $1,250/mo
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$1,250.00/mo");
+
+		// Now Emergency Fund's unmounted canvas PATCH fails — must NOT clobber Japan Trip's preview
+		deferredPatches[1].resolve(
+			Response.json({ error: "Old goal save failed" }, { status: 500 }),
+		);
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Old goal save failed");
+		await expect
+			.element(page.getByTestId("ribbon-planned-goals"))
+			.toHaveTextContent("$1,250.00/mo");
+		await expect
+			.element(tripSlider)
+			.toHaveAttribute("aria-valuetext", "$750.00");
+
+		// Resolve any trailing Japan Trip PATCH cleanly
+		for (const pending of deferredPatches.slice(2)) {
+			pending.resolve(pending.applyDefault());
+		}
 	});
 
 	it("drills into detail on mobile with Back to Goals list bar", async () => {

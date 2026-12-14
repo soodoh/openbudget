@@ -55,6 +55,9 @@ export function SaveUpGoalCanvas({
 	const [draftGrowthBps, setDraftGrowthBps] = useState(persistedGrowthBps);
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pendingPatchRef = useRef<UpdateGoalInput | null>(null);
+	const isMountedRef = useRef(true);
+	const monthlySeqRef = useRef(0);
+	const growthSeqRef = useRef(0);
 	const persistedMonthlyRef = useRef(goal.monthlyPlanned);
 	const persistedGrowthRef = useRef(persistedGrowthBps);
 	persistedMonthlyRef.current = goal.monthlyPlanned;
@@ -71,23 +74,33 @@ export function SaveUpGoalCanvas({
 	}, [persistedGrowthBps]);
 
 	useEffect(() => {
+		isMountedRef.current = true;
 		return () => {
+			isMountedRef.current = false;
 			if (debounceRef.current) clearTimeout(debounceRef.current);
 		};
 	}, []);
 
 	async function commitPatch(toSend: UpdateGoalInput) {
+		const monthlySeq =
+			toSend.monthlyPlanned !== undefined ? monthlySeqRef.current : null;
+		const growthSeq =
+			toSend.expectedAnnualGrowthBps !== undefined
+				? growthSeqRef.current
+				: null;
 		const ok = await onUpdate(toSend);
-		if (!ok) {
+		if (!ok && isMountedRef.current) {
 			if (
-				toSend.monthlyPlanned !== undefined &&
+				monthlySeq !== null &&
+				monthlySeq === monthlySeqRef.current &&
 				pendingPatchRef.current?.monthlyPlanned === undefined
 			) {
 				setDraftMonthlyPlanned(persistedMonthlyRef.current);
 				onPreviewMonthlyPlannedDelta(0);
 			}
 			if (
-				toSend.expectedAnnualGrowthBps !== undefined &&
+				growthSeq !== null &&
+				growthSeq === growthSeqRef.current &&
 				pendingPatchRef.current?.expectedAnnualGrowthBps === undefined
 			) {
 				setDraftGrowthBps(persistedGrowthRef.current);
@@ -96,6 +109,8 @@ export function SaveUpGoalCanvas({
 	}
 
 	function scheduleCommit(patch: UpdateGoalInput) {
+		if (patch.monthlyPlanned !== undefined) monthlySeqRef.current += 1;
+		if (patch.expectedAnnualGrowthBps !== undefined) growthSeqRef.current += 1;
 		pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
 		if (debounceRef.current) clearTimeout(debounceRef.current);
 		debounceRef.current = setTimeout(() => {
