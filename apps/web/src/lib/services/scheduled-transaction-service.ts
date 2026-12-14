@@ -417,6 +417,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
+				requireOverridableOccurrence(tx, schedule, occurrenceDate);
 				return overrideOccurrence(tx, schedule, occurrenceDate, {
 					status: "skipped",
 					linkedTransactionId: null,
@@ -503,6 +504,9 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
+				// Before the transaction check: a date off the schedule is the
+				// reason to report, whatever holds the transaction.
+				requireOverridableOccurrence(tx, schedule, occurrenceDate);
 				requireLinkableTransaction(
 					tx,
 					budgetId,
@@ -939,6 +943,38 @@ function requireOccurrenceDate(
 }
 
 /**
+ * Throws unless `occurrenceDate` is an occurrence of the Active schedule that
+ * Enter Now, Skip and Link may act on, given the status of the record on that
+ * date (if any). A posted record whose ledger row is still live is history,
+ * even stale: it reports as already posted. Otherwise a record counts as an
+ * occurrence on its own only before `nextDate`; a cadence edit can strand a
+ * record due on or after `nextDate` off the schedule, so such a date must be
+ * an upcoming occurrence of the current cadence.
+ */
+function requireRecordableOccurrence(
+	db: Db,
+	schedule: ScheduleRow,
+	occurrenceDate: Day,
+	recordedStatus: string | undefined,
+): void {
+	if (
+		recordedStatus === "posted" &&
+		hasPostedLedgerRow(db, schedule, occurrenceDate)
+	) {
+		throw new ServiceError(409, "Scheduled occurrence has already been posted");
+	}
+	if (
+		(recordedStatus === undefined || occurrenceDate >= schedule.nextDate) &&
+		!isUpcomingOccurrence(schedule, occurrenceDate)
+	) {
+		throw new ServiceError(
+			409,
+			"That date is not an occurrence of this schedule. Refresh and try again.",
+		);
+	}
+}
+
+/**
  * Throws unless Enter Now may post `occurrenceDate`: `nextDate`, one already
  * recorded, or one due after `nextDate`, and not already resolved by a ledger
  * row. A posted occurrence whose ledger row is gone is Missed again, so it is
@@ -966,23 +1002,7 @@ function requireEnterableOccurrence(
 			),
 		)
 		.get();
-	// A cadence edit can strand a record due on or after `nextDate` off the
-	// schedule; only earlier dates are occurrences by record alone.
-	if (
-		(!recorded || occurrenceDate >= schedule.nextDate) &&
-		!isUpcomingOccurrence(schedule, occurrenceDate)
-	) {
-		throw new ServiceError(
-			409,
-			"That date is not an occurrence of this schedule. Refresh and try again.",
-		);
-	}
-	if (
-		recorded?.status === "posted" &&
-		hasPostedLedgerRow(db, schedule, occurrenceDate)
-	) {
-		throw new ServiceError(409, "Scheduled occurrence has already been posted");
-	}
+	requireRecordableOccurrence(db, schedule, occurrenceDate, recorded?.status);
 	if (recorded?.liveLink) {
 		throw new ServiceError(
 			409,
@@ -1000,23 +1020,12 @@ function requireEnterableOccurrence(
 	}
 }
 
-/** A Skip, or a Link to an existing ledger transaction. */
-type OccurrenceOverride =
-	| { status: "skipped"; linkedTransactionId: null }
-	| { status: "linked"; linkedTransactionId: string };
-
-/**
- * Records a Skip or Link for any occurrence of the schedule: one already
- * recorded, or one due on or after `nextDate`. An occurrence its posted
- * ledger row still resolves can't be overridden. Overriding the next
- * occurrence advances `nextDate`.
- */
-function overrideOccurrence(
+/** `requireRecordableOccurrence` for the record, if any, on `occurrenceDate`. */
+function requireOverridableOccurrence(
 	db: Db,
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
-	override: OccurrenceOverride,
-): OccurrenceResult {
+): void {
 	const recorded = db
 		.select({ status: scheduledTransactionOccurrence.status })
 		.from(scheduledTransactionOccurrence)
@@ -1027,18 +1036,26 @@ function overrideOccurrence(
 			),
 		)
 		.get();
-	if (!recorded && !isUpcomingOccurrence(schedule, occurrenceDate)) {
-		throw new ServiceError(
-			409,
-			"That date is not an occurrence of this schedule. Refresh and try again.",
-		);
-	}
-	if (
-		recorded?.status === "posted" &&
-		hasPostedLedgerRow(db, schedule, occurrenceDate)
-	) {
-		throw new ServiceError(409, "Scheduled occurrence has already been posted");
-	}
+	requireRecordableOccurrence(db, schedule, occurrenceDate, recorded?.status);
+}
+
+/** A Skip, or a Link to an existing ledger transaction. */
+type OccurrenceOverride =
+	| { status: "skipped"; linkedTransactionId: null }
+	| { status: "linked"; linkedTransactionId: string };
+
+/**
+ * Records a Skip or Link for an occurrence `requireOverridableOccurrence`
+ * accepted: one recorded before `nextDate`, or an upcoming one. An occurrence
+ * its posted ledger row still resolves can't be overridden. Overriding the
+ * next occurrence advances `nextDate`.
+ */
+function overrideOccurrence(
+	db: Db,
+	schedule: ScheduleRow,
+	occurrenceDate: Day,
+	override: OccurrenceOverride,
+): OccurrenceResult {
 	if (override.status === "linked") {
 		// Any other Link still on this transaction is stale: drop it, so a later
 		// cadence edit can't revive a second claim on the transaction.
