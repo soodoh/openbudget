@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	type Day,
+	DETECTED_RECURRING_FREQUENCIES,
 	type DetectedRecurringFrequency,
 	isValidMonth,
 	type Minor,
@@ -217,6 +218,28 @@ export interface DetectedRecurringCandidateDto {
 	/** The transactions that form the pattern, oldest first. */
 	history: DetectedRecurringTransactionDto[];
 }
+
+/** Dismiss a Detected Recurring candidate, by its pattern fingerprint. */
+export const dismissDetectedRecurringInput = z.object({
+	patternKey: z.string().min(1),
+});
+export type DismissDetectedRecurringInput = z.infer<
+	typeof dismissDetectedRecurringInput
+>;
+
+/**
+ * Add a Detected Recurring candidate to Recurring: the schedule takes its
+ * Payee, amount, account and Category from the candidate, and the chosen
+ * `frequency` and `autoPost` (the UI prefills the suggestions).
+ */
+export const promoteDetectedRecurringInput = z.object({
+	patternKey: z.string().min(1),
+	frequency: z.enum(DETECTED_RECURRING_FREQUENCIES),
+	autoPost: z.boolean(),
+});
+export type PromoteDetectedRecurringInput = z.infer<
+	typeof promoteDetectedRecurringInput
+>;
 
 export interface RecurringMonthDto {
 	month: Month;

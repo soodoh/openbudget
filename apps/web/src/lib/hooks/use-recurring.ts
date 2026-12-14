@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Day, Month } from "../contracts/common";
-import type { ScheduledOccurrenceInput } from "../contracts/planning";
+import type {
+	ScheduledOccurrenceInput,
+	ScheduledTransactionDto,
+} from "../contracts/planning";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
 } from "../contracts/query-keys";
 import type {
 	DetectedRecurringCandidateDto,
+	DismissDetectedRecurringInput,
 	LinkScheduledOccurrenceInput,
+	PromoteDetectedRecurringInput,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
@@ -76,6 +81,56 @@ export function useDetectedRecurring(budgetId: string) {
 			}
 			return res.json() as Promise<DetectedRecurringCandidateDto[]>;
 		},
+	});
+}
+
+/** Dismiss a candidate's pattern for good; it leaves the list at once. */
+export function useDismissDetectedRecurring(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (input: DismissDetectedRecurringInput) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/recurring/detected/dismiss`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to dismiss the pattern"),
+				);
+			}
+		},
+		onSuccess: () =>
+			queryClient.invalidateQueries({
+				queryKey: queryKeys.recurringDetected(budgetId),
+			}),
+	});
+}
+
+/** Add a candidate to Recurring as a Scheduled Transaction. */
+export function usePromoteDetectedRecurring(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (input: PromoteDetectedRecurringInput) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/recurring/detected/promote`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to add to Recurring"),
+				);
+			}
+			return res.json() as Promise<ScheduledTransactionDto>;
+		},
+		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
 	});
 }
 
