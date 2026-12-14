@@ -1,5 +1,35 @@
 # web
 
+## 0.28.5
+
+### Patch Changes
+
+- 5e19594: Batch scheduled-outflow projection lookups for Scheduled Transaction occurrences entered ahead of `nextDate` into a single occurrence query and a single ledger query per call, keeping live and re-dated posted occurrences excluded across Targets, Auto-Assign, and Forecast Quick-Fill until deleted or hidden.
+
+## 0.28.4
+
+### Patch Changes
+
+- ffab0f0: Reject Enter Now (`postOccurrence`) with 409 when an occurrence is already resolved by automatic Transaction Match or Payee matching, sharing `RecurringService`'s global resolution logic so stale tabs cannot post duplicate transactions.
+
+## 0.28.3
+
+### Patch Changes
+
+- 44aded2: Treat an Occurrence Link whose linked transaction is hidden as unresolved everywhere (`nextDate` advancement, Enter Now, auto-post catch-up, undo rewind, and scheduled-outflow projections), sharing one live-Link definition with the Recurring read model and resolving via the Link again if the transaction is later unhidden.
+
+## 0.28.2
+
+### Patch Changes
+
+- 3c55c26: Flag Transaction Rules under Needs Attention when a Category, Category Group, Tag, Payee, or account they reference is deleted.
+
+## 0.28.1
+
+### Patch Changes
+
+- 6cc6413: Keep `nextDate` unchanged when undoing a Recurring Skip or Occurrence Link before `nextDate` if an unresolved cadence occurrence (such as one jumped over by a manual `nextDate` edit or a Link whose transaction was deleted) lies in between, so auto-post catch-up and register advancement do not re-open skipped-over dates.
+
 ## 0.28.0
 
 ### Minor Changes

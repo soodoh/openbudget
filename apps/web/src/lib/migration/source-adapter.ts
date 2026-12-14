@@ -1,6 +1,8 @@
 import type {
 	MigrationFlagTagMapping,
 	MigrationPreviewInput,
+	MigrationPreviewMemberAttribution,
+	MigrationPreviewTransferPairing,
 	MigrationSourceId,
 	MigrationWarning,
 } from "@/lib/contracts/migration";
@@ -29,6 +31,8 @@ export interface MigrationPreviewMetadata {
 	/** Keyed by `NormalizedAccount.ref`. */
 	accounts?: ReadonlyMap<string, MigrationAccountPreviewMetadata>;
 	flagTagMappings?: MigrationFlagTagMapping[];
+	memberAttribution?: MigrationPreviewMemberAttribution[];
+	transferPairing?: MigrationPreviewTransferPairing | null;
 }
 
 /**
@@ -47,6 +51,11 @@ export type MigrationParseResult =
 	  }
 	| { ok: false; errors: string[] };
 
+export type MigrationSourceInput<S extends MigrationSourceId> = Extract<
+	MigrationPreviewInput,
+	{ source: S }
+>;
+
 /**
  * The **Migration Import** source seam: turns one source payload (uploaded file
  * or remote snapshot) into the normalized IR. An adapter never reads or writes
@@ -59,6 +68,6 @@ export interface MigrationSourceAdapter<
 > {
 	id: TSource;
 	load(
-		input: Extract<MigrationPreviewInput, { source: TSource }>,
+		input: MigrationSourceInput<TSource>,
 	): MigrationParseResult | Promise<MigrationParseResult>;
 }

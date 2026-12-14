@@ -181,6 +181,11 @@ export const CATEGORY_GROUP_KINDS = [
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
+export const CATEGORY_GROUP_KIND_LABELS: Record<CategoryGroupKind, string> = {
+	income: "Income",
+	expense: "Expense",
+	cc_payment: "Credit Card Payments",
+};
 export const BUDGET_ACCOUNT_TYPES = [
 	"checking",
 	"savings",
@@ -1193,6 +1198,21 @@ export const TRANSACTION_RULE_FILTER_LABELS: Record<
 	transfers: "Transfers",
 	stop_gates: "Stop Gates",
 	needs_attention: "Needs Attention",
+};
+
+/** The kinds of Budget row a Transaction Rule can reference by ID. */
+export const RULE_ROW_REFERENCE_KINDS = [
+	"payee",
+	"category",
+	"account",
+	"tag",
+] as const;
+export type RuleRowReferenceKind = (typeof RULE_ROW_REFERENCE_KINDS)[number];
+export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
+	account: "Account",
+	category: "Category",
+	payee: "Payee",
+	tag: "Tag",
 };
 
 // --- Bank Sync ---

@@ -52,11 +52,9 @@ import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpar
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 import {
-	isRowReference,
 	listRuleReferences,
 	type RuleReferenceKind,
 	type RuleReferenceSite,
-	removedMemberRuleWarning,
 } from "@/lib/transaction-rule-references";
 
 type RuleRow = typeof transactionRule.$inferSelect;
@@ -139,38 +137,6 @@ function requireRuleReferences(
 	}
 	for (const reviewerId of ids("reviewer")) {
 		requireReviewer(db, budgetId, reviewerId);
-	}
-}
-
-/**
- * Flags the Budget's rules that name a member who just left it, as Reviewer
- * or Member Attribution, so Needs Attention lists them until they are fixed.
- */
-export function flagRulesNamingRemovedMember(
-	db: DbExecutor,
-	budgetId: string,
-	member: { userId: string; name: string },
-) {
-	const warning = removedMemberRuleWarning(member.name);
-	for (const rule of db
-		.select()
-		.from(transactionRule)
-		.where(eq(transactionRule.budgetId, budgetId))
-		.all()) {
-		const names = listRuleReferences(rule).some(
-			(ref) => !isRowReference(ref) && ref.id === member.userId,
-		);
-		if (!names) continue;
-		db.update(transactionRule)
-			.set({
-				hasWarning: true,
-				warningMessage: rule.warningMessage
-					? `${rule.warningMessage} ${warning}`
-					: warning,
-				updatedAt: new Date(),
-			})
-			.where(eq(transactionRule.id, rule.id))
-			.run();
 	}
 }
 
