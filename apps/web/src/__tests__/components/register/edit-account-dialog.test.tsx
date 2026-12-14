@@ -134,4 +134,57 @@ describe("EditAccountDialog", () => {
 			notes: null,
 		});
 	});
+
+	it("lets Owner/Editor switch an Investment Account subtype among all 7 subtypes", async () => {
+		const investmentAccount: AccountSummary = {
+			id: "acc-inv",
+			budgetId: "household",
+			name: "Retirement",
+			type: "inv_ira",
+			onBudget: false,
+			closed: false,
+			notes: "Vanguard IRA",
+			valuationMode: "holdings",
+			cashSettlementBalance: 0,
+			sortOrder: 0,
+			workingBalance: 500_000,
+			clearedBalance: 500_000,
+			unclearedBalance: 0,
+			linkedCategoryId: null,
+		};
+		let patchPayload: unknown = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (
+					url !== "/api/budgets/household/accounts/acc-inv" ||
+					init?.method !== "PATCH"
+				) {
+					throw new Error(`Unexpected request ${url}`);
+				}
+				patchPayload = JSON.parse(String(init.body));
+				return Response.json({
+					...investmentAccount,
+					...(patchPayload as object),
+				});
+			}),
+		);
+
+		const onOpenChange = vi.fn();
+		await renderDialog(investmentAccount, onOpenChange);
+
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		await dialog
+			.getByRole("combobox", { name: "Investment Account Subtype" })
+			.click();
+		await page.getByRole("option", { name: "401(k) / 403(b)" }).click();
+		await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+		await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+		expect(patchPayload).toEqual({
+			name: "Retirement",
+			type: "inv_401k_403b",
+			notes: "Vanguard IRA",
+		});
+	});
 });

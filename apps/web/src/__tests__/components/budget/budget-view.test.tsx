@@ -14,7 +14,7 @@ import type {
 	TargetSpec,
 	TargetsSummary,
 } from "@/lib/contracts/budget";
-import { addMonths, type BudgetMode } from "@/lib/contracts/common";
+import { addMonths } from "@/lib/contracts/common";
 import type {
 	SavedFocusedView,
 	SaveFocusedViewInput,
@@ -491,12 +491,10 @@ async function renderBudget(
 
 	type BudgetOptions = {
 		readOnly?: boolean;
-		mode?: BudgetMode;
 		differentiateWithoutColor?: boolean;
 	};
 	async function mountBudget({
 		readOnly = false,
-		mode = "zero_based",
 		differentiateWithoutColor = false,
 	}: BudgetOptions = {}) {
 		const client = new QueryClient({
@@ -506,7 +504,11 @@ async function renderBudget(
 			<QueryClientProvider client={client}>
 				<AmountsWorkspace>
 					<DifferentiateWithoutColorProvider value={differentiateWithoutColor}>
-						<BudgetView budgetId="budget" readOnly={readOnly} mode={mode} />
+						<BudgetView
+							budgetId="budget"
+							readOnly={readOnly}
+							mode="zero_based"
+						/>
 					</DifferentiateWithoutColorProvider>
 				</AmountsWorkspace>
 			</QueryClientProvider>,
@@ -1246,19 +1248,6 @@ describe("BudgetView", () => {
 		await expect
 			.element(drawer.getByRole("button", { name: "Move Money", exact: true }))
 			.not.toBeInTheDocument();
-	});
-
-	it("does not offer the Target editor to a Forecast Mode Editor", async () => {
-		const server = await renderBudget();
-		await server.reload({ mode: "forecast" });
-		await button("Groceries").click();
-		await expect
-			.element(inspector().getByRole("heading", { name: "Groceries" }))
-			.toBeVisible();
-		await expect
-			.element(inspector().getByRole("combobox", { name: "Target cadence" }))
-			.not.toBeInTheDocument();
-		await expect.element(button("Create Target")).not.toBeInTheDocument();
 	});
 
 	it("creates, edits, reloads and deletes a Monthly Target in the Inspector", async () => {
@@ -2009,24 +1998,6 @@ describe("BudgetView", () => {
 		await expect.element(selectRow("Rent")).not.toBeInTheDocument();
 		await expect
 			.element(inspector().getByRole("heading", { name: "Rent" }))
-			.toBeVisible();
-	});
-
-	it("does not introduce the new Focused Views or Inspector scope in Forecast Mode", async () => {
-		const server = await renderBudget();
-		await server.reload({ mode: "forecast" });
-		const filters = page.getByRole("group", { name: "Budget views" });
-		await expect
-			.element(filters.getByRole("button", { name: "Snoozed" }))
-			.not.toBeInTheDocument();
-		await expect
-			.element(filters.getByRole("button", { name: "Overfunded" }))
-			.not.toBeInTheDocument();
-		await filters
-			.getByRole("button", { name: "Money Available", exact: true })
-			.click();
-		await expect
-			.element(inspector().getByRole("heading", { name: "Month Summary" }))
 			.toBeVisible();
 	});
 

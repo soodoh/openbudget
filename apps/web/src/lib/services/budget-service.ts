@@ -8,6 +8,7 @@ import {
 	categoryGroup,
 	financialAccount,
 	importMapping,
+	investmentHolding,
 	payee,
 	scheduledTransaction,
 	scheduledTransactionSplit,
@@ -414,9 +415,37 @@ export class BudgetService {
 						type: account.type,
 						onBudget: account.onBudget,
 						notes: account.notes,
+						valuationMode: account.valuationMode,
+						cashSettlementBalance: account.cashSettlementBalance,
 						sortOrder: account.sortOrder,
 					})
 					.run();
+				// An Investment Account carries over its current Holdings and cash
+				// settlement balance (ADR-0005).
+				const holdings = tx
+					.select()
+					.from(investmentHolding)
+					.where(eq(investmentHolding.accountId, account.id))
+					.all();
+				if (holdings.length > 0) {
+					tx.insert(investmentHolding)
+						.values(
+							holdings.map((holding) => ({
+								id: generateId(),
+								accountId: id,
+								symbol: holding.symbol,
+								name: holding.name,
+								assetClass: holding.assetClass,
+								quantity: holding.quantity,
+								averageCostBasis: holding.averageCostBasis,
+								quoteCurrency: holding.quoteCurrency,
+								pricingSource: holding.pricingSource,
+								manualPrice: holding.manualPrice,
+								externalHoldingId: holding.externalHoldingId,
+							})),
+						)
+						.run();
+				}
 				if (balance !== 0) {
 					tx.insert(transaction)
 						.values({

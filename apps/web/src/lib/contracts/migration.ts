@@ -191,7 +191,7 @@ export interface MigrationPreviewAccount {
 	sourceAccountType: string | null;
 	/** True when this account can be overridden to a Credit Card Budget Account in Preview. */
 	canOverrideAsCreditCard: boolean;
-	family: "budget" | "tracking";
+	family: "budget" | "tracking" | "investment";
 	onBudget: boolean;
 	closed: boolean;
 	transactionCount: number;
@@ -266,6 +266,7 @@ export interface MigrationPreviewCounts {
 	accounts: number;
 	budgetAccounts: number;
 	trackingAccounts: number;
+	investmentAccounts: number;
 	closedAccounts: number;
 	categoryGroups: number;
 	categories: number;
@@ -278,6 +279,7 @@ export interface MigrationPreviewCounts {
 	assignedMonths: number;
 	targets: number;
 	targetSnoozes: number;
+	investmentHoldings: number;
 	scheduledTransactions: number;
 	balanceSnapshots: number;
 	transactionRules: number;

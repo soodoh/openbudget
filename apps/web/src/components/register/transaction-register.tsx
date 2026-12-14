@@ -47,8 +47,10 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	ACCOUNT_TYPE_LABELS,
+	accountClassificationLabel,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
+	isInvestmentAccountType,
 	isTrackingAccountType,
 	type Minor,
 	REVIEW_STATUS_LABELS,
@@ -58,6 +60,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type {
 	ConfirmedSplitRemoval,
 	TransactionDto,
@@ -551,6 +554,14 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
+	const isInvestmentAccount = Boolean(
+		currentAccount && isInvestmentAccountType(currentAccount.type),
+	);
+	// A Holdings-mode Investment Account's balance is a live valuation, so there
+	// is no ledger statement to reconcile.
+	const isHoldingsValued = Boolean(
+		currentAccount && isHoldingsValuedAccount(currentAccount),
+	);
 	const isTrackingAccount = Boolean(
 		currentAccount && isTrackingAccountType(currentAccount.type),
 	);
@@ -1326,7 +1337,7 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget ? "On-Budget" : "Tracking"}
+											{accountClassificationLabel(currentAccount)}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>
@@ -1350,6 +1361,21 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
+									{isInvestmentAccount && (
+										<Button
+											variant="outline"
+											size="sm"
+											nativeButton={false}
+											render={
+												<Link
+													to="/budgets/$budgetId/investments/$accountId"
+													params={{ budgetId, accountId: currentAccount.id }}
+												/>
+											}
+										>
+											View Holdings
+										</Button>
+									)}
 									{canEdit && (
 										<Button
 											type="button"
@@ -1361,23 +1387,27 @@ function TransactionRegisterInner({
 											Edit Account
 										</Button>
 									)}
-									<Button
-										type="button"
-										variant={isReconciling ? "secondary" : "outline"}
-										size="sm"
-										disabled={!canEditAmounts || Boolean(focusedTransactionId)}
-										onClick={() => {
-											setActiveTab("transactions");
-											if (isReconciling) {
-												setReconcileOpen(true);
-											} else {
-												setIsReconciling(true);
+									{!isHoldingsValued && (
+										<Button
+											type="button"
+											variant={isReconciling ? "secondary" : "outline"}
+											size="sm"
+											disabled={
+												!canEditAmounts || Boolean(focusedTransactionId)
 											}
-										}}
-									>
-										<Scale className="size-3.5" />
-										{isReconciling ? "Finish Reconciliation" : "Reconcile"}
-									</Button>
+											onClick={() => {
+												setActiveTab("transactions");
+												if (isReconciling) {
+													setReconcileOpen(true);
+												} else {
+													setIsReconciling(true);
+												}
+											}}
+										>
+											<Scale className="size-3.5" />
+											{isReconciling ? "Finish Reconciliation" : "Reconcile"}
+										</Button>
+									)}
 								</>
 							)}
 							<Button

@@ -37,22 +37,13 @@ import {
 	useSetCategoryHidden,
 } from "@/lib/hooks/use-categories";
 import { CategoryGroupRow } from "./category-group-row";
-import { FocusedViewManager } from "./focused-view-manager";
+import { FocusedViewsToolbar } from "./focused-views-toolbar";
 import { GridHeader } from "./grid-header";
-
-// Leave the existing display filters unchanged outside Zero-Based Mode.
-const legacyGridFilters = [
-	"all",
-	"underfunded",
-	"overspent",
-	"money_available",
-] as const;
 
 interface BudgetGridProps {
 	gridData: GridData;
 	visibleGroups: GridGroup[];
 	filtered: boolean;
-	isZeroBased: boolean;
 	view: FocusedViewSelection;
 	savedViews?: SavedFocusedView[];
 	onViewChange: (view: FocusedViewSelection) => void;
@@ -78,7 +69,6 @@ export function BudgetGrid({
 	gridData,
 	visibleGroups,
 	filtered,
-	isZeroBased,
 	view,
 	savedViews,
 	onViewChange,
@@ -119,22 +109,7 @@ export function BudgetGrid({
 	const setGroupHidden = useSetCategoryGroupHidden(budgetId);
 	const setCategoryHidden = useSetCategoryHidden(budgetId);
 	const deleteGroup = useDeleteCategoryGroup(budgetId);
-	const builtInViews = isZeroBased ? BUILT_IN_FOCUSED_VIEWS : legacyGridFilters;
-	const viewOptions = [
-		...builtInViews.map((id) => ({
-			key: id,
-			label: BUILT_IN_FOCUSED_VIEW_LABELS[id],
-			active: view === id,
-			value: id,
-		})),
-		...(isZeroBased ? (savedViews ?? []) : []).map(({ id, name }) => ({
-			key: id,
-			label: name,
-			active: typeof view !== "string" && view.savedViewId === id,
-			value: { savedViewId: id },
-		})),
-	];
-	const showHiddenCategories = !isZeroBased || view === "all";
+	const showHiddenCategories = view === "all";
 	const hiddenGroups = gridData.groups.filter((group) => group.isHidden);
 	const hiddenCategories = gridData.groups
 		.filter((group) => !group.isHidden)
@@ -256,40 +231,18 @@ export function BudgetGrid({
 
 	return (
 		<div className="space-y-3">
-			<div className="flex flex-wrap items-center gap-2">
-				<fieldset
-					className="flex flex-wrap gap-1"
-					aria-label={isZeroBased ? "Focused Views" : "Budget views"}
-				>
-					{viewOptions.map(({ key, label, value, active }) => (
-						<Button
-							key={key}
-							variant={active ? "secondary" : "outline"}
-							size="sm"
-							className="rounded-full"
-							aria-pressed={active}
-							onClick={() => onViewChange(value)}
-						>
-							{label}
-						</Button>
-					))}
-					{isZeroBased && (
-						<FocusedViewManager
-							budgetId={budgetId}
-							groups={gridData.groups}
-							views={savedViews}
-							readOnly={readOnly}
-						/>
-					)}
-				</fieldset>
-				<Input
-					type="search"
-					className="min-w-28 flex-1"
-					aria-label="Search categories"
-					placeholder="Search categories"
-					value={search}
-					onChange={(event) => onSearchChange(event.target.value)}
-				/>
+			<FocusedViewsToolbar
+				budgetId={budgetId}
+				groups={gridData.groups}
+				builtInViews={BUILT_IN_FOCUSED_VIEWS}
+				builtInLabels={BUILT_IN_FOCUSED_VIEW_LABELS}
+				view={view}
+				onViewChange={onViewChange}
+				savedViews={savedViews}
+				readOnly={readOnly}
+				search={search}
+				onSearchChange={onSearchChange}
+			>
 				<Button
 					variant="ghost"
 					size="sm"
@@ -314,7 +267,7 @@ export function BudgetGrid({
 				>
 					Redo
 				</Button>
-			</div>
+			</FocusedViewsToolbar>
 			<section
 				className="max-h-[65dvh] overflow-auto overscroll-contain rounded-md border"
 				aria-label="Budget grid"
@@ -376,7 +329,7 @@ export function BudgetGrid({
 								{!visibleGroups.length && (
 									<p className="px-3 py-2 text-sm text-muted-foreground">
 										{filtered
-											? isZeroBased && view !== "all"
+											? view !== "all"
 												? "No categories match this Focused View."
 												: "No categories match your filters."
 											: "No visible category groups."}

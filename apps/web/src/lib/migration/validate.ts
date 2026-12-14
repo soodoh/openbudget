@@ -1,10 +1,13 @@
 import { autoSplitRuleIssues } from "@/lib/auto-split";
 import { referenceMonthlyIncomeModeRefusal } from "@/lib/contracts/budget";
 import {
+	accountInvestmentSettingsRefusal,
+	accountOnBudgetRefusal,
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
 	type CategoryGroupKind,
 	categoryGroupKindRefusal,
+	isInvestmentAccountType,
 	isValidDay,
 	isValidMonth,
 	isValidReferenceMonthlyIncome,
@@ -27,6 +30,10 @@ import {
 	rolloverModeRefusal,
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
+import {
+	createHoldingInputSchema,
+	manualPriceRefusal,
+} from "@/lib/contracts/investments";
 import {
 	canFundCardPayoff,
 	importMappingProblem,
@@ -142,6 +149,15 @@ export function validateNormalizedImport(
 	failRefusals("The Flex Budget", [
 		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
 	]);
+	for (const account of data.accounts) {
+		failRefusals(`Account "${account.name}"`, [
+			accountOnBudgetRefusal(account.type, account.onBudget),
+			accountInvestmentSettingsRefusal(account.type, {
+				valuationMode: account.valuationMode,
+				cashSettlementBalance: account.cashSettlementBalance,
+			}),
+		]);
+	}
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
@@ -332,6 +348,20 @@ export function validateNormalizedImport(
 			for (const tagRef of line.tagRefs)
 				requireRef(tags, tagRef, lineOwner, "Tag");
 		}
+	}
+
+	for (const holding of data.investmentHoldings) {
+		const owner = `Investment Holding "${holding.name}"`;
+		requireRef(accounts, holding.accountRef, owner, "account");
+		const account = accounts.get(holding.accountRef);
+		if (account && !isInvestmentAccountType(account.type))
+			fail(`${owner} belongs to an account that isn't an Investment Account.`);
+		const parsed = createHoldingInputSchema.safeParse(holding);
+		if (!parsed.success)
+			fail(`${owner} is invalid: ${parsed.error.issues[0]?.message}.`);
+		failRefusals(owner, [
+			manualPriceRefusal(holding.pricingSource, holding.manualPrice),
+		]);
 	}
 
 	const snapshotKeys = new Set<string>();

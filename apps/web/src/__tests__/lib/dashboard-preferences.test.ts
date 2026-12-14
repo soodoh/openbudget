@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+	DASHBOARD_ACCOUNT_FAMILIES,
 	DASHBOARD_LANDING_TABS,
 	DASHBOARD_WIDGET_IDS,
 } from "@/lib/contracts/common";
 import {
+	classifyDashboardAccountFamily,
 	DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE,
 	findModeIneligibleDashboardWidgets,
 	formatAutoLandingTabLabel,
 	getDefaultDashboardPreferences,
 	getEligibleDashboardWidgetIds,
 	isDashboardWidgetEligibleForMode,
+	mergeVisibleDashboardWidgetOrder,
 	normalizeDashboardPreferences,
 	resolveDashboardLandingTab,
 	updateDashboardPreferencesInput,
@@ -209,5 +212,82 @@ describe("dashboard preference contracts and pure helpers", () => {
 				hiddenWidgetIds: ["goals_progress"],
 			}).success,
 		).toBe(true);
+	});
+
+	it("merges a visible reorder into stored widgetOrder without dropping hidden or non-rendered widgets", () => {
+		const stored = [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.forecast];
+		// Only budget_snapshot and accounts_summary are currently visible; drag accounts_summary first.
+		const merged = mergeVisibleDashboardWidgetOrder(stored, [
+			"accounts_summary",
+			"budget_snapshot",
+		]);
+		expect(merged).toEqual([
+			"accounts_summary",
+			"net_worth",
+			"cash_flow",
+			"goals_progress",
+			"upcoming_recurring",
+			"recent_transactions",
+			"budget_snapshot",
+			"investments_summary",
+		]);
+		expect(merged).toHaveLength(stored.length);
+
+		// Dragging a 3-item visible subset keeps interleaved hidden/ineligible items in place.
+		const threeMerged = mergeVisibleDashboardWidgetOrder(stored, [
+			"accounts_summary",
+			"budget_snapshot",
+			"cash_flow",
+		]);
+		expect(threeMerged).toEqual([
+			"accounts_summary",
+			"net_worth",
+			"budget_snapshot",
+			"goals_progress",
+			"upcoming_recurring",
+			"recent_transactions",
+			"cash_flow",
+			"investments_summary",
+		]);
+	});
+
+	it("classifies open accounts into canonical Dashboard account families", () => {
+		expect(DASHBOARD_ACCOUNT_FAMILIES).toEqual([
+			"cash",
+			"credit_cards",
+			"loans",
+			"investments",
+			"tracking",
+		]);
+		expect(
+			classifyDashboardAccountFamily({ type: "checking", onBudget: true }),
+		).toBe("cash");
+		expect(
+			classifyDashboardAccountFamily({ type: "savings", onBudget: true }),
+		).toBe("cash");
+		expect(
+			classifyDashboardAccountFamily({ type: "cash", onBudget: true }),
+		).toBe("cash");
+		expect(
+			classifyDashboardAccountFamily({ type: "credit_card", onBudget: true }),
+		).toBe("credit_cards");
+		expect(
+			classifyDashboardAccountFamily({ type: "real_estate", onBudget: false }),
+		).toBe("tracking");
+		expect(
+			classifyDashboardAccountFamily({
+				type: "other_liability",
+				onBudget: false,
+			}),
+		).toBe("tracking");
+		expect(
+			classifyDashboardAccountFamily({ type: "savings", onBudget: false }),
+		).toBe("tracking");
+		expect(
+			classifyDashboardAccountFamily({
+				type: "inv_brokerage",
+				onBudget: false,
+			}),
+		).toBe("investments");
 	});
 });

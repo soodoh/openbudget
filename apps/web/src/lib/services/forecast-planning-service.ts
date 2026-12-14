@@ -9,11 +9,14 @@ import {
 } from "@/lib/contracts/common";
 import {
 	canHoldForecastPlanned,
+	type ForecastMonthRow,
 	type ForecastMonthSummary,
 	type ForecastPlannedPreview,
 	type ForecastPlannedResult,
 	type ForecastQuickFillInput,
 	type ForecastQuickFillResult,
+	type ForecastStructure,
+	type ForecastStructureGroup,
 	type ForecastYearlyCalendar,
 	forecastPlanTargetKey,
 	type SetForecastPlannedInput,
@@ -34,6 +37,7 @@ import {
 	QUICK_FILL_AVERAGE_MONTHS,
 } from "@/lib/planning/forecast-quick-fill";
 import { rolloverSeriesStart } from "@/lib/planning/forecast-rollover";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { computeForecastActuals } from "./forecast-actual-service";
 import {
 	requireFlexBudgetInFlexLayout,
@@ -174,10 +178,72 @@ export class ForecastPlanningService {
 	}
 
 	/**
+	 * Budget structure metadata for the Forecast UI: currency, timezone, today's
+	 * date, planning Category Groups and Categories, Rollover settings, and (when
+	 * `month` is passed) the Flex-bucket expense rows rolled into Flex Budget.
+	 */
+	getStructure(
+		budgetId: string,
+		month?: Month,
+		now = new Date(),
+	): ForecastStructure {
+		const { currency, timezone } = requireForecastPlanning(this.db, budgetId, {
+			read: true,
+		});
+		const structure = loadForecastStructure(this.db, budgetId);
+		const groups: ForecastStructureGroup[] = structure.groups.flatMap(
+			(group) => {
+				if (!canHoldForecastPlanned(group.kind)) return [];
+				return [
+					{
+						id: group.id,
+						name: group.name,
+						kind: group.kind,
+						isHidden: group.isHidden,
+						budgetingScope: group.budgetingScope,
+						flexBucket: group.flexBucket,
+						categories: structure.categories.filter(
+							(cat) => cat.groupId === group.id,
+						),
+					},
+				];
+			},
+		);
+		const rolloverSettings = Object.fromEntries(
+			loadRolloverSettings(this.db, budgetId),
+		);
+		const categoryMonth =
+			month === undefined
+				? undefined
+				: computeForecastMonth(this.db, budgetId, "category", month);
+		const isFlexExpenseRow = (row: ForecastMonthRow) =>
+			row.groupKind === "expense" && row.flexBucket === "flex";
+		const flexRows = categoryMonth?.rows.filter(isFlexExpenseRow);
+		const hiddenFlexRows = categoryMonth?.hiddenActiveCategories.filter(
+			(row) => isFlexExpenseRow(row) && row.actual !== 0,
+		);
+		return {
+			currency,
+			timezone,
+			today: getTodayInTimezone(timezone, now),
+			groups,
+			rolloverSettings,
+			...(flexRows !== undefined && { flexRows }),
+			...(hiddenFlexRows !== undefined && { hiddenFlexRows }),
+		};
+	}
+
+	/**
 	 * The Yearly Budget Calendar for `year` in the active Forecast Layout:
 	 * January through December computed in one pass of the month query's
 	 * range calculation, so every month equals the month query. `now` pins the
 	 * current month (budget timezone) for `annualProjectedActual`.
+	 *
+	 * Known gap: in Flex Layout the calendar's `hiddenActiveCategories` lists
+	 * only what the Flex Layout month query reports, so a hidden Flex-bucket
+	 * category with Actual is not added back as it is in the monthly view
+	 * (`ForecastStructure.hiddenFlexRows`); it appears in the Category Layout
+	 * calendar footer only.
 	 */
 	getYearlyCalendar(
 		budgetId: string,

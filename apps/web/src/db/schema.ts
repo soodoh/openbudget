@@ -35,6 +35,9 @@ import {
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
 	GOAL_KINDS,
+	HOLDING_PRICING_SOURCES,
+	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_VALUATION_MODES,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
@@ -528,6 +531,12 @@ export const financialAccount = sqliteTable(
 		onBudget: integer("on_budget", { mode: "boolean" }).notNull().default(true),
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
 		notes: text("notes"),
+		valuationMode: text("valuation_mode", { enum: INVESTMENT_VALUATION_MODES })
+			.notNull()
+			.default("holdings"),
+		cashSettlementBalance: integer("cash_settlement_balance")
+			.notNull()
+			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
 		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -582,6 +591,40 @@ export const accountBalanceSnapshot = sqliteTable(
 			table.accountId,
 			table.date,
 		),
+	],
+);
+
+export const investmentHolding = sqliteTable(
+	"investment_holding",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		symbol: text("symbol"),
+		name: text("name").notNull(),
+		assetClass: text("asset_class", { enum: INVESTMENT_ASSET_CLASSES })
+			.notNull()
+			.default("other"),
+		quantity: text("quantity").notNull(),
+		averageCostBasis: integer("average_cost_basis").notNull().default(0),
+		quoteCurrency: text("quote_currency").notNull().default("USD"),
+		pricingSource: text("pricing_source", { enum: HOLDING_PRICING_SOURCES })
+			.notNull()
+			.default("manual"),
+		manualPrice: integer("manual_price"),
+		externalHoldingId: text("external_holding_id"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("investment_holding_account_id_idx").on(table.accountId),
+		index("investment_holding_symbol_idx").on(table.symbol),
 	],
 );
 

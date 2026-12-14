@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
+import { isInvestmentAccountType } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -69,9 +70,18 @@ export function SidebarAccounts({
 			),
 		},
 		{
+			title: "Investment Accounts",
+			accounts: accounts.filter(
+				(account) => isInvestmentAccountType(account.type) && !account.closed,
+			),
+		},
+		{
 			title: "Tracking Accounts",
 			accounts: accounts.filter(
-				(account) => !account.onBudget && !account.closed,
+				(account) =>
+					!account.onBudget &&
+					!isInvestmentAccountType(account.type) &&
+					!account.closed,
 			),
 		},
 		{
@@ -173,11 +183,19 @@ function AccountGroup({
 								<SidebarMenuButton
 									isActive={accountId === account.id}
 									render={
-										<Link
-											to="/budgets/$budgetId/accounts/$accountId"
-											params={{ budgetId: budget.id, accountId: account.id }}
-											activeOptions={{ exact: true }}
-										/>
+										isInvestmentAccountType(account.type) ? (
+											<Link
+												to="/budgets/$budgetId/investments/$accountId"
+												params={{ budgetId: budget.id, accountId: account.id }}
+												activeOptions={{ exact: true }}
+											/>
+										) : (
+											<Link
+												to="/budgets/$budgetId/accounts/$accountId"
+												params={{ budgetId: budget.id, accountId: account.id }}
+												activeOptions={{ exact: true }}
+											/>
+										)
 									}
 									onClick={() => setOpenMobile(false)}
 								>

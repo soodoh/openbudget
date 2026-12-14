@@ -6,6 +6,7 @@ import {
 	type LucideIcon,
 	Settings,
 	Target,
+	TrendingUp,
 	Wallet,
 } from "lucide-react";
 import {
@@ -24,6 +25,7 @@ export interface WorkspaceNavItem {
 	readonly to:
 		| DashboardLandingRoutePath
 		| "/budgets/$budgetId/goals"
+		| "/budgets/$budgetId/investments"
 		| "/budgets/$budgetId/settings";
 	readonly icon: LucideIcon;
 	readonly section: string;
@@ -62,6 +64,12 @@ export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
 		section: "reports",
+	},
+	{
+		label: "Investments",
+		to: "/budgets/$budgetId/investments",
+		icon: TrendingUp,
+		section: "investments",
 	},
 	{
 		label: DASHBOARD_LANDING_TAB_LABELS.accounts,

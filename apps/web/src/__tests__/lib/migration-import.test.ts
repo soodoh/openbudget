@@ -972,6 +972,7 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 			accounts: 3,
 			budgetAccounts: 2,
 			trackingAccounts: 1,
+			investmentAccounts: 0,
 			closedAccounts: 1,
 			categoryGroups: 2,
 			categories: 2,
@@ -2820,5 +2821,268 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			).rejects.toThrow();
 		}
 		expect(rowCounts(db)).toEqual(before);
+	});
+
+	it("restores a formatVersion 7 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 8 Investment Accounts", async () => {
+		const source = seedWorkedExample(db, ownerId);
+		const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
+		for (const row of v7.accounts as Record<string, unknown>[]) {
+			delete row.valuationMode;
+			delete row.cashSettlementBalance;
+		}
+		const v7Preview = await service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(v7),
+		});
+		expect(v7Preview.canCommit).toBe(true);
+		const restoredV7 = await service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(v7),
+			name: "From v7",
+		});
+		const v7Accounts = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, restoredV7.id))
+			.all();
+		expect(v7Accounts.every((a) => a.valuationMode === "holdings")).toBe(true);
+		expect(v7Accounts.every((a) => a.cashSettlementBalance === 0)).toBe(true);
+
+		const v8 = JSON.parse(backupOf(source.budget.id));
+		v8.accounts.push({
+			id: "inv-acc-1",
+			budgetId: source.budget.id,
+			name: "Crypto Wallet",
+			type: "inv_crypto",
+			onBudget: false,
+			closed: false,
+			notes: "Cold storage",
+			valuationMode: "balance_only",
+			cashSettlementBalance: 2500,
+			sortOrder: 99,
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		});
+		const v8Preview = await service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(v8),
+		});
+		expect(v8Preview.canCommit).toBe(true);
+		const restoredV8 = await service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(v8),
+			name: "From v8",
+		});
+		const restoredInv = db
+			.select()
+			.from(schema.financialAccount)
+			.where(eq(schema.financialAccount.budgetId, restoredV8.id))
+			.all()
+			.find((a) => a.name === "Crypto Wallet");
+		expect(restoredInv).toMatchObject({
+			type: "inv_crypto",
+			onBudget: false,
+			valuationMode: "balance_only",
+			cashSettlementBalance: 2500,
+		});
+
+		const invalidOnBudgetInv = structuredClone(v8);
+		invalidOnBudgetInv.accounts[
+			invalidOnBudgetInv.accounts.length - 1
+		].onBudget = true;
+		const invalidPreview = await service.preview({
+			source: SOURCE,
+			contents: JSON.stringify(invalidOnBudgetInv),
+		});
+		expect(invalidPreview.canCommit).toBe(false);
+		expect(invalidPreview.errors[0]).toContain(
+			"Investment accounts must be off-budget",
+		);
+	});
+
+	describe("Investment Holdings", () => {
+		function seedBrokerage(budgetId: string) {
+			const accountId = generateId();
+			db.insert(schema.financialAccount)
+				.values({
+					id: accountId,
+					budgetId,
+					name: "Crypto Wallet",
+					type: "inv_crypto",
+					onBudget: false,
+					valuationMode: "holdings",
+					cashSettlementBalance: 2_500,
+					sortOrder: 5,
+				})
+				.run();
+			db.insert(schema.investmentHolding)
+				.values({
+					id: generateId(),
+					accountId,
+					symbol: "BTC",
+					name: "Bitcoin",
+					assetClass: "crypto",
+					quantity: "0.12345678",
+					averageCostBasis: 6_000_000,
+					quoteCurrency: "USD",
+					pricingSource: "manual",
+					manualPrice: 8_000_000,
+					externalHoldingId: "ext-btc",
+				})
+				.run();
+			return accountId;
+		}
+
+		it("round-trips Holdings so the restored account keeps its working balance", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			seedBrokerage(source.budget.id);
+			const sourceBalance = new AccountService(db)
+				.list(source.budget.id)
+				.find((a) => a.name === "Crypto Wallet")?.workingBalance;
+			// $9,876.54 of Bitcoin + $25.00 cash settlement.
+			expect(sourceBalance).toBe(990_154);
+
+			const contents = backupOf(source.budget.id);
+			expect(JSON.parse(contents).investmentHoldings).toHaveLength(1);
+			const preview = await service.preview({ source: SOURCE, contents });
+			expect(preview.canCommit).toBe(true);
+			expect(preview.counts).toMatchObject({
+				investmentAccounts: 1,
+				investmentHoldings: 1,
+			});
+			expect(
+				preview.accounts.find((a) => a.name === "Crypto Wallet")?.family,
+			).toBe("investment");
+
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const restoredAccount = new AccountService(db)
+				.list(restored.id)
+				.find((a) => a.name === "Crypto Wallet");
+			expect(restoredAccount).toMatchObject({
+				valuationMode: "holdings",
+				cashSettlementBalance: 2_500,
+				workingBalance: 990_154,
+			});
+			const holdings = db
+				.select()
+				.from(schema.investmentHolding)
+				.where(
+					eq(schema.investmentHolding.accountId, restoredAccount?.id ?? ""),
+				)
+				.all();
+			expect(holdings).toHaveLength(1);
+			expect(holdings[0]).toMatchObject({
+				symbol: "BTC",
+				name: "Bitcoin",
+				assetClass: "crypto",
+				quantity: "0.12345678",
+				averageCostBasis: 6_000_000,
+				pricingSource: "manual",
+				manualPrice: 8_000_000,
+				externalHoldingId: "ext-btc",
+			});
+		});
+
+		it("stores Holdings as validation normalized them", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			seedBrokerage(source.budget.id);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			Object.assign(backup.investmentHoldings[0], {
+				symbol: " btc ",
+				name: "  Bitcoin ",
+				quoteCurrency: " usd ",
+				quantity: "0.50",
+			});
+			const contents = JSON.stringify(backup);
+			expect(
+				(await service.preview({ source: SOURCE, contents })).canCommit,
+			).toBe(true);
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const account = new AccountService(db)
+				.list(restored.id)
+				.find((a) => a.name === "Crypto Wallet");
+			const [holding] = db
+				.select()
+				.from(schema.investmentHolding)
+				.where(eq(schema.investmentHolding.accountId, account?.id ?? ""))
+				.all();
+			expect(holding).toMatchObject({
+				symbol: "BTC",
+				name: "Bitcoin",
+				quoteCurrency: "USD",
+				quantity: "0.5",
+			});
+			// 0.5 BTC at $80,000.00 plus $25.00 cash settlement; not FX-unavailable.
+			expect(account?.workingBalance).toBe(4_002_500);
+		});
+
+		it("reads a formatVersion 7 backup as one with no Holdings, and rejects a v7 file that has the section", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
+			expect(v7.investmentHoldings).toBeUndefined();
+			const preview = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(v7),
+			});
+			expect(preview.canCommit).toBe(true);
+			expect(preview.counts?.investmentHoldings).toBe(0);
+
+			const smuggled = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify({ ...v7, investmentHoldings: [] }),
+			});
+			expect(smuggled.canCommit).toBe(false);
+			expect(smuggled.errors[0]).toContain(
+				"formatVersion 7 backups can't have Investment Account Holdings",
+			);
+		});
+
+		it("refuses Holdings on a non-investment account or without a manual price", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			const brokerageId = seedBrokerage(source.budget.id);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			const checkingId = backup.accounts.find(
+				(a: { name: string }) => a.name === "Checking",
+			).id;
+
+			const onChecking = structuredClone(backup);
+			onChecking.investmentHoldings[0].accountId = checkingId;
+			const checkingPreview = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(onChecking),
+			});
+			expect(checkingPreview.canCommit).toBe(false);
+			expect(checkingPreview.errors.join(" ")).toContain(
+				"isn't an Investment Account",
+			);
+
+			const unpriced = structuredClone(backup);
+			unpriced.investmentHoldings[0].manualPrice = null;
+			const unpricedPreview = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(unpriced),
+			});
+			expect(unpricedPreview.canCommit).toBe(false);
+			expect(unpricedPreview.errors.join(" ")).toContain(
+				"Manual price is required",
+			);
+
+			const orphan = structuredClone(backup);
+			orphan.investmentHoldings[0].accountId = `${brokerageId}-missing`;
+			const orphanPreview = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(orphan),
+			});
+			expect(orphanPreview.canCommit).toBe(false);
+			expect(orphanPreview.errors.join(" ")).toContain("missing account");
+		});
 	});
 });

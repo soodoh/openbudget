@@ -167,6 +167,11 @@ async function renderShell(width = 1280, withRegister = false) {
 					},
 				}),
 				createRoute({ getParentRoute: () => budget, path: "recurring" }),
+				createRoute({ getParentRoute: () => budget, path: "investments" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "investments/$accountId",
+				}),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
 				accountRoute,
@@ -253,7 +258,9 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Budget/);
 	await expect.element(page.getByText("Loading accounts")).toBeInTheDocument();
 	await expect
-		.element(page.getByRole("link", { name: /Checking|Investments|Old Bank/ }))
+		.element(
+			page.getByRole("link", { name: /Checking \$|Investments \$|Old Bank/ }),
+		)
 		.not.toBeInTheDocument();
 	await expect
 		.element(page.getByText("$150.00", { exact: true }))
@@ -1012,4 +1019,47 @@ it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-B
 	await expect
 		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
 		.toMatchTextContent(/Forecast Budget\s*Goals/);
+});
+
+it("groups open Investment Accounts with live totals and navigates to Investments summary and account detail", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts")
+			return Response.json([
+				account("a", "Checking", 12_500),
+				account("a", "Crypto Vault", 990_154, {
+					id: "crypto-vault",
+					onBudget: false,
+					type: "inv_crypto",
+					valuationMode: "holdings",
+					cashSettlementBalance: 2_500,
+				}),
+				account("a", "Roth IRA", 250_000, {
+					onBudget: false,
+					type: "inv_ira",
+					valuationMode: "holdings",
+					cashSettlementBalance: 0,
+				}),
+			]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell(1280);
+	const invList = page.getByRole("list", { name: "Investment Accounts" });
+	await expect
+		.element(invList.getByRole("link", { name: "Crypto Vault $9,901.54" }))
+		.toBeVisible();
+	await expect
+		.element(invList.getByRole("link", { name: "Roth IRA $2,500.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByText("$12,401.54", { exact: true }))
+		.toBeVisible();
+
+	await invList.getByRole("link", { name: "Crypto Vault $9,901.54" }).click();
+	expect(router.state.location.pathname).toBe(
+		"/budgets/a/investments/crypto-vault",
+	);
+
+	await page.getByRole("link", { name: "Investments", exact: true }).click();
+	expect(router.state.location.pathname).toBe("/budgets/a/investments");
 });
