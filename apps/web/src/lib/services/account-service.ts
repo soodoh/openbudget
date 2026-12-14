@@ -40,14 +40,12 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	computeHoldingsMarketValueByAccount,
 	resolveInvestmentBalances,
 } from "@/lib/investments/valuation";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 import {
 	type DbExecutor,
@@ -209,7 +207,7 @@ function getAccountSummary(
 	db: DbExecutor,
 	budgetId: string,
 	accountId: string,
-	resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+	resolvers: InvestmentValuationResolvers,
 ): AccountSummary {
 	const summary = accountSummaries(db, budgetId, accountId).get();
 	if (!summary) throw new ServiceError(404, "Account not found");
@@ -469,7 +467,9 @@ function requireReconcilable(account: {
 export class AccountService {
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+		private readonly resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
+			db,
+		),
 	) {}
 
 	/**

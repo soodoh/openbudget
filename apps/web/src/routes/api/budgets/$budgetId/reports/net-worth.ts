@@ -1,12 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import {
 	ReportService,
 	ReportServiceError,
 } from "@/lib/services/report-service";
 
 const reportService = new ReportService(db);
+const fxRates = createFxRateService(db);
 
 export const Route = createFileRoute(
 	"/api/budgets/$budgetId/reports/net-worth",
@@ -15,6 +17,7 @@ export const Route = createFileRoute(
 		handlers: {
 			GET: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "viewer");
+				await fxRates.refreshBudgetRates(params.budgetId);
 				const url = new URL(request.url);
 				const startMonth = url.searchParams.get("startMonth") ?? "";
 				const endMonth = url.searchParams.get("endMonth") ?? "";

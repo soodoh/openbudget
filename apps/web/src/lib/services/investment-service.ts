@@ -26,10 +26,7 @@ import {
 	computePercentageString,
 	normalizeDecimalString,
 } from "@/lib/investments/decimal";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	buildAssetAllocation,
 	type HoldingRow,
@@ -38,6 +35,7 @@ import {
 	summarizeValuatedHoldings,
 	valuateHoldings,
 } from "@/lib/investments/valuation";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import { requireAccount } from "./account-service";
 import {
 	type DbExecutor,
@@ -140,7 +138,9 @@ function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 export class InvestmentService {
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+		private readonly resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
+			db,
+		),
 	) {}
 
 	getPortfolio(budgetId: string): InvestmentPortfolioSummary {

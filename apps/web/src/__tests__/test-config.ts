@@ -8,6 +8,7 @@ import {
 	DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
 	DEFAULT_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS,
 	DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS,
+	DEFAULT_FRANKFURTER_BASE_URL,
 } from "@/server/config";
 
 export interface TestConfigOverrides {
@@ -18,6 +19,7 @@ export interface TestConfigOverrides {
 	syncSchedulerEnabled?: boolean;
 	apiRateLimitPerMin?: number;
 	apiCorsOrigins?: readonly string[];
+	frankfurterBaseUrl?: string;
 	dataDir?: string;
 	attachments?: Pick<
 		Partial<AttachmentConfig>,
@@ -46,6 +48,8 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 		scheduledTransactionTickIntervalMs: 0,
 		apiRateLimitPerMin: overrides.apiRateLimitPerMin ?? 300,
 		apiCorsOrigins: overrides.apiCorsOrigins ?? [],
+		frankfurterBaseUrl:
+			overrides.frankfurterBaseUrl ?? DEFAULT_FRANKFURTER_BASE_URL,
 		attachments: {
 			...storage,
 			maxBytes: overrides.attachments?.maxBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES,

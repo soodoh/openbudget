@@ -194,6 +194,7 @@ export function valuateHoldings({
 		const resolvedFx = rates.get(fxPairKey(quoteCurrency, budgetCurrency));
 		const fxRate = resolvedFx?.rate ?? null;
 		const fxUnavailable = fxRate === null;
+		const isForeign = quoteCurrency !== budgetCurrency.toUpperCase();
 
 		let holdingCostBasis: Minor | null = null;
 		let holdingMarketValue: Minor | null = null;
@@ -260,6 +261,9 @@ export function valuateHoldings({
 			priceUnavailable,
 			fxRate,
 			fxUnavailable,
+			fxRateDate:
+				isForeign && fxRate !== null ? (resolvedFx?.asOf ?? null) : null,
+			fxRateStale: isForeign && fxRate !== null && resolvedFx?.stale === true,
 			marketValue: holdingMarketValue,
 			totalCostBasis: holdingCostBasis,
 			unrealizedGainLoss: holdingGainLoss,

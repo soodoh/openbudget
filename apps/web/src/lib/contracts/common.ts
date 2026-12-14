@@ -461,6 +461,14 @@ export const HOLDING_PRICING_SOURCE_LABELS: Record<
 	manual: "Manual Price",
 };
 
+/** Where a cached FX rate came from (`fx_rate_cache.source`). */
+export const FX_RATE_SOURCES = ["frankfurter", "exchangerate_api"] as const;
+export type FxRateSource = (typeof FX_RATE_SOURCES)[number];
+export const FX_RATE_SOURCE_LABELS: Record<FxRateSource, string> = {
+	frankfurter: "Frankfurter",
+	exchangerate_api: "ExchangeRate-API",
+};
+
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",
 	"csv",

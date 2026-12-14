@@ -1,4 +1,5 @@
 import type {
+	FxRateSource,
 	HoldingPricingSource,
 	InvestmentAssetClass,
 	Minor,
@@ -41,7 +42,11 @@ export interface FxRateRequest {
 export interface ResolvedFxRate {
 	/** Exact decimal string converting 1 major unit of `baseCurrency` into `quoteCurrency`, or `null` if unavailable. */
 	rate: string | null;
+	/** The `YYYY-MM-DD` day the rate is for. */
 	asOf?: string | null;
+	/** True when the rate is an older cached one, used because today's could not be fetched. */
+	stale?: boolean;
+	source?: FxRateSource | null;
 }
 
 /**

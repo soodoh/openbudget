@@ -1,0 +1,441 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { budget, budgetMarketDataSetting, user } from "@/db/schema";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import { FxRateService } from "@/lib/market-data/fx-rate-service";
+import type { LookupFn } from "@/lib/net/ssrf";
+import { AccountService } from "@/lib/services/account-service";
+import { InvestmentService } from "@/lib/services/investment-service";
+import { createTestDb } from "../../test-utils";
+
+const publicLookup: LookupFn = async () => [
+	{ address: "93.184.215.14", family: 4 },
+];
+
+/** Noon UTC on Monday 2026-12-14. */
+const NOW = new Date("2026-12-14T12:00:00Z");
+
+type Respond = (url: URL) => Response | Promise<Response>;
+
+function fxServer(respond: Respond) {
+	const fetch = vi.fn(async (pinnedUrl: string, init: RequestInit) => {
+		const url = new URL(pinnedUrl);
+		url.host = new Headers(init.headers).get("host") ?? url.host;
+		return respond(url);
+	});
+	const requested = () =>
+		fetch.mock.calls.map(([pinnedUrl, init]) => {
+			const url = new URL(pinnedUrl);
+			url.host = new Headers(init.headers).get("host") ?? url.host;
+			return url;
+		});
+	return { fetch, requested };
+}
+
+function frankfurterBody(base: string, rates: Record<string, number>) {
+	return Response.json({ amount: 1, base, date: "2026-12-14", rates });
+}
+
+describe("FxRateService and the cached FxRateResolver", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let now: Date;
+
+	beforeEach(() => {
+		db = createTestDb();
+		now = NOW;
+		db.insert(user)
+			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
+			.run();
+		db.insert(budget)
+			.values({
+				id: "budget-usd",
+				name: "USD Budget",
+				currency: "USD",
+				createdBy: "owner",
+			})
+			.run();
+	});
+
+	function services(fetch: ReturnType<typeof fxServer>["fetch"]) {
+		const fx = new FxRateService(db, {
+			instanceFrankfurterBaseUrl: () => "https://api.frankfurter.dev",
+			fetchDeps: { fetch, lookup: publicLookup },
+			now: () => now,
+		});
+		const resolvers = createInvestmentValuationResolvers(db, {
+			now: () => now,
+		});
+		return {
+			fx,
+			accounts: new AccountService(db, resolvers),
+			investments: new InvestmentService(db, resolvers),
+		};
+	}
+
+	function addHolding(
+		investments: InvestmentService,
+		budgetId: string,
+		accountId: string,
+		holding: {
+			symbol: string;
+			quantity: string;
+			averageCostBasis: number;
+			manualPrice: number;
+			quoteCurrency: string;
+		},
+	) {
+		return investments.createHolding(
+			budgetId,
+			accountId,
+			{
+				...holding,
+				name: holding.symbol,
+				assetClass: "intl_equity",
+				pricingSource: "manual",
+			},
+			"editor",
+		);
+	}
+
+	it("satisfies the worked acceptance example: multi-currency valuation, ExchangeRate-API fallback, cache dedup and cash settlement", async () => {
+		const server = fxServer((url) => {
+			if (url.host === "api.frankfurter.dev") {
+				if (url.searchParams.get("base") === "EUR") {
+					return frankfurterBody("EUR", { USD: 1.1 });
+				}
+				return new Response("unavailable", { status: 503 });
+			}
+			if (url.toString() === "https://open.er-api.com/v6/latest/JPY") {
+				return Response.json({
+					result: "success",
+					base_code: "JPY",
+					rates: { USD: 0.0065 },
+				});
+			}
+			return new Response("not found", { status: 404 });
+		});
+		const { fx, accounts, investments } = services(server.fetch);
+		const brokerage = accounts.create(
+			"budget-usd",
+			{
+				name: "Brokerage",
+				type: "inv_brokerage",
+				cashSettlementBalance: 5_000, // $50.00
+			},
+			"editor",
+		);
+		const sap = addHolding(investments, "budget-usd", brokerage.id, {
+			symbol: "SAP",
+			quantity: "2.5",
+			averageCostBasis: 8_000, // €80.00
+			manualPrice: 10_000, // €100.00
+			quoteCurrency: "EUR",
+		});
+		const toyota = addHolding(investments, "budget-usd", brokerage.id, {
+			symbol: "7203.T",
+			quantity: "100",
+			averageCostBasis: 1_500, // ¥1,500
+			manualPrice: 2_000, // ¥2,000
+			quoteCurrency: "JPY",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+		const detail = investments.getAccountDetail("budget-usd", brokerage.id);
+
+		expect(detail.holdings.find((h) => h.id === sap.id)).toMatchObject({
+			fxRate: "1.1",
+			fxUnavailable: false,
+			fxRateStale: false,
+			fxRateDate: "2026-12-14",
+			marketValue: 27_500,
+			totalCostBasis: 22_000,
+			unrealizedGainLoss: 5_500,
+		});
+		expect(detail.holdings.find((h) => h.id === toyota.id)).toMatchObject({
+			fxRate: "0.0065",
+			fxUnavailable: false,
+			marketValue: 130_000,
+			totalCostBasis: 97_500,
+			unrealizedGainLoss: 32_500,
+		});
+		expect(detail.account.workingBalance).toBe(162_500);
+		expect(accounts.getById("budget-usd", brokerage.id).workingBalance).toBe(
+			162_500,
+		);
+		expect(
+			investments.getPortfolio("budget-usd").allocation[0]?.marketValue,
+		).toBe(157_500);
+		expect(
+			server
+				.requested()
+				.map((url) => url.host)
+				.sort(),
+		).toEqual([
+			"api.frankfurter.dev",
+			"api.frankfurter.dev",
+			"open.er-api.com",
+		]);
+
+		const requestsBefore = server.fetch.mock.calls.length;
+		await fx.refreshBudgetRates("budget-usd");
+		expect(
+			investments.getAccountDetail("budget-usd", brokerage.id).account
+				.workingBalance,
+		).toBe(162_500);
+		expect(server.fetch.mock.calls.length - requestsBefore).toBe(0);
+	});
+	it("never requests a rate for Holdings in the budget's own currency", async () => {
+		const server = fxServer(() => Response.json({}));
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "VTI",
+			quantity: "1",
+			averageCostBasis: 100,
+			manualPrice: 200,
+			quoteCurrency: "USD",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(server.fetch).not.toHaveBeenCalled();
+		expect(
+			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+		).toMatchObject({ fxRate: "1", fxRateDate: null, marketValue: 200 });
+	});
+
+	it("falls back to ExchangeRate-API for a currency Frankfurter does not list", async () => {
+		const server = fxServer((url) =>
+			url.host === "api.frankfurter.dev"
+				? frankfurterBody("ISK", {})
+				: Response.json({
+						result: "success",
+						base_code: "ISK",
+						rates: { USD: 0.0072 },
+					}),
+		);
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "MAREL",
+			quantity: "10",
+			averageCostBasis: 500,
+			manualPrice: 1_000, // ISK 1,000 (0-decimal)
+			quoteCurrency: "ISK",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+
+		// 10 * ISK 1,000 * 0.0072 = $72.00
+		expect(
+			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+		).toMatchObject({ fxRate: "0.0072", marketValue: 7_200 });
+	});
+
+	it("uses the last cached rate, marked stale, when no provider answers", async () => {
+		let online = true;
+		const server = fxServer((url) => {
+			if (!online) throw new TypeError("fetch failed");
+			return url.host === "api.frankfurter.dev"
+				? frankfurterBody("EUR", { USD: 1.05 })
+				: new Response("down", { status: 503 });
+		});
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 10_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		});
+		await fx.refreshBudgetRates("budget-usd");
+
+		online = false;
+		now = new Date("2026-12-15T12:00:00Z");
+		await expect(fx.refreshBudgetRates("budget-usd")).resolves.toBeUndefined();
+
+		expect(
+			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+		).toMatchObject({
+			fxRate: "1.05",
+			fxRateDate: "2026-12-14",
+			fxRateStale: true,
+			fxUnavailable: false,
+			marketValue: 10_500,
+		});
+	});
+
+	it("reports the FX rate unavailable when nothing was ever cached", async () => {
+		const server = fxServer(() => new Response("down", { status: 503 }));
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 10_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(
+			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+		).toMatchObject({ fxUnavailable: true, marketValue: null });
+	});
+
+	it("asks the budget's own Frankfurter server instead of the instance's", async () => {
+		db.insert(budgetMarketDataSetting)
+			.values({
+				budgetId: "budget-usd",
+				frankfurterBaseUrl: "https://fx.example.com/frankfurter",
+			})
+			.run();
+		const server = fxServer(() => frankfurterBody("EUR", { USD: 1.2 }));
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 100,
+			manualPrice: 100,
+			quoteCurrency: "EUR",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(
+			server.requested().map((url) => `${url.host}${url.pathname}`),
+		).toEqual(["fx.example.com/frankfurter/v1/latest"]);
+	});
+
+	it("shares one request between concurrent refreshes of the same rate", async () => {
+		const server = fxServer(() => frankfurterBody("EUR", { USD: 1.1 }));
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 100,
+			manualPrice: 100,
+			quoteCurrency: "EUR",
+		});
+
+		await Promise.all([
+			fx.refreshBudgetRates("budget-usd"),
+			fx.refreshBudgetRates("budget-usd"),
+		]);
+
+		expect(server.fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("caches a historical day's rate under that day", async () => {
+		const server = fxServer(() => frankfurterBody("EUR", { USD: 1.0956 }));
+		const { fx } = services(server.fetch);
+		const request = [{ baseCurrency: "EUR", quoteCurrency: "USD" }];
+		const options = {
+			rateDate: "2024-01-02",
+			frankfurterBaseUrl: "https://api.frankfurter.dev",
+		};
+
+		await fx.ensureRates(request, options);
+		await fx.ensureRates(request, options);
+
+		expect(server.requested().map((url) => url.pathname)).toEqual([
+			"/v1/2024-01-02",
+		]);
+	});
+
+	it.each([
+		{
+			label: "a 0-decimal holding (JPY) in a 2-decimal budget (USD)",
+			budgetCurrency: "USD",
+			holding: { currency: "JPY", quantity: "3", price: 1_234 },
+			rate: 0.00657,
+			// 3 * ¥1,234 * 0.00657 = $24.32214
+			marketValue: 2_432,
+		},
+		{
+			label: "a 3-decimal holding (KWD) in a 2-decimal budget (USD)",
+			budgetCurrency: "USD",
+			holding: { currency: "KWD", quantity: "1.5", price: 10_125 },
+			rate: 3.2537,
+			// 1.5 * KWD 10.125 * 3.2537 = $49.4155...
+			marketValue: 4_942,
+		},
+		{
+			label: "a 2-decimal holding (USD) in a 0-decimal budget (JPY)",
+			budgetCurrency: "JPY",
+			holding: { currency: "USD", quantity: "2", price: 10_050 },
+			rate: 152.345,
+			// 2 * $100.50 * 152.345 = ¥30,621.345
+			marketValue: 30_621,
+		},
+		{
+			label: "a 2-decimal holding (EUR) in a 3-decimal budget (BHD)",
+			budgetCurrency: "BHD",
+			holding: { currency: "EUR", quantity: "1", price: 10_000 },
+			rate: 0.40825,
+			// €100.00 * 0.40825 = BHD 40.825
+			marketValue: 40_825,
+		},
+	])(
+		"converts $label with exact rounding",
+		async ({ budgetCurrency, holding, rate, marketValue }) => {
+			db.insert(budget)
+				.values({
+					id: "budget-x",
+					name: "Other",
+					currency: budgetCurrency,
+					createdBy: "owner",
+				})
+				.run();
+			const server = fxServer(() =>
+				frankfurterBody(holding.currency, { [budgetCurrency]: rate }),
+			);
+			const { fx, accounts, investments } = services(server.fetch);
+			const ira = accounts.create(
+				"budget-x",
+				{ name: "IRA", type: "inv_ira" },
+				"editor",
+			);
+			addHolding(investments, "budget-x", ira.id, {
+				symbol: "X",
+				quantity: holding.quantity,
+				averageCostBasis: holding.price,
+				manualPrice: holding.price,
+				quoteCurrency: holding.currency,
+			});
+
+			await fx.refreshBudgetRates("budget-x");
+
+			expect(
+				investments.getAccountDetail("budget-x", ira.id).holdings[0],
+			).toMatchObject({ marketValue, totalCostBasis: marketValue });
+		},
+	);
+});

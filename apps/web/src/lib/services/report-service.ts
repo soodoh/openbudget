@@ -20,10 +20,8 @@ import type {
 	SpendingBreakdownItem,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import { AccountService } from "./account-service";
 import {
 	type EffectiveLedgerLineItem,
@@ -89,7 +87,9 @@ export class ReportService {
 
 	constructor(
 		db: Db,
-		resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+		resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
+			db,
+		),
 	) {
 		this.db = db;
 		this.resolvers = resolvers;
