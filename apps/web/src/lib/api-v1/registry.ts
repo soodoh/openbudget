@@ -11,6 +11,13 @@ import {
 	getNetWorthReport,
 	getSpendingReport,
 } from "./endpoints/reports";
+import {
+	createTransaction,
+	deleteTransaction,
+	getTransaction,
+	listTransactions,
+	updateTransaction,
+} from "./endpoints/transactions";
 import { getUser } from "./endpoints/user";
 
 /**
@@ -29,6 +36,11 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	createAccount,
 	updateAccount,
 	upsertBalanceSnapshot,
+	listTransactions,
+	getTransaction,
+	createTransaction,
+	updateTransaction,
+	deleteTransaction,
 	getSpendingReport,
 	getIncomeExpenseReport,
 	getNetWorthReport,

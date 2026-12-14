@@ -33,6 +33,8 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
+			"/budgets/{budgetId}/transactions",
+			"/budgets/{budgetId}/transactions/{transactionId}",
 			"/user",
 		]);
 		expect(document.servers).toEqual([{ url: "/api/v1" }]);
