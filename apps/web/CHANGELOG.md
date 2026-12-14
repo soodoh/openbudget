@@ -1,5 +1,11 @@
 # web
 
+## 0.29.1
+
+### Patch Changes
+
+- b3279d1: Repoint Transaction Rules on Category deletion with reassignment, and silently strip lossless dead references when deleting Categories, Category Groups, or Tags.
+
 ## 0.29.0
 
 ### Minor Changes
