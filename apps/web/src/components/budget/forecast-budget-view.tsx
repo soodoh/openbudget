@@ -175,10 +175,6 @@ export function ForecastBudgetView({
 
 	const allMonthRows = [...monthData.rows, ...monthData.hiddenActiveCategories];
 	const activeRolloverRows = allMonthRows.filter((row) => row.rolloverActive);
-	const ledgerHiddenCategories =
-		monthData.layout === "flex" && structureData.hiddenFlexRows?.length
-			? [...monthData.hiddenActiveCategories, ...structureData.hiddenFlexRows]
-			: monthData.hiddenActiveCategories;
 
 	const allocation =
 		monthData.layout === "flex"
@@ -189,6 +185,9 @@ export function ForecastBudgetView({
 	const filteredMonth = filterForecastMonthRows({
 		rows: monthData.rows,
 		flexRows: structureData.flexRows ?? [],
+		hiddenRows: monthData.hiddenActiveCategories,
+		hiddenFlexRows:
+			monthData.layout === "flex" ? (structureData.hiddenFlexRows ?? []) : [],
 		groups,
 		view: viewFilter,
 		bucketFilter: monthData.layout === "flex" ? bucketFilter : "all",
@@ -205,6 +204,15 @@ export function ForecastBudgetView({
 	const filteredCalendarRows = calendarData
 		? filterForecastCalendarRows({
 				rows: calendarData.rows,
+				groups,
+				view: viewFilter,
+				referenceMonth: referenceCalendarMonth,
+				search,
+			})
+		: [];
+	const filteredCalendarHiddenRows = calendarData
+		? filterForecastCalendarRows({
+				rows: calendarData.hiddenActiveCategories,
 				groups,
 				view: viewFilter,
 				referenceMonth: referenceCalendarMonth,
@@ -272,6 +280,7 @@ export function ForecastBudgetView({
 						budgetId={budgetId}
 						calendar={calendarData}
 						visibleRows={filteredCalendarRows}
+						visibleHiddenRows={filteredCalendarHiddenRows}
 						groups={groups}
 						currency={currency}
 						planSavePending={setPlanned.isPending}
@@ -303,7 +312,7 @@ export function ForecastBudgetView({
 					pacing={pacing}
 					rows={filteredMonth.rows}
 					flexSubRows={filteredMonth.flexRows}
-					hiddenActiveCategories={ledgerHiddenCategories}
+					hiddenActiveCategories={filteredMonth.hiddenRows}
 					uncategorized={monthData.uncategorized}
 					groups={groups}
 					rolloverSettings={rolloverSettings}

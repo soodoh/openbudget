@@ -127,6 +127,8 @@ function matchesBuiltInMonthView(
 export function filterForecastMonthRows({
 	rows,
 	flexRows,
+	hiddenRows = [],
+	hiddenFlexRows = [],
 	groups,
 	view,
 	bucketFilter,
@@ -134,6 +136,8 @@ export function filterForecastMonthRows({
 }: {
 	rows: readonly ForecastMonthRow[];
 	flexRows: readonly ForecastMonthRow[];
+	hiddenRows?: readonly ForecastMonthRow[];
+	hiddenFlexRows?: readonly ForecastMonthRow[];
 	groups: readonly ForecastStructureGroup[];
 	view: ForecastViewFilter;
 	bucketFilter: FlexBucketFilter;
@@ -141,20 +145,24 @@ export function filterForecastMonthRows({
 }): {
 	rows: ForecastMonthRow[];
 	flexRows: ForecastMonthRow[];
+	hiddenRows: ForecastMonthRow[];
 	filtered: boolean;
 } {
 	const query = search.trim().toLowerCase();
 	const filtered = view !== "all" || bucketFilter !== "all" || query !== "";
 
-	const matchingFlexSubRows = flexRows.filter((subRow) => {
+	const matchesFlexSubRow = (subRow: ForecastMonthRow) => {
 		if (!matchesSearch(subRow, query)) return false;
 		if (typeof view !== "string") {
 			return matchesSavedView(subRow.target, groups, view, subRow.children);
 		}
 		return true;
-	});
+	};
 
-	const visibleRows = rows.filter((row) => {
+	const matchingFlexSubRows = flexRows.filter(matchesFlexSubRow);
+	const matchingHiddenFlexRows = hiddenFlexRows.filter(matchesFlexSubRow);
+
+	const matchesPlannedRow = (row: ForecastMonthRow) => {
 		if (
 			bucketFilter !== "all" &&
 			row.groupKind === "expense" &&
@@ -168,14 +176,18 @@ export function filterForecastMonthRows({
 		const isFlexBudget = row.target.kind === "flex_budget";
 		const rowMatchesQuery =
 			matchesSearch(row, query) ||
-			(isFlexBudget && matchingFlexSubRows.length > 0);
+			(isFlexBudget &&
+				(matchingFlexSubRows.length > 0 || matchingHiddenFlexRows.length > 0));
 		if (!rowMatchesQuery) return false;
 
 		if (typeof view === "string") {
 			return matchesBuiltInMonthView(row, view);
 		}
 		return matchesSavedView(row.target, groups, view, row.children);
-	});
+	};
+
+	const visibleRows = rows.filter(matchesPlannedRow);
+	const visibleHiddenPlannedRows = hiddenRows.filter(matchesPlannedRow);
 
 	const flexBudgetVisible = visibleRows.some(
 		(row) => row.target.kind === "flex_budget",
@@ -184,6 +196,9 @@ export function filterForecastMonthRows({
 	return {
 		rows: visibleRows,
 		flexRows: flexBudgetVisible ? matchingFlexSubRows : [],
+		hiddenRows: flexBudgetVisible
+			? [...visibleHiddenPlannedRows, ...matchingHiddenFlexRows]
+			: visibleHiddenPlannedRows,
 		filtered,
 	};
 }

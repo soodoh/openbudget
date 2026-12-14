@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	BUDGETING_SCOPE_LABELS,
+	CATEGORY_GROUP_KIND_LABELS,
 	FLEX_BUCKET_LABELS,
 	FORECAST_ANNUAL_TOTAL_MODE_LABELS,
 	type ForecastAnnualTotalMode,
@@ -46,6 +47,7 @@ export function ForecastYearlyCalendarView({
 	budgetId,
 	calendar,
 	visibleRows,
+	visibleHiddenRows,
 	groups,
 	currency,
 	planSavePending,
@@ -55,6 +57,7 @@ export function ForecastYearlyCalendarView({
 	budgetId: string;
 	calendar: ForecastYearlyCalendar;
 	visibleRows: readonly ForecastCalendarRow[];
+	visibleHiddenRows: readonly ForecastCalendarRow[];
 	groups: readonly ForecastStructureGroup[];
 	currency: string;
 	planSavePending: boolean;
@@ -260,7 +263,7 @@ export function ForecastYearlyCalendarView({
 					</thead>
 
 					<tbody>
-						{visibleRows.length === 0 ? (
+						{visibleRows.length === 0 && visibleHiddenRows.length === 0 ? (
 							<tr>
 								<td
 									colSpan={14}
@@ -287,7 +290,7 @@ export function ForecastYearlyCalendarView({
 							))
 						)}
 
-						{calendar.hiddenActiveCategories.length > 0 && (
+						{visibleHiddenRows.length > 0 && (
 							<>
 								<tr className="border-t bg-muted/25">
 									<td
@@ -306,13 +309,13 @@ export function ForecastYearlyCalendarView({
 												<ChevronRight className="size-3.5" aria-hidden="true" />
 											)}
 											<span>
-												{`Hidden Categories (${calendar.hiddenActiveCategories.length} active in ${calendar.year})`}
+												{`Hidden Categories (${visibleHiddenRows.length} active in ${calendar.year})`}
 											</span>
 										</button>
 									</td>
 								</tr>
 								{showHiddenRows &&
-									calendar.hiddenActiveCategories.map((hiddenRow) => (
+									visibleHiddenRows.map((hiddenRow) => (
 										<YearlyCalendarRowItem
 											key={`hidden:${forecastPlanTargetKey(hiddenRow.target)}`}
 											budgetId={budgetId}
@@ -415,7 +418,7 @@ function YearlyCalendarRowItem({
 
 	const subTag =
 		row.groupKind === "income"
-			? "Income"
+			? CATEGORY_GROUP_KIND_LABELS.income
 			: row.target.kind === "flex_budget"
 				? "Lump Sum"
 				: row.target.kind === "category_group"

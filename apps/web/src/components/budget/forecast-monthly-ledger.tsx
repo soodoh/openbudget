@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	BUDGETING_SCOPE_LABELS,
+	CATEGORY_GROUP_KIND_LABELS,
 	FLEX_BUCKET_LABELS,
 	type ForecastLayout,
 	type Minor,
@@ -153,7 +154,7 @@ export function ForecastMonthlyLedger({
 					<span className="text-right">Remaining</span>
 				</div>
 
-				{rows.length === 0 ? (
+				{rows.length === 0 && hiddenActiveCategories.length === 0 ? (
 					<p className="px-4 py-6 text-center text-sm text-muted-foreground">
 						{filtered
 							? hasFocusedViewFilter
@@ -166,7 +167,7 @@ export function ForecastMonthlyLedger({
 						{incomeRows.length > 0 && (
 							<div>
 								<LedgerSectionHeader
-									title="Income"
+									title={CATEGORY_GROUP_KIND_LABELS.income}
 									planned={incomeRows.reduce((s, r) => s + r.planned, 0)}
 									actual={incomeRows.reduce((s, r) => s + r.actual, 0)}
 									remaining={incomeRows.reduce((s, r) => s + r.remaining, 0)}
@@ -444,7 +445,7 @@ export function ForecastMonthlyLedger({
 										const groupTitle =
 											structureGroup?.name ??
 											groupRows[0]?.groupName ??
-											"Expenses";
+											CATEGORY_GROUP_KIND_LABELS.expense;
 										return (
 											<div key={groupId}>
 												<LedgerSectionHeader
@@ -823,14 +824,7 @@ function ForecastPlannedRow({
 													: "text-muted-foreground",
 								)}
 							>
-								{row.groupKind === "income"
-									? formatSignedForecastAmount(
-											row.remaining,
-											currency,
-											formatAmount,
-											hideAmounts,
-										)
-									: formatAmount(row.remaining, currency)}
+								{formatAmount(row.remaining, currency)}
 							</span>
 						</div>
 					</div>

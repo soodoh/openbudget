@@ -690,4 +690,137 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 			},
 		);
 	});
+
+	it("filters hiddenRows and hiddenFlexRows consistently across Focused Views, bucket pills, and search", () => {
+		const hiddenNonMonthlyOverspent: ForecastMonthRow = {
+			target: { kind: "category", categoryId: "cat-hidden-nm" },
+			name: "Hidden Travel",
+			groupId: "grp-bills",
+			groupName: "Bills",
+			groupKind: "expense",
+			flexBucket: "non_monthly",
+			planned: 0,
+			actual: 12_000,
+			rolloverActive: false,
+			rolloverCarry: 0,
+			remaining: -12_000,
+		};
+		const hiddenFlexActive: ForecastMonthRow = {
+			target: { kind: "category", categoryId: "cat-hidden-flex" },
+			name: "Hidden Snacks",
+			groupId: "grp-daily",
+			groupName: "Everyday",
+			groupKind: "expense",
+			flexBucket: "flex",
+			planned: 0,
+			actual: 4_000,
+			rolloverActive: false,
+			rolloverCarry: 0,
+			remaining: -4_000,
+		};
+		const groupsWithHidden: ForecastStructureGroup[] = structureGroups.map(
+			(group) =>
+				group.id === "grp-bills"
+					? {
+							...group,
+							categories: [
+								...group.categories,
+								{
+									id: "cat-hidden-nm",
+									groupId: "grp-bills",
+									name: "Hidden Travel",
+									isHidden: true,
+									flexBucket: "non_monthly",
+								},
+							],
+						}
+					: group.id === "grp-daily"
+						? {
+								...group,
+								categories: [
+									...group.categories,
+									{
+										id: "cat-hidden-flex",
+										groupId: "grp-daily",
+										name: "Hidden Snacks",
+										isHidden: true,
+										flexBucket: "flex",
+									},
+								],
+							}
+						: group,
+		);
+		const flexRows = [salaryRow, rentRow, autoRow, kidsRow, flexBudgetRow];
+		const flexSubRows = [groceriesRow, diningRow];
+
+		// Unrelated saved view ("cat-rent") excludes all non-matching hidden rows
+		expect(
+			filterForecastMonthRows({
+				rows: flexRows,
+				flexRows: flexSubRows,
+				hiddenRows: [hiddenNonMonthlyOverspent],
+				hiddenFlexRows: [hiddenFlexActive],
+				groups: groupsWithHidden,
+				view: new Set(["cat-rent"]),
+				bucketFilter: "all",
+				search: "",
+			}).hiddenRows,
+		).toEqual([]);
+
+		// Overspent built-in view includes overspent hidden Non-Monthly row, and excludes hidden Flex row when Flex Budget itself is under budget (+15_000 remaining)
+		expect(
+			filterForecastMonthRows({
+				rows: flexRows,
+				flexRows: flexSubRows,
+				hiddenRows: [hiddenNonMonthlyOverspent],
+				hiddenFlexRows: [hiddenFlexActive],
+				groups: groupsWithHidden,
+				view: "overspent",
+				bucketFilter: "all",
+				search: "",
+			}).hiddenRows.map((r) => r.name),
+		).toEqual(["Hidden Travel"]);
+
+		// Bucket pill "fixed" excludes Non-Monthly and Flex hidden rows; "flex" includes only hiddenFlexRows
+		expect(
+			filterForecastMonthRows({
+				rows: flexRows,
+				flexRows: flexSubRows,
+				hiddenRows: [hiddenNonMonthlyOverspent],
+				hiddenFlexRows: [hiddenFlexActive],
+				groups: groupsWithHidden,
+				view: "all",
+				bucketFilter: "fixed",
+				search: "",
+			}).hiddenRows,
+		).toEqual([]);
+		expect(
+			filterForecastMonthRows({
+				rows: flexRows,
+				flexRows: flexSubRows,
+				hiddenRows: [hiddenNonMonthlyOverspent],
+				hiddenFlexRows: [hiddenFlexActive],
+				groups: groupsWithHidden,
+				view: "all",
+				bucketFilter: "flex",
+				search: "",
+			}).hiddenRows.map((r) => r.name),
+		).toEqual(["Hidden Snacks"]);
+
+		// Searching a hidden Flex-bucket category keeps Flex Budget visible and surfaces the matching hidden Flex row
+		const searchHiddenFlex = filterForecastMonthRows({
+			rows: flexRows,
+			flexRows: flexSubRows,
+			hiddenRows: [hiddenNonMonthlyOverspent],
+			hiddenFlexRows: [hiddenFlexActive],
+			groups: groupsWithHidden,
+			view: "all",
+			bucketFilter: "all",
+			search: "snacks",
+		});
+		expect(searchHiddenFlex.rows.map((r) => r.name)).toEqual(["Flex Budget"]);
+		expect(searchHiddenFlex.hiddenRows.map((r) => r.name)).toEqual([
+			"Hidden Snacks",
+		]);
+	});
 });
