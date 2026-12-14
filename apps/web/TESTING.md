@@ -20,7 +20,7 @@ bun run test:run # All unit and browser component tests
 bun run test     # Watch mode
 ```
 
-Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run build` or `bun run typecheck` runs.
+Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run typecheck` (which runs `apps/web/scripts/generate-route-tree.ts`), `bun --cwd apps/web scripts/generate-route-tree.ts`, or `bun run build` runs.
 
 From `apps/web`, select a Vitest project:
 
