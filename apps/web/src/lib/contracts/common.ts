@@ -273,6 +273,47 @@ export function accountOnBudgetRefusal(
 	return null;
 }
 
+export const DEFAULT_INVESTMENT_VALUATION_MODE: InvestmentValuationMode =
+	"holdings";
+export const DEFAULT_CASH_SETTLEMENT_BALANCE: Minor = 0;
+
+export const ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE =
+	"Valuation mode and cash settlement balance apply only to investment accounts";
+export const CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE =
+	"Cash settlement balance must be an integer minor amount";
+
+/**
+ * Shared invariant for `valuationMode` and `cashSettlementBalance` on an
+ * account: validates integer minor units and refuses non-default investment
+ * settings on non-investment accounts, while permitting the default
+ * `"holdings"` / `0` values exported on non-investment backup rows.
+ */
+export function accountInvestmentSettingsRefusal(
+	type: AccountType,
+	settings: {
+		valuationMode?: InvestmentValuationMode;
+		cashSettlementBalance?: Minor;
+	},
+): string | null {
+	const { valuationMode, cashSettlementBalance } = settings;
+	if (
+		cashSettlementBalance !== undefined &&
+		!isValidMinor(cashSettlementBalance)
+	) {
+		return CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE;
+	}
+	if (isInvestmentAccountType(type)) return null;
+	if (
+		(valuationMode !== undefined &&
+			valuationMode !== DEFAULT_INVESTMENT_VALUATION_MODE) ||
+		(cashSettlementBalance !== undefined &&
+			cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE)
+	) {
+		return ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE;
+	}
+	return null;
+}
+
 export function accountClassificationLabel(account: {
 	onBudget: boolean;
 	type: AccountType;

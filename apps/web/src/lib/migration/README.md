@@ -32,6 +32,13 @@ source.
 - The currency (`isSupportedCurrency`) and timezone are valid.
 - Refs are unique per entity kind and resolve. A `transferPairSnapshot`'s
   Category ref only has to resolve.
+- Account off-budget and investment settings invariants: Tracking Accounts and
+  Investment Accounts must have `onBudget = false` (`accountOnBudgetRefusal` in
+  `lib/contracts/common.ts`), and `cashSettlementBalance` must be a valid
+  integer Minor amount with non-default `valuationMode` (`balance_only`) or
+  non-zero `cashSettlementBalance` refused on non-investment accounts
+  (`accountInvestmentSettingsRefusal` in `lib/contracts/common.ts`, also used
+  by `AccountService.create`).
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -138,7 +145,7 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 7 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -183,6 +190,7 @@ new version and adds the next one.
 | 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
 | 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
 | 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
+| 7               | The release that includes this change       | Off-budget Investment Account subtypes and per-account `valuationMode` and `cashSettlementBalance` fields   |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -210,6 +218,10 @@ not on which sections the file has.
 `upgradeFromVersion5` then reads a version 5 file as version 6 with no
 Transaction Rules, Focused Views or import mappings. A file older than version
 6 that already has one of those sections is reported as damaged.
+
+`upgradeFromVersion6` then reads a version 6 file as version 7, defaulting
+missing `valuationMode` and `cashSettlementBalance` fields on `accounts` rows
+to `"holdings"` and `0`.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only

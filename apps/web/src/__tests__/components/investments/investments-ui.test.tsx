@@ -552,14 +552,17 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			.element(page.getByTestId("holding-gain-h-btc"))
 			.toHaveTextContent(AMOUNT_MASK);
 
-		// Asset Allocation chart segment tooltip & aria-label mask amounts and percentages
+		// Hovering the SVG donut slice directly activates the masked tooltip and center readout
 		const segment = page.getByTestId("allocation-segment-crypto");
 		await expect
 			.element(segment)
 			.toHaveAttribute("aria-label", `Cryptocurrency: ${AMOUNT_MASK}`);
-		await page.getByTestId("allocation-legend-crypto").hover();
+		await segment.hover({ position: { x: 64, y: 10 } });
 		await expect
 			.element(page.getByTestId("allocation-tooltip"))
 			.toHaveTextContent(`Cryptocurrency: ${AMOUNT_MASK}`);
+		await expect
+			.element(page.getByTestId("allocation-center-value"))
+			.toHaveTextContent(AMOUNT_MASK);
 	});
 });

@@ -300,7 +300,7 @@ export class InvestmentService {
 		).toUpperCase();
 
 		const id = generateId();
-		this.db.transaction(
+		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -319,16 +319,15 @@ export class InvestmentService {
 						externalHoldingId: parsed.externalHoldingId ?? null,
 					})
 					.run();
+				const detail = this.buildAccountDetail(tx, budgetId, accountId);
+				const created = detail.holdings.find((h) => h.id === id);
+				if (!created) {
+					throw new InvestmentServiceError(404, "Holding not found");
+				}
+				return created;
 			},
 			{ behavior: "immediate" },
 		);
-
-		const detail = this.buildAccountDetail(this.db, budgetId, accountId);
-		const created = detail.holdings.find((h) => h.id === id);
-		if (!created) {
-			throw new InvestmentServiceError(404, "Holding not found");
-		}
-		return created;
 	}
 
 	updateHolding(
@@ -341,7 +340,7 @@ export class InvestmentService {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(updateHoldingInputSchema, draft);
 
-		this.db.transaction(
+		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -396,16 +395,15 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
+				const detail = this.buildAccountDetail(tx, budgetId, accountId);
+				const updated = detail.holdings.find((h) => h.id === holdingId);
+				if (!updated) {
+					throw new InvestmentServiceError(404, "Holding not found");
+				}
+				return updated;
 			},
 			{ behavior: "immediate" },
 		);
-
-		const detail = this.buildAccountDetail(this.db, budgetId, accountId);
-		const updated = detail.holdings.find((h) => h.id === holdingId);
-		if (!updated) {
-			throw new InvestmentServiceError(404, "Holding not found");
-		}
-		return updated;
 	}
 
 	deleteHolding(

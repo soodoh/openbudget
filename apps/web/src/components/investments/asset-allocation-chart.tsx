@@ -109,20 +109,24 @@ export function AssetAllocationChart({
 									className="stroke-muted"
 								/>
 								{segments.map(({ slice, dashLength, dashOffset, tooltip }) => (
+									// biome-ignore lint/a11y/noStaticElementInteractions: SVG donut slices support pointer hover; keyboard focus is provided via the legend buttons.
 									<circle
 										key={slice.assetClass}
 										cx="70"
 										cy="70"
 										r={RADIUS}
 										fill="none"
+										pointerEvents="stroke"
 										strokeWidth={
 											hoveredClass === slice.assetClass ? "23" : "20"
 										}
 										strokeDasharray={`${dashLength} ${CIRCUMFERENCE}`}
 										strokeDashoffset={dashOffset}
-										className={`transition-all ${ASSET_CLASS_STROKE_COLORS[slice.assetClass]}`}
+										className={`cursor-pointer transition-all ${ASSET_CLASS_STROKE_COLORS[slice.assetClass]}`}
 										data-testid={`allocation-segment-${slice.assetClass}`}
 										aria-label={tooltip}
+										onMouseEnter={() => setHoveredClass(slice.assetClass)}
+										onMouseLeave={() => setHoveredClass(null)}
 									>
 										<title>{tooltip}</title>
 									</circle>

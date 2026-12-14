@@ -64,6 +64,8 @@ export function makeAccount(
 		onBudget: true,
 		closed: false,
 		notes: null,
+		valuationMode: "holdings",
+		cashSettlementBalance: 0,
 		sortOrder: 0,
 		sourceBalance: null,
 		...overrides,

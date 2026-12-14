@@ -245,13 +245,15 @@ export function InvestmentAccountDetailView({
 				{isBalanceOnly && (
 					<Alert data-testid="balance-only-notice">
 						<AlertDescription>
-							This account is in <strong>Balance Only</strong> mode. Its working
-							balance uses the ledger balance (
+							This account is in{" "}
+							<strong>{INVESTMENT_VALUATION_MODE_LABELS.balance_only}</strong>{" "}
+							mode. Its working balance uses the ledger balance (
 							{formatAmount(detail.ledgerBalance, budgetCurrency)}). Your{" "}
 							{detail.holdings.length}{" "}
 							{detail.holdings.length === 1 ? "holding" : "holdings"} and cash
 							settlement balance are preserved and will be restored when you
-							switch back to <strong>Holdings</strong> mode.
+							switch back to{" "}
+							<strong>{INVESTMENT_VALUATION_MODE_LABELS.holdings}</strong> mode.
 						</AlertDescription>
 					</Alert>
 				)}

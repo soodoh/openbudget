@@ -13,6 +13,7 @@ import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions
 import {
 	ACCOUNT_TYPES,
 	type AccountType,
+	accountInvestmentSettingsRefusal,
 	accountOnBudgetRefusal,
 	type BudgetRole,
 	type Day,
@@ -493,14 +494,12 @@ export class AccountService {
 		if (onBudgetRefusal) {
 			throw new ServiceError(422, onBudgetRefusal);
 		}
-		if (
-			!isInvestmentAccountType(type) &&
-			(valuationMode !== undefined || cashSettlementBalance !== undefined)
-		) {
-			throw new ServiceError(
-				422,
-				"Valuation mode and cash settlement balance apply only to investment accounts",
-			);
+		const investmentSettingsRefusal = accountInvestmentSettingsRefusal(type, {
+			valuationMode,
+			cashSettlementBalance,
+		});
+		if (investmentSettingsRefusal) {
+			throw new ServiceError(422, investmentSettingsRefusal);
 		}
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {

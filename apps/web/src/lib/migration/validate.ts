@@ -1,6 +1,7 @@
 import { autoSplitRuleIssues } from "@/lib/auto-split";
 import { referenceMonthlyIncomeModeRefusal } from "@/lib/contracts/budget";
 import {
+	accountInvestmentSettingsRefusal,
 	accountOnBudgetRefusal,
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -146,6 +147,10 @@ export function validateNormalizedImport(
 	for (const account of data.accounts) {
 		failRefusals(`Account "${account.name}"`, [
 			accountOnBudgetRefusal(account.type, account.onBudget),
+			accountInvestmentSettingsRefusal(account.type, {
+				valuationMode: account.valuationMode,
+				cashSettlementBalance: account.cashSettlementBalance,
+			}),
 		]);
 	}
 

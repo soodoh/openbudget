@@ -500,4 +500,75 @@ describe("InvestmentService", () => {
 			),
 		).toThrow(expect.objectContaining({ status: 409 }));
 	});
+
+	it("rolls back createHolding and updateHolding when valuation overflows safe integer range", () => {
+		const brokerage = accounts.create(
+			"budget-zb",
+			{ name: "Overflow Test Brokerage", type: "inv_brokerage" },
+			"editor",
+		);
+
+		// Overflowing createHolding rolls back without persisting a poison row
+		expect(() =>
+			investments.createHolding(
+				"budget-zb",
+				brokerage.id,
+				{
+					symbol: "HUGE",
+					name: "Overflow Asset",
+					assetClass: "other",
+					quantity: "1000000000000",
+					averageCostBasis: 100,
+					pricingSource: "manual",
+					manualPrice: 100_000_000,
+				},
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 400 }));
+
+		expect(
+			investments.getAccountDetail("budget-zb", brokerage.id).holdings,
+		).toEqual([]);
+		expect(accounts.list("budget-zb")).toHaveLength(1);
+		expect(investments.getPortfolio("budget-zb").totalValue).toBe(0);
+
+		// Valid holding survives an overflowing updateHolding untouched
+		const valid = investments.createHolding(
+			"budget-zb",
+			brokerage.id,
+			{
+				symbol: "VTI",
+				name: "Vanguard Total Stock",
+				assetClass: "us_equity",
+				quantity: "10",
+				averageCostBasis: 20_000,
+				pricingSource: "manual",
+				manualPrice: 25_000,
+			},
+			"editor",
+		);
+		expect(() =>
+			investments.updateHolding(
+				"budget-zb",
+				brokerage.id,
+				valid.id,
+				{ quantity: "1000000000000", manualPrice: 100_000_000 },
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 400 }));
+
+		const afterFailedUpdate = investments.getAccountDetail(
+			"budget-zb",
+			brokerage.id,
+		);
+		expect(afterFailedUpdate.holdings).toHaveLength(1);
+		expect(afterFailedUpdate.holdings[0]).toMatchObject({
+			id: valid.id,
+			quantity: "10",
+			manualPrice: 25_000,
+			marketValue: 250_000,
+		});
+		expect(accounts.list("budget-zb")[0].workingBalance).toBe(250_000);
+		expect(investments.getPortfolio("budget-zb").totalValue).toBe(250_000);
+	});
 });
