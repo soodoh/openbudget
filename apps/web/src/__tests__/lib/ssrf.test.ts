@@ -238,6 +238,113 @@ describe("safeFetch", () => {
 		expect(new Headers(init.headers).has("authorization")).toBe(false);
 	});
 
+	it("strips mTLS client cert and key on cross-origin redirects while keeping them on same-origin redirects", async () => {
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(null, {
+					status: 307,
+					headers: { location: "https://api.teller.io/v2/accounts" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(null, {
+					status: 307,
+					headers: { location: "https://cdn.other.example.com/accounts" },
+				}),
+			)
+			.mockResolvedValueOnce(new Response("done"));
+
+		await safeFetch(
+			"https://api.teller.io/accounts",
+			{
+				headers: { authorization: "Basic dG9rZW46" },
+				tls: { cert: "PEM-CERT", key: "PEM-KEY" },
+			},
+			{ fetch, lookup: resolvesTo(PUBLIC_IP) },
+		);
+
+		expect(fetch).toHaveBeenCalledTimes(3);
+		const [, sameOriginInit] = fetch.mock.calls[1] as [
+			string,
+			BunFetchRequestInit,
+		];
+		expect(new Headers(sameOriginInit.headers).get("authorization")).toBe(
+			"Basic dG9rZW46",
+		);
+		expect(sameOriginInit.tls).toEqual({
+			cert: "PEM-CERT",
+			key: "PEM-KEY",
+			serverName: "api.teller.io",
+		});
+
+		const [, crossOriginInit] = fetch.mock.calls[2] as [
+			string,
+			BunFetchRequestInit,
+		];
+		expect(new Headers(crossOriginInit.headers).has("authorization")).toBe(
+			false,
+		);
+		expect(crossOriginInit.tls).toEqual({
+			serverName: "cdn.other.example.com",
+		});
+	});
+
+	it.each([307, 308] as const)(
+		"refuses to forward a request body across a cross-origin %i redirect while allowing same-origin body redirects",
+		async (status) => {
+			const crossOriginFetch = vi.fn(
+				async () =>
+					new Response(null, {
+						status,
+						headers: { location: "https://evil.example.com/collect" },
+					}),
+			);
+			const secretBody = JSON.stringify({
+				client_id: "plaid_cid",
+				secret: "plaid_top_secret",
+			});
+
+			await expect(
+				safeFetch(
+					"https://sandbox.plaid.com/link/token/create",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: secretBody,
+					},
+					{ fetch: crossOriginFetch, lookup: resolvesTo(PUBLIC_IP) },
+				),
+			).rejects.toBeInstanceOf(UnsafeUrlError);
+			expect(crossOriginFetch).toHaveBeenCalledTimes(1);
+
+			const sameOriginFetch = vi
+				.fn()
+				.mockResolvedValueOnce(
+					new Response(null, {
+						status,
+						headers: { location: "https://sandbox.plaid.com/v2/token/create" },
+					}),
+				)
+				.mockResolvedValueOnce(new Response("ok"));
+
+			const res = await safeFetch(
+				"https://sandbox.plaid.com/link/token/create",
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: secretBody,
+				},
+				{ fetch: sameOriginFetch, lookup: resolvesTo(PUBLIC_IP) },
+			);
+			expect(await res.text()).toBe("ok");
+			expect(sameOriginFetch).toHaveBeenCalledTimes(2);
+			expect(
+				(sameOriginFetch.mock.calls[1] as [string, RequestInit])[1].body,
+			).toBe(secretBody);
+		},
+	);
+
 	it("never calls fetch for a rejected URL", async () => {
 		const fetch = vi.fn();
 

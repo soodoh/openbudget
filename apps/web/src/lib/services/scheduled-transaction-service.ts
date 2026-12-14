@@ -55,8 +55,10 @@ import {
 	advanceScheduledDate,
 	canRewindNextDate,
 	getTodayInTimezone,
+	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -67,7 +69,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { hasPostedLedgerRow } from "./recurring-service";
+import { hasPostedLedgerRow, isOccurrenceResolved } from "./recurring-service";
 import {
 	liveLink,
 	loadResolvedOccurrenceDates,
@@ -254,7 +256,9 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate
+					nextDate === current.nextDate &&
+					usesAnchorDay(current.frequency) &&
+					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
@@ -354,7 +358,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
-				requireEnterableOccurrence(tx, schedule, occurrenceDate);
+				requireEnterableOccurrence(tx, budgetId, schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
 				if (!recordOccurrence(tx, schedule, occurrenceDate)) {
 					// A Skip or dead Link is taken over, so a surviving override is a live Link.
@@ -921,21 +925,23 @@ function requireOccurrenceDate(
 
 /**
  * Throws unless Enter Now may post `occurrenceDate`: `nextDate`, one already
- * recorded, or one due after `nextDate`. A posted occurrence whose ledger row
- * is gone is Missed again, so it is entered afresh. Any occurrence but
- * `nextDate` is unavailable once skipped, linked, or posted: `nextDate` is
+ * recorded, or one due after `nextDate`, and not already resolved by a ledger
+ * row. A posted occurrence whose ledger row is gone is Missed again, so it is
+ * entered afresh unless automatic resolution already pays it. Any occurrence
+ * but `nextDate` is unavailable once skipped, linked, or posted: `nextDate` is
  * what the register offers, so an edit that makes a skipped occurrence next
  * still lets it be entered by hand.
  */
 function requireEnterableOccurrence(
 	db: Db,
+	budgetId: string,
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
 	const recorded = db
 		.select({
 			status: scheduledTransactionOccurrence.status,
-			linkedTransactionId: scheduledTransactionOccurrence.linkedTransactionId,
+			liveLink,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
@@ -956,25 +962,26 @@ function requireEnterableOccurrence(
 			"That date is not an occurrence of this schedule. Refresh and try again.",
 		);
 	}
-	if (!recorded) return;
-	if (recorded.status === "posted") {
-		if (hasPostedLedgerRow(db, schedule, occurrenceDate)) {
-			throw new ServiceError(
-				409,
-				"Scheduled occurrence has already been posted",
-			);
-		}
-		return;
+	if (
+		recorded?.status === "posted" &&
+		hasPostedLedgerRow(db, schedule, occurrenceDate)
+	) {
+		throw new ServiceError(409, "Scheduled occurrence has already been posted");
 	}
-	if (recorded.linkedTransactionId !== null) {
+	if (recorded?.liveLink) {
 		throw new ServiceError(
 			409,
 			"Scheduled occurrence is already linked to a transaction",
 		);
 	}
-	if (occurrenceDate === schedule.nextDate) return;
-	if (recorded.status === "skipped") {
+	if (recorded?.status === "skipped" && occurrenceDate !== schedule.nextDate) {
 		throw new ServiceError(409, "Scheduled occurrence has been skipped");
+	}
+	if (isOccurrenceResolved(db, budgetId, schedule.id, occurrenceDate)) {
+		throw new ServiceError(
+			409,
+			"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+		);
 	}
 }
 
@@ -1177,9 +1184,9 @@ function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
 /**
  * Records `occurrenceDate` as posted, storing the original occurrence date
  * independently of editable ledger entries. Posting takes over a Skip, a Link
- * whose transaction was deleted, or an orphaned `posted` record whose ledger
- * row is gone; an occurrence with a live posted row or a live Link returns
- * false.
+ * whose transaction was deleted or hidden, or an orphaned `posted` record whose
+ * ledger row is gone; an occurrence with a live posted row or a live Link
+ * returns false.
  */
 function recordOccurrence(
 	db: Db,

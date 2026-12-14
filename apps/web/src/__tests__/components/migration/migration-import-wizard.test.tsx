@@ -88,7 +88,260 @@ const preview: MigrationPreview = {
 			matches: true,
 		},
 	],
+	categoryGroups: [],
+	tags: [
+		{ name: "Tax Deductible", color: "red" },
+		{ name: "Blue", color: "blue" },
+	],
+	memberAttribution: [],
+	transferPairing: null,
 	flagTagMappings: [],
+};
+
+const monarchPreview: MigrationPreview = {
+	source: "monarch",
+	canCommit: true,
+	errors: [],
+	sourceFormat: null,
+	warnings: [
+		{
+			code: "monarch_owner_attribution_shared",
+			message:
+				"Monarch Owner labels (Alex) will import as Shared under the importing user because a brand-new Migration Import Budget starts with only you.",
+		},
+		{
+			code: "monarch_unpaired_transfers",
+			message:
+				"1 Transfer / Credit Card Payment row could not be paired within ±3 days and will import as uncategorized.",
+		},
+	],
+	budget: {
+		name: "Monarch Money",
+		currency: "USD",
+		mode: "forecast",
+		timezone: "UTC",
+		forecastLayout: "category",
+	},
+	modeSummary:
+		"Forecast Mode (Category Layout) (default for Monarch Money). To switch modes later, use Fresh Start.",
+	counts: {
+		accounts: 2,
+		budgetAccounts: 2,
+		trackingAccounts: 0,
+		closedAccounts: 0,
+		categoryGroups: 2,
+		categories: 3,
+		payees: 4,
+		tags: 2,
+		transactions: 6,
+		splits: 0,
+		transfers: 1,
+		assignedMonths: 0,
+		targets: 0,
+		targetSnoozes: 0,
+		scheduledTransactions: 0,
+		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
+	},
+	accounts: [
+		{
+			ref: "account-1",
+			name: "Checking",
+			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 5,
+			balance: -36_130,
+			sourceBalance: null,
+			matches: true,
+		},
+		{
+			ref: "account-2",
+			name: "Sapphire",
+			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 1,
+			balance: 25_000,
+			sourceBalance: null,
+			matches: true,
+		},
+	],
+	categoryGroups: [
+		{
+			name: "Income",
+			kind: "income",
+			categories: [{ name: "Paychecks", flexBucket: "flex" }],
+		},
+		{
+			name: "Expenses",
+			kind: "expense",
+			categories: [
+				{ name: "Coffee", flexBucket: "flex" },
+				{ name: "Transit", flexBucket: "flex" },
+			],
+		},
+	],
+	tags: [
+		{ name: "Work", color: "red" },
+		{ name: "Reimbursable", color: "orange" },
+	],
+	memberAttribution: [
+		{
+			sourceOwner: "Alex",
+			label: "Alex",
+			rowCount: 1,
+			mappedTo: "Shared (importing user)",
+		},
+		{
+			sourceOwner: null,
+			label: "Unassigned",
+			rowCount: 5,
+			mappedTo: "Shared (importing user)",
+		},
+	],
+	transferPairing: {
+		paired: [
+			{
+				fromAccount: "Checking",
+				toAccount: "Sapphire",
+				outflowDate: "2026-02-27",
+				inflowDate: "2026-03-01",
+				amount: 25_000,
+				dayDistance: 2,
+				categoryLabel: "Credit Card Payment",
+			},
+		],
+		unpaired: [
+			{
+				account: "Checking",
+				date: "2026-03-05",
+				amount: -10_000,
+				payee: null,
+				categoryLabel: "Transfer",
+			},
+		],
+	},
+	flagTagMappings: [],
+};
+
+const ynabPreview: MigrationPreview = {
+	source: "ynab",
+	canCommit: true,
+	errors: [],
+	sourceFormat: null,
+	warnings: [
+		{
+			code: "ynab_loan_accounts_mapped_to_tracking",
+			message:
+				"1 YNAB loan account (Home Mortgage) will be imported as Tracking Accounts (Other Liability) with loan subtype, APR, and minimum monthly payment saved in account notes.",
+		},
+	],
+	budget: {
+		name: "YNAB Household",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		forecastLayout: "flex",
+	},
+	modeSummary:
+		"Zero-Based Mode (default for YNAB imports). To switch modes later, use Fresh Start.",
+	counts: {
+		accounts: 3,
+		budgetAccounts: 1,
+		trackingAccounts: 2,
+		closedAccounts: 1,
+		categoryGroups: 2,
+		categories: 4,
+		payees: 3,
+		tags: 2,
+		transactions: 10,
+		splits: 2,
+		transfers: 1,
+		assignedMonths: 3,
+		targets: 0,
+		targetSnoozes: 0,
+		scheduledTransactions: 0,
+		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
+	},
+	accounts: [
+		{
+			ref: "acc-checking",
+			name: "Checking",
+			type: "checking",
+			sourceAccountType: "checking",
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 5,
+			balance: 150_000,
+			sourceBalance: 150_000,
+			matches: true,
+		},
+		{
+			ref: "acc-mortgage",
+			name: "Home Mortgage",
+			type: "other_liability",
+			sourceAccountType: "mortgage",
+			canOverrideAsCreditCard: false,
+			family: "tracking",
+			onBudget: false,
+			closed: false,
+			transactionCount: 3,
+			balance: -25_000_000,
+			sourceBalance: -25_000_000,
+			matches: true,
+		},
+		{
+			ref: "acc-old-loc",
+			name: "Old HELOC",
+			type: "other_liability",
+			sourceAccountType: "lineOfCredit",
+			canOverrideAsCreditCard: true,
+			family: "tracking",
+			onBudget: false,
+			closed: true,
+			transactionCount: 2,
+			balance: 0,
+			sourceBalance: 0,
+			matches: true,
+		},
+	],
+	categoryGroups: [],
+	tags: [
+		{ name: "Tax Deductible", color: "red" },
+		{ name: "Blue", color: "blue" },
+	],
+	memberAttribution: [],
+	transferPairing: null,
+	flagTagMappings: [
+		{
+			flagColor: "red",
+			flagName: "Tax Deductible",
+			tagName: "Tax Deductible",
+			tagColor: "red",
+			transactionCount: 4,
+		},
+		{
+			flagColor: "blue",
+			flagName: null,
+			tagName: "Blue",
+			tagColor: "blue",
+			transactionCount: 1,
+		},
+	],
 };
 
 const DEFAULT_YNAB_PLANS: YnabPlanSummary[] = [
@@ -158,10 +411,7 @@ it("uploads a backup, previews it without a mode choice, and restores it under t
 	await expect.element(page.getByRole("radio", { name: "YNAB" })).toBeEnabled();
 	await expect
 		.element(page.getByRole("radio", { name: "Monarch Money" }))
-		.toBeDisabled();
-	await expect
-		.element(page.getByRole("radio", { name: "Monarch Money" }))
-		.toHaveAccessibleDescription(/^Coming soon\./);
+		.toBeEnabled();
 
 	await uploadBackup();
 
@@ -262,109 +512,238 @@ it("shows no format label for a current backup", async () => {
 	await expect.element(page.getByText(/Legacy backup/)).not.toBeInTheDocument();
 });
 
-const ynabPreview: MigrationPreview = {
-	source: "ynab",
-	canCommit: true,
-	errors: [],
-	sourceFormat: null,
-	warnings: [
-		{
-			code: "ynab_loan_accounts_mapped_to_tracking",
-			message:
-				"1 YNAB loan account (Home Mortgage) will be imported as Tracking Accounts (Other Liability) with loan subtype, APR, and minimum monthly payment saved in account notes.",
+it("uploads and removes multiple Monarch Transactions CSV files, renders the Monarch preview, and commits", async () => {
+	const fetchMock = stubApi(monarchPreview, {
+		commitBody: {
+			id: "new-monarch-budget",
+			name: "Household Monarch",
+			mode: "forecast",
 		},
-	],
-	budget: {
-		name: "YNAB Household",
-		currency: "USD",
-		mode: "zero_based",
-		timezone: "UTC",
-		forecastLayout: "flex",
-	},
-	modeSummary:
-		"Zero-Based Mode (default for YNAB imports). To switch modes later, use Fresh Start.",
-	counts: {
-		accounts: 3,
-		budgetAccounts: 1,
-		trackingAccounts: 2,
-		closedAccounts: 1,
-		categoryGroups: 2,
-		categories: 4,
-		payees: 3,
-		tags: 2,
-		transactions: 10,
-		splits: 2,
-		transfers: 1,
-		assignedMonths: 3,
-		targets: 0,
-		targetSnoozes: 0,
-		scheduledTransactions: 0,
-		balanceSnapshots: 0,
-		transactionRules: 0,
-		focusedViews: 0,
-		importMappings: 0,
-	},
-	accounts: [
-		{
-			ref: "acc-checking",
-			name: "Checking",
-			type: "checking",
-			sourceAccountType: "checking",
-			canOverrideAsCreditCard: false,
-			family: "budget",
-			onBudget: true,
-			closed: false,
-			transactionCount: 5,
-			balance: 150_000,
-			sourceBalance: 150_000,
-			matches: true,
-		},
-		{
-			ref: "acc-mortgage",
-			name: "Home Mortgage",
-			type: "other_liability",
-			sourceAccountType: "mortgage",
-			canOverrideAsCreditCard: false,
-			family: "tracking",
-			onBudget: false,
-			closed: false,
-			transactionCount: 3,
-			balance: -25_000_000,
-			sourceBalance: -25_000_000,
-			matches: true,
-		},
-		{
-			ref: "acc-old-loc",
-			name: "Old HELOC",
-			type: "other_liability",
-			sourceAccountType: "lineOfCredit",
-			canOverrideAsCreditCard: true,
-			family: "tracking",
-			onBudget: false,
-			closed: true,
-			transactionCount: 2,
-			balance: 0,
-			sourceBalance: 0,
-			matches: true,
-		},
-	],
-	flagTagMappings: [
-		{
-			flagColor: "red",
-			flagName: "Tax Deductible",
-			tagName: "Tax Deductible",
-			tagColor: "red",
-			transactionCount: 4,
-		},
-		{
-			flagColor: "blue",
-			flagName: null,
-			tagName: "Blue",
-			tagColor: "blue",
-			transactionCount: 1,
-		},
-	],
-};
+	});
+	const { onCommitted } = await renderWizard();
+
+	const monarchRadio = page.getByRole("radio", { name: "Monarch Money" });
+	await expect.element(monarchRadio).toBeEnabled();
+	await monarchRadio.click();
+
+	const csvInput = page.getByLabelText("Choose Monarch Transactions CSV files");
+	const csvA = "Date,Account,Amount\n2026-02-28,Checking,-5.50";
+	const csvB = "Date,Account,Amount\n2026-03-01,Sapphire,250.00";
+	const csvExtra = "Date,Account,Amount\n2026-03-02,Checking,-1.00";
+
+	await csvInput.upload([
+		new File([csvA], "2026-01-02.csv", { type: "text/csv" }),
+		new File([csvExtra], "wrong.csv", { type: "text/csv" }),
+	]);
+	await csvInput.upload(
+		new File([csvB], "2026-02-03.csv", { type: "text/csv" }),
+	);
+
+	await expect.element(page.getByText("2026-01-02.csv")).toBeVisible();
+	await expect.element(page.getByText("wrong.csv")).toBeVisible();
+	await expect.element(page.getByText("2026-02-03.csv")).toBeVisible();
+
+	await page.getByRole("button", { name: "Remove wrong.csv" }).click();
+	await expect.element(page.getByText("wrong.csv")).not.toBeInTheDocument();
+
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByText(/Forecast Mode \(Category Layout\)/))
+		.toBeVisible();
+	await expect.element(page.getByText("Paychecks")).toBeVisible();
+	await expect.element(page.getByText("Coffee")).toBeVisible();
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.toHaveTextContent("Work");
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-1"))
+		.toHaveTextContent("Reimbursable");
+
+	const attributionTable = page.getByRole("table", {
+		name: "Member Attribution",
+	});
+	await expect
+		.element(
+			attributionTable.getByRole("row", {
+				name: /Alex.*1.*Shared \(importing user\)/,
+			}),
+		)
+		.toBeVisible();
+
+	const pairedTable = page.getByRole("table", { name: "Paired transfers" });
+	await expect
+		.element(
+			pairedTable.getByRole("row", {
+				name: /Checking.*Sapphire.*\$250\.00.*2 days apart/,
+			}),
+		)
+		.toBeVisible();
+
+	const unpairedTable = page.getByRole("table", { name: "Unpaired transfers" });
+	await expect
+		.element(
+			unpairedTable.getByRole("row", {
+				name: /Checking.*2026-03-05.*Transfer.*-\$100\.00/,
+			}),
+		)
+		.toBeVisible();
+
+	const nameInput = page.getByLabelText("Budget Name");
+	await expect.element(nameInput).toHaveValue("Monarch Money");
+	await nameInput.fill("Household Monarch");
+	await page.getByRole("button", { name: "Import Budget" }).click();
+
+	await vi.waitFor(() =>
+		expect(onCommitted).toHaveBeenCalledWith("new-monarch-budget"),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		1,
+		"/api/budgets/import/preview",
+		expect.objectContaining({
+			body: JSON.stringify({
+				source: "monarch",
+				bundle: {
+					transactionsFiles: [
+						{ fileName: "2026-01-02.csv", contents: csvA },
+						{ fileName: "2026-02-03.csv", contents: csvB },
+					],
+				},
+			}),
+		}),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		2,
+		"/api/budgets/import",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({
+				source: "monarch",
+				bundle: {
+					transactionsFiles: [
+						{ fileName: "2026-01-02.csv", contents: csvA },
+						{ fileName: "2026-02-03.csv", contents: csvB },
+					],
+				},
+				name: "Household Monarch",
+			}),
+		}),
+	);
+});
+
+it("blocks Monarch commit when preview reports malformed CSV errors", async () => {
+	stubApi({
+		...monarchPreview,
+		canCommit: false,
+		errors: ["bad.csv: missing required column: Account."],
+		warnings: [],
+		budget: null,
+		modeSummary: null,
+		counts: null,
+		accounts: [],
+		categoryGroups: [],
+		tags: [],
+		memberAttribution: [],
+		transferPairing: null,
+	});
+	const { onCommitted } = await renderWizard();
+
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	await page
+		.getByLabelText("Choose Monarch Transactions CSV files")
+		.upload(new File(["Date,Amount\n"], "bad.csv", { type: "text/csv" }));
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByText("bad.csv: missing required column: Account."))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Import Budget" }))
+		.toBeDisabled();
+	expect(onCommitted).not.toHaveBeenCalled();
+});
+
+it("preserves and individually removes multiple Monarch CSV files sharing the same fileName", async () => {
+	const fetchMock = stubApi(monarchPreview);
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	const csvInput = page.getByLabelText("Choose Monarch Transactions CSV files");
+	const csvJan = "Date,Account,Amount\n2026-01-15,Checking,-10.00";
+	const csvFeb = "Date,Account,Amount\n2026-02-15,Checking,-20.00";
+	const csvMar = "Date,Account,Amount\n2026-03-15,Checking,-30.00";
+
+	await csvInput.upload(
+		new File([csvJan], "transactions.csv", { type: "text/csv" }),
+	);
+	await csvInput.upload(
+		new File([csvFeb], "transactions.csv", { type: "text/csv" }),
+	);
+	await csvInput.upload(
+		new File([csvMar], "transactions.csv", { type: "text/csv" }),
+	);
+
+	await expect.element(page.getByText("Transactions CSVs (3)")).toBeVisible();
+	await page
+		.getByRole("button", { name: "Remove transactions.csv (2)" })
+		.click();
+	await expect.element(page.getByText("Transactions CSVs (2)")).toBeVisible();
+
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		1,
+		"/api/budgets/import/preview",
+		expect.objectContaining({
+			body: JSON.stringify({
+				source: "monarch",
+				bundle: {
+					transactionsFiles: [
+						{ fileName: "transactions.csv", contents: csvJan },
+						{ fileName: "transactions.csv", contents: csvMar },
+					],
+				},
+			}),
+		}),
+	);
+});
+
+it("renders OpenBudget backup previews with duplicate Category Group, Category, and Tag names without key collisions", async () => {
+	stubApi({
+		...preview,
+		categoryGroups: [
+			{
+				name: "Bills",
+				kind: "expense",
+				categories: [
+					{ name: "Utilities", flexBucket: "flex" },
+					{ name: "Utilities", flexBucket: "flex" },
+				],
+			},
+			{
+				name: "Bills",
+				kind: "expense",
+				categories: [{ name: "Rent", flexBucket: "flex" }],
+			},
+		],
+		tags: [
+			{ name: "Shared", color: "blue" },
+			{ name: "Shared", color: "red" },
+		],
+	});
+	await renderWizard();
+
+	await uploadBackup();
+
+	await expect.element(page.getByText("Rent")).toBeVisible();
+	await expect.element(page.getByText("Utilities").first()).toBeVisible();
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.toHaveTextContent("Shared");
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-1"))
+		.toHaveTextContent("Shared");
+});
 
 it("connects YNAB via in-memory PAT without touching browser storage, previews Flag -> Tag and account mappings, and commits", async () => {
 	const secretPat = "ynab_wizard_secret_pat_never_store";
@@ -426,6 +805,9 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 	await expect
 		.element(flagTable.getByRole("row", { name: /Blue.*Blue.*1/ }))
 		.toBeVisible();
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.not.toBeInTheDocument();
 
 	// Commit
 	await page.getByRole("button", { name: "Import Budget" }).click();

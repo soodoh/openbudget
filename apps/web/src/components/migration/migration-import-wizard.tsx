@@ -1,4 +1,11 @@
-import { AlertTriangle, Check, ShieldCheck, Upload } from "lucide-react";
+import {
+	AlertTriangle,
+	Check,
+	FileText,
+	ShieldCheck,
+	Upload,
+	X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { TagPill } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,10 +21,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ACCOUNT_TYPE_LABELS, TAG_COLOR_LABELS } from "@/lib/contracts/common";
+import {
+	ACCOUNT_TYPE_LABELS,
+	CATEGORY_GROUP_KIND_LABELS,
+	TAG_COLOR_LABELS,
+} from "@/lib/contracts/common";
 import {
 	MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS,
 	MIGRATION_SOURCES,
+	type MigrationNamedFile,
 	type MigrationPreview,
 	type MigrationPreviewCounts,
 	type MigrationSourceId,
@@ -66,10 +78,20 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 	return btoa(parts.join(""));
 }
 
+interface LoadedMonarchFile extends MigrationNamedFile {
+	id: string;
+}
+
+function formatDayDistance(days: number): string {
+	if (days === 0) return "Same day";
+	return days === 1 ? "1 day apart" : `${days} days apart`;
+}
+
 /**
- * The **Migration Import** wizard: choose a source, upload a backup or connect
- * YNAB via an in-memory PAT or offline Export ZIP, check the preview, then
- * import into a new Budget. `onCommitted` receives the new Budget's id.
+ * The **Migration Import** wizard: choose a source, upload a backup or Monarch
+ * CSV bundle or connect YNAB via an in-memory PAT or offline Export ZIP, check
+ * the preview, then import into a new Budget atomically. `onCommitted` receives
+ * the new Budget's id.
  */
 export function MigrationImportWizard({
 	onCommitted,
@@ -86,6 +108,7 @@ export function MigrationImportWizard({
 		fileName: string;
 		zipBase64: string;
 	} | null>(null);
+	const [monarchFiles, setMonarchFiles] = useState<LoadedMonarchFile[]>([]);
 	// Strictly in-memory React state: never persisted to browser storage.
 	const [ynabToken, setYnabToken] = useState("");
 	const [ynabPlans, setYnabPlans] = useState<YnabPlanSummary[] | null>(null);
@@ -97,6 +120,8 @@ export function MigrationImportWizard({
 	const commit = useCommitMigrationImport();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const ynabZipInputRef = useRef<HTMLInputElement>(null);
+	const monarchFileInputRef = useRef<HTMLInputElement>(null);
+	const nextFileIdRef = useRef(1);
 
 	const resetMutationsRef = useRef(() => {});
 	resetMutationsRef.current = () => {
@@ -115,6 +140,7 @@ export function MigrationImportWizard({
 	function clearTransientState() {
 		setUpload(null);
 		setYnabZipUpload(null);
+		setMonarchFiles([]);
 		setYnabToken("");
 		setYnabPlans(null);
 		setSelectedYnabPlanId("");
@@ -124,6 +150,7 @@ export function MigrationImportWizard({
 		commit.reset();
 		if (fileInputRef.current) fileInputRef.current.value = "";
 		if (ynabZipInputRef.current) ynabZipInputRef.current.value = "";
+		if (monarchFileInputRef.current) monarchFileInputRef.current.value = "";
 	}
 
 	function selectSource(nextSource: MigrationSourceId) {
@@ -161,6 +188,46 @@ export function MigrationImportWizard({
 		);
 	}
 
+	async function addMonarchFiles(fileList: FileList | null) {
+		if (!fileList || fileList.length === 0) return;
+		const loaded: LoadedMonarchFile[] = await Promise.all(
+			Array.from(fileList).map(async (file) => ({
+				id: `monarch-file-${nextFileIdRef.current++}`,
+				fileName: file.name,
+				contents: await file.text(),
+			})),
+		);
+		setMonarchFiles((prev) => [...prev, ...loaded]);
+		preview.reset();
+		commit.reset();
+		if (monarchFileInputRef.current) monarchFileInputRef.current.value = "";
+	}
+
+	function removeMonarchFile(id: string) {
+		setMonarchFiles((prev) => prev.filter((file) => file.id !== id));
+		preview.reset();
+		commit.reset();
+	}
+
+	function monarchTransactionsPayload(): MigrationNamedFile[] {
+		return monarchFiles.map(({ fileName, contents }) => ({
+			fileName,
+			contents,
+		}));
+	}
+
+	function previewMonarch() {
+		if (monarchFiles.length === 0) return;
+		commit.reset();
+		preview.mutate(
+			{
+				source: "monarch",
+				bundle: { transactionsFiles: monarchTransactionsPayload() },
+			},
+			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
+		);
+	}
+
 	function loadYnabPlans() {
 		const token = ynabToken.trim();
 		if (!token) return;
@@ -192,6 +259,15 @@ export function MigrationImportWizard({
 		);
 	}
 
+	function backFromPreview() {
+		if (source === "monarch") {
+			preview.reset();
+			commit.reset();
+			return;
+		}
+		clearTransientState();
+	}
+
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const trimmedName = name.trim();
@@ -203,6 +279,19 @@ export function MigrationImportWizard({
 				{
 					source: "openbudget_json",
 					contents: upload.contents,
+					name: trimmedName,
+				},
+				{ onSuccess: (created) => onCommitted(created.id) },
+			);
+			return;
+		}
+
+		if (source === "monarch") {
+			if (monarchFiles.length === 0) return;
+			commit.mutate(
+				{
+					source: "monarch",
+					bundle: { transactionsFiles: monarchTransactionsPayload() },
 					name: trimmedName,
 				},
 				{ onSuccess: (created) => onCommitted(created.id) },
@@ -266,11 +355,14 @@ export function MigrationImportWizard({
 		ynabMethod === "zip" &&
 		Boolean(ynabZipUpload) &&
 		result;
+	const showingMonarchPreview =
+		source === "monarch" && monarchFiles.length > 0 && result;
 
 	if (
 		showingOpenBudgetPreview ||
 		showingYnabApiPreview ||
-		showingYnabZipPreview
+		showingYnabZipPreview ||
+		showingMonarchPreview
 	) {
 		const previewSourceMeta =
 			source === "openbudget_json"
@@ -279,20 +371,27 @@ export function MigrationImportWizard({
 						sourceLabel: upload?.fileName ?? "",
 						errorTitle: "This file can't be imported",
 					}
-				: ynabMethod === "zip"
+				: source === "monarch"
 					? {
-							sourcePrefix: "YNAB Export ZIP",
-							sourceLabel: ynabZipUpload?.fileName ?? result.budget?.name ?? "",
-							errorTitle: "This YNAB export ZIP can't be imported",
+							sourcePrefix: monarchFiles.length === 1 ? "File" : "Files",
+							sourceLabel: monarchFiles.map((file) => file.fileName).join(", "),
+							errorTitle: "This file can't be imported",
 						}
-					: {
-							sourcePrefix: "YNAB Plan",
-							sourceLabel:
-								selectedYnabPlan?.name ??
-								result.budget?.name ??
-								selectedYnabPlanId,
-							errorTitle: "This YNAB plan can't be imported",
-						};
+					: ynabMethod === "zip"
+						? {
+								sourcePrefix: "YNAB Export ZIP",
+								sourceLabel:
+									ynabZipUpload?.fileName ?? result.budget?.name ?? "",
+								errorTitle: "This YNAB export ZIP can't be imported",
+							}
+						: {
+								sourcePrefix: "YNAB Plan",
+								sourceLabel:
+									selectedYnabPlan?.name ??
+									result.budget?.name ??
+									selectedYnabPlanId,
+								errorTitle: "This YNAB plan can't be imported",
+							};
 		return (
 			<MigrationPreviewStep
 				preview={result}
@@ -302,7 +401,7 @@ export function MigrationImportWizard({
 				name={name}
 				onNameChange={setName}
 				onSubmit={submit}
-				onBack={clearTransientState}
+				onBack={backFromPreview}
 				committing={commit.isPending}
 				commitError={commit.error?.message ?? null}
 			/>
@@ -368,6 +467,113 @@ export function MigrationImportWizard({
 					disabled={preview.isPending}
 					onSelectFile={(file) => void chooseFile(file)}
 				/>
+			)}
+
+			{source === "monarch" && (
+				<div className="space-y-4">
+					<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
+						<Upload className="size-6 text-muted-foreground" />
+						<p className="text-sm font-medium">
+							{preview.isPending
+								? "Staging Monarch Money CSV bundle…"
+								: "Upload one or more Monarch Transactions CSV files"}
+						</p>
+						<p className="text-muted-foreground text-xs">
+							Overlapping date-range exports are merged and deduplicated
+							automatically.
+						</p>
+						<input
+							ref={monarchFileInputRef}
+							type="file"
+							accept=".csv,text/csv"
+							multiple
+							aria-label="Choose Monarch Transactions CSV files"
+							className="sr-only"
+							onChange={(event) => void addMonarchFiles(event.target.files)}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={preview.isPending}
+							onClick={() => monarchFileInputRef.current?.click()}
+						>
+							Add Transactions CSVs
+						</Button>
+					</section>
+					{monarchFiles.length > 0 && (
+						<Card>
+							<CardHeader>
+								<CardTitle className="text-sm">
+									Transactions CSVs ({monarchFiles.length})
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-3">
+								<ul
+									className="divide-y text-sm"
+									aria-label="Loaded Transactions CSV files"
+								>
+									{(() => {
+										const totalsByName = new Map<string, number>();
+										for (const file of monarchFiles) {
+											totalsByName.set(
+												file.fileName,
+												(totalsByName.get(file.fileName) ?? 0) + 1,
+											);
+										}
+										const seenByName = new Map<string, number>();
+										return monarchFiles.map((file) => {
+											const occurrence =
+												(seenByName.get(file.fileName) ?? 0) + 1;
+											seenByName.set(file.fileName, occurrence);
+											const hasDuplicateName =
+												(totalsByName.get(file.fileName) ?? 0) > 1;
+											const removeLabel = hasDuplicateName
+												? `Remove ${file.fileName} (${occurrence})`
+												: `Remove ${file.fileName}`;
+											return (
+												<li
+													key={file.id}
+													className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+												>
+													<span className="flex items-center gap-2">
+														<FileText className="size-4 text-muted-foreground" />
+														{file.fileName}
+														{hasDuplicateName && (
+															<span className="text-muted-foreground text-xs">
+																({occurrence})
+															</span>
+														)}
+													</span>
+													<Button
+														type="button"
+														variant="ghost"
+														size="sm"
+														aria-label={removeLabel}
+														disabled={preview.isPending}
+														onClick={() => removeMonarchFile(file.id)}
+													>
+														<X className="size-4" />
+														<span className="sr-only">Remove</span>
+													</Button>
+												</li>
+											);
+										});
+									})()}
+								</ul>
+								<div className="flex justify-end">
+									<Button
+										type="button"
+										disabled={preview.isPending}
+										onClick={previewMonarch}
+									>
+										{preview.isPending ? "Previewing…" : "Preview Import"}
+									</Button>
+								</div>
+							</CardContent>
+						</Card>
+					)}
+				</div>
 			)}
 
 			{source === "ynab" && (
@@ -581,6 +787,12 @@ function MigrationPreviewStep({
 }) {
 	const currency = preview.budget?.currency ?? "USD";
 	const isYnab = preview.source === "ynab";
+	const isMonarch = preview.source === "monarch";
+	const isExternalImport = isYnab || isMonarch;
+	const transferPairing = preview.transferPairing;
+	const hasTransfers =
+		transferPairing !== null &&
+		(transferPairing.paired.length > 0 || transferPairing.unpaired.length > 0);
 
 	return (
 		<form className="space-y-6" onSubmit={onSubmit}>
@@ -633,7 +845,9 @@ function MigrationPreviewStep({
 					<AlertDescription>
 						<ul className="list-disc pl-4">
 							{preview.warnings.map((warning) => (
-								<li key={warning.code}>{warning.message}</li>
+								<li key={`${warning.code}:${warning.message}`}>
+									{warning.message}
+								</li>
 							))}
 						</ul>
 					</AlertDescription>
@@ -643,7 +857,9 @@ function MigrationPreviewStep({
 				<Card>
 					<CardHeader>
 						<CardTitle>
-							{isYnab ? "What will be imported" : "What will be restored"}
+							{isExternalImport
+								? "What will be imported"
+								: "What will be restored"}
 						</CardTitle>
 					</CardHeader>
 					<CardContent>
@@ -782,6 +998,176 @@ function MigrationPreviewStep({
 					</CardContent>
 				</Card>
 			)}
+			{preview.categoryGroups.length > 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Category Groups &amp; Categories</CardTitle>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						{preview.categoryGroups.map((group, groupIndex) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+							<div key={groupIndex} className="space-y-2">
+								<div className="flex items-center gap-2 text-sm font-medium">
+									<span>{group.name}</span>
+									<Badge variant="secondary">
+										{CATEGORY_GROUP_KIND_LABELS[group.kind]}
+									</Badge>
+								</div>
+								<div className="flex flex-wrap gap-1.5">
+									{group.categories.map((cat, categoryIndex) => (
+										// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+										<Badge key={categoryIndex} variant="outline">
+											{cat.name}
+										</Badge>
+									))}
+								</div>
+							</div>
+						))}
+					</CardContent>
+				</Card>
+			)}
+			{preview.tags.length > 0 && preview.flagTagMappings.length === 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Tags</CardTitle>
+					</CardHeader>
+					<CardContent className="flex flex-wrap gap-1.5">
+						{preview.tags.map((tagItem, tagIndex) => (
+							<TagPill
+								// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat in invalid backups
+								key={`${tagItem.name}:${tagIndex}`}
+								tag={{
+									id: `preview-tag-${tagIndex}`,
+									name: tagItem.name,
+									color: tagItem.color,
+									isArchived: false,
+								}}
+							/>
+						))}
+					</CardContent>
+				</Card>
+			)}
+			{preview.memberAttribution.length > 0 && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Member Attribution</CardTitle>
+						<CardDescription>
+							Monarch Owner labels mapped for the new Budget.
+						</CardDescription>
+					</CardHeader>
+					<CardContent>
+						<table className="w-full text-sm" aria-label="Member Attribution">
+							<thead>
+								<tr className="border-b text-left text-muted-foreground">
+									<th className="py-1 font-normal">Source Owner</th>
+									<th className="py-1 text-right font-normal">Rows</th>
+									<th className="py-1 text-right font-normal">Maps To</th>
+								</tr>
+							</thead>
+							<tbody>
+								{preview.memberAttribution.map((entry) => (
+									<tr
+										key={entry.sourceOwner ?? "__unassigned"}
+										className="border-b last:border-0"
+									>
+										<td className="py-1">{entry.label}</td>
+										<td className="py-1 text-right tabular-nums">
+											{entry.rowCount}
+										</td>
+										<td className="py-1 text-right">{entry.mappedTo}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</CardContent>
+				</Card>
+			)}
+			{hasTransfers && transferPairing && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Transfer Pairing</CardTitle>
+						<CardDescription>
+							Reciprocal Transfer and Credit Card Payment rows paired within ±3
+							days.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						{transferPairing.paired.length > 0 && (
+							<div className="space-y-2">
+								<h4 className="text-sm font-medium">
+									Paired transfers ({transferPairing.paired.length})
+								</h4>
+								<table className="w-full text-sm" aria-label="Paired transfers">
+									<thead>
+										<tr className="border-b text-left text-muted-foreground">
+											<th className="py-1 font-normal">From</th>
+											<th className="py-1 font-normal">To</th>
+											<th className="py-1 font-normal">Dates</th>
+											<th className="py-1 text-right font-normal">Amount</th>
+											<th className="py-1 text-right font-normal">Timing</th>
+										</tr>
+									</thead>
+									<tbody>
+										{transferPairing.paired.map((pair, index) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: identical transfers can repeat
+											<tr key={index} className="border-b last:border-0">
+												<td className="py-1">{pair.fromAccount}</td>
+												<td className="py-1">{pair.toAccount}</td>
+												<td className="py-1 tabular-nums">
+													{pair.outflowDate === pair.inflowDate
+														? pair.outflowDate
+														: `${pair.outflowDate} → ${pair.inflowDate}`}
+												</td>
+												<td className="py-1 text-right tabular-nums">
+													{formatSafeCurrency(pair.amount, currency)}
+												</td>
+												<td className="py-1 text-right">
+													{formatDayDistance(pair.dayDistance)}
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						)}
+						{transferPairing.unpaired.length > 0 && (
+							<div className="space-y-2">
+								<h4 className="text-sm font-medium">
+									Unpaired transfers ({transferPairing.unpaired.length})
+								</h4>
+								<table
+									className="w-full text-sm"
+									aria-label="Unpaired transfers"
+								>
+									<thead>
+										<tr className="border-b text-left text-muted-foreground">
+											<th className="py-1 font-normal">Account</th>
+											<th className="py-1 font-normal">Date</th>
+											<th className="py-1 font-normal">Category</th>
+											<th className="py-1 font-normal">Payee</th>
+											<th className="py-1 text-right font-normal">Amount</th>
+										</tr>
+									</thead>
+									<tbody>
+										{transferPairing.unpaired.map((row, index) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: identical rows can repeat
+											<tr key={index} className="border-b last:border-0">
+												<td className="py-1">{row.account}</td>
+												<td className="py-1 tabular-nums">{row.date}</td>
+												<td className="py-1">{row.categoryLabel}</td>
+												<td className="py-1">{row.payee ?? "—"}</td>
+												<td className="py-1 text-right tabular-nums">
+													{formatSafeCurrency(row.amount, currency)}
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						)}
+					</CardContent>
+				</Card>
+			)}
 			{commitError && (
 				<p role="alert" className="text-destructive">
 					{commitError}
@@ -789,13 +1175,17 @@ function MigrationPreviewStep({
 			)}
 			<div className="flex flex-wrap justify-end gap-2">
 				<Button type="button" variant="outline" onClick={onBack}>
-					{isYnab ? "Start over" : "Choose another file"}
+					{isYnab
+						? "Start over"
+						: isMonarch
+							? "Back to files"
+							: "Choose another file"}
 				</Button>
 				<Button
 					type="submit"
 					disabled={!preview.canCommit || !name.trim() || committing}
 				>
-					{isYnab
+					{isExternalImport
 						? committing
 							? "Importing…"
 							: "Import Budget"
