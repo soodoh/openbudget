@@ -1601,6 +1601,117 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		describe("dates a cadence edit stranded on or after nextDate", () => {
+			const NOT_AN_OCCURRENCE =
+				"That date is not an occurrence of this schedule. Refresh and try again.";
+
+			/**
+			 * A monthly schedule now on the 20th with `nextDate` 2026-03-20, holding
+			 * records from its old cadence on the 15th (a posted one with a live
+			 * ledger row, a skipped one) and a live Link for 2026-02-20 on `linked`.
+			 */
+			function strandedSchedule() {
+				const bill = schedule({ nextDate: "2026-02-20" });
+				const linked = ledgerRow({
+					date: "2026-02-19",
+					amount: -299,
+					cleared: true,
+				});
+				schedules.linkOccurrence(
+					"budget",
+					bill,
+					"2026-02-20",
+					linked,
+					"editor",
+				);
+				ledgerRow({
+					date: "2026-04-15",
+					amount: -299,
+					scheduledTransactionId: bill,
+				});
+				db.insert(schema.scheduledTransactionOccurrence)
+					.values([
+						{
+							scheduledTransactionId: bill,
+							occurrenceDate: "2026-04-15",
+							status: "posted",
+						},
+						{
+							scheduledTransactionId: bill,
+							occurrenceDate: "2026-05-15",
+							status: "skipped",
+						},
+					])
+					.run();
+				expect(schedules.list("budget")[0].nextDate).toBe("2026-03-20");
+				return { bill, linked };
+			}
+
+			function occurrenceRows() {
+				return db.select().from(schema.scheduledTransactionOccurrence).all();
+			}
+
+			it("Skip rejects a stranded skipped date", () => {
+				const { bill } = strandedSchedule();
+				const before = occurrenceRows();
+
+				expect(() =>
+					schedules.skipOccurrence("budget", bill, "2026-05-15"),
+				).toThrow(
+					expect.objectContaining({ status: 409, message: NOT_AN_OCCURRENCE }),
+				);
+				expect(occurrenceRows()).toEqual(before);
+			});
+
+			it("Link rejects a stranded date and keeps the live Link that holds the transaction", () => {
+				const { bill, linked } = strandedSchedule();
+				const before = occurrenceRows();
+
+				expect(() =>
+					schedules.linkOccurrence(
+						"budget",
+						bill,
+						"2026-05-15",
+						linked,
+						"editor",
+					),
+				).toThrow(
+					expect.objectContaining({ status: 409, message: NOT_AN_OCCURRENCE }),
+				);
+				expect(occurrenceRows()).toEqual(before);
+				expect(
+					occurrenceRows().find(
+						({ occurrenceDate }) => occurrenceDate === "2026-02-20",
+					),
+				).toMatchObject({ status: "linked", linkedTransactionId: linked });
+			});
+
+			it("Enter Now and Skip agree a stranded posted date with a live ledger row is already posted", () => {
+				const { bill } = strandedSchedule();
+
+				for (const act of [
+					() => schedules.postOccurrence("budget", bill, "2026-04-15"),
+					() => schedules.skipOccurrence("budget", bill, "2026-04-15"),
+				]) {
+					expect(act).toThrow(
+						expect.objectContaining({
+							status: 409,
+							message: "Scheduled occurrence has already been posted",
+						}),
+					);
+				}
+			});
+
+			it("still skips an on-cadence date with no record, leaving nextDate", () => {
+				const { bill } = strandedSchedule();
+
+				expect(schedules.skipOccurrence("budget", bill, "2026-04-20")).toEqual({
+					nextDate: "2026-03-20",
+					completed: false,
+				});
+			});
+		});
+
 		it("offers same-Payee Link candidates nearest the due date first", () => {
 			const bill = schedule({ nextDate: "2026-03-03" });
 			const other = schedule({ nextDate: "2026-03-25" });
