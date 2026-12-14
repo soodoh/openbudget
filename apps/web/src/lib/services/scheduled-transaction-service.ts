@@ -412,9 +412,9 @@ export class ScheduledTransactionService {
 	 * automatically again. Undoing one before `nextDate` moves `nextDate` back
 	 * to it, making it the schedule's next unresolved occurrence again, when it
 	 * is still on the schedule's cadence and every cadence occurrence between
-	 * it and `nextDate` is already recorded (posted with a live ledger row,
-	 * skipped, or live-linked); a later advance steps over them. Otherwise
-	 * `nextDate` stays unchanged so unrecorded dates in between are not
+	 * it and `nextDate` is already resolved by a live posted ledger row, a
+	 * Skip, or a live Link; a later advance steps over them. Otherwise
+	 * `nextDate` stays unchanged so unresolved dates in between are not
 	 * re-opened.
 	 */
 	undoOccurrenceOverride(
