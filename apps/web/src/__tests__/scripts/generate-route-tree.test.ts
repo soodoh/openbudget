@@ -1,4 +1,5 @@
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -6,9 +7,19 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { generateRouteTree } from "../../../scripts/generate-route-tree";
+
+const WEB_SRC_DIR = resolve(import.meta.dirname, "../..");
+const START_ENTRY_CANDIDATES = [
+	"start.ts",
+	"start.tsx",
+	"start.mts",
+	"start.js",
+	"start.jsx",
+	"start.mjs",
+];
 
 function createTempApp(onTestFinished: (cleanup: () => void) => void): string {
 	const root = mkdtempSync(join(tmpdir(), "openbudget-route-tree-"));
@@ -25,6 +36,14 @@ describe("generateRouteTree", () => {
 	it("writes src/routeTree.gen.ts with discovered routes and the TanStack Start Register footer", async ({
 		onTestFinished,
 	}) => {
+		// Adding src/start.* changes the footer @tanstack/start-plugin-core emits;
+		// fail loudly so generate-route-tree.ts is updated in lockstep.
+		expect(
+			START_ENTRY_CANDIDATES.filter((name) =>
+				existsSync(join(WEB_SRC_DIR, name)),
+			),
+		).toEqual([]);
+
 		const root = createTempApp(onTestFinished);
 		writeFileSync(
 			join(root, "src", "routes", "login.tsx"),
@@ -63,6 +82,7 @@ describe("generateRouteTree", () => {
 		const staleSource = `import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("/stale")({});\n`;
 		writeFileSync(loginPath, staleSource);
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		onTestFinished(() => warn.mockRestore());
 
 		await generateRouteTree(root);
 
