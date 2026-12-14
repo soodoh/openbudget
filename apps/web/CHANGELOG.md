@@ -1,5 +1,47 @@
 # web
 
+## 0.30.0
+
+### Minor Changes
+
+- 0e4a83d: Add to Recurring and persistent Dismiss for Detected Recurring candidates: Owners and Editors can promote a candidate into a Scheduled Transaction with an editable frequency and `autoPost`, or dismiss its pattern fingerprint (stored in the new `recurring_detection_dismissal` table, idempotent per Budget) so it never resurfaces. Viewers see the tab without actions and the new `POST /recurring/detected/promote` and `/dismiss` endpoints reject their writes.
+
+## 0.29.3
+
+### Patch Changes
+
+- e5831f9: Editing a Scheduled Transaction's frequency without changing its next date now reanchors to that date's day of the month when the old anchor day no longer fits the new cadence (for example, changing a 1st-and-15th twice-a-month schedule on the 15th to monthly), while preserving month-end clamping across month-based frequency edits.
+
+## 0.29.2
+
+### Patch Changes
+
+- b3a3b03: Prevent deleting a Payee or an account that is still referenced by a Transaction Rule (`409`), include Transaction Rules in Payee reference counts and Settings > Payees usage breakdowns, and omit the Register link when a Payee's only uses are Transaction Rules.
+
+## 0.29.1
+
+### Patch Changes
+
+- b3279d1: Repoint Transaction Rules on Category deletion with reassignment, and silently strip lossless dead references when deleting Categories, Category Groups, or Tags.
+
+## 0.29.0
+
+### Minor Changes
+
+- b27e87c: Add Teller (in-memory mTLS with vault-encrypted PEM certificates) and BYO Plaid (`/link/token/create` with Update Mode, `/item/public_token/exchange`, cursor-based `/transactions/sync`, and `/investments/holdings/get`) Bank Sync adapters and Settings > Bank Sync setup/reconnect wizards.
+
+## 0.28.5
+
+### Patch Changes
+
+- 5e19594: Batch scheduled-outflow projection lookups for Scheduled Transaction occurrences entered ahead of `nextDate` into a single occurrence query and a single ledger query per call, keeping live and re-dated posted occurrences excluded across Targets, Auto-Assign, and Forecast Quick-Fill until deleted or hidden.
+
+## 0.28.4
+
+### Patch Changes
+
+- ffab0f0: Reject Enter Now (`postOccurrence`) with 409 when an occurrence is already resolved by automatic Transaction Match or Payee matching, sharing `RecurringService`'s global resolution logic so stale tabs cannot post duplicate transactions.
+
 ## 0.28.3
 
 ### Patch Changes

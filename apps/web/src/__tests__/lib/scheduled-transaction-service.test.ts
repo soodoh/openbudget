@@ -773,6 +773,173 @@ describe("ScheduledTransactionService", () => {
 		expect(reanchored.anchorDay).toBe(15);
 	});
 
+	it("reanchors to nextDate when editing frequency leaves nextDate off the prior anchor day", () => {
+		const twice = service.create("budget", {
+			...base,
+			frequency: "twice_a_month",
+			nextDate: "2026-02-01",
+		});
+		expect(twice.anchorDay).toBe(1);
+		expect(
+			service.postOccurrence("budget", twice.id, "2026-02-01"),
+		).toMatchObject({
+			nextDate: "2026-02-15",
+			completed: false,
+		});
+
+		const monthly = service.update("budget", twice.id, {
+			frequency: "monthly",
+		});
+		expect(monthly).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-02-15",
+			anchorDay: 15,
+		});
+		expect(
+			service.postOccurrence("budget", twice.id, "2026-02-15"),
+		).toMatchObject({
+			nextDate: "2026-03-15",
+			completed: false,
+		});
+
+		// Skipping and undoing the Skip restores nextDate because the anchor matches the monthly cadence
+		expect(service.skipOccurrence("budget", twice.id, "2026-03-15")).toEqual({
+			nextDate: "2026-04-15",
+			completed: false,
+		});
+		expect(
+			service.undoOccurrenceOverride(
+				"budget",
+				twice.id,
+				"2026-03-15",
+				"editor",
+			),
+		).toEqual({
+			nextDate: "2026-03-15",
+			completed: false,
+		});
+	});
+
+	it("preserves a clamped month-end anchor across month-based edits and resets on non-anchored cadences", () => {
+		const scheduled = service.create("budget", {
+			...base,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-01-31"),
+		).toMatchObject({
+			nextDate: "2026-02-28",
+			completed: false,
+		});
+
+		// Omitting nextDate on a memo-only edit or another month-based cadence preserves anchorDay 31
+		expect(
+			service.update("budget", scheduled.id, { memo: "Quarterly rent" }),
+		).toMatchObject({
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		});
+		const quarterly = service.update("budget", scheduled.id, {
+			frequency: "every_3_months",
+		});
+		expect(quarterly).toMatchObject({
+			frequency: "every_3_months",
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-02-28"),
+		).toMatchObject({
+			nextDate: "2026-05-31",
+			completed: false,
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-05-31"),
+		).toMatchObject({
+			nextDate: "2026-08-31",
+			completed: false,
+		});
+
+		// Switching a clamped date to a non-anchored cadence reanchors to nextDate's day of month
+		const clamped = service.create("budget", {
+			...base,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+		});
+		service.postOccurrence("budget", clamped.id, "2026-01-31");
+		expect(
+			service.update("budget", clamped.id, { frequency: "weekly" }),
+		).toMatchObject({
+			frequency: "weekly",
+			nextDate: "2026-02-28",
+			anchorDay: 28,
+		});
+	});
+
+	it("reanchors when switching from a day-based cadence even if nextDate coincidentally matches the stale anchor", () => {
+		// Case 1: weekly created on 2026-01-01 (anchorDay 1), advanced twice to 2026-01-15 -> twice_a_month
+		const weeklyFirst = service.create("budget", {
+			...base,
+			frequency: "weekly",
+			nextDate: "2026-01-01",
+		});
+		expect(weeklyFirst.anchorDay).toBe(1);
+		service.postOccurrence("budget", weeklyFirst.id, "2026-01-01");
+		expect(
+			service.postOccurrence("budget", weeklyFirst.id, "2026-01-08"),
+		).toMatchObject({
+			nextDate: "2026-01-15",
+			completed: false,
+		});
+
+		const twice = service.update("budget", weeklyFirst.id, {
+			frequency: "twice_a_month",
+		});
+		expect(twice).toMatchObject({
+			frequency: "twice_a_month",
+			nextDate: "2026-01-15",
+			anchorDay: 15,
+		});
+		expect(
+			service.postOccurrence("budget", weeklyFirst.id, "2026-01-15"),
+		).toMatchObject({
+			nextDate: "2026-01-30",
+			completed: false,
+		});
+
+		// Case 2: weekly created on 2026-01-31 (anchorDay 31), advanced 4 weeks to 2026-02-28 -> monthly
+		const weeklyMonthEnd = service.create("budget", {
+			...base,
+			frequency: "weekly",
+			nextDate: "2026-01-31",
+		});
+		expect(weeklyMonthEnd.anchorDay).toBe(31);
+		for (const dueDate of [
+			"2026-01-31",
+			"2026-02-07",
+			"2026-02-14",
+			"2026-02-21",
+		] as const) {
+			service.postOccurrence("budget", weeklyMonthEnd.id, dueDate);
+		}
+
+		const monthly = service.update("budget", weeklyMonthEnd.id, {
+			frequency: "monthly",
+		});
+		expect(monthly).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-02-28",
+			anchorDay: 28,
+		});
+		expect(
+			service.postOccurrence("budget", weeklyMonthEnd.id, "2026-02-28"),
+		).toMatchObject({
+			nextDate: "2026-03-28",
+			completed: false,
+		});
+	});
+
 	it.each([
 		{
 			mode: "zero_based",

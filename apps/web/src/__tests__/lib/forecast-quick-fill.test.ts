@@ -14,6 +14,8 @@ import type {
 import { generateId } from "@/lib/id";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 const APRIL: Month = "2027-04";
@@ -246,6 +248,46 @@ describe("Quick-Fill Planned amounts", () => {
 				.rows.map(({ planned }) => planned);
 		expect(filledIn(APRIL)).toEqual([0]);
 		expect(filledIn("2027-05")).toEqual([5000]);
+	});
+
+	it("leaves an occurrence entered ahead out of the scheduled_transactions fill and restores it once deleted", () => {
+		seedBudget();
+		const schedules = new ScheduledTransactionService(db);
+		const transactions = new TransactionService(db);
+		const id = schedule({
+			nextDate: "2027-03-15",
+			amount: -5000,
+			categoryId: groceriesId,
+		});
+		const { transactionId } = schedules.postOccurrence(
+			budgetId,
+			id,
+			"2027-04-15",
+		);
+
+		const inputFor = (month: Month) =>
+			fill("scheduled_transactions", { month, target: groceries });
+		const filledIn = (month: Month) =>
+			planning
+				.previewQuickFill(budgetId, inputFor(month), "editor")
+				.rows.map(({ planned }) => planned);
+
+		expect(filledIn("2027-03")).toEqual([5000]);
+		expect(filledIn(APRIL)).toEqual([0]);
+		expect(filledIn("2027-05")).toEqual([5000]);
+
+		planning.quickFill(budgetId, inputFor(APRIL), "editor");
+		expect(plannedByName(planning.getMonth(budgetId, APRIL))).toEqual({
+			Groceries: 0,
+		});
+
+		transactions.delete(budgetId, transactionId);
+
+		expect(filledIn(APRIL)).toEqual([5000]);
+		planning.quickFill(budgetId, inputFor(APRIL), "editor");
+		expect(plannedByName(planning.getMonth(budgetId, APRIL))).toEqual({
+			Groceries: 5000,
+		});
 	});
 
 	it("runs the By Group worked example: a bulk last month's Actual fill sets Kids to $160 and leaves its Categories' Planned unchanged", () => {

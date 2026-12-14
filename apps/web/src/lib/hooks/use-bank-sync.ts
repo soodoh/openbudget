@@ -4,9 +4,12 @@ import type {
 	BankConnectionDto,
 	BankSyncOverview,
 	ConnectBankInput,
+	CreatePlaidLinkTokenInput,
 	LinkBankAccountsInput,
 	LinkBankAccountsResult,
 	PendingTransactionDto,
+	PlaidLinkTokenDto,
+	ReconnectSessionDto,
 	SyncNowResult,
 	UnlinkTransferResult,
 	UnmatchTransactionResult,
@@ -91,6 +94,27 @@ export function useConnectBank(budgetId: string) {
 	);
 }
 
+export function useCreatePlaidLinkToken(budgetId: string) {
+	return useMutation({
+		mutationFn: (input: CreatePlaidLinkTokenInput) =>
+			ledgerRequest<PlaidLinkTokenDto>(
+				`${bankSyncUrl(budgetId)}/plaid/link-token`,
+				"POST",
+				input,
+			),
+	});
+}
+
+export function useCreateReconnectSession(budgetId: string) {
+	return useMutation({
+		mutationFn: (connectionId: string) =>
+			ledgerRequest<ReconnectSessionDto>(
+				`${connectionUrl(budgetId, connectionId)}/reconnect-session`,
+				"POST",
+			),
+	});
+}
+
 export function useReconnectBank(budgetId: string) {
 	return useBankSyncMutation(
 		budgetId,
@@ -99,12 +123,12 @@ export function useReconnectBank(budgetId: string) {
 			setupToken,
 		}: {
 			connectionId: string;
-			setupToken: string;
+			setupToken?: string;
 		}) =>
 			ledgerRequest<BankConnectionDto>(
 				`${connectionUrl(budgetId, connectionId)}/reconnect`,
 				"POST",
-				{ setupToken },
+				setupToken ? { setupToken } : {},
 			),
 	);
 }

@@ -55,8 +55,10 @@ import {
 	advanceScheduledDate,
 	canRewindNextDate,
 	getTodayInTimezone,
+	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -67,7 +69,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { hasPostedLedgerRow } from "./recurring-service";
+import { hasPostedLedgerRow, isOccurrenceResolved } from "./recurring-service";
 import {
 	liveLink,
 	loadResolvedOccurrenceDates,
@@ -97,7 +99,7 @@ export type UndoOccurrenceOverrideResult = OccurrenceResult;
 
 const NO_RESOLVED_DATES: ReadonlySet<Day> = new Set();
 
-function dayOfMonth(day: Day): number {
+export function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
 }
 
@@ -164,6 +166,26 @@ export class ScheduledTransactionService {
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => this.createWithin(tx, budgetId, input, actorRole),
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * `create` inside the caller's transaction, so a caller can check and
+	 * create atomically. `anchorDay` pins the day of month a monthly or longer
+	 * schedule keeps; it defaults to the day of `nextDate`, which a short
+	 * month may have clamped (a charge on the 31st first due on Feb 28).
+	 */
+	createWithin(
+		tx: Db,
+		budgetId: string,
+		input: CreateScheduledInput,
+		actorRole: BudgetRole,
+		anchorDay?: number,
+	): ScheduledTransactionDto {
+		requireWriteRole(actorRole);
 		const tagIds = input.tagIds && [...new Set(input.tagIds)];
 		const splits = input.splits?.map(normalizeSplit);
 		const {
@@ -187,7 +209,7 @@ export class ScheduledTransactionService {
 			intervalDays,
 			nextDate,
 			endDate,
-			anchorDay: dayOfMonth(nextDate),
+			anchorDay: anchorDay ?? dayOfMonth(nextDate),
 			autoPost,
 			status,
 			amount,
@@ -196,30 +218,25 @@ export class ScheduledTransactionService {
 			memo,
 		};
 		validateScheduleDates(values);
-		return this.db.transaction(
-			(tx) => {
-				validateSplits(tx, budgetId, values, splits ?? []);
-				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
-				if (tagIds) requireTags(tx, budgetId, tagIds);
-				const id = generateId();
-				tx.insert(scheduledTransaction)
-					.values({ id, ...writeValues })
-					.run();
-				if (tagIds && tagIds.length > 0) {
-					tx.insert(scheduledTransactionTag)
-						.values(
-							tagIds.map((tagId) => ({
-								scheduledTransactionId: id,
-								tagId,
-							})),
-						)
-						.run();
-				}
-				if (splits) insertSplits(tx, id, splits);
-				return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
-			},
-			{ behavior: "immediate" },
-		);
+		validateSplits(tx, budgetId, values, splits ?? []);
+		const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
+		if (tagIds) requireTags(tx, budgetId, tagIds);
+		const id = generateId();
+		tx.insert(scheduledTransaction)
+			.values({ id, ...writeValues })
+			.run();
+		if (tagIds && tagIds.length > 0) {
+			tx.insert(scheduledTransactionTag)
+				.values(
+					tagIds.map((tagId) => ({
+						scheduledTransactionId: id,
+						tagId,
+					})),
+				)
+				.run();
+		}
+		if (splits) insertSplits(tx, id, splits);
+		return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
 	}
 
 	update(
@@ -254,7 +271,9 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate
+					nextDate === current.nextDate &&
+					usesAnchorDay(current.frequency) &&
+					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
@@ -354,7 +373,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const schedule = requireSchedule(tx, budgetId, scheduleId);
 				requireActiveSchedule(schedule.status);
-				requireEnterableOccurrence(tx, schedule, occurrenceDate);
+				requireEnterableOccurrence(tx, budgetId, schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
 				if (!recordOccurrence(tx, schedule, occurrenceDate)) {
 					// A Skip or dead Link is taken over, so a surviving override is a live Link.
@@ -921,14 +940,16 @@ function requireOccurrenceDate(
 
 /**
  * Throws unless Enter Now may post `occurrenceDate`: `nextDate`, one already
- * recorded, or one due after `nextDate`. A posted occurrence whose ledger row
- * is gone is Missed again, so it is entered afresh. Any occurrence but
- * `nextDate` is unavailable once skipped, linked, or posted: `nextDate` is
+ * recorded, or one due after `nextDate`, and not already resolved by a ledger
+ * row. A posted occurrence whose ledger row is gone is Missed again, so it is
+ * entered afresh unless automatic resolution already pays it. Any occurrence
+ * but `nextDate` is unavailable once skipped, linked, or posted: `nextDate` is
  * what the register offers, so an edit that makes a skipped occurrence next
  * still lets it be entered by hand.
  */
 function requireEnterableOccurrence(
 	db: Db,
+	budgetId: string,
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
@@ -956,25 +977,26 @@ function requireEnterableOccurrence(
 			"That date is not an occurrence of this schedule. Refresh and try again.",
 		);
 	}
-	if (!recorded) return;
-	if (recorded.status === "posted") {
-		if (hasPostedLedgerRow(db, schedule, occurrenceDate)) {
-			throw new ServiceError(
-				409,
-				"Scheduled occurrence has already been posted",
-			);
-		}
-		return;
+	if (
+		recorded?.status === "posted" &&
+		hasPostedLedgerRow(db, schedule, occurrenceDate)
+	) {
+		throw new ServiceError(409, "Scheduled occurrence has already been posted");
 	}
-	if (recorded.liveLink) {
+	if (recorded?.liveLink) {
 		throw new ServiceError(
 			409,
 			"Scheduled occurrence is already linked to a transaction",
 		);
 	}
-	if (occurrenceDate === schedule.nextDate) return;
-	if (recorded.status === "skipped") {
+	if (recorded?.status === "skipped" && occurrenceDate !== schedule.nextDate) {
 		throw new ServiceError(409, "Scheduled occurrence has been skipped");
+	}
+	if (isOccurrenceResolved(db, budgetId, schedule.id, occurrenceDate)) {
+		throw new ServiceError(
+			409,
+			"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+		);
 	}
 }
 

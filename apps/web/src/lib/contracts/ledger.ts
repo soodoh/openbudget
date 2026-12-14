@@ -85,7 +85,7 @@ export interface PayeeSummary {
 
 /**
  * Every kind of row that can point at a Payee, with its display labels. Adding
- * a kind here makes the server's reference columns and the counts require it.
+ * a kind here makes the server's reference counting and the counts require it.
  */
 export const PAYEE_REFERENCE_KIND_LABELS = {
 	transactions: { one: "transaction", other: "transactions" },
@@ -95,6 +95,10 @@ export const PAYEE_REFERENCE_KIND_LABELS = {
 		other: "scheduled transactions",
 	},
 	scheduledSplits: { one: "scheduled split", other: "scheduled splits" },
+	transactionRules: {
+		one: "Transaction Rule",
+		other: "Transaction Rules",
+	},
 } as const satisfies Record<string, { one: string; other: string }>;
 export type PayeeReferenceKind = keyof typeof PAYEE_REFERENCE_KIND_LABELS;
 export const PAYEE_REFERENCE_KIND_KEYS = Object.keys(

@@ -3,6 +3,7 @@ import {
 	clampDayToMonth,
 	type Day,
 	isValidDay,
+	isValidDayOfMonth,
 	isValidMonth,
 	isValidTimezone,
 	lastDayOfMonth,
@@ -60,12 +61,7 @@ function monthInterval(frequency: ScheduleFrequency): number | null {
 }
 
 function resolveAnchorDay(date: Day, anchorDay?: number | null): number {
-	if (
-		anchorDay != null &&
-		Number.isSafeInteger(anchorDay) &&
-		anchorDay >= 1 &&
-		anchorDay <= 31
-	) {
+	if (anchorDay != null && isValidDayOfMonth(anchorDay)) {
 		return anchorDay;
 	}
 	return Number(date.slice(8));
@@ -75,25 +71,6 @@ function twiceAMonthDays(anchorDay: number): [number, number] {
 	if (anchorDay === 1) return [1, 15];
 	if (anchorDay + 15 <= 31) return [anchorDay, anchorDay + 15];
 	return [anchorDay - 15, anchorDay];
-}
-
-function matchesMonthlyAnchorDay(
-	frequency: ScheduleFrequency,
-	date: Day,
-	anchorDay: number,
-): boolean {
-	const month = monthFromDay(date);
-	if (frequency === "twice_a_month") {
-		const [firstTarget, secondTarget] = twiceAMonthDays(anchorDay);
-		return (
-			date === clampDayToMonth(month, firstTarget) ||
-			date === clampDayToMonth(month, secondTarget)
-		);
-	}
-	if (monthInterval(frequency) !== null) {
-		return date === clampDayToMonth(month, anchorDay);
-	}
-	return false;
 }
 
 /**
@@ -113,9 +90,7 @@ export function deriveScheduleAnchorDay(
 	const nextDay = Number(nextDate.slice(8));
 	if (!firstDate || !isValidDay(firstDate)) return nextDay;
 	const firstDay = Number(firstDate.slice(8));
-	return matchesMonthlyAnchorDay(frequency, nextDate, firstDay)
-		? firstDay
-		: nextDay;
+	return isAnchoredDay(nextDate, frequency, firstDay) ? firstDay : nextDay;
 }
 
 function addDays(day: Day, days: number): Day | null {
@@ -308,6 +283,39 @@ export function isUpcomingOccurrence(
 }
 
 /**
+ * Whether `frequency` anchors occurrences to a day of the month
+ * (`twice_a_month` and month-based cadences).
+ */
+export function usesAnchorDay(frequency: ScheduleFrequency): boolean {
+	return frequency === "twice_a_month" || monthInterval(frequency) !== null;
+}
+
+/**
+ * Whether `date` sits on `anchorDay` (clamped to `date`'s month) for an
+ * anchored `frequency` (`twice_a_month` or month-based). Non-anchored
+ * cadences return `false`.
+ */
+export function isAnchoredDay(
+	date: Day,
+	frequency: ScheduleFrequency,
+	anchorDay: number,
+): boolean {
+	if (!isValidDay(date) || !isValidDayOfMonth(anchorDay)) {
+		return false;
+	}
+	const month = monthFromDay(date);
+	if (frequency === "twice_a_month") {
+		return twiceAMonthDays(anchorDay).some(
+			(target) => clampDayToMonth(month, target) === date,
+		);
+	}
+	if (monthInterval(frequency) !== null) {
+		return clampDayToMonth(month, anchorDay) === date;
+	}
+	return false;
+}
+
+/**
  * Whether rewinding `nextDate` to `date` re-opens only `date`: `date`, before
  * `nextDate`, falls on the schedule's current cadence, and stepping forward
  * from it across `resolvedDates` lands on `nextDate`.
@@ -322,10 +330,7 @@ export function canRewindNextDate(
 		return false;
 	}
 	const anchorDay = resolveAnchorDay(nextDate, schedule.anchorDay);
-	if (
-		(frequency === "twice_a_month" || monthInterval(frequency) !== null) &&
-		!matchesMonthlyAnchorDay(frequency, date, anchorDay)
-	) {
+	if (usesAnchorDay(frequency) && !isAnchoredDay(date, frequency, anchorDay)) {
 		return false;
 	}
 	let day: Day | null = date;
