@@ -44,7 +44,6 @@ import {
 	createYnabFlagTagRegistry,
 	extractYnabTransferAccountName,
 	isYnabInternalMasterGroup,
-	isYnabReadyToAssignCategory,
 	isYnabReadyToAssignCategoryPair,
 	isYnabTransferPayeeName,
 	mapYnabClearedState,
@@ -56,17 +55,8 @@ import {
 	decodeBase64Zip,
 	type ExtractedZipEntry,
 	extractZipEntries,
-	MAX_ZIP_ENTRIES,
-	MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES,
-	MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
 	ZipArchiveError,
 } from "./zip-archive";
-
-export {
-	MAX_ZIP_ENTRIES,
-	MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES,
-	MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
-};
 
 const MAX_PARSE_ERRORS = 20;
 const SPLIT_PLACEHOLDER_CATEGORY_RE = /^split\s*\(multiple categories\)/i;
@@ -355,13 +345,13 @@ const MULTI_CHAR_CURRENCY_SYMBOLS: ReadonlyArray<[RegExp, string]> = [
 	[/(?:^|[\s\d])грн\.?(?=$|[\s)])/i, "UAH"],
 	[/(?:^|[\s(+-])Rs\.?(?=\s|\d)/i, "INR"],
 	[/(?:^|[\s(+-])Php(?=\s|\d)/i, "PHP"],
-	[/(?:^|[\s\d(+-])kr\.?(?=$|[\s\d)])/i, "SEK"],
 ];
+
+const AMBIGUOUS_KR_SYMBOL_RE = /(?:^|[\s\d(+-])kr\.?(?=$|[\s\d)])/i;
 
 const SINGLE_CHAR_CURRENCY_SYMBOLS: ReadonlyArray<[string, string]> = [
 	["€", "EUR"],
 	["£", "GBP"],
-	["¥", "JPY"],
 	["₹", "INR"],
 	["₩", "KRW"],
 	["₪", "ILS"],
@@ -373,7 +363,12 @@ const SINGLE_CHAR_CURRENCY_SYMBOLS: ReadonlyArray<[string, string]> = [
 	["$", "USD"],
 ];
 
-function detectCurrencyInAmount(raw: string): string | null {
+type CurrencyDetection =
+	| { kind: "definitive"; code: string }
+	| { kind: "ambiguous_kr" }
+	| { kind: "ambiguous_yen"; hasFraction: boolean };
+
+function detectCurrencyInAmount(raw: string): CurrencyDetection | null {
 	const value = raw
 		.replace(/[\u200E\u200F\u061C]/g, "")
 		.replace(/\u2212/g, "-")
@@ -383,39 +378,95 @@ function detectCurrencyInAmount(raw: string): string | null {
 	// Explicit ISO 4217 code at start or end (e.g. "EUR 100.00", "-EUR 100,00", "100.00 CAD")
 	const prefixIso = /^[(+-]?\s*([A-Z]{3})(?=[\s+-]|\d|\p{Sc})/u.exec(value);
 	if (prefixIso && isSupportedCurrency(prefixIso[1])) {
-		return prefixIso[1];
+		return { kind: "definitive", code: prefixIso[1] };
 	}
 	const suffixIso = /(?:[\s\u00A0\u202F]|(?<=\d))([A-Z]{3})\)?$/.exec(value);
 	if (suffixIso && isSupportedCurrency(suffixIso[1])) {
-		return suffixIso[1];
+		return { kind: "definitive", code: suffixIso[1] };
 	}
 
 	for (const [pattern, code] of MULTI_CHAR_CURRENCY_SYMBOLS) {
-		if (pattern.test(value)) return code;
+		if (pattern.test(value)) return { kind: "definitive", code };
+	}
+	if (AMBIGUOUS_KR_SYMBOL_RE.test(value)) {
+		return { kind: "ambiguous_kr" };
 	}
 	for (const [symbol, code] of SINGLE_CHAR_CURRENCY_SYMBOLS) {
-		if (value.includes(symbol)) return code;
+		if (value.includes(symbol)) return { kind: "definitive", code };
+	}
+	if (value.includes("¥")) {
+		return {
+			kind: "ambiguous_yen",
+			hasFraction: /\.\d+(?=$|[\s)])/.test(value),
+		};
 	}
 	return null;
 }
 
-function inferYnabZipCurrency(sampleAmounts: Iterable<string>): string {
-	const counts = new Map<string, number>();
+function inferYnabZipCurrency(sampleAmounts: Iterable<string>): {
+	currency: string;
+	warning: MigrationWarning | null;
+} {
+	const definitiveCounts = new Map<string, number>();
+	let krCount = 0;
+	let yenCount = 0;
+	let yenSawFraction = false;
+
 	for (const raw of sampleAmounts) {
 		const detected = detectCurrencyInAmount(raw);
 		if (!detected) continue;
-		counts.set(detected, (counts.get(detected) ?? 0) + 1);
-	}
-	if (counts.size === 0) return "USD";
-	let bestCode = "USD";
-	let bestCount = -1;
-	for (const [code, count] of counts) {
-		if (count > bestCount) {
-			bestCode = code;
-			bestCount = count;
+		if (detected.kind === "definitive") {
+			definitiveCounts.set(
+				detected.code,
+				(definitiveCounts.get(detected.code) ?? 0) + 1,
+			);
+		} else if (detected.kind === "ambiguous_kr") {
+			krCount += 1;
+		} else {
+			yenCount += 1;
+			if (detected.hasFraction) yenSawFraction = true;
 		}
 	}
-	return isSupportedCurrency(bestCode) ? bestCode : "USD";
+
+	if (definitiveCounts.size > 0) {
+		let bestCode = "USD";
+		let bestCount = -1;
+		for (const [code, count] of definitiveCounts) {
+			if (count > bestCount) {
+				bestCode = code;
+				bestCount = count;
+			}
+		}
+		return {
+			currency: isSupportedCurrency(bestCode) ? bestCode : "USD",
+			warning: null,
+		};
+	}
+
+	if (krCount > 0 && krCount >= yenCount) {
+		return {
+			currency: "SEK",
+			warning: {
+				code: "ynab_ambiguous_currency_inferred",
+				message:
+					'Amounts used the ambiguous "kr" currency symbol (shared by DKK, ISK, NOK, and SEK). Inferred SEK — verify the Budget currency and decimal scaling before committing.',
+			},
+		};
+	}
+
+	if (yenCount > 0) {
+		const currency = yenSawFraction ? "CNY" : "JPY";
+		const detail = yenSawFraction ? " from decimal formatting" : "";
+		return {
+			currency,
+			warning: {
+				code: "ynab_ambiguous_currency_inferred",
+				message: `Amounts used the ambiguous "¥" currency symbol (shared by CNY and JPY). Inferred ${currency}${detail} — verify the Budget currency before committing.`,
+			},
+		};
+	}
+
+	return { currency: "USD", warning: null };
 }
 
 function parseYnabAmount(raw: string, currency: string): Minor | null {
@@ -797,11 +848,12 @@ export function parseYnabExportZip(
 		const inflow = getCell(row, regInflowCol);
 		if (inflow) currencySamples.push(inflow);
 	}
-	const currency = inferYnabZipCurrency(currencySamples);
+	const { currency, warning: currencyWarning } =
+		inferYnabZipCurrency(currencySamples);
 
 	// 2. Parse Plan rows (Category Groups, Categories, CC Payment Categories, Monthly Assigned)
 	const parseErrors: string[] = [];
-	const warnings: MigrationWarning[] = [];
+	const warnings: MigrationWarning[] = currencyWarning ? [currencyWarning] : [];
 
 	interface PlanCategoryRecord {
 		ref: string;
@@ -867,7 +919,7 @@ export function parseYnabExportZip(
 		if (assigned === null) {
 			pushBoundedError(
 				parseErrors,
-				`Plan file row ${rowNumber}: invalid Assigned amount "${rawAssigned}".`,
+				`Plan file row ${rowNumber}: invalid Assigned amount "${rawAssigned}" (could not parse with inferred currency ${currency}; check currency formatting).`,
 			);
 			continue;
 		}
@@ -976,7 +1028,7 @@ export function parseYnabExportZip(
 		if (outflow === null) {
 			pushBoundedError(
 				parseErrors,
-				`Register file row ${rowNumber}: invalid Outflow amount "${rawOutflow}".`,
+				`Register file row ${rowNumber}: invalid Outflow amount "${rawOutflow}" (could not parse with inferred currency ${currency}; check currency formatting).`,
 			);
 			continue;
 		}
@@ -984,7 +1036,7 @@ export function parseYnabExportZip(
 		if (inflow === null) {
 			pushBoundedError(
 				parseErrors,
-				`Register file row ${rowNumber}: invalid Inflow amount "${rawInflow}".`,
+				`Register file row ${rowNumber}: invalid Inflow amount "${rawInflow}" (could not parse with inferred currency ${currency}; check currency formatting).`,
 			);
 			continue;
 		}
@@ -1006,11 +1058,10 @@ export function parseYnabExportZip(
 		});
 		const isReadyToAssign =
 			categoryPair !== null &&
-			(isYnabReadyToAssignCategoryPair(
+			isYnabReadyToAssignCategoryPair(
 				categoryPair.groupName,
 				categoryPair.categoryName,
-			) ||
-				isYnabReadyToAssignCategory(categoryPair.categoryName));
+			);
 
 		const { cleared, reconciled } = mapYnabClearedState(
 			getCell(row, regClearedCol),

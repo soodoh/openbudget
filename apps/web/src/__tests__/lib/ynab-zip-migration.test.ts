@@ -445,7 +445,9 @@ describe("YNAB Export ZIP Migration Import", () => {
 			)
 			.all()
 			.filter((c) => c.isHidden);
-		const legacyGym = hiddenCats.find((c) => c.name.includes("Legacy Gym"));
+		const legacyGym = hiddenCats.find(
+			(c) => c.name === "Old Group: Legacy Gym",
+		);
 		expect(legacyGym).toBeDefined();
 		const sapphireTxs = txService.list(committed.id, {
 			accountId: sapphire.id,
@@ -832,6 +834,127 @@ describe("YNAB Export ZIP Migration Import", () => {
 					transactionCount: 1,
 				}),
 			]),
+		);
+	});
+
+	it("surfaces a non-blocking warning for ambiguous kr and ¥ symbols, handles decimal ¥ as CNY, and reports currency formatting on unrecognized symbols", async () => {
+		// 1. Ambiguous "kr" register -> infers SEK with explicit warning naming DKK/ISK/NOK/SEK
+		const krZip = buildZipArchive([
+			{
+				name: "Nordic - Plan.csv",
+				content: [
+					"Month,Category Group,Category,Assigned",
+					'Mar 2026,Bolig,Leie,"kr 1 200,00"',
+				].join("\n"),
+			},
+			{
+				name: "Nordic - Register.csv",
+				content: [
+					"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+					'Brukskonto,2026-03-01,Utleier,Bolig,Leie,"kr 1 200,00","kr 0,00",Cleared',
+				].join("\n"),
+			},
+		]);
+		const krPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: krZip.toString("base64") },
+		});
+		expect(krPreview.canCommit).toBe(true);
+		expect(krPreview.budget?.currency).toBe("SEK");
+		expect(krPreview.accounts[0]?.balance).toBe(-120_000);
+		expect(krPreview.warnings).toEqual([
+			expect.objectContaining({
+				code: "ynab_ambiguous_currency_inferred",
+				message: expect.stringMatching(/kr.*DKK, ISK, NOK, and SEK.*SEK/),
+			}),
+		]);
+
+		// 2. Ambiguous bare "¥" with decimals -> infers 2-decimal CNY with warning (preserving cents)
+		const cnyZip = buildZipArchive([
+			{
+				name: "Yuan - Plan.csv",
+				content: [
+					"Month,Category Group,Category,Assigned",
+					'Mar 2026,Living,Rent,"¥1,200.50"',
+				].join("\n"),
+			},
+			{
+				name: "Yuan - Register.csv",
+				content: [
+					"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+					'Bank,2026-03-01,Landlord,Living,Rent,"¥1,200.50","¥0.00",Cleared',
+				].join("\n"),
+			},
+		]);
+		const cnyPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: cnyZip.toString("base64") },
+		});
+		expect(cnyPreview.canCommit).toBe(true);
+		expect(cnyPreview.budget?.currency).toBe("CNY");
+		expect(cnyPreview.accounts[0]?.balance).toBe(-120_050);
+		expect(cnyPreview.warnings).toEqual([
+			expect.objectContaining({
+				code: "ynab_ambiguous_currency_inferred",
+				message: expect.stringMatching(/¥.*CNY and JPY.*CNY/),
+			}),
+		]);
+
+		// 3. Ambiguous bare "¥" without decimals -> infers 0-decimal JPY with warning
+		const jpyZip = buildZipArchive([
+			{
+				name: "Yen - Plan.csv",
+				content: [
+					"Month,Category Group,Category,Assigned",
+					'Mar 2026,Living,Food,"¥1,500"',
+				].join("\n"),
+			},
+			{
+				name: "Yen - Register.csv",
+				content: [
+					"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+					'Cash,2026-03-01,Ramen,Living,Food,"¥1,500","¥0",Cleared',
+				].join("\n"),
+			},
+		]);
+		const jpyPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: jpyZip.toString("base64") },
+		});
+		expect(jpyPreview.canCommit).toBe(true);
+		expect(jpyPreview.budget?.currency).toBe("JPY");
+		expect(jpyPreview.accounts[0]?.balance).toBe(-1_500);
+		expect(jpyPreview.warnings).toEqual([
+			expect.objectContaining({
+				code: "ynab_ambiguous_currency_inferred",
+				message: expect.stringMatching(/¥.*CNY and JPY.*JPY/),
+			}),
+		]);
+
+		// 4. Unrecognized bare currency symbol (e.g. ZAR "R 100.00") blocks with an error naming currency formatting
+		const zarZip = buildZipArchive([
+			{
+				name: "Zar - Plan.csv",
+				content: [
+					"Month,Category Group,Category,Assigned",
+					'Mar 2026,Living,Rent,"R 1,200.00"',
+				].join("\n"),
+			},
+			{
+				name: "Zar - Register.csv",
+				content: [
+					"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+					'Main,2026-03-01,Landlord,Living,Rent,"R 1,200.00","R 0.00",Cleared',
+				].join("\n"),
+			},
+		]);
+		const zarPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: zarZip.toString("base64") },
+		});
+		expect(zarPreview.canCommit).toBe(false);
+		expect(zarPreview.errors.join("\n")).toMatch(
+			/inferred currency USD; check currency formatting/i,
 		);
 	});
 });

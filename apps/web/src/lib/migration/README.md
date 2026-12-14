@@ -23,10 +23,12 @@ source payload ──adapter.load──▶ NormalizedBudgetImport ──validate
 Routes: `POST /api/budgets/import/ynab/plans` (lists sanitized YNAB plans for an
 in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Preview and
-commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }`,
-`{ source: "ynab", ynabApi: { accessToken, planId } }`, or
+commit take a `z.union` payload keyed by `source` (with two mutually exclusive
+`source: "ynab"` variants keyed by `ynabApi` or `ynabZip`):
+`{ source: "openbudget_json", contents }`,
+`{ source: "ynab", ynabApi: { accessToken, planId } }`,
 `{ source: "ynab", ynabZip: { fileName?, zipBase64 } }`, or
-`{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`);
+`{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`;
 commit also takes `name`. The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks
