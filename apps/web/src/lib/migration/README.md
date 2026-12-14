@@ -8,22 +8,23 @@ source payload ──adapter.load──▶ NormalizedBudgetImport ──validate
                                                           └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                             | Role                                                                                                                                                              |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`           | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
-| `source-adapter.ts`              | The `MigrationSourceAdapter` seam: `load(input) → IR + warnings + optional preview metadata`, or blocking errors.                                                 |
-| `sources/`                       | One adapter per source, registered in `sources/index.ts` (`openbudget-json.ts`, `ynab.ts`).                                                                       |
-| `ynab-shared.ts` / `ynab-api.ts` | Shared YNAB mapping helpers (milliunits, accounts/loans, Flag → Tag registry) and strict `https://api.ynab.com/v1`-pinned Direct API client (in-memory PAT only). |
-| `validate.ts`                    | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
-| `preview.ts`                     | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
-| `commit.ts`                      | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
-| `migration-import-service.ts`    | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
+| File                                             | Role                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`                           | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                                                                                                                                      |
+| `source-adapter.ts`                              | The `MigrationSourceAdapter` seam: `load(input) → IR + warnings + optional preview metadata`, or blocking errors.                                                                                                                                                           |
+| `sources/`                                       | One adapter per source, registered in `sources/index.ts` (`openbudget-json.ts`, `ynab.ts`).                                                                                                                                                                                 |
+| `ynab-shared.ts` / `ynab-api.ts` / `ynab-zip.ts` | Shared YNAB mapping helpers (milliunits, accounts/loans, Flag → Tag registry), strict `https://api.ynab.com/v1`-pinned Direct API client (in-memory PAT only), and safe in-memory YNAB Export ZIP parser (`*Plan*.csv`/`*Budget*.csv` + `*Register*.csv`/`*Register*.tsv`). |
+| `validate.ts`                                    | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                                                                                                                              |
+| `preview.ts`                                     | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                                                                                                                                    |
+| `commit.ts`                                      | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back.                                                                                                           |
+| `migration-import-service.ts`                    | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                                                                                                                                    |
 
 Routes: `POST /api/budgets/import/ynab/plans` (lists sanitized YNAB plans for an
 in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
 `POST /api/budgets/import` (commit, `201` with the new Budget's id). Preview and
-commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }` or
-`{ source: "ynab", ynabApi: { accessToken, planId } }`); commit also takes `name`.
+commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }`,
+`{ source: "ynab", ynabApi: { accessToken, planId } }`, or
+`{ source: "ynab", ynabZip: { fileName?, zipBase64 } }`); commit also takes `name`.
 The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks

@@ -105,14 +105,28 @@ export const ynabApiSourceInput = z.object({
 });
 export type YnabApiSourceInput = z.infer<typeof ynabApiSourceInput>;
 
+export const ynabZipSourceInput = z.object({
+	fileName: z.string().trim().min(1).max(255).optional(),
+	/** Base64-encoded bytes of an uploaded YNAB Export `.zip` archive. */
+	zipBase64: z.string(),
+});
+export type YnabZipSourceInput = z.infer<typeof ynabZipSourceInput>;
+
 const openBudgetJsonPreviewInput = z.object({
 	source: z.literal("openbudget_json"),
 	contents: z.string(),
 });
 
-const ynabPreviewInput = z.object({
+const ynabApiPreviewInput = z.object({
 	source: z.literal("ynab"),
 	ynabApi: ynabApiSourceInput,
+	ynabZip: z.undefined().optional(),
+});
+
+const ynabZipPreviewInput = z.object({
+	source: z.literal("ynab"),
+	ynabZip: ynabZipSourceInput,
+	ynabApi: z.undefined().optional(),
 });
 
 const monarchPreviewInput = z.object({
@@ -120,18 +134,20 @@ const monarchPreviewInput = z.object({
 	contents: z.string().optional(),
 });
 
-export const migrationPreviewInput = z.discriminatedUnion("source", [
+export const migrationPreviewInput = z.union([
 	openBudgetJsonPreviewInput,
-	ynabPreviewInput,
+	ynabApiPreviewInput,
+	ynabZipPreviewInput,
 	monarchPreviewInput,
 ]);
 export type MigrationPreviewInput = z.infer<typeof migrationPreviewInput>;
 
 const commitNameField = { name: z.string().trim().min(1).max(200) };
 
-export const migrationCommitInput = z.discriminatedUnion("source", [
+export const migrationCommitInput = z.union([
 	openBudgetJsonPreviewInput.extend(commitNameField),
-	ynabPreviewInput.extend(commitNameField),
+	ynabApiPreviewInput.extend(commitNameField),
+	ynabZipPreviewInput.extend(commitNameField),
 	monarchPreviewInput.extend(commitNameField),
 ]);
 export type MigrationCommitInput = z.infer<typeof migrationCommitInput>;

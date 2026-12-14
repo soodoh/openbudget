@@ -320,4 +320,145 @@ describe("/api/budgets/import routes", () => {
 		expect(signedOut).toBeInstanceOf(Response);
 		expect((signedOut as Response).status).toBe(401);
 	});
+
+	it("previews and commits a YNAB Export ZIP over the import routes and rejects invalid payloads", async () => {
+		const { preview, commit } = await loadHandlers();
+
+		// Build a minimal stored PKZIP with Plan.csv and Register.csv
+		const makeStoredZip = (files: Array<{ name: string; content: string }>) => {
+			const crcTable = new Uint32Array(256);
+			for (let i = 0; i < 256; i++) {
+				let c = i;
+				for (let j = 0; j < 8; j++) {
+					c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+				}
+				crcTable[i] = c >>> 0;
+			}
+			const crc32 = (bytes: Uint8Array) => {
+				let crc = 0xffffffff;
+				for (const byte of bytes) {
+					crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+				}
+				return (crc ^ 0xffffffff) >>> 0;
+			};
+
+			const locals: Buffer[] = [];
+			const centrals: Buffer[] = [];
+			let offset = 0;
+			for (const file of files) {
+				const nameBuf = Buffer.from(file.name, "utf8");
+				const dataBuf = Buffer.from(file.content, "utf8");
+				const checksum = crc32(dataBuf);
+
+				const lfh = Buffer.alloc(30);
+				lfh.writeUInt32LE(0x04034b50, 0);
+				lfh.writeUInt16LE(20, 4);
+				lfh.writeUInt16LE(0x0800, 6);
+				lfh.writeUInt16LE(0, 8);
+				lfh.writeUInt32LE(checksum, 14);
+				lfh.writeUInt32LE(dataBuf.byteLength, 18);
+				lfh.writeUInt32LE(dataBuf.byteLength, 22);
+				lfh.writeUInt16LE(nameBuf.byteLength, 26);
+				locals.push(lfh, nameBuf, dataBuf);
+
+				const cdh = Buffer.alloc(46);
+				cdh.writeUInt32LE(0x02014b50, 0);
+				cdh.writeUInt16LE(20, 4);
+				cdh.writeUInt16LE(20, 6);
+				cdh.writeUInt16LE(0x0800, 8);
+				cdh.writeUInt16LE(0, 10);
+				cdh.writeUInt32LE(checksum, 16);
+				cdh.writeUInt32LE(dataBuf.byteLength, 20);
+				cdh.writeUInt32LE(dataBuf.byteLength, 24);
+				cdh.writeUInt16LE(nameBuf.byteLength, 28);
+				cdh.writeUInt32LE(offset, 42);
+				centrals.push(cdh, nameBuf);
+
+				offset += lfh.byteLength + nameBuf.byteLength + dataBuf.byteLength;
+			}
+			const cd = Buffer.concat(centrals);
+			const eocd = Buffer.alloc(22);
+			eocd.writeUInt32LE(0x06054b50, 0);
+			eocd.writeUInt16LE(files.length, 8);
+			eocd.writeUInt16LE(files.length, 10);
+			eocd.writeUInt32LE(cd.byteLength, 12);
+			eocd.writeUInt32LE(offset, 16);
+			return Buffer.concat([...locals, cd, eocd]).toString("base64");
+		};
+
+		const zipBase64 = makeStoredZip([
+			{
+				name: "Offline - Plan.csv",
+				content:
+					'Month,Category Group,Category,Assigned\nMar 2026,Bills,Rent,"$1,200.00"\n',
+			},
+			{
+				name: "Offline - Register.csv",
+				content:
+					'Account,Flag,Date,Payee,Category Group,Category,Memo,Outflow,Inflow,Cleared\nChecking,Red,2026-03-01,Landlord,Bills,Rent,March,"$1,200.00","$0.00",Cleared\n',
+			},
+		]);
+
+		// Reject conflicting ynabApi + ynabZip payload -> 400
+		expect(
+			(
+				await preview(
+					post({
+						source: "ynab",
+						ynabApi: { accessToken: "pat", planId: "plan-1" },
+						ynabZip: { zipBase64 },
+					}),
+				)
+			).status,
+		).toBe(400);
+
+		// Reject missing both ynabApi and ynabZip -> 400
+		expect((await preview(post({ source: "ynab" }))).status).toBe(400);
+
+		// Preview YNAB Export ZIP without writing
+		const before = budgetCount();
+		const previewRes = await preview(
+			post({
+				source: "ynab",
+				ynabZip: { fileName: "Offline.zip", zipBase64 },
+			}),
+		);
+		expect(previewRes.status).toBe(200);
+		expect(await previewRes.json()).toMatchObject({
+			source: "ynab",
+			canCommit: true,
+			budget: { name: "Offline", currency: "USD", mode: "zero_based" },
+			counts: { accounts: 1, tags: 1, assignedMonths: 1 },
+		});
+		expect(budgetCount()).toBe(before);
+
+		// Commit YNAB Export ZIP -> 201
+		const commitRes = await commit(
+			post({
+				source: "ynab",
+				ynabZip: { fileName: "Offline.zip", zipBase64 },
+				name: "Offline Migrated",
+			}),
+		);
+		expect(commitRes.status).toBe(201);
+		expect(await commitRes.json()).toMatchObject({
+			name: "Offline Migrated",
+			mode: "zero_based",
+		});
+		expect(budgetCount()).toBe(before + 1);
+
+		// Corrupt ZIP on commit -> 422 without creating a Budget
+		const badCommitRes = await commit(
+			post({
+				source: "ynab",
+				ynabZip: {
+					fileName: "broken.zip",
+					zipBase64: Buffer.from("not-a-zip").toString("base64"),
+				},
+				name: "Should Fail",
+			}),
+		);
+		expect(badCommitRes.status).toBe(422);
+		expect(budgetCount()).toBe(before + 1);
+	});
 });

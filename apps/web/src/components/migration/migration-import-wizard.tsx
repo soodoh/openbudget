@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ACCOUNT_TYPE_LABELS, TAG_COLOR_LABELS } from "@/lib/contracts/common";
 import {
 	MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS,
@@ -52,10 +53,23 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["importMappings", "Import mappings"],
 ];
 
+type YnabImportMethod = "api" | "zip";
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+	const bytes = new Uint8Array(buffer);
+	const chunkSize = 0x8000;
+	const parts: string[] = [];
+	for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+		const chunk = bytes.subarray(offset, offset + chunkSize);
+		parts.push(String.fromCharCode(...chunk));
+	}
+	return btoa(parts.join(""));
+}
+
 /**
  * The **Migration Import** wizard: choose a source, upload a backup or connect
- * YNAB via an in-memory PAT, check the preview, then import into a new Budget.
- * `onCommitted` receives the new Budget's id.
+ * YNAB via an in-memory PAT or offline Export ZIP, check the preview, then
+ * import into a new Budget. `onCommitted` receives the new Budget's id.
  */
 export function MigrationImportWizard({
 	onCommitted,
@@ -67,6 +81,11 @@ export function MigrationImportWizard({
 		fileName: string;
 		contents: string;
 	} | null>(null);
+	const [ynabMethod, setYnabMethod] = useState<YnabImportMethod>("api");
+	const [ynabZipUpload, setYnabZipUpload] = useState<{
+		fileName: string;
+		zipBase64: string;
+	} | null>(null);
 	// Strictly in-memory React state: never persisted to browser storage.
 	const [ynabToken, setYnabToken] = useState("");
 	const [ynabPlans, setYnabPlans] = useState<YnabPlanSummary[] | null>(null);
@@ -77,6 +96,7 @@ export function MigrationImportWizard({
 	const preview = useMigrationPreview();
 	const commit = useCommitMigrationImport();
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const ynabZipInputRef = useRef<HTMLInputElement>(null);
 
 	const resetMutationsRef = useRef(() => {});
 	resetMutationsRef.current = () => {
@@ -94,6 +114,7 @@ export function MigrationImportWizard({
 
 	function clearTransientState() {
 		setUpload(null);
+		setYnabZipUpload(null);
 		setYnabToken("");
 		setYnabPlans(null);
 		setSelectedYnabPlanId("");
@@ -102,12 +123,20 @@ export function MigrationImportWizard({
 		preview.reset();
 		commit.reset();
 		if (fileInputRef.current) fileInputRef.current.value = "";
+		if (ynabZipInputRef.current) ynabZipInputRef.current.value = "";
 	}
 
 	function selectSource(nextSource: MigrationSourceId) {
 		if (nextSource === source) return;
 		clearTransientState();
+		setYnabMethod("api");
 		setSource(nextSource);
+	}
+
+	function selectYnabMethod(nextMethod: YnabImportMethod) {
+		if (nextMethod === ynabMethod) return;
+		clearTransientState();
+		setYnabMethod(nextMethod);
 	}
 
 	async function chooseFile(file: File | undefined) {
@@ -117,6 +146,17 @@ export function MigrationImportWizard({
 		commit.reset();
 		preview.mutate(
 			{ source: "openbudget_json", contents },
+			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
+		);
+	}
+
+	async function chooseYnabZipFile(file: File | undefined) {
+		if (!file) return;
+		const zipBase64 = arrayBufferToBase64(await file.arrayBuffer());
+		setYnabZipUpload({ fileName: file.name, zipBase64 });
+		commit.reset();
+		preview.mutate(
+			{ source: "ynab", ynabZip: { fileName: file.name, zipBase64 } },
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
 		);
 	}
@@ -171,6 +211,27 @@ export function MigrationImportWizard({
 		}
 
 		if (source === "ynab") {
+			if (ynabMethod === "zip") {
+				if (!ynabZipUpload) return;
+				commit.mutate(
+					{
+						source: "ynab",
+						ynabZip: {
+							fileName: ynabZipUpload.fileName,
+							zipBase64: ynabZipUpload.zipBase64,
+						},
+						name: trimmedName,
+					},
+					{
+						onSuccess: (created) => {
+							clearTransientState();
+							onCommitted(created.id);
+						},
+					},
+				);
+				return;
+			}
+
 			const token = ynabToken.trim();
 			if (!token || !selectedYnabPlanId) return;
 			commit.mutate(
@@ -195,18 +256,48 @@ export function MigrationImportWizard({
 	);
 	const showingOpenBudgetPreview =
 		source === "openbudget_json" && upload && result;
-	const showingYnabPreview =
-		source === "ynab" && Boolean(selectedYnabPlanId) && result;
+	const showingYnabApiPreview =
+		source === "ynab" &&
+		ynabMethod === "api" &&
+		Boolean(selectedYnabPlanId) &&
+		result;
+	const showingYnabZipPreview =
+		source === "ynab" &&
+		ynabMethod === "zip" &&
+		Boolean(ynabZipUpload) &&
+		result;
 
-	if (showingOpenBudgetPreview || showingYnabPreview) {
+	if (
+		showingOpenBudgetPreview ||
+		showingYnabApiPreview ||
+		showingYnabZipPreview
+	) {
 		const sourceLabel =
 			source === "ynab"
-				? (selectedYnabPlan?.name ?? result.budget?.name ?? selectedYnabPlanId)
+				? ynabMethod === "zip"
+					? (ynabZipUpload?.fileName ?? result.budget?.name ?? "")
+					: (selectedYnabPlan?.name ??
+						result.budget?.name ??
+						selectedYnabPlanId)
 				: (upload?.fileName ?? "");
+		const sourcePrefix =
+			source === "ynab"
+				? ynabMethod === "zip"
+					? "YNAB Export ZIP"
+					: "YNAB Plan"
+				: "File";
+		const errorTitle =
+			source === "ynab"
+				? ynabMethod === "zip"
+					? "This YNAB export ZIP can't be imported"
+					: "This YNAB plan can't be imported"
+				: "This file can't be imported";
 		return (
 			<MigrationPreviewStep
 				preview={result}
+				sourcePrefix={sourcePrefix}
 				sourceLabel={sourceLabel}
+				errorTitle={errorTitle}
 				name={name}
 				onNameChange={setName}
 				onSubmit={submit}
@@ -291,97 +382,152 @@ export function MigrationImportWizard({
 			)}
 
 			{source === "ynab" && (
-				<Card>
-					<CardHeader>
-						<CardTitle>Connect YNAB API (PAT)</CardTitle>
-						<CardDescription className="flex items-start gap-2">
-							<ShieldCheck className="mt-0.5 size-4 shrink-0" />
-							<span>
-								Your YNAB Personal Access Token is held only in memory for this
-								session and is never saved to OpenBudget, SQLite, browser
-								storage, or server logs.
-							</span>
-						</CardDescription>
-					</CardHeader>
-					<CardContent className="space-y-4">
-						<div className="space-y-2">
-							<Label htmlFor="ynab-pat">YNAB Personal Access Token</Label>
-							<Input
-								id="ynab-pat"
-								type="password"
-								autoComplete="off"
-								spellCheck={false}
-								placeholder="Paste your YNAB Personal Access Token"
-								value={ynabToken}
-								onChange={(event) => {
-									setYnabToken(event.target.value);
-									if (ynabPlans !== null) {
-										setYnabPlans(null);
-										setSelectedYnabPlanId("");
-									}
-									if (listYnabPlans.status !== "idle") listYnabPlans.reset();
-									if (preview.status !== "idle") preview.reset();
-								}}
-							/>
-						</div>
-						<div>
-							<Button
-								type="button"
-								variant="outline"
-								disabled={!ynabToken.trim() || listYnabPlans.isPending}
-								onClick={loadYnabPlans}
-							>
-								{listYnabPlans.isPending
-									? "Loading YNAB Plans…"
-									: "Load YNAB Plans"}
-							</Button>
-						</div>
-						{listYnabPlans.error && (
-							<p role="alert" className="text-sm text-destructive">
-								{listYnabPlans.error.message}
-							</p>
-						)}
-						{ynabPlans !== null && ynabPlans.length === 0 && (
-							<p className="text-sm text-muted-foreground">
-								No YNAB plans were found for this token.
-							</p>
-						)}
-						{ynabPlans !== null && ynabPlans.length > 0 && (
-							<div className="space-y-3 border-t pt-4">
+				<Tabs
+					value={ynabMethod}
+					onValueChange={(value) => selectYnabMethod(value as YnabImportMethod)}
+				>
+					<TabsList aria-label="YNAB import method">
+						<TabsTrigger value="api">Connect YNAB API (PAT)</TabsTrigger>
+						<TabsTrigger value="zip">Upload YNAB Export ZIP</TabsTrigger>
+					</TabsList>
+					<TabsContent value="api">
+						<Card>
+							<CardHeader>
+								<CardTitle>Direct API Connection</CardTitle>
+								<CardDescription className="flex items-start gap-2">
+									<ShieldCheck className="mt-0.5 size-4 shrink-0" />
+									<span>
+										Your YNAB Personal Access Token is held only in memory for
+										this session and is never saved to OpenBudget, SQLite,
+										browser storage, or server logs.
+									</span>
+								</CardDescription>
+							</CardHeader>
+							<CardContent className="space-y-4">
 								<div className="space-y-2">
-									<Label htmlFor="ynab-plan">YNAB Plan</Label>
-									<select
-										id="ynab-plan"
-										className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
-										value={selectedYnabPlanId}
-										disabled={preview.isPending}
-										onChange={(event) =>
-											setSelectedYnabPlanId(event.target.value)
-										}
-									>
-										{ynabPlans.map((plan) => (
-											<option key={plan.id} value={plan.id}>
-												{plan.name}
-												{plan.currencyCode ? ` (${plan.currencyCode})` : ""}
-											</option>
-										))}
-									</select>
+									<Label htmlFor="ynab-pat">YNAB Personal Access Token</Label>
+									<Input
+										id="ynab-pat"
+										type="password"
+										autoComplete="off"
+										spellCheck={false}
+										placeholder="Paste your YNAB Personal Access Token"
+										value={ynabToken}
+										onChange={(event) => {
+											setYnabToken(event.target.value);
+											if (ynabPlans !== null) {
+												setYnabPlans(null);
+												setSelectedYnabPlanId("");
+											}
+											if (listYnabPlans.status !== "idle")
+												listYnabPlans.reset();
+											if (preview.status !== "idle") preview.reset();
+										}}
+									/>
 								</div>
-								<Button
-									type="button"
-									disabled={
-										!selectedYnabPlanId ||
-										!ynabToken.trim() ||
-										preview.isPending
-									}
-									onClick={previewYnabPlan}
-								>
-									{preview.isPending ? "Loading Preview…" : "Preview Import"}
-								</Button>
-							</div>
-						)}
-					</CardContent>
-				</Card>
+								<div>
+									<Button
+										type="button"
+										variant="outline"
+										disabled={!ynabToken.trim() || listYnabPlans.isPending}
+										onClick={loadYnabPlans}
+									>
+										{listYnabPlans.isPending
+											? "Loading YNAB Plans…"
+											: "Load YNAB Plans"}
+									</Button>
+								</div>
+								{listYnabPlans.error && (
+									<p role="alert" className="text-sm text-destructive">
+										{listYnabPlans.error.message}
+									</p>
+								)}
+								{ynabPlans !== null && ynabPlans.length === 0 && (
+									<p className="text-sm text-muted-foreground">
+										No YNAB plans were found for this token.
+									</p>
+								)}
+								{ynabPlans !== null && ynabPlans.length > 0 && (
+									<div className="space-y-3 border-t pt-4">
+										<div className="space-y-2">
+											<Label htmlFor="ynab-plan">YNAB Plan</Label>
+											<select
+												id="ynab-plan"
+												className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+												value={selectedYnabPlanId}
+												disabled={preview.isPending}
+												onChange={(event) =>
+													setSelectedYnabPlanId(event.target.value)
+												}
+											>
+												{ynabPlans.map((plan) => (
+													<option key={plan.id} value={plan.id}>
+														{plan.name}
+														{plan.currencyCode ? ` (${plan.currencyCode})` : ""}
+													</option>
+												))}
+											</select>
+										</div>
+										<Button
+											type="button"
+											disabled={
+												!selectedYnabPlanId ||
+												!ynabToken.trim() ||
+												preview.isPending
+											}
+											onClick={previewYnabPlan}
+										>
+											{preview.isPending
+												? "Loading Preview…"
+												: "Preview Import"}
+										</Button>
+									</div>
+								)}
+							</CardContent>
+						</Card>
+					</TabsContent>
+					<TabsContent value="zip">
+						<Card>
+							<CardHeader>
+								<CardTitle>Offline Export Archive</CardTitle>
+								<CardDescription>
+									Upload a YNAB Export .zip archive containing both your Plan
+									(*Plan*.csv or *Budget*.csv) and Register (*Register*.csv or
+									*Register*.tsv) files.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
+									<Upload className="size-6 text-muted-foreground" />
+									<p className="text-sm font-medium">
+										{preview.isPending
+											? `Reading ${ynabZipUpload?.fileName ?? "archive"}…`
+											: "Choose your YNAB Export .zip file"}
+									</p>
+									<input
+										ref={ynabZipInputRef}
+										type="file"
+										accept=".zip,application/zip,application/x-zip-compressed"
+										aria-label="Choose YNAB export ZIP file"
+										className="sr-only"
+										onChange={(event) =>
+											void chooseYnabZipFile(event.target.files?.[0])
+										}
+									/>
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										disabled={preview.isPending}
+										onClick={() => ynabZipInputRef.current?.click()}
+									>
+										Choose ZIP File
+									</Button>
+								</section>
+							</CardContent>
+						</Card>
+					</TabsContent>
+				</Tabs>
 			)}
 
 			{preview.error && (
@@ -395,7 +541,9 @@ export function MigrationImportWizard({
 
 function MigrationPreviewStep({
 	preview,
+	sourcePrefix,
 	sourceLabel,
+	errorTitle,
 	name,
 	onNameChange,
 	onSubmit,
@@ -404,7 +552,9 @@ function MigrationPreviewStep({
 	commitError,
 }: {
 	preview: MigrationPreview;
+	sourcePrefix: string;
 	sourceLabel: string;
+	errorTitle: string;
 	name: string;
 	onNameChange: (name: string) => void;
 	onSubmit: (event: React.SubmitEvent<HTMLFormElement>) => void;
@@ -418,16 +568,12 @@ function MigrationPreviewStep({
 	return (
 		<form className="space-y-6" onSubmit={onSubmit}>
 			<p className="text-sm text-muted-foreground">
-				{isYnab ? `YNAB Plan: ${sourceLabel}` : `File: ${sourceLabel}`}
+				{sourcePrefix}: {sourceLabel}
 			</p>
 			{preview.errors.length > 0 && (
 				<Alert variant="destructive">
 					<AlertTriangle />
-					<AlertTitle>
-						{isYnab
-							? "This YNAB plan can't be imported"
-							: "This file can't be imported"}
-					</AlertTitle>
+					<AlertTitle>{errorTitle}</AlertTitle>
 					<AlertDescription>
 						<ul className="list-disc pl-4">
 							{preview.errors.map((error, index) => (

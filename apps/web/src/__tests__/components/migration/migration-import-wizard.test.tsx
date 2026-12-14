@@ -629,3 +629,207 @@ it("renders Preview errors safely without crashing when the source currency is u
 		.element(page.getByRole("button", { name: "Import Budget" }))
 		.toBeDisabled();
 });
+
+it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, previews a .zip upload, and commits", async () => {
+	const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+	const expectedBase64 = btoa(String.fromCharCode(...zipBytes));
+	const zipPreview: MigrationPreview = {
+		...ynabPreview,
+		warnings: [],
+		budget: {
+			name: "Household",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+			forecastLayout: "flex",
+		},
+		counts: {
+			accounts: 2,
+			budgetAccounts: 2,
+			trackingAccounts: 0,
+			closedAccounts: 0,
+			categoryGroups: 2,
+			categories: 2,
+			payees: 1,
+			tags: 1,
+			transactions: 2,
+			splits: 2,
+			transfers: 1,
+			assignedMonths: 1,
+			targets: 0,
+			targetSnoozes: 0,
+			scheduledTransactions: 0,
+			balanceSnapshots: 0,
+			transactionRules: 0,
+			focusedViews: 0,
+			importMappings: 0,
+		},
+		accounts: [
+			{
+				ref: "ynab-zip:acc:0",
+				name: "Checking",
+				type: "checking",
+				sourceAccountType: null,
+				canOverrideAsCreditCard: false,
+				family: "budget",
+				onBudget: true,
+				closed: false,
+				transactionCount: 1,
+				balance: -130_000,
+				sourceBalance: null,
+				matches: true,
+			},
+			{
+				ref: "ynab-zip:acc:1",
+				name: "Visa",
+				type: "credit_card",
+				sourceAccountType: null,
+				canOverrideAsCreditCard: false,
+				family: "budget",
+				onBudget: true,
+				closed: false,
+				transactionCount: 1,
+				balance: 10_000,
+				sourceBalance: null,
+				matches: true,
+			},
+		],
+		flagTagMappings: [
+			{
+				flagColor: "red",
+				flagName: null,
+				tagName: "Red",
+				tagColor: "red",
+				transactionCount: 1,
+			},
+		],
+	};
+
+	const fetchMock = stubApi(zipPreview, {
+		commitBody: {
+			id: "new-ynab-zip-budget",
+			name: "Household Offline",
+			mode: "zero_based",
+		},
+	});
+	const { onCommitted } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+
+	const apiTab = page.getByRole("tab", { name: "Connect YNAB API (PAT)" });
+	const zipTab = page.getByRole("tab", { name: "Upload YNAB Export ZIP" });
+	await expect.element(apiTab).toHaveAttribute("aria-selected", "true");
+	await expect.element(zipTab).toHaveAttribute("aria-selected", "false");
+
+	// Fill a transient PAT then switch tabs — switching clears it and reveals the ZIP uploader
+	await page.getByLabelText("YNAB Personal Access Token").fill("transient_pat");
+	await zipTab.click();
+	await expect.element(zipTab).toHaveAttribute("aria-selected", "true");
+	await expect
+		.element(page.getByRole("button", { name: "Choose ZIP File" }))
+		.toBeVisible();
+
+	// Switching back confirms the transient PAT was cleared
+	await apiTab.click();
+	await expect
+		.element(page.getByLabelText("YNAB Personal Access Token"))
+		.toHaveValue("");
+
+	// Switch back to Upload YNAB Export ZIP and upload a .zip archive
+	await zipTab.click();
+	await page
+		.getByLabelText("Choose YNAB export ZIP file")
+		.upload(new File([zipBytes], "household.zip", { type: "application/zip" }));
+
+	await expect
+		.element(page.getByText(/YNAB Export ZIP: household\.zip/))
+		.toBeVisible();
+	await expect
+		.element(page.getByText(/Zero-Based Mode \(default for YNAB imports\)/))
+		.toBeVisible();
+	const balances = page.getByRole("table", { name: "Account balances" });
+	await expect
+		.element(
+			balances.getByRole("row", { name: /Checking.*-\$1,300\.00.*Matches/ }),
+		)
+		.toBeVisible();
+	await expect
+		.element(balances.getByRole("row", { name: /Visa.*\$100\.00.*Matches/ }))
+		.toBeVisible();
+	const flagTable = page.getByRole("table", { name: "Flag to Tag mapping" });
+	await expect
+		.element(flagTable.getByRole("row", { name: /Red.*Red.*1/ }))
+		.toBeVisible();
+
+	const nameInput = page.getByLabelText("Budget Name");
+	await expect.element(nameInput).toHaveValue("Household");
+	await nameInput.fill("Household Offline");
+	await page.getByRole("button", { name: "Import Budget" }).click();
+
+	await vi.waitFor(() =>
+		expect(onCommitted).toHaveBeenCalledWith("new-ynab-zip-budget"),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		1,
+		"/api/budgets/import/preview",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({
+				source: "ynab",
+				ynabZip: { fileName: "household.zip", zipBase64: expectedBase64 },
+			}),
+		}),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		2,
+		"/api/budgets/import",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({
+				source: "ynab",
+				ynabZip: { fileName: "household.zip", zipBase64: expectedBase64 },
+				name: "Household Offline",
+			}),
+		}),
+	);
+});
+
+it("blocks commit on an invalid YNAB Export ZIP preview and resets back to the ZIP tab", async () => {
+	stubApi({
+		...ynabPreview,
+		canCommit: false,
+		errors: [
+			"The ZIP archive is missing a YNAB Plan file (*Plan*.csv or *Budget*.csv).",
+		],
+		warnings: [],
+		budget: null,
+		modeSummary: null,
+		counts: null,
+		accounts: [],
+		flagTagMappings: [],
+	});
+
+	const { onCommitted } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByRole("tab", { name: "Upload YNAB Export ZIP" }).click();
+	await page
+		.getByLabelText("Choose YNAB export ZIP file")
+		.upload(new File(["bad"], "broken.zip", { type: "application/zip" }));
+
+	await expect
+		.element(page.getByText(/missing a YNAB Plan file/i))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Import Budget" }))
+		.toBeDisabled();
+	await page.getByRole("button", { name: "Start over" }).click();
+
+	await expect
+		.element(page.getByRole("tab", { name: "Upload YNAB Export ZIP" }))
+		.toHaveAttribute("aria-selected", "true");
+	await expect
+		.element(page.getByRole("button", { name: "Choose ZIP File" }))
+		.toBeVisible();
+	expect(onCommitted).not.toHaveBeenCalled();
+});
