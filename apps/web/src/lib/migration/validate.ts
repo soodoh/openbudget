@@ -35,7 +35,7 @@ import {
 } from "@/lib/contracts/planning";
 import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
 import {
-	createTransactionRuleInput,
+	storedTransactionRuleSchema,
 	unavailableRuleFeature,
 } from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
@@ -514,9 +514,10 @@ export function validateNormalizedImport(
 	for (const rule of data.transactionRules) {
 		const owner = `Transaction Rule "${rule.name}"`;
 		const { conditions, actions } = rule;
-		// The rules API's own checks: the create schema, shipped features only,
-		// and an Auto-Split that adds up.
-		const parsed = createTransactionRuleInput.safeParse(rule);
+		// The rules contract's stored schema: allows unresolved blank slots
+		// only when disabled and flagged, plus shipped features only and an
+		// Auto-Split that adds up.
+		const parsed = storedTransactionRuleSchema.safeParse(rule);
 		if (!parsed.success)
 			fail(
 				`${owner} isn't one OpenBudget accepts (${parsed.error.issues[0]?.message}).`,
