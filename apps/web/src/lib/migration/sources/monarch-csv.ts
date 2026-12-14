@@ -18,6 +18,7 @@ import type {
 	MigrationPreviewTransferPairing,
 	MigrationPreviewUnpairedTransfer,
 	MigrationWarning,
+	MonarchBundlePayload,
 } from "@/lib/contracts/migration";
 import {
 	ImportServiceError,
@@ -134,7 +135,7 @@ function parseTagsCell(raw: string): string[] {
 	for (const part of raw.split(",")) {
 		const trimmed = part.trim();
 		if (!trimmed) continue;
-		const key = trimmed.toLocaleLowerCase();
+		const key = normalizeKeyPart(trimmed);
 		if (seen.has(key)) continue;
 		seen.add(key);
 		tags.push(trimmed);
@@ -216,7 +217,7 @@ function buildMemberAttribution(
 			unassignedCount += 1;
 			continue;
 		}
-		const key = row.owner.toLocaleLowerCase();
+		const key = normalizeKeyPart(row.owner);
 		const entry = countsByKey.get(key);
 		if (entry) {
 			entry.rowCount += 1;
@@ -419,9 +420,35 @@ function capErrors(errors: string[]): string[] {
 	];
 }
 
+function warnUnsupportedOptionalSlots(
+	bundle: MonarchBundlePayload,
+	warnings: MigrationWarning[],
+): void {
+	if (bundle.balanceHistoryFile != null) {
+		warnings.push({
+			code: "monarch_balance_history_not_yet_imported",
+			message: `Balance History CSV (${bundle.balanceHistoryFile.fileName}) isn't imported yet and was skipped.`,
+		});
+	}
+	if (bundle.budgetFile != null) {
+		warnings.push({
+			code: "monarch_budget_csv_not_yet_imported",
+			message: `Budget CSV (${bundle.budgetFile.fileName}) isn't imported yet and was skipped.`,
+		});
+	}
+	if (bundle.overrides && Object.keys(bundle.overrides).length > 0) {
+		warnings.push({
+			code: "monarch_overrides_not_yet_applied",
+			message:
+				"Custom Monarch preview overrides aren't applied yet and were ignored.",
+		});
+	}
+}
+
 function parseMonarchBundle(
-	files: ReadonlyArray<{ fileName: string; contents: string }>,
+	bundle: MonarchBundlePayload,
 ): MigrationParseResult {
+	const files = bundle.transactionsFiles;
 	if (files.length === 0) {
 		return {
 			ok: false,
@@ -431,6 +458,7 @@ function parseMonarchBundle(
 
 	const errors: string[] = [];
 	const warnings: MigrationWarning[] = [];
+	warnUnsupportedOptionalSlots(bundle, warnings);
 	const seenImportIds = new Set<string>();
 	const dedupedRows: ParsedMonarchRow[] = [];
 
@@ -541,7 +569,7 @@ function parseMonarchBundle(
 	const accounts: NormalizedAccount[] = [];
 	const accountRefByKey = new Map<string, string>();
 	const ensureAccount = (name: string): string => {
-		const key = name.toLocaleLowerCase();
+		const key = normalizeKeyPart(name);
 		const existing = accountRefByKey.get(key);
 		if (existing) return existing;
 		const ref = `account-${accounts.length + 1}`;
@@ -599,7 +627,7 @@ function parseMonarchBundle(
 	const categoryRefByKey = new Map<string, string>();
 	const categoryCountByGroup = new Map<string, number>();
 	const ensureCategory = (name: string): string => {
-		const key = name.toLocaleLowerCase();
+		const key = normalizeKeyPart(name);
 		const existing = categoryRefByKey.get(key);
 		if (existing) return existing;
 		const kind = isRecognizedIncomeCategory(name) ? "income" : "expense";
@@ -645,7 +673,7 @@ function parseMonarchBundle(
 	const tags: NormalizedTag[] = [];
 	const tagRefByKey = new Map<string, string>();
 	const ensureTag = (name: string): string => {
-		const key = name.toLocaleLowerCase();
+		const key = normalizeKeyPart(name);
 		const existing = tagRefByKey.get(key);
 		if (existing) return existing;
 		const index = tags.length;
@@ -752,5 +780,5 @@ function parseMonarchBundle(
  */
 export const monarchCsvAdapter: MigrationSourceAdapter<"monarch"> = {
 	id: "monarch",
-	load: ({ bundle }) => parseMonarchBundle(bundle.transactionsFiles),
+	load: ({ bundle }) => parseMonarchBundle(bundle),
 };

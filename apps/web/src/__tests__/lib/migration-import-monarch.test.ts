@@ -594,4 +594,87 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			totalExpenseActual: 10_000,
 		});
 	});
+
+	it("emits non-blocking warnings when optional Monarch bundle slots are populated while keeping null/empty slots silent", async () => {
+		const csv = [
+			"Date,Merchant,Category,Account,Amount,Id",
+			"2026-02-01,Cafe,Coffee,Checking,-5.50,m-1",
+		].join("\n");
+
+		const silentPreview = await service.preview({
+			source: "monarch",
+			bundle: {
+				transactionsFiles: [{ fileName: "tx.csv", contents: csv }],
+				balanceHistoryFile: null,
+				budgetFile: null,
+				overrides: {},
+			},
+		});
+		expect(silentPreview.canCommit).toBe(true);
+		expect(silentPreview.warnings).toEqual([]);
+
+		const populatedPreview = await service.preview({
+			source: "monarch",
+			bundle: {
+				transactionsFiles: [{ fileName: "tx.csv", contents: csv }],
+				balanceHistoryFile: { fileName: "balances.csv", contents: "Date\n" },
+				budgetFile: { fileName: "budget.csv", contents: "Category\n" },
+				overrides: { mode: "zero_based" },
+			},
+		});
+		expect(populatedPreview.canCommit).toBe(true);
+		expect(populatedPreview.warnings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "monarch_balance_history_not_yet_imported",
+					message: expect.stringContaining("balances.csv"),
+				}),
+				expect.objectContaining({
+					code: "monarch_budget_csv_not_yet_imported",
+					message: expect.stringContaining("budget.csv"),
+				}),
+				expect.objectContaining({
+					code: "monarch_overrides_not_yet_applied",
+				}),
+			]),
+		);
+	});
+
+	it("collapses repeated internal whitespace consistently across accounts, categories, tags, owners, and fallback dedup keys", async () => {
+		const fileA = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner",
+			'2026-02-10,Cafe,Coffee  Shop,Checking  Main,-5.50,"Client  Work",Alex  Smith',
+		].join("\n");
+		const fileB = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner",
+			'2026-02-10,Cafe,Coffee Shop,Checking Main,-5.50,"Client Work",Alex Smith',
+			'2026-02-11,Bakery,Coffee Shop,Checking Main,-8.00,"Client Work",Alex Smith',
+		].join("\n");
+
+		const preview = await service.preview({
+			source: "monarch",
+			bundle: {
+				transactionsFiles: [
+					{ fileName: "a.csv", contents: fileA },
+					{ fileName: "b.csv", contents: fileB },
+				],
+			},
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.counts).toMatchObject({
+			accounts: 1,
+			categories: 1,
+			tags: 1,
+			transactions: 2,
+		});
+		expect(preview.memberAttribution).toEqual([
+			{
+				sourceOwner: "Alex  Smith",
+				label: "Alex  Smith",
+				rowCount: 2,
+				mappedTo: "Shared (importing user)",
+			},
+		]);
+	});
 });

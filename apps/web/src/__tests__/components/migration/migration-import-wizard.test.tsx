@@ -89,7 +89,10 @@ const preview: MigrationPreview = {
 		},
 	],
 	categoryGroups: [],
-	tags: [],
+	tags: [
+		{ name: "Tax Deductible", color: "red" },
+		{ name: "Blue", color: "blue" },
+	],
 	memberAttribution: [],
 	transferPairing: null,
 	flagTagMappings: [],
@@ -317,7 +320,10 @@ const ynabPreview: MigrationPreview = {
 		},
 	],
 	categoryGroups: [],
-	tags: [],
+	tags: [
+		{ name: "Tax Deductible", color: "red" },
+		{ name: "Blue", color: "blue" },
+	],
 	memberAttribution: [],
 	transferPairing: null,
 	flagTagMappings: [
@@ -547,10 +553,12 @@ it("uploads and removes multiple Monarch Transactions CSV files, renders the Mon
 		.toBeVisible();
 	await expect.element(page.getByText("Paychecks")).toBeVisible();
 	await expect.element(page.getByText("Coffee")).toBeVisible();
-	await expect.element(page.getByText("Work", { exact: true })).toBeVisible();
 	await expect
-		.element(page.getByText("Reimbursable", { exact: true }))
-		.toBeVisible();
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.toHaveTextContent("Work");
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-1"))
+		.toHaveTextContent("Reimbursable");
 
 	const attributionTable = page.getByRole("table", {
 		name: "Member Attribution",
@@ -700,7 +708,7 @@ it("preserves and individually removes multiple Monarch CSV files sharing the sa
 	);
 });
 
-it("renders OpenBudget backup previews with duplicate Category Group and Category names without key collisions", async () => {
+it("renders OpenBudget backup previews with duplicate Category Group, Category, and Tag names without key collisions", async () => {
 	stubApi({
 		...preview,
 		categoryGroups: [
@@ -718,6 +726,10 @@ it("renders OpenBudget backup previews with duplicate Category Group and Categor
 				categories: [{ name: "Rent", flexBucket: "flex" }],
 			},
 		],
+		tags: [
+			{ name: "Shared", color: "blue" },
+			{ name: "Shared", color: "red" },
+		],
 	});
 	await renderWizard();
 
@@ -725,6 +737,12 @@ it("renders OpenBudget backup previews with duplicate Category Group and Categor
 
 	await expect.element(page.getByText("Rent")).toBeVisible();
 	await expect.element(page.getByText("Utilities").first()).toBeVisible();
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.toHaveTextContent("Shared");
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-1"))
+		.toHaveTextContent("Shared");
 });
 
 it("connects YNAB via in-memory PAT without touching browser storage, previews Flag -> Tag and account mappings, and commits", async () => {
@@ -787,6 +805,9 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 	await expect
 		.element(flagTable.getByRole("row", { name: /Blue.*Blue.*1/ }))
 		.toBeVisible();
+	await expect
+		.element(page.getByTestId("tag-pill-preview-tag-0"))
+		.not.toBeInTheDocument();
 
 	// Commit
 	await page.getByRole("button", { name: "Import Budget" }).click();

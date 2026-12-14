@@ -862,16 +862,23 @@ function MigrationPreviewStep({
 					</CardContent>
 				</Card>
 			)}
-			{preview.tags.length > 0 && (
+			{preview.tags.length > 0 && preview.flagTagMappings.length === 0 && (
 				<Card>
 					<CardHeader>
 						<CardTitle>Tags</CardTitle>
 					</CardHeader>
 					<CardContent className="flex flex-wrap gap-1.5">
-						{preview.tags.map((tagItem) => (
-							<Badge key={tagItem.name} variant="secondary">
-								{tagItem.name}
-							</Badge>
+						{preview.tags.map((tagItem, tagIndex) => (
+							<TagPill
+								// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat in invalid backups
+								key={`${tagItem.name}:${tagIndex}`}
+								tag={{
+									id: `preview-tag-${tagIndex}`,
+									name: tagItem.name,
+									color: tagItem.color,
+									isArchived: false,
+								}}
+							/>
 						))}
 					</CardContent>
 				</Card>
