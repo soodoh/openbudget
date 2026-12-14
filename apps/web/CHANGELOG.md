@@ -1,5 +1,11 @@
 # web
 
+## 0.31.0
+
+### Minor Changes
+
+- 39f0f95: Model explicit unresolved Transaction Rule references (`[]` criterion ID lists and Auto-Split line `categoryId: ""`) on disabled+warned rules and bump Budget Backup to `formatVersion` 7 so broken rules round-trip intact into Needs Attention instead of being dropped on restore.
+
 ## 0.30.0
 
 ### Minor Changes
