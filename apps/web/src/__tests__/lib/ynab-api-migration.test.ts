@@ -14,6 +14,8 @@ import {
 	YnabApiError,
 } from "@/lib/migration/ynab-api";
 import { AccountService } from "@/lib/services/account-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
 
@@ -1727,5 +1729,917 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 				message: expect.stringContaining("1 transfer link"),
 			}),
 		);
+	});
+
+	it("migrates YNAB Targets and Target Snoozes across all goal types and cadences, warning on skipped targets and CC snoozes", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Targets Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-visa",
+					name: "Visa",
+					type: "creditCard",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "grp-plan",
+					name: "Planning",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-cc-visa",
+					category_group_id: "grp-cc",
+					name: "Visa",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target: 0,
+					goal_target_month: "2026-09-01",
+					goal_snoozed_at: "2026-04-02T10:00:00Z",
+				},
+				{
+					id: "cat-mf",
+					category_group_id: "grp-plan",
+					name: "Rent",
+					hidden: false,
+					deleted: false,
+					goal_type: "MF",
+					goal_cadence: 1,
+					goal_cadence_frequency: 1,
+					goal_day: 1,
+					goal_target: 1_500_000,
+					goal_snoozed_at: "2026-04-03T12:00:00Z",
+				},
+				{
+					id: "cat-weekly",
+					category_group_id: "grp-plan",
+					name: "Groceries",
+					hidden: false,
+					deleted: false,
+					goal_type: "NEED",
+					goal_cadence: 2,
+					goal_cadence_frequency: 1,
+					goal_day: 5,
+					goal_target: 150_000,
+					goal_needs_whole_amount: false,
+				},
+				{
+					id: "cat-yearly",
+					category_group_id: "grp-plan",
+					name: "Amazon Prime",
+					hidden: false,
+					deleted: false,
+					goal_type: "NEED",
+					goal_cadence: 13,
+					goal_cadence_frequency: 1,
+					goal_day: 15,
+					goal_target: 139_000,
+					goal_target_month: "2026-11-01",
+					goal_creation_month: "2026-01-01",
+					goal_needs_whole_amount: true,
+				},
+				{
+					id: "cat-custom",
+					category_group_id: "grp-plan",
+					name: "Car Registration",
+					hidden: false,
+					deleted: false,
+					goal_type: "NEED",
+					goal_cadence: 14,
+					goal_target: 240_000,
+					goal_target_month: "2027-06-01",
+					goal_creation_month: "2026-04-01",
+				},
+				{
+					id: "cat-tb",
+					category_group_id: "grp-plan",
+					name: "Emergency Fund",
+					hidden: false,
+					deleted: false,
+					goal_type: "TB",
+					goal_target: 5_000_000,
+				},
+				{
+					id: "cat-tbd",
+					category_group_id: "grp-plan",
+					name: "Vacation",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target: 1_200_000,
+					goal_target_month: "2026-05-01",
+					goal_creation_month: "2026-07-01",
+					goal_snoozed_at: "2026-04-01T00:00:00Z",
+				},
+				{
+					id: "cat-debt",
+					category_group_id: "grp-plan",
+					name: "Auto Loan Payment",
+					hidden: false,
+					deleted: false,
+					goal_type: "DEBT",
+					goal_cadence: 1,
+					goal_day: 10,
+					goal_target: 350_000,
+					goal_target_month: "2031-05-01",
+				},
+				{
+					id: "cat-incomplete",
+					category_group_id: "grp-plan",
+					name: "Broken Goal",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target: 100_000,
+					goal_target_month: null,
+					goal_snoozed_at: "2026-04-05T00:00:00Z",
+				},
+			],
+			payees: [],
+			transactions: [],
+			subtransactions: [],
+			months: [{ month: "2026-04-01", deleted: false, categories: [] }],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.counts).toMatchObject({
+			targets: 8,
+			targetSnoozes: 2,
+		});
+		expect(preview.warnings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "ynab_targets_skipped",
+					message: expect.stringContaining("Broken Goal"),
+				}),
+				expect.objectContaining({
+					code: "ynab_cc_target_snoozes_skipped",
+					message: expect.stringContaining("Visa"),
+				}),
+				expect.objectContaining({
+					code: "ynab_target_snoozes_skipped",
+					message: expect.stringContaining("Broken Goal"),
+				}),
+			]),
+		);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Targets Migrated",
+		});
+
+		const groups = db
+			.select()
+			.from(schema.categoryGroup)
+			.where(eq(schema.categoryGroup.budgetId, committed.id))
+			.all();
+		const categories = db
+			.select()
+			.from(schema.category)
+			.where(
+				inArray(
+					schema.category.groupId,
+					groups.map((g) => g.id),
+				),
+			)
+			.all();
+		const catNameById = new Map(categories.map((c) => [c.id, c.name]));
+
+		const targets = new TargetService(db).list(committed.id);
+		const targetByName = Object.fromEntries(
+			targets.map((t) => [catNameById.get(t.categoryId) ?? "", t]),
+		);
+
+		expect(targetByName.Visa).toMatchObject({
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			amount: 0,
+			targetDate: "2026-09-30",
+		});
+		expect(targetByName.Rent).toMatchObject({
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 150_000,
+			dayOfMonth: 1,
+		});
+		expect(targetByName.Groceries).toMatchObject({
+			cadence: "weekly",
+			rolloverBehavior: "refill_up_to",
+			amount: 15_000,
+			dayOfWeek: 5,
+		});
+		expect(targetByName["Amazon Prime"]).toMatchObject({
+			cadence: "yearly",
+			rolloverBehavior: "set_aside",
+			amount: 13_900,
+			targetDate: "2026-11-15",
+			startMonth: "2026-01",
+		});
+		expect(targetByName["Car Registration"]).toMatchObject({
+			cadence: "custom",
+			rolloverBehavior: "refill_up_to",
+			amount: 24_000,
+			intervalCount: 2,
+			intervalUnit: "years",
+			targetDate: "2027-06-30",
+		});
+		expect(targetByName["Emergency Fund"]).toMatchObject({
+			cadence: "monthly",
+			rolloverBehavior: "have_balance",
+			amount: 500_000,
+		});
+		expect(targetByName.Vacation).toMatchObject({
+			cadence: "custom",
+			rolloverBehavior: "have_balance",
+			amount: 120_000,
+			targetDate: "2026-05-31",
+			startMonth: "2026-05",
+		});
+		expect(targetByName["Auto Loan Payment"]).toMatchObject({
+			cadence: "monthly",
+			rolloverBehavior: "set_aside",
+			amount: 35_000,
+			dayOfMonth: 10,
+		});
+		expect(targetByName["Broken Goal"]).toBeUndefined();
+
+		const snoozes = db
+			.select()
+			.from(schema.targetSnooze)
+			.where(
+				inArray(
+					schema.targetSnooze.categoryId,
+					categories.map((c) => c.id),
+				),
+			)
+			.all()
+			.map((row) => ({
+				category: catNameById.get(row.categoryId),
+				month: row.month,
+			}))
+			.sort((a, b) => (a.category ?? "").localeCompare(b.category ?? ""));
+		expect(snoozes).toEqual([
+			{ category: "Rent", month: "2026-04" },
+			{ category: "Vacation", month: "2026-04" },
+		]);
+	});
+
+	it("migrates YNAB Scheduled Transactions across all 13 frequencies, splits, transfers, flags, and skips deleted/invalid rows", async () => {
+		const frequencyPairs = [
+			["never", "once", "2026-05-01"],
+			["daily", "daily", "2026-05-02"],
+			["weekly", "weekly", "2026-05-03"],
+			["everyOtherWeek", "biweekly", "2026-05-04"],
+			["twiceAMonth", "twice_a_month", "2026-05-05"],
+			["every4Weeks", "every_4_weeks", "2026-05-06"],
+			["monthly", "monthly", "2026-05-07"],
+			["everyOtherMonth", "every_other_month", "2026-05-08"],
+			["every3Months", "every_3_months", "2026-05-09"],
+			["every4Months", "every_4_months", "2026-05-10"],
+			["twiceAYear", "twice_a_year", "2026-05-11"],
+			["yearly", "yearly", "2026-05-12"],
+			["everyOtherYear", "every_other_year", "2026-05-13"],
+		] as const;
+
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Scheduled Plan",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-savings",
+					name: "Savings",
+					type: "savings",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-mortgage",
+					name: "Mortgage",
+					type: "mortgage",
+					on_budget: false,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-deleted",
+					name: "Deleted",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: true,
+				},
+			],
+			category_groups: [
+				{ id: "grp-bills", name: "Bills", hidden: false, deleted: false },
+			],
+			categories: [
+				{
+					id: "cat-utilities",
+					category_group_id: "grp-bills",
+					name: "Utilities",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "cat-housing",
+					category_group_id: "grp-bills",
+					name: "Mortgage Payment",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			payees: [
+				{
+					id: "payee-power",
+					name: "Power Co",
+					transfer_account_id: null,
+					deleted: false,
+				},
+				{
+					id: "payee-xfer-savings",
+					name: "Transfer : Savings",
+					transfer_account_id: "acc-savings",
+					deleted: false,
+				},
+			],
+			transactions: [],
+			subtransactions: [],
+			scheduled_transactions: [
+				// 13 frequency schedules
+				...frequencyPairs.map(([ynabFreq, , date], index) => ({
+					id: `sched-freq-${index}`,
+					date_first: date,
+					date_next: date,
+					frequency: ynabFreq,
+					amount: -(index + 1) * 10_000,
+					memo: `Freq ${ynabFreq}`,
+					flag_color: null,
+					flag_name: null,
+					account_id: "acc-checking",
+					payee_id: "payee-power",
+					category_id: "cat-utilities",
+					transfer_account_id: null,
+					deleted: false,
+				})),
+				// Top-level transfer resolved via transfer payee (budget -> budget, category cleared)
+				{
+					id: "sched-xfer",
+					date_first: "2026-05-15",
+					date_next: "2026-05-15",
+					frequency: "monthly",
+					amount: -250_000,
+					memo: "Monthly savings transfer",
+					flag_color: "green",
+					flag_name: "Savings",
+					account_id: "acc-checking",
+					payee_id: "payee-xfer-savings",
+					category_id: "cat-utilities",
+					transfer_account_id: null,
+					deleted: false,
+				},
+				// Split schedule using top-level scheduled_subtransactions (including cross-boundary transfer)
+				{
+					id: "sched-split-top",
+					date_first: "2026-05-20",
+					date_next: "2026-05-20",
+					frequency: "monthly",
+					amount: -300_000,
+					memo: "Split bills + mortgage",
+					flag_color: "purple",
+					flag_name: "Fixed",
+					account_id: "acc-checking",
+					payee_id: "payee-power",
+					category_id: null,
+					transfer_account_id: null,
+					deleted: false,
+				},
+				// Split schedule using nested subtransactions with 3-way sub-cent rounding
+				{
+					id: "sched-split-nested",
+					date_first: "2026-05-25",
+					date_next: "2026-05-25",
+					frequency: "monthly",
+					amount: -10_000,
+					memo: "Nested thirds",
+					flag_color: null,
+					flag_name: null,
+					account_id: "acc-checking",
+					payee_id: "payee-power",
+					category_id: null,
+					transfer_account_id: null,
+					deleted: false,
+					subtransactions: [
+						{
+							id: "sched-nested-1",
+							scheduled_transaction_id: "sched-split-nested",
+							amount: -3_333,
+							category_id: "cat-utilities",
+							memo: "A",
+							deleted: false,
+						},
+						{
+							id: "sched-nested-2",
+							scheduled_transaction_id: "sched-split-nested",
+							amount: -3_334,
+							category_id: "cat-utilities",
+							memo: "B",
+							deleted: false,
+						},
+						{
+							id: "sched-nested-3",
+							scheduled_transaction_id: "sched-split-nested",
+							amount: -3_333,
+							category_id: "cat-utilities",
+							memo: "C",
+							deleted: false,
+						},
+					],
+				},
+				// Orphaned transfer target (deleted account) -> unlinked with warning
+				{
+					id: "sched-orphan-xfer",
+					date_first: "2026-05-28",
+					date_next: "2026-05-28",
+					frequency: "monthly",
+					amount: -50_000,
+					memo: "Orphaned transfer",
+					account_id: "acc-checking",
+					transfer_account_id: "acc-deleted",
+					deleted: false,
+				},
+				// Deleted schedule, deleted-account schedule, and unknown frequency (all skipped)
+				{
+					id: "sched-deleted",
+					date_next: "2026-05-01",
+					frequency: "monthly",
+					amount: -10_000,
+					account_id: "acc-checking",
+					deleted: true,
+				},
+				{
+					id: "sched-deleted-acc",
+					date_next: "2026-05-01",
+					frequency: "monthly",
+					amount: -10_000,
+					account_id: "acc-deleted",
+					deleted: false,
+				},
+				{
+					id: "sched-bad-freq",
+					date_next: "2026-05-01",
+					frequency: "everyLeapYear",
+					amount: -10_000,
+					memo: "Unsupported freq",
+					account_id: "acc-checking",
+					deleted: false,
+				},
+			],
+			scheduled_subtransactions: [
+				{
+					id: "sched-sub-1",
+					scheduled_transaction_id: "sched-split-top",
+					amount: -100_000,
+					memo: "Electric",
+					category_id: "cat-utilities",
+					transfer_account_id: null,
+					deleted: false,
+				},
+				{
+					id: "sched-sub-2",
+					scheduled_transaction_id: "sched-split-top",
+					amount: -200_000,
+					memo: "Mortgage leg",
+					category_id: "cat-housing",
+					transfer_account_id: "acc-mortgage",
+					deleted: false,
+				},
+				{
+					id: "sched-sub-deleted",
+					scheduled_transaction_id: "sched-split-top",
+					amount: -999_000,
+					category_id: "cat-utilities",
+					deleted: true,
+				},
+			],
+			months: [],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.counts).toMatchObject({
+			scheduledTransactions: 17, // 13 freq + xfer + split-top + split-nested + orphan-xfer
+			tags: 2, // Savings (green) + Fixed (purple)
+		});
+		expect(preview.warnings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "ynab_scheduled_transactions_skipped",
+				}),
+				expect.objectContaining({
+					code: "ynab_scheduled_orphaned_transfers_unlinked",
+				}),
+			]),
+		);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Scheduled Migrated",
+		});
+
+		const accounts = new AccountService(db).list(committed.id);
+		const accByName = Object.fromEntries(accounts.map((a) => [a.name, a]));
+		const schedules = new ScheduledTransactionService(db).list(committed.id);
+		expect(schedules).toHaveLength(17);
+
+		const byMemo = Object.fromEntries(schedules.map((s) => [s.memo ?? "", s]));
+		for (const [ynabFreq, expectedFreq, date] of frequencyPairs) {
+			expect(byMemo[`Freq ${ynabFreq}`]).toMatchObject({
+				frequency: expectedFreq,
+				nextDate: date,
+				anchorDay: Number(date.slice(8)),
+				autoPost: true,
+				status: "active",
+			});
+		}
+
+		expect(byMemo["Monthly savings transfer"]).toMatchObject({
+			amount: -25_000,
+			transferAccountId: accByName.Savings.id,
+			payeeId: null,
+			categoryId: null,
+			anchorDay: 15,
+			autoPost: true,
+			status: "active",
+		});
+		expect(byMemo["Monthly savings transfer"].tags.map((t) => t.name)).toEqual([
+			"Savings",
+		]);
+
+		const splitTop = byMemo["Split bills + mortgage"];
+		expect(splitTop).toMatchObject({
+			amount: -30_000,
+			categoryId: null,
+			transferAccountId: null,
+			anchorDay: 20,
+		});
+		expect(splitTop.tags.map((t) => t.name)).toEqual(["Fixed"]);
+		expect(splitTop.splits).toHaveLength(2);
+		const mortgageSplit = splitTop.splits.find(
+			(s) => s.memo === "Mortgage leg",
+		);
+		expect(mortgageSplit).toMatchObject({
+			amount: -20_000,
+			transferAccountId: accByName.Mortgage.id,
+			payeeId: null,
+		});
+		// Cross-boundary transfer preserves category on budget side
+		expect(mortgageSplit?.categoryId).not.toBeNull();
+
+		const splitNested = byMemo["Nested thirds"];
+		expect(splitNested.splits).toHaveLength(3);
+		expect(splitNested.splits.reduce((sum, l) => sum + l.amount, 0)).toBe(
+			-1_000,
+		);
+
+		expect(byMemo["Orphaned transfer"]).toMatchObject({
+			amount: -5_000,
+			transferAccountId: null,
+			payeeId: null,
+		});
+	});
+
+	it("satisfies the worked acceptance example end-to-end (CC payoff Target + omitted snooze, clamped TBD Target + snooze, split scheduled transfer, and deduplicated Flag -> Tag)", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Worked Acceptance Example",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 500_000,
+					deleted: false,
+				},
+				{
+					id: "acc-visa",
+					name: "Visa",
+					type: "creditCard",
+					on_budget: true,
+					closed: false,
+					balance: -200_000,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "grp-bills",
+					name: "Bills",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-cc-visa",
+					category_group_id: "grp-cc",
+					name: "Visa",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target_month: "2026-09-01",
+					goal_snoozed_at: "2026-04-02T10:00:00Z",
+				},
+				{
+					id: "cat-insurance",
+					category_group_id: "grp-bills",
+					name: "Insurance",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target: 600_000,
+					goal_creation_month: "2026-07-01",
+					goal_target_month: "2026-05-01",
+					goal_snoozed_at: "2026-04-01T00:00:00Z",
+				},
+			],
+			payees: [
+				{
+					id: "payee-insurer",
+					name: "Acme Insurance",
+					transfer_account_id: null,
+					deleted: false,
+				},
+			],
+			transactions: [
+				{
+					id: "tx-checking-open",
+					date: "2026-04-01",
+					amount: 500_000,
+					memo: "Starting cash",
+					cleared: "reconciled",
+					approved: true,
+					flag_color: "blue",
+					flag_name: null,
+					account_id: "acc-checking",
+					payee_id: "payee-insurer",
+					category_id: null,
+					deleted: false,
+				},
+				{
+					id: "tx-visa-open",
+					date: "2026-04-01",
+					amount: -200_000,
+					memo: "Starting card balance",
+					cleared: "reconciled",
+					approved: true,
+					flag_color: null,
+					flag_name: null,
+					account_id: "acc-visa",
+					payee_id: null,
+					category_id: null,
+					deleted: false,
+				},
+			],
+			subtransactions: [],
+			scheduled_transactions: [
+				{
+					id: "sched-autopay",
+					date_first: "2026-04-15",
+					date_next: "2026-04-15",
+					frequency: "monthly",
+					amount: -150_000,
+					memo: "Monthly AutoPay",
+					flag_color: "blue",
+					flag_name: "AutoPay",
+					account_id: "acc-checking",
+					payee_id: "payee-insurer",
+					category_id: null,
+					transfer_account_id: null,
+					deleted: false,
+				},
+			],
+			scheduled_subtransactions: [
+				{
+					id: "sched-sub-insurance",
+					scheduled_transaction_id: "sched-autopay",
+					amount: -100_000,
+					memo: "Policy",
+					category_id: "cat-insurance",
+					transfer_account_id: null,
+					deleted: false,
+				},
+				{
+					id: "sched-sub-visa",
+					scheduled_transaction_id: "sched-autopay",
+					amount: -50_000,
+					memo: "Card payment",
+					category_id: null,
+					transfer_account_id: "acc-visa",
+					deleted: false,
+				},
+			],
+			months: [{ month: "2026-04-01", deleted: false, categories: [] }],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.counts).toMatchObject({
+			targets: 2,
+			targetSnoozes: 1,
+			scheduledTransactions: 1,
+			tags: 1,
+		});
+		expect(preview.warnings).toEqual([
+			expect.objectContaining({
+				code: "ynab_cc_target_snoozes_skipped",
+				message: expect.stringContaining("Visa"),
+			}),
+		]);
+		expect(preview.flagTagMappings).toEqual([
+			{
+				flagColor: "blue",
+				flagName: "AutoPay",
+				tagName: "AutoPay",
+				tagColor: "blue",
+				transactionCount: 2,
+			},
+		]);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Worked Acceptance Committed",
+		});
+
+		const accounts = new AccountService(db).list(committed.id);
+		const accByName = Object.fromEntries(accounts.map((a) => [a.name, a]));
+
+		const groups = db
+			.select()
+			.from(schema.categoryGroup)
+			.where(eq(schema.categoryGroup.budgetId, committed.id))
+			.all();
+		const categories = db
+			.select()
+			.from(schema.category)
+			.where(
+				inArray(
+					schema.category.groupId,
+					groups.map((g) => g.id),
+				),
+			)
+			.all();
+		const catByName = Object.fromEntries(categories.map((c) => [c.name, c]));
+		const catNameById = new Map(categories.map((c) => [c.id, c.name]));
+
+		// 1. Visa has cc_payoff_by_date Target; Insurance has valid dated Target with startMonth <= 2026-05
+		const targets = new TargetService(db).list(committed.id);
+		const targetByName = Object.fromEntries(
+			targets.map((t) => [catNameById.get(t.categoryId) ?? "", t]),
+		);
+		expect(targetByName.Visa).toMatchObject({
+			cadence: "custom",
+			rolloverBehavior: "cc_payoff_by_date",
+			amount: 0,
+			targetDate: "2026-09-30",
+		});
+		expect(targetByName.Insurance).toMatchObject({
+			cadence: "custom",
+			rolloverBehavior: "have_balance",
+			amount: 60_000,
+			targetDate: "2026-05-31",
+		});
+		expect(targetByName.Insurance.startMonth).not.toBeNull();
+		expect((targetByName.Insurance.startMonth ?? "") <= "2026-05").toBe(true);
+
+		// 2. Only Insurance is snoozed for 2026-04; Visa's snooze is omitted
+		const snoozes = db
+			.select()
+			.from(schema.targetSnooze)
+			.where(
+				inArray(
+					schema.targetSnooze.categoryId,
+					categories.map((c) => c.id),
+				),
+			)
+			.all();
+		expect(
+			snoozes.map((s) => ({
+				category: catNameById.get(s.categoryId),
+				month: s.month,
+			})),
+		).toEqual([{ category: "Insurance", month: "2026-04" }]);
+
+		// 3. One active monthly split Scheduled Transaction (anchorDay: 15) with split transfer to Visa
+		const schedules = new ScheduledTransactionService(db).list(committed.id);
+		expect(schedules).toHaveLength(1);
+		const [sched] = schedules;
+		expect(sched).toMatchObject({
+			accountId: accByName.Checking.id,
+			frequency: "monthly",
+			nextDate: "2026-04-15",
+			anchorDay: 15,
+			autoPost: true,
+			status: "active",
+			amount: -15_000,
+			categoryId: null,
+			transferAccountId: null,
+		});
+		expect(sched.splits).toHaveLength(2);
+		expect(
+			sched.splits.find((s) => s.categoryId === catByName.Insurance.id),
+		).toMatchObject({
+			amount: -10_000,
+			transferAccountId: null,
+		});
+		expect(
+			sched.splits.find((s) => s.transferAccountId === accByName.Visa.id),
+		).toMatchObject({
+			amount: -5_000,
+			categoryId: null,
+			payeeId: null,
+		});
+
+		// 4. Single deduplicated blue Tag named "AutoPay" attached to both the regular tx and the scheduled tx
+		const tags = db
+			.select()
+			.from(schema.tag)
+			.where(eq(schema.tag.budgetId, committed.id))
+			.all();
+		expect(tags).toHaveLength(1);
+		expect(tags[0]).toMatchObject({ name: "AutoPay", color: "blue" });
+
+		const checkingTxs = new TransactionService(db).list(committed.id, {
+			accountId: accByName.Checking.id,
+		}).transactions;
+		expect(checkingTxs).toHaveLength(1);
+		expect(checkingTxs[0].tags.map((t) => t.id)).toEqual([tags[0].id]);
+		expect(sched.tags.map((t) => t.id)).toEqual([tags[0].id]);
 	});
 });

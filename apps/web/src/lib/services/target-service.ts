@@ -12,6 +12,7 @@ import {
 import { type BudgetRole, type Month, monthFromDay } from "../contracts/common";
 import {
 	canFundCardPayoff,
+	canSnoozeCategoryTarget,
 	checksStartMonth,
 	startsAfterDueMonth,
 	type TargetDto,
@@ -133,7 +134,7 @@ export class TargetService {
 				createError: (message, status) => new ServiceError(status, message),
 			});
 			const category = requireCategoryInBudget(tx, budgetId, categoryId);
-			if (category.linkedAccountId !== null)
+			if (!canSnoozeCategoryTarget(category.linkedAccountId))
 				throw new ServiceError(
 					422,
 					"Credit Card Payment Categories cannot snooze Targets",

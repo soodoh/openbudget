@@ -124,6 +124,11 @@ export function canFundCardPayoff(account: {
 	return account.onBudget && account.type === "credit_card";
 }
 
+/** Only non-credit-card Categories can snooze a Target (`TargetService.setSnoozed`). */
+export function canSnoozeCategoryTarget(linkedAccount: string | null): boolean {
+	return linkedAccount === null;
+}
+
 export type { AutoAssignStrategy } from "./common";
 
 const budgetMonth = z.string().refine(isValidMonth);
