@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { foldPayeeName, isValidMonth } from "@/lib/contracts/common";
+import {
+	foldPayeeName,
+	isValidDay,
+	isValidMonth,
+	type Month,
+	type ScheduledTransferCategoryRule,
+	scheduledTransferCategoryRule,
+} from "@/lib/contracts/common";
 import {
 	BUDGETING_SCOPE_NOT_CONFIGURED,
 	FLEX_BUCKET_NOT_CONFIGURED,
@@ -10,6 +17,8 @@ import {
 	type MigrationWarning,
 	type YnabPlanSummary,
 } from "@/lib/contracts/migration";
+import { canSnoozeCategoryTarget } from "@/lib/contracts/planning";
+import { deriveScheduleAnchorDay } from "@/lib/planning/occurrences";
 import type {
 	NormalizedAccount,
 	NormalizedAssignment,
@@ -17,7 +26,11 @@ import type {
 	NormalizedCategory,
 	NormalizedCategoryGroup,
 	NormalizedPayee,
+	NormalizedScheduledSplit,
+	NormalizedScheduledTransaction,
 	NormalizedSplit,
+	NormalizedTarget,
+	NormalizedTargetSnooze,
 	NormalizedTransaction,
 } from "./normalized-import";
 import {
@@ -34,14 +47,19 @@ import {
 	isYnabTransferPayeeName,
 	mapYnabAccountType,
 	mapYnabApprovedStatus,
+	mapYnabCategoryGoalToTarget,
 	mapYnabClearedState,
+	mapYnabScheduleFrequency,
 	milliunitsToMinor,
 	normalizeYnabText,
+	parseYnabSnoozeMonth,
 	reconcileSplitMinorAmounts,
 } from "./ynab-shared";
 
 /** Hard-pinned YNAB v1 API base URL. Never configurable by callers. */
 export const YNAB_API_BASE_URL = "https://api.ynab.com/v1";
+/** Imports always create a Zero-Based Mode Budget. */
+const IMPORT_BUDGET_MODE = "zero_based";
 const YNAB_API_ORIGIN = "https://api.ynab.com";
 const DEFAULT_YNAB_TIMEOUT_MS = 30_000;
 
@@ -103,6 +121,15 @@ const ynabCategorySchema = z.object({
 	hidden: z.boolean().optional(),
 	note: z.string().nullable().optional(),
 	deleted: z.boolean().optional(),
+	goal_type: z.string().nullable().optional(),
+	goal_needs_whole_amount: z.boolean().nullable().optional(),
+	goal_day: z.number().nullable().optional(),
+	goal_cadence: z.number().nullable().optional(),
+	goal_cadence_frequency: z.number().nullable().optional(),
+	goal_creation_month: z.string().nullable().optional(),
+	goal_target: z.number().nullable().optional(),
+	goal_target_month: z.string().nullable().optional(),
+	goal_snoozed_at: z.string().nullable().optional(),
 });
 
 const ynabCategoryGroupSchema = z.object({
@@ -159,6 +186,43 @@ const ynabTransactionSchema = z.object({
 	subtransactions: z.array(ynabSubtransactionSchema).optional(),
 });
 
+const ynabScheduledSubtransactionSchema = z.object({
+	id: z.string().min(1),
+	scheduled_transaction_id: z.string().optional(),
+	amount: z.number(),
+	memo: z.string().nullable().optional(),
+	payee_id: z.string().nullable().optional(),
+	payee_name: z.string().nullable().optional(),
+	category_id: z.string().nullable().optional(),
+	category_name: z.string().nullable().optional(),
+	transfer_account_id: z.string().nullable().optional(),
+	flag_color: z.string().nullable().optional(),
+	flag_name: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+});
+
+const ynabScheduledTransactionSchema = z.object({
+	id: z.string().min(1),
+	date_first: z.string().nullable().optional(),
+	date_next: z.string().nullable().optional(),
+	frequency: z.string().nullable().optional(),
+	amount: z.number(),
+	memo: z.string().nullable().optional(),
+	flag_color: z.string().nullable().optional(),
+	flag_name: z.string().nullable().optional(),
+	account_id: z.string().min(1),
+	payee_id: z.string().nullable().optional(),
+	payee_name: z.string().nullable().optional(),
+	category_id: z.string().nullable().optional(),
+	category_name: z.string().nullable().optional(),
+	transfer_account_id: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+	subtransactions: z.array(ynabScheduledSubtransactionSchema).optional(),
+	scheduled_subtransactions: z
+		.array(ynabScheduledSubtransactionSchema)
+		.optional(),
+});
+
 const ynabMonthCategorySchema = z.object({
 	id: z.string().min(1),
 	budgeted: z.number(),
@@ -181,6 +245,10 @@ const ynabPlanSchema = z.object({
 	payees: z.array(ynabPayeeSchema).default([]),
 	transactions: z.array(ynabTransactionSchema).default([]),
 	subtransactions: z.array(ynabSubtransactionSchema).default([]),
+	scheduled_transactions: z.array(ynabScheduledTransactionSchema).default([]),
+	scheduled_subtransactions: z
+		.array(ynabScheduledSubtransactionSchema)
+		.default([]),
 	months: z.array(ynabMonthSchema).default([]),
 });
 
@@ -193,6 +261,18 @@ const ynabPlanResponseSchema = z.object({
 
 export type YnabPlanSnapshot = z.infer<typeof ynabPlanSchema>;
 type YnabSubtransaction = z.infer<typeof ynabSubtransactionSchema>;
+type YnabScheduledTransaction = z.infer<typeof ynabScheduledTransactionSchema>;
+type YnabScheduledSubtransaction = z.infer<
+	typeof ynabScheduledSubtransactionSchema
+>;
+
+function pluralize(count: number, singular: string, plural: string): string {
+	return count === 1 ? singular : plural;
+}
+
+function wasOrWere(count: number): string {
+	return pluralize(count, "was", "were");
+}
 
 function buildPinnedYnabUrl(path: string): string {
 	const url = new URL(`${YNAB_API_BASE_URL}${path}`);
@@ -634,10 +714,18 @@ export function mapYnabPlanToNormalizedImport(
 	const payees: NormalizedPayee[] = [];
 	const keptPayeeIds = new Set<string>();
 	const payeeRefByFoldedName = new Map<string, string>();
+	const transferAccountByPayeeId = new Map<string, string>();
 
 	for (const rawPayee of plan.payees) {
+		// Record transfer payees even when deleted (deleting an account in YNAB
+		// marks its transfer payee deleted too) so scheduled rows referencing
+		// them by payee_id still detect orphaned transfers instead of silently
+		// dropping the transfer or synthesizing a regular Payee.
+		if (rawPayee.transfer_account_id) {
+			transferAccountByPayeeId.set(rawPayee.id, rawPayee.transfer_account_id);
+			continue;
+		}
 		if (rawPayee.deleted) continue;
-		if (rawPayee.transfer_account_id) continue;
 		if (isYnabTransferPayeeName(rawPayee.name)) continue;
 		const name = rawPayee.name.trim();
 		if (!name) continue;
@@ -680,19 +768,52 @@ export function mapYnabPlanToNormalizedImport(
 		return syntheticRef;
 	}
 
+	function resolveKeptCategoryId(
+		categoryId: string | null | undefined,
+	): string | null {
+		if (!categoryId) return null;
+		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
+		if (!keptCategoryIds.has(categoryId)) return null;
+		return categoryId;
+	}
+
 	function resolveCategoryRef(
 		categoryId: string | null | undefined,
 		sourceAccount: NormalizedAccount,
 		transferTargetAccount: NormalizedAccount | undefined,
 	): string | null {
-		if (!categoryId) return null;
-		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
-		if (!keptCategoryIds.has(categoryId)) return null;
+		const kept = resolveKeptCategoryId(categoryId);
+		if (!kept) return null;
 		// Budget-to-budget transfers carry no Category in Zero-Based Mode;
 		// tracking-side rows carry no Category either.
 		if (!sourceAccount.onBudget) return null;
 		if (transferTargetAccount?.onBudget) return null;
-		return categoryId;
+		return kept;
+	}
+
+	/**
+	 * Resolves a Scheduled Transaction row's Category under the shared
+	 * `scheduledTransferCategoryRule`. `missingRequiredCategory` marks a row the
+	 * service could never post: it needs a Category but none survives the import.
+	 */
+	function resolveScheduledCategory(
+		categoryId: string | null | undefined,
+		sourceAccount: NormalizedAccount,
+		transferTargetAccount: NormalizedAccount | undefined,
+	): { categoryRef: string | null; missingRequiredCategory: boolean } {
+		const rule: ScheduledTransferCategoryRule = scheduledTransferCategoryRule(
+			sourceAccount,
+			transferTargetAccount,
+			IMPORT_BUDGET_MODE,
+		);
+		if (rule === "drop") {
+			return { categoryRef: null, missingRequiredCategory: false };
+		}
+		const categoryRef = resolveKeptCategoryId(categoryId);
+		return {
+			categoryRef,
+			missingRequiredCategory: rule === "required" && categoryRef === null,
+		};
 	}
 
 	// 4. Transactions, Subtransactions (top-level & nested), Transfers, Flags -> Tags
@@ -837,13 +958,31 @@ export function mapYnabPlanToNormalizedImport(
 	if (orphanedTransferCount > 0) {
 		warnings.push({
 			code: "ynab_orphaned_transfers_unlinked",
-			message: `${orphanedTransferCount} transfer ${orphanedTransferCount === 1 ? "link" : "links"} pointed to a missing or deleted counterpart and ${orphanedTransferCount === 1 ? "was" : "were"} imported as unlinked transactions.`,
+			message: `${orphanedTransferCount} transfer ${pluralize(orphanedTransferCount, "link", "links")} pointed to a missing or deleted counterpart and ${wasOrWere(orphanedTransferCount)} imported as unlinked transactions.`,
 		});
 	}
 
 	const flagRegistry = createYnabFlagTagRegistry();
 	const seenImportIds = new Set<string>();
 	const transactions: NormalizedTransaction[] = [];
+
+	function registerSplitFlagTag(
+		flagColor: string | null | undefined,
+		flagName: string | null | undefined,
+		rowCountedFlagRefs: Set<string>,
+	): string | null {
+		const peeked = flagRegistry.register(flagColor, flagName, {
+			countTransaction: false,
+		});
+		const tagRef =
+			peeked && !rowCountedFlagRefs.has(peeked)
+				? flagRegistry.register(flagColor, flagName, {
+						countTransaction: true,
+					})
+				: peeked;
+		if (tagRef) rowCountedFlagRefs.add(tagRef);
+		return tagRef;
+	}
 
 	function resolveTransferTargetAccount(
 		transferRef: string | null,
@@ -886,18 +1025,11 @@ export function mapYnabPlanToNormalizedImport(
 				subTransferRef,
 				sub.transfer_account_id,
 			);
-			const peekedSubFlagRef = flagRegistry.register(
+			const subFlagTag = registerSplitFlagTag(
 				sub.flag_color,
 				sub.flag_name,
-				{ countTransaction: false },
+				txCountedFlagRefs,
 			);
-			const subFlagTag =
-				peekedSubFlagRef && !txCountedFlagRefs.has(peekedSubFlagRef)
-					? flagRegistry.register(sub.flag_color, sub.flag_name, {
-							countTransaction: true,
-						})
-					: peekedSubFlagRef;
-			if (subFlagTag) txCountedFlagRefs.add(subFlagTag);
 
 			return {
 				ref: sub.id,
@@ -972,14 +1104,239 @@ export function mapYnabPlanToNormalizedImport(
 		});
 	}
 
+	// 5. Scheduled Transactions & Subtransactions (top-level & nested, sharing Flag -> Tag registry)
+	const keptScheduledById = new Map<string, YnabScheduledTransaction>();
+	for (const rawSched of plan.scheduled_transactions) {
+		if (rawSched.deleted) continue;
+		if (!accountByRef.has(rawSched.account_id)) continue;
+		if (!keptScheduledById.has(rawSched.id)) {
+			keptScheduledById.set(rawSched.id, rawSched);
+		}
+	}
+
+	const scheduledSubsByParent = new Map<
+		string,
+		YnabScheduledSubtransaction[]
+	>();
+	const seenScheduledSubIds = new Set<string>();
+	const collectScheduledSub = (
+		parentId: string,
+		sub: YnabScheduledSubtransaction,
+	) => {
+		if (sub.deleted) return;
+		if (!keptScheduledById.has(parentId)) return;
+		if (seenScheduledSubIds.has(sub.id)) return;
+		seenScheduledSubIds.add(sub.id);
+		const list = scheduledSubsByParent.get(parentId) ?? [];
+		list.push(sub);
+		scheduledSubsByParent.set(parentId, list);
+	};
+
+	for (const sub of plan.scheduled_subtransactions) {
+		if (sub.scheduled_transaction_id) {
+			collectScheduledSub(sub.scheduled_transaction_id, sub);
+		}
+	}
+	for (const sched of keptScheduledById.values()) {
+		for (const sub of sched.subtransactions ?? []) {
+			collectScheduledSub(sched.id, sub);
+		}
+		for (const sub of sched.scheduled_subtransactions ?? []) {
+			collectScheduledSub(sched.id, sub);
+		}
+	}
+
+	const scheduledTransactions: NormalizedScheduledTransaction[] = [];
+	const skippedSchedules: string[] = [];
+	const manualPostSchedules: string[] = [];
+	let orphanedScheduledTransferCount = 0;
+
+	function resolveScheduledTransferAccount(
+		rawTransferAccountId: string | null | undefined,
+		payeeId: string | null | undefined,
+		sourceAccountRef: string,
+	): {
+		targetRef: string | null;
+		targetAccount: NormalizedAccount | undefined;
+		wasTransfer: boolean;
+	} {
+		const candidateId =
+			rawTransferAccountId ??
+			(payeeId ? transferAccountByPayeeId.get(payeeId) : undefined) ??
+			null;
+		if (!candidateId) {
+			return { targetRef: null, targetAccount: undefined, wasTransfer: false };
+		}
+		if (candidateId === sourceAccountRef || !accountByRef.has(candidateId)) {
+			orphanedScheduledTransferCount += 1;
+			return { targetRef: null, targetAccount: undefined, wasTransfer: true };
+		}
+		return {
+			targetRef: candidateId,
+			targetAccount: accountByRef.get(candidateId),
+			wasTransfer: true,
+		};
+	}
+
+	for (const rawSched of keptScheduledById.values()) {
+		const account = accountByRef.get(rawSched.account_id);
+		if (!account) continue;
+
+		const label = normalizeYnabText(rawSched.memo) ?? rawSched.id;
+		const frequency = mapYnabScheduleFrequency(rawSched.frequency);
+		if (!frequency) {
+			skippedSchedules.push(
+				`${label} (unsupported frequency "${rawSched.frequency ?? ""}")`,
+			);
+			continue;
+		}
+		const rawDate =
+			normalizeYnabText(rawSched.date_next) ??
+			normalizeYnabText(rawSched.date_first);
+		const nextDate = rawDate ? rawDate.slice(0, 10) : null;
+		if (!nextDate || !isValidDay(nextDate)) {
+			skippedSchedules.push(`${label} (invalid date "${rawDate ?? ""}")`);
+			continue;
+		}
+		const rawFirstDate = normalizeYnabText(rawSched.date_first);
+		const firstDate = rawFirstDate ? rawFirstDate.slice(0, 10) : null;
+
+		const rawSubs = scheduledSubsByParent.get(rawSched.id) ?? [];
+		const parentAmount = milliunitsToMinor(rawSched.amount, currency);
+
+		// Scheduled rows are not transactions: keep them out of the flag count.
+		const schedFlagTagRef = flagRegistry.register(
+			rawSched.flag_color,
+			rawSched.flag_name,
+			{ countTransaction: false },
+		);
+
+		const splitTransferInfo = rawSubs.map((sub) =>
+			resolveScheduledTransferAccount(
+				sub.transfer_account_id,
+				sub.payee_id,
+				account.ref,
+			),
+		);
+		const splitAmounts = reconcileSplitMinorAmounts(
+			parentAmount,
+			rawSubs.map((sub, index) => ({
+				milliunits: sub.amount,
+				isTransfer: splitTransferInfo[index].targetRef !== null,
+			})),
+			currency,
+		);
+
+		let needsManualPost = false;
+		const splits: NormalizedScheduledSplit[] = rawSubs.map((sub, index) => {
+			const xfer = splitTransferInfo[index];
+			const subFlagTag = flagRegistry.register(sub.flag_color, sub.flag_name, {
+				countTransaction: false,
+			});
+			const { categoryRef, missingRequiredCategory } = resolveScheduledCategory(
+				sub.category_id,
+				account,
+				xfer.targetAccount,
+			);
+			if (missingRequiredCategory) needsManualPost = true;
+
+			return {
+				ref: sub.id,
+				categoryRef,
+				payeeRef: resolvePayeeRef(
+					sub.payee_id,
+					sub.payee_name,
+					xfer.wasTransfer,
+				),
+				transferAccountRef: xfer.targetRef,
+				amount: splitAmounts[index],
+				memo: normalizeYnabText(sub.memo),
+				tagRefs: subFlagTag ? [subFlagTag] : [],
+			};
+		});
+
+		const topTransfer =
+			splits.length === 0
+				? resolveScheduledTransferAccount(
+						rawSched.transfer_account_id,
+						rawSched.payee_id,
+						account.ref,
+					)
+				: { targetRef: null, targetAccount: undefined, wasTransfer: false };
+
+		const topCategory =
+			splits.length > 0
+				? { categoryRef: null, missingRequiredCategory: false }
+				: resolveScheduledCategory(
+						rawSched.category_id,
+						account,
+						topTransfer.targetAccount,
+					);
+		if (topCategory.missingRequiredCategory) needsManualPost = true;
+		if (needsManualPost) manualPostSchedules.push(label);
+
+		scheduledTransactions.push({
+			ref: rawSched.id,
+			accountRef: account.ref,
+			transferAccountRef: topTransfer.targetRef,
+			frequency,
+			intervalDays: null,
+			nextDate,
+			endDate: null,
+			anchorDay: deriveScheduleAnchorDay(frequency, nextDate, firstDate),
+			// Zero-Based Mode cannot post a cross-boundary transfer without a
+			// Category, so such schedules wait for the user to categorize them.
+			autoPost: !needsManualPost,
+			status: "active",
+			amount: parentAmount,
+			payeeRef: resolvePayeeRef(
+				rawSched.payee_id,
+				rawSched.payee_name,
+				topTransfer.wasTransfer,
+			),
+			categoryRef: topCategory.categoryRef,
+			memo: normalizeYnabText(rawSched.memo),
+			createdAt: null,
+			tagRefs: schedFlagTagRef ? [schedFlagTagRef] : [],
+			splits,
+			occurrences: [],
+		});
+	}
+
+	if (skippedSchedules.length > 0) {
+		const count = skippedSchedules.length;
+		warnings.push({
+			code: "ynab_scheduled_transactions_skipped",
+			message: `${count} YNAB ${pluralize(count, "Scheduled Transaction", "Scheduled Transactions")} could not be mapped and ${wasOrWere(count)} skipped: ${skippedSchedules.join(", ")}.`,
+		});
+	}
+	if (manualPostSchedules.length > 0) {
+		const count = manualPostSchedules.length;
+		warnings.push({
+			code: "ynab_scheduled_transfers_need_category",
+			message: `${count} Scheduled ${pluralize(count, "Transaction", "Transactions")} transferring between a Budget Account and a Tracking Account had no usable Category, which Zero-Based Mode requires to post, so ${pluralize(count, "it was", "they were")} imported with auto-post off: ${manualPostSchedules.join(", ")}. Add a Category to each before posting.`,
+		});
+	}
+	if (orphanedScheduledTransferCount > 0) {
+		const count = orphanedScheduledTransferCount;
+		warnings.push({
+			code: "ynab_scheduled_orphaned_transfers_unlinked",
+			message: `${count} Scheduled Transaction ${pluralize(count, "transfer target", "transfer targets")} pointed to a missing, deleted, or identical account and ${wasOrWere(count)} imported without a transfer account.`,
+		});
+	}
+
 	const { tags, flagTagMappings } = flagRegistry.finalize();
 
-	// 5. Monthly Assigned History
+	// 6. Monthly Assigned History
 	const assignmentsByKey = new Map<string, NormalizedAssignment>();
+	let latestPlanMonth: Month | null = null;
 	for (const rawMonth of plan.months) {
 		if (rawMonth.deleted) continue;
 		const month = rawMonth.month.slice(0, 7);
 		if (!isValidMonth(month)) continue;
+		if (latestPlanMonth === null || month > latestPlanMonth) {
+			latestPlanMonth = month;
+		}
 		for (const catEntry of rawMonth.categories ?? []) {
 			if (catEntry.deleted) continue;
 			if (!keptCategoryIds.has(catEntry.id)) continue;
@@ -993,11 +1350,106 @@ export function mapYnabPlanToNormalizedImport(
 		}
 	}
 
+	// 7. Targets & Target Snoozes
+	const targets: NormalizedTarget[] = [];
+	const acceptedTargetRefs = new Set<string>();
+	const targetSnoozes: NormalizedTargetSnooze[] = [];
+	const seenSnoozeKeys = new Set<string>();
+	const skippedTargets: string[] = [];
+	const skippedCcSnoozes: string[] = [];
+	const skippedOtherSnoozes: string[] = [];
+
+	for (const cat of categories) {
+		const rawCat = rawCategoriesById.get(cat.ref);
+		if (!rawCat) continue;
+
+		const linkedAccount = cat.linkedAccountRef
+			? (accountByRef.get(cat.linkedAccountRef) ?? null)
+			: null;
+		const mappedGoal = mapYnabCategoryGoalToTarget({
+			goal: rawCat,
+			currency,
+			linkedAccount,
+			fallbackStartMonth: latestPlanMonth,
+		});
+		if (mappedGoal !== null) {
+			if (mappedGoal.ok) {
+				targets.push({ categoryRef: cat.ref, ...mappedGoal.definition });
+				acceptedTargetRefs.add(cat.ref);
+			} else {
+				skippedTargets.push(`${cat.name} (${mappedGoal.reason})`);
+			}
+		}
+
+		if (normalizeYnabText(rawCat.goal_snoozed_at) !== null) {
+			if (!canSnoozeCategoryTarget(cat.linkedAccountRef)) {
+				skippedCcSnoozes.push(cat.name);
+			} else if (!acceptedTargetRefs.has(cat.ref)) {
+				skippedOtherSnoozes.push(cat.name);
+			} else {
+				const snoozeMonth = parseYnabSnoozeMonth(rawCat.goal_snoozed_at);
+				if (!snoozeMonth) {
+					skippedOtherSnoozes.push(cat.name);
+				} else {
+					const key = `${cat.ref}\u0000${snoozeMonth}`;
+					if (!seenSnoozeKeys.has(key)) {
+						seenSnoozeKeys.add(key);
+						targetSnoozes.push({
+							categoryRef: cat.ref,
+							month: snoozeMonth,
+						});
+					}
+				}
+			}
+		}
+	}
+
+	// Warn on goals/snoozes attached to unlinked YNAB Credit Card Payment
+	// categories (e.g. lineOfCredit) that were not imported as Categories.
+	for (const rawCcCat of ynabCcCategories) {
+		if (keptCategoryIds.has(rawCcCat.id)) continue;
+		const name = rawCcCat.name.trim() || "Untitled Category";
+		if (normalizeYnabText(rawCcCat.goal_type) !== null) {
+			skippedTargets.push(
+				`${name} (unlinked Credit Card Payment Category was not imported)`,
+			);
+		}
+		if (normalizeYnabText(rawCcCat.goal_snoozed_at) !== null) {
+			skippedCcSnoozes.push(name);
+		}
+	}
+
+	if (skippedTargets.length > 0) {
+		const noun = pluralize(skippedTargets.length, "Target", "Targets");
+		warnings.push({
+			code: "ynab_targets_skipped",
+			message: `${skippedTargets.length} YNAB Category ${noun} could not be mapped and ${wasOrWere(skippedTargets.length)} skipped: ${skippedTargets.join(", ")}.`,
+		});
+	}
+	if (skippedCcSnoozes.length > 0) {
+		const snoozeNoun =
+			skippedCcSnoozes.length === 1 ? "Target Snooze" : "Target Snoozes";
+		const categoryNoun =
+			skippedCcSnoozes.length === 1 ? "Category" : "Categories";
+		warnings.push({
+			code: "ynab_cc_target_snoozes_skipped",
+			message: `Omitted ${snoozeNoun} on Credit Card Payment ${categoryNoun} (${skippedCcSnoozes.join(", ")}): OpenBudget does not allow snoozing Credit Card Payment Category Targets.`,
+		});
+	}
+	if (skippedOtherSnoozes.length > 0) {
+		const noun =
+			skippedOtherSnoozes.length === 1 ? "Target Snooze" : "Target Snoozes";
+		warnings.push({
+			code: "ynab_target_snoozes_skipped",
+			message: `Skipped ${skippedOtherSnoozes.length} ${noun} without an accepted Target or valid snooze timestamp (${skippedOtherSnoozes.join(", ")}).`,
+		});
+	}
+
 	const data: NormalizedBudgetImport = {
 		budget: {
 			name: plan.name.trim() || "YNAB Import",
 			currency,
-			mode: "zero_based",
+			mode: IMPORT_BUDGET_MODE,
 			timezone: "UTC",
 			referenceMonthlyIncome: null,
 			forecastLayout: "flex",
@@ -1014,9 +1466,9 @@ export function mapYnabPlanToNormalizedImport(
 		plannedEntries: [],
 		rolloverMoves: [],
 		rolloverResets: [],
-		targets: [],
-		targetSnoozes: [],
-		scheduledTransactions: [],
+		targets,
+		targetSnoozes,
+		scheduledTransactions,
 		balanceSnapshots: [],
 		transactionRules: [],
 		focusedViews: [],
