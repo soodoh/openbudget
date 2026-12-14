@@ -13,7 +13,11 @@ import { PayeeDuplicateSuggestions } from "./payee-duplicate-suggestions";
 import { PayeeInspector } from "./payee-inspector";
 import { MergePayeesButton } from "./payee-merge-dialog";
 import { PayeeSelectionToolbar } from "./payee-selection-toolbar";
-import { formatPayeeUses, PayeeRegisterLink } from "./payee-uses";
+import {
+	formatPayeeUses,
+	PayeeRegisterLink,
+	payeeLedgerUseCount,
+} from "./payee-uses";
 
 /** Settings > Payees: the searchable Payee list beside the selected Payee's Inspector. */
 export function PayeesSettings({
@@ -196,6 +200,7 @@ function PayeeRow({
 	onCheckedChange: (checked: boolean) => void;
 }) {
 	const uses = formatPayeeUses(payee.references.total);
+	const ledgerUses = payeeLedgerUseCount(payee.references);
 	return (
 		<li
 			className={cn(
@@ -222,7 +227,7 @@ function PayeeRow({
 			</button>
 			<PayeeBadges payee={payee} />
 			<span className="shrink-0 text-sm text-muted-foreground">
-				{payee.references.total === 0 ? (
+				{ledgerUses === 0 ? (
 					uses
 				) : (
 					<PayeeRegisterLink payee={payee} label={`${uses} of ${payee.name}`}>
