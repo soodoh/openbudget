@@ -652,6 +652,30 @@ describe("ScheduledTransactionService", () => {
 		expect(ledger.list("budget").transactions).toEqual([]);
 	});
 
+	it("lists schedules sharing a nextDate in creation order, not id order", () => {
+		const first = service.create("budget", { ...base, memo: "first" });
+		const second = service.create("budget", { ...base, memo: "second" });
+		const third = service.create("budget", { ...base, memo: "third" });
+		// Ids are random, so pin them against creation order to prove the
+		// tie-break does not lean on them.
+		for (const [id, newId] of [
+			[first.id, "z-id"],
+			[second.id, "m-id"],
+			[third.id, "a-id"],
+		] as const) {
+			db.update(schema.scheduledTransaction)
+				.set({ id: newId })
+				.where(eq(schema.scheduledTransaction.id, id))
+				.run();
+		}
+
+		expect(service.list("budget").map(({ memo }) => memo)).toEqual([
+			"first",
+			"second",
+			"third",
+		]);
+	});
+
 	it("lists joined DTOs by nextDate and supports partial update, explicit nulls, and deletion", () => {
 		const later = service.create("budget", { ...base, endDate: "2024-04-01" });
 		const earlier = service.create("budget", {

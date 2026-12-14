@@ -120,7 +120,12 @@ export class ScheduledTransactionService {
 				? undefined
 				: gt(scheduledTransaction.updatedRevision, changedAfterRevision),
 		)
-			.orderBy(asc(scheduledTransaction.nextDate), asc(scheduledTransaction.id))
+			// Schedules sharing a nextDate list in creation order; `id` is a random
+			// UUID and `createdAt` can tie within a millisecond.
+			.orderBy(
+				asc(scheduledTransaction.nextDate),
+				asc(sql`${scheduledTransaction}.rowid`),
+			)
 			.all();
 		return toDtos(this.db, rows);
 	}
