@@ -12,10 +12,8 @@ import {
 	type Month,
 } from "../contracts/common";
 import { expandOccurrencesInMonth } from "../planning/occurrences";
+import { loadRecordedOccurrences } from "./occurrence-state";
 import type { DbExecutor } from "./payee-service";
-import { loadResolvedOccurrenceDates } from "./scheduled-occurrence-overrides";
-
-const NO_DATES: ReadonlySet<Day> = new Set();
 
 /**
  * One categorized line of an active Scheduled Transaction: the schedule
@@ -113,9 +111,9 @@ export function loadScheduledCategoryLines(
 				: earliest,
 		null,
 	);
-	const resolvedDates = loadResolvedOccurrenceDates(
+	const recorded = loadRecordedOccurrences(
 		db,
-		[...new Set(rows.map(({ schedule }) => schedule.id))],
+		[...new Map(rows.map(({ schedule }) => [schedule.id, schedule])).values()],
 		earliestNextDate === null ? {} : { after: addDays(earliestNextDate, -1) },
 	);
 	const lines: ScheduledCategoryLine[] = [];
@@ -133,7 +131,7 @@ export function loadScheduledCategoryLines(
 			categoryId: line.categoryId,
 			amount: sourceOnBudget ? line.amount : -line.amount,
 			schedule,
-			resolvedDates: resolvedDates.get(schedule.id) ?? NO_DATES,
+			resolvedDates: recorded.resolvedDates(schedule.id),
 		});
 	}
 	return lines;

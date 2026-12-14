@@ -62,6 +62,11 @@ import {
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
+	liveLink,
+	loadResolvedOccurrenceDates,
+	resolvedByOverride,
+} from "./occurrence-state";
+import {
 	type LedgerDb,
 	PayeeService,
 	requireBudget,
@@ -70,11 +75,6 @@ import {
 	ServiceError,
 } from "./payee-service";
 import { hasPostedLedgerRow, isOccurrenceResolved } from "./recurring-service";
-import {
-	liveLink,
-	loadResolvedOccurrenceDates,
-	resolvedByOverride,
-} from "./scheduled-occurrence-overrides";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,

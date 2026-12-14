@@ -29,8 +29,8 @@ import {
 } from "../contracts/common";
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
 import { getTodayInTimezone } from "../planning/occurrences";
+import { liveLink } from "./occurrence-state";
 import { type DbExecutor, requireBudget } from "./payee-service";
-import { liveLink } from "./scheduled-occurrence-overrides";
 
 /** A stream needs at least this many transactions to be proposed. */
 const MIN_DETECTED_TRANSACTIONS = 3;
