@@ -1,5 +1,4 @@
 import type {
-	FxRateSource,
 	HoldingPricingSource,
 	InvestmentAssetClass,
 	Minor,
@@ -46,7 +45,6 @@ export interface ResolvedFxRate {
 	asOf?: string | null;
 	/** True when the rate is an older cached one, used because today's could not be fetched. */
 	stale?: boolean;
-	source?: FxRateSource | null;
 }
 
 /**

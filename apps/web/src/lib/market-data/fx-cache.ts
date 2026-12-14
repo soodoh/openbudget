@@ -5,7 +5,6 @@
  */
 import { and, desc, eq, lte } from "drizzle-orm";
 import { budget, fxRateCache } from "@/db/schema";
-import type { FxRateSource } from "@/lib/contracts/common";
 import {
 	defaultPriceResolver,
 	type FxRateResolver,
@@ -15,11 +14,20 @@ import {
 } from "@/lib/investments/resolvers";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import { readBudgetFrankfurterBaseUrl } from "./market-data-settings";
 
 export interface CachedFxRate {
 	rate: string;
 	rateDate: string;
-	source: FxRateSource;
+	providerDate: string | null;
+}
+
+/**
+ * The rows a budget reads and writes: the instance's shared rows (`""`), or
+ * only those from its own Frankfurter server.
+ */
+export function fxCacheScope(customFrankfurterBaseUrl: string | null): string {
+	return customFrankfurterBaseUrl ?? "";
 }
 
 /** The valuation date for a budget: today in its timezone. */
@@ -40,49 +48,33 @@ export function budgetValuationDate(
 	}
 }
 
-/** The cached rate for exactly `rateDate`, if any. */
+/**
+ * The cached rate in `scope` for exactly `rateDate`, or with `onOrBefore`, the
+ * most recent one on or before it.
+ */
 export function readCachedFxRate(
 	db: DbExecutor,
+	scope: string,
 	baseCurrency: string,
 	quoteCurrency: string,
 	rateDate: string,
+	{ onOrBefore = false }: { onOrBefore?: boolean } = {},
 ): CachedFxRate | undefined {
 	return db
 		.select({
 			rate: fxRateCache.rate,
 			rateDate: fxRateCache.rateDate,
-			source: fxRateCache.source,
+			providerDate: fxRateCache.providerDate,
 		})
 		.from(fxRateCache)
 		.where(
 			and(
+				eq(fxRateCache.customFrankfurterBaseUrl, scope),
 				eq(fxRateCache.baseCurrency, baseCurrency),
 				eq(fxRateCache.quoteCurrency, quoteCurrency),
-				eq(fxRateCache.rateDate, rateDate),
-			),
-		)
-		.get();
-}
-
-/** The most recent cached rate on or before `rateDate`, if any. */
-export function readLatestCachedFxRate(
-	db: DbExecutor,
-	baseCurrency: string,
-	quoteCurrency: string,
-	rateDate: string,
-): CachedFxRate | undefined {
-	return db
-		.select({
-			rate: fxRateCache.rate,
-			rateDate: fxRateCache.rateDate,
-			source: fxRateCache.source,
-		})
-		.from(fxRateCache)
-		.where(
-			and(
-				eq(fxRateCache.baseCurrency, baseCurrency),
-				eq(fxRateCache.quoteCurrency, quoteCurrency),
-				lte(fxRateCache.rateDate, rateDate),
+				onOrBefore
+					? lte(fxRateCache.rateDate, rateDate)
+					: eq(fxRateCache.rateDate, rateDate),
 			),
 		)
 		.orderBy(desc(fxRateCache.rateDate))
@@ -91,9 +83,10 @@ export function readLatestCachedFxRate(
 }
 
 /**
- * Resolves rates from `fx_rate_cache` for the budget's valuation date. Same
- * currencies are `1`. When that day has no rate (the providers were
- * unreachable), the most recent earlier rate is used and marked stale.
+ * Resolves rates from `fx_rate_cache` for the budget's valuation date, from
+ * the rows of the Frankfurter server the budget uses. Same currencies are `1`.
+ * When that day has no rate (the providers were unreachable), the most recent
+ * earlier rate is used and marked stale.
  */
 export function createCachedFxRateResolver(
 	db: DbExecutor,
@@ -102,7 +95,7 @@ export function createCachedFxRateResolver(
 	return {
 		resolveRates(budgetId, requests) {
 			const results = new Map<string, ResolvedFxRate>();
-			let valuationDate: string | null = null;
+			let context: { valuationDate: string; scope: string } | null = null;
 			for (const request of requests) {
 				const base = request.baseCurrency.toUpperCase();
 				const quote = request.quoteCurrency.toUpperCase();
@@ -112,16 +105,25 @@ export function createCachedFxRateResolver(
 					results.set(key, { rate: "1" });
 					continue;
 				}
-				valuationDate ??= budgetValuationDate(db, budgetId, now());
-				const cached = readLatestCachedFxRate(db, base, quote, valuationDate);
+				context ??= {
+					valuationDate: budgetValuationDate(db, budgetId, now()),
+					scope: fxCacheScope(readBudgetFrankfurterBaseUrl(db, budgetId)),
+				};
+				const cached = readCachedFxRate(
+					db,
+					context.scope,
+					base,
+					quote,
+					context.valuationDate,
+					{ onOrBefore: true },
+				);
 				results.set(
 					key,
 					cached
 						? {
 								rate: cached.rate,
-								asOf: cached.rateDate,
-								source: cached.source,
-								stale: cached.rateDate !== valuationDate,
+								asOf: cached.providerDate ?? cached.rateDate,
+								stale: cached.rateDate !== context.valuationDate,
 							}
 						: { rate: null },
 				);

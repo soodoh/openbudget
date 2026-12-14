@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b088df82-d9b8-42ae-bc38-cf840cefaf44",
+  "id": "ce92b029-aa05-46fa-8051-7d67ed0af93c",
   "prevId": "4119a9d3-dab3-47fe-9d2d-92fb9b617a26",
   "tables": {
     "account": {
@@ -2132,6 +2132,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "custom_frankfurter_base_url": {
+          "name": "custom_frankfurter_base_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "base_currency": {
           "name": "base_currency",
           "type": "text",
@@ -2160,6 +2168,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "provider_date": {
+          "name": "provider_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -2177,9 +2192,10 @@
         }
       },
       "indexes": {
-        "fx_rate_cache_pair_date_idx": {
-          "name": "fx_rate_cache_pair_date_idx",
+        "fx_rate_cache_server_pair_date_idx": {
+          "name": "fx_rate_cache_server_pair_date_idx",
           "columns": [
+            "custom_frankfurter_base_url",
             "base_currency",
             "quote_currency",
             "rate_date"

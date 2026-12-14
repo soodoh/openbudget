@@ -5,6 +5,7 @@ import { FxRateService } from "@/lib/market-data/fx-rate-service";
 import type { LookupFn } from "@/lib/net/ssrf";
 import { AccountService } from "@/lib/services/account-service";
 import { InvestmentService } from "@/lib/services/investment-service";
+import { MarketDataSettingsService } from "@/lib/services/market-data-settings-service";
 import { createTestDb } from "../../test-utils";
 
 const publicLookup: LookupFn = async () => [
@@ -31,8 +32,12 @@ function fxServer(respond: Respond) {
 	return { fetch, requested };
 }
 
-function frankfurterBody(base: string, rates: Record<string, number>) {
-	return Response.json({ amount: 1, base, date: "2026-12-14", rates });
+function frankfurterBody(
+	base: string,
+	rates: Record<string, number>,
+	date = "2026-12-14",
+) {
+	return Response.json({ amount: 1, base, date, rates });
 }
 
 describe("FxRateService and the cached FxRateResolver", () => {
@@ -356,6 +361,140 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		).toEqual(["fx.example.com/frankfurter/v1/latest"]);
 	});
 
+	it("keeps a budget's own Frankfurter rates away from every other budget", async () => {
+		db.insert(budget)
+			.values({
+				id: "budget-custom",
+				name: "Custom Server Budget",
+				currency: "USD",
+				createdBy: "owner",
+			})
+			.run();
+		db.insert(budgetMarketDataSetting)
+			.values({
+				budgetId: "budget-custom",
+				frankfurterBaseUrl: "https://fx.attacker.example",
+			})
+			.run();
+		const server = fxServer((url) =>
+			url.host === "fx.attacker.example"
+				? frankfurterBody("EUR", { USD: 1000 })
+				: frankfurterBody("EUR", { USD: 1.1 }),
+		);
+		const { fx, accounts, investments } = services(server.fetch);
+		const holdingIn = (budgetId: string) => {
+			const ira = accounts.create(
+				budgetId,
+				{ name: "IRA", type: "inv_ira" },
+				"editor",
+			);
+			addHolding(investments, budgetId, ira.id, {
+				symbol: "SAP",
+				quantity: "1",
+				averageCostBasis: 10_000,
+				manualPrice: 10_000, // €100.00
+				quoteCurrency: "EUR",
+			});
+			return ira.id;
+		};
+		const customAccount = holdingIn("budget-custom");
+		const sharedAccount = holdingIn("budget-usd");
+
+		// The custom-server budget refreshes first; the other budget must still ask
+		// the instance's server and value with its rate.
+		await fx.refreshBudgetRates("budget-custom");
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(
+			investments.getAccountDetail("budget-custom", customAccount).account
+				.workingBalance,
+		).toBe(10_000_000); // €100.00 * 1000
+		expect(
+			investments.getAccountDetail("budget-usd", sharedAccount).account
+				.workingBalance,
+		).toBe(11_000); // €100.00 * 1.1
+		expect(server.requested().map((url) => url.host)).toEqual([
+			"fx.attacker.example",
+			"api.frankfurter.dev",
+		]);
+	});
+
+	it("asks a newly set Frankfurter server the same day, and the shared rates again after a reset", async () => {
+		const server = fxServer((url) =>
+			url.host === "fx.example.com"
+				? frankfurterBody("EUR", { USD: 1.2 })
+				: frankfurterBody("EUR", { USD: 1.1 }),
+		);
+		const { fx, accounts, investments } = services(server.fetch);
+		const settings = new MarketDataSettingsService(db, {
+			instanceFrankfurterBaseUrl: () => "https://api.frankfurter.dev",
+			lookup: publicLookup,
+		});
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 10_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		});
+		const value = () =>
+			investments.getAccountDetail("budget-usd", ira.id).account.workingBalance;
+
+		await fx.refreshBudgetRates("budget-usd");
+		expect(value()).toBe(11_000);
+
+		await settings.updateFrankfurter(
+			"budget-usd",
+			{ baseUrl: "https://fx.example.com" },
+			"owner",
+		);
+		await fx.refreshBudgetRates("budget-usd");
+		expect(value()).toBe(12_000);
+
+		await settings.updateFrankfurter("budget-usd", { baseUrl: null }, "owner");
+		await fx.refreshBudgetRates("budget-usd");
+		expect(value()).toBe(11_000);
+		expect(server.requested().map((url) => url.host)).toEqual([
+			"api.frankfurter.dev",
+			"fx.example.com",
+		]);
+	});
+
+	it("dates a latest rate by the working day the provider reports", async () => {
+		// Monday the 14th before the ECB publishes: Frankfurter's latest is Friday's.
+		const server = fxServer(() =>
+			frankfurterBody("EUR", { USD: 1.09 }, "2026-12-11"),
+		);
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 100,
+			manualPrice: 100,
+			quoteCurrency: "EUR",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(
+			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+		).toMatchObject({
+			fxRate: "1.09",
+			fxRateDate: "2026-12-11",
+			fxRateStale: false,
+		});
+	});
+
 	it("shares one request between concurrent refreshes of the same rate", async () => {
 		const server = fxServer(() => frankfurterBody("EUR", { USD: 1.1 }));
 		const { fx, accounts, investments } = services(server.fetch);
@@ -384,10 +523,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		const server = fxServer(() => frankfurterBody("EUR", { USD: 1.0956 }));
 		const { fx } = services(server.fetch);
 		const request = [{ baseCurrency: "EUR", quoteCurrency: "USD" }];
-		const options = {
-			rateDate: "2024-01-02",
-			frankfurterBaseUrl: "https://api.frankfurter.dev",
-		};
+		const options = { rateDate: "2024-01-02" };
 
 		await fx.ensureRates(request, options);
 		await fx.ensureRates(request, options);

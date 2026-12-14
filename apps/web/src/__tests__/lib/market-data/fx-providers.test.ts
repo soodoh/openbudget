@@ -42,18 +42,20 @@ describe("Frankfurter FxRateProvider", () => {
 			deps: { fetch, lookup: publicLookup },
 		});
 
-		const rates = await provider.fetchRates({
+		const quote = await provider.fetchRates({
 			baseCurrency: "EUR",
 			quoteCurrencies: ["USD", "CAD"],
 			date: "latest",
 		});
 
-		expect(rates).toEqual(
-			new Map([
+		expect(quote).toEqual({
+			rates: new Map([
 				["USD", "1.1"],
 				["CAD", "1.5123"],
 			]),
-		);
+			// The working day Frankfurter says the latest rates are for
+			date: "2026-12-11",
+		});
 		const url = requestedUrl(...fetch.mock.calls[0]);
 		expect(`${url.origin}${url.pathname}`).toBe(
 			"https://api.frankfurter.dev/v1/latest",
@@ -76,7 +78,7 @@ describe("Frankfurter FxRateProvider", () => {
 			deps: { fetch, lookup: publicLookup },
 		});
 
-		const rates = await provider.fetchRates({
+		const { rates } = await provider.fetchRates({
 			baseCurrency: "JPY",
 			quoteCurrencies: ["USD"],
 			date: "2024-01-02",
@@ -97,7 +99,7 @@ describe("Frankfurter FxRateProvider", () => {
 			deps: { fetch, lookup: publicLookup },
 		});
 
-		const rates = await provider.fetchRates({
+		const { rates } = await provider.fetchRates({
 			baseCurrency: "EUR",
 			quoteCurrencies: ["XAU"],
 			date: "latest",
@@ -157,6 +159,8 @@ describe("ExchangeRate-API Open Access FxRateProvider", () => {
 			Response.json({
 				result: "success",
 				base_code: "JPY",
+				// 2026-12-14T00:02:31Z
+				time_last_update_unix: 1797206551,
 				rates: { USD: 0.0065, EUR: 0.0061 },
 			}),
 		);
@@ -164,13 +168,16 @@ describe("ExchangeRate-API Open Access FxRateProvider", () => {
 			deps: { fetch, lookup: publicLookup },
 		});
 
-		const rates = await provider.fetchRates({
+		const quote = await provider.fetchRates({
 			baseCurrency: "JPY",
 			quoteCurrencies: ["USD"],
 			date: "latest",
 		});
 
-		expect(rates).toEqual(new Map([["USD", "0.0065"]]));
+		expect(quote).toEqual({
+			rates: new Map([["USD", "0.0065"]]),
+			date: "2026-12-14",
+		});
 		expect(requestedUrl(...fetch.mock.calls[0]).toString()).toBe(
 			"https://open.er-api.com/v6/latest/JPY",
 		);

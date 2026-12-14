@@ -4,7 +4,7 @@ import {
 	type MarketDataSettings,
 	updateFrankfurterSettingsInputSchema,
 } from "@/lib/contracts/market-data";
-import { readBudgetFrankfurterBaseUrl } from "@/lib/market-data/fx-rate-service";
+import { readBudgetFrankfurterBaseUrl } from "@/lib/market-data/market-data-settings";
 import { normalizeHttpsBaseUrl } from "@/lib/net/https-base-url";
 import {
 	assertPublicHttpsUrl,

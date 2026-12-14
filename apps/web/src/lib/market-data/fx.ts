@@ -17,15 +17,26 @@ export interface FxRateQuery {
 	date: FxRateDate;
 }
 
+export interface FxRateQuote {
+	/**
+	 * Exact decimal rates, keyed by quote currency, for one major unit of the
+	 * base currency. Currencies the provider does not list are absent.
+	 */
+	rates: Map<string, string>;
+	/**
+	 * The `YYYY-MM-DD` day the provider says the rates are for (for `latest`,
+	 * often an earlier working day), or null when it does not say.
+	 */
+	date: string | null;
+}
+
 export interface FxRateProvider {
 	readonly source: FxRateSource;
 	/**
-	 * Exact decimal rates, keyed by quote currency, for one major unit of
-	 * `baseCurrency`. Currencies the provider does not list are absent; any
-	 * failure (network, timeout, non-2xx, malformed body, unsafe URL) throws
-	 * `FxRateProviderError`.
+	 * Rates for one base currency. Any failure (network, timeout, non-2xx,
+	 * malformed body, unsafe URL) throws `FxRateProviderError`.
 	 */
-	fetchRates(query: FxRateQuery): Promise<Map<string, string>>;
+	fetchRates(query: FxRateQuery): Promise<FxRateQuote>;
 }
 
 export class FxRateProviderError extends Error {
@@ -39,7 +50,8 @@ export class FxRateProviderError extends Error {
 }
 
 export const EXCHANGERATE_API_BASE_URL = "https://open.er-api.com";
-const FX_REQUEST_TIMEOUT_MS = 10_000;
+/** Short, because a page load waits for it; failures back off (`FxRateService`). */
+const FX_REQUEST_TIMEOUT_MS = 5_000;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 
@@ -132,9 +144,14 @@ function assertQuery(source: FxRateSource, query: FxRateQuery): void {
 	}
 }
 
+function dayOrNull(value: unknown): string | null {
+	return typeof value === "string" && DAY_RE.test(value) ? value : null;
+}
+
 /**
  * The default zero-key provider: Frankfurter's `/v1/latest` and `/v1/{date}`
- * (the working day closest to `date`).
+ * (the working day closest to `date`). `baseUrl` is already normalized
+ * (`normalizeHttpsBaseUrl`): HTTPS, no trailing slash.
  */
 export function createFrankfurterFxRateProvider({
 	baseUrl,
@@ -148,17 +165,18 @@ export function createFrankfurterFxRateProvider({
 		source,
 		async fetchRates(query) {
 			assertQuery(source, query);
-			const url = new URL(`${baseUrl.replace(/\/+$/, "")}/v1/${query.date}`);
+			const url = new URL(`${baseUrl}/v1/${query.date}`);
 			url.searchParams.set("base", query.baseCurrency);
 			url.searchParams.set("symbols", query.quoteCurrencies.join(","));
 			const body = (await getJson(source, url.toString(), deps)) as {
 				rates?: unknown;
+				date?: unknown;
 			} | null;
 			const rates = pickRates(body?.rates, query.quoteCurrencies);
 			if (!rates) {
 				throw new FxRateProviderError(source, "FX server sent no rates");
 			}
-			return rates;
+			return { rates, date: dayOrNull(body?.date) };
 		},
 	};
 }
@@ -187,9 +205,13 @@ export function createExchangeRateApiFxRateProvider({
 			}
 			const body = (await getJson(
 				source,
-				`${baseUrl.replace(/\/+$/, "")}/v6/latest/${query.baseCurrency}`,
+				`${baseUrl}/v6/latest/${query.baseCurrency}`,
 				deps,
-			)) as { result?: unknown; rates?: unknown } | null;
+			)) as {
+				result?: unknown;
+				rates?: unknown;
+				time_last_update_unix?: unknown;
+			} | null;
 			if (body?.result !== "success") {
 				throw new FxRateProviderError(source, "FX server reported an error");
 			}
@@ -197,7 +219,14 @@ export function createExchangeRateApiFxRateProvider({
 			if (!rates) {
 				throw new FxRateProviderError(source, "FX server sent no rates");
 			}
-			return rates;
+			const updated = body.time_last_update_unix;
+			return {
+				rates,
+				date:
+					typeof updated === "number" && Number.isFinite(updated)
+						? new Date(updated * 1000).toISOString().slice(0, 10)
+						: null,
+			};
 		},
 	};
 }

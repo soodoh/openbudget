@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { budget, user } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
-import { readBudgetFrankfurterBaseUrl } from "@/lib/market-data/fx-rate-service";
+import { readBudgetFrankfurterBaseUrl } from "@/lib/market-data/market-data-settings";
 import type { LookupFn } from "@/lib/net/ssrf";
 import { MarketDataSettingsService } from "@/lib/services/market-data-settings-service";
 import { ServiceError } from "@/lib/services/payee-service";
