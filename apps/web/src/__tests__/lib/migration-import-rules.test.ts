@@ -10,6 +10,7 @@ import { ExportService } from "@/lib/services/export-service";
 import { FocusedViewService } from "@/lib/services/focused-view-service";
 import { ImportService } from "@/lib/services/import-service";
 import { MemberService } from "@/lib/services/member-service";
+import { TagService } from "@/lib/services/tag-service";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
@@ -642,7 +643,9 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			);
 		ruleFor("Kept", shopping);
 		ruleFor("Stale", gone);
-		new CategoryService(db).deleteCategory(budgetId, gone);
+		// A legacy database from before deletes transitioned rules: the row is
+		// gone but the rule still names it.
+		db.delete(schema.category).where(eq(schema.category.id, gone)).run();
 		const contents = backupOf(budgetId);
 
 		const preview = await service.preview({ source: SOURCE, contents });
@@ -663,8 +666,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			name: "Stale",
 			enabled: false,
 			hasWarning: true,
-			warningMessage:
-				'Category "Gone" was deleted. A referenced Category wasn\'t in the backup.',
+			warningMessage: "A referenced Category wasn't in the backup.",
 			actions: {
 				classification: { type: "unchanged" },
 				addTagIds: [],
@@ -1081,7 +1083,9 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 				db.delete(schema.financialAccount)
 					.where(eq(schema.financialAccount.id, fixture.goneAccount))
 					.run();
-				new CategoryService(db).deleteCategory(budgetId, fixture.goneCategory);
+				db.delete(schema.category)
+					.where(eq(schema.category.id, fixture.goneCategory))
+					.run();
 				db.delete(schema.payee)
 					.where(eq(schema.payee.id, fixture.gonePayee))
 					.run();
@@ -1400,6 +1404,124 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 				]);
 			},
 		);
+	});
+
+	it("round-trips rules transitioned by un-reassigned Category, Category Group and Tag deletes disabled in Needs Attention with no dead IDs", async () => {
+		const { budgetId } = seedBudget();
+		const categories = new CategoryService(db);
+		const tags = new TagService(db);
+		const everyday = categories.createGroup(budgetId, { name: "Everyday" });
+		const groceries = categories.createCategory(budgetId, everyday.id, {
+			name: "Groceries",
+		});
+		const dining = categories.createCategory(budgetId, everyday.id, {
+			name: "Dining",
+		});
+		const trips = categories.createGroup(budgetId, { name: "Trips" });
+		const flights = categories.createCategory(budgetId, trips.id, {
+			name: "Flights",
+		});
+		const travel = tags.create(budgetId, { name: "Travel" }, "owner");
+		const setCategory = rules.create(
+			budgetId,
+			{
+				name: "Set Groceries",
+				conditions: [{ field: "memo", operator: "contains", value: "MKT" }],
+				actions: {
+					classification: { type: "setCategory", categoryId: groceries.id },
+				},
+			},
+			"owner",
+		);
+		const widening = rules.create(
+			budgetId,
+			{
+				name: "Not flights or travel",
+				conditions: [
+					{
+						field: "category",
+						operator: "is_not",
+						categoryIds: [flights.id, dining.id],
+					},
+					{ field: "tags", operator: "has_none", tagIds: [travel.id] },
+				],
+				actions: { addTagIds: [travel.id] },
+			},
+			"owner",
+		);
+		const lossless = rules.create(
+			budgetId,
+			{
+				name: "Dining or groceries",
+				conditions: [
+					{
+						field: "category",
+						operator: "is",
+						categoryIds: [groceries.id, dining.id],
+					},
+				],
+				actions: { removeTagIds: [travel.id] },
+			},
+			"owner",
+		);
+		categories.deleteCategory(budgetId, groceries.id);
+		categories.deleteGroup(budgetId, trips.id);
+		tags.delete(budgetId, travel.id, "owner");
+		const deletedIds = [groceries.id, flights.id, travel.id];
+		const transitioned = rules.list(budgetId);
+		for (const rule of transitioned) {
+			const serialized = JSON.stringify(rule);
+			for (const id of deletedIds) expect(serialized).not.toContain(id);
+		}
+
+		const contents = backupOf(budgetId);
+		const preview = await service.preview({ source: SOURCE, contents });
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([]);
+		const restored = await restore(contents);
+
+		const ids = restoredNames(restored.id);
+		const byName = new Map(
+			rules.list(restored.id).map((rule) => [rule.name, rule]),
+		);
+		expect(byName.get(setCategory.name)).toMatchObject({
+			enabled: false,
+			hasWarning: true,
+			warningMessage: 'Category "Groceries" was deleted.',
+			actions: { classification: { type: "unchanged" } },
+		});
+		expect(byName.get(widening.name)).toMatchObject({
+			enabled: false,
+			hasWarning: true,
+			warningMessage:
+				'Category "Flights" was deleted. Tag "Travel" was deleted.',
+			conditions: [
+				{
+					field: "category",
+					operator: "is_not",
+					categoryIds: [ids.category("Dining")],
+				},
+				{ field: "tags", operator: "has_none", tagIds: [] },
+			],
+			actions: { addTagIds: [] },
+		});
+		expect(byName.get(lossless.name)).toMatchObject({
+			enabled: true,
+			hasWarning: false,
+			warningMessage: null,
+			conditions: [
+				{
+					field: "category",
+					operator: "is",
+					categoryIds: [ids.category("Dining")],
+				},
+			],
+			actions: { removeTagIds: [] },
+		});
+		const restoredJson = JSON.stringify([...byName.values()]);
+		for (const id of [...deletedIds, ...sourceIds(budgetId)]) {
+			expect(restoredJson).not.toContain(id);
+		}
 	});
 
 	describe("a backup older than formatVersion 6", () => {

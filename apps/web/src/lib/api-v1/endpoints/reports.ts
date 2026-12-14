@@ -4,12 +4,10 @@ import {
 	isValidMonth,
 	MAX_REPORT_MONTHS,
 } from "@/lib/contracts/common";
-import { getMinorUnitExponent } from "@/lib/currency";
-import { BudgetService } from "@/lib/services/budget-service";
 import { ReportService } from "@/lib/services/report-service";
 import { apiV1Component } from "../components";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
-import { currencyFields } from "../schemas";
+import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import { budgetCurrency, currencyFields } from "../schemas";
 
 const monthRangeQuery = z
 	.object({
@@ -115,18 +113,6 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 );
 
 /** The Budget's currency labels, which every report carries beside its amounts. */
-function currencyOf(
-	db: ConstructorParameters<typeof BudgetService>[0],
-	budgetId: string,
-) {
-	const row = new BudgetService(db).getById(budgetId);
-	if (!row) throw new ApiV1Error(404, "not_found", "Budget not found");
-	return {
-		currency: row.currency,
-		minor_unit_exponent: getMinorUnitExponent(row.currency),
-	};
-}
-
 const reportDescription =
 	"Takes the same month range as the in-app report and gives the same totals.";
 
@@ -150,7 +136,7 @@ export const getSpendingReport = defineBudgetEndpoint(
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
+				...budgetCurrency(db, budget.id),
 				start_month: report.startMonth,
 				end_month: report.endMonth,
 				total: report.total,
@@ -184,7 +170,7 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
+				...budgetCurrency(db, budget.id),
 				start_month: report.startMonth,
 				end_month: report.endMonth,
 				rows: report.rows.map((row) => ({
@@ -218,7 +204,7 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
+				...budgetCurrency(db, budget.id),
 				start_month: report.startMonth,
 				end_month: report.endMonth,
 				points: report.points.map((point) => ({
