@@ -178,6 +178,60 @@ describe("Review Queue auto-flag preferences", () => {
 		});
 	});
 
+	describe("re-flagging a Reviewed row", () => {
+		/** A Reviewed row whose reviewer has since lost the right to review. */
+		function reviewedBy(userId: string) {
+			const row = transactions.create("b", {
+				accountId: checking,
+				date: "2026-01-01",
+				amount: -500,
+				categoryId: "c",
+			});
+			db.update(schema.transaction)
+				.set({ reviewerId: userId })
+				.where(eq(schema.transaction.id, row.id))
+				.run();
+			return row.id;
+		}
+
+		it("drops a Reviewer demoted to Viewer when the Register toggle sets Needs Review", () => {
+			const id = reviewedBy("vi");
+			const flagged = transactions.update("b", id, {
+				reviewStatus: "needs_review",
+			});
+			expect(flagged).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: null,
+			});
+		});
+
+		it("keeps a current Owner or Editor Reviewer on re-flag", () => {
+			const id = reviewedBy("bo");
+			expect(
+				transactions.update("b", id, { reviewStatus: "needs_review" })
+					.reviewerId,
+			).toBe("bo");
+		});
+
+		it("drops Viewer Reviewers in the bulk Needs Review action and keeps the others", () => {
+			const stale = reviewedBy("vi");
+			const current = reviewedBy("bo");
+			transactions.bulkAction("b", {
+				transactionIds: [stale, current],
+				action: "set_review_status",
+				reviewStatus: "needs_review",
+			});
+			expect(transactions.getById("b", stale)).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: null,
+			});
+			expect(transactions.getById("b", current)).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: "bo",
+			});
+		});
+	});
+
 	describe("imported rows", () => {
 		it("start as Needs Review and inherit the account's attribution", () => {
 			accounts.update("b", checking, { attributedUserId: "bo" });

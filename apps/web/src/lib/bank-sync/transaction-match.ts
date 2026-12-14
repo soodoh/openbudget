@@ -24,6 +24,7 @@ import {
 import { ingestPostedRow } from "@/lib/services/posted-row-ingestion";
 import {
 	attributedReviewerId,
+	eligibleReviewerId,
 	loadReviewPolicy,
 } from "@/lib/services/review-policy";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
@@ -122,7 +123,7 @@ export function applyMatch(
 		? {
 				reviewStatus: "needs_review" as const,
 				reviewerId:
-					entry.reviewerId ??
+					eligibleReviewerId(tx, entry.budgetId, entry.reviewerId) ??
 					(policy.autoAssignReviewerFromAttribution
 						? attributedReviewerId(tx, entry.budgetId, entry.attributedUserId)
 						: null),

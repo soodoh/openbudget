@@ -65,7 +65,9 @@ import {
 } from "./payee-service";
 import {
 	attributedReviewerId,
+	clearIneligibleReviewers,
 	decideNewRowReview,
+	eligibleReviewerId,
 	loadReviewPolicy,
 } from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
@@ -1455,7 +1457,11 @@ function saveEntry(
 		input.reviewerId !== undefined
 			? input.reviewerId
 			: current
-				? current.reviewerId
+				? // A Reviewed row keeps its reviewer; back in the queue it can't be
+					// assigned to someone who is no longer an Owner or Editor.
+					nextReviewStatus === "needs_review"
+					? eligibleReviewerId(db, budgetId, current.reviewerId)
+					: current.reviewerId
 				: nextReviewStatus === "needs_review" &&
 						policy?.autoAssignReviewerFromAttribution
 					? rowAttributedReviewerId
@@ -2148,6 +2154,12 @@ export class TransactionService {
 					.set(change)
 					.where(inArray(transaction.id, ids))
 					.run();
+				if (
+					input.action === "set_review_status" &&
+					input.reviewStatus === "needs_review"
+				) {
+					clearIneligibleReviewers(db, budgetId, ids);
+				}
 				if (
 					input.action === "set_review_status" &&
 					input.reviewStatus === "reviewed"

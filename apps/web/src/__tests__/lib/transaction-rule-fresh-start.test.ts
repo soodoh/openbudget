@@ -490,7 +490,7 @@ describe("Fresh Start Transaction Rules", () => {
 		]);
 	});
 
-	it("disables and flags a rule whose Auto-Split line attribution is reset by the opt-out", () => {
+	it("keeps a rule running but warns when its Auto-Split line attribution is reset by the opt-out", () => {
 		addPartner();
 		db.insert(schema.transactionRule)
 			.values({
@@ -537,9 +537,9 @@ describe("Fresh Start Transaction Rules", () => {
 		const targetId = freshStart("zero_based", true);
 
 		const [cloned] = rules.list(targetId);
-		expect(cloned).toMatchObject({ enabled: false, hasWarning: true });
+		expect(cloned).toMatchObject({ enabled: true, hasWarning: true });
 		expect(cloned.warningMessage).toBe(
-			'Not carried over by Fresh Start: Member Attribution "Partner".',
+			'Reset to Shared by Fresh Start: Member Attribution "Partner".',
 		);
 		const { classification } = cloned.actions;
 		if (classification.type !== "autoSplit") throw new Error("Expected split");

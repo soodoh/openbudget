@@ -1,5 +1,5 @@
-import { and, eq } from "drizzle-orm";
-import { budget, budgetMember } from "@/db/schema";
+import { and, eq, inArray, isNotNull, ne, notInArray } from "drizzle-orm";
+import { budget, budgetMember, transaction } from "@/db/schema";
 import {
 	DEFAULT_BUDGET_COLLABORATION_SETTINGS,
 	type ReviewStatus,
@@ -86,24 +86,62 @@ export function decideNewRowReview(
 }
 
 /**
- * The member a Member Attribution would assign as Reviewer: only an Owner or
- * Editor can review, so a Viewer's or Shared attribution assigns Anyone.
+ * `userId` when they can still review the Budget (an Owner or Editor), else
+ * null (Anyone). A removed member or a demoted Viewer cannot hold an open
+ * Reviewer assignment.
  */
-export function attributedReviewerId(
+export function eligibleReviewerId(
 	db: DbExecutor,
 	budgetId: string,
-	attributedUserId: string | null | undefined,
+	userId: string | null | undefined,
 ): string | null {
-	if (!attributedUserId) return null;
+	if (!userId) return null;
 	const member = db
 		.select({ role: budgetMember.role })
 		.from(budgetMember)
 		.where(
-			and(
-				eq(budgetMember.budgetId, budgetId),
-				eq(budgetMember.userId, attributedUserId),
-			),
+			and(eq(budgetMember.budgetId, budgetId), eq(budgetMember.userId, userId)),
 		)
 		.get();
-	return member && member.role !== "viewer" ? attributedUserId : null;
+	return member && member.role !== "viewer" ? userId : null;
+}
+
+/**
+ * The member a Member Attribution would assign as Reviewer: only an Owner or
+ * Editor can review, so a Viewer's or Shared attribution assigns Anyone.
+ */
+export const attributedReviewerId = eligibleReviewerId;
+
+/**
+ * Sets the Reviewer to Anyone on those of `transactionIds` assigned to someone
+ * who is no longer an Owner or Editor of the Budget. Run after rows go back
+ * to Needs Review, because a Reviewed row keeps the reviewer who reviewed it.
+ */
+export function clearIneligibleReviewers(
+	db: DbExecutor,
+	budgetId: string,
+	transactionIds: readonly string[],
+): void {
+	if (transactionIds.length === 0) return;
+	db.update(transaction)
+		.set({ reviewerId: null })
+		.where(
+			and(
+				inArray(transaction.id, [...transactionIds]),
+				isNotNull(transaction.reviewerId),
+				notInArray(
+					transaction.reviewerId,
+					db
+						.select({ userId: budgetMember.userId })
+						.from(budgetMember)
+						.where(
+							and(
+								eq(budgetMember.budgetId, budgetId),
+								ne(budgetMember.role, "viewer"),
+							),
+						),
+				),
+			),
+		)
+		.run();
 }

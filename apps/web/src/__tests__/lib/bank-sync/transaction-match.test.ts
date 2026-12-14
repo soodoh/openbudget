@@ -422,6 +422,40 @@ describe("Transaction Match", () => {
 		});
 	});
 
+	it("does not keep a Reviewer who is no longer a member when a Reviewed entry is matched", async () => {
+		db.insert(schema.user)
+			.values({ id: "gone", name: "Gone", email: "gone@example.com" })
+			.run();
+		const groceries = category("Groceries");
+		const manual = ledger.create(
+			"budget",
+			{
+				accountId,
+				date: "2025-12-01",
+				amount: -2_500,
+				categoryId: groceries.id,
+			},
+			"owner",
+		);
+		db.update(schema.transaction)
+			.set({ reviewerId: "gone" })
+			.where(eq(schema.transaction.id, manual.id))
+			.run();
+		posted({
+			externalTransactionId: "M-GONE",
+			date: "2025-12-02",
+			amount: -2_500,
+		});
+
+		await sync();
+
+		expect(byId(manual.id)).toMatchObject({
+			matchState: "matched",
+			reviewStatus: "needs_review",
+			reviewerId: null,
+		});
+	});
+
 	it("assigns the attributed Reviewer on a Transaction Match when autoAssignReviewerFromAttribution is on", async () => {
 		db.insert(schema.user)
 			.values({ id: "bo", name: "Bo", email: "bo@example.com" })

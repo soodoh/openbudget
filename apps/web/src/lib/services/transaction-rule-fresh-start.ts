@@ -113,10 +113,12 @@ function carriedOverId(
  * semantics as deleting the rows it lacks: lost IDs in lossless slots (an `is`
  * or `has_any` criterion that keeps another ID, Remove Tags, optional
  * Auto-Split line Payee and Tags) are dropped silently, and a lost Reviewer
- * becomes Anyone. Lost IDs in any other slot leave it unresolved (a blank
- * criterion list or Auto-Split line Category, an Unchanged category action, no
- * Set Payee) and are named so the caller can turn the rule off and warn. No
- * source-Budget ID survives.
+ * becomes Anyone. A lost Member Attribution on an action or split line resets
+ * to Shared and is named so the caller can warn without turning the rule off.
+ * Lost IDs in any other slot leave it unresolved (a blank criterion list or
+ * Auto-Split line Category, an Unchanged category action, no Set Payee) and
+ * are named so the caller can turn the rule off and warn. No source-Budget ID
+ * survives.
  */
 function remapRule(
 	rule: { conditions: RuleCondition[]; actions: RuleActions },
@@ -129,19 +131,29 @@ function remapRule(
 			reference.kind !== "reviewer" &&
 			carriedOverId(context, reference) === undefined,
 	);
-	const lost = new Set(
-		reconciled.nonLosslessDead.map((reference) =>
-			lostReferenceLabel(
-				reference.kind as LostReferenceKind,
-				names.get(reference.id),
+	// A Member Attribution on a THEN action or split line resets to Shared and
+	// the rule keeps running; only a lost reference that leaves a criterion
+	// blank (or any row reference) turns the rule off.
+	const isReset = (reference: { kind: string; site: string }) =>
+		reference.kind === "memberAttribution" && reference.site !== "condition";
+	const labelsOf = (references: typeof reconciled.nonLosslessDead) =>
+		new Set(
+			references.map((reference) =>
+				lostReferenceLabel(
+					reference.kind as LostReferenceKind,
+					names.get(reference.id),
+				),
 			),
-		),
+		);
+	const lost = labelsOf(
+		reconciled.nonLosslessDead.filter((reference) => !isReset(reference)),
 	);
+	const reset = labelsOf(reconciled.nonLosslessDead.filter(isReset));
 	const remapped = mapRuleReferences(
 		reconciled,
 		(reference) => carriedOverId(context, reference) ?? null,
 	);
-	return { ...remapped, lost };
+	return { ...remapped, lost, reset };
 }
 
 /** Display names for every id the source Budget's rules could reference. */
@@ -212,8 +224,20 @@ export function cloneTransactionRules(
 		}
 	}
 	for (const [priority, rule] of rules.entries()) {
-		const { conditions, actions, lost } = remapRule(rule, context, names);
+		const { conditions, actions, lost, reset } = remapRule(
+			rule,
+			context,
+			names,
+		);
 		const broken = lost.size > 0;
+		const added = [
+			...(broken
+				? [`Not carried over by Fresh Start: ${[...lost].join(", ")}.`]
+				: []),
+			...(reset.size > 0
+				? [`Reset to Shared by Fresh Start: ${[...reset].join(", ")}.`]
+				: []),
+		];
 		db.insert(transactionRule)
 			.values({
 				id: generateId(),
@@ -224,12 +248,11 @@ export function cloneTransactionRules(
 				stopProcessing: rule.stopProcessing,
 				conditions,
 				actions,
-				hasWarning: broken || rule.hasWarning,
-				warningMessage: broken
-					? joinWarnings(rule.warningMessage, [
-							`Not carried over by Fresh Start: ${[...lost].join(", ")}.`,
-						])
-					: rule.warningMessage,
+				hasWarning: added.length > 0 || rule.hasWarning,
+				warningMessage:
+					added.length > 0
+						? joinWarnings(rule.warningMessage, added)
+						: rule.warningMessage,
 			})
 			.run();
 	}

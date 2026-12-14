@@ -214,15 +214,18 @@ describe("Fresh Start members and Member Attribution", () => {
 		).toEqual({ userId: "vi" });
 	});
 
-	it("turns off and warns on rules naming attribution when it is reset", () => {
+	it("turns off a rule whose attribution criterion is reset, and only warns on one that sets it", () => {
 		createRules();
 		const fresh = start(true);
 		const bo = ruleNamed(fresh.id, "Bo's rows");
 		expect(bo).toMatchObject({ enabled: false, hasWarning: true });
 		expect(bo?.warningMessage).toContain("Member Attribution");
 		const viewer = ruleNamed(fresh.id, "Viewer reviews");
-		expect(viewer).toMatchObject({ enabled: false, hasWarning: true });
-		// A dropped attribution falls back to Shared.
+		// A reset action cannot widen the rule, so it keeps running with a warning.
+		expect(viewer).toMatchObject({ enabled: true, hasWarning: true });
+		expect(viewer?.warningMessage).toBe(
+			'Reset to Shared by Fresh Start: Member Attribution "vi".',
+		);
 		expect(viewer?.actions.setMemberAttribution).toEqual({ userId: null });
 		// Reviewer references are untouched by the opt-out.
 		expect(ruleNamed(fresh.id, "Cy reviews")).toMatchObject({
