@@ -167,6 +167,64 @@ describe("startAttachmentOrphanSweep", () => {
 		}
 	});
 
+	it("keeps retrying a key the driver never deletes, but logs it on a backing-off schedule", async () => {
+		const { startAttachmentOrphanSweep } = await loadSweep(intervalMs);
+		const { storage, objects, deleteObject } = orphanStorage();
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		deleteObject.mockRejectedValue(new Error("access denied"));
+		objects.set("budget/stuck", new Date(0));
+
+		const stop = startAttachmentOrphanSweep(createTestDb(), storage);
+		try {
+			await vi.advanceTimersByTimeAsync(70 * intervalMs);
+
+			expect(deleteObject).toHaveBeenCalledTimes(70);
+			expect([...objects.keys()]).toEqual(["budget/stuck"]);
+			const messages = error.mock.calls.map(([message]) => message);
+			expect(messages).toEqual(
+				[1, 2, 4, 8, 16, 32, 64].map((sweeps) =>
+					sweeps === 1
+						? "Could not delete Attachment file budget/stuck; the next sweep retries it"
+						: `Could not delete Attachment file budget/stuck (failed ${sweeps} sweeps in a row); the next sweep retries it`,
+				),
+			);
+		} finally {
+			stop();
+			error.mockRestore();
+		}
+	});
+
+	it("logs a key again from its first failure after it has been deleted and then fails anew", async () => {
+		const { startAttachmentOrphanSweep } = await loadSweep(intervalMs);
+		const { storage, objects, deleteObject } = orphanStorage();
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		deleteObject.mockRejectedValueOnce(new Error("a"));
+		deleteObject.mockRejectedValueOnce(new Error("b"));
+		deleteObject.mockRejectedValueOnce(new Error("c"));
+		objects.set("budget/stuck", new Date(0));
+
+		const stop = startAttachmentOrphanSweep(createTestDb(), storage);
+		try {
+			// Failed sweeps 1 and 2 log; sweep 3 fails silently; sweep 4 deletes.
+			await vi.advanceTimersByTimeAsync(4 * intervalMs);
+			expect([...objects.keys()]).toEqual([]);
+			expect(error).toHaveBeenCalledTimes(2);
+
+			// The same key fails anew: the count restarted, so it logs at once.
+			objects.set("budget/stuck", new Date(0));
+			deleteObject.mockRejectedValueOnce(new Error("d"));
+			await vi.advanceTimersByTimeAsync(intervalMs);
+			expect(error).toHaveBeenCalledTimes(3);
+			expect(error).toHaveBeenLastCalledWith(
+				"Could not delete Attachment file budget/stuck; the next sweep retries it",
+				expect.any(Error),
+			);
+		} finally {
+			stop();
+			error.mockRestore();
+		}
+	});
+
 	it("skips an overlapping tick while a sweep is already running", async () => {
 		const { startAttachmentOrphanSweep } = await loadSweep(intervalMs);
 		const { storage, objects, listKeys } = orphanStorage();
