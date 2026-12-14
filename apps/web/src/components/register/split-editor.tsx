@@ -9,7 +9,7 @@ import {
 	type BudgetMode,
 	isOpenTransferDestination,
 	type Minor,
-	UNCATEGORIZED_TRANSACTION_LABELS,
+	nullCategoryLabel,
 } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
@@ -176,16 +176,6 @@ export function validateSplitLines(
 	};
 }
 
-/** Label for a split line's empty Category: transfers are "Uncategorized", other lines follow the Budget's mode. */
-export function splitNullCategoryLabel(
-	line: Pick<SplitLineState, "transferAccountId">,
-	budgetMode: BudgetMode,
-): string {
-	return line.transferAccountId
-		? "Uncategorized"
-		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
-}
-
 export function createEmptySplitLine(index: number): SplitLineState {
 	return {
 		id: `split-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
@@ -339,7 +329,7 @@ export function SplitEditor({
 									groups={groups}
 									payees={payees}
 									label={label}
-									nullCategoryLabel={splitNullCategoryLabel(line, budgetMode)}
+									nullCategoryLabel={nullCategoryLabel(line, budgetMode)}
 									disabled={disabled}
 								/>
 							</div>

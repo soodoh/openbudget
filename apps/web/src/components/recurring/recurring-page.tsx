@@ -148,7 +148,11 @@ export function RecurringPage({
 					/>
 				</TabsContent>
 				<TabsContent value="detected">
-					<DetectedRecurringList budgetId={budgetId} currency={currency} />
+					<DetectedRecurringList
+						budgetId={budgetId}
+						currency={currency}
+						readOnly={readOnly}
+					/>
 				</TabsContent>
 			</Tabs>
 		</div>

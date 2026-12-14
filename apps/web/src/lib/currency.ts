@@ -49,6 +49,11 @@ export function fromMinorUnits(
 	return minorUnits / 10 ** exponent;
 }
 
+/** Negates a minor-unit integer while normalizing `-0` to `0`. */
+export function negateMinor(minorUnits: number): number {
+	return minorUnits === 0 ? 0 : -minorUnits;
+}
+
 export const CURATED_CURRENCIES = [
 	"USD",
 	"EUR",

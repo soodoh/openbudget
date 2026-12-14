@@ -50,8 +50,10 @@ import {
 	advanceScheduledDate,
 	canRewindNextDate,
 	getTodayInTimezone,
+	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -99,7 +101,7 @@ export type UndoOccurrenceOverrideResult = OccurrenceResult;
 
 const NO_RESOLVED_DATES: ReadonlySet<Day> = new Set();
 
-function dayOfMonth(day: Day): number {
+export function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
 }
 
@@ -167,6 +169,26 @@ export class ScheduledTransactionService {
 		actorRole: BudgetRole = "editor",
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
+		return this.db.transaction(
+			(tx) => this.createWithin(tx, budgetId, input, actorRole),
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * `create` inside the caller's transaction, so a caller can check and
+	 * create atomically. `anchorDay` pins the day of month a monthly or longer
+	 * schedule keeps; it defaults to the day of `nextDate`, which a short
+	 * month may have clamped (a charge on the 31st first due on Feb 28).
+	 */
+	createWithin(
+		tx: Db,
+		budgetId: string,
+		input: CreateScheduledInput,
+		actorRole: BudgetRole,
+		anchorDay?: number,
+	): ScheduledTransactionDto {
+		requireWriteRole(actorRole);
 		const tagIds = input.tagIds && [...new Set(input.tagIds)];
 		const splits = input.splits?.map(normalizeSplit);
 		const {
@@ -190,7 +212,7 @@ export class ScheduledTransactionService {
 			intervalDays,
 			nextDate,
 			endDate,
-			anchorDay: dayOfMonth(nextDate),
+			anchorDay: anchorDay ?? dayOfMonth(nextDate),
 			autoPost,
 			status,
 			amount,
@@ -199,30 +221,25 @@ export class ScheduledTransactionService {
 			memo,
 		};
 		validateScheduleDates(values);
-		return this.db.transaction(
-			(tx) => {
-				validateSplits(tx, budgetId, values, splits ?? []);
-				const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
-				if (tagIds) requireTags(tx, budgetId, tagIds);
-				const id = generateId();
-				tx.insert(scheduledTransaction)
-					.values({ id, ...writeValues })
-					.run();
-				if (tagIds && tagIds.length > 0) {
-					tx.insert(scheduledTransactionTag)
-						.values(
-							tagIds.map((tagId) => ({
-								scheduledTransactionId: id,
-								tagId,
-							})),
-						)
-						.run();
-				}
-				if (splits) insertSplits(tx, id, splits);
-				return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
-			},
-			{ behavior: "immediate" },
-		);
+		validateSplits(tx, budgetId, values, splits ?? []);
+		const writeValues = normalizeScheduleTransfer(tx, budgetId, values);
+		if (tagIds) requireTags(tx, budgetId, tagIds);
+		const id = generateId();
+		tx.insert(scheduledTransaction)
+			.values({ id, ...writeValues })
+			.run();
+		if (tagIds && tagIds.length > 0) {
+			tx.insert(scheduledTransactionTag)
+				.values(
+					tagIds.map((tagId) => ({
+						scheduledTransactionId: id,
+						tagId,
+					})),
+				)
+				.run();
+		}
+		if (splits) insertSplits(tx, id, splits);
+		return toDtos(tx, [requireSchedule(tx, budgetId, id)])[0];
 	}
 
 	update(
@@ -257,7 +274,9 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate
+					nextDate === current.nextDate &&
+					usesAnchorDay(current.frequency) &&
+					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
