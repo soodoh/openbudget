@@ -362,6 +362,7 @@ function QueueRow({
 						: "Category not needed"));
 
 	function saveNote() {
+		if (readOnly) return;
 		const next = note.trim();
 		if (next === (row.reviewNote ?? "")) return;
 		update.mutate({

@@ -28,7 +28,6 @@ import {
 	STARTER_TAGS,
 } from "../budget-templates";
 import type {
-	BudgetCollaborationSettings,
 	BudgetTemplateId,
 	FreshStartInput,
 	MemberAvatarDto,
@@ -38,6 +37,7 @@ import { referenceMonthlyIncomeModeRefusal } from "../contracts/budget";
 import {
 	type BudgetMode,
 	type BudgetRole,
+	COLLABORATION_SETTING_KEYS,
 	crossBoundaryTransferRequiresCategory,
 	isValidBudgetMode,
 	isValidMonth,
@@ -96,14 +96,6 @@ export interface BudgetServiceOptions {
 	/** The clock Fresh Start checks Bank Sync leases against. */
 	now?: () => Date;
 }
-
-const COLLABORATION_SETTING_KEYS = [
-	"showAttributionOnSolo",
-	"autoFlagImported",
-	"autoFlagScheduled",
-	"autoFlagUncategorized",
-	"autoAssignReviewerFromAttribution",
-] as const satisfies readonly (keyof BudgetCollaborationSettings)[];
 
 const CREDIT_CARD_PAYMENTS_GROUP = "Credit Card Payments";
 
@@ -495,6 +487,9 @@ export class BudgetService {
 						name: account.name,
 					});
 				}
+				const attributedUserId = resetMemberAttribution
+					? null
+					: account.attributedUserId;
 				tx.insert(financialAccount)
 					.values({
 						id,
@@ -504,9 +499,7 @@ export class BudgetService {
 						onBudget: account.onBudget,
 						notes: account.notes,
 						sortOrder: account.sortOrder,
-						attributedUserId: resetMemberAttribution
-							? null
-							: account.attributedUserId,
+						attributedUserId,
 					})
 					.run();
 				if (balance !== 0) {
@@ -517,6 +510,7 @@ export class BudgetService {
 							amount: balance,
 							date: startDate,
 							entryKind: "opening",
+							attributedUserId,
 							cleared: true,
 							reviewStatus: "reviewed",
 						})

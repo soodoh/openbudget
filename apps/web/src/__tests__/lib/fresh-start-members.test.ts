@@ -86,8 +86,32 @@ describe("Fresh Start members and Member Attribution", () => {
 	});
 
 	it("carries open accounts' Member Attribution by default", () => {
+		db.insert(schema.transaction)
+			.values({
+				id: "bo-tx",
+				accountId: boCard,
+				date: "2026-01-10",
+				amount: -4500,
+				cleared: true,
+				reviewStatus: "reviewed",
+				attributedUserId: "bo",
+			})
+			.run();
 		const fresh = start();
 		expect(attributionOf(fresh.id)).toEqual({ Joint: null, "Bo's card": "bo" });
+		const clonedBoCard = accounts
+			.list(fresh.id)
+			.find((a) => a.name === "Bo's card");
+		const opening = db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.accountId, clonedBoCard?.id ?? ""))
+			.get();
+		expect(opening).toMatchObject({
+			entryKind: "opening",
+			amount: -4500,
+			attributedUserId: "bo",
+		});
 	});
 
 	it("carries the Review Queue and attribution preferences", () => {

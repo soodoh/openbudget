@@ -59,6 +59,10 @@ export function EditAccountDialog({
 	const [error, setError] = useState<string | null>(null);
 	const updateAccount = useUpdateAccount(budgetId);
 
+	const attributionChanged =
+		attributionMembers !== undefined &&
+		attributedUserId !== (account.attributedUserId ?? null);
+
 	useEffect(() => {
 		if (open) {
 			setName(account.name);
@@ -87,9 +91,6 @@ export function EditAccountDialog({
 		}
 		setError(null);
 		const normalizedNotes = notes.trim() || null;
-		const attributionChanged =
-			attributionMembers !== undefined &&
-			attributedUserId !== (account.attributedUserId ?? null);
 		updateAccount.mutate(
 			{
 				accountId: account.id,
@@ -167,13 +168,20 @@ export function EditAccountDialog({
 								className="w-full"
 								members={attributionMembers}
 								value={attributedUserId}
-								onChange={(next) => setAttributedUserId(next ?? null)}
+								onChange={(next) => {
+									const normalized = next ?? null;
+									setAttributedUserId(normalized);
+									if (normalized === (account.attributedUserId ?? null)) {
+										setApplyToExisting(false);
+									}
+								}}
 							/>
 							<Label className="flex items-center gap-2 text-sm font-normal">
 								<input
 									type="checkbox"
 									className="size-4 accent-primary"
-									checked={applyToExisting}
+									disabled={!attributionChanged}
+									checked={attributionChanged && applyToExisting}
 									onChange={(e) => setApplyToExisting(e.target.checked)}
 								/>
 								Also update existing transactions in this account

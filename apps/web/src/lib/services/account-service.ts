@@ -341,6 +341,7 @@ export function postSystemBalanceEntry(
 		sync?: { bankConnectionId: string; externalTransactionId: string };
 	},
 ) {
+	const { attributedUserId } = requireAccount(db, budgetId, entry.accountId);
 	const reconciled = entry.entryKind === "adjustment";
 	const name = !reconciled
 		? SYSTEM_PAYEE_NAMES.startingBalance
@@ -359,6 +360,7 @@ export function postSystemBalanceEntry(
 			id,
 			payeeId,
 			categoryId: null,
+			attributedUserId,
 			cleared: true,
 			reconciled,
 			reviewStatus: "reviewed",

@@ -210,23 +210,45 @@ describe("household collaboration routes", () => {
 		).toBe(400);
 	});
 
-	it("lets an Editor, not a Viewer, change the auto-flag preferences", async () => {
-		const patch = (as: string) =>
+	it("lets an Editor, not a Viewer, change the auto-flag preferences and validates boolean collaboration settings", async () => {
+		const patch = (as: string, body: unknown) =>
 			call(
 				"@/routes/api/budgets/$budgetId",
 				"PATCH",
 				`/api/budgets/${budgetId}`,
 				{ budgetId },
-				{ autoFlagImported: false, autoAssignReviewerFromAttribution: true },
+				body,
 				as,
 			);
-		expect((await patch(ids.viewer)).status).toBe(403);
-		const response = await patch(ids.editor);
+		expect(
+			(
+				await patch(ids.viewer, {
+					autoFlagImported: false,
+					autoAssignReviewerFromAttribution: true,
+				})
+			).status,
+		).toBe(403);
+		const response = await patch(ids.editor, {
+			autoFlagImported: false,
+			autoAssignReviewerFromAttribution: true,
+		});
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({
 			autoFlagImported: false,
 			autoAssignReviewerFromAttribution: true,
 			autoFlagScheduled: true,
+		});
+
+		const badFlag = await patch(ids.editor, { autoFlagImported: "yes" });
+		expect(badFlag.status).toBe(400);
+		expect(await badFlag.json()).toEqual({
+			error: "autoFlagImported must be true or false",
+		});
+
+		const badSolo = await patch(ids.owner, { showAttributionOnSolo: 1 });
+		expect(badSolo.status).toBe(400);
+		expect(await badSolo.json()).toEqual({
+			error: "showAttributionOnSolo must be true or false",
 		});
 	});
 });

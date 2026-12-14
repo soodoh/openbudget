@@ -89,6 +89,7 @@ function stubRegisterApi(
 	initialTransactions: TransactionDto[],
 	role: BudgetRole = "owner",
 ) {
+	let accountRows = accounts.map((account) => ({ ...account }));
 	let rows = initialTransactions.map((tx) => ({
 		...tx,
 		splits: tx.splits.map((s) => ({ ...s })),
@@ -103,7 +104,8 @@ function stubRegisterApi(
 			if (method === "GET") {
 				if (path === "/api/budgets")
 					return Response.json([{ ...sharedBudget, role }]);
-				if (path === "/api/budgets/b1/accounts") return Response.json(accounts);
+				if (path === "/api/budgets/b1/accounts")
+					return Response.json(accountRows);
 				if (path === "/api/budgets/b1/tags") return Response.json([]);
 				if (path === "/api/budgets/b1/payees") return Response.json([]);
 				if (path === "/api/budgets/b1/imports/mappings")
@@ -200,6 +202,22 @@ function stubRegisterApi(
 				});
 				const saved = rows.find((tx) => tx.id === txId);
 				return Response.json(saved);
+			}
+
+			if (method === "PATCH" && path.startsWith("/api/budgets/b1/accounts/")) {
+				const accId = path.split("/").pop() ?? "";
+				accountRows = accountRows.map((acc) =>
+					acc.id === accId
+						? {
+								...acc,
+								...(body.name !== undefined ? { name: body.name } : {}),
+								...(body.attributedUserId !== undefined
+									? { attributedUserId: body.attributedUserId }
+									: {}),
+							}
+						: acc,
+				);
+				return Response.json(accountRows.find((acc) => acc.id === accId));
 			}
 
 			throw new Error(`Unexpected request ${method} ${url}`);
@@ -612,4 +630,48 @@ it("keeps Register attribution badges, filtering, and grouping available to a Vi
 	await expect
 		.element(page.getByRole("combobox", { name: "Split 1 Member Attribution" }))
 		.toBeDisabled();
+});
+
+it("disables the retroactive attribution checkbox in EditAccountDialog until Member Attribution changes", async () => {
+	const { writes } = stubRegisterApi([]);
+	await renderRegister();
+
+	await page.getByRole("button", { name: "Edit Account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Edit Account" });
+	const attributionSelect = dialog.getByRole("combobox", {
+		name: "Member Attribution",
+	});
+	const retroactiveCheckbox = dialog.getByRole("checkbox", {
+		name: "Also update existing transactions in this account",
+	});
+
+	await expect.element(retroactiveCheckbox).toBeDisabled();
+	await expect.element(retroactiveCheckbox).not.toBeChecked();
+
+	await attributionSelect.selectOptions("Ana");
+	await expect.element(retroactiveCheckbox).toBeEnabled();
+	await retroactiveCheckbox.click();
+	await expect.element(retroactiveCheckbox).toBeChecked();
+
+	// Reverting back to the saved Shared value unchecks and disables the box again.
+	await attributionSelect.selectOptions("Shared");
+	await expect.element(retroactiveCheckbox).toBeDisabled();
+	await expect.element(retroactiveCheckbox).not.toBeChecked();
+
+	// Changing attribution again and checking the box submits applyAttributionToExisting: true.
+	await attributionSelect.selectOptions("Bo");
+	await expect.element(retroactiveCheckbox).toBeEnabled();
+	await retroactiveCheckbox.click();
+	await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+	await vi.waitFor(() =>
+		expect(writes).toHaveBeenCalledWith(
+			"/api/budgets/b1/accounts/acc-joint",
+			"PATCH",
+			expect.objectContaining({
+				attributedUserId: "bo",
+				applyAttributionToExisting: true,
+			}),
+		),
+	);
 });

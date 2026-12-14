@@ -47,7 +47,10 @@ import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
-import { requireAttributionMember } from "./member-attribution";
+import {
+	propagateAttributionToInheritedSplits,
+	requireAttributionMember,
+} from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -1466,23 +1469,13 @@ function saveEntry(
 			replacementSplits,
 		);
 	}
-	if (
-		current &&
-		replacementSplits === undefined &&
-		nextAttributedUserId !== current.attributedUserId
-	) {
-		// Lines that still carried the old attribution follow the parent.
-		db.update(transactionSplit)
-			.set({ attributedUserId: nextAttributedUserId })
-			.where(
-				and(
-					eq(transactionSplit.transactionId, entryId),
-					current.attributedUserId === null
-						? isNull(transactionSplit.attributedUserId)
-						: eq(transactionSplit.attributedUserId, current.attributedUserId),
-				),
-			)
-			.run();
+	if (current && replacementSplits === undefined) {
+		propagateAttributionToInheritedSplits(
+			db,
+			entryId,
+			current.attributedUserId,
+			nextAttributedUserId,
+		);
 	}
 	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
 	const payeeChanged = Boolean(current) && savedPayeeId !== current?.payeeId;
@@ -1894,17 +1887,12 @@ export class TransactionService {
 			} else if (input.action === "set_attribution") {
 				requireAttributionMember(db, budgetId, input.attributedUserId);
 				for (const row of rows) {
-					db.update(transactionSplit)
-						.set({ attributedUserId: input.attributedUserId })
-						.where(
-							and(
-								eq(transactionSplit.transactionId, row.id),
-								row.attributedUserId === null
-									? isNull(transactionSplit.attributedUserId)
-									: eq(transactionSplit.attributedUserId, row.attributedUserId),
-							),
-						)
-						.run();
+					propagateAttributionToInheritedSplits(
+						db,
+						row.id,
+						row.attributedUserId,
+						input.attributedUserId,
+					);
 				}
 				db.update(transaction)
 					.set({ attributedUserId: input.attributedUserId })

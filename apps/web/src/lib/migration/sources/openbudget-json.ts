@@ -49,6 +49,7 @@ import {
 	isRowReference,
 	listRuleReferences,
 	type RuleRowReferenceKind,
+	scrubRuleUserReferences,
 } from "@/lib/transaction-rule-references";
 import type {
 	NormalizedBudgetImport,
@@ -1129,32 +1130,48 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 	};
 	const kept: Backup["transactionRules"] = [];
 	const dropped: Backup["transactionRules"] = [];
+	const droppedMemberOnly: Backup["transactionRules"] = [];
 	for (const rawRule of backup.transactionRules) {
-		const rule = pruneSafeMissingRuleReferences(rawRule, known);
+		let candidate = rawRule;
+		if (rawRule.conditions.length > 0) {
+			const scrubbed = scrubRuleUserReferences(rawRule);
+			if (!scrubbed) {
+				droppedMemberOnly.push(rawRule);
+				continue;
+			}
+			candidate = scrubbed;
+		}
+		const rule = pruneSafeMissingRuleReferences(candidate, known);
 		const hasUnresolvableRowRef = listRuleReferences(rule)
 			.filter(isRowReference)
 			.some(({ kind, id }) => !known[kind].has(id));
 		if (hasUnresolvableRowRef) dropped.push(rule);
 		else kept.push(rule);
 	}
-	if (dropped.length === 0) {
-		return {
-			backup: { ...backup, transactionRules: kept },
-			warnings: [],
-		};
+	const warnings: MigrationWarning[] = [];
+	if (dropped.length > 0) {
+		const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+			dropped.map(({ name }) => `"${name}"`),
+		);
+		const one = dropped.length === 1;
+		warnings.push({
+			code: "transaction_rules_dropped",
+			message: `${one ? "A Transaction Rule wasn't" : `${dropped.length} Transaction Rules weren't`} restored: ${names} ${one ? "names" : "name"} a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create ${one ? "it" : "them"} again in the new Budget.`,
+		});
 	}
-	const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
-		dropped.map(({ name }) => `"${name}"`),
-	);
-	const one = dropped.length === 1;
+	if (droppedMemberOnly.length > 0) {
+		const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+			droppedMemberOnly.map(({ name }) => `"${name}"`),
+		);
+		const one = droppedMemberOnly.length === 1;
+		warnings.push({
+			code: "transaction_rules_dropped",
+			message: `${one ? "A Transaction Rule wasn't" : `${droppedMemberOnly.length} Transaction Rules weren't`} restored: ${names} matched only on Member Attribution, which backups don't include. Create ${one ? "it" : "them"} again in the new Budget.`,
+		});
+	}
 	return {
 		backup: { ...backup, transactionRules: kept },
-		warnings: [
-			{
-				code: "transaction_rules_dropped",
-				message: `${one ? "A Transaction Rule wasn't" : `${dropped.length} Transaction Rules weren't`} restored: ${names} ${one ? "names" : "name"} a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create ${one ? "it" : "them"} again in the new Budget.`,
-			},
-		],
+		warnings,
 	};
 }
 

@@ -35,6 +35,16 @@ export const DEFAULT_BUDGET_COLLABORATION_SETTINGS = {
 	autoAssignReviewerFromAttribution: false,
 } as const;
 
+export const COLLABORATION_SETTING_KEYS = [
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const satisfies readonly (keyof typeof DEFAULT_BUDGET_COLLABORATION_SETTINGS)[];
+export type CollaborationSettingKey =
+	(typeof COLLABORATION_SETTING_KEYS)[number];
+
 export const AVATAR_MODES = [
 	"initials_color",
 	"emoji",

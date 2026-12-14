@@ -1304,4 +1304,226 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		const restoredV6 = await restore(JSON.stringify(v6));
 		expect(rules.list(restoredV6.id)).toHaveLength(1);
 	});
+
+	it("omits memberAttribution-only rules, disables widened multi-condition rules, and strips the widened-member warning suffix on export and restore", async () => {
+		const { budgetId, add } = seedBudget();
+		const activePartnerId = insertUser(db, "Active Partner");
+		const removedPartnerId = insertUser(db, "Former Partner");
+		const members = new MemberService(db);
+		db.insert(schema.budgetMember)
+			.values({
+				id: generateId(),
+				budgetId,
+				userId: activePartnerId,
+				role: "editor",
+			})
+			.run();
+		const removedMember = members.addByEmail(budgetId, {
+			email:
+				db
+					.select({ email: schema.user.email })
+					.from(schema.user)
+					.where(eq(schema.user.id, removedPartnerId))
+					.get()?.email ?? "",
+			role: "editor",
+		});
+		const food = add.category("Food");
+
+		// 1. Active memberAttribution-only rule: omitted on export so restore doesn't fail conditions.min(1).
+		rules.create(
+			budgetId,
+			{
+				name: "Active member only",
+				conditions: [
+					{
+						field: "memberAttribution",
+						operator: "is",
+						userIds: [activePartnerId],
+					},
+				],
+				actions: { classification: { type: "setCategory", categoryId: food } },
+			},
+			"owner",
+		);
+		// 2. Removed memberAttribution-only rule: fallBackRulesNamingMember leaves conditions: [] + widening warning.
+		rules.create(
+			budgetId,
+			{
+				name: "Removed member only",
+				conditions: [
+					{
+						field: "memberAttribution",
+						operator: "is",
+						userIds: [removedPartnerId],
+					},
+				],
+				actions: { classification: { type: "setCategory", categoryId: food } },
+			},
+			"owner",
+		);
+		// 3. Active multi-condition rule with memberAttribution: disabled on export so it doesn't silently widen.
+		rules.create(
+			budgetId,
+			{
+				name: "Active member + memo",
+				conditions: [
+					{ field: "memo", operator: "contains", value: "ACTIVE" },
+					{
+						field: "memberAttribution",
+						operator: "is",
+						userIds: [activePartnerId],
+					},
+				],
+				actions: { classification: { type: "setCategory", categoryId: food } },
+			},
+			"owner",
+		);
+		// 4. Removed multi-condition rule: fallBackRulesNamingMember appended both sentences; export/restore strips both.
+		rules.create(
+			budgetId,
+			{
+				name: "Removed member + memo",
+				conditions: [
+					{ field: "memo", operator: "contains", value: "REMOVED" },
+					{
+						field: "memberAttribution",
+						operator: "is",
+						userIds: [removedPartnerId],
+					},
+				],
+				actions: { classification: { type: "setCategory", categoryId: food } },
+			},
+			"owner",
+		);
+		// 5. Mixed Fresh Start + removed member widening warning: keeps only the Fresh Start warning.
+		const mixedRule = rules.create(
+			budgetId,
+			{
+				name: "Fresh Start + removed member + memo",
+				conditions: [
+					{ field: "memo", operator: "contains", value: "MIXED" },
+					{
+						field: "memberAttribution",
+						operator: "is",
+						userIds: [removedPartnerId],
+					},
+				],
+				actions: { classification: { type: "setCategory", categoryId: food } },
+			},
+			"owner",
+		);
+		db.update(schema.transactionRule)
+			.set({
+				hasWarning: true,
+				warningMessage: "Not carried over by Fresh Start.",
+			})
+			.where(eq(schema.transactionRule.id, mixedRule.id))
+			.run();
+
+		members.remove(budgetId, removedMember.id);
+
+		const exportedJson = backupOf(budgetId);
+		expect(exportedJson).not.toContain(activePartnerId);
+		expect(exportedJson).not.toContain(removedPartnerId);
+		expect(exportedJson).not.toContain("Former Partner");
+		expect(exportedJson).not.toContain(
+			"The rule is off because its criteria named this member.",
+		);
+
+		const preview = await service.preview({
+			source: SOURCE,
+			contents: exportedJson,
+		});
+		expect(preview.canCommit).toBe(true);
+		expect(preview.warnings).toEqual([]);
+		expect(preview.counts?.transactionRules).toBe(3);
+
+		const restored = await restore(exportedJson);
+		expect(
+			rules.list(restored.id).map((rule) => ({
+				name: rule.name,
+				enabled: rule.enabled,
+				conditionFields: rule.conditions.map((c) => c.field),
+				hasWarning: rule.hasWarning,
+				warningMessage: rule.warningMessage,
+			})),
+		).toEqual([
+			{
+				name: "Active member + memo",
+				enabled: false,
+				conditionFields: ["memo"],
+				hasWarning: false,
+				warningMessage: null,
+			},
+			{
+				name: "Removed member + memo",
+				enabled: false,
+				conditionFields: ["memo"],
+				hasWarning: false,
+				warningMessage: null,
+			},
+			{
+				name: "Fresh Start + removed member + memo",
+				enabled: false,
+				conditionFields: ["memo"],
+				hasWarning: true,
+				warningMessage: "Not carried over by Fresh Start.",
+			},
+		]);
+
+		// An un-scrubbed backup file with raw memberAttribution criteria and widening warning text also reconciles cleanly.
+		const unscrubbed = JSON.parse(exportedJson);
+		unscrubbed.transactionRules.unshift({
+			id: "raw-member-only",
+			name: "Raw member only",
+			priority: -1,
+			enabled: true,
+			stopProcessing: false,
+			conditions: [
+				{
+					field: "memberAttribution",
+					operator: "is",
+					userIds: ["legacy-user"],
+				},
+			],
+			actions: unscrubbed.transactionRules[0].actions,
+			hasWarning: false,
+			warningMessage: null,
+		});
+		unscrubbed.transactionRules[1] = {
+			...unscrubbed.transactionRules[1],
+			enabled: true,
+			conditions: [
+				...unscrubbed.transactionRules[1].conditions,
+				{
+					field: "memberAttribution",
+					operator: "is",
+					userIds: ["legacy-user"],
+				},
+			],
+			hasWarning: true,
+			warningMessage:
+				'Member "Legacy Member" was removed from this Budget. The rule is off because its criteria named this member.',
+		};
+		const unscrubbedContents = JSON.stringify(unscrubbed);
+		const unscrubbedPreview = await service.preview({
+			source: SOURCE,
+			contents: unscrubbedContents,
+		});
+		expect(unscrubbedPreview.canCommit).toBe(true);
+		expect(unscrubbedPreview.warnings).toEqual([
+			{
+				code: "transaction_rules_dropped",
+				message:
+					"A Transaction Rule wasn't restored: \"Raw member only\" matched only on Member Attribution, which backups don't include. Create it again in the new Budget.",
+			},
+		]);
+		const restoredUnscrubbed = await restore(unscrubbedContents);
+		expect(rules.list(restoredUnscrubbed.id)[0]).toMatchObject({
+			name: "Active member + memo",
+			enabled: false,
+			hasWarning: false,
+			warningMessage: null,
+		});
+	});
 });

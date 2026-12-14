@@ -303,10 +303,12 @@ through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
 restored row. A user reference (such as a Needs Review Reviewer or a Member Attribution in a
 criterion, `setMemberAttribution`, or Auto-Split line `attributedUserId`)
 belongs to the source instance: the export scrubs Reviewers to Anyone, Member
-Attribution actions/lines to Shared, and emptied Member Attribution criteria out
-of the rule, stripping any removed-member warning (clearing Needs Attention when
-no other warning text remains), and the commit does the same for any that
-remain.
+Attribution actions/lines to Shared, omits rules whose criteria matched only on
+Member Attribution (or were already emptied by member removal), switches off
+multi-condition rules that lost a Member Attribution criterion so they cannot
+widen, and strips any removed-member warning (including its widened-criteria
+suffix, clearing Needs Attention when no other warning text remains); restore
+reconciles any un-scrubbed user references in the same way.
 Validation applies the rules API's own checks (`createTransactionRuleInput`,
 `unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
 columns with the API's schemas, which the contract test freezes like the other

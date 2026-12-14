@@ -5,11 +5,19 @@ import { db } from "../../../db";
 import { requireBudgetAccess } from "../../../lib/auth-middleware";
 import type { BudgetDetails } from "../../../lib/contracts/budget";
 import {
+	COLLABORATION_SETTING_KEYS,
+	type CollaborationSettingKey,
+} from "../../../lib/contracts/common";
+import {
 	BudgetService,
 	BudgetServiceError,
 } from "../../../lib/services/budget-service";
 
 const budgetService = new BudgetService(db);
+
+const collaborationSettingsShape = Object.fromEntries(
+	COLLABORATION_SETTING_KEYS.map((key) => [key, z.boolean().optional()]),
+) as Record<CollaborationSettingKey, z.ZodOptional<z.ZodBoolean>>;
 
 const updateBudgetSchema = z.object({
 	name: z.string().trim().min(1).optional(),
@@ -17,12 +25,17 @@ const updateBudgetSchema = z.object({
 	timezone: z.unknown().optional(),
 	mode: z.unknown().optional(),
 	referenceMonthlyIncome: z.int().nonnegative().nullable().optional(),
-	showAttributionOnSolo: z.boolean().optional(),
-	autoFlagImported: z.boolean().optional(),
-	autoFlagScheduled: z.boolean().optional(),
-	autoFlagUncategorized: z.boolean().optional(),
-	autoAssignReviewerFromAttribution: z.boolean().optional(),
+	...collaborationSettingsShape,
 });
+
+function isCollaborationSettingKey(
+	key: PropertyKey | undefined,
+): key is CollaborationSettingKey {
+	return (
+		typeof key === "string" &&
+		(COLLABORATION_SETTING_KEYS as readonly string[]).includes(key)
+	);
+}
 
 export const Route = createFileRoute("/api/budgets/$budgetId")({
 	server: {
@@ -45,13 +58,18 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 					await request.json().catch(() => null),
 				);
 				if (!input.success) {
+					const collaborationIssue = input.error.issues.find(({ path }) =>
+						isCollaborationSettingKey(path[0]),
+					);
 					return Response.json(
 						{
 							error: input.error.issues.some(
 								({ path }) => path[0] === "referenceMonthlyIncome",
 							)
 								? "Reference Monthly Income must be a nonnegative integer amount or null"
-								: "A valid name, currency, or timezone is required",
+								: collaborationIssue
+									? `${String(collaborationIssue.path[0])} must be true or false`
+									: "A valid name, currency, or timezone is required",
 						},
 						{ status: 400 },
 					);
@@ -61,10 +79,8 @@ export const Route = createFileRoute("/api/budgets/$budgetId")({
 					input.data.currency !== undefined ||
 					input.data.timezone !== undefined ||
 					input.data.referenceMonthlyIncome !== undefined ||
-					Object.entries(input.data).some(([key, value]) =>
-						key.startsWith("auto") || key === "showAttributionOnSolo"
-							? value !== undefined
-							: false,
+					COLLABORATION_SETTING_KEYS.some(
+						(key) => input.data[key] !== undefined,
 					);
 				try {
 					budgetService.update(params.budgetId, input.data, access.budgetRole);

@@ -1,5 +1,5 @@
-import { and, eq } from "drizzle-orm";
-import { budgetMember } from "@/db/schema";
+import { and, eq, isNull } from "drizzle-orm";
+import { budgetMember, transactionSplit } from "@/db/schema";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
 /**
@@ -21,4 +21,29 @@ export function requireAttributionMember(
 		)
 		.get();
 	if (!member) throw new ServiceError(404, "Member not found");
+}
+
+/**
+ * Updates a transaction's split lines that still carried
+ * `previousAttributedUserId` so inherited lines follow the parent to
+ * `nextAttributedUserId` while per-split overrides stay untouched.
+ */
+export function propagateAttributionToInheritedSplits(
+	db: DbExecutor,
+	transactionId: string,
+	previousAttributedUserId: string | null,
+	nextAttributedUserId: string | null,
+): void {
+	if (previousAttributedUserId === nextAttributedUserId) return;
+	db.update(transactionSplit)
+		.set({ attributedUserId: nextAttributedUserId })
+		.where(
+			and(
+				eq(transactionSplit.transactionId, transactionId),
+				previousAttributedUserId === null
+					? isNull(transactionSplit.attributedUserId)
+					: eq(transactionSplit.attributedUserId, previousAttributedUserId),
+			),
+		)
+		.run();
 }

@@ -305,7 +305,9 @@ it("hides amounts when Hide Amounts is on", async () => {
 });
 
 it("is read-only for a Viewer", async () => {
-	stubFetch([row("t1", "Cafe")]);
+	const { writes } = stubFetch([
+		row("t1", "Cafe", { reviewNote: "  keep untouched  " }),
+	]);
 	await renderQueue({ readOnly: true });
 	await expect.element(page.getByText("Cafe")).toBeVisible();
 	await expect
@@ -317,6 +319,12 @@ it("is read-only for a Viewer", async () => {
 	await expect
 		.element(page.getByRole("combobox", { name: "Reviewer for Cafe" }))
 		.not.toBeInTheDocument();
+
+	// Blurring a pre-existing untrimmed note as a Viewer never fires a PATCH.
+	const noteInput = page.getByLabelText("Review note for Cafe");
+	await noteInput.click();
+	(noteInput.element() as HTMLElement).blur();
+	expect(writes).not.toHaveBeenCalled();
 });
 
 it("says so when nothing needs review", async () => {

@@ -387,4 +387,52 @@ describe("Member Attribution", () => {
 		expect(imported.attributedUserId).toBeNull();
 		expect(attribution(imported.transferTransactionId ?? "")).toBe("bo");
 	});
+
+	it("inherits the account's Member Attribution on opening and reconciliation adjustment system entries", () => {
+		const attributedWithOpening = accounts.create("b", {
+			name: "Bo Savings",
+			type: "savings",
+			attributedUserId: "bo",
+			openingBalance: 25_000,
+			openingDate: "2026-01-01",
+		});
+		const openingRows = transactions.list("b", {
+			accountId: attributedWithOpening.id,
+		}).transactions;
+		expect(openingRows).toHaveLength(1);
+		expect(openingRows[0]).toMatchObject({
+			entryKind: "opening",
+			attributedUserId: "bo",
+		});
+
+		const reconciled = accounts.reconcile("b", {
+			accountId: attributedWithOpening.id,
+			date: "2026-01-15",
+			statementBalance: 30_000,
+			createAdjustment: true,
+		});
+		expect(reconciled.adjustmentTransactionId).not.toBeNull();
+		expect(attribution(reconciled.adjustmentTransactionId ?? "")).toBe("bo");
+
+		// Shared accounts still post Shared (`null`) opening and adjustment entries.
+		const sharedWithOpening = accounts.create("b", {
+			name: "Shared Savings",
+			type: "savings",
+			openingBalance: 10_000,
+			openingDate: "2026-01-01",
+		});
+		const sharedReconciled = accounts.reconcile("b", {
+			accountId: sharedWithOpening.id,
+			date: "2026-01-15",
+			statementBalance: 12_000,
+			createAdjustment: true,
+		});
+		expect(
+			transactions.list("b", { accountId: sharedWithOpening.id })
+				.transactions[0]?.attributedUserId,
+		).toBeNull();
+		expect(
+			attribution(sharedReconciled.adjustmentTransactionId ?? ""),
+		).toBeNull();
+	});
 });

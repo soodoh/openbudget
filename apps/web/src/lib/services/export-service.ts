@@ -30,18 +30,17 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
-import { isValidMonth } from "@/lib/contracts/common";
+import {
+	COLLABORATION_SETTING_KEYS,
+	isValidMonth,
+} from "@/lib/contracts/common";
 import {
 	BACKUP_FORMAT_VERSION,
 	EXPORTS_DISABLED_MESSAGE,
 } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
-import {
-	isRowReference,
-	mapRuleReferences,
-	withoutRemovedMemberWarnings,
-} from "@/lib/transaction-rule-references";
+import { scrubRuleUserReferences } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
@@ -85,11 +84,7 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
 const DROPPED_BUDGET_COLUMNS = [
 	"createdBy",
 	// Household collaboration settings: restored Budgets start from the defaults.
-	"showAttributionOnSolo",
-	"autoFlagImported",
-	"autoFlagScheduled",
-	"autoFlagUncategorized",
-	"autoAssignReviewerFromAttribution",
+	...COLLABORATION_SETTING_KEYS,
 ] as const;
 /** Member Attribution names a user of this instance, so a backup leaves it out. */
 const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId"] as const;
@@ -193,20 +188,19 @@ function scrubTransaction(
 }
 
 /**
- * A rule's user references (such as its Needs Review Reviewer) belong to the
- * source instance, so they become Anyone, as a transaction's `reviewerId` is
- * dropped, and any removed-member warning is stripped.
+ * A rule's user references (Reviewer and Member Attribution) belong to the
+ * source instance: Reviewers become Anyone, Member Attribution actions/lines
+ * become Shared, widened multi-condition rules are turned off, rules whose
+ * criteria matched only on Member Attribution (or were already emptied by
+ * member removal) are omitted, and removed-member warnings are stripped.
  */
-function scrubRule(
-	row: typeof transactionRule.$inferSelect,
-): typeof transactionRule.$inferSelect {
-	return {
-		...row,
-		...mapRuleReferences(row, (reference) =>
-			isRowReference(reference) ? reference.id : null,
-		),
-		...withoutRemovedMemberWarnings(row),
-	};
+function scrubRules(
+	rows: readonly (typeof transactionRule.$inferSelect)[],
+): Array<typeof transactionRule.$inferSelect> {
+	return rows.flatMap((row) => {
+		const scrubbed = scrubRuleUserReferences(row);
+		return scrubbed ? [scrubbed] : [];
+	});
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -887,7 +881,7 @@ export class ExportService {
 			forecastRolloverMoves,
 			forecastRolloverResets,
 			syncedTransactionTombstones,
-			transactionRules: transactionRules.map(scrubRule),
+			transactionRules: scrubRules(transactionRules),
 			focusedViews,
 			focusedViewCategories,
 			importMappings,

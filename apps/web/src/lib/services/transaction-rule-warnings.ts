@@ -10,6 +10,7 @@ import {
 	type RuleRowReferenceKind,
 	removedMemberRuleWarning,
 	ruleReferenceIds,
+	WIDENED_MEMBER_RULE_WARNING,
 } from "@/lib/transaction-rule-references";
 
 function appendRuleWarnings(
@@ -102,7 +103,7 @@ export function fallBackRulesNamingMember(
 				warningMessage: [
 					rule.warningMessage,
 					warning,
-					widened && "The rule is off because its criteria named this member.",
+					widened && WIDENED_MEMBER_RULE_WARNING,
 				]
 					.filter(Boolean)
 					.join(" "),

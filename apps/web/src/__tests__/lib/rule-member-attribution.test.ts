@@ -223,6 +223,93 @@ describe("Transaction Rules and Member Attribution", () => {
 		expect(ledger.getById("b", row.id).attributedUserId).toBeNull();
 	});
 
+	it("propagates retroactive Set Member Attribution to inherited split lines on already-split rows and Undo restores them", () => {
+		const categories = new CategoryService(db);
+		const group = categories.createGroup("b", { name: "Everyday" });
+		const food = categories.createCategory("b", group.id, { name: "Food" }).id;
+		const gear = categories.createCategory("b", group.id, { name: "Gear" }).id;
+
+		// Split row starting Shared (`null`): first line inherits Shared, second overrides to Ana.
+		const sharedSplit = ledger.create("b", {
+			accountId: checking,
+			date: "2026-01-01",
+			amount: -300,
+			payeeId,
+			splits: [
+				{ amount: -200, categoryId: food },
+				{ amount: -100, categoryId: gear, attributedUserId: "ana" },
+			],
+		});
+		// Split row starting attributed to Ana: first line inherits Ana, second overrides to Shared (`null`).
+		const anaSplit = ledger.create("b", {
+			accountId: checking,
+			date: "2026-01-02",
+			amount: -400,
+			payeeId,
+			attributedUserId: "ana",
+			splits: [
+				{ amount: -250, categoryId: food },
+				{ amount: -150, categoryId: gear, attributedUserId: null },
+			],
+		});
+
+		const rule = rules.create(
+			"b",
+			{
+				name: "Shop is Bo's",
+				conditions: [{ field: "payee", operator: "is", payeeIds: [payeeId] }],
+				actions: actions({ setMemberAttribution: { userId: "bo" } }),
+			},
+			"owner",
+		);
+		const { previewVersion } = apply.preview(
+			"b",
+			{ ruleId: rule.id },
+			"editor",
+		);
+		const result = apply.apply(
+			"b",
+			{ ruleId: rule.id, previewVersion },
+			"editor",
+		);
+		expect(result.updatedCount).toBe(2);
+
+		const byAmount = (entry: ReturnType<typeof ledger.getById>) =>
+			[...entry.splits]
+				.sort((a, b) => a.amount - b.amount)
+				.map((s) => [s.amount, s.attributedUserId]);
+
+		const afterShared = ledger.getById("b", sharedSplit.id);
+		expect(afterShared.attributedUserId).toBe("bo");
+		expect(byAmount(afterShared)).toEqual([
+			[-200, "bo"],
+			[-100, "ana"],
+		]);
+
+		const afterAna = ledger.getById("b", anaSplit.id);
+		expect(afterAna.attributedUserId).toBe("bo");
+		expect(byAmount(afterAna)).toEqual([
+			[-250, "bo"],
+			[-150, null],
+		]);
+
+		apply.undo("b", { batchId: result.batchId ?? "" }, "editor");
+
+		const restoredShared = ledger.getById("b", sharedSplit.id);
+		expect(restoredShared.attributedUserId).toBeNull();
+		expect(byAmount(restoredShared)).toEqual([
+			[-200, null],
+			[-100, "ana"],
+		]);
+
+		const restoredAna = ledger.getById("b", anaSplit.id);
+		expect(restoredAna.attributedUserId).toBe("ana");
+		expect(byAmount(restoredAna)).toEqual([
+			[-250, "ana"],
+			[-150, null],
+		]);
+	});
+
 	it("shows the attribution change in a rule preview", () => {
 		ledger.create("b", {
 			accountId: checking,

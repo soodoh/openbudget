@@ -248,14 +248,19 @@ export function demotedMemberRuleWarning(memberName: string): string {
 	return `Member "${memberName}" is now a Viewer and cannot be a Reviewer.`;
 }
 
+/** Appended by `fallBackRulesNamingMember` when dropping a member criterion widens the rule. */
+export const WIDENED_MEMBER_RULE_WARNING =
+	"The rule is off because its criteria named this member.";
+
 const MEMBER_RULE_WARNING_RE =
-	/(?:^|(?<=\s))Member "[\s\S]*?" (?:was removed from this Budget|is now a Viewer and cannot be a Reviewer)\.\s*/g;
+	/(?:^|(?<=\s))Member "[\s\S]*?" (?:was removed from this Budget|is now a Viewer and cannot be a Reviewer)\.(?:\s+The rule is off because its criteria named this member\.)?\s*/g;
 
 /**
- * Strips warnings placed by `fallBackRulesNamingMember`, clearing
- * `hasWarning` when no other warning text remains. Used when user references
- * are scrubbed to Anyone on export and restore so removed source member names
- * and stale broken-reference flags don't carry over.
+ * Strips warnings placed by `fallBackRulesNamingMember` (including its
+ * widened-criteria suffix), clearing `hasWarning` when no other warning text
+ * remains. Used when user references are scrubbed to Anyone/Shared on export
+ * and restore so removed source member names and stale broken-reference flags
+ * don't carry over.
  */
 export function withoutRemovedMemberWarnings(warning: {
 	hasWarning: boolean;
@@ -269,4 +274,35 @@ export function withoutRemovedMemberWarnings(warning: {
 	return remaining.length > 0
 		? { hasWarning, warningMessage: remaining }
 		: { hasWarning: false, warningMessage: null };
+}
+
+/**
+ * Scrubs a Transaction Rule's user references (`reviewer` → Anyone,
+ * `memberAttribution` → Shared, `memberAttribution` criteria removed) and
+ * strips removed-member warnings.
+ *
+ * Returns `null` when no criteria remain (a rule that matched only on
+ * `memberAttribution`, or whose sole `memberAttribution` criterion was already
+ * emptied by `fallBackRulesNamingMember`). When removing a `memberAttribution`
+ * criterion leaves other criteria behind, the widened rule is switched off
+ * (`enabled: false`) so it cannot match more rows than before.
+ */
+export function scrubRuleUserReferences<
+	T extends RuleReferenceSource & {
+		enabled: boolean;
+		hasWarning: boolean;
+		warningMessage: string | null;
+	},
+>(rule: T): T | null {
+	const mapped = mapRuleReferences(rule, (reference) =>
+		isRowReference(reference) ? reference.id : null,
+	);
+	if (mapped.conditions.length === 0) return null;
+	const widened = mapped.conditions.length < rule.conditions.length;
+	return {
+		...rule,
+		...mapped,
+		...(widened && { enabled: false }),
+		...withoutRemovedMemberWarnings(rule),
+	};
 }
