@@ -30,13 +30,23 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/accounts",
 			"/budgets/{budgetId}/accounts/{accountId}",
 			"/budgets/{budgetId}/accounts/{accountId}/balance-snapshots",
+			"/budgets/{budgetId}/months/{month}",
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
+			"/budgets/{budgetId}/targets",
+			"/budgets/{budgetId}/targets/{targetId}",
 			"/budgets/{budgetId}/transactions",
 			"/budgets/{budgetId}/transactions/{transactionId}",
 			"/user",
 		]);
+		// Cross-mode refusals are documented on the planning writes.
+		for (const operation of [
+			document.paths["/budgets/{budgetId}/months/{month}"].patch,
+			document.paths["/budgets/{budgetId}/targets"].post,
+		]) {
+			expect(operation.responses["422"]).toBeDefined();
+		}
 		expect(document.servers).toEqual([{ url: "/api/v1" }]);
 		expect(document.security).toEqual([{ bearerAuth: [] }]);
 		expect(document.components.securitySchemes.bearerAuth).toMatchObject({
