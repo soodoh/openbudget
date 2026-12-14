@@ -230,9 +230,52 @@ jobs:
           OPENBUDGET_SMOKE_IMAGE: openbudget:ci-smoke
         run: bun run smoke:container
 
+  visual:
+    name: Visual (${{ matrix.suite }})
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [components, app]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build visual test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/scripts/Dockerfile.visual
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: openbudget-visual:ci
+          cache-from: type=gha,scope=visual-test
+          cache-to: type=gha,mode=max,scope=visual-test
+
+      - name: Run visual regression suite (${{ matrix.suite }})
+        env:
+          OPENBUDGET_VISUAL_IMAGE: openbudget-visual:ci
+        run: bash apps/web/scripts/visual-test.sh "${{ matrix.suite }}"
+
+      - name: Upload visual diff artifacts (${{ matrix.suite }})
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-diffs-${{ matrix.suite }}
+          path: apps/web/visual-results/${{ matrix.suite }}
+          if-no-files-found: ignore
+          retention-days: 7
+
   gate:
     name: CI gate
-    needs: [scope, skills, lint, typecheck, tests, smoke, container]
+    needs: [scope, skills, lint, typecheck, tests, smoke, container, visual]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -250,8 +293,9 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           SMOKE: ${{ needs.smoke.result }}
           CONTAINER: ${{ needs.container.result }}
+          VISUAL: ${{ needs.visual.result }}
           SKILLS: ${{ needs.skills.result }}
         run: |
           bash scripts/ci-gate.sh verify "$SCOPE_RESULT" "$WEB_CI" \
-            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke=$SMOKE" "Container=$CONTAINER" \
+            "Lint=$LINT" "Typecheck=$TYPECHECK" "Tests=$TESTS" "Smoke=$SMOKE" "Container=$CONTAINER" "Visual=$VISUAL" \
             -- "Skills=$SKILLS"

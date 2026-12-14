@@ -50,15 +50,17 @@ expect_failure() {
 }
 
 expect_failure 'could not determine which paths changed' pr-scope main missing
-bash "$gate" verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped Container=skipped
-bash "$gate" verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=success
+bash "$gate" verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped Container=skipped Visual=skipped
+bash "$gate" verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=success Visual=success
 expect_failure 'scope job did not succeed' verify failure '' Lint=skipped
 expect_failure 'did not report whether web CI is needed' verify success '' Lint=skipped
 for result in failure cancelled skipped ''; do
 	expect_failure 'Tests must be success' verify success true Lint=success Typecheck=success "Tests=$result" Smoke=success
+	expect_failure 'Visual must be success' verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=success "Visual=$result"
 done
 expect_failure 'Smoke must be skipped' verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=failure
-expect_failure 'Container must be success' verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=failure
+expect_failure 'Visual must be skipped' verify success false Lint=skipped Typecheck=skipped Tests=skipped Smoke=skipped Container=skipped Visual=failure
+expect_failure 'Container must be success' verify success true Lint=success Typecheck=success Tests=success Smoke=success Container=failure Visual=success
 
 # Jobs after -- must succeed whatever the web scope is.
 bash "$gate" verify success false Lint=skipped Tests=skipped -- Skills=success

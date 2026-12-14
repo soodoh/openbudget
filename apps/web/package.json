@@ -15,7 +15,9 @@
 		"test:smoke": "bun --bun vite build --logLevel warn && bun run scripts/smoke-production.ts",
 		"typecheck": "bun run build && tsc --noEmit",
 		"test:e2e": "playwright test",
-		"test:e2e:ui": "playwright test --ui"
+		"test:e2e:ui": "playwright test --ui",
+		"test:visual:components": "bash scripts/visual-test.sh components",
+		"test:visual:app": "bash scripts/visual-test.sh app"
 	},
 	"dependencies": {
 		"@base-ui/react": "^1.9.0",

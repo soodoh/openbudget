@@ -16,5 +16,13 @@
 			"@/*": ["./src/*"]
 		}
 	},
-	"include": ["src", "scripts"]
+	"include": [
+		"src",
+		"scripts",
+		"visual",
+		"e2e",
+		"vitest.visual.config.ts",
+		"playwright.visual.config.ts",
+		"visual-browser-options.d.mts"
+	]
 }
