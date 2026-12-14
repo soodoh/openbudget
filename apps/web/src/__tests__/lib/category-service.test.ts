@@ -1133,14 +1133,21 @@ describe("CategoryService", () => {
 			);
 
 			expect(byId.get(emptiedCriterionRule.id)).toMatchObject({
-				enabled: true,
-				conditions: emptiedCriterionRule.conditions,
+				enabled: false,
+				conditions: [
+					{
+						field: "category",
+						enabled: true,
+						operator: "is",
+						categoryIds: [],
+					},
+				],
 				hasWarning: true,
 				warningMessage: 'Category "Groceries" was deleted.',
 			});
 
 			expect(byId.get(mixedLosslessAndNonLosslessRule.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				conditions: [
 					{
 						field: "category",
@@ -1152,7 +1159,7 @@ describe("CategoryService", () => {
 						field: "category",
 						enabled: true,
 						operator: "is_not",
-						categoryIds: [groceries.id, dining.id],
+						categoryIds: [],
 					},
 				],
 				hasWarning: true,
@@ -1161,9 +1168,9 @@ describe("CategoryService", () => {
 			});
 
 			expect(byId.get(setCategoryRule.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				conditions: setCategoryRule.conditions,
-				actions: setCategoryRule.actions,
+				actions: { classification: { type: "unchanged" } },
 				hasWarning: true,
 				warningMessage: 'Category "Groceries" was deleted.',
 			});
@@ -1171,12 +1178,30 @@ describe("CategoryService", () => {
 			expect(byId.get(splitRule.id)).toMatchObject({
 				enabled: false,
 				conditions: splitRule.conditions,
-				actions: splitRule.actions,
+				actions: {
+					classification: {
+						type: "autoSplit",
+						lines: [
+							expect.objectContaining({ categoryId: "" }),
+							expect.objectContaining({ categoryId: household.id }),
+						],
+					},
+				},
 				hasWarning: true,
 				warningMessage:
 					'Member "Alex" was removed from this Budget. Category "Dining Out" was deleted.',
 			});
 			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
+			for (const rule of listed) {
+				const serialized = JSON.stringify(rule);
+				expect(serialized).not.toContain(groceries.id);
+				expect(serialized).not.toContain(dining.id);
+			}
+
+			// Direct re-enable is refused until the rule is fixed.
+			expect(() =>
+				rules.update(budgetId, setCategoryRule.id, { enabled: true }, "owner"),
+			).toThrow(expect.objectContaining({ status: 422 }));
 
 			expect(
 				listed
@@ -1193,6 +1218,7 @@ describe("CategoryService", () => {
 				budgetId,
 				setCategoryRule.id,
 				{
+					enabled: true,
 					actions: {
 						classification: { type: "setCategory", categoryId: household.id },
 					},
@@ -1200,6 +1226,7 @@ describe("CategoryService", () => {
 				"owner",
 			);
 			expect(fixed).toMatchObject({
+				enabled: true,
 				hasWarning: false,
 				warningMessage: null,
 			});
@@ -1339,15 +1366,22 @@ describe("CategoryService", () => {
 			);
 
 			expect(byId.get(emptiedByGroupRule.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				hasWarning: true,
 				warningMessage:
 					'Category "Streaming" was deleted. Category "Music" was deleted.',
-				conditions: emptiedByGroupRule.conditions,
+				conditions: [
+					{
+						field: "category",
+						enabled: true,
+						operator: "is",
+						categoryIds: [],
+					},
+				],
 			});
 
 			expect(byId.get(mixedGroupRule.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				hasWarning: true,
 				warningMessage: 'Category "Music" was deleted.',
 				conditions: [
@@ -1358,15 +1392,38 @@ describe("CategoryService", () => {
 						categoryIds: [internet.id],
 					},
 				],
+				actions: { classification: { type: "unchanged" } },
 			});
 
 			expect(byId.get(bothRule.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				hasWarning: true,
 				warningMessage:
 					'Category "Streaming" was deleted. Category "Music" was deleted.',
+				conditions: [
+					{
+						field: "category",
+						enabled: true,
+						operator: "is_not",
+						categoryIds: [],
+					},
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						lines: [
+							expect.objectContaining({ categoryId: "" }),
+							expect.objectContaining({ categoryId: "" }),
+						],
+					},
+				},
 			});
 			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
+			for (const rule of byId.values()) {
+				const serialized = JSON.stringify(rule);
+				expect(serialized).not.toContain(streaming.id);
+				expect(serialized).not.toContain(music.id);
+			}
 		});
 
 		it("satisfies the worked acceptance example across Rules A, B, and C", () => {
@@ -1475,7 +1532,7 @@ describe("CategoryService", () => {
 				},
 			});
 			expect(byId.get(ruleC.id)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				hasWarning: true,
 				warningMessage: 'Tag "Bulk" was deleted.',
 				conditions: [
@@ -1488,7 +1545,7 @@ describe("CategoryService", () => {
 				],
 				actions: {
 					removeTagIds: [],
-					addTagIds: [bulk.id],
+					addTagIds: [],
 				},
 			});
 			expect(
