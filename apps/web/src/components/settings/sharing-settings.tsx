@@ -24,7 +24,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { BudgetRole } from "@/lib/contracts/common";
+import { BUDGET_ROLE_LABELS, type BudgetRole } from "@/lib/contracts/common";
 import {
 	BudgetMemberRequestError,
 	useAddMember,
@@ -32,12 +32,6 @@ import {
 	useRemoveMember,
 	useUpdateMemberRole,
 } from "@/lib/hooks/use-members";
-
-const roles: Record<BudgetRole, string> = {
-	owner: "Owner",
-	editor: "Editor",
-	viewer: "Viewer",
-};
 
 export function SharingSettings({
 	budgetId,
@@ -169,7 +163,9 @@ export function SharingSettings({
 										{member.email}
 									</p>
 								</div>
-								<Badge variant="secondary">{roles[member.role]}</Badge>
+								<Badge variant="secondary">
+									{BUDGET_ROLE_LABELS[member.role]}
+								</Badge>
 								{canManage && (
 									<div className="flex items-center gap-2">
 										<MemberRoleSelect
@@ -242,7 +238,7 @@ function MemberRoleSelect({
 }) {
 	return (
 		<Select
-			items={roles}
+			items={BUDGET_ROLE_LABELS}
 			value={role}
 			disabled={disabled}
 			onValueChange={(value) => {
@@ -253,7 +249,7 @@ function MemberRoleSelect({
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
-				{Object.entries(roles).map(([value, name]) => (
+				{Object.entries(BUDGET_ROLE_LABELS).map(([value, name]) => (
 					<SelectItem key={value} value={value}>
 						{name}
 					</SelectItem>

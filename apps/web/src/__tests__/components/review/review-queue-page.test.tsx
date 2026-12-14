@@ -5,7 +5,7 @@ import { render } from "vitest-browser-react";
 import { ReviewQueuePage } from "@/components/review/review-queue-page";
 import type { ReviewQueueSummary } from "@/lib/contracts/budget";
 import type { BudgetMode } from "@/lib/contracts/common";
-import type { TransactionDto } from "@/lib/contracts/ledger";
+import type { AccountSummary, TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { HideAmountsProvider } from "@/lib/hide-amounts";
 
@@ -70,8 +70,49 @@ function row(
 	} satisfies TransactionDto;
 }
 
+const defaultAccounts: AccountSummary[] = [
+	{
+		id: "a",
+		budgetId: "b",
+		name: "Checking",
+		type: "checking",
+		onBudget: true,
+		closed: false,
+		notes: null,
+		sortOrder: 0,
+		workingBalance: 0,
+		clearedBalance: 0,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+	{
+		id: "track",
+		budgetId: "b",
+		name: "Brokerage",
+		type: "other_asset",
+		onBudget: false,
+		closed: false,
+		notes: null,
+		sortOrder: 1,
+		workingBalance: 0,
+		clearedBalance: 0,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+	},
+];
+
 /** Answers the page's reads; every write is recorded and answered ok. */
-function stubFetch(rows: TransactionDto[]) {
+function stubFetch(
+	rows: TransactionDto[],
+	{
+		pages,
+	}: {
+		pages?: Record<
+			string,
+			{ transactions: TransactionDto[]; nextCursor: string | null }
+		>;
+	} = {},
+) {
 	const writes = vi.fn();
 	const reads: URL[] = [];
 	vi.stubGlobal(
@@ -82,10 +123,20 @@ function stubFetch(rows: TransactionDto[]) {
 				return Response.json({ ok: true, count: 1 });
 			}
 			if (url === "/api/budgets/b/members") return Response.json(members);
+			if (url === "/api/budgets/b/accounts")
+				return Response.json(defaultAccounts);
 			if (url === "/api/budgets/b/review-queue/summary")
 				return Response.json(summary);
 			if (url.startsWith("/api/budgets/b/transactions?")) {
-				reads.push(new URL(url, "http://localhost"));
+				const parsed = new URL(url, "http://localhost");
+				reads.push(parsed);
+				const cursorKey = parsed.searchParams.get("cursor") ?? "";
+				if (pages && cursorKey in pages) {
+					return Response.json({
+						...pages[cursorKey],
+						hiddenCount: 0,
+					});
+				}
 				return Response.json({
 					transactions: rows,
 					nextCursor: null,
@@ -102,10 +153,12 @@ function renderQueue({
 	budgetMode = "zero_based",
 	readOnly = false,
 	hideAmounts = false,
+	pageSize,
 }: {
 	budgetMode?: BudgetMode;
 	readOnly?: boolean;
 	hideAmounts?: boolean;
+	pageSize?: number;
 } = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -119,6 +172,7 @@ function renderQueue({
 					currency="USD"
 					currentUserId="ana"
 					readOnly={readOnly}
+					pageSize={pageSize}
 				/>
 			</HideAmountsProvider>
 		</QueryClientProvider>,
@@ -211,21 +265,35 @@ it("marks several selected rows reviewed or reassigns them together", async () =
 	);
 });
 
-it("groups by Payee and by Uncategorized", async () => {
+it("groups by Payee and by Uncategorized, excluding Tracking Account rows", async () => {
 	stubFetch([
 		row("t1", "Cafe"),
 		row("t2", "Cafe"),
 		row("t3", "Market", { categoryId: null, categoryName: null }),
+		row("t4", "ETF Buy", {
+			accountId: "track",
+			accountName: "Brokerage",
+			categoryId: null,
+			categoryName: null,
+		}),
 	]);
 	await renderQueue();
+	await expect
+		.element(page.getByText(/Brokerage · Category not needed/))
+		.toBeVisible();
 	await page.getByRole("button", { name: "By Payee" }).click();
 	await expect
 		.element(page.getByRole("heading", { name: "Cafe" }))
 		.toBeVisible();
 	await page.getByRole("button", { name: "Uncategorized" }).click();
+	const uncategorizedList = page.getByRole("list", {
+		name: "Uncategorized transactions",
+	});
+	await expect.element(uncategorizedList).toBeVisible();
+	await expect.element(uncategorizedList.getByText("Market")).toBeVisible();
 	await expect
-		.element(page.getByRole("list", { name: "Uncategorized transactions" }))
-		.toBeVisible();
+		.element(uncategorizedList.getByText("ETF Buy"))
+		.not.toBeInTheDocument();
 });
 
 it("hides amounts when Hide Amounts is on", async () => {
@@ -268,4 +336,32 @@ it("labels uncategorized rows Ready to Assign in Zero-Based Mode and Uncategoriz
 	await expect
 		.element(page.getByText(/Checking · Uncategorized/))
 		.toBeVisible();
+});
+
+it("paginates large Review Queues via cursor Load More in list and quick review", async () => {
+	const { reads } = stubFetch([], {
+		pages: {
+			"": {
+				transactions: [row("t1", "First Page Cafe")],
+				nextCursor: "cursor-page-2",
+			},
+			"cursor-page-2": {
+				transactions: [row("t2", "Second Page Bakery")],
+				nextCursor: null,
+			},
+		},
+	});
+	await renderQueue({ pageSize: 1 });
+	await expect.element(page.getByText("First Page Cafe")).toBeVisible();
+	await expect
+		.element(page.getByText("Second Page Bakery"))
+		.not.toBeInTheDocument();
+	expect(reads[0].searchParams.get("limit")).toBe("1");
+
+	await page.getByRole("button", { name: "Load More" }).click();
+	await expect.element(page.getByText("Second Page Bakery")).toBeVisible();
+	expect(reads[1].searchParams.get("cursor")).toBe("cursor-page-2");
+	await expect
+		.element(page.getByRole("button", { name: "Load More" }))
+		.not.toBeInTheDocument();
 });

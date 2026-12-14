@@ -1,6 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { budget, budgetMember } from "@/db/schema";
-import type { ReviewStatus } from "@/lib/contracts/common";
+import {
+	DEFAULT_BUDGET_COLLABORATION_SETTINGS,
+	type ReviewStatus,
+} from "@/lib/contracts/common";
 import type { DbExecutor } from "./payee-service";
 
 /**
@@ -52,10 +55,13 @@ export function loadReviewPolicy(
 		.get();
 	return (
 		row ?? {
-			autoFlagImported: true,
-			autoFlagScheduled: true,
-			autoFlagUncategorized: true,
-			autoAssignReviewerFromAttribution: false,
+			autoFlagImported: DEFAULT_BUDGET_COLLABORATION_SETTINGS.autoFlagImported,
+			autoFlagScheduled:
+				DEFAULT_BUDGET_COLLABORATION_SETTINGS.autoFlagScheduled,
+			autoFlagUncategorized:
+				DEFAULT_BUDGET_COLLABORATION_SETTINGS.autoFlagUncategorized,
+			autoAssignReviewerFromAttribution:
+				DEFAULT_BUDGET_COLLABORATION_SETTINGS.autoAssignReviewerFromAttribution,
 		}
 	);
 }

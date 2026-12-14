@@ -59,6 +59,7 @@ export class ReviewQueueService {
 			groups: {
 				uncategorized: count(
 					and(
+						eq(financialAccount.onBudget, true),
 						isNull(transaction.categoryId),
 						isNull(transaction.transferTransactionId),
 						sql`not ${hasSplits}`,

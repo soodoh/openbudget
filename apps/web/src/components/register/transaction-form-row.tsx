@@ -561,7 +561,6 @@ export function TransactionFormRow({
 			amount: evaluatedAmount.amount,
 			memo: memo.trim() || null,
 			cleared,
-			reviewStatus: "reviewed",
 			tagIds,
 			...(isHidden ? { isHidden: true } : {}),
 			...(attributionMembers &&

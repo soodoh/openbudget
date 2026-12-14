@@ -39,7 +39,9 @@ import {
 	type Minor,
 	MOVE_ENTRY_KIND_FORBIDDEN,
 	REVIEW_STATUSES,
+	SHARED_ATTRIBUTION_FILTER,
 	TAG_FILTER_MODES,
+	UNASSIGNED_REVIEWER_FILTER,
 } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
@@ -204,10 +206,6 @@ const bulkInput = z.discriminatedUnion("action", [
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
 const immediate = { behavior: "immediate" } as const;
-/** Reviewer filter value for Anyone (no Reviewer assigned). */
-const NO_MEMBER_FILTER = "none";
-/** Member Attribution filter value for Shared. */
-const SHARED_FILTER = "shared";
 
 function decodeCursor(cursor: string) {
 	try {
@@ -1100,12 +1098,13 @@ function saveSplits(
 				: undefined;
 			const retained = prior?.accountId === destination.id ? prior : undefined;
 			counterpartId = retained?.id ?? generateId();
-			const { memo, cleared, ...posting } = newSplitCounterpart({
-				parent,
-				destination,
-				categoryAccountId,
-				line,
-			});
+			const { memo, cleared, attributedUserId, ...posting } =
+				newSplitCounterpart({
+					parent,
+					destination,
+					categoryAccountId,
+					line,
+				});
 			const paired = { id: counterpartId, ...posting };
 			if (retained) {
 				remaining.delete(retained.id);
@@ -1124,6 +1123,7 @@ function saveSplits(
 					...paired,
 					memo,
 					cleared,
+					attributedUserId,
 					scheduledTransactionId: parent.scheduledTransactionId,
 				});
 			}
@@ -1334,23 +1334,25 @@ function saveEntry(
 		isHidden = current?.isHidden,
 	} = input;
 	// A new manual entry is Reviewed unless it still needs a Category and the
-	// Budget flags uncategorized rows; edits and explicit input never re-decide.
-	const newEntryReview =
+	// Budget flags uncategorized rows, or the caller explicitly flagged/assigned
+	// it; edits never re-decide.
+	const policy =
+		current || isSplitCounterpart ? undefined : loadReviewPolicy(db, budgetId);
+	const rowAttributedReviewerId =
 		current || isSplitCounterpart
-			? undefined
-			: decideNewRowReview(loadReviewPolicy(db, budgetId), {
-					origin: "manual",
-					uncategorized:
-						Boolean(accounts[accountId].onBudget) &&
-						categoryId === null &&
-						!destination &&
-						splits.length === 0,
-					attributedReviewerId: attributedReviewerId(
-						db,
-						budgetId,
-						nextAttributedUserId,
-					),
-				});
+			? null
+			: attributedReviewerId(db, budgetId, nextAttributedUserId);
+	const newEntryReview = policy
+		? decideNewRowReview(policy, {
+				origin: "manual",
+				uncategorized:
+					Boolean(accounts[accountId].onBudget) &&
+					categoryId === null &&
+					!destination &&
+					splits.length === 0,
+				attributedReviewerId: rowAttributedReviewerId,
+			})
+		: undefined;
 	const explicitlyAssignedOnCreate =
 		!current &&
 		!isSplitCounterpart &&
@@ -1368,8 +1370,9 @@ function saveEntry(
 			? input.reviewerId
 			: current
 				? current.reviewerId
-				: input.reviewStatus === undefined
-					? (newEntryReview?.reviewerId ?? null)
+				: nextReviewStatus === "needs_review" &&
+						policy?.autoAssignReviewerFromAttribution
+					? rowAttributedReviewerId
 					: null;
 	const nextReviewNote =
 		input.reviewStatus === "reviewed" ||
@@ -1673,12 +1676,12 @@ export class TransactionService {
 				: eq(transaction.reviewStatus, statusFilter),
 			f.reviewerId === undefined
 				? undefined
-				: f.reviewerId === NO_MEMBER_FILTER
+				: f.reviewerId === UNASSIGNED_REVIEWER_FILTER
 					? isNull(transaction.reviewerId)
 					: eq(transaction.reviewerId, f.reviewerId),
 			f.attributedUserId === undefined
 				? undefined
-				: f.attributedUserId === SHARED_FILTER
+				: f.attributedUserId === SHARED_ATTRIBUTION_FILTER
 					? or(
 							isNull(transaction.attributedUserId),
 							splitMatch(isNull(transactionSplit.attributedUserId)),

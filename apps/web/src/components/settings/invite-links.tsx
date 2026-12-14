@@ -8,17 +8,16 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { INVITE_LIFETIME_DAYS, type InviteRole } from "@/lib/contracts/common";
+import {
+	INVITE_LIFETIME_DAYS,
+	INVITE_ROLE_LABELS,
+	type InviteRole,
+} from "@/lib/contracts/common";
 import {
 	useCreateInvite,
 	useInvites,
 	useRevokeInvite,
 } from "@/lib/hooks/use-members";
-
-const inviteRoles: Record<InviteRole, string> = {
-	editor: "Editor",
-	viewer: "Viewer",
-};
 
 /** The one-time link, built from the page's own origin. */
 export function inviteLinkUrl(origin: string, token: string): string {
@@ -82,7 +81,7 @@ export function InviteLinks({ budgetId }: { budgetId: string }) {
 				<div className="space-y-1.5">
 					<Label htmlFor="invite-role">Invite role</Label>
 					<Select
-						items={inviteRoles}
+						items={INVITE_ROLE_LABELS}
 						value={role}
 						disabled={createInvite.isPending}
 						onValueChange={(value) => value && setRole(value)}
@@ -91,7 +90,7 @@ export function InviteLinks({ budgetId }: { budgetId: string }) {
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
-							{Object.entries(inviteRoles).map(([value, name]) => (
+							{Object.entries(INVITE_ROLE_LABELS).map(([value, name]) => (
 								<SelectItem key={value} value={value}>
 									{name}
 								</SelectItem>
@@ -113,8 +112,8 @@ export function InviteLinks({ budgetId }: { budgetId: string }) {
 					className="space-y-2 rounded-lg border bg-muted/40 p-3"
 				>
 					<p className="text-sm">
-						Copy this {inviteRoles[created.role]} link now. You will not see it
-						again.
+						Copy this {INVITE_ROLE_LABELS[created.role]} link now. You will not
+						see it again.
 					</p>
 					<div className="flex flex-wrap items-center gap-2">
 						<input
@@ -151,14 +150,14 @@ export function InviteLinks({ budgetId }: { budgetId: string }) {
 							className="flex flex-wrap items-center gap-3 p-3 text-sm"
 						>
 							<span className="flex-1">
-								{inviteRoles[invite.role]} invite · expires{" "}
+								{INVITE_ROLE_LABELS[invite.role]} invite · expires{" "}
 								{formatExpiry(invite.expiresAt)}
 							</span>
 							<Button
 								type="button"
 								variant="destructive"
 								size="sm"
-								aria-label={`Revoke ${inviteRoles[invite.role]} invite expiring ${formatExpiry(invite.expiresAt)}`}
+								aria-label={`Revoke ${INVITE_ROLE_LABELS[invite.role]} invite expiring ${formatExpiry(invite.expiresAt)}`}
 								disabled={revokeInvite.isPending}
 								onClick={() => revokeInvite.mutate(invite.id)}
 							>

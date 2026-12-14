@@ -11,9 +11,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SidebarAccounts } from "@/components/navigation/sidebar-accounts";
+import {
+	SplitEditor,
+	validateSplitLines,
+} from "@/components/register/split-editor";
 import { TransactionRegister } from "@/components/register/transaction-register";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { BudgetSummary, MemberAvatarDto } from "@/lib/contracts/budget";
+import type { BudgetRole } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	TransactionDto,
@@ -80,7 +85,10 @@ const accounts: AccountSummary[] = [
 	},
 ];
 
-function stubRegisterApi(initialTransactions: TransactionDto[]) {
+function stubRegisterApi(
+	initialTransactions: TransactionDto[],
+	role: BudgetRole = "owner",
+) {
 	let rows = initialTransactions.map((tx) => ({
 		...tx,
 		splits: tx.splits.map((s) => ({ ...s })),
@@ -93,7 +101,8 @@ function stubRegisterApi(initialTransactions: TransactionDto[]) {
 			const method = init?.method ?? "GET";
 			const [path] = url.split("?");
 			if (method === "GET") {
-				if (path === "/api/budgets") return Response.json([sharedBudget]);
+				if (path === "/api/budgets")
+					return Response.json([{ ...sharedBudget, role }]);
 				if (path === "/api/budgets/b1/accounts") return Response.json(accounts);
 				if (path === "/api/budgets/b1/tags") return Response.json([]);
 				if (path === "/api/budgets/b1/payees") return Response.json([]);
@@ -225,7 +234,7 @@ async function renderRegister() {
 			initialEntries: ["/budgets/b1/accounts/acc-joint"],
 		}),
 	});
-	await render(<RouterProvider router={router} />);
+	return render(<RouterProvider router={router} />);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -469,4 +478,138 @@ it("groups sidebar accounts by Member Attribution when toggled", async () => {
 	await expect
 		.element(page.getByRole("list", { name: "Ana" }))
 		.toMatchTextContent("Ana Card");
+});
+
+it("keeps Register attribution badges, filtering, and grouping available to a Viewer while locking Set Attribution, Edit Account, and form/split attribution controls", async () => {
+	const { writes } = stubRegisterApi(
+		[
+			{
+				id: "tx-viewer",
+				accountId: "acc-joint",
+				accountName: "Joint Checking",
+				date: "2026-04-04",
+				amount: -1500,
+				payeeId: null,
+				payeeName: "Corner Bakery",
+				categoryId: null,
+				categoryName: null,
+				memo: null,
+				originalStatement: null,
+				cleared: false,
+				reconciled: false,
+				reviewStatus: "reviewed",
+				reviewerId: null,
+				reviewNote: null,
+				attributedUserId: "ana",
+				isHidden: false,
+				transferTransactionId: null,
+				scheduledTransactionId: null,
+				importId: null,
+				entryKind: "normal",
+				tags: [],
+				splits: [
+					{
+						id: "sp-v1",
+						transactionId: "tx-viewer",
+						payeeId: null,
+						transferTransactionId: null,
+						transferAccountId: null,
+						categoryId: "cat-food",
+						categoryName: "Food",
+						amount: -1500,
+						memo: null,
+						attributedUserId: "bo",
+						tags: [],
+					},
+				],
+			},
+		],
+		"viewer",
+	);
+
+	const reg = await renderRegister();
+	await expect.element(page.getByText("Corner Bakery")).toBeVisible();
+	await expect
+		.element(page.getByTestId("attribution-badge-tx-viewer"))
+		.toMatchTextContent("Attributed to Ana");
+
+	// Filtering and grouping remain usable for Viewers.
+	await expect
+		.element(page.getByRole("combobox", { name: "Member Attribution" }))
+		.toBeEnabled();
+	await page
+		.getByRole("button", { name: "Group transactions by Member Attribution" })
+		.click();
+	await expect
+		.element(page.getByTestId("attribution-group-ana"))
+		.toMatchTextContent("Ana");
+
+	// Mutation surfaces (Edit Account dialog, Add Transaction form, row Edit button, row selection, bulk Set Attribution) are hidden or disabled.
+	await expect
+		.element(page.getByRole("button", { name: /Edit Account/i }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("button", { name: /Add Transaction/i }))
+		.toBeDisabled();
+	await expect
+		.element(
+			page.getByRole("checkbox", { name: "Select transaction Corner Bakery" }),
+		)
+		.toBeDisabled();
+	await expect
+		.element(
+			page.getByRole("button", { name: "Edit transaction Corner Bakery" }),
+		)
+		.toBeDisabled();
+	await expect
+		.element(page.getByRole("button", { name: "Set Attribution" }))
+		.not.toBeInTheDocument();
+	expect(writes).not.toHaveBeenCalled();
+	await reg.unmount();
+
+	// Read-only SplitEditor disables per-split Member Attribution selects.
+	const lines = [
+		{
+			id: "line-1",
+			categoryId: "cat-food",
+			payeeId: null,
+			transferAccountId: null,
+			memo: "",
+			outflow: "15.00",
+			inflow: "",
+			tagIds: [],
+			attributedUserId: "bo",
+		},
+	];
+	const validation = validateSplitLines(
+		lines,
+		{ amount: -1500, valid: true },
+		"USD",
+		{
+			accounts,
+			source: accounts[0],
+			budgetMode: "zero_based",
+			parentAttributedUserId: "ana",
+		},
+	);
+	await render(
+		<SplitEditor
+			validation={validation}
+			showValidationError={false}
+			parentAmount={-1500}
+			payees={[]}
+			accounts={accounts}
+			source={accounts[0]}
+			budgetMode="zero_based"
+			currency="USD"
+			groups={[]}
+			attributionMembers={members}
+			lines={lines}
+			onChange={vi.fn()}
+			disabled
+		/>,
+	);
+	await expect
+		.element(page.getByRole("combobox", { name: "Split 1 Member Attribution" }))
+		.toBeDisabled();
 });

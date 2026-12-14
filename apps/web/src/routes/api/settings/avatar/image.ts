@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
+import { formatBytes } from "@/lib/attachments/limits";
+import { readBoundedBody } from "@/lib/attachments/upload-request";
 import { requireSession } from "@/lib/auth-middleware";
 import {
 	createAvatarService,
@@ -16,12 +18,16 @@ export const Route = createFileRoute("/api/settings/avatar/image")({
 				ledgerResponse(async () => {
 					const { user } = await requireSession(request);
 					const { maxBytes } = DEFAULT_AVATAR_LIMITS;
-					const declared = Number(request.headers.get("content-length"));
-					if (Number.isFinite(declared) && declared > maxBytes)
-						throw new ServiceError(413, "The avatar image is too large.", {
-							maxBytes,
-						});
-					const bytes = new Uint8Array(await request.arrayBuffer());
+					const bytes = await readBoundedBody(
+						request,
+						maxBytes,
+						() =>
+							new ServiceError(
+								413,
+								`Avatar images can be at most ${formatBytes(maxBytes)}.`,
+								{ maxBytes },
+							),
+					);
 					await createAvatarService(db, getConfig()).uploadImage(
 						user.id,
 						bytes,

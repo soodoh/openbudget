@@ -276,22 +276,55 @@ it("shows each preview line's amount and marks the +1¢ rounding leftover", asyn
 });
 
 it("shows a Viewer the Auto-Split lines without editing controls", async () => {
-	stubRulesApi([]);
-	await openDraft(
-		[costco],
-		splitActions({
-			type: "autoSplit",
-			mode: "percent",
-			lines: [percentLine("c-groceries", 5000), percentLine("c-gas", 5000)],
-		}),
-		"viewer",
+	stubRulesApi(
+		[],
+		{},
+		{
+			members: [
+				{
+					id: "m-ana",
+					budgetId: "budget-1",
+					userId: "u-ana",
+					name: "Ana",
+					email: "ana@example.com",
+					role: "owner",
+				},
+			],
+		},
 	);
+	await renderRulesSettings("viewer", {
+		showAttributionOnSolo: true,
+		initialEditor: {
+			draft: ruleDraft({
+				name: "Costco split",
+				conditions: [costco],
+				actions: splitActions({
+					type: "autoSplit",
+					mode: "percent",
+					lines: [
+						{ ...percentLine("c-groceries", 5000), attributedUserId: "u-ana" },
+						percentLine("c-gas", 5000),
+					],
+				}),
+			}),
+		},
+	});
 
 	await expect
 		.element(editor().getByRole("combobox", { name: "Auto-Split mode" }))
 		.toBeDisabled();
 	await expect
 		.element(line(1).getByRole("combobox", { name: "Split line 1 category" }))
+		.toBeDisabled();
+	await expect
+		.element(
+			line(1).getByRole("combobox", {
+				name: "Split line 1 Member Attribution",
+			}),
+		)
+		.toBeDisabled();
+	await expect
+		.element(editor().getByRole("combobox", { name: "Member Attribution" }))
 		.toBeDisabled();
 	await expect
 		.element(editor().getByRole("button", { name: "Add split line" }))

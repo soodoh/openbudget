@@ -101,8 +101,20 @@ describe("groupReviewRows", () => {
 		expect(groupReviewRows([], "none")).toEqual([]);
 	});
 
-	it("keeps uncategorized rows apart from transfers and splits", () => {
+	it("keeps uncategorized rows apart from transfers, splits, and Tracking Accounts", () => {
 		expect(ids(groupReviewRows(rows, "uncategorized"))).toEqual([["uncat"]]);
+		const withTracking = [
+			...rows,
+			row("tracking-row", { accountId: "track", categoryId: null }),
+		];
+		expect(
+			ids(
+				groupReviewRows(withTracking, "uncategorized", [
+					{ id: "a", onBudget: true },
+					{ id: "track", onBudget: false },
+				]),
+			),
+		).toEqual([["uncat"]]);
 	});
 
 	it("groups matched imports and transfers", () => {

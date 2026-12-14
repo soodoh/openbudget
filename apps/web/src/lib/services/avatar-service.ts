@@ -40,12 +40,19 @@ export interface AvatarLimits {
 export const DEFAULT_AVATAR_LIMITS: AvatarLimits = { maxBytes: 512 * 1024 };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const EMOJI = /\p{Extended_Pictographic}/u;
+const PICTOGRAPHIC_EMOJI = /\p{Extended_Pictographic}/u;
+const FLAG_EMOJI = /^\p{Regional_Indicator}{2}$/u;
+const KEYCAP_EMOJI = /^[0-9#*]\uFE0F?\u20E3$/u;
 
 /** One emoji (a grapheme such as a flag or a family counts as one). */
-function isSingleEmoji(value: string): boolean {
+export function isSingleEmoji(value: string): boolean {
 	const parts = [...graphemes.segment(value)];
-	return parts.length === 1 && EMOJI.test(value);
+	return (
+		parts.length === 1 &&
+		(PICTOGRAPHIC_EMOJI.test(value) ||
+			FLAG_EMOJI.test(value) ||
+			KEYCAP_EMOJI.test(value))
+	);
 }
 
 /**

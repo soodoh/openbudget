@@ -10,16 +10,8 @@ import type {
 	BudgetCollaborationSettings,
 	BudgetSummary,
 } from "@/lib/contracts/budget";
+import { DEFAULT_BUDGET_COLLABORATION_SETTINGS } from "@/lib/contracts/common";
 import { useUpdateBudget } from "@/lib/hooks/use-budgets";
-
-/** Defaults the server applies to a Budget that predates a setting. */
-const DEFAULTS: BudgetCollaborationSettings = {
-	showAttributionOnSolo: false,
-	autoFlagImported: true,
-	autoFlagScheduled: true,
-	autoFlagUncategorized: true,
-	autoAssignReviewerFromAttribution: false,
-};
 
 const OPTIONS: {
 	key: keyof BudgetCollaborationSettings;
@@ -84,7 +76,9 @@ export function ReviewPreferencesSettings({
 							<input
 								type="checkbox"
 								className="size-4 accent-primary"
-								checked={budget[key] ?? DEFAULTS[key]}
+								checked={
+									budget[key] ?? DEFAULT_BUDGET_COLLABORATION_SETTINGS[key]
+								}
 								disabled={readOnly || update.isPending}
 								onChange={(event) =>
 									update.mutate({ [key]: event.target.checked })

@@ -135,6 +135,25 @@ describe("Review Queue auto-flag preferences", () => {
 				reviewStatus: "needs_review",
 				reviewerId: "bo",
 			});
+			// A categorized manual entry explicitly flagged as Needs Review with omitted
+			// reviewerId also assigns the attributed Reviewer when opted in.
+			expect(
+				create({ categoryId: "c", reviewStatus: "needs_review" }),
+			).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: "bo",
+			});
+			// Explicit reviewerId: null still leaves the row Anyone.
+			expect(
+				create({
+					categoryId: "c",
+					reviewStatus: "needs_review",
+					reviewerId: null,
+				}),
+			).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: null,
+			});
 			// A categorized entry is not flagged, so it gets no Reviewer.
 			expect(create({ categoryId: "c" }).reviewerId).toBeNull();
 		});

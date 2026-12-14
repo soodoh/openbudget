@@ -9,6 +9,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
+import { INVITE_LIFETIME_DAYS } from "@/lib/contracts/common";
 import { redeemInvite } from "@/lib/hooks/use-members";
 
 /**
@@ -83,7 +84,8 @@ export function InviteRedeemer({
 				</CardContent>
 				<CardFooter className="justify-center">
 					<p className="text-center text-xs text-muted-foreground">
-						An invite link works once and expires after 14 days.
+						An invite link works once and expires after {INVITE_LIFETIME_DAYS}{" "}
+						days.
 					</p>
 				</CardFooter>
 			</Card>

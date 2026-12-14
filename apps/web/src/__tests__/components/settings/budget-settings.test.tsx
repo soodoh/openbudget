@@ -834,10 +834,16 @@ it.each(["viewer", "editor"] as const)(
 		await expect
 			.element(
 				page.getByRole("button", {
-					name: /Fresh Start|Delete Budget|Add Member|Remove Casey/,
+					name: /Fresh Start|Delete Budget|Add Member|Remove Casey|Create invite link|Transfer Ownership/,
 				}),
 			)
 			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("heading", { name: "Invite link" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Leave Budget" }))
+			.toBeEnabled();
 		await expect
 			.element(page.getByRole("combobox", { name: /Role for Casey/ }))
 			.not.toBeInTheDocument();
@@ -1146,3 +1152,63 @@ it.each(["owner", "editor", "viewer"] as const)(
 		);
 	},
 );
+
+it("offers Reset account Member Attribution to Shared on a solo Budget when showAttributionOnSolo is enabled", async () => {
+	const soloWithAttribution: BudgetSummary = {
+		...original,
+		showAttributionOnSolo: true,
+	};
+	const fresh: BudgetSummary = {
+		...soloWithAttribution,
+		id: "fresh-solo",
+		name: "Solo Reset",
+	};
+	const budgets = [soloWithAttribution];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(fresh);
+				return Response.json(fresh, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	const reset = dialog.getByRole("checkbox", {
+		name: "Reset account Member Attribution to Shared",
+	});
+	await expect.element(reset).toBeVisible();
+	await expect
+		.element(
+			dialog.getByText("Each open account keeps its Member Attribution."),
+		)
+		.toBeVisible();
+	await reset.click();
+	await dialog.getByLabelText("New Budget Name").fill(fresh.name);
+	await dialog.getByLabelText("Start Month").fill("2026-09");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Plan" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: fresh.name,
+		month: "2026-09",
+		mode: "zero_based",
+		resetMemberAttribution: true,
+	});
+});

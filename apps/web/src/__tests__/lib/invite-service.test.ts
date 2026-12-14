@@ -49,6 +49,9 @@ describe("InviteService", () => {
 		expect(JSON.stringify(service.listPending("b", "owner"))).not.toContain(
 			token,
 		);
+		expect(() =>
+			service.create("missing-budget", "owner", "owner", { role: "editor" }),
+		).toThrow(expect.objectContaining({ status: 404 }));
 	});
 
 	it("lets only an Owner create, list, and revoke invites", () => {

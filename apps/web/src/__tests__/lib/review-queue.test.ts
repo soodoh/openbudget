@@ -206,10 +206,16 @@ describe("Review Queue", () => {
 	});
 
 	describe("summary", () => {
-		it("counts the queue by assignee and batch grouping", () => {
+		it("counts the queue by Reviewer and batch grouping, excluding Tracking Accounts from uncategorized", () => {
+			const tracking = new AccountService(db).create("b", {
+				name: "Brokerage",
+				type: "other_asset",
+				onBudget: false,
+			}).id;
 			flag("mine", { reviewerId: "ana" });
 			flag("bos", { reviewerId: "bo" });
 			flag("anyone", { categoryId: null });
+			flag("tracking", { accountId: tracking, categoryId: null });
 			flag("bos2", { reviewerId: "bo" });
 			flag("transfer", { transferAccountId: savings, categoryId: null });
 			db.update(schema.transaction)
@@ -217,9 +223,9 @@ describe("Review Queue", () => {
 				.where(eq(schema.transaction.id, flagged.bos2))
 				.run();
 			const summary = queue.summary("b", "ana");
-			expect(summary.total).toBe(6);
+			expect(summary.total).toBe(7);
 			expect(summary.assignedToMe).toBe(1);
-			expect(summary.anyone).toBe(3);
+			expect(summary.anyone).toBe(4);
 			expect(summary.byReviewer).toEqual([{ userId: "bo", count: 2 }]);
 			expect(summary.groups.matchedImports).toBe(1);
 			expect(summary.groups.uncategorized).toBe(1);

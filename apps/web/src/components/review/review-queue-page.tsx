@@ -1,5 +1,5 @@
 import { Check, Layers, Smartphone } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { QuickReview } from "@/components/review/quick-review";
 import {
 	eligibleReviewers,
@@ -23,8 +23,10 @@ import {
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useFormatAmount } from "@/lib/hide-amounts";
+import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useMembers } from "@/lib/hooks/use-members";
 import {
+	REVIEW_QUEUE_PAGE_SIZE,
 	useReviewQueueRows,
 	useReviewQueueSummary,
 } from "@/lib/hooks/use-review-queue";
@@ -52,14 +54,24 @@ export function ReviewQueuePage({
 	currency,
 	currentUserId,
 	readOnly,
+	pageSize = REVIEW_QUEUE_PAGE_SIZE,
 }: {
 	budgetId: string;
 	budgetMode?: BudgetMode;
 	currency: string;
 	currentUserId: string;
 	readOnly: boolean;
+	pageSize?: number;
 }) {
 	const members = useMembers(budgetId).data ?? [];
+	const accounts = useAccounts(budgetId).data;
+	const onBudgetByAccountId = useMemo(
+		() =>
+			accounts
+				? new Map(accounts.map((account) => [account.id, account.onBudget]))
+				: undefined,
+		[accounts],
+	);
 	const reviewers = eligibleReviewers(members);
 	const summary = useReviewQueueSummary(budgetId).data;
 	const [tab, setTab] = useState("me");
@@ -70,11 +82,15 @@ export function ReviewQueuePage({
 	const rows = useReviewQueueRows(
 		budgetId,
 		reviewQueueFilter(reviewerScope, currentUserId),
+		pageSize,
 	);
 	const bulk = useBulkTransactionAction(budgetId);
 	const [reassignTo, setReassignTo] = useState<string | null>(null);
-	const transactions = rows.data?.transactions ?? [];
-	const groups = groupReviewRows(transactions, grouping);
+	const transactions = useMemo(
+		() => rows.data?.pages.flatMap((page) => page.transactions) ?? [],
+		[rows.data],
+	);
+	const groups = groupReviewRows(transactions, grouping, accounts);
 	const nameOf = (userId: string) =>
 		members.find((member) => member.userId === userId)?.name ?? "Member";
 
@@ -157,9 +173,13 @@ export function ReviewQueuePage({
 					budgetMode={budgetMode}
 					currency={currency}
 					cards={transactions}
+					onBudgetByAccountId={onBudgetByAccountId}
 					reviewers={reviewers}
 					readOnly={readOnly}
 					loading={rows.isPending}
+					hasMore={rows.hasNextPage}
+					loadingMore={rows.isFetchingNextPage}
+					onLoadMore={() => void rows.fetchNextPage()}
 				/>
 			) : (
 				<>
@@ -265,6 +285,9 @@ export function ReviewQueuePage({
 												budgetId={budgetId}
 												budgetMode={budgetMode}
 												currency={currency}
+												onBudget={
+													onBudgetByAccountId?.get(row.accountId) !== false
+												}
 												reviewers={reviewers}
 												readOnly={readOnly}
 												selected={selected.has(row.id)}
@@ -280,6 +303,19 @@ export function ReviewQueuePage({
 							</Card>
 						))
 					)}
+					{rows.hasNextPage && (
+						<div className="flex justify-center pt-1">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={rows.isFetchingNextPage}
+								onClick={() => void rows.fetchNextPage()}
+							>
+								{rows.isFetchingNextPage ? "Loading…" : "Load More"}
+							</Button>
+						</div>
+					)}
 				</>
 			)}
 		</div>
@@ -291,6 +327,7 @@ function QueueRow({
 	budgetId,
 	budgetMode,
 	currency,
+	onBudget,
 	reviewers: members,
 	readOnly,
 	selected,
@@ -302,6 +339,7 @@ function QueueRow({
 	budgetId: string;
 	budgetMode: BudgetMode;
 	currency: string;
+	onBudget: boolean;
 	reviewers: readonly BudgetMemberDto[];
 	readOnly: boolean;
 	selected: boolean;
@@ -319,7 +357,9 @@ function QueueRow({
 			: (row.categoryName ??
 				(row.transferTransactionId
 					? "Transfer"
-					: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]));
+					: onBudget
+						? UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]
+						: "Category not needed"));
 
 	function saveNote() {
 		const next = note.trim();

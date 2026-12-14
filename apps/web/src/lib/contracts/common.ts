@@ -3,13 +3,37 @@ export type Month = string;
 export type Day = string;
 export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
 export type BudgetRole = (typeof BUDGET_ROLES)[number];
+export const BUDGET_ROLE_LABELS: Record<BudgetRole, string> = {
+	owner: "Owner",
+	editor: "Editor",
+	viewer: "Viewer",
+};
 
 /** Roles a Shareable Invite Link can grant; an Owner is added directly. */
 export const INVITE_ROLES = ["editor", "viewer"] as const;
 export type InviteRole = (typeof INVITE_ROLES)[number];
+export const INVITE_ROLE_LABELS: Record<InviteRole, string> = {
+	editor: BUDGET_ROLE_LABELS.editor,
+	viewer: BUDGET_ROLE_LABELS.viewer,
+};
 
 /** A Shareable Invite Link stays redeemable for 14 days. */
 export const INVITE_LIFETIME_DAYS = 14;
+
+/** List filter sentinel for rows whose Reviewer is Anyone (`reviewerId IS NULL`). */
+export const UNASSIGNED_REVIEWER_FILTER = "none" as const;
+
+/** List filter sentinel for rows or accounts attributed to Shared (`attributedUserId IS NULL`). */
+export const SHARED_ATTRIBUTION_FILTER = "shared" as const;
+
+/** Canonical per-Budget Review Queue auto-flag and attribution defaults. */
+export const DEFAULT_BUDGET_COLLABORATION_SETTINGS = {
+	showAttributionOnSolo: false,
+	autoFlagImported: true,
+	autoFlagScheduled: true,
+	autoFlagUncategorized: true,
+	autoAssignReviewerFromAttribution: false,
+} as const;
 
 export const AVATAR_MODES = [
 	"initials_color",

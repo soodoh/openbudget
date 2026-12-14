@@ -1,4 +1,6 @@
+import { UNASSIGNED_REVIEWER_FILTER } from "@/lib/contracts/common";
 import type {
+	AccountSummary,
 	BulkTransactionInput,
 	TransactionDto,
 	TransactionListFilter,
@@ -25,7 +27,7 @@ export function reviewQueueFilter(
 		case "me":
 			return { ...base, reviewerId: myUserId };
 		case "anyone":
-			return { ...base, reviewerId: "none" };
+			return { ...base, reviewerId: UNASSIGNED_REVIEWER_FILTER };
 		case "member":
 			return { ...base, reviewerId: reviewer.userId };
 		case "all":
@@ -61,21 +63,34 @@ function isTransfer(row: TransactionDto): boolean {
 	return row.transferTransactionId !== null;
 }
 
-function isUncategorized(row: TransactionDto): boolean {
-	return row.categoryId === null && !isTransfer(row) && row.splits.length === 0;
+function isUncategorized(
+	row: TransactionDto,
+	onBudgetByAccountId?: ReadonlyMap<string, boolean>,
+): boolean {
+	return (
+		onBudgetByAccountId?.get(row.accountId) !== false &&
+		row.categoryId === null &&
+		!isTransfer(row) &&
+		row.splits.length === 0
+	);
 }
 
 const NO_PAYEE_LABEL = "No payee";
 
 /**
  * Groups the queue's rows. `uncategorized`, `matched` and `transfers` keep
- * only the rows that qualify, as one group; `payee` splits every row by Payee,
- * biggest group first, so one decision can clear many rows.
+ * only the rows that qualify, as one group (Tracking Account rows are never
+ * uncategorized); `payee` splits every row by Payee, biggest group first, so
+ * one decision can clear many rows.
  */
 export function groupReviewRows(
 	rows: readonly TransactionDto[],
 	grouping: ReviewGrouping,
+	accounts?: readonly Pick<AccountSummary, "id" | "onBudget">[],
 ): ReviewGroup[] {
+	const onBudgetByAccountId = accounts
+		? new Map(accounts.map((account) => [account.id, account.onBudget]))
+		: undefined;
 	const only = (
 		key: string,
 		label: string,
@@ -90,7 +105,9 @@ export function groupReviewRows(
 				? [{ key: "all", label: REVIEW_GROUPING_LABELS.none, rows: [...rows] }]
 				: [];
 		case "uncategorized":
-			return only("uncategorized", "Uncategorized", isUncategorized);
+			return only("uncategorized", "Uncategorized", (row) =>
+				isUncategorized(row, onBudgetByAccountId),
+			);
 		case "matched":
 			return only(
 				"matched",

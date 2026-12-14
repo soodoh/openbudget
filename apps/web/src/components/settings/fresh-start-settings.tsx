@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { showsAttribution } from "@/lib/budget-groups";
 import type { BankConnectionDto } from "@/lib/contracts/bank-sync";
 import type {
 	BudgetSummary,
@@ -181,7 +182,10 @@ function FreshStartForm({
 	const [moveBankConnections, setMoveBankConnections] = useState(false);
 	const members = useMembers(budget.id).data;
 	const [resetMemberAttribution, setResetMemberAttribution] = useState(false);
-	const carriesMembers = (members?.length ?? 0) > 1;
+	const hasAttribution = showsAttribution({
+		members: members ?? budget.members,
+		showAttributionOnSolo: budget.showAttributionOnSolo,
+	});
 	const [flexBucketChoices, setFlexBucketChoices] = useState<
 		Partial<Record<string, FlexBucket>>
 	>({});
@@ -229,7 +233,7 @@ function FreshStartForm({
 		if (moveBankConnections && bankConnections?.length) {
 			input.moveBankConnections = true;
 		}
-		if (carriesMembers && resetMemberAttribution) {
+		if (hasAttribution && resetMemberAttribution) {
 			input.resetMemberAttribution = true;
 		}
 		if (reviewsFlexBuckets && flexBucketSuggestions.data) {
@@ -309,9 +313,9 @@ function FreshStartForm({
 					onCheckedChange={setMoveBankConnections}
 				/>
 			)}
-			{stepIndex === 0 && carriesMembers && (
+			{stepIndex === 0 && hasAttribution && (
 				<ResetMemberAttributionOption
-					memberCount={members?.length ?? 0}
+					memberCount={members?.length ?? budget.members?.length ?? 1}
 					checked={resetMemberAttribution}
 					onCheckedChange={setResetMemberAttribution}
 				/>
@@ -449,7 +453,9 @@ function ResetMemberAttributionOption({
 			<p className="text-sm text-muted-foreground">
 				{checked
 					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning."
-					: `All ${memberCount} members and their roles carry over, and each open account keeps its Member Attribution.`}
+					: memberCount > 1
+						? `All ${memberCount} members and their roles carry over, and each open account keeps its Member Attribution.`
+						: "Each open account keeps its Member Attribution."}
 			</p>
 		</div>
 	);

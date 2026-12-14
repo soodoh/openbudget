@@ -10,6 +10,8 @@ import {
 	user,
 } from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
+import { ingestPostedRows } from "@/lib/services/posted-row-ingestion";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -319,5 +321,70 @@ describe("Member Attribution", () => {
 		expect(copy?.splits.map((line) => line.attributedUserId).sort()).toEqual(
 			[null, "ana"].sort(),
 		);
+	});
+
+	it("inherits the destination account's Member Attribution on newly created split and rule transfer counterparts", () => {
+		const anaAccount = accounts.create("b", {
+			name: "Ana Savings",
+			type: "savings",
+			attributedUserId: "ana",
+		}).id;
+
+		// Split transfer counterpart inherits anaAccount's attribution ("ana").
+		const splitParent = transactions.create("b", {
+			accountId: joint,
+			date: "2026-01-03",
+			amount: -1000,
+			splits: [
+				{ amount: -600, categoryId: "c" },
+				{ amount: -400, transferAccountId: anaAccount },
+			],
+		});
+		const splitCounterpartId =
+			splitParent.splits.find((s) => s.transferTransactionId)
+				?.transferTransactionId ?? "";
+		expect(attribution(splitCounterpartId)).toBe("ana");
+
+		// Convert to Transfer rule counterpart inherits sam's attribution ("bo").
+		new TransactionRuleService(db).create(
+			"b",
+			{
+				name: "Transfer to Sam",
+				conditions: [
+					{
+						field: "originalStatement",
+						operator: "contains",
+						value: "XFER SAM",
+					},
+				],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: sam,
+					},
+				},
+			},
+			"owner",
+		);
+		const [importedId] = db.transaction((tx) =>
+			ingestPostedRows(
+				tx,
+				{ id: joint, budgetId: "b" },
+				[
+					{
+						date: "2026-01-04",
+						amount: -750,
+						originalStatement: "XFER SAM",
+						payeeName: null,
+						memo: null,
+						externalId: "ext-xfer-1",
+					},
+				],
+				{ cleared: false },
+			),
+		);
+		const imported = transactions.getById("b", importedId);
+		expect(imported.attributedUserId).toBeNull();
+		expect(attribution(imported.transferTransactionId ?? "")).toBe("bo");
 	});
 });

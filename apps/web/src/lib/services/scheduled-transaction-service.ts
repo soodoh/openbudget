@@ -1284,7 +1284,6 @@ function writeOccurrence(
 						line: split,
 					}),
 					payeeId: null,
-					attributedUserId: destination.attributedUserId,
 				});
 			}
 			return {

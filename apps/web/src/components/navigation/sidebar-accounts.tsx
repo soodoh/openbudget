@@ -26,6 +26,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { showsAttribution } from "@/lib/budget-groups";
 import type { BudgetSummary } from "@/lib/contracts/budget";
+import { SHARED_ATTRIBUTION_FILTER } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -72,7 +73,7 @@ export function SidebarAccounts({
 	// Member Attribution slices the list; Budget-wide totals stay on the Budget.
 	const visibleAccounts = attributionFilter
 		? accounts.filter((account) =>
-				attributionFilter === "shared"
+				attributionFilter === SHARED_ATTRIBUTION_FILTER
 					? !account.attributedUserId
 					: account.attributedUserId === attributionFilter,
 			)

@@ -43,17 +43,25 @@ export function QuickReview({
 	budgetMode = "zero_based",
 	currency,
 	cards,
+	onBudgetByAccountId,
 	reviewers,
 	readOnly,
 	loading,
+	hasMore = false,
+	loadingMore = false,
+	onLoadMore,
 }: {
 	budgetId: string;
 	budgetMode?: BudgetMode;
 	currency: string;
 	cards: readonly TransactionDto[];
+	onBudgetByAccountId?: ReadonlyMap<string, boolean>;
 	reviewers: readonly BudgetMemberDto[];
 	readOnly: boolean;
 	loading: boolean;
+	hasMore?: boolean;
+	loadingMore?: boolean;
+	onLoadMore?: () => void;
 }) {
 	const formatAmount = useFormatAmount();
 	const bulk = useBulkTransactionAction(budgetId);
@@ -63,13 +71,13 @@ export function QuickReview({
 	const [last, setLast] = useState<QuickReviewAction | null>(null);
 	const card = currentCard(state);
 
-	// A deck that arrived after the first render (the list was still loading).
-	if (
-		state.cards.length === 0 &&
-		state.history.length === 0 &&
-		cards.length > 0
-	) {
-		setState(startQuickReview(cards));
+	// Append newly arrived cards (from initial load or Load More) without losing cursor or history.
+	if (cards.length > 0) {
+		const seen = new Set(state.cards.map((entry) => entry.id));
+		const incoming = cards.filter((entry) => !seen.has(entry.id));
+		if (incoming.length > 0) {
+			setState({ ...state, cards: [...state.cards, ...incoming] });
+		}
 	}
 
 	function act(action: QuickReviewAction) {
@@ -116,13 +124,30 @@ export function QuickReview({
 			<div className="space-y-3">
 				<Card>
 					<CardHeader className="py-6 text-center">
-						<CardTitle>All caught up</CardTitle>
+						<CardTitle>
+							{hasMore && onLoadMore ? "More to review" : "All caught up"}
+						</CardTitle>
 						<CardDescription>
-							{state.history.length > 0
-								? `You went through ${state.history.length} transactions.`
-								: "Nothing to review."}
+							{hasMore && onLoadMore
+								? "Load the next batch of transactions in the Review Queue."
+								: state.history.length > 0
+									? `You went through ${state.history.length} transactions.`
+									: "Nothing to review."}
 						</CardDescription>
 					</CardHeader>
+					{hasMore && onLoadMore && (
+						<CardFooter className="justify-center">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={loadingMore}
+								onClick={onLoadMore}
+							>
+								{loadingMore ? "Loading…" : "Load More"}
+							</Button>
+						</CardFooter>
+					)}
 				</Card>
 				{undoBar}
 			</div>
@@ -130,13 +155,16 @@ export function QuickReview({
 	}
 
 	const payee = card.payeeName ?? card.originalStatement ?? "No payee";
+	const onBudget = onBudgetByAccountId?.get(card.accountId) !== false;
 	const classification =
 		card.splits.length > 0
 			? `Split (${card.splits.length})`
 			: (card.categoryName ??
 				(card.transferTransactionId
 					? "Transfer"
-					: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]));
+					: onBudget
+						? UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]
+						: "Category not needed"));
 	return (
 		<div className="mx-auto max-w-md space-y-3">
 			<p className="text-center text-sm text-muted-foreground">

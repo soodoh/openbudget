@@ -125,6 +125,19 @@ describe("avatar routes", () => {
 			avatarMode: "emoji",
 			avatarEmoji: "🦊",
 		});
+		expect((await settings("PUT", { mode: "emoji", emoji: "🇺🇸" })).status).toBe(
+			200,
+		);
+		expect(await (await settings("GET")).json()).toMatchObject({
+			avatarMode: "emoji",
+			avatarEmoji: "🇺🇸",
+		});
+		expect((await settings("PUT", { mode: "emoji", emoji: "🇦" })).status).toBe(
+			400,
+		);
+		expect(
+			(await settings("PUT", { mode: "emoji", emoji: "🇺🇸🇯🇵" })).status,
+		).toBe(400);
 		expect((await settings("PUT", { mode: "emoji", emoji: "hi" })).status).toBe(
 			400,
 		);
@@ -148,10 +161,34 @@ describe("avatar routes", () => {
 		expect((await image("ana", "stranger")).status).toBe(404);
 	});
 
-	it("rejects a non-image upload and an oversized one", async () => {
+	it("rejects a non-image upload and an oversized one (including chunked streams without Content-Length)", async () => {
 		expect((await upload(new TextEncoder().encode("%PDF-1.7 x"))).status).toBe(
 			415,
 		);
 		expect((await upload(new Uint8Array(600 * 1024).fill(1))).status).toBe(413);
+
+		let chunksPulled = 0;
+		const chunk = new Uint8Array(256 * 1024).fill(7);
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				chunksPulled += 1;
+				if (chunksPulled <= 10) controller.enqueue(chunk);
+				else controller.close();
+			},
+		});
+		const streamed = await call(
+			"@/routes/api/settings/avatar/image",
+			"PUT",
+			{},
+			{
+				body: stream,
+				headers: { "Content-Type": "image/png" },
+				// @ts-expect-error Bun/Fetch duplex stream init
+				duplex: "half",
+			},
+		);
+		expect(streamed.status).toBe(413);
+		// Capped at 512 KiB: aborts on the 3rd 256 KiB chunk instead of buffering all 10.
+		expect(chunksPulled).toBeLessThanOrEqual(4);
 	});
 });

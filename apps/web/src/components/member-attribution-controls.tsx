@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import { MemberAvatar } from "@/components/member-avatar";
 import { Button } from "@/components/ui/button";
 import type { MemberAvatarDto } from "@/lib/contracts/budget";
+import { SHARED_ATTRIBUTION_FILTER } from "@/lib/contracts/common";
 import { cn } from "@/lib/utils";
 
 const INHERIT_VALUE = "__inherit__";
@@ -165,7 +166,7 @@ export function MemberAttributionFilterSelect({
 			onChange={(event) => onChange(event.target.value)}
 		>
 			<option value="">All members</option>
-			<option value="shared">Shared</option>
+			<option value={SHARED_ATTRIBUTION_FILTER}>Shared</option>
 			{members.map((member) => (
 				<option key={member.userId} value={member.userId}>
 					{member.name}

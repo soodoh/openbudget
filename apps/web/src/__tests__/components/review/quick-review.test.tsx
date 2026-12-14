@@ -206,3 +206,32 @@ it("labels uncategorized cards Ready to Assign in Zero-Based Mode and Uncategori
 		.element(page.getByText("Uncategorized", { exact: true }))
 		.toBeVisible();
 });
+
+it("offers Load More instead of All caught up when more pages remain", async () => {
+	stubWrites();
+	const onLoadMore = vi.fn();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	await render(
+		<QueryClientProvider client={client}>
+			<HideAmountsProvider hideAmounts={false}>
+				<QuickReview
+					budgetId="b"
+					currency="USD"
+					cards={[card("t1", "Cafe")]}
+					reviewers={[bo]}
+					readOnly={false}
+					loading={false}
+					hasMore
+					onLoadMore={onLoadMore}
+				/>
+			</HideAmountsProvider>
+		</QueryClientProvider>,
+	);
+
+	await page.getByRole("button", { name: "Skip" }).click();
+	await expect.element(page.getByText("More to review")).toBeVisible();
+	await page.getByRole("button", { name: "Load More" }).click();
+	expect(onLoadMore).toHaveBeenCalledOnce();
+});

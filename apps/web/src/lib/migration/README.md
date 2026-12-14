@@ -138,7 +138,7 @@ today) widens `parse` and the request with it; the commit stays unchanged.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 7 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -176,13 +176,14 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by                                  | Adds                                                                                                        |
-| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
-| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
+| `formatVersion` | Written by                            | Adds                                                                                                                          |
+| --------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                   | The versioned envelope and the core ledger                                                                                    |
+| 3               | OpenBudget 0.14                       | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                                   |
+| 4               | OpenBudget 0.15–0.16                  | Target Snoozes: `targetSnoozes`                                                                                               |
+| 5               | OpenBudget 0.17–0.25                  | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots`                   |
+| 6               | OpenBudget 0.26+                      | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                                                 |
+| 7               | The release that includes this change | Member Attribution rule support, including optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`) |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -210,6 +211,10 @@ not on which sections the file has.
 `upgradeFromVersion5` then reads a version 5 file as version 6 with no
 Transaction Rules, Focused Views or import mappings. A file older than version
 6 that already has one of those sections is reported as damaged.
+
+`upgradeFromVersion6` then reads a version 6 file as version 7. Version 7 adds
+optional per-split `attributedUserId` on Auto-Split Transaction Rule lines;
+version 6 rules omit it, so their lines inherit the row's Member Attribution.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -275,10 +280,13 @@ whose parent is missing blocks the import rather than being dropped.
 and Needs Attention flags. Their `conditions` and `actions` name Payees,
 Categories, Tags and Accounts by id inside JSON, so the commit maps each one
 through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
-restored row. A user reference (such as a Needs Review Reviewer) belongs to
-the source instance: the export writes it as Anyone and strips any
-removed-member warning (clearing Needs Attention when no other warning text
-remains), and the commit does the same for any that remain.
+restored row. A user reference (such as a Needs Review Reviewer or a Member Attribution in a
+criterion, `setMemberAttribution`, or Auto-Split line `attributedUserId`)
+belongs to the source instance: the export scrubs Reviewers to Anyone, Member
+Attribution actions/lines to Shared, and emptied Member Attribution criteria out
+of the rule, stripping any removed-member warning (clearing Needs Attention when
+no other warning text remains), and the commit does the same for any that
+remain.
 Validation applies the rules API's own checks (`createTransactionRuleInput`,
 `unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
 columns with the API's schemas, which the contract test freezes like the other

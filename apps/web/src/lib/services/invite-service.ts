@@ -11,7 +11,7 @@ import {
 } from "../contracts/common";
 import type { BudgetInviteDto } from "../contracts/planning";
 import { generateId } from "../id";
-import { ServiceError } from "./payee-service";
+import { requireBudget, ServiceError } from "./payee-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -60,6 +60,7 @@ export class InviteService {
 		requireOwner(actorRole);
 		if (!INVITE_ROLES.includes(input?.role))
 			throw new ServiceError(400, "Invites grant the Editor or Viewer role");
+		requireBudget(this.db, budgetId);
 		const token = randomBytes(32).toString("base64url");
 		const createdAt = new Date();
 		const row = {
@@ -86,6 +87,7 @@ export class InviteService {
 	/** Invites that can still be redeemed, newest first. */
 	listPending(budgetId: string, actorRole: BudgetRole): BudgetInviteDto[] {
 		requireOwner(actorRole);
+		requireBudget(this.db, budgetId);
 		return this.db
 			.select()
 			.from(budgetInvite)
