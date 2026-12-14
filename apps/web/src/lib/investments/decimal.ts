@@ -162,3 +162,66 @@ export function computeAllocationPercentages<K>(
 			) ?? "0.00",
 	}));
 }
+
+/** Render an unscaled `BigInt` and scale as a normalized non-negative decimal string. */
+export function formatDecimal({ unscaled, scale }: ParsedDecimal): string {
+	if (unscaled < 0n) {
+		throw new RangeError("Expected a non-negative decimal");
+	}
+	if (scale === 0) return unscaled.toString();
+	const digits = unscaled.toString().padStart(scale + 1, "0");
+	return normalizeDecimalString(
+		`${digits.slice(0, -scale)}.${digits.slice(-scale)}`,
+	);
+}
+
+/** Bring two decimals to a common scale so their unscaled values compare and add. */
+export function alignScales(
+	a: ParsedDecimal,
+	b: ParsedDecimal,
+): { a: bigint; b: bigint; scale: number } {
+	const scale = Math.max(a.scale, b.scale);
+	return {
+		a: a.unscaled * pow10BigInt(scale - a.scale),
+		b: b.unscaled * pow10BigInt(scale - b.scale),
+		scale,
+	};
+}
+
+/** Exact `a + b` for non-negative decimal strings. */
+export function addDecimalStrings(a: string, b: string): string {
+	const aligned = alignScales(parseDecimal(a), parseDecimal(b));
+	return formatDecimal({
+		unscaled: aligned.a + aligned.b,
+		scale: aligned.scale,
+	});
+}
+
+/** Exact `a - b` for non-negative decimal strings; throws when `b > a`. */
+export function subtractDecimalStrings(a: string, b: string): string {
+	const aligned = alignScales(parseDecimal(a), parseDecimal(b));
+	if (aligned.b > aligned.a) {
+		throw new RangeError("Decimal subtraction would go negative");
+	}
+	return formatDecimal({
+		unscaled: aligned.a - aligned.b,
+		scale: aligned.scale,
+	});
+}
+
+/** Exact `a * b` for non-negative decimal strings. */
+export function multiplyDecimalStrings(a: string, b: string): string {
+	const pa = parseDecimal(a);
+	const pb = parseDecimal(b);
+	return formatDecimal({
+		unscaled: pa.unscaled * pb.unscaled,
+		scale: pa.scale + pb.scale,
+	});
+}
+
+/** Compare non-negative decimal strings: `-1`, `0`, or `1`. */
+export function compareDecimalStrings(a: string, b: string): -1 | 0 | 1 {
+	const aligned = alignScales(parseDecimal(a), parseDecimal(b));
+	if (aligned.a === aligned.b) return 0;
+	return aligned.a < aligned.b ? -1 : 1;
+}

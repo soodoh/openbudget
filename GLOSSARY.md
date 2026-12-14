@@ -178,6 +178,10 @@ _Avoid_: Brokerage account, portfolio account
 A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
 _Avoid_: Position, ticker, lot
 
+**Investment Transaction**:
+An optional off-budget record of a `buy`, `sell`, `split`, `dividend`, `interest`, `contribution`, or `withdrawal` on an **Investment Account** that updates its **Holding** quantity and average cost basis and its cash settlement balance, and never enters the budget ledger. Deleting one removes the record without reversing its effects.
+_Avoid_: Trade, investment activity
+
 **Account Balance Snapshot**:
 A dated historical balance record for an account used to build accurate Net Worth timelines without fabricating ledger transactions.
 _Avoid_: Balance history row, valuation entry

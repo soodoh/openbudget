@@ -5,6 +5,7 @@ import {
 	categoryGroup,
 	financialAccount,
 	investmentHolding,
+	investmentTransaction,
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
@@ -326,6 +327,16 @@ function hasHoldings(db: DbExecutor, accountId: string): boolean {
 	);
 }
 
+function hasInvestmentTransactions(db: DbExecutor, accountId: string): boolean {
+	return Boolean(
+		db
+			.select({ id: investmentTransaction.id })
+			.from(investmentTransaction)
+			.where(eq(investmentTransaction.accountId, accountId))
+			.get(),
+	);
+}
+
 /**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
@@ -605,6 +616,12 @@ export class AccountService {
 							"Cannot change account type or on-budget status while holdings exist",
 						);
 					}
+					if (hasInvestmentTransactions(tx, accountId)) {
+						throw new ServiceError(
+							409,
+							"Cannot change account type or on-budget status with investment transactions",
+						);
+					}
 					if (
 						leavingInvestment &&
 						current.cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE
@@ -704,6 +721,12 @@ export class AccountService {
 					throw new ServiceError(
 						409,
 						"Close accounts with holdings instead of deleting",
+					);
+				}
+				if (hasInvestmentTransactions(tx, accountId)) {
+					throw new ServiceError(
+						409,
+						"Close accounts with investment transactions instead of deleting",
 					);
 				}
 				const scheduledTransfer = tx

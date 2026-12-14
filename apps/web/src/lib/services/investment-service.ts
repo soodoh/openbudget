@@ -10,6 +10,7 @@ import {
 import {
 	type CreateHoldingInput,
 	createHoldingInputSchema,
+	defaultHoldingPricingSource,
 	type HoldingDto,
 	type InvestmentAccountDetail,
 	type InvestmentPortfolioAccountItem,
@@ -59,7 +60,7 @@ type InvestmentAccountRow = typeof financialAccount.$inferSelect & {
 	type: InvestmentAccountType;
 };
 
-function requireInvestmentAccount(
+export function requireInvestmentAccount(
 	db: DbExecutor,
 	budgetId: string,
 	accountId: string,
@@ -74,7 +75,9 @@ function requireInvestmentAccount(
 	return row as InvestmentAccountRow;
 }
 
-function requireOpenInvestmentAccount(account: { closed: boolean }): void {
+export function requireOpenInvestmentAccount(account: {
+	closed: boolean;
+}): void {
 	if (account.closed) {
 		throw new InvestmentServiceError(
 			409,
@@ -118,14 +121,14 @@ function loadLedgerBalances(
  * account row, so stamp the row. That bumps the **Budget Revision** and puts
  * the account in the next Delta Sync.
  */
-function touchAccount(db: DbExecutor, accountId: string): void {
+export function touchAccount(db: DbExecutor, accountId: string): void {
 	db.update(financialAccount)
 		.set({ updatedAt: new Date() })
 		.where(eq(financialAccount.id, accountId))
 		.run();
 }
 
-function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
+export function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 	return [...rows].sort((a, b) => {
 		const symA = a.symbol ?? "\uffff";
 		const symB = b.symbol ?? "\uffff";
@@ -281,11 +284,21 @@ export class InvestmentService {
 		budgetId: string,
 		accountId: string,
 	): InvestmentAccountDetail {
-		return this.buildAccountDetail(this.db, budgetId, accountId);
+		return buildInvestmentAccountDetail(
+			this.db,
+			budgetId,
+			accountId,
+			this.resolvers,
+		);
 	}
 
 	listHoldings(budgetId: string, accountId: string): HoldingDto[] {
-		return this.buildAccountDetail(this.db, budgetId, accountId).holdings;
+		return buildInvestmentAccountDetail(
+			this.db,
+			budgetId,
+			accountId,
+			this.resolvers,
+		).holdings;
 	}
 
 	createHolding(
@@ -301,8 +314,7 @@ export class InvestmentService {
 		const symbol = parsed.symbol ?? null;
 		const manualPrice = parsed.manualPrice ?? null;
 		const pricingSource =
-			parsed.pricingSource ??
-			(manualPrice !== null || symbol === null ? "manual" : "market");
+			parsed.pricingSource ?? defaultHoldingPricingSource(symbol, manualPrice);
 		const manualPriceProblem = manualPriceRefusal(pricingSource, manualPrice);
 		if (manualPriceProblem) {
 			throw new InvestmentServiceError(400, manualPriceProblem);
@@ -333,7 +345,12 @@ export class InvestmentService {
 					})
 					.run();
 				touchAccount(tx, accountId);
-				const detail = this.buildAccountDetail(tx, budgetId, accountId);
+				const detail = buildInvestmentAccountDetail(
+					tx,
+					budgetId,
+					accountId,
+					this.resolvers,
+				);
 				const created = detail.holdings.find((h) => h.id === id);
 				if (!created) {
 					throw new InvestmentServiceError(404, "Holding not found");
@@ -411,7 +428,12 @@ export class InvestmentService {
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
 				touchAccount(tx, accountId);
-				const detail = this.buildAccountDetail(tx, budgetId, accountId);
+				const detail = buildInvestmentAccountDetail(
+					tx,
+					budgetId,
+					accountId,
+					this.resolvers,
+				);
 				const updated = detail.holdings.find((h) => h.id === holdingId);
 				if (!updated) {
 					throw new InvestmentServiceError(404, "Holding not found");
@@ -486,78 +508,88 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
-				return this.buildAccountDetail(tx, budgetId, accountId);
+				return buildInvestmentAccountDetail(
+					tx,
+					budgetId,
+					accountId,
+					this.resolvers,
+				);
 			},
 			{ behavior: "immediate" },
 		);
 	}
+}
 
-	private buildAccountDetail(
-		db: DbExecutor,
-		budgetId: string,
-		accountId: string,
-	): InvestmentAccountDetail {
-		const budgetRow = requireBudget(db, budgetId);
-		const account = requireInvestmentAccount(db, budgetId, accountId);
-		const ledger = loadLedgerBalances(db, [accountId]).get(accountId) ?? {
-			working: 0,
-			cleared: 0,
-			uncleared: 0,
-		};
-		const rows = sortHoldings(
-			db
-				.select()
-				.from(investmentHolding)
-				.where(eq(investmentHolding.accountId, accountId))
-				.all(),
-		);
-		const valued = valuateHoldings({
-			budgetId,
-			budgetCurrency: budgetRow.currency,
-			rows,
-			resolvers: this.resolvers,
-		});
-		const holdingsValuationTotal = safeAddMinor(
-			valued.holdingsMarketValue,
-			account.cashSettlementBalance,
-		);
-		const balances = resolveInvestmentBalances({
-			valuationMode: account.valuationMode,
-			holdingsMarketValue: valued.holdingsMarketValue,
-			cashSettlementBalance: account.cashSettlementBalance,
-			ledger,
-		});
+/**
+ * An Investment Account's valuation detail, read through `db` (the caller's
+ * open DB transaction when it writes first, so overflow rolls the write back).
+ */
+export function buildInvestmentAccountDetail(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+	resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+): InvestmentAccountDetail {
+	const budgetRow = requireBudget(db, budgetId);
+	const account = requireInvestmentAccount(db, budgetId, accountId);
+	const ledger = loadLedgerBalances(db, [accountId]).get(accountId) ?? {
+		working: 0,
+		cleared: 0,
+		uncleared: 0,
+	};
+	const rows = sortHoldings(
+		db
+			.select()
+			.from(investmentHolding)
+			.where(eq(investmentHolding.accountId, accountId))
+			.all(),
+	);
+	const valued = valuateHoldings({
+		budgetId,
+		budgetCurrency: budgetRow.currency,
+		rows,
+		resolvers,
+	});
+	const holdingsValuationTotal = safeAddMinor(
+		valued.holdingsMarketValue,
+		account.cashSettlementBalance,
+	);
+	const balances = resolveInvestmentBalances({
+		valuationMode: account.valuationMode,
+		holdingsMarketValue: valued.holdingsMarketValue,
+		cashSettlementBalance: account.cashSettlementBalance,
+		ledger,
+	});
 
-		return {
-			account: {
-				id: account.id,
-				budgetId: account.budgetId,
-				name: account.name,
-				type: account.type,
-				onBudget: account.onBudget,
-				closed: account.closed,
-				notes: account.notes,
-				sortOrder: account.sortOrder,
-				valuationMode: account.valuationMode,
-				cashSettlementBalance: account.cashSettlementBalance,
-				workingBalance: balances.working,
-				clearedBalance: balances.cleared,
-				unclearedBalance: balances.uncleared,
-				linkedCategoryId: null,
-			},
-			budgetCurrency: budgetRow.currency,
+	return {
+		account: {
+			id: account.id,
+			budgetId: account.budgetId,
+			name: account.name,
+			type: account.type,
+			onBudget: account.onBudget,
+			closed: account.closed,
+			notes: account.notes,
+			sortOrder: account.sortOrder,
 			valuationMode: account.valuationMode,
 			cashSettlementBalance: account.cashSettlementBalance,
-			ledgerBalance: ledger.working,
-			holdingsMarketValue: valued.holdingsMarketValue,
-			holdingsValuationTotal,
-			totalCostBasis: valued.totalCostBasis,
-			unrealizedGainLoss: valued.unrealizedGainLoss,
-			unrealizedGainLossPercent: valued.unrealizedGainLossPercent,
-			unpricedHoldingsCount: valued.unpricedHoldingsCount,
-			fxUnavailableCount: valued.fxUnavailableCount,
-			holdings: valued.holdings,
-			allocation: valued.allocation,
-		};
-	}
+			workingBalance: balances.working,
+			clearedBalance: balances.cleared,
+			unclearedBalance: balances.uncleared,
+			linkedCategoryId: null,
+		},
+		budgetCurrency: budgetRow.currency,
+		valuationMode: account.valuationMode,
+		cashSettlementBalance: account.cashSettlementBalance,
+		ledgerBalance: ledger.working,
+		holdingsMarketValue: valued.holdingsMarketValue,
+		holdingsValuationTotal,
+		totalCostBasis: valued.totalCostBasis,
+		unrealizedGainLoss: valued.unrealizedGainLoss,
+		unrealizedGainLossPercent: valued.unrealizedGainLossPercent,
+		unpricedHoldingsCount: valued.unpricedHoldingsCount,
+		fxUnavailableCount: valued.fxUnavailableCount,
+		holdings: valued.holdings,
+		allocation: valued.allocation,
+	};
 }
