@@ -160,7 +160,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		};
 	}
 
-	it("restores the AMZN rule and the Shopping Focused View so they work on the restored rows", () => {
+	it("restores the AMZN rule and the Shopping Focused View so they work on the restored rows", async () => {
 		const { budgetId, add } = seedBudget();
 		const checking = add.account("Checking");
 		const amazon = add.payee("Amazon");
@@ -189,7 +189,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			"owner",
 		);
 
-		const restored = restore(backupOf(budgetId));
+		const restored = await restore(backupOf(budgetId));
 
 		const ids = restoredNames(restored.id);
 		const [rule, ...otherRules] = rules.list(restored.id);
@@ -366,10 +366,10 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		];
 	}
 
-	it("keeps the cascade order, flags and every reference kind, mapped to the restored rows", () => {
+	it("keeps the cascade order, flags and every reference kind, mapped to the restored rows", async () => {
 		const { budgetId } = seedEverything();
 
-		const restored = restore(backupOf(budgetId));
+		const restored = await restore(backupOf(budgetId));
 
 		const ids = restoredNames(restored.id);
 		const restoredRules = rules.list(restored.id);
@@ -521,7 +521,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		expect(backup).not.toContain(ownerId);
 	});
 
-	it("strips removed-member warnings and clears Needs Attention unless other warnings remain", () => {
+	it("strips removed-member warnings and clears Needs Attention unless other warnings remain", async () => {
 		const { budgetId } = seedBudget();
 		const removedName = "Removed Partner";
 		const partnerId = insertUser(db, removedName);
@@ -568,7 +568,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		expect(backup).not.toContain(partnerId);
 		expect(backup).not.toContain(removedName);
 
-		const restored = restore(backup);
+		const restored = await restore(backup);
 		expect(
 			rules.list(restored.id).map((rule) => ({
 				name: rule.name,
@@ -600,7 +600,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		unscrubbed.transactionRules[0].hasWarning = true;
 		unscrubbed.transactionRules[0].warningMessage =
 			'Member "Legacy Member" was removed from this Budget.';
-		const restoredUnscrubbed = restore(JSON.stringify(unscrubbed));
+		const restoredUnscrubbed = await restore(JSON.stringify(unscrubbed));
 		expect(rules.list(restoredUnscrubbed.id)[0]).toMatchObject({
 			name: "Partner review only",
 			hasWarning: false,
@@ -608,10 +608,10 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		});
 	});
 
-	it("counts rules, Focused Views and import mappings in the preview", () => {
+	it("counts rules, Focused Views and import mappings in the preview", async () => {
 		const { budgetId } = seedEverything();
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: backupOf(budgetId),
 		});
@@ -624,7 +624,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		});
 	});
 
-	it("drops a rule that names a Category deleted before the backup, and says so", () => {
+	it("drops a rule that names a Category deleted before the backup, and says so", async () => {
 		const { budgetId, add } = seedBudget();
 		const shopping = add.category("Shopping");
 		const gone = add.category("Gone");
@@ -643,8 +643,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		new CategoryService(db).deleteCategory(budgetId, gone);
 		const contents = backupOf(budgetId);
 
-		const preview = service.preview({ source: SOURCE, contents });
-		const restored = restore(contents);
+		const preview = await service.preview({ source: SOURCE, contents });
+		const restored = await restore(contents);
 
 		expect(preview.canCommit).toBe(true);
 		expect(preview.warnings).toEqual([
@@ -657,7 +657,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		expect(rules.list(restored.id).map(({ name }) => name)).toEqual(["Kept"]);
 	});
 
-	it("safe-prunes semantically lossless dead references and restores rules with no source IDs surviving", () => {
+	it("safe-prunes semantically lossless dead references and restores rules with no source IDs surviving", async () => {
 		const { budgetId, add } = seedBudget();
 		const checking = add.account("Checking");
 		const goneAccount = add.account("Gone Account");
@@ -745,8 +745,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		db.delete(schema.tag).where(eq(schema.tag.id, goneTag)).run();
 
 		const contents = backupOf(budgetId);
-		const preview = service.preview({ source: SOURCE, contents });
-		const restored = restore(contents);
+		const preview = await service.preview({ source: SOURCE, contents });
+		const restored = await restore(contents);
 
 		expect(preview.canCommit).toBe(true);
 		expect(preview.warnings).toEqual([]);
@@ -1021,57 +1021,64 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			],
 		];
 
-		it.each(cases)("drops a rule with a missing %s", (_label, buildRule) => {
-			const { budgetId, add } = seedBudget();
-			const fixture: MissingFixture = {
-				checking: add.account("Checking"),
-				goneAccount: add.account("Gone Account"),
-				shopping: add.category("Shopping"),
-				goneCategory: add.category("Gone Category"),
-				amazon: add.payee("Amazon"),
-				gonePayee: add.payee("Gone Payee"),
-				online: add.tag("Online"),
-				goneTag: add.tag("Gone Tag"),
-			};
-			rules.create(
-				budgetId,
-				{
-					name: "Kept",
-					conditions: [{ field: "memo", operator: "contains", value: "KEEP" }],
-					actions: {
-						classification: {
-							type: "setCategory",
-							categoryId: fixture.shopping,
+		it.each(cases)(
+			"drops a rule with a missing %s",
+			async (_label, buildRule) => {
+				const { budgetId, add } = seedBudget();
+				const fixture: MissingFixture = {
+					checking: add.account("Checking"),
+					goneAccount: add.account("Gone Account"),
+					shopping: add.category("Shopping"),
+					goneCategory: add.category("Gone Category"),
+					amazon: add.payee("Amazon"),
+					gonePayee: add.payee("Gone Payee"),
+					online: add.tag("Online"),
+					goneTag: add.tag("Gone Tag"),
+				};
+				rules.create(
+					budgetId,
+					{
+						name: "Kept",
+						conditions: [
+							{ field: "memo", operator: "contains", value: "KEEP" },
+						],
+						actions: {
+							classification: {
+								type: "setCategory",
+								categoryId: fixture.shopping,
+							},
 						},
 					},
-				},
-				"owner",
-			);
-			rules.create(budgetId, buildRule(fixture), "owner");
+					"owner",
+				);
+				rules.create(budgetId, buildRule(fixture), "owner");
 
-			db.delete(schema.financialAccount)
-				.where(eq(schema.financialAccount.id, fixture.goneAccount))
-				.run();
-			new CategoryService(db).deleteCategory(budgetId, fixture.goneCategory);
-			db.delete(schema.payee)
-				.where(eq(schema.payee.id, fixture.gonePayee))
-				.run();
-			db.delete(schema.tag).where(eq(schema.tag.id, fixture.goneTag)).run();
+				db.delete(schema.financialAccount)
+					.where(eq(schema.financialAccount.id, fixture.goneAccount))
+					.run();
+				new CategoryService(db).deleteCategory(budgetId, fixture.goneCategory);
+				db.delete(schema.payee)
+					.where(eq(schema.payee.id, fixture.gonePayee))
+					.run();
+				db.delete(schema.tag).where(eq(schema.tag.id, fixture.goneTag)).run();
 
-			const contents = backupOf(budgetId);
-			const preview = service.preview({ source: SOURCE, contents });
-			const restored = restore(contents);
+				const contents = backupOf(budgetId);
+				const preview = await service.preview({ source: SOURCE, contents });
+				const restored = await restore(contents);
 
-			expect(preview.canCommit).toBe(true);
-			expect(preview.warnings).toEqual([
-				{
-					code: "transaction_rules_dropped",
-					message: `A Transaction Rule wasn't restored: "Dropped" names a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create it again in the new Budget.`,
-				},
-			]);
-			expect(preview.counts?.transactionRules).toBe(1);
-			expect(rules.list(restored.id).map(({ name }) => name)).toEqual(["Kept"]);
-		});
+				expect(preview.canCommit).toBe(true);
+				expect(preview.warnings).toEqual([
+					{
+						code: "transaction_rules_dropped",
+						message: `A Transaction Rule wasn't restored: "Dropped" names a Payee, Category, Tag or account the backup doesn't have: it was deleted, or a Fresh Start didn't carry it over. Create it again in the new Budget.`,
+					},
+				]);
+				expect(preview.counts?.transactionRules).toBe(1);
+				expect(rules.list(restored.id).map(({ name }) => name)).toEqual([
+					"Kept",
+				]);
+			},
+		);
 	});
 
 	describe("a backup older than formatVersion 6", () => {
@@ -1086,12 +1093,12 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			return backupAtVersion(JSON.parse(backupOf(budgetId)), 5);
 		}
 
-		it("still restores, with no rules, views or mappings", () => {
+		it("still restores, with no rules, views or mappings", async () => {
 			const { budgetId } = seedEverything();
 			const contents = JSON.stringify(version5Backup(budgetId));
 
-			const preview = service.preview({ source: SOURCE, contents });
-			const restored = restore(contents);
+			const preview = await service.preview({ source: SOURCE, contents });
+			const restored = await restore(contents);
 
 			expect(preview.canCommit).toBe(true);
 			expect(preview.warnings).toEqual([]);
@@ -1100,21 +1107,24 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			expect(new ImportService(db).listMappings(restored.id)).toEqual([]);
 		});
 
-		it.each(SECTIONS)("is reported as damaged when it has %s", (section) => {
-			const { budgetId } = seedEverything();
-			const backup = version5Backup(budgetId);
-			backup[section] = JSON.parse(backupOf(budgetId))[section];
+		it.each(SECTIONS)(
+			"is reported as damaged when it has %s",
+			async (section) => {
+				const { budgetId } = seedEverything();
+				const backup = version5Backup(budgetId);
+				backup[section] = JSON.parse(backupOf(budgetId))[section];
 
-			const preview = service.preview({
-				source: SOURCE,
-				contents: JSON.stringify(backup),
-			});
+				const preview = await service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				});
 
-			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([
-				"This backup is damaged: formatVersion 5 backups can't have Transaction Rules, Focused Views or import mappings.",
-			]);
-		});
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors).toEqual([
+					"This backup is damaged: formatVersion 5 backups can't have Transaction Rules, Focused Views or import mappings.",
+				]);
+			},
+		);
 	});
 
 	describe("blocks rules, views and mappings the app would never have saved", () => {
@@ -1143,8 +1153,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			});
 		}
 
-		it("a rule using a feature that hasn't shipped", () => {
-			const preview = damaged((backup) => {
+		it("a rule using a feature that hasn't shipped", async () => {
+			const preview = await damaged((backup) => {
 				backup.transactionRules[0].actions.linkGoalId = "goal-1";
 			});
 
@@ -1154,8 +1164,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			]);
 		});
 
-		it("a rule with no conditions", () => {
-			const preview = damaged((backup) => {
+		it("a rule with no conditions", async () => {
+			const preview = await damaged((backup) => {
 				backup.transactionRules[0].conditions = [];
 			});
 
@@ -1165,8 +1175,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			);
 		});
 
-		it("an Auto-Split whose percentages don't add up", () => {
-			const preview = damaged((backup) => {
+		it("an Auto-Split whose percentages don't add up", async () => {
+			const preview = await damaged((backup) => {
 				backup.transactionRules[1].actions.classification.lines[0].share.basisPoints = 5000;
 			});
 
@@ -1176,8 +1186,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			]);
 		});
 
-		it("a rule condition with an operator OpenBudget doesn't know", () => {
-			const preview = damaged((backup) => {
+		it("a rule condition with an operator OpenBudget doesn't know", async () => {
+			const preview = await damaged((backup) => {
 				backup.transactionRules[0].conditions[0].operator = "sounds_like";
 			});
 
@@ -1187,8 +1197,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			);
 		});
 
-		it("a Focused View Category whose view is missing", () => {
-			const preview = damaged((backup) => {
+		it("a Focused View Category whose view is missing", async () => {
+			const preview = await damaged((backup) => {
 				backup.focusedViewCategories[0].focusedViewId = "missing-view";
 			});
 
@@ -1198,8 +1208,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			]);
 		});
 
-		it("a Focused View naming a missing Category", () => {
-			const preview = damaged((backup) => {
+		it("a Focused View naming a missing Category", async () => {
+			const preview = await damaged((backup) => {
 				backup.focusedViewCategories[0].categoryId = "missing-category";
 			});
 
@@ -1211,8 +1221,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			]);
 		});
 
-		it("a CSV import mapping without a date column", () => {
-			const preview = damaged((backup) => {
+		it("a CSV import mapping without a date column", async () => {
+			const preview = await damaged((backup) => {
 				delete backup.importMappings[0].columnMap.date;
 			});
 

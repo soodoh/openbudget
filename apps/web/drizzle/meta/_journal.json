@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "6",
-      "when": 1797200088693,
-      "tag": "0047_investment_accounts_holdings",
+      "when": 1797198161154,
+      "tag": "0047_user_budget_dashboard_pref",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797228122780,
+      "tag": "0048_investment_accounts_holdings",
       "breakpoints": true
     }
   ]

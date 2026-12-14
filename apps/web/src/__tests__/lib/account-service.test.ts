@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
 	category,
@@ -13,6 +13,7 @@ import {
 import { INVESTMENT_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { AccountService } from "@/lib/services/account-service";
 import { InvestmentService } from "@/lib/services/investment-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 
 describe("AccountService", () => {
@@ -770,5 +771,130 @@ describe("AccountService", () => {
 				.where(eq(investmentHolding.accountId, crypto.id))
 				.all(),
 		).toHaveLength(1);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("flags Transaction Rules naming a deleted account in criteria or Convert to Transfer, and flags nothing on close or refused delete", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+		const checking = service.create("budget", {
+			name: "Checking",
+			type: "checking",
+			openingBalance: 10000,
+			openingDate: "2026-01-01",
+		});
+		const reserve = service.create("budget", {
+			name: "Reserve",
+			type: "savings",
+		});
+		const savings = service.create("budget", {
+			name: "Savings",
+			type: "savings",
+		});
+		const cash = service.create("budget", {
+			name: "Petty Cash",
+			type: "cash",
+		});
+		const rules = new TransactionRuleService(db);
+
+		const criterionRule = rules.create(
+			"budget",
+			{
+				name: "Savings account match",
+				conditions: [
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [savings.id, checking.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const transferRule = rules.create(
+			"budget",
+			{
+				name: "Sweep from Reserve to Savings",
+				conditions: [
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [reserve.id],
+					},
+				],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: savings.id,
+					},
+				},
+			},
+			"owner",
+		);
+		const checkingRule = rules.create(
+			"budget",
+			{
+				name: "Checking match",
+				conditions: [
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [checking.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const cashRule = rules.create(
+			"budget",
+			{
+				name: "Petty Cash transfer",
+				conditions: [{ field: "memo", operator: "contains", value: "PETTY" }],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: cash.id,
+					},
+				},
+			},
+			"owner",
+		);
+
+		service.delete("budget", reserve.id, "owner");
+		vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+
+		// Refused delete (account with transaction history) flags nothing.
+		expect(() => service.delete("budget", checking.id, "owner")).toThrow(
+			expect.objectContaining({ status: 409 }),
+		);
+		// Closing an account is not a delete and flags nothing.
+		service.update("budget", cash.id, { closed: true }, "owner");
+
+		service.delete("budget", savings.id, "owner");
+
+		const byId = new Map(rules.list("budget").map((rule) => [rule.id, rule]));
+		expect(byId.get(criterionRule.id)).toMatchObject({
+			enabled: true,
+			conditions: criterionRule.conditions,
+			actions: criterionRule.actions,
+			hasWarning: true,
+			warningMessage: 'Account "Savings" was deleted.',
+		});
+		expect(byId.get(transferRule.id)).toMatchObject({
+			enabled: true,
+			conditions: transferRule.conditions,
+			actions: transferRule.actions,
+			hasWarning: true,
+			warningMessage:
+				'Account "Reserve" was deleted. Account "Savings" was deleted.',
+		});
+		expect(byId.get(checkingRule.id)).toEqual(checkingRule);
+		expect(byId.get(cashRule.id)).toEqual(cashRule);
 	});
 });

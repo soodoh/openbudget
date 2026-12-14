@@ -1,9 +1,12 @@
 import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
+import { MemberService } from "@/lib/services/member-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
+import { ruleMatchesFilter } from "@/lib/transaction-rule-summary";
 import { createTestDb } from "../test-utils";
 
 describe("CategoryService", () => {
@@ -742,6 +745,265 @@ describe("CategoryService", () => {
 			expect(() =>
 				service.moveCategory(budgetId, cardPayment.id, zbExpense.id, 0),
 			).toThrow(expect.objectContaining({ status: 422 }));
+		});
+	});
+
+	describe("Transaction Rule warnings on delete", () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it("flags every Transaction Rule naming a deleted Category, with or without reassignToCategoryId, and clears on save", () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+			const budgetRow = db
+				.select({ createdBy: schema.budget.createdBy })
+				.from(schema.budget)
+				.where(eq(schema.budget.id, budgetId))
+				.get();
+			db.insert(schema.budgetMember)
+				.values({
+					id: generateId(),
+					budgetId,
+					userId: budgetRow?.createdBy ?? "",
+					role: "owner",
+				})
+				.run();
+			const alexId = generateId();
+			db.insert(schema.user)
+				.values({
+					id: alexId,
+					name: "Alex",
+					email: "alex@example.com",
+					emailVerified: false,
+				})
+				.run();
+			const members = new MemberService(db);
+			const alex = members.addByEmail(budgetId, {
+				email: "alex@example.com",
+				role: "editor",
+			});
+
+			const rules = new TransactionRuleService(db);
+			const group = service.createGroup(budgetId, { name: "Everyday" });
+			const groceries = service.createCategory(budgetId, group.id, {
+				name: "Groceries",
+			});
+			const dining = service.createCategory(budgetId, group.id, {
+				name: "Dining Out",
+			});
+			const household = service.createCategory(budgetId, group.id, {
+				name: "Household",
+			});
+
+			const setCategoryRule = rules.create(
+				budgetId,
+				{
+					name: "Market",
+					conditions: [{ field: "memo", operator: "contains", value: "MKT" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: groceries.id },
+					},
+				},
+				"owner",
+			);
+			const criterionRule = rules.create(
+				budgetId,
+				{
+					name: "Already groceries",
+					conditions: [
+						{
+							field: "category",
+							operator: "is",
+							categoryIds: [groceries.id, household.id],
+						},
+					],
+					actions: { setHidden: true },
+				},
+				"owner",
+			);
+			const splitRule = rules.create(
+				budgetId,
+				{
+					name: "Superstore split",
+					enabled: false,
+					conditions: [{ field: "memo", operator: "contains", value: "SUPER" }],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: dining.id,
+									share: { type: "percent", basisPoints: 6000 },
+								},
+								{
+									categoryId: household.id,
+									share: { type: "percent", basisPoints: 4000 },
+								},
+							],
+						},
+						setReviewStatus: { status: "needs_review", reviewerId: alexId },
+					},
+				},
+				"owner",
+			);
+			const unrelatedRule = rules.create(
+				budgetId,
+				{
+					name: "Household memo",
+					conditions: [{ field: "memo", operator: "contains", value: "SOAP" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: household.id },
+					},
+				},
+				"owner",
+			);
+
+			members.remove(budgetId, alex.id);
+			vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+
+			// Refused delete (reassigning to itself) flags nothing.
+			expect(() =>
+				service.deleteCategory(budgetId, groceries.id, groceries.id),
+			).toThrow(expect.objectContaining({ status: 400 }));
+			expect(
+				rules
+					.list(budgetId)
+					.filter((rule) => rule.id !== splitRule.id)
+					.every((rule) => !rule.hasWarning && rule.warningMessage === null),
+			).toBe(true);
+
+			// Delete without reassignToCategoryId flags setCategory and criterion rules.
+			service.deleteCategory(budgetId, groceries.id);
+
+			// Delete with reassignToCategoryId still flags rules (does not repoint them)
+			// and appends to any existing warningMessage.
+			service.deleteCategory(budgetId, dining.id, household.id);
+
+			const listed = rules.list(budgetId);
+			const byId = new Map(listed.map((rule) => [rule.id, rule]));
+
+			expect(byId.get(setCategoryRule.id)).toMatchObject({
+				enabled: true,
+				conditions: setCategoryRule.conditions,
+				actions: setCategoryRule.actions,
+				hasWarning: true,
+				warningMessage: 'Category "Groceries" was deleted.',
+			});
+			expect(byId.get(criterionRule.id)).toMatchObject({
+				enabled: true,
+				conditions: criterionRule.conditions,
+				actions: criterionRule.actions,
+				hasWarning: true,
+				warningMessage: 'Category "Groceries" was deleted.',
+			});
+			expect(byId.get(splitRule.id)).toMatchObject({
+				enabled: false,
+				conditions: splitRule.conditions,
+				actions: splitRule.actions,
+				hasWarning: true,
+				warningMessage:
+					'Member "Alex" was removed from this Budget. Category "Dining Out" was deleted.',
+			});
+			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
+
+			expect(
+				listed
+					.filter((rule) => ruleMatchesFilter(rule, "needs_attention"))
+					.map((rule) => rule.id),
+			).toEqual([setCategoryRule.id, criterionRule.id, splitRule.id]);
+
+			const fixed = rules.update(
+				budgetId,
+				setCategoryRule.id,
+				{
+					actions: {
+						classification: { type: "setCategory", categoryId: household.id },
+					},
+				},
+				"owner",
+			);
+			expect(fixed).toMatchObject({
+				hasWarning: false,
+				warningMessage: null,
+			});
+			expect(ruleMatchesFilter(fixed, "needs_attention")).toBe(false);
+		});
+
+		it("flags Transaction Rules naming any Category in a deleted Category Group", () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+			const rules = new TransactionRuleService(db);
+			const subscriptions = service.createGroup(budgetId, {
+				name: "Subscriptions",
+			});
+			const streaming = service.createCategory(budgetId, subscriptions.id, {
+				name: "Streaming",
+			});
+			const music = service.createCategory(budgetId, subscriptions.id, {
+				name: "Music",
+			});
+			const otherGroup = service.createGroup(budgetId, { name: "Bills" });
+			const internet = service.createCategory(budgetId, otherGroup.id, {
+				name: "Internet",
+			});
+
+			const bothRule = rules.create(
+				budgetId,
+				{
+					name: "Bundle split",
+					conditions: [
+						{
+							field: "category",
+							operator: "is_not",
+							categoryIds: [streaming.id],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: streaming.id,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: music.id,
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+					},
+				},
+				"owner",
+			);
+			const unrelatedRule = rules.create(
+				budgetId,
+				{
+					name: "ISP",
+					conditions: [{ field: "memo", operator: "contains", value: "FIBER" }],
+					actions: {
+						classification: { type: "setCategory", categoryId: internet.id },
+					},
+				},
+				"owner",
+			);
+
+			vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+			service.deleteGroup(budgetId, subscriptions.id);
+
+			const byId = new Map(rules.list(budgetId).map((rule) => [rule.id, rule]));
+			expect(byId.get(bothRule.id)).toMatchObject({
+				enabled: true,
+				hasWarning: true,
+				warningMessage:
+					'Category "Streaming" was deleted. Category "Music" was deleted.',
+			});
+			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 		});
 	});
 });

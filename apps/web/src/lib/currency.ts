@@ -116,6 +116,22 @@ export function formatCurrency(
 	}).format(fromMinorUnits(minorUnits, currency));
 }
 
+/**
+ * Formats a minor-unit amount with `Intl.NumberFormat` when `currency` is a
+ * supported ISO currency, falling back to `<decimal> <code>` so malformed or
+ * unsupported source currencies never throw `RangeError`.
+ */
+export function formatSafeCurrency(
+	minorUnits: number,
+	currency: string,
+	locale = "en-US",
+): string {
+	if (isSupportedCurrency(currency)) {
+		return formatCurrency(minorUnits, currency, locale);
+	}
+	return `${formatMinorForInput(minorUnits, currency)} ${currency}`;
+}
+
 export function formatMinorForInput(
 	minorUnits: number,
 	currency: string,

@@ -9,25 +9,36 @@ import type {
 	MigrationWarning,
 } from "@/lib/contracts/migration";
 import type { NormalizedBudgetImport } from "./normalized-import";
+import type { MigrationPreviewMetadata } from "./source-adapter";
 import { importedBalances } from "./validate";
 
-/** A parsed, validated upload, ready to preview or commit. */
+/** A parsed, validated source payload, ready to preview or commit. */
 export interface StagedMigrationImport {
 	source: MigrationSourceId;
 	data: NormalizedBudgetImport | null;
 	warnings: MigrationWarning[];
-	/** How the adapter read the file when it isn't the current format. */
+	/** How the adapter read the source when it isn't the current format. */
 	sourceFormat: string | null;
+	previewMetadata?: MigrationPreviewMetadata;
 	/** Blocking: when not empty the commit refuses the import. */
 	errors: string[];
 }
 
-function modeSummary(data: NormalizedBudgetImport): string {
+function modeSummary(
+	source: MigrationSourceId,
+	data: NormalizedBudgetImport,
+): string {
 	const { mode, forecastLayout } = data.budget;
 	const label =
 		mode === "forecast"
 			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
 			: BUDGET_MODE_LABELS[mode];
+	if (source === "ynab") {
+		return `${label} (default for YNAB imports). To switch modes later, use Fresh Start.`;
+	}
+	if (source === "monarch") {
+		return `${label} (default for Monarch Money). To switch modes later, use Fresh Start.`;
+	}
 	return `${label}, as in the imported file. To switch modes later, use Fresh Start.`;
 }
 
@@ -37,6 +48,7 @@ export function buildMigrationPreview({
 	data,
 	warnings,
 	sourceFormat,
+	previewMetadata,
 	errors,
 }: StagedMigrationImport): MigrationPreview {
 	if (!data)
@@ -50,6 +62,11 @@ export function buildMigrationPreview({
 			modeSummary: null,
 			counts: null,
 			accounts: [],
+			categoryGroups: [],
+			tags: [],
+			memberAttribution: [],
+			transferPairing: null,
+			flagTagMappings: [],
 		};
 
 	const totals = importedBalances(data);
@@ -60,9 +77,13 @@ export function buildMigrationPreview({
 				balance: 0,
 				transactionCount: 0,
 			};
+			const metadata = previewMetadata?.accounts?.get(account.ref);
 			return {
+				ref: account.ref,
 				name: account.name,
 				type: account.type,
+				sourceAccountType: metadata?.sourceAccountType ?? null,
+				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
 				family: isOffBudgetOnlyAccountType(account.type)
 					? ("tracking" as const)
 					: ("budget" as const),
@@ -75,6 +96,37 @@ export function buildMigrationPreview({
 					account.sourceBalance === null || account.sourceBalance === balance,
 			};
 		});
+	const categoriesByGroup = new Map<
+		string,
+		Array<{
+			name: string;
+			flexBucket: (typeof data.categories)[number]["flexBucket"];
+			sortOrder: number;
+		}>
+	>();
+	for (const cat of data.categories) {
+		const list = categoriesByGroup.get(cat.groupRef) ?? [];
+		list.push({
+			name: cat.name,
+			flexBucket: cat.flexBucket,
+			sortOrder: cat.sortOrder,
+		});
+		categoriesByGroup.set(cat.groupRef, list);
+	}
+	const categoryGroups = [...data.categoryGroups]
+		.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+		.map((group) => ({
+			name: group.name,
+			kind: group.kind,
+			categories: (categoriesByGroup.get(group.ref) ?? [])
+				.sort(
+					(a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+				)
+				.map(({ name, flexBucket }) => ({ name, flexBucket })),
+		}));
+	const tags = [...data.tags]
+		.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+		.map(({ name, color }) => ({ name, color }));
 	const splits = data.transactions.flatMap((tx) => tx.splits);
 	const plainTransfers = data.transactions.filter(
 		(tx) =>
@@ -96,7 +148,7 @@ export function buildMigrationPreview({
 			timezone: data.budget.timezone,
 			forecastLayout: data.budget.forecastLayout,
 		},
-		modeSummary: modeSummary(data),
+		modeSummary: modeSummary(source, data),
 		counts: {
 			accounts: accounts.length,
 			budgetAccounts: accounts.filter(({ family }) => family === "budget")
@@ -123,5 +175,10 @@ export function buildMigrationPreview({
 			importMappings: data.importMappings.length,
 		},
 		accounts,
+		categoryGroups,
+		tags,
+		memberAttribution: previewMetadata?.memberAttribution ?? [],
+		transferPairing: previewMetadata?.transferPairing ?? null,
+		flagTagMappings: previewMetadata?.flagTagMappings ?? [],
 	};
 }

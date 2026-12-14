@@ -1,6 +1,7 @@
+import type { BuiltInCsvPreset } from "@/lib/contracts/common";
 import type { ImportColumnMap } from "@/lib/contracts/planning";
 
-export type BuiltInCsvPreset = "Monarch Money";
+export type { BuiltInCsvPreset } from "@/lib/contracts/common";
 export type CsvAmountMode = "single" | "split";
 
 export interface CsvColumnDetectionResult {
@@ -9,23 +10,68 @@ export interface CsvColumnDetectionResult {
 	amountMode: CsvAmountMode;
 }
 
+function normalizeHeader(header: string): string {
+	return header
+		.replace(/^\uFEFF/, "")
+		.trim()
+		.toLowerCase()
+		.replace(/\s*\/\s*/g, "/")
+		.replace(/[_-]+/g, " ")
+		.replace(/\s+/g, " ");
+}
+
 export function inferCsvAmountMode(columnMap: ImportColumnMap): CsvAmountMode {
 	return !columnMap.amount && (columnMap.inflow || columnMap.outflow)
 		? "split"
 		: "single";
 }
 
-function normalizeHeader(header: string): string {
-	return header
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
+export function buildEffectiveCsvColumnMap(
+	columnMap: ImportColumnMap,
+	amountMode: CsvAmountMode,
+): ImportColumnMap {
+	const map: ImportColumnMap = { date: columnMap.date };
+	if (amountMode === "single") {
+		if (columnMap.amount) map.amount = columnMap.amount;
+	} else {
+		if (columnMap.inflow) map.inflow = columnMap.inflow;
+		if (columnMap.outflow) map.outflow = columnMap.outflow;
+	}
+	if (columnMap.payee) map.payee = columnMap.payee;
+	if (columnMap.originalStatement) {
+		map.originalStatement = columnMap.originalStatement;
+	}
+	if (columnMap.memo) map.memo = columnMap.memo;
+	if (columnMap.importId) map.importId = columnMap.importId;
+	return map;
+}
+
+export function isCsvColumnMappingCustomized(
+	detection: CsvColumnDetectionResult | null,
+	columnMap: ImportColumnMap,
+	amountMode: CsvAmountMode,
+): boolean {
+	if (!detection?.preset) return false;
+	if (amountMode !== detection.amountMode) return true;
+	const effective = buildEffectiveCsvColumnMap(columnMap, amountMode);
+	const expected = detection.columnMap;
+	return (
+		effective.date !== expected.date ||
+		effective.amount !== expected.amount ||
+		effective.inflow !== expected.inflow ||
+		effective.outflow !== expected.outflow ||
+		effective.payee !== expected.payee ||
+		effective.originalStatement !== expected.originalStatement ||
+		effective.memo !== expected.memo ||
+		effective.importId !== expected.importId
+	);
 }
 
 /**
- * Extracts the first non-empty RFC 4180 CSV header row for immediate client-side
- * column mapping dropdowns before server preview runs.
+ * Extracts the first non-empty RFC 4180 CSV header row (stripping any leading
+ * UTF-8 BOM and surrounding quotes) for immediate client-side column mapping.
+ * Unlike server `parseCsv`, this never throws on partial quotes while the user
+ * is actively typing or editing inside the paste textarea.
  */
 export function extractCsvHeaders(contents: string): string[] {
 	const text = contents.startsWith("\uFEFF") ? contents.slice(1) : contents;
@@ -33,6 +79,7 @@ export function extractCsvHeaders(contents: string): string[] {
 	let field = "";
 	let inQuotes = false;
 	let sawAny = false;
+	let endedLine = false;
 
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i];
@@ -59,6 +106,7 @@ export function extractCsvHeaders(contents: string): string[] {
 		} else if (ch === "\r" || ch === "\n") {
 			if (sawAny || field.trim().length > 0) {
 				headers.push(field.trim());
+				endedLine = true;
 				break;
 			}
 		} else {
@@ -67,7 +115,7 @@ export function extractCsvHeaders(contents: string): string[] {
 		}
 	}
 
-	if (headers.length === 0 && field.trim().length > 0) {
+	if (!endedLine && (sawAny || field.trim().length > 0)) {
 		headers.push(field.trim());
 	}
 
@@ -75,9 +123,9 @@ export function extractCsvHeaders(contents: string): string[] {
 }
 
 /**
- * Recognizes built-in CSV export presets (such as Monarch Money Transactions CSV)
- * and falls back to generic bank CSV column guessing so server preview/commit
- * and the Register Import dialog never drift.
+ * Recognizes built-in CSV export presets (YNAB Register CSV and Monarch Money
+ * Transactions CSV) and falls back to generic bank CSV column guessing so
+ * server preview/commit and the Register Import dialog never drift.
  */
 export function detectCsvColumns(
 	columns: readonly string[],
@@ -103,7 +151,46 @@ export function detectCsvColumns(
 		return undefined;
 	};
 
-	const monarchDate = findExact(["date"]);
+	const exactDate = findExact(["date"]);
+	const exactPayee = findExact(["payee"]);
+	const exactMemo = findExact(["memo"]);
+	const exactOutflow = findExact(["outflow"]);
+	const exactInflow = findExact(["inflow"]);
+
+	const hasYnabCategoryHeaders =
+		Boolean(findExact(["category group/category"])) ||
+		Boolean(findExact(["category group"]) && findExact(["category"])) ||
+		Boolean(findExact(["master category"]) && findExact(["sub category"]));
+
+	const ynabMetadataCount = [
+		findExact(["account"]),
+		findExact(["flag"]),
+		findExact(["cleared"]),
+	].filter(Boolean).length;
+
+	if (
+		exactDate &&
+		exactPayee &&
+		exactMemo &&
+		exactOutflow &&
+		exactInflow &&
+		hasYnabCategoryHeaders &&
+		ynabMetadataCount >= 2
+	) {
+		const columnMap: ImportColumnMap = {
+			date: exactDate,
+			payee: exactPayee,
+			memo: exactMemo,
+			outflow: exactOutflow,
+			inflow: exactInflow,
+		};
+		return {
+			preset: "YNAB Register CSV",
+			columnMap,
+			amountMode: "split",
+		};
+	}
+
 	const monarchMerchant = findExact(["merchant"]);
 	const monarchCategory = findExact(["category"]);
 	const monarchAccount = findExact(["account"]);
@@ -114,7 +201,7 @@ export function detectCsvColumns(
 	const hasSplitInflowOutflow = Boolean(findExact(["inflow", "outflow"]));
 
 	if (
-		monarchDate &&
+		exactDate &&
 		monarchMerchant &&
 		monarchCategory &&
 		monarchAccount &&
@@ -126,7 +213,7 @@ export function detectCsvColumns(
 	) {
 		const monarchId = findExact(["id"]);
 		const columnMap: ImportColumnMap = {
-			date: monarchDate,
+			date: exactDate,
 			amount: monarchAmount,
 			payee: monarchMerchant,
 			originalStatement: monarchOriginalStatement,
@@ -148,6 +235,7 @@ export function detectCsvColumns(
 			"posting date",
 			"post date",
 			"posted date",
+			"posted",
 			"txn date",
 		]) ??
 		findContains(["date"]) ??

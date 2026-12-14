@@ -115,8 +115,8 @@ const RESTORED_SECTIONS = [
 const TARGET_SNOOZE_SECTIONS = ["targetSnoozes"] as const;
 
 /**
- * Sections the release that includes this change added: the Scheduled
- * Transaction posting history and Account Balance Snapshots.
+ * Sections formatVersion 5 added: the Scheduled Transaction posting history and
+ * Account Balance Snapshots.
  */
 const SCHEDULE_HISTORY_SECTIONS = [
 	"scheduledTransactionOccurrences",
@@ -1377,7 +1377,8 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes
  * through Fresh Start.
  */
-export const openBudgetJsonAdapter: MigrationSourceAdapter = {
-	id: "openbudget_json",
-	parse: parseOpenBudgetBackup,
-};
+export const openBudgetJsonAdapter: MigrationSourceAdapter<"openbudget_json"> =
+	{
+		id: "openbudget_json",
+		load: ({ contents }) => parseOpenBudgetBackup(contents),
+	};
