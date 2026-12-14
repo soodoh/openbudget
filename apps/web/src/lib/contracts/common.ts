@@ -181,6 +181,11 @@ export const CATEGORY_GROUP_KINDS = [
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
+export const CATEGORY_GROUP_KIND_LABELS: Record<CategoryGroupKind, string> = {
+	income: "Income",
+	expense: "Expense",
+	cc_payment: "Credit Card Payments",
+};
 export const BUDGET_ACCOUNT_TYPES = [
 	"checking",
 	"savings",

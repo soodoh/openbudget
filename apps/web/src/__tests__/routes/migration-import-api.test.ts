@@ -185,6 +185,76 @@ describe("/api/budgets/import routes", () => {
 		expect((signedOut as Response).status).toBe(401);
 	});
 
+	it("previews and commits a multi-file Monarch CSV bundle into a Forecast Mode Budget and rejects malformed bundles", async () => {
+		const { preview, commit } = await loadHandlers();
+		const before = budgetCount();
+
+		const fileA = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner,Id",
+			"2026-02-27,Chase Payment,Credit Card Payment,Checking,-250.00,,,m-out",
+			'2026-02-28,Blue Bottle,Coffee,Checking,-5.50,"Work, Reimbursable",Alex,m-1',
+		].join("\n");
+		const fileB = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner,Id",
+			'2026-02-28,Blue Bottle,Coffee,Checking,-5.50,"Work, Reimbursable",Alex,m-1',
+			"2026-03-01,Payment Thank You,Credit Card Payment,Sapphire,250.00,,,m-in",
+		].join("\n");
+		const bundle = {
+			transactionsFiles: [
+				{ fileName: "jan-feb.csv", contents: fileA },
+				{ fileName: "feb-mar.csv", contents: fileB },
+			],
+			balanceHistoryFile: null,
+			budgetFile: null,
+			overrides: {},
+		};
+
+		const previewed = await preview(post({ source: "monarch", bundle }));
+		expect(previewed.status).toBe(200);
+		expect(await previewed.json()).toMatchObject({
+			source: "monarch",
+			canCommit: true,
+			budget: { mode: "forecast" },
+			counts: { accounts: 2, tags: 2, transactions: 3, transfers: 1 },
+			memberAttribution: [
+				expect.objectContaining({ sourceOwner: "Alex", rowCount: 1 }),
+				expect.objectContaining({ sourceOwner: null, rowCount: 2 }),
+			],
+		});
+		expect(budgetCount()).toBe(before);
+
+		const committed = await commit(
+			post({ source: "monarch", bundle, name: " Monarch Household " }),
+		);
+		expect(committed.status).toBe(201);
+		expect(await committed.json()).toMatchObject({
+			name: "Monarch Household",
+			mode: "forecast",
+		});
+		expect(budgetCount()).toBe(before + 1);
+
+		// Empty transactionsFiles array rejected with 400
+		expect(
+			(
+				await preview(
+					post({ source: "monarch", bundle: { transactionsFiles: [] } }),
+				)
+			).status,
+		).toBe(400);
+
+		// Malformed CSV rejected with 422 on commit and writes nothing
+		const badBundle = {
+			transactionsFiles: [
+				{ fileName: "bad.csv", contents: "Date,Merchant\n2026-02-01,Cafe" },
+			],
+		};
+		const badCommit = await commit(
+			post({ source: "monarch", bundle: badBundle, name: "Broken" }),
+		);
+		expect(badCommit.status).toBe(422);
+		expect(budgetCount()).toBe(before + 1);
+	});
+
 	it("lists sanitized YNAB plans via POST body PAT, previews, and commits without leaking the PAT", async () => {
 		const secretPat = "ynab_route_secret_pat_12345";
 		const planId = "550e8400-e29b-41d4-a716-446655440001";

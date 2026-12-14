@@ -1894,21 +1894,22 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 		]);
 	});
 
-	it("reports files that aren't backups and sources that are coming soon", async () => {
+	it("reports files that aren't backups and unregistered sources", async () => {
 		expect(
 			(await service.preview({ source: SOURCE, contents: "not json" })).errors,
 		).toEqual(["This file isn't valid JSON."]);
+		const unknownSource = "quicken" as unknown as "openbudget_json";
 		expect(
-			await service.preview({ source: "monarch", contents: "{}" }),
+			await service.preview({ source: unknownSource, contents: "{}" }),
 		).toMatchObject({
 			canCommit: false,
-			errors: ["Monarch Money imports are coming soon."],
+			errors: ["quicken imports are coming soon."],
 		});
 		await expect(
 			service.commit(restorerId, {
-				source: "monarch",
+				source: unknownSource,
 				contents: "{}",
-				name: "Monarch",
+				name: "Quicken",
 			}),
 		).rejects.toThrow(MigrationImportError);
 	});
