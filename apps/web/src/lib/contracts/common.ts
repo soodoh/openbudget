@@ -1460,7 +1460,7 @@ export const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
 
 /**
  * Why account-backed **Goals** can't be used in a `mode` **Budget**, or null
- * when they can (ADR-0005). Shared by `GoalService` (422) and Migration Import.
+ * when they can (ADR-0005). Used by `GoalService` (422).
  */
 export function goalModeRefusal(mode: BudgetMode): string | null {
 	return mode === "forecast"

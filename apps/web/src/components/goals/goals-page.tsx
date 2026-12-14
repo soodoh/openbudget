@@ -16,6 +16,7 @@ import {
 	useUpdateGoal,
 } from "@/lib/hooks/use-goals";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import { leftToBudget } from "@/lib/planning/forecast-month-engine";
 import { cn } from "@/lib/utils";
 import { GoalFormDialog, type GoalFormSubmitPayload } from "./goal-form-dialog";
 import { formatGoalMonth } from "./goal-projection-chart";
@@ -179,9 +180,11 @@ export function GoalsPage({
 		forecastMonth?.totals.plannedGoals ?? goalsData?.totalPlannedGoals ?? 0;
 	const livePlannedGoals = Math.max(0, basePlannedGoals + previewMonthlyDelta);
 	const liveLeftToBudget = forecastMonth
-		? forecastMonth.totals.expectedIncome -
-			forecastMonth.totals.plannedExpenses -
-			livePlannedGoals
+		? leftToBudget(
+				forecastMonth.totals.expectedIncome,
+				forecastMonth.totals.plannedExpenses,
+				livePlannedGoals,
+			)
 		: null;
 
 	return (

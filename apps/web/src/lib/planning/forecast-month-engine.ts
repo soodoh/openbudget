@@ -27,6 +27,15 @@ import {
 	rolloverAppliesIn,
 } from "./forecast-rollover";
 
+/** Left to Budget: expected income minus planned expenses and planned Goals. */
+export function leftToBudget(
+	expectedIncome: Minor,
+	plannedExpenses: Minor,
+	plannedGoals: Minor,
+): Minor {
+	return expectedIncome - plannedExpenses - plannedGoals;
+}
+
 /** Category Groups in display order. */
 export interface ForecastEngineGroup {
 	id: string;
@@ -406,7 +415,11 @@ export function computeForecastMonths(
 				expectedIncome,
 				plannedExpenses,
 				plannedGoals,
-				leftToBudget: expectedIncome - plannedExpenses - plannedGoals,
+				leftToBudget: leftToBudget(
+					expectedIncome,
+					plannedExpenses,
+					plannedGoals,
+				),
 				actualIncome,
 				actualExpenses,
 				actualCashFlow: actualIncome - actualExpenses,

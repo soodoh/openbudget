@@ -28,6 +28,11 @@ const goalGrowthBps = z
 	.max(MAX_GOAL_GROWTH_BPS, "Expected annual growth cannot exceed 100%")
 	.nullable();
 
+/** Query for listing **Goals**; archived Goals are included unless `false`. */
+export const listGoalsQuery = z.object({
+	includeArchived: z.enum(["true", "false"]).optional(),
+});
+
 export const createSaveUpGoalInput = z.object({
 	kind: z.literal("save_up").default("save_up"),
 	name: goalName,

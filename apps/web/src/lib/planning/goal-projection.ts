@@ -138,8 +138,9 @@ export function classifyGoalStatus(
 	targetMinor: Minor,
 ): GoalStatus {
 	if (targetMinor <= 0) return "on_track";
-	if (projectedMinor >= Math.round(targetMinor * 1.05)) return "ahead";
-	if (projectedMinor < Math.round(targetMinor * 0.97)) return "at_risk";
+	// Exact integer comparisons: projected/target >= 105% and < 97%.
+	if (projectedMinor * 100 >= targetMinor * 105) return "ahead";
+	if (projectedMinor * 100 < targetMinor * 97) return "at_risk";
 	return "on_track";
 }
 
@@ -200,9 +201,12 @@ export function computeSaveUpProjection(
 					growthBps,
 				);
 
+	// Dated goals use the full horizon so the last curve point is exactly
+	// `projectedAtTarget` in the real target month (the future-value math
+	// bounds its own loop for far-future dates).
 	const curveHorizon =
 		monthsRemaining !== null
-			? Math.min(monthsRemaining, MAX_LOOP_MONTHS)
+			? monthsRemaining
 			: projectedCompletionMonths !== null && projectedCompletionMonths > 0
 				? projectedCompletionMonths
 				: DEFAULT_UNDATED_HORIZON_MONTHS;

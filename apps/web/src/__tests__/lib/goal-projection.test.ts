@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { listGoalsQuery } from "@/lib/contracts/goals";
 import {
+	classifyGoalStatus,
 	computeSaveUpProjection,
 	projectFutureValueMinor,
 	solveMonthlyForTargetMinor,
@@ -174,6 +176,49 @@ describe("Save Up Goal compounding projection math", () => {
 		expect(extreme.projectionCurve).toHaveLength(7);
 		for (const pt of extreme.projectionCurve) {
 			expect(Number.isSafeInteger(pt.balance)).toBe(true);
+		}
+	});
+
+	it("applies exact 105% and 97% status boundaries for targets that are not multiples of 100", () => {
+		// 1051 / 1001 = 104.995% -> not yet Ahead; 1052 / 1001 = 105.09%.
+		expect(classifyGoalStatus(1_051, 1_001)).toBe("on_track");
+		expect(classifyGoalStatus(1_052, 1_001)).toBe("ahead");
+		// Exactly 105% and exactly 97% sit on the inclusive/exclusive edges.
+		expect(classifyGoalStatus(105, 100)).toBe("ahead");
+		expect(classifyGoalStatus(97, 100)).toBe("on_track");
+		expect(classifyGoalStatus(96, 100)).toBe("at_risk");
+		// 29 / 30 = 96.67% < 97%.
+		expect(classifyGoalStatus(29, 30)).toBe("at_risk");
+		expect(classifyGoalStatus(30, 30)).toBe("on_track");
+	});
+
+	it("ends the curve at Projected at Target in the real target month for far-future dates", () => {
+		const projection = computeSaveUpProjection({
+			targetAmount: 1_000_000,
+			targetDate: "9999-12-31",
+			monthlyPlanned: 1_000,
+			expectedAnnualGrowthBps: 400,
+			currentMonth: "2026-12",
+			netFunded: 0,
+		});
+		const last = projection.projectionCurve.at(-1);
+		expect(last?.month).toBe("9999-12");
+		expect(last?.monthOffset).toBe(projection.monthsRemaining);
+		expect(last?.balance).toBe(projection.projectedAtTarget);
+	});
+
+	it("validates the includeArchived list query strictly", () => {
+		expect(listGoalsQuery.safeParse({}).success).toBe(true);
+		expect(listGoalsQuery.safeParse({ includeArchived: "true" }).success).toBe(
+			true,
+		);
+		expect(listGoalsQuery.safeParse({ includeArchived: "false" }).success).toBe(
+			true,
+		);
+		for (const bad of ["0", "no", ""]) {
+			expect(listGoalsQuery.safeParse({ includeArchived: bad }).success).toBe(
+				false,
+			);
 		}
 	});
 });
