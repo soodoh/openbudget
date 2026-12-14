@@ -103,4 +103,152 @@ describe("/api/budgets/$budgetId/bank-sync", () => {
 			expect((await response.json()).permissions).toEqual(permissions);
 		},
 	);
+
+	it.each(["editor", "viewer"] as const)(
+		"blocks %s from creating a Plaid Link token or reconnect session",
+		async (role) => {
+			mockConfig({ encryptionKey: KEY });
+			const db = createTestDb();
+			const schema = await import("@/db/schema");
+			db.insert(schema.user)
+				.values({ id: "user-1", name: "Owner", email: "o@example.com" })
+				.run();
+			db.insert(schema.budget)
+				.values({ id: budgetId, name: "Home", createdBy: "user-1" })
+				.run();
+			vi.doMock("@/db", () => ({ db }));
+			vi.doMock("@/lib/auth-middleware", () => ({
+				requireBudgetAccess: vi.fn(async () => ({
+					user: { id: "user-1" },
+					budgetRole: role,
+				})),
+			}));
+
+			const linkTokenRoute = await import(
+				"@/routes/api/budgets/$budgetId/bank-sync/plaid.link-token"
+			);
+			const linkHandlers = linkTokenRoute.Route.options.server?.handlers;
+			const postLinkToken =
+				linkHandlers && typeof linkHandlers !== "function"
+					? linkHandlers.POST
+					: undefined;
+			if (typeof postLinkToken !== "function") {
+				throw new Error("Missing plaid.link-token POST handler");
+			}
+			const linkRes = (await postLinkToken({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/bank-sync/plaid/link-token`,
+					{
+						method: "POST",
+						body: JSON.stringify({
+							clientId: "cid",
+							secret: "sec_never_echo",
+							environment: "sandbox",
+						}),
+					},
+				),
+				params: { budgetId },
+			} as Parameters<typeof postLinkToken>[0])) as Response;
+			expect(linkRes.status).toBe(403);
+			expect(await linkRes.text()).not.toContain("sec_never_echo");
+
+			const reconnectSessionRoute = await import(
+				"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.reconnect-session"
+			);
+			const recHandlers = reconnectSessionRoute.Route.options.server?.handlers;
+			const postRecSession =
+				recHandlers && typeof recHandlers !== "function"
+					? recHandlers.POST
+					: undefined;
+			if (typeof postRecSession !== "function") {
+				throw new Error("Missing reconnect-session POST handler");
+			}
+			const recRes = (await postRecSession({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/bank-sync/connections/c1/reconnect-session`,
+					{ method: "POST" },
+				),
+				params: { budgetId, connectionId: "c1" },
+			} as Parameters<typeof postRecSession>[0])) as Response;
+			expect(recRes.status).toBe(403);
+		},
+	);
+
+	it("returns non-secret Teller Update Mode metadata from reconnect-session for the Owner", async () => {
+		mockConfig({ encryptionKey: KEY });
+		const db = createTestDb();
+		const schema = await import("@/db/schema");
+		const { createVault } = await import("@/lib/crypto/vault");
+		const vault = createVault({ key: KEY });
+		const pemKey = [
+			"-----BEGIN PRIVATE KEY-----",
+			"MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgN3ZhdWx0LXNlY3JldC1rZXk=",
+			"-----END PRIVATE KEY-----",
+		].join("\n");
+		const pemCert = [
+			"-----BEGIN CERTIFICATE-----",
+			"MIIBszCCAVmgAwIBAgIUbXRscy10ZXN0LWNlcnRpZmljYXRlMA0GCSqGSIb3DQEB",
+			"-----END CERTIFICATE-----",
+		].join("\n");
+		db.insert(schema.user)
+			.values({ id: "user-1", name: "Owner", email: "o@example.com" })
+			.run();
+		db.insert(schema.budget)
+			.values({ id: budgetId, name: "Home", createdBy: "user-1" })
+			.run();
+		db.insert(schema.bankConnection)
+			.values({
+				id: "conn-teller",
+				budgetId,
+				provider: "teller",
+				displayName: "Teller (Chase)",
+				status: "reconnect_required",
+				encryptedCredentials: vault.seal(
+					JSON.stringify({
+						applicationId: "app_owner_1",
+						accessToken: "token_secret_123",
+						enrollmentId: "enr_owner_1",
+						environment: "development",
+						certificate: pemCert,
+						privateKey: pemKey,
+					}),
+				),
+			})
+			.run();
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({
+			requireBudgetAccess: vi.fn(async () => ({
+				user: { id: "user-1" },
+				budgetRole: "owner",
+			})),
+		}));
+
+		const { Route } = await import(
+			"@/routes/api/budgets/$budgetId/bank-sync/connections/$connectionId.reconnect-session"
+		);
+		const handlers = Route.options.server?.handlers;
+		const post =
+			handlers && typeof handlers !== "function" ? handlers.POST : undefined;
+		if (typeof post !== "function") {
+			throw new Error("Missing reconnect-session POST handler");
+		}
+		const response = (await post({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/bank-sync/connections/conn-teller/reconnect-session`,
+				{ method: "POST" },
+			),
+			params: { budgetId, connectionId: "conn-teller" },
+		} as Parameters<typeof post>[0])) as Response;
+
+		const text = await response.text();
+		expect(response.status).toBe(200);
+		expect(JSON.parse(text)).toEqual({
+			provider: "teller",
+			applicationId: "app_owner_1",
+			environment: "development",
+			enrollmentId: "enr_owner_1",
+		});
+		expect(text).not.toContain("token_secret_123");
+		expect(text).not.toContain("N3ZhdWx0");
+	});
 });

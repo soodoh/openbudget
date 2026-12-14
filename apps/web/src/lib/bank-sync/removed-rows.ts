@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { transaction } from "@/db/schema";
+import { pendingTransaction, transaction } from "@/db/schema";
 import type {
 	OutcomeCounts,
 	PostedRowContext,
@@ -8,15 +8,25 @@ import { isImmutableToSync } from "@/lib/bank-sync/reconciliation";
 import { recordSyncWarning } from "@/lib/bank-sync/sync-warnings";
 
 /**
- * Handles rows the provider reports as removed. A reconciled row stays in
- * place and the link records a warning. Sync never deletes ledger rows
- * here; other removed ids are left as they are. Returns the outcome counts.
+ * Handles rows the provider reports as removed. Open Pending Transactions are
+ * cleared immediately; reconciled ledger rows stay in place and record a
+ * warning on the link. Sync never deletes posted ledger rows here.
  */
 export function applyRemovedRows(
 	ctx: PostedRowContext,
 	externalTransactionIds: readonly string[],
 ): OutcomeCounts {
 	if (externalTransactionIds.length === 0) return {};
+	const ids = [...externalTransactionIds];
+	ctx.tx
+		.delete(pendingTransaction)
+		.where(
+			and(
+				eq(pendingTransaction.accountId, ctx.account.id),
+				inArray(pendingTransaction.externalTransactionId, ids),
+			),
+		)
+		.run();
 	const removed = ctx.tx
 		.select({
 			id: transaction.id,
@@ -31,7 +41,7 @@ export function applyRemovedRows(
 		.where(
 			and(
 				eq(transaction.accountId, ctx.account.id),
-				inArray(transaction.externalTransactionId, [...externalTransactionIds]),
+				inArray(transaction.externalTransactionId, ids),
 			),
 		)
 		.all();

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, notExists, sql } from "drizzle-orm";
 import { pendingTransaction, transaction } from "@/db/schema";
 import {
 	applyMatch,
@@ -18,13 +18,17 @@ export const PENDING_MATCH_WINDOW_DAYS = 7;
  */
 function findResolvedPending(ctx: PostedRowContext, row: ProviderTransaction) {
 	const inAccount = eq(pendingTransaction.accountId, ctx.account.id);
+	const candidateIds = [
+		row.externalTransactionId,
+		row.pendingExternalTransactionId,
+	].filter((id): id is string => Boolean(id));
 	const byId = ctx.tx
 		.select({ id: pendingTransaction.id })
 		.from(pendingTransaction)
 		.where(
 			and(
 				inAccount,
-				eq(pendingTransaction.externalTransactionId, row.externalTransactionId),
+				inArray(pendingTransaction.externalTransactionId, candidateIds),
 			),
 		)
 		.get();
