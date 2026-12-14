@@ -94,7 +94,7 @@ function ingestItem(
 }
 
 /**
- * Companion batch ingestion (ADR-0004): creates each item in one write
+ * Companion batch ingestion through `/api/v1` (ADR-0004, ADR-0008): creates each item in one write
  * transaction, in order. An item whose `importId` its account already has is
  * a duplicate and is skipped; an item the ledger refuses fails alone, leaving
  * no partial writes. Either way the rest of the batch still lands. Returns one

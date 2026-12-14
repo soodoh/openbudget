@@ -1,23 +1,14 @@
-import type { BudgetRole } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
-import {
-	type DbExecutor,
-	type LedgerDb,
-	requireWriteRole,
-} from "@/lib/services/payee-service";
+import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	addCatalogPayee,
 	type BudgetRuleSet,
-	loadBudgetRuleSet,
 	type RuleEngineCatalog,
 	type RuleSubject,
 	resolveRulePayeeName,
 } from "@/lib/services/rule-engine-service";
 import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
-import {
-	createTransactionEntry,
-	TransactionService,
-} from "@/lib/services/transaction-service";
+import { createTransactionEntry } from "@/lib/services/transaction-service";
 
 function draftSubject(
 	catalog: RuleEngineCatalog,
@@ -128,28 +119,4 @@ export function createEntryApplyingRules(
 		);
 	}
 	return created;
-}
-
-/**
- * Creates one transaction after running the Budget's Transaction Rules on the
- * draft; see `createEntryApplyingRules`.
- */
-export function createTransactionApplyingRules(
-	db: LedgerDb,
-	budgetId: string,
-	draft: Ledger.CreateTransactionInput,
-	actorRole: BudgetRole,
-): Ledger.TransactionDto {
-	requireWriteRole(actorRole);
-	const id = db.transaction(
-		(tx) =>
-			createEntryApplyingRules(
-				tx,
-				budgetId,
-				loadBudgetRuleSet(tx, budgetId),
-				draft,
-			).id,
-		{ behavior: "immediate" },
-	);
-	return new TransactionService(db).getById(budgetId, id);
 }

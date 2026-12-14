@@ -289,10 +289,14 @@ function bodyShapeError(issue: z.core.$ZodRawIssue): string | undefined {
 	const batch =
 		typeof input === "object" && input !== null && "transactions" in input;
 	const [first] = issue.errors[batch ? 0 : 1] ?? [];
-	if (!first) return undefined;
-	return first.path.length
-		? `${first.path.join(".")}: ${first.message}`
-		: first.message;
+	return first ? issueMessage(first) : undefined;
+}
+
+/** An issue's message, prefixed with the field it is about. */
+function issueMessage(issue: { path: PropertyKey[]; message: string }): string {
+	return issue.path.length
+		? `${issue.path.map(String).join(".")}: ${issue.message}`
+		: issue.message;
 }
 
 const createRequest = z.union([batchBody, createBody], {
@@ -328,7 +332,7 @@ export const apiV1TransactionBatchResultSchema = apiV1Component(
 
 type CreateBody = z.output<typeof createBody>;
 
-function toBatchItem(body: CreateBody): TransactionBatchItem {
+function toIngestionItem(body: CreateBody): TransactionBatchItem {
 	const importId = body.import_id ?? null;
 	return {
 		importId,
@@ -375,7 +379,7 @@ function ingestBatch(
 	rawItems.forEach((raw, index) => {
 		const parsed = createBody.safeParse(raw);
 		if (parsed.success) {
-			valid.push({ index, item: toBatchItem(parsed.data) });
+			valid.push({ index, item: toIngestionItem(parsed.data) });
 			return;
 		}
 		const [issue] = parsed.error.issues;
@@ -387,9 +391,7 @@ function ingestBatch(
 			index,
 			import_id: typeof importId === "string" ? importId : null,
 			code: "invalid_request",
-			message: issue.path.length
-				? `${issue.path.join(".")}: ${issue.message}`
-				: issue.message,
+			message: issueMessage(issue),
 		});
 	});
 	const outcomes = ingestTransactionBatch(
@@ -564,14 +566,14 @@ export const createTransaction = defineBudgetEndpoint(
 		errors: {
 			404: "An account, Category, Payee, Tag or reviewer doesn't exist in this Budget",
 			409: "The account already has this `import_id` (`duplicate_import_id`)",
-			422: "The transaction breaks a ledger rule, such as a transfer that needs a Category, or the batch has more than 500 items (`batch_too_large`)",
+			422: `The transaction breaks a ledger rule, such as a transfer that needs a Category, or the batch has more than ${MAX_TRANSACTION_BATCH_ITEMS} items (\`batch_too_large\`)`,
 		},
 	},
 	({ db, budget, body }) => {
 		if ("transactions" in body) {
 			return ingestBatch(db, budget, body.transactions);
 		}
-		const item = toBatchItem(body);
+		const item = toIngestionItem(body);
 		const [outcome] = ingestTransactionBatch(
 			db,
 			budget.id,
