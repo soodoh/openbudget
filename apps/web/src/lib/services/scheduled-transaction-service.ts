@@ -4,6 +4,7 @@ import {
 	between,
 	eq,
 	exists,
+	gt,
 	inArray,
 	lte,
 	ne,
@@ -103,11 +104,30 @@ export function dayOfMonth(day: Day): number {
 export class ScheduledTransactionService {
 	constructor(private db: Db) {}
 
-	list(budgetId: string): ScheduledTransactionDto[] {
-		const rows = selectSchedules(this.db, budgetId)
-			.orderBy(asc(scheduledTransaction.nextDate))
+	/**
+	 * Every Scheduled Transaction, or with `changedAfterRevision` only those
+	 * whose **Budget Revision** moved past it. A split line or Tag edit counts
+	 * as a change to its schedule (the revision triggers stamp the parent).
+	 */
+	list(
+		budgetId: string,
+		changedAfterRevision?: number,
+	): ScheduledTransactionDto[] {
+		const rows = selectSchedules(
+			this.db,
+			budgetId,
+			changedAfterRevision === undefined
+				? undefined
+				: gt(scheduledTransaction.updatedRevision, changedAfterRevision),
+		)
+			.orderBy(asc(scheduledTransaction.nextDate), asc(scheduledTransaction.id))
 			.all();
 		return toDtos(this.db, rows);
+	}
+
+	/** The Scheduled Transaction, if it belongs to the Budget; otherwise 404. */
+	getById(budgetId: string, scheduleId: string): ScheduledTransactionDto {
+		return toDtos(this.db, [requireSchedule(this.db, budgetId, scheduleId)])[0];
 	}
 
 	catchUp(budgetId: string, now = new Date()): void {

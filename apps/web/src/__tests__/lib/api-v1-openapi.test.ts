@@ -33,6 +33,8 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
+			"/budgets/{budgetId}/scheduled-transactions",
+			"/budgets/{budgetId}/scheduled-transactions/{scheduledTransactionId}",
 			"/budgets/{budgetId}/transactions",
 			"/budgets/{budgetId}/transactions/{transactionId}",
 			"/user",
@@ -93,6 +95,18 @@ describe("/api/v1 OpenAPI document", () => {
 			maximum: 3,
 		});
 		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
+	});
+
+	it("documents the 422 a Scheduled Transaction write can answer", () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		const paths = document.paths;
+		const collection = paths["/budgets/{budgetId}/scheduled-transactions"];
+		const item =
+			paths[
+				"/budgets/{budgetId}/scheduled-transactions/{scheduledTransactionId}"
+			];
+		expect(collection.post.responses["422"]).toBeDefined();
+		expect(item.patch.responses["422"]).toBeDefined();
 	});
 
 	it("states the 60-month limit on every report's end_month parameter", () => {
