@@ -644,10 +644,9 @@ describe("RecurringService", () => {
 			expect(new TransactionService(db).getById("budget", row)).toMatchObject({
 				scheduledTransactionId: null,
 			});
-			// The occurrence is still open for an explicit post.
-			expect(
-				schedules.postOccurrence("budget", bill, "2026-03-03"),
-			).toMatchObject({ nextDate: "2026-04-03" });
+			// Deleting the row leaves the occurrence unresolved again, since getMonth wrote nothing.
+			new TransactionService(db).delete("budget", row);
+			expect(resolved()).toMatchObject([{ status: "missed", via: null }]);
 		});
 	});
 
@@ -1360,8 +1359,9 @@ describe("RecurringService", () => {
 			}
 		});
 
-		it("posts an occurrence whose linked transaction is hidden, by hand or by auto-post catch-up, and unhiding afterwards keeps the posted resolution", () => {
-			for (const mode of ["hand-next", "hand-ahead", "auto-post"] as const) {
+		it.each(["hand-next", "hand-ahead", "auto-post"] as const)(
+			"posts an occurrence whose linked transaction is hidden (%s), and unhiding afterwards keeps the posted resolution",
+			(mode) => {
 				const weekly = schedule({
 					frequency: "weekly",
 					nextDate: "2026-03-02",
@@ -1404,8 +1404,8 @@ describe("RecurringService", () => {
 					override: null,
 					resolution: { via: "schedule" },
 				});
-			}
-		});
+			},
+		);
 
 		it("posts a skipped occurrence an edit makes the next one by hand, but auto-post leaves it skipped", () => {
 			for (const autoPost of [false, true]) {
@@ -1711,6 +1711,197 @@ describe("RecurringService", () => {
 				);
 			}
 			expect(postedRows(weekly)).toEqual([]);
+		});
+
+		it("rejects an occurrence already resolved via Payee or Transaction Match and writes nothing", () => {
+			const payeeBill = schedule({
+				payeeId: "apple",
+				nextDate: "2026-03-20",
+				amount: -299,
+			});
+			const payeeRow = ledgerRow({
+				payeeId: "apple",
+				date: "2026-03-19",
+				amount: -299,
+				cleared: true,
+			});
+
+			const matchedBill = schedule({
+				payeeId: "employer",
+				nextDate: "2026-03-10",
+				amount: -500,
+			});
+			const matchedRow = ledgerRow({
+				payeeId: "employer",
+				date: "2026-03-12",
+				amount: -500,
+				cleared: true,
+				reviewStatus: "needs_review",
+				matchState: "matched",
+				externalTransactionId: "ext-employer-1",
+			});
+
+			expect(
+				month("2026-03").occurrences.map(
+					({ scheduleId, dueDate, status, resolution }) => [
+						scheduleId,
+						dueDate,
+						status,
+						resolution?.transactionId,
+						resolution?.via,
+					],
+				),
+			).toEqual([
+				[
+					matchedBill,
+					"2026-03-10",
+					"paid_as_expected",
+					matchedRow,
+					"transaction_match",
+				],
+				[payeeBill, "2026-03-20", "paid_as_expected", payeeRow, "payee"],
+			]);
+
+			for (const [id, date] of [
+				[payeeBill, "2026-03-20"],
+				[matchedBill, "2026-03-10"],
+			] as const) {
+				expect(() => schedules.postOccurrence("budget", id, date)).toThrow(
+					expect.objectContaining({
+						status: 409,
+						message:
+							"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+					}),
+				);
+			}
+
+			expect(
+				new TransactionService(db)
+					.list("budget")
+					.transactions.map(({ id }) => id)
+					.sort(),
+			).toEqual([matchedRow, payeeRow].sort());
+			expect(
+				schedules.list("budget").map(({ id, nextDate }) => [id, nextDate]),
+			).toEqual([
+				[matchedBill, "2026-03-10"],
+				[payeeBill, "2026-03-20"],
+			]);
+			expect(
+				db.select().from(schema.scheduledTransactionOccurrence).all(),
+			).toEqual([]);
+		});
+
+		it("uses global matching so a Payee row claimed by another occurrence or schedule still lets an unresolved occurrence be entered", () => {
+			// Same-schedule competition: 2026-03-08 lies 7 days from both Mar 1 and Mar 15,
+			// so global matching claims it for Mar 1 and leaves Mar 15 enterable.
+			const biweekly = schedule({
+				payeeId: "landlord",
+				frequency: "biweekly",
+				nextDate: "2026-03-01",
+				amount: -4_000,
+			});
+			ledgerRow({
+				payeeId: "landlord",
+				date: "2026-03-08",
+				amount: -4_000,
+				cleared: true,
+			});
+
+			expect(() =>
+				schedules.postOccurrence("budget", biweekly, "2026-03-01"),
+			).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message:
+						"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+				}),
+			);
+			const enteredBiweekly = schedules.postOccurrence(
+				"budget",
+				biweekly,
+				"2026-03-15",
+			);
+			expect(enteredBiweekly).toMatchObject({
+				nextDate: "2026-03-01",
+				completed: false,
+			});
+			expect(postedRows(biweekly).map(({ date }) => date)).toEqual([
+				"2026-03-15",
+			]);
+
+			// Cross-schedule competition: exact-amount schedule claims the -299 row,
+			// leaving the -999 schedule on the same Payee and date enterable.
+			const exact = schedule({
+				payeeId: "apple",
+				nextDate: "2026-03-10",
+				amount: -299,
+			});
+			const larger = schedule({
+				payeeId: "apple",
+				nextDate: "2026-03-10",
+				amount: -999,
+			});
+			ledgerRow({
+				payeeId: "apple",
+				date: "2026-03-10",
+				amount: -299,
+				cleared: true,
+			});
+
+			expect(() =>
+				schedules.postOccurrence("budget", exact, "2026-03-10"),
+			).toThrow(expect.objectContaining({ status: 409 }));
+			expect(
+				schedules.postOccurrence("budget", larger, "2026-03-10"),
+			).toMatchObject({ nextDate: "2026-04-10", completed: false });
+			expect(postedRows(exact)).toEqual([]);
+			expect(
+				postedRows(larger).map(({ date, amount }) => [date, amount]),
+			).toEqual([["2026-03-10", -999]]);
+		});
+
+		it("rejects Enter Now on a past orphaned occurrence once a Payee row pays it, keeping scheduled_transaction_occurrence unchanged", () => {
+			const rent = schedule({
+				payeeId: "landlord",
+				nextDate: "2026-02-20",
+				amount: -5_500,
+			});
+			const first = schedules.postOccurrence("budget", rent, "2026-02-20");
+			new TransactionService(db).delete("budget", first.transactionId);
+			const beforeOccurrences = db
+				.select()
+				.from(schema.scheduledTransactionOccurrence)
+				.all();
+
+			const bankRow = ledgerRow({
+				payeeId: "landlord",
+				date: "2026-02-19",
+				amount: -5_500,
+				cleared: true,
+			});
+			expect(month("2026-02").occurrences).toMatchObject([
+				{
+					dueDate: "2026-02-20",
+					status: "paid_as_expected",
+					resolution: { transactionId: bankRow, via: "payee" },
+				},
+			]);
+
+			expect(() =>
+				schedules.postOccurrence("budget", rent, "2026-02-20"),
+			).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message:
+						"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+				}),
+			);
+			expect(postedRows(rent)).toEqual([]);
+			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-20");
+			expect(
+				db.select().from(schema.scheduledTransactionOccurrence).all(),
+			).toEqual(beforeOccurrences);
 		});
 
 		it("rejects dates that are not occurrences of the schedule", () => {
