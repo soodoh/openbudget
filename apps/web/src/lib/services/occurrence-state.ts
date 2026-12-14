@@ -14,6 +14,7 @@ import {
 import {
 	type Day,
 	dayDistance,
+	type RecurringResolutionSource,
 	type ScheduledOccurrenceStatus,
 	type ScheduleFrequency,
 	type ScheduleStatus,
@@ -72,7 +73,7 @@ export type OccurrenceState =
 	| RecordedOccurrenceState
 	| {
 			kind: "auto";
-			via: "transaction_match" | "payee";
+			via: Extract<RecurringResolutionSource, "transaction_match" | "payee">;
 			row: OccurrenceLedgerRow;
 	  };
 

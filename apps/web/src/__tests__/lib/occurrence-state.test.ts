@@ -178,6 +178,22 @@ describe("loadRecordedOccurrences", () => {
 			expect(resolutions[0].state.row.id).toBe(own);
 		});
 
+		it("pairs two rows re-dated onto one date with their own occurrences", () => {
+			const s = schedule();
+			record(s.id, "2026-01-01", "posted");
+			record(s.id, "2026-02-01", "posted");
+			const first = postedRow(s.id, "2026-01-20");
+			const second = postedRow(s.id, "2026-01-20");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			const rowIds = recorded
+				.resolutions(s.id)
+				.map(({ state }) => state.row.id);
+			expect(recorded.resolvedDates(s.id)).toEqual(
+				new Set(["2026-01-01", "2026-02-01"]),
+			);
+			expect(rowIds.sort()).toEqual([first, second].sort());
+		});
+
 		it("keeps a stale posted record with a live row as posted (history)", () => {
 			// Cadence moved to the 15th, so the posted 2026-03-01 is off cadence.
 			const s = schedule({ anchorDay: 15, nextDate: "2026-02-15" });
