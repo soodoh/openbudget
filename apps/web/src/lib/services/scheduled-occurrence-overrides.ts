@@ -32,8 +32,9 @@ const resolvedOccurrence = or(
 /**
  * The dates resolved by a Skip, a live Link, or a posted occurrence whose
  * ledger row still exists, per schedule id. With `after`, only dates later
- * than it. Schedules with none are absent. `nextDate` advancement and the
- * scheduled projections share this function so they cannot drift.
+ * than it. Schedules with none are absent. `nextDate` advancement, undo
+ * rewind, and the scheduled projections share this function so they cannot
+ * drift.
  */
 export function loadResolvedOccurrenceDates(
 	db: DbExecutor,

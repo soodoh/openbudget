@@ -53,8 +53,8 @@ import {
 import { generateId } from "../id";
 import {
 	advanceScheduledDate,
+	canRewindNextDate,
 	getTodayInTimezone,
-	isPastOccurrence,
 	isStaleOverride,
 	isUpcomingOccurrence,
 } from "../planning/occurrences";
@@ -94,6 +94,8 @@ export type PostOccurrenceResult = OccurrenceResult & { transactionId: string };
 export type SkipOccurrenceResult = OccurrenceResult;
 export type LinkOccurrenceResult = OccurrenceResult;
 export type UndoOccurrenceOverrideResult = OccurrenceResult;
+
+const NO_RESOLVED_DATES: ReadonlySet<Day> = new Set();
 
 function dayOfMonth(day: Day): number {
 	return Number(day.slice(8));
@@ -408,9 +410,12 @@ export class ScheduledTransactionService {
 	/**
 	 * Undo skip / Unlink: deletes the occurrence's Skip or Link so it resolves
 	 * automatically again. Undoing one before `nextDate` moves `nextDate` back
-	 * to it, making it the schedule's next unresolved occurrence again, unless
-	 * a cadence edit since left it off the schedule; a later advance steps over
-	 * every occurrence already recorded.
+	 * to it, making it the schedule's next unresolved occurrence again, when it
+	 * is still on the schedule's cadence and every cadence occurrence between
+	 * it and `nextDate` is already recorded (posted with a live ledger row,
+	 * skipped, or live-linked); a later advance steps over them. Otherwise
+	 * `nextDate` stays unchanged so unrecorded dates in between are not
+	 * re-opened.
 	 */
 	undoOccurrenceOverride(
 		budgetId: string,
@@ -443,7 +448,13 @@ export class ScheduledTransactionService {
 						"That occurrence is not skipped or linked. Refresh and try again.",
 					);
 				}
-				if (!isPastOccurrence(schedule, occurrenceDate)) {
+				const resolved =
+					occurrenceDate < schedule.nextDate
+						? (loadResolvedOccurrenceDates(tx, [schedule.id], {
+								after: occurrenceDate,
+							}).get(schedule.id) ?? NO_RESOLVED_DATES)
+						: NO_RESOLVED_DATES;
+				if (!canRewindNextDate(schedule, occurrenceDate, resolved)) {
 					return { nextDate: schedule.nextDate, completed: false };
 				}
 				tx.update(scheduledTransaction)
