@@ -7,7 +7,6 @@ import {
 	inArray,
 	lte,
 	ne,
-	not,
 	or,
 	type SQL,
 	sql,
@@ -57,14 +56,12 @@ import {
 	getTodayInTimezone,
 	isAnchoredDay,
 	isStaleOverride,
-	isUpcomingOccurrence,
 	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
-	liveLink,
-	loadResolvedOccurrenceDates,
-	resolvedByOverride,
+	loadRecordedOccurrences,
+	type RecordedOccurrenceState,
 } from "./occurrence-state";
 import {
 	type LedgerDb,
@@ -74,7 +71,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { hasPostedLedgerRow, isOccurrenceResolved } from "./recurring-service";
+import { isOccurrenceResolved } from "./recurring-service";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -139,11 +136,17 @@ export class ScheduledTransactionService {
 					let nextDate: Day | null = schedule.nextDate;
 					while (nextDate !== null && nextDate <= today) {
 						const occurrence: ScheduleRow = { ...schedule, nextDate };
-						// Auto-post never undoes a Skip or a live Link the user recorded.
+						// Auto-post posts only an open occurrence: it never undoes a Skip
+						// or a live Link, nor posts one a live ledger row already
+						// resolves. The snapshot is loaded again each iteration, as the
+						// last one wrote (Invariant 5).
 						if (
-							!isOverridden(tx, occurrence) &&
-							recordOccurrence(tx, occurrence, nextDate)
+							loadRecordedOccurrences(tx, [occurrence]).stateOf(
+								occurrence.id,
+								nextDate,
+							).kind === "open"
 						) {
+							recordOccurrence(tx, occurrence, nextDate);
 							writeOccurrence(
 								tx,
 								occurrence,
@@ -375,15 +378,7 @@ export class ScheduledTransactionService {
 				requireActiveSchedule(schedule.status);
 				requireEnterableOccurrence(tx, budgetId, schedule, occurrenceDate);
 				const posting = prepareOccurrence(tx, budgetId, schedule);
-				if (!recordOccurrence(tx, schedule, occurrenceDate)) {
-					// A Skip or dead Link is taken over, so a surviving override is a live Link.
-					throw new ServiceError(
-						409,
-						isOverridden(tx, { ...schedule, nextDate: occurrenceDate })
-							? "Scheduled occurrence is already linked to a transaction"
-							: "Scheduled occurrence has already been posted",
-					);
-				}
+				recordOccurrence(tx, schedule, occurrenceDate);
 				const transactionId = writeOccurrence(
 					tx,
 					schedule,
@@ -470,9 +465,9 @@ export class ScheduledTransactionService {
 				}
 				const resolved =
 					occurrenceDate < schedule.nextDate
-						? (loadResolvedOccurrenceDates(tx, [schedule.id], {
+						? loadRecordedOccurrences(tx, [schedule], {
 								after: occurrenceDate,
-							}).get(schedule.id) ?? NO_RESOLVED_DATES)
+							}).resolvedDates(schedule.id)
 						: NO_RESOLVED_DATES;
 				if (!canRewindNextDate(schedule, occurrenceDate, resolved)) {
 					return { nextDate: schedule.nextDate, completed: false };
@@ -943,45 +938,66 @@ function requireOccurrenceDate(
 }
 
 /**
- * Throws unless `occurrenceDate` is an occurrence of the Active schedule that
- * Enter Now, Skip and Link may act on, given the status of the record on that
- * date (if any). A posted record whose ledger row is still live is history,
- * even stale: it reports as already posted. Otherwise a record counts as an
- * occurrence on its own only before `nextDate`; a cadence edit can strand a
- * record due on or after `nextDate` off the schedule, so such a date must be
- * an upcoming occurrence of the current cadence.
+ * The 409 message for refusing `action` on an occurrence in `state`, or null
+ * when it may go ahead. The one place that maps occurrence state to what Enter
+ * Now ("enter") and Skip or Link ("override") may do:
+ * - off the schedule: neither (a cadence edit can strand a record due on or
+ *   after `nextDate`, so such a date must be an upcoming occurrence);
+ * - posted: neither, while its live ledger row still resolves it;
+ * - linked: Enter Now is refused; Skip and Link replace the Link;
+ * - skipped: Enter Now is refused unless it is `nextDate`, which is what the
+ *   register offers, so an edit that makes a skipped occurrence next still lets
+ *   it be entered by hand; Skip and Link replace the Skip;
+ * - open: both, including an orphaned post or a Link to a hidden or deleted
+ *   row.
  */
-function requireRecordableOccurrence(
-	db: Db,
-	schedule: ScheduleRow,
-	occurrenceDate: Day,
-	recordedStatus: string | undefined,
-): void {
-	if (
-		recordedStatus === "posted" &&
-		hasPostedLedgerRow(db, schedule, occurrenceDate)
-	) {
-		throw new ServiceError(409, "Scheduled occurrence has already been posted");
-	}
-	if (
-		(recordedStatus === undefined || occurrenceDate >= schedule.nextDate) &&
-		!isUpcomingOccurrence(schedule, occurrenceDate)
-	) {
-		throw new ServiceError(
-			409,
-			"That date is not an occurrence of this schedule. Refresh and try again.",
-		);
+function occurrenceActionProblem(
+	action: "enter" | "override",
+	state: RecordedOccurrenceState,
+	isNextDate: boolean,
+): string | null {
+	switch (state.kind) {
+		case "off_schedule":
+			return "That date is not an occurrence of this schedule. Refresh and try again.";
+		case "posted":
+			return "Scheduled occurrence has already been posted";
+		case "linked":
+			return action === "enter"
+				? "Scheduled occurrence is already linked to a transaction"
+				: null;
+		case "skipped":
+			return action === "enter" && !isNextDate
+				? "Scheduled occurrence has been skipped"
+				: null;
+		case "open":
+			return null;
 	}
 }
 
+/** Throws the 409 `occurrenceActionProblem` gives for `action` on the occurrence. */
+function requireOccurrenceAction(
+	db: Db,
+	schedule: ScheduleRow,
+	occurrenceDate: Day,
+	action: "enter" | "override",
+): void {
+	const state = loadRecordedOccurrences(db, [schedule]).stateOf(
+		schedule.id,
+		occurrenceDate,
+	);
+	const problem = occurrenceActionProblem(
+		action,
+		state,
+		occurrenceDate === schedule.nextDate,
+	);
+	if (problem) throw new ServiceError(409, problem);
+}
+
 /**
- * Throws unless Enter Now may post `occurrenceDate`: `nextDate`, one already
- * recorded, or one due after `nextDate`, and not already resolved by a ledger
- * row. A posted occurrence whose ledger row is gone is Missed again, so it is
- * entered afresh unless automatic resolution already pays it. Any occurrence
- * but `nextDate` is unavailable once skipped, linked, or posted: `nextDate` is
- * what the register offers, so an edit that makes a skipped occurrence next
- * still lets it be entered by hand.
+ * Throws unless Enter Now may post `occurrenceDate`: not refused by its
+ * recorded state, and not already paid by a transaction through automatic
+ * resolution. A posted occurrence whose ledger row is gone is Missed again, so
+ * it is entered afresh unless automatic resolution already pays it.
  */
 function requireEnterableOccurrence(
 	db: Db,
@@ -989,29 +1005,7 @@ function requireEnterableOccurrence(
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
-	const recorded = db
-		.select({
-			status: scheduledTransactionOccurrence.status,
-			liveLink,
-		})
-		.from(scheduledTransactionOccurrence)
-		.where(
-			and(
-				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
-				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
-			),
-		)
-		.get();
-	requireRecordableOccurrence(db, schedule, occurrenceDate, recorded?.status);
-	if (recorded?.liveLink) {
-		throw new ServiceError(
-			409,
-			"Scheduled occurrence is already linked to a transaction",
-		);
-	}
-	if (recorded?.status === "skipped" && occurrenceDate !== schedule.nextDate) {
-		throw new ServiceError(409, "Scheduled occurrence has been skipped");
-	}
+	requireOccurrenceAction(db, schedule, occurrenceDate, "enter");
 	if (isOccurrenceResolved(db, budgetId, schedule.id, occurrenceDate)) {
 		throw new ServiceError(
 			409,
@@ -1020,23 +1014,13 @@ function requireEnterableOccurrence(
 	}
 }
 
-/** `requireRecordableOccurrence` for the record, if any, on `occurrenceDate`. */
+/** Throws unless Skip or Link may override the occurrence. */
 function requireOverridableOccurrence(
 	db: Db,
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 ): void {
-	const recorded = db
-		.select({ status: scheduledTransactionOccurrence.status })
-		.from(scheduledTransactionOccurrence)
-		.where(
-			and(
-				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
-				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
-			),
-		)
-		.get();
-	requireRecordableOccurrence(db, schedule, occurrenceDate, recorded?.status);
+	requireOccurrenceAction(db, schedule, occurrenceDate, "override");
 }
 
 /** A Skip, or a Link to an existing ledger transaction. */
@@ -1196,68 +1180,32 @@ function prepareOccurrence(tx: Db, budgetId: string, schedule: ScheduleRow) {
 	return { account, destination, categoryAccountId, splits, attachedTags };
 }
 
-/** Whether a Skip or a live Link resolves the schedule's `nextDate`. */
-function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
-	return (
-		db
-			.select({ date: scheduledTransactionOccurrence.occurrenceDate })
-			.from(scheduledTransactionOccurrence)
-			.where(
-				and(
-					eq(scheduledTransactionOccurrence.scheduledTransactionId, id),
-					eq(scheduledTransactionOccurrence.occurrenceDate, nextDate),
-					resolvedByOverride,
-				),
-			)
-			.get() !== undefined
-	);
-}
-
 /**
  * Records `occurrenceDate` as posted, storing the original occurrence date
- * independently of editable ledger entries. Posting takes over a Skip, a Link
- * whose transaction was deleted or hidden, or an orphaned `posted` record whose
- * ledger row is gone; an occurrence with a live posted row or a live Link
- * returns false.
+ * independently of editable ledger entries. It takes over whatever record the
+ * date has, so callers check the occurrence is open (or enterable) in the same
+ * immediate transaction just before it.
  */
 function recordOccurrence(
 	db: Db,
-	schedule: Pick<ScheduleRow, "id" | "accountId">,
+	schedule: Pick<ScheduleRow, "id">,
 	occurrenceDate: Day,
-): boolean {
-	const recorded = db
-		.insert(scheduledTransactionOccurrence)
-		.values({ scheduledTransactionId: schedule.id, occurrenceDate })
+): void {
+	db.insert(scheduledTransactionOccurrence)
+		.values({
+			scheduledTransactionId: schedule.id,
+			occurrenceDate,
+			status: "posted",
+			linkedTransactionId: null,
+		})
 		.onConflictDoUpdate({
 			target: [
 				scheduledTransactionOccurrence.scheduledTransactionId,
 				scheduledTransactionOccurrence.occurrenceDate,
 			],
 			set: { status: "posted", linkedTransactionId: null },
-			setWhere: and(
-				ne(scheduledTransactionOccurrence.status, "posted"),
-				not(liveLink),
-			),
 		})
-		.returning({
-			occurrenceDate: scheduledTransactionOccurrence.occurrenceDate,
-		})
-		.get();
-	if (recorded !== undefined) return true;
-	const existing = db
-		.select({ status: scheduledTransactionOccurrence.status })
-		.from(scheduledTransactionOccurrence)
-		.where(
-			and(
-				eq(scheduledTransactionOccurrence.scheduledTransactionId, schedule.id),
-				eq(scheduledTransactionOccurrence.occurrenceDate, occurrenceDate),
-			),
-		)
-		.get();
-	return (
-		existing?.status === "posted" &&
-		!hasPostedLedgerRow(db, schedule, occurrenceDate)
-	);
+		.run();
 }
 
 function writeOccurrence(
@@ -1366,22 +1314,15 @@ function writeOccurrence(
 	return transactionId;
 }
 
-function advanceOccurrence(
-	db: Db,
-	schedule: Pick<
-		ScheduleRow,
-		"id" | "nextDate" | "endDate" | "frequency" | "intervalDays" | "anchorDay"
-	>,
-): OccurrenceResult {
+function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
 	// Occurrences with a live posted ledger row, Skip, or live Link are
 	// resolved: the next one is the first after them. A posted one lies ahead
 	// when entered early, or once an undo (or an edit) moved `nextDate` back
-	// before it; if its ledger row was deleted, `loadResolvedOccurrenceDates`
-	// omits it so it is due again.
-	const recorded =
-		loadResolvedOccurrenceDates(db, [schedule.id], {
-			after: schedule.nextDate,
-		}).get(schedule.id) ?? new Set<Day>();
+	// before it; if its ledger row was deleted, `resolvedDates` omits it so it
+	// is due again.
+	const recorded = loadRecordedOccurrences(db, [schedule], {
+		after: schedule.nextDate,
+	}).resolvedDates(schedule.id);
 	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
 	let nextDate: Day | null = schedule.nextDate;
 	do {
