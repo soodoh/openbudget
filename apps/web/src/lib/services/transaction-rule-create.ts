@@ -1,7 +1,13 @@
 import type { BudgetRole } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
-import { type LedgerDb, requireWriteRole } from "@/lib/services/payee-service";
 import {
+	type DbExecutor,
+	type LedgerDb,
+	requireWriteRole,
+} from "@/lib/services/payee-service";
+import {
+	addCatalogPayee,
+	type BudgetRuleSet,
 	loadBudgetRuleSet,
 	type RuleEngineCatalog,
 	type RuleSubject,
@@ -57,10 +63,76 @@ function payeeFields(
 }
 
 /**
- * Creates one transaction after running the Budget's Transaction Rules cascade
- * (and Payee fallback) on the draft, as ingestion does. Explicit split lines
- * are kept: an already split draft is never Auto-Split. A Convert to Transfer
- * links an existing counterpart or creates one, as on import.
+ * Creates one transaction inside the caller's write transaction after running
+ * an already loaded rule set's Transaction Rules cascade (and Payee fallback)
+ * on the draft, as ingestion does. Explicit split lines are kept: an already
+ * split draft is never Auto-Split. A Convert to Transfer links an existing
+ * counterpart or creates one, as on import. A Payee the save creates is added
+ * to `ruleSet.catalog`, so later drafts in the same run reuse it. The caller
+ * checks the actor's role.
+ */
+export function createEntryApplyingRules(
+	tx: DbExecutor,
+	budgetId: string,
+	ruleSet: BudgetRuleSet,
+	draft: Ledger.CreateTransactionInput,
+): Ledger.TransactionDto {
+	const before = draftSubject(ruleSet.catalog, draft);
+	const { after } = ruleSet.evaluate(before);
+	const convertTo =
+		before.transferAccountId === null ? after.transferAccountId : null;
+	const created = createTransactionEntry(tx, budgetId, {
+		...draft,
+		...payeeFields(draft, before.payee, after.payee),
+		categoryId: after.splitLines ? null : after.categoryId,
+		memo: after.memo,
+		tagIds: after.tagIds,
+		isHidden: after.isHidden,
+		reviewStatus: after.reviewStatus,
+		reviewerId: after.reviewerId,
+		splits: after.splitLines
+			? after.splitLines.map((line) => ({
+					categoryId: line.categoryId,
+					payeeId: line.payee?.id ?? null,
+					memo: line.memo,
+					tagIds: line.tagIds,
+					amount: line.amount,
+				}))
+			: draft.splits,
+	});
+	if (
+		created.payeeId !== null &&
+		created.payeeName !== null &&
+		!ruleSet.catalog.payeesById.has(created.payeeId)
+	) {
+		addCatalogPayee(ruleSet.catalog, {
+			id: created.payeeId,
+			name: created.payeeName,
+			autoCategoryId: null,
+		});
+	}
+	if (convertTo !== null) {
+		linkTransferCounterpart(
+			tx,
+			{
+				id: created.id,
+				accountId: created.accountId,
+				date: created.date,
+				amount: created.amount,
+				memo: created.memo,
+				reviewStatus: created.reviewStatus,
+				reviewerId: created.reviewerId,
+				isHidden: created.isHidden,
+			},
+			convertTo,
+		);
+	}
+	return created;
+}
+
+/**
+ * Creates one transaction after running the Budget's Transaction Rules on the
+ * draft; see `createEntryApplyingRules`.
  */
 export function createTransactionApplyingRules(
 	db: LedgerDb,
@@ -70,49 +142,13 @@ export function createTransactionApplyingRules(
 ): Ledger.TransactionDto {
 	requireWriteRole(actorRole);
 	const id = db.transaction(
-		(tx) => {
-			const ruleSet = loadBudgetRuleSet(tx, budgetId);
-			const before = draftSubject(ruleSet.catalog, draft);
-			const { after } = ruleSet.evaluate(before);
-			const convertTo =
-				before.transferAccountId === null ? after.transferAccountId : null;
-			const created = createTransactionEntry(tx, budgetId, {
-				...draft,
-				...payeeFields(draft, before.payee, after.payee),
-				categoryId: after.splitLines ? null : after.categoryId,
-				memo: after.memo,
-				tagIds: after.tagIds,
-				isHidden: after.isHidden,
-				reviewStatus: after.reviewStatus,
-				reviewerId: after.reviewerId,
-				splits: after.splitLines
-					? after.splitLines.map((line) => ({
-							categoryId: line.categoryId,
-							payeeId: line.payee?.id ?? null,
-							memo: line.memo,
-							tagIds: line.tagIds,
-							amount: line.amount,
-						}))
-					: draft.splits,
-			});
-			if (convertTo !== null) {
-				linkTransferCounterpart(
-					tx,
-					{
-						id: created.id,
-						accountId: created.accountId,
-						date: created.date,
-						amount: created.amount,
-						memo: created.memo,
-						reviewStatus: created.reviewStatus,
-						reviewerId: created.reviewerId,
-						isHidden: created.isHidden,
-					},
-					convertTo,
-				);
-			}
-			return created.id;
-		},
+		(tx) =>
+			createEntryApplyingRules(
+				tx,
+				budgetId,
+				loadBudgetRuleSet(tx, budgetId),
+				draft,
+			).id,
 		{ behavior: "immediate" },
 	);
 	return new TransactionService(db).getById(budgetId, id);

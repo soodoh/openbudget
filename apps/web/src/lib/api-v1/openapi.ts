@@ -8,7 +8,7 @@ const COMPONENT_REF = "#/components/schemas/";
 /** Registry ids for endpoint response schemas, inlined into their operation. */
 const INLINE_PREFIX = "__inline_";
 
-function withoutSchemaHeader({
+export function withoutSchemaHeader({
 	$schema,
 	$id,
 	...schema
