@@ -4,11 +4,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { Minor, Month } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import {
 	loadScheduledCategoryLines,
 	readScheduledOutflowProjections,
 	scheduledCategoryNetInMonth,
 } from "@/lib/services/scheduled-outflow-projections";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
 const MAY: Month = "2027-05";
@@ -127,15 +130,35 @@ describe("scheduled outflow projections and resolved overrides", () => {
 		expect(net(JUNE)).toBeUndefined();
 	});
 
-	it("leaves out an occurrence already posted ahead of nextDate, as after an undo moves nextDate back", () => {
+	it("leaves out an occurrence already posted ahead of nextDate, and projects it again once its posted transaction is deleted", () => {
 		const id = schedule({ nextDate: "2027-05-01", amount: -10000 });
-		db.insert(schema.scheduledTransactionOccurrence)
-			.values({ scheduledTransactionId: id, occurrenceDate: "2027-06-01" })
-			.run();
+		const schedules = new ScheduledTransactionService(db);
+		const grid = new BudgetGridService(db);
+		const { transactionId } = schedules.postOccurrence(
+			budgetId,
+			id,
+			"2027-06-01",
+		);
 
 		expect(project(MAY)).toMatchObject({ scheduledCount: 1 });
 		expect(project(JUNE)).toBeUndefined();
 		expect(net(JUNE)).toBeUndefined();
+		expect(
+			grid.getGridData(budgetId, JUNE).groups[0].categories[0].plan
+				.scheduledOutflow,
+		).toBe(0);
+
+		new TransactionService(db).delete(budgetId, transactionId);
+
+		expect(project(JUNE)).toMatchObject({
+			scheduledOutflow: 10000,
+			scheduledCount: 1,
+		});
+		expect(net(JUNE)).toBe(-10000);
+		expect(
+			grid.getGridData(budgetId, JUNE).groups[0].categories[0].plan
+				.scheduledOutflow,
+		).toBe(10000);
 	});
 
 	it("leaves out only the skipped occurrence of a biweekly schedule", () => {

@@ -2,6 +2,7 @@ import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { scheduledTransactionOccurrence } from "@/db/schema";
 import type { Day } from "../contracts/common";
 import type { DbExecutor } from "./payee-service";
+import { loadLivePostedOccurrenceDates } from "./recurring-service";
 
 /** A Link whose transaction still exists pays its occurrence. */
 export const liveLink = sql`(${scheduledTransactionOccurrence.status} = 'linked' and ${scheduledTransactionOccurrence.linkedTransactionId} is not null)`;
@@ -20,7 +21,8 @@ export const resolvedByOverride = or(
 /**
  * An occurrence already recorded as posted, or resolved by an override. A
  * posted one can lie on or after `nextDate` once an undo moves `nextDate` back
- * before it; it must neither be posted again nor projected.
+ * before it or it is entered early; while its posted ledger row still exists,
+ * it must neither be posted again nor projected.
  */
 const resolvedOccurrence = or(
 	eq(scheduledTransactionOccurrence.status, "posted"),
@@ -28,9 +30,10 @@ const resolvedOccurrence = or(
 );
 
 /**
- * The dates already posted or resolved by a Skip or live Link, per schedule
- * id, in one query. With `after`, only dates later than it. Schedules with
- * none are absent.
+ * The dates resolved by a Skip, a live Link, or a posted occurrence whose
+ * ledger row still exists, per schedule id. With `after`, only dates later
+ * than it. Schedules with none are absent. `nextDate` advancement and the
+ * scheduled projections share this function so they cannot drift.
  */
 export function loadResolvedOccurrenceDates(
 	db: DbExecutor,
@@ -43,6 +46,7 @@ export function loadResolvedOccurrenceDates(
 		.select({
 			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
 			date: scheduledTransactionOccurrence.occurrenceDate,
+			status: scheduledTransactionOccurrence.status,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
@@ -58,7 +62,21 @@ export function loadResolvedOccurrenceDates(
 			),
 		)
 		.all();
-	for (const { scheduleId, date } of rows) {
+	const postedScheduleIds = [
+		...new Set(
+			rows
+				.filter(({ status }) => status === "posted")
+				.map(({ scheduleId }) => scheduleId),
+		),
+	];
+	const livePosted =
+		postedScheduleIds.length === 0
+			? undefined
+			: loadLivePostedOccurrenceDates(db, postedScheduleIds);
+	for (const { scheduleId, date, status } of rows) {
+		if (status === "posted" && !livePosted?.get(scheduleId)?.has(date as Day)) {
+			continue;
+		}
 		const dates = byScheduleId.get(scheduleId) ?? new Set<Day>();
 		dates.add(date as Day);
 		byScheduleId.set(scheduleId, dates);

@@ -1,13 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import {
-	AmountsWorkspace,
-	stubAmountsWorkspaceFetch,
-} from "@/__tests__/components/amounts-workspace";
+import { renderRecurring } from "@/__tests__/components/recurring/all-recurring-harness";
 import { formatMonth } from "@/components/budget/month-navigator";
-import { RecurringPage } from "@/components/recurring/recurring-page";
 import {
 	addMonths,
 	lastDayOfMonth,
@@ -170,6 +164,7 @@ const DETECTED: DetectedRecurringCandidateDto[] = [
 	}),
 ];
 
+/** Renders the Recurring page through the shared harness; returns its requests. */
 async function renderPage(
 	fetchMonth: (month: Month) => Promise<Response> = async (month) =>
 		Response.json(monthOf(month)),
@@ -187,36 +182,15 @@ async function renderPage(
 		fetchDetected?: () => Promise<Response>;
 	} = {},
 ) {
-	const requests = vi.fn(async (url: string, init?: RequestInit) => {
-		const [path, query] = url.split("?");
-		if (path === "/api/budgets/budget/recurring/detected") {
-			return fetchDetected();
-		}
-		if (path === "/api/budgets/budget/recurring") {
-			return fetchMonth(new URLSearchParams(query).get("month") as Month);
-		}
-		if (path.startsWith("/api/budgets/budget/scheduled-transactions/")) {
-			return write(url, init);
-		}
-		throw new Error(`Unexpected request ${url}`);
+	const api = await renderRecurring({
+		schedules: [],
+		fetchMonth,
+		fetchDetected,
+		write,
+		timezone,
+		readOnly,
 	});
-	stubAmountsWorkspaceFetch(requests);
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	await render(
-		<QueryClientProvider client={client}>
-			<AmountsWorkspace>
-				<RecurringPage
-					budgetId="budget"
-					currency="USD"
-					timezone={timezone}
-					readOnly={readOnly}
-				/>
-			</AmountsWorkspace>
-		</QueryClientProvider>,
-	);
-	return requests;
+	return api.requests;
 }
 
 function row(scheduleId: string, dueDate: string) {
@@ -544,7 +518,7 @@ function formatDay(month: Month, day: string): string {
 	}).format(new Date(`${month}-${day}T00:00:00Z`));
 }
 
-it("shows Viewers no Skip, Link, Undo skip or Unlink actions", async () => {
+it("shows Viewers no Enter Now, Skip, Link, Undo skip or Unlink actions", async () => {
 	await renderPage(async (m) => Response.json(overriddenMonth(m)));
 	const month = getCurrentMonth();
 	await expect.element(row("gym", `${month}-22`)).toBeVisible();
@@ -552,7 +526,9 @@ it("shows Viewers no Skip, Link, Undo skip or Unlink actions", async () => {
 	await expect
 		.element(
 			page
-				.getByRole("button", { name: /^(Skip|Link|Undo skip|Unlink)/ })
+				.getByRole("button", {
+					name: /^(Enter Now|Skip|Link|Undo skip|Unlink)/,
+				})
 				.first(),
 		)
 		.not.toBeInTheDocument();
@@ -707,6 +683,120 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 	expect(JSON.parse(String(skip?.[1]?.body))).toEqual({
 		occurrenceDate: `${month}-08`,
 	});
+});
+
+it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skipped, or Paused one", async () => {
+	const month = getCurrentMonth();
+	const requests = await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					...monthOf(m).occurrences,
+					occurrence({
+						scheduleId: "gym",
+						dueDate: `${m}-22`,
+						payeeName: "Gym",
+						status: "skipped",
+					}),
+				],
+			}),
+		TIMEZONE,
+		{
+			readOnly: false,
+			write: async () =>
+				Response.json({ transactionId: "new", nextDate: null }),
+		},
+	);
+
+	await expect
+		.element(
+			row("gym", `${month}-08`).getByRole("button", { name: /^Enter Now/ }),
+		)
+		.toBeVisible();
+	// Paid (by Payee match or by its own post), awaiting confirmation, on a
+	// Paused schedule, or skipped: nothing to enter.
+	for (const [id, day] of [
+		["music", "03"],
+		["power", "05"],
+		["rent", "10"],
+		["savings", "20"],
+		["gym", "22"],
+	]) {
+		await expect
+			.element(
+				row(id, `${month}-${day}`).getByRole("button", { name: /^Enter Now/ }),
+			)
+			.not.toBeInTheDocument();
+	}
+	const before = monthRequests(requests);
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Enter Now Gym on/ })
+		.click();
+
+	await expect.poll(() => monthRequests(requests)).toBeGreaterThan(before);
+	const post = requests.mock.calls.find(([url]) =>
+		String(url).endsWith("/post"),
+	);
+	expect(post?.[0]).toBe("/api/budgets/budget/scheduled-transactions/gym/post");
+	expect(post?.[1]).toMatchObject({ method: "POST" });
+	expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+		occurrenceDate: `${month}-08`,
+	});
+});
+
+it("does not offer Enter Now on a linked occurrence with no visible resolution", async () => {
+	const month = getCurrentMonth();
+	await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					occurrence({
+						scheduleId: "phone",
+						dueDate: `${m}-25`,
+						payeeName: "Phone Co",
+						status: "missed",
+						override: "linked",
+						resolution: null,
+					}),
+				],
+			}),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", { name: /^Unlink/ }),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			row("phone", `${month}-25`).getByRole("button", { name: /^Enter Now/ }),
+		)
+		.not.toBeInTheDocument();
+});
+
+it("shows the error when Enter Now is rejected", async () => {
+	const month = getCurrentMonth();
+	await renderPage(undefined, TIMEZONE, {
+		readOnly: false,
+		write: async () =>
+			Response.json(
+				{ error: "Scheduled occurrence has already been posted" },
+				{ status: 409 },
+			),
+	});
+
+	await row("gym", `${month}-08`)
+		.getByRole("button", { name: /^Enter Now/ })
+		.click();
+
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Scheduled occurrence has already been posted");
 });
 
 it("lets an Editor Link a same-Payee transaction from the candidates", async () => {
@@ -1041,7 +1131,7 @@ it("lets an Editor Skip an occurrence from the mobile day agenda, but not a post
 		.not.toBeInTheDocument();
 });
 
-it("shows Viewers no Skip or Link actions in the mobile day agenda", async () => {
+it("shows Viewers no Skip, Link, Pause, Resume or End actions in the mobile day agenda", async () => {
 	await page.viewport(390, 844);
 	const month = getCurrentMonth();
 	await renderPage(async (m) => Response.json(workedExampleMonth(m)));
@@ -1054,7 +1144,9 @@ it("shows Viewers no Skip or Link actions in the mobile day agenda", async () =>
 		.element(agenda.getByTestId(`recurring-occurrence-paycheck-${month}-20`))
 		.toBeVisible();
 	await expect
-		.element(page.getByRole("button", { name: /^(Skip|Link)/ }))
+		.element(
+			page.getByRole("button", { name: /^(Skip|Link|Pause|Resume|End)/ }),
+		)
 		.not.toBeInTheDocument();
 });
 

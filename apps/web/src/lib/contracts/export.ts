@@ -12,7 +12,7 @@ export function isCsvExport(
 }
 
 /** The OpenBudget JSON backup format this version writes. */
-export const BACKUP_FORMAT_VERSION = 5;
+export const BACKUP_FORMAT_VERSION = 6;
 
 export const EXPORTS_DISABLED_MESSAGE =
 	"CSV and JSON exports are disabled while Hide Amounts is on.";

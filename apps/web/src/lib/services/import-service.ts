@@ -8,16 +8,24 @@ import {
 	importMapping,
 	transaction,
 } from "@/db/schema";
-import { type Day, isValidDay, type Minor } from "@/lib/contracts/common";
-import type {
-	ImportColumnMap,
-	ImportCommitInput,
-	ImportCommitResponse,
-	ImportFileType,
-	ImportMappingDto,
-	ImportPreviewResponse,
-	ImportRowPreview,
+import {
+	type BuiltInCsvPreset,
+	type Day,
+	isValidDay,
+	type Minor,
+} from "@/lib/contracts/common";
+import {
+	type ImportColumnMap,
+	type ImportCommitInput,
+	type ImportCommitResponse,
+	type ImportFileType,
+	type ImportMappingDto,
+	type ImportPreviewResponse,
+	type ImportRowPreview,
+	importMappingProblem,
+	isImportFileType,
 } from "@/lib/contracts/planning";
+import { detectCsvColumns } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
@@ -129,18 +137,6 @@ interface ParsedCandidateRow {
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
-}
-
-function isValidFileType(value: unknown): value is ImportFileType {
-	return value === "csv" || value === "ofx";
-}
-
-function normalizeHeader(header: string): string {
-	return header
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
 }
 
 function normalizeTextForHash(value: string | null): string {
@@ -298,108 +294,6 @@ export function parseCsv(
 	return rows;
 }
 
-export function guessCsvColumnMap(columns: string[]): ImportColumnMap {
-	const normalized = columns.map((col) => ({
-		original: col,
-		norm: normalizeHeader(col),
-	}));
-
-	const findExact = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm === candidate);
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const findContains = (candidates: string[]): string | undefined => {
-		for (const candidate of candidates) {
-			const match = normalized.find((c) => c.norm.includes(candidate));
-			if (match) return match.original;
-		}
-		return undefined;
-	};
-
-	const date =
-		findExact([
-			"date",
-			"transaction date",
-			"trans date",
-			"posting date",
-			"post date",
-			"posted date",
-			"txn date",
-		]) ??
-		findContains(["date"]) ??
-		"";
-
-	const payee =
-		findExact([
-			"payee",
-			"description",
-			"merchant",
-			"name",
-			"vendor",
-			"payee name",
-			"counterparty",
-		]) ?? findContains(["payee", "description", "merchant"]);
-
-	const memo =
-		findExact(["memo", "note", "notes", "reference", "details", "comment"]) ??
-		findContains(["memo", "note"]);
-
-	const inflow =
-		findExact([
-			"inflow",
-			"credit",
-			"deposit",
-			"deposits",
-			"credit amount",
-			"money in",
-		]) ?? findContains(["inflow", "credit", "deposit"]);
-
-	const outflow =
-		findExact([
-			"outflow",
-			"debit",
-			"withdrawal",
-			"withdrawals",
-			"debit amount",
-			"money out",
-		]) ?? findContains(["outflow", "debit", "withdrawal"]);
-
-	const amount =
-		findExact([
-			"amount",
-			"value",
-			"total",
-			"net amount",
-			"transaction amount",
-		]) ?? (!inflow && !outflow ? findContains(["amount"]) : undefined);
-
-	const importId = findExact([
-		"import id",
-		"importid",
-		"fitid",
-		"transaction id",
-		"txn id",
-		"reference id",
-	]);
-
-	const map: ImportColumnMap = { date };
-	if (amount) {
-		map.amount = amount;
-	} else {
-		if (inflow) map.inflow = inflow;
-		if (outflow) map.outflow = outflow;
-	}
-	if (payee) map.payee = payee;
-	if (memo) map.memo = memo;
-	if (importId) map.importId = importId;
-
-	return map;
-}
-
 export function parseImportDate(raw: string): Day | null {
 	const value = raw.trim();
 	if (!value) return null;
@@ -431,18 +325,167 @@ export function parseOfxDate(raw: string): Day | null {
 	return isValidDay(candidate) ? candidate : null;
 }
 
-const VALID_AMOUNT_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const COMMA_DECIMAL_CURRENCIES = new Set([
+	"ARS",
+	"BRL",
+	"CAD",
+	"CHF",
+	"CLP",
+	"COP",
+	"CZK",
+	"DKK",
+	"EUR",
+	"HUF",
+	"IDR",
+	"ISK",
+	"NOK",
+	"PLN",
+	"RON",
+	"SEK",
+	"TRY",
+	"UAH",
+	"VND",
+	"ZAR",
+]);
+
+const US_GROUPED_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const SPACE_GROUPED_DOT_OR_WHOLE_RE =
+	/^\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:\.\d+)?$/;
+const SWISS_GROUPED_NUMBER_RE = /^\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?$/;
+const INDIAN_GROUPED_NUMBER_RE = /^\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
+const DOT_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:\.\d{3})+,\d+$/;
+const SPACE_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:[ \u00A0\u202F]\d{3})+,\d+$/;
+const ZERO_DEC_DOT_GROUPED_RE = /^\d{1,3}(?:\.\d{3})+$/;
+const MULTI_DOT_GROUPED_WHOLE_RE = /^\d{1,3}(?:\.\d{3}){2,}$/;
+const PLAIN_COMMA_DEC_RE = /^\d+,\d+$/;
+
+const UNIVERSAL_SYMBOL_SOURCE = String.raw`(?:[A-Z][a-zA-Z]{0,2}\p{Sc}|\p{Sc})`;
 
 /**
- * Parses currency-formatted amount strings (symbols, commas, leading +/-,
- * accounting parentheses) into integer minor units for the given currency.
+ * Non-`\p{Sc}` textual currency symbols scoped to their matching ISO 4217 code
+ * so bare alphabetic tokens (e.g. `R`, `RO`, `KD`, `TL`, `kr`) never strip
+ * prefixes/suffixes on unrelated currencies.
+ */
+const CURRENCY_SCOPED_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
+	AED: ["Dhs.", "Dhs", "DH", "د.إ.", "د.إ"],
+	BHD: ["BD", "د.ب.", "د.ب"],
+	CHF: ["SFr.", "Fr."],
+	CZK: ["Kč"],
+	DKK: ["kr.", "kr"],
+	HUF: ["Ft"],
+	IDR: ["Rp"],
+	INR: ["Rs.", "Rs"],
+	ISK: ["kr.", "kr"],
+	JOD: ["JD", "د.أ.", "د.أ"],
+	KWD: ["KD", "د.ك.", "د.ك"],
+	MYR: ["RM"],
+	NOK: ["kr.", "kr"],
+	OMR: ["R.O.", "RO", "ر.ع.", "ر.ع"],
+	PHP: ["Php"],
+	PLN: ["zł"],
+	RON: ["lei"],
+	SAR: ["SR", "ر.س.", "ر.س"],
+	SEK: ["kr.", "kr"],
+	TRY: ["TL"],
+	UAH: ["грн.", "грн"],
+	ZAR: ["R"],
+};
+
+const PREFIX_ISO_RE = new RegExp(
+	String.raw`^[A-Z]{3}(?=[ \u00A0\u202F+-]|${UNIVERSAL_SYMBOL_SOURCE}|\d)`,
+	"u",
+);
+const SUFFIX_ISO_RE = /(?:[ \u00A0\u202F]+[A-Z]{3}|(?<=\d)[A-Z]{3})$/;
+
+interface CompiledCurrencyMatchers {
+	prefixSymbolRe: RegExp;
+	suffixSymbolRe: RegExp;
+}
+
+const COMPILED_CURRENCY_MATCHERS = new Map<string, CompiledCurrencyMatchers>();
+
+function escapeRegExpLiteral(token: string): string {
+	return token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getCurrencyMatchers(currencyCode: string): CompiledCurrencyMatchers {
+	const cached = COMPILED_CURRENCY_MATCHERS.get(currencyCode);
+	if (cached) return cached;
+
+	const scoped = CURRENCY_SCOPED_SYMBOLS[currencyCode] ?? [];
+	const symbolSource =
+		scoped.length > 0
+			? `(?:${UNIVERSAL_SYMBOL_SOURCE}|${scoped.map(escapeRegExpLiteral).join("|")})`
+			: UNIVERSAL_SYMBOL_SOURCE;
+
+	const compiled: CompiledCurrencyMatchers = {
+		prefixSymbolRe: new RegExp(
+			String.raw`^(${symbolSource})(?=[ \u00A0\u202F+-]|\d)`,
+			"u",
+		),
+		suffixSymbolRe: new RegExp(
+			String.raw`(?:[ \u00A0\u202F]+|(?<=\d))(${symbolSource})$`,
+			"u",
+		),
+	};
+	COMPILED_CURRENCY_MATCHERS.set(currencyCode, compiled);
+	return compiled;
+}
+
+function normalizeAmountDigits(
+	value: string,
+	currencyCode: string,
+	exponent: number,
+): string | null {
+	if (
+		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
+		(MULTI_DOT_GROUPED_WHOLE_RE.test(value) ||
+			(exponent === 0 && ZERO_DEC_DOT_GROUPED_RE.test(value)))
+	) {
+		return value.replace(/\./g, "");
+	}
+	if (US_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/,/g, "");
+	}
+	if (SPACE_GROUPED_DOT_OR_WHOLE_RE.test(value)) {
+		return value.replace(/[ \u00A0\u202F]/g, "");
+	}
+	if (SWISS_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/['’]/g, "").replace(",", ".");
+	}
+	if (INDIAN_GROUPED_NUMBER_RE.test(value)) {
+		return value.replace(/,/g, "");
+	}
+	if (DOT_GROUPED_COMMA_DEC_RE.test(value)) {
+		return value.replace(/\./g, "").replace(",", ".");
+	}
+	if (SPACE_GROUPED_COMMA_DEC_RE.test(value)) {
+		return value.replace(/[ \u00A0\u202F]/g, "").replace(",", ".");
+	}
+	if (
+		exponent > 0 &&
+		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
+		PLAIN_COMMA_DEC_RE.test(value)
+	) {
+		const [, fracPart = ""] = value.split(",");
+		if (fracPart.length <= exponent) {
+			return value.replace(",", ".");
+		}
+	}
+	return null;
+}
+
+/**
+ * Parses currency-formatted amount strings (symbols, commas/locale grouping,
+ * leading +/-, accounting parentheses) into integer minor units for the given
+ * currency.
  */
 export function parseImportAmount(
 	raw: string,
 	currencyCode: string,
 ): Minor | null {
-	let value = raw.trim();
-	if (!value) return null;
+	let value = raw.replace(/[\u200E\u200F\u061C]/g, "").trim();
+	if (!value || /[\r\n\t]/.test(value)) return null;
 
 	let negative = false;
 	let hasParens = false;
@@ -474,34 +517,36 @@ export function parseImportAmount(
 
 	if (!consumeSign()) return null;
 
+	const { prefixSymbolRe, suffixSymbolRe } = getCurrencyMatchers(currencyCode);
 	let hasPrefixIso = false;
 	let hasPrefixSymbol = false;
 
-	if (/^[A-Z]{3}(?=[\s+-]|[$€£¥₹]|\d)/.test(value)) {
+	if (PREFIX_ISO_RE.test(value)) {
 		hasPrefixIso = true;
 		value = value.slice(3).trimStart();
 		if (!consumeSign()) return null;
 	}
 
-	if (/^[$€£¥₹]/.test(value)) {
+	const prefixSymbolMatch = prefixSymbolRe.exec(value);
+	if (prefixSymbolMatch) {
 		hasPrefixSymbol = true;
-		value = value.slice(1).trimStart();
+		value = value.slice(prefixSymbolMatch[1].length).trimStart();
 		if (!consumeSign()) return null;
 	}
 
-	if (!hasPrefixIso && /(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/.test(value)) {
-		value = value.replace(/(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/, "").trimEnd();
+	if (!hasPrefixIso && SUFFIX_ISO_RE.test(value)) {
+		value = value.replace(SUFFIX_ISO_RE, "").trimEnd();
 	}
-	if (!hasPrefixSymbol && /[$€£¥₹]$/.test(value)) {
-		value = value.slice(0, -1).trimEnd();
+	if (!hasPrefixSymbol && suffixSymbolRe.test(value)) {
+		value = value.replace(suffixSymbolRe, "").trimEnd();
 	}
 
-	if (!VALID_AMOUNT_NUMBER_RE.test(value)) {
+	const exponent = getMinorUnitExponent(currencyCode);
+	const normalized = normalizeAmountDigits(value, currencyCode, exponent);
+	if (normalized === null) {
 		return null;
 	}
 
-	const normalized = value.replace(/,/g, "");
-	const exponent = getMinorUnitExponent(currencyCode);
 	const [wholePart, fracPart = ""] = normalized.split(".");
 
 	let scaled: number;
@@ -619,30 +664,9 @@ export class ImportService {
 			throw new ImportServiceError(404, "Budget not found");
 		}
 
-		const name = typeof input.name === "string" ? input.name.trim() : "";
-		if (!name) {
-			throw new ImportServiceError(400, "Mapping name is required");
-		}
-		if (!isValidFileType(input.fileType)) {
-			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
-		}
-		if (
-			!input.columnMap ||
-			typeof input.columnMap !== "object" ||
-			Array.isArray(input.columnMap)
-		) {
-			throw new ImportServiceError(400, "columnMap must be an object");
-		}
-		if (
-			input.fileType === "csv" &&
-			(typeof input.columnMap.date !== "string" ||
-				input.columnMap.date.trim().length === 0)
-		) {
-			throw new ImportServiceError(
-				400,
-				"columnMap.date is required for CSV mappings",
-			);
-		}
+		const problem = importMappingProblem(input);
+		if (problem) throw new ImportServiceError(400, problem);
+		const name = input.name.trim();
 
 		const id = generateId();
 		const now = new Date();
@@ -707,8 +731,12 @@ export class ImportService {
 		contents: string,
 		currencyCode: string,
 		columnMap?: ImportColumnMap,
-	): { columns: string[]; candidates: ParsedCandidateRow[] } {
-		if (!isValidFileType(fileType)) {
+	): {
+		columns: string[];
+		candidates: ParsedCandidateRow[];
+		detectedPreset: BuiltInCsvPreset | null;
+	} {
+		if (!isImportFileType(fileType)) {
 			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
 		}
 		if (typeof contents !== "string") {
@@ -731,7 +759,10 @@ export class ImportService {
 		}
 
 		if (fileType === "ofx") {
-			return this.parseOfxCandidates(contents, currencyCode);
+			return {
+				...this.parseOfxCandidates(contents, currencyCode),
+				detectedPreset: null,
+			};
 		}
 		return this.parseCsvCandidates(contents, currencyCode, columnMap);
 	}
@@ -740,10 +771,14 @@ export class ImportService {
 		contents: string,
 		currencyCode: string,
 		providedMap?: ImportColumnMap,
-	): { columns: string[]; candidates: ParsedCandidateRow[] } {
+	): {
+		columns: string[];
+		candidates: ParsedCandidateRow[];
+		detectedPreset: BuiltInCsvPreset | null;
+	} {
 		const parsedRows = parseCsv(contents, { maxDataRows: MAX_IMPORT_ROWS });
 		if (parsedRows.length === 0) {
-			return { columns: [], candidates: [] };
+			return { columns: [], candidates: [], detectedPreset: null };
 		}
 
 		const columns = parsedRows[0].map((col) => col.trim());
@@ -756,7 +791,8 @@ export class ImportService {
 			}
 		});
 
-		const columnMap = providedMap ?? guessCsvColumnMap(columns);
+		const detection = detectCsvColumns(columns);
+		const columnMap = providedMap ?? detection.columnMap;
 		const getCell = (row: string[], columnName?: string): string => {
 			if (!columnName) return "";
 			const idx = colIndex.get(columnName);
@@ -793,7 +829,11 @@ export class ImportService {
 			const rawMemo = getCell(row, columnMap.memo);
 			const memo = rawMemo.length > 0 ? rawMemo : null;
 
-			const originalStatement = payeeName ?? memo;
+			const rawOriginalStatement = getCell(row, columnMap.originalStatement);
+			const originalStatement =
+				rawOriginalStatement.length > 0
+					? rawOriginalStatement
+					: (payeeName ?? memo);
 
 			const rawImportId = getCell(row, columnMap.importId);
 			const explicitImportId =
@@ -856,7 +896,7 @@ export class ImportService {
 			};
 		});
 
-		return { columns, candidates };
+		return { columns, candidates, detectedPreset: detection.preset };
 	}
 
 	private parseOfxCandidates(
@@ -1019,7 +1059,7 @@ export class ImportService {
 
 	preview(budgetId: string, input: ImportPreviewInput): ImportPreviewResponse {
 		const { currency } = this.getAccountAndCurrency(budgetId, input.accountId);
-		const { columns, candidates } = this.validateBoundsAndParse(
+		const { columns, candidates, detectedPreset } = this.validateBoundsAndParse(
 			input.fileType,
 			input.contents,
 			currency,
@@ -1034,7 +1074,7 @@ export class ImportService {
 			candidates,
 			existingImportIds,
 		);
-		return { columns, rows };
+		return { columns, rows, detectedPreset };
 	}
 
 	commit(budgetId: string, input: ImportCommitInput): ImportCommitResponse {

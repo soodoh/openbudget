@@ -312,7 +312,34 @@ describe("ScheduledTransactionService", () => {
 		});
 	});
 
-	it("never reposts a recorded occurrence even if its ledger entry is deleted and the schedule is edited", () => {
+	it("never reposts a recorded occurrence while its ledger entry still exists, even if re-dated and the schedule is edited", () => {
+		const schedule = service.create("budget", base);
+		const ledger = new TransactionService(db);
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+		const [first] = ledger.list("budget").transactions;
+		service.catchUp("budget", new Date("2024-02-29T12:00:00Z"));
+		const [second] = ledger.list("budget").transactions;
+		ledger.update("budget", second.id, { date: "2024-03-02" });
+
+		service.update("budget", schedule.id, {
+			nextDate: "2024-02-29",
+			expectedNextDate: "2024-03-31",
+			amount: -2100,
+		});
+		service.catchUp("budget", new Date("2024-03-31T12:00:00Z"));
+
+		expect(ledger.list("budget").transactions).toMatchObject([
+			{
+				date: "2024-03-29",
+				amount: -2100,
+				scheduledTransactionId: schedule.id,
+			},
+			{ id: second.id, date: "2024-03-02", amount: -1500 },
+			{ id: first.id, date: "2024-01-31", amount: -1500 },
+		]);
+	});
+
+	it("reposts an occurrence during catch-up once its posted ledger entry is deleted and nextDate returns to it", () => {
 		const schedule = service.create("budget", base);
 		const ledger = new TransactionService(db);
 		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
@@ -331,6 +358,11 @@ describe("ScheduledTransactionService", () => {
 		expect(ledger.list("budget").transactions).toMatchObject([
 			{
 				date: "2024-03-29",
+				amount: -2100,
+				scheduledTransactionId: schedule.id,
+			},
+			{
+				date: "2024-02-29",
 				amount: -2100,
 				scheduledTransactionId: schedule.id,
 			},

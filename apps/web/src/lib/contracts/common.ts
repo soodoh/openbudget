@@ -452,6 +452,24 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	every_other_year: "Every Other Year",
 	custom_days: "Custom Days",
 };
+/** What a schedule's cadence reads as: "Monthly", or "Every 10d". */
+export function scheduleFrequencyLabel({
+	frequency,
+	intervalDays,
+}: {
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+}): string {
+	return frequency === "custom_days" && intervalDays
+		? `Every ${intervalDays}d`
+		: SCHEDULE_FREQUENCY_LABELS[frequency];
+}
+export function scheduleAutoPostLabel(autoPost: boolean): string {
+	return autoPost ? "Auto-post" : "Reminder only";
+}
+export function scheduleSplitLabel(splitCount: number): string {
+	return `Split (${splitCount})`;
+}
 /**
  * The cadences local detection proposes for a Detected Recurring candidate:
  * weekly, biweekly, monthly, quarterly and yearly.
@@ -1308,6 +1326,13 @@ export const SYNC_ENTITY_TYPES = [
 	"scheduled_transaction",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
+
+/** Built-in single-account Register Import CSV presets auto-detected from headers. */
+export const BUILT_IN_CSV_PRESETS = [
+	"Monarch Money",
+	"YNAB Register CSV",
+] as const;
+export type BuiltInCsvPreset = (typeof BUILT_IN_CSV_PRESETS)[number];
 
 /** Per-user per-**Budget** landing tab options when opening `/budgets/$budgetId`. */
 export const DASHBOARD_LANDING_TABS = [
