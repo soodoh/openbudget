@@ -4,6 +4,7 @@ import {
 	between,
 	eq,
 	exists,
+	gt,
 	inArray,
 	lte,
 	ne,
@@ -109,6 +110,32 @@ export class ScheduledTransactionService {
 	list(budgetId: string): ScheduledTransactionDto[] {
 		const rows = selectSchedules(this.db, budgetId)
 			.orderBy(asc(scheduledTransaction.nextDate))
+			.all();
+		return toDtos(this.db, rows);
+	}
+
+	/** The Scheduled Transaction, if it belongs to the Budget; otherwise 404. */
+	getById(budgetId: string, scheduleId: string): ScheduledTransactionDto {
+		return toDtos(this.db, [requireSchedule(this.db, budgetId, scheduleId)])[0];
+	}
+
+	/**
+	 * Every Scheduled Transaction, or with `changedAfterRevision` only those
+	 * whose **Budget Revision** moved past it. A split line or Tag edit counts
+	 * as a change to its schedule (the revision triggers stamp the parent).
+	 */
+	listForDeltaSync(
+		budgetId: string,
+		{ changedAfterRevision }: { changedAfterRevision?: number } = {},
+	): ScheduledTransactionDto[] {
+		const rows = selectSchedules(
+			this.db,
+			budgetId,
+			changedAfterRevision === undefined
+				? undefined
+				: gt(scheduledTransaction.updatedRevision, changedAfterRevision),
+		)
+			.orderBy(asc(scheduledTransaction.nextDate), asc(scheduledTransaction.id))
 			.all();
 		return toDtos(this.db, rows);
 	}
