@@ -1606,6 +1606,68 @@ export const SYNC_ENTITY_TYPES = [
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
 
+// --- Forecast Mode Goals (ADR-0005) ---
+
+/** Account-backed **Goal** kinds in **Forecast Mode**. */
+export const GOAL_KINDS = ["save_up", "pay_down"] as const;
+export type GoalKind = (typeof GOAL_KINDS)[number];
+export const GOAL_KIND_LABELS: Record<GoalKind, string> = {
+	save_up: "Save Up",
+	pay_down: "Pay Down",
+};
+
+/** How a **Fund Allocation** claims an account's balance for a **Save Up** **Goal**. */
+export const GOAL_ALLOCATION_MODES = ["fixed_amount", "full_balance"] as const;
+export type GoalAllocationMode = (typeof GOAL_ALLOCATION_MODES)[number];
+export const GOAL_ALLOCATION_MODE_LABELS: Record<GoalAllocationMode, string> = {
+	fixed_amount: "Fixed amount",
+	full_balance: "Full balance",
+};
+
+/** How a ledger transaction or split links to a **Save Up** **Goal**. */
+export const GOAL_LINK_KINDS = ["contribution", "spend_from_goal"] as const;
+export type GoalLinkKind = (typeof GOAL_LINK_KINDS)[number];
+export const GOAL_LINK_KIND_LABELS: Record<GoalLinkKind, string> = {
+	contribution: "Contribution",
+	spend_from_goal: "Spend from Goal",
+};
+
+/** How a liability payment is tracked in **Forecast Mode** (Double-Count Guard). */
+export const GOAL_LIABILITY_TRACKING_PATHS = [
+	"pay_down_goal",
+	"expense_category",
+	"unplanned",
+] as const;
+export type GoalLiabilityTrackingPath =
+	(typeof GOAL_LIABILITY_TRACKING_PATHS)[number];
+export const GOAL_LIABILITY_TRACKING_PATH_LABELS: Record<
+	GoalLiabilityTrackingPath,
+	string
+> = {
+	pay_down_goal: "Pay Down Goal",
+	expense_category: "Expense Category",
+	unplanned: "Unplanned",
+};
+
+/** Progress classification for a **Goal** projection. */
+export const GOAL_STATUSES = ["ahead", "on_track", "at_risk"] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+export const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
+	ahead: "Ahead",
+	on_track: "On track",
+	at_risk: "At risk",
+};
+
+/**
+ * Why account-backed **Goals** can't be used in a `mode` **Budget**, or null
+ * when they can (ADR-0005). Used by `GoalService` (422).
+ */
+export function goalModeRefusal(mode: BudgetMode): string | null {
+	return mode === "forecast"
+		? null
+		: "Goals are only available in Forecast Mode";
+}
+
 /** Built-in single-account Register Import CSV presets auto-detected from headers. */
 export const BUILT_IN_CSV_PRESETS = [
 	"Monarch Money",

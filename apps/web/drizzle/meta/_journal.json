@@ -358,6 +358,13 @@
       "when": 1797262026303,
       "tag": "0050_investment_accounts_holdings",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1797265768094,
+      "tag": "0051_forecast_goals",
+      "breakpoints": true
     }
   ]
 }

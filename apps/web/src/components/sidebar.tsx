@@ -8,7 +8,7 @@ import {
 
 import { BudgetSwitcher } from "@/components/navigation/budget-switcher";
 import { SidebarAccounts } from "@/components/navigation/sidebar-accounts";
-import { workspaceNavigation } from "@/components/navigation/workspace-navigation";
+import { getWorkspaceNavigation } from "@/components/navigation/workspace-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
 	DropdownMenu,
@@ -118,7 +118,7 @@ export function AppSidebar({
 					<SidebarGroupContent>
 						<SidebarMenu>
 							{budgetId ? (
-								workspaceNavigation.map((item) => (
+								getWorkspaceNavigation(budget?.mode).map((item) => (
 									<SidebarMenuItem key={item.to}>
 										<SidebarMenuButton
 											tooltip={item.label}
