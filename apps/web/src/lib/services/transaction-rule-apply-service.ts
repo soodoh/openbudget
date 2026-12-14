@@ -12,6 +12,7 @@ import {
 	applyTransactionRulesInput,
 	type PreviewTransactionRuleApplyInput,
 	previewTransactionRuleApplyInput,
+	ruleRequiresRepair,
 	type TransactionRuleApplyPreview,
 	type TransactionRuleApplyResult,
 	type TransactionRuleDefinition,
@@ -114,6 +115,12 @@ export class TransactionRuleApplyService {
 			)
 			.get();
 		if (!rule) throw new ServiceError(404, "Transaction Rule not found");
+		if (ruleRequiresRepair(rule)) {
+			throw new ServiceError(
+				422,
+				`Fix and save this rule before applying it. ${rule.warningMessage ?? ""}`.trim(),
+			);
+		}
 		// Applying one rule runs it even while it is switched off for imports.
 		return [{ ...rule, enabled: true, stopProcessing: false, priority: 0 }];
 	}

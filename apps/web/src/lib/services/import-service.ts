@@ -177,11 +177,13 @@ function decodeXmlEntities(text: string): string {
 
 export interface ParseCsvOptions {
 	maxDataRows?: number;
+	delimiter?: "," | "\t";
 }
 
 /**
- * RFC 4180 compliant CSV parser supporting quoted fields, escaped "" quotes,
- * embedded commas/newlines, and CRLF/LF line endings.
+ * RFC 4180 compliant delimited text parser (CSV or TSV) supporting quoted
+ * fields, escaped "" quotes, embedded delimiters/newlines, and CRLF/LF line
+ * endings.
  */
 export function parseCsv(
 	contents: string,
@@ -189,6 +191,7 @@ export function parseCsv(
 ): string[][] {
 	const text = contents.startsWith("\uFEFF") ? contents.slice(1) : contents;
 	const maxDataRows = options?.maxDataRows;
+	const delimiter = options?.delimiter ?? ",";
 	const rows: string[][] = [];
 	let currentRow: string[] = [];
 	let field = "";
@@ -240,7 +243,7 @@ export function parseCsv(
 		}
 
 		if (closedQuote) {
-			if (ch === ",") {
+			if (ch === delimiter) {
 				currentRow.push(field);
 				field = "";
 				closedQuote = false;
@@ -267,7 +270,7 @@ export function parseCsv(
 					"Malformed CSV: unexpected quote in unquoted field",
 				);
 			}
-		} else if (ch === ",") {
+		} else if (ch === delimiter) {
 			currentRow.push(field);
 			field = "";
 		} else if (ch === "\r" || ch === "\n") {

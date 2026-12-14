@@ -1278,6 +1278,10 @@ export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
 	payee: "Payee",
 	tag: "Tag",
 };
+/** Placeholder for an empty list criterion in summaries and read-only pickers. */
+export const RULE_UNSET_REFERENCE_LABEL = "(unset)";
+/** Placeholder for a blank Auto-Split line Category in rule summaries. */
+export const RULE_UNSET_CATEGORY_LABEL = "(unset Category)";
 
 // --- Bank Sync ---
 

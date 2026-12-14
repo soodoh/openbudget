@@ -300,6 +300,10 @@ export const budgetMoveLog = sqliteTable(
 		amount: integer("amount").notNull(),
 		actorUserId: text("actor_user_id").notNull(),
 		actorNameSnapshot: text("actor_name_snapshot").notNull(),
+		// Set when a Personal Access Token made the move over /api/v1 (ADR-0008).
+		// Snapshots with no foreign key, so the history outlives the token.
+		sourceTokenId: text("source_token_id"),
+		sourceTokenName: text("source_token_name"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	},
 	(table) => [

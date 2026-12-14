@@ -3,6 +3,8 @@ import {
 	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_MEMO_MODE_LABELS,
 	RULE_OPERATOR_LABELS,
+	RULE_UNSET_CATEGORY_LABEL,
+	RULE_UNSET_REFERENCE_LABEL,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	type TransactionRuleFilter,
@@ -40,6 +42,7 @@ function namesOf(
 	names: ReadonlyMap<string, string>,
 	missing: string,
 ) {
+	if (ids.length === 0) return RULE_UNSET_REFERENCE_LABEL;
 	return ids.map((id) => names.get(id) ?? missing).join(", ");
 }
 
@@ -124,7 +127,9 @@ export function describeRuleActions(
 								? `${line.share.basisPoints / 100}%`
 								: formatCurrency(line.share.amount, names.currency);
 						const categoryName =
-							names.categories.get(line.categoryId) ?? "Unknown Category";
+							line.categoryId === ""
+								? RULE_UNSET_CATEGORY_LABEL
+								: (names.categories.get(line.categoryId) ?? "Unknown Category");
 						const attribution =
 							line.attributedUserId === undefined
 								? ""

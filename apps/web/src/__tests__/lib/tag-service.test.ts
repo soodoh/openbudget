@@ -566,7 +566,7 @@ describe("TagService", () => {
 		}
 
 		expect(byId.get(mixedLosslessAndAddTagRule.id)).toMatchObject({
-			enabled: true,
+			enabled: false,
 			hasWarning: true,
 			warningMessage: 'Tag "Seasonal" was deleted. Tag "Bulk" was deleted.',
 			conditions: [
@@ -579,8 +579,33 @@ describe("TagService", () => {
 			],
 			actions: {
 				removeTagIds: [],
-				addTagIds: [seasonal.id, bulk.id],
+				addTagIds: [],
 			},
+		});
+		expect(byId.get(emptiedHasAnyRule.id)).toMatchObject({
+			conditions: [
+				{ field: "tags", enabled: true, operator: "has_any", tagIds: [] },
+			],
+		});
+		expect(byId.get(hasNoneRule.id)).toMatchObject({
+			conditions: [
+				{
+					field: "tags",
+					enabled: true,
+					operator: "has_none",
+					tagIds: [online.id],
+				},
+			],
+		});
+		expect(byId.get(hasAllRule.id)).toMatchObject({
+			conditions: [
+				{
+					field: "tags",
+					enabled: true,
+					operator: "has_all",
+					tagIds: [online.id],
+				},
+			],
 		});
 		for (const nonLosslessId of [
 			emptiedHasAnyRule.id,
@@ -588,10 +613,15 @@ describe("TagService", () => {
 			hasAllRule.id,
 		]) {
 			expect(byId.get(nonLosslessId)).toMatchObject({
-				enabled: true,
+				enabled: false,
 				hasWarning: true,
 				warningMessage: 'Tag "Bulk" was deleted.',
 			});
+		}
+		for (const rule of byId.values()) {
+			const serialized = JSON.stringify(rule);
+			expect(serialized).not.toContain(seasonal.id);
+			expect(serialized).not.toContain(bulk.id);
 		}
 		expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 	});

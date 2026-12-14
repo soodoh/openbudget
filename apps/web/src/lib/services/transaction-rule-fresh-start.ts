@@ -19,11 +19,12 @@ import type {
 import { generateId } from "@/lib/id";
 import {
 	mapRuleReferences,
-	type RuleReference,
 	type RuleReferenceKind,
+	reconcileDeadRuleReferences,
 	ruleReferenceIds,
 } from "@/lib/transaction-rule-references";
 import type { DbExecutor } from "./payee-service";
+import { joinWarnings } from "./transaction-rule-warnings";
 
 /** The old→new id maps a Fresh Start built while cloning the Budget. */
 export interface TransactionRuleCloneContext {
@@ -75,7 +76,7 @@ function lostReferenceLabel(
 /** The new Budget's ID for a source reference, or undefined when it was not carried over. */
 function carriedOverId(
 	context: TransactionRuleCloneContext,
-	{ kind, id }: RuleReference,
+	{ kind, id }: { kind: RuleReferenceKind; id: string },
 ): string | undefined {
 	switch (kind) {
 		case "account":
@@ -108,25 +109,38 @@ function carriedOverId(
 }
 
 /**
- * Rewrites one rule's references for the new Budget, naming the ones it
- * lacks. A lost ID in an IF criterion stays in place: no row in the new
- * Budget has it, so the criterion matches no more rows than before, and the
- * rule cannot be saved again until it is replaced. Lost THEN references are
- * dropped, so the rule does less, never more.
+ * Rewrites one rule's references for the new Budget with the same slot
+ * semantics as deleting the rows it lacks: lost IDs in lossless slots (an `is`
+ * or `has_any` criterion that keeps another ID, Remove Tags, optional
+ * Auto-Split line Payee and Tags) are dropped silently, and a lost Reviewer
+ * becomes Anyone. Lost IDs in any other slot leave it unresolved (a blank
+ * criterion list or Auto-Split line Category, an Unchanged category action, no
+ * Set Payee) and are named so the caller can turn the rule off and warn. No
+ * source-Budget ID survives.
  */
 function remapRule(
 	rule: { conditions: RuleCondition[]; actions: RuleActions },
 	context: TransactionRuleCloneContext,
 	names: ReadonlyMap<string, string>,
 ) {
-	const lost = new Set<string>();
-	const remapped = mapRuleReferences(rule, (reference) => {
-		const mapped = carriedOverId(context, reference);
-		if (mapped !== undefined) return mapped;
-		if (reference.kind === "reviewer") return null;
-		lost.add(lostReferenceLabel(reference.kind, names.get(reference.id)));
-		return reference.site === "condition" ? reference.id : null;
-	});
+	const reconciled = reconcileDeadRuleReferences(
+		rule,
+		(reference) =>
+			reference.kind !== "reviewer" &&
+			carriedOverId(context, reference) === undefined,
+	);
+	const lost = new Set(
+		reconciled.nonLosslessDead.map((reference) =>
+			lostReferenceLabel(
+				reference.kind as LostReferenceKind,
+				names.get(reference.id),
+			),
+		),
+	);
+	const remapped = mapRuleReferences(
+		reconciled,
+		(reference) => carriedOverId(context, reference) ?? null,
+	);
 	return { ...remapped, lost };
 }
 
@@ -163,8 +177,10 @@ function loadReferenceNames(
 
 /**
  * Copies the source Budget's Transaction Rules into a Fresh Start, keeping
- * their order, enabled and stop flags. A rule that referenced something the
- * new Budget lacks is turned off and flagged with a warning naming it.
+ * their order, enabled and stop flags, unresolved slots and warnings. A rule
+ * that loses a reference in a non-lossless slot is turned off and flagged,
+ * with a warning naming what was not carried over appended to any earlier
+ * one.
  */
 export function cloneTransactionRules(
 	db: DbExecutor,
@@ -210,7 +226,9 @@ export function cloneTransactionRules(
 				actions,
 				hasWarning: broken || rule.hasWarning,
 				warningMessage: broken
-					? `Not carried over by Fresh Start: ${[...lost].join(", ")}.`
+					? joinWarnings(rule.warningMessage, [
+							`Not carried over by Fresh Start: ${[...lost].join(", ")}.`,
+						])
 					: rule.warningMessage,
 			})
 			.run();

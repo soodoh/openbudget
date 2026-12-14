@@ -1,71 +1,34 @@
 import { eq } from "drizzle-orm";
 import { transactionRule } from "@/db/schema";
-import type {
-	RuleActions,
-	RuleCondition,
-} from "@/lib/contracts/transaction-rules";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	deletedRowRuleWarning,
 	demotedMemberRuleWarning,
 	listRuleReferences,
 	mapRuleReferences,
-	pruneLosslessRuleReferences,
 	type RuleReferenceKind,
 	type RuleRowReferenceKind,
+	reconcileDeadRuleReferences,
 	removedMemberRuleWarning,
-	ruleReferenceIds,
 	WIDENED_MEMBER_RULE_WARNING,
 } from "@/lib/transaction-rule-references";
 
-function joinWarnings(
+/** Appends warning sentences to a rule's existing warning, keeping the earlier reason. */
+export function joinWarnings(
 	existing: string | null,
 	added: readonly string[],
 ): string {
 	return [...(existing ? [existing] : []), ...added].join(" ");
 }
 
-function deletedRowWarningsFor(
-	rule: { conditions: readonly RuleCondition[]; actions: RuleActions },
-	kind: RuleRowReferenceKind,
-	deleted: readonly { id: string; name: string }[],
-): string[] {
-	const referencedIds = new Set(ruleReferenceIds(rule, kind));
-	if (referencedIds.size === 0) return [];
-	return deleted
-		.filter((row) => referencedIds.delete(row.id))
-		.map((row) => deletedRowRuleWarning(kind, row.name));
-}
-
-function appendRuleWarnings(
-	db: DbExecutor,
-	budgetId: string,
-	warningsFor: (rule: typeof transactionRule.$inferSelect) => string[],
-): void {
-	for (const rule of db
-		.select()
-		.from(transactionRule)
-		.where(eq(transactionRule.budgetId, budgetId))
-		.all()) {
-		const added = warningsFor(rule);
-		if (added.length === 0) continue;
-		db.update(transactionRule)
-			.set({
-				hasWarning: true,
-				warningMessage: joinWarnings(rule.warningMessage, added),
-				updatedAt: new Date(),
-			})
-			.where(eq(transactionRule.id, rule.id))
-			.run();
-	}
-}
-
 /**
- * Safe-prunes semantically lossless references to `deleted` rows from every
- * Transaction Rule in the Budget, and flags rules that still reference any
- * deleted row in a non-lossless slot so Needs Attention lists them.
+ * Removes every reference to `deleted` rows from the Budget's Transaction
+ * Rules. Lossless slots are stripped silently. A rule that loses a reference
+ * in a non-lossless slot is left with an unresolved blank or stripped slot,
+ * turned off, and flagged with the deleted-row sentence appended to its
+ * warning so Needs Attention lists it until it is fixed and saved.
  */
-export function pruneAndFlagRulesNamingDeletedRows(
+export function transitionRulesNamingDeletedRows(
 	db: DbExecutor,
 	budgetId: string,
 	kind: RuleRowReferenceKind,
@@ -81,17 +44,19 @@ export function pruneAndFlagRulesNamingDeletedRows(
 		.from(transactionRule)
 		.where(eq(transactionRule.budgetId, budgetId))
 		.all()) {
-		const pruned = pruneLosslessRuleReferences(rule, isDead);
-		const added = deletedRowWarningsFor(pruned, kind, deleted);
-		if (!pruned.changed && added.length === 0) continue;
+		const reconciled = reconcileDeadRuleReferences(rule, isDead);
+		if (!reconciled.changed) continue;
+		const lostIds = new Set(reconciled.nonLosslessDead.map(({ id }) => id));
+		const added = deleted
+			.filter((row) => lostIds.has(row.id))
+			.map((row) => deletedRowRuleWarning(kind, row.name));
 
 		db.update(transactionRule)
 			.set({
-				...(pruned.changed && {
-					conditions: pruned.conditions,
-					actions: pruned.actions,
-				}),
+				conditions: reconciled.conditions,
+				actions: reconciled.actions,
 				...(added.length > 0 && {
+					enabled: false,
 					hasWarning: true,
 					warningMessage: joinWarnings(rule.warningMessage, added),
 				}),
@@ -100,22 +65,6 @@ export function pruneAndFlagRulesNamingDeletedRows(
 			.where(eq(transactionRule.id, rule.id))
 			.run();
 	}
-}
-
-/**
- * Flags the Budget's rules that name a deleted Category or Tag so Needs
- * Attention lists them until fixed references are saved.
- */
-export function flagRulesNamingDeletedRows(
-	db: DbExecutor,
-	budgetId: string,
-	kind: RuleRowReferenceKind,
-	deleted: readonly { id: string; name: string }[],
-): void {
-	if (deleted.length === 0) return;
-	appendRuleWarnings(db, budgetId, (rule) =>
-		deletedRowWarningsFor(rule, kind, deleted),
-	);
 }
 
 /**
