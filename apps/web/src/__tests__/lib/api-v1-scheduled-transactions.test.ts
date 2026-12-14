@@ -64,7 +64,8 @@ describe("/api/v1 scheduled transactions", () => {
 		}).secret;
 	});
 
-	function call(
+	function callIn(
+		inBudgetId: string,
 		method: string,
 		path: string,
 		body?: unknown,
@@ -73,12 +74,21 @@ describe("/api/v1 scheduled transactions", () => {
 		return handleApiV1Request(
 			db,
 			API_V1_ENDPOINTS,
-			new Request(`http://localhost/api/v1/budgets/${budgetId}${path}`, {
+			new Request(`http://localhost/api/v1/budgets/${inBudgetId}${path}`, {
 				method,
 				headers: { authorization: `Bearer ${token}` },
 				body: body === undefined ? undefined : JSON.stringify(body),
 			}),
 		);
+	}
+
+	function call(
+		method: string,
+		path: string,
+		body?: unknown,
+		token = secret,
+	): Promise<Response> {
+		return callIn(budgetId, method, path, body, token);
 	}
 
 	async function create(body: Record<string, unknown> = {}) {
@@ -321,6 +331,27 @@ describe("/api/v1 scheduled transactions", () => {
 				splits: [],
 				category_id: diningId,
 			});
+
+			const deleted = await call(
+				"DELETE",
+				`/scheduled-transactions/${created.id}`,
+			);
+			expect(deleted.status).toBe(200);
+			expect(
+				(await call("GET", `/scheduled-transactions/${created.id}`)).status,
+			).toBe(404);
+			expect(
+				db
+					.select()
+					.from(schema.scheduledTransactionSplit)
+					.where(
+						eq(
+							schema.scheduledTransactionSplit.scheduledTransactionId,
+							created.id,
+						),
+					)
+					.all(),
+			).toEqual([]);
 		});
 
 		it("refuses split lines that don't add up to the amount", async () => {
@@ -335,7 +366,7 @@ describe("/api/v1 scheduled transactions", () => {
 			expect((await listAll()).data).toEqual([]);
 		});
 
-		it("creates a recurring transfer to another account", async () => {
+		it("creates, updates and deletes a Scheduled Transaction that makes a transfer", async () => {
 			const created = await create({
 				amount: -50_000,
 				transfer_account_id: savingsId,
@@ -353,6 +384,84 @@ describe("/api/v1 scheduled transactions", () => {
 					).json()
 				).data.transfer_account_id,
 			).toBe(savingsId);
+
+			const changed = await call(
+				"PATCH",
+				`/scheduled-transactions/${created.id}`,
+				{ amount: -60_000 },
+			);
+			expect(changed.status).toBe(200);
+			expect((await changed.json()).data).toMatchObject({
+				transfer_account_id: savingsId,
+				amount: -60_000,
+			});
+
+			const cleared = await call(
+				"PATCH",
+				`/scheduled-transactions/${created.id}`,
+				{ transfer_account_id: null, category_id: groceriesId },
+			);
+			expect(cleared.status).toBe(200);
+			expect((await cleared.json()).data).toMatchObject({
+				transfer_account_id: null,
+				category_id: groceriesId,
+				amount: -60_000,
+			});
+
+			const retransferred = await call(
+				"PATCH",
+				`/scheduled-transactions/${created.id}`,
+				{ transfer_account_id: savingsId },
+			);
+			expect((await retransferred.json()).data.transfer_account_id).toBe(
+				savingsId,
+			);
+
+			const deleted = await call(
+				"DELETE",
+				`/scheduled-transactions/${created.id}`,
+			);
+			expect(deleted.status).toBe(200);
+			expect(
+				(await call("GET", `/scheduled-transactions/${created.id}`)).status,
+			).toBe(404);
+		});
+
+		it("answers 422 for a transfer to a Tracking Account that names no Category", async () => {
+			const home = new AccountService(db).create(budgetId, {
+				name: "House",
+				type: "real_estate",
+			});
+			const body = {
+				account_id: checkingId,
+				frequency: "monthly",
+				next_date: "2026-03-10",
+				amount: -50_000,
+				transfer_account_id: home.id,
+			};
+
+			const refused = await call("POST", "/scheduled-transactions", body);
+			expect(refused.status).toBe(422);
+			expect((await refused.json()).error.code).toBe("unprocessable_entity");
+			expect((await listAll()).data).toEqual([]);
+
+			const accepted = await call("POST", "/scheduled-transactions", {
+				...body,
+				category_id: groceriesId,
+			});
+			expect(accepted.status).toBe(201);
+			const { id } = (await accepted.json()).data;
+
+			const clearedCategory = await call(
+				"PATCH",
+				`/scheduled-transactions/${id}`,
+				{ category_id: null },
+			);
+			expect(clearedCategory.status).toBe(422);
+			expect(
+				(await (await call("GET", `/scheduled-transactions/${id}`)).json()).data
+					.category_id,
+			).toBe(groceriesId);
 		});
 	});
 
@@ -518,20 +627,61 @@ describe("/api/v1 scheduled transactions", () => {
 				email: "owner@example.com",
 				role: "viewer",
 			});
-			const viewerWrite = await handleApiV1Request(
-				db,
-				API_V1_ENDPOINTS,
-				new Request(
-					`http://localhost/api/v1/budgets/${shared.id}/scheduled-transactions/x`,
-					{
-						method: "DELETE",
-						headers: { authorization: `Bearer ${secret}` },
-					},
-				),
-			);
-			expect(viewerWrite.status).toBe(403);
-
 			expect((await listAll()).data).toHaveLength(1);
+
+			const sharedAccount = new AccountService(db).create(shared.id, {
+				name: "Joint",
+				type: "checking",
+			});
+			const sharedSchedule = new ScheduledTransactionService(db).create(
+				shared.id,
+				{
+					accountId: sharedAccount.id,
+					frequency: "monthly",
+					nextDate: "2026-03-10",
+					amount: -1_000,
+					memo: "Shared rent",
+				},
+			);
+			const viewerWrites: [string, string, unknown][] = [
+				[
+					"POST",
+					"/scheduled-transactions",
+					{
+						account_id: sharedAccount.id,
+						frequency: "monthly",
+						next_date: "2026-03-10",
+						amount: -1,
+					},
+				],
+				[
+					"PATCH",
+					`/scheduled-transactions/${sharedSchedule.id}`,
+					{ memo: "changed", amount: -2 },
+				],
+				["DELETE", `/scheduled-transactions/${sharedSchedule.id}`, undefined],
+			];
+			for (const [method, path, body] of viewerWrites) {
+				expect((await callIn(shared.id, method, path, body)).status).toBe(403);
+			}
+
+			const unchanged = await callIn(
+				shared.id,
+				"GET",
+				`/scheduled-transactions/${sharedSchedule.id}`,
+			);
+			expect(unchanged.status).toBe(200);
+			expect((await unchanged.json()).data).toMatchObject({
+				memo: "Shared rent",
+				amount: -1_000,
+			});
+			expect(
+				(
+					await (
+						await callIn(shared.id, "GET", "/scheduled-transactions")
+					).json()
+				).data,
+			).toHaveLength(1);
 		});
 	});
 });

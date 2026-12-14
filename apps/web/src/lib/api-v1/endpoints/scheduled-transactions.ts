@@ -255,9 +255,9 @@ export const listScheduledTransactions = defineBudgetEndpoint(
 			"scheduled_transaction",
 			query.since_revision,
 		);
-		const rows = new ScheduledTransactionService(db).listForDeltaSync(
+		const rows = new ScheduledTransactionService(db).list(
 			budget.id,
-			{ changedAfterRevision: query.since_revision },
+			query.since_revision,
 		);
 		return {
 			data: toApiScheduledTransactions(db, budget.id, rows),
@@ -298,7 +298,7 @@ export const createScheduledTransaction = defineBudgetEndpoint(
 		operationId: "createScheduledTransaction",
 		summary: "Create a Scheduled Transaction",
 		description:
-			"Creates a recurring transaction, a split, or a recurring transfer, using the same `splits` and `transfer_account_id` shapes as a transaction. With `auto_post` (the default) the server's scheduled tick posts each due occurrence into the Review Queue. A breach of a schedule rule, such as split lines that don't add up to `amount`, answers 400.",
+			"Creates a Scheduled Transaction, a split one, or one that makes a transfer, using the same `splits` and `transfer_account_id` shapes as a transaction. With `auto_post` (the default) the server's scheduled tick posts each due occurrence into the Review Queue. A breach of a schedule rule, such as split lines that don't add up to `amount`, answers 400; a transfer between a Budget Account and a Tracking Account that needs a Category answers 422.",
 		tag: "Scheduled Transactions",
 		access: "write",
 		successStatus: 201,
@@ -306,6 +306,7 @@ export const createScheduledTransaction = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1ScheduledTransactionSchema),
 		errors: {
 			404: "An account, Category, Payee or Tag doesn't exist in this Budget",
+			422: "The schedule breaks a ledger rule, such as a transfer that needs a Category",
 		},
 	},
 	({ db, budget, body }) => {
@@ -341,7 +342,7 @@ export const updateScheduledTransaction = defineBudgetEndpoint(
 		operationId: "updateScheduledTransaction",
 		summary: "Update a Scheduled Transaction",
 		description:
-			"Send only the fields to change. Changing `next_date` needs `expected_next_date`, the value you last read; if the schedule has moved since, it answers 409 `conflict`. A breach of a schedule rule answers 400.",
+			"Send only the fields to change. Changing `next_date` needs `expected_next_date`, the value you last read; if the schedule has moved since, it answers 409 `conflict`. A breach of a schedule rule answers 400; a transfer between a Budget Account and a Tracking Account that needs a Category answers 422.",
 		tag: "Scheduled Transactions",
 		access: "write",
 		params: scheduleIdParams,
@@ -350,6 +351,7 @@ export const updateScheduledTransaction = defineBudgetEndpoint(
 		errors: {
 			404: "The Scheduled Transaction, or something it names, doesn't exist in this Budget",
 			409: "`expected_next_date` is not the schedule's current `next_date`",
+			422: "The change breaks a ledger rule, such as a transfer that needs a Category",
 		},
 	},
 	({ db, budget, params, body }) => {

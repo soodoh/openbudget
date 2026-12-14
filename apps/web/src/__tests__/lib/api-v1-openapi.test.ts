@@ -97,6 +97,18 @@ describe("/api/v1 OpenAPI document", () => {
 		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
 	});
 
+	it("documents the 422 a Scheduled Transaction write can answer", () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		const paths = document.paths;
+		const collection = paths["/budgets/{budgetId}/scheduled-transactions"];
+		const item =
+			paths[
+				"/budgets/{budgetId}/scheduled-transactions/{scheduledTransactionId}"
+			];
+		expect(collection.post.responses["422"]).toBeDefined();
+		expect(item.patch.responses["422"]).toBeDefined();
+	});
+
 	it("states the 60-month limit on every report's end_month parameter", () => {
 		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
 		for (const report of ["spending", "income-expense", "net-worth"]) {
