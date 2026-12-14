@@ -214,6 +214,34 @@ it("duplicates a rule directly below its source", async () => {
 	]);
 });
 
+it("still allows duplicating a valid saved rule when the unsaved draft has errors", async () => {
+	const { mutations } = stubRulesApi([rename, coffee]);
+	await renderRulesSettings("editor");
+
+	await page
+		.getByRole("button", { name: "Rename Blue Bottle", exact: true })
+		.click();
+	await nameInput().fill("");
+	await expect
+		.element(editor().getByRole("button", { name: "Save Rule" }))
+		.toBeDisabled();
+	await expect
+		.element(editor().getByRole("button", { name: "Duplicate" }))
+		.toBeEnabled();
+
+	await editor().getByRole("button", { name: "Duplicate" }).click();
+	expect(mutations).toHaveBeenCalledWith(
+		rulesUrl,
+		"POST",
+		expect.objectContaining({
+			name: "Rename Blue Bottle (Copy)",
+			position: 1,
+			conditions: rename.conditions,
+			actions: rename.actions,
+		}),
+	);
+});
+
 it("saves edits to an existing rule", async () => {
 	const { mutations } = stubRulesApi([rename, coffee]);
 	await renderRulesSettings("editor");

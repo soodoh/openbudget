@@ -649,7 +649,13 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 		const restored = await restore(contents);
 
 		expect(preview.canCommit).toBe(true);
-		expect(preview.warnings).toEqual([]);
+		expect(preview.warnings).toEqual([
+			{
+				code: "transaction_rules_disabled",
+				message:
+					'A Transaction Rule was restored disabled in Needs Attention: "Stale" named a Payee, Category, Tag or account missing from the backup. Review and fix it in Settings > Rules.',
+			},
+		]);
 		expect(preview.counts?.transactionRules).toBe(2);
 		const restoredRules = rules.list(restored.id);
 		expect(restoredRules.map(({ name }) => name)).toEqual(["Kept", "Stale"]);
@@ -657,7 +663,8 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			name: "Stale",
 			enabled: false,
 			hasWarning: true,
-			warningMessage: 'Category "Gone" was deleted.',
+			warningMessage:
+				'Category "Gone" was deleted. A referenced Category wasn\'t in the backup.',
 			actions: {
 				classification: { type: "unchanged" },
 				addTagIds: [],
@@ -1086,7 +1093,13 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 				const restored = await restore(contents);
 
 				expect(preview.canCommit).toBe(true);
-				expect(preview.warnings).toEqual([]);
+				expect(preview.warnings).toEqual([
+					{
+						code: "transaction_rules_disabled",
+						message:
+							'A Transaction Rule was restored disabled in Needs Attention: "Broken" named a Payee, Category, Tag or account missing from the backup. Review and fix it in Settings > Rules.',
+					},
+				]);
 				expect(preview.counts?.transactionRules).toBe(2);
 				const restoredRules = rules.list(restored.id);
 				expect(restoredRules.map(({ name }) => name)).toEqual([
@@ -1101,7 +1114,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 					enabled: false,
 					hasWarning: true,
 				});
-				expect(restoredRules[1].warningMessage).toBeTruthy();
+				expect(restoredRules[1].warningMessage).toContain("in the backup.");
 
 				const serialized = JSON.stringify(restoredRules);
 				for (const id of [
@@ -1198,7 +1211,14 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 					},
 					"owner",
 				),
-			).toThrow();
+			).toThrow(
+				expect.objectContaining({
+					status: 400,
+					message: expect.stringContaining(
+						"actions.classification.lines.0.categoryId",
+					),
+				}),
+			);
 
 			// Single-rule retroactive preview fails with 422.
 			const apply = new TransactionRuleApplyService(db);

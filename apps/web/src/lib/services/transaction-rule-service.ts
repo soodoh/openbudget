@@ -6,7 +6,6 @@ import {
 	authoringRuleLogicSchema,
 	type CreateTransactionRuleInput,
 	createTransactionRuleInput,
-	hasUnresolvedRuleReferences,
 	type PreviewTransactionRuleInput,
 	previewTransactionRuleInput,
 	type ReorderTransactionRulesInput,
@@ -14,6 +13,7 @@ import {
 	type RuleCondition,
 	type RulePreviewSnapshot,
 	reorderTransactionRulesInput,
+	ruleRequiresRepair,
 	type TransactionRuleDefinition,
 	type TransactionRuleDto,
 	type TransactionRulePreview,
@@ -496,8 +496,7 @@ export class TransactionRuleService {
 				if (
 					input.enabled === true &&
 					!resolvesWarning &&
-					((!existing.enabled && existing.hasWarning) ||
-						hasUnresolvedRuleReferences(existing))
+					ruleRequiresRepair(existing)
 				) {
 					throw new ServiceError(
 						422,

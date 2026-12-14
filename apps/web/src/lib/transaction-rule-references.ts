@@ -2,10 +2,11 @@ import {
 	RULE_ROW_REFERENCE_LABELS,
 	type RuleRowReferenceKind,
 } from "@/lib/contracts/common";
-import type {
-	RuleActions,
-	RuleClassification,
-	RuleCondition,
+import {
+	hasUnresolvedRuleReferences,
+	type RuleActions,
+	type RuleClassification,
+	type RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
 export type { RuleRowReferenceKind };
@@ -44,12 +45,14 @@ interface RuleReferenceSource {
 
 /**
  * Rewrites one reference: the ID to use instead, or null to drop it. A
- * dropped reference leaves the rule doing less: a list loses the ID (empty
- * criterion rows stay in place as unresolved), Set Payee is removed, Set
- * Category and Convert to Transfer become Unchanged, and a Reviewer or Member
- * Attribution becomes Anyone. A blank Auto-Split line `categoryId: ""` is
- * already unresolved and is preserved without calling the mapper; a non-blank
- * Auto-Split line `categoryId` keeps its ID when the mapper returns null.
+ * dropped reference leaves the rule doing less: a list loses the ID (a
+ * non-empty criterion whose IDs all map to null is removed, while an
+ * already-empty criterion row stays in place as unresolved), Set Payee is
+ * removed, Set Category and Convert to Transfer become Unchanged, and a
+ * Reviewer or Member Attribution becomes Anyone. A blank Auto-Split line
+ * `categoryId: ""` is already unresolved and is preserved without calling the
+ * mapper; a non-blank Auto-Split line `categoryId` keeps its ID when the
+ * mapper returns null.
  */
 export type RuleReferenceMapper = (reference: RuleReference) => string | null;
 
@@ -467,4 +470,32 @@ export function withoutRemovedMemberWarnings(warning: {
 	return remaining.length > 0
 		? { hasWarning, warningMessage: remaining }
 		: { hasWarning: false, warningMessage: null };
+}
+
+/** Fallback warning when stripping removed-member text leaves an unresolved rule with no message. */
+export const UNRESOLVED_RULE_REFERENCES_WARNING =
+	"This rule has unresolved references and must be fixed before it can run.";
+
+/**
+ * Strips removed-member warnings like `withoutRemovedMemberWarnings`, while
+ * preserving `hasWarning: true` (with an explanatory message) whenever `rule`
+ * still holds unresolved blank reference slots. Shared by Backup export and
+ * Migration Import commit.
+ */
+export function withoutRemovedMemberWarningsForRule(
+	warning: {
+		hasWarning: boolean;
+		warningMessage: string | null;
+	},
+	rule: RuleReferenceSource,
+): { hasWarning: boolean; warningMessage: string | null } {
+	const stripped = withoutRemovedMemberWarnings(warning);
+	if (stripped.hasWarning || !hasUnresolvedRuleReferences(rule)) {
+		return stripped;
+	}
+	return {
+		hasWarning: true,
+		warningMessage:
+			stripped.warningMessage ?? UNRESOLVED_RULE_REFERENCES_WARNING,
+	};
 }

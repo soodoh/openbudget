@@ -1101,6 +1101,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 		return !known[reference.kind as RuleRowReferenceKind].has(reference.id);
 	};
 
+	const disabled: Backup["transactionRules"] = [];
 	const reconciledRules = backup.transactionRules.map((rawRule) => {
 		if (
 			hasUnresolvedRuleReferences(rawRule) &&
@@ -1118,21 +1119,40 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 			};
 		}
 		const cleaned = withoutRemovedMemberWarnings(rawRule);
-		return {
+		const added = missingRowReferencesWarning(reconciled.nonLosslessDead);
+		const nextRule = {
 			...rawRule,
 			enabled: false,
 			hasWarning: true,
-			warningMessage:
-				cleaned.warningMessage ??
-				missingRowReferencesWarning(reconciled.nonLosslessDead),
+			warningMessage: cleaned.warningMessage
+				? `${cleaned.warningMessage} ${added}`
+				: added,
 			conditions: reconciled.conditions,
 			actions: reconciled.actions,
 		};
+		disabled.push(nextRule);
+		return nextRule;
 	});
 
+	if (disabled.length === 0) {
+		return {
+			backup: { ...backup, transactionRules: reconciledRules },
+			warnings: [],
+		};
+	}
+
+	const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+		disabled.map(({ name }) => `"${name}"`),
+	);
+	const one = disabled.length === 1;
 	return {
 		backup: { ...backup, transactionRules: reconciledRules },
-		warnings: [],
+		warnings: [
+			{
+				code: "transaction_rules_disabled",
+				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag or account missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
+			},
+		],
 	};
 }
 

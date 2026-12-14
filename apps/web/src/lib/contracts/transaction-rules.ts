@@ -272,6 +272,22 @@ export function hasUnresolvedRuleReferences(rule: {
 }
 
 /**
+ * Whether a saved Transaction Rule must be fixed and saved before it can be
+ * enabled or applied: it is disabled with a warning or holds unresolved blank
+ * reference slots.
+ */
+export function ruleRequiresRepair(rule: {
+	enabled: boolean;
+	hasWarning: boolean;
+	conditions: readonly RuleCondition[];
+	actions: RuleActions;
+}): boolean {
+	return (
+		(!rule.enabled && rule.hasWarning) || hasUnresolvedRuleReferences(rule)
+	);
+}
+
+/**
  * The first action or criterion whose behavior hasn't shipped yet, by name, or
  * null. The rules API and Migration Import both refuse such a rule. Each later
  * ticket removes its entry when the engine learns to apply it.

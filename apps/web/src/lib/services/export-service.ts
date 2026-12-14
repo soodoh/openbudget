@@ -35,13 +35,12 @@ import {
 	BACKUP_FORMAT_VERSION,
 	EXPORTS_DISABLED_MESSAGE,
 } from "@/lib/contracts/export";
-import { hasUnresolvedRuleReferences } from "@/lib/contracts/transaction-rules";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
 import {
 	isRowReference,
 	mapRuleReferences,
-	withoutRemovedMemberWarnings,
+	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
@@ -179,13 +178,10 @@ function scrubRule(
 	const mapped = mapRuleReferences(row, (reference) =>
 		isRowReference(reference) ? reference.id : null,
 	);
-	const warning = withoutRemovedMemberWarnings(row);
 	return {
 		...row,
 		...mapped,
-		...(warning.hasWarning || !hasUnresolvedRuleReferences(mapped)
-			? warning
-			: { hasWarning: true, warningMessage: warning.warningMessage }),
+		...withoutRemovedMemberWarningsForRule(row, mapped),
 	};
 }
 

@@ -5,6 +5,7 @@ import {
 	previewTransactionRuleInput,
 	type RuleActions,
 	type RuleCondition,
+	ruleRequiresRepair,
 	storedTransactionRuleSchema,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
@@ -14,6 +15,8 @@ import {
 	pruneLosslessRuleReferences,
 	type RuleReferenceKind,
 	reconcileDeadRuleReferences,
+	UNRESOLVED_RULE_REFERENCES_WARNING,
+	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 
 function deadSet(entries: Record<RuleReferenceKind, readonly string[]>) {
@@ -599,6 +602,86 @@ describe("reconcileDeadRuleReferences", () => {
 			},
 			addTagIds: ["live-tag"],
 			removeTagIds: [],
+		});
+	});
+});
+
+describe("ruleRequiresRepair and withoutRemovedMemberWarningsForRule", () => {
+	const healthyRule = {
+		enabled: true,
+		hasWarning: false,
+		conditions: [
+			{
+				field: "category" as const,
+				enabled: true,
+				operator: "is" as const,
+				categoryIds: ["cat-1"],
+			},
+		],
+		actions: {
+			classification: { type: "unchanged" as const },
+			addTagIds: [],
+			removeTagIds: [],
+		},
+	};
+	const unresolvedRule = {
+		...healthyRule,
+		enabled: false,
+		hasWarning: true,
+		conditions: [
+			{
+				field: "category" as const,
+				enabled: true,
+				operator: "is_not" as const,
+				categoryIds: [],
+			},
+		],
+	};
+
+	it("identifies rules requiring repair via ruleRequiresRepair", () => {
+		expect(ruleRequiresRepair(healthyRule)).toBe(false);
+		expect(ruleRequiresRepair({ ...healthyRule, enabled: false })).toBe(false);
+		expect(ruleRequiresRepair({ ...healthyRule, hasWarning: true })).toBe(
+			false,
+		);
+		expect(
+			ruleRequiresRepair({ ...healthyRule, enabled: false, hasWarning: true }),
+		).toBe(true);
+		expect(ruleRequiresRepair(unresolvedRule)).toBe(true);
+		expect(
+			ruleRequiresRepair({
+				...unresolvedRule,
+				enabled: true,
+				hasWarning: false,
+			}),
+		).toBe(true);
+	});
+
+	it("preserves hasWarning with an explanatory message when stripping removed-member text leaves an unresolved rule blank", () => {
+		expect(
+			withoutRemovedMemberWarningsForRule(
+				{
+					hasWarning: true,
+					warningMessage: 'Member "Alex" was removed from this Budget.',
+				},
+				unresolvedRule,
+			),
+		).toEqual({
+			hasWarning: true,
+			warningMessage: UNRESOLVED_RULE_REFERENCES_WARNING,
+		});
+
+		expect(
+			withoutRemovedMemberWarningsForRule(
+				{
+					hasWarning: true,
+					warningMessage: 'Member "Alex" was removed from this Budget.',
+				},
+				healthyRule,
+			),
+		).toEqual({
+			hasWarning: false,
+			warningMessage: null,
 		});
 	});
 });

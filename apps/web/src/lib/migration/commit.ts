@@ -31,13 +31,12 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
-import { hasUnresolvedRuleReferences } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
 import {
 	mapRuleReferences,
-	withoutRemovedMemberWarnings,
+	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
@@ -478,7 +477,6 @@ export function commitNormalizedImport(
 					const mapped = mapRuleReferences(rule, ({ kind, id }) =>
 						restoredIdByKind[kind](id),
 					);
-					const warning = withoutRemovedMemberWarnings(rule);
 					return {
 						id: generateId(),
 						budgetId,
@@ -487,9 +485,7 @@ export function commitNormalizedImport(
 						enabled: rule.enabled,
 						stopProcessing: rule.stopProcessing,
 						...mapped,
-						...(warning.hasWarning || !hasUnresolvedRuleReferences(mapped)
-							? warning
-							: { hasWarning: true, warningMessage: warning.warningMessage }),
+						...withoutRemovedMemberWarningsForRule(rule, mapped),
 					};
 				}),
 			);

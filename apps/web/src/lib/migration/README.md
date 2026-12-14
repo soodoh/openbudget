@@ -327,7 +327,8 @@ surviving, while non-lossless dead references (widening criteria `is_not`,
 `has_none`, `has_all`, emptied `is` / `has_any` criteria, primary THEN actions
 `setPayeeId`, `setCategory`, `convertToTransfer`, `addTagIds`, and Auto-Split
 line `categoryId`) are converted into disabled+warned unresolved rules with
-zero source IDs surviving instead of being dropped.
+zero source IDs surviving instead of being dropped, and the preview emits a
+non-blocking `transaction_rules_disabled` warning listing them.
 
 Saved **Focused Views** come back in their order, with their Categories
 mapped to the restored ones. Import mappings name columns in the user's file,

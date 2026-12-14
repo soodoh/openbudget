@@ -203,7 +203,7 @@ function RuleEditorBody({
 	}
 
 	function duplicate() {
-		if (!saved || issues.length > 0 || savedHasIssues) return;
+		if (!saved || savedHasIssues) return;
 		createRule.mutate(
 			{
 				...draftFromRule(saved),
@@ -290,7 +290,7 @@ function RuleEditorBody({
 							size="sm"
 							variant="ghost"
 							className="h-7 gap-1 text-xs"
-							disabled={saving || issues.length > 0 || savedHasIssues}
+							disabled={saving || savedHasIssues}
 							onClick={duplicate}
 						>
 							<Copy aria-hidden="true" className="size-3.5" />

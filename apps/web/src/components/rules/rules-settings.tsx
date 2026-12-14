@@ -35,7 +35,7 @@ import {
 	type TransactionRuleFilter,
 } from "@/lib/contracts/common";
 import {
-	hasUnresolvedRuleReferences,
+	ruleRequiresRepair,
 	type TransactionRuleDto,
 } from "@/lib/contracts/transaction-rules";
 import {
@@ -391,10 +391,7 @@ export function RulesSettings({
 					const savedRule = ruleId
 						? rules.find((rule) => rule.id === ruleId)
 						: undefined;
-					const blocked =
-						!savedRule ||
-						(!savedRule.enabled && savedRule.hasWarning) ||
-						hasUnresolvedRuleReferences(savedRule);
+					const blocked = !savedRule || ruleRequiresRepair(savedRule);
 					return ruleId && !dirty && !readOnly && !blocked ? (
 						<Button
 							type="button"
