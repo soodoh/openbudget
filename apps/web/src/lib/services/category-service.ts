@@ -9,6 +9,7 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
+	transactionRule,
 	transactionSplit,
 } from "../../db/schema";
 import {
@@ -21,12 +22,10 @@ import {
 } from "../contracts/common";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
+import { mapRuleReferences } from "../transaction-rule-references";
 import { assignFlexBucket } from "./forecast-settings-service";
 import { ServiceError } from "./payee-service";
-import {
-	pruneAndFlagRulesNamingDeletedRows,
-	repointRulesToCategory,
-} from "./transaction-rule-warnings";
+import { pruneAndFlagRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
@@ -135,6 +134,33 @@ function categoriesInGroup(db: Reader, groupId: string) {
 		.where(eq(category.groupId, groupId))
 		.orderBy(asc(category.sortOrder), asc(category.id))
 		.all();
+}
+
+function repointRulesToCategory(
+	db: Pick<Db, "select" | "update">,
+	budgetId: string,
+	fromCategoryId: string,
+	toCategoryId: string,
+): void {
+	for (const rule of db
+		.select()
+		.from(transactionRule)
+		.where(eq(transactionRule.budgetId, budgetId))
+		.all()) {
+		let changed = false;
+		const { conditions, actions } = mapRuleReferences(rule, ({ kind, id }) => {
+			if (kind === "category" && id === fromCategoryId) {
+				changed = true;
+				return toCategoryId;
+			}
+			return id;
+		});
+		if (!changed) continue;
+		db.update(transactionRule)
+			.set({ conditions, actions, updatedAt: new Date() })
+			.where(eq(transactionRule.id, rule.id))
+			.run();
+	}
 }
 
 function applyRequestedOrder(

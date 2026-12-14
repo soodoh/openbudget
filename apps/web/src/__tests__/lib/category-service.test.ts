@@ -754,10 +754,7 @@ describe("CategoryService", () => {
 			vi.useRealTimers();
 		});
 
-		it("repoints categoryIds criteria (deduplicated), setCategory, and Auto-Split lines on reassigned Category delete without flagging or touching unrelated rules", () => {
-			vi.useFakeTimers({ toFake: ["Date"] });
-			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
-
+		function seedEditorMember(name = "Alex") {
 			const budgetRow = db
 				.select({ createdBy: schema.budget.createdBy })
 				.from(schema.budget)
@@ -771,20 +768,33 @@ describe("CategoryService", () => {
 					role: "owner",
 				})
 				.run();
-			const alexId = generateId();
+			const userId = generateId();
+			const email = `${name.toLowerCase()}@example.com`;
 			db.insert(schema.user)
 				.values({
-					id: alexId,
-					name: "Alex",
-					email: "alex@example.com",
+					id: userId,
+					name,
+					email,
 					emailVerified: false,
 				})
 				.run();
 			const members = new MemberService(db);
-			const alex = members.addByEmail(budgetId, {
-				email: "alex@example.com",
+			const member = members.addByEmail(budgetId, {
+				email,
 				role: "editor",
 			});
+			return { members, member, userId };
+		}
+
+		it("repoints categoryIds criteria (deduplicated), setCategory, and Auto-Split lines on reassigned Category delete without flagging or touching unrelated rules", () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+			const {
+				members,
+				member: alex,
+				userId: alexId,
+			} = seedEditorMember("Alex");
 
 			const rules = new TransactionRuleService(db);
 			const group = service.createGroup(budgetId, { name: "Everyday" });
@@ -958,33 +968,11 @@ describe("CategoryService", () => {
 			vi.useFakeTimers({ toFake: ["Date"] });
 			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
 
-			const budgetRow = db
-				.select({ createdBy: schema.budget.createdBy })
-				.from(schema.budget)
-				.where(eq(schema.budget.id, budgetId))
-				.get();
-			db.insert(schema.budgetMember)
-				.values({
-					id: generateId(),
-					budgetId,
-					userId: budgetRow?.createdBy ?? "",
-					role: "owner",
-				})
-				.run();
-			const alexId = generateId();
-			db.insert(schema.user)
-				.values({
-					id: alexId,
-					name: "Alex",
-					email: "alex@example.com",
-					emailVerified: false,
-				})
-				.run();
-			const members = new MemberService(db);
-			const alex = members.addByEmail(budgetId, {
-				email: "alex@example.com",
-				role: "editor",
-			});
+			const {
+				members,
+				member: alex,
+				userId: alexId,
+			} = seedEditorMember("Alex");
 
 			const rules = new TransactionRuleService(db);
 			const group = service.createGroup(budgetId, { name: "Everyday" });
