@@ -1,4 +1,4 @@
-import { DollarSign, Pencil, Plus, Trash2 } from "lucide-react";
+import { DollarSign, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,11 +16,13 @@ import {
 } from "@/lib/hide-amounts";
 import { useDeleteHolding } from "@/lib/hooks/use-investments";
 import { HoldingFormDialog } from "./holding-form-dialog";
+import { HoldingsCsvImportDialog } from "./holdings-csv-import-dialog";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface HoldingsTableProps {
 	budgetId: string;
 	accountId: string;
+	accountName: string;
 	budgetCurrency: string;
 	holdings: HoldingDto[];
 	closed: boolean;
@@ -30,6 +32,7 @@ interface HoldingsTableProps {
 export function HoldingsTable({
 	budgetId,
 	accountId,
+	accountName,
 	budgetCurrency,
 	holdings,
 	closed,
@@ -38,6 +41,9 @@ export function HoldingsTable({
 	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
 	const editsLocked = useAmountEditsLocked(readOnly) || closed;
+	// Importing is allowed under Hide Amounts: the preview masks its figures.
+	const importLocked = readOnly || closed;
+	const [importOpen, setImportOpen] = useState(false);
 	const deleteHolding = useDeleteHolding(budgetId, accountId);
 
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -78,12 +84,25 @@ export function HoldingsTable({
 		<div className="space-y-3" data-testid="holdings-section">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h2 className="text-base font-semibold">Holdings</h2>
-				{!editsLocked && (
-					<Button type="button" size="sm" onClick={openAdd}>
-						<Plus className="size-3.5" />
-						Add Holding
-					</Button>
-				)}
+				<div className="flex flex-wrap items-center gap-2">
+					{!importLocked && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onClick={() => setImportOpen(true)}
+						>
+							<Upload className="size-3.5" />
+							Import CSV Holdings
+						</Button>
+					)}
+					{!editsLocked && (
+						<Button type="button" size="sm" onClick={openAdd}>
+							<Plus className="size-3.5" />
+							Add Holding
+						</Button>
+					)}
+				</div>
 			</div>
 
 			{actionError && (
@@ -285,6 +304,15 @@ export function HoldingsTable({
 					manualPriceFocus={manualPriceFocus}
 					open={dialogOpen}
 					onOpenChange={setDialogOpen}
+				/>
+			)}
+			{!importLocked && (
+				<HoldingsCsvImportDialog
+					budgetId={budgetId}
+					accountId={accountId}
+					accountName={accountName}
+					open={importOpen}
+					onOpenChange={setImportOpen}
 				/>
 			)}
 		</div>

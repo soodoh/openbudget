@@ -461,6 +461,31 @@ export const HOLDING_PRICING_SOURCE_LABELS: Record<
 	manual: "Manual Price",
 };
 
+/** What an off-budget **Investment Transaction** records. */
+export const INVESTMENT_TRANSACTION_KINDS = [
+	"buy",
+	"sell",
+	"dividend",
+	"interest",
+	"contribution",
+	"withdrawal",
+	"split",
+] as const;
+export type InvestmentTransactionKind =
+	(typeof INVESTMENT_TRANSACTION_KINDS)[number];
+export const INVESTMENT_TRANSACTION_KIND_LABELS: Record<
+	InvestmentTransactionKind,
+	string
+> = {
+	buy: "Buy",
+	sell: "Sell",
+	dividend: "Dividend",
+	interest: "Interest",
+	contribution: "Contribution",
+	withdrawal: "Withdrawal",
+	split: "Split",
+};
+
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",
 	"csv",

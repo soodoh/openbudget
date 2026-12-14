@@ -27,7 +27,10 @@ import {
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { AssetAllocationChart } from "./asset-allocation-chart";
 import { HoldingsTable } from "./holdings-table";
+import { InvestmentTransactionsTab } from "./investment-transactions-tab";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
+
+type DetailTab = "holdings" | "transactions" | "balance-history";
 
 interface InvestmentAccountDetailProps {
 	budgetId: string;
@@ -53,9 +56,7 @@ export function InvestmentAccountDetailView({
 		accountId,
 	);
 
-	const [activeTab, setActiveTab] = useState<"holdings" | "balance-history">(
-		"holdings",
-	);
+	const [activeTab, setActiveTab] = useState<DetailTab>("holdings");
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
 	const [editingCash, setEditingCash] = useState(false);
 	const [cashInput, setCashInput] = useState("");
@@ -375,12 +376,13 @@ export function InvestmentAccountDetailView({
 
 			<Tabs
 				value={activeTab}
-				onValueChange={(value) =>
-					setActiveTab(value as "holdings" | "balance-history")
-				}
+				onValueChange={(value) => setActiveTab(value as DetailTab)}
 			>
 				<TabsList data-testid="investment-account-tabs">
 					<TabsTrigger value="holdings">Holdings</TabsTrigger>
+					<TabsTrigger value="transactions">
+						Investment Transactions
+					</TabsTrigger>
 					<TabsTrigger value="balance-history">Balance History</TabsTrigger>
 				</TabsList>
 
@@ -390,6 +392,18 @@ export function InvestmentAccountDetailView({
 						currency={budgetCurrency}
 					/>
 					<HoldingsTable
+						budgetId={budgetId}
+						accountId={accountId}
+						accountName={account.name}
+						budgetCurrency={budgetCurrency}
+						holdings={detail.holdings}
+						closed={account.closed}
+						readOnly={readOnly}
+					/>
+				</TabsContent>
+
+				<TabsContent value="transactions" className="pt-2">
+					<InvestmentTransactionsTab
 						budgetId={budgetId}
 						accountId={accountId}
 						budgetCurrency={budgetCurrency}

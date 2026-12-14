@@ -1,9 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
 	CreateHoldingInput,
+	CreateInvestmentTransactionInput,
 	HoldingDto,
+	HoldingsCsvImportResult,
+	HoldingsCsvInput,
+	HoldingsCsvPreview,
 	InvestmentAccountDetail,
 	InvestmentPortfolioSummary,
+	InvestmentTransactionDto,
 	UpdateHoldingInput,
 	UpdateInvestmentAccountSettingsInput,
 } from "@/lib/contracts/investments";
@@ -16,6 +21,10 @@ const investmentAccountUrl = (budgetId: string, accountId: string) =>
 	`${investmentsUrl(budgetId)}/${encodeURIComponent(accountId)}`;
 const holdingsUrl = (budgetId: string, accountId: string) =>
 	`${investmentAccountUrl(budgetId, accountId)}/holdings`;
+const transactionsUrl = (budgetId: string, accountId: string) =>
+	`${investmentAccountUrl(budgetId, accountId)}/transactions`;
+const holdingsImportUrl = (budgetId: string, accountId: string) =>
+	`${investmentAccountUrl(budgetId, accountId)}/holdings-import`;
 const holdingUrl = (budgetId: string, accountId: string, holdingId: string) =>
 	`${holdingsUrl(budgetId, accountId)}/${encodeURIComponent(holdingId)}`;
 
@@ -80,6 +89,66 @@ export function useDeleteHolding(budgetId: string, accountId: string) {
 		ledgerRequest<{ ok: true }>(
 			holdingUrl(budgetId, accountId, holdingId),
 			"DELETE",
+		),
+	);
+}
+
+export function useInvestmentTransactions(budgetId: string, accountId: string) {
+	return useQuery({
+		queryKey: queryKeys.investmentTransactions(budgetId, accountId),
+		queryFn: () =>
+			ledgerRequest<InvestmentTransactionDto[]>(
+				transactionsUrl(budgetId, accountId),
+			),
+		enabled: Boolean(budgetId && accountId),
+	});
+}
+
+export function useCreateInvestmentTransaction(
+	budgetId: string,
+	accountId: string,
+) {
+	return useLedgerMutation(
+		budgetId,
+		(input: CreateInvestmentTransactionInput) =>
+			ledgerRequest<InvestmentTransactionDto>(
+				transactionsUrl(budgetId, accountId),
+				"POST",
+				input,
+			),
+	);
+}
+
+export function useDeleteInvestmentTransaction(
+	budgetId: string,
+	accountId: string,
+) {
+	return useLedgerMutation(budgetId, (transactionId: string) =>
+		ledgerRequest<{ ok: true }>(
+			`${transactionsUrl(budgetId, accountId)}/${encodeURIComponent(transactionId)}`,
+			"DELETE",
+		),
+	);
+}
+
+/** Validates a Holdings CSV without writing anything. */
+export function usePreviewHoldingsCsv(budgetId: string, accountId: string) {
+	return useMutation({
+		mutationFn: (input: HoldingsCsvInput) =>
+			ledgerRequest<HoldingsCsvPreview>(
+				`${holdingsImportUrl(budgetId, accountId)}/preview`,
+				"POST",
+				input,
+			),
+	});
+}
+
+export function useImportHoldingsCsv(budgetId: string, accountId: string) {
+	return useLedgerMutation(budgetId, (input: HoldingsCsvInput) =>
+		ledgerRequest<HoldingsCsvImportResult>(
+			holdingsImportUrl(budgetId, accountId),
+			"POST",
+			input,
 		),
 	);
 }
