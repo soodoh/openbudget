@@ -770,6 +770,124 @@ describe("BYO Plaid /transactions/sync cursor pagination and sign normalization"
 			},
 		});
 	});
+
+	it.each([
+		[
+			"credit card with available credit limit",
+			{
+				account_id: "plaid_cc_null_current",
+				name: "Visa Infinite",
+				type: "credit",
+				subtype: "credit card",
+				balances: {
+					current: null,
+					available: 9500.0,
+					iso_currency_code: "CAD",
+					unofficial_currency_code: null,
+				},
+			},
+		],
+		[
+			"loan with missing current and null available",
+			{
+				account_id: "plaid_loan_null_current",
+				name: "Auto Loan",
+				type: "loan",
+				subtype: "auto",
+				balances: {
+					current: null,
+					available: null,
+					iso_currency_code: "CAD",
+					unofficial_currency_code: null,
+				},
+			},
+		],
+	])(
+		"rejects %s when current is null instead of negating available credit or defaulting to 0, while ignoring unlinked accounts outside externalAccountIds",
+		async (_label, badLiabilityAccount) => {
+			const depositoryNullCurrent = {
+				...plaidAccounts[0],
+				balances: {
+					...plaidAccounts[0].balances,
+					current: null,
+					available: 2400.0,
+				},
+			};
+			const accountsWithNullLiability = [
+				depositoryNullCurrent,
+				badLiabilityAccount,
+			];
+			const { plaid } = harness((url) => {
+				if (url.pathname === "/accounts/get") {
+					return Response.json({ accounts: accountsWithNullLiability });
+				}
+				return Response.json({
+					accounts: accountsWithNullLiability,
+					added: [
+						{
+							transaction_id: "tx_chk_ok",
+							account_id: "plaid_chk_1",
+							amount: 18.5,
+							iso_currency_code: "CAD",
+							date: "2025-12-05",
+							name: "BAKERY",
+							pending: false,
+						},
+					],
+					modified: [],
+					removed: [],
+					next_cursor: "cursor-ok",
+					has_more: false,
+				});
+			});
+
+			// Unlinked credit/loan account with current: null does not break linked checking syncs (balancesOnly or full sync), and depository accounts still fall back to available cash.
+			const scopedBalances = await plaid.fetch({
+				credentials: storedCredentials,
+				syncState: null,
+				balancesOnly: true,
+				externalAccountIds: ["plaid_chk_1"],
+			});
+			expect(scopedBalances.accounts).toMatchObject([
+				{
+					externalAccountId: "plaid_chk_1",
+					balance: 240_000,
+					availableBalance: 240_000,
+				},
+			]);
+
+			const scopedSync = await plaid.fetch({
+				credentials: storedCredentials,
+				syncState: { cursor: "cursor-prev" },
+				externalAccountIds: ["plaid_chk_1"],
+			});
+			expect(scopedSync.accounts).toMatchObject([
+				{
+					externalAccountId: "plaid_chk_1",
+					balance: 240_000,
+					availableBalance: 240_000,
+				},
+			]);
+			expect(
+				scopedSync.transactions.map((t) => t.externalTransactionId),
+			).toEqual(["tx_chk_ok"]);
+
+			// Requesting the credit/loan account itself rejects missing current with a provider error.
+			for (const balancesOnly of [true, false]) {
+				const error = await plaid
+					.fetch({
+						credentials: storedCredentials,
+						syncState: null,
+						balancesOnly,
+						externalAccountIds: [badLiabilityAccount.account_id],
+					})
+					.catch((e) => e);
+				expect(error).toBeInstanceOf(BankSyncProviderError);
+				expect(error.kind).toBe("provider");
+				expect(error.message).toMatch(/current balance/i);
+			}
+		},
+	);
 });
 
 describe("BYO Plaid /investments/holdings/get normalized output", () => {
@@ -1172,5 +1290,58 @@ describe("BYO Plaid /investments/holdings/get normalized output", () => {
 				}),
 			]),
 		);
+	});
+
+	it("rejects credit or loan accounts with null current balance in /investments/holdings/get instead of negating available credit or zeroing debt", async () => {
+		const { deps } = harness(() =>
+			Response.json({
+				accounts: [
+					{
+						account_id: "inv_brk_ok",
+						name: "Brokerage",
+						type: "investment",
+						subtype: "brokerage",
+						balances: {
+							current: 1000.0,
+							available: 200.0,
+							iso_currency_code: "USD",
+						},
+					},
+					{
+						account_id: "cc_margin_null",
+						name: "Rewards Card",
+						type: "credit",
+						subtype: "credit card",
+						balances: {
+							current: null,
+							available: 8000.0,
+							iso_currency_code: "USD",
+						},
+					},
+				],
+				securities: [],
+				holdings: [],
+			}),
+		);
+		const plaid = createPlaidProvider(deps);
+
+		// Scoped to linked investment account: ignores unrequested credit account with current: null.
+		const scoped = await plaid.fetchInvestmentsHoldings({
+			credentials: storedCredentials,
+			externalAccountIds: ["inv_brk_ok"],
+		});
+		expect(scoped.accounts.map((a) => a.externalAccountId)).toEqual([
+			"inv_brk_ok",
+		]);
+
+		// Unscoped or targeting the credit account: rejects null current balance as a provider error.
+		const error = await plaid
+			.fetchInvestmentsHoldings({
+				credentials: storedCredentials,
+			})
+			.catch((e) => e);
+		expect(error).toBeInstanceOf(BankSyncProviderError);
+		expect(error.kind).toBe("provider");
+		expect(error.message).toMatch(/current balance/i);
 	});
 });

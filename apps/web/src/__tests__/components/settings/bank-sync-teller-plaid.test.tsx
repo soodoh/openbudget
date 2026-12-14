@@ -352,7 +352,11 @@ it("does not pop open the full credential-replacement dialog on transient or wid
 				.getByRole("heading", { name: BANK_SYNC_CONNECT_LABELS.plaid }),
 		)
 		.toBeVisible();
-	await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+	await page
+		.getByRole("dialog")
+		.getByRole("button", { name: "Close" })
+		.first()
+		.click();
 
 	// 4. Opening "Replace mTLS certificate" still carries the preloaded enrollmentId.
 	shouldFailWidget = false;

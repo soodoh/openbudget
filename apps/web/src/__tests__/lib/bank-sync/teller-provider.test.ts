@@ -341,6 +341,62 @@ describe("Teller mTLS accounts, balances, pagination, and disconnected errors", 
 		expect(teller.maxWindowDays).toBe(90);
 	});
 
+	it("rejects a null ledger balance on a credit account instead of negating available credit limit into debt", async () => {
+		const { teller } = provider((url) => {
+			if (url.pathname === "/accounts") {
+				return Response.json(sampleAccounts);
+			}
+			if (url.pathname === "/accounts/acc_chk_1/balances") {
+				return Response.json({
+					account_id: "acc_chk_1",
+					ledger: null,
+					available: "2800.00",
+				});
+			}
+			if (url.pathname === "/accounts/acc_cc_1/balances") {
+				return Response.json({
+					account_id: "acc_cc_1",
+					ledger: null,
+					available: "9500.00",
+				});
+			}
+			return Response.json([]);
+		});
+
+		// Depository account still falls back to available cash when scoped away from the unlinked credit card.
+		const depositoryOnly = await teller.fetch({
+			credentials,
+			syncState: null,
+			balancesOnly: true,
+			externalAccountIds: ["acc_chk_1"],
+			window: { start: "2025-12-01", end: "2025-12-05" },
+		});
+		expect(depositoryOnly.accounts).toEqual([
+			{
+				externalAccountId: "acc_chk_1",
+				name: "Total Checking",
+				institution: "Chase",
+				currency: "USD",
+				balance: 280_000,
+				availableBalance: 280_000,
+				balanceDate: "2025-12-05",
+			},
+		]);
+
+		// Requesting the credit card with null ledger throws a provider error rather than -$9,500 debt.
+		const error = await teller
+			.fetch({
+				credentials,
+				syncState: null,
+				balancesOnly: true,
+			})
+			.catch((e) => e);
+
+		expect(error).toBeInstanceOf(BankSyncProviderError);
+		expect(error.kind).toBe("provider");
+		expect(error.message).toMatch(/ledger balance/i);
+	});
+
 	it("skips transaction endpoints when balancesOnly is requested", async () => {
 		const { teller, fetch } = provider(responder());
 

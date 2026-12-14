@@ -363,18 +363,30 @@ async function fetchAccountBalance(
 		"auth",
 	);
 	const parsed = tellerBalancesSchema.safeParse(body);
-	if (
-		!parsed.success ||
-		(parsed.data.ledger == null && parsed.data.available == null)
-	) {
+	if (!parsed.success) {
 		throw new BankSyncProviderError(
 			"provider",
 			"The Teller API sent a balance response OpenBudget could not read",
 		);
 	}
-	const rawBalance = parsed.data.ledger ?? parsed.data.available ?? "0";
+	const credit = isCreditAccount(account);
+	if (credit && parsed.data.ledger == null) {
+		throw new BankSyncProviderError(
+			"provider",
+			"Teller did not report a ledger balance for a credit account",
+		);
+	}
+	const rawBalance = credit
+		? parsed.data.ledger
+		: (parsed.data.ledger ?? parsed.data.available);
+	if (rawBalance == null) {
+		throw new BankSyncProviderError(
+			"provider",
+			"The Teller API sent a balance response OpenBudget could not read",
+		);
+	}
 	const rawMinor = toMinor(rawBalance, account.currency);
-	const balance = isCreditAccount(account) ? negateMinor(rawMinor) : rawMinor;
+	const balance = credit ? negateMinor(rawMinor) : rawMinor;
 	const availableBalance =
 		parsed.data.available != null
 			? toMinor(parsed.data.available, account.currency)

@@ -152,7 +152,7 @@ const plaidAccountSchema = z.object({
 	type: z.string(),
 	subtype: z.string().nullish(),
 	balances: z.object({
-		current: z.number().finite().nullable(),
+		current: z.number().finite().nullish(),
 		available: z.number().finite().nullish(),
 		iso_currency_code: z.string().nullish(),
 		unofficial_currency_code: z.string().nullish(),
@@ -726,6 +726,40 @@ function isPlaidDebtAccount(account: Pick<PlaidRawAccount, "type">): boolean {
 	return account.type === "credit" || account.type === "loan";
 }
 
+function buildAccountCurrencyMap(
+	accounts: Iterable<PlaidRawAccount>,
+): Map<string, string> {
+	const currencies = new Map<string, string>();
+	for (const account of accounts) {
+		currencies.set(
+			account.account_id,
+			resolveCurrency(
+				account.balances.iso_currency_code,
+				account.balances.unofficial_currency_code,
+			),
+		);
+	}
+	return currencies;
+}
+
+function resolvePlaidAccountBalance(
+	account: Pick<PlaidRawAccount, "type" | "balances">,
+	currency: string,
+): Minor {
+	if (isPlaidDebtAccount(account)) {
+		if (account.balances.current == null) {
+			throw new BankSyncProviderError(
+				"provider",
+				"Plaid did not report a current balance for a credit or loan account",
+			);
+		}
+		return negateMinor(toMinorUnits(account.balances.current, currency));
+	}
+	const rawCurrent =
+		account.balances.current ?? account.balances.available ?? 0;
+	return toMinorUnits(rawCurrent, currency);
+}
+
 function mapPlaidAccount(
 	account: PlaidRawAccount,
 	institutionName: string | null,
@@ -735,12 +769,7 @@ function mapPlaidAccount(
 		account.balances.iso_currency_code,
 		account.balances.unofficial_currency_code,
 	);
-	const rawCurrent =
-		account.balances.current ?? account.balances.available ?? 0;
-	const currentMinor = toMinorUnits(rawCurrent, currency);
-	const balance = isPlaidDebtAccount(account)
-		? negateMinor(currentMinor)
-		: currentMinor;
+	const balance = resolvePlaidAccountBalance(account, currency);
 	const availableBalance =
 		account.balances.available != null
 			? toMinorUnits(account.balances.available, currency)
@@ -973,19 +1002,13 @@ export function createPlaidProvider(
 			);
 		}
 
+		const allowedAccountIds =
+			accountIds && accountIds.length > 0 ? new Set(accountIds) : null;
 		const rawQuantities = extractRawHoldingQuantities(res.rawText);
 		const securities = new Map<string, PlaidRawSecurity>(
 			parsed.data.securities.map((sec) => [sec.security_id, sec]),
 		);
-		const accountCurrencies = new Map<string, string>(
-			parsed.data.accounts.map((acc) => [
-				acc.account_id,
-				resolveCurrency(
-					acc.balances.iso_currency_code,
-					acc.balances.unofficial_currency_code,
-				),
-			]),
-		);
+		const accountCurrencies = buildAccountCurrencyMap(parsed.data.accounts);
 		const holdingIdCounts = new Map<string, number>();
 		const syntheticCashByAccount = new Map<string, Minor>();
 		const nonCashSameCurrencyValueByAccount = new Map<string, Minor>();
@@ -993,6 +1016,9 @@ export function createPlaidProvider(
 		const holdings: PlaidInvestmentHolding[] = [];
 
 		for (const [rowIndex, row] of parsed.data.holdings.entries()) {
+			if (allowedAccountIds && !allowedAccountIds.has(row.account_id)) {
+				continue;
+			}
 			const security = securities.get(row.security_id);
 			const accountCurrency = accountCurrencies.get(row.account_id);
 			const quoteCurrency = resolveCurrency(
@@ -1082,42 +1108,40 @@ export function createPlaidProvider(
 			});
 		}
 
-		const accounts: PlaidInvestmentAccount[] = parsed.data.accounts.map(
-			(account) => {
-				const currency =
-					accountCurrencies.get(account.account_id) ??
-					resolveCurrency(
-						account.balances.iso_currency_code,
-						account.balances.unofficial_currency_code,
-					);
-				const rawCurrent =
-					account.balances.current ?? account.balances.available ?? 0;
-				const currentMinor = toMinorUnits(rawCurrent, currency);
-				const balance = isPlaidDebtAccount(account)
-					? negateMinor(currentMinor)
-					: currentMinor;
-				const syntheticCash = syntheticCashByAccount.get(account.account_id);
-				const hasForeign =
-					hasForeignHoldingByAccount.get(account.account_id) === true;
-				const holdingsSum =
-					nonCashSameCurrencyValueByAccount.get(account.account_id) ?? 0;
-				const inferredUninvestedCash =
-					syntheticCash !== undefined
-						? syntheticCash
-						: !hasForeign && balance > holdingsSum
-							? balance - holdingsSum
-							: 0;
-				return {
-					externalAccountId: account.account_id,
-					name: account.name,
-					type: account.type,
-					subtype: account.subtype?.trim() || null,
-					currency,
-					balance,
-					cashSettlementBalance: inferredUninvestedCash,
-				};
-			},
-		);
+		const rawAccounts = allowedAccountIds
+			? parsed.data.accounts.filter((account) =>
+					allowedAccountIds.has(account.account_id),
+				)
+			: parsed.data.accounts;
+		const accounts: PlaidInvestmentAccount[] = rawAccounts.map((account) => {
+			const currency =
+				accountCurrencies.get(account.account_id) ??
+				resolveCurrency(
+					account.balances.iso_currency_code,
+					account.balances.unofficial_currency_code,
+				);
+			const balance = resolvePlaidAccountBalance(account, currency);
+			const syntheticCash = syntheticCashByAccount.get(account.account_id);
+			const hasForeign =
+				hasForeignHoldingByAccount.get(account.account_id) === true;
+			const holdingsSum =
+				nonCashSameCurrencyValueByAccount.get(account.account_id) ?? 0;
+			const inferredUninvestedCash =
+				syntheticCash !== undefined
+					? syntheticCash
+					: !hasForeign && balance > holdingsSum
+						? balance - holdingsSum
+						: 0;
+			return {
+				externalAccountId: account.account_id,
+				name: account.name,
+				type: account.type,
+				subtype: account.subtype?.trim() || null,
+				currency,
+				balance,
+				cashSettlementBalance: inferredUninvestedCash,
+			};
+		});
 
 		return { accounts, holdings };
 	}
@@ -1292,14 +1316,8 @@ export function createPlaidProvider(
 				for (const [id, account] of syncedAccounts) {
 					mergedAccounts.set(id, account);
 				}
-				const allMappedAccounts = [...mergedAccounts.values()].map((account) =>
-					mapPlaidAccount(account, institution, balanceDate),
-				);
-				const accountCurrencies = new Map(
-					allMappedAccounts.map((account) => [
-						account.externalAccountId,
-						account.currency,
-					]),
+				const accountCurrencies = buildAccountCurrencyMap(
+					mergedAccounts.values(),
 				);
 				const accounts = filterAccounts([...mergedAccounts.values()]).map(
 					(account) => mapPlaidAccount(account, institution, balanceDate),
@@ -1375,14 +1393,8 @@ export function createPlaidProvider(
 				}
 			}
 
-			const allMappedAccounts = [...mergedAccounts.values()].map((account) =>
-				mapPlaidAccount(account, institution, balanceDate),
-			);
-			const accountCurrencies = new Map(
-				allMappedAccounts.map((account) => [
-					account.externalAccountId,
-					account.currency,
-				]),
+			const accountCurrencies = buildAccountCurrencyMap(
+				mergedAccounts.values(),
 			);
 			const accounts = filterAccounts([...mergedAccounts.values()]).map(
 				(account) => mapPlaidAccount(account, institution, balanceDate),
