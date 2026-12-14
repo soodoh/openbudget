@@ -1,11 +1,14 @@
+import {
+	RULE_ROW_REFERENCE_LABELS,
+	type RuleRowReferenceKind,
+} from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
-/** The kinds that name a row of the Budget, rather than a user. */
-export type RuleRowReferenceKind = "payee" | "category" | "account" | "tag";
+export type { RuleRowReferenceKind };
 
 /** The kinds that name a user rather than a row of the Budget. */
 export type RuleUserReferenceKind = "reviewer" | "memberAttribution";
@@ -218,6 +221,81 @@ export function ruleReferenceIds(
 				.map((reference) => reference.id),
 		),
 	];
+}
+
+/**
+ * Strips dead references from slots whose removal leaves the rule's meaning
+ * unchanged:
+ * - `is` and `has_any` IF criteria when at least one surviving ID remains;
+ * - `removeTagIds` THEN actions;
+ * - optional Auto-Split line `tagIds` and `payeeId` (`payeeId` → `null`).
+ *
+ * Non-lossless slots (`is_not`, `has_none`, `has_all`, an `is` or `has_any`
+ * criterion that would empty, `setPayeeId`, `setCategory`,
+ * `convertToTransfer`, `addTagIds`, and Auto-Split line `categoryId`) keep
+ * their IDs so the caller can flag or transition them.
+ */
+export function pruneLosslessRuleReferences(
+	rule: RuleReferenceSource,
+	isDead: (reference: { kind: RuleReferenceKind; id: string }) => boolean,
+): { conditions: RuleCondition[]; actions: RuleActions; changed: boolean } {
+	let changed = false;
+
+	const conditions = rule.conditions.map((condition): RuleCondition => {
+		if (condition.operator !== "is" && condition.operator !== "has_any") {
+			return condition;
+		}
+		const list = conditionList(condition);
+		if (!list) return condition;
+		const kept = list.ids.filter((id) => !isDead({ kind: list.kind, id }));
+		if (kept.length === 0 || kept.length === list.ids.length) return condition;
+		changed = true;
+		return withConditionIds(condition, kept);
+	});
+
+	const { actions } = rule;
+	const removeTagIds = actions.removeTagIds.filter(
+		(id) => !isDead({ kind: "tag", id }),
+	);
+	let actionsChanged = removeTagIds.length < actions.removeTagIds.length;
+
+	let { classification } = actions;
+	if (classification.type === "autoSplit") {
+		let splitChanged = false;
+		const lines = classification.lines.map((line) => {
+			const payeeId =
+				line.payeeId !== null && isDead({ kind: "payee", id: line.payeeId })
+					? null
+					: line.payeeId;
+			const tagIds = line.tagIds.filter((id) => !isDead({ kind: "tag", id }));
+			if (payeeId === line.payeeId && tagIds.length === line.tagIds.length) {
+				return line;
+			}
+			splitChanged = true;
+			return { ...line, payeeId, tagIds };
+		});
+		if (splitChanged) {
+			classification = { ...classification, lines };
+			actionsChanged = true;
+		}
+	}
+
+	if (actionsChanged) changed = true;
+	return {
+		conditions,
+		actions: actionsChanged
+			? { ...actions, classification, removeTagIds }
+			: actions,
+		changed,
+	};
+}
+
+/** The Needs Attention message placed on rules naming a deleted Budget row. */
+export function deletedRowRuleWarning(
+	kind: RuleRowReferenceKind,
+	name: string,
+): string {
+	return `${RULE_ROW_REFERENCE_LABELS[kind]} "${name}" was deleted.`;
 }
 
 /** The Needs Attention message placed on rules naming a member who left the Budget. */

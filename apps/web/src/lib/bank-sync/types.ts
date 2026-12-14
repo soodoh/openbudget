@@ -7,7 +7,10 @@
  * an opaque `syncState`, which the Bank Connection stores verbatim and hands
  * back on the next fetch.
  */
-import type { ProviderErrorMessage } from "@/lib/contracts/bank-sync";
+import type {
+	ProviderErrorMessage,
+	ReconnectSessionDto,
+} from "@/lib/contracts/bank-sync";
 import type { BankSyncProviderId, Day, Minor } from "@/lib/contracts/common";
 
 export type { ProviderErrorMessage };
@@ -38,6 +41,10 @@ export interface ProviderTransaction {
 	payeeName: string | null;
 	memo: string | null;
 	pending: boolean;
+	/** Provider id of the pending row this posting replaces (Plaid `pending_transaction_id`). */
+	pendingExternalTransactionId?: string | null;
+	/** Set by cursor providers on an update to an already-reported row (`modified`). */
+	modified?: boolean;
 }
 
 /** The provider account with `externalAccountId`, if it was reported. */
@@ -57,8 +64,10 @@ export interface FetchRequest {
 	syncState: unknown;
 	/** Inclusive dates; at most `maxWindowDays` long when the provider sets it. */
 	window?: { start: Day; end: Day };
-	/** Limits the fetch to these external accounts. */
+	/** Limits account and balance reporting to these external accounts (omit for all connection accounts). */
 	externalAccountIds?: string[];
+	/** Limits transaction fetching and per-account cursors to these external accounts (defaults to `externalAccountIds`). */
+	transactionAccountIds?: string[];
 	/** Skip transactions and report accounts and balances only. */
 	balancesOnly?: boolean;
 }
@@ -79,12 +88,34 @@ export interface ConnectResult {
 	displayName: string;
 }
 
+export interface ReconnectProviderRequest {
+	/** Decrypted stored credentials, or null if the vault could no longer open them. */
+	existingCredentials: string | null;
+	existingSyncState: unknown;
+	setupInput?: string;
+}
+
+export interface ReconnectProviderResult {
+	/** Updated secret to seal in the vault, or null when stored credentials remain valid unchanged. */
+	credentials: string | null;
+	nextSyncState: unknown;
+}
+
 export interface BankSyncProvider {
 	readonly id: BankSyncProviderId;
 	/** Longest date window one fetch may request. */
 	readonly maxWindowDays?: number;
 	/** Exchanges the user's setup input (e.g. a Setup Token) for credentials. */
 	connect(setupInput: string): Promise<ConnectResult>;
+	/** Repairs or replaces credentials while deciding whether `existingSyncState` remains valid. */
+	reconnect?(
+		request: ReconnectProviderRequest,
+	): Promise<ReconnectProviderResult>;
+	/** Builds non-secret Update Mode widget parameters from stored vault credentials. */
+	createReconnectSession?(request: {
+		credentials: string;
+		clientUserId: string;
+	}): Promise<ReconnectSessionDto>;
 	fetch(request: FetchRequest): Promise<FetchResult>;
 }
 

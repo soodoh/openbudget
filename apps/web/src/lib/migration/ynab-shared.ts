@@ -1,0 +1,432 @@
+import {
+	type AccountType,
+	isValidTagColor,
+	type Minor,
+	type ReviewStatus,
+	TAG_COLOR_LABELS,
+	type TagColor,
+} from "@/lib/contracts/common";
+import {
+	type MigrationFlagTagMapping,
+	YNAB_LOAN_SUBTYPE_LABELS,
+	type YnabLoanAccountType,
+} from "@/lib/contracts/migration";
+import { formatSafeCurrency, getMinorUnitExponent } from "@/lib/currency";
+import type { NormalizedTag } from "./normalized-import";
+
+export { YNAB_LOAN_SUBTYPE_LABELS, type YnabLoanAccountType };
+
+export const YNAB_FLAG_COLORS = [
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"blue",
+	"purple",
+] as const;
+
+const YNAB_FLAG_COLOR_ORDER = new Map<string, number>(
+	YNAB_FLAG_COLORS.map((color, index) => [color, index]),
+);
+
+const INTERNAL_MASTER_GROUP_NAMES = new Set(["internal master category"]);
+
+const READY_TO_ASSIGN_CATEGORY_NAMES = new Set([
+	"inflow: ready to assign",
+	"to be budgeted",
+	"immediate income subcategory",
+]);
+
+function normalizeZero(value: number): number {
+	return value === 0 ? 0 : value;
+}
+
+/**
+ * Converts YNAB milliunits (`1000 = 1.00`) into exact integer minor units for
+ * `currencyCode` using `getMinorUnitExponent` (0-, 2-, and 3-decimal
+ * currencies). Never returns `-0`.
+ */
+export function milliunitsToMinor(
+	milliunits: number,
+	currencyCode: string,
+): Minor {
+	const exponent = getMinorUnitExponent(currencyCode);
+	const shift = 3 - exponent;
+	const converted =
+		shift <= 0
+			? Math.round(milliunits * 10 ** -shift)
+			: Math.round(milliunits / 10 ** shift);
+	return normalizeZero(converted);
+}
+
+/**
+ * Converts split milliunit amounts into exact minor units whose sum equals
+ * `parentMinor` when the discrepancy is a genuine sub-minor rounding residual
+ * (`|diff| <= splits.length`). Adjusts lines by largest remainder and prefers
+ * non-transfer lines so transfer splits stay aligned with their counterparts.
+ * Larger discrepancies are left unadjusted so `validateNormalizedImport`
+ * blocks corrupt split totals instead of masking them or looping `O(|diff|)`.
+ */
+export function reconcileSplitMinorAmounts(
+	parentMinor: Minor,
+	splits: ReadonlyArray<{ milliunits: number; isTransfer: boolean }>,
+	currencyCode: string,
+): Minor[] {
+	if (splits.length === 0) return [];
+	const exponent = getMinorUnitExponent(currencyCode);
+	const divisor = 10 ** (3 - exponent);
+	const amounts = splits.map(({ milliunits }) =>
+		milliunitsToMinor(milliunits, currencyCode),
+	);
+	const diff = parentMinor - amounts.reduce((sum, n) => sum + n, 0);
+	if (diff === 0 || Math.abs(diff) > splits.length) return amounts;
+
+	const residuals = splits.map(({ milliunits }, index) => ({
+		index,
+		isTransfer: splits[index].isTransfer,
+		residual: milliunits / divisor - amounts[index],
+	}));
+
+	const step = diff > 0 ? 1 : -1;
+	const byResidual = (
+		a: (typeof residuals)[number],
+		b: (typeof residuals)[number],
+	) =>
+		step > 0
+			? b.residual - a.residual || a.index - b.index
+			: a.residual - b.residual || a.index - b.index;
+	const ordered = [
+		...residuals.filter((r) => !r.isTransfer).sort(byResidual),
+		...residuals.filter((r) => r.isTransfer).sort(byResidual),
+	];
+
+	const adjustments = Math.abs(diff);
+	for (let i = 0; i < adjustments; i += 1) {
+		const target = ordered[i];
+		amounts[target.index] = normalizeZero(amounts[target.index] + step);
+	}
+	return amounts;
+}
+
+export function isYnabLoanAccountType(
+	value: string,
+): value is YnabLoanAccountType {
+	return value in YNAB_LOAN_SUBTYPE_LABELS;
+}
+
+export interface MappedYnabAccountType {
+	type: AccountType;
+	onBudget: boolean;
+	sourceAccountType: string;
+	canOverrideAsCreditCard: boolean;
+	isLoan: boolean;
+	loanSubtypeLabel: string | null;
+	unknownType: boolean;
+}
+
+const KNOWN_YNAB_ACCOUNT_MAPPINGS: Record<
+	string,
+	Pick<MappedYnabAccountType, "type" | "onBudget" | "canOverrideAsCreditCard">
+> = {
+	checking: {
+		type: "checking",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	savings: {
+		type: "savings",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	cash: { type: "cash", onBudget: true, canOverrideAsCreditCard: false },
+	creditCard: {
+		type: "credit_card",
+		onBudget: true,
+		canOverrideAsCreditCard: false,
+	},
+	otherAsset: {
+		type: "other_asset",
+		onBudget: false,
+		canOverrideAsCreditCard: false,
+	},
+	otherLiability: {
+		type: "other_liability",
+		onBudget: false,
+		canOverrideAsCreditCard: false,
+	},
+	lineOfCredit: {
+		type: "other_liability",
+		onBudget: false,
+		canOverrideAsCreditCard: true,
+	},
+};
+
+export function mapYnabAccountType(
+	ynabType: string,
+	fallback?: { onBudget?: boolean; balance?: number },
+): MappedYnabAccountType {
+	const known = KNOWN_YNAB_ACCOUNT_MAPPINGS[ynabType];
+	if (known) {
+		return {
+			...known,
+			sourceAccountType: ynabType,
+			isLoan: false,
+			loanSubtypeLabel: null,
+			unknownType: false,
+		};
+	}
+	if (isYnabLoanAccountType(ynabType)) {
+		return {
+			type: "other_liability",
+			onBudget: false,
+			sourceAccountType: ynabType,
+			canOverrideAsCreditCard: false,
+			isLoan: true,
+			loanSubtypeLabel: YNAB_LOAN_SUBTYPE_LABELS[ynabType],
+			unknownType: false,
+		};
+	}
+	const onBudget = Boolean(fallback?.onBudget);
+	const type: AccountType = onBudget
+		? "checking"
+		: (fallback?.balance ?? 0) < 0
+			? "other_liability"
+			: "other_asset";
+	return {
+		type,
+		onBudget,
+		sourceAccountType: ynabType,
+		canOverrideAsCreditCard: false,
+		isLoan: false,
+		loanSubtypeLabel: null,
+		unknownType: true,
+	};
+}
+
+function latestPeriodicValue(
+	values: Record<string, number> | null | undefined,
+): number | null {
+	if (!values) return null;
+	const entries = Object.entries(values).filter(
+		([, value]) => typeof value === "number" && Number.isFinite(value),
+	);
+	if (entries.length === 0) return null;
+	entries.sort(([a], [b]) => b.localeCompare(a));
+	return entries[0][1];
+}
+
+function formatYnabApr(milliunitRate: number): string {
+	const percent = milliunitRate / 1000;
+	const formatted = Number(percent.toFixed(4)).toString();
+	return `${formatted}%`;
+}
+
+export function normalizeYnabText(
+	value: string | null | undefined,
+): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Formats YNAB loan account metadata (subtype, latest APR, latest minimum
+ * monthly payment) into account `notes`, preserving any existing note text.
+ */
+export function formatYnabLoanNotes(params: {
+	existingNote: string | null | undefined;
+	loanSubtypeLabel: string;
+	debtInterestRates?: Record<string, number> | null;
+	debtMinimumPayments?: Record<string, number> | null;
+	currency: string;
+}): string {
+	const lines: string[] = [`YNAB Loan Type: ${params.loanSubtypeLabel}`];
+	const latestApr = latestPeriodicValue(params.debtInterestRates);
+	if (latestApr !== null) {
+		lines.push(`APR: ${formatYnabApr(latestApr)}`);
+	}
+	const latestMinPayment = latestPeriodicValue(params.debtMinimumPayments);
+	if (latestMinPayment !== null) {
+		const minor = milliunitsToMinor(latestMinPayment, params.currency);
+		lines.push(
+			`Minimum Monthly Payment: ${formatSafeCurrency(minor, params.currency)}`,
+		);
+	}
+	const existing = normalizeYnabText(params.existingNote);
+	const metadataBlock = lines.join("\n");
+	return existing ? `${existing}\n\n${metadataBlock}` : metadataBlock;
+}
+
+export function isYnabInternalMasterGroup(name: string): boolean {
+	return INTERNAL_MASTER_GROUP_NAMES.has(name.trim().toLowerCase());
+}
+
+export function isYnabReadyToAssignCategory(name: string): boolean {
+	return READY_TO_ASSIGN_CATEGORY_NAMES.has(name.trim().toLowerCase());
+}
+
+export function isYnabTransferPayeeName(name: string): boolean {
+	return /^transfer\s*:/i.test(name.trim());
+}
+
+export function mapYnabClearedState(cleared: string | null | undefined): {
+	cleared: boolean;
+	reconciled: boolean;
+} {
+	switch (cleared?.trim().toLowerCase()) {
+		case "reconciled":
+			return { cleared: true, reconciled: true };
+		case "cleared":
+			return { cleared: true, reconciled: false };
+		default:
+			return { cleared: false, reconciled: false };
+	}
+}
+
+export function mapYnabApprovedStatus(
+	approved: boolean | null | undefined,
+): ReviewStatus {
+	return approved === false ? "needs_review" : "reviewed";
+}
+
+export function mapYnabFlagColorToTagColor(flagColor: string): TagColor {
+	const normalized = flagColor.trim().toLowerCase();
+	return isValidTagColor(normalized) ? normalized : "slate";
+}
+
+interface FlagEntry {
+	ref: string;
+	flagColor: string;
+	flagName: string | null;
+	tagColor: TagColor;
+	transactionCount: number;
+}
+
+export interface YnabFlagTagRegistry {
+	register(
+		flagColor: string | null | undefined,
+		flagName?: string | null,
+		options?: { countTransaction?: boolean },
+	): string | null;
+	finalize(): {
+		tags: NormalizedTag[];
+		flagTagMappings: MigrationFlagTagMapping[];
+	};
+}
+
+/**
+ * Shared YNAB Flag → OpenBudget **Tag** registry. Unifies flag colors and
+ * custom `flag_name` values across transactions, splits, and scheduled rows,
+ * guaranteeing unique Tag names.
+ */
+export function createYnabFlagTagRegistry(): YnabFlagTagRegistry {
+	const entries: FlagEntry[] = [];
+	const primaryByColor = new Map<string, FlagEntry>();
+	const byColorAndName = new Map<string, FlagEntry>();
+
+	function register(
+		rawFlagColor: string | null | undefined,
+		rawFlagName?: string | null,
+		options?: { countTransaction?: boolean },
+	): string | null {
+		const flagColor = normalizeYnabText(rawFlagColor)?.toLowerCase();
+		if (!flagColor) return null;
+		const flagName = normalizeYnabText(rawFlagName);
+		const increment = options?.countTransaction === false ? 0 : 1;
+
+		const existingPrimary = primaryByColor.get(flagColor);
+		if (flagName === null) {
+			if (existingPrimary) {
+				existingPrimary.transactionCount += increment;
+				return existingPrimary.ref;
+			}
+			const entry: FlagEntry = {
+				ref: `ynab:flag:${flagColor}`,
+				flagColor,
+				flagName: null,
+				tagColor: mapYnabFlagColorToTagColor(flagColor),
+				transactionCount: increment,
+			};
+			entries.push(entry);
+			primaryByColor.set(flagColor, entry);
+			return entry.ref;
+		}
+
+		const nameKey = `${flagColor}\u0000${flagName.toLowerCase()}`;
+		const existingNamed = byColorAndName.get(nameKey);
+		if (existingNamed) {
+			existingNamed.transactionCount += increment;
+			return existingNamed.ref;
+		}
+
+		if (existingPrimary && existingPrimary.flagName === null) {
+			existingPrimary.flagName = flagName;
+			existingPrimary.transactionCount += increment;
+			byColorAndName.set(nameKey, existingPrimary);
+			return existingPrimary.ref;
+		}
+
+		const suffix = existingPrimary ? `:${entries.length}` : "";
+		const entry: FlagEntry = {
+			ref: `ynab:flag:${flagColor}${suffix}`,
+			flagColor,
+			flagName,
+			tagColor: mapYnabFlagColorToTagColor(flagColor),
+			transactionCount: increment,
+		};
+		entries.push(entry);
+		if (!existingPrimary) primaryByColor.set(flagColor, entry);
+		byColorAndName.set(nameKey, entry);
+		return entry.ref;
+	}
+
+	function finalize(): {
+		tags: NormalizedTag[];
+		flagTagMappings: MigrationFlagTagMapping[];
+	} {
+		const sorted = [...entries].sort((a, b) => {
+			const orderA = YNAB_FLAG_COLOR_ORDER.get(a.flagColor) ?? 99;
+			const orderB = YNAB_FLAG_COLOR_ORDER.get(b.flagColor) ?? 99;
+			if (orderA !== orderB) return orderA - orderB;
+			return (a.flagName ?? "").localeCompare(b.flagName ?? "");
+		});
+
+		const usedNames = new Set<string>();
+		const tags: NormalizedTag[] = [];
+		const flagTagMappings: MigrationFlagTagMapping[] = [];
+
+		for (const [sortOrder, entry] of sorted.entries()) {
+			const colorLabel = TAG_COLOR_LABELS[entry.tagColor];
+			const baseName = entry.flagName ?? colorLabel;
+			let tagName = baseName;
+			if (usedNames.has(tagName)) {
+				tagName = `${baseName} (${colorLabel})`;
+			}
+			let disambiguator = 2;
+			while (usedNames.has(tagName)) {
+				tagName = `${baseName} (${colorLabel} ${disambiguator})`;
+				disambiguator += 1;
+			}
+			usedNames.add(tagName);
+
+			tags.push({
+				ref: entry.ref,
+				name: tagName,
+				color: entry.tagColor,
+				isArchived: false,
+				sortOrder,
+			});
+			flagTagMappings.push({
+				flagColor: entry.flagColor,
+				flagName: entry.flagName,
+				tagName,
+				tagColor: entry.tagColor,
+				transactionCount: entry.transactionCount,
+			});
+		}
+
+		return { tags, flagTagMappings };
+	}
+
+	return { register, finalize };
+}

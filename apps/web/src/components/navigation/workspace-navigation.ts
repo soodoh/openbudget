@@ -1,4 +1,5 @@
 import {
+	Calculator,
 	CalendarSync,
 	ChartNoAxesCombined,
 	LayoutDashboard,
@@ -7,16 +8,20 @@ import {
 	Target,
 	Wallet,
 } from "lucide-react";
-import type { BudgetMode } from "@/lib/contracts/common";
+import {
+	type BudgetMode,
+	DASHBOARD_LANDING_TAB_LABELS,
+} from "@/lib/contracts/common";
+import {
+	DASHBOARD_LANDING_TAB_ROUTES,
+	type DashboardLandingRoutePath,
+} from "@/lib/contracts/dashboard";
 
 export interface WorkspaceNavItem {
 	readonly label: string;
 	readonly to:
-		| "/budgets/$budgetId"
+		| DashboardLandingRoutePath
 		| "/budgets/$budgetId/goals"
-		| "/budgets/$budgetId/recurring"
-		| "/budgets/$budgetId/reflect"
-		| "/budgets/$budgetId/accounts"
 		| "/budgets/$budgetId/settings";
 	readonly icon: LucideIcon;
 	readonly section: string;
@@ -26,10 +31,16 @@ export interface WorkspaceNavItem {
 
 export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 	{
-		label: "Plan",
-		to: "/budgets/$budgetId",
+		label: DASHBOARD_LANDING_TAB_LABELS.dashboard,
+		to: DASHBOARD_LANDING_TAB_ROUTES.dashboard,
 		icon: LayoutDashboard,
-		section: "",
+		section: "dashboard",
+	},
+	{
+		label: DASHBOARD_LANDING_TAB_LABELS.budget,
+		to: DASHBOARD_LANDING_TAB_ROUTES.budget,
+		icon: Calculator,
+		section: "budget",
 	},
 	{
 		label: "Goals",
@@ -39,20 +50,20 @@ export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 		modes: ["forecast"],
 	},
 	{
-		label: "Recurring",
-		to: "/budgets/$budgetId/recurring",
+		label: DASHBOARD_LANDING_TAB_LABELS.recurring,
+		to: DASHBOARD_LANDING_TAB_ROUTES.recurring,
 		icon: CalendarSync,
 		section: "recurring",
 	},
 	{
-		label: "Reflect",
-		to: "/budgets/$budgetId/reflect",
+		label: DASHBOARD_LANDING_TAB_LABELS.reports,
+		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
-		section: "reflect",
+		section: "reports",
 	},
 	{
-		label: "All Accounts",
-		to: "/budgets/$budgetId/accounts",
+		label: DASHBOARD_LANDING_TAB_LABELS.accounts,
+		to: DASHBOARD_LANDING_TAB_ROUTES.accounts,
 		icon: Wallet,
 		section: "accounts",
 	},

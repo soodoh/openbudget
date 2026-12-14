@@ -32,6 +32,7 @@ import {
 	linkedAccountModeRefusal,
 	monthFromDay,
 	monthRange,
+	nullCategoryLabel,
 	ROLLOVER_NOT_CONFIGURED,
 	referenceMonthlyIncomeModeRefusal,
 	rolloverModeRefusal,
@@ -395,5 +396,25 @@ describe("Budget settings by Budget Mode", () => {
 			"unplanned",
 		]);
 		expect(GOAL_STATUSES).toEqual(["ahead", "on_track", "at_risk"]);
+	});
+});
+
+describe("nullCategoryLabel", () => {
+	it("labels an empty Category as Uncategorized for transfers and by Budget Mode otherwise", () => {
+		expect(nullCategoryLabel({ transferAccountId: null }, "zero_based")).toBe(
+			"Ready to Assign",
+		);
+		expect(
+			nullCategoryLabel({ transferAccountId: undefined }, "zero_based"),
+		).toBe("Ready to Assign");
+		expect(nullCategoryLabel({ transferAccountId: null }, "forecast")).toBe(
+			"Uncategorized",
+		);
+		expect(
+			nullCategoryLabel({ transferAccountId: "acc-savings" }, "zero_based"),
+		).toBe("Uncategorized");
+		expect(
+			nullCategoryLabel({ transferAccountId: "acc-savings" }, "forecast"),
+		).toBe("Uncategorized");
 	});
 });

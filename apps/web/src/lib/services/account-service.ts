@@ -39,6 +39,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { flagRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
@@ -504,7 +505,7 @@ export class AccountService {
 		requireWriteRole(actorRole);
 		this.db.transaction(
 			(tx) => {
-				requireAccount(tx, budgetId, accountId);
+				const account = requireAccount(tx, budgetId, accountId);
 				if (hasTransactions(tx, accountId)) {
 					throw new ServiceError(
 						409,
@@ -531,6 +532,7 @@ export class AccountService {
 						409,
 						"Remove this account from scheduled split transfers before deleting it",
 					);
+				flagRulesNamingDeletedRows(tx, budgetId, "account", [account]);
 				tx.delete(financialAccount)
 					.where(eq(financialAccount.id, accountId))
 					.run();

@@ -130,6 +130,16 @@ export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	forecast: "Uncategorized",
 };
 
+/** Label for an empty Category: transfers show "Uncategorized", and non-transfers follow the Budget Mode. */
+export function nullCategoryLabel(
+	{ transferAccountId }: { transferAccountId: string | null | undefined },
+	budgetMode: BudgetMode,
+): string {
+	return transferAccountId
+		? "Uncategorized"
+		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
+}
+
 export function isCrossBoundaryTransfer(
 	source: { onBudget: boolean },
 	destination: { onBudget: boolean },
@@ -181,6 +191,11 @@ export const CATEGORY_GROUP_KINDS = [
 	"cc_payment",
 ] as const;
 export type CategoryGroupKind = (typeof CATEGORY_GROUP_KINDS)[number];
+export const CATEGORY_GROUP_KIND_LABELS: Record<CategoryGroupKind, string> = {
+	income: "Income",
+	expense: "Expense",
+	cc_payment: "Credit Card Payments",
+};
 export const BUDGET_ACCOUNT_TYPES = [
 	"checking",
 	"savings",
@@ -1195,6 +1210,21 @@ export const TRANSACTION_RULE_FILTER_LABELS: Record<
 	needs_attention: "Needs Attention",
 };
 
+/** The kinds of Budget row a Transaction Rule can reference by ID. */
+export const RULE_ROW_REFERENCE_KINDS = [
+	"payee",
+	"category",
+	"account",
+	"tag",
+] as const;
+export type RuleRowReferenceKind = (typeof RULE_ROW_REFERENCE_KINDS)[number];
+export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
+	account: "Account",
+	category: "Category",
+	payee: "Payee",
+	tag: "Tag",
+};
+
 // --- Bank Sync ---
 
 export const BANK_SYNC_PROVIDERS = ["simplefin", "teller", "plaid"] as const;
@@ -1204,6 +1234,51 @@ export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
 	teller: "Teller",
 	plaid: "Plaid",
 };
+export const BANK_SYNC_CONNECT_LABELS: Record<BankSyncProviderId, string> = {
+	simplefin: "Connect SimpleFIN",
+	teller: "Connect Teller",
+	plaid: "Connect Plaid",
+};
+export const BANK_SYNC_REPLACE_CREDENTIALS_LABELS: Partial<
+	Record<BankSyncProviderId, string>
+> = {
+	teller: "Replace mTLS certificate",
+	plaid: "Update API keys",
+};
+
+export const TELLER_ENVIRONMENTS = [
+	"sandbox",
+	"development",
+	"production",
+] as const;
+export type TellerEnvironment = (typeof TELLER_ENVIRONMENTS)[number];
+export const TELLER_ENVIRONMENT_LABELS: Record<TellerEnvironment, string> = {
+	sandbox: "Sandbox",
+	development: "Development",
+	production: "Production",
+};
+
+export const TELLER_DISCONNECT_QUOTA_WARNING =
+	"Deleting a Teller development enrollment does not restore your 100 lifetime quota";
+
+export const PLAID_ENVIRONMENTS = ["sandbox", "production"] as const;
+export type PlaidEnvironment = (typeof PLAID_ENVIRONMENTS)[number];
+export const PLAID_ENVIRONMENT_LABELS: Record<PlaidEnvironment, string> = {
+	sandbox: "Sandbox",
+	production: "Production",
+};
+
+export const INVESTMENT_ASSET_CLASSES = [
+	"us_equity",
+	"intl_equity",
+	"fixed_income",
+	"cash_equiv",
+	"crypto",
+	"real_estate",
+	"commodity",
+	"other",
+] as const;
+export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
 
 export const BANK_CONNECTION_STATUSES = [
 	"active",
@@ -1388,3 +1463,55 @@ export function goalModeRefusal(mode: BudgetMode): string | null {
 		? null
 		: "Goals are only available in Forecast Mode";
 }
+
+/** Built-in single-account Register Import CSV presets auto-detected from headers. */
+export const BUILT_IN_CSV_PRESETS = [
+	"Monarch Money",
+	"YNAB Register CSV",
+] as const;
+export type BuiltInCsvPreset = (typeof BUILT_IN_CSV_PRESETS)[number];
+
+/** Per-user per-**Budget** landing tab options when opening `/budgets/$budgetId`. */
+export const DASHBOARD_LANDING_TABS = [
+	"auto",
+	"dashboard",
+	"budget",
+	"recurring",
+	"reports",
+	"accounts",
+] as const;
+export type DashboardLandingTab = (typeof DASHBOARD_LANDING_TABS)[number];
+export type ResolvedDashboardLandingTab = Exclude<DashboardLandingTab, "auto">;
+export const DASHBOARD_LANDING_TAB_LABELS: Record<
+	ResolvedDashboardLandingTab,
+	string
+> = {
+	dashboard: "Dashboard",
+	budget: "Budget",
+	recurring: "Recurring",
+	reports: "Reports",
+	accounts: "All Accounts",
+};
+
+/** Canonical widget identifiers for the customizable **Dashboard**. */
+export const DASHBOARD_WIDGET_IDS = [
+	"budget_snapshot",
+	"goals_progress",
+	"net_worth",
+	"cash_flow",
+	"upcoming_recurring",
+	"recent_transactions",
+	"accounts_summary",
+	"investments_summary",
+] as const;
+export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
+export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
+	budget_snapshot: "Budget Snapshot",
+	goals_progress: "Goals Progress",
+	net_worth: "Net Worth Trend",
+	cash_flow: "Cash Flow / Spending Trend",
+	upcoming_recurring: "Upcoming Recurring",
+	recent_transactions: "Recent Transactions",
+	accounts_summary: "Accounts Summary",
+	investments_summary: "Investments Summary",
+};

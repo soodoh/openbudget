@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
+	category,
+	categoryGroup,
 	financialAccount,
 	scheduledTransaction,
 	scheduledTransactionTag,
@@ -12,6 +14,7 @@ import {
 	user,
 } from "@/db/schema";
 import { TagService } from "@/lib/services/tag-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 
 describe("TagService", () => {
@@ -354,5 +357,242 @@ describe("TagService", () => {
 		expect(db.select().from(scheduledTransactionTag).all()).toEqual([
 			{ scheduledTransactionId: "sched-1", tagId: business.id },
 		]);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("silently safe-prunes lossless Tag references on delete and flags non-lossless rules in Needs Attention", () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+		db.insert(categoryGroup)
+			.values({ id: "group", budgetId: "budget", name: "Group" })
+			.run();
+		db.insert(category)
+			.values([
+				{ id: "cat-a", groupId: "group", name: "Food" },
+				{ id: "cat-b", groupId: "group", name: "Home" },
+			])
+			.run();
+
+		const seasonal = service.create("budget", { name: "Seasonal" });
+		const bulk = service.create("budget", { name: "Bulk" });
+		const online = service.create("budget", { name: "Online" });
+		const rules = new TransactionRuleService(db);
+
+		const losslessHasAnyRule = rules.create(
+			"budget",
+			{
+				name: "Has Bulk or Online tag",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_any",
+						tagIds: [bulk.id, online.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const removeTagRule = rules.create(
+			"budget",
+			{
+				name: "Remove Bulk tag",
+				conditions: [{ field: "memo", operator: "contains", value: "SMALL" }],
+				actions: { removeTagIds: [bulk.id] },
+			},
+			"owner",
+		);
+		const splitLineTagRule = rules.create(
+			"budget",
+			{
+				name: "Split with Seasonal and Bulk tags",
+				conditions: [{ field: "memo", operator: "contains", value: "SPLIT" }],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "cat-a",
+								tagIds: [seasonal.id, bulk.id],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: "cat-b",
+								tagIds: [bulk.id, online.id],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			},
+			"owner",
+		);
+		const mixedLosslessAndAddTagRule = rules.create(
+			"budget",
+			{
+				name: "Mixed lossless + Add Tags",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_any",
+						tagIds: [bulk.id, online.id],
+					},
+				],
+				actions: {
+					removeTagIds: [bulk.id],
+					addTagIds: [seasonal.id, bulk.id],
+				},
+			},
+			"owner",
+		);
+		const emptiedHasAnyRule = rules.create(
+			"budget",
+			{
+				name: "Has Bulk only",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_any",
+						tagIds: [bulk.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const hasNoneRule = rules.create(
+			"budget",
+			{
+				name: "Has none of Bulk or Online",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_none",
+						tagIds: [bulk.id, online.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const hasAllRule = rules.create(
+			"budget",
+			{
+				name: "Has all of Bulk and Online",
+				conditions: [
+					{
+						field: "tags",
+						operator: "has_all",
+						tagIds: [bulk.id, online.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const unrelatedRule = rules.create(
+			"budget",
+			{
+				name: "Online only",
+				conditions: [{ field: "memo", operator: "contains", value: "WEB" }],
+				actions: { addTagIds: [online.id] },
+			},
+			"owner",
+		);
+
+		service.delete("budget", seasonal.id, "owner");
+		const afterSeasonal = rules.list("budget");
+		vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+
+		// Refused delete (wrong budget / viewer) changes nothing.
+		expect(() => service.delete("other", bulk.id, "owner")).toThrow(
+			expect.objectContaining({ status: 404 }),
+		);
+		expect(() => service.delete("budget", bulk.id, "viewer")).toThrow(
+			expect.objectContaining({ status: 403 }),
+		);
+		expect(rules.list("budget")).toEqual(afterSeasonal);
+
+		service.delete("budget", bulk.id, "owner");
+
+		const byId = new Map(rules.list("budget").map((rule) => [rule.id, rule]));
+		expect(byId.get(losslessHasAnyRule.id)).toMatchObject({
+			enabled: true,
+			hasWarning: false,
+			warningMessage: null,
+			conditions: [
+				{
+					field: "tags",
+					enabled: true,
+					operator: "has_any",
+					tagIds: [online.id],
+				},
+			],
+		});
+		expect(byId.get(removeTagRule.id)).toMatchObject({
+			enabled: true,
+			hasWarning: false,
+			warningMessage: null,
+			actions: { removeTagIds: [] },
+		});
+		expect(byId.get(splitLineTagRule.id)).toMatchObject({
+			enabled: true,
+			hasWarning: false,
+			warningMessage: null,
+			actions: {
+				classification: {
+					type: "autoSplit",
+					mode: "percent",
+					lines: [
+						expect.objectContaining({ tagIds: [] }),
+						expect.objectContaining({ tagIds: [online.id] }),
+					],
+				},
+			},
+		});
+		for (const losslessId of [
+			losslessHasAnyRule.id,
+			removeTagRule.id,
+			splitLineTagRule.id,
+		]) {
+			const serialized = JSON.stringify(byId.get(losslessId));
+			expect(serialized).not.toContain(seasonal.id);
+			expect(serialized).not.toContain(bulk.id);
+		}
+
+		expect(byId.get(mixedLosslessAndAddTagRule.id)).toMatchObject({
+			enabled: true,
+			hasWarning: true,
+			warningMessage: 'Tag "Seasonal" was deleted. Tag "Bulk" was deleted.',
+			conditions: [
+				{
+					field: "tags",
+					enabled: true,
+					operator: "has_any",
+					tagIds: [online.id],
+				},
+			],
+			actions: {
+				removeTagIds: [],
+				addTagIds: [seasonal.id, bulk.id],
+			},
+		});
+		for (const nonLosslessId of [
+			emptiedHasAnyRule.id,
+			hasNoneRule.id,
+			hasAllRule.id,
+		]) {
+			expect(byId.get(nonLosslessId)).toMatchObject({
+				enabled: true,
+				hasWarning: true,
+				warningMessage: 'Tag "Bulk" was deleted.',
+			});
+		}
+		expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 	});
 });

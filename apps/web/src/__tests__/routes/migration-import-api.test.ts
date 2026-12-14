@@ -54,6 +54,7 @@ describe("/api/budgets/import routes", () => {
 	});
 
 	afterEach(() => {
+		vi.unstubAllGlobals();
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth");
 	});
@@ -78,6 +79,7 @@ describe("/api/budgets/import routes", () => {
 		return {
 			preview: await handler("@/routes/api/budgets/import.preview"),
 			commit: await handler("@/routes/api/budgets/import"),
+			ynabPlans: await handler("@/routes/api/budgets/import.ynab.plans"),
 		};
 	}
 
@@ -179,6 +181,212 @@ describe("/api/budgets/import routes", () => {
 		const signedOut = await preview(
 			post({ source: "openbudget_json", contents: backup }),
 		).catch((error: unknown) => error);
+		expect(signedOut).toBeInstanceOf(Response);
+		expect((signedOut as Response).status).toBe(401);
+	});
+
+	it("previews and commits a multi-file Monarch CSV bundle into a Forecast Mode Budget and rejects malformed bundles", async () => {
+		const { preview, commit } = await loadHandlers();
+		const before = budgetCount();
+
+		const fileA = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner,Id",
+			"2026-02-27,Chase Payment,Credit Card Payment,Checking,-250.00,,,m-out",
+			'2026-02-28,Blue Bottle,Coffee,Checking,-5.50,"Work, Reimbursable",Alex,m-1',
+		].join("\n");
+		const fileB = [
+			"Date,Merchant,Category,Account,Amount,Tags,Owner,Id",
+			'2026-02-28,Blue Bottle,Coffee,Checking,-5.50,"Work, Reimbursable",Alex,m-1',
+			"2026-03-01,Payment Thank You,Credit Card Payment,Sapphire,250.00,,,m-in",
+		].join("\n");
+		const bundle = {
+			transactionsFiles: [
+				{ fileName: "jan-feb.csv", contents: fileA },
+				{ fileName: "feb-mar.csv", contents: fileB },
+			],
+			balanceHistoryFile: null,
+			budgetFile: null,
+			overrides: {},
+		};
+
+		const previewed = await preview(post({ source: "monarch", bundle }));
+		expect(previewed.status).toBe(200);
+		expect(await previewed.json()).toMatchObject({
+			source: "monarch",
+			canCommit: true,
+			budget: { mode: "forecast" },
+			counts: { accounts: 2, tags: 2, transactions: 3, transfers: 1 },
+			memberAttribution: [
+				expect.objectContaining({ sourceOwner: "Alex", rowCount: 1 }),
+				expect.objectContaining({ sourceOwner: null, rowCount: 2 }),
+			],
+		});
+		expect(budgetCount()).toBe(before);
+
+		const committed = await commit(
+			post({ source: "monarch", bundle, name: " Monarch Household " }),
+		);
+		expect(committed.status).toBe(201);
+		expect(await committed.json()).toMatchObject({
+			name: "Monarch Household",
+			mode: "forecast",
+		});
+		expect(budgetCount()).toBe(before + 1);
+
+		// Empty transactionsFiles array rejected with 400
+		expect(
+			(
+				await preview(
+					post({ source: "monarch", bundle: { transactionsFiles: [] } }),
+				)
+			).status,
+		).toBe(400);
+
+		// Malformed CSV rejected with 422 on commit and writes nothing
+		const badBundle = {
+			transactionsFiles: [
+				{ fileName: "bad.csv", contents: "Date,Merchant\n2026-02-01,Cafe" },
+			],
+		};
+		const badCommit = await commit(
+			post({ source: "monarch", bundle: badBundle, name: "Broken" }),
+		);
+		expect(badCommit.status).toBe(422);
+		expect(budgetCount()).toBe(before + 1);
+	});
+
+	it("lists sanitized YNAB plans via POST body PAT, previews, and commits without leaking the PAT", async () => {
+		const secretPat = "ynab_route_secret_pat_12345";
+		const planId = "550e8400-e29b-41d4-a716-446655440001";
+		const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+			if (String(url) === "https://api.ynab.com/v1/plans") {
+				return Response.json({
+					data: {
+						plans: [
+							{
+								id: planId,
+								name: "YNAB Home",
+								last_modified_on: "2026-03-10T10:00:00Z",
+								currency_format: { iso_code: "USD" },
+							},
+						],
+					},
+				});
+			}
+			if (String(url) === `https://api.ynab.com/v1/plans/${planId}`) {
+				return Response.json({
+					data: {
+						plan: {
+							id: planId,
+							name: "YNAB Home",
+							currency_format: { iso_code: "USD" },
+							accounts: [
+								{
+									id: "acc-1",
+									name: "Checking",
+									type: "checking",
+									on_budget: true,
+									closed: false,
+									balance: 50_000,
+									deleted: false,
+								},
+							],
+							category_groups: [],
+							categories: [],
+							payees: [],
+							transactions: [
+								{
+									id: "tx-1",
+									date: "2026-03-01",
+									amount: 50_000,
+									cleared: "cleared",
+									approved: true,
+									account_id: "acc-1",
+									deleted: false,
+								},
+							],
+							subtransactions: [],
+							months: [],
+						},
+					},
+				});
+			}
+			return new Response(null, { status: 404 });
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const { ynabPlans, preview, commit } = await loadHandlers();
+
+		// Missing token -> 400
+		expect((await ynabPlans(post({ accessToken: "   " }))).status).toBe(400);
+
+		// Valid PAT in JSON body -> sanitized plan list
+		const plansRes = await ynabPlans(post({ accessToken: secretPat }));
+		expect(plansRes.status).toBe(200);
+		const plansText = await plansRes.text();
+		expect(plansText).not.toContain(secretPat);
+		expect(JSON.parse(plansText)).toEqual({
+			plans: [
+				{
+					id: planId,
+					name: "YNAB Home",
+					lastModifiedOn: "2026-03-10T10:00:00Z",
+					currencyCode: "USD",
+				},
+			],
+		});
+
+		// Path-traversal planId -> 400
+		expect(
+			(
+				await preview(
+					post({
+						source: "ynab",
+						ynabApi: { accessToken: secretPat, planId: "../evil" },
+					}),
+				)
+			).status,
+		).toBe(400);
+
+		// Preview YNAB plan without writing
+		const before = budgetCount();
+		const previewRes = await preview(
+			post({
+				source: "ynab",
+				ynabApi: { accessToken: secretPat, planId },
+			}),
+		);
+		expect(previewRes.status).toBe(200);
+		const previewText = await previewRes.text();
+		expect(previewText).not.toContain(secretPat);
+		expect(JSON.parse(previewText)).toMatchObject({
+			source: "ynab",
+			canCommit: true,
+			budget: { name: "YNAB Home", mode: "zero_based" },
+		});
+		expect(budgetCount()).toBe(before);
+
+		// Commit YNAB plan
+		const commitRes = await commit(
+			post({
+				source: "ynab",
+				ynabApi: { accessToken: secretPat, planId },
+				name: "Imported YNAB Home",
+			}),
+		);
+		expect(commitRes.status).toBe(201);
+		const commitText = await commitRes.text();
+		expect(commitText).not.toContain(secretPat);
+		expect(JSON.parse(commitText)).toMatchObject({
+			name: "Imported YNAB Home",
+			mode: "zero_based",
+		});
+
+		// Signed-out user -> 401 on /ynab/plans
+		activeUserId = null;
+		const signedOut = await ynabPlans(post({ accessToken: secretPat })).catch(
+			(error: unknown) => error,
+		);
 		expect(signedOut).toBeInstanceOf(Response);
 		expect((signedOut as Response).status).toBe(401);
 	});

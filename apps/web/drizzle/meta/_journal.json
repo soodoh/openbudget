@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "6",
-      "when": 1797201470071,
-      "tag": "0047_forecast_goals",
+      "when": 1797198161154,
+      "tag": "0047_user_budget_dashboard_pref",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797234417912,
+      "tag": "0048_forecast_goals",
       "breakpoints": true
     }
   ]

@@ -9,6 +9,7 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
+	transactionRule,
 	transactionSplit,
 } from "../../db/schema";
 import {
@@ -21,8 +22,10 @@ import {
 } from "../contracts/common";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
+import { mapRuleReferences } from "../transaction-rule-references";
 import { assignFlexBucket } from "./forecast-settings-service";
 import { ServiceError } from "./payee-service";
+import { pruneAndFlagRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
@@ -131,6 +134,33 @@ function categoriesInGroup(db: Reader, groupId: string) {
 		.where(eq(category.groupId, groupId))
 		.orderBy(asc(category.sortOrder), asc(category.id))
 		.all();
+}
+
+function repointRulesToCategory(
+	db: Pick<Db, "select" | "update">,
+	budgetId: string,
+	fromCategoryId: string,
+	toCategoryId: string,
+): void {
+	for (const rule of db
+		.select()
+		.from(transactionRule)
+		.where(eq(transactionRule.budgetId, budgetId))
+		.all()) {
+		let changed = false;
+		const { conditions, actions } = mapRuleReferences(rule, ({ kind, id }) => {
+			if (kind === "category" && id === fromCategoryId) {
+				changed = true;
+				return toCategoryId;
+			}
+			return id;
+		});
+		if (!changed) continue;
+		db.update(transactionRule)
+			.set({ conditions, actions, updatedAt: new Date() })
+			.where(eq(transactionRule.id, rule.id))
+			.run();
+	}
 }
 
 function applyRequestedOrder(
@@ -327,6 +357,12 @@ export class CategoryService {
 	deleteGroup(budgetId: string, groupId: string): void {
 		this.db.transaction((tx) => {
 			requireGroup(tx, budgetId, groupId);
+			pruneAndFlagRulesNamingDeletedRows(
+				tx,
+				budgetId,
+				"category",
+				categoriesInGroup(tx, groupId),
+			);
 			tx.delete(categoryGroup).where(eq(categoryGroup.id, groupId)).run();
 		});
 	}
@@ -337,7 +373,7 @@ export class CategoryService {
 		reassignToCategoryId?: string,
 	): void {
 		this.db.transaction((tx) => {
-			requireCategoryInBudget(tx, budgetId, categoryId);
+			const deleted = requireCategoryInBudget(tx, budgetId, categoryId);
 			if (reassignToCategoryId !== undefined) {
 				if (reassignToCategoryId === categoryId) {
 					throw new CategoryServiceError(
@@ -397,6 +433,9 @@ export class CategoryService {
 						),
 					)
 					.run();
+				repointRulesToCategory(tx, budgetId, categoryId, reassignToCategoryId);
+			} else {
+				pruneAndFlagRulesNamingDeletedRows(tx, budgetId, "category", [deleted]);
 			}
 			tx.delete(category).where(eq(category.id, categoryId)).run();
 		});

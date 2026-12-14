@@ -3,18 +3,14 @@ import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { GridGroup } from "@/lib/contracts/budget";
-import type { BudgetMode } from "@/lib/contracts/common";
+import { type BudgetMode, nullCategoryLabel } from "@/lib/contracts/common";
 import type {
 	AccountSummary,
 	PayeeSummary,
 	TagSummary,
 } from "@/lib/contracts/ledger";
 import { formatCurrency } from "@/lib/currency";
-import {
-	createEmptySplitLine,
-	type SplitLineState,
-	splitNullCategoryLabel,
-} from "./split-editor";
+import { createEmptySplitLine, type SplitLineState } from "./split-editor";
 import { SplitClassificationFields } from "./split-line-selects";
 
 interface ScheduledSplitEditorProps {
@@ -74,7 +70,7 @@ export function ScheduledSplitEditor({
 								groups={groups}
 								payees={payees}
 								label={label}
-								nullCategoryLabel={splitNullCategoryLabel(line, budgetMode)}
+								nullCategoryLabel={nullCategoryLabel(line, budgetMode)}
 								disabled={disabled}
 							/>
 							<Input

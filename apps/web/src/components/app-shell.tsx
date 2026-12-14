@@ -16,6 +16,8 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DASHBOARD_LANDING_TAB_LABELS } from "@/lib/contracts/common";
+import { resolveDashboardLandingTab } from "@/lib/contracts/dashboard";
 import {
 	DifferentiateWithoutColorProvider,
 	useDifferentiateWithoutColorPreference,
@@ -81,10 +83,14 @@ export function AppShell({
 	const { data, isPending, isError } = useAccounts(budget?.id ?? "");
 	const accounts =
 		data?.filter((account) => account.budgetId === budget?.id) ?? [];
+	const defaultSection = resolveDashboardLandingTab(
+		"auto",
+		budget?.mode ?? "zero_based",
+	);
 	const currentPage = accountId
 		? (accounts.find((account) => account.id === accountId)?.name ?? "Account")
 		: (workspaceNavigation.find((item) => item.section === section)?.label ??
-			"Plan");
+			DASHBOARD_LANDING_TAB_LABELS[defaultSection]);
 
 	function cycleTheme(): void {
 		const currentIndex = themeOrder.indexOf(
