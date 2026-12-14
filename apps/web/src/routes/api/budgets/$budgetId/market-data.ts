@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { instanceFrankfurterBaseUrl } from "@/lib/market-data/fx-runtime";
 import { MarketDataSettingsService } from "@/lib/services/market-data-settings-service";
 import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
-import { getConfig } from "@/server/config";
 
 const service = new MarketDataSettingsService(db, {
-	instanceFrankfurterBaseUrl: () => getConfig().frankfurterBaseUrl,
+	instanceFrankfurterBaseUrl,
 });
 
 export const Route = createFileRoute("/api/budgets/$budgetId/market-data")({

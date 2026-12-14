@@ -1,5 +1,8 @@
 import { Badge } from "@/components/ui/badge";
-import type { HoldingDto } from "@/lib/contracts/investments";
+import {
+	type HoldingDto,
+	isForeignCurrencyHolding,
+} from "@/lib/contracts/investments";
 import { AMOUNT_MASK, useHideAmounts } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
 
@@ -18,10 +21,14 @@ export function FxRateBadge({
 	budgetCurrency: string;
 }) {
 	const hideAmounts = useHideAmounts();
-	if (holding.fxRate === null) return null;
+	if (
+		holding.fxRate === null ||
+		!isForeignCurrencyHolding(holding, budgetCurrency)
+	) {
+		return null;
+	}
 	const quote = holding.quoteCurrency.toUpperCase();
 	const budget = budgetCurrency.toUpperCase();
-	if (quote === budget) return null;
 	const rate = hideAmounts ? AMOUNT_MASK : holding.fxRate;
 	const title = holding.fxRateDate
 		? `${quote} to ${budget} rate for ${holding.fxRateDate}${

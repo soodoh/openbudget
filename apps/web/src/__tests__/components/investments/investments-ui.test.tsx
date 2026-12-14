@@ -640,6 +640,35 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			.not.toBeInTheDocument();
 	});
 
+	it("shows the FX badge on a foreign-currency Holding whose price is unavailable", async () => {
+		stubDetailWith([
+			buildSapHolding({
+				pricingSource: "market",
+				manualPrice: null,
+				effectivePrice: null,
+				priceUnavailable: true,
+				marketValue: null,
+				unrealizedGainLoss: null,
+				unrealizedGainLossPercent: null,
+			}),
+		]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.toMatchTextContent("Price unavailable");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD");
+	});
+
 	it("marks a stale FX rate on the badge", async () => {
 		stubDetailWith([buildSapHolding({ fxRateStale: true })]);
 

@@ -20,14 +20,36 @@ export interface CachedFxRate {
 	rate: string;
 	rateDate: string;
 	providerDate: string | null;
+	/** Set when a custom-server budget fell back to the instance's rate. */
+	fromShared?: true;
 }
 
+/** The scope of the rows fetched from the instance's servers. */
+export const SHARED_FX_SCOPE = "";
+
 /**
- * The rows a budget reads and writes: the instance's shared rows (`""`), or
- * only those from its own Frankfurter server.
+ * The rows a budget writes: the instance's shared rows, or only those from
+ * its own Frankfurter server. A budget never writes rows another budget reads.
  */
 export function fxCacheScope(customFrankfurterBaseUrl: string | null): string {
-	return customFrankfurterBaseUrl ?? "";
+	return customFrankfurterBaseUrl ?? SHARED_FX_SCOPE;
+}
+
+function readSharedFallback(
+	db: DbExecutor,
+	baseCurrency: string,
+	quoteCurrency: string,
+	valuationDate: string,
+): (CachedFxRate & { fromShared: true }) | undefined {
+	const shared = readCachedFxRate(
+		db,
+		SHARED_FX_SCOPE,
+		baseCurrency,
+		quoteCurrency,
+		valuationDate,
+		{ onOrBefore: true },
+	);
+	return shared && { ...shared, fromShared: true };
 }
 
 /** The valuation date for a budget: today in its timezone. */
@@ -109,21 +131,31 @@ export function createCachedFxRateResolver(
 					valuationDate: budgetValuationDate(db, budgetId, now()),
 					scope: fxCacheScope(readBudgetFrankfurterBaseUrl(db, budgetId)),
 				};
-				const cached = readCachedFxRate(
-					db,
-					context.scope,
-					base,
-					quote,
-					context.valuationDate,
-					{ onOrBefore: true },
-				);
+				const cached =
+					readCachedFxRate(
+						db,
+						context.scope,
+						base,
+						quote,
+						context.valuationDate,
+						{ onOrBefore: true },
+					) ??
+					// A budget whose own server has never supplied this pair still
+					// gets the instance's last rate rather than none, marked stale.
+					// Reading the shared rows is safe; only writing them is not.
+					(context.scope === SHARED_FX_SCOPE
+						? undefined
+						: readSharedFallback(db, base, quote, context.valuationDate));
+				const stale =
+					cached !== undefined &&
+					(cached.rateDate !== context.valuationDate || cached.fromShared);
 				results.set(
 					key,
 					cached
 						? {
 								rate: cached.rate,
 								asOf: cached.providerDate ?? cached.rateDate,
-								stale: cached.rateDate !== context.valuationDate,
+								stale,
 							}
 						: { rate: null },
 				);

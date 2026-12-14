@@ -179,8 +179,12 @@ A security, cryptocurrency, or custom-priced asset position inside an **Investme
 _Avoid_: Position, ticker, lot
 
 **FX Rate**:
-The daily exchange rate that converts a **Holding**'s quote currency into the **Budget**'s currency, fetched without an API key from Frankfurter (falling back to ExchangeRate-API) and cached per currency pair and day; an older cached rate used when no provider answers is a stale FX Rate.
+The daily exchange rate that converts a **Holding**'s quote currency into the **Budget**'s currency, fetched without an API key from Frankfurter (falling back to ExchangeRate-API) and cached per Frankfurter server, currency pair and day; an older cached rate used when no provider answers is a stale FX Rate.
 _Avoid_: Conversion factor, exchange multiplier
+
+**Market Data**:
+The external feeds a **Budget** values **Holdings** with (**FX Rates** today, security prices later), configured per Budget by its Owner in `Settings > Market Data`.
+_Avoid_: Price feed settings, quotes config
 
 **Account Balance Snapshot**:
 A dated historical balance record for an account used to build accurate Net Worth timelines without fabricating ledger transactions.

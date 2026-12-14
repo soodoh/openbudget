@@ -165,7 +165,7 @@ describe("ReportService", () => {
 	});
 
 	describe("month validation", () => {
-		it("rejects invalid startMonth, invalid endMonth, or startMonth > endMonth with 400", () => {
+		it("rejects invalid startMonth, invalid endMonth, or startMonth > endMonth with 400", async () => {
 			const invalidCases: Array<[string, string]> = [
 				["2026-13", "2026-13"],
 				["2026-01", "not-a-month"],
@@ -179,7 +179,7 @@ describe("ReportService", () => {
 					() => service.getNetWorth(budgetId, start, end),
 				]) {
 					try {
-						fn();
+						await fn();
 						expect.unreachable("Should have thrown 400");
 					} catch (err) {
 						expect(err).toBeInstanceOf(ReportServiceError);
@@ -200,25 +200,28 @@ describe("ReportService", () => {
 			["getNetWorth", (s, e) => service.getNetWorth(budgetId, s, e)],
 		];
 
-		it.each(reports)("%s accepts 60 months and rejects 61", (_name, run) => {
-			expect(run("2020-01", "2024-12")).toMatchObject({
-				startMonth: "2020-01",
-				endMonth: "2024-12",
-			});
-			for (const [start, end] of [
-				["2020-01", "2025-01"],
-				["0001-01", "9999-12"],
-			]) {
-				const thrown = () => run(start, end);
-				expect(thrown).toThrow(
-					expect.objectContaining({
-						name: "ReportServiceError",
-						status: 400,
-						message: expect.stringMatching(/60 months/),
-					}),
-				);
-			}
-		});
+		it.each(reports)(
+			"%s accepts 60 months and rejects 61",
+			async (_name, run) => {
+				// getNetWorth is async (it caches FX rates first); the others are not.
+				expect(await run("2020-01", "2024-12")).toMatchObject({
+					startMonth: "2020-01",
+					endMonth: "2024-12",
+				});
+				for (const [start, end] of [
+					["2020-01", "2025-01"],
+					["0001-01", "9999-12"],
+				]) {
+					await expect(async () => run(start, end)).rejects.toThrow(
+						expect.objectContaining({
+							name: "ReportServiceError",
+							status: 400,
+							message: expect.stringMatching(/60 months/),
+						}),
+					);
+				}
+			},
+		);
 	});
 
 	describe("getSpendingBreakdown", () => {
@@ -1259,7 +1262,7 @@ describe("ReportService", () => {
 	});
 
 	describe("getNetWorth", () => {
-		it("includes tracking accounts, opening/adjustment entries, transfers, and prior balances accurately", () => {
+		it("includes tracking accounts, opening/adjustment entries, transfers, and prior balances accurately", async () => {
 			const now = new Date();
 			const tOut = generateId();
 			const tIn = generateId();
@@ -1351,7 +1354,7 @@ describe("ReportService", () => {
 				])
 				.run();
 
-			const report = service.getNetWorth(budgetId, "2026-01", "2026-03");
+			const report = await service.getNetWorth(budgetId, "2026-01", "2026-03");
 
 			expect(report.points).toEqual([
 				// Jan: Tracking 500k + Checking 100k = 600k assets; CC -20k = 20k liabilities; NW = 580k
@@ -1375,7 +1378,7 @@ describe("ReportService", () => {
 	});
 
 	describe("per-transaction isHidden semantics (ADR-0002)", () => {
-		it("excludes hidden transactions and their splits from Spending Breakdown and Income vs. Expense while keeping them in Net Worth (Zero-Based Mode)", () => {
+		it("excludes hidden transactions and their splits from Spending Breakdown and Income vs. Expense while keeping them in Net Worth (Zero-Based Mode)", async () => {
 			const now = new Date();
 			const hiddenSplitId = generateId();
 			const hiddenTransferOutId = generateId();
@@ -1525,13 +1528,17 @@ describe("ReportService", () => {
 			// Checking = 100000 + 50000 + 20000 - 12000 - 8000 - 15000 - 10000 = 125000
 			// Tracking = +10000
 			// Total assets = 135000
-			const netWorth = service.getNetWorth(budgetId, "2026-03", "2026-03");
+			const netWorth = await service.getNetWorth(
+				budgetId,
+				"2026-03",
+				"2026-03",
+			);
 			expect(netWorth.points).toEqual([
 				{ month: "2026-03", assets: 135000, liabilities: 0, netWorth: 135000 },
 			]);
 		});
 
-		it("excludes hidden income and expense transactions from Forecast Mode reports while keeping them in Net Worth", () => {
+		it("excludes hidden income and expense transactions from Forecast Mode reports while keeping them in Net Worth", async () => {
 			const now = new Date();
 			const forecastBudgetId = generateId();
 			const forecastCheckingId = generateId();
@@ -1667,7 +1674,8 @@ describe("ReportService", () => {
 			]);
 			// Net worth includes hidden +100k and -25k: 300k + 100k - 40k - 25k = 335k
 			expect(
-				service.getNetWorth(forecastBudgetId, "2026-03", "2026-03").points,
+				(await service.getNetWorth(forecastBudgetId, "2026-03", "2026-03"))
+					.points,
 			).toEqual([
 				{ month: "2026-03", assets: 335000, liabilities: 0, netWorth: 335000 },
 			]);

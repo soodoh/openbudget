@@ -22,6 +22,8 @@ import type {
 } from "@/lib/contracts/planning";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { AccountService } from "./account-service";
 import {
 	type EffectiveLedgerLineItem,
@@ -84,15 +86,18 @@ function classifyReportLine(
 export class ReportService {
 	private db: Db;
 	private readonly resolvers: InvestmentValuationResolvers;
+	private readonly fxRates: FxRateRefresher;
 
 	constructor(
 		db: Db,
 		resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
 			db,
 		),
+		fxRates: FxRateRefresher = createFxRateService(db),
 	) {
 		this.db = db;
 		this.resolvers = resolvers;
+		this.fxRates = fxRates;
 	}
 
 	getSpendingBreakdown(
@@ -207,13 +212,25 @@ export class ReportService {
 		};
 	}
 
-	getNetWorth(
+	/**
+	 * Net worth at the end of each month of the range, after caching today's FX
+	 * rates for the budget's foreign-currency Holdings.
+	 */
+	async getNetWorth(
+		budgetId: string,
+		startMonth: Month,
+		endMonth: Month,
+	): Promise<NetWorthReport> {
+		validateReportRange(startMonth, endMonth);
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.valueNetWorth(budgetId, startMonth, endMonth);
+	}
+
+	private valueNetWorth(
 		budgetId: string,
 		startMonth: Month,
 		endMonth: Month,
 	): NetWorthReport {
-		validateReportRange(startMonth, endMonth);
-
 		const months = monthRange(startMonth, endMonth);
 		const endDay = lastDayOfMonth(endMonth);
 

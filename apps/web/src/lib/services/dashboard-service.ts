@@ -24,6 +24,8 @@ import {
 	getDefaultDashboardPreferences,
 	normalizeDashboardPreferences,
 } from "@/lib/contracts/dashboard";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
@@ -314,13 +316,20 @@ function assignPayload<K extends RegisteredDashboardWidgetId>(
 }
 
 export class DashboardService {
-	constructor(private readonly db: LedgerDb) {}
+	constructor(
+		private readonly db: LedgerDb,
+		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+	) {}
 
-	getDashboard(
+	/**
+	 * The member's dashboard. When the Accounts Summary widget is shown, today's
+	 * FX rates are cached first so its balances include foreign-currency Holdings.
+	 */
+	async getDashboard(
 		userId: string,
 		budgetId: string,
 		options?: { now?: Date },
-	): DashboardResponse {
+	): Promise<DashboardResponse> {
 		const budgetRow = requireBudgetForMember(this.db, userId, budgetId);
 		const stored = readStoredPreferenceRow(this.db, userId, budgetId);
 		const preferences = stored
@@ -348,6 +357,9 @@ export class DashboardService {
 		};
 
 		const hiddenSet = new Set<DashboardWidgetId>(preferences.hiddenWidgetIds);
+		if (!hiddenSet.has("accounts_summary")) {
+			await this.fxRates.refreshBudgetRates(budgetRow.id);
+		}
 		const widgets: DashboardWidgetMeta[] = [];
 		const payloads: DashboardWidgetPayloads = {};
 

@@ -13,7 +13,7 @@ import {
 	investmentHolding,
 } from "@/db/schema";
 import { generateId } from "@/lib/id";
-import type { FxRateRequest } from "@/lib/investments/resolvers";
+import { type FxRateRequest, fxPairKey } from "@/lib/investments/resolvers";
 import type { SafeFetchDeps } from "@/lib/net/ssrf";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
@@ -50,36 +50,43 @@ export interface EnsureFxRatesOptions {
 	customFrankfurterBaseUrl?: string | null;
 }
 
-// The server bundle can carry this module in more than one chunk (one per API
-// route), so the state every route's service must share lives on a global, as
-// the instance configuration does.
-const FX_SHARED_STATE = Symbol.for("openbudget.fxRateServiceState");
-const sharedHolder = globalThis as {
-	[FX_SHARED_STATE]?: {
-		inFlight: Map<string, Promise<void>>;
-		retryAfterByDb: WeakMap<object, Map<string, number>>;
-	};
-};
-sharedHolder[FX_SHARED_STATE] ??= {
-	inFlight: new Map(),
-	retryAfterByDb: new WeakMap(),
-};
-
-/** Requests in flight across every service instance, keyed by what they fetch. */
-const inFlight = sharedHolder[FX_SHARED_STATE].inFlight;
+/** What the services that value Holdings need: caching today's rates for a budget. */
+export type FxRateRefresher = Pick<FxRateService, "refreshBudgetRates">;
 
 /** How long a rate no provider could supply waits before it is requested again. */
 export const FX_RETRY_BACKOFF_MS = 10 * 60 * 1000;
 
-/**
- * When each failed fetch (keyed like `inFlight`) may be tried again, in epoch
- * ms. Per database, so every route's service on it shares one backoff while
- * separate test databases stay independent.
- */
-const retryAfterByDb = sharedHolder[FX_SHARED_STATE].retryAfterByDb;
+/** Fetch state every service instance on one database shares. */
+interface FxFetchState {
+	/** Requests in flight, keyed by what they fetch. */
+	inFlight: Map<string, Promise<void>>;
+	/** When each failed fetch (keyed like `inFlight`) may be tried again, in epoch ms. */
+	retryAfter: Map<string, number>;
+}
+
+// The server bundle can carry this module in more than one chunk (one per
+// service and route), so the state is kept on a global, as the instance
+// configuration is. It is per database: a fetch writes into one database's
+// cache, so separate databases (such as parallel tests) never share one.
+const FX_SHARED_STATE = Symbol.for("openbudget.fxRateServiceState");
+const sharedHolder = globalThis as {
+	[FX_SHARED_STATE]?: WeakMap<object, FxFetchState>;
+};
+sharedHolder[FX_SHARED_STATE] ??= new WeakMap();
+const fetchStateByDb = sharedHolder[FX_SHARED_STATE];
+
+function fetchStateFor(db: object): FxFetchState {
+	let state = fetchStateByDb.get(db);
+	if (!state) {
+		state = { inFlight: new Map(), retryAfter: new Map() };
+		fetchStateByDb.set(db, state);
+	}
+	return state;
+}
 
 export class FxRateService {
 	private readonly now: () => Date;
+	private readonly inFlight: Map<string, Promise<void>>;
 	private readonly retryAfter: Map<string, number>;
 	private readonly providers: (
 		frankfurterBaseUrl: string,
@@ -90,12 +97,9 @@ export class FxRateService {
 		private readonly options: FxRateServiceOptions,
 	) {
 		this.now = options.now ?? (() => new Date());
-		let retryAfter = retryAfterByDb.get(db);
-		if (!retryAfter) {
-			retryAfter = new Map();
-			retryAfterByDb.set(db, retryAfter);
-		}
-		this.retryAfter = retryAfter;
+		const state = fetchStateFor(db);
+		this.inFlight = state.inFlight;
+		this.retryAfter = state.retryAfter;
 		this.providers =
 			options.providers ??
 			((baseUrl) => [
@@ -171,7 +175,7 @@ export class FxRateService {
 				if ((this.retryAfter.get(key) ?? 0) > this.now().getTime()) {
 					return Promise.resolve();
 				}
-				let pending = inFlight.get(key);
+				let pending = this.inFlight.get(key);
 				if (!pending) {
 					pending = this.fetchAndCache(base, quotes, {
 						scope,
@@ -187,8 +191,8 @@ export class FxRateService {
 									this.now().getTime() + FX_RETRY_BACKOFF_MS,
 								);
 						})
-						.finally(() => inFlight.delete(key));
-					inFlight.set(key, pending);
+						.finally(() => this.inFlight.delete(key));
+					this.inFlight.set(key, pending);
 				}
 				return pending;
 			}),
@@ -206,7 +210,7 @@ export class FxRateService {
 		for (const request of requests) {
 			const baseCurrency = request.baseCurrency.toUpperCase();
 			const quoteCurrency = request.quoteCurrency.toUpperCase();
-			const key = `${baseCurrency}:${quoteCurrency}`;
+			const key = fxPairKey(baseCurrency, quoteCurrency);
 			if (baseCurrency === quoteCurrency || seen.has(key)) continue;
 			seen.add(key);
 			if (

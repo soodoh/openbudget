@@ -6,6 +6,7 @@ import type { LookupFn } from "@/lib/net/ssrf";
 import { AccountService } from "@/lib/services/account-service";
 import { InvestmentService } from "@/lib/services/investment-service";
 import { MarketDataSettingsService } from "@/lib/services/market-data-settings-service";
+import { ReportService } from "@/lib/services/report-service";
 import { createTestDb } from "../../test-utils";
 
 const publicLookup: LookupFn = async () => [
@@ -69,10 +70,13 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		const resolvers = createInvestmentValuationResolvers(db, {
 			now: () => now,
 		});
+		// These tests refresh rates explicitly (`fx.refreshBudgetRates`), so the
+		// services value from the cache without fetching on their own.
+		const noFx = { refreshBudgetRates: async () => {} };
 		return {
 			fx,
-			accounts: new AccountService(db, resolvers),
-			investments: new InvestmentService(db, resolvers),
+			accounts: new AccountService(db, resolvers, noFx),
+			investments: new InvestmentService(db, { resolvers, fxRates: noFx }),
 		};
 	}
 
@@ -128,14 +132,14 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			},
 			"editor",
 		);
-		const sap = addHolding(investments, "budget-usd", brokerage.id, {
+		const sap = await addHolding(investments, "budget-usd", brokerage.id, {
 			symbol: "SAP",
 			quantity: "2.5",
 			averageCostBasis: 8_000, // €80.00
 			manualPrice: 10_000, // €100.00
 			quoteCurrency: "EUR",
 		});
-		const toyota = addHolding(investments, "budget-usd", brokerage.id, {
+		const toyota = await addHolding(investments, "budget-usd", brokerage.id, {
 			symbol: "7203.T",
 			quantity: "100",
 			averageCostBasis: 1_500, // ¥1,500
@@ -144,7 +148,10 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		});
 
 		await fx.refreshBudgetRates("budget-usd");
-		const detail = investments.getAccountDetail("budget-usd", brokerage.id);
+		const detail = await investments.getAccountDetail(
+			"budget-usd",
+			brokerage.id,
+		);
 
 		expect(detail.holdings.find((h) => h.id === sap.id)).toMatchObject({
 			fxRate: "1.1",
@@ -167,7 +174,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			162_500,
 		);
 		expect(
-			investments.getPortfolio("budget-usd").allocation[0]?.marketValue,
+			(await investments.getPortfolio("budget-usd")).allocation[0]?.marketValue,
 		).toBe(157_500);
 		expect(
 			server
@@ -183,11 +190,74 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		const requestsBefore = server.fetch.mock.calls.length;
 		await fx.refreshBudgetRates("budget-usd");
 		expect(
-			investments.getAccountDetail("budget-usd", brokerage.id).account
+			(await investments.getAccountDetail("budget-usd", brokerage.id)).account
 				.workingBalance,
 		).toBe(162_500);
 		expect(server.fetch.mock.calls.length - requestsBefore).toBe(0);
 	});
+	it("values foreign Holdings in the first account list and net worth on a fresh install, with no refresh beforehand", async () => {
+		const server = fxServer((url) => {
+			if (url.host === "api.frankfurter.dev") {
+				return url.searchParams.get("base") === "EUR"
+					? frankfurterBody("EUR", { USD: 1.1 })
+					: new Response("unavailable", { status: 503 });
+			}
+			return Response.json({
+				result: "success",
+				base_code: "JPY",
+				rates: { USD: 0.0065 },
+			});
+		});
+		// The Holdings are written without fetching any rate, as an import would.
+		const { fx, accounts, investments } = services(server.fetch);
+		const brokerage = accounts.create(
+			"budget-usd",
+			{
+				name: "Brokerage",
+				type: "inv_brokerage",
+				cashSettlementBalance: 5_000,
+			},
+			"editor",
+		);
+		await addHolding(investments, "budget-usd", brokerage.id, {
+			symbol: "SAP",
+			quantity: "2.5",
+			averageCostBasis: 8_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		});
+		await addHolding(investments, "budget-usd", brokerage.id, {
+			symbol: "7203.T",
+			quantity: "100",
+			averageCostBasis: 1_500,
+			manualPrice: 2_000,
+			quoteCurrency: "JPY",
+		});
+		expect(server.fetch).not.toHaveBeenCalled();
+		// Read from the cache alone, the foreign Holdings are not valued yet.
+		expect(accounts.getById("budget-usd", brokerage.id).workingBalance).toBe(
+			5_000,
+		);
+
+		// The services API routes and /api/v1 call fetch today's rates themselves.
+		const resolvers = createInvestmentValuationResolvers(db, {
+			now: () => now,
+		});
+		const listed = await new AccountService(db, resolvers, fx).loadAll(
+			"budget-usd",
+		);
+		expect(listed.find((a) => a.id === brokerage.id)?.workingBalance).toBe(
+			162_500,
+		);
+		const report = await new ReportService(db, resolvers, fx).getNetWorth(
+			"budget-usd",
+			"2026-12",
+			"2026-12",
+		);
+		expect(report.points.map((point) => point.netWorth)).toEqual([162_500]);
+		expect(server.fetch).toHaveBeenCalledTimes(3);
+	});
+
 	it("never requests a rate for Holdings in the budget's own currency", async () => {
 		const server = fxServer(() => Response.json({}));
 		const { fx, accounts, investments } = services(server.fetch);
@@ -196,7 +266,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "VTI",
 			quantity: "1",
 			averageCostBasis: 100,
@@ -208,7 +278,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 
 		expect(server.fetch).not.toHaveBeenCalled();
 		expect(
-			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({ fxRate: "1", fxRateDate: null, marketValue: 200 });
 	});
 
@@ -228,7 +298,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "MAREL",
 			quantity: "10",
 			averageCostBasis: 500,
@@ -240,7 +310,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 
 		// 10 * ISK 1,000 * 0.0072 = $72.00
 		expect(
-			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({ fxRate: "0.0072", marketValue: 7_200 });
 	});
 
@@ -258,7 +328,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 10_000,
@@ -272,7 +342,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		await expect(fx.refreshBudgetRates("budget-usd")).resolves.toBeUndefined();
 
 		expect(
-			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({
 			fxRate: "1.05",
 			fxRateDate: "2026-12-14",
@@ -290,7 +360,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 100,
@@ -317,7 +387,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 10_000,
@@ -328,7 +398,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		await fx.refreshBudgetRates("budget-usd");
 
 		expect(
-			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({ fxUnavailable: true, marketValue: null });
 	});
 
@@ -346,7 +416,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 100,
@@ -382,13 +452,13 @@ describe("FxRateService and the cached FxRateResolver", () => {
 				: frankfurterBody("EUR", { USD: 1.1 }),
 		);
 		const { fx, accounts, investments } = services(server.fetch);
-		const holdingIn = (budgetId: string) => {
+		const holdingIn = async (budgetId: string) => {
 			const ira = accounts.create(
 				budgetId,
 				{ name: "IRA", type: "inv_ira" },
 				"editor",
 			);
-			addHolding(investments, budgetId, ira.id, {
+			await addHolding(investments, budgetId, ira.id, {
 				symbol: "SAP",
 				quantity: "1",
 				averageCostBasis: 10_000,
@@ -397,8 +467,8 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			});
 			return ira.id;
 		};
-		const customAccount = holdingIn("budget-custom");
-		const sharedAccount = holdingIn("budget-usd");
+		const customAccount = await holdingIn("budget-custom");
+		const sharedAccount = await holdingIn("budget-usd");
 
 		// The custom-server budget refreshes first; the other budget must still ask
 		// the instance's server and value with its rate.
@@ -406,17 +476,65 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		await fx.refreshBudgetRates("budget-usd");
 
 		expect(
-			investments.getAccountDetail("budget-custom", customAccount).account
-				.workingBalance,
+			(await investments.getAccountDetail("budget-custom", customAccount))
+				.account.workingBalance,
 		).toBe(10_000_000); // €100.00 * 1000
 		expect(
-			investments.getAccountDetail("budget-usd", sharedAccount).account
+			(await investments.getAccountDetail("budget-usd", sharedAccount)).account
 				.workingBalance,
 		).toBe(11_000); // €100.00 * 1.1
 		expect(server.requested().map((url) => url.host)).toEqual([
 			"fx.attacker.example",
 			"api.frankfurter.dev",
 		]);
+	});
+
+	it("falls back to the instance's last shared rate, marked stale, when the budget's own server has never answered", async () => {
+		let customServerUp = true;
+		const server = fxServer((url) => {
+			if (url.host === "api.frankfurter.dev") {
+				return frankfurterBody("EUR", { USD: 1.1 });
+			}
+			if (url.host === "fx.example.com" && customServerUp) {
+				return frankfurterBody("EUR", { USD: 1.2 });
+			}
+			return new Response("down", { status: 503 });
+		});
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		await addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 10_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		});
+		// Yesterday the budget used the instance's server.
+		await fx.refreshBudgetRates("budget-usd");
+
+		// Today its Owner points it at a server that, with ExchangeRate-API, is down.
+		now = new Date("2026-12-15T12:00:00Z");
+		customServerUp = false;
+		db.insert(budgetMarketDataSetting)
+			.values({
+				budgetId: "budget-usd",
+				frankfurterBaseUrl: "https://fx.example.com",
+			})
+			.run();
+		await fx.refreshBudgetRates("budget-usd");
+
+		expect(
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
+		).toMatchObject({
+			fxRate: "1.1",
+			fxRateDate: "2026-12-14",
+			fxRateStale: true,
+			marketValue: 11_000,
+		});
 	});
 
 	it("asks a newly set Frankfurter server the same day, and the shared rates again after a reset", async () => {
@@ -435,18 +553,19 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 10_000,
 			manualPrice: 10_000,
 			quoteCurrency: "EUR",
 		});
-		const value = () =>
-			investments.getAccountDetail("budget-usd", ira.id).account.workingBalance;
+		const value = async () =>
+			(await investments.getAccountDetail("budget-usd", ira.id)).account
+				.workingBalance;
 
 		await fx.refreshBudgetRates("budget-usd");
-		expect(value()).toBe(11_000);
+		expect(await value()).toBe(11_000);
 
 		await settings.updateFrankfurter(
 			"budget-usd",
@@ -454,11 +573,11 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			"owner",
 		);
 		await fx.refreshBudgetRates("budget-usd");
-		expect(value()).toBe(12_000);
+		expect(await value()).toBe(12_000);
 
 		await settings.updateFrankfurter("budget-usd", { baseUrl: null }, "owner");
 		await fx.refreshBudgetRates("budget-usd");
-		expect(value()).toBe(11_000);
+		expect(await value()).toBe(11_000);
 		expect(server.requested().map((url) => url.host)).toEqual([
 			"api.frankfurter.dev",
 			"fx.example.com",
@@ -476,7 +595,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 100,
@@ -487,7 +606,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		await fx.refreshBudgetRates("budget-usd");
 
 		expect(
-			investments.getAccountDetail("budget-usd", ira.id).holdings[0],
+			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({
 			fxRate: "1.09",
 			fxRateDate: "2026-12-11",
@@ -503,7 +622,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			{ name: "IRA", type: "inv_ira" },
 			"editor",
 		);
-		addHolding(investments, "budget-usd", ira.id, {
+		await addHolding(investments, "budget-usd", ira.id, {
 			symbol: "SAP",
 			quantity: "1",
 			averageCostBasis: 100,
@@ -586,7 +705,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 				{ name: "IRA", type: "inv_ira" },
 				"editor",
 			);
-			addHolding(investments, "budget-x", ira.id, {
+			await addHolding(investments, "budget-x", ira.id, {
 				symbol: "X",
 				quantity: holding.quantity,
 				averageCostBasis: holding.price,
@@ -597,7 +716,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 			await fx.refreshBudgetRates("budget-x");
 
 			expect(
-				investments.getAccountDetail("budget-x", ira.id).holdings[0],
+				(await investments.getAccountDetail("budget-x", ira.id)).holdings[0],
 			).toMatchObject({ marketValue, totalCostBasis: marketValue });
 		},
 	);

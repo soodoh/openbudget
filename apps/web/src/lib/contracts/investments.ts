@@ -165,6 +165,17 @@ export type UpdateInvestmentAccountSettingsInput = z.input<
 	typeof updateInvestmentAccountSettingsInputSchema
 >;
 
+/**
+ * Whether a Holding is quoted in a currency other than the Budget's, so it is
+ * valued through an **FX Rate**.
+ */
+export function isForeignCurrencyHolding(
+	holding: { quoteCurrency: string },
+	budgetCurrency: string,
+): boolean {
+	return holding.quoteCurrency.toUpperCase() !== budgetCurrency.toUpperCase();
+}
+
 export interface HoldingDto {
 	id: string;
 	accountId: string;
