@@ -1,17 +1,12 @@
-import { inArray } from "drizzle-orm";
 import { z } from "zod";
-import { transaction } from "@/db/schema";
-import {
-	ENTRY_KINDS,
-	isValidDay,
-	REVIEW_STATUSES,
-} from "@/lib/contracts/common";
+import { ENTRY_KINDS, REVIEW_STATUSES } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
-import { getMinorUnitExponent } from "@/lib/currency";
-import { BudgetService } from "@/lib/services/budget-service";
 import type { LedgerDb } from "@/lib/services/payee-service";
 import { createTransactionApplyingRules } from "@/lib/services/transaction-rule-create";
-import { TransactionService } from "@/lib/services/transaction-service";
+import {
+	ReconciledTransactionError,
+	TransactionService,
+} from "@/lib/services/transaction-service";
 import { apiV1Component } from "../components";
 import {
 	DELTA_SYNC_ERRORS,
@@ -20,14 +15,13 @@ import {
 	readDeltaSyncWindow,
 } from "../delta-sync";
 import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
-import { currencyFields } from "../schemas";
+import {
+	budgetCurrency,
+	currencyFields,
+	calendarDay as day,
+	minorAmount as minor,
+} from "../schemas";
 
-const minor = (what: string) =>
-	z.int().describe(`${what}, an integer in minor units of the Budget currency`);
-const day = z
-	.string()
-	.refine(isValidDay, "Expected a valid YYYY-MM-DD date")
-	.describe("A calendar day, YYYY-MM-DD");
 const id = z.string().min(1);
 const tagIds = z.array(id).describe("Ids of the Tags on it");
 
@@ -108,45 +102,16 @@ export const apiV1TransactionSchema = apiV1Component(
 );
 
 type ApiTransaction = z.input<typeof apiV1TransactionSchema>;
-type Currency = Pick<ApiTransaction, "currency" | "minor_unit_exponent">;
-
-function currencyOf(db: LedgerDb, budgetId: string): Currency {
-	const row = new BudgetService(db).getById(budgetId);
-	if (!row) throw new ApiV1Error(404, "not_found", "Budget not found");
-	return {
-		currency: row.currency,
-		minor_unit_exponent: getMinorUnitExponent(row.currency),
-	};
-}
-
-/** The account of each transfer's other side, by that side's id. */
-function transferAccounts(
-	db: LedgerDb,
-	rows: readonly Ledger.TransactionDto[],
-): Map<string, string> {
-	const ids = [
-		...new Set(rows.flatMap((row) => row.transferTransactionId ?? [])),
-	];
-	const accounts = new Map<string, string>();
-	for (let start = 0; start < ids.length; start += 500) {
-		for (const other of db
-			.select({ id: transaction.id, accountId: transaction.accountId })
-			.from(transaction)
-			.where(inArray(transaction.id, ids.slice(start, start + 500)))
-			.all()) {
-			accounts.set(other.id, other.accountId);
-		}
-	}
-	return accounts;
-}
-
 function toApiTransactions(
 	db: LedgerDb,
 	budgetId: string,
 	rows: readonly Ledger.TransactionDto[],
 ): ApiTransaction[] {
-	const currency = currencyOf(db, budgetId);
-	const accounts = transferAccounts(db, rows);
+	const currency = budgetCurrency(db, budgetId);
+	const accounts = new TransactionService(db).transferAccountIds(
+		budgetId,
+		rows,
+	);
 	return rows.map((row) => ({
 		id: row.id,
 		account_id: row.accountId,
@@ -249,30 +214,22 @@ function toSplitDrafts(
 	}));
 }
 
-const createBody = z.object({
+const optionalFields = z.object(writableFields).partial();
+
+const createBody = optionalFields.extend({
 	account_id: id,
 	date: writableFields.date,
 	amount: writableFields.amount,
-	payee_id: writableFields.payee_id.optional(),
-	payee_name: writableFields.payee_name.optional(),
-	category_id: writableFields.category_id.optional(),
-	memo: writableFields.memo.optional(),
 	original_statement: z
 		.string()
 		.nullable()
 		.optional()
 		.describe("The bank's raw description. Can't change once created"),
-	cleared: writableFields.cleared.optional(),
 	review_status: writableFields.review_status
 		.optional()
 		.describe(
 			"Defaults to `needs_review`, which puts the transaction in the Review Queue",
 		),
-	reviewer_id: writableFields.reviewer_id.optional(),
-	review_note: writableFields.review_note.optional(),
-	hidden: writableFields.hidden.optional(),
-	transfer_account_id: writableFields.transfer_account_id.optional(),
-	tag_ids: writableFields.tag_ids.optional(),
 	splits: z
 		.array(splitLine)
 		.optional()
@@ -287,21 +244,8 @@ const createBody = z.object({
 		),
 });
 
-const updateBody = z.object({
-	account_id: id.optional(),
-	date: writableFields.date.optional(),
-	amount: writableFields.amount.optional(),
-	payee_id: writableFields.payee_id.optional(),
-	payee_name: writableFields.payee_name.optional(),
-	category_id: writableFields.category_id.optional(),
-	memo: writableFields.memo.optional(),
-	cleared: writableFields.cleared.optional(),
-	review_status: writableFields.review_status.optional(),
-	reviewer_id: writableFields.reviewer_id.optional(),
-	review_note: writableFields.review_note.optional(),
-	hidden: writableFields.hidden.optional(),
-	transfer_account_id: writableFields.transfer_account_id.optional(),
-	tag_ids: writableFields.tag_ids.optional(),
+const updateBody = optionalFields.extend({
+	account_id: id.optional().describe("Moves it to this account"),
 	splits: z
 		.array(
 			splitLine.extend({
@@ -317,7 +261,9 @@ const updateBody = z.object({
 	allow_reconciled_override: z
 		.boolean()
 		.optional()
-		.describe("Required to change a reconciled transaction"),
+		.describe(
+			"Required to change a reconciled transaction. Unclearing it or moving it to another account also unreconciles it",
+		),
 });
 
 const transactionIdParams = z.object({
@@ -325,13 +271,22 @@ const transactionIdParams = z.object({
 	transactionId: z.string().min(1),
 });
 
-const RECONCILED_MESSAGE =
-	"This transaction is reconciled; pass allow_reconciled_override: true to change it anyway";
-
-function refuseReconciled(rows: readonly (Ledger.TransactionDto | null)[]) {
-	if (rows.some((row) => row?.reconciled)) {
-		throw new ApiV1Error(409, "transaction_reconciled", RECONCILED_MESSAGE);
+/** Answers the service's reconciled refusal as `409 transaction_reconciled`. */
+function reconciledLock<T>(write: () => T): T {
+	try {
+		return write();
+	} catch (error) {
+		if (!(error instanceof ReconciledTransactionError)) throw error;
+		throw new ApiV1Error(
+			409,
+			"transaction_reconciled",
+			`${error.message}. Pass allow_reconciled_override to change it anyway`,
+		);
 	}
+}
+
+function reconciledPolicy(override: boolean) {
+	return { reconciled: override ? "override" : "refuse" } as const;
 }
 
 export const listTransactions = defineBudgetEndpoint(
@@ -465,7 +420,7 @@ export const updateTransaction = defineBudgetEndpoint(
 		operationId: "updateTransaction",
 		summary: "Update a transaction",
 		description:
-			"Send only the fields to change. A reconciled transaction answers 409 `transaction_reconciled` unless `allow_reconciled_override` is true.",
+			"Send only the fields to change. A reconciled transaction, or one whose transfer or split-transfer link is reconciled, answers 409 `transaction_reconciled` unless `allow_reconciled_override` is true.",
 		tag: "Transactions",
 		access: "write",
 		params: transactionIdParams,
@@ -478,32 +433,30 @@ export const updateTransaction = defineBudgetEndpoint(
 		},
 	},
 	({ db, budget, params, body }) => {
-		const service = new TransactionService(db);
-		const current = service.getById(budget.id, params.transactionId);
-		const allowReconciled = body.allow_reconciled_override === true;
-		if (!allowReconciled) refuseReconciled([current]);
-		const updated = service.update(
-			budget.id,
-			params.transactionId,
-			{
-				accountId: body.account_id,
-				date: body.date,
-				amount: body.amount,
-				payeeId: body.payee_id,
-				payeeName: body.payee_name,
-				categoryId: body.category_id,
-				memo: body.memo,
-				cleared: body.cleared,
-				reviewStatus: body.review_status,
-				reviewerId: body.reviewer_id,
-				reviewNote: body.review_note,
-				isHidden: body.hidden,
-				transferAccountId: body.transfer_account_id,
-				tagIds: body.tag_ids,
-				splits: toSplitDrafts(body.splits),
-			},
-			budget.role,
-			{ allowReconciled },
+		const updated = reconciledLock(() =>
+			new TransactionService(db).update(
+				budget.id,
+				params.transactionId,
+				{
+					accountId: body.account_id,
+					date: body.date,
+					amount: body.amount,
+					payeeId: body.payee_id,
+					payeeName: body.payee_name,
+					categoryId: body.category_id,
+					memo: body.memo,
+					cleared: body.cleared,
+					reviewStatus: body.review_status,
+					reviewerId: body.reviewer_id,
+					reviewNote: body.review_note,
+					isHidden: body.hidden,
+					transferAccountId: body.transfer_account_id,
+					tagIds: body.tag_ids,
+					splits: toSplitDrafts(body.splits),
+				},
+				budget.role,
+				reconciledPolicy(body.allow_reconciled_override === true),
+			),
 		);
 		return { data: toApiTransaction(db, budget.id, updated) };
 	},
@@ -516,7 +469,7 @@ export const deleteTransaction = defineBudgetEndpoint(
 		operationId: "deleteTransaction",
 		summary: "Delete a transaction",
 		description:
-			"Deleting either side of a transfer deletes both. A reconciled transaction, or a transfer whose other side is reconciled, answers 409 `transaction_reconciled` unless `allow_reconciled_override=true`.",
+			"Deleting either side of a transfer deletes both. A reconciled transaction, or one whose transfer or split-transfer link is reconciled, answers 409 `transaction_reconciled` unless `allow_reconciled_override=true`.",
 		tag: "Transactions",
 		access: "write",
 		params: transactionIdParams,
@@ -535,21 +488,14 @@ export const deleteTransaction = defineBudgetEndpoint(
 		},
 	},
 	({ db, budget, params, query }) => {
-		const service = new TransactionService(db);
-		const allowReconciled = query.allow_reconciled_override === "true";
-		if (!allowReconciled) {
-			const current = service.getById(budget.id, params.transactionId);
-			const other = current.transferTransactionId
-				? service.getById(budget.id, current.transferTransactionId)
-				: null;
-			refuseReconciled([current, other]);
-		}
-		service.delete(
-			budget.id,
-			params.transactionId,
-			budget.role,
-			{},
-			{ allowReconciled },
+		reconciledLock(() =>
+			new TransactionService(db).delete(
+				budget.id,
+				params.transactionId,
+				budget.role,
+				{},
+				reconciledPolicy(query.allow_reconciled_override === "true"),
+			),
 		);
 		return { data: { id: params.transactionId } };
 	},

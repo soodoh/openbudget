@@ -187,22 +187,37 @@ const bulkInput = z.discriminatedUnion("action", [
 const cursorInput = z.tuple([day, z.number().int(), id]);
 
 /**
- * Lets a caller that explicitly asked for it (the `/api/v1`
- * `allow_reconciled_override`) edit or delete reconciled rows, which the
- * Register never does.
+ * How an update or delete treats reconciled rows:
+ * - `protect_facts` (the Register): reconciled amounts, dates, accounts,
+ *   splits and clearing can't change, and reconciled rows can't be deleted.
+ * - `refuse` (`/api/v1`): no change at all to a reconciled row, or to a row
+ *   whose transfer or split-transfer link is reconciled.
+ * - `override` (`/api/v1` `allow_reconciled_override`): anything goes; a row
+ *   that is uncleared or moved to another account stops being reconciled.
  */
-export interface ReconciledOverride {
-	allowReconciled?: boolean;
+export type ReconciledPolicy = "protect_facts" | "refuse" | "override";
+
+export interface ReconciledOptions {
+	/** Defaults to `protect_facts`. */
+	reconciled?: ReconciledPolicy;
+}
+
+/** A write refused because it touches a reconciled transaction. */
+export class ReconciledTransactionError extends ServiceError {
+	constructor(message: string) {
+		super(409, message);
+		this.name = "ReconciledTransactionError";
+	}
 }
 
 /** What `listForDeltaSync` narrows to; every field is optional. */
-export interface DeltaSyncTransactionFilter {
-	accountId?: string;
+export interface DeltaSyncTransactionFilter
+	extends Pick<
+		Ledger.TransactionListFilter,
+		"accountId" | "startDate" | "endDate" | "reviewStatus"
+	> {
 	/** Matches the row's Category or any of its split lines'. */
 	categoryId?: string;
-	startDate?: Ledger.TransactionListFilter["startDate"];
-	endDate?: Ledger.TransactionListFilter["endDate"];
-	reviewStatus?: Ledger.TransactionListFilter["reviewStatus"];
 	/** Only rows whose **Budget Revision** moved past this one. */
 	changedAfterRevision?: number;
 }
@@ -358,7 +373,7 @@ function deleteSelectedTransactions(
 	budgetId: string,
 	ids: string[],
 	confirmed: Ledger.ConfirmedSplitRemoval[] = [],
-	options: ReconciledOverride = {},
+	options: ReconciledOptions = {},
 ) {
 	return db.transaction((tx) => {
 		deleteEntries(
@@ -380,7 +395,7 @@ function deleteEntries(
 		splitTransferParentByCounterpart,
 	}: ReturnType<typeof loadAffectedEntries>,
 	confirmed: Ledger.ConfirmedSplitRemoval[],
-	{ allowReconciled = false }: ReconciledOverride = {},
+	{ reconciled: policy = "protect_facts" }: ReconciledOptions = {},
 ) {
 	const byId = new Map(affected.map((row) => [row.id, row]));
 	const deleteIds = new Set(byId.keys());
@@ -412,9 +427,11 @@ function deleteEntries(
 		budgetId,
 		[...byId.values()].map((row) => row.accountId),
 	);
-	if (!allowReconciled && [...byId.values()].some((row) => row.reconciled)) {
-		throw new ServiceError(
-			409,
+	if (
+		policy !== "override" &&
+		[...byId.values()].some((row) => row.reconciled)
+	) {
+		throw new ReconciledTransactionError(
 			"Cannot delete a reconciled transaction or change a reconciled parent split",
 		);
 	}
@@ -1060,7 +1077,9 @@ function saveSplits(
 		parent.previousAccountId !== parent.accountId &&
 		oldCounterparts.some((leg) => leg.reconciled)
 	) {
-		throw new ServiceError(409, "Cannot change reconciled transaction facts");
+		throw new ReconciledTransactionError(
+			"Cannot change reconciled transaction facts",
+		);
 	}
 	const remaining = new Map(oldCounterparts.map((leg) => [leg.id, leg]));
 	const accounts = requireOpenAccounts(db, budgetId, [
@@ -1098,8 +1117,7 @@ function saveSplits(
 				const changesFacts =
 					retained.amount !== paired.amount || retained.date !== paired.date;
 				if (!allowReconciled && retained.reconciled && changesFacts) {
-					throw new ServiceError(
-						409,
+					throw new ReconciledTransactionError(
 						"Cannot change reconciled transaction facts",
 					);
 				}
@@ -1129,8 +1147,7 @@ function saveSplits(
 		!allowReconciled &&
 		[...remaining.values()].some((leg) => leg.reconciled)
 	) {
-		throw new ServiceError(
-			409,
+		throw new ReconciledTransactionError(
 			"Cannot remove a reconciled split transfer counterpart",
 		);
 	}
@@ -1172,6 +1189,37 @@ export function requireReviewer(
 		throw new ServiceError(
 			422,
 			"Viewer members cannot be assigned as reviewer",
+		);
+	}
+}
+
+/**
+ * Refuses any change to `row` when it, its transfer's other side, its split
+ * parent or one of its split-transfer legs is reconciled.
+ */
+function refuseReconciledLinks(db: DbExecutor, budgetId: string, row: Entry) {
+	const legIds = db
+		.select({ id: transactionSplit.transferTransactionId })
+		.from(transactionSplit)
+		.where(
+			and(
+				eq(transactionSplit.transactionId, row.id),
+				isNotNull(transactionSplit.transferTransactionId),
+			),
+		)
+		.all()
+		.flatMap(({ id }) => id ?? []);
+	const linkedIds = row.transferTransactionId
+		? [...legIds, row.transferTransactionId]
+		: legIds;
+	const linkedReconciled =
+		linkedIds.length > 0 &&
+		entries(db, budgetId, inArray(transaction.id, linkedIds))
+			.all()
+			.some((linked) => linked.reconciled);
+	if (row.reconciled || linkedReconciled) {
+		throw new ReconciledTransactionError(
+			"Cannot change a reconciled transaction or one linked to it",
 		);
 	}
 }
@@ -1253,7 +1301,9 @@ function saveEntry(
 		((current?.reconciled && changesClearingOrSplits) ||
 			(structuralEdit && (current?.reconciled || other?.reconciled)))
 	) {
-		throw new ServiceError(409, "Cannot change reconciled transaction facts");
+		throw new ReconciledTransactionError(
+			"Cannot change reconciled transaction facts",
+		);
 	}
 	if (
 		current &&
@@ -1329,7 +1379,12 @@ function saveEntry(
 				? normalizedReviewNote
 				: (current?.reviewNote ?? null);
 	const posting = { id: entryId, accountId, date, amount };
+	// An override can unclear or move a reconciled row; it isn't reconciled then.
+	const leavesReconciliation =
+		current?.reconciled &&
+		(cleared === false || accountId !== current.accountId);
 	const metadata = {
+		...(leavesReconciliation ? { reconciled: false } : {}),
 		payeeId,
 		memo,
 		...(current ? {} : { originalStatement: originalStatement ?? null }),
@@ -1696,6 +1751,28 @@ export class TransactionService {
 		return dtos;
 	}
 
+	/** The account of each transfer's other side, keyed by that side's id. */
+	transferAccountIds(
+		budgetId: string,
+		rows: readonly Ledger.TransactionDto[],
+	): Map<string, string> {
+		const ids = [
+			...new Set(rows.flatMap((row) => row.transferTransactionId ?? [])),
+		];
+		const accounts = new Map<string, string>();
+		for (let start = 0; start < ids.length; start += DTO_CHUNK_SIZE) {
+			const chunk = ids.slice(start, start + DTO_CHUNK_SIZE);
+			for (const other of entries(
+				this.db,
+				budgetId,
+				inArray(transaction.id, chunk),
+			).all()) {
+				accounts.set(other.id, other.accountId);
+			}
+		}
+		return accounts;
+	}
+
 	create(
 		budgetId: string,
 		draft: Ledger.CreateTransactionInput,
@@ -1713,7 +1790,7 @@ export class TransactionService {
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
 		actorRole: BudgetRole = "editor",
-		{ allowReconciled = false }: ReconciledOverride = {},
+		{ reconciled: policy = "protect_facts" }: ReconciledOptions = {},
 	): Ledger.TransactionDto {
 		requireWriteRole(actorRole);
 		if (
@@ -1734,6 +1811,7 @@ export class TransactionService {
 				counterparts,
 				splitTransferParentByCounterpart,
 			} = loadAffectedEntries(db, budgetId, [transactionId]);
+			if (policy === "refuse") refuseReconciledLinks(db, budgetId, current);
 			saveEntry(
 				db,
 				budgetId,
@@ -1741,7 +1819,7 @@ export class TransactionService {
 				current,
 				counterparts.get(transactionId),
 				splitTransferParentByCounterpart.has(transactionId),
-				allowReconciled,
+				policy === "override",
 			);
 			return toDtos(db, budgetId, [
 				requireEntry(db, budgetId, transactionId),
@@ -1754,7 +1832,7 @@ export class TransactionService {
 		transactionId: string,
 		actorRole: BudgetRole = "editor",
 		draft: Ledger.DeleteTransactionInput = {},
-		options: ReconciledOverride = {},
+		options: ReconciledOptions = {},
 	): void {
 		requireWriteRole(actorRole);
 		const { confirmedSplitRemovals } = ledgerInput(deleteInput, draft);
@@ -1867,7 +1945,9 @@ export class TransactionService {
 			} else {
 				const unclearing = input.action === "set_cleared" && !input.cleared;
 				if (unclearing && rows.some((row) => row.reconciled)) {
-					throw new ServiceError(409, "Cannot unclear reconciled transactions");
+					throw new ReconciledTransactionError(
+						"Cannot unclear reconciled transactions",
+					);
 				}
 				let change: Partial<typeof transaction.$inferInsert>;
 				if (input.action === "set_cleared") {

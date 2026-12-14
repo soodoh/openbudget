@@ -256,6 +256,42 @@ describe("/api/v1 transactions", () => {
 			expect(forced.status).toBe(200);
 			expect((await call("GET", `/transactions/${r.id}`)).status).toBe(404);
 		});
+		it("refuses changes to a transfer whose other side is reconciled", async () => {
+			const transfer = await create({
+				amount: -1_000,
+				transfer_account_id: savingsId,
+			});
+			const otherId = transfer.transfer_transaction_id;
+			await call("PATCH", `/transactions/${otherId}`, { cleared: true });
+			new TransactionService(db).reconcile(budgetId, {
+				accountId: savingsId,
+				date: "2026-03-31",
+				statementBalance: 1_000,
+			});
+
+			const patched = await call("PATCH", `/transactions/${transfer.id}`, {
+				memo: "Changed",
+			});
+			expect(patched.status).toBe(409);
+			expect((await patched.json()).error.code).toBe("transaction_reconciled");
+
+			const deleted = await call("DELETE", `/transactions/${transfer.id}`);
+			expect(deleted.status).toBe(409);
+			expect((await deleted.json()).error.code).toBe("transaction_reconciled");
+		});
+
+		it("unreconciles a transaction the override unclears", async () => {
+			const r = await reconciledTransaction();
+			const response = await call("PATCH", `/transactions/${r.id}`, {
+				cleared: false,
+				allow_reconciled_override: true,
+			});
+			expect(response.status).toBe(200);
+			expect((await response.json()).data).toMatchObject({
+				cleared: false,
+				reconciled: false,
+			});
+		});
 	});
 
 	describe("Transaction Rules", () => {
