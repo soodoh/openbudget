@@ -1,6 +1,6 @@
 import {
 	INVESTMENT_TRANSACTION_KIND_TRAITS,
-	type InvestmentPositionEffect,
+	type InvestmentHoldingEffect,
 	type InvestmentTransactionKind,
 	investmentTransactionMovesCash,
 	type Minor,
@@ -8,6 +8,7 @@ import {
 import { isValidHoldingQuantity } from "@/lib/contracts/investments";
 import {
 	addDecimalStrings,
+	alignScales,
 	compareDecimalStrings,
 	computeConvertedMinorValue,
 	divideAndRoundHalfAwayFromZero,
@@ -17,8 +18,8 @@ import {
 	subtractDecimalStrings,
 } from "./decimal";
 
-/** A Holding's position: exact decimal quantity and per-unit average cost. */
-export interface HoldingPosition {
+/** A Holding's state: exact decimal quantity and per-unit average cost. */
+export interface HoldingState {
 	quantity: string;
 	/** Per-unit average cost in the Holding's quote-currency minor units. */
 	averageCostBasis: Minor;
@@ -36,13 +37,13 @@ export interface InvestmentTransactionAmounts {
 }
 
 export interface InvestmentTransactionEffect {
-	/** The Holding's position after the transaction, or `null` if untouched. */
-	position: HoldingPosition | null;
+	/** The Holding's state after the transaction, or `null` if untouched. */
+	holding: HoldingState | null;
 	/** Signed change to the account's cash settlement balance. */
 	cashDelta: Minor;
 }
 
-/** A transaction the current position can't absorb (for example an oversell). */
+/** A transaction the Holding can't absorb (for example an oversell). */
 export class InvestmentTransactionRefusal extends Error {
 	constructor(message: string) {
 		super(message);
@@ -50,8 +51,11 @@ export class InvestmentTransactionRefusal extends Error {
 	}
 }
 
-/** Gross trade amount `quantity * unitPrice`, rounded half away from zero. */
-export function tradeTotal(quantity: string, unitPrice: Minor): Minor {
+/** Gross amount `quantity * unitPrice`, rounded half away from zero. */
+export function investmentTransactionTotal(
+	quantity: string,
+	unitPrice: Minor,
+): Minor {
 	try {
 		return computeConvertedMinorValue({
 			quantity,
@@ -62,7 +66,7 @@ export function tradeTotal(quantity: string, unitPrice: Minor): Minor {
 		});
 	} catch (error) {
 		if (error instanceof RangeError) {
-			throw new InvestmentTransactionRefusal("Trade total exceeds safe range");
+			throw new InvestmentTransactionRefusal("Total amount exceeds safe range");
 		}
 		throw error;
 	}
@@ -85,14 +89,14 @@ function requireStorableQuantity(quantity: string): string {
 	return quantity;
 }
 
-function requirePosition(
-	position: HoldingPosition | null,
+function requireHoldingState(
+	state: HoldingState | null,
 	kind: InvestmentTransactionKind,
-): HoldingPosition {
-	if (!position) {
+): HoldingState {
+	if (!state) {
 		throw new InvestmentTransactionRefusal(`A ${kind} needs a holding`);
 	}
-	return position;
+	return state;
 }
 
 /**
@@ -100,68 +104,65 @@ function requirePosition(
  * `((oldQty * oldAvg) + totalAmount + fees) / (oldQty + buyQty)`.
  */
 function buy(
-	position: HoldingPosition,
+	state: HoldingState,
 	amounts: InvestmentTransactionAmounts,
-): HoldingPosition {
-	const old = parseDecimal(position.quantity);
-	const bought = parseDecimal(amounts.quantity);
-	const scale = Math.max(old.scale, bought.scale);
-	const oldUnits = old.unscaled * pow10BigInt(scale - old.scale);
-	const boughtUnits = bought.unscaled * pow10BigInt(scale - bought.scale);
+): HoldingState {
+	const {
+		a: oldUnits,
+		b: boughtUnits,
+		scale,
+	} = alignScales(parseDecimal(state.quantity), parseDecimal(amounts.quantity));
 	const cost = BigInt(amounts.totalAmount) + BigInt(amounts.fees);
 	const averageCostBasis = divideAndRoundHalfAwayFromZero(
-		oldUnits * BigInt(position.averageCostBasis) + cost * pow10BigInt(scale),
+		oldUnits * BigInt(state.averageCostBasis) + cost * pow10BigInt(scale),
 		oldUnits + boughtUnits,
 	);
 	return {
 		quantity: requireStorableQuantity(
-			addDecimalStrings(position.quantity, amounts.quantity),
+			addDecimalStrings(state.quantity, amounts.quantity),
 		),
 		averageCostBasis: toSafeMinor(averageCostBasis, "Average cost basis"),
 	};
 }
 
 function sell(
-	position: HoldingPosition,
+	state: HoldingState,
 	amounts: InvestmentTransactionAmounts,
-): HoldingPosition {
-	if (compareDecimalStrings(amounts.quantity, position.quantity) > 0) {
+): HoldingState {
+	if (compareDecimalStrings(amounts.quantity, state.quantity) > 0) {
 		throw new InvestmentTransactionRefusal(
-			`Cannot sell ${amounts.quantity} units; only ${position.quantity} held`,
+			`Cannot sell ${amounts.quantity} units; only ${state.quantity} held`,
 		);
 	}
-	const quantity = subtractDecimalStrings(position.quantity, amounts.quantity);
+	const quantity = subtractDecimalStrings(state.quantity, amounts.quantity);
 	return {
 		quantity,
-		averageCostBasis: quantity === "0" ? 0 : position.averageCostBasis,
+		averageCostBasis: quantity === "0" ? 0 : state.averageCostBasis,
 	};
 }
 
 /** Quantity times the factor; average cost divided by it, so total cost holds. */
-function split(position: HoldingPosition, factor: string): HoldingPosition {
+function split(state: HoldingState, factor: string): HoldingState {
 	const parsed = parseDecimal(factor);
 	const averageCostBasis = divideAndRoundHalfAwayFromZero(
-		BigInt(position.averageCostBasis) * pow10BigInt(parsed.scale),
+		BigInt(state.averageCostBasis) * pow10BigInt(parsed.scale),
 		parsed.unscaled,
 	);
 	return {
 		quantity: requireStorableQuantity(
-			multiplyDecimalStrings(position.quantity, factor),
+			multiplyDecimalStrings(state.quantity, factor),
 		),
 		averageCostBasis: toSafeMinor(averageCostBasis, "Average cost basis"),
 	};
 }
 
-const POSITION_EFFECTS: Record<
-	InvestmentPositionEffect,
-	(
-		position: HoldingPosition,
-		amounts: InvestmentTransactionAmounts,
-	) => HoldingPosition
+const HOLDING_EFFECTS: Record<
+	InvestmentHoldingEffect,
+	(state: HoldingState, amounts: InvestmentTransactionAmounts) => HoldingState
 > = {
 	buy,
 	sell,
-	split: (position, amounts) => split(position, amounts.quantity),
+	split: (state, amounts) => split(state, amounts.quantity),
 };
 
 /**
@@ -171,13 +172,13 @@ const POSITION_EFFECTS: Record<
  * `totalAmount - fees`.
  */
 export function applyInvestmentTransaction(
-	position: HoldingPosition | null,
+	state: HoldingState | null,
 	amounts: InvestmentTransactionAmounts,
 ): InvestmentTransactionEffect {
 	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[amounts.kind];
-	const nextPosition = traits.position
-		? POSITION_EFFECTS[traits.position](
-				requirePosition(position, amounts.kind),
+	const nextHolding = traits.holdingEffect
+		? HOLDING_EFFECTS[traits.holdingEffect](
+				requireHoldingState(state, amounts.kind),
 				amounts,
 			)
 		: null;
@@ -193,5 +194,5 @@ export function applyInvestmentTransaction(
 			throw new InvestmentTransactionRefusal("Cash amount exceeds safe range");
 		}
 	}
-	return { position: nextPosition, cashDelta };
+	return { holding: nextHolding, cashDelta };
 }

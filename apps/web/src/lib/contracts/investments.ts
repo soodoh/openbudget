@@ -283,8 +283,22 @@ export interface InvestmentPortfolioSummary {
 	allocation: AssetAllocationSlice[];
 }
 
-function isPositiveDecimal(value: string): boolean {
-	return /[1-9]/.test(value);
+/** A valid Holding quantity that is greater than zero. */
+export function isPositiveHoldingQuantity(value: unknown): value is string {
+	return isValidHoldingQuantity(value) && /[1-9]/.test(value);
+}
+
+/**
+ * Cash settlement is kept in the budget currency, so amounts in another
+ * currency can't move it. Returns the refusal, or `null` when they can.
+ */
+export function cashSettlementCurrencyRefusal(
+	currency: string,
+	budgetCurrency: string,
+): string | null {
+	return currency === budgetCurrency
+		? null
+		: `Cash settlement is in ${budgetCurrency}; record ${currency} amounts without cash settlement adjustment`;
 }
 
 export const createInvestmentTransactionInputSchema = z
@@ -319,9 +333,9 @@ export const createInvestmentTransactionInputSchema = z
 			issue("holdingId", `A ${kind} has no holding`);
 
 		if (traits.quantity === null) {
-			if (quantity !== undefined && isPositiveDecimal(quantity))
+			if (quantity !== undefined && isPositiveHoldingQuantity(quantity))
 				issue("quantity", `A ${kind} carries no quantity`);
-		} else if (quantity === undefined || !isPositiveDecimal(quantity)) {
+		} else if (!isPositiveHoldingQuantity(quantity)) {
 			issue(
 				"quantity",
 				traits.quantity === "split_factor"

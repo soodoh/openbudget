@@ -41,8 +41,6 @@ export function HoldingsTable({
 	const hideAmounts = useHideAmounts();
 	const formatAmount = useFormatAmount();
 	const editsLocked = useAmountEditsLocked(readOnly) || closed;
-	// Importing is allowed under Hide Amounts: the preview masks its figures.
-	const importLocked = readOnly || closed;
 	const [importOpen, setImportOpen] = useState(false);
 	const deleteHolding = useDeleteHolding(budgetId, accountId);
 
@@ -85,7 +83,7 @@ export function HoldingsTable({
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h2 className="text-base font-semibold">Holdings</h2>
 				<div className="flex flex-wrap items-center gap-2">
-					{!importLocked && (
+					{!editsLocked && (
 						<Button
 							type="button"
 							size="sm"
@@ -306,7 +304,7 @@ export function HoldingsTable({
 					onOpenChange={setDialogOpen}
 				/>
 			)}
-			{!importLocked && (
+			{!editsLocked && (
 				<HoldingsCsvImportDialog
 					budgetId={budgetId}
 					accountId={accountId}

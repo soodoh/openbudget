@@ -13,6 +13,7 @@ import {
 import {
 	type CreateInvestmentTransactionInput,
 	type CreateInvestmentTransactionParsed,
+	cashSettlementCurrencyRefusal,
 	createInvestmentTransactionInputSchema,
 	type InvestmentTransactionDto,
 } from "@/lib/contracts/investments";
@@ -25,7 +26,7 @@ import {
 import {
 	applyInvestmentTransaction,
 	InvestmentTransactionRefusal,
-	tradeTotal,
+	investmentTransactionTotal,
 } from "@/lib/investments/transaction-engine";
 import { safeAddMinor } from "@/lib/investments/valuation";
 import {
@@ -102,7 +103,7 @@ function selectTransactions(db: DbExecutor) {
  * table, so Activity, Actual and reports never see these entries.
  *
  * Deleting one is audit-only: it removes the record and leaves the Holding and
- * cash settlement balance as they are, because later trades and manual
+ * cash settlement balance as they are, because later Investment Transactions and manual
  * Holding edits make an exact reversal undefined.
  */
 export class InvestmentTransactionService {
@@ -136,11 +137,8 @@ export class InvestmentTransactionService {
 		try {
 			return this.recordInTransaction(budgetId, accountId, parsed);
 		} catch (error) {
-			// Amounts the position or the safe integer range can't absorb.
-			if (
-				error instanceof InvestmentTransactionRefusal ||
-				error instanceof RangeError
-			) {
+			// Amounts the Holding or the safe integer range can't absorb.
+			if (error instanceof InvestmentTransactionRefusal) {
 				throw new InvestmentServiceError(422, error.message);
 			}
 			throw error;
@@ -180,19 +178,20 @@ export class InvestmentTransactionService {
 				const currency = holding?.quoteCurrency ?? budgetRow.currency;
 				const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[parsed.kind];
 				const totalAmount = traits.unitPrice
-					? tradeTotal(quantity, unitPrice)
+					? investmentTransactionTotal(quantity, unitPrice)
 					: (parsed.totalAmount ?? 0);
+				const currencyRefusal = cashSettlementCurrencyRefusal(
+					currency,
+					budgetRow.currency,
+				);
 				if (
+					currencyRefusal &&
 					investmentTransactionMovesCash(
 						parsed.kind,
 						parsed.adjustCashSettlement,
-					) &&
-					currency !== budgetRow.currency
+					)
 				) {
-					throw new InvestmentServiceError(
-						422,
-						`Cash settlement is in ${budgetRow.currency}; record ${currency} amounts without cash settlement adjustment`,
-					);
+					throw new InvestmentServiceError(422, currencyRefusal);
 				}
 
 				const effect = applyInvestmentTransaction(
@@ -212,11 +211,11 @@ export class InvestmentTransactionService {
 					},
 				);
 
-				if (holding && effect.position) {
+				if (holding && effect.holding) {
 					tx.update(investmentHolding)
 						.set({
-							quantity: effect.position.quantity,
-							averageCostBasis: effect.position.averageCostBasis,
+							quantity: effect.holding.quantity,
+							averageCostBasis: effect.holding.averageCostBasis,
 							updatedAt: new Date(),
 						})
 						.where(eq(investmentHolding.id, holding.id))

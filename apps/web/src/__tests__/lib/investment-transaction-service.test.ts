@@ -336,7 +336,7 @@ describe("InvestmentTransactionService", () => {
 			{ date: "2026-03-01", kind: "interest", quantity: "3", totalAmount: 5 },
 			{ date: "2026-13-01", kind: "interest", totalAmount: 5 },
 			{ date: "2026-03-01", kind: "withdrawal", totalAmount: -5 },
-			// A trade's total is always quantity × unit price
+			// A buy or sell total is always quantity × unit price
 			{
 				date: "2026-03-01",
 				kind: "buy",
@@ -544,7 +544,7 @@ describe("InvestmentTransactionService", () => {
 		expect(holdingOf("budget-zb", accountId, sap.id).cash).toBe(1_000_000);
 	});
 
-	it("returns 422 instead of crashing when a trade total overflows, and writes nothing", () => {
+	it("returns 422 instead of crashing when a buy total overflows, and writes nothing", () => {
 		const { accountId, holdingId } = setUpBrokerage("budget-zb");
 		expect(() =>
 			record("budget-zb", accountId, {

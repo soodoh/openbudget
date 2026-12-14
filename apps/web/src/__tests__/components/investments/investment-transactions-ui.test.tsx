@@ -100,7 +100,7 @@ const sell: InvestmentTransactionDto = {
 	totalAmount: 70_000,
 	fees: 200,
 	currency: "USD",
-	memo: "Trim position",
+	memo: "Rebalance",
 	createdAt: "2026-03-05T00:00:00.000Z",
 	updatedAt: "2026-03-05T00:00:00.000Z",
 };
@@ -387,7 +387,7 @@ describe("Investment Transactions tab and Import CSV Holdings dialog", () => {
 			.not.toBeInTheDocument();
 	});
 
-	it("masks transaction quantities, prices, fees, totals and CSV preview figures under Hide Amounts", async () => {
+	it("masks transaction quantities, prices, fees and totals and locks CSV import under Hide Amounts", async () => {
 		stubApi();
 		await renderDetail({ hideAmounts: true });
 
@@ -401,20 +401,16 @@ describe("Investment Transactions tab and Import CSV Holdings dialog", () => {
 			.element(page.getByRole("button", { name: "Record Transaction" }))
 			.not.toBeInTheDocument();
 
+		// A CSV import overwrites Holding amounts, so it locks like Add Holding.
 		await page.getByRole("tab", { name: "Holdings" }).click();
-		await page.getByRole("button", { name: "Import CSV Holdings" }).click();
-		const dialog = page.getByRole("dialog", { name: "Import CSV Holdings" });
-		await dialog.getByLabelText(/CSV Content/).fill("symbol\nACME");
-		await dialog.getByRole("button", { name: "Preview" }).click();
-		const previewRow = dialog.getByTestId("holdings-csv-preview-row-2");
-		await expect.element(previewRow).toMatchTextContent(/ACME/);
 		await expect
-			.element(previewRow)
-			.not.toMatchTextContent(/25|\$60\.00|\$75\.00/);
+			.element(page.getByTestId("holding-qty-h-acme"))
+			.toHaveTextContent(AMOUNT_MASK);
 		await expect
-			.element(previewRow)
-			.toMatchTextContent(
-				new RegExp(`${AMOUNT_MASK}.*${AMOUNT_MASK}.*${AMOUNT_MASK}`),
-			);
+			.element(page.getByRole("button", { name: "Import CSV Holdings" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Add Holding" }))
+			.not.toBeInTheDocument();
 	});
 });

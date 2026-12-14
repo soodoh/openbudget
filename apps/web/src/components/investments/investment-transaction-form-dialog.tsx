@@ -28,8 +28,9 @@ import {
 } from "@/lib/contracts/common";
 import {
 	type CreateInvestmentTransactionInput,
+	cashSettlementCurrencyRefusal,
 	type HoldingDto,
-	isValidHoldingQuantity,
+	isPositiveHoldingQuantity,
 } from "@/lib/contracts/investments";
 import { useCreateInvestmentTransaction } from "@/lib/hooks/use-investments";
 import { evaluateMinorExpression } from "@/lib/math-expression";
@@ -101,7 +102,8 @@ export function InvestmentTransactionFormDialog({
 	const holding = holdings.find((h) => h.id === holdingId) ?? null;
 	const currency = holding?.quoteCurrency ?? budgetCurrency;
 	// Cash settlement is kept in the budget currency, so foreign amounts never move it.
-	const foreignCurrency = currency !== budgetCurrency;
+	const foreignCurrency =
+		cashSettlementCurrencyRefusal(currency, budgetCurrency) !== null;
 	const settlesCash = adjustCash && !foreignCurrency;
 	const holdingItems: Record<string, string> = {
 		[NO_HOLDING]: needsHolding ? "Select a holding" : "None",
@@ -131,7 +133,7 @@ export function InvestmentTransactionFormDialog({
 		if (allowsHolding) payload.holdingId = holding?.id ?? null;
 		if (traits.quantity) {
 			const trimmed = quantity.trim();
-			if (!isValidHoldingQuantity(trimmed) || !/[1-9]/.test(trimmed)) {
+			if (!isPositiveHoldingQuantity(trimmed)) {
 				setError(
 					isSplitFactor
 						? "Split factor must be a positive decimal (for example 2 or 0.5)."

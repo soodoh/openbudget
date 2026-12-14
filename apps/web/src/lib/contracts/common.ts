@@ -486,8 +486,8 @@ export const INVESTMENT_TRANSACTION_KIND_LABELS: Record<
 	split: "Split",
 };
 
-/** How an Investment Transaction kind touches its Holding's position. */
-export type InvestmentPositionEffect = "buy" | "sell" | "split";
+/** How an Investment Transaction kind changes its Holding. */
+export type InvestmentHoldingEffect = "buy" | "sell" | "split";
 
 /**
  * What each Investment Transaction kind carries and does. The one rule set
@@ -504,8 +504,8 @@ export interface InvestmentTransactionKindTraits {
 	amount: boolean;
 	/** Carries fees. */
 	fees: boolean;
-	/** The change it makes to the Holding's position, if any. */
-	position: InvestmentPositionEffect | null;
+	/** The change it makes to its Holding, if any. */
+	holdingEffect: InvestmentHoldingEffect | null;
 	/**
 	 * Direction of cash settlement movement: an inflow brings in
 	 * `total - fees`, an outflow pays `total + fees`.
@@ -525,7 +525,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: true,
 		amount: false,
 		fees: true,
-		position: "buy",
+		holdingEffect: "buy",
 		cash: "outflow",
 		cashSettlementOptional: true,
 	},
@@ -535,7 +535,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: true,
 		amount: false,
 		fees: true,
-		position: "sell",
+		holdingEffect: "sell",
 		cash: "inflow",
 		cashSettlementOptional: true,
 	},
@@ -545,7 +545,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: false,
 		amount: false,
 		fees: false,
-		position: "split",
+		holdingEffect: "split",
 		cash: null,
 		cashSettlementOptional: false,
 	},
@@ -555,7 +555,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: false,
 		amount: true,
 		fees: true,
-		position: null,
+		holdingEffect: null,
 		cash: "inflow",
 		cashSettlementOptional: true,
 	},
@@ -565,7 +565,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: false,
 		amount: true,
 		fees: true,
-		position: null,
+		holdingEffect: null,
 		cash: "inflow",
 		cashSettlementOptional: true,
 	},
@@ -575,7 +575,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: false,
 		amount: true,
 		fees: true,
-		position: null,
+		holdingEffect: null,
 		cash: "inflow",
 		cashSettlementOptional: false,
 	},
@@ -585,7 +585,7 @@ export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
 		unitPrice: false,
 		amount: true,
 		fees: true,
-		position: null,
+		holdingEffect: null,
 		cash: "outflow",
 		cashSettlementOptional: false,
 	},

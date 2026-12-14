@@ -175,7 +175,8 @@ export function formatDecimal({ unscaled, scale }: ParsedDecimal): string {
 	);
 }
 
-function alignScales(
+/** Bring two decimals to a common scale so their unscaled values compare and add. */
+export function alignScales(
 	a: ParsedDecimal,
 	b: ParsedDecimal,
 ): { a: bigint; b: bigint; scale: number } {
