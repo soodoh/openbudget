@@ -158,7 +158,7 @@ Browsers block a web app on another origin from calling `/api/v1` unless the ser
 
 ### FX rates for foreign-currency Holdings
 
-Holdings priced in another currency are converted into the budget's currency with daily rates from [Frankfurter](https://frankfurter.dev), which needs no API key. When Frankfurter fails or does not list a currency, OpenBudget falls back to ExchangeRate-API's open access endpoint (`https://open.er-api.com`). Rates are cached in the database, one per currency pair per day; when no provider answers, the most recent cached rate is used and marked stale. `OPENBUDGET_FRANKFURTER_BASE_URL` points the instance at another Frankfurter server, and a budget Owner can set one budget's server in **Settings > Market Data**. Every FX request goes only to public HTTPS hosts: a server on a private network or loopback address is refused.
+Holdings priced in another currency are converted into the budget's currency with daily rates from [Frankfurter](https://frankfurter.dev), which needs no API key. When Frankfurter fails or does not list a currency, OpenBudget falls back to ExchangeRate-API's open access endpoint (`https://open.er-api.com`). Rates are cached in the database, one per currency pair per day; when no provider answers, the most recent cached rate is used and marked stale, and the request is retried after 10 minutes. `OPENBUDGET_FRANKFURTER_BASE_URL` points the instance at another Frankfurter server, and a budget Owner can set one budget's server in **Settings > Market Data**. Every FX request goes only to public HTTPS hosts: a server on a private network or loopback address is refused.
 
 ## Data volume and backups
 

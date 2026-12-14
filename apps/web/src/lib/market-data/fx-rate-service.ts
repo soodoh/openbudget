@@ -43,6 +43,9 @@ export interface EnsureFxRatesOptions {
 /** Requests in flight across every service instance, keyed by what they fetch. */
 const inFlight = new Map<string, Promise<void>>();
 
+/** How long a rate no provider could supply waits before it is requested again. */
+export const FX_RETRY_BACKOFF_MS = 10 * 60 * 1000;
+
 /** The Frankfurter base URL a budget uses: its own override, or the instance's. */
 export function readBudgetFrankfurterBaseUrl(
 	db: DbExecutor,
@@ -59,6 +62,8 @@ export function readBudgetFrankfurterBaseUrl(
 
 export class FxRateService {
 	private readonly now: () => Date;
+	/** When each failed fetch (keyed like `inFlight`) may be tried again, in epoch ms. */
+	private readonly retryAfter = new Map<string, number>();
 	private readonly providers: (
 		frankfurterBaseUrl: string,
 	) => readonly FxRateProvider[];
@@ -137,13 +142,25 @@ export class FxRateService {
 					rateDate,
 					latest,
 				]);
+				if ((this.retryAfter.get(key) ?? 0) > this.now().getTime()) {
+					return Promise.resolve();
+				}
 				let pending = inFlight.get(key);
 				if (!pending) {
 					pending = this.fetchAndCache(base, quotes, {
 						rateDate,
 						latest,
 						frankfurterBaseUrl,
-					}).finally(() => inFlight.delete(key));
+					})
+						.then((complete) => {
+							if (complete) this.retryAfter.delete(key);
+							else
+								this.retryAfter.set(
+									key,
+									this.now().getTime() + FX_RETRY_BACKOFF_MS,
+								);
+						})
+						.finally(() => inFlight.delete(key));
 					inFlight.set(key, pending);
 				}
 				return pending;
@@ -175,7 +192,7 @@ export class FxRateService {
 		baseCurrency: string,
 		quoteCurrencies: readonly string[],
 		{ rateDate, latest, frankfurterBaseUrl }: Required<EnsureFxRatesOptions>,
-	): Promise<void> {
+	): Promise<boolean> {
 		let remaining = [...quoteCurrencies];
 		for (const provider of this.providers(frankfurterBaseUrl)) {
 			if (remaining.length === 0) break;
@@ -207,5 +224,6 @@ export class FxRateService {
 			}
 			remaining = remaining.filter((quote) => !rates.has(quote));
 		}
+		return remaining.length === 0;
 	}
 }

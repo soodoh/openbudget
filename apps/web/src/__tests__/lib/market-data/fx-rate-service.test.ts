@@ -277,6 +277,33 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		});
 	});
 
+	it("waits before asking again for a rate no provider could supply", async () => {
+		const server = fxServer(() => new Response("down", { status: 503 }));
+		const { fx, accounts, investments } = services(server.fetch);
+		const ira = accounts.create(
+			"budget-usd",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		addHolding(investments, "budget-usd", ira.id, {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 100,
+			manualPrice: 100,
+			quoteCurrency: "EUR",
+		});
+
+		await fx.refreshBudgetRates("budget-usd");
+		const afterFirst = server.fetch.mock.calls.length;
+		now = new Date(NOW.getTime() + 5 * 60 * 1000);
+		await fx.refreshBudgetRates("budget-usd");
+		expect(server.fetch.mock.calls.length).toBe(afterFirst);
+
+		now = new Date(NOW.getTime() + 11 * 60 * 1000);
+		await fx.refreshBudgetRates("budget-usd");
+		expect(server.fetch.mock.calls.length).toBe(afterFirst * 2);
+	});
+
 	it("reports the FX rate unavailable when nothing was ever cached", async () => {
 		const server = fxServer(() => new Response("down", { status: 503 }));
 		const { fx, accounts, investments } = services(server.fetch);

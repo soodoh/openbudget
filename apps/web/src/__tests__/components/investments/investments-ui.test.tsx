@@ -122,6 +122,47 @@ function buildWorkedExampleDetail(
 	};
 }
 
+function buildSapHolding(overrides: Partial<HoldingDto> = {}): HoldingDto {
+	return {
+		id: "h-sap",
+		accountId: "inv-crypto",
+		symbol: "SAP",
+		name: "SAP SE",
+		assetClass: "intl_equity",
+		quantity: "2.5",
+		averageCostBasis: 8_000,
+		quoteCurrency: "EUR",
+		pricingSource: "manual",
+		manualPrice: 10_000,
+		externalHoldingId: null,
+		effectivePrice: 10_000,
+		priceUnavailable: false,
+		fxRate: "1.1",
+		fxUnavailable: false,
+		fxRateDate: "2026-12-14",
+		fxRateStale: false,
+		marketValue: 27_500,
+		totalCostBasis: 22_000,
+		unrealizedGainLoss: 5_500,
+		unrealizedGainLossPercent: "25.00",
+		createdAt: "2026-03-01T00:00:00.000Z",
+		updatedAt: "2026-03-01T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+function stubDetailWith(holdings: HoldingDto[]) {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			if (url === "/api/budgets/b1/investments/inv-crypto") {
+				return Response.json(buildWorkedExampleDetail({ holdings }));
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+}
+
 function buildPortfolio(): InvestmentPortfolioSummary {
 	return {
 		budgetCurrency: "USD",
@@ -569,6 +610,82 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			.toHaveTextContent(`Cryptocurrency: ${AMOUNT_MASK}`);
 		await expect
 			.element(page.getByTestId("allocation-center-value"))
+			.toHaveTextContent(AMOUNT_MASK);
+	});
+	it("shows an FX badge with the quote-currency price and applied rate on foreign-currency Holdings only", async () => {
+		const btc = buildWorkedExampleDetail().holdings[0];
+		stubDetailWith([btc, buildSapHolding()]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		const price = page.getByTestId("holding-price-h-sap");
+		await expect.element(price).toMatchTextContent("€100.00");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveAttribute("title", "EUR to USD rate for 2026-12-14");
+		await expect
+			.element(page.getByTestId("holding-value-h-sap"))
+			.toHaveTextContent("$275.00");
+		await expect
+			.element(page.getByTestId("holding-fx-h-btc"))
+			.not.toBeInTheDocument();
+	});
+
+	it("marks a stale FX rate on the badge", async () => {
+		stubDetailWith([buildSapHolding({ fxRateStale: true })]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD (stale)");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveAttribute(
+				"title",
+				"EUR to USD rate for 2026-12-14; today's rate could not be fetched",
+			);
+	});
+
+	it("masks the quoted price, converted value, and FX badge rate under Hide Amounts", async () => {
+		stubDetailWith([buildSapHolding()]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+			{ hideAmounts: true },
+		);
+
+		const badge = page.getByTestId("holding-fx-h-sap");
+		await expect
+			.element(badge)
+			.toHaveTextContent(`FX 1 EUR = ${AMOUNT_MASK} USD`);
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.not.toMatchTextContent("100");
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.not.toMatchTextContent("1.1");
+		await expect
+			.element(page.getByTestId("holding-value-h-sap"))
 			.toHaveTextContent(AMOUNT_MASK);
 	});
 });

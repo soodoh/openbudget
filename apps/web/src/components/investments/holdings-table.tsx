@@ -15,6 +15,7 @@ import {
 	useHideAmounts,
 } from "@/lib/hide-amounts";
 import { useDeleteHolding } from "@/lib/hooks/use-investments";
+import { FxRateBadge } from "./fx-rate-badge";
 import { HoldingFormDialog } from "./holding-form-dialog";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
@@ -200,6 +201,12 @@ export function HoldingsTable({
 															]
 														}
 													</span>
+													{isForeign && (
+														<FxRateBadge
+															holding={holding}
+															budgetCurrency={budgetCurrency}
+														/>
+													)}
 												</div>
 											)}
 										</td>
