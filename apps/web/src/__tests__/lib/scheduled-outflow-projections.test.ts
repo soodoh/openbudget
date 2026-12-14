@@ -5,6 +5,7 @@ import * as schema from "@/db/schema";
 import type { Minor, Month } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { PayeeService } from "@/lib/services/payee-service";
 import {
 	loadScheduledCategoryLines,
 	readScheduledOutflowProjections,
@@ -197,6 +198,67 @@ describe("scheduled outflow projections and resolved overrides", () => {
 			scheduledCount: 1,
 		});
 		expect(net(JUNE)).toBe(-10000);
+	});
+
+	it("projects a linked future occurrence while its linked transaction is hidden, and leaves it out again once unhidden", () => {
+		const schedules = new ScheduledTransactionService(db);
+		const transactions = new TransactionService(db);
+		const grid = new BudgetGridService(db);
+		const landlord = new PayeeService(db).create(
+			budgetId,
+			{ name: "Landlord" },
+			"editor",
+		);
+		const created = schedules.create(budgetId, {
+			accountId,
+			categoryId: rentId,
+			payeeId: landlord.id,
+			frequency: "monthly",
+			nextDate: "2027-05-01",
+			amount: -10000,
+		});
+		const linked = transactions.create(budgetId, {
+			accountId,
+			categoryId: rentId,
+			payeeId: landlord.id,
+			date: "2027-06-03",
+			amount: -10000,
+		});
+		schedules.linkOccurrence(
+			budgetId,
+			created.id,
+			"2027-06-01",
+			linked.id,
+			"editor",
+		);
+
+		expect(project(JUNE)).toBeUndefined();
+		expect(net(JUNE)).toBeUndefined();
+		expect(
+			grid.getGridData(budgetId, JUNE).groups[0].categories[0].plan
+				.scheduledOutflow,
+		).toBe(0);
+
+		transactions.update(budgetId, linked.id, { isHidden: true });
+
+		expect(project(JUNE)).toMatchObject({
+			scheduledOutflow: 10000,
+			scheduledCount: 1,
+		});
+		expect(net(JUNE)).toBe(-10000);
+		expect(
+			grid.getGridData(budgetId, JUNE).groups[0].categories[0].plan
+				.scheduledOutflow,
+		).toBe(10000);
+
+		transactions.update(budgetId, linked.id, { isHidden: false });
+
+		expect(project(JUNE)).toBeUndefined();
+		expect(net(JUNE)).toBeUndefined();
+		expect(
+			grid.getGridData(budgetId, JUNE).groups[0].categories[0].plan
+				.scheduledOutflow,
+		).toBe(0);
 	});
 
 	it("ignores override rows on dates that are not occurrences of the schedule", () => {

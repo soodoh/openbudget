@@ -935,7 +935,7 @@ function requireEnterableOccurrence(
 	const recorded = db
 		.select({
 			status: scheduledTransactionOccurrence.status,
-			linkedTransactionId: scheduledTransactionOccurrence.linkedTransactionId,
+			liveLink,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
@@ -966,7 +966,7 @@ function requireEnterableOccurrence(
 		}
 		return;
 	}
-	if (recorded.linkedTransactionId !== null) {
+	if (recorded.liveLink) {
 		throw new ServiceError(
 			409,
 			"Scheduled occurrence is already linked to a transaction",
@@ -1177,9 +1177,9 @@ function isOverridden(db: Db, { id, nextDate }: ScheduleRow): boolean {
 /**
  * Records `occurrenceDate` as posted, storing the original occurrence date
  * independently of editable ledger entries. Posting takes over a Skip, a Link
- * whose transaction was deleted, or an orphaned `posted` record whose ledger
- * row is gone; an occurrence with a live posted row or a live Link returns
- * false.
+ * whose transaction was deleted or hidden, or an orphaned `posted` record whose
+ * ledger row is gone; an occurrence with a live posted row or a live Link
+ * returns false.
  */
 function recordOccurrence(
 	db: Db,

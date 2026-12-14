@@ -31,6 +31,7 @@ import {
 	isStaleOverride,
 } from "../planning/occurrences";
 import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
+import { liveLinkedTransactionId } from "./scheduled-occurrence-overrides";
 
 /**
  * An unlinked row (Transaction Match or Payee) resolves an occurrence due at
@@ -115,7 +116,7 @@ function loadRecordedOccurrences(
 			scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
 			date: scheduledTransactionOccurrence.occurrenceDate,
 			status: scheduledTransactionOccurrence.status,
-			linkedTransactionId: scheduledTransactionOccurrence.linkedTransactionId,
+			linkedTransactionId: liveLinkedTransactionId,
 		})
 		.from(scheduledTransactionOccurrence)
 		.where(
@@ -173,7 +174,7 @@ function loadLedgerRows(
 		.all();
 }
 
-/** The visible ledger rows with these ids, wherever they are dated. */
+/** The ledger rows with these ids, wherever they are dated. */
 function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 	if (ids.length === 0) return [];
 	return db
@@ -183,7 +184,6 @@ function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 		.where(
 			and(
 				eq(financialAccount.budgetId, budgetId),
-				eq(transaction.isHidden, false),
 				inArray(transaction.id, ids),
 			),
 		)
@@ -694,8 +694,8 @@ export class RecurringService {
 		// automatic matching, and a linked row resolves nothing else. A Link
 		// whose transaction was deleted (or hidden) resolves automatically again.
 		const links = [...recorded].flatMap(([scheduleId, list]) =>
-			list.flatMap(({ date, status, linkedTransactionId }) =>
-				status === "linked" && linkedTransactionId !== null
+			list.flatMap(({ date, linkedTransactionId }) =>
+				linkedTransactionId !== null
 					? [{ scheduleId, date, transactionId: linkedTransactionId }]
 					: [],
 			),
@@ -796,10 +796,8 @@ export class RecurringService {
 			).get(schedule.id) ?? [];
 
 		const history = new Map<Day, Occurrence>();
-		const linkedIds = recorded.flatMap(({ status, linkedTransactionId }) =>
-			status === "linked" && linkedTransactionId !== null
-				? [linkedTransactionId]
-				: [],
+		const linkedIds = recorded.flatMap(({ linkedTransactionId }) =>
+			linkedTransactionId !== null ? [linkedTransactionId] : [],
 		);
 		const linkedRows = new Map(
 			loadLedgerRowsById(this.db, budgetId, linkedIds).map((row) => [
@@ -808,9 +806,9 @@ export class RecurringService {
 			]),
 		);
 		// A Link wins over automatic resolution, as on the month view.
-		for (const { date, status, linkedTransactionId } of recorded) {
+		for (const { date, linkedTransactionId } of recorded) {
 			const row =
-				status === "linked" && linkedTransactionId !== null
+				linkedTransactionId !== null
 					? linkedRows.get(linkedTransactionId)
 					: undefined;
 			if (row) {
