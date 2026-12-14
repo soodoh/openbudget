@@ -1,0 +1,962 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	Outlet,
+	RouterProvider,
+	useParams,
+} from "@tanstack/react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { DashboardShell } from "@/components/dashboard/dashboard-shell";
+import { BudgetLandingRedirect } from "@/components/navigation/budget-landing-redirect";
+import type { BudgetSummary } from "@/lib/contracts/budget";
+import {
+	type BudgetRole,
+	DASHBOARD_WIDGET_LABELS,
+	type DashboardWidgetId,
+} from "@/lib/contracts/common";
+import {
+	type DashboardAccountsSummaryPayload,
+	type DashboardBudgetSnapshotPayload,
+	type DashboardPreferences,
+	type DashboardResponse,
+	DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE,
+	normalizeDashboardPreferences,
+	type UpdateDashboardPreferencesInput,
+} from "@/lib/contracts/dashboard";
+import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const zeroBasedBudget: BudgetSummary = {
+	id: "zb-1",
+	name: "Household Zero-Based",
+	currency: "USD",
+	mode: "zero_based",
+	timezone: "UTC",
+	role: "owner",
+};
+
+const forecastBudget: BudgetSummary = {
+	id: "fc-1",
+	name: "Shared Forecast",
+	currency: "USD",
+	mode: "forecast",
+	timezone: "UTC",
+	role: "owner",
+};
+
+const zeroBasedSnapshot: DashboardBudgetSnapshotPayload = {
+	mode: "zero_based",
+	month: "2026-03",
+	readyToAssign: 159_999,
+	overspentCount: 2,
+	underfundedCount: 1,
+	totalUnderfunded: 30_000,
+	targets: {
+		totalCount: 3,
+		activeCount: 2,
+		fundedCount: 1,
+		currentMonthTotal: 140_000,
+		activeTargetTotal: 120_000,
+		fundedTotal: 90_000,
+		progressPercent: 75,
+		snoozedCount: 1,
+		snoozedSubtotal: 20_000,
+		nextMonthTotal: 140_000,
+		referenceMonthlyIncome: 200_000,
+		incomeDelta: 60_000,
+	},
+};
+
+const forecastFlexSnapshot: DashboardBudgetSnapshotPayload = {
+	mode: "forecast",
+	month: "2026-03",
+	layout: "flex",
+	leftToBudget: 200_000,
+	expectedIncome: 500_000,
+	plannedExpenses: 300_000,
+	plannedGoals: 0,
+	actualIncome: 500_000,
+	actualExpenses: 240_000,
+	flex: {
+		planned: 100_000,
+		actual: 40_000,
+		remaining: 60_000,
+		rolloverActive: false,
+		rolloverCarry: 0,
+		fixedPlanned: 200_000,
+		nonMonthlyPlanned: 0,
+		pacing: {
+			today: "2026-03-15",
+			dayOfMonth: 15,
+			daysInMonth: 31,
+			monthProgressPercent: 48,
+		},
+	},
+	category: null,
+};
+
+const forecastCategorySnapshot: DashboardBudgetSnapshotPayload = {
+	mode: "forecast",
+	month: "2026-03",
+	layout: "category",
+	leftToBudget: 250_000,
+	expectedIncome: 500_000,
+	plannedExpenses: 250_000,
+	plannedGoals: 0,
+	actualIncome: 500_000,
+	actualExpenses: 250_000,
+	flex: null,
+	category: {
+		expensePlanned: 250_000,
+		expenseActual: 250_000,
+		expenseRolloverCarry: 0,
+		expenseRemaining: 0,
+		overBudgetCount: 1,
+		onTrackCount: 1,
+		totalCategoryCount: 2,
+	},
+};
+
+const defaultAccountsPayload: DashboardAccountsSummaryPayload = {
+	totalBalance: 620_000,
+	openAccountCount: 4,
+	families: [
+		{ family: "cash", label: "Cash", balance: 145_000, accountCount: 2 },
+		{
+			family: "credit_cards",
+			label: "Credit Cards",
+			balance: -25_000,
+			accountCount: 1,
+		},
+		{ family: "loans", label: "Loans", balance: 0, accountCount: 0 },
+		{
+			family: "investments",
+			label: "Investments",
+			balance: 0,
+			accountCount: 0,
+		},
+		{
+			family: "tracking",
+			label: "Tracking",
+			balance: 500_000,
+			accountCount: 1,
+		},
+	],
+};
+
+interface FakeDashboardApiOptions {
+	budget: BudgetSummary;
+	budgetSnapshot: DashboardBudgetSnapshotPayload;
+	accountsSummary?: DashboardAccountsSummaryPayload;
+	initialPrefsByUser?: Record<string, DashboardPreferences>;
+	activeUserId?: string;
+}
+
+function createFakeDashboardApi({
+	budget,
+	budgetSnapshot,
+	accountsSummary = defaultAccountsPayload,
+	initialPrefsByUser = {},
+	activeUserId = "user-1",
+}: FakeDashboardApiOptions) {
+	const prefsByUser = new Map<string, DashboardPreferences>(
+		Object.entries(initialPrefsByUser),
+	);
+	let currentUserId = activeUserId;
+	const mutations = vi.fn();
+
+	function getPrefs(userId: string): DashboardPreferences {
+		return (
+			prefsByUser.get(userId) ?? normalizeDashboardPreferences({}, budget.mode)
+		);
+	}
+
+	function buildDashboard(userId: string): DashboardResponse {
+		const preferences = getPrefs(userId);
+		const hidden = new Set(preferences.hiddenWidgetIds);
+		const registered: DashboardWidgetId[] = [
+			"budget_snapshot",
+			"accounts_summary",
+		];
+		const widgets = preferences.widgetOrder
+			.filter((id) => registered.includes(id))
+			.map((id) => ({
+				id,
+				label: DASHBOARD_WIDGET_LABELS[id],
+				description:
+					id === "budget_snapshot"
+						? "Monthly budget status and progress."
+						: "Open account balances by family.",
+				visible: !hidden.has(id),
+			}));
+		const payloads: DashboardResponse["payloads"] = {};
+		if (!hidden.has("budget_snapshot")) {
+			payloads.budget_snapshot = budgetSnapshot;
+		}
+		if (!hidden.has("accounts_summary")) {
+			payloads.accounts_summary = accountsSummary;
+		}
+		return {
+			budgetId: budget.id,
+			mode: budget.mode,
+			currency: budget.currency,
+			month: "2026-03",
+			today: "2026-03-15",
+			preferences,
+			widgets,
+			payloads,
+		};
+	}
+
+	const fetchMock = vi.fn(
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const method = init?.method ?? "GET";
+			const body =
+				typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+
+			if (method === "GET" && url.endsWith(`/budgets/${budget.id}/dashboard`)) {
+				return Response.json(buildDashboard(currentUserId));
+			}
+			if (
+				method === "GET" &&
+				url.endsWith(`/budgets/${budget.id}/dashboard/preferences`)
+			) {
+				return Response.json(getPrefs(currentUserId));
+			}
+			if (
+				method === "PUT" &&
+				url.endsWith(`/budgets/${budget.id}/dashboard/preferences`)
+			) {
+				mutations(currentUserId, "PUT", body);
+				const current = getPrefs(currentUserId);
+				const patch = body as UpdateDashboardPreferencesInput;
+				const next = normalizeDashboardPreferences(
+					{
+						defaultLandingTab:
+							patch.defaultLandingTab ?? current.defaultLandingTab,
+						widgetOrder: patch.widgetOrder ?? current.widgetOrder,
+						hiddenWidgetIds: patch.hiddenWidgetIds ?? current.hiddenWidgetIds,
+					},
+					budget.mode,
+				);
+				prefsByUser.set(currentUserId, next);
+				return Response.json(next);
+			}
+			if (
+				method === "POST" &&
+				url.endsWith(`/budgets/${budget.id}/dashboard/preferences/reset`)
+			) {
+				mutations(currentUserId, "POST", undefined);
+				const reset = normalizeDashboardPreferences({}, budget.mode);
+				prefsByUser.set(currentUserId, reset);
+				return Response.json(reset);
+			}
+			throw new Error(`Unexpected request: ${method} ${url}`);
+		},
+	);
+	vi.stubGlobal("fetch", fetchMock);
+
+	return {
+		mutations,
+		fetchMock,
+		getPrefs,
+		setActiveUser(userId: string) {
+			currentUserId = userId;
+		},
+	};
+}
+
+async function renderDashboardApp({
+	budget,
+	userId = "user-1",
+	initialPath = `/budgets/${budget.id}/dashboard`,
+	hideAmounts = false,
+}: {
+	budget: BudgetSummary;
+	userId?: string;
+	initialPath?: string;
+	hideAmounts?: boolean;
+}) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={client}>
+				<HideAmountsProvider hideAmounts={hideAmounts}>
+					<Outlet />
+				</HideAmountsProvider>
+			</QueryClientProvider>
+		),
+	});
+	const budgetRoute = createRoute({
+		getParentRoute: () => root,
+		path: "budgets/$budgetId",
+	});
+	const router = createRouter({
+		routeTree: root.addChildren([
+			budgetRoute.addChildren([
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "/",
+					component: () => {
+						const { budgetId } = useParams({ strict: false });
+						return budgetId ? (
+							<BudgetLandingRedirect userId={userId} budgetId={budgetId} />
+						) : null;
+					},
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "dashboard",
+					component: () => <DashboardShell userId={userId} budget={budget} />,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "budget",
+					component: () => <h1>Budget Grid View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "accounts",
+					component: () => <h1>All Accounts View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "settings",
+					component: () => <h1>Settings View</h1>,
+				}),
+			]),
+		]),
+		history: createMemoryHistory({ initialEntries: [initialPath] }),
+	});
+	const rendered = await render(<RouterProvider router={router} />);
+	return { router, client, ...rendered };
+}
+
+function visibleBandTitles(): string[] {
+	return Array.from(
+		document.querySelectorAll<HTMLElement>("[data-dashboard-band] h2"),
+	).map((el) => el.textContent?.trim() ?? "");
+}
+
+describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
+	it("renders Zero-Based Budget Snapshot, Accounts Summary with open families, and links to Budget and All Accounts", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+		});
+		const { router } = await renderDashboardApp({ budget: zeroBasedBudget });
+
+		const budgetBand = page.getByRole("region", { name: "Budget Snapshot" });
+		const accountsBand = page.getByRole("region", { name: "Accounts Summary" });
+
+		await expect.element(budgetBand.getByText("$1,599.99")).toBeVisible();
+		await expect.element(budgetBand.getByText("Ready to Assign")).toBeVisible();
+		await expect.element(budgetBand.getByText("2 categories")).toBeVisible();
+		await expect.element(budgetBand.getByText("1 category")).toBeVisible();
+		await expect.element(budgetBand.getByText("75%")).toBeVisible();
+		await expect
+			.element(budgetBand.getByText("$900.00 / $1,200.00"))
+			.toBeVisible();
+
+		// Accounts Summary renders Cash, Credit Cards, Tracking and omits 0-account Loans/Investments
+		await expect.element(accountsBand.getByText("$1,450.00")).toBeVisible();
+		await expect.element(accountsBand.getByText("-$250.00")).toBeVisible();
+		await expect.element(accountsBand.getByText("$5,000.00")).toBeVisible();
+		await expect
+			.element(accountsBand.getByText("Loans"))
+			.not.toBeInTheDocument();
+		await expect
+			.element(accountsBand.getByText("Investments"))
+			.not.toBeInTheDocument();
+
+		// Quick links navigate to Budget and All Accounts
+		await page.getByRole("link", { name: /Open Budget/i }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/budget"),
+		);
+
+		await router.navigate({
+			to: "/budgets/$budgetId/dashboard",
+			params: { budgetId: "zb-1" },
+		});
+		await expect.element(page.getByText("$6,200.00")).toBeVisible();
+		await page.getByRole("link", { name: /All Accounts/i }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/accounts"),
+		);
+	});
+
+	it("shows Loans and Investments family cards when open accounts exist in those families", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			accountsSummary: {
+				totalBalance: 1_200_000,
+				openAccountCount: 5,
+				families: [
+					{ family: "cash", label: "Cash", balance: 100_000, accountCount: 1 },
+					{
+						family: "credit_cards",
+						label: "Credit Cards",
+						balance: 0,
+						accountCount: 0,
+					},
+					{
+						family: "loans",
+						label: "Loans",
+						balance: -400_000,
+						accountCount: 1,
+					},
+					{
+						family: "investments",
+						label: "Investments",
+						balance: 1_500_000,
+						accountCount: 2,
+					},
+					{
+						family: "tracking",
+						label: "Tracking",
+						balance: 0,
+						accountCount: 1,
+					},
+				],
+			},
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+		const accountsBand = page.getByRole("region", { name: "Accounts Summary" });
+		await expect.element(accountsBand.getByText("Loans")).toBeVisible();
+		await expect.element(accountsBand.getByText("-$4,000.00")).toBeVisible();
+		await expect.element(accountsBand.getByText("Investments")).toBeVisible();
+		await expect.element(accountsBand.getByText("$15,000.00")).toBeVisible();
+	});
+
+	it("renders Forecast Mode Budget Snapshot for both Flex Layout (with pacing tick) and Category Layout", async () => {
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastFlexSnapshot,
+		});
+		const flexRender = await renderDashboardApp({ budget: forecastBudget });
+
+		const budgetBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect.element(budgetBand.getByText("Left to Budget")).toBeVisible();
+		await expect.element(budgetBand.getByText("$2,000.00")).toBeVisible();
+		await expect.element(budgetBand.getByText("$5,000.00")).toBeVisible();
+		await expect.element(budgetBand.getByText("$3,000.00")).toBeVisible();
+		await expect
+			.element(budgetBand.getByText("$400.00 / $1,000.00"))
+			.toBeVisible();
+		await expect
+			.element(budgetBand.getByText("$600.00 Flex remaining"))
+			.toBeVisible();
+		await expect
+			.element(budgetBand.getByLabelText("Today: Day 15 of 31"))
+			.toBeVisible();
+
+		await flexRender.unmount();
+
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastCategorySnapshot,
+		});
+		await renderDashboardApp({ budget: forecastBudget });
+
+		const categoryBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect
+			.element(categoryBand.getByText("Category Layout"))
+			.toBeVisible();
+		await expect
+			.element(categoryBand.getByText("$2,500.00 / $2,500.00"))
+			.toBeVisible();
+		await expect
+			.element(categoryBand.getByText(/1 of 2 on track/))
+			.toBeVisible();
+		await expect.element(categoryBand.getByText(/1 over budget/)).toBeVisible();
+		await expect
+			.element(categoryBand.getByLabelText(/Today: Day/))
+			.not.toBeInTheDocument();
+	});
+
+	it("aligns header pool, aria-valuetext, bar ratio, and remaining label when Rollover is active in Flex and Category layouts", async () => {
+		const flexRolloverSnapshot: DashboardBudgetSnapshotPayload = {
+			...forecastFlexSnapshot,
+			flex: {
+				planned: 100_000,
+				actual: 40_000,
+				rolloverActive: true,
+				rolloverCarry: 20_000,
+				remaining: 80_000,
+				fixedPlanned: 200_000,
+				nonMonthlyPlanned: 0,
+				pacing: {
+					today: "2026-03-15",
+					dayOfMonth: 15,
+					daysInMonth: 31,
+					monthProgressPercent: 48,
+				},
+			},
+		};
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: flexRolloverSnapshot,
+		});
+		const flexRender = await renderDashboardApp({ budget: forecastBudget });
+
+		const flexBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect
+			.element(flexBand.getByText("$400.00 / $1,200.00"))
+			.toBeVisible();
+		await expect
+			.element(flexBand.getByText("$800.00 Flex remaining"))
+			.toBeVisible();
+		await expect
+			.element(flexBand.getByText(/Rollover: \$200\.00/))
+			.toBeVisible();
+		const flexBar = flexBand.getByRole("progressbar", {
+			name: "Flex Budget progress",
+		});
+		await expect.element(flexBar).toHaveAttribute("aria-valuenow", "33");
+		await expect
+			.element(flexBar)
+			.toHaveAttribute("aria-valuetext", "$400.00 of $1,200.00");
+		await flexRender.unmount();
+
+		const categoryRolloverSnapshot: DashboardBudgetSnapshotPayload = {
+			...forecastCategorySnapshot,
+			category: {
+				expensePlanned: 100_000,
+				expenseActual: 40_000,
+				expenseRolloverCarry: 20_000,
+				expenseRemaining: 80_000,
+				overBudgetCount: 0,
+				onTrackCount: 2,
+				totalCategoryCount: 2,
+			},
+		};
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: categoryRolloverSnapshot,
+		});
+		await renderDashboardApp({ budget: forecastBudget });
+
+		const catBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect
+			.element(catBand.getByText("$400.00 / $1,200.00"))
+			.toBeVisible();
+		await expect.element(catBand.getByText("$800.00 remaining")).toBeVisible();
+		await expect
+			.element(catBand.getByText(/Rollover: \$200\.00/))
+			.toBeVisible();
+		const catBar = catBand.getByRole("progressbar", {
+			name: "Category spending progress",
+		});
+		await expect.element(catBar).toHaveAttribute("aria-valuenow", "33");
+		await expect
+			.element(catBar)
+			.toHaveAttribute("aria-valuetext", "$400.00 of $1,200.00");
+	});
+
+	it.each<BudgetRole>(["owner", "editor", "viewer"])(
+		"lets %s reorder bands via keyboard, toggle visibility pills, set Default Landing Tab, handle empty state, and reset defaults without dropping hidden/non-rendered widget IDs",
+		async (role) => {
+			const roleBudget: BudgetSummary = { ...forecastBudget, role };
+			const api = createFakeDashboardApi({
+				budget: roleBudget,
+				budgetSnapshot: forecastFlexSnapshot,
+			});
+			await renderDashboardApp({ budget: roleBudget });
+
+			await vi.waitFor(() =>
+				expect(visibleBandTitles()).toEqual([
+					"Budget Snapshot",
+					"Accounts Summary",
+				]),
+			);
+
+			// Keyboard reorder via @dnd-kit: move Accounts Summary above Budget Snapshot
+			const handle = page.getByRole("button", {
+				name: "Drag to reorder Accounts Summary",
+			});
+			await expect.element(handle).toBeEnabled();
+			(handle.element() as HTMLElement).focus();
+			await userEvent.keyboard(" ");
+			await userEvent.keyboard("{ArrowUp}");
+			await userEvent.keyboard(" ");
+
+			await vi.waitFor(() =>
+				expect(visibleBandTitles()).toEqual([
+					"Accounts Summary",
+					"Budget Snapshot",
+				]),
+			);
+			// Stored widgetOrder keeps all 8 Forecast widgets intact
+			expect(api.getPrefs("user-1").widgetOrder).toEqual([
+				"accounts_summary",
+				"net_worth",
+				"cash_flow",
+				"goals_progress",
+				"upcoming_recurring",
+				"recent_transactions",
+				"budget_snapshot",
+				"investments_summary",
+			]);
+
+			// Change Default Landing Tab in the Widget Dock
+			await page.getByLabelText("Default Landing Tab").click();
+			await page.getByRole("option", { name: "Budget" }).click();
+			await vi.waitFor(() =>
+				expect(api.getPrefs("user-1").defaultLandingTab).toBe("budget"),
+			);
+
+			// Toggle both widgets off in Widget Dock -> empty state appears
+			await page
+				.getByRole("button", { name: "Budget Snapshot", exact: true })
+				.click();
+			await vi.waitFor(() =>
+				expect(visibleBandTitles()).toEqual(["Accounts Summary"]),
+			);
+			await page
+				.getByRole("button", { name: "Accounts Summary", exact: true })
+				.click();
+			await expect
+				.element(page.getByText(/All widgets are hidden/i))
+				.toBeVisible();
+
+			// Collapse and re-open Widget Dock
+			await page.getByRole("button", { name: /Hide Widget Dock/i }).click();
+			await expect
+				.element(page.getByRole("region", { name: "Widget Dock" }))
+				.not.toBeInTheDocument();
+			await page
+				.getByRole("button", { name: /Widget Dock/i })
+				.first()
+				.click();
+			await expect
+				.element(page.getByRole("region", { name: "Widget Dock" }))
+				.toBeVisible();
+
+			// Reset Mode Defaults restores both widgets, default order, and auto landing tab
+			await page
+				.getByRole("button", { name: /Reset Mode Defaults/i })
+				.first()
+				.click();
+			await vi.waitFor(() =>
+				expect(visibleBandTitles()).toEqual([
+					"Budget Snapshot",
+					"Accounts Summary",
+				]),
+			);
+			expect(api.getPrefs("user-1")).toEqual(
+				normalizeDashboardPreferences(
+					{
+						defaultLandingTab: "auto",
+						widgetOrder: [...DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE.forecast],
+						hiddenWidgetIds: [],
+					},
+					"forecast",
+				),
+			);
+		},
+	);
+
+	it("supports pointer drag reordering via @dnd-kit without dropping non-rendered widget IDs", async () => {
+		const api = createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastFlexSnapshot,
+		});
+		await renderDashboardApp({ budget: forecastBudget });
+
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Budget Snapshot",
+				"Accounts Summary",
+			]),
+		);
+
+		const handleEl = page
+			.getByRole("button", { name: "Drag to reorder Accounts Summary" })
+			.element() as HTMLElement;
+		const bands = document.querySelectorAll<HTMLElement>(
+			"[data-dashboard-band]",
+		);
+		const targetBandEl = bands[0];
+		const draggedBandEl = bands[1];
+		targetBandEl.scrollIntoView({ block: "start" });
+
+		const handleRect = handleEl.getBoundingClientRect();
+		const targetRect = targetBandEl.getBoundingClientRect();
+
+		const startX = handleRect.left + handleRect.width / 2;
+		const startY = handleRect.top + handleRect.height / 2;
+		const endX = targetRect.left + targetRect.width / 2;
+		const endY = targetRect.top + 4;
+
+		handleEl.dispatchEvent(
+			new PointerEvent("pointerdown", {
+				bubbles: true,
+				cancelable: true,
+				isPrimary: true,
+				button: 0,
+				buttons: 1,
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: startX,
+				clientY: startY,
+			}),
+		);
+		// Move past the 5px PointerSensor activation constraint and wait for drag activation
+		document.dispatchEvent(
+			new PointerEvent("pointermove", {
+				bubbles: true,
+				cancelable: true,
+				isPrimary: true,
+				buttons: 1,
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: startX,
+				clientY: startY - 12,
+			}),
+		);
+		await vi.waitFor(() => expect(draggedBandEl.className).toContain("ring-2"));
+
+		// Move over the top band and wait until @dnd-kit displaces it before releasing
+		document.dispatchEvent(
+			new PointerEvent("pointermove", {
+				bubbles: true,
+				cancelable: true,
+				isPrimary: true,
+				buttons: 1,
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: endX,
+				clientY: endY,
+			}),
+		);
+		await vi.waitFor(() =>
+			expect(targetBandEl.style.transform).toMatch(/translate3d\(0px,\s*[1-9]/),
+		);
+
+		document.dispatchEvent(
+			new PointerEvent("pointerup", {
+				bubbles: true,
+				cancelable: true,
+				isPrimary: true,
+				button: 0,
+				buttons: 0,
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: endX,
+				clientY: endY,
+			}),
+		);
+
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Accounts Summary",
+				"Budget Snapshot",
+			]),
+		);
+		expect(api.getPrefs("user-1").widgetOrder).toHaveLength(8);
+		expect(api.getPrefs("user-1").widgetOrder[0]).toBe("accounts_summary");
+	});
+
+	it("masks every monetary figure, KPI, pacing subtitle, tooltip, and progress-bar fill when Hide Amounts is enabled", async () => {
+		for (const scenario of [
+			{
+				budget: zeroBasedBudget,
+				snapshot: zeroBasedSnapshot,
+				expectPacingTick: false,
+			},
+			{
+				budget: forecastBudget,
+				snapshot: forecastFlexSnapshot,
+				expectPacingTick: true,
+			},
+			{
+				budget: forecastBudget,
+				snapshot: forecastCategorySnapshot,
+				expectPacingTick: false,
+			},
+		]) {
+			createFakeDashboardApi({
+				budget: scenario.budget,
+				budgetSnapshot: scenario.snapshot,
+			});
+			const rendered = await renderDashboardApp({
+				budget: scenario.budget,
+				hideAmounts: true,
+			});
+
+			await expect.element(page.getByText(AMOUNT_MASK).first()).toBeVisible();
+
+			// Zero raw currency figures anywhere in visible text, tooltips, or accessible labels
+			const fullText = rendered.container.textContent ?? "";
+			expect(fullText).not.toMatch(/\$[\d,]+/);
+			for (const el of rendered.container.querySelectorAll(
+				"[title], [aria-label], [aria-valuetext]",
+			)) {
+				for (const attr of ["title", "aria-label", "aria-valuetext"]) {
+					const val = el.getAttribute(attr);
+					if (val) expect(val).not.toMatch(/\$[\d,]+/);
+				}
+			}
+
+			// Progress bars must not leak hidden ratios via aria-valuenow or fill bar width
+			const progressBars = rendered.container.querySelectorAll<HTMLElement>(
+				'[role="progressbar"]',
+			);
+			expect(progressBars.length).toBeGreaterThan(0);
+			for (const bar of progressBars) {
+				expect(bar.getAttribute("aria-valuenow")).toBeNull();
+				expect(bar.children.length).toBe(0);
+				expect(bar.style.width).toBe("");
+			}
+
+			if (scenario.expectPacingTick) {
+				await expect
+					.element(page.getByLabelText("Today: Day 15 of 31"))
+					.toBeVisible();
+			}
+
+			await rendered.unmount();
+		}
+	});
+
+	it("completes the worked acceptance example (T1 + T2) across Owner and Viewer", async () => {
+		const checkingOnlyAccounts: DashboardAccountsSummaryPayload = {
+			totalBalance: 250_000,
+			openAccountCount: 1,
+			families: [
+				{ family: "cash", label: "Cash", balance: 250_000, accountCount: 1 },
+				{
+					family: "credit_cards",
+					label: "Credit Cards",
+					balance: 0,
+					accountCount: 0,
+				},
+				{ family: "loans", label: "Loans", balance: 0, accountCount: 0 },
+				{
+					family: "investments",
+					label: "Investments",
+					balance: 0,
+					accountCount: 0,
+				},
+				{ family: "tracking", label: "Tracking", balance: 0, accountCount: 0 },
+			],
+		};
+
+		const api = createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastFlexSnapshot,
+			accountsSummary: checkingOnlyAccounts,
+			activeUserId: "viewer-1",
+			initialPrefsByUser: {
+				"viewer-1": normalizeDashboardPreferences(
+					{ defaultLandingTab: "budget" },
+					"forecast",
+				),
+			},
+		});
+
+		// Viewer visits Dashboard, drags Accounts Summary above Budget Snapshot, and hides Budget Snapshot
+		const viewerBudget: BudgetSummary = { ...forecastBudget, role: "viewer" };
+		const viewerDash = await renderDashboardApp({
+			budget: viewerBudget,
+			userId: "viewer-1",
+			initialPath: "/budgets/fc-1/dashboard",
+		});
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Budget Snapshot",
+				"Accounts Summary",
+			]),
+		);
+
+		const handle = page.getByRole("button", {
+			name: "Drag to reorder Accounts Summary",
+		});
+		(handle.element() as HTMLElement).focus();
+		await userEvent.keyboard(" ");
+		await userEvent.keyboard("{ArrowUp}");
+		await userEvent.keyboard(" ");
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Accounts Summary",
+				"Budget Snapshot",
+			]),
+		);
+
+		await page
+			.getByRole("button", { name: "Budget Snapshot", exact: true })
+			.click();
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual(["Accounts Summary"]),
+		);
+		await expect
+			.element(
+				page.getByRole("button", { name: "Budget Snapshot", exact: true }),
+			)
+			.toHaveAttribute("aria-pressed", "false");
+		await viewerDash.unmount();
+
+		// Opening /budgets/fc-1 as Owner redirects to Dashboard showing Budget Snapshot above Accounts Summary
+		api.setActiveUser("owner-1");
+		const ownerLanding = await renderDashboardApp({
+			budget: forecastBudget,
+			userId: "owner-1",
+			initialPath: "/budgets/fc-1",
+		});
+		await vi.waitFor(() =>
+			expect(ownerLanding.router.state.location.pathname).toBe(
+				"/budgets/fc-1/dashboard",
+			),
+		);
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Budget Snapshot",
+				"Accounts Summary",
+			]),
+		);
+		await expect
+			.element(page.getByText("$600.00 Flex remaining"))
+			.toBeVisible();
+		await expect
+			.element(page.getByLabelText("Today: Day 15 of 31"))
+			.toBeVisible();
+		await expect.element(page.getByText("$2,500.00").first()).toBeVisible();
+		await ownerLanding.unmount();
+
+		// Opening /budgets/fc-1 as Viewer redirects to Budget; navigating to Dashboard shows Accounts Summary first with Budget Snapshot toggled off
+		api.setActiveUser("viewer-1");
+		const viewerLanding = await renderDashboardApp({
+			budget: viewerBudget,
+			userId: "viewer-1",
+			initialPath: "/budgets/fc-1",
+		});
+		await vi.waitFor(() =>
+			expect(viewerLanding.router.state.location.pathname).toBe(
+				"/budgets/fc-1/budget",
+			),
+		);
+		await viewerLanding.router.navigate({
+			to: "/budgets/$budgetId/dashboard",
+			params: { budgetId: "fc-1" },
+		});
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual(["Accounts Summary"]),
+		);
+		await expect
+			.element(
+				page.getByRole("button", { name: "Budget Snapshot", exact: true }),
+			)
+			.toHaveAttribute("aria-pressed", "false");
+	});
+});

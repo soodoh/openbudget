@@ -1,4 +1,5 @@
 import { RotateCcw } from "lucide-react";
+import { DefaultLandingTabSelect } from "@/components/dashboard/default-landing-tab-select";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -8,24 +9,13 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	DASHBOARD_LANDING_TAB_LABELS,
-	DASHBOARD_LANDING_TABS,
 	type DashboardLandingTab,
 } from "@/lib/contracts/common";
-import {
-	formatAutoLandingTabLabel,
-	resolveDashboardLandingTab,
-} from "@/lib/contracts/dashboard";
+import { resolveDashboardLandingTab } from "@/lib/contracts/dashboard";
 import {
 	useDashboardPreferences,
 	useResetDashboardPreferences,
@@ -44,18 +34,13 @@ export function DashboardPreferencesSettings({
 	const resetPreferences = useResetDashboardPreferences(userId, budget.id);
 	const saving = updatePreferences.isPending || resetPreferences.isPending;
 
-	const autoLabel = formatAutoLandingTabLabel(budget.mode);
 	const modeDefaultTabLabel =
 		DASHBOARD_LANDING_TAB_LABELS[
 			resolveDashboardLandingTab("auto", budget.mode)
 		];
-	const landingTabItems = DASHBOARD_LANDING_TABS.map((value) => ({
-		value,
-		label: value === "auto" ? autoLabel : DASHBOARD_LANDING_TAB_LABELS[value],
-	}));
 
-	function handleLandingTabChange(value: DashboardLandingTab | null) {
-		if (!value || value === preferences.data?.defaultLandingTab) return;
+	function handleLandingTabChange(value: DashboardLandingTab) {
+		if (value === preferences.data?.defaultLandingTab) return;
 		resetPreferences.reset();
 		updatePreferences.mutate({ defaultLandingTab: value });
 	}
@@ -93,29 +78,14 @@ export function DashboardPreferencesSettings({
 							<Label htmlFor="settings-default-landing-tab">
 								Default Landing Tab
 							</Label>
-							<Select
-								items={landingTabItems}
+							<DefaultLandingTabSelect
+								id="settings-default-landing-tab"
+								mode={budget.mode}
 								value={preferences.data.defaultLandingTab}
 								disabled={saving}
-								onValueChange={(value) =>
-									handleLandingTabChange(value as DashboardLandingTab | null)
-								}
-							>
-								<SelectTrigger
-									id="settings-default-landing-tab"
-									aria-describedby="settings-default-landing-tab-help"
-									className="w-full"
-								>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent alignItemWithTrigger={false}>
-									{landingTabItems.map((item) => (
-										<SelectItem key={item.value} value={item.value}>
-											{item.label}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+								ariaDescribedBy="settings-default-landing-tab-help"
+								onChange={handleLandingTabChange}
+							/>
 							<p
 								id="settings-default-landing-tab-help"
 								className="text-xs text-muted-foreground"

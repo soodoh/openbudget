@@ -57,6 +57,28 @@ export function loadForecastPlanEntries(
 		.all();
 }
 
+/** A stored Planned entry's identity: its row id, target and last change. */
+export interface ForecastPlanEntryRef {
+	id: string;
+	targetKey: string;
+	updatedRevision: number;
+}
+
+export function loadForecastPlanEntryRefs(
+	db: DbExecutor,
+	budgetId: string,
+): ForecastPlanEntryRef[] {
+	return db
+		.select({
+			id: forecastPlanEntry.id,
+			targetKey: forecastPlanEntry.targetKey,
+			updatedRevision: forecastPlanEntry.updatedRevision,
+		})
+		.from(forecastPlanEntry)
+		.where(eq(forecastPlanEntry.budgetId, budgetId))
+		.all();
+}
+
 export function loadPlannedResolver(
 	db: DbExecutor,
 	budgetId: string,

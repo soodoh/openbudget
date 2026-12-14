@@ -1242,6 +1242,10 @@ export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
 	payee: "Payee",
 	tag: "Tag",
 };
+/** Placeholder for an empty list criterion in summaries and read-only pickers. */
+export const RULE_UNSET_REFERENCE_LABEL = "(unset)";
+/** Placeholder for a blank Auto-Split line Category in rule summaries. */
+export const RULE_UNSET_CATEGORY_LABEL = "(unset Category)";
 
 // --- Bank Sync ---
 
@@ -1470,4 +1474,25 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	recent_transactions: "Recent Transactions",
 	accounts_summary: "Accounts Summary",
 	investments_summary: "Investments Summary",
+};
+
+/** Canonical account families aggregated by the **Dashboard** Accounts Summary band. */
+export const DASHBOARD_ACCOUNT_FAMILIES = [
+	"cash",
+	"credit_cards",
+	"loans",
+	"investments",
+	"tracking",
+] as const;
+export type DashboardAccountFamily =
+	(typeof DASHBOARD_ACCOUNT_FAMILIES)[number];
+export const DASHBOARD_ACCOUNT_FAMILY_LABELS: Record<
+	DashboardAccountFamily,
+	string
+> = {
+	cash: "Cash",
+	credit_cards: "Credit Cards",
+	loans: "Loans",
+	investments: "Investments",
+	tracking: "Tracking",
 };

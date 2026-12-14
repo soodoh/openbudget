@@ -288,8 +288,37 @@ export function isYnabReadyToAssignCategory(name: string): boolean {
 	return READY_TO_ASSIGN_CATEGORY_NAMES.has(name.trim().toLowerCase());
 }
 
+export function isYnabReadyToAssignCategoryPair(
+	groupName: string | null | undefined,
+	categoryName: string | null | undefined,
+): boolean {
+	const group = groupName?.trim().toLowerCase() ?? "";
+	const category = categoryName?.trim().toLowerCase() ?? "";
+	if (!category) return false;
+	if (READY_TO_ASSIGN_CATEGORY_NAMES.has(category)) return true;
+	if (group && READY_TO_ASSIGN_CATEGORY_NAMES.has(`${group}: ${category}`)) {
+		return true;
+	}
+	if (
+		category === "ready to assign" &&
+		(group === "" ||
+			group === "inflow" ||
+			INTERNAL_MASTER_GROUP_NAMES.has(group))
+	) {
+		return true;
+	}
+	return false;
+}
+
 export function isYnabTransferPayeeName(name: string): boolean {
 	return /^transfer\s*:/i.test(name.trim());
+}
+
+export function extractYnabTransferAccountName(name: string): string | null {
+	const match = /^transfer\s*:\s*(.+)$/i.exec(name.trim());
+	if (!match) return null;
+	const target = match[1].trim();
+	return target.length > 0 ? target : null;
 }
 
 export function mapYnabClearedState(cleared: string | null | undefined): {

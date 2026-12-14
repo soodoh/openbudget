@@ -36,7 +36,7 @@ import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
 import {
 	mapRuleReferences,
-	withoutRemovedMemberWarnings,
+	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 import {
 	type NormalizedBudgetImport,
@@ -473,18 +473,21 @@ export function commitNormalizedImport(
 			insertAll(
 				tx,
 				transactionRule,
-				data.transactionRules.map((rule, priority) => ({
-					id: generateId(),
-					budgetId,
-					name: rule.name,
-					priority,
-					enabled: rule.enabled,
-					stopProcessing: rule.stopProcessing,
-					...mapRuleReferences(rule, ({ kind, id }) =>
+				data.transactionRules.map((rule, priority) => {
+					const mapped = mapRuleReferences(rule, ({ kind, id }) =>
 						restoredIdByKind[kind](id),
-					),
-					...withoutRemovedMemberWarnings(rule),
-				})),
+					);
+					return {
+						id: generateId(),
+						budgetId,
+						name: rule.name,
+						priority,
+						enabled: rule.enabled,
+						stopProcessing: rule.stopProcessing,
+						...mapped,
+						...withoutRemovedMemberWarningsForRule(rule, mapped),
+					};
+				}),
 			);
 			const views = data.focusedViews.map((view, sortOrder) => ({
 				id: generateId(),

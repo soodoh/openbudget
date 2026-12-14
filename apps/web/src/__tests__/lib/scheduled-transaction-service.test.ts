@@ -370,6 +370,96 @@ describe("ScheduledTransactionService", () => {
 		]);
 	});
 
+	it("catch-up re-reads occurrence state each iteration, posting over a dead Link and an orphaned post but never over a Skip", () => {
+		const schedule = service.create("budget", {
+			...base,
+			nextDate: "2026-01-01",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "hidden-link",
+				accountId: "checking",
+				date: "2026-01-02",
+				amount: -1500,
+				isHidden: true,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values([
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-01-01",
+					status: "linked",
+					linkedTransactionId: "hidden-link",
+				},
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-02-01",
+					status: "skipped",
+				},
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-03-01",
+					status: "posted",
+				},
+			])
+			.run();
+
+		service.catchUp("budget", new Date("2026-03-05T12:00:00Z"));
+
+		const posted = db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.scheduledTransactionId, schedule.id))
+			.all();
+		expect(posted.map(({ date }) => date).sort()).toEqual([
+			"2026-01-01",
+			"2026-03-01",
+		]);
+		expect(
+			db
+				.select({
+					date: schema.scheduledTransactionOccurrence.occurrenceDate,
+					status: schema.scheduledTransactionOccurrence.status,
+					linkedTransactionId:
+						schema.scheduledTransactionOccurrence.linkedTransactionId,
+				})
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all(),
+		).toEqual([
+			{ date: "2026-01-01", status: "posted", linkedTransactionId: null },
+			{ date: "2026-02-01", status: "skipped", linkedTransactionId: null },
+			{ date: "2026-03-01", status: "posted", linkedTransactionId: null },
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2026-04-01");
+	});
+
+	it("enters an orphaned posted occurrence afresh but refuses one a live row still resolves", () => {
+		const schedule = service.create("budget", base);
+		const ledger = new TransactionService(db);
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+		const [first] = ledger.list("budget").transactions;
+
+		expect(() =>
+			service.postOccurrence("budget", schedule.id, "2024-01-31"),
+		).toThrow("Scheduled occurrence has already been posted");
+		expect(() =>
+			service.skipOccurrence("budget", schedule.id, "2024-01-31"),
+		).toThrow("Scheduled occurrence has already been posted");
+
+		ledger.delete("budget", first.id);
+		const result = service.postOccurrence("budget", schedule.id, "2024-01-31");
+
+		expect(ledger.list("budget").transactions).toMatchObject([
+			{
+				id: result.transactionId,
+				date: "2024-01-31",
+				reviewStatus: "reviewed",
+			},
+		]);
+	});
+
 	it("validates and round-trips split templates on create and partial update", () => {
 		const tag = new TagService(db).create("budget", { name: "Bills" });
 		const splits = [
@@ -560,6 +650,30 @@ describe("ScheduledTransactionService", () => {
 		expect(ledger.list("budget").transactions).toHaveLength(3);
 		ledger.delete("budget", parent.id);
 		expect(ledger.list("budget").transactions).toEqual([]);
+	});
+
+	it("lists schedules sharing a nextDate in creation order, not id order", () => {
+		const first = service.create("budget", { ...base, memo: "first" });
+		const second = service.create("budget", { ...base, memo: "second" });
+		const third = service.create("budget", { ...base, memo: "third" });
+		// Ids are random, so pin them against creation order to prove the
+		// tie-break does not lean on them.
+		for (const [id, newId] of [
+			[first.id, "z-id"],
+			[second.id, "m-id"],
+			[third.id, "a-id"],
+		] as const) {
+			db.update(schema.scheduledTransaction)
+				.set({ id: newId })
+				.where(eq(schema.scheduledTransaction.id, id))
+				.run();
+		}
+
+		expect(service.list("budget").map(({ memo }) => memo)).toEqual([
+			"first",
+			"second",
+			"third",
+		]);
 	});
 
 	it("lists joined DTOs by nextDate and supports partial update, explicit nulls, and deletion", () => {
