@@ -31,13 +31,14 @@ import {
 	getTodayInTimezone,
 	isStaleOverride,
 } from "../planning/occurrences";
-import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 import {
+	ledgerColumns,
 	liveLinkedTransactionId,
 	loadLivePostedOccurrenceDates,
 	minCostMaximumMatching,
 	withPostedFor,
-} from "./scheduled-occurrence-overrides";
+} from "./occurrence-state";
+import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 
 export { loadLivePostedOccurrenceDates };
 
@@ -141,19 +142,6 @@ function loadRecordedOccurrences(
 	}
 	return bySchedule;
 }
-
-const ledgerColumns = {
-	id: transaction.id,
-	accountId: transaction.accountId,
-	date: transaction.date,
-	amount: transaction.amount,
-	payeeId: transaction.payeeId,
-	cleared: transaction.cleared,
-	reviewStatus: transaction.reviewStatus,
-	scheduledTransactionId: transaction.scheduledTransactionId,
-	matchState: transaction.matchState,
-	entryKind: transaction.entryKind,
-};
 
 /**
  * Ledger rows that can resolve an occurrence: the visible rows dated from

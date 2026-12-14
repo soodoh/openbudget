@@ -1,3 +1,9 @@
+/**
+ * Occurrence State: the one place that answers *what state is occurrence
+ * (schedule, date) in?* This module holds the recorded tier: what the
+ * schedule's recorded occurrences (posted, Skip, Link) and their ledger rows
+ * say, without Transaction Match or Payee matching.
+ */
 import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
@@ -5,10 +11,106 @@ import {
 	scheduledTransactionOccurrence,
 	transaction,
 } from "@/db/schema";
-import { type Day, dayDistance } from "../contracts/common";
+import {
+	type Day,
+	dayDistance,
+	type ScheduledOccurrenceStatus,
+	type ScheduleFrequency,
+	type ScheduleStatus,
+} from "../contracts/common";
+import { isStaleOverride, isUpcomingOccurrence } from "../planning/occurrences";
 import type { DbExecutor } from "./payee-service";
 
 const linkedTransaction = alias(transaction, "linked_transaction");
+
+/** Schedule fields occurrence state depends on (cadence, stale rule, matching). */
+export type OccurrenceSchedule = {
+	id: string;
+	accountId: string;
+	status: ScheduleStatus;
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+	nextDate: Day;
+	endDate: Day | null;
+	anchorDay: number | null;
+	amount: number;
+	payeeId: string | null;
+};
+
+/** The ledger columns an occurrence's resolving row is read with. */
+export const ledgerColumns = {
+	id: transaction.id,
+	accountId: transaction.accountId,
+	date: transaction.date,
+	amount: transaction.amount,
+	payeeId: transaction.payeeId,
+	cleared: transaction.cleared,
+	reviewStatus: transaction.reviewStatus,
+	scheduledTransactionId: transaction.scheduledTransactionId,
+	matchState: transaction.matchState,
+	entryKind: transaction.entryKind,
+};
+
+/** A ledger row that resolves an occurrence. */
+export type OccurrenceLedgerRow = Pick<
+	typeof transaction.$inferSelect,
+	keyof typeof ledgerColumns
+>;
+
+export type RecordedOccurrenceState =
+	/** Not on the schedule's cadence, or a stale record (`isStaleOverride`). */
+	| { kind: "off_schedule" }
+	/** Unresolved, including an orphaned post and a Link to a hidden or deleted row. */
+	| { kind: "open" }
+	/** Posted: the live, visible row the schedule posted for it, even if re-dated. */
+	| { kind: "posted"; row: OccurrenceLedgerRow }
+	| { kind: "skipped" }
+	/** Linked to a live, visible row (`liveLink`). */
+	| { kind: "linked"; row: OccurrenceLedgerRow };
+
+export type OccurrenceState =
+	| RecordedOccurrenceState
+	| {
+			kind: "auto";
+			via: "transaction_match" | "payee";
+			row: OccurrenceLedgerRow;
+	  };
+
+/** A recorded state that a ledger row resolves: `posted` or `linked`. */
+export type RecordedResolution = Extract<
+	RecordedOccurrenceState,
+	{ row: unknown }
+>;
+
+/**
+ * The recorded tier of a batch of schedules' occurrences.
+ *
+ * Invariants:
+ * 1. Precedence: a stale record (`isStaleOverride`) is `off_schedule`, except
+ *    that a stale `posted` record whose ledger row is still live stays
+ *    `posted` (history). A date with no record that is not an upcoming
+ *    occurrence is also `off_schedule`; a record counts as an occurrence on
+ *    its own only before `nextDate`. Then `posted` (live row), `linked`
+ *    (live Link), `skipped`, and otherwise `open`.
+ * 2. Hidden or deleted ledger rows never resolve anything: an orphaned
+ *    `posted` record and a Link to a hidden or deleted row are `open`.
+ * 3. Posted rows pair against all of the schedule's visible rows, whatever
+ *    their date, so an earlier re-dated row never pays a later occurrence.
+ * 4. Loaded with `after`, it answers only for dates after it: `stateOf`
+ *    throws `RangeError` for an earlier date, and `resolvedDates` and
+ *    `resolutions` leave earlier dates out.
+ * 5. It is a snapshot of the transaction it was loaded in. Load it again
+ *    after writing a schedule's occurrences, its ledger rows, or `nextDate`.
+ *
+ * Every method throws for a schedule it was not loaded with.
+ */
+export interface RecordedOccurrences {
+	stateOf(scheduleId: string, date: Day): RecordedOccurrenceState;
+	/** Dates in state `posted`, `skipped` or `linked`. */
+	resolvedDates(scheduleId: string): ReadonlySet<Day>;
+	/** `posted` and `linked` states, newest first, in any month (schedule history). */
+	resolutions(scheduleId: string): { date: Day; state: RecordedResolution }[];
+}
 
 /** Identifies one occurrence of a schedule. */
 function occurrenceKey(scheduleId: string, dueDate: string): string {
@@ -76,9 +178,9 @@ const resolvedOccurrence = or(
 /**
  * The dates resolved by a Skip, a live Link, or a posted occurrence whose
  * ledger row still exists, per schedule id. With `after`, only dates later
- * than it. Schedules with none are absent. `nextDate` advancement, undo
- * rewind, and the scheduled projections share this function so they cannot
- * drift.
+ * than it. Schedules with none are absent. `nextDate` advancement and undo
+ * rewind use it until they move to `loadRecordedOccurrences`, whose
+ * `resolvedDates` also applies the stale rule.
  */
 export function loadResolvedOccurrenceDates(
 	db: DbExecutor,
@@ -222,8 +324,27 @@ function resolveLivePostedOccurrenceDates(
 	db: DbExecutor,
 	postedRows: readonly RecordedPostedOccurrence[],
 ): Map<string, Set<Day>> {
-	const live = new Map<string, Set<Day>>();
-	if (postedRows.length === 0) return live;
+	return new Map(
+		[...loadPostedRows(db, postedRows)].map(([scheduleId, rows]) => [
+			scheduleId,
+			new Set(rows.keys()),
+		]),
+	);
+}
+
+/**
+ * Queries the visible ledger rows of the schedules in `postedRows` once and
+ * pairs them with those recorded `posted` dates (`withPostedFor`): per
+ * schedule, the row each posted date still has. When two rows pair with one
+ * date, the row still on that date wins, then the earliest. Schedules with
+ * none are absent.
+ */
+function loadPostedRows(
+	db: DbExecutor,
+	postedRows: readonly RecordedPostedOccurrence[],
+): Map<string, Map<Day, OccurrenceLedgerRow>> {
+	const bySchedule = new Map<string, Map<Day, OccurrenceLedgerRow>>();
+	if (postedRows.length === 0) return bySchedule;
 	const schedules = new Map<string, { accountId: string }>();
 	const posted = new Map<string, Day[]>();
 	for (const { scheduleId, accountId, date } of postedRows) {
@@ -233,12 +354,7 @@ function resolveLivePostedOccurrenceDates(
 		else posted.set(scheduleId, [date]);
 	}
 	const rows = db
-		.select({
-			id: transaction.id,
-			accountId: transaction.accountId,
-			date: transaction.date,
-			scheduledTransactionId: transaction.scheduledTransactionId,
-		})
+		.select(ledgerColumns)
 		.from(transaction)
 		.where(
 			and(
@@ -247,13 +363,195 @@ function resolveLivePostedOccurrenceDates(
 			),
 		)
 		.all();
-	for (const row of withPostedFor(rows, schedules, posted)) {
-		if (row.scheduledTransactionId === null || row.postedFor === null) continue;
-		const dates = live.get(row.scheduledTransactionId) ?? new Set<Day>();
-		dates.add(row.postedFor);
-		live.set(row.scheduledTransactionId, dates);
+	const paired = withPostedFor(rows, schedules, posted).sort(
+		(a, b) =>
+			Number(b.date === b.postedFor) - Number(a.date === a.postedFor) ||
+			a.date.localeCompare(b.date) ||
+			a.id.localeCompare(b.id),
+	);
+	for (const { postedFor, ...row } of paired) {
+		if (row.scheduledTransactionId === null || postedFor === null) continue;
+		let dates = bySchedule.get(row.scheduledTransactionId);
+		if (!dates) {
+			dates = new Map();
+			bySchedule.set(row.scheduledTransactionId, dates);
+		}
+		if (!dates.has(postedFor)) dates.set(postedFor, row);
 	}
-	return live;
+	return bySchedule;
+}
+
+interface RecordedOccurrenceRow {
+	status: ScheduledOccurrenceStatus;
+	linkedTransactionId: string | null;
+}
+
+const OPEN: RecordedOccurrenceState = { kind: "open" };
+const OFF_SCHEDULE: RecordedOccurrenceState = { kind: "off_schedule" };
+const SKIPPED: RecordedOccurrenceState = { kind: "skipped" };
+
+/**
+ * Loads the recorded tier of `schedules`' occurrences in a few batch queries.
+ * With `after`, it reads only the records after it, plus every recorded
+ * `posted` date so posted rows still pair against all of them (#407's
+ * bounded query). See `RecordedOccurrences` for the invariants.
+ */
+export function loadRecordedOccurrences(
+	db: DbExecutor,
+	schedules: readonly OccurrenceSchedule[],
+	options: { after?: Day } = {},
+): RecordedOccurrences {
+	const { after } = options;
+	const inWindow = (date: Day) => after === undefined || date > after;
+	const scheduleById = new Map(
+		schedules.map((schedule) => [schedule.id, schedule]),
+	);
+	const records =
+		scheduleById.size === 0
+			? []
+			: db
+					.select({
+						scheduleId: scheduledTransactionOccurrence.scheduledTransactionId,
+						date: scheduledTransactionOccurrence.occurrenceDate,
+						status: scheduledTransactionOccurrence.status,
+						linkedTransactionId:
+							scheduledTransactionOccurrence.linkedTransactionId,
+					})
+					.from(scheduledTransactionOccurrence)
+					.where(
+						and(
+							inArray(scheduledTransactionOccurrence.scheduledTransactionId, [
+								...scheduleById.keys(),
+							]),
+							after === undefined
+								? undefined
+								: or(
+										eq(scheduledTransactionOccurrence.status, "posted"),
+										gt(scheduledTransactionOccurrence.occurrenceDate, after),
+									),
+						),
+					)
+					.all();
+
+	const recorded = new Map<string, Map<Day, RecordedOccurrenceRow>>();
+	const posted: RecordedPostedOccurrence[] = [];
+	const postedInWindow = new Set<string>();
+	const linkedIds: string[] = [];
+	for (const { scheduleId, date, ...record } of records) {
+		const schedule = scheduleById.get(scheduleId);
+		if (!schedule) continue;
+		if (record.status === "posted") {
+			posted.push({ scheduleId, accountId: schedule.accountId, date });
+		}
+		if (!inWindow(date)) continue;
+		if (record.status === "posted") postedInWindow.add(scheduleId);
+		if (record.status === "linked" && record.linkedTransactionId !== null) {
+			linkedIds.push(record.linkedTransactionId);
+		}
+		let dates = recorded.get(scheduleId);
+		if (!dates) {
+			dates = new Map();
+			recorded.set(scheduleId, dates);
+		}
+		dates.set(date, record);
+	}
+	// Only schedules with a posted record in the window need their rows; the
+	// earlier posted dates load only so those rows pair against all of them.
+	const postedRows = loadPostedRows(
+		db,
+		posted.filter(({ scheduleId }) => postedInWindow.has(scheduleId)),
+	);
+	const linkedRows = new Map(
+		(linkedIds.length === 0
+			? []
+			: db
+					.select(ledgerColumns)
+					.from(transaction)
+					.where(
+						and(
+							inArray(transaction.id, linkedIds),
+							eq(transaction.isHidden, false),
+						),
+					)
+					.all()
+		).map((row) => [row.id, row]),
+	);
+
+	function requireSchedule(scheduleId: string): OccurrenceSchedule {
+		const schedule = scheduleById.get(scheduleId);
+		if (!schedule) {
+			throw new Error(`Schedule ${scheduleId} was not loaded`);
+		}
+		return schedule;
+	}
+
+	function stateOf(scheduleId: string, date: Day): RecordedOccurrenceState {
+		const schedule = requireSchedule(scheduleId);
+		if (!inWindow(date)) {
+			throw new RangeError(
+				`Occurrence state was loaded only for dates after ${after}, not ${date}`,
+			);
+		}
+		const record = recorded.get(scheduleId)?.get(date);
+		if (!record)
+			return isUpcomingOccurrence(schedule, date) ? OPEN : OFF_SCHEDULE;
+		const stale = isStaleOverride(schedule, date);
+		switch (record.status) {
+			case "posted": {
+				const row = postedRows.get(scheduleId)?.get(date);
+				if (row) return { kind: "posted", row };
+				return stale ? OFF_SCHEDULE : OPEN;
+			}
+			case "linked": {
+				if (stale) return OFF_SCHEDULE;
+				const row =
+					record.linkedTransactionId === null
+						? undefined
+						: linkedRows.get(record.linkedTransactionId);
+				return row ? { kind: "linked", row } : OPEN;
+			}
+			case "skipped":
+				return stale ? OFF_SCHEDULE : SKIPPED;
+		}
+	}
+
+	const resolvedDatesBySchedule = new Map<string, ReadonlySet<Day>>();
+
+	function recordedStates(scheduleId: string) {
+		requireSchedule(scheduleId);
+		return [...(recorded.get(scheduleId)?.keys() ?? [])].map((date) => ({
+			date,
+			state: stateOf(scheduleId, date),
+		}));
+	}
+
+	return {
+		stateOf,
+		resolvedDates(scheduleId) {
+			let dates = resolvedDatesBySchedule.get(scheduleId);
+			if (!dates) {
+				dates = new Set(
+					recordedStates(scheduleId)
+						.filter(
+							({ state }) =>
+								state.kind !== "open" && state.kind !== "off_schedule",
+						)
+						.map(({ date }) => date),
+				);
+				resolvedDatesBySchedule.set(scheduleId, dates);
+			}
+			return dates;
+		},
+		resolutions(scheduleId) {
+			return recordedStates(scheduleId)
+				.flatMap(({ date, state }) =>
+					state.kind === "posted" || state.kind === "linked"
+						? [{ date, state }]
+						: [],
+				)
+				.sort((a, b) => b.date.localeCompare(a.date));
+		},
+	};
 }
 
 function nearest(dates: Day[], date: Day): Day | undefined {
