@@ -89,8 +89,8 @@ export interface RecurringOccurrenceDto {
 	status: RecurringOccurrenceStatus;
 	/**
 	 * The Skip or Link recorded for this occurrence, if any. A Link whose
-	 * transaction was deleted stays `linked` while the occurrence resolves
-	 * automatically, so it can still be unlinked.
+	 * transaction was deleted or hidden stays `linked` while the occurrence
+	 * resolves automatically, so it can still be unlinked.
 	 */
 	override: RecurringOccurrenceOverride | null;
 	/** `upcoming` because the resolved row is not yet cleared or reviewed. */

@@ -1,17 +1,40 @@
 import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
-import { scheduledTransactionOccurrence } from "@/db/schema";
+import { alias } from "drizzle-orm/sqlite-core";
+import { scheduledTransactionOccurrence, transaction } from "@/db/schema";
 import type { Day } from "../contracts/common";
 import type { DbExecutor } from "./payee-service";
 import { loadLivePostedOccurrenceDates } from "./recurring-service";
 
-/** A Link whose transaction still exists pays its occurrence. */
-export const liveLink = sql`(${scheduledTransactionOccurrence.status} = 'linked' and ${scheduledTransactionOccurrence.linkedTransactionId} is not null)`;
+const linkedTransaction = alias(transaction, "linked_transaction");
 
 /**
- * A Skip, or a Link whose transaction still exists, resolves its occurrence.
- * A Link whose transaction was deleted has a null `linkedTransactionId` and
- * reverts to automatic resolution. `nextDate` advancement and the scheduled
- * projections share this rule so they cannot drift.
+ * A Link whose transaction still exists and is not hidden pays its occurrence.
+ */
+export const liveLink = sql<boolean>`(${and(
+	eq(scheduledTransactionOccurrence.status, "linked"),
+	sql`exists (select 1 from ${transaction} as ${sql.identifier("linked_transaction")} where ${and(
+		eq(
+			linkedTransaction.id,
+			scheduledTransactionOccurrence.linkedTransactionId,
+		),
+		eq(linkedTransaction.isHidden, false),
+	)})`,
+)})`.mapWith(Boolean);
+
+/**
+ * The linked transaction id when the occurrence has a `liveLink`, or null.
+ * The Recurring read model selects this so it shares the same visibility rule
+ * as `resolvedByOverride`.
+ */
+export const liveLinkedTransactionId = sql<
+	string | null
+>`case when ${liveLink} then ${scheduledTransactionOccurrence.linkedTransactionId} else null end`;
+
+/**
+ * A Skip, or a Link whose transaction still exists and is not hidden, resolves
+ * its occurrence. A Link whose transaction was deleted or hidden reverts to
+ * automatic resolution. `nextDate` advancement, auto-post catch-up, and the
+ * scheduled projections share this rule so they cannot drift.
  */
 export const resolvedByOverride = or(
 	eq(scheduledTransactionOccurrence.status, "skipped"),
