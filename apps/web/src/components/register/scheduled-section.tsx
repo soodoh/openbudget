@@ -47,6 +47,7 @@ import {
 	crossBoundaryTransferRequiresCategory,
 	isCrossBoundaryTransfer,
 	isOpenTransferDestination,
+	nullCategoryLabel,
 	SCHEDULE_FREQUENCIES,
 	SCHEDULE_FREQUENCY_LABELS,
 	SCHEDULE_STATUS_LABELS,
@@ -820,11 +821,9 @@ export function ScheduledFormDialog({
 	const selectedPayeeLabel = payeeId
 		? (payees.find((p) => p.id === payeeId)?.name ?? "None")
 		: "None";
-	const noCategoryLabel = transferAccountId
-		? categoryRequired
-			? "Select a category"
-			: "Uncategorized"
-		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
+	const noCategoryLabel = categoryRequired
+		? "Select a category"
+		: nullCategoryLabel({ transferAccountId }, budgetMode);
 	const selectedCategoryLabel = categoryId
 		? (findCategoryName(groups, categoryId) ?? noCategoryLabel)
 		: noCategoryLabel;

@@ -130,6 +130,16 @@ export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	forecast: "Uncategorized",
 };
 
+/** Label for an empty Category: transfers show "Uncategorized", and non-transfers follow the Budget Mode. */
+export function nullCategoryLabel(
+	{ transferAccountId }: { transferAccountId: string | null | undefined },
+	budgetMode: BudgetMode,
+): string {
+	return transferAccountId
+		? "Uncategorized"
+		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
+}
+
 export function isCrossBoundaryTransfer(
 	source: { onBudget: boolean },
 	destination: { onBudget: boolean },
