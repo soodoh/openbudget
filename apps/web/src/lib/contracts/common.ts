@@ -486,6 +486,139 @@ export const INVESTMENT_TRANSACTION_KIND_LABELS: Record<
 	split: "Split",
 };
 
+/** How an Investment Transaction kind touches its Holding's position. */
+export type InvestmentPositionEffect = "buy" | "sell" | "split";
+
+/**
+ * What each Investment Transaction kind carries and does. The one rule set
+ * behind input validation, the transaction engine, the service and the UI.
+ */
+export interface InvestmentTransactionKindTraits {
+	/** Whether the entry names a Holding. */
+	holding: "required" | "optional" | "none";
+	/** The decimal `quantity` it carries: shares, a split factor, or none. */
+	quantity: "shares" | "split_factor" | null;
+	/** Carries a per-unit price; its total is `quantity * unitPrice`. */
+	unitPrice: boolean;
+	/** Carries a client-entered `totalAmount`. */
+	amount: boolean;
+	/** Carries fees. */
+	fees: boolean;
+	/** The change it makes to the Holding's position, if any. */
+	position: InvestmentPositionEffect | null;
+	/**
+	 * Direction of cash settlement movement: an inflow brings in
+	 * `total - fees`, an outflow pays `total + fees`.
+	 */
+	cash: "inflow" | "outflow" | null;
+	/** Whether the user may record it without moving cash settlement. */
+	cashSettlementOptional: boolean;
+}
+
+export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
+	InvestmentTransactionKind,
+	InvestmentTransactionKindTraits
+> = {
+	buy: {
+		holding: "required",
+		quantity: "shares",
+		unitPrice: true,
+		amount: false,
+		fees: true,
+		position: "buy",
+		cash: "outflow",
+		cashSettlementOptional: true,
+	},
+	sell: {
+		holding: "required",
+		quantity: "shares",
+		unitPrice: true,
+		amount: false,
+		fees: true,
+		position: "sell",
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	split: {
+		holding: "required",
+		quantity: "split_factor",
+		unitPrice: false,
+		amount: false,
+		fees: false,
+		position: "split",
+		cash: null,
+		cashSettlementOptional: false,
+	},
+	dividend: {
+		holding: "optional",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		position: null,
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	interest: {
+		holding: "optional",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		position: null,
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	contribution: {
+		holding: "none",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		position: null,
+		cash: "inflow",
+		cashSettlementOptional: false,
+	},
+	withdrawal: {
+		holding: "none",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		position: null,
+		cash: "outflow",
+		cashSettlementOptional: false,
+	},
+};
+
+/**
+ * Whether recording a kind moves the cash settlement balance, given the
+ * user's choice for kinds where settlement is optional.
+ */
+export function investmentTransactionMovesCash(
+	kind: InvestmentTransactionKind,
+	adjustCashSettlement: boolean,
+): boolean {
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[kind];
+	if (traits.cash === null) return false;
+	return traits.cashSettlementOptional ? adjustCashSettlement : true;
+}
+
+const ISO_CURRENCY_CODES: ReadonlySet<string> = new Set(
+	typeof Intl.supportedValuesOf === "function"
+		? Intl.supportedValuesOf("currency")
+		: [],
+);
+
+/** Whether `value` is an ISO 4217 currency code known to the runtime. */
+export function isIsoCurrencyCode(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		/^[A-Z]{3}$/.test(value) &&
+		(ISO_CURRENCY_CODES.size === 0 || ISO_CURRENCY_CODES.has(value))
+	);
+}
+
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",
 	"csv",

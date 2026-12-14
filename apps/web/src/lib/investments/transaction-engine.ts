@@ -1,4 +1,10 @@
-import type { InvestmentTransactionKind, Minor } from "@/lib/contracts/common";
+import {
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
+	type InvestmentPositionEffect,
+	type InvestmentTransactionKind,
+	investmentTransactionMovesCash,
+	type Minor,
+} from "@/lib/contracts/common";
 import { isValidHoldingQuantity } from "@/lib/contracts/investments";
 import {
 	addDecimalStrings,
@@ -25,7 +31,7 @@ export interface InvestmentTransactionAmounts {
 	unitPrice: Minor;
 	totalAmount: Minor;
 	fees: Minor;
-	/** Buy/Sell only: whether the trade's cash moves through cash settlement. */
+	/** Where the kind's settlement is optional, whether cash settlement moves. */
 	adjustCashSettlement: boolean;
 }
 
@@ -46,13 +52,20 @@ export class InvestmentTransactionRefusal extends Error {
 
 /** Gross trade amount `quantity * unitPrice`, rounded half away from zero. */
 export function tradeTotal(quantity: string, unitPrice: Minor): Minor {
-	return computeConvertedMinorValue({
-		quantity,
-		unitMinor: unitPrice,
-		quoteCurrencyExponent: 0,
-		budgetCurrencyExponent: 0,
-		fxRate: "1",
-	});
+	try {
+		return computeConvertedMinorValue({
+			quantity,
+			unitMinor: unitPrice,
+			quoteCurrencyExponent: 0,
+			budgetCurrencyExponent: 0,
+			fxRate: "1",
+		});
+	} catch (error) {
+		if (error instanceof RangeError) {
+			throw new InvestmentTransactionRefusal("Trade total exceeds safe range");
+		}
+		throw error;
+	}
 }
 
 function toSafeMinor(value: bigint, what: string): Minor {
@@ -139,54 +152,46 @@ function split(position: HoldingPosition, factor: string): HoldingPosition {
 	};
 }
 
+const POSITION_EFFECTS: Record<
+	InvestmentPositionEffect,
+	(
+		position: HoldingPosition,
+		amounts: InvestmentTransactionAmounts,
+	) => HoldingPosition
+> = {
+	buy,
+	sell,
+	split: (position, amounts) => split(position, amounts.quantity),
+};
+
 /**
  * The effect of one Investment Transaction on its Holding and the account's
- * cash settlement balance. Fees always reduce cash: buys and withdrawals pay
- * `totalAmount + fees`; sells, dividends, interest and contributions bring in
+ * cash settlement balance, following the kind's traits. Fees always reduce
+ * cash: an outflow pays `totalAmount + fees`; an inflow brings in
  * `totalAmount - fees`.
  */
 export function applyInvestmentTransaction(
 	position: HoldingPosition | null,
 	amounts: InvestmentTransactionAmounts,
 ): InvestmentTransactionEffect {
-	const inflow = amounts.totalAmount - amounts.fees;
-	const outflow = -(amounts.totalAmount + amounts.fees);
-	switch (amounts.kind) {
-		case "buy":
-			return {
-				position: buy(requirePosition(position, "buy"), amounts),
-				cashDelta: amounts.adjustCashSettlement ? outflow : 0,
-			};
-		case "sell":
-			return {
-				position: sell(requirePosition(position, "sell"), amounts),
-				cashDelta: amounts.adjustCashSettlement ? inflow : 0,
-			};
-		case "split":
-			return {
-				position: split(requirePosition(position, "split"), amounts.quantity),
-				cashDelta: 0,
-			};
-		case "dividend":
-		case "interest":
-		case "contribution":
-			return { position: null, cashDelta: inflow };
-		case "withdrawal":
-			return { position: null, cashDelta: outflow };
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[amounts.kind];
+	const nextPosition = traits.position
+		? POSITION_EFFECTS[traits.position](
+				requirePosition(position, amounts.kind),
+				amounts,
+			)
+		: null;
+	let cashDelta = 0;
+	if (
+		investmentTransactionMovesCash(amounts.kind, amounts.adjustCashSettlement)
+	) {
+		cashDelta =
+			traits.cash === "outflow"
+				? -(amounts.totalAmount + amounts.fees)
+				: amounts.totalAmount - amounts.fees;
+		if (!Number.isSafeInteger(cashDelta)) {
+			throw new InvestmentTransactionRefusal("Cash amount exceeds safe range");
+		}
 	}
-}
-
-/** Whether recording these amounts moves the cash settlement balance. */
-export function movesCashSettlement(
-	amounts: Pick<InvestmentTransactionAmounts, "kind" | "adjustCashSettlement">,
-): boolean {
-	switch (amounts.kind) {
-		case "buy":
-		case "sell":
-			return amounts.adjustCashSettlement;
-		case "split":
-			return false;
-		default:
-			return true;
-	}
+	return { position: nextPosition, cashDelta };
 }

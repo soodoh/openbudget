@@ -115,6 +115,23 @@ export async function readBoundedJsonObject(
 	return parsed as Record<string, unknown>;
 }
 
+/**
+ * Reads a bounded JSON import body for a ledger route, reporting a too-large
+ * body as `413` and anything malformed as `400`.
+ */
+export async function readImportRequestJson(
+	request: Request,
+): Promise<Record<string, unknown>> {
+	try {
+		return await readBoundedJsonObject(request);
+	} catch (error) {
+		if (error instanceof ImportServiceError) {
+			throw new ServiceError(error.status === 413 ? 413 : 400, error.message);
+		}
+		throw error;
+	}
+}
+
 export interface CreateImportMappingInput {
 	name: string;
 	fileType: ImportFileType;

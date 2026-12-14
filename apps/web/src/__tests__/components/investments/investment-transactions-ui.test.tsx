@@ -44,6 +44,15 @@ const acme: HoldingDto = {
 	updatedAt: "2026-03-01T00:00:00.000Z",
 };
 
+const sap: HoldingDto = {
+	...acme,
+	id: "h-sap",
+	symbol: "SAP",
+	name: "SAP SE",
+	assetClass: "intl_equity",
+	quoteCurrency: "EUR",
+};
+
 function buildDetail(): InvestmentAccountDetail {
 	return {
 		account: {
@@ -73,7 +82,7 @@ function buildDetail(): InvestmentAccountDetail {
 		unrealizedGainLossPercent: "26.88",
 		unpricedHoldingsCount: 0,
 		fxUnavailableCount: 0,
-		holdings: [acme],
+		holdings: [acme, sap],
 		allocation: [],
 	};
 }
@@ -283,6 +292,46 @@ describe("Investment Transactions tab and Import CSV Holdings dialog", () => {
 		await expect
 			.element(page.getByTestId("investment-transaction-row-t-sell"))
 			.not.toBeInTheDocument();
+	});
+
+	it("records a foreign-currency dividend without moving cash settlement", async () => {
+		const { requests } = stubApi();
+		await renderDetail();
+
+		await page.getByRole("tab", { name: "Investment Transactions" }).click();
+		await page.getByRole("button", { name: "Record Transaction" }).click();
+		const dialog = page.getByRole("dialog", { name: "Record Transaction" });
+		await dialog.getByLabelText("Type").click();
+		await page.getByRole("option", { name: "Dividend" }).click();
+		await dialog.getByLabelText("Holding").click();
+		await page.getByRole("option", { name: "SAP — SAP SE" }).click();
+		await expect
+			.element(dialog.getByTestId("investment-transaction-foreign-note"))
+			.toMatchTextContent(/Cash settlement is in USD.*EUR/);
+		await expect
+			.element(
+				dialog.getByRole("checkbox", {
+					name: "Settle through the cash settlement balance",
+				}),
+			)
+			.toBeDisabled();
+		await dialog.getByLabelText("Date").fill("2026-03-12");
+		await dialog.getByLabelText(/Amount \(EUR\)/).fill("12.00");
+		await dialog.getByRole("button", { name: "Record" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(
+			requests.find(
+				(r) => r.method === "POST" && r.url.endsWith("/transactions"),
+			)?.body,
+		).toEqual({
+			kind: "dividend",
+			date: "2026-03-12",
+			holdingId: "h-sap",
+			totalAmount: 1_200,
+			fees: 0,
+			adjustCashSettlement: false,
+			memo: null,
+		});
 	});
 
 	it("previews a Holdings CSV with row errors, blocks import until fixed, then imports", async () => {

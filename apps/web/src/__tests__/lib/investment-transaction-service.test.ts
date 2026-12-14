@@ -336,6 +336,21 @@ describe("InvestmentTransactionService", () => {
 			{ date: "2026-03-01", kind: "interest", quantity: "3", totalAmount: 5 },
 			{ date: "2026-13-01", kind: "interest", totalAmount: 5 },
 			{ date: "2026-03-01", kind: "withdrawal", totalAmount: -5 },
+			// A trade's total is always quantity × unit price
+			{
+				date: "2026-03-01",
+				kind: "buy",
+				holdingId,
+				quantity: "1",
+				unitPrice: 100,
+				totalAmount: 1,
+			},
+			{
+				date: "2026-03-01",
+				kind: "contribution",
+				totalAmount: 5,
+				adjustCashSettlement: false,
+			},
 		];
 		for (const input of invalid) {
 			expect(
@@ -471,5 +486,135 @@ describe("InvestmentTransactionService", () => {
 		expect(() =>
 			accounts.update("budget-zb", accountId, { type: "savings" }, "owner"),
 		).toThrow(expect.objectContaining({ status: 409 }));
+	});
+	it("records a dividend on a foreign-currency Holding as audit-only, and refuses to move USD cash with EUR amounts (422)", () => {
+		const { accountId } = setUpBrokerage("budget-zb");
+		const sap = investments.createHolding(
+			"budget-zb",
+			accountId,
+			{
+				symbol: "SAP",
+				name: "SAP SE",
+				assetClass: "intl_equity",
+				quantity: "3",
+				averageCostBasis: 15_000,
+				quoteCurrency: "EUR",
+				pricingSource: "manual",
+				manualPrice: 15_000,
+			},
+			"owner",
+		);
+		for (const kind of ["dividend", "interest"] as const) {
+			expect(() =>
+				record("budget-zb", accountId, {
+					date: "2026-03-01",
+					kind,
+					holdingId: sap.id,
+					totalAmount: 1_200,
+				}),
+			).toThrow(expect.objectContaining({ status: 422 }));
+		}
+
+		const dividend = record("budget-zb", accountId, {
+			date: "2026-03-01",
+			kind: "dividend",
+			holdingId: sap.id,
+			totalAmount: 1_200,
+			fees: 100,
+			adjustCashSettlement: false,
+		});
+		expect(dividend).toMatchObject({
+			currency: "EUR",
+			totalAmount: 1_200,
+			fees: 100,
+			holdingSymbol: "SAP",
+		});
+		expect(holdingOf("budget-zb", accountId, sap.id)).toMatchObject({
+			holding: { quantity: "3", averageCostBasis: 15_000 },
+			cash: 1_000_000,
+		});
+
+		// A budget-currency dividend can also skip cash settlement
+		record("budget-zb", accountId, {
+			date: "2026-03-02",
+			kind: "interest",
+			totalAmount: 500,
+			adjustCashSettlement: false,
+		});
+		expect(holdingOf("budget-zb", accountId, sap.id).cash).toBe(1_000_000);
+	});
+
+	it("returns 422 instead of crashing when a trade total overflows, and writes nothing", () => {
+		const { accountId, holdingId } = setUpBrokerage("budget-zb");
+		expect(() =>
+			record("budget-zb", accountId, {
+				date: "2026-03-01",
+				kind: "buy",
+				holdingId,
+				quantity: "1000000000",
+				unitPrice: Number.MAX_SAFE_INTEGER,
+				adjustCashSettlement: false,
+			}),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(() =>
+			record("budget-zb", accountId, {
+				date: "2026-03-01",
+				kind: "withdrawal",
+				totalAmount: Number.MAX_SAFE_INTEGER,
+				fees: 10,
+			}),
+		).toThrow(expect.objectContaining({ status: 422 }));
+		expect(holdingOf("budget-zb", accountId, holdingId)).toMatchObject({
+			holding: { quantity: "0" },
+			cash: 1_000_000,
+		});
+		expect(transactions.list("budget-zb", accountId)).toEqual([]);
+	});
+
+	it("scopes holdings to the account and accounts to the budget (404)", () => {
+		const zb = setUpBrokerage("budget-zb");
+		const fc = setUpBrokerage("budget-fc");
+		const other = accounts.create(
+			"budget-zb",
+			{ name: "Roth IRA", type: "inv_ira" },
+			"owner",
+		);
+
+		// A Holding from another account
+		expect(() =>
+			record("budget-zb", other.id, {
+				date: "2026-03-01",
+				kind: "buy",
+				holdingId: zb.holdingId,
+				quantity: "1",
+				unitPrice: 100,
+				adjustCashSettlement: false,
+			}),
+		).toThrow(expect.objectContaining({ status: 404 }));
+
+		// An account from another budget
+		expect(() =>
+			record("budget-zb", fc.accountId, {
+				date: "2026-03-01",
+				kind: "interest",
+				totalAmount: 100,
+			}),
+		).toThrow(expect.objectContaining({ status: 404 }));
+
+		const entry = record("budget-fc", fc.accountId, {
+			date: "2026-03-01",
+			kind: "interest",
+			totalAmount: 100,
+		});
+		expect(() =>
+			transactions.delete("budget-zb", fc.accountId, entry.id, "owner"),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(() =>
+			transactions.delete("budget-zb", zb.accountId, entry.id, "owner"),
+		).toThrow(expect.objectContaining({ status: 404 }));
+		expect(transactions.list("budget-fc", fc.accountId)).toHaveLength(1);
+		expect(
+			holdingOf("budget-zb", zb.accountId, zb.holdingId).holding.quantity,
+		).toBe("0");
 	});
 });

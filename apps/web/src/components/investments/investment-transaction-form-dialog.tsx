@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import {
 	INVESTMENT_TRANSACTION_KIND_LABELS,
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
 	INVESTMENT_TRANSACTION_KINDS,
 	type InvestmentTransactionKind,
 	isValidDay,
@@ -93,12 +94,15 @@ export function InvestmentTransactionFormDialog({
 		setError(null);
 	}, [open]);
 
-	const isTrade = kind === "buy" || kind === "sell";
-	const needsHolding = isTrade || kind === "split";
-	const allowsHolding =
-		needsHolding || kind === "dividend" || kind === "interest";
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[kind];
+	const needsHolding = traits.holding === "required";
+	const allowsHolding = traits.holding !== "none";
+	const isSplitFactor = traits.quantity === "split_factor";
 	const holding = holdings.find((h) => h.id === holdingId) ?? null;
 	const currency = holding?.quoteCurrency ?? budgetCurrency;
+	// Cash settlement is kept in the budget currency, so foreign amounts never move it.
+	const foreignCurrency = currency !== budgetCurrency;
+	const settlesCash = adjustCash && !foreignCurrency;
 	const holdingItems: Record<string, string> = {
 		[NO_HOLDING]: needsHolding ? "Select a holding" : "None",
 		...Object.fromEntries(holdings.map((h) => [h.id, holdingOptionLabel(h)])),
@@ -125,11 +129,11 @@ export function InvestmentTransactionFormDialog({
 		}
 		const payload: CreateInvestmentTransactionInput = { kind, date };
 		if (allowsHolding) payload.holdingId = holding?.id ?? null;
-		if (isTrade || kind === "split") {
+		if (traits.quantity) {
 			const trimmed = quantity.trim();
 			if (!isValidHoldingQuantity(trimmed) || !/[1-9]/.test(trimmed)) {
 				setError(
-					kind === "split"
+					isSplitFactor
 						? "Split factor must be a positive decimal (for example 2 or 0.5)."
 						: "Quantity must be a positive decimal.",
 				);
@@ -137,21 +141,23 @@ export function InvestmentTransactionFormDialog({
 			}
 			payload.quantity = trimmed;
 		}
-		if (isTrade) {
+		if (traits.unitPrice) {
 			const price = parseAmount(unitPrice, "unit price");
 			if (price === null) return;
 			payload.unitPrice = price;
-		} else if (kind !== "split") {
+		}
+		if (traits.amount) {
 			const total = parseAmount(amount, "amount");
 			if (total === null) return;
 			payload.totalAmount = total;
 		}
-		if (kind !== "split") {
+		if (traits.fees) {
 			const parsedFees = parseAmount(fees || "0", "fee");
 			if (parsedFees === null) return;
 			payload.fees = parsedFees;
 		}
-		if (isTrade) payload.adjustCashSettlement = adjustCash;
+		if (traits.cashSettlementOptional)
+			payload.adjustCashSettlement = settlesCash;
 		payload.memo = memo.trim() || null;
 
 		setError(null);
@@ -243,21 +249,21 @@ export function InvestmentTransactionFormDialog({
 					)}
 
 					<div className="grid gap-3 sm:grid-cols-2">
-						{(isTrade || kind === "split") && (
+						{traits.quantity && (
 							<div className="space-y-1.5">
 								<Label htmlFor="investment-transaction-quantity">
-									{kind === "split" ? "Split Factor" : "Quantity"}
+									{isSplitFactor ? "Split Factor" : "Quantity"}
 								</Label>
 								<Input
 									id="investment-transaction-quantity"
 									value={quantity}
 									onChange={(e) => setQuantity(e.target.value)}
-									placeholder={kind === "split" ? "e.g. 2 or 0.5" : "e.g. 10"}
+									placeholder={isSplitFactor ? "e.g. 2 or 0.5" : "e.g. 10"}
 									required
 								/>
 							</div>
 						)}
-						{isTrade && (
+						{traits.unitPrice && (
 							<div className="space-y-1.5">
 								<Label htmlFor="investment-transaction-unit-price">
 									Unit Price ({currency})
@@ -271,7 +277,7 @@ export function InvestmentTransactionFormDialog({
 								/>
 							</div>
 						)}
-						{!isTrade && kind !== "split" && (
+						{traits.amount && (
 							<div className="space-y-1.5">
 								<Label htmlFor="investment-transaction-amount">
 									Amount ({currency})
@@ -285,7 +291,7 @@ export function InvestmentTransactionFormDialog({
 								/>
 							</div>
 						)}
-						{kind !== "split" && (
+						{traits.fees && (
 							<div className="space-y-1.5">
 								<Label htmlFor="investment-transaction-fees">
 									Fees ({currency})
@@ -300,15 +306,27 @@ export function InvestmentTransactionFormDialog({
 						)}
 					</div>
 
-					{isTrade && (
-						<label className="flex items-center gap-2 text-sm">
-							<input
-								type="checkbox"
-								checked={adjustCash}
-								onChange={(e) => setAdjustCash(e.target.checked)}
-							/>
-							Settle through the cash settlement balance
-						</label>
+					{traits.cashSettlementOptional && (
+						<div className="space-y-1">
+							<label className="flex items-center gap-2 text-sm">
+								<input
+									type="checkbox"
+									checked={settlesCash}
+									disabled={foreignCurrency}
+									onChange={(e) => setAdjustCash(e.target.checked)}
+								/>
+								Settle through the cash settlement balance
+							</label>
+							{foreignCurrency && (
+								<p
+									className="text-xs text-muted-foreground"
+									data-testid="investment-transaction-foreign-note"
+								>
+									Cash settlement is in {budgetCurrency}, so this {currency}{" "}
+									entry is recorded without moving it.
+								</p>
+							)}
+						</div>
 					)}
 
 					<div className="space-y-1.5">

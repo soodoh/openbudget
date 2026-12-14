@@ -5,16 +5,18 @@ import {
 	INVESTMENT_ASSET_CLASS_LABELS,
 	INVESTMENT_ASSET_CLASSES,
 	type InvestmentAssetClass,
+	isIsoCurrencyCode,
 	type Minor,
 } from "@/lib/contracts/common";
 import {
+	createHoldingInputSchema,
+	defaultHoldingPricingSource,
 	HOLDINGS_CSV_REQUIRED_COLUMNS,
 	type HoldingsCsvImportResult,
 	type HoldingsCsvInput,
 	type HoldingsCsvPreview,
 	type HoldingsCsvPreviewRow,
 	holdingsCsvInputSchema,
-	isValidHoldingQuantity,
 	manualPriceRefusal,
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
@@ -44,10 +46,6 @@ import {
 	requireBudget,
 	requireWriteRole,
 } from "./payee-service";
-
-const ISO_CURRENCIES: ReadonlySet<string> = new Set(
-	Intl.supportedValuesOf("currency"),
-);
 
 const ASSET_CLASS_BY_TEXT = new Map<string, InvestmentAssetClass>(
 	INVESTMENT_ASSET_CLASSES.flatMap((assetClass) => [
@@ -82,9 +80,38 @@ function readRows(contents: string): string[][] {
 	}
 }
 
-function parseMoney(raw: string, currency: string | null): Minor | null {
-	const amount = parseImportAmount(raw, currency ?? "USD");
-	return amount === null || amount < 0 ? null : amount;
+/** CSV column for each Holding input field, as row errors name them. */
+const COLUMN_LABELS: Record<string, string> = {
+	symbol: "Symbol",
+	name: "Name",
+	assetClass: "Asset class",
+	quantity: "Quantity",
+	averageCostBasis: "Average cost basis",
+	quoteCurrency: "Quote currency",
+	manualPrice: "Manual price",
+};
+
+/**
+ * Converts an amount cell to minor units. Unparseable text becomes `NaN` so
+ * the Holding contract schema rejects it; the error never echoes the cell,
+ * which keeps amounts out of the preview under Hide Amounts.
+ */
+function readAmount(raw: string, currency: string): Minor {
+	return parseImportAmount(raw, currency) ?? Number.NaN;
+}
+
+function issueMessage(issue: {
+	path: readonly PropertyKey[];
+	code: string;
+	message: string;
+}): string {
+	const field = String(issue.path[0] ?? "");
+	const label = COLUMN_LABELS[field] ?? "Row";
+	const message =
+		issue.code === "invalid_type" ? "is not a valid amount" : issue.message;
+	return message.toLowerCase().includes(label.toLowerCase())
+		? message
+		: `${label}: ${message}`;
 }
 
 /**
@@ -136,94 +163,81 @@ function previewRows(
 	for (let i = 1; i < parsedRows.length; i++) {
 		const row = parsedRows[i];
 		const rowNumber = i + 1;
-		const errors: string[] = [];
 
 		const rawSymbol = cell(row, "symbol");
-		const symbol = rawSymbol ? rawSymbol.toUpperCase() : null;
-		if (symbol && symbol.length > 32) {
-			errors.push("Symbol must be 32 characters or fewer");
-		}
-
-		const name = cell(row, "name");
-		if (!name) errors.push("Name is required");
-		else if (name.length > 120)
-			errors.push("Name must be 120 characters or fewer");
-
 		const rawAssetClass = cell(row, "asset_class");
-		const assetClass =
-			ASSET_CLASS_BY_TEXT.get(rawAssetClass.toLowerCase()) ?? null;
-		if (!assetClass) {
-			errors.push(`Unsupported asset class "${rawAssetClass}"`);
-		}
-
-		const rawQuantity = cell(row, "quantity");
-		const quantity = isValidHoldingQuantity(rawQuantity)
-			? normalizeDecimalString(rawQuantity)
-			: null;
-		if (quantity === null) {
-			errors.push(
-				`Invalid quantity "${rawQuantity}": use a non-negative decimal with up to 18 decimal places`,
-			);
-		}
-
-		const rawCurrency = cell(row, "quote_currency").toUpperCase();
-		const quoteCurrency = ISO_CURRENCIES.has(rawCurrency) ? rawCurrency : null;
-		if (!quoteCurrency) {
-			errors.push(`Invalid ISO 4217 quote currency "${rawCurrency}"`);
-		}
-
-		const rawCost = cell(row, "average_cost_basis");
-		const averageCostBasis = parseMoney(rawCost, quoteCurrency);
-		if (averageCostBasis === null) {
-			errors.push(
-				`Invalid average cost basis "${rawCost}": use a non-negative amount`,
-			);
-		}
-
+		const rawCurrency = cell(row, "quote_currency");
+		// Amount cells are parsed in the row's currency so its exponent applies.
+		const amountCurrency = isIsoCurrencyCode(rawCurrency.toUpperCase())
+			? rawCurrency.toUpperCase()
+			: "USD";
 		const rawManualPrice = cell(row, "manual_price");
-		const manualPrice = rawManualPrice
-			? parseMoney(rawManualPrice, quoteCurrency)
+		const symbolKey = rawSymbol ? rawSymbol.toUpperCase() : null;
+		const matches = symbolKey ? (existingBySymbol.get(symbolKey) ?? []) : [];
+		const existing = matches.length === 1 ? matches[0] : null;
+		const manualPriceInput = rawManualPrice
+			? readAmount(rawManualPrice, amountCurrency)
 			: null;
-		if (rawManualPrice && manualPrice === null) {
-			errors.push(
-				`Invalid manual price "${rawManualPrice}": use a non-negative amount`,
-			);
-		}
 
-		let action: HoldingsCsvPreviewRow["action"] = null;
-		let holdingId: string | null = null;
-		if (symbol) {
-			const earlier = firstRowBySymbol.get(symbol);
-			if (earlier !== undefined) {
-				errors.push(`Symbol ${symbol} already appears on row ${earlier}`);
-			} else {
-				firstRowBySymbol.set(symbol, rowNumber);
-			}
-			const matches = existingBySymbol.get(symbol) ?? [];
-			if (matches.length > 1) {
-				errors.push(
-					`Symbol ${symbol} matches ${matches.length} existing holdings; edit them by hand`,
+		// Validate the row with the Holding contract, as createHolding does.
+		const result = createHoldingInputSchema.safeParse({
+			symbol: rawSymbol,
+			name: cell(row, "name"),
+			assetClass:
+				ASSET_CLASS_BY_TEXT.get(rawAssetClass.toLowerCase()) ?? rawAssetClass,
+			quantity: cell(row, "quantity"),
+			averageCostBasis: readAmount(
+				cell(row, "average_cost_basis"),
+				amountCurrency,
+			),
+			quoteCurrency: rawCurrency,
+			manualPrice: manualPriceInput,
+		});
+		const errors: string[] = result.success
+			? []
+			: result.error.issues.map((issue) =>
+					issue.path[0] === "assetClass"
+						? `Unsupported asset class "${rawAssetClass}"`
+						: issueMessage(issue),
 				);
-			}
-			holdingId = matches.length === 1 ? matches[0] : null;
-		} else if (!rawManualPrice) {
-			const refusal = manualPriceRefusal("manual", null);
+		const parsed = result.success ? result.data : null;
+		const symbol = parsed ? (parsed.symbol ?? null) : symbolKey;
+		const manualPrice = parsed?.manualPrice ?? null;
+
+		// A new Holding gets createHolding's default pricing; an update keeps its own.
+		if (parsed && !existing) {
+			const refusal = manualPriceRefusal(
+				defaultHoldingPricingSource(symbol, manualPrice),
+				manualPrice,
+			);
 			if (refusal) errors.push(`${refusal} (custom holdings have no symbol)`);
 		}
-		if (errors.length === 0) {
-			action = holdingId ? "update" : "create";
+
+		if (symbolKey) {
+			const earlier = firstRowBySymbol.get(symbolKey);
+			if (earlier !== undefined) {
+				errors.push(`Symbol ${symbolKey} already appears on row ${earlier}`);
+			} else {
+				firstRowBySymbol.set(symbolKey, rowNumber);
+			}
+			if (matches.length > 1) {
+				errors.push(
+					`Symbol ${symbolKey} matches ${matches.length} existing holdings; edit them by hand`,
+				);
+			}
 		}
 
+		const valid = parsed !== null && errors.length === 0;
 		rows.push({
 			rowNumber,
-			action,
-			holdingId: errors.length === 0 ? holdingId : null,
+			action: valid ? (existing ? "update" : "create") : null,
+			holdingId: valid ? existing : null,
 			symbol,
-			name,
-			assetClass,
-			quantity,
-			averageCostBasis,
-			quoteCurrency,
+			name: parsed?.name ?? cell(row, "name"),
+			assetClass: parsed?.assetClass ?? null,
+			quantity: parsed ? normalizeDecimalString(parsed.quantity) : null,
+			averageCostBasis: parsed?.averageCostBasis ?? null,
+			quoteCurrency: parsed?.quoteCurrency ?? null,
 			manualPrice,
 			errors,
 		});
@@ -235,6 +249,19 @@ function previewRows(
 		updateCount: rows.filter((row) => row.action === "update").length,
 		errorCount: rows.filter((row) => row.errors.length > 0).length,
 	};
+}
+
+/** The one account guard behind both preview and commit. */
+function requireImportableAccount(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+): string {
+	requireBudget(db, budgetId);
+	requireOpenInvestmentAccount(
+		requireInvestmentAccount(db, budgetId, accountId),
+	);
+	return accountId;
 }
 
 /**
@@ -256,9 +283,11 @@ export class HoldingsCsvImportService {
 	): HoldingsCsvPreview {
 		requireWriteRole(actorRole);
 		const { contents } = ledgerInput(holdingsCsvInputSchema, draft);
-		requireBudget(this.db, budgetId);
-		requireInvestmentAccount(this.db, budgetId, accountId);
-		return previewRows(this.db, accountId, contents);
+		return previewRows(
+			this.db,
+			requireImportableAccount(this.db, budgetId, accountId),
+			contents,
+		);
 	}
 
 	commit(
@@ -272,10 +301,11 @@ export class HoldingsCsvImportService {
 
 		return this.db.transaction(
 			(tx) => {
-				requireBudget(tx, budgetId);
-				const account = requireInvestmentAccount(tx, budgetId, accountId);
-				requireOpenInvestmentAccount(account);
-				const preview = previewRows(tx, accountId, contents);
+				const preview = previewRows(
+					tx,
+					requireImportableAccount(tx, budgetId, accountId),
+					contents,
+				);
 				const failed = preview.rows.filter((row) => row.errors.length > 0);
 				if (failed.length > 0) {
 					const shown = failed
@@ -301,6 +331,7 @@ export class HoldingsCsvImportService {
 						averageCostBasis: row.averageCostBasis ?? 0,
 						quoteCurrency: row.quoteCurrency ?? "USD",
 					};
+					// A manual price switches the Holding to manual pricing.
 					const pricing =
 						row.manualPrice !== null
 							? {
@@ -319,8 +350,11 @@ export class HoldingsCsvImportService {
 								id: generateId(),
 								accountId,
 								...values,
-								pricingSource: pricing?.pricingSource ?? "market",
-								manualPrice: pricing?.manualPrice ?? null,
+								pricingSource: defaultHoldingPricingSource(
+									values.symbol,
+									row.manualPrice,
+								),
+								manualPrice: row.manualPrice,
 							})
 							.run();
 					}

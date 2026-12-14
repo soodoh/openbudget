@@ -128,7 +128,7 @@ describe("/api/budgets/$budgetId/investments/$accountId transactions & holdings 
 		};
 	}
 
-	it("records, lists and deletes investment transactions, returning 422 on oversell", async () => {
+	it("records, lists and deletes investment transactions, returning 422 on oversell and overflow", async () => {
 		const r = await loadRoutes();
 		const params = { budgetId, accountId };
 
@@ -158,6 +158,18 @@ describe("/api/budgets/$budgetId/investments/$accountId transactions & holdings 
 			},
 		});
 		expect(oversell.status).toBe(422);
+
+		const overflow = await call(r.create, params, {
+			method: "POST",
+			body: {
+				date: "2026-03-03",
+				kind: "buy",
+				holdingId,
+				quantity: "1000000000",
+				unitPrice: Number.MAX_SAFE_INTEGER,
+			},
+		});
+		expect(overflow.status).toBe(422);
 
 		const invalid = await call(r.create, params, {
 			method: "POST",

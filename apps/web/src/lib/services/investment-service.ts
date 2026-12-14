@@ -10,6 +10,7 @@ import {
 import {
 	type CreateHoldingInput,
 	createHoldingInputSchema,
+	defaultHoldingPricingSource,
 	type HoldingDto,
 	type InvestmentAccountDetail,
 	type InvestmentPortfolioAccountItem,
@@ -313,8 +314,7 @@ export class InvestmentService {
 		const symbol = parsed.symbol ?? null;
 		const manualPrice = parsed.manualPrice ?? null;
 		const pricingSource =
-			parsed.pricingSource ??
-			(manualPrice !== null || symbol === null ? "manual" : "market");
+			parsed.pricingSource ?? defaultHoldingPricingSource(symbol, manualPrice);
 		const manualPriceProblem = manualPriceRefusal(pricingSource, manualPrice);
 		if (manualPriceProblem) {
 			throw new InvestmentServiceError(400, manualPriceProblem);

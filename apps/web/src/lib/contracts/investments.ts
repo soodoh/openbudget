@@ -5,6 +5,8 @@ import {
 	HOLDING_PRICING_SOURCES,
 	type HoldingPricingSource,
 	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_TRANSACTION_KIND_LABELS,
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
 	INVESTMENT_TRANSACTION_KINDS,
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentAccountType,
@@ -12,6 +14,7 @@ import {
 	type InvestmentTransactionKind,
 	type InvestmentValuationMode,
 	isInvestmentAccountType,
+	isIsoCurrencyCode,
 	isValidDay,
 	isValidMinor,
 	type Minor,
@@ -64,8 +67,18 @@ export function manualPriceRefusal(
 		: null;
 }
 
+/**
+ * The pricing source a new Holding gets when none is given: manual when it
+ * has a manual price or no symbol to look up, otherwise market.
+ */
+export function defaultHoldingPricingSource(
+	symbol: string | null,
+	manualPrice: Minor | null,
+): HoldingPricingSource {
+	return manualPrice !== null || symbol === null ? "manual" : "market";
+}
+
 const QUANTITY_REGEX = /^\d+(?:\.\d{1,18})?$/;
-const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
 
 export function isValidHoldingQuantity(value: unknown): value is string {
 	if (typeof value !== "string") return false;
@@ -102,10 +115,7 @@ const quoteCurrencySchema = z
 	.string()
 	.trim()
 	.transform((value) => value.toUpperCase())
-	.refine(
-		(value) => CURRENCY_CODE_REGEX.test(value),
-		"Expected a 3-letter ISO 4217 currency code",
-	);
+	.refine(isIsoCurrencyCode, "Expected a 3-letter ISO 4217 currency code");
 
 const holdingBaseFields = {
 	symbol: symbolSchema,
@@ -293,51 +303,62 @@ export const createInvestmentTransactionInputSchema = z
 			.nullable()
 			.optional()
 			.transform((value) => (value ? value : null)),
-		/** Buy/Sell only: move the trade's cash through the cash settlement balance. */
+		/** Where settlement is optional (see the kind's traits), whether to move cash. */
 		adjustCashSettlement: z.boolean().default(true),
 	})
 	.superRefine((value, ctx) => {
 		const issue = (path: string, message: string) =>
 			ctx.addIssue({ code: "custom", path: [path], message });
+		const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[value.kind];
+		const kind = INVESTMENT_TRANSACTION_KIND_LABELS[value.kind].toLowerCase();
 		const quantity = value.quantity;
-		switch (value.kind) {
-			case "buy":
-			case "sell":
-				if (!value.holdingId) issue("holdingId", "Select a holding");
-				if (quantity === undefined || !isPositiveDecimal(quantity))
-					issue("quantity", "Quantity must be greater than zero");
-				if (value.unitPrice === undefined)
-					issue("unitPrice", "Unit price is required");
-				return;
-			case "split":
-				if (!value.holdingId) issue("holdingId", "Select a holding");
-				if (quantity === undefined || !isPositiveDecimal(quantity))
-					issue("quantity", "Split factor must be greater than zero");
-				if (
-					(value.unitPrice ?? 0) !== 0 ||
-					(value.totalAmount ?? 0) !== 0 ||
-					value.fees !== 0
-				)
-					issue("totalAmount", "A split carries no amounts");
-				return;
-			case "contribution":
-			case "withdrawal":
-				if (value.holdingId)
-					issue("holdingId", "Contributions and withdrawals have no holding");
-				break;
-			case "dividend":
-			case "interest":
-				break;
+
+		if (traits.holding === "required" && !value.holdingId)
+			issue("holdingId", "Select a holding");
+		if (traits.holding === "none" && value.holdingId)
+			issue("holdingId", `A ${kind} has no holding`);
+
+		if (traits.quantity === null) {
+			if (quantity !== undefined && isPositiveDecimal(quantity))
+				issue("quantity", `A ${kind} carries no quantity`);
+		} else if (quantity === undefined || !isPositiveDecimal(quantity)) {
+			issue(
+				"quantity",
+				traits.quantity === "split_factor"
+					? "Split factor must be greater than zero"
+					: "Quantity must be greater than zero",
+			);
 		}
-		if (quantity !== undefined && isPositiveDecimal(quantity))
-			issue("quantity", "Only buy, sell, and split carry a quantity");
-		if ((value.unitPrice ?? 0) !== 0)
-			issue("unitPrice", "Only buy and sell carry a unit price");
-		if (value.totalAmount === undefined)
-			issue("totalAmount", "Amount is required");
+
+		if (traits.unitPrice) {
+			if (value.unitPrice === undefined)
+				issue("unitPrice", "Unit price is required");
+		} else if ((value.unitPrice ?? 0) !== 0) {
+			issue("unitPrice", `A ${kind} carries no unit price`);
+		}
+
+		if (traits.amount) {
+			if (value.totalAmount === undefined)
+				issue("totalAmount", "Amount is required");
+		} else if (value.totalAmount !== undefined) {
+			issue(
+				"totalAmount",
+				traits.unitPrice
+					? `A ${kind} total is quantity × unit price; omit totalAmount`
+					: `A ${kind} carries no amount`,
+			);
+		}
+
+		if (!traits.fees && value.fees !== 0)
+			issue("fees", `A ${kind} carries no fees`);
+		if (!traits.cashSettlementOptional && !value.adjustCashSettlement)
+			issue("adjustCashSettlement", `A ${kind} can't skip cash settlement`);
 	});
 
 export type CreateInvestmentTransactionInput = z.input<
+	typeof createInvestmentTransactionInputSchema
+>;
+export type CreateInvestmentTransactionParsed = z.output<
 	typeof createInvestmentTransactionInputSchema
 >;
 

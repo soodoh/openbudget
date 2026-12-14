@@ -3,7 +3,10 @@ import { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { INVESTMENT_TRANSACTION_KIND_LABELS } from "@/lib/contracts/common";
+import {
+	INVESTMENT_TRANSACTION_KIND_LABELS,
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
+} from "@/lib/contracts/common";
 import type {
 	HoldingDto,
 	InvestmentTransactionDto,
@@ -137,8 +140,7 @@ export function InvestmentTransactionsTab({
 						</thead>
 						<tbody className="divide-y">
 							{entries.map((entry) => {
-								const isTrade = entry.kind === "buy" || entry.kind === "sell";
-								const isSplit = entry.kind === "split";
+								const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[entry.kind];
 								return (
 									<tr
 										key={entry.id}
@@ -164,10 +166,10 @@ export function InvestmentTransactionsTab({
 											className="px-3 py-2.5 text-right font-mono text-xs tabular-nums"
 											data-testid={`investment-transaction-qty-${entry.id}`}
 										>
-											{isTrade || isSplit
+											{traits.quantity
 												? hideAmounts
 													? AMOUNT_MASK
-													: isSplit
+													: traits.quantity === "split_factor"
 														? `×${entry.quantity}`
 														: entry.quantity
 												: dash}
@@ -176,7 +178,7 @@ export function InvestmentTransactionsTab({
 											className="px-3 py-2.5 text-right font-mono text-xs tabular-nums"
 											data-testid={`investment-transaction-price-${entry.id}`}
 										>
-											{isTrade
+											{traits.unitPrice
 												? formatAmount(entry.unitPrice, entry.currency)
 												: dash}
 										</td>
@@ -184,17 +186,17 @@ export function InvestmentTransactionsTab({
 											className="px-3 py-2.5 text-right font-mono text-xs tabular-nums"
 											data-testid={`investment-transaction-fees-${entry.id}`}
 										>
-											{isSplit
-												? dash
-												: formatAmount(entry.fees, entry.currency)}
+											{traits.fees
+												? formatAmount(entry.fees, entry.currency)
+												: dash}
 										</td>
 										<td
 											className="px-3 py-2.5 text-right font-mono text-xs font-medium tabular-nums"
 											data-testid={`investment-transaction-total-${entry.id}`}
 										>
-											{isSplit
-												? dash
-												: formatAmount(entry.totalAmount, entry.currency)}
+											{traits.unitPrice || traits.amount
+												? formatAmount(entry.totalAmount, entry.currency)
+												: dash}
 										</td>
 										<td className="px-3 py-2.5 text-xs text-muted-foreground">
 											{entry.memo}

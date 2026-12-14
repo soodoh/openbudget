@@ -4,9 +4,15 @@ import {
 	investmentHolding,
 	investmentTransaction,
 } from "@/db/schema";
-import type { BudgetRole, Day } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	type Day,
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
+	investmentTransactionMovesCash,
+} from "@/lib/contracts/common";
 import {
 	type CreateInvestmentTransactionInput,
+	type CreateInvestmentTransactionParsed,
 	createInvestmentTransactionInputSchema,
 	type InvestmentTransactionDto,
 } from "@/lib/contracts/investments";
@@ -19,7 +25,6 @@ import {
 import {
 	applyInvestmentTransaction,
 	InvestmentTransactionRefusal,
-	movesCashSettlement,
 	tradeTotal,
 } from "@/lib/investments/transaction-engine";
 import { safeAddMinor } from "@/lib/investments/valuation";
@@ -127,10 +132,29 @@ export class InvestmentTransactionService {
 	): InvestmentTransactionDto {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createInvestmentTransactionInputSchema, draft);
+
+		try {
+			return this.recordInTransaction(budgetId, accountId, parsed);
+		} catch (error) {
+			// Amounts the position or the safe integer range can't absorb.
+			if (
+				error instanceof InvestmentTransactionRefusal ||
+				error instanceof RangeError
+			) {
+				throw new InvestmentServiceError(422, error.message);
+			}
+			throw error;
+		}
+	}
+
+	private recordInTransaction(
+		budgetId: string,
+		accountId: string,
+		parsed: CreateInvestmentTransactionParsed,
+	): InvestmentTransactionDto {
 		const quantity = normalizeDecimalString(parsed.quantity ?? "0");
 		const unitPrice = parsed.unitPrice ?? 0;
 		const id = generateId();
-
 		return this.db.transaction(
 			(tx) => {
 				const budgetRow = requireBudget(tx, budgetId);
@@ -154,43 +178,39 @@ export class InvestmentTransactionService {
 				}
 
 				const currency = holding?.quoteCurrency ?? budgetRow.currency;
-				const totalAmount =
-					parsed.totalAmount ??
-					(parsed.kind === "buy" || parsed.kind === "sell"
-						? tradeTotal(quantity, unitPrice)
-						: 0);
-				const amounts = {
-					kind: parsed.kind,
-					quantity,
-					unitPrice,
-					totalAmount,
-					fees: parsed.fees,
-					adjustCashSettlement: parsed.adjustCashSettlement,
-				};
-				if (movesCashSettlement(amounts) && currency !== budgetRow.currency) {
+				const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[parsed.kind];
+				const totalAmount = traits.unitPrice
+					? tradeTotal(quantity, unitPrice)
+					: (parsed.totalAmount ?? 0);
+				if (
+					investmentTransactionMovesCash(
+						parsed.kind,
+						parsed.adjustCashSettlement,
+					) &&
+					currency !== budgetRow.currency
+				) {
 					throw new InvestmentServiceError(
 						422,
 						`Cash settlement is in ${budgetRow.currency}; record ${currency} amounts without cash settlement adjustment`,
 					);
 				}
 
-				let effect: ReturnType<typeof applyInvestmentTransaction>;
-				try {
-					effect = applyInvestmentTransaction(
-						holding
-							? {
-									quantity: holding.quantity,
-									averageCostBasis: holding.averageCostBasis,
-								}
-							: null,
-						amounts,
-					);
-				} catch (error) {
-					if (error instanceof InvestmentTransactionRefusal) {
-						throw new InvestmentServiceError(422, error.message);
-					}
-					throw error;
-				}
+				const effect = applyInvestmentTransaction(
+					holding
+						? {
+								quantity: holding.quantity,
+								averageCostBasis: holding.averageCostBasis,
+							}
+						: null,
+					{
+						kind: parsed.kind,
+						quantity,
+						unitPrice,
+						totalAmount,
+						fees: parsed.fees,
+						adjustCashSettlement: parsed.adjustCashSettlement,
+					},
+				);
 
 				if (holding && effect.position) {
 					tx.update(investmentHolding)

@@ -155,6 +155,17 @@ describe("HoldingsCsvImportService", () => {
 		expect(preview.rows[6].errors[0]).toMatch(/AAPL.*row 2/i);
 		expect(preview.rows[7].errors[0]).toMatch(/name/i);
 		expect(preview.rows[1].action).toBeNull();
+		// Row errors never echo amount or quantity cells (Hide Amounts)
+		const errorText = preview.rows.flatMap((row) => row.errors).join(" | ");
+		expect(errorText).not.toMatch(/1\.5e3|-10/);
+		expect(
+			importer.preview(
+				"b1",
+				accountId,
+				{ contents: csv("XYZ,Bad Amount,us_equity,1,12abc,USD,") },
+				"owner",
+			).rows[0].errors,
+		).toEqual(["Average cost basis: is not a valid amount"]);
 
 		expect(() =>
 			importer.commit("b1", accountId, { contents }, "owner"),
@@ -206,7 +217,7 @@ describe("HoldingsCsvImportService", () => {
 		);
 	});
 
-	it("refuses Viewer previews and commits (403), non-investment accounts (422) and closed accounts (409)", () => {
+	it("refuses Viewer previews and commits (403), non-investment accounts (422) and closed accounts in preview and commit (409)", () => {
 		const contents = csv("AAPL,Apple,us_equity,10,150.00,USD,");
 		expect(() =>
 			importer.commit("b1", accountId, { contents }, "viewer"),
@@ -226,6 +237,10 @@ describe("HoldingsCsvImportService", () => {
 		).toThrow(expect.objectContaining({ status: 422 }));
 
 		accounts.update("b1", accountId, { closed: true }, "owner");
+		// Preview runs the same account guard as commit
+		expect(() =>
+			importer.preview("b1", accountId, { contents }, "owner"),
+		).toThrow(expect.objectContaining({ status: 409 }));
 		expect(() =>
 			importer.commit("b1", accountId, { contents }, "owner"),
 		).toThrow(expect.objectContaining({ status: 409 }));

@@ -3,11 +3,8 @@ import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type { HoldingsCsvInput } from "@/lib/contracts/investments";
 import { HoldingsCsvImportService } from "@/lib/services/holdings-csv-import-service";
-import {
-	ImportServiceError,
-	readBoundedJsonObject,
-} from "@/lib/services/import-service";
-import { ledgerResponse, ServiceError } from "@/lib/services/payee-service";
+import { readImportRequestJson } from "@/lib/services/import-service";
+import { ledgerResponse } from "@/lib/services/payee-service";
 
 const service = new HoldingsCsvImportService(db);
 
@@ -23,22 +20,10 @@ export const Route = createFileRoute(
 						params.budgetId,
 						"editor",
 					);
-					let body: Record<string, unknown>;
-					try {
-						body = await readBoundedJsonObject(request);
-					} catch (error) {
-						if (error instanceof ImportServiceError) {
-							throw new ServiceError(
-								error.status === 413 ? 413 : 400,
-								error.message,
-							);
-						}
-						throw error;
-					}
 					return service.commit(
 						params.budgetId,
 						params.accountId,
-						body as unknown as HoldingsCsvInput,
+						(await readImportRequestJson(request)) as HoldingsCsvInput,
 						access.budgetRole,
 					);
 				}),
