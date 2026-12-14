@@ -1,12 +1,70 @@
-import type { BuiltInImportPresetId } from "@/lib/contracts/common";
+import type { BuiltInCsvPreset } from "@/lib/contracts/common";
 import type { ImportColumnMap } from "@/lib/contracts/planning";
 
-export type ImportAmountMode = "single" | "split";
+export type { BuiltInCsvPreset } from "@/lib/contracts/common";
+export type CsvAmountMode = "single" | "split";
 
 export interface CsvColumnDetectionResult {
+	preset: BuiltInCsvPreset | null;
 	columnMap: ImportColumnMap;
-	amountMode: ImportAmountMode;
-	detectedPreset: BuiltInImportPresetId | null;
+	amountMode: CsvAmountMode;
+}
+
+function normalizeHeader(header: string): string {
+	return header
+		.replace(/^\uFEFF/, "")
+		.trim()
+		.toLowerCase()
+		.replace(/\s*\/\s*/g, "/")
+		.replace(/[_-]+/g, " ")
+		.replace(/\s+/g, " ");
+}
+
+export function inferCsvAmountMode(columnMap: ImportColumnMap): CsvAmountMode {
+	return !columnMap.amount && (columnMap.inflow || columnMap.outflow)
+		? "split"
+		: "single";
+}
+
+export function buildEffectiveCsvColumnMap(
+	columnMap: ImportColumnMap,
+	amountMode: CsvAmountMode,
+): ImportColumnMap {
+	const map: ImportColumnMap = { date: columnMap.date };
+	if (amountMode === "single") {
+		if (columnMap.amount) map.amount = columnMap.amount;
+	} else {
+		if (columnMap.inflow) map.inflow = columnMap.inflow;
+		if (columnMap.outflow) map.outflow = columnMap.outflow;
+	}
+	if (columnMap.payee) map.payee = columnMap.payee;
+	if (columnMap.originalStatement) {
+		map.originalStatement = columnMap.originalStatement;
+	}
+	if (columnMap.memo) map.memo = columnMap.memo;
+	if (columnMap.importId) map.importId = columnMap.importId;
+	return map;
+}
+
+export function isCsvColumnMappingCustomized(
+	detection: CsvColumnDetectionResult | null,
+	columnMap: ImportColumnMap,
+	amountMode: CsvAmountMode,
+): boolean {
+	if (!detection?.preset) return false;
+	if (amountMode !== detection.amountMode) return true;
+	const effective = buildEffectiveCsvColumnMap(columnMap, amountMode);
+	const expected = detection.columnMap;
+	return (
+		effective.date !== expected.date ||
+		effective.amount !== expected.amount ||
+		effective.inflow !== expected.inflow ||
+		effective.outflow !== expected.outflow ||
+		effective.payee !== expected.payee ||
+		effective.originalStatement !== expected.originalStatement ||
+		effective.memo !== expected.memo ||
+		effective.importId !== expected.importId
+	);
 }
 
 /**
@@ -64,62 +122,12 @@ export function extractCsvHeaders(contents: string): string[] {
 	return headers.filter((h) => h.length > 0);
 }
 
-function normalizeHeader(header: string): string {
-	return header
-		.replace(/^\uFEFF/, "")
-		.trim()
-		.toLowerCase()
-		.replace(/\s*\/\s*/g, "/")
-		.replace(/[_-]+/g, " ")
-		.replace(/\s+/g, " ");
-}
-
-export function getImportAmountMode(
-	columnMap: ImportColumnMap,
-): ImportAmountMode {
-	return (columnMap.inflow || columnMap.outflow) && !columnMap.amount
-		? "split"
-		: "single";
-}
-
-export function buildEffectiveCsvColumnMap(
-	columnMap: ImportColumnMap,
-	amountMode: ImportAmountMode,
-): ImportColumnMap {
-	const map: ImportColumnMap = { date: columnMap.date };
-	if (amountMode === "single") {
-		if (columnMap.amount) map.amount = columnMap.amount;
-	} else {
-		if (columnMap.inflow) map.inflow = columnMap.inflow;
-		if (columnMap.outflow) map.outflow = columnMap.outflow;
-	}
-	if (columnMap.payee) map.payee = columnMap.payee;
-	if (columnMap.memo) map.memo = columnMap.memo;
-	if (columnMap.importId) map.importId = columnMap.importId;
-	return map;
-}
-
-export function isCsvColumnMappingCustomized(
-	detection: CsvColumnDetectionResult | null,
-	columnMap: ImportColumnMap,
-	amountMode: ImportAmountMode,
-): boolean {
-	if (!detection?.detectedPreset) return false;
-	if (amountMode !== detection.amountMode) return true;
-	const effective = buildEffectiveCsvColumnMap(columnMap, amountMode);
-	const expected = detection.columnMap;
-	return (
-		effective.date !== expected.date ||
-		effective.amount !== expected.amount ||
-		effective.inflow !== expected.inflow ||
-		effective.outflow !== expected.outflow ||
-		effective.payee !== expected.payee ||
-		effective.memo !== expected.memo ||
-		effective.importId !== expected.importId
-	);
-}
-
-export function detectCsvImportColumns(
+/**
+ * Recognizes built-in CSV export presets (YNAB Register CSV and Monarch Money
+ * Transactions CSV) and falls back to generic bank CSV column guessing so
+ * server preview/commit and the Register Import dialog never drift.
+ */
+export function detectCsvColumns(
 	columns: readonly string[],
 ): CsvColumnDetectionResult {
 	const normalized = columns.map((col) => ({
@@ -177,9 +185,45 @@ export function detectCsvImportColumns(
 			inflow: exactInflow,
 		};
 		return {
+			preset: "YNAB Register CSV",
 			columnMap,
 			amountMode: "split",
-			detectedPreset: "ynab_register_csv",
+		};
+	}
+
+	const monarchMerchant = findExact(["merchant"]);
+	const monarchCategory = findExact(["category"]);
+	const monarchAccount = findExact(["account"]);
+	const monarchOriginalStatement = findExact(["original statement"]);
+	const monarchNotes = findExact(["notes"]);
+	const monarchAmount = findExact(["amount"]);
+	const monarchTags = findExact(["tags"]);
+	const hasSplitInflowOutflow = Boolean(findExact(["inflow", "outflow"]));
+
+	if (
+		exactDate &&
+		monarchMerchant &&
+		monarchCategory &&
+		monarchAccount &&
+		monarchOriginalStatement &&
+		monarchNotes &&
+		monarchAmount &&
+		monarchTags &&
+		!hasSplitInflowOutflow
+	) {
+		const monarchId = findExact(["id"]);
+		const columnMap: ImportColumnMap = {
+			date: exactDate,
+			amount: monarchAmount,
+			payee: monarchMerchant,
+			originalStatement: monarchOriginalStatement,
+			memo: monarchNotes,
+			...(monarchId ? { importId: monarchId } : {}),
+		};
+		return {
+			preset: "Monarch Money",
+			columnMap,
+			amountMode: "single",
 		};
 	}
 
@@ -270,8 +314,12 @@ export function detectCsvImportColumns(
 	if (importId) columnMap.importId = importId;
 
 	return {
+		preset: null,
 		columnMap,
-		amountMode: getImportAmountMode(columnMap),
-		detectedPreset: null,
+		amountMode: inferCsvAmountMode(columnMap),
 	};
+}
+
+export function guessCsvColumnMap(columns: readonly string[]): ImportColumnMap {
+	return detectCsvColumns(columns).columnMap;
 }

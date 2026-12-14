@@ -9,21 +9,23 @@ import {
 	transaction,
 } from "@/db/schema";
 import {
-	type BuiltInImportPresetId,
+	type BuiltInCsvPreset,
 	type Day,
 	isValidDay,
 	type Minor,
 } from "@/lib/contracts/common";
-import type {
-	ImportColumnMap,
-	ImportCommitInput,
-	ImportCommitResponse,
-	ImportFileType,
-	ImportMappingDto,
-	ImportPreviewResponse,
-	ImportRowPreview,
+import {
+	type ImportColumnMap,
+	type ImportCommitInput,
+	type ImportCommitResponse,
+	type ImportFileType,
+	type ImportMappingDto,
+	type ImportPreviewResponse,
+	type ImportRowPreview,
+	importMappingProblem,
+	isImportFileType,
 } from "@/lib/contracts/planning";
-import { detectCsvImportColumns } from "@/lib/csv-import";
+import { detectCsvColumns } from "@/lib/csv-import";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
@@ -135,10 +137,6 @@ interface ParsedCandidateRow {
 	memo: string | null;
 	explicitImportId: string | null;
 	error: string | null;
-}
-
-function isValidFileType(value: unknown): value is ImportFileType {
-	return value === "csv" || value === "ofx";
 }
 
 function normalizeTextForHash(value: string | null): string {
@@ -665,30 +663,9 @@ export class ImportService {
 			throw new ImportServiceError(404, "Budget not found");
 		}
 
-		const name = typeof input.name === "string" ? input.name.trim() : "";
-		if (!name) {
-			throw new ImportServiceError(400, "Mapping name is required");
-		}
-		if (!isValidFileType(input.fileType)) {
-			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
-		}
-		if (
-			!input.columnMap ||
-			typeof input.columnMap !== "object" ||
-			Array.isArray(input.columnMap)
-		) {
-			throw new ImportServiceError(400, "columnMap must be an object");
-		}
-		if (
-			input.fileType === "csv" &&
-			(typeof input.columnMap.date !== "string" ||
-				input.columnMap.date.trim().length === 0)
-		) {
-			throw new ImportServiceError(
-				400,
-				"columnMap.date is required for CSV mappings",
-			);
-		}
+		const problem = importMappingProblem(input);
+		if (problem) throw new ImportServiceError(400, problem);
+		const name = input.name.trim();
 
 		const id = generateId();
 		const now = new Date();
@@ -756,9 +733,9 @@ export class ImportService {
 	): {
 		columns: string[];
 		candidates: ParsedCandidateRow[];
-		detectedPreset: BuiltInImportPresetId | null;
+		detectedPreset: BuiltInCsvPreset | null;
 	} {
-		if (!isValidFileType(fileType)) {
+		if (!isImportFileType(fileType)) {
 			throw new ImportServiceError(400, "fileType must be 'csv' or 'ofx'");
 		}
 		if (typeof contents !== "string") {
@@ -796,7 +773,7 @@ export class ImportService {
 	): {
 		columns: string[];
 		candidates: ParsedCandidateRow[];
-		detectedPreset: BuiltInImportPresetId | null;
+		detectedPreset: BuiltInCsvPreset | null;
 	} {
 		const parsedRows = parseCsv(contents, { maxDataRows: MAX_IMPORT_ROWS });
 		if (parsedRows.length === 0) {
@@ -813,7 +790,7 @@ export class ImportService {
 			}
 		});
 
-		const detection = detectCsvImportColumns(columns);
+		const detection = detectCsvColumns(columns);
 		const columnMap = providedMap ?? detection.columnMap;
 		const getCell = (row: string[], columnName?: string): string => {
 			if (!columnName) return "";
@@ -851,7 +828,11 @@ export class ImportService {
 			const rawMemo = getCell(row, columnMap.memo);
 			const memo = rawMemo.length > 0 ? rawMemo : null;
 
-			const originalStatement = payeeName ?? memo;
+			const rawOriginalStatement = getCell(row, columnMap.originalStatement);
+			const originalStatement =
+				rawOriginalStatement.length > 0
+					? rawOriginalStatement
+					: (payeeName ?? memo);
 
 			const rawImportId = getCell(row, columnMap.importId);
 			const explicitImportId =
@@ -914,7 +895,7 @@ export class ImportService {
 			};
 		});
 
-		return { columns, candidates, detectedPreset: detection.detectedPreset };
+		return { columns, candidates, detectedPreset: detection.preset };
 	}
 
 	private parseOfxCandidates(

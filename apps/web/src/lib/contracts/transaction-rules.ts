@@ -193,6 +193,24 @@ export type RuleActions = z.infer<typeof ruleActionsSchema>;
 export type RuleActionsInput = z.input<typeof ruleActionsSchema>;
 export type RuleConditionInput = z.input<typeof ruleConditionSchema>;
 
+/**
+ * The first action or criterion whose behavior hasn't shipped yet, by name, or
+ * null. The rules API and Migration Import both refuse such a rule. Each later
+ * ticket removes its entry when the engine learns to apply it.
+ */
+export function unavailableRuleFeature(
+	conditions: readonly RuleCondition[],
+	actions: RuleActions,
+): string | null {
+	if (actions.linkGoalId !== undefined) return "Link to Goal";
+	if (
+		actions.setMemberAttribution !== undefined ||
+		conditions.some((c) => c.field === "memberAttribution")
+	)
+		return "Member attribution";
+	return null;
+}
+
 /** What the cascade needs from a stored Transaction Rule. */
 export interface TransactionRuleDefinition {
 	id: string;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetMode } from "@/lib/contracts/common";
+import { FOCUSED_VIEW_NAME_MAX_LENGTH } from "@/lib/contracts/focused-views";
 import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
 	makeAccount,
@@ -7,6 +8,8 @@ import {
 	makeBalanceSnapshot,
 	makeCategory,
 	makeCategoryGroup,
+	makeFocusedView,
+	makeImportMapping,
 	makeNormalizedImport,
 	makePayee,
 	makePlannedEntry,
@@ -21,6 +24,7 @@ import {
 	makeTarget,
 	makeTargetSnooze,
 	makeTransaction,
+	makeTransactionRule,
 	type NormalizedImportOverrides,
 } from "./normalized-import-builder";
 
@@ -28,11 +32,12 @@ import {
  * `validateNormalizedImport` called directly on a hand-built IR. Failing rows
  * here cover settings, refs, Category Group kind, transfers, splits, unique
  * indexes, dates, tombstones, Scheduled Transactions, Account Balance
- * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets and Target
- * Snoozes, with the Budget Mode gates, the Budget Mode metadata refusals
- * (scope, Flex Bucket, Rollover and linked Account modes) and the Category-kind
- * rules for Planned (Credit Card Payment Category) and Move/Reset Rollovers
- * (expense Category). A new rule adds rows in the same style.
+ * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets, Target Snoozes,
+ * Transaction Rules, Focused Views and import mappings, with the Budget Mode
+ * gates, the Budget Mode metadata refusals (scope, Flex Bucket, Rollover and
+ * linked Account modes) and the Category-kind rules for Planned (Credit Card
+ * Payment Category) and Move/Reset Rollovers (expense Category). A new rule
+ * adds rows in the same style.
  *
  * Adapter mapping and the commit are covered end to end in
  * `migration-import*.test.ts`.
@@ -1499,6 +1504,601 @@ describe("validateNormalizedImport", () => {
 			expect(
 				validateNormalizedImport(makeNormalizedImport({ mode, budget })),
 			).toEqual([]);
+		});
+	});
+
+	describe("Transaction Rules", () => {
+		const OWNER = 'Transaction Rule "Rent"';
+		const withRule = (
+			rule: Parameters<typeof makeTransactionRule>[0],
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				transactionRules: [makeTransactionRule(rule)],
+				...extra,
+			});
+
+		it.each(MODES)(
+			"accepts a rule built from the defaults in %s mode",
+			(mode) => {
+				expect(validateNormalizedImport(withRule({}, { mode }))).toEqual([]);
+			},
+		);
+
+		it("accepts a rule naming Payees, Categories, Tags, a closed account and a Reviewer", () => {
+			const data = withRule(
+				{
+					conditions: [
+						{
+							field: "payee",
+							enabled: true,
+							operator: "is",
+							payeeIds: ["payee-1"],
+						},
+						{
+							field: "account",
+							enabled: true,
+							operator: "is_not",
+							accountIds: ["account-2"],
+						},
+						{
+							field: "category",
+							enabled: true,
+							operator: "is",
+							categoryIds: ["category-1"],
+						},
+						{
+							field: "tags",
+							enabled: true,
+							operator: "has_any",
+							tagIds: ["tag-1"],
+						},
+					],
+					actions: {
+						setPayeeId: "payee-1",
+						classification: {
+							type: "convertToTransfer",
+							targetAccountId: "account-2",
+						},
+						addTagIds: ["tag-1"],
+						removeTagIds: [],
+						setReviewStatus: {
+							status: "needs_review",
+							reviewerId: "source-user-1",
+						},
+					},
+				},
+				{
+					accounts: [
+						makeAccount(),
+						makeAccount({
+							ref: "account-2",
+							name: "Old Savings",
+							closed: true,
+						}),
+					],
+					payees: [makePayee()],
+					tags: [makeTag()],
+				},
+			);
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		describe("createTransactionRuleInput", () => {
+			it("rejects a rule with no conditions", () => {
+				const errors = validateNormalizedImport(withRule({ conditions: [] }));
+				expect(errors).toEqual([
+					expect.stringMatching(
+						/^Transaction Rule "Rent" isn't one OpenBudget accepts \(.+\)\.$/,
+					),
+				]);
+			});
+
+			it("rejects a rule with a blank name", () => {
+				const errors = validateNormalizedImport(withRule({ name: "   " }));
+				expect(errors).toEqual([
+					expect.stringMatching(
+						/^Transaction Rule " {3}" isn't one OpenBudget accepts \(.+\)\.$/,
+					),
+				]);
+			});
+
+			it("rejects a rule setting the Payee by both ID and name", () => {
+				const data = withRule(
+					{
+						actions: {
+							setPayeeId: "payee-1",
+							setPayeeName: "Landlord",
+							classification: { type: "unchanged" },
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+					{ payees: [makePayee()] },
+				);
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} isn't one OpenBudget accepts (Set the Payee by ID or by name, not both).`,
+				]);
+			});
+
+			it("rejects an Amount between condition whose minimum exceeds its maximum", () => {
+				const data = withRule({
+					conditions: [
+						{
+							field: "amount",
+							enabled: true,
+							direction: "outflow",
+							operator: "between",
+							min: 5000,
+							max: 1000,
+						},
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} isn't one OpenBudget accepts (Amount between needs a minimum no larger than its maximum).`,
+				]);
+			});
+		});
+
+		describe("unavailableRuleFeature", () => {
+			it("rejects a rule using Link to Goal", () => {
+				const data = withRule({
+					actions: {
+						classification: { type: "unchanged" },
+						addTagIds: [],
+						removeTagIds: [],
+						linkGoalId: "goal-1",
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} uses Link to Goal, which isn't available yet.`,
+				]);
+			});
+
+			it("rejects a rule with a Member attribution action", () => {
+				const data = withRule({
+					actions: {
+						classification: { type: "unchanged" },
+						addTagIds: [],
+						removeTagIds: [],
+						setMemberAttribution: { userId: "user-1" },
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} uses Member attribution, which isn't available yet.`,
+				]);
+			});
+
+			it("rejects a rule with a Member attribution condition", () => {
+				const data = withRule({
+					conditions: [
+						{
+							field: "memberAttribution",
+							enabled: true,
+							operator: "is",
+							userIds: ["user-1"],
+						},
+					],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER} uses Member attribution, which isn't available yet.`,
+				]);
+			});
+		});
+
+		describe("autoSplitRuleIssues", () => {
+			const splitLine = (
+				share:
+					| { type: "percent"; basisPoints: number }
+					| { type: "fixed"; amount: number },
+				overrides: Partial<{
+					categoryId: string;
+					payeeId: string | null;
+					tagIds: string[];
+				}> = {},
+			) => ({
+				categoryId: "category-1",
+				payeeId: null,
+				memo: null,
+				tagIds: [],
+				share,
+				...overrides,
+			});
+
+			it("accepts a percent Auto-Split totaling 100%", () => {
+				const data = withRule({
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								splitLine({ type: "percent", basisPoints: 6000 }),
+								splitLine({ type: "percent", basisPoints: 4000 }),
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([]);
+			});
+
+			it("rejects a percent Auto-Split whose percentages don't total 100%", () => {
+				const data = withRule({
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								splitLine({ type: "percent", basisPoints: 6000 }),
+								splitLine({ type: "percent", basisPoints: 3000 }),
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}: Auto-Split percentages must total 100% (now 90%).`,
+				]);
+			});
+
+			it("rejects a fixed Auto-Split without a matching enabled Amount = condition", () => {
+				const data = withRule({
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "fixed",
+							lines: [
+								splitLine({ type: "fixed", amount: 600 }),
+								splitLine({ type: "fixed", amount: 400 }),
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					`${OWNER}: A fixed Auto-Split needs an enabled Amount = condition equal to its lines' total.`,
+				]);
+			});
+
+			it("accepts a fixed + remainder Auto-Split that only carries a non-blocking warning", () => {
+				const data = withRule({
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "fixed_plus_percent_remainder",
+							lines: [
+								splitLine({ type: "fixed", amount: 500 }),
+								splitLine({ type: "percent", basisPoints: 10000 }),
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				});
+				expect(validateNormalizedImport(data)).toEqual([]);
+			});
+		});
+
+		describe("refs", () => {
+			it.each<[string, Parameters<typeof makeTransactionRule>[0]]>([
+				[
+					"Payee",
+					{
+						conditions: [
+							{
+								field: "payee",
+								enabled: true,
+								operator: "is",
+								payeeIds: ["missing"],
+							},
+						],
+					},
+				],
+				[
+					"Payee",
+					{
+						actions: {
+							setPayeeId: "missing",
+							classification: { type: "unchanged" },
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Category",
+					{
+						conditions: [
+							{
+								field: "category",
+								enabled: true,
+								operator: "is",
+								categoryIds: ["missing"],
+							},
+						],
+						actions: {
+							classification: { type: "unchanged" },
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Category",
+					{
+						actions: {
+							classification: { type: "setCategory", categoryId: "missing" },
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Tag",
+					{
+						conditions: [
+							{
+								field: "tags",
+								enabled: true,
+								operator: "has_any",
+								tagIds: ["missing"],
+							},
+						],
+					},
+				],
+				[
+					"Tag",
+					{
+						actions: {
+							classification: { type: "unchanged" },
+							addTagIds: ["missing"],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"account",
+					{
+						conditions: [
+							{
+								field: "account",
+								enabled: true,
+								operator: "is",
+								accountIds: ["missing"],
+							},
+						],
+					},
+				],
+				[
+					"account",
+					{
+						actions: {
+							classification: {
+								type: "convertToTransfer",
+								targetAccountId: "missing",
+							},
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Payee",
+					{
+						actions: {
+							classification: {
+								type: "autoSplit",
+								mode: "percent",
+								lines: [
+									{
+										categoryId: "category-1",
+										payeeId: "missing",
+										memo: null,
+										tagIds: [],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+									{
+										categoryId: "category-1",
+										payeeId: null,
+										memo: null,
+										tagIds: [],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+								],
+							},
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Category",
+					{
+						actions: {
+							classification: {
+								type: "autoSplit",
+								mode: "percent",
+								lines: [
+									{
+										categoryId: "missing",
+										payeeId: null,
+										memo: null,
+										tagIds: [],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+									{
+										categoryId: "category-1",
+										payeeId: null,
+										memo: null,
+										tagIds: [],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+								],
+							},
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+				[
+					"Tag",
+					{
+						actions: {
+							classification: {
+								type: "autoSplit",
+								mode: "percent",
+								lines: [
+									{
+										categoryId: "category-1",
+										payeeId: null,
+										memo: null,
+										tagIds: ["missing"],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+									{
+										categoryId: "category-1",
+										payeeId: null,
+										memo: null,
+										tagIds: [],
+										share: { type: "percent", basisPoints: 5000 },
+									},
+								],
+							},
+							addTagIds: [],
+							removeTagIds: [],
+						},
+					},
+				],
+			])("rejects a rule with a missing %s ref", (kind, overrides) => {
+				expect(validateNormalizedImport(withRule(overrides))).toEqual([
+					`${OWNER} refers to a missing ${kind} (missing).`,
+				]);
+			});
+		});
+	});
+
+	describe("Focused Views", () => {
+		const withView = (
+			view: Parameters<typeof makeFocusedView>[0] = {},
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				focusedViews: [makeFocusedView(view)],
+				...extra,
+			});
+
+		it.each(MODES)(
+			"accepts a Focused View built from the defaults in %s mode",
+			(mode) => {
+				expect(validateNormalizedImport(withView({}, { mode }))).toEqual([]);
+			},
+		);
+
+		it("accepts a Focused View with no Categories", () => {
+			expect(validateNormalizedImport(withView({ categoryRefs: [] }))).toEqual(
+				[],
+			);
+		});
+
+		it("rejects a Focused View with a blank name", () => {
+			expect(validateNormalizedImport(withView({ name: "   " }))).toEqual([
+				expect.stringMatching(
+					/^Focused View " {3}" isn't one OpenBudget accepts \(.+\)\.$/,
+				),
+			]);
+		});
+
+		it("rejects a Focused View whose name exceeds the maximum length", () => {
+			const longName = "x".repeat(FOCUSED_VIEW_NAME_MAX_LENGTH + 1);
+			expect(validateNormalizedImport(withView({ name: longName }))).toEqual([
+				expect.stringMatching(
+					new RegExp(
+						`^Focused View "${longName}" isn't one OpenBudget accepts \\(.+\\)\\.$`,
+					),
+				),
+			]);
+		});
+
+		it("rejects a Focused View with an empty Category ref", () => {
+			expect(
+				validateNormalizedImport(withView({ categoryRefs: [""] })),
+			).toEqual([
+				expect.stringMatching(
+					/^Focused View "Bills only" isn't one OpenBudget accepts \(.+\)\.$/,
+				),
+				'Focused View "Bills only" refers to a missing Category ().',
+			]);
+		});
+
+		it("rejects a Focused View naming a missing Category", () => {
+			expect(
+				validateNormalizedImport(withView({ categoryRefs: ["missing"] })),
+			).toEqual([
+				'Focused View "Bills only" refers to a missing Category (missing).',
+			]);
+		});
+	});
+
+	describe("import mappings", () => {
+		const withMapping = (
+			mapping: Parameters<typeof makeImportMapping>[0] = {},
+			extra: NormalizedImportOverrides = {},
+		) =>
+			makeNormalizedImport({
+				importMappings: [makeImportMapping(mapping)],
+				...extra,
+			});
+
+		it.each(MODES)("accepts CSV and OFX import mappings in %s mode", (mode) => {
+			const data = makeNormalizedImport({
+				mode,
+				importMappings: [
+					makeImportMapping(),
+					makeImportMapping({
+						name: "Card OFX",
+						fileType: "ofx",
+						columnMap: {},
+					}),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects an import mapping with a blank name", () => {
+			expect(validateNormalizedImport(withMapping({ name: "   " }))).toEqual([
+				'Import mapping "   ": Mapping name is required.',
+			]);
+		});
+
+		it("rejects an import mapping with an unsupported fileType", () => {
+			expect(
+				validateNormalizedImport(withMapping({ fileType: "qif" as never })),
+			).toEqual([
+				"Import mapping \"Bank CSV\": fileType must be 'csv' or 'ofx'.",
+			]);
+		});
+
+		it("rejects an import mapping whose columnMap isn't an object", () => {
+			expect(
+				validateNormalizedImport(
+					withMapping({
+						columnMap: ["Date"] as unknown as Record<string, string>,
+					}),
+				),
+			).toEqual(['Import mapping "Bank CSV": columnMap must be an object.']);
+		});
+
+		it("rejects a CSV import mapping without a date column", () => {
+			expect(
+				validateNormalizedImport(
+					withMapping({ columnMap: { amount: "Amount" } }),
+				),
+			).toEqual([
+				'Import mapping "Bank CSV": columnMap.date is required for CSV mappings.',
+			]);
 		});
 	});
 
