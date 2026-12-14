@@ -22,7 +22,7 @@ afterEach(() => {
 	}
 });
 
-function cleanEnv(): NodeJS.ProcessEnv {
+function cleanSubprocessEnv(): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(process.env)) {
 		if (!key.startsWith("TURBO_")) {
@@ -107,7 +107,7 @@ function createLintWorkspaceFixture() {
 	const runScript = (script: "lint" | "lint:fix") =>
 		execFileSync(process.execPath, ["run", script], {
 			cwd: workspaceDir,
-			env: cleanEnv(),
+			env: cleanSubprocessEnv(),
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
 		});
@@ -132,57 +132,46 @@ function createLintWorkspaceFixture() {
 		expect(combinedOutput).toContain(expectedOutput);
 	};
 
-	return { workspaceDir, runScript, expectScriptFailure };
+	const expectLintRejectsMutation = (
+		relPath: string,
+		mutate: (original: string) => string,
+	) => {
+		const targetPath = join(workspaceDir, relPath);
+		const original = readFileSync(targetPath, "utf8");
+		try {
+			writeFileSync(targetPath, mutate(original));
+			expectScriptFailure("lint", relPath);
+		} finally {
+			writeFileSync(targetPath, original);
+		}
+		expect(() => runScript("lint")).not.toThrow();
+	};
+
+	return {
+		workspaceDir,
+		runScript,
+		expectScriptFailure,
+		expectLintRejectsMutation,
+	};
 }
 
 describe("root lint configuration", () => {
 	it("passes on clean repo files and fails on violations in root JSON, root TS, and non-web workspaces", () => {
-		const { workspaceDir, runScript, expectScriptFailure } =
+		const { runScript, expectLintRejectsMutation } =
 			createLintWorkspaceFixture();
 
 		expect(() => runScript("lint")).not.toThrow();
 
-		const originalTurbo = readFileSync(
-			join(workspaceDir, "turbo.json"),
-			"utf8",
+		expectLintRejectsMutation("turbo.json", (original) =>
+			original.replaceAll("\t", "  "),
 		);
-		writeFileSync(
-			join(workspaceDir, "turbo.json"),
-			originalTurbo.replaceAll("\t", "  "),
+		expectLintRejectsMutation(
+			"commitlint.config.ts",
+			(original) => `${original}\nexport const leakedEnv = process.env.CI;\n`,
 		);
-		expectScriptFailure("lint", "turbo.json");
-		writeFileSync(join(workspaceDir, "turbo.json"), originalTurbo);
-		expect(() => runScript("lint")).not.toThrow();
-
-		const originalCommitlint = readFileSync(
-			join(workspaceDir, "commitlint.config.ts"),
-			"utf8",
+		expectLintRejectsMutation("apps/docs/package.json", (original) =>
+			original.replaceAll("\t", "  "),
 		);
-		writeFileSync(
-			join(workspaceDir, "commitlint.config.ts"),
-			`${originalCommitlint}\nexport const leakedEnv = process.env.CI;\n`,
-		);
-		expectScriptFailure("lint", "commitlint.config.ts");
-		writeFileSync(
-			join(workspaceDir, "commitlint.config.ts"),
-			originalCommitlint,
-		);
-		expect(() => runScript("lint")).not.toThrow();
-
-		const originalDocsPkg = readFileSync(
-			join(workspaceDir, "apps/docs/package.json"),
-			"utf8",
-		);
-		writeFileSync(
-			join(workspaceDir, "apps/docs/package.json"),
-			originalDocsPkg.replaceAll("\t", "  "),
-		);
-		expectScriptFailure("lint", "apps/docs/package.json");
-		writeFileSync(
-			join(workspaceDir, "apps/docs/package.json"),
-			originalDocsPkg,
-		);
-		expect(() => runScript("lint")).not.toThrow();
 	});
 
 	it("fixes formatting violations in root and non-web workspace files via lint:fix", () => {
