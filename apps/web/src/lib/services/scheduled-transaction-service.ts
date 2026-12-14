@@ -55,8 +55,10 @@ import {
 	advanceScheduledDate,
 	canRewindNextDate,
 	getTodayInTimezone,
+	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
 import {
@@ -254,7 +256,9 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate
+					nextDate === current.nextDate &&
+					usesAnchorDay(current.frequency) &&
+					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
