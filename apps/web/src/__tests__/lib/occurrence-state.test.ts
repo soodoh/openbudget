@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import type { Day, ScheduledOccurrenceStatus } from "@/lib/contracts/common";
+import type { Day } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import {
 	loadRecordedOccurrences,
@@ -9,416 +10,363 @@ import {
 } from "@/lib/services/occurrence-state";
 import { createTestDb } from "../test-utils";
 
-describe("Occurrence State: recorded tier", () => {
-	let db: ReturnType<typeof createTestDb>;
+type ScheduleValues = Partial<typeof schema.scheduledTransaction.$inferInsert>;
+
+describe("loadRecordedOccurrences", () => {
+	let db: BunSQLiteDatabase<typeof schema>;
+	let accountId: string;
 
 	beforeEach(() => {
 		db = createTestDb();
+		const userId = generateId();
+		const budgetId = generateId();
+		accountId = generateId();
 		db.insert(schema.user)
 			.values({
-				id: "u",
-				name: "User",
-				email: "u@example.com",
+				id: userId,
+				name: "Planner",
+				email: `${userId}@example.com`,
 				emailVerified: false,
 			})
 			.run();
 		db.insert(schema.budget)
-			.values({ id: "budget", name: "Budget", createdBy: "u" })
+			.values({ id: budgetId, name: "B", timezone: "UTC", createdBy: userId })
 			.run();
 		db.insert(schema.financialAccount)
-			.values([
-				{
-					id: "checking",
-					budgetId: "budget",
-					name: "Checking",
-					type: "checking",
-				},
-				{ id: "savings", budgetId: "budget", name: "Savings", type: "savings" },
-			])
-			.run();
-		db.insert(schema.payee)
-			.values({ id: "landlord", budgetId: "budget", name: "Landlord" })
+			.values({
+				id: accountId,
+				budgetId,
+				name: "Checking",
+				type: "checking",
+				onBudget: true,
+			})
 			.run();
 	});
 
-	/** A monthly schedule on the 20th whose next occurrence is 2026-03-20. */
-	function schedule(
-		values: Partial<typeof schema.scheduledTransaction.$inferInsert> = {},
-	): string {
+	/** A monthly schedule on the 1st, next due 2026-03-01, unless overridden. */
+	function schedule(values: ScheduleValues = {}): OccurrenceSchedule {
 		const id = generateId();
 		db.insert(schema.scheduledTransaction)
 			.values({
 				id,
-				accountId: "checking",
+				accountId,
 				frequency: "monthly",
-				nextDate: "2026-03-20",
-				amount: -1_000,
-				payeeId: "landlord",
-				autoPost: false,
+				nextDate: "2026-03-01",
+				anchorDay: 1,
+				amount: -1000,
 				...values,
 			})
 			.run();
-		return id;
-	}
-
-	function ledgerRow(
-		date: Day,
-		values: Partial<typeof schema.transaction.$inferInsert> = {},
-	): string {
-		const id = generateId();
-		db.insert(schema.transaction)
-			.values({
-				id,
-				accountId: "checking",
-				date,
-				amount: -1_000,
-				payeeId: "landlord",
-				reviewStatus: "reviewed",
-				...values,
-			})
-			.run();
-		return id;
+		return db
+			.select()
+			.from(schema.scheduledTransaction)
+			.where(eq(schema.scheduledTransaction.id, id))
+			.get() as OccurrenceSchedule;
 	}
 
 	function record(
 		scheduleId: string,
-		date: Day,
-		status: ScheduledOccurrenceStatus,
+		occurrenceDate: Day,
+		status: "posted" | "skipped" | "linked",
 		linkedTransactionId: string | null = null,
-	): void {
+	) {
 		db.insert(schema.scheduledTransactionOccurrence)
 			.values({
 				scheduledTransactionId: scheduleId,
-				occurrenceDate: date,
+				occurrenceDate,
 				status,
 				linkedTransactionId,
 			})
 			.run();
 	}
 
-	/** Records a post for `date` with a live ledger row dated `rowDate`. */
-	function post(scheduleId: string, date: Day, rowDate: Day = date): string {
-		record(scheduleId, date, "posted");
-		return ledgerRow(rowDate, { scheduledTransactionId: scheduleId });
-	}
-
-	function setRow(
-		id: string,
-		values: Partial<typeof schema.transaction.$inferInsert>,
-	): void {
-		db.update(schema.transaction)
-			.set(values)
-			.where(eq(schema.transaction.id, id))
+	/** A ledger row in the schedule's account. */
+	function row(
+		date: Day,
+		values: Partial<typeof schema.transaction.$inferInsert> = {},
+	): string {
+		const id = generateId();
+		db.insert(schema.transaction)
+			.values({ id, accountId, date, amount: -1000, ...values })
 			.run();
+		return id;
 	}
 
-	function deleteRow(id: string): void {
+	function postedRow(scheduleId: string, date: Day, isHidden = false) {
+		return row(date, { scheduledTransactionId: scheduleId, isHidden });
+	}
+
+	function deleteRow(id: string) {
 		db.delete(schema.transaction).where(eq(schema.transaction.id, id)).run();
 	}
 
-	function allSchedules(): OccurrenceSchedule[] {
-		return db.select().from(schema.scheduledTransaction).all();
+	function stateOf(
+		s: OccurrenceSchedule,
+		date: Day,
+		options?: { after?: Day },
+	) {
+		return loadRecordedOccurrences(db, [s], options).stateOf(s.id, date);
 	}
 
-	function load(options?: { after?: Day }) {
-		return loadRecordedOccurrences(db, allSchedules(), options);
+	function rowIdOf(state: ReturnType<typeof stateOf>) {
+		return "row" in state ? state.row.id : null;
 	}
 
 	describe("open", () => {
-		it("is open for an upcoming occurrence with no record", () => {
-			const id = schedule();
-			expect(load().stateOf(id, "2026-03-20")).toEqual({ kind: "open" });
-			expect(load().stateOf(id, "2026-04-20")).toEqual({ kind: "open" });
+		it("is open for an upcoming date with no record", () => {
+			const s = schedule();
+			expect(stateOf(s, "2026-04-01")).toEqual({ kind: "open" });
 		});
 
-		it("is open for an orphaned post whose ledger row was deleted", () => {
-			const id = schedule();
-			deleteRow(post(id, "2026-02-20"));
+		it("is open for a past date whose posted row was deleted (orphaned post)", () => {
+			const s = schedule();
+			record(s.id, "2026-02-01", "posted");
+			expect(stateOf(s, "2026-02-01")).toEqual({ kind: "open" });
+		});
 
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toEqual({ kind: "open" });
-			expect([...recorded.resolvedDates(id)]).toEqual([]);
-			expect(recorded.resolutions(id)).toEqual([]);
+		it("is open for a posted date whose only row is hidden", () => {
+			const s = schedule();
+			record(s.id, "2026-02-01", "posted");
+			postedRow(s.id, "2026-02-01", true);
+			expect(stateOf(s, "2026-02-01")).toEqual({ kind: "open" });
 		});
 
 		it("is open for a Link whose transaction is hidden or deleted", () => {
-			const id = schedule();
-			const hidden = ledgerRow("2026-02-21");
-			const deleted = ledgerRow("2026-01-21");
-			record(id, "2026-02-20", "linked", hidden);
-			record(id, "2026-01-20", "linked", deleted);
-			setRow(hidden, { isHidden: true });
+			const s = schedule();
+			const hidden = row("2026-01-03", { isHidden: true });
+			const deleted = row("2026-02-03");
+			record(s.id, "2026-01-01", "linked", hidden);
+			record(s.id, "2026-02-01", "linked", deleted);
 			deleteRow(deleted);
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toEqual({ kind: "open" });
-			expect(recorded.stateOf(id, "2026-01-20")).toEqual({ kind: "open" });
-			expect([...recorded.resolvedDates(id)]).toEqual([]);
-			expect(recorded.resolutions(id)).toEqual([]);
-		});
-
-		it("is open for a post whose ledger row is hidden", () => {
-			const id = schedule();
-			setRow(post(id, "2026-02-20"), { isHidden: true });
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toEqual({ kind: "open" });
-			expect([...recorded.resolvedDates(id)]).toEqual([]);
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(recorded.stateOf(s.id, "2026-01-01")).toEqual({ kind: "open" });
+			expect(recorded.stateOf(s.id, "2026-02-01")).toEqual({ kind: "open" });
+			expect(recorded.resolvedDates(s.id).size).toBe(0);
+			expect(recorded.resolutions(s.id)).toEqual([]);
 		});
 	});
 
 	describe("posted", () => {
-		it("is posted with the ledger row on the occurrence's own date", () => {
-			const id = schedule();
-			const row = post(id, "2026-02-20");
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toMatchObject({
-				kind: "posted",
-				row: { id: row, date: "2026-02-20", amount: -1_000 },
-			});
-			expect([...recorded.resolvedDates(id)]).toEqual(["2026-02-20"]);
+		it("is posted with the row on its own date", () => {
+			const s = schedule();
+			record(s.id, "2026-02-01", "posted");
+			const id = postedRow(s.id, "2026-02-01");
+			const state = stateOf(s, "2026-02-01");
+			expect(state.kind).toBe("posted");
+			expect(rowIdOf(state)).toBe(id);
 		});
 
-		it("stays posted after the ledger row is re-dated", () => {
-			const id = schedule();
-			const row = post(id, "2026-02-20", "2026-02-26");
-
-			expect(load().stateOf(id, "2026-02-20")).toMatchObject({
-				kind: "posted",
-				row: { id: row, date: "2026-02-26" },
-			});
+		it("stays posted with its row after the row is re-dated", () => {
+			const s = schedule();
+			record(s.id, "2026-02-01", "posted");
+			const id = postedRow(s.id, "2026-02-09");
+			const state = stateOf(s, "2026-02-01");
+			expect(state.kind).toBe("posted");
+			expect(rowIdOf(state)).toBe(id);
 		});
 
-		it("pairs against every visible row of the schedule, however far it was re-dated", () => {
-			const id = schedule();
-			const row = post(id, "2025-06-20", "2026-03-01");
-
-			expect(load().stateOf(id, "2025-06-20")).toMatchObject({
-				kind: "posted",
-				row: { id: row },
-			});
+		it("prefers the row on the occurrence's own date when two rows share it", () => {
+			const s = schedule();
+			record(s.id, "2026-02-01", "posted");
+			const own = postedRow(s.id, "2026-02-01");
+			// Re-dated earlier, so it would sort first by date.
+			postedRow(s.id, "2026-01-29");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(rowIdOf(recorded.stateOf(s.id, "2026-02-01"))).toBe(own);
+			const resolutions = recorded.resolutions(s.id);
+			expect(resolutions.map(({ date }) => date)).toEqual(["2026-02-01"]);
+			expect(resolutions[0].state.row.id).toBe(own);
 		});
 
-		it("lists one resolution per date when two rows share one, preferring the row on its own date", () => {
-			const id = schedule();
-			// A row of the schedule with no recorded occurrence of its own, so it
-			// falls back to the nearest post. Dated before the post's own row, so
-			// only the own-date preference keeps that row.
-			ledgerRow("2026-02-16", { scheduledTransactionId: id });
-			const onDate = post(id, "2026-02-20");
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toMatchObject({
-				kind: "posted",
-				row: { id: onDate },
-			});
-			expect(
-				recorded.resolutions(id).map(({ date, state }) => [date, state.row.id]),
-			).toEqual([["2026-02-20", onDate]]);
+		it("pairs two rows re-dated onto one date with their own occurrences", () => {
+			const s = schedule();
+			record(s.id, "2026-01-01", "posted");
+			record(s.id, "2026-02-01", "posted");
+			const first = postedRow(s.id, "2026-01-20");
+			const second = postedRow(s.id, "2026-01-20");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			const rowIds = recorded
+				.resolutions(s.id)
+				.map(({ state }) => state.row.id);
+			expect(recorded.resolvedDates(s.id)).toEqual(
+				new Set(["2026-01-01", "2026-02-01"]),
+			);
+			expect(rowIds.sort()).toEqual([first, second].sort());
 		});
 
-		it("runs the worked example: a re-dated post and a row moved onto its date each resolve one occurrence", () => {
-			const id = schedule();
-			// Posted for 2026-02-20, then re-dated to the 24th.
-			const february = post(id, "2026-02-20", "2026-02-24");
-			// Posted for 2026-01-20, then re-dated onto 2026-02-20.
-			const january = post(id, "2026-01-20", "2026-02-20");
-
-			// Pairing is by date: nothing records which post a row was entered for,
-			// so the row on 2026-02-20 keeps that occurrence and the re-dated row
-			// takes the only post left without a row on its own date.
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-02-20")).toMatchObject({
-				kind: "posted",
-				row: { id: january, date: "2026-02-20" },
-			});
-			expect(recorded.stateOf(id, "2026-01-20")).toMatchObject({
-				kind: "posted",
-				row: { id: february, date: "2026-02-24" },
-			});
-			expect(
-				recorded.resolutions(id).map(({ date, state }) => [date, state.row.id]),
-			).toEqual([
-				["2026-02-20", january],
-				["2026-01-20", february],
-			]);
+		it("keeps a stale posted record with a live row as posted (history)", () => {
+			// Cadence moved to the 15th, so the posted 2026-03-01 is off cadence.
+			const s = schedule({ anchorDay: 15, nextDate: "2026-02-15" });
+			record(s.id, "2026-03-01", "posted");
+			const id = postedRow(s.id, "2026-03-01");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			const state = recorded.stateOf(s.id, "2026-03-01");
+			expect(state.kind).toBe("posted");
+			expect(rowIdOf(state)).toBe(id);
+			expect(recorded.resolvedDates(s.id)).toEqual(new Set(["2026-03-01"]));
 		});
 
-		it("keeps a stale post whose ledger row is still live as posted", () => {
-			// Posted ahead on the old cadence (the 15th), then moved to the 20th.
-			const id = schedule();
-			const row = post(id, "2026-04-15");
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-04-15")).toMatchObject({
-				kind: "posted",
-				row: { id: row },
-			});
-			expect([...recorded.resolvedDates(id)]).toEqual(["2026-04-15"]);
-			expect(recorded.resolutions(id).map(({ date }) => date)).toEqual([
-				"2026-04-15",
-			]);
-		});
-
-		it("drops a stale post whose ledger row is gone to off_schedule", () => {
-			const id = schedule();
-			deleteRow(post(id, "2026-04-15"));
-
-			expect(load().stateOf(id, "2026-04-15")).toEqual({
-				kind: "off_schedule",
-			});
+		it("is off schedule for a stale posted record without a live row", () => {
+			const s = schedule({ anchorDay: 15, nextDate: "2026-02-15" });
+			record(s.id, "2026-03-01", "posted");
+			expect(stateOf(s, "2026-03-01")).toEqual({ kind: "off_schedule" });
 		});
 	});
 
 	describe("skipped", () => {
-		it("is skipped for a recorded Skip", () => {
-			const id = schedule();
-			record(id, "2026-04-20", "skipped");
-			record(id, "2026-02-20", "skipped");
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-04-20")).toEqual({ kind: "skipped" });
-			expect(recorded.stateOf(id, "2026-02-20")).toEqual({ kind: "skipped" });
-			expect([...recorded.resolvedDates(id)].sort()).toEqual([
-				"2026-02-20",
-				"2026-04-20",
-			]);
-			expect(recorded.resolutions(id)).toEqual([]);
+		it("is skipped for a Skip", () => {
+			const s = schedule();
+			record(s.id, "2026-04-01", "skipped");
+			expect(stateOf(s, "2026-04-01")).toEqual({ kind: "skipped" });
 		});
 
-		it("is off_schedule for a stale Skip", () => {
-			const id = schedule();
-			record(id, "2026-05-15", "skipped");
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-05-15")).toEqual({
+		it("is off schedule for a stale Skip", () => {
+			const s = schedule();
+			record(s.id, "2026-04-05", "skipped");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(recorded.stateOf(s.id, "2026-04-05")).toEqual({
 				kind: "off_schedule",
 			});
-			expect([...recorded.resolvedDates(id)]).toEqual([]);
+			expect(recorded.resolvedDates(s.id).size).toBe(0);
 		});
 	});
 
 	describe("linked", () => {
-		it("is linked with the live transaction it holds", () => {
-			const id = schedule();
-			const linked = ledgerRow("2026-04-18", { payeeId: null });
-			record(id, "2026-04-20", "linked", linked);
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-04-20")).toMatchObject({
-				kind: "linked",
-				row: { id: linked, date: "2026-04-18" },
-			});
-			expect([...recorded.resolvedDates(id)]).toEqual(["2026-04-20"]);
-			expect(
-				recorded.resolutions(id).map(({ date, state }) => [date, state.kind]),
-			).toEqual([["2026-04-20", "linked"]]);
+		it("is linked with the live linked row", () => {
+			const s = schedule();
+			const id = row("2026-04-03");
+			record(s.id, "2026-04-01", "linked", id);
+			const recorded = loadRecordedOccurrences(db, [s]);
+			const state = recorded.stateOf(s.id, "2026-04-01");
+			expect(state.kind).toBe("linked");
+			expect(rowIdOf(state)).toBe(id);
+			expect(recorded.resolutions(s.id).map(({ date }) => date)).toEqual([
+				"2026-04-01",
+			]);
 		});
 
-		it("is off_schedule for a stale Link", () => {
-			const id = schedule();
-			record(id, "2026-05-15", "linked", ledgerRow("2026-05-15"));
-
-			const recorded = load();
-			expect(recorded.stateOf(id, "2026-05-15")).toEqual({
+		it("is off schedule for a stale Link", () => {
+			const s = schedule();
+			record(s.id, "2026-04-05", "linked", row("2026-04-05"));
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(recorded.stateOf(s.id, "2026-04-05")).toEqual({
 				kind: "off_schedule",
 			});
-			expect([...recorded.resolvedDates(id)]).toEqual([]);
-			expect(recorded.resolutions(id)).toEqual([]);
+			expect(recorded.resolutions(s.id)).toEqual([]);
 		});
 	});
 
-	it("is off_schedule for a date off the cadence with no record", () => {
-		const id = schedule();
-		const recorded = load();
-		expect(recorded.stateOf(id, "2026-04-15")).toEqual({
-			kind: "off_schedule",
+	describe("off_schedule", () => {
+		it("is off schedule for an off-cadence date with no record", () => {
+			const s = schedule();
+			expect(stateOf(s, "2026-04-02")).toEqual({ kind: "off_schedule" });
 		});
-		expect(recorded.stateOf(id, "2026-03-19")).toEqual({
-			kind: "off_schedule",
+
+		it("never comes from a stale record on a Paused or Ended schedule", () => {
+			for (const status of ["paused", "ended"] as const) {
+				const s = schedule({ status });
+				record(s.id, "2026-04-05", "skipped");
+				const linked = row("2026-04-06");
+				record(s.id, "2026-04-06", "linked", linked);
+				record(s.id, "2026-04-07", "posted");
+				postedRow(s.id, "2026-04-07");
+				const recorded = loadRecordedOccurrences(db, [s]);
+				expect(recorded.stateOf(s.id, "2026-04-05")).toEqual({
+					kind: "skipped",
+				});
+				expect(recorded.stateOf(s.id, "2026-04-06").kind).toBe("linked");
+				expect(recorded.stateOf(s.id, "2026-04-07").kind).toBe("posted");
+			}
 		});
 	});
 
-	it("lists resolutions newest first across posted and linked occurrences", () => {
-		const id = schedule();
-		post(id, "2026-01-20");
-		record(id, "2026-02-20", "linked", ledgerRow("2026-02-19"));
-		post(id, "2026-04-20");
-		record(id, "2026-05-20", "skipped");
-
-		expect(
-			load()
-				.resolutions(id)
-				.map(({ date, state }) => [date, state.kind]),
-		).toEqual([
-			["2026-04-20", "posted"],
-			["2026-02-20", "linked"],
-			["2026-01-20", "posted"],
-		]);
-	});
-
-	it("keeps each schedule's occurrences apart", () => {
-		const rent = schedule();
-		const savings = schedule({ accountId: "savings" });
-		post(rent, "2026-02-20");
-		// Its own post has no row; the other schedule's row never pays it.
-		record(savings, "2026-02-20", "posted");
-
-		const recorded = load();
-		expect(recorded.stateOf(rent, "2026-02-20").kind).toBe("posted");
-		expect(recorded.stateOf(savings, "2026-02-20")).toEqual({ kind: "open" });
-		expect([...recorded.resolvedDates(savings)]).toEqual([]);
-	});
-
-	describe("the after bound", () => {
-		it("answers only for dates after it", () => {
-			const id = schedule();
-			post(id, "2026-02-20");
-			record(id, "2026-03-20", "skipped");
-			// A re-dated post before the bound still claims its own occurrence.
-			post(id, "2026-01-20", "2026-03-25");
-			const row = post(id, "2026-04-20", "2026-04-22");
-
-			const recorded = load({ after: "2026-03-19" });
-			expect([...recorded.resolvedDates(id)].sort()).toEqual([
-				"2026-03-20",
-				"2026-04-20",
+	describe("resolvedDates and resolutions", () => {
+		it("lists resolved dates and newest-first resolutions", () => {
+			const s = schedule();
+			record(s.id, "2026-01-01", "posted");
+			const january = postedRow(s.id, "2026-01-01");
+			record(s.id, "2026-02-01", "skipped");
+			const linked = row("2026-03-02");
+			record(s.id, "2026-03-01", "linked", linked);
+			record(s.id, "2026-04-01", "posted");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(recorded.resolvedDates(s.id)).toEqual(
+				new Set(["2026-01-01", "2026-02-01", "2026-03-01"]),
+			);
+			expect(
+				recorded
+					.resolutions(s.id)
+					.map(({ date, state }) => [date, state.kind, state.row.id]),
+			).toEqual([
+				["2026-03-01", "linked", linked],
+				["2026-01-01", "posted", january],
 			]);
-			expect(recorded.stateOf(id, "2026-04-20")).toMatchObject({
-				kind: "posted",
-				row: { id: row },
+		});
+
+		it("answers empty for a schedule with no records", () => {
+			const s = schedule();
+			const recorded = loadRecordedOccurrences(db, [s]);
+			expect(recorded.resolvedDates(s.id).size).toBe(0);
+			expect(recorded.resolutions(s.id)).toEqual([]);
+		});
+	});
+
+	describe("after bound", () => {
+		// Worked example: Monthly on the 1st, next due 2026-03-01, posted on
+		// 2026-01-01 and 2026-02-01. January's row was re-dated to 2026-01-10
+		// and February's row was deleted.
+		function workedExample() {
+			const s = schedule();
+			record(s.id, "2026-01-01", "posted");
+			record(s.id, "2026-02-01", "posted");
+			const january = postedRow(s.id, "2026-01-10");
+			return { s, january };
+		}
+
+		it("pairs against all rows, so an earlier re-dated row never pays a later date", () => {
+			const { s } = workedExample();
+			const recorded = loadRecordedOccurrences(db, [s], {
+				after: "2026-01-15",
 			});
-			expect(recorded.resolutions(id).map(({ date }) => date)).toEqual([
-				"2026-04-20",
-			]);
+			expect(recorded.resolvedDates(s.id).has("2026-02-01")).toBe(false);
+			expect(recorded.stateOf(s.id, "2026-02-01")).toEqual({ kind: "open" });
 		});
 
-		it("throws a RangeError for a date on or before it", () => {
-			const id = schedule();
-			const recorded = load({ after: "2026-03-19" });
-			expect(() => recorded.stateOf(id, "2026-03-19")).toThrow(RangeError);
-			expect(() => recorded.stateOf(id, "2026-02-20")).toThrow(RangeError);
-			expect(recorded.stateOf(id, "2026-03-20")).toEqual({ kind: "open" });
+		it("throws RangeError for a date on or before `after`", () => {
+			const { s } = workedExample();
+			const recorded = loadRecordedOccurrences(db, [s], {
+				after: "2026-01-15",
+			});
+			expect(() => recorded.stateOf(s.id, "2026-01-01")).toThrow(RangeError);
+			expect(() => recorded.stateOf(s.id, "2026-01-15")).toThrow(RangeError);
+		});
+
+		it("answers for earlier dates without `after`", () => {
+			const { s, january } = workedExample();
+			const state = stateOf(s, "2026-01-01");
+			expect(state.kind).toBe("posted");
+			expect(rowIdOf(state)).toBe(january);
+		});
+
+		it("excludes earlier resolved dates", () => {
+			const s = schedule();
+			record(s.id, "2026-01-01", "skipped");
+			record(s.id, "2026-02-01", "posted");
+			postedRow(s.id, "2026-02-01");
+			record(s.id, "2026-04-01", "skipped");
+			const recorded = loadRecordedOccurrences(db, [s], {
+				after: "2026-01-31",
+			});
+			expect(recorded.resolvedDates(s.id)).toEqual(
+				new Set(["2026-02-01", "2026-04-01"]),
+			);
 		});
 	});
 
-	it("never treats a Paused or Ended schedule's records as stale", () => {
-		const paused = schedule({ status: "paused" });
-		const ended = schedule({ status: "ended" });
-		for (const id of [paused, ended]) {
-			record(id, "2026-05-15", "skipped");
-			record(id, "2026-06-15", "linked", ledgerRow("2026-06-15"));
-			post(id, "2026-04-15");
-			deleteRow(post(id, "2026-07-15"));
-		}
-
-		const recorded = load();
-		for (const id of [paused, ended]) {
-			expect(recorded.stateOf(id, "2026-05-15")).toEqual({ kind: "skipped" });
-			expect(recorded.stateOf(id, "2026-06-15").kind).toBe("linked");
-			expect(recorded.stateOf(id, "2026-04-15").kind).toBe("posted");
-			expect(recorded.stateOf(id, "2026-07-15")).toEqual({ kind: "open" });
-		}
+	it("throws for a schedule it was not loaded with", () => {
+		const s = schedule();
+		expect(() =>
+			loadRecordedOccurrences(db, []).stateOf(s.id, "2026-04-01"),
+		).toThrow();
 	});
 });

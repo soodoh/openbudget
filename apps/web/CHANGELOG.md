@@ -1,5 +1,17 @@
 # web
 
+## 0.32.1
+
+### Patch Changes
+
+- 2408f63: Fix Skip, Link and Enter Now on a Recurring schedule disagreeing about dates a cadence edit left off the schedule on or after its next date: all three refuse such a date as not an occurrence (Skip and Link used to accept it, and a Link there dropped the live Link holding the transaction), and a stale posted date whose ledger row is still live reports it has already been posted.
+
+## 0.32.0
+
+### Minor Changes
+
+- ba2f972: Add single-transaction CRUD to `/api/v1` (`GET/POST/PATCH/DELETE /budgets/:budgetId/transactions`) with splits, transfers, Review Queue defaults (`needs_review` unless `reviewed` is passed), opt-in `apply_rules`, account/date/category/review-status filters, Delta Sync, and a `409 transaction_reconciled` lock on reconciled rows unless `allow_reconciled_override` is passed.
+
 ## 0.31.0
 
 ### Minor Changes

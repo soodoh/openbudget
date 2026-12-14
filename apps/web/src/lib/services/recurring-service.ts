@@ -32,8 +32,10 @@ import {
 	isStaleOverride,
 } from "../planning/occurrences";
 import {
+	ledgerColumns,
 	liveLinkedTransactionId,
 	loadLivePostedOccurrenceDates,
+	loadRecordedOccurrences as loadRecordedOccurrenceStates,
 	minCostMaximumMatching,
 	withPostedFor,
 } from "./occurrence-state";
@@ -142,19 +144,6 @@ function loadRecordedOccurrences(
 	return bySchedule;
 }
 
-const ledgerColumns = {
-	id: transaction.id,
-	accountId: transaction.accountId,
-	date: transaction.date,
-	amount: transaction.amount,
-	payeeId: transaction.payeeId,
-	cleared: transaction.cleared,
-	reviewStatus: transaction.reviewStatus,
-	scheduledTransactionId: transaction.scheduledTransactionId,
-	matchState: transaction.matchState,
-	entryKind: transaction.entryKind,
-};
-
 /**
  * Ledger rows that can resolve an occurrence: the visible rows dated from
  * `from` through `through`, linked or not. Hidden rows stay out, as they do
@@ -193,26 +182,6 @@ function loadLedgerRowsById(db: DbExecutor, budgetId: string, ids: string[]) {
 			and(
 				eq(financialAccount.budgetId, budgetId),
 				inArray(transaction.id, ids),
-			),
-		)
-		.all();
-}
-
-/** The visible ledger rows posted for the schedule, wherever they are dated. */
-function loadScheduleLedgerRows(
-	db: DbExecutor,
-	budgetId: string,
-	scheduleId: string,
-) {
-	return db
-		.select(ledgerColumns)
-		.from(transaction)
-		.innerJoin(financialAccount, eq(financialAccount.id, transaction.accountId))
-		.where(
-			and(
-				eq(financialAccount.budgetId, budgetId),
-				eq(transaction.isHidden, false),
-				eq(transaction.scheduledTransactionId, scheduleId),
 			),
 		)
 		.all();
@@ -609,66 +578,32 @@ export class RecurringService {
 			({ id }) => id === scheduleId,
 		);
 		if (!schedule) throw new ServiceError(404, "Schedule not found");
-		const scheduleById = new Map([[schedule.id, schedule]]);
-		const recorded =
-			withoutStaleOverrides(
-				this.db,
-				loadRecordedOccurrences(this.db, [schedule.id]),
-				scheduleById,
-			).get(schedule.id) ?? [];
-
-		const history = new Map<Day, Occurrence>();
-		const linkedIds = recorded.flatMap(({ liveLinkedTransactionId }) =>
-			liveLinkedTransactionId !== null ? [liveLinkedTransactionId] : [],
-		);
-		const linkedRows = new Map(
-			loadLedgerRowsById(this.db, budgetId, linkedIds).map((row) => [
-				row.id,
-				{ ...row, postedFor: null },
-			]),
-		);
-		// A Link wins over automatic resolution, as on the month view.
-		for (const { date, liveLinkedTransactionId } of recorded) {
-			const row =
-				liveLinkedTransactionId !== null
-					? linkedRows.get(liveLinkedTransactionId)
-					: undefined;
-			if (row) {
-				history.set(date, {
-					schedule,
-					dueDate: date,
-					override: "linked",
-					resolution: { row, via: "link" },
-				});
-			}
-		}
-		const posted = recorded
-			.filter(({ status }) => status === "posted")
-			.map(({ date }) => date);
-		const postedRows = withPostedFor(
-			loadScheduleLedgerRows(this.db, budgetId, schedule.id),
-			scheduleById,
-			new Map([[schedule.id, posted]]),
-		);
-		// Prefer the row still on its occurrence's own date when two share one.
-		postedRows.sort(
-			(a, b) =>
-				Number(b.date === b.postedFor) - Number(a.date === a.postedFor) ||
-				a.date.localeCompare(b.date) ||
-				a.id.localeCompare(b.id),
-		);
-		for (const row of postedRows) {
-			if (row.postedFor === null || history.has(row.postedFor)) continue;
-			history.set(row.postedFor, {
-				schedule,
-				dueDate: row.postedFor,
-				override: null,
-				resolution: { row, via: "schedule" },
-			});
-		}
-		return [...history.values()]
-			.sort((a, b) => b.dueDate.localeCompare(a.dueDate))
-			.map((occurrence) => toDto(occurrence, today));
+		return loadRecordedOccurrenceStates(this.db, [schedule])
+			.resolutions(schedule.id)
+			.map(({ date, state }) =>
+				toDto(
+					state.kind === "linked"
+						? {
+								schedule,
+								dueDate: date,
+								override: "linked",
+								resolution: {
+									row: { ...state.row, postedFor: null },
+									via: "link",
+								},
+							}
+						: {
+								schedule,
+								dueDate: date,
+								override: null,
+								resolution: {
+									row: { ...state.row, postedFor: date },
+									via: "schedule",
+								},
+							},
+					today,
+				),
+			);
 	}
 }
 
