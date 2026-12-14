@@ -124,7 +124,11 @@ export function canFundCardPayoff(account: {
 	return account.onBudget && account.type === "credit_card";
 }
 
-/** Only non-credit-card Categories can snooze a Target (`TargetService.setSnoozed`). */
+/**
+ * Only non-credit-card Categories can snooze a Target (`TargetService.setSnoozed`).
+ * Note: `validateNormalizedImport` still allows OpenBudget JSON backups to restore
+ * an app-created snooze on a Category that was relinked to a card afterwards.
+ */
 export function canSnoozeCategoryTarget(linkedAccount: string | null): boolean {
 	return linkedAccount === null;
 }

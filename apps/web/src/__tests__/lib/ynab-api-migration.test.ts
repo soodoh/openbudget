@@ -2213,6 +2213,19 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 					transfer_account_id: "acc-deleted",
 					deleted: false,
 				},
+				// Tracking -> Budget cross-boundary scheduled transfer must preserve categoryId
+				{
+					id: "sched-tracking-to-budget",
+					date_first: "2026-05-29",
+					date_next: "2026-05-29",
+					frequency: "monthly",
+					amount: -120_000,
+					memo: "Tracking refund to checking",
+					account_id: "acc-mortgage",
+					category_id: "cat-housing",
+					transfer_account_id: "acc-checking",
+					deleted: false,
+				},
 				// Deleted schedule, deleted-account schedule, and unknown frequency (all skipped)
 				{
 					id: "sched-deleted",
@@ -2278,7 +2291,7 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		expect(preview.canCommit).toBe(true);
 		expect(preview.errors).toEqual([]);
 		expect(preview.counts).toMatchObject({
-			scheduledTransactions: 17, // 13 freq + xfer + split-top + split-nested + orphan-xfer
+			scheduledTransactions: 18, // 13 freq + xfer + split-top + split-nested + orphan-xfer + tracking->budget
 			tags: 2, // Savings (green) + Fixed (purple)
 		});
 		expect(preview.warnings).toEqual(
@@ -2301,7 +2314,7 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 		const accounts = new AccountService(db).list(committed.id);
 		const accByName = Object.fromEntries(accounts.map((a) => [a.name, a]));
 		const schedules = new ScheduledTransactionService(db).list(committed.id);
-		expect(schedules).toHaveLength(17);
+		expect(schedules).toHaveLength(18);
 
 		const byMemo = Object.fromEntries(schedules.map((s) => [s.memo ?? "", s]));
 		for (const [ynabFreq, expectedFreq, date] of frequencyPairs) {
@@ -2358,6 +2371,24 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			transferAccountId: null,
 			payeeId: null,
 		});
+
+		const trackingToBudget = byMemo["Tracking refund to checking"];
+		expect(trackingToBudget).toMatchObject({
+			accountId: accByName.Mortgage.id,
+			transferAccountId: accByName.Checking.id,
+			amount: -12_000,
+			payeeId: null,
+		});
+		expect(trackingToBudget.categoryId).not.toBeNull();
+		// Confirm ScheduledTransactionService accepts posting this cross-boundary schedule
+		expect(() =>
+			new ScheduledTransactionService(db).postOccurrence(
+				committed.id,
+				trackingToBudget.id,
+				"2026-05-29",
+				"owner",
+			),
+		).not.toThrow();
 	});
 
 	it("satisfies the worked acceptance example end-to-end (CC payoff Target + omitted snooze, clamped TBD Target + snooze, split scheduled transfer, and deduplicated Flag -> Tag)", async () => {

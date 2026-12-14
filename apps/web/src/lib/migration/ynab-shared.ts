@@ -2,6 +2,7 @@ import type { TargetDefinition } from "@/lib/contracts/budget";
 import {
 	type AccountType,
 	addMonths,
+	type CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	clampDayToMonth,
 	type Day,
 	isValidDay,
@@ -514,7 +515,19 @@ export type MappedYnabGoalResult =
 	| { ok: false; reason: string }
 	| null;
 
-type CategoryRolloverBehavior = "set_aside" | "refill_up_to" | "have_balance";
+type CategoryRolloverBehavior =
+	(typeof CATEGORY_TARGET_ROLLOVER_BEHAVIORS)[number];
+
+/** YNAB API `goal_cadence` enum codes (0–14). */
+const YNAB_GOAL_CADENCE = {
+	NONE: 0,
+	MONTHLY: 1,
+	WEEKLY: 2,
+	EVERY_2_MONTHS: 3,
+	EVERY_11_MONTHS: 12,
+	YEARLY: 13,
+	EVERY_2_YEARS: 14,
+} as const;
 
 function parseYnabMonth(value: string | null | undefined): Month | null {
 	const trimmed = normalizeYnabText(value);
@@ -601,7 +614,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 		if (!isAcceptedTargetDefinition(definition)) {
 			return {
 				ok: false,
-				reason: "target definition is not accepted by OpenBudget",
+				reason: "Target definition is not accepted by OpenBudget",
 			};
 		}
 		return { ok: true, definition };
@@ -616,7 +629,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 		if (!targetDate) {
 			return {
 				ok: false,
-				reason: "missing or invalid due month for credit card payoff target",
+				reason: "missing or invalid due month for credit card payoff Target",
 			};
 		}
 		return finalizeDefinition({
@@ -658,7 +671,9 @@ export function mapYnabCategoryGoalToTarget(params: {
 	const cadence = goal.goal_cadence;
 	if (
 		cadence != null &&
-		(!Number.isInteger(cadence) || cadence < 0 || cadence > 14)
+		(!Number.isInteger(cadence) ||
+			cadence < YNAB_GOAL_CADENCE.NONE ||
+			cadence > YNAB_GOAL_CADENCE.EVERY_2_YEARS)
 	) {
 		return { ok: false, reason: `unsupported goal_cadence (${cadence})` };
 	}
@@ -668,7 +683,15 @@ export function mapYnabCategoryGoalToTarget(params: {
 			? goal.goal_day
 			: null;
 
-	const buildDatedInput = (options: {
+	const buildMonthlyTarget = (): MappedYnabGoalResult =>
+		finalizeDefinition({
+			cadence: "monthly",
+			rolloverBehavior,
+			amount,
+			dayOfMonth: validDayOfMonth,
+		});
+
+	const buildDatedTarget = (options: {
 		cadence: "yearly" | "custom";
 		intervalCount?: number | null;
 		intervalUnit?: "months" | "years" | null;
@@ -707,63 +730,30 @@ export function mapYnabCategoryGoalToTarget(params: {
 		});
 	};
 
-	// Weekly (cadence 2)
-	if (cadence === 2) {
-		const freq = resolveCadenceFrequency(goal.goal_cadence_frequency);
-		if (freq === null) {
-			return { ok: false, reason: "invalid goal_cadence_frequency" };
-		}
-		if (freq > 1) {
-			return {
-				ok: false,
-				reason: `multi-week cadence (every ${freq} weeks) is not supported`,
-			};
-		}
-		if (typeof goal.goal_day !== "number" || !isValidDayOfWeek(goal.goal_day)) {
-			return {
-				ok: false,
-				reason: "weekly target requires a valid day of week",
-			};
-		}
-		return finalizeDefinition({
-			cadence: "weekly",
-			rolloverBehavior,
-			amount,
-			dayOfWeek: goal.goal_day,
-		});
-	}
-
-	// Yearly or every N years (cadence 13)
-	if (cadence === 13) {
-		const freq = resolveCadenceFrequency(goal.goal_cadence_frequency);
-		if (freq === null) {
-			return { ok: false, reason: "invalid goal_cadence_frequency" };
-		}
-		if (freq === 1) {
-			return buildDatedInput({ cadence: "yearly", intervalMonths: 12 });
-		}
-		return buildDatedInput({
+	const buildOneTimeDatedTarget = (): MappedYnabGoalResult =>
+		buildDatedTarget({
 			cadence: "custom",
-			intervalCount: freq,
-			intervalUnit: "years",
-			intervalMonths: freq * 12,
+			intervalCount: null,
+			intervalUnit: null,
+			intervalMonths: null,
 		});
-	}
 
-	// Fixed-index every 2 years (cadence 14)
-	if (cadence === 14) {
-		return buildDatedInput({
+	// Fixed-index repeating cadences (3..12 = every 2..11 months; 14 = every 2 years)
+	if (cadence === YNAB_GOAL_CADENCE.EVERY_2_YEARS) {
+		return buildDatedTarget({
 			cadence: "custom",
 			intervalCount: 2,
 			intervalUnit: "years",
 			intervalMonths: 24,
 		});
 	}
-
-	// Fixed-index every 2..11 months (cadence 3..12)
-	if (cadence != null && cadence >= 3 && cadence <= 12) {
+	if (
+		cadence != null &&
+		cadence >= YNAB_GOAL_CADENCE.EVERY_2_MONTHS &&
+		cadence <= YNAB_GOAL_CADENCE.EVERY_11_MONTHS
+	) {
 		const months = cadence - 1;
-		return buildDatedInput({
+		return buildDatedTarget({
 			cadence: "custom",
 			intervalCount: months,
 			intervalUnit: "months",
@@ -771,65 +761,77 @@ export function mapYnabCategoryGoalToTarget(params: {
 		});
 	}
 
-	// Monthly or every N months (cadence 1)
-	if (cadence === 1) {
+	// Multiplier cadences (monthly = 1, weekly = 2, yearly = 13)
+	if (
+		cadence === YNAB_GOAL_CADENCE.MONTHLY ||
+		cadence === YNAB_GOAL_CADENCE.WEEKLY ||
+		cadence === YNAB_GOAL_CADENCE.YEARLY
+	) {
 		const freq = resolveCadenceFrequency(goal.goal_cadence_frequency);
 		if (freq === null) {
 			return { ok: false, reason: "invalid goal_cadence_frequency" };
 		}
+		if (cadence === YNAB_GOAL_CADENCE.WEEKLY) {
+			if (freq > 1) {
+				return {
+					ok: false,
+					reason: `multi-week cadence (every ${freq} weeks) is not supported`,
+				};
+			}
+			if (
+				typeof goal.goal_day !== "number" ||
+				!isValidDayOfWeek(goal.goal_day)
+			) {
+				return {
+					ok: false,
+					reason: "Weekly Target requires a valid day of week",
+				};
+			}
+			return finalizeDefinition({
+				cadence: "weekly",
+				rolloverBehavior,
+				amount,
+				dayOfWeek: goal.goal_day,
+			});
+		}
+		if (cadence === YNAB_GOAL_CADENCE.YEARLY) {
+			return freq === 1
+				? buildDatedTarget({ cadence: "yearly", intervalMonths: 12 })
+				: buildDatedTarget({
+						cadence: "custom",
+						intervalCount: freq,
+						intervalUnit: "years",
+						intervalMonths: freq * 12,
+					});
+		}
+		// Monthly (cadence 1)
 		if (freq > 1) {
-			return buildDatedInput({
+			return buildDatedTarget({
 				cadence: "custom",
 				intervalCount: freq,
 				intervalUnit: "months",
 				intervalMonths: freq,
 			});
 		}
-		if (goalType === "TBD") {
-			return buildDatedInput({
-				cadence: "custom",
-				intervalCount: null,
-				intervalUnit: null,
-				intervalMonths: null,
-			});
-		}
-		return finalizeDefinition({
-			cadence: "monthly",
-			rolloverBehavior,
-			amount,
-			dayOfMonth: validDayOfMonth,
-		});
+		return goalType === "TBD"
+			? buildOneTimeDatedTarget()
+			: buildMonthlyTarget();
 	}
 
 	// None (cadence 0) or unset (null/undefined)
 	if (goalType === "TBD") {
-		return buildDatedInput({
-			cadence: "custom",
-			intervalCount: null,
-			intervalUnit: null,
-			intervalMonths: null,
-		});
+		return buildOneTimeDatedTarget();
 	}
 	if (goalType === "NEED") {
 		if (normalizeYnabText(goal.goal_target_month) !== null) {
-			return buildDatedInput({
-				cadence: "custom",
-				intervalCount: null,
-				intervalUnit: null,
-				intervalMonths: null,
-			});
+			return buildOneTimeDatedTarget();
 		}
-		if (cadence === 0) {
+		if (cadence === YNAB_GOAL_CADENCE.NONE) {
 			return {
 				ok: false,
-				reason: "non-repeating NEED target requires goal_target_month",
+				reason: "non-repeating NEED Target requires goal_target_month",
 			};
 		}
 	}
-	return finalizeDefinition({
-		cadence: "monthly",
-		rolloverBehavior,
-		amount,
-		dayOfMonth: validDayOfMonth,
-	});
+	return buildMonthlyTarget();
 }

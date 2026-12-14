@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	foldPayeeName,
+	isCrossBoundaryTransfer,
 	isValidDay,
 	isValidMonth,
 	type Month,
@@ -766,6 +767,26 @@ export function mapYnabPlanToNormalizedImport(
 		return categoryId;
 	}
 
+	function resolveScheduledCategoryRef(
+		categoryId: string | null | undefined,
+		sourceAccount: NormalizedAccount,
+		transferTargetAccount: NormalizedAccount | undefined,
+	): string | null {
+		if (!categoryId) return null;
+		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
+		if (!keptCategoryIds.has(categoryId)) return null;
+		// Scheduled Transactions are single-sided: cross-boundary transfers
+		// (in either direction) require a Category in Zero-Based Mode so posting
+		// attaches it to the Budget Account leg; same-side transfers and
+		// non-transfer Tracking Account schedules carry no Category.
+		if (transferTargetAccount) {
+			return isCrossBoundaryTransfer(sourceAccount, transferTargetAccount)
+				? categoryId
+				: null;
+		}
+		return sourceAccount.onBudget ? categoryId : null;
+	}
+
 	// 4. Transactions, Subtransactions (top-level & nested), Transfers, Flags -> Tags
 	const keptTransactions = plan.transactions.filter(
 		(tx) => !tx.deleted && accountByRef.has(tx.account_id),
@@ -916,6 +937,24 @@ export function mapYnabPlanToNormalizedImport(
 	const seenImportIds = new Set<string>();
 	const transactions: NormalizedTransaction[] = [];
 
+	function registerSplitFlagTag(
+		flagColor: string | null | undefined,
+		flagName: string | null | undefined,
+		rowCountedFlagRefs: Set<string>,
+	): string | null {
+		const peeked = flagRegistry.register(flagColor, flagName, {
+			countTransaction: false,
+		});
+		const tagRef =
+			peeked && !rowCountedFlagRefs.has(peeked)
+				? flagRegistry.register(flagColor, flagName, {
+						countTransaction: true,
+					})
+				: peeked;
+		if (tagRef) rowCountedFlagRefs.add(tagRef);
+		return tagRef;
+	}
+
 	function resolveTransferTargetAccount(
 		transferRef: string | null,
 		fallbackAccountId: string | null | undefined,
@@ -957,18 +996,11 @@ export function mapYnabPlanToNormalizedImport(
 				subTransferRef,
 				sub.transfer_account_id,
 			);
-			const peekedSubFlagRef = flagRegistry.register(
+			const subFlagTag = registerSplitFlagTag(
 				sub.flag_color,
 				sub.flag_name,
-				{ countTransaction: false },
+				txCountedFlagRefs,
 			);
-			const subFlagTag =
-				peekedSubFlagRef && !txCountedFlagRefs.has(peekedSubFlagRef)
-					? flagRegistry.register(sub.flag_color, sub.flag_name, {
-							countTransaction: true,
-						})
-					: peekedSubFlagRef;
-			if (subFlagTag) txCountedFlagRefs.add(subFlagTag);
 
 			return {
 				ref: sub.id,
@@ -1165,22 +1197,15 @@ export function mapYnabPlanToNormalizedImport(
 
 		const splits: NormalizedScheduledSplit[] = rawSubs.map((sub, index) => {
 			const xfer = splitTransferInfo[index];
-			const peekedSubFlagRef = flagRegistry.register(
+			const subFlagTag = registerSplitFlagTag(
 				sub.flag_color,
 				sub.flag_name,
-				{ countTransaction: false },
+				scheduleCountedFlagRefs,
 			);
-			const subFlagTag =
-				peekedSubFlagRef && !scheduleCountedFlagRefs.has(peekedSubFlagRef)
-					? flagRegistry.register(sub.flag_color, sub.flag_name, {
-							countTransaction: true,
-						})
-					: peekedSubFlagRef;
-			if (subFlagTag) scheduleCountedFlagRefs.add(subFlagTag);
 
 			return {
 				ref: sub.id,
-				categoryRef: resolveCategoryRef(
+				categoryRef: resolveScheduledCategoryRef(
 					sub.category_id,
 					account,
 					xfer.targetAccount,
@@ -1226,7 +1251,7 @@ export function mapYnabPlanToNormalizedImport(
 			categoryRef:
 				splits.length > 0
 					? null
-					: resolveCategoryRef(
+					: resolveScheduledCategoryRef(
 							rawSched.category_id,
 							account,
 							topTransfer.targetAccount,
@@ -1343,7 +1368,7 @@ export function mapYnabPlanToNormalizedImport(
 		const noun = skippedTargets.length === 1 ? "Target" : "Targets";
 		warnings.push({
 			code: "ynab_targets_skipped",
-			message: `${skippedTargets.length} YNAB category ${noun} could not be mapped and ${skippedTargets.length === 1 ? "was" : "were"} skipped: ${skippedTargets.join(", ")}.`,
+			message: `${skippedTargets.length} YNAB Category ${noun} could not be mapped and ${skippedTargets.length === 1 ? "was" : "were"} skipped: ${skippedTargets.join(", ")}.`,
 		});
 	}
 	if (skippedCcSnoozes.length > 0) {
