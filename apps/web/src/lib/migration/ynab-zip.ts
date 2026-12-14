@@ -374,7 +374,10 @@ const SINGLE_CHAR_CURRENCY_SYMBOLS: ReadonlyArray<[string, string]> = [
 ];
 
 function detectCurrencyInAmount(raw: string): string | null {
-	const value = raw.replace(/[\u200E\u200F\u061C]/g, "").trim();
+	const value = raw
+		.replace(/[\u200E\u200F\u061C]/g, "")
+		.replace(/\u2212/g, "-")
+		.trim();
 	if (!value) return null;
 
 	// Explicit ISO 4217 code at start or end (e.g. "EUR 100.00", "-EUR 100,00", "100.00 CAD")
@@ -728,11 +731,7 @@ export function parseYnabExportZip(
 			'Plan file is missing the required "Assigned" (or "Budgeted") column header.',
 		);
 	}
-	if (
-		planCombinedCol === undefined &&
-		planCategoryCol === undefined &&
-		planGroupCol === undefined
-	) {
+	if (planCombinedCol === undefined && planCategoryCol === undefined) {
 		headerErrors.push(
 			'Plan file is missing category columns ("Category Group/Category" or "Category Group" and "Category").',
 		);
@@ -1296,6 +1295,30 @@ export function parseYnabExportZip(
 	const stagedTransactions: StagedTransaction[] = [];
 	let incompleteSplitRowCount = 0;
 
+	const matchesSplitSequence = (
+		startIdx: number,
+		expectedCount: number,
+		step: 1 | -1,
+	): boolean => {
+		if (startIdx + expectedCount > parsedRegisterRows.length) return false;
+		const first = parsedRegisterRows[startIdx];
+		const startIndex = step === 1 ? 1 : expectedCount;
+		for (let offset = 0; offset < expectedCount; offset++) {
+			const candidate = parsedRegisterRows[startIdx + offset];
+			const candMarker = candidate.splitMarker;
+			if (
+				!candMarker ||
+				candMarker.total !== expectedCount ||
+				candMarker.index !== startIndex + offset * step ||
+				candidate.accountKey !== first.accountKey ||
+				candidate.date !== first.date
+			) {
+				return false;
+			}
+		}
+		return true;
+	};
+
 	let idx = 0;
 	while (idx < parsedRegisterRows.length) {
 		const row = parsedRegisterRows[idx];
@@ -1311,26 +1334,13 @@ export function parseYnabExportZip(
 			marker.total >= 2 &&
 			(marker.index === 1 || marker.index === marker.total)
 		) {
-			const step = marker.index === 1 ? 1 : -1;
+			const step: 1 | -1 = marker.index === 1 ? 1 : -1;
 			const expectedCount = marker.total;
-			let validSequence = idx + expectedCount <= parsedRegisterRows.length;
-
-			if (validSequence) {
-				for (let offset = 0; offset < expectedCount; offset++) {
-					const candidate = parsedRegisterRows[idx + offset];
-					const candMarker = candidate.splitMarker;
-					if (
-						!candMarker ||
-						candMarker.total !== expectedCount ||
-						candMarker.index !== marker.index + offset * step ||
-						candidate.accountKey !== row.accountKey ||
-						candidate.date !== row.date
-					) {
-						validSequence = false;
-						break;
-					}
-				}
-			}
+			const validSequence =
+				step === 1
+					? matchesSplitSequence(idx, expectedCount, 1)
+					: matchesSplitSequence(idx, expectedCount, -1) &&
+						!matchesSplitSequence(idx + expectedCount - 1, expectedCount, 1);
 
 			if (validSequence) {
 				const seqRows = parsedRegisterRows.slice(idx, idx + expectedCount);

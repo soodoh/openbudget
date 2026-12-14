@@ -667,12 +667,130 @@ describe("YNAB Export ZIP Migration Import", () => {
 			/malformed CSV\/TSV syntax/i,
 		);
 
-		// 8. Missing required headers
+		// 8. Missing required headers (including Plan with Category Group but missing Category)
 		const missingHeaders = buildZipArchive([
 			{ name: "Plan.csv", content: "Foo,Bar\n1,2\n" },
 			{ name: "Register.csv", content: "Account,Date,Outflow,Inflow\n" },
 		]);
 		await expectBlocked(missingHeaders.toString("base64"), /required "Month"/i);
+
+		const groupOnlyPlan = buildZipArchive([
+			{
+				name: "Plan.csv",
+				content: "Month,Category Group,Assigned\nMar 2026,Bills,$100.00\n",
+			},
+			{ name: "Register.csv", content: "Account,Date,Outflow,Inflow\n" },
+		]);
+		await expectBlocked(
+			groupOnlyPlan.toString("base64"),
+			/missing category columns/i,
+		);
+	});
+
+	it("does not let an orphaned Split (N/N) steal a following valid ascending Split (1/N)..(N/N) sequence", async () => {
+		const planCsv = [
+			"Month,Category Group,Category,Assigned",
+			'Mar 2026,Bills,Rent,"$1,000.00"',
+			'Mar 2026,Everyday,Groceries,"$200.00"',
+		].join("\n");
+		const registerCsv = [
+			"Account,Flag,Date,Payee,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			"Checking,,2026-03-05,Stray Payee,Everyday,Groceries,Split (2/2) Orphan line,$15.00,$0.00,Cleared",
+			"Checking,,2026-03-05,Store,Bills,Rent,Split (1/2) Rent share,$100.00,$0.00,Cleared",
+			"Checking,,2026-03-05,Store,Everyday,Groceries,Split (2/2) Grocery share,$25.00,$0.00,Cleared",
+		].join("\n");
+
+		const zip = buildZipArchive([
+			{ name: "SplitGuard - Plan.csv", content: planCsv },
+			{ name: "SplitGuard - Register.csv", content: registerCsv },
+		]);
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: zip.toString("base64") },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.warnings).toEqual([
+			expect.objectContaining({
+				code: "ynab_incomplete_split_rows",
+				message: expect.stringContaining("1 Register row"),
+			}),
+		]);
+		expect(preview.counts).toMatchObject({
+			transactions: 2,
+			splits: 2,
+		});
+		expect(preview.accounts[0]?.balance).toBe(-14_000);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabZip: { zipBase64: zip.toString("base64") },
+			name: "Split Guard Commit",
+		});
+		const checking = new AccountService(db).list(committed.id)[0];
+		const txs = new TransactionService(db).list(committed.id, {
+			accountId: checking.id,
+		}).transactions;
+		expect(txs).toHaveLength(2);
+		const orphan = txs.find((tx) => tx.splits.length === 0);
+		const validSplit = txs.find((tx) => tx.splits.length === 2);
+		expect(orphan).toMatchObject({
+			amount: -1_500,
+			memo: "Split (2/2) Orphan line",
+		});
+		expect(validSplit).toMatchObject({ amount: -12_500 });
+		expect(validSplit?.splits).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ amount: -10_000, memo: "Rent share" }),
+				expect.objectContaining({ amount: -2_500, memo: "Grocery share" }),
+			]),
+		);
+	});
+
+	it("detects currencies with Unicode minus (\\u2212) prefixes for both ISO codes and multi-char symbols", async () => {
+		const eurPlan = [
+			"Month,Category Group,Category,Assigned",
+			'Mar 2026,Living,Refunds,"\u2212EUR 100,00"',
+		].join("\n");
+		const eurRegister = [
+			"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+			'Giro,2026-03-01,Vendor,Living,Refunds,"\u2212EUR 50,00","",Cleared',
+		].join("\n");
+		const eurZip = buildZipArchive([
+			{ name: "UnicodeMinusEur - Plan.csv", content: eurPlan },
+			{ name: "UnicodeMinusEur - Register.csv", content: eurRegister },
+		]);
+
+		const eurPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: eurZip.toString("base64") },
+		});
+		expect(eurPreview.canCommit).toBe(true);
+		expect(eurPreview.budget?.currency).toBe("EUR");
+		expect(eurPreview.accounts[0]?.balance).toBe(-5_000);
+
+		const cadPlan = [
+			"Month,Category Group,Category,Assigned",
+			'Mar 2026,Living,Refunds,"\u2212CA$100.00"',
+		].join("\n");
+		const cadRegister = [
+			"Account,Date,Payee,Category Group,Category,Outflow,Inflow,Cleared",
+			'Chequing,2026-03-01,Vendor,Living,Refunds,"\u2212CA$40.00","",Cleared',
+		].join("\n");
+		const cadZip = buildZipArchive([
+			{ name: "UnicodeMinusCad - Plan.csv", content: cadPlan },
+			{ name: "UnicodeMinusCad - Register.csv", content: cadRegister },
+		]);
+
+		const cadPreview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: cadZip.toString("base64") },
+		});
+		expect(cadPreview.canCommit).toBe(true);
+		expect(cadPreview.budget?.currency).toBe("CAD");
+		expect(cadPreview.accounts[0]?.balance).toBe(-4_000);
 	});
 
 	it("handles negative ISO-prefixed currency, distinct Slate vs custom flags, and signed negative Inflow values", async () => {
