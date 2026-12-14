@@ -48,20 +48,22 @@ import { AccountsSummaryBand } from "./accounts-summary-band";
 import { BudgetSnapshotBand } from "./budget-snapshot-band";
 import { DashboardWidgetDock } from "./dashboard-widget-dock";
 
+function WidgetBodySkeleton(): React.ReactElement {
+	return (
+		<div role="status" className="space-y-2">
+			<Skeleton className="h-7 w-32" />
+			<Skeleton className="h-16 w-full" />
+		</div>
+	);
+}
+
 function renderWidgetBody(
 	widgetId: DashboardWidgetId,
 	dashboard: DashboardResponse,
 ): React.ReactElement {
 	if (widgetId === "budget_snapshot") {
 		const payload = dashboard.payloads.budget_snapshot;
-		if (!payload) {
-			return (
-				<div role="status" className="space-y-2">
-					<Skeleton className="h-7 w-32" />
-					<Skeleton className="h-16 w-full" />
-				</div>
-			);
-		}
+		if (!payload) return <WidgetBodySkeleton />;
 		return (
 			<BudgetSnapshotBand
 				payload={payload}
@@ -72,14 +74,7 @@ function renderWidgetBody(
 	}
 	if (widgetId === "accounts_summary") {
 		const payload = dashboard.payloads.accounts_summary;
-		if (!payload) {
-			return (
-				<div role="status" className="space-y-2">
-					<Skeleton className="h-7 w-32" />
-					<Skeleton className="h-16 w-full" />
-				</div>
-			);
-		}
+		if (!payload) return <WidgetBodySkeleton />;
 		return (
 			<AccountsSummaryBand
 				payload={payload}
@@ -111,7 +106,7 @@ function SortableStreamBand({
 		transform,
 		transition,
 		isDragging,
-	} = useSortable({ id: widget.id });
+	} = useSortable({ id: widget.id, disabled: saving });
 
 	return (
 		<section
@@ -134,9 +129,10 @@ function SortableStreamBand({
 							type="button"
 							{...attributes}
 							{...listeners}
+							disabled={saving}
 							aria-label={`Drag to reorder ${widget.label}`}
 							title={`Drag vertically to reorder ${widget.label}`}
-							className="mt-0.5 cursor-grab touch-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+							className="mt-0.5 cursor-grab touch-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-50"
 						>
 							<GripVertical aria-hidden="true" className="size-4" />
 						</button>

@@ -394,6 +394,50 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 		);
 	});
 
+	it("shows Loans and Investments family cards when open accounts exist in those families", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			accountsSummary: {
+				totalBalance: 1_200_000,
+				openAccountCount: 5,
+				families: [
+					{ family: "cash", label: "Cash", balance: 100_000, accountCount: 1 },
+					{
+						family: "credit_cards",
+						label: "Credit Cards",
+						balance: 0,
+						accountCount: 0,
+					},
+					{
+						family: "loans",
+						label: "Loans",
+						balance: -400_000,
+						accountCount: 1,
+					},
+					{
+						family: "investments",
+						label: "Investments",
+						balance: 1_500_000,
+						accountCount: 2,
+					},
+					{
+						family: "tracking",
+						label: "Tracking",
+						balance: 0,
+						accountCount: 1,
+					},
+				],
+			},
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+		const accountsBand = page.getByRole("region", { name: "Accounts Summary" });
+		await expect.element(accountsBand.getByText("Loans")).toBeVisible();
+		await expect.element(accountsBand.getByText("-$4,000.00")).toBeVisible();
+		await expect.element(accountsBand.getByText("Investments")).toBeVisible();
+		await expect.element(accountsBand.getByText("$15,000.00")).toBeVisible();
+	});
+
 	it("renders Forecast Mode Budget Snapshot for both Flex Layout (with pacing tick) and Category Layout", async () => {
 		createFakeDashboardApi({
 			budget: forecastBudget,

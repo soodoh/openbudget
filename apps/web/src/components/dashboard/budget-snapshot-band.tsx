@@ -15,6 +15,11 @@ function clampPercent(value: number): number {
 	return Math.min(100, Math.max(0, Math.round(value)));
 }
 
+function spentPercent(actual: number, budgetPool: number): number {
+	if (budgetPool > 0) return clampPercent((actual / budgetPool) * 100);
+	return actual > 0 ? 100 : 0;
+}
+
 function ZeroBasedSnapshotBody({
 	payload,
 	budgetId,
@@ -139,7 +144,7 @@ function ZeroBasedSnapshotBody({
 						aria-label="Targets Summary progress"
 						aria-valuemin={0}
 						aria-valuemax={100}
-						aria-valuenow={targets.progressPercent}
+						aria-valuenow={hideAmounts ? undefined : targets.progressPercent}
 						aria-valuetext={
 							hideAmounts
 								? `${formatAmount(targets.fundedTotal, currency)} of ${formatAmount(targets.activeTargetTotal, currency)}`
@@ -195,23 +200,13 @@ function ForecastSnapshotBody({
 	const flexBudgetPool = flex
 		? flex.planned + (flex.rolloverActive ? flex.rolloverCarry : 0)
 		: 0;
-	const flexSpentPercent = flex
-		? flexBudgetPool > 0
-			? clampPercent((flex.actual / flexBudgetPool) * 100)
-			: flex.actual > 0
-				? 100
-				: 0
-		: 0;
+	const flexSpentPercent = flex ? spentPercent(flex.actual, flexBudgetPool) : 0;
 	const flexPacingLabel = flex
 		? `Today: Day ${flex.pacing.dayOfMonth} of ${flex.pacing.daysInMonth}`
 		: "";
 
 	const categorySpentPercent = category
-		? category.expensePlanned > 0
-			? clampPercent((category.expenseActual / category.expensePlanned) * 100)
-			: category.expenseActual > 0
-				? 100
-				: 0
+		? spentPercent(category.expenseActual, category.expensePlanned)
 		: 0;
 
 	return (
@@ -274,7 +269,7 @@ function ForecastSnapshotBody({
 							aria-label="Flex Budget progress"
 							aria-valuemin={0}
 							aria-valuemax={100}
-							aria-valuenow={flexSpentPercent}
+							aria-valuenow={hideAmounts ? undefined : flexSpentPercent}
 							aria-valuetext={`${formatAmount(flex.actual, currency)} of ${formatAmount(flex.planned, currency)}`}
 							className={cn(
 								"h-full rounded-full transition-[width]",
@@ -336,7 +331,7 @@ function ForecastSnapshotBody({
 						aria-label="Category spending progress"
 						aria-valuemin={0}
 						aria-valuemax={100}
-						aria-valuenow={categorySpentPercent}
+						aria-valuenow={hideAmounts ? undefined : categorySpentPercent}
 						aria-valuetext={`${formatAmount(category.expenseActual, currency)} of ${formatAmount(category.expensePlanned, currency)}`}
 						className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
 					>
