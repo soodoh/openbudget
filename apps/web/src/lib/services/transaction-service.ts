@@ -3,6 +3,7 @@ import {
 	desc,
 	eq,
 	getTableColumns,
+	gt,
 	gte,
 	inArray,
 	isNotNull,
@@ -184,7 +185,29 @@ const bulkInput = z.discriminatedUnion("action", [
 	}),
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
+
+/**
+ * Lets a caller that explicitly asked for it (the `/api/v1`
+ * `allow_reconciled_override`) edit or delete reconciled rows, which the
+ * Register never does.
+ */
+export interface ReconciledOverride {
+	allowReconciled?: boolean;
+}
+
+/** What `listForDeltaSync` narrows to; every field is optional. */
+export interface DeltaSyncTransactionFilter {
+	accountId?: string;
+	/** Matches the row's Category or any of its split lines'. */
+	categoryId?: string;
+	startDate?: Ledger.TransactionListFilter["startDate"];
+	endDate?: Ledger.TransactionListFilter["endDate"];
+	reviewStatus?: Ledger.TransactionListFilter["reviewStatus"];
+	/** Only rows whose **Budget Revision** moved past this one. */
+	changedAfterRevision?: number;
+}
 const immediate = { behavior: "immediate" } as const;
+const DTO_CHUNK_SIZE = 500;
 
 function decodeCursor(cursor: string) {
 	try {
@@ -335,6 +358,7 @@ function deleteSelectedTransactions(
 	budgetId: string,
 	ids: string[],
 	confirmed: Ledger.ConfirmedSplitRemoval[] = [],
+	options: ReconciledOverride = {},
 ) {
 	return db.transaction((tx) => {
 		deleteEntries(
@@ -342,6 +366,7 @@ function deleteSelectedTransactions(
 			budgetId,
 			loadAffectedEntries(tx, budgetId, ids),
 			confirmed,
+			options,
 		);
 		return { ok: true as const, count: ids.length };
 	}, immediate);
@@ -355,6 +380,7 @@ function deleteEntries(
 		splitTransferParentByCounterpart,
 	}: ReturnType<typeof loadAffectedEntries>,
 	confirmed: Ledger.ConfirmedSplitRemoval[],
+	{ allowReconciled = false }: ReconciledOverride = {},
 ) {
 	const byId = new Map(affected.map((row) => [row.id, row]));
 	const deleteIds = new Set(byId.keys());
@@ -386,7 +412,7 @@ function deleteEntries(
 		budgetId,
 		[...byId.values()].map((row) => row.accountId),
 	);
-	if ([...byId.values()].some((row) => row.reconciled)) {
+	if (!allowReconciled && [...byId.values()].some((row) => row.reconciled)) {
 		throw new ServiceError(
 			409,
 			"Cannot delete a reconciled transaction or change a reconciled parent split",
@@ -985,6 +1011,7 @@ function saveSplits(
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
+	allowReconciled = false,
 ) {
 	const before = new Map(previous.map((line) => [line.id, line]));
 	const visited = new Set<string>();
@@ -1029,6 +1056,7 @@ function saveSplits(
 		throw new ServiceError(409, "Invalid reciprocal split transfer link");
 	}
 	if (
+		!allowReconciled &&
 		parent.previousAccountId !== parent.accountId &&
 		oldCounterparts.some((leg) => leg.reconciled)
 	) {
@@ -1069,7 +1097,7 @@ function saveSplits(
 				remaining.delete(retained.id);
 				const changesFacts =
 					retained.amount !== paired.amount || retained.date !== paired.date;
-				if (retained.reconciled && changesFacts) {
+				if (!allowReconciled && retained.reconciled && changesFacts) {
 					throw new ServiceError(
 						409,
 						"Cannot change reconciled transaction facts",
@@ -1097,7 +1125,10 @@ function saveSplits(
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
-	if ([...remaining.values()].some((leg) => leg.reconciled)) {
+	if (
+		!allowReconciled &&
+		[...remaining.values()].some((leg) => leg.reconciled)
+	) {
 		throw new ServiceError(
 			409,
 			"Cannot remove a reconciled split transfer counterpart",
@@ -1155,6 +1186,7 @@ function saveEntry(
 	current?: Entry,
 	other?: Entry,
 	isSplitCounterpart = false,
+	allowReconciled = false,
 ) {
 	const accountId = input.accountId ?? current?.accountId;
 	const date = input.date ?? current?.date;
@@ -1217,8 +1249,9 @@ function saveEntry(
 	const changesClearingOrSplits =
 		input.cleared === false || replacementSplits !== undefined;
 	if (
-		(current?.reconciled && changesClearingOrSplits) ||
-		(structuralEdit && (current?.reconciled || other?.reconciled))
+		!allowReconciled &&
+		((current?.reconciled && changesClearingOrSplits) ||
+			(structuralEdit && (current?.reconciled || other?.reconciled)))
 	) {
 		throw new ServiceError(409, "Cannot change reconciled transaction facts");
 	}
@@ -1374,6 +1407,7 @@ function saveEntry(
 			},
 			previousSplits,
 			replacementSplits,
+			allowReconciled,
 		);
 	}
 	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
@@ -1614,6 +1648,54 @@ export class TransactionService {
 		};
 	}
 
+	/**
+	 * Every matching row, newest first and unpaged, for Delta Sync readers
+	 * that need the whole set under one **Budget Revision**. A split-line or
+	 * Tag edit counts as a change to its transaction (the revision triggers
+	 * stamp the parent).
+	 */
+	listForDeltaSync(
+		budgetId: string,
+		filter: DeltaSyncTransactionFilter = {},
+	): Ledger.TransactionDto[] {
+		const { accountId, categoryId, startDate, endDate, reviewStatus } = filter;
+		const { changedAfterRevision } = filter;
+		const where = and(
+			accountId ? eq(transaction.accountId, accountId) : undefined,
+			categoryId
+				? or(
+						eq(transaction.categoryId, categoryId),
+						sql`exists (
+							select 1 from ${transactionSplit}
+							where ${transactionSplit.transactionId} = ${transaction.id}
+								and ${transactionSplit.categoryId} = ${categoryId}
+						)`,
+					)
+				: undefined,
+			startDate ? gte(transaction.date, startDate) : undefined,
+			endDate ? lte(transaction.date, endDate) : undefined,
+			reviewStatus ? eq(transaction.reviewStatus, reviewStatus) : undefined,
+			changedAfterRevision === undefined
+				? undefined
+				: gt(transaction.updatedRevision, changedAfterRevision),
+		);
+		const rows = entries(this.db, budgetId, where)
+			.orderBy(
+				desc(transaction.date),
+				desc(transaction.createdAt),
+				desc(transaction.id),
+			)
+			.all();
+		// toDtos binds every id; chunk to stay under SQLite's variable limit.
+		const dtos: Ledger.TransactionDto[] = [];
+		for (let start = 0; start < rows.length; start += DTO_CHUNK_SIZE) {
+			dtos.push(
+				...toDtos(this.db, budgetId, rows.slice(start, start + DTO_CHUNK_SIZE)),
+			);
+		}
+		return dtos;
+	}
+
 	create(
 		budgetId: string,
 		draft: Ledger.CreateTransactionInput,
@@ -1631,6 +1713,7 @@ export class TransactionService {
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
 		actorRole: BudgetRole = "editor",
+		{ allowReconciled = false }: ReconciledOverride = {},
 	): Ledger.TransactionDto {
 		requireWriteRole(actorRole);
 		if (
@@ -1658,6 +1741,7 @@ export class TransactionService {
 				current,
 				counterparts.get(transactionId),
 				splitTransferParentByCounterpart.has(transactionId),
+				allowReconciled,
 			);
 			return toDtos(db, budgetId, [
 				requireEntry(db, budgetId, transactionId),
@@ -1670,6 +1754,7 @@ export class TransactionService {
 		transactionId: string,
 		actorRole: BudgetRole = "editor",
 		draft: Ledger.DeleteTransactionInput = {},
+		options: ReconciledOverride = {},
 	): void {
 		requireWriteRole(actorRole);
 		const { confirmedSplitRemovals } = ledgerInput(deleteInput, draft);
@@ -1678,6 +1763,7 @@ export class TransactionService {
 			budgetId,
 			[transactionId],
 			confirmedSplitRemovals,
+			options,
 		);
 	}
 
