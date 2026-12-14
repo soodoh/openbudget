@@ -2861,6 +2861,31 @@ describe("RecurringService", () => {
 			]);
 		});
 
+		it("prefers a row on its own date and a Link over a posted row, with no date twice", () => {
+			const bill = schedule({ nextDate: "2026-02-01" });
+			const feb = schedules.postOccurrence("budget", bill, "2026-02-01");
+			const mar = schedules.postOccurrence("budget", bill, "2026-03-01");
+			// March's row was re-dated onto February's neighbor day, not February's own.
+			new TransactionService(db).update("budget", mar.transactionId, {
+				date: "2026-02-02",
+			});
+			const linked = ledgerRow({ date: "2026-04-06", amount: -299 });
+			schedules.linkOccurrence("budget", bill, "2026-04-01", linked, "editor");
+
+			const history = recurring.getScheduleHistory("budget", bill, NOW);
+			expect(
+				history.map(({ dueDate, resolution }) => [
+					dueDate,
+					resolution?.transactionId,
+					resolution?.via,
+				]),
+			).toEqual([
+				["2026-04-01", linked, "link"],
+				["2026-03-01", mar.transactionId, "schedule"],
+				["2026-02-01", feb.transactionId, "schedule"],
+			]);
+		});
+
 		it("rejects a schedule in another budget or an unknown one", () => {
 			const bill = schedule({});
 			expect(() => recurring.getScheduleHistory("other", bill, NOW)).toThrow(
