@@ -1,66 +1,391 @@
-import { Link } from "@tanstack/react-router";
-import { ArrowRight, Settings } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
+	closestCenter,
+	DndContext,
+	type DragEndEvent,
+	KeyboardSensor,
+	PointerSensor,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
+	arrayMove,
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+	verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	EyeOff,
+	GripVertical,
+	RotateCcw,
+	SlidersHorizontal,
+} from "lucide-react";
+import { useId, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetSummary } from "@/lib/contracts/budget";
-import { BUDGET_MODE_LABELS } from "@/lib/contracts/common";
+import {
+	BUDGET_MODE_LABELS,
+	type DashboardLandingTab,
+	type DashboardWidgetId,
+} from "@/lib/contracts/common";
+import {
+	type DashboardResponse,
+	type DashboardWidgetMeta,
+	mergeVisibleDashboardWidgetOrder,
+} from "@/lib/contracts/dashboard";
+import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	useDashboard,
+	useResetDashboardPreferences,
+	useUpdateDashboardPreferences,
+} from "@/lib/hooks/use-dashboard-preferences";
+import { cn } from "@/lib/utils";
+import { AccountsSummaryBand } from "./accounts-summary-band";
+import { BudgetSnapshotBand } from "./budget-snapshot-band";
+import { DashboardWidgetDock } from "./dashboard-widget-dock";
+
+function renderWidgetBody(
+	widgetId: DashboardWidgetId,
+	dashboard: DashboardResponse,
+): React.ReactElement {
+	if (widgetId === "budget_snapshot") {
+		const payload = dashboard.payloads.budget_snapshot;
+		if (!payload) {
+			return (
+				<div role="status" className="space-y-2">
+					<Skeleton className="h-7 w-32" />
+					<Skeleton className="h-16 w-full" />
+				</div>
+			);
+		}
+		return (
+			<BudgetSnapshotBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "accounts_summary") {
+		const payload = dashboard.payloads.accounts_summary;
+		if (!payload) {
+			return (
+				<div role="status" className="space-y-2">
+					<Skeleton className="h-7 w-32" />
+					<Skeleton className="h-16 w-full" />
+				</div>
+			);
+		}
+		return (
+			<AccountsSummaryBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	return <p className="text-sm text-muted-foreground">Widget unavailable.</p>;
+}
+
+function SortableStreamBand({
+	widget,
+	dashboard,
+	showControls,
+	saving,
+	onHide,
+}: {
+	widget: DashboardWidgetMeta;
+	dashboard: DashboardResponse;
+	showControls: boolean;
+	saving: boolean;
+	onHide: (widgetId: DashboardWidgetId) => void;
+}): React.ReactElement {
+	const {
+		attributes,
+		listeners,
+		setNodeRef,
+		transform,
+		transition,
+		isDragging,
+	} = useSortable({ id: widget.id });
+
+	return (
+		<section
+			ref={setNodeRef}
+			data-dashboard-band={widget.id}
+			aria-label={widget.label}
+			style={{
+				transform: CSS.Transform.toString(transform),
+				transition,
+			}}
+			className={cn(
+				"rounded-xl border border-border bg-card shadow-xs transition-shadow",
+				isDragging && "z-10 ring-2 ring-primary/40 shadow-md",
+			)}
+		>
+			<div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-12 md:items-start">
+				<div className="flex items-start justify-between gap-2 md:col-span-4 md:border-r md:border-border/60 md:pr-4">
+					<div className="flex items-start gap-2">
+						<button
+							type="button"
+							{...attributes}
+							{...listeners}
+							aria-label={`Drag to reorder ${widget.label}`}
+							title={`Drag vertically to reorder ${widget.label}`}
+							className="mt-0.5 cursor-grab touch-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+						>
+							<GripVertical aria-hidden="true" className="size-4" />
+						</button>
+						<div>
+							<h2 className="text-sm font-semibold">{widget.label}</h2>
+							<p className="mt-0.5 text-xs text-muted-foreground">
+								{widget.description}
+							</p>
+						</div>
+					</div>
+					{showControls && (
+						<Button
+							type="button"
+							size="icon-xs"
+							variant="ghost"
+							disabled={saving}
+							onClick={() => onHide(widget.id)}
+							aria-label={`Hide ${widget.label}`}
+							title={`Hide ${widget.label}`}
+						>
+							<EyeOff aria-hidden="true" className="size-3.5" />
+						</Button>
+					)}
+				</div>
+
+				<div className="md:col-span-8">
+					{renderWidgetBody(widget.id, dashboard)}
+				</div>
+			</div>
+		</section>
+	);
+}
 
 export function DashboardShell({
+	userId,
 	budget,
 }: {
+	userId: string;
 	budget: BudgetSummary;
 }): React.ReactElement {
+	const [dockOpen, setDockOpen] = useState(true);
+	const dockId = useId();
+	const queryClient = useQueryClient();
+	const dashboardQuery = useDashboard(userId, budget.id);
+	const updatePreferences = useUpdateDashboardPreferences(userId, budget.id);
+	const resetPreferences = useResetDashboardPreferences(userId, budget.id);
+	const saving = updatePreferences.isPending || resetPreferences.isPending;
+
+	const sensors = useSensors(
+		useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+		useSensor(KeyboardSensor, {
+			coordinateGetter: sortableKeyboardCoordinates,
+		}),
+	);
+
+	const dashboard = dashboardQuery.data;
+	const visibleWidgets =
+		dashboard?.widgets.filter((widget) => widget.visible) ?? [];
+
+	function handleDragEnd(event: DragEndEvent) {
+		if (!dashboard) return;
+		const { active, over } = event;
+		if (!over || active.id === over.id) return;
+
+		const visibleIds = visibleWidgets.map((widget) => widget.id);
+		const oldIndex = visibleIds.indexOf(active.id as DashboardWidgetId);
+		const newIndex = visibleIds.indexOf(over.id as DashboardWidgetId);
+		if (oldIndex === -1 || newIndex === -1) return;
+
+		const reorderedVisibleIds = arrayMove(visibleIds, oldIndex, newIndex);
+		const mergedOrder = mergeVisibleDashboardWidgetOrder(
+			dashboard.preferences.widgetOrder,
+			reorderedVisibleIds,
+		);
+
+		const dashKey = queryKeys.dashboard(userId, budget.id);
+		const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+		const widgetById = new Map(
+			dashboard.widgets.map((widget) => [widget.id, widget]),
+		);
+		const optimisticWidgets = mergedOrder
+			.map((id) => widgetById.get(id))
+			.filter((widget): widget is DashboardWidgetMeta => widget !== undefined);
+
+		queryClient.setQueryData<DashboardResponse>(dashKey, {
+			...dashboard,
+			preferences: {
+				...dashboard.preferences,
+				widgetOrder: mergedOrder,
+			},
+			widgets: optimisticWidgets,
+		});
+
+		resetPreferences.reset();
+		updatePreferences.mutate(
+			{ widgetOrder: mergedOrder },
+			{
+				onError: () => {
+					if (previous) {
+						queryClient.setQueryData(dashKey, previous);
+					}
+				},
+			},
+		);
+	}
+
+	function handleToggleWidget(widgetId: DashboardWidgetId) {
+		if (!dashboard) return;
+		const hidden = new Set(dashboard.preferences.hiddenWidgetIds);
+		if (hidden.has(widgetId)) {
+			hidden.delete(widgetId);
+		} else {
+			hidden.add(widgetId);
+		}
+		resetPreferences.reset();
+		updatePreferences.mutate({ hiddenWidgetIds: Array.from(hidden) });
+	}
+
+	function handleChangeLandingTab(defaultLandingTab: DashboardLandingTab) {
+		resetPreferences.reset();
+		updatePreferences.mutate({ defaultLandingTab });
+	}
+
+	function handleResetDefaults() {
+		updatePreferences.reset();
+		resetPreferences.mutate();
+	}
+
+	const mutationError = updatePreferences.error ?? resetPreferences.error;
+
 	return (
-		<div className="mx-auto max-w-6xl space-y-5">
+		<div className="mx-auto max-w-5xl space-y-4">
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div>
 					<div className="flex flex-wrap items-center gap-2">
-						<h1 className="text-2xl font-semibold">Dashboard</h1>
+						<h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
 						<Badge variant="secondary">{BUDGET_MODE_LABELS[budget.mode]}</Badge>
 					</div>
 					<p className="text-sm text-muted-foreground">
-						Your customizable overview for {budget.name}.
+						Focus Stream overview for {budget.name}.
 					</p>
 				</div>
-				<div className="flex flex-wrap gap-2">
-					<Link
-						to="/budgets/$budgetId/budget"
-						params={{ budgetId: budget.id }}
-						className={buttonVariants({ variant: "outline", size: "sm" })}
-					>
-						Open Budget <ArrowRight />
-					</Link>
-					<Link
-						to="/budgets/$budgetId/settings"
-						params={{ budgetId: budget.id }}
-						className={buttonVariants({ variant: "ghost", size: "sm" })}
-					>
-						<Settings /> Landing Tab Settings
-					</Link>
-				</div>
+				<Button
+					type="button"
+					size="sm"
+					variant={dockOpen ? "default" : "outline"}
+					aria-expanded={dockOpen}
+					aria-controls={dockId}
+					onClick={() => setDockOpen((open) => !open)}
+					className="gap-1.5"
+				>
+					<SlidersHorizontal aria-hidden="true" className="size-3.5" />
+					{dockOpen ? "Hide Widget Dock" : "Widget Dock"}
+				</Button>
 			</div>
-			<Card>
-				<CardHeader>
-					<CardTitle>Focus Stream</CardTitle>
-					<CardDescription>
-						Customizable Dashboard widgets for {BUDGET_MODE_LABELS[budget.mode]}{" "}
-						will appear here.
-					</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<p className="text-sm text-muted-foreground">
-						You can configure your default landing tab anytime in Budget
-						Settings.
-					</p>
-				</CardContent>
-			</Card>
+
+			{mutationError && (
+				<p role="alert" className="text-sm text-destructive">
+					{mutationError.message}
+				</p>
+			)}
+
+			{dashboardQuery.isPending ? (
+				<div role="status" className="space-y-3">
+					<span className="sr-only">Loading dashboard…</span>
+					<Skeleton className="h-24 w-full rounded-xl" />
+					<Skeleton className="h-36 w-full rounded-xl" />
+					<Skeleton className="h-36 w-full rounded-xl" />
+				</div>
+			) : dashboardQuery.isError || !dashboard ? (
+				<p role="alert" className="text-sm text-destructive">
+					Unable to load dashboard.
+				</p>
+			) : (
+				<>
+					{dockOpen && (
+						<DashboardWidgetDock
+							id={dockId}
+							mode={budget.mode}
+							widgets={dashboard.widgets}
+							defaultLandingTab={dashboard.preferences.defaultLandingTab}
+							saving={saving}
+							onToggleWidget={handleToggleWidget}
+							onChangeLandingTab={handleChangeLandingTab}
+							onResetDefaults={handleResetDefaults}
+							onClose={() => setDockOpen(false)}
+						/>
+					)}
+
+					{visibleWidgets.length > 0 ? (
+						<DndContext
+							sensors={sensors}
+							collisionDetection={closestCenter}
+							onDragEnd={handleDragEnd}
+						>
+							<SortableContext
+								items={visibleWidgets.map((widget) => widget.id)}
+								strategy={verticalListSortingStrategy}
+							>
+								<div className="space-y-3">
+									{visibleWidgets.map((widget) => (
+										<SortableStreamBand
+											key={widget.id}
+											widget={widget}
+											dashboard={dashboard}
+											showControls={dockOpen}
+											saving={saving}
+											onHide={handleToggleWidget}
+										/>
+									))}
+								</div>
+							</SortableContext>
+						</DndContext>
+					) : (
+						<div className="space-y-3 rounded-xl border border-dashed border-border p-8 text-center">
+							<p className="text-sm font-medium">All widgets are hidden.</p>
+							<p className="text-xs text-muted-foreground">
+								Re-enable a widget in the Widget Dock or reset to mode defaults.
+							</p>
+							<div className="flex flex-wrap justify-center gap-2 pt-1">
+								{!dockOpen && (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={() => setDockOpen(true)}
+									>
+										<SlidersHorizontal
+											aria-hidden="true"
+											className="size-3.5"
+										/>
+										Open Widget Dock
+									</Button>
+								)}
+								<Button
+									type="button"
+									size="sm"
+									variant="default"
+									disabled={saving}
+									onClick={handleResetDefaults}
+								>
+									<RotateCcw aria-hidden="true" className="size-3.5" />
+									Reset Mode Defaults
+								</Button>
+							</div>
+						</div>
+					)}
+				</>
+			)}
 		</div>
 	);
 }

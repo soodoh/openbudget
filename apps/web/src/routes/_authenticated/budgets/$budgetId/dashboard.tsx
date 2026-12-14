@@ -8,6 +8,7 @@ export const Route = createFileRoute(
 
 function BudgetDashboardPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
+	const { session } = Route.useRouteContext();
 	const { data: budgets, isPending, isError } = useBudgets();
 	const budget = budgets?.find(({ id }) => id === budgetId);
 	if (isPending) return <p role="status">Loading budget…</p>;
@@ -17,5 +18,11 @@ function BudgetDashboardPage(): React.ReactElement {
 				Unable to load this budget.
 			</p>
 		);
-	return <DashboardShell key={budget.id} budget={budget} />;
+	return (
+		<DashboardShell
+			key={`${session.user.id}:${budget.id}`}
+			userId={session.user.id}
+			budget={budget}
+		/>
+	);
 }

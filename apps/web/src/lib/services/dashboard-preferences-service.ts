@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { budgetMember, userBudgetDashboardPref } from "@/db/schema";
+import { budget, budgetMember, userBudgetDashboardPref } from "@/db/schema";
 import { BUDGET_MODE_LABELS } from "@/lib/contracts/common";
 import {
 	type DashboardPreferences,
@@ -14,7 +14,6 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
-	requireBudget,
 	ServiceError,
 } from "./payee-service";
 
@@ -25,12 +24,25 @@ export class DashboardPreferencesError extends ServiceError {
 	}
 }
 
-function requireBudgetForMember(
+export function requireBudgetForMember(
 	db: DbExecutor,
 	userId: string,
 	budgetId: string,
 ) {
-	const budgetRow = requireBudget(db, budgetId);
+	const budgetRow = db
+		.select({
+			id: budget.id,
+			mode: budget.mode,
+			timezone: budget.timezone,
+			currency: budget.currency,
+			forecastLayout: budget.forecastLayout,
+		})
+		.from(budget)
+		.where(eq(budget.id, budgetId))
+		.get();
+	if (!budgetRow) {
+		throw new ServiceError(404, "Budget not found");
+	}
 	const member = db
 		.select({ id: budgetMember.id })
 		.from(budgetMember)
@@ -44,7 +56,7 @@ function requireBudgetForMember(
 	return budgetRow;
 }
 
-function readStoredPreferenceRow(
+export function readStoredPreferenceRow(
 	db: DbExecutor,
 	userId: string,
 	budgetId: string,

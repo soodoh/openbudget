@@ -4,7 +4,10 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
-import type { DashboardPreferences } from "../src/lib/contracts/dashboard";
+import type {
+	DashboardPreferences,
+	DashboardResponse,
+} from "../src/lib/contracts/dashboard";
 import { BACKUP_FORMAT_VERSION } from "../src/lib/contracts/export";
 import type { SavedFocusedView } from "../src/lib/contracts/focused-views";
 import type {
@@ -602,8 +605,10 @@ async function checkStandardBudget(
 		{ accountId: checking.id, starred: true },
 		403,
 	);
-	const dashboardPrefsPath = `${path}/dashboard/preferences`;
+	const dashboardPath = `${path}/dashboard`;
+	const dashboardPrefsPath = `${dashboardPath}/preferences`;
 	const dashboardPrefsResetPath = `${dashboardPrefsPath}/reset`;
+	await client().request(dashboardPath, "GET", undefined, 401);
 	await client().request(dashboardPrefsPath, "GET", undefined, 401);
 	await client().request(
 		dashboardPrefsPath,
@@ -612,6 +617,7 @@ async function checkStandardBudget(
 		401,
 	);
 	await client().request(dashboardPrefsResetPath, "POST", undefined, 401);
+	await viewer.request(dashboardPath, "GET", undefined, 403);
 	await viewer.request(dashboardPrefsPath, "GET", undefined, 403);
 	await viewer(
 		dashboardPrefsPath,
@@ -696,6 +702,13 @@ async function checkStandardBudget(
 		await owner<DashboardPreferences>(dashboardPrefsPath),
 		ownerDefaultPrefs,
 	);
+	const viewerDashboard = await viewer<DashboardResponse>(dashboardPath);
+	assert.equal(viewerDashboard.mode, "zero_based");
+	assert.ok(viewerDashboard.payloads.budget_snapshot);
+	assert.equal("accounts_summary" in viewerDashboard.payloads, false);
+	const ownerDashboard = await owner<DashboardResponse>(dashboardPath);
+	assert.ok(ownerDashboard.payloads.budget_snapshot);
+	assert.ok(ownerDashboard.payloads.accounts_summary);
 	const ownerUpdatedPrefs = await owner<DashboardPreferences>(
 		dashboardPrefsPath,
 		"PUT",
