@@ -1,11 +1,14 @@
+import {
+	RULE_ROW_REFERENCE_LABELS,
+	type RuleRowReferenceKind,
+} from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
-/** The kinds that name a row of the Budget, rather than a user. */
-export type RuleRowReferenceKind = "payee" | "category" | "account" | "tag";
+export type { RuleRowReferenceKind };
 
 /** The kinds that name a user rather than a row of the Budget. */
 export type RuleUserReferenceKind = "reviewer" | "memberAttribution";
@@ -218,6 +221,14 @@ export function ruleReferenceIds(
 				.map((reference) => reference.id),
 		),
 	];
+}
+
+/** The Needs Attention message placed on rules naming a deleted Budget row. */
+export function deletedRowRuleWarning(
+	kind: RuleRowReferenceKind,
+	name: string,
+): string {
+	return `${RULE_ROW_REFERENCE_LABELS[kind]} "${name}" was deleted.`;
 }
 
 /** The Needs Attention message placed on rules naming a member who left the Budget. */

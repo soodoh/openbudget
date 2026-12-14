@@ -1195,6 +1195,21 @@ export const TRANSACTION_RULE_FILTER_LABELS: Record<
 	needs_attention: "Needs Attention",
 };
 
+/** The kinds of Budget row a Transaction Rule can reference by ID. */
+export const RULE_ROW_REFERENCE_KINDS = [
+	"payee",
+	"category",
+	"account",
+	"tag",
+] as const;
+export type RuleRowReferenceKind = (typeof RULE_ROW_REFERENCE_KINDS)[number];
+export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
+	account: "Account",
+	category: "Category",
+	payee: "Payee",
+	tag: "Tag",
+};
+
 // --- Bank Sync ---
 
 export const BANK_SYNC_PROVIDERS = ["simplefin", "teller", "plaid"] as const;
