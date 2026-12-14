@@ -87,7 +87,7 @@ export const apiV1ZeroBasedMonthSchema = apiV1Component(
 							.string()
 							.nullable()
 							.describe(
-								"The stored assignment's id, as listed in `deleted_ids` once it is deleted; null for a Category never assigned in any month",
+								"The stored assignment's id, as listed in `deleted_ids` once it is deleted; null for a Category never assigned this month",
 							),
 						category_id: z.string(),
 						assigned: minor("Assigned this month"),
@@ -127,12 +127,12 @@ export const apiV1ForecastMonthSchema = apiV1Component(
 						plan_entry_ids: z
 							.array(z.string())
 							.describe(
-								"Ids of the stored Planned entries behind the row, as listed in `deleted_ids` once one is deleted",
+								"Ids of the target's stored Planned entries, whatever month they are for: Planned is a series, so an entry of another month can decide this row. They are what `deleted_ids` lists once one is deleted",
 							),
 					}),
 				)
 				.describe(
-					"The month's planned rows of the active layout, plus hidden rows with Planned or Actual. With `since_revision`, only rows whose Planned entries changed after it",
+					"The month's planned rows of the active layout, plus hidden rows with Planned or Actual. With `since_revision`, only rows with a Planned entry changed after it, in any month, so a row can reappear for an edit to another month",
 				),
 			...currencyFields,
 		})
@@ -147,7 +147,7 @@ const monthResponse = z.object({
 	deleted_ids: z
 		.array(z.string())
 		.describe(
-			"Ids of assignments (Zero-Based) or Planned entries (Forecast) deleted after `since_revision`; always empty without it",
+			"Ids of assignments (Zero-Based) or Planned entries (Forecast) deleted after `since_revision`, in any month; always empty without it",
 		),
 	revision: z
 		.int()
@@ -367,20 +367,9 @@ export const updateMonth = defineBudgetEndpoint(
 					"`assignments` is for Zero-Based Budgets; this Budget is in Forecast Mode, so use `planned`",
 				);
 			}
-			const planned = body.planned ?? [];
-			const keys = planned.map((change) =>
-				forecastPlanTargetKey(fromPlanTarget(change.target)),
-			);
-			if (new Set(keys).size !== keys.length) {
-				throw new ApiV1Error(
-					400,
-					"invalid_request",
-					"body.planned: each target can appear once",
-				);
-			}
 			new ForecastPlanningService(db).setPlannedBatch(
 				budget.id,
-				planned.map((change) => ({
+				(body.planned ?? []).map((change) => ({
 					target: fromPlanTarget(change.target),
 					month: params.month,
 					amount: change.amount,

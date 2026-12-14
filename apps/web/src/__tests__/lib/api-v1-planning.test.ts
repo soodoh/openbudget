@@ -105,6 +105,59 @@ describe("/api/v1 monthly budgets and Targets", () => {
 		return { budget, group, rent };
 	}
 
+	describe("a read_write token whose owner is a Viewer", () => {
+		it("can't assign, plan or write Targets", async () => {
+			const host = generateId();
+			db.insert(schema.user)
+				.values({
+					id: host,
+					name: "Host",
+					email: "host@example.com",
+					emailVerified: false,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				})
+				.run();
+			const secret = token();
+			const bills = new BudgetService(db).create(host, { name: "Shared" });
+			const plan = new BudgetService(db).create(host, {
+				name: "Shared forecast",
+				mode: "forecast",
+			});
+			for (const { id } of [bills, plan]) {
+				db.insert(schema.budgetMember)
+					.values({
+						id: generateId(),
+						budgetId: id,
+						userId: ownerId,
+						role: "viewer",
+					})
+					.run();
+			}
+			const before = revisionOf(bills.id);
+
+			const results = await Promise.all([
+				call(secret, "PATCH", `/budgets/${bills.id}/months/${MONTH}`, {
+					assignments: [{ category_id: "x", assigned: 1 }],
+				}),
+				call(secret, "PATCH", `/budgets/${plan.id}/months/${MONTH}`, {
+					planned: [{ target: { kind: "flex_budget" }, amount: 1 }],
+				}),
+				call(secret, "POST", `/budgets/${bills.id}/targets`, {
+					category_id: "x",
+					cadence: "monthly",
+					rollover_behavior: "set_aside",
+					amount: 1,
+				}),
+			]);
+
+			expect(results.map((response) => response.status)).toEqual([
+				403, 403, 403,
+			]);
+			expect(revisionOf(bills.id)).toBe(before);
+		});
+	});
+
 	describe("Zero-Based months", () => {
 		it("assigns through PATCH and reads the month back with currency metadata", async () => {
 			const { budget, rent, food } = zeroBased();
@@ -569,6 +622,84 @@ describe("/api/v1 monthly budgets and Targets", () => {
 
 			const read = await call(secret, "GET", `/budgets/${budget.id}/targets`);
 			expect(read.status).toBe(422);
+		});
+
+		it("honors start_month on PATCH, so a due date before the stored start can be fixed", async () => {
+			const { budget, rent } = zeroBased();
+			const secret = token();
+			const created = await call(
+				secret,
+				"POST",
+				`/budgets/${budget.id}/targets`,
+				{
+					category_id: rent.id,
+					cadence: "yearly",
+					rollover_behavior: "set_aside",
+					amount: 120000,
+					target_date: "2026-12-31",
+					start_month: "2026-01",
+				},
+			);
+			expect(created.status).toBe(201);
+			const { data } = await created.json();
+			const path = `/budgets/${budget.id}/targets/${data.id}`;
+
+			const moved = await call(secret, "PATCH", path, {
+				start_month: "2026-06",
+			});
+			expect(moved.status).toBe(200);
+			expect((await moved.json()).data.start_month).toBe("2026-06");
+
+			const early = await call(secret, "PATCH", path, {
+				target_date: "2026-03-31",
+			});
+			expect(early.status).toBe(400);
+
+			const both = await call(secret, "PATCH", path, {
+				target_date: "2026-03-31",
+				start_month: "2026-02",
+			});
+			expect(both.status).toBe(200);
+			expect((await both.json()).data).toMatchObject({
+				target_date: "2026-03-31",
+				start_month: "2026-02",
+			});
+
+			const reset = await call(secret, "PATCH", path, {
+				target_date: "2099-12-31",
+				start_month: null,
+			});
+			expect(reset.status).toBe(200);
+			expect((await reset.json()).data.start_month).toEqual(
+				expect.stringMatching(/^\d{4}-\d{2}$/),
+			);
+		});
+
+		it("answers 422 for a malformed Target body or a PATCH on a Forecast Budget, leaving the revision unchanged", async () => {
+			const { budget, rent } = forecast();
+			const secret = token();
+			const before = revisionOf(budget.id);
+
+			const malformed = await call(
+				secret,
+				"POST",
+				`/budgets/${budget.id}/targets`,
+				{
+					category_id: rent.id,
+					cadence: "yearly",
+					rollover_behavior: "set_aside",
+				},
+			);
+			const patch = await call(
+				secret,
+				"PATCH",
+				`/budgets/${budget.id}/targets/anything`,
+				{ amount: 5 },
+			);
+
+			expect(malformed.status).toBe(422);
+			expect(patch.status).toBe(422);
+			expect(revisionOf(budget.id)).toBe(before);
 		});
 
 		it("syncs Targets with since_revision, listing deleted ones in deleted_ids", async () => {

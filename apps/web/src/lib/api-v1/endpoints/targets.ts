@@ -187,7 +187,10 @@ export const listTargets = defineBudgetEndpoint(
 		errors: { ...DELTA_SYNC_ERRORS, 422: TARGET_ERRORS[422] },
 	},
 	({ db, budget, query }) => {
-		new TargetService(db).requireTargetsMode(budget.id);
+		const targets = new TargetService(db).listZeroBased(
+			budget.id,
+			query.since_revision,
+		);
 		const window = readDeltaSyncWindow(
 			db,
 			budget.id,
@@ -195,10 +198,7 @@ export const listTargets = defineBudgetEndpoint(
 			query.since_revision,
 		);
 		return {
-			data: toApiTargets(
-				budgetCurrency(db, budget.id),
-				new TargetService(db).list(budget.id, query.since_revision),
-			),
+			data: toApiTargets(budgetCurrency(db, budget.id), targets),
 			deleted_ids: window.deletedIds,
 			revision: window.revision,
 		};
@@ -224,11 +224,10 @@ export const createTarget = defineBudgetEndpoint(
 		},
 	},
 	({ db, budget, body }) => {
-		const input = toTargetInput(body);
 		const created = new TargetService(db).create(
 			budget.id,
 			body.category_id,
-			input,
+			() => toTargetInput(body),
 			budget.role,
 		);
 		return { data: toApiTargets(budgetCurrency(db, budget.id), [created])[0] };
@@ -242,7 +241,7 @@ export const updateTarget = defineBudgetEndpoint(
 		operationId: "updateTarget",
 		summary: "Update a Target",
 		description:
-			"Zero-Based Budgets only. Send only the fields to change; `null` clears an optional one. The result must be a valid Target for its cadence.",
+			"Zero-Based Budgets only. Send only the fields to change; `null` clears an optional one, and clearing `start_month` restarts it at the current month. The result must be a valid Target for its cadence.",
 		tag: "Targets",
 		access: "write",
 		params: targetIdParams,

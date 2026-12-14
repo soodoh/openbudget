@@ -57,12 +57,17 @@ function readTarget(
 	return found.row;
 }
 
-/** Validates and saves the Target of `categoryId`, replacing any it has. */
+/**
+ * Validates and saves the Target of `categoryId`, replacing any it has. A
+ * Yearly or Custom Target keeps its stored start month, unless
+ * `startMonthFromInput` makes the input's win (an explicit update).
+ */
 function writeTarget(
 	tx: Tx,
 	budgetId: string,
 	categoryId: string,
 	input: UpsertTargetInput,
+	startMonthFromInput = false,
 ): TargetDto {
 	const { linkedAccountId } = requireCategoryInBudget(tx, budgetId, categoryId);
 	let startMonth: Month | undefined;
@@ -72,7 +77,9 @@ function writeTarget(
 			.from(target)
 			.where(eq(target.categoryId, categoryId))
 			.get();
-		startMonth = existing?.startMonth ?? input.startMonth;
+		startMonth = startMonthFromInput
+			? input.startMonth
+			: (existing?.startMonth ?? input.startMonth);
 		if (!startMonth) {
 			const row = tx
 				.select({ timezone: budget.timezone })
@@ -120,16 +127,24 @@ function writeTarget(
 export class TargetService {
 	constructor(private db: Db) {}
 
-	/** 404 for a missing budget and 422 unless it is Zero-Based: Forecast has no Targets. */
-	requireTargetsMode(budgetId: string): void {
-		requireTargetsMode(this.db, budgetId);
-	}
-
 	/**
 	 * The budget's Targets; with `sinceRevision`, only those changed after that
 	 * **Budget Revision** (a Target Snooze change counts as one).
 	 */
 	list(budgetId: string, sinceRevision?: number): TargetDto[] {
+		return this.selectTargets(budgetId, sinceRevision);
+	}
+
+	/**
+	 * `list` for `/api/v1`: 404 for a missing budget and 422 unless it is
+	 * Zero-Based, since a Forecast Budget has no Targets.
+	 */
+	listZeroBased(budgetId: string, sinceRevision?: number): TargetDto[] {
+		requireTargetsMode(this.db, budgetId);
+		return this.selectTargets(budgetId, sinceRevision);
+	}
+
+	private selectTargets(budgetId: string, sinceRevision?: number): TargetDto[] {
 		return this.db
 			.select({ row: target })
 			.from(target)
@@ -164,11 +179,15 @@ export class TargetService {
 		});
 	}
 
-	/** Like `upsert`, but 409 when the Category already has a Target. */
+	/**
+	 * Like `upsert`, but 409 when the Category already has a Target. `buildInput`
+	 * runs after the mode and Category checks, so a Forecast Budget answers 422
+	 * whatever the body.
+	 */
 	create(
 		budgetId: string,
 		categoryId: string,
-		input: UpsertTargetInput,
+		buildInput: () => UpsertTargetInput,
 		actorRole: BudgetRole,
 	): TargetDto {
 		requireWriteRole(actorRole);
@@ -182,13 +201,15 @@ export class TargetService {
 				.get();
 			if (existing)
 				throw new ServiceError(409, "This Category already has a Target");
-			return writeTarget(tx, budgetId, categoryId, input);
+			return writeTarget(tx, budgetId, categoryId, buildInput());
 		});
 	}
 
 	/**
 	 * Replaces the Target `targetId` with the definition `revise` returns from
-	 * its current one. 404 when the budget has no such Target.
+	 * its current one. 404 when the budget has no such Target. Unlike `upsert`,
+	 * the definition's start month wins over the stored one, so an update can
+	 * move it; leaving it out of the definition restarts it at the current month.
 	 */
 	update(
 		budgetId: string,
@@ -205,13 +226,9 @@ export class TargetService {
 				budgetId,
 				current.categoryId,
 				revise(toTargetSpec(current)),
+				true,
 			);
 		});
-	}
-
-	getById(budgetId: string, targetId: string): TargetDto {
-		const row = readTarget(this.db, budgetId, targetId);
-		return { id: row.id, categoryId: row.categoryId, ...toTargetSpec(row) };
 	}
 
 	setSnoozed(

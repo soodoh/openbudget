@@ -252,13 +252,19 @@ export class ForecastPlanningService {
 
 	/**
 	 * Sets Planned for several targets in one transaction, in order: a refusal
-	 * on any edit applies none.
+	 * on any edit applies none. 400 when a target appears twice.
 	 */
 	setPlannedBatch(
 		budgetId: string,
 		inputs: readonly SetForecastPlannedInput[],
 		actorRole: BudgetRole,
 	): void {
+		const keys = new Set(
+			inputs.map((input) => forecastPlanTargetKey(input.target)),
+		);
+		if (keys.size !== inputs.length) {
+			throw new ServiceError(400, "Each target can appear once");
+		}
 		this.db.transaction((tx) => {
 			requireForecastPlanning(tx, budgetId, { writeAs: actorRole });
 			for (const input of inputs) {

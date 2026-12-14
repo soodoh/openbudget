@@ -781,20 +781,12 @@ export class BudgetGridService {
 		actorUserId: string,
 	): void {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
-		this.db.transaction((tx) => {
-			const batch = startBudgetMoveBatch(
-				tx,
-				budgetId,
-				month,
-				"assign",
-				actorUserId,
-			);
-			requireZeroBasedMode(tx, budgetId);
-			requireCategoryInBudget(tx, budgetId, categoryId);
-			const before = readAssigned(tx, categoryId, month);
-			writeAssigned(tx, categoryId, month, amount);
-			batch.recordAssignment(categoryId, before, amount);
-		});
+		this.setAssignments(
+			budgetId,
+			month,
+			[{ categoryId, assigned: amount }],
+			actorUserId,
+		);
 	}
 
 	/**
