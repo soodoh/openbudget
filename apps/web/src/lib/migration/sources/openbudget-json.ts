@@ -114,8 +114,8 @@ const RESTORED_SECTIONS = [
 const TARGET_SNOOZE_SECTIONS = ["targetSnoozes"] as const;
 
 /**
- * Sections the release that includes this change added: the Scheduled
- * Transaction posting history and Account Balance Snapshots.
+ * Sections formatVersion 5 added: the Scheduled Transaction posting history and
+ * Account Balance Snapshots.
  */
 const SCHEDULE_HISTORY_SECTIONS = [
 	"scheduledTransactionOccurrences",
