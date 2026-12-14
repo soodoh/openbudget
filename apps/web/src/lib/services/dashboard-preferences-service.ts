@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { budget, budgetMember, userBudgetDashboardPref } from "@/db/schema";
+import { budgetMember, userBudgetDashboardPref } from "@/db/schema";
 import { BUDGET_MODE_LABELS } from "@/lib/contracts/common";
 import {
 	type DashboardPreferences,
@@ -14,6 +14,7 @@ import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
+	requireBudget,
 	ServiceError,
 } from "./payee-service";
 
@@ -29,20 +30,7 @@ export function requireBudgetForMember(
 	userId: string,
 	budgetId: string,
 ) {
-	const budgetRow = db
-		.select({
-			id: budget.id,
-			mode: budget.mode,
-			timezone: budget.timezone,
-			currency: budget.currency,
-			forecastLayout: budget.forecastLayout,
-		})
-		.from(budget)
-		.where(eq(budget.id, budgetId))
-		.get();
-	if (!budgetRow) {
-		throw new ServiceError(404, "Budget not found");
-	}
+	const budgetRow = requireBudget(db, budgetId);
 	const member = db
 		.select({ id: budgetMember.id })
 		.from(budgetMember)

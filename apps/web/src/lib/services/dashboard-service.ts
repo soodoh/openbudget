@@ -6,7 +6,6 @@ import {
 	type DashboardAccountFamily,
 	type DashboardWidgetId,
 	type Day,
-	type ForecastLayout,
 	lastDayOfMonth,
 	type Month,
 	monthFromDay,
@@ -32,7 +31,7 @@ import {
 	readStoredPreferenceRow,
 	requireBudgetForMember,
 } from "./dashboard-preferences-service";
-import { computeForecastMonth } from "./forecast-planning-service";
+import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 
@@ -42,7 +41,6 @@ interface DashboardWidgetContext {
 	mode: BudgetMode;
 	currency: string;
 	timezone: string;
-	forecastLayout: ForecastLayout;
 	today: Day;
 	month: Month;
 	ensureScheduledCatchUp: () => void;
@@ -136,10 +134,8 @@ function loadZeroBasedBudgetSnapshot(
 function loadForecastBudgetSnapshot(
 	ctx: DashboardWidgetContext,
 ): DashboardBudgetSnapshotPayload {
-	const summary = computeForecastMonth(
-		ctx.db,
+	const summary = new ForecastPlanningService(ctx.db).getMonth(
 		ctx.budgetId,
-		ctx.forecastLayout,
 		ctx.month,
 	);
 	const allRows = [...summary.rows, ...summary.hiddenActiveCategories];
@@ -180,31 +176,31 @@ function loadForecastBudgetSnapshot(
 			},
 		};
 	} else {
-		const visibleExpenseRows = summary.rows.filter(
-			(row) => row.groupKind === "expense",
-		);
 		const allExpenseRows = allRows.filter((row) => row.groupKind === "expense");
 		let expensePlanned = 0;
 		let expenseActual = 0;
+		let expenseRolloverCarry = 0;
 		let expenseRemaining = 0;
+		let overBudgetCount = 0;
+		let onTrackCount = 0;
 		for (const row of allExpenseRows) {
 			expensePlanned += row.planned;
 			expenseActual += row.actual;
+			if (row.rolloverActive) {
+				expenseRolloverCarry += row.rolloverCarry;
+			}
 			expenseRemaining += row.remaining;
-		}
-		let overBudgetCount = 0;
-		let onTrackCount = 0;
-		for (const row of visibleExpenseRows) {
 			if (row.remaining < 0) overBudgetCount++;
 			else onTrackCount++;
 		}
 		category = {
 			expensePlanned,
 			expenseActual,
+			expenseRolloverCarry,
 			expenseRemaining,
 			overBudgetCount,
 			onTrackCount,
-			totalCategoryCount: visibleExpenseRows.length,
+			totalCategoryCount: allExpenseRows.length,
 		};
 	}
 
@@ -342,7 +338,6 @@ export class DashboardService {
 			mode: budgetRow.mode,
 			currency: budgetRow.currency,
 			timezone: budgetRow.timezone,
-			forecastLayout: budgetRow.forecastLayout,
 			today,
 			month,
 			ensureScheduledCatchUp: () => {

@@ -295,6 +295,7 @@ export interface DashboardBudgetSnapshotForecastFlex {
 export interface DashboardBudgetSnapshotForecastCategory {
 	expensePlanned: Minor;
 	expenseActual: Minor;
+	expenseRolloverCarry: Minor;
 	expenseRemaining: Minor;
 	overBudgetCount: number;
 	onTrackCount: number;

@@ -8,6 +8,7 @@ import { CategoryService } from "@/lib/services/category-service";
 import { DashboardPreferencesService } from "@/lib/services/dashboard-preferences-service";
 import { DashboardService } from "@/lib/services/dashboard-service";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
+import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { MemberService } from "@/lib/services/member-service";
 import { TargetService } from "@/lib/services/target-service";
@@ -414,9 +415,145 @@ describe("DashboardService", () => {
 			category: {
 				expensePlanned: 250_000,
 				expenseActual: 250_000,
+				expenseRolloverCarry: 0,
 				expenseRemaining: 0,
 				overBudgetCount: 1, // Rent: 200_000 planned, 210_000 actual
 				onTrackCount: 1, // Dining: 50_000 planned, 40_000 actual
+				totalCategoryCount: 2,
+			},
+		});
+	});
+
+	it("includes active Rollover carry in Flex Layout and aligns Category Layout counts with hidden active expense categories", () => {
+		const budgets = new BudgetService(db);
+		const accounts = new AccountService(db);
+		const categories = new CategoryService(db);
+		const forecast = new ForecastPlanningService(db);
+		const rollover = new ForecastRolloverService(db);
+		const forecastSettings = new ForecastSettingsService(db);
+		const transactions = new TransactionService(db);
+
+		const created = budgets.create(ownerId, {
+			name: "Rollover Forecast",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "UTC",
+		});
+		const checking = accounts.create(
+			created.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 500_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const expenseGroup = categories.createGroup(created.id, {
+			name: "Living",
+			kind: "expense",
+		});
+		const dining = categories.createCategory(created.id, expenseGroup.id, {
+			name: "Dining",
+		});
+		const legacyHidden = categories.createCategory(
+			created.id,
+			expenseGroup.id,
+			{
+				name: "Legacy",
+			},
+		);
+
+		// Flex Layout: Planned $1,000, Rollover starting balance $200, Actual $400 -> $800 remaining
+		forecast.setPlanned(
+			created.id,
+			{ target: { kind: "flex_budget" }, month: "2026-03", amount: 100_000 },
+			"owner",
+		);
+		rollover.setRollover(
+			created.id,
+			{
+				target: { kind: "flex_budget" },
+				enabled: true,
+				startMonth: "2026-03",
+				startBalance: 20_000,
+			},
+			"owner",
+		);
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: dining.id,
+				date: "2026-03-10",
+				amount: -40_000,
+			},
+			"owner",
+		);
+
+		const service = new DashboardService(db);
+		const flexWithRollover = service.getDashboard(ownerId, created.id, {
+			now: new Date("2026-03-15T12:00:00Z"),
+		});
+		expect(flexWithRollover.payloads.budget_snapshot).toMatchObject({
+			mode: "forecast",
+			layout: "flex",
+			flex: {
+				planned: 100_000,
+				actual: 40_000,
+				rolloverActive: true,
+				rolloverCarry: 20_000,
+				remaining: 80_000,
+			},
+		});
+
+		// Category Layout: Dining ($500 planned + $150 rollover - $400 actual = $250 remaining, on track)
+		// plus hidden Legacy category with $100 unbudgeted spend (-$100 remaining, over budget)
+		forecastSettings.setLayout(created.id, { layout: "category" }, "owner");
+		forecast.setPlanned(
+			created.id,
+			{
+				target: { kind: "category", categoryId: dining.id },
+				month: "2026-03",
+				amount: 50_000,
+			},
+			"owner",
+		);
+		rollover.setRollover(
+			created.id,
+			{
+				target: { kind: "category", categoryId: dining.id },
+				enabled: true,
+				startMonth: "2026-03",
+				startBalance: 15_000,
+			},
+			"owner",
+		);
+		categories.updateCategory(created.id, legacyHidden.id, { isHidden: true });
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: legacyHidden.id,
+				date: "2026-03-11",
+				amount: -10_000,
+			},
+			"owner",
+		);
+
+		const categoryWithRollover = service.getDashboard(ownerId, created.id, {
+			now: new Date("2026-03-15T12:00:00Z"),
+		});
+		expect(categoryWithRollover.payloads.budget_snapshot).toMatchObject({
+			mode: "forecast",
+			layout: "category",
+			category: {
+				expensePlanned: 50_000,
+				expenseActual: 50_000,
+				expenseRolloverCarry: 15_000,
+				expenseRemaining: 15_000,
+				overBudgetCount: 1, // hidden Legacy category is counted alongside its spend
+				onTrackCount: 1, // Dining
 				totalCategoryCount: 2,
 			},
 		});

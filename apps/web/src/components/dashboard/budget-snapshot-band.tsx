@@ -152,10 +152,12 @@ function ZeroBasedSnapshotBody({
 						}
 						className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
 					>
-						<div
-							className="h-full rounded-full bg-emerald-500 transition-[width]"
-							style={{ width: `${clampPercent(targets.progressPercent)}%` }}
-						/>
+						{!hideAmounts && (
+							<div
+								className="h-full rounded-full bg-emerald-500 transition-[width]"
+								style={{ width: `${clampPercent(targets.progressPercent)}%` }}
+							/>
+						)}
 					</div>
 					<div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
 						<span>
@@ -205,8 +207,11 @@ function ForecastSnapshotBody({
 		? `Today: Day ${flex.pacing.dayOfMonth} of ${flex.pacing.daysInMonth}`
 		: "";
 
+	const categoryBudgetPool = category
+		? category.expensePlanned + category.expenseRolloverCarry
+		: 0;
 	const categorySpentPercent = category
-		? spentPercent(category.expenseActual, category.expensePlanned)
+		? spentPercent(category.expenseActual, categoryBudgetPool)
 		: 0;
 
 	return (
@@ -260,25 +265,29 @@ function ForecastSnapshotBody({
 						<span className="font-medium">Flex Budget</span>
 						<span className="font-mono text-muted-foreground tabular-nums">
 							{formatAmount(flex.actual, currency)} /{" "}
-							{formatAmount(flex.planned, currency)}
+							{formatAmount(flexBudgetPool, currency)}
 						</span>
 					</div>
-					<div className="relative h-2.5 w-full rounded-full bg-muted">
+					<div className="relative h-2.5 w-full">
 						<div
 							role="progressbar"
 							aria-label="Flex Budget progress"
 							aria-valuemin={0}
 							aria-valuemax={100}
 							aria-valuenow={hideAmounts ? undefined : flexSpentPercent}
-							aria-valuetext={`${formatAmount(flex.actual, currency)} of ${formatAmount(flex.planned, currency)}`}
-							className={cn(
-								"h-full rounded-full transition-[width]",
-								!hideAmounts && flex.remaining < 0
-									? "bg-rose-500"
-									: "bg-blue-500",
+							aria-valuetext={`${formatAmount(flex.actual, currency)} of ${formatAmount(flexBudgetPool, currency)}`}
+							className="h-full w-full overflow-hidden rounded-full bg-muted"
+						>
+							{!hideAmounts && (
+								<div
+									className={cn(
+										"h-full rounded-full transition-[width]",
+										flex.remaining < 0 ? "bg-rose-500" : "bg-blue-500",
+									)}
+									style={{ width: `${flexSpentPercent}%` }}
+								/>
 							)}
-							style={{ width: `${flexSpentPercent}%` }}
-						/>
+						</div>
 						<div
 							role="img"
 							data-pacing-day={flex.pacing.dayOfMonth}
@@ -295,6 +304,9 @@ function ForecastSnapshotBody({
 							Fixed: {formatAmount(flex.fixedPlanned, currency)}
 							{flex.nonMonthlyPlanned > 0
 								? ` · Non-Monthly: ${formatAmount(flex.nonMonthlyPlanned, currency)}`
+								: ""}
+							{flex.rolloverActive && flex.rolloverCarry !== 0
+								? ` · Rollover: ${formatAmount(flex.rolloverCarry, currency)}`
 								: ""}
 						</span>
 						<span
@@ -323,7 +335,7 @@ function ForecastSnapshotBody({
 						<span className="font-medium">Category Spending</span>
 						<span className="font-mono text-muted-foreground tabular-nums">
 							{formatAmount(category.expenseActual, currency)} /{" "}
-							{formatAmount(category.expensePlanned, currency)}
+							{formatAmount(categoryBudgetPool, currency)}
 						</span>
 					</div>
 					<div
@@ -332,24 +344,27 @@ function ForecastSnapshotBody({
 						aria-valuemin={0}
 						aria-valuemax={100}
 						aria-valuenow={hideAmounts ? undefined : categorySpentPercent}
-						aria-valuetext={`${formatAmount(category.expenseActual, currency)} of ${formatAmount(category.expensePlanned, currency)}`}
+						aria-valuetext={`${formatAmount(category.expenseActual, currency)} of ${formatAmount(categoryBudgetPool, currency)}`}
 						className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
 					>
-						<div
-							className={cn(
-								"h-full rounded-full transition-[width]",
-								!hideAmounts && category.expenseRemaining < 0
-									? "bg-rose-500"
-									: "bg-blue-500",
-							)}
-							style={{ width: `${categorySpentPercent}%` }}
-						/>
+						{!hideAmounts && (
+							<div
+								className={cn(
+									"h-full rounded-full transition-[width]",
+									category.expenseRemaining < 0 ? "bg-rose-500" : "bg-blue-500",
+								)}
+								style={{ width: `${categorySpentPercent}%` }}
+							/>
+						)}
 					</div>
 					<div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-						<span>
+						<span className="tabular-nums">
 							{category.onTrackCount} of {category.totalCategoryCount} on track
 							{category.overBudgetCount > 0
 								? ` · ${category.overBudgetCount} over budget`
+								: ""}
+							{category.expenseRolloverCarry !== 0
+								? ` · Rollover: ${formatAmount(category.expenseRolloverCarry, currency)}`
 								: ""}
 						</span>
 						<span className="font-medium tabular-nums">

@@ -192,7 +192,7 @@ export function DashboardShell({
 	const visibleWidgets =
 		dashboard?.widgets.filter((widget) => widget.visible) ?? [];
 
-	function handleDragEnd(event: DragEndEvent) {
+	async function handleDragEnd(event: DragEndEvent) {
 		if (!dashboard) return;
 		const { active, over } = event;
 		if (!over || active.id === over.id) return;
@@ -209,18 +209,20 @@ export function DashboardShell({
 		);
 
 		const dashKey = queryKeys.dashboard(userId, budget.id);
+		await queryClient.cancelQueries({ queryKey: dashKey });
 		const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+		const current = previous ?? dashboard;
 		const widgetById = new Map(
-			dashboard.widgets.map((widget) => [widget.id, widget]),
+			current.widgets.map((widget) => [widget.id, widget]),
 		);
 		const optimisticWidgets = mergedOrder
 			.map((id) => widgetById.get(id))
 			.filter((widget): widget is DashboardWidgetMeta => widget !== undefined);
 
 		queryClient.setQueryData<DashboardResponse>(dashKey, {
-			...dashboard,
+			...current,
 			preferences: {
-				...dashboard.preferences,
+				...current.preferences,
 				widgetOrder: mergedOrder,
 			},
 			widgets: optimisticWidgets,

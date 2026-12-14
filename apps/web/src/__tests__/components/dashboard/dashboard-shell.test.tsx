@@ -115,6 +115,7 @@ const forecastCategorySnapshot: DashboardBudgetSnapshotPayload = {
 	category: {
 		expensePlanned: 250_000,
 		expenseActual: 250_000,
+		expenseRolloverCarry: 0,
 		expenseRemaining: 0,
 		overBudgetCount: 1,
 		onTrackCount: 1,
@@ -484,6 +485,85 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 			.not.toBeInTheDocument();
 	});
 
+	it("aligns header pool, aria-valuetext, bar ratio, and remaining label when Rollover is active in Flex and Category layouts", async () => {
+		const flexRolloverSnapshot: DashboardBudgetSnapshotPayload = {
+			...forecastFlexSnapshot,
+			flex: {
+				planned: 100_000,
+				actual: 40_000,
+				rolloverActive: true,
+				rolloverCarry: 20_000,
+				remaining: 80_000,
+				fixedPlanned: 200_000,
+				nonMonthlyPlanned: 0,
+				pacing: {
+					today: "2026-03-15",
+					dayOfMonth: 15,
+					daysInMonth: 31,
+					monthProgressPercent: 48,
+				},
+			},
+		};
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: flexRolloverSnapshot,
+		});
+		const flexRender = await renderDashboardApp({ budget: forecastBudget });
+
+		const flexBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect
+			.element(flexBand.getByText("$400.00 / $1,200.00"))
+			.toBeVisible();
+		await expect
+			.element(flexBand.getByText("$800.00 Flex remaining"))
+			.toBeVisible();
+		await expect
+			.element(flexBand.getByText(/Rollover: \$200\.00/))
+			.toBeVisible();
+		const flexBar = flexBand.getByRole("progressbar", {
+			name: "Flex Budget progress",
+		});
+		await expect.element(flexBar).toHaveAttribute("aria-valuenow", "33");
+		await expect
+			.element(flexBar)
+			.toHaveAttribute("aria-valuetext", "$400.00 of $1,200.00");
+		await flexRender.unmount();
+
+		const categoryRolloverSnapshot: DashboardBudgetSnapshotPayload = {
+			...forecastCategorySnapshot,
+			category: {
+				expensePlanned: 100_000,
+				expenseActual: 40_000,
+				expenseRolloverCarry: 20_000,
+				expenseRemaining: 80_000,
+				overBudgetCount: 0,
+				onTrackCount: 2,
+				totalCategoryCount: 2,
+			},
+		};
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: categoryRolloverSnapshot,
+		});
+		await renderDashboardApp({ budget: forecastBudget });
+
+		const catBand = page.getByRole("region", { name: "Budget Snapshot" });
+		await expect
+			.element(catBand.getByText("$400.00 / $1,200.00"))
+			.toBeVisible();
+		await expect.element(catBand.getByText("$800.00 remaining")).toBeVisible();
+		await expect
+			.element(catBand.getByText(/Rollover: \$200\.00/))
+			.toBeVisible();
+		const catBar = catBand.getByRole("progressbar", {
+			name: "Category spending progress",
+		});
+		await expect.element(catBar).toHaveAttribute("aria-valuenow", "33");
+		await expect
+			.element(catBar)
+			.toHaveAttribute("aria-valuetext", "$400.00 of $1,200.00");
+	});
+
 	it.each<BudgetRole>(["owner", "editor", "viewer"])(
 		"lets %s reorder bands via keyboard, toggle visibility pills, set Default Landing Tab, handle empty state, and reset defaults without dropping hidden/non-rendered widget IDs",
 		async (role) => {
@@ -688,10 +768,23 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 		expect(api.getPrefs("user-1").widgetOrder[0]).toBe("accounts_summary");
 	});
 
-	it("masks every monetary figure, KPI, pacing subtitle, and tooltip when Hide Amounts is enabled", async () => {
+	it("masks every monetary figure, KPI, pacing subtitle, tooltip, and progress-bar fill when Hide Amounts is enabled", async () => {
 		for (const scenario of [
-			{ budget: zeroBasedBudget, snapshot: zeroBasedSnapshot },
-			{ budget: forecastBudget, snapshot: forecastFlexSnapshot },
+			{
+				budget: zeroBasedBudget,
+				snapshot: zeroBasedSnapshot,
+				expectPacingTick: false,
+			},
+			{
+				budget: forecastBudget,
+				snapshot: forecastFlexSnapshot,
+				expectPacingTick: true,
+			},
+			{
+				budget: forecastBudget,
+				snapshot: forecastCategorySnapshot,
+				expectPacingTick: false,
+			},
 		]) {
 			createFakeDashboardApi({
 				budget: scenario.budget,
@@ -714,6 +807,23 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 					const val = el.getAttribute(attr);
 					if (val) expect(val).not.toMatch(/\$[\d,]+/);
 				}
+			}
+
+			// Progress bars must not leak hidden ratios via aria-valuenow or fill bar width
+			const progressBars = rendered.container.querySelectorAll<HTMLElement>(
+				'[role="progressbar"]',
+			);
+			expect(progressBars.length).toBeGreaterThan(0);
+			for (const bar of progressBars) {
+				expect(bar.getAttribute("aria-valuenow")).toBeNull();
+				expect(bar.children.length).toBe(0);
+				expect(bar.style.width).toBe("");
+			}
+
+			if (scenario.expectPacingTick) {
+				await expect
+					.element(page.getByLabelText("Today: Day 15 of 31"))
+					.toBeVisible();
 			}
 
 			await rendered.unmount();
