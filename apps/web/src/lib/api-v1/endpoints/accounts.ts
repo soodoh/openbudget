@@ -118,7 +118,7 @@ export const listAccounts = defineBudgetEndpoint(
 		response: deltaSyncEnvelope(apiV1AccountSchema),
 		errors: DELTA_SYNC_ERRORS,
 	},
-	({ db, budget, query }) => {
+	async ({ db, budget, query }) => {
 		const window = readDeltaSyncWindow(
 			db,
 			budget.id,
@@ -127,9 +127,9 @@ export const listAccounts = defineBudgetEndpoint(
 		);
 		const currency = budgetCurrency(db, budget.id);
 		return {
-			data: new AccountService(db)
-				.list(budget.id, query.since_revision)
-				.map((account) => toApiAccount(account, currency)),
+			data: (
+				await new AccountService(db).loadAll(budget.id, query.since_revision)
+			).map((account) => toApiAccount(account, currency)),
 			deleted_ids: window.deletedIds,
 			revision: window.revision,
 		};

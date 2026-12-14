@@ -358,6 +358,13 @@
       "when": 1797262026303,
       "tag": "0050_investment_accounts_holdings",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1797268793980,
+      "tag": "0051_fx_rate_cache",
+      "breakpoints": true
     }
   ]
 }

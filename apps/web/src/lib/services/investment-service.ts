@@ -26,10 +26,7 @@ import {
 	computePercentageString,
 	normalizeDecimalString,
 } from "@/lib/investments/decimal";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	buildAssetAllocation,
 	type HoldingRow,
@@ -38,6 +35,9 @@ import {
 	summarizeValuatedHoldings,
 	valuateHoldings,
 } from "@/lib/investments/valuation";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { requireAccount } from "./account-service";
 import {
 	type DbExecutor,
@@ -137,13 +137,36 @@ function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 	});
 }
 
+export interface InvestmentServiceDeps {
+	/** How Holdings are priced and converted; by default, manual prices and cached FX rates. */
+	resolvers?: InvestmentValuationResolvers;
+	/** Caches today's FX rates before Holdings are valued; by default, from the network. */
+	fxRates?: FxRateRefresher;
+}
+
+/**
+ * Investment Accounts and their Holdings. Every method that returns a
+ * valuation first caches today's FX rates for the budget's foreign-currency
+ * Holdings (`FxRateRefresher`), then values them from that cache.
+ */
 export class InvestmentService {
+	private readonly resolvers: InvestmentValuationResolvers;
+	private readonly fxRates: FxRateRefresher;
+
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
-	) {}
+		{ resolvers, fxRates }: InvestmentServiceDeps = {},
+	) {
+		this.resolvers = resolvers ?? createInvestmentValuationResolvers(db);
+		this.fxRates = fxRates ?? createFxRateService(db);
+	}
 
-	getPortfolio(budgetId: string): InvestmentPortfolioSummary {
+	async getPortfolio(budgetId: string): Promise<InvestmentPortfolioSummary> {
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.valuePortfolio(budgetId);
+	}
+
+	private valuePortfolio(budgetId: string): InvestmentPortfolioSummary {
 		const budgetRow = requireBudget(this.db, budgetId);
 		const investmentAccounts = this.db
 			.select()
@@ -277,23 +300,44 @@ export class InvestmentService {
 		};
 	}
 
-	getAccountDetail(
+	async getAccountDetail(
 		budgetId: string,
 		accountId: string,
-	): InvestmentAccountDetail {
+	): Promise<InvestmentAccountDetail> {
+		await this.fxRates.refreshBudgetRates(budgetId);
 		return this.buildAccountDetail(this.db, budgetId, accountId);
 	}
 
-	listHoldings(budgetId: string, accountId: string): HoldingDto[] {
-		return this.buildAccountDetail(this.db, budgetId, accountId).holdings;
+	async listHoldings(
+		budgetId: string,
+		accountId: string,
+	): Promise<HoldingDto[]> {
+		return (await this.getAccountDetail(budgetId, accountId)).holdings;
 	}
 
-	createHolding(
+	/**
+	 * A Holding valued after its write: the write may bring in a currency with
+	 * no cached rate yet, so today's rates are cached first.
+	 */
+	private async freshHolding(
+		budgetId: string,
+		accountId: string,
+		holdingId: string,
+	): Promise<HoldingDto> {
+		const detail = await this.getAccountDetail(budgetId, accountId);
+		const holding = detail.holdings.find((h) => h.id === holdingId);
+		if (!holding) {
+			throw new InvestmentServiceError(404, "Holding not found");
+		}
+		return holding;
+	}
+
+	async createHolding(
 		budgetId: string,
 		accountId: string,
 		draft: CreateHoldingInput,
 		actorRole: BudgetRole,
-	): HoldingDto {
+	): Promise<HoldingDto> {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createHoldingInputSchema, draft);
 		const budgetRow = requireBudget(this.db, budgetId);
@@ -313,7 +357,7 @@ export class InvestmentService {
 		).toUpperCase();
 
 		const id = generateId();
-		return this.db.transaction(
+		this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -333,28 +377,26 @@ export class InvestmentService {
 					})
 					.run();
 				touchAccount(tx, accountId);
-				const detail = this.buildAccountDetail(tx, budgetId, accountId);
-				const created = detail.holdings.find((h) => h.id === id);
-				if (!created) {
-					throw new InvestmentServiceError(404, "Holding not found");
-				}
-				return created;
+				// Value inside the transaction so a valuation that cannot be
+				// represented rolls the write back.
+				this.buildAccountDetail(tx, budgetId, accountId);
 			},
 			{ behavior: "immediate" },
 		);
+		return this.freshHolding(budgetId, accountId, id);
 	}
 
-	updateHolding(
+	async updateHolding(
 		budgetId: string,
 		accountId: string,
 		holdingId: string,
 		draft: UpdateHoldingInput,
 		actorRole: BudgetRole,
-	): HoldingDto {
+	): Promise<HoldingDto> {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(updateHoldingInputSchema, draft);
 
-		return this.db.transaction(
+		this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -411,15 +453,13 @@ export class InvestmentService {
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
 				touchAccount(tx, accountId);
-				const detail = this.buildAccountDetail(tx, budgetId, accountId);
-				const updated = detail.holdings.find((h) => h.id === holdingId);
-				if (!updated) {
-					throw new InvestmentServiceError(404, "Holding not found");
-				}
-				return updated;
+				// Value inside the transaction so a valuation that cannot be
+				// represented rolls the write back.
+				this.buildAccountDetail(tx, budgetId, accountId);
 			},
 			{ behavior: "immediate" },
 		);
+		return this.freshHolding(budgetId, accountId, holdingId);
 	}
 
 	deleteHolding(
@@ -455,19 +495,19 @@ export class InvestmentService {
 		);
 	}
 
-	updateAccountSettings(
+	async updateAccountSettings(
 		budgetId: string,
 		accountId: string,
 		draft: UpdateInvestmentAccountSettingsInput,
 		actorRole: BudgetRole,
-	): InvestmentAccountDetail {
+	): Promise<InvestmentAccountDetail> {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(
 			updateInvestmentAccountSettingsInputSchema,
 			draft,
 		);
 
-		return this.db.transaction(
+		this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				if (parsed.cashSettlementBalance !== undefined) {
@@ -486,10 +526,11 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
-				return this.buildAccountDetail(tx, budgetId, accountId);
+				this.buildAccountDetail(tx, budgetId, accountId);
 			},
 			{ behavior: "immediate" },
 		);
+		return this.getAccountDetail(budgetId, accountId);
 	}
 
 	private buildAccountDetail(

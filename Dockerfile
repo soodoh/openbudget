@@ -46,6 +46,7 @@ COPY --from=builder /app/apps/web/drizzle ./drizzle
 COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts
 COPY --from=builder /app/apps/web/src/server/config.ts ./src/server/config.ts
 COPY --from=builder /app/apps/web/src/lib/crypto/vault-key.ts ./src/lib/crypto/vault-key.ts
+COPY --from=builder /app/apps/web/src/lib/net/https-base-url.ts ./src/lib/net/https-base-url.ts
 
 VOLUME ["/data"]
 EXPOSE 3000

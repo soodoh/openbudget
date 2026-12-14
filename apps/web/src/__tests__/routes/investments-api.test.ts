@@ -52,6 +52,7 @@ describe("/api/budgets/$budgetId/investments routes & RBAC", () => {
 	afterEach(() => {
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth-middleware");
+		vi.doUnmock("@/lib/market-data/fx-runtime");
 	});
 
 	async function loadHandlers(initialRole: BudgetRole = "owner") {
@@ -360,5 +361,75 @@ describe("/api/budgets/$budgetId/investments routes & RBAC", () => {
 				} as never)
 			).status,
 		).toBe(403);
+	});
+	it("fetches today's FX rates before valuing foreign-currency Holdings, once per day", async () => {
+		const fetch = vi.fn(async (pinnedUrl: string, init: RequestInit) => {
+			const url = new URL(pinnedUrl);
+			url.host = new Headers(init.headers).get("host") ?? url.host;
+			return url.host === "api.frankfurter.dev"
+				? Response.json({
+						amount: 1,
+						base: "EUR",
+						date: "2026-12-14",
+						rates: { USD: 1.1 },
+					})
+				: new Response("not found", { status: 404 });
+		});
+		vi.doMock("@/lib/market-data/fx-runtime", async () => {
+			const { FxRateService } = await import(
+				"@/lib/market-data/fx-rate-service"
+			);
+			return {
+				createFxRateService: (routeDb: typeof db) =>
+					new FxRateService(routeDb, {
+						instanceFrankfurterBaseUrl: () => "https://api.frankfurter.dev",
+						fetchDeps: {
+							fetch,
+							lookup: async () => [{ address: "93.184.215.14", family: 4 }],
+						},
+					}),
+			};
+		});
+		const h = await loadHandlers("editor");
+		const created = await h.createHolding({
+			request: new Request("http://localhost/test", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					symbol: "SAP",
+					name: "SAP SE",
+					assetClass: "intl_equity",
+					quantity: "2.5",
+					averageCostBasis: 8_000,
+					quoteCurrency: "EUR",
+					pricingSource: "manual",
+					manualPrice: 10_000,
+				}),
+			}),
+			params: { budgetId, accountId },
+		} as never);
+		expect(created.status).toBe(201);
+
+		const detail = await (
+			await h.getAccount({
+				request: new Request("http://localhost/test"),
+				params: { budgetId, accountId },
+			} as never)
+		).json();
+		expect(detail.holdings[0]).toMatchObject({
+			fxRate: "1.1",
+			marketValue: 27_500,
+		});
+		// $275.00 of SAP plus $25.00 cash settlement
+		expect(detail.account.workingBalance).toBe(30_000);
+
+		const portfolio = await (
+			await h.getPortfolio({
+				request: new Request("http://localhost/test"),
+				params: { budgetId },
+			} as never)
+		).json();
+		expect(portfolio.totalValue).toBe(30_000);
+		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 });

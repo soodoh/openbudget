@@ -300,7 +300,7 @@ describe("/api/v1 reports", () => {
 		).json()) as { data: { rows: unknown[] } };
 		expect(apiRows.rows).toEqual(incomeExpense.rows);
 
-		const netWorth = service.getNetWorth(budgetId, start, end);
+		const netWorth = await service.getNetWorth(budgetId, start, end);
 		const { data: apiPoints } = (await (
 			await call(token, `/budgets/${budgetId}/reports/net-worth?${query}`)
 		).json()) as {
