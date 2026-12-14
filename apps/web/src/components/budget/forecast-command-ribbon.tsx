@@ -80,7 +80,7 @@ export function ForecastCommandRibbon({
 	layout: ForecastLayout;
 	layoutPending: boolean;
 	onLayoutChange: (layout: ForecastLayout) => void;
-	totals: ForecastMonthTotals;
+	totals: ForecastMonthTotals | null;
 	currency: string;
 	allocation: FlexAllocationSummary | null;
 	bucketFilter: FlexBucketFilter;
@@ -99,6 +99,7 @@ export function ForecastCommandRibbon({
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
+	const scopePrefix = horizon === "yearly" ? `${year} ` : "";
 
 	return (
 		<section
@@ -218,28 +219,36 @@ export function ForecastCommandRibbon({
 			<div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
 				<KpiTile
 					label="Expected Income"
-					value={formatAmount(totals.expectedIncome, currency)}
-					subLabel={`Actual: ${formatAmount(totals.actualIncome, currency)}`}
+					value={totals ? formatAmount(totals.expectedIncome, currency) : "—"}
+					subLabel={
+						totals
+							? `${scopePrefix}Actual: ${formatAmount(totals.actualIncome, currency)}`
+							: `${scopePrefix}Annual`
+					}
 				/>
 				<KpiTile
 					label="Planned Expenses"
 					prefix="−"
-					value={formatAmount(totals.plannedExpenses, currency)}
-					subLabel={`Actual: ${formatAmount(totals.actualExpenses, currency)}`}
+					value={totals ? formatAmount(totals.plannedExpenses, currency) : "—"}
+					subLabel={
+						totals
+							? `${scopePrefix}Actual: ${formatAmount(totals.actualExpenses, currency)}`
+							: `${scopePrefix}Annual`
+					}
 				/>
 				<KpiTile
 					label="Planned Goals"
 					prefix="−"
-					value={formatAmount(totals.plannedGoals, currency)}
-					subLabel="Reserved for Goals"
+					value={totals ? formatAmount(totals.plannedGoals, currency) : "—"}
+					subLabel={`${scopePrefix}Reserved for Goals`}
 				/>
 				<KpiTile
 					label="Left to Budget"
 					prefix="="
-					value={formatAmount(totals.leftToBudget, currency)}
-					subLabel="Expected − Planned"
+					value={totals ? formatAmount(totals.leftToBudget, currency) : "—"}
+					subLabel={`${scopePrefix}Expected − Planned`}
 					tone={
-						hideAmounts
+						!totals || hideAmounts
 							? "neutral"
 							: totals.leftToBudget < 0
 								? "danger"
@@ -248,17 +257,21 @@ export function ForecastCommandRibbon({
 				/>
 				<KpiTile
 					label="Actual Cash Flow"
-					value={formatSignedForecastAmount(
-						totals.actualCashFlow,
-						currency,
-						formatAmount,
-						hideAmounts,
-					)}
-					subLabel="Actual Income − Expenses"
+					value={
+						totals
+							? formatSignedForecastAmount(
+									totals.actualCashFlow,
+									currency,
+									formatAmount,
+									hideAmounts,
+								)
+							: "—"
+					}
+					subLabel={`${scopePrefix}Actual Income − Expenses`}
 				/>
 			</div>
 
-			{layout === "flex" && horizon === "monthly" && allocation && (
+			{layout === "flex" && horizon === "monthly" && allocation && totals && (
 				<section
 					aria-label="Flex Allocation Bar"
 					className="space-y-1.5 pt-0.5"

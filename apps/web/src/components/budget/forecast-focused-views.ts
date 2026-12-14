@@ -8,15 +8,17 @@ import {
 	type Month,
 	monthFromDay,
 } from "@/lib/contracts/common";
-import type {
-	ForecastCalendarRow,
-	ForecastMonthRow,
-	ForecastMonthTotals,
-	ForecastOverwrittenMonths,
-	ForecastPlanTarget,
-	ForecastRowIdentity,
-	ForecastStructureGroup,
+import {
+	type ForecastCalendarRow,
+	type ForecastMonthRow,
+	type ForecastMonthTotals,
+	type ForecastOverwrittenMonths,
+	type ForecastPlanTarget,
+	type ForecastRowIdentity,
+	type ForecastStructureGroup,
+	forecastPlanTargetKey,
 } from "@/lib/contracts/forecast";
+import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
 
 export type ForecastViewFilter =
 	ForecastBuiltInFocusedView | ReadonlySet<string>;
@@ -32,36 +34,21 @@ export function formatShortMonth(month: Month, includeYear = false): string {
 
 /**
  * Category IDs whose transactions roll up into `target` in the current budget
- * structure. Used by saved Focused Views and transaction drill-down previews.
+ * structure. Reuses `buildForecastRows` so `By Group` and `Flex Budget`
+ * membership rules have a single source of truth.
  */
 export function categoryIdsForTarget(
 	target: ForecastPlanTarget,
 	groups: readonly ForecastStructureGroup[],
 ): string[] {
-	switch (target.kind) {
-		case "category":
-			return [target.categoryId];
-		case "category_group": {
-			const group = groups.find((item) => item.id === target.groupId);
-			return group ? group.categories.map((cat) => cat.id) : [];
-		}
-		case "flex_budget": {
-			const ids: string[] = [];
-			for (const group of groups) {
-				if (group.kind !== "expense") continue;
-				if (group.budgetingScope === "by_group") {
-					if (group.flexBucket === "flex") {
-						ids.push(...group.categories.map((cat) => cat.id));
-					}
-					continue;
-				}
-				for (const cat of group.categories) {
-					if (cat.flexBucket === "flex") ids.push(cat.id);
-				}
-			}
-			return ids;
-		}
-	}
+	const categories = groups.flatMap((group) => group.categories);
+	const layout = target.kind === "flex_budget" ? "flex" : "category";
+	const targetKey = forecastPlanTargetKey(target);
+	const match = buildForecastRows(layout, groups, categories).find(
+		(row) => forecastPlanTargetKey(row.target) === targetKey,
+	);
+	if (match) return match.actualCategoryIds;
+	return target.kind === "category" ? [target.categoryId] : [];
 }
 
 function matchesSearch(
@@ -90,29 +77,21 @@ function matchesCalendarRowSearch(
 			return true;
 		}
 	}
-	const targetCategoryIds = new Set(categoryIdsForTarget(row.target, groups));
-	for (const group of groups) {
-		if (
-			row.target.kind === "flex_budget" &&
-			group.kind === "expense" &&
-			group.budgetingScope === "by_group" &&
-			group.flexBucket === "flex" &&
-			group.name.toLowerCase().includes(query)
-		) {
-			return true;
-		}
-		for (const cat of group.categories) {
-			if (!targetCategoryIds.has(cat.id)) continue;
-			if (cat.name.toLowerCase().includes(query)) return true;
-			if (
-				row.target.kind === "flex_budget" &&
-				group.name.toLowerCase().includes(query)
-			) {
-				return true;
-			}
-		}
+	if (row.target.kind === "flex_budget") {
+		const categories = groups.flatMap((group) => group.categories);
+		return buildForecastRows("category", groups, categories)
+			.filter(
+				(item) => item.groupKind === "expense" && item.flexBucket === "flex",
+			)
+			.some((item) => matchesSearch(item, query));
 	}
-	return false;
+	const targetCategoryIds = new Set(categoryIdsForTarget(row.target, groups));
+	return groups.some((group) =>
+		group.categories.some(
+			(cat) =>
+				targetCategoryIds.has(cat.id) && cat.name.toLowerCase().includes(query),
+		),
+	);
 }
 
 function matchesSavedView(
@@ -387,4 +366,28 @@ export function formatOverwrittenMonthsLabel(
 			? `${previewList.join(", ")}, +${remainder}`
 			: previewList.join(", ");
 	return `Overwrites ${overwritten.count} custom ${overwritten.count === 1 ? "month" : "months"} (${suffix})`;
+}
+
+export function sumForecastCalendarTotals(
+	months: readonly { totals: ForecastMonthTotals }[],
+): ForecastMonthTotals {
+	const sum: ForecastMonthTotals = {
+		expectedIncome: 0,
+		plannedExpenses: 0,
+		plannedGoals: 0,
+		leftToBudget: 0,
+		actualIncome: 0,
+		actualExpenses: 0,
+		actualCashFlow: 0,
+	};
+	for (const { totals } of months) {
+		sum.expectedIncome += totals.expectedIncome;
+		sum.plannedExpenses += totals.plannedExpenses;
+		sum.plannedGoals += totals.plannedGoals;
+		sum.leftToBudget += totals.leftToBudget;
+		sum.actualIncome += totals.actualIncome;
+		sum.actualExpenses += totals.actualExpenses;
+		sum.actualCashFlow += totals.actualCashFlow;
+	}
+	return sum;
 }

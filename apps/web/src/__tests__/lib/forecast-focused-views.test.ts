@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { transactionAmountForCategories } from "@/components/budget/forecast-dialogs";
 import {
+	categoryIdsForTarget,
 	computeFlexAllocation,
 	computeMonthPacing,
 	filterForecastCalendarRows,
 	filterForecastMonthRows,
 	formatOverwrittenMonthsLabel,
+	sumForecastCalendarTotals,
 } from "@/components/budget/forecast-focused-views";
 import { buildForecastFormulaBreakdown } from "@/components/budget/forecast-progress-bar";
 import type {
@@ -16,6 +18,7 @@ import type {
 } from "@/lib/contracts/forecast";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import { formatCurrency } from "@/lib/currency";
+import { spanContaining } from "@/lib/planning/forecast-rollover";
 
 const structureGroups: ForecastStructureGroup[] = [
 	{
@@ -591,6 +594,100 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 			}),
 		).toBe(
 			"Prior Rollover (+$50.00) + Planned ($300.00) + Move Rollover (+$75.00) − Actual ($100.00) = Remaining ($325.00)",
+		);
+	});
+
+	it("reuses buildForecastRows for categoryIdsForTarget, spanContaining for Rollover spans, and sums annual calendar totals", () => {
+		const groupsWithByGroupFlex: ForecastStructureGroup[] = [
+			...structureGroups,
+			{
+				id: "grp-fun",
+				name: "Fun",
+				kind: "expense",
+				isHidden: false,
+				budgetingScope: "by_group",
+				flexBucket: "flex",
+				categories: [
+					{
+						id: "cat-movies",
+						groupId: "grp-fun",
+						name: "Movies",
+						isHidden: false,
+						flexBucket: "fixed",
+					},
+				],
+			},
+		];
+
+		expect(
+			categoryIdsForTarget(
+				{ kind: "category", categoryId: "cat-rent" },
+				groupsWithByGroupFlex,
+			),
+		).toEqual(["cat-rent"]);
+		expect(
+			categoryIdsForTarget(
+				{ kind: "category_group", groupId: "grp-kids" },
+				groupsWithByGroupFlex,
+			),
+		).toEqual(["cat-school"]);
+		expect(
+			categoryIdsForTarget({ kind: "flex_budget" }, groupsWithByGroupFlex),
+		).toEqual(["cat-groceries", "cat-dining", "cat-movies"]);
+
+		const settings = {
+			enabled: true,
+			startMonth: "2026-06" as const,
+			startBalance: 2_500,
+			disabledFromMonth: null,
+			earlierPeriods: [
+				{
+					startMonth: "2026-02" as const,
+					startBalance: 1_000,
+					endMonth: "2026-04" as const,
+				},
+			],
+		};
+		expect(spanContaining(settings, "2026-03")).toEqual({
+			startMonth: "2026-02",
+			startBalance: 1_000,
+			endMonth: "2026-04",
+		});
+		expect(spanContaining(settings, "2026-05")).toBeUndefined();
+		expect(spanContaining(settings, "2026-07")).toEqual({
+			startMonth: "2026-06",
+			startBalance: 2_500,
+			endMonth: null,
+		});
+
+		const m1: ForecastMonthTotals = {
+			expectedIncome: 500_000,
+			plannedExpenses: 300_000,
+			plannedGoals: 0,
+			leftToBudget: 200_000,
+			actualIncome: 500_000,
+			actualExpenses: 280_000,
+			actualCashFlow: 220_000,
+		};
+		const m2: ForecastMonthTotals = {
+			expectedIncome: 500_000,
+			plannedExpenses: 350_000,
+			plannedGoals: 10_000,
+			leftToBudget: 140_000,
+			actualIncome: 480_000,
+			actualExpenses: 360_000,
+			actualCashFlow: 120_000,
+		};
+		expect(sumForecastCalendarTotals([{ totals: m1 }, { totals: m2 }])).toEqual(
+			{
+				expectedIncome: 1_000_000,
+				plannedExpenses: 650_000,
+				plannedGoals: 10_000,
+				leftToBudget: 340_000,
+				actualIncome: 980_000,
+				actualExpenses: 640_000,
+				actualCashFlow: 340_000,
+			},
 		);
 	});
 });

@@ -647,4 +647,9 @@ export interface ForecastStructure {
 	 * display order.
 	 */
 	flexRows?: ForecastMonthRow[];
+	/**
+	 * Present when `month` is queried: hidden Flex-bucket expense rows with
+	 * non-zero Actual in `month`, whose Actual rolls into Flex Budget.
+	 */
+	hiddenFlexRows?: ForecastMonthRow[];
 }

@@ -70,8 +70,11 @@ export interface ForecastHarnessOptions {
 	uncategorized?: Record<Month, { inflow: Minor; outflow: Minor }>;
 	hiddenGiftActual?: Record<Month, Minor>;
 	hiddenGiftPlanned?: Minor;
+	hiddenGiftBucket?: FlexBucket;
+	hiddenGiftRolloverStartMonth?: Month;
 	transactions?: Array<TransactionDto & { onBudget?: boolean }>;
 	transactionPageSize?: number;
+	onBeforeCalendarResponse?: (year: number) => Promise<void>;
 }
 
 export async function renderForecastBudget(
@@ -154,7 +157,7 @@ export async function renderForecastBudget(
 					groupId: "grp-everyday",
 					name: "Hidden Gifts",
 					isHidden: true,
-					flexBucket: "non_monthly",
+					flexBucket: options.hiddenGiftBucket ?? "non_monthly",
 				},
 			],
 		},
@@ -226,8 +229,25 @@ export async function renderForecastBudget(
 				earlierPeriods: [],
 			},
 		],
+		...(options.hiddenGiftRolloverStartMonth
+			? ([
+					[
+						"category:cat-gifts",
+						{
+							enabled: true,
+							startMonth: options.hiddenGiftRolloverStartMonth,
+							startBalance: 2_000,
+							disabledFromMonth: null,
+							earlierPeriods: [],
+						},
+					],
+				] satisfies [string, RolloverSettings][])
+			: []),
 	]);
-	const configuredRollovers = new Set<string>(["category:cat-insurance"]);
+	const configuredRollovers = new Set<string>([
+		"category:cat-insurance",
+		...(options.hiddenGiftRolloverStartMonth ? ["category:cat-gifts"] : []),
+	]);
 	const moves: RolloverMove[] = [];
 	const resets = new Map<string, { month: Month; balance: Minor }[]>();
 
@@ -413,12 +433,14 @@ export async function renderForecastBudget(
 		}
 		if (path === "forecast/structure" && method === "GET") {
 			const m = url.searchParams.get("month") ?? undefined;
-			const flexRows =
-				m === undefined
-					? undefined
-					: computeRange("category", m, m)[0].rows.filter(
-							(row) => row.groupKind === "expense" && row.flexBucket === "flex",
-						);
+			const categoryMonth =
+				m === undefined ? undefined : computeRange("category", m, m)[0];
+			const isFlexExpenseRow = (row: ForecastMonthSummary["rows"][number]) =>
+				row.groupKind === "expense" && row.flexBucket === "flex";
+			const flexRows = categoryMonth?.rows.filter(isFlexExpenseRow);
+			const hiddenFlexRows = categoryMonth?.hiddenActiveCategories.filter(
+				(row) => isFlexExpenseRow(row) && row.actual !== 0,
+			);
 			const response: ForecastStructure = {
 				currency,
 				timezone,
@@ -426,11 +448,15 @@ export async function renderForecastBudget(
 				groups: structuredClone(groups),
 				rolloverSettings: Object.fromEntries(rolloverSettings),
 				...(flexRows !== undefined && { flexRows }),
+				...(hiddenFlexRows !== undefined && { hiddenFlexRows }),
 			};
 			return Response.json(response);
 		}
 		if (path === "forecast/calendar" && method === "GET") {
 			const year = Number(url.searchParams.get("year") ?? today.slice(0, 4));
+			if (options.onBeforeCalendarResponse) {
+				await options.onBeforeCalendarResponse(year);
+			}
 			const yyyy = String(year).padStart(4, "0");
 			const flatCategories = groups.flatMap((g) => g.categories);
 			const calendar: ForecastYearlyCalendar = buildForecastCalendar({
@@ -591,6 +617,12 @@ export async function renderForecastBudget(
 				disabledFromMonth: null,
 				earlierPeriods: [],
 			};
+			if (!parsed.enabled && !current.enabled) {
+				return Response.json(
+					{ error: "Rollover is already off" },
+					{ status: 422 },
+				);
+			}
 			const next = planRolloverChange(current, parsed, currentMonth);
 			rolloverSettings.set(key, next);
 			configuredRollovers.add(key);

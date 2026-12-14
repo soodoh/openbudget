@@ -9,6 +9,7 @@ import {
 } from "@/lib/contracts/common";
 import {
 	canHoldForecastPlanned,
+	type ForecastMonthRow,
 	type ForecastMonthSummary,
 	type ForecastPlannedPreview,
 	type ForecastPlannedResult,
@@ -207,17 +208,16 @@ export class ForecastPlanningService {
 		const rolloverSettings = Object.fromEntries(
 			loadRolloverSettings(this.db, budgetId),
 		);
-		const flexRows =
+		const categoryMonth =
 			month === undefined
 				? undefined
-				: computeForecastMonth(
-						this.db,
-						budgetId,
-						"category",
-						month,
-					).rows.filter(
-						(row) => row.groupKind === "expense" && row.flexBucket === "flex",
-					);
+				: computeForecastMonth(this.db, budgetId, "category", month);
+		const isFlexExpenseRow = (row: ForecastMonthRow) =>
+			row.groupKind === "expense" && row.flexBucket === "flex";
+		const flexRows = categoryMonth?.rows.filter(isFlexExpenseRow);
+		const hiddenFlexRows = categoryMonth?.hiddenActiveCategories.filter(
+			(row) => isFlexExpenseRow(row) && row.actual !== 0,
+		);
 		return {
 			currency,
 			timezone,
@@ -225,6 +225,7 @@ export class ForecastPlanningService {
 			groups,
 			rolloverSettings,
 			...(flexRows !== undefined && { flexRows }),
+			...(hiddenFlexRows !== undefined && { hiddenFlexRows }),
 		};
 	}
 

@@ -28,6 +28,7 @@ import {
 	type FlexBucketFilter,
 	filterForecastCalendarRows,
 	filterForecastMonthRows,
+	sumForecastCalendarTotals,
 } from "./forecast-focused-views";
 import { ForecastMonthlyLedger } from "./forecast-monthly-ledger";
 import { ForecastYearlyCalendarView } from "./forecast-yearly-calendar";
@@ -69,10 +70,7 @@ export function ForecastBudgetView({
 	}
 
 	const monthQuery = useForecastMonth(budgetId, month);
-	const structureQuery = useForecastStructure(
-		budgetId,
-		horizon === "monthly" ? month : undefined,
-	);
+	const structureQuery = useForecastStructure(budgetId, month);
 	const calendarQuery = useForecastCalendar(
 		budgetId,
 		year,
@@ -144,14 +142,8 @@ export function ForecastBudgetView({
 		setHorizon(nextHorizon);
 	}
 
-	const isInitialPending =
-		monthQuery.isPending ||
-		structureQuery.isPending ||
-		(horizon === "yearly" && calendarQuery.isPending);
-	const loadError =
-		monthQuery.error ??
-		structureQuery.error ??
-		(horizon === "yearly" ? calendarQuery.error : null);
+	const isInitialPending = monthQuery.isPending || structureQuery.isPending;
+	const loadError = monthQuery.error ?? structureQuery.error;
 
 	if (!monthData || !structureData) {
 		if (isInitialPending) {
@@ -183,6 +175,10 @@ export function ForecastBudgetView({
 
 	const allMonthRows = [...monthData.rows, ...monthData.hiddenActiveCategories];
 	const activeRolloverRows = allMonthRows.filter((row) => row.rolloverActive);
+	const ledgerHiddenCategories =
+		monthData.layout === "flex" && structureData.hiddenFlexRows?.length
+			? [...monthData.hiddenActiveCategories, ...structureData.hiddenFlexRows]
+			: monthData.hiddenActiveCategories;
 
 	const allocation =
 		monthData.layout === "flex"
@@ -216,11 +212,11 @@ export function ForecastBudgetView({
 			})
 		: [];
 
-	const ribbonTotals =
-		horizon === "yearly" && calendarData
-			? (calendarData.months.find((m) => m.month === referenceCalendarMonth)
-					?.totals ?? monthData.totals)
-			: monthData.totals;
+	const yearlyTotals =
+		calendarData && calendarData.year === year
+			? sumForecastCalendarTotals(calendarData.months)
+			: null;
+	const ribbonTotals = horizon === "yearly" ? yearlyTotals : monthData.totals;
 
 	return (
 		<div className="min-w-0 space-y-4">
@@ -307,7 +303,7 @@ export function ForecastBudgetView({
 					pacing={pacing}
 					rows={filteredMonth.rows}
 					flexSubRows={filteredMonth.flexRows}
-					hiddenActiveCategories={monthData.hiddenActiveCategories}
+					hiddenActiveCategories={ledgerHiddenCategories}
 					uncategorized={monthData.uncategorized}
 					groups={groups}
 					rolloverSettings={rolloverSettings}

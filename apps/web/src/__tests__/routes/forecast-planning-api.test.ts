@@ -634,12 +634,48 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		expect(forbiddenApply.status).toBe(403);
 	});
 
-	it("returns workspace structure, Rollover settings, and Flex-bucket rows for a Viewer, and 422 on Zero-Based Mode", async () => {
+	it("returns Budget structure, Rollover settings, and visible/hidden Flex-bucket rows for a Viewer, and 422 on Zero-Based Mode", async () => {
 		const zeroBased = seedBudget("zero_based");
 		const { budgetId, groupId, rentId } = seedBudget("forecast", "flex");
+		const accountId = generateId();
 		const diningId = generateId();
+		const hiddenSnacksId = generateId();
+		const hiddenIdleFlexId = generateId();
+		db.insert(schema.financialAccount)
+			.values({
+				id: accountId,
+				budgetId,
+				name: "Checking",
+				type: "checking",
+			})
+			.run();
 		db.insert(schema.category)
-			.values({ id: diningId, groupId, name: "Dining", sortOrder: 1 })
+			.values([
+				{ id: diningId, groupId, name: "Dining", sortOrder: 1 },
+				{
+					id: hiddenSnacksId,
+					groupId,
+					name: "Hidden Snacks",
+					sortOrder: 2,
+					isHidden: true,
+				},
+				{
+					id: hiddenIdleFlexId,
+					groupId,
+					name: "Hidden Idle Flex",
+					sortOrder: 3,
+					isHidden: true,
+				},
+			])
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: generateId(),
+				accountId,
+				date: "2026-03-10",
+				amount: -1800,
+				categoryId: hiddenSnacksId,
+			})
 			.run();
 		const api = await loadRoutes();
 		await api.setFlexBucket(budgetId, {
@@ -656,6 +692,11 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 			target: { kind: "category", categoryId: diningId },
 			month: "2026-03",
 			amount: 25000,
+		});
+		await api.setPlanned(budgetId, {
+			target: { kind: "category", categoryId: hiddenIdleFlexId },
+			month: "2026-03",
+			amount: 10000,
 		});
 
 		expect((await api.getStructure(zeroBased.budgetId)).status).toBe(422);
@@ -692,6 +733,20 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 						isHidden: false,
 						flexBucket: "flex",
 					},
+					{
+						id: hiddenSnacksId,
+						groupId,
+						name: "Hidden Snacks",
+						isHidden: true,
+						flexBucket: "flex",
+					},
+					{
+						id: hiddenIdleFlexId,
+						groupId,
+						name: "Hidden Idle Flex",
+						isHidden: true,
+						flexBucket: "flex",
+					},
 				],
 			},
 		]);
@@ -709,6 +764,14 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 				flexBucket: "flex",
 				planned: 25000,
 				actual: 0,
+			}),
+		]);
+		expect(body.hiddenFlexRows).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: hiddenSnacksId },
+				name: "Hidden Snacks",
+				flexBucket: "flex",
+				actual: 1800,
 			}),
 		]);
 	});

@@ -31,6 +31,7 @@ import {
 	useSetForecastRollover,
 } from "@/lib/hooks/use-forecast";
 import { evaluateMinorExpression } from "@/lib/math-expression";
+import { spanContaining } from "@/lib/planning/forecast-rollover";
 import { cn } from "@/lib/utils";
 import {
 	ForecastQuickFillMenu,
@@ -79,26 +80,14 @@ export function ForecastRowAccordion({
 	const targetKey = forecastPlanTargetKey(row.target);
 	const savedRollover = rolloverSettings[targetKey];
 	const isRolloverEnabled = savedRollover?.enabled ?? false;
-	const activeEarlierPeriod = savedRollover?.earlierPeriods.find(
-		(period) => period.startMonth <= month && month < period.endMonth,
-	);
-	const inCurrentSpan =
-		savedRollover?.startMonth !== null &&
-		savedRollover?.startMonth !== undefined &&
-		savedRollover.startMonth <= month &&
-		(savedRollover.disabledFromMonth === null ||
-			month < savedRollover.disabledFromMonth) &&
-		(savedRollover.enabled || savedRollover.disabledFromMonth !== null);
-
-	const activeSpanStartMonth = inCurrentSpan
-		? savedRollover.startMonth
-		: (activeEarlierPeriod?.startMonth ?? null);
-	const activeSpanStartBalance = inCurrentSpan
-		? savedRollover.startBalance
-		: (activeEarlierPeriod?.startBalance ?? 0);
-	const activeSpanEndMonth = inCurrentSpan
-		? savedRollover.disabledFromMonth
-		: (activeEarlierPeriod?.endMonth ?? null);
+	const activeSpan = savedRollover
+		? spanContaining(savedRollover, month)
+		: undefined;
+	const activeSpanStartMonth = activeSpan?.startMonth ?? null;
+	const activeSpanStartBalance = activeSpan?.startBalance ?? 0;
+	const activeSpanEndMonth = activeSpan?.endMonth ?? null;
+	const inClosedHistoricalSpan =
+		row.rolloverActive && (activeSpanEndMonth !== null || !isRolloverEnabled);
 
 	const scheduledFutureStartMonth =
 		!row.rolloverActive &&
@@ -277,9 +266,11 @@ export function ForecastRowAccordion({
 						variant={row.rolloverActive ? "default" : "outline"}
 						aria-pressed={row.rolloverActive}
 						aria-label={`Toggle Rollover for ${row.name}`}
-						disabled={amountLocked || setRollover.isPending}
+						disabled={
+							amountLocked || setRollover.isPending || inClosedHistoricalSpan
+						}
 						onClick={() => {
-							if (amountLocked) return;
+							if (amountLocked || inClosedHistoricalSpan) return;
 							if (row.rolloverActive) {
 								setRollover.mutate(
 									{

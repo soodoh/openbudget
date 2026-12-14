@@ -652,7 +652,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			)
 			.toBeDisabled();
 
-		// Viewer read-only mode locks layout switching, Planned cells, Quick-Fill, Focused View Manager, and accordion mutations
+		// Viewer read-only mode locks layout switching, Planned cells, Quick-Fill, Focused View Manager, accordion mutations, Category Layout "Switch to By Group", and Yearly Calendar Planned cells
 		await server.reload({ readOnly: true });
 		await expect.element(button("Category Layout")).toBeDisabled();
 		await expect.element(button("Quick-Fill")).toBeDisabled();
@@ -689,6 +689,41 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(
 				viewerRentSettings.getByRole("button", {
 					name: "Toggle Rollover for Rent",
+				}),
+			)
+			.toBeDisabled();
+
+		// Switch Viewer to Yearly Calendar and verify current and future Edit Planned cells are disabled
+		await commandRibbon()
+			.getByRole("button", { name: "Yearly", exact: true })
+			.click();
+		await expect
+			.element(
+				yearlyCalendar().getByRole("button", {
+					name: "Edit Planned for Rent (May 2026): $2,000.00",
+				}),
+			)
+			.toBeDisabled();
+		await expect
+			.element(
+				yearlyCalendar().getByRole("button", {
+					name: "Edit Planned for Auto Insurance (Jun 2026): $300.00",
+				}),
+			)
+			.toBeDisabled();
+		await commandRibbon()
+			.getByRole("button", { name: "Monthly", exact: true })
+			.click();
+
+		// Switch layout as Editor to Category Layout, then reload as Viewer to verify Category Layout "Switch to By Group" header button is disabled
+		await server.reload({ readOnly: false });
+		await button("Category Layout").click();
+		await server.reload({ readOnly: true });
+		await expect.element(button("Flex Layout")).toBeDisabled();
+		await expect
+			.element(
+				ledger().getByRole("button", {
+					name: "Switch Bills & Housing to By Group",
 				}),
 			)
 			.toBeDisabled();
@@ -978,20 +1013,18 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(autoAccordion().getByText("Off since May 2026"))
 			.toBeVisible();
 
-		// Step back to Apr 2026 (historical active month before disabledFromMonth): toggle stays "Rollover On" matching active Carry/Reset controls!
+		// Step back to Apr 2026 (closed historical span before disabledFromMonth): toggle shows "Rollover On" and is disabled so it cannot 422, while Reset Rollover stays active
 		await commandRibbon()
 			.getByRole("button", { name: "Previous month", exact: true })
 			.click();
 		await expect
 			.element(commandRibbon().getByRole("button", { name: "April 2026" }))
 			.toBeVisible();
-		await expect
-			.element(
-				autoAccordion().getByRole("button", {
-					name: "Toggle Rollover for Auto Insurance",
-				}),
-			)
-			.toHaveTextContent("Rollover On");
+		const aprToggle = autoAccordion().getByRole("button", {
+			name: "Toggle Rollover for Auto Insurance",
+		});
+		await expect.element(aprToggle).toHaveTextContent("Rollover On");
+		await expect.element(aprToggle).toBeDisabled();
 		await expect
 			.element(
 				autoAccordion().getByText("Active in Apr 2026 · Off from May 2026"),
@@ -1006,11 +1039,176 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			)
 			.toBeVisible();
 
+		// Re-enable Rollover starting Jun 2026 (preserving Apr 2026 as a closed earlierPeriod) and verify Apr 2026 toggle remains disabled so it cannot wipe the Jun 2026 active period
+		await autoAccordion()
+			.getByRole("textbox", {
+				name: "Rollover start month for Auto Insurance",
+			})
+			.fill("2026-06");
+		await autoAccordion()
+			.getByRole("button", { name: "Save Rollover", exact: true })
+			.click();
+		await expect
+			.element(
+				autoAccordion().getByText("Active in Apr 2026 · Off from May 2026"),
+			)
+			.toBeVisible();
+		await expect
+			.element(
+				autoAccordion().getByRole("button", {
+					name: "Toggle Rollover for Auto Insurance",
+				}),
+			)
+			.toBeDisabled();
+
 		// Switch to Category Layout on May 2026 to verify non-USD zero-Planned badge formatting (€0.00 Planned)
 		await commandRibbon()
 			.getByRole("button", { name: "Next month", exact: true })
 			.click();
 		await button("Category Layout").click();
 		await expect.element(ledger()).toMatchTextContent("€0.00 Planned");
+	});
+
+	it("surfaces hidden active Flex-bucket categories without double-counting Planned or Rollover, keeps the Command Ribbon mounted with annual KPIs across horizon switches, masks Past Variance uniformly, and keeps mobile Yearly Calendar unclipped with a pinned Hidden Categories toggle", async () => {
+		const gate2027 = Promise.withResolvers<void>();
+		const server = await renderForecastBudget({
+			hiddenGiftBucket: "flex",
+			hiddenGiftPlanned: 20_000,
+			hiddenGiftActual: { "2026-05": 3_500 },
+			hiddenGiftRolloverStartMonth: "2026-04",
+			onBeforeCalendarResponse: async (year) => {
+				if (year === 2027) {
+					await gate2027.promise;
+				}
+			},
+		});
+
+		// Hidden Flex-bucket category ($200 suspended Planned, $35 Actual, suspended Rollover):
+		// 1) Flex Allocation Bar uses only Flex Budget Planned ($1,000 = 20% of $5,000), Remaining = $1,000 − ($480 + $45 + $35) = $440.00
+		await expect
+			.element(allocationBar())
+			.toMatchTextContent("Flex 20% ($440.00 left)");
+		// 2) Suspended Flex-bucket Rollover is not counted in activeRolloverRows (only Auto Insurance is active, so Move Rollover stays disabled)
+		await expect
+			.element(
+				commandRibbon().getByRole("button", {
+					name: "Move Rollover",
+					exact: true,
+				}),
+			)
+			.toBeDisabled();
+		// 3) Hidden Gifts appears in the collapsible Hidden Categories footer with "In Flex" Planned/Remaining and $35.00 Actual
+		const hiddenRegion = ledger().getByRole("region", {
+			name: "Hidden Categories",
+		});
+		await expect.element(hiddenRegion).toBeVisible();
+		await hiddenRegion
+			.getByRole("button", { name: /Hidden Categories \(1 active/ })
+			.click();
+		await expect.element(hiddenRegion).toMatchTextContent("Hidden Gifts");
+		await expect.element(hiddenRegion).toMatchTextContent("In Flex");
+		await expect.element(hiddenRegion).toMatchTextContent("$35.00");
+
+		// Switching Monthly -> Yearly keeps the exact Command Ribbon DOM node mounted with zero unkeyed /forecast/structure refetch, and shows 2026 annual KPI totals
+		const ribbonElementBefore = commandRibbon().element();
+		const structureReqCountBefore = server.requests.filter(
+			(r) => r.path === "forecast/structure",
+		).length;
+
+		await commandRibbon()
+			.getByRole("button", { name: "Yearly", exact: true })
+			.click();
+		await expect.element(yearlyCalendar()).toBeVisible();
+		expect(commandRibbon().element()).toBe(ribbonElementBefore);
+		expect(
+			server.requests.filter((r) => r.path === "forecast/structure").length,
+		).toBe(structureReqCountBefore);
+		// 2026 Annual KPIs: Expected Income = 12 * $5,000 = $60,000.00; Left to Budget = $60,000 − $39,950 = $20,050.00
+		await expect.element(commandRibbon()).toMatchTextContent("$60,000.00");
+		await expect.element(commandRibbon()).toMatchTextContent("$20,050.00");
+		await expect
+			.element(commandRibbon())
+			.toMatchTextContent("2026 Expected − Planned");
+
+		// Switching to uncached 2027 never falls back to May 2026's $1,700.00 single-month totals while loading
+		await commandRibbon()
+			.getByRole("button", { name: "Next year", exact: true })
+			.click();
+		await expect
+			.element(commandRibbon())
+			.toMatchTextContent("2027 Expected − Planned");
+		await expect.element(commandRibbon()).not.toMatchTextContent("$1,700.00");
+		await expect.element(commandRibbon()).not.toMatchTextContent("$20,050.00");
+		gate2027.resolve();
+		await expect.element(yearlyCalendar()).toBeVisible();
+		await commandRibbon()
+			.getByRole("button", { name: "Previous year", exact: true })
+			.click();
+		await expect.element(commandRibbon()).toMatchTextContent("$20,050.00");
+
+		// Hide Amounts on Past Variance: hides non-zero variance sub-lines so Apr Rent ($0 variance) and Apr Auto Insurance (+$50 variance) render uniformly
+		await yearlyCalendar()
+			.getByRole("button", { name: "Past Variance", exact: true })
+			.click();
+		const aprRentUnmasked = yearlyCalendar().getByRole("button", {
+			name: "View Rent transactions for Apr 2026: $2,000.00",
+		});
+		const aprAutoUnmasked = yearlyCalendar().getByRole("button", {
+			name: "View Auto Insurance transactions for Apr 2026: $250.00",
+		});
+		expect(aprRentUnmasked.element().querySelectorAll("span").length).toBe(1);
+		expect(aprAutoUnmasked.element().querySelectorAll("span").length).toBe(2);
+
+		await button("Hide Amounts").click();
+		const aprRentMasked = yearlyCalendar().getByRole("button", {
+			name: "View Rent transactions for Apr 2026: ••••••",
+		});
+		const aprAutoMasked = yearlyCalendar().getByRole("button", {
+			name: "View Auto Insurance transactions for Apr 2026: ••••••",
+		});
+		expect(aprRentMasked.element().querySelectorAll("span").length).toBe(1);
+		expect(aprAutoMasked.element().querySelectorAll("span").length).toBe(1);
+		await button("Hide Amounts").click();
+
+		// Switch to Category Layout so Hidden Gifts is in calendar.hiddenActiveCategories, then test mobile 390px Yearly Calendar horizontal scroll
+		await button("Category Layout").click();
+		await expect
+			.element(
+				yearlyCalendar().getByRole("button", {
+					name: "Hidden Categories (1 active in 2026)",
+				}),
+			)
+			.toBeVisible();
+
+		await page.viewport(390, 844);
+		const table = yearlyCalendar().element().querySelector("table");
+		const scrollWrapper = table?.parentElement ?? null;
+		if (!table || !scrollWrapper) {
+			throw new Error("Expected Yearly Calendar scroll wrapper");
+		}
+		const categoryHeader = yearlyCalendar()
+			.getByRole("columnheader", { name: "Category" })
+			.element();
+		const totalHeader = yearlyCalendar()
+			.getByRole("columnheader", { name: /2026 Total/ })
+			.element();
+		expect(getComputedStyle(categoryHeader).position).toBe("sticky");
+		expect(getComputedStyle(totalHeader).position).toBe("static");
+
+		scrollWrapper.scrollLeft = 420;
+		const wrapperRect = scrollWrapper.getBoundingClientRect();
+		const hiddenToggleBtn = yearlyCalendar()
+			.getByRole("button", { name: "Hidden Categories (1 active in 2026)" })
+			.element();
+		const hiddenBtnRect = hiddenToggleBtn.getBoundingClientRect();
+		expect(hiddenBtnRect.left).toBeGreaterThanOrEqual(wrapperRect.left);
+		expect(hiddenBtnRect.right).toBeLessThanOrEqual(wrapperRect.right);
+
+		await yearlyCalendar()
+			.getByRole("button", { name: "Hidden Categories (1 active in 2026)" })
+			.click();
+		await expect
+			.element(yearlyCalendar().getByText("Hidden Gifts", { exact: true }))
+			.toBeVisible();
 	});
 });

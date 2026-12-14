@@ -544,6 +544,10 @@ export function ForecastMonthlyLedger({
 							<div className="divide-y border-t border-border/50">
 								{hiddenActiveCategories.map((hiddenRow) => {
 									const key = forecastPlanTargetKey(hiddenRow.target);
+									const isFlexCovered =
+										layout === "flex" &&
+										hiddenRow.groupKind === "expense" &&
+										hiddenRow.flexBucket === "flex";
 									return (
 										<div
 											key={key}
@@ -551,7 +555,7 @@ export function ForecastMonthlyLedger({
 										>
 											<div className="flex items-center gap-1.5 italic">
 												<span>{hiddenRow.name}</span>
-												{hiddenRow.rolloverActive && (
+												{!isFlexCovered && hiddenRow.rolloverActive && (
 													<span>
 														{`(Rollover ${formatSignedForecastAmount(hiddenRow.rolloverCarry, currency, formatAmount, hideAmounts)})`}
 													</span>
@@ -563,7 +567,9 @@ export function ForecastMonthlyLedger({
 														Planned
 													</span>
 													<span className="tabular-nums">
-														{formatAmount(hiddenRow.planned, currency)}
+														{isFlexCovered
+															? "In Flex"
+															: formatAmount(hiddenRow.planned, currency)}
 													</span>
 												</div>
 												<div className="text-right">
@@ -579,7 +585,9 @@ export function ForecastMonthlyLedger({
 														Remaining
 													</span>
 													<span className="tabular-nums">
-														{formatAmount(hiddenRow.remaining, currency)}
+														{isFlexCovered
+															? "In Flex"
+															: formatAmount(hiddenRow.remaining, currency)}
 													</span>
 												</div>
 											</div>

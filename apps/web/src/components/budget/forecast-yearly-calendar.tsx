@@ -35,6 +35,7 @@ import { ForecastTransactionDrilldown } from "./forecast-dialogs";
 import {
 	categoryIdsForTarget,
 	formatShortMonth,
+	sumForecastCalendarTotals,
 } from "./forecast-focused-views";
 import {
 	ForecastPlannedPopover,
@@ -78,26 +79,7 @@ export function ForecastYearlyCalendarView({
 			uncategorized.inflow > 0 || uncategorized.outflow > 0,
 	);
 
-	const annualLeftToBudget = calendar.months.reduce(
-		(sum, m) => sum + m.totals.leftToBudget,
-		0,
-	);
-	const annualExpectedIncome = calendar.months.reduce(
-		(sum, m) => sum + m.totals.expectedIncome,
-		0,
-	);
-	const annualPlannedExpenses = calendar.months.reduce(
-		(sum, m) => sum + m.totals.plannedExpenses,
-		0,
-	);
-	const annualPlannedGoals = calendar.months.reduce(
-		(sum, m) => sum + m.totals.plannedGoals,
-		0,
-	);
-	const annualActualCashFlow = calendar.months.reduce(
-		(sum, m) => sum + m.totals.actualCashFlow,
-		0,
-	);
+	const annualTotals = sumForecastCalendarTotals(calendar.months);
 
 	return (
 		<section aria-label="Yearly Budget Calendar" className="space-y-3">
@@ -186,7 +168,7 @@ export function ForecastYearlyCalendarView({
 							))}
 							<th
 								scope="col"
-								className="sticky right-0 z-40 min-w-[116px] border-l bg-muted px-3 py-2 text-right"
+								className="min-w-[116px] border-l bg-muted px-3 py-2 text-right md:sticky md:right-0 md:z-40"
 							>
 								<div>{`${calendar.year} Total`}</div>
 								<div className="text-[10px] font-normal">
@@ -229,8 +211,8 @@ export function ForecastYearlyCalendarView({
 									{formatAmount(totals.leftToBudget, currency)}
 								</td>
 							))}
-							<td className="sticky right-0 z-40 border-l bg-card px-3 py-1.5 text-right tabular-nums">
-								{formatAmount(annualLeftToBudget, currency)}
+							<td className="border-l bg-card px-3 py-1.5 text-right tabular-nums md:sticky md:right-0 md:z-40">
+								{formatAmount(annualTotals.leftToBudget, currency)}
 							</td>
 						</tr>
 
@@ -242,7 +224,7 @@ export function ForecastYearlyCalendarView({
 										month: m.month,
 										value: m.totals.expectedIncome,
 									}))}
-									annual={annualExpectedIncome}
+									annual={annualTotals.expectedIncome}
 									currency={currency}
 								/>
 								<SummaryHeaderRow
@@ -251,7 +233,7 @@ export function ForecastYearlyCalendarView({
 										month: m.month,
 										value: m.totals.plannedExpenses,
 									}))}
-									annual={annualPlannedExpenses}
+									annual={annualTotals.plannedExpenses}
 									currency={currency}
 								/>
 								<SummaryHeaderRow
@@ -260,7 +242,7 @@ export function ForecastYearlyCalendarView({
 										month: m.month,
 										value: m.totals.plannedGoals,
 									}))}
-									annual={annualPlannedGoals}
+									annual={annualTotals.plannedGoals}
 									currency={currency}
 								/>
 								<SummaryHeaderRow
@@ -269,7 +251,7 @@ export function ForecastYearlyCalendarView({
 										month: m.month,
 										value: m.totals.actualCashFlow,
 									}))}
-									annual={annualActualCashFlow}
+									annual={annualTotals.actualCashFlow}
 									currency={currency}
 									signed
 								/>
@@ -310,13 +292,13 @@ export function ForecastYearlyCalendarView({
 								<tr className="border-t bg-muted/25">
 									<td
 										colSpan={14}
-										className="sticky left-0 px-3 py-1.5 font-medium text-muted-foreground"
+										className="px-3 py-1.5 font-medium text-muted-foreground"
 									>
 										<button
 											type="button"
 											aria-expanded={showHiddenRows}
 											onClick={() => setShowHiddenRows((prev) => !prev)}
-											className="inline-flex items-center gap-1.5 hover:underline"
+											className="sticky left-3 inline-flex items-center gap-1.5 hover:underline"
 										>
 											{showHiddenRows ? (
 												<ChevronDown className="size-3.5" aria-hidden="true" />
@@ -388,7 +370,7 @@ function SummaryHeaderRow({
 					{renderVal(value)}
 				</td>
 			))}
-			<td className="sticky right-0 z-40 border-l bg-card px-3 py-1 text-right tabular-nums">
+			<td className="border-l bg-card px-3 py-1 text-right tabular-nums md:sticky md:right-0 md:z-40">
 				{renderVal(annual)}
 			</td>
 		</tr>
@@ -535,7 +517,7 @@ function YearlyCalendarRowItem({
 				);
 			})}
 
-			<td className="sticky right-0 z-20 border-l bg-card px-3 py-1.5 text-right font-semibold tabular-nums">
+			<td className="border-l bg-card px-3 py-1.5 text-right font-semibold tabular-nums md:sticky md:right-0 md:z-20">
 				{formatAmount(annualTotal, currency)}
 			</td>
 		</tr>
@@ -591,14 +573,13 @@ function PastMonthCalendarCell({
 									<span className="block font-medium">
 										{formatAmount(cell.actual, currency)}
 									</span>
-									{showPastVariance && variance !== 0 && (
+									{!hideAmounts && showPastVariance && variance !== 0 && (
 										<span
 											className={cn(
 												"block text-[10px]",
-												!hideAmounts &&
-													(variance < 0
-														? "text-red-600 dark:text-red-400"
-														: "text-emerald-600 dark:text-emerald-400"),
+												variance < 0
+													? "text-red-600 dark:text-red-400"
+													: "text-emerald-600 dark:text-emerald-400",
 											)}
 										>
 											{signedVariance}
