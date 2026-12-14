@@ -33,7 +33,11 @@ import type {
 	ReviewStatus,
 	ScheduleStatus,
 } from "../contracts/common";
-import { addDays, dayDistance } from "../contracts/common";
+import {
+	addDays,
+	dayDistance,
+	scheduledTransferCategoryRule,
+} from "../contracts/common";
 import type { TagReference } from "../contracts/ledger";
 import type {
 	CreateScheduledInput,
@@ -55,9 +59,9 @@ import {
 	advanceScheduledDate,
 	canRewindNextDate,
 	getTodayInTimezone,
-	isAnchoredDay,
 	isStaleOverride,
 	isUpcomingOccurrence,
+	keepAnchorDay,
 	usesAnchorDay,
 } from "../planning/occurrences";
 import { requireAccount } from "./account-service";
@@ -271,10 +275,8 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate &&
-					usesAnchorDay(current.frequency) &&
-					isAnchoredDay(nextDate, frequency, current.anchorDay)
-						? current.anchorDay
+					nextDate === current.nextDate && usesAnchorDay(current.frequency)
+						? keepAnchorDay(frequency, nextDate, current.anchorDay)
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {
 					accountId,
@@ -1096,19 +1098,20 @@ function normalizeScheduleTransfer(
 	budgetId: string,
 	values: ScheduleValues,
 ): ScheduleValues {
-	const { destination, categoryAccountId } = verifyReferences(
-		db,
-		budgetId,
-		values,
-	);
+	const { account, destination } = verifyReferences(db, budgetId, values);
 	if (!destination) return values;
-	if (categoryAccountId !== undefined) {
+	const rule = scheduledTransferCategoryRule(
+		account,
+		destination,
+		requireBudget(db, budgetId).mode,
+	);
+	if (rule === "required") {
 		requireCrossBoundaryCategory(db, budgetId, values.categoryId);
 	}
 	return {
 		...values,
 		payeeId: null,
-		categoryId: categoryAccountId === undefined ? null : values.categoryId,
+		categoryId: rule === "drop" ? null : values.categoryId,
 	};
 }
 

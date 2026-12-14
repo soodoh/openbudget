@@ -87,10 +87,22 @@ export function deriveScheduleAnchorDay(
 	firstDate?: Day | null,
 ): number {
 	if (!isValidDay(nextDate)) return 1;
-	const nextDay = Number(nextDate.slice(8));
-	if (!firstDate || !isValidDay(firstDate)) return nextDay;
-	const firstDay = Number(firstDate.slice(8));
-	return isAnchoredDay(nextDate, frequency, firstDay) ? firstDay : nextDay;
+	if (!firstDate || !isValidDay(firstDate)) return Number(nextDate.slice(8));
+	return keepAnchorDay(frequency, nextDate, Number(firstDate.slice(8)));
+}
+
+/**
+ * Keeps `anchorDay` when `nextDate` is still an occurrence it anchors for
+ * `frequency`; otherwise re-anchors on `nextDate`'s own day.
+ */
+export function keepAnchorDay(
+	frequency: ScheduleFrequency,
+	nextDate: Day,
+	anchorDay: number,
+): number {
+	return isAnchoredDay(nextDate, frequency, anchorDay)
+		? anchorDay
+		: Number(nextDate.slice(8));
 }
 
 function addDays(day: Day, days: number): Day | null {

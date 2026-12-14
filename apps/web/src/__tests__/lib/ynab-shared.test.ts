@@ -326,6 +326,23 @@ describe("YNAB shared migration helpers", () => {
 					},
 				},
 				{
+					name: "NEED monthly with null goal_day is due on the last day",
+					goal: {
+						goal_type: "NEED",
+						goal_cadence: 1,
+						goal_cadence_frequency: 1,
+						goal_day: null,
+						goal_target: 80_000,
+					},
+					linkedAccount: null,
+					expected: {
+						cadence: "monthly",
+						rolloverBehavior: "refill_up_to",
+						amount: 8_000,
+						dayOfMonth: 31,
+					},
+				},
+				{
 					name: "NEED weekly refill_up_to",
 					goal: {
 						goal_type: "NEED",

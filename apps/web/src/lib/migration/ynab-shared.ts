@@ -511,7 +511,7 @@ export interface YnabCategoryGoalFields {
 	goal_snoozed_at?: string | null;
 }
 
-export type MappedYnabGoalResult =
+export type MappedYnabTargetResult =
 	| { ok: true; definition: TargetDefinition }
 	| { ok: false; reason: string }
 	| null;
@@ -610,19 +610,19 @@ export function mapYnabCategoryGoalToTarget(params: {
 	currency: string;
 	linkedAccount: { type: AccountType; onBudget: boolean } | null;
 	fallbackStartMonth: Month | null;
-}): MappedYnabGoalResult {
+}): MappedYnabTargetResult {
 	const { goal, currency, linkedAccount, fallbackStartMonth } = params;
 	const goalType = normalizeYnabText(goal.goal_type)?.toUpperCase();
 	if (!goalType) return null;
 
 	const finalizeDefinition = (
 		input: UpsertTargetInput,
-	): MappedYnabGoalResult => {
+	): MappedYnabTargetResult => {
 		const definition = targetDefinitionFromInput(input);
 		if (!isAcceptedTargetDefinition(definition)) {
 			return {
 				ok: false,
-				reason: "Target definition is not accepted by OpenBudget",
+				reason: "target definition is not accepted by OpenBudget",
 			};
 		}
 		return { ok: true, definition };
@@ -691,12 +691,14 @@ export function mapYnabCategoryGoalToTarget(params: {
 			? goal.goal_day
 			: null;
 
-	const buildMonthlyTarget = (): MappedYnabGoalResult =>
+	const buildMonthlyTarget = (options: {
+		nullDayIsMonthEnd: boolean;
+	}): MappedYnabTargetResult =>
 		finalizeDefinition({
 			cadence: "monthly",
 			rolloverBehavior,
 			amount,
-			dayOfMonth: validDayOfMonth,
+			dayOfMonth: validDayOfMonth ?? (options.nullDayIsMonthEnd ? 31 : null),
 		});
 
 	const buildDatedTarget = (options: {
@@ -704,7 +706,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 		intervalCount?: number | null;
 		intervalUnit?: TargetIntervalUnit | null;
 		intervalMonths: number | null;
-	}): MappedYnabGoalResult => {
+	}): MappedYnabTargetResult => {
 		const targetDate = resolveYnabTargetDate(
 			goal.goal_target_month,
 			goal.goal_day,
@@ -738,7 +740,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 		});
 	};
 
-	const buildOneTimeDatedTarget = (): MappedYnabGoalResult =>
+	const buildOneTimeDatedTarget = (): MappedYnabTargetResult =>
 		buildDatedTarget({
 			cadence: "custom",
 			intervalCount: null,
@@ -792,7 +794,7 @@ export function mapYnabCategoryGoalToTarget(params: {
 			) {
 				return {
 					ok: false,
-					reason: "Weekly Target requires a valid day of week",
+					reason: "weekly Target requires a valid day of week",
 				};
 			}
 			return finalizeDefinition({
@@ -823,7 +825,9 @@ export function mapYnabCategoryGoalToTarget(params: {
 		}
 		return goalType === "TBD"
 			? buildOneTimeDatedTarget()
-			: buildMonthlyTarget();
+			: // An explicit monthly cadence with a null goal_day is due on the
+				// month's last day (clamped to month end by Target progress).
+				buildMonthlyTarget({ nullDayIsMonthEnd: true });
 	}
 
 	// None (cadence 0) or unset (null/undefined)
@@ -841,5 +845,6 @@ export function mapYnabCategoryGoalToTarget(params: {
 			};
 		}
 	}
-	return buildMonthlyTarget();
+	// No cadence (e.g. Target Balance): no due day unless goal_day is set.
+	return buildMonthlyTarget({ nullDayIsMonthEnd: false });
 }

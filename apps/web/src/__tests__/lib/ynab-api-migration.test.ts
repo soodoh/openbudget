@@ -2559,7 +2559,7 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 				flagName: "AutoPay",
 				tagName: "AutoPay",
 				tagColor: "blue",
-				transactionCount: 2,
+				transactionCount: 1,
 			},
 		]);
 
@@ -2889,6 +2889,188 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			.where(eq(schema.payee.budgetId, committed.id))
 			.all();
 		expect(payees).toEqual([]);
+	});
+
+	it("imports cross-boundary scheduled transfers without a keepable Category with auto-post off and a warning", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Cross-boundary Scheduled Transfers",
+			currency_format: { iso_code: "USD" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-savings",
+					name: "Savings",
+					type: "savings",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-brokerage",
+					name: "Brokerage",
+					type: "otherAsset",
+					on_budget: false,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-internal",
+					name: "Internal Master Category",
+					hidden: false,
+					deleted: false,
+				},
+				{ id: "grp-bills", name: "Bills", hidden: false, deleted: false },
+			],
+			categories: [
+				{
+					id: "cat-inflow",
+					category_group_id: "grp-internal",
+					name: "Inflow: Ready to Assign",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "cat-invest",
+					category_group_id: "grp-bills",
+					name: "Investing",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			payees: [],
+			transactions: [],
+			subtransactions: [],
+			scheduled_transactions: [
+				{
+					id: "sched-inflow-category",
+					date_first: "2026-04-10",
+					date_next: "2026-04-10",
+					frequency: "monthly",
+					amount: 100_000,
+					memo: "Brokerage in (Inflow category)",
+					account_id: "acc-checking",
+					category_id: "cat-inflow",
+					transfer_account_id: "acc-brokerage",
+					deleted: false,
+				},
+				{
+					id: "sched-null-category",
+					date_first: "2026-04-11",
+					date_next: "2026-04-11",
+					frequency: "monthly",
+					amount: -100_000,
+					memo: "Brokerage out (no category)",
+					account_id: "acc-checking",
+					category_id: null,
+					transfer_account_id: "acc-brokerage",
+					deleted: false,
+				},
+				{
+					id: "sched-split",
+					date_first: "2026-04-12",
+					date_next: "2026-04-12",
+					frequency: "monthly",
+					amount: -150_000,
+					memo: "Split with uncategorized cross-boundary line",
+					account_id: "acc-checking",
+					category_id: null,
+					transfer_account_id: null,
+					deleted: false,
+				},
+				{
+					id: "sched-categorized",
+					date_first: "2026-04-13",
+					date_next: "2026-04-13",
+					frequency: "monthly",
+					amount: -100_000,
+					memo: "Brokerage out (categorized)",
+					account_id: "acc-checking",
+					category_id: "cat-invest",
+					transfer_account_id: "acc-brokerage",
+					deleted: false,
+				},
+				{
+					id: "sched-same-side",
+					date_first: "2026-04-14",
+					date_next: "2026-04-14",
+					frequency: "monthly",
+					amount: -100_000,
+					memo: "Savings transfer",
+					account_id: "acc-checking",
+					category_id: null,
+					transfer_account_id: "acc-savings",
+					deleted: false,
+				},
+			],
+			scheduled_subtransactions: [
+				{
+					id: "sched-split-sub-cross",
+					scheduled_transaction_id: "sched-split",
+					amount: -100_000,
+					memo: "Brokerage line",
+					category_id: "cat-inflow",
+					transfer_account_id: "acc-brokerage",
+					deleted: false,
+				},
+				{
+					id: "sched-split-sub-plain",
+					scheduled_transaction_id: "sched-split",
+					amount: -50_000,
+					memo: "Plain line",
+					category_id: "cat-invest",
+					transfer_account_id: null,
+					deleted: false,
+				},
+			],
+			months: [{ month: "2026-04-01", deleted: false, categories: [] }],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+		expect(preview.canCommit).toBe(true);
+		const warning = preview.warnings.find(
+			(w) => w.code === "ynab_scheduled_transfers_need_category",
+		);
+		expect(warning?.message).toContain("3 Scheduled Transactions");
+		expect(warning?.message).toContain("Brokerage in (Inflow category)");
+		expect(warning?.message).toContain("Brokerage out (no category)");
+		expect(warning?.message).toContain(
+			"Split with uncategorized cross-boundary line",
+		);
+		expect(warning?.message).not.toContain("(categorized)");
+		expect(warning?.message).not.toContain("Savings transfer");
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "Cross-boundary Scheduled Transfers Committed",
+		});
+		const schedules = new ScheduledTransactionService(db).list(committed.id);
+		const autoPostByMemo = Object.fromEntries(
+			schedules.map((s) => [s.memo ?? "", s.autoPost]),
+		);
+		expect(autoPostByMemo).toEqual({
+			"Brokerage in (Inflow category)": false,
+			"Brokerage out (no category)": false,
+			"Split with uncategorized cross-boundary line": false,
+			"Brokerage out (categorized)": true,
+			"Savings transfer": true,
+		});
 	});
 
 	it("warns when unlinked YNAB Credit Card Payment categories (e.g. lineOfCredit) drop goals or snoozes, and converts 0-/3-decimal currencies for targets and scheduled splits", async () => {

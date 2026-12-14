@@ -162,6 +162,24 @@ export function crossBoundaryTransferRequiresCategory(
 	return mode === "zero_based";
 }
 
+/**
+ * How a Scheduled Transaction (or one of its splits) treats its Category given
+ * its transfer: `drop` for same-side transfers (no Category), `required` for
+ * cross-boundary transfers where the Budget Mode demands one, otherwise
+ * `optional`. `destination` is `null` for non-transfers.
+ */
+export type ScheduledTransferCategoryRule = "drop" | "required" | "optional";
+
+export function scheduledTransferCategoryRule(
+	source: { onBudget: boolean },
+	destination: { onBudget: boolean } | null | undefined,
+	mode: BudgetMode,
+): ScheduledTransferCategoryRule {
+	if (!destination) return "optional";
+	if (!isCrossBoundaryTransfer(source, destination)) return "drop";
+	return crossBoundaryTransferRequiresCategory(mode) ? "required" : "optional";
+}
+
 export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Hide from reports",
 	forecast: "Hide from budget & reports",
