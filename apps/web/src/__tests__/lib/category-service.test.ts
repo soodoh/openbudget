@@ -6,6 +6,7 @@ import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
 import { MemberService } from "@/lib/services/member-service";
 import { TagService } from "@/lib/services/tag-service";
+import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { ruleMatchesFilter } from "@/lib/transaction-rule-summary";
 import { createTestDb } from "../test-utils";
@@ -1198,10 +1199,26 @@ describe("CategoryService", () => {
 				expect(serialized).not.toContain(dining.id);
 			}
 
-			// Direct re-enable is refused until the rule is fixed.
+			// Direct re-enable and single-rule Apply are refused until the rule is
+			// fixed; metadata-only updates keep it off and flagged.
 			expect(() =>
 				rules.update(budgetId, setCategoryRule.id, { enabled: true }, "owner"),
 			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(() =>
+				new TransactionRuleApplyService(db).preview(
+					budgetId,
+					{ ruleId: setCategoryRule.id },
+					"owner",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(
+				rules.update(
+					budgetId,
+					setCategoryRule.id,
+					{ name: "Market (old)" },
+					"owner",
+				),
+			).toMatchObject({ enabled: false, hasWarning: true });
 
 			expect(
 				listed

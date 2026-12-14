@@ -21,6 +21,7 @@ import {
 	ruleReferenceIds,
 } from "@/lib/transaction-rule-references";
 import type { DbExecutor } from "./payee-service";
+import { joinWarnings } from "./transaction-rule-warnings";
 
 /** The old→new id maps a Fresh Start built while cloning the Budget. */
 export interface TransactionRuleCloneContext {
@@ -200,12 +201,9 @@ export function cloneTransactionRules(
 				actions,
 				hasWarning: broken || rule.hasWarning,
 				warningMessage: broken
-					? [
-							rule.warningMessage,
+					? joinWarnings(rule.warningMessage, [
 							`Not carried over by Fresh Start: ${[...lost].join(", ")}.`,
-						]
-							.filter(Boolean)
-							.join(" ")
+						])
 					: rule.warningMessage,
 			})
 			.run();

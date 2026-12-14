@@ -11,7 +11,8 @@ import {
 	removedMemberRuleWarning,
 } from "@/lib/transaction-rule-references";
 
-function joinWarnings(
+/** Appends warning sentences to a rule's existing warning, keeping the earlier reason. */
+export function joinWarnings(
 	existing: string | null,
 	added: readonly string[],
 ): string {

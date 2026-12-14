@@ -570,8 +570,7 @@ describe("Fresh Start Transaction Rules", () => {
 			actions: { setHidden: true },
 		});
 		new TagService(db).delete(sourceId, travelId);
-		const [warnedOnly, unrelated] = rules.list(sourceId);
-		expect(warnedOnly.id).toBe(trips.id);
+		expect(rules.list(sourceId)[0].id).toBe(trips.id);
 
 		const zeroBasedId = freshStart("zero_based");
 		const forecastId = freshStart("forecast");
@@ -593,7 +592,7 @@ describe("Fresh Start Transaction Rules", () => {
 			{
 				enabled: false,
 				hasWarning: true,
-				warningMessage: unrelated.warningMessage,
+				warningMessage: 'Tag "Travel" was deleted.',
 				conditions: [{ field: "tags", tagIds: [] }],
 			},
 		]);
@@ -843,6 +842,7 @@ describe("Fresh Start Transaction Rules", () => {
 		const newCheckingId = accounts
 			.list(targetId)
 			.find((a) => a.name === "Checking")?.id;
+		if (!newCheckingId) throw new Error("Checking was not carried over");
 		const cloned = rules.list(targetId);
 		expect(cloned).toMatchObject([
 			{
@@ -945,7 +945,7 @@ describe("Fresh Start Transaction Rules", () => {
 			travelId,
 			targetId,
 			newGroceriesId,
-			newCheckingId ?? "",
+			newCheckingId,
 		]) {
 			expect(restoredJson).not.toContain(id);
 		}
