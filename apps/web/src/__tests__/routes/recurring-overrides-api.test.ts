@@ -193,18 +193,7 @@ describe("Recurring Enter Now, Skip and Link API", () => {
 	});
 
 	it("rejects Enter Now with 409 when automatic Payee or Transaction Match resolution already pays the occurrence", async () => {
-		// In beforeEach, the cleared 2026-03-08 Gym row resolves 2026-03-01 via Payee.
-		const payeeResolved = await call("post", {
-			method: "POST",
-			body: { occurrenceDate: "2026-03-01" },
-		});
-		expect(payeeResolved.status).toBe(409);
-		expect(await payeeResolved.json()).toEqual({
-			error:
-				"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
-		});
-
-		// Add a Transaction Match row resolving 2026-03-29 and verify the same 409 response.
+		// In beforeEach, 2026-03-08 resolves 2026-03-01 via Payee; add a Transaction Match row for 2026-03-29.
 		db.insert(schema.transaction)
 			.values({
 				id: "matched-row",
@@ -218,15 +207,18 @@ describe("Recurring Enter Now, Skip and Link API", () => {
 				externalTransactionId: "ext-gym-28",
 			})
 			.run();
-		const matchResolved = await call("post", {
-			method: "POST",
-			body: { occurrenceDate: "2026-03-29" },
-		});
-		expect(matchResolved.status).toBe(409);
-		expect(await matchResolved.json()).toEqual({
-			error:
-				"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
-		});
+
+		for (const occurrenceDate of ["2026-03-01", "2026-03-29"]) {
+			const res = await call("post", {
+				method: "POST",
+				body: { occurrenceDate },
+			});
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error:
+					"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+			});
+		}
 
 		expect(
 			db.select().from(schema.scheduledTransactionOccurrence).all(),

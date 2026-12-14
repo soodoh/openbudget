@@ -67,10 +67,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import {
-	hasPostedLedgerRow,
-	resolveOccurrenceSource,
-} from "./recurring-service";
+import { hasPostedLedgerRow, isOccurrenceResolved } from "./recurring-service";
 import {
 	liveLink,
 	loadResolvedOccurrenceDates,
@@ -976,9 +973,7 @@ function requireEnterableOccurrence(
 	if (recorded?.status === "skipped" && occurrenceDate !== schedule.nextDate) {
 		throw new ServiceError(409, "Scheduled occurrence has been skipped");
 	}
-	if (
-		resolveOccurrenceSource(db, budgetId, schedule.id, occurrenceDate) !== null
-	) {
+	if (isOccurrenceResolved(db, budgetId, schedule.id, occurrenceDate)) {
 		throw new ServiceError(
 			409,
 			"Scheduled occurrence is already paid by a transaction. Refresh and try again.",

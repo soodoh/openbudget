@@ -731,22 +731,22 @@ function resolveMonthOccurrences(
 }
 
 /**
- * How the Recurring resolution engine resolves `(scheduleId, occurrenceDate)`,
- * or `null` when no ledger row currently resolves it. Shares `getMonth`'s
- * global matching so user overrides, posted schedule rows, Transaction Matches,
- * and ±7-day Payee rows compete identically across schedules and occurrences.
+ * Whether the Recurring resolution engine resolves `(scheduleId, occurrenceDate)`
+ * to a ledger row. Shares `getMonth`'s global matching so user overrides,
+ * posted schedule rows, Transaction Matches, and ±7-day Payee rows compete
+ * identically across schedules and occurrences.
  */
-export function resolveOccurrenceSource(
+export function isOccurrenceResolved(
 	db: DbExecutor,
 	budgetId: string,
 	scheduleId: string,
 	occurrenceDate: Day,
-): RecurringResolutionSource | null {
-	return (
+): boolean {
+	return Boolean(
 		resolveMonthOccurrences(db, budgetId, monthFromDay(occurrenceDate)).find(
 			({ schedule, dueDate }) =>
 				schedule.id === scheduleId && dueDate === occurrenceDate,
-		)?.resolution?.via ?? null
+		)?.resolution,
 	);
 }
 
