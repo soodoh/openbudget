@@ -12,6 +12,7 @@ import {
 	category,
 	financialAccount,
 	payee,
+	recurringDetectionDismissal,
 	scheduledTransaction,
 	scheduledTransactionOccurrence,
 	transaction,
@@ -219,6 +220,21 @@ function loadPayeeSchedules(db: DbExecutor, budgetId: string) {
 		.all();
 }
 
+/** The pattern fingerprints dismissed in the budget. */
+function loadDismissedPatternKeys(
+	db: DbExecutor,
+	budgetId: string,
+): Set<string> {
+	return new Set(
+		db
+			.select({ patternKey: recurringDetectionDismissal.patternKey })
+			.from(recurringDetectionDismissal)
+			.where(eq(recurringDetectionDismissal.budgetId, budgetId))
+			.all()
+			.map(({ patternKey }) => patternKey),
+	);
+}
+
 /**
  * The cadence `rows` (oldest first) follow, and the rows in its window: at
  * least three, every consecutive gap within the cadence's range, and the next
@@ -332,7 +348,8 @@ function toCandidate(
  * Deterministic local cadence detection for the Recurring page's Detected
  * Recurring tab (ADR-0006): the same ledger always yields the same
  * candidates, and nothing leaves the server. Payees are told apart by
- * normalised name, as the fingerprint does. Never writes.
+ * normalised name, as the fingerprint does. Patterns a user dismissed (see
+ * `DetectedRecurringService`) are left out for good. Never writes.
  */
 export class RecurringDetectionService {
 	constructor(private readonly db: DbExecutor) {}
@@ -366,13 +383,16 @@ export class RecurringDetectionService {
 				scheduleAmounts,
 			).map((stream) => toCandidate(payeeKey, stream));
 		});
-		return candidates.sort(
-			(a, b) =>
-				normalisePayeeName(a.payeeName).localeCompare(
-					normalisePayeeName(b.payeeName),
-				) ||
-				Math.abs(a.amount) - Math.abs(b.amount) ||
-				a.patternKey.localeCompare(b.patternKey),
-		);
+		const dismissed = loadDismissedPatternKeys(this.db, budgetId);
+		return candidates
+			.filter(({ patternKey }) => !dismissed.has(patternKey))
+			.sort(
+				(a, b) =>
+					normalisePayeeName(a.payeeName).localeCompare(
+						normalisePayeeName(b.payeeName),
+					) ||
+					Math.abs(a.amount) - Math.abs(b.amount) ||
+					a.patternKey.localeCompare(b.patternKey),
+			);
 	}
 }

@@ -1343,4 +1343,140 @@ describe("Detected Recurring tab", () => {
 			.element(page.getByRole("alert"))
 			.toHaveTextContent("Budget not found");
 	});
+	describe("Add to Recurring and Dismiss", () => {
+		const APPLE = '["apple","monthly","-299"]';
+		const POWER = '["city power","monthly","-*"]';
+		const PROMOTE = "/api/budgets/budget/recurring/detected/promote";
+		const DISMISS = "/api/budgets/budget/recurring/detected/dismiss";
+
+		/** An Editor's tab over a fake API whose writes remove the candidate. */
+		async function renderEditable(
+			answer?: (url: string) => Response | undefined,
+		) {
+			let detectedNow = [...DETECTED];
+			const api = await renderRecurring({
+				schedules: [],
+				readOnly: false,
+				fetchDetected: async () => Response.json(detectedNow),
+				write: async (url, init) => {
+					const failure = answer?.(url);
+					if (failure) return failure;
+					const { patternKey } = JSON.parse(String(init?.body));
+					detectedNow = detectedNow.filter((c) => c.patternKey !== patternKey);
+					return url === PROMOTE
+						? Response.json({ id: "new" }, { status: 201 })
+						: Response.json({ patternKey });
+				},
+			});
+			await page.getByRole("tab", { name: "Detected Recurring" }).click();
+			await expect.element(detected(APPLE)).toBeVisible();
+			return api;
+		}
+
+		it("promotes a candidate with its suggested frequency and autoPost", async () => {
+			const api = await renderEditable();
+			const apple = detected(APPLE);
+
+			await apple.getByRole("button", { name: "Add to Recurring" }).click();
+			await expect
+				.element(apple.getByLabelText("Frequency"))
+				.toMatchTextContent("Monthly");
+			await expect
+				.element(apple.getByRole("checkbox", { name: "Auto-post on due date" }))
+				.toBeChecked();
+			await apple.getByRole("button", { name: "Add schedule" }).click();
+
+			await expect.element(apple).not.toBeInTheDocument();
+			expect(api.writes).toEqual([
+				{
+					method: "POST",
+					path: PROMOTE,
+					body: { patternKey: APPLE, frequency: "monthly", autoPost: true },
+				},
+			]);
+			await expect.element(detected(POWER)).toBeVisible();
+		});
+
+		it("promotes with an edited frequency and autoPost", async () => {
+			const api = await renderEditable();
+			const power = detected(POWER);
+
+			await power.getByRole("button", { name: "Add to Recurring" }).click();
+			const autoPost = power.getByRole("checkbox", {
+				name: "Auto-post on due date",
+			});
+			await expect.element(autoPost).not.toBeChecked();
+			await autoPost.click();
+			await power.getByLabelText("Frequency").click();
+			await page.getByRole("option", { name: "Weekly" }).click();
+			await power.getByRole("button", { name: "Add schedule" }).click();
+
+			await expect.element(power).not.toBeInTheDocument();
+			expect(api.writes).toEqual([
+				{
+					method: "POST",
+					path: PROMOTE,
+					body: { patternKey: POWER, frequency: "weekly", autoPost: true },
+				},
+			]);
+		});
+
+		it("cancels a promotion without writing", async () => {
+			const api = await renderEditable();
+			const apple = detected(APPLE);
+
+			await apple.getByRole("button", { name: "Add to Recurring" }).click();
+			await apple.getByRole("button", { name: "Cancel" }).click();
+
+			await expect
+				.element(apple.getByRole("button", { name: "Add schedule" }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(apple.getByRole("button", { name: "Add to Recurring" }))
+				.toBeVisible();
+			expect(api.writes).toEqual([]);
+		});
+
+		it("shows a failed promotion and keeps the candidate", async () => {
+			await renderEditable((url) =>
+				url === PROMOTE
+					? Response.json({ error: "Account is closed" }, { status: 422 })
+					: undefined,
+			);
+			const apple = detected(APPLE);
+
+			await apple.getByRole("button", { name: "Add to Recurring" }).click();
+			await apple.getByRole("button", { name: "Add schedule" }).click();
+
+			await expect
+				.element(apple.getByRole("alert"))
+				.toHaveTextContent("Account is closed");
+			await expect.element(apple).toBeVisible();
+		});
+
+		it("dismisses a candidate and leaves the others", async () => {
+			const api = await renderEditable();
+
+			await detected(APPLE).getByRole("button", { name: "Dismiss" }).click();
+
+			await expect.element(detected(APPLE)).not.toBeInTheDocument();
+			await expect.element(detected(POWER)).toBeVisible();
+			expect(api.writes).toEqual([
+				{ method: "POST", path: DISMISS, body: { patternKey: APPLE } },
+			]);
+		});
+
+		it("shows a Viewer the candidates without actions", async () => {
+			await renderPage();
+			await page.getByRole("tab", { name: "Detected Recurring" }).click();
+
+			await expect.element(detected(APPLE)).toBeVisible();
+			await expect
+				.element(page.getByRole("button", { name: "Add to Recurring" }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByRole("button", { name: "Dismiss" }))
+				.not.toBeInTheDocument();
+		});
+	});
 });

@@ -846,6 +846,39 @@ export const scheduledTransactionOccurrence = sqliteTable(
 	],
 );
 
+/**
+ * A **Detected Recurring** pattern a user dismissed, so it never resurfaces.
+ * Keyed by the candidate's `patternKey` fingerprint, not its Payee row: the
+ * dismissal outlives the Payee (`payeeId` is only a hint and is set null when
+ * the Payee is deleted or merged away).
+ */
+export const recurringDetectionDismissal = sqliteTable(
+	"recurring_detection_dismissal",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		payeeId: text("payee_id").references(() => payee.id, {
+			onDelete: "set null",
+		}),
+		patternKey: text("pattern_key").notNull(),
+		dismissedBy: text("dismissed_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("recurring_detection_dismissal_budget_pattern_idx").on(
+			table.budgetId,
+			table.patternKey,
+		),
+		index("recurring_detection_dismissal_payee_id_idx").on(table.payeeId),
+	],
+);
+
 export const scheduledTransactionSplit = sqliteTable(
 	"scheduled_transaction_split",
 	{
