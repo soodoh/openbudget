@@ -1,4 +1,5 @@
 import { BankSyncSettingsLink } from "@/components/settings/bank-sync-settings-link";
+import { DashboardPreferencesSettings } from "@/components/settings/dashboard-preferences-settings";
 import { DeleteBudgetSettings } from "@/components/settings/delete-budget-settings";
 import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
@@ -12,9 +13,11 @@ import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export function BudgetSettings({
 	budgetId,
+	userId,
 	signedInEmail,
 }: {
 	budgetId: string;
+	userId: string;
 	signedInEmail: string;
 }) {
 	const { data: budgets, isPending, isError } = useBudgets();
@@ -37,6 +40,7 @@ export function BudgetSettings({
 				</p>
 			</div>
 			<GeneralSettings budget={budget} />
+			<DashboardPreferencesSettings userId={userId} budget={budget} />
 			<ReviewPreferencesSettings budget={budget} />
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />

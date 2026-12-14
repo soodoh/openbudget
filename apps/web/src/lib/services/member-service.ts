@@ -16,7 +16,7 @@ import type {
 } from "../contracts/planning";
 import { generateId } from "../id";
 import { ServiceError } from "./payee-service";
-import { fallBackRulesNamingMember } from "./transaction-rule-service";
+import { fallBackRulesNamingMember } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];

@@ -267,14 +267,14 @@ export function isUpcomingOccurrence(
 }
 
 /**
- * Whether `date`, before `nextDate`, is an occurrence of the schedule's
- * current cadence: it falls on the cadence's day, and stepping the cadence
- * forward from it lands on `nextDate`. An occurrence recorded before a cadence
- * edit is not.
+ * Whether rewinding `nextDate` to `date` re-opens only `date`: `date`, before
+ * `nextDate`, falls on the schedule's current cadence, and stepping forward
+ * from it across `resolvedDates` lands on `nextDate`.
  */
-export function isPastOccurrence(
+export function canRewindNextDate(
 	schedule: OccurrenceSchedule,
 	date: Day,
+	resolvedDates: ReadonlySet<Day>,
 ): boolean {
 	const { frequency, intervalDays, nextDate } = schedule;
 	if (!isValidDay(date) || !isValidDay(nextDate) || date >= nextDate) {
@@ -294,9 +294,9 @@ export function isPastOccurrence(
 		return false;
 	}
 	let day: Day | null = date;
-	while (day !== null && day < nextDate) {
+	do {
 		day = advanceScheduledDate(day, frequency, intervalDays, anchorDay);
-	}
+	} while (day !== null && day < nextDate && resolvedDates.has(day));
 	return day === nextDate;
 }
 

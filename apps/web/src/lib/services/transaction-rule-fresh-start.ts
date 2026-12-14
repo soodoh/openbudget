@@ -8,7 +8,10 @@ import {
 	transactionRule,
 	user,
 } from "@/db/schema";
-import type { BudgetRole } from "@/lib/contracts/common";
+import {
+	type BudgetRole,
+	RULE_ROW_REFERENCE_LABELS,
+} from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleCondition,
@@ -49,10 +52,7 @@ type LostReferenceKind = Exclude<RuleReferenceKind, "reviewer">;
  * listed: the rule assigns Anyone instead, which the new Budget allows.
  */
 const LOST_REFERENCE_LABELS: Record<LostReferenceKind, string> = {
-	account: "Account",
-	category: "Category",
-	payee: "Payee",
-	tag: "Tag",
+	...RULE_ROW_REFERENCE_LABELS,
 	memberAttribution: "Member Attribution",
 };
 

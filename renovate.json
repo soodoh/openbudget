@@ -9,6 +9,11 @@
 		{
 			"matchDepTypes": ["dependencies", "devDependencies"],
 			"rangeStrategy": "bump"
+		},
+		{
+			"matchPackageNames": ["@biomejs/biome"],
+			"groupName": "biome",
+			"groupSlug": "biome"
 		}
 	]
 }

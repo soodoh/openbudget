@@ -6,6 +6,7 @@ import {
 	type AutoAssignStrategy,
 	type AvatarMode,
 	type BudgetRole,
+	type BuiltInCsvPreset,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	type Day,
 	INVITE_ROLES,
@@ -350,6 +351,7 @@ export interface ImportRowPreview {
 export interface ImportPreviewResponse {
 	columns: string[];
 	rows: ImportRowPreview[];
+	detectedPreset?: BuiltInCsvPreset | null;
 }
 
 export interface ImportCommitInput {

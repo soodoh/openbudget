@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
 	category,
@@ -15,6 +15,7 @@ import { isUnusedPayee } from "@/lib/contracts/ledger";
 import { AccountService } from "@/lib/services/account-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -499,6 +500,142 @@ describe("PayeeService", () => {
 						),
 					).toThrow(expect.objectContaining({ status: 403 }));
 				expect(service.getById("budget", oldCafe.id)).toEqual(oldCafe);
+			});
+
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			it("flags Transaction Rules naming a deleted Payee on single and bulk delete, and flags nothing when refused", () => {
+				vi.useFakeTimers();
+				vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+				const { gym, oldCafe } = seedWorkedExample();
+				const costco = service.findOrCreateByName("budget", "Costco");
+				const cornerShop = service.findOrCreateByName("budget", "Corner Shop");
+				const rules = new TransactionRuleService(db);
+
+				const setPayeeRule = rules.create(
+					"budget",
+					{
+						name: "Rename cafe",
+						conditions: [{ field: "memo", operator: "contains", value: "CAF" }],
+						actions: { setPayeeId: oldCafe.id },
+					},
+					"owner",
+				);
+				const criterionAndSplitRule = rules.create(
+					"budget",
+					{
+						name: "Wholesale split",
+						conditions: [
+							{
+								field: "payee",
+								operator: "is",
+								payeeIds: [oldCafe.id, costco.id, cornerShop.id],
+							},
+						],
+						actions: {
+							classification: {
+								type: "autoSplit",
+								mode: "percent",
+								lines: [
+									{
+										categoryId: "cat-budget",
+										payeeId: costco.id,
+										share: { type: "percent", basisPoints: 7000 },
+									},
+									{
+										categoryId: "cat-budget",
+										payeeId: cornerShop.id,
+										share: { type: "percent", basisPoints: 3000 },
+									},
+								],
+							},
+						},
+					},
+					"owner",
+				);
+				const nameOnlyRule = rules.create(
+					"budget",
+					{
+						name: "Set Payee by name",
+						conditions: [
+							{ field: "payee", operator: "contains", value: "Costco" },
+						],
+						actions: { setPayeeName: "Costco" },
+					},
+					"owner",
+				);
+				const usedPayeeRule = rules.create(
+					"budget",
+					{
+						name: "Gym match",
+						conditions: [
+							{ field: "payee", operator: "is", payeeIds: [gym.id] },
+						],
+						actions: { setHidden: true },
+					},
+					"owner",
+				);
+
+				vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+
+				// Refused single and bulk deletes (used Payee) flag nothing.
+				expect(() => service.delete("budget", gym.id, "owner")).toThrow(
+					expect.objectContaining({ status: 409 }),
+				);
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: [oldCafe.id, gym.id] },
+						"owner",
+					),
+				).toThrow(expect.objectContaining({ status: 409 }));
+				expect(
+					rules
+						.list("budget")
+						.every((rule) => !rule.hasWarning && rule.warningMessage === null),
+				).toBe(true);
+
+				// Hiding Payees does not flag rules.
+				service.bulkAction(
+					"budget",
+					{ action: "hide", payeeIds: [oldCafe.id] },
+					"owner",
+				);
+				expect(
+					rules
+						.list("budget")
+						.every((rule) => !rule.hasWarning && rule.warningMessage === null),
+				).toBe(true);
+
+				// Single delete flags rules naming that Payee.
+				service.delete("budget", oldCafe.id, "owner");
+
+				// Bulk delete appends one warning per deleted Payee each rule names.
+				service.bulkAction(
+					"budget",
+					{ action: "delete", payeeIds: [costco.id, cornerShop.id] },
+					"owner",
+				);
+
+				const byId = new Map(
+					rules.list("budget").map((rule) => [rule.id, rule]),
+				);
+				expect(byId.get(setPayeeRule.id)).toMatchObject({
+					enabled: true,
+					hasWarning: true,
+					warningMessage: 'Payee "Old Cafe" was deleted.',
+				});
+				expect(byId.get(criterionAndSplitRule.id)).toMatchObject({
+					enabled: true,
+					hasWarning: true,
+					warningMessage:
+						'Payee "Old Cafe" was deleted. Payee "Costco" was deleted. Payee "Corner Shop" was deleted.',
+				});
+				expect(byId.get(nameOnlyRule.id)).toEqual(nameOnlyRule);
+				expect(byId.get(usedPayeeRule.id)).toEqual(usedPayeeRule);
 			});
 		});
 	});

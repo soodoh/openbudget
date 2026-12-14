@@ -105,7 +105,7 @@ export function loadScheduledCategoryLines(
 		)
 		.all();
 	// Only occurrences on or after a schedule's `nextDate` are projected, so
-	// its posted history before the earliest one is never needed.
+	// resolved dates before the earliest `nextDate` are never needed.
 	const earliestNextDate = rows.reduce<Day | null>(
 		(earliest, { schedule }) =>
 			earliest === null || schedule.nextDate < earliest

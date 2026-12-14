@@ -1,0 +1,1037 @@
+import { z } from "zod";
+import { foldPayeeName, isValidMonth } from "@/lib/contracts/common";
+import {
+	BUDGETING_SCOPE_NOT_CONFIGURED,
+	FLEX_BUCKET_NOT_CONFIGURED,
+	ROLLOVER_NOT_CONFIGURED,
+} from "@/lib/contracts/forecast";
+import {
+	isValidYnabPlanId,
+	type MigrationWarning,
+	type YnabPlanSummary,
+} from "@/lib/contracts/migration";
+import type {
+	NormalizedAccount,
+	NormalizedAssignment,
+	NormalizedBudgetImport,
+	NormalizedCategory,
+	NormalizedCategoryGroup,
+	NormalizedPayee,
+	NormalizedSplit,
+	NormalizedTransaction,
+} from "./normalized-import";
+import {
+	type MigrationAccountPreviewMetadata,
+	MigrationImportError,
+	type MigrationImportErrorStatus,
+	type MigrationParseResult,
+} from "./source-adapter";
+import {
+	createYnabFlagTagRegistry,
+	formatYnabLoanNotes,
+	isYnabInternalMasterGroup,
+	isYnabReadyToAssignCategory,
+	isYnabTransferPayeeName,
+	mapYnabAccountType,
+	mapYnabApprovedStatus,
+	mapYnabClearedState,
+	milliunitsToMinor,
+	normalizeYnabText,
+	reconcileSplitMinorAmounts,
+} from "./ynab-shared";
+
+/** Hard-pinned YNAB v1 API base URL. Never configurable by callers. */
+export const YNAB_API_BASE_URL = "https://api.ynab.com/v1";
+const YNAB_API_ORIGIN = "https://api.ynab.com";
+const DEFAULT_YNAB_TIMEOUT_MS = 30_000;
+
+export class YnabApiError extends MigrationImportError {
+	constructor(status: MigrationImportErrorStatus, message: string) {
+		super(message, status);
+		this.name = "YnabApiError";
+	}
+}
+
+export interface YnabRequestOptions {
+	timeoutMs?: number;
+}
+
+const ynabCurrencyFormatSchema = z
+	.object({
+		iso_code: z.string().nullable().optional(),
+	})
+	.nullable()
+	.optional();
+
+const ynabPlanSummaryItemSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	last_modified_on: z.string().nullable().optional(),
+	currency_format: ynabCurrencyFormatSchema,
+});
+
+const ynabPlansResponseSchema = z.object({
+	data: z.object({
+		plans: z.array(ynabPlanSummaryItemSchema).optional(),
+		budgets: z.array(ynabPlanSummaryItemSchema).optional(),
+	}),
+});
+
+const periodicNumberMapSchema = z
+	.record(z.string(), z.number())
+	.nullable()
+	.optional();
+
+const ynabAccountSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	type: z.string(),
+	on_budget: z.boolean().optional(),
+	closed: z.boolean().optional(),
+	note: z.string().nullable().optional(),
+	balance: z.number(),
+	debt_interest_rates: periodicNumberMapSchema,
+	debt_minimum_payments: periodicNumberMapSchema,
+	deleted: z.boolean().optional(),
+});
+
+const ynabCategorySchema = z.object({
+	id: z.string().min(1),
+	category_group_id: z.string().optional(),
+	original_category_group_id: z.string().nullable().optional(),
+	name: z.string(),
+	hidden: z.boolean().optional(),
+	note: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+});
+
+const ynabCategoryGroupSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	hidden: z.boolean().optional(),
+	deleted: z.boolean().optional(),
+	categories: z.array(ynabCategorySchema).optional(),
+});
+
+const ynabPayeeSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	transfer_account_id: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+});
+
+const ynabSubtransactionSchema = z.object({
+	id: z.string().min(1),
+	transaction_id: z.string().optional(),
+	amount: z.number(),
+	memo: z.string().nullable().optional(),
+	payee_id: z.string().nullable().optional(),
+	payee_name: z.string().nullable().optional(),
+	category_id: z.string().nullable().optional(),
+	category_name: z.string().nullable().optional(),
+	transfer_account_id: z.string().nullable().optional(),
+	transfer_transaction_id: z.string().nullable().optional(),
+	flag_color: z.string().nullable().optional(),
+	flag_name: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+});
+
+const ynabTransactionSchema = z.object({
+	id: z.string().min(1),
+	date: z.string(),
+	amount: z.number(),
+	memo: z.string().nullable().optional(),
+	cleared: z.string().nullable().optional(),
+	approved: z.boolean().nullable().optional(),
+	flag_color: z.string().nullable().optional(),
+	flag_name: z.string().nullable().optional(),
+	account_id: z.string().min(1),
+	payee_id: z.string().nullable().optional(),
+	payee_name: z.string().nullable().optional(),
+	category_id: z.string().nullable().optional(),
+	category_name: z.string().nullable().optional(),
+	transfer_account_id: z.string().nullable().optional(),
+	transfer_transaction_id: z.string().nullable().optional(),
+	import_id: z.string().nullable().optional(),
+	import_payee_name: z.string().nullable().optional(),
+	import_payee_name_original: z.string().nullable().optional(),
+	deleted: z.boolean().optional(),
+	subtransactions: z.array(ynabSubtransactionSchema).optional(),
+});
+
+const ynabMonthCategorySchema = z.object({
+	id: z.string().min(1),
+	budgeted: z.number(),
+	deleted: z.boolean().optional(),
+});
+
+const ynabMonthSchema = z.object({
+	month: z.string(),
+	deleted: z.boolean().optional(),
+	categories: z.array(ynabMonthCategorySchema).optional(),
+});
+
+const ynabPlanSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
+	currency_format: ynabCurrencyFormatSchema,
+	accounts: z.array(ynabAccountSchema).default([]),
+	category_groups: z.array(ynabCategoryGroupSchema).default([]),
+	categories: z.array(ynabCategorySchema).default([]),
+	payees: z.array(ynabPayeeSchema).default([]),
+	transactions: z.array(ynabTransactionSchema).default([]),
+	subtransactions: z.array(ynabSubtransactionSchema).default([]),
+	months: z.array(ynabMonthSchema).default([]),
+});
+
+const ynabPlanResponseSchema = z.object({
+	data: z.object({
+		plan: ynabPlanSchema.optional(),
+		budget: ynabPlanSchema.optional(),
+	}),
+});
+
+export type YnabPlanSnapshot = z.infer<typeof ynabPlanSchema>;
+type YnabSubtransaction = z.infer<typeof ynabSubtransactionSchema>;
+
+function buildPinnedYnabUrl(path: string): string {
+	const url = new URL(`${YNAB_API_BASE_URL}${path}`);
+	if (
+		url.origin !== YNAB_API_ORIGIN ||
+		url.pathname !== `/v1${path}` ||
+		url.search !== "" ||
+		url.hash !== ""
+	) {
+		throw new YnabApiError(400, "Invalid YNAB API request path.");
+	}
+	return url.toString();
+}
+
+function mapUpstreamStatusToError(status: number): YnabApiError {
+	if (status === 401) {
+		return new YnabApiError(
+			401,
+			"YNAB rejected the Personal Access Token. Check that the token is valid and active.",
+		);
+	}
+	if (status === 403) {
+		return new YnabApiError(
+			403,
+			"YNAB denied access to this resource. Check your Personal Access Token permissions.",
+		);
+	}
+	if (status === 404) {
+		return new YnabApiError(404, "The selected YNAB plan was not found.");
+	}
+	if (status === 429) {
+		return new YnabApiError(
+			429,
+			"YNAB API rate limit reached. Wait a moment and try again.",
+		);
+	}
+	if (status >= 500) {
+		return new YnabApiError(
+			502,
+			"YNAB API is temporarily unavailable. Please try again later.",
+		);
+	}
+	return new YnabApiError(502, "YNAB API returned an unexpected error.");
+}
+
+async function fetchPinnedYnabJson(
+	path: string,
+	accessToken: string,
+	options?: YnabRequestOptions,
+): Promise<unknown> {
+	const token = accessToken.trim();
+	if (!token) {
+		throw new YnabApiError(400, "YNAB Personal Access Token is required.");
+	}
+
+	const url = buildPinnedYnabUrl(path);
+	const timeoutMs = options?.timeoutMs ?? DEFAULT_YNAB_TIMEOUT_MS;
+	const controller = new AbortController();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
+
+	try {
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				redirect: "manual",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					Accept: "application/json",
+				},
+				signal: controller.signal,
+			});
+		} catch (error) {
+			if (
+				timedOut ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				throw new YnabApiError(
+					504,
+					"YNAB API request timed out. Please try again.",
+				);
+			}
+			throw new YnabApiError(
+				502,
+				"Could not reach the YNAB API. Check your network connection and try again.",
+			);
+		}
+
+		if (
+			response.type === "opaqueredirect" ||
+			(response.status >= 300 && response.status < 400)
+		) {
+			throw new YnabApiError(
+				502,
+				"YNAB API returned an unexpected redirect response.",
+			);
+		}
+
+		if (!response.ok) {
+			throw mapUpstreamStatusToError(response.status);
+		}
+
+		try {
+			return await response.json();
+		} catch (error) {
+			if (
+				timedOut ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				throw new YnabApiError(
+					504,
+					"YNAB API request timed out. Please try again.",
+				);
+			}
+			throw new YnabApiError(502, "YNAB API returned an unreadable response.");
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Lists sanitized YNAB plans using an in-memory Personal Access Token.
+ * Hard-pinned to `GET https://api.ynab.com/v1/plans`.
+ */
+export async function listYnabPlans(
+	accessToken: string,
+	options?: YnabRequestOptions,
+): Promise<YnabPlanSummary[]> {
+	const raw = await fetchPinnedYnabJson("/plans", accessToken, options);
+	const parsed = ynabPlansResponseSchema.safeParse(raw);
+	const plans = parsed.success
+		? (parsed.data.data.plans ?? parsed.data.data.budgets)
+		: undefined;
+	if (!plans) {
+		throw new YnabApiError(
+			502,
+			"YNAB API returned an unexpected plans payload.",
+		);
+	}
+	return plans.map((plan) => ({
+		id: plan.id,
+		name: plan.name.trim() || "Untitled YNAB Plan",
+		lastModifiedOn: normalizeYnabText(plan.last_modified_on),
+		currencyCode:
+			normalizeYnabText(plan.currency_format?.iso_code)?.toUpperCase() ?? null,
+	}));
+}
+
+/**
+ * Fetches a full YNAB plan snapshot using an in-memory Personal Access Token.
+ * Validates `planId` strictly against path traversal and pins to
+ * `GET https://api.ynab.com/v1/plans/{plan_id}`.
+ */
+export async function fetchYnabPlan(
+	accessToken: string,
+	planId: string,
+	options?: YnabRequestOptions,
+): Promise<YnabPlanSnapshot> {
+	const trimmedPlanId = planId.trim();
+	if (!isValidYnabPlanId(trimmedPlanId)) {
+		throw new YnabApiError(400, "Invalid YNAB plan identifier.");
+	}
+	const raw = await fetchPinnedYnabJson(
+		`/plans/${trimmedPlanId}`,
+		accessToken,
+		options,
+	);
+	const parsed = ynabPlanResponseSchema.safeParse(raw);
+	const plan = parsed.success
+		? (parsed.data.data.plan ?? parsed.data.data.budget)
+		: undefined;
+	if (!plan) {
+		throw new YnabApiError(
+			502,
+			"YNAB API returned an unexpected plan payload.",
+		);
+	}
+	return plan;
+}
+
+/**
+ * Maps a full YNAB Direct API plan snapshot into the source-independent
+ * **Zero-Based Mode** `NormalizedBudgetImport` IR plus preview metadata and
+ * non-blocking warnings.
+ */
+export function mapYnabPlanToNormalizedImport(
+	plan: YnabPlanSnapshot,
+): MigrationParseResult {
+	const currency =
+		normalizeYnabText(plan.currency_format?.iso_code)?.toUpperCase() ?? "USD";
+	const warnings: MigrationWarning[] = [];
+
+	// 1. Accounts
+	const accounts: NormalizedAccount[] = [];
+	const accountByRef = new Map<string, NormalizedAccount>();
+	const accountMetadata = new Map<string, MigrationAccountPreviewMetadata>();
+	const loanAccountNames: string[] = [];
+	const unknownAccountNames: string[] = [];
+
+	for (const rawAccount of plan.accounts) {
+		if (rawAccount.deleted) continue;
+		const mapped = mapYnabAccountType(rawAccount.type, {
+			onBudget: rawAccount.on_budget,
+			balance: rawAccount.balance,
+		});
+		const name = rawAccount.name.trim() || "Untitled Account";
+		const notes =
+			mapped.isLoan && mapped.loanSubtypeLabel
+				? formatYnabLoanNotes({
+						existingNote: rawAccount.note,
+						loanSubtypeLabel: mapped.loanSubtypeLabel,
+						debtInterestRates: rawAccount.debt_interest_rates,
+						debtMinimumPayments: rawAccount.debt_minimum_payments,
+						currency,
+					})
+				: normalizeYnabText(rawAccount.note);
+
+		if (mapped.isLoan) loanAccountNames.push(name);
+		if (mapped.unknownType)
+			unknownAccountNames.push(`${name} (${rawAccount.type})`);
+
+		const account: NormalizedAccount = {
+			ref: rawAccount.id,
+			name,
+			type: mapped.type,
+			onBudget: mapped.onBudget,
+			closed: Boolean(rawAccount.closed),
+			notes,
+			sortOrder: accounts.length,
+			sourceBalance: milliunitsToMinor(rawAccount.balance, currency),
+		};
+		accounts.push(account);
+		accountByRef.set(account.ref, account);
+		accountMetadata.set(account.ref, {
+			sourceAccountType: mapped.sourceAccountType,
+			canOverrideAsCreditCard: mapped.canOverrideAsCreditCard,
+		});
+	}
+
+	if (loanAccountNames.length > 0) {
+		const noun = loanAccountNames.length === 1 ? "account" : "accounts";
+		warnings.push({
+			code: "ynab_loan_accounts_mapped_to_tracking",
+			message: `${loanAccountNames.length} YNAB loan ${noun} (${loanAccountNames.join(", ")}) will be imported as Tracking Accounts (Other Liability) with loan subtype, APR, and minimum monthly payment saved in account notes.`,
+		});
+	}
+	if (unknownAccountNames.length > 0) {
+		warnings.push({
+			code: "ynab_unknown_account_types",
+			message: `Mapped unrecognized YNAB account types by on-budget status: ${unknownAccountNames.join(", ")}.`,
+		});
+	}
+
+	// 2. Category Groups & Categories + 1:1 Credit Card Payment Categories
+	const rawCategoriesById = new Map<
+		string,
+		z.infer<typeof ynabCategorySchema> & { category_group_id: string }
+	>();
+	for (const group of plan.category_groups) {
+		for (const cat of group.categories ?? []) {
+			if (!rawCategoriesById.has(cat.id)) {
+				rawCategoriesById.set(cat.id, {
+					...cat,
+					category_group_id: cat.category_group_id ?? group.id,
+				});
+			}
+		}
+	}
+	for (const cat of plan.categories) {
+		if (!cat.category_group_id) continue;
+		if (!rawCategoriesById.has(cat.id)) {
+			rawCategoriesById.set(cat.id, {
+				...cat,
+				category_group_id: cat.category_group_id,
+			});
+		}
+	}
+	const allRawCategories = [...rawCategoriesById.values()];
+
+	const internalGroupIds = new Set<string>();
+	const inflowOrInternalCategoryIds = new Set<string>();
+	let ynabCcGroup: z.infer<typeof ynabCategoryGroupSchema> | null = null;
+	const keptRegularGroups: NormalizedCategoryGroup[] = [];
+	const groupByRef = new Map<string, NormalizedCategoryGroup>();
+
+	for (const rawGroup of plan.category_groups) {
+		if (rawGroup.deleted) continue;
+		if (isYnabInternalMasterGroup(rawGroup.name)) {
+			internalGroupIds.add(rawGroup.id);
+			continue;
+		}
+		if (rawGroup.name.trim().toLowerCase() === "credit card payments") {
+			ynabCcGroup = rawGroup;
+			continue;
+		}
+		const group: NormalizedCategoryGroup = {
+			ref: rawGroup.id,
+			name: rawGroup.name.trim() || "Untitled Group",
+			kind: "expense",
+			sortOrder: keptRegularGroups.length,
+			isHidden: Boolean(rawGroup.hidden),
+			budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
+			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+			rollover: ROLLOVER_NOT_CONFIGURED,
+		};
+		keptRegularGroups.push(group);
+		groupByRef.set(group.ref, group);
+	}
+
+	for (const rawCat of allRawCategories) {
+		if (
+			internalGroupIds.has(rawCat.category_group_id) ||
+			isYnabReadyToAssignCategory(rawCat.name)
+		) {
+			inflowOrInternalCategoryIds.add(rawCat.id);
+		}
+	}
+
+	const creditCardAccounts = accounts.filter(
+		(account) => account.type === "credit_card" && account.onBudget,
+	);
+	const ynabCcCategoryIds = new Set<string>();
+	const ynabCcCategories = ynabCcGroup
+		? allRawCategories.filter((cat) => {
+				if (cat.deleted) return false;
+				const belongsToCcGroup =
+					cat.category_group_id === ynabCcGroup?.id ||
+					cat.original_category_group_id === ynabCcGroup?.id;
+				if (belongsToCcGroup) ynabCcCategoryIds.add(cat.id);
+				return belongsToCcGroup;
+			})
+		: [];
+
+	const categoryGroups: NormalizedCategoryGroup[] = [];
+	const categories: NormalizedCategory[] = [];
+	const keptCategoryIds = new Set<string>();
+
+	if (creditCardAccounts.length > 0) {
+		const ccGroupRef = ynabCcGroup?.id ?? "ynab:cc-payment-group";
+		const ccGroup: NormalizedCategoryGroup = {
+			ref: ccGroupRef,
+			name: "Credit Card Payments",
+			kind: "cc_payment",
+			sortOrder: 0,
+			isHidden: Boolean(ynabCcGroup?.hidden),
+			budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
+			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+			rollover: ROLLOVER_NOT_CONFIGURED,
+		};
+		categoryGroups.push(ccGroup);
+
+		const matchedYnabCcCatIds = new Set<string>();
+		let ccCatOrder = 0;
+
+		for (const card of creditCardAccounts) {
+			const normalizedCardName = card.name.trim().toLowerCase();
+			const matched = ynabCcCategories.find(
+				(cat) =>
+					!matchedYnabCcCatIds.has(cat.id) &&
+					cat.name.trim().toLowerCase() === normalizedCardName,
+			);
+			if (matched) {
+				matchedYnabCcCatIds.add(matched.id);
+				categories.push({
+					ref: matched.id,
+					groupRef: ccGroupRef,
+					name: matched.name.trim() || card.name,
+					sortOrder: ccCatOrder++,
+					isHidden: Boolean(matched.hidden || ccGroup.isHidden),
+					notes: normalizeYnabText(matched.note),
+					flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+					rollover: ROLLOVER_NOT_CONFIGURED,
+					linkedAccountRef: card.ref,
+				});
+				keptCategoryIds.add(matched.id);
+			} else {
+				const syntheticRef = `ynab:cc-payment:${card.ref}`;
+				categories.push({
+					ref: syntheticRef,
+					groupRef: ccGroupRef,
+					name: card.name,
+					sortOrder: ccCatOrder++,
+					isHidden: card.closed,
+					notes: null,
+					flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+					rollover: ROLLOVER_NOT_CONFIGURED,
+					linkedAccountRef: card.ref,
+				});
+				keptCategoryIds.add(syntheticRef);
+			}
+		}
+	}
+
+	const groupCatCounts = new Map<string, number>();
+	for (const rawCat of allRawCategories) {
+		if (rawCat.deleted) continue;
+		if (inflowOrInternalCategoryIds.has(rawCat.id)) continue;
+		if (keptCategoryIds.has(rawCat.id)) continue;
+		// Do not duplicate unlinked CC payment categories (e.g. a hidden
+		// lineOfCredit payment category) as expense categories under Hidden Categories.
+		if (ynabCcCategoryIds.has(rawCat.id)) continue;
+		const group = groupByRef.get(rawCat.category_group_id);
+		if (!group) continue;
+		const order = groupCatCounts.get(group.ref) ?? 0;
+		groupCatCounts.set(group.ref, order + 1);
+		categories.push({
+			ref: rawCat.id,
+			groupRef: group.ref,
+			name: rawCat.name.trim() || "Untitled Category",
+			sortOrder: order,
+			isHidden: Boolean(rawCat.hidden || group.isHidden),
+			notes: normalizeYnabText(rawCat.note),
+			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+			rollover: ROLLOVER_NOT_CONFIGURED,
+			linkedAccountRef: null,
+		});
+		keptCategoryIds.add(rawCat.id);
+	}
+
+	for (const group of keptRegularGroups) {
+		if (
+			group.name.toLowerCase() === "hidden categories" &&
+			(groupCatCounts.get(group.ref) ?? 0) === 0
+		) {
+			continue;
+		}
+		categoryGroups.push({
+			...group,
+			sortOrder: categoryGroups.length,
+		});
+	}
+
+	// 3. Payees (skipping deleted and synthetic transfer payees)
+	const payees: NormalizedPayee[] = [];
+	const keptPayeeIds = new Set<string>();
+	const payeeRefByFoldedName = new Map<string, string>();
+
+	for (const rawPayee of plan.payees) {
+		if (rawPayee.deleted) continue;
+		if (rawPayee.transfer_account_id) continue;
+		if (isYnabTransferPayeeName(rawPayee.name)) continue;
+		const name = rawPayee.name.trim();
+		if (!name) continue;
+		payees.push({
+			ref: rawPayee.id,
+			name,
+			autoCategoryRef: null,
+			autoCategoryMode: "auto_learn",
+			isHidden: false,
+		});
+		keptPayeeIds.add(rawPayee.id);
+		const folded = foldPayeeName(name);
+		if (!payeeRefByFoldedName.has(folded)) {
+			payeeRefByFoldedName.set(folded, rawPayee.id);
+		}
+	}
+
+	function resolvePayeeRef(
+		payeeId: string | null | undefined,
+		payeeName: string | null | undefined,
+		isTransfer: boolean,
+	): string | null {
+		if (isTransfer) return null;
+		if (payeeId && keptPayeeIds.has(payeeId)) return payeeId;
+		const name = normalizeYnabText(payeeName);
+		if (!name || isYnabTransferPayeeName(name)) return null;
+		const folded = foldPayeeName(name);
+		const existing = payeeRefByFoldedName.get(folded);
+		if (existing) return existing;
+		const syntheticRef = `ynab:payee:${payees.length}`;
+		payees.push({
+			ref: syntheticRef,
+			name,
+			autoCategoryRef: null,
+			autoCategoryMode: "auto_learn",
+			isHidden: false,
+		});
+		keptPayeeIds.add(syntheticRef);
+		payeeRefByFoldedName.set(folded, syntheticRef);
+		return syntheticRef;
+	}
+
+	function resolveCategoryRef(
+		categoryId: string | null | undefined,
+		sourceAccount: NormalizedAccount,
+		transferTargetAccount: NormalizedAccount | undefined,
+	): string | null {
+		if (!categoryId) return null;
+		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
+		if (!keptCategoryIds.has(categoryId)) return null;
+		// Budget-to-budget transfers carry no Category in Zero-Based Mode;
+		// tracking-side rows carry no Category either.
+		if (!sourceAccount.onBudget) return null;
+		if (transferTargetAccount?.onBudget) return null;
+		return categoryId;
+	}
+
+	// 4. Transactions, Subtransactions (top-level & nested), Transfers, Flags -> Tags
+	const keptTransactions = plan.transactions.filter(
+		(tx) => !tx.deleted && accountByRef.has(tx.account_id),
+	);
+	const keptTxById = new Map(keptTransactions.map((tx) => [tx.id, tx]));
+
+	const subtransactionsByParent = new Map<string, YnabSubtransaction[]>();
+	const seenSubIds = new Set<string>();
+
+	const collectSub = (parentId: string, sub: YnabSubtransaction) => {
+		if (sub.deleted) return;
+		if (!keptTxById.has(parentId)) return;
+		if (seenSubIds.has(sub.id)) return;
+		seenSubIds.add(sub.id);
+		const list = subtransactionsByParent.get(parentId) ?? [];
+		list.push(sub);
+		subtransactionsByParent.set(parentId, list);
+	};
+
+	for (const sub of plan.subtransactions) {
+		if (sub.transaction_id) collectSub(sub.transaction_id, sub);
+	}
+	for (const tx of keptTransactions) {
+		for (const sub of tx.subtransactions ?? []) {
+			collectSub(tx.id, sub);
+		}
+	}
+
+	// Non-split counterparts indexed by transfer_transaction_id (subtransaction ID
+	// or split parent ID) so Pass 1 can pair split lines whose own
+	// transfer_transaction_id is omitted.
+	const counterpartBySubId = new Map<
+		string,
+		(typeof keptTransactions)[number]
+	>();
+	const counterpartsByParentId = new Map<
+		string,
+		Array<(typeof keptTransactions)[number]>
+	>();
+	for (const tx of keptTransactions) {
+		if ((subtransactionsByParent.get(tx.id)?.length ?? 0) > 0) continue;
+		if (!tx.transfer_transaction_id) continue;
+		if (seenSubIds.has(tx.transfer_transaction_id)) {
+			counterpartBySubId.set(tx.transfer_transaction_id, tx);
+		} else if (subtransactionsByParent.has(tx.transfer_transaction_id)) {
+			const list = counterpartsByParentId.get(tx.transfer_transaction_id) ?? [];
+			list.push(tx);
+			counterpartsByParentId.set(tx.transfer_transaction_id, list);
+		}
+	}
+
+	// Pair reciprocal transfers (both split transfers and regular transfers)
+	const txTransferRef = new Map<string, string>();
+	const splitTransferRef = new Map<string, string>();
+	let orphanedTransferCount = 0;
+
+	// First pass: split transfers
+	for (const tx of keptTransactions) {
+		const subs = subtransactionsByParent.get(tx.id) ?? [];
+		const parentCounterparts = counterpartsByParentId.get(tx.id) ?? [];
+		for (const sub of subs) {
+			if (!sub.transfer_transaction_id) {
+				if (!sub.transfer_account_id) continue;
+				const subIdMatch = counterpartBySubId.get(sub.id);
+				const eligibleSubIdMatch =
+					subIdMatch &&
+					subIdMatch.id !== tx.id &&
+					!txTransferRef.has(subIdMatch.id) &&
+					sub.transfer_account_id === subIdMatch.account_id
+						? subIdMatch
+						: undefined;
+				const eligibleParentMatches = parentCounterparts.filter(
+					(candidate) =>
+						candidate.id !== tx.id &&
+						!txTransferRef.has(candidate.id) &&
+						candidate.account_id === sub.transfer_account_id,
+				);
+				const fallbackCounterpart =
+					eligibleSubIdMatch ??
+					eligibleParentMatches.find(
+						(candidate) => candidate.amount === -sub.amount,
+					) ??
+					eligibleParentMatches[0];
+				if (fallbackCounterpart) {
+					splitTransferRef.set(sub.id, fallbackCounterpart.id);
+					txTransferRef.set(fallbackCounterpart.id, tx.id);
+				} else {
+					orphanedTransferCount += 1;
+				}
+				continue;
+			}
+			const counterpart = keptTxById.get(sub.transfer_transaction_id);
+			const counterpartSubs = counterpart
+				? (subtransactionsByParent.get(counterpart.id) ?? [])
+				: [];
+			const counterpartPointsBack =
+				counterpart !== undefined &&
+				counterpart.id !== tx.id &&
+				counterpartSubs.length === 0 &&
+				!txTransferRef.has(counterpart.id) &&
+				(counterpart.transfer_transaction_id === tx.id ||
+					counterpart.transfer_transaction_id === sub.id ||
+					(counterpart.transfer_transaction_id == null &&
+						counterpart.transfer_account_id === tx.account_id));
+
+			if (counterpart && counterpartPointsBack) {
+				splitTransferRef.set(sub.id, counterpart.id);
+				txTransferRef.set(counterpart.id, tx.id);
+			} else {
+				orphanedTransferCount += 1;
+			}
+		}
+	}
+
+	// Second pass: regular (non-split) transfers
+	for (const tx of keptTransactions) {
+		const subs = subtransactionsByParent.get(tx.id) ?? [];
+		if (subs.length > 0) continue;
+		if (txTransferRef.has(tx.id)) continue;
+		if (!tx.transfer_transaction_id) continue;
+
+		const other = keptTxById.get(tx.transfer_transaction_id);
+		const otherSubs = other
+			? (subtransactionsByParent.get(other.id) ?? [])
+			: [];
+		if (
+			other &&
+			other.id !== tx.id &&
+			otherSubs.length === 0 &&
+			!txTransferRef.has(other.id) &&
+			other.transfer_transaction_id === tx.id
+		) {
+			txTransferRef.set(tx.id, other.id);
+			txTransferRef.set(other.id, tx.id);
+		} else {
+			orphanedTransferCount += 1;
+		}
+	}
+
+	if (orphanedTransferCount > 0) {
+		warnings.push({
+			code: "ynab_orphaned_transfers_unlinked",
+			message: `${orphanedTransferCount} transfer ${orphanedTransferCount === 1 ? "link" : "links"} pointed to a missing or deleted counterpart and ${orphanedTransferCount === 1 ? "was" : "were"} imported as unlinked transactions.`,
+		});
+	}
+
+	const flagRegistry = createYnabFlagTagRegistry();
+	const seenImportIds = new Set<string>();
+	const transactions: NormalizedTransaction[] = [];
+
+	function resolveTransferTargetAccount(
+		transferRef: string | null,
+		fallbackAccountId: string | null | undefined,
+	): NormalizedAccount | undefined {
+		const counterpart = transferRef ? keptTxById.get(transferRef) : undefined;
+		if (counterpart) return accountByRef.get(counterpart.account_id);
+		return fallbackAccountId ? accountByRef.get(fallbackAccountId) : undefined;
+	}
+
+	for (const rawTx of keptTransactions) {
+		const account = accountByRef.get(rawTx.account_id);
+		if (!account) continue;
+
+		const rawSubs = subtransactionsByParent.get(rawTx.id) ?? [];
+		const parentAmount = milliunitsToMinor(rawTx.amount, currency);
+		const transferRef =
+			rawSubs.length === 0 ? (txTransferRef.get(rawTx.id) ?? null) : null;
+		const transferTargetAccount = resolveTransferTargetAccount(
+			transferRef,
+			rawTx.transfer_account_id,
+		);
+
+		const txCountedFlagRefs = new Set<string>();
+		const flagTagRef = flagRegistry.register(rawTx.flag_color, rawTx.flag_name);
+		if (flagTagRef) txCountedFlagRefs.add(flagTagRef);
+
+		const splitAmounts = reconcileSplitMinorAmounts(
+			parentAmount,
+			rawSubs.map((sub) => ({
+				milliunits: sub.amount,
+				isTransfer: splitTransferRef.has(sub.id),
+			})),
+			currency,
+		);
+
+		const splits: NormalizedSplit[] = rawSubs.map((sub, index) => {
+			const subTransferRef = splitTransferRef.get(sub.id) ?? null;
+			const subTargetAccount = resolveTransferTargetAccount(
+				subTransferRef,
+				sub.transfer_account_id,
+			);
+			const peekedSubFlagRef = flagRegistry.register(
+				sub.flag_color,
+				sub.flag_name,
+				{ countTransaction: false },
+			);
+			const subFlagTag =
+				peekedSubFlagRef && !txCountedFlagRefs.has(peekedSubFlagRef)
+					? flagRegistry.register(sub.flag_color, sub.flag_name, {
+							countTransaction: true,
+						})
+					: peekedSubFlagRef;
+			if (subFlagTag) txCountedFlagRefs.add(subFlagTag);
+
+			return {
+				ref: sub.id,
+				categoryRef: resolveCategoryRef(
+					sub.category_id,
+					account,
+					subTargetAccount,
+				),
+				payeeRef: resolvePayeeRef(
+					sub.payee_id,
+					sub.payee_name,
+					subTransferRef !== null || sub.transfer_account_id != null,
+				),
+				transferRef: subTransferRef,
+				amount: splitAmounts[index],
+				memo: normalizeYnabText(sub.memo),
+				tagRefs: subFlagTag ? [subFlagTag] : [],
+			};
+		});
+
+		const { cleared, reconciled } = mapYnabClearedState(rawTx.cleared);
+
+		let importId = normalizeYnabText(rawTx.import_id);
+		if (importId !== null) {
+			const dedupeKey = `${account.ref}\u0000${importId}`;
+			if (seenImportIds.has(dedupeKey)) {
+				importId = null;
+			} else {
+				seenImportIds.add(dedupeKey);
+			}
+		}
+
+		transactions.push({
+			ref: rawTx.id,
+			accountRef: account.ref,
+			date: rawTx.date.slice(0, 10),
+			amount: parentAmount,
+			payeeRef: resolvePayeeRef(
+				rawTx.payee_id,
+				rawTx.payee_name,
+				transferRef !== null || rawTx.transfer_account_id != null,
+			),
+			categoryRef:
+				splits.length > 0
+					? null
+					: resolveCategoryRef(
+							rawTx.category_id,
+							account,
+							transferTargetAccount,
+						),
+			memo: normalizeYnabText(rawTx.memo),
+			originalStatement: normalizeYnabText(
+				rawTx.import_payee_name_original ?? rawTx.import_payee_name,
+			),
+			cleared,
+			reconciled,
+			transferRef,
+			reviewStatus: mapYnabApprovedStatus(rawTx.approved),
+			reviewNote: null,
+			isHidden: false,
+			entryKind: "normal",
+			importId,
+			externalTransactionId: null,
+			matchState: "none",
+			matchedPreviousSnapshot: null,
+			transferPairSnapshot: null,
+			transferPairUnlinked: false,
+			scheduleRef: null,
+			createdAt: null,
+			tagRefs: flagTagRef ? [flagTagRef] : [],
+			splits,
+		});
+	}
+
+	const { tags, flagTagMappings } = flagRegistry.finalize();
+
+	// 5. Monthly Assigned History
+	const assignmentsByKey = new Map<string, NormalizedAssignment>();
+	for (const rawMonth of plan.months) {
+		if (rawMonth.deleted) continue;
+		const month = rawMonth.month.slice(0, 7);
+		if (!isValidMonth(month)) continue;
+		for (const catEntry of rawMonth.categories ?? []) {
+			if (catEntry.deleted) continue;
+			if (!keptCategoryIds.has(catEntry.id)) continue;
+			const assigned = milliunitsToMinor(catEntry.budgeted, currency);
+			if (assigned === 0) continue;
+			assignmentsByKey.set(`${catEntry.id}\u0000${month}`, {
+				categoryRef: catEntry.id,
+				month,
+				assigned,
+			});
+		}
+	}
+
+	const data: NormalizedBudgetImport = {
+		budget: {
+			name: plan.name.trim() || "YNAB Import",
+			currency,
+			mode: "zero_based",
+			timezone: "UTC",
+			referenceMonthlyIncome: null,
+			forecastLayout: "flex",
+			flexLayoutInitialized: false,
+			flexBudgetRollover: ROLLOVER_NOT_CONFIGURED,
+		},
+		accounts,
+		categoryGroups,
+		categories,
+		payees,
+		tags,
+		transactions,
+		assignments: [...assignmentsByKey.values()],
+		plannedEntries: [],
+		rolloverMoves: [],
+		rolloverResets: [],
+		targets: [],
+		targetSnoozes: [],
+		scheduledTransactions: [],
+		balanceSnapshots: [],
+		transactionRules: [],
+		focusedViews: [],
+		importMappings: [],
+		syncedTransactionTombstones: [],
+	};
+
+	return {
+		ok: true,
+		data,
+		warnings,
+		sourceFormat: null,
+		previewMetadata: {
+			accounts: accountMetadata,
+			flagTagMappings,
+		},
+	};
+}

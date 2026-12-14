@@ -4,24 +4,28 @@ A **Migration Import** turns one source file into a brand-new **Budget** that
 only the importing user owns. It never merges into an existing Budget.
 
 ```
-source file ──adapter.parse──▶ NormalizedBudgetImport ──validate──▶ preview
-                                                         └────────▶ commitNormalizedImport (one SQLite transaction)
+source payload ──adapter.load──▶ NormalizedBudgetImport ──validate──▶ preview
+                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                          | Role                                                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
-| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
-| `validate.ts`                 | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
-| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
-| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
-| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
+| File                             | Role                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`           | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
+| `source-adapter.ts`              | The `MigrationSourceAdapter` seam: `load(input) → IR + warnings + optional preview metadata`, or blocking errors.                                                 |
+| `sources/`                       | One adapter per source, registered in `sources/index.ts` (`openbudget-json.ts`, `ynab.ts`, `monarch-csv.ts`).                                                     |
+| `ynab-shared.ts` / `ynab-api.ts` | Shared YNAB mapping helpers (milliunits, accounts/loans, Flag → Tag registry) and strict `https://api.ynab.com/v1`-pinned Direct API client (in-memory PAT only). |
+| `validate.ts`                    | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
+| `preview.ts`                     | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
+| `commit.ts`                      | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
+| `migration-import-service.ts`    | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
 
-Routes: `POST /api/budgets/import/preview` (writes nothing) and
-`POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
-`{ source, contents }`; the commit also takes `name`. The wizard is at
-`/budgets/import`.
+Routes: `POST /api/budgets/import/ynab/plans` (lists sanitized YNAB plans for an
+in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
+`POST /api/budgets/import` (commit, `201` with the new Budget's id). Preview and
+commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }`,
+`{ source: "ynab", ynabApi: { accessToken, planId } }`, or
+`{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`);
+commit also takes `name`. The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks
 
@@ -89,15 +93,17 @@ source.
 
 ## Adding a source (YNAB, Monarch)
 
-1. Write `sources/<source>.ts` exporting a `MigrationSourceAdapter`. Parse the
-   file and map it into `NormalizedBudgetImport`: pick a `ref` per row (the
-   source's own ids are fine), fill every field, and set `sourceBalance` on an
-   account when the source reports one, so the preview can check it. Return
-   `{ ok: false, errors }` for files you can't read, and warnings for anything
-   you drop or change.
-2. Register it in `sources/index.ts` and set its entry in `MIGRATION_SOURCES`
-   (`lib/contracts/migration.ts`) to `available`.
-3. Test the adapter through `MigrationImportService` with a fixture file.
+1. Write `sources/<source>.ts` exporting a `MigrationSourceAdapter<TSource>`.
+   Implement `load(input)` (sync or async) to parse/fetch the source payload and
+   map it into `NormalizedBudgetImport`: pick a `ref` per row (the source's own
+   ids are fine), fill every field, and set `sourceBalance` on an account when
+   the source reports one, so the preview can check it. Return
+   `{ ok: false, errors }` for payloads you can't read, and warnings (plus
+   optional `previewMetadata`) for anything you drop, change, or annotate.
+2. Register it in `sources/index.ts`, add its discriminated payload variant to
+   `migrationPreviewInput` / `migrationCommitInput`, and set its entry in
+   `MIGRATION_SOURCES` (`lib/contracts/migration.ts`) to `available`.
+3. Test the adapter through `MigrationImportService` with a fixture payload.
 
 A new validation rule is tested on the IR itself: add failing rows to
 `__tests__/lib/migration-validate.test.ts`, building the input with
@@ -132,9 +138,23 @@ already has one, and a copy drifts from it:
 
 The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001),
 except a v0.2.0 export, which has none and restores as Zero-Based, and the
-wizard offers no mode choice. A source that needs one (a Budget Mode
-override, or binary input such as a YNAB export ZIP, since `contents` is text
-today) widens `parse` and the request with it; the commit stays unchanged.
+wizard offers no mode choice. A source that needs extra options (such as a
+Budget Mode override or binary input for a YNAB export ZIP) widens its
+discriminated `load(input)` payload and request variant; `commitNormalizedImport`
+stays unchanged.
+
+## Monarch Money CSV bundles
+
+`sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
+(`bundle.transactionsFiles`, plus extensible optional slots for Balance History
+CSV, Budget CSV, and Preview overrides) into a **Forecast Mode** IR without
+touching `commitNormalizedImport`. Overlapping split exports deduplicate via
+Monarch's `Id` (`monarch:<id>`) with a deterministic SHA-256 content-hash
+fallback incorporating per-file occurrence index so genuine same-day duplicate
+purchases survive. Non-zero `Transfer` and `Credit Card Payment` rows pair
+reciprocally across distinct accounts within ±3 days, clearing `categoryRef` on
+same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
+`MigrationPreview` with non-blocking warnings.
 
 ## OpenBudget JSON backups
 
