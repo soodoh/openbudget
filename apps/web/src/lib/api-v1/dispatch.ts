@@ -14,22 +14,10 @@ import {
 	type ApiV1BudgetAccess,
 	type ApiV1Endpoint,
 	ApiV1Error,
+	SERVICE_ERROR_CODES,
 } from "./endpoint";
 
 export const API_V1_PREFIX = "/api/v1";
-
-const SERVICE_ERROR_CODES: Record<ServiceError["status"], string> = {
-	400: "invalid_request",
-	401: "unauthorized",
-	403: "forbidden",
-	404: "not_found",
-	409: "conflict",
-	413: "payload_too_large",
-	415: "unsupported_media_type",
-	422: "unprocessable_entity",
-	429: "rate_limited",
-	503: "service_unavailable",
-};
 
 function authenticate(
 	db: LedgerDb,
