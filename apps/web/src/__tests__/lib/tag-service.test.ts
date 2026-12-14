@@ -1,5 +1,4 @@
-import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
 	category,
@@ -9,7 +8,6 @@ import {
 	scheduledTransactionTag,
 	tag,
 	transaction,
-	transactionRule,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
@@ -361,7 +359,14 @@ describe("TagService", () => {
 		]);
 	});
 
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it("flags Transaction Rules naming a deleted Tag in criteria, Add/Remove Tags, or Auto-Split lines", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
 		db.insert(categoryGroup)
 			.values({ id: "group", budgetId: "budget", name: "Group" })
 			.run();
@@ -372,6 +377,7 @@ describe("TagService", () => {
 			])
 			.run();
 
+		const seasonal = service.create("budget", { name: "Seasonal" });
 		const bulk = service.create("budget", { name: "Bulk" });
 		const online = service.create("budget", { name: "Online" });
 		const rules = new TransactionRuleService(db);
@@ -412,7 +418,7 @@ describe("TagService", () => {
 		const splitLineTagRule = rules.create(
 			"budget",
 			{
-				name: "Split with Bulk tag",
+				name: "Split with Seasonal and Bulk tags",
 				conditions: [{ field: "memo", operator: "contains", value: "SPLIT" }],
 				actions: {
 					classification: {
@@ -421,7 +427,7 @@ describe("TagService", () => {
 						lines: [
 							{
 								categoryId: "cat-a",
-								tagIds: [bulk.id],
+								tagIds: [seasonal.id, bulk.id],
 								share: { type: "percent", basisPoints: 5000 },
 							},
 							{
@@ -434,14 +440,6 @@ describe("TagService", () => {
 			},
 			"owner",
 		);
-		db.update(transactionRule)
-			.set({
-				hasWarning: true,
-				warningMessage: "Existing warning.",
-			})
-			.where(eq(transactionRule.id, splitLineTagRule.id))
-			.run();
-
 		const unrelatedRule = rules.create(
 			"budget",
 			{
@@ -451,11 +449,9 @@ describe("TagService", () => {
 			},
 			"owner",
 		);
-		const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
-		db.update(transactionRule)
-			.set({ updatedAt: pinnedUpdatedAt })
-			.where(eq(transactionRule.id, unrelatedRule.id))
-			.run();
+
+		service.delete("budget", seasonal.id, "owner");
+		vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
 
 		// Refused delete (wrong budget / viewer) flags nothing.
 		expect(() => service.delete("other", bulk.id, "owner")).toThrow(
@@ -484,12 +480,8 @@ describe("TagService", () => {
 		expect(byId.get(splitLineTagRule.id)).toMatchObject({
 			enabled: true,
 			hasWarning: true,
-			warningMessage: 'Existing warning. Tag "Bulk" was deleted.',
+			warningMessage: 'Tag "Seasonal" was deleted. Tag "Bulk" was deleted.',
 		});
-		expect(byId.get(unrelatedRule.id)).toMatchObject({
-			hasWarning: false,
-			warningMessage: null,
-			updatedAt: pinnedUpdatedAt.toISOString(),
-		});
+		expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 	});
 });

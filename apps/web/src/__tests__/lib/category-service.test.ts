@@ -1,9 +1,10 @@
 import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
+import { MemberService } from "@/lib/services/member-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { ruleMatchesFilter } from "@/lib/transaction-rule-summary";
 import { createTestDb } from "../test-utils";
@@ -748,7 +749,42 @@ describe("CategoryService", () => {
 	});
 
 	describe("Transaction Rule warnings on delete", () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
 		it("flags every Transaction Rule naming a deleted Category, with or without reassignToCategoryId, and clears on save", () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
+			const budgetRow = db
+				.select({ createdBy: schema.budget.createdBy })
+				.from(schema.budget)
+				.where(eq(schema.budget.id, budgetId))
+				.get();
+			db.insert(schema.budgetMember)
+				.values({
+					id: generateId(),
+					budgetId,
+					userId: budgetRow?.createdBy ?? "",
+					role: "owner",
+				})
+				.run();
+			const alexId = generateId();
+			db.insert(schema.user)
+				.values({
+					id: alexId,
+					name: "Alex",
+					email: "alex@example.com",
+					emailVerified: false,
+				})
+				.run();
+			const members = new MemberService(db);
+			const alex = members.addByEmail(budgetId, {
+				email: "alex@example.com",
+				role: "editor",
+			});
+
 			const rules = new TransactionRuleService(db);
 			const group = service.createGroup(budgetId, { name: "Everyday" });
 			const groceries = service.createCategory(budgetId, group.id, {
@@ -808,20 +844,11 @@ describe("CategoryService", () => {
 								},
 							],
 						},
+						setReviewStatus: { status: "needs_review", reviewerId: alexId },
 					},
 				},
 				"owner",
 			);
-			const existingWarningTimestamp = new Date("2025-01-02T00:00:00.000Z");
-			db.update(schema.transactionRule)
-				.set({
-					hasWarning: true,
-					warningMessage: 'Member "Alex" was removed from this Budget.',
-					updatedAt: existingWarningTimestamp,
-				})
-				.where(eq(schema.transactionRule.id, splitRule.id))
-				.run();
-
 			const unrelatedRule = rules.create(
 				budgetId,
 				{
@@ -833,11 +860,9 @@ describe("CategoryService", () => {
 				},
 				"owner",
 			);
-			const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
-			db.update(schema.transactionRule)
-				.set({ updatedAt: pinnedUpdatedAt })
-				.where(eq(schema.transactionRule.id, unrelatedRule.id))
-				.run();
+
+			members.remove(budgetId, alex.id);
+			vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
 
 			// Refused delete (reassigning to itself) flags nothing.
 			expect(() =>
@@ -882,11 +907,7 @@ describe("CategoryService", () => {
 				warningMessage:
 					'Member "Alex" was removed from this Budget. Category "Dining Out" was deleted.',
 			});
-			expect(byId.get(unrelatedRule.id)).toMatchObject({
-				hasWarning: false,
-				warningMessage: null,
-				updatedAt: pinnedUpdatedAt.toISOString(),
-			});
+			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 
 			expect(
 				listed
@@ -912,6 +933,9 @@ describe("CategoryService", () => {
 		});
 
 		it("flags Transaction Rules naming any Category in a deleted Category Group", () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
 			const rules = new TransactionRuleService(db);
 			const subscriptions = service.createGroup(budgetId, {
 				name: "Subscriptions",
@@ -968,12 +992,8 @@ describe("CategoryService", () => {
 				},
 				"owner",
 			);
-			const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
-			db.update(schema.transactionRule)
-				.set({ updatedAt: pinnedUpdatedAt })
-				.where(eq(schema.transactionRule.id, unrelatedRule.id))
-				.run();
 
+			vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
 			service.deleteGroup(budgetId, subscriptions.id);
 
 			const byId = new Map(rules.list(budgetId).map((rule) => [rule.id, rule]));
@@ -983,11 +1003,7 @@ describe("CategoryService", () => {
 				warningMessage:
 					'Category "Streaming" was deleted. Category "Music" was deleted.',
 			});
-			expect(byId.get(unrelatedRule.id)).toMatchObject({
-				hasWarning: false,
-				warningMessage: null,
-				updatedAt: pinnedUpdatedAt.toISOString(),
-			});
+			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
 		});
 	});
 });

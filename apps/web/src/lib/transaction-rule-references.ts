@@ -1,18 +1,14 @@
+import {
+	RULE_ROW_REFERENCE_LABELS,
+	type RuleRowReferenceKind,
+} from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
-/** The kinds that name a row of the Budget, rather than a user. */
-export type RuleRowReferenceKind = "payee" | "category" | "account" | "tag";
-
-export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
-	account: "Account",
-	category: "Category",
-	payee: "Payee",
-	tag: "Tag",
-};
+export type { RuleRowReferenceKind };
 
 /** The kinds that name a user rather than a row of the Budget. */
 export type RuleUserReferenceKind = "reviewer" | "memberAttribution";

@@ -8,6 +8,7 @@ import {
 	transactionRule,
 	user,
 } from "@/db/schema";
+import { RULE_ROW_REFERENCE_LABELS } from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleCondition,
@@ -15,7 +16,6 @@ import type {
 import { generateId } from "@/lib/id";
 import {
 	mapRuleReferences,
-	RULE_ROW_REFERENCE_LABELS,
 	type RuleReference,
 	type RuleReferenceKind,
 	ruleReferenceIds,

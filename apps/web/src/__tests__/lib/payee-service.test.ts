@@ -1,5 +1,4 @@
-import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	budget,
 	category,
@@ -9,7 +8,6 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
-	transactionRule,
 	transactionSplit,
 	user,
 } from "@/db/schema";
@@ -504,7 +502,14 @@ describe("PayeeService", () => {
 				expect(service.getById("budget", oldCafe.id)).toEqual(oldCafe);
 			});
 
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
 			it("flags Transaction Rules naming a deleted Payee on single and bulk delete, and flags nothing when refused", () => {
+				vi.useFakeTimers();
+				vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
+
 				const { gym, oldCafe } = seedWorkedExample();
 				const costco = service.findOrCreateByName("budget", "Costco");
 				const cornerShop = service.findOrCreateByName("budget", "Corner Shop");
@@ -527,7 +532,7 @@ describe("PayeeService", () => {
 							{
 								field: "payee",
 								operator: "is",
-								payeeIds: [costco.id, cornerShop.id],
+								payeeIds: [oldCafe.id, costco.id, cornerShop.id],
 							},
 						],
 						actions: {
@@ -573,13 +578,8 @@ describe("PayeeService", () => {
 					},
 					"owner",
 				);
-				const pinnedUpdatedAt = new Date("2025-01-01T00:00:00.000Z");
-				for (const id of [nameOnlyRule.id, usedPayeeRule.id]) {
-					db.update(transactionRule)
-						.set({ updatedAt: pinnedUpdatedAt })
-						.where(eq(transactionRule.id, id))
-						.run();
-				}
+
+				vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
 
 				// Refused single and bulk deletes (used Payee) flag nothing.
 				expect(() => service.delete("budget", gym.id, "owner")).toThrow(
@@ -613,7 +613,7 @@ describe("PayeeService", () => {
 				// Single delete flags rules naming that Payee.
 				service.delete("budget", oldCafe.id, "owner");
 
-				// Bulk delete flags each rule once per deleted Payee it names.
+				// Bulk delete appends one warning per deleted Payee each rule names.
 				service.bulkAction(
 					"budget",
 					{ action: "delete", payeeIds: [costco.id, cornerShop.id] },
@@ -632,15 +632,10 @@ describe("PayeeService", () => {
 					enabled: true,
 					hasWarning: true,
 					warningMessage:
-						'Payee "Costco" was deleted. Payee "Corner Shop" was deleted.',
+						'Payee "Old Cafe" was deleted. Payee "Costco" was deleted. Payee "Corner Shop" was deleted.',
 				});
-				for (const id of [nameOnlyRule.id, usedPayeeRule.id]) {
-					expect(byId.get(id)).toMatchObject({
-						hasWarning: false,
-						warningMessage: null,
-						updatedAt: pinnedUpdatedAt.toISOString(),
-					});
-				}
+				expect(byId.get(nameOnlyRule.id)).toEqual(nameOnlyRule);
+				expect(byId.get(usedPayeeRule.id)).toEqual(usedPayeeRule);
 			});
 		});
 	});
