@@ -6,7 +6,10 @@ import type {
 	BudgetRole,
 	ForecastLayout,
 } from "@/lib/contracts/common";
-import type { ForecastMonthSummary } from "@/lib/contracts/forecast";
+import type {
+	ForecastMonthSummary,
+	ForecastStructure,
+} from "@/lib/contracts/forecast";
 import { generateId } from "@/lib/id";
 import { createTestDb } from "../test-utils";
 
@@ -114,6 +117,7 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		}));
 		const [
 			monthRoute,
+			structureRoute,
 			plansRoute,
 			previewRoute,
 			layoutRoute,
@@ -121,8 +125,10 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 			scopeRoute,
 			quickFillRoute,
 			quickFillPreviewRoute,
+			rolloverRoute,
 		] = await Promise.all([
 			import("@/routes/api/budgets/$budgetId/forecast/month"),
+			import("@/routes/api/budgets/$budgetId/forecast/structure"),
 			import("@/routes/api/budgets/$budgetId/forecast/plans"),
 			import("@/routes/api/budgets/$budgetId/forecast/plans.preview"),
 			import("@/routes/api/budgets/$budgetId/forecast/layout"),
@@ -130,8 +136,10 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 			import("@/routes/api/budgets/$budgetId/forecast/budgeting-scope"),
 			import("@/routes/api/budgets/$budgetId/forecast/quick-fill"),
 			import("@/routes/api/budgets/$budgetId/forecast/quick-fill.preview"),
+			import("@/routes/api/budgets/$budgetId/forecast/rollover"),
 		]);
 		const getMonth = getHandler(monthRoute, "GET");
+		const getStructure = getHandler(structureRoute, "GET");
 		const putPlan = getHandler(plansRoute, "PUT");
 		const postPreview = getHandler(previewRoute, "POST");
 		const putLayout = getHandler(layoutRoute, "PUT");
@@ -139,7 +147,23 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		const putScope = getHandler(scopeRoute, "PUT");
 		const postQuickFill = getHandler(quickFillRoute, "POST");
 		const postQuickFillPreview = getHandler(quickFillPreviewRoute, "POST");
+		const putRollover = getHandler(rolloverRoute, "PUT");
 		return {
+			getStructure: (budgetId: string, query = "") =>
+				call(
+					getStructure,
+					`http://localhost/api/budgets/${budgetId}/forecast/structure${query}`,
+					"GET",
+					budgetId,
+				),
+			setRollover: (budgetId: string, body: unknown) =>
+				call(
+					putRollover,
+					`http://localhost/api/budgets/${budgetId}/forecast/rollover`,
+					"PUT",
+					budgetId,
+					body,
+				),
 			quickFill: (budgetId: string, body: unknown) =>
 				call(
 					postQuickFill,
@@ -608,5 +632,147 @@ describe("Forecast planning API (month query and Planned writes)", () => {
 		expect(malformed.status).toBe(400);
 		expect(forbidden.status).toBe(403);
 		expect(forbiddenApply.status).toBe(403);
+	});
+
+	it("returns Budget structure, Rollover settings, and visible/hidden Flex-bucket rows for a Viewer, and 422 on Zero-Based Mode", async () => {
+		const zeroBased = seedBudget("zero_based");
+		const { budgetId, groupId, rentId } = seedBudget("forecast", "flex");
+		const accountId = generateId();
+		const diningId = generateId();
+		const hiddenSnacksId = generateId();
+		const hiddenIdleFlexId = generateId();
+		db.insert(schema.financialAccount)
+			.values({
+				id: accountId,
+				budgetId,
+				name: "Checking",
+				type: "checking",
+			})
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: diningId, groupId, name: "Dining", sortOrder: 1 },
+				{
+					id: hiddenSnacksId,
+					groupId,
+					name: "Hidden Snacks",
+					sortOrder: 2,
+					isHidden: true,
+				},
+				{
+					id: hiddenIdleFlexId,
+					groupId,
+					name: "Hidden Idle Flex",
+					sortOrder: 3,
+					isHidden: true,
+				},
+			])
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: generateId(),
+				accountId,
+				date: "2026-03-10",
+				amount: -1800,
+				categoryId: hiddenSnacksId,
+			})
+			.run();
+		const api = await loadRoutes();
+		await api.setFlexBucket(budgetId, {
+			target: { kind: "category", categoryId: rentId },
+			bucket: "fixed",
+		});
+		await api.setRollover(budgetId, {
+			target: { kind: "category", categoryId: rentId },
+			enabled: true,
+			startMonth: "2026-02",
+			startBalance: 4500,
+		});
+		await api.setPlanned(budgetId, {
+			target: { kind: "category", categoryId: diningId },
+			month: "2026-03",
+			amount: 25000,
+		});
+		await api.setPlanned(budgetId, {
+			target: { kind: "category", categoryId: hiddenIdleFlexId },
+			month: "2026-03",
+			amount: 10000,
+		});
+
+		expect((await api.getStructure(zeroBased.budgetId)).status).toBe(422);
+		expect((await api.getStructure(budgetId, "?month=2026-13")).status).toBe(
+			400,
+		);
+
+		actorRole = "viewer";
+		const res = await api.getStructure(budgetId, "?month=2026-03");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as ForecastStructure;
+		expect(body.currency).toBe("USD");
+		expect(body.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(body.groups).toEqual([
+			{
+				id: groupId,
+				name: "Living",
+				kind: "expense",
+				isHidden: false,
+				budgetingScope: "by_category",
+				flexBucket: "flex",
+				categories: [
+					{
+						id: rentId,
+						groupId,
+						name: "Rent",
+						isHidden: false,
+						flexBucket: "fixed",
+					},
+					{
+						id: diningId,
+						groupId,
+						name: "Dining",
+						isHidden: false,
+						flexBucket: "flex",
+					},
+					{
+						id: hiddenSnacksId,
+						groupId,
+						name: "Hidden Snacks",
+						isHidden: true,
+						flexBucket: "flex",
+					},
+					{
+						id: hiddenIdleFlexId,
+						groupId,
+						name: "Hidden Idle Flex",
+						isHidden: true,
+						flexBucket: "flex",
+					},
+				],
+			},
+		]);
+		expect(body.rolloverSettings[`category:${rentId}`]).toEqual({
+			enabled: true,
+			startMonth: "2026-02",
+			startBalance: 4500,
+			disabledFromMonth: null,
+			earlierPeriods: [],
+		});
+		expect(body.flexRows).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: diningId },
+				name: "Dining",
+				flexBucket: "flex",
+				planned: 25000,
+				actual: 0,
+			}),
+		]);
+		expect(body.hiddenFlexRows).toEqual([
+			expect.objectContaining({
+				target: { kind: "category", categoryId: hiddenSnacksId },
+				name: "Hidden Snacks",
+				flexBucket: "flex",
+				actual: 1800,
+			}),
+		]);
 	});
 });
