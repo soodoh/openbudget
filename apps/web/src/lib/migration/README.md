@@ -26,8 +26,8 @@ in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
 commit take a `z.union` payload keyed by `source` (with two mutually exclusive
 `source: "ynab"` variants keyed by `ynabApi` or `ynabZip`):
 `{ source: "openbudget_json", contents }`,
-`{ source: "ynab", ynabApi: { accessToken, planId } }`,
-`{ source: "ynab", ynabZip: { fileName?, zipBase64 } }`, or
+`{ source: "ynab", ynabApi: { accessToken, planId }, ynabOptions? }`,
+`{ source: "ynab", ynabZip: { fileName?, zipBase64 }, ynabOptions? }`, or
 `{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`;
 commit also takes `name`. The wizard is at `/budgets/import`.
 
@@ -157,6 +157,29 @@ wizard offers no mode choice. A source that needs extra options (such as a
 Budget Mode override or binary input for a YNAB export ZIP) widens its
 discriminated `load(input)` payload and request variant; `commitNormalizedImport`
 stays unchanged.
+
+## YNAB Preview overrides
+
+Both YNAB variants take optional `ynabOptions` (`ynabImportOptionsSchema`),
+which the wizard sends on every preview and on the commit, so the commit
+stages exactly what the preview showed:
+
+- `lineOfCreditAsCreditCard`: refs of `lineOfCredit` accounts
+  (`canOverrideAsCreditCard`) to import as on-budget `credit_card` Budget
+  Accounts instead of the default off-budget `other_liability` Tracking
+  Account. `ynab-api.ts` applies it while mapping accounts, so the card gets a
+  linked Credit Card Payment Category in Zero-Based Mode and its transactions
+  keep their Categories. A YNAB Export ZIP has no account types, so it has no
+  overridable accounts.
+- `targetMode` (`zero_based` by default) and `seedForecastPlanned`:
+  `ynab-target-mode.ts` (`applyYnabTargetMode`) runs after either YNAB parser.
+  Forecast Mode drops the `cc_payment` group and every Credit Card Payment
+  Category (clearing Category refs to them, so card payments stay plain
+  transfers), Targets, Target Snoozes and Assigned, and adds a
+  `ynab_forecast_mode_omissions` warning. With seeding on, it first takes the
+  latest month with non-zero Assigned on an expense Category and writes a
+  `from` Planned entry for each expense Category Assigned a positive amount
+  that month.
 
 ## Monarch Money CSV bundles
 
