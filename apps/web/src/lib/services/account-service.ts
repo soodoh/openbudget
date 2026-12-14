@@ -30,7 +30,7 @@ import {
 	type Minor,
 	SYSTEM_PAYEE_NAMES,
 } from "@/lib/contracts/common";
-import { usesHoldingsValuation } from "@/lib/contracts/investments";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type {
 	AccountSummary,
 	CreateAccountInput,
@@ -170,10 +170,8 @@ function applyInvestmentValuations(
 	summaries: AccountSummary[],
 	resolvers: InvestmentValuationResolvers,
 ): AccountSummary[] {
-	const holdingsAccounts = summaries.filter(
-		(summary) =>
-			isInvestmentAccountType(summary.type) &&
-			usesHoldingsValuation(summary.valuationMode),
+	const holdingsAccounts = summaries.filter((summary) =>
+		isHoldingsValuedAccount(summary),
 	);
 	if (holdingsAccounts.length === 0) return summaries;
 	const budgetRow = requireBudget(db, budgetId);
@@ -185,10 +183,7 @@ function applyInvestmentValuations(
 		resolvers,
 	);
 	return summaries.map((summary) => {
-		if (
-			!isInvestmentAccountType(summary.type) ||
-			!usesHoldingsValuation(summary.valuationMode)
-		) {
+		if (!isHoldingsValuedAccount(summary)) {
 			return summary;
 		}
 		const balances = resolveInvestmentBalances({
@@ -463,10 +458,7 @@ function requireReconcilable(account: {
 	type: string;
 	valuationMode: InvestmentValuationMode;
 }): void {
-	if (
-		isInvestmentAccountType(account.type) &&
-		usesHoldingsValuation(account.valuationMode)
-	) {
+	if (isHoldingsValuedAccount(account)) {
 		throw new ServiceError(
 			422,
 			"Reconciliation isn't available for Investment Accounts valued from Holdings. Switch to Balance Only to reconcile the ledger.",
@@ -573,7 +565,7 @@ export class AccountService {
 				const nextType = input.type ?? current.type;
 				const nextIsTracking = isTrackingAccountType(nextType);
 				const nextIsInvestment = isInvestmentAccountType(nextType);
-				const nextIsOffBudgetOnly = nextIsTracking || nextIsInvestment;
+				const nextIsOffBudgetOnly = isOffBudgetOnlyAccountType(nextType);
 				const nextOnBudget =
 					input.onBudget !== undefined
 						? input.onBudget

@@ -8,6 +8,7 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	INVESTMENT_VALUATION_MODE_LABELS,
 } from "@/lib/contracts/common";
+import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { useInvestmentPortfolio } from "@/lib/hooks/use-investments";
 import { AssetAllocationChart } from "./asset-allocation-chart";
@@ -209,7 +210,7 @@ export function InvestmentsPortfolio({
 												{acc.holdingsCount}
 											</td>
 											<td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
-												{acc.valuationMode !== "holdings" ||
+												{!usesHoldingsValuation(acc.valuationMode) ||
 												acc.pricedHoldingsCount === 0 ? (
 													<span className="text-muted-foreground">—</span>
 												) : (

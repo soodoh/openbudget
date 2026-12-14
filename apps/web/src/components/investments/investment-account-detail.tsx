@@ -17,6 +17,7 @@ import {
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentValuationMode,
 } from "@/lib/contracts/common";
+import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import { formatMinorForInput } from "@/lib/currency";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import {
@@ -101,7 +102,7 @@ export function InvestmentAccountDetailView({
 	}
 
 	const { account, budgetCurrency } = detail;
-	const isBalanceOnly = detail.valuationMode === "balance_only";
+	const isBalanceOnly = !usesHoldingsValuation(detail.valuationMode);
 	const cashEditDisabled = amountLocked || account.closed;
 
 	function handleModeSwitch(mode: InvestmentValuationMode) {

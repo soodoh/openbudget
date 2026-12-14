@@ -545,6 +545,30 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 		expect(created.workingBalance).toBe(created.clearedBalance);
 		expect(created.workingBalance).not.toBe(0);
 	});
+
+	it("values a new Investment Account from its ledger even when it syncs Transactions + Balance", async () => {
+		const { links } = await service.link("budget", "connection", "owner", {
+			links: [
+				{
+					externalAccountId: "ACT-1",
+					syncMode: "transactions_and_balance",
+					target: {
+						kind: "new",
+						name: "Vanguard Brokerage",
+						type: "inv_brokerage",
+					},
+				},
+			],
+		});
+		expect(links[0].syncMode).toBe("transactions_and_balance");
+		const created = accounts.getById("budget", links[0].accountId);
+		expect(created).toMatchObject({
+			type: "inv_brokerage",
+			valuationMode: "balance_only",
+		});
+		// Holdings mode would show $0 here, as nothing syncs Holdings yet.
+		expect(created.workingBalance).not.toBe(0);
+	});
 });
 
 async function serviceError(action: () => unknown): Promise<ServiceError> {

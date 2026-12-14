@@ -60,7 +60,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
-import { usesHoldingsValuation } from "@/lib/contracts/investments";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type {
 	ConfirmedSplitRemoval,
 	TransactionDto,
@@ -559,10 +559,8 @@ function TransactionRegisterInner({
 	);
 	// A Holdings-mode Investment Account's balance is a live valuation, so there
 	// is no ledger statement to reconcile.
-	const isHoldingsValuedAccount = Boolean(
-		currentAccount &&
-			isInvestmentAccountType(currentAccount.type) &&
-			usesHoldingsValuation(currentAccount.valuationMode),
+	const isHoldingsValued = Boolean(
+		currentAccount && isHoldingsValuedAccount(currentAccount),
 	);
 	const isTrackingAccount = Boolean(
 		currentAccount && isTrackingAccountType(currentAccount.type),
@@ -1389,7 +1387,7 @@ function TransactionRegisterInner({
 											Edit Account
 										</Button>
 									)}
-									{!isHoldingsValuedAccount && (
+									{!isHoldingsValued && (
 										<Button
 											type="button"
 											variant={isReconciling ? "secondary" : "outline"}

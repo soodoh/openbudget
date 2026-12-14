@@ -56,7 +56,6 @@ import {
 	addDays,
 	type BudgetRole,
 	type Day,
-	DEFAULT_INVESTMENT_VALUATION_MODE,
 	isInvestmentAccountType,
 	isOffBudgetOnlyAccountType,
 	isValidDay,
@@ -284,13 +283,11 @@ export class BankAccountLinkService {
 										type: link.target.type,
 										onBudget: !isOffBudgetOnlyAccountType(link.target.type),
 										notes: null,
+										// Nothing writes Holdings from bank sync yet, so a Holdings-mode
+										// account would show $0 and hide the synced ledger. Value it from the
+										// ledger whatever the Sync Mode.
 										...(isInvestmentAccountType(link.target.type)
-											? {
-													valuationMode:
-														link.syncMode === "balance_only"
-															? "balance_only"
-															: DEFAULT_INVESTMENT_VALUATION_MODE,
-												}
+											? { valuationMode: "balance_only" as const }
 											: {}),
 									});
 						if (link.target.kind === "new") created.set(link.id, accountId);

@@ -35,6 +35,7 @@ import {
 	DEFAULT_CASH_SETTLEMENT_BALANCE,
 	DEFAULT_INVESTMENT_VALUATION_MODE,
 } from "@/lib/contracts/common";
+import { createHoldingInputSchema } from "@/lib/contracts/investments";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
@@ -283,19 +284,24 @@ export function commitNormalizedImport(
 			insertAll(
 				tx,
 				investmentHolding,
-				data.investmentHoldings.map((holding) => ({
-					id: generateId(),
-					accountId: accountId(holding.accountRef),
-					symbol: holding.symbol,
-					name: holding.name,
-					assetClass: holding.assetClass,
-					quantity: normalizeDecimalString(holding.quantity),
-					averageCostBasis: holding.averageCostBasis,
-					quoteCurrency: holding.quoteCurrency,
-					pricingSource: holding.pricingSource,
-					manualPrice: holding.manualPrice,
-					externalHoldingId: holding.externalHoldingId,
-				})),
+				data.investmentHoldings.map((holding) => {
+					// Write what validation accepted: trimmed, upper-cased and
+					// normalized, as the Holding service stores it.
+					const parsed = createHoldingInputSchema.parse(holding);
+					return {
+						id: generateId(),
+						accountId: accountId(holding.accountRef),
+						symbol: parsed.symbol ?? null,
+						name: parsed.name,
+						assetClass: parsed.assetClass,
+						quantity: normalizeDecimalString(parsed.quantity),
+						averageCostBasis: parsed.averageCostBasis,
+						quoteCurrency: parsed.quoteCurrency ?? holding.quoteCurrency,
+						pricingSource: holding.pricingSource,
+						manualPrice: parsed.manualPrice ?? null,
+						externalHoldingId: parsed.externalHoldingId ?? null,
+					};
+				}),
 			);
 			insertAll(
 				tx,

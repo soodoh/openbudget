@@ -2987,6 +2987,43 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			});
 		});
 
+		it("stores Holdings as validation normalized them", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			seedBrokerage(source.budget.id);
+			const backup = JSON.parse(backupOf(source.budget.id));
+			Object.assign(backup.investmentHoldings[0], {
+				symbol: " btc ",
+				name: "  Bitcoin ",
+				quoteCurrency: " usd ",
+				quantity: "0.50",
+			});
+			const contents = JSON.stringify(backup);
+			expect(
+				(await service.preview({ source: SOURCE, contents })).canCommit,
+			).toBe(true);
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const account = new AccountService(db)
+				.list(restored.id)
+				.find((a) => a.name === "Crypto Wallet");
+			const [holding] = db
+				.select()
+				.from(schema.investmentHolding)
+				.where(eq(schema.investmentHolding.accountId, account?.id ?? ""))
+				.all();
+			expect(holding).toMatchObject({
+				symbol: "BTC",
+				name: "Bitcoin",
+				quoteCurrency: "USD",
+				quantity: "0.5",
+			});
+			// 0.5 BTC at $80,000.00 plus $25.00 cash settlement; not FX-unavailable.
+			expect(account?.workingBalance).toBe(4_002_500);
+		});
+
 		it("reads a formatVersion 7 backup as one with no Holdings, and rejects a v7 file that has the section", async () => {
 			const source = seedWorkedExample(db, ownerId);
 			const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);

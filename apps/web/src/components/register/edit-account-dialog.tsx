@@ -23,6 +23,7 @@ import {
 	INVESTMENT_ACCOUNT_TYPES,
 	type InvestmentAccountType,
 	isInvestmentAccountType,
+	isOffBudgetOnlyAccountType,
 	isTrackingAccountType,
 	offBudgetSubtypeFieldLabel,
 	TRACKING_ACCOUNT_TYPES,
@@ -50,11 +51,7 @@ export function EditAccountDialog({
 	const [name, setName] = useState(account.name);
 	const [subtype, setSubtype] = useState<
 		TrackingAccountType | InvestmentAccountType
-	>(
-		isTrackingAccountType(account.type) || isInvestmentAccountType(account.type)
-			? account.type
-			: "other_asset",
-	);
+	>(isOffBudgetOnlyAccountType(account.type) ? account.type : "other_asset");
 	const [notes, setNotes] = useState(account.notes ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const updateAccount = useUpdateAccount(budgetId);
@@ -62,10 +59,7 @@ export function EditAccountDialog({
 	useEffect(() => {
 		if (open) {
 			setName(account.name);
-			if (
-				isTrackingAccountType(account.type) ||
-				isInvestmentAccountType(account.type)
-			) {
+			if (isOffBudgetOnlyAccountType(account.type)) {
 				setSubtype(account.type);
 			}
 			setNotes(account.notes ?? "");

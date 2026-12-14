@@ -8,6 +8,7 @@ import {
 	type InvestmentAccountType,
 	type InvestmentAssetClass,
 	type InvestmentValuationMode,
+	isInvestmentAccountType,
 	isValidMinor,
 	type Minor,
 } from "./common";
@@ -25,6 +26,21 @@ export function usesHoldingsValuation(
 	return (
 		(valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE) ===
 		DEFAULT_INVESTMENT_VALUATION_MODE
+	);
+}
+
+/**
+ * Whether an account's balance is its live Holdings valuation: an Investment
+ * Account in `holdings` mode. The one check behind balances, Reconcile and
+ * net worth.
+ */
+export function isHoldingsValuedAccount(account: {
+	type: string;
+	valuationMode?: InvestmentValuationMode | null;
+}): boolean {
+	return (
+		isInvestmentAccountType(account.type) &&
+		usesHoldingsValuation(account.valuationMode)
 	);
 }
 

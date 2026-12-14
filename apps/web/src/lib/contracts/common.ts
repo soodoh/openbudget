@@ -268,7 +268,9 @@ export function isInvestmentAccountType(
 	);
 }
 
-export function isOffBudgetOnlyAccountType(value: unknown): boolean {
+export function isOffBudgetOnlyAccountType(
+	value: unknown,
+): value is TrackingAccountType | InvestmentAccountType {
 	return isTrackingAccountType(value) || isInvestmentAccountType(value);
 }
 
