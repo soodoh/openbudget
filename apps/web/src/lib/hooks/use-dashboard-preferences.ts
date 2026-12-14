@@ -1,13 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
 	DashboardPreferences,
+	DashboardResponse,
 	UpdateDashboardPreferencesInput,
 } from "@/lib/contracts/dashboard";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import { ledgerRequest } from "./use-accounts";
 
+function dashboardUrl(budgetId: string): string {
+	return `/api/budgets/${encodeURIComponent(budgetId)}/dashboard`;
+}
+
 function preferencesUrl(budgetId: string): string {
-	return `/api/budgets/${encodeURIComponent(budgetId)}/dashboard/preferences`;
+	return `${dashboardUrl(budgetId)}/preferences`;
+}
+
+export function useDashboard(userId: string, budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.dashboard(userId, budgetId),
+		queryFn: () => ledgerRequest<DashboardResponse>(dashboardUrl(budgetId)),
+		enabled: Boolean(userId && budgetId),
+	});
 }
 
 export function useDashboardPreferences(
@@ -29,7 +42,8 @@ export function useUpdateDashboardPreferences(
 	budgetId: string,
 ) {
 	const queryClient = useQueryClient();
-	const queryKey = queryKeys.dashboardPreferences(userId, budgetId);
+	const prefsKey = queryKeys.dashboardPreferences(userId, budgetId);
+	const dashKey = queryKeys.dashboard(userId, budgetId);
 	return useMutation({
 		mutationFn: (input: UpdateDashboardPreferencesInput) =>
 			ledgerRequest<DashboardPreferences>(
@@ -38,15 +52,19 @@ export function useUpdateDashboardPreferences(
 				input,
 			),
 		onSuccess: (updated) => {
-			queryClient.setQueryData(queryKey, updated);
-			return queryClient.invalidateQueries({ queryKey });
+			queryClient.setQueryData(prefsKey, updated);
+			return Promise.all([
+				queryClient.invalidateQueries({ queryKey: prefsKey }),
+				queryClient.invalidateQueries({ queryKey: dashKey }),
+			]);
 		},
 	});
 }
 
 export function useResetDashboardPreferences(userId: string, budgetId: string) {
 	const queryClient = useQueryClient();
-	const queryKey = queryKeys.dashboardPreferences(userId, budgetId);
+	const prefsKey = queryKeys.dashboardPreferences(userId, budgetId);
+	const dashKey = queryKeys.dashboard(userId, budgetId);
 	return useMutation({
 		mutationFn: () =>
 			ledgerRequest<DashboardPreferences>(
@@ -54,8 +72,11 @@ export function useResetDashboardPreferences(userId: string, budgetId: string) {
 				"POST",
 			),
 		onSuccess: (resetPrefs) => {
-			queryClient.setQueryData(queryKey, resetPrefs);
-			return queryClient.invalidateQueries({ queryKey });
+			queryClient.setQueryData(prefsKey, resetPrefs);
+			return Promise.all([
+				queryClient.invalidateQueries({ queryKey: prefsKey }),
+				queryClient.invalidateQueries({ queryKey: dashKey }),
+			]);
 		},
 	});
 }

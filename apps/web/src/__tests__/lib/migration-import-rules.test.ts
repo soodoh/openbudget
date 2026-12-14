@@ -1135,7 +1135,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 	});
 
 	describe("formatVersion 7 unresolved blank slots and worked acceptance example", () => {
-		it("runs the worked acceptance example end-to-end across service update, apply, export (formatVersion 7), and restore", async () => {
+		it("runs the worked acceptance example end-to-end across service update, apply, export (formatVersion 8), and restore", async () => {
 			const { budgetId, add } = seedBudget();
 			const groceries = add.category("Groceries");
 			const dining = add.category("Dining");

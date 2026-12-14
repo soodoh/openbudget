@@ -34,9 +34,15 @@ export const apiV1AccountSchema = apiV1Component(
 			closed: z.boolean(),
 			notes: z.string().nullable(),
 			sort_order: z.int(),
-			working_balance: minor("Sum of every transaction"),
-			cleared_balance: minor("Sum of cleared transactions"),
-			uncleared_balance: minor("Sum of uncleared transactions"),
+			working_balance: minor(
+				"Sum of every transaction; for an Investment Account valued from Holdings, the live holdings value plus cash settlement",
+			),
+			cleared_balance: minor(
+				"Sum of cleared transactions; equals working_balance for an Investment Account valued from Holdings",
+			),
+			uncleared_balance: minor(
+				"Sum of uncleared transactions; 0 for an Investment Account valued from Holdings",
+			),
 			linked_category_id: z
 				.string()
 				.nullable()
@@ -105,7 +111,7 @@ export const listAccounts = defineBudgetEndpoint(
 		operationId: "listAccounts",
 		summary: "List accounts",
 		description:
-			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes.",
+			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes. Changing an Investment Account's Holdings, cash settlement or valuation mode does, since its balance is the Holdings valuation.",
 		tag: "Accounts",
 		access: "read",
 		query: z.object(deltaSyncQuery),

@@ -700,21 +700,98 @@ const FORMAT_7 = {
 } satisfies BackupFormatContract;
 
 /**
- * The contract of backup `formatVersion` 8: version 7 plus per-split Member
- * Attribution (`attributedUserId`) on Auto-Split Transaction Rule lines.
+ * The contract of backup `formatVersion` 8: version 7 plus off-budget
+ * Investment Account subtypes, per-account valuation fields (`valuationMode`,
+ * `cashSettlementBalance`) and the Holdings behind them (`investmentHoldings`).
  * Frozen: never edit this constant.
  */
 const FORMAT_8 = {
 	...FORMAT_7,
+	accounts: {
+		fields: [
+			"budgetId",
+			"cashSettlementBalance",
+			"closed",
+			"createdAt",
+			"id",
+			"name",
+			"notes",
+			"onBudget",
+			"sortOrder",
+			"type",
+			"updatedAt",
+			"valuationMode",
+		],
+		enums: {
+			type: [
+				"cash",
+				"checking",
+				"credit_card",
+				"inv_401k_403b",
+				"inv_529",
+				"inv_brokerage",
+				"inv_crypto",
+				"inv_hsa",
+				"inv_ira",
+				"inv_other",
+				"other_asset",
+				"other_liability",
+				"real_estate",
+				"savings",
+				"valuable",
+				"vehicle",
+			],
+			valuationMode: ["balance_only", "holdings"],
+		},
+	},
+	investmentHoldings: {
+		fields: [
+			"accountId",
+			"assetClass",
+			"averageCostBasis",
+			"createdAt",
+			"externalHoldingId",
+			"id",
+			"manualPrice",
+			"name",
+			"pricingSource",
+			"quantity",
+			"quoteCurrency",
+			"symbol",
+			"updatedAt",
+		],
+		enums: {
+			assetClass: [
+				"cash_equiv",
+				"commodity",
+				"crypto",
+				"fixed_income",
+				"intl_equity",
+				"other",
+				"real_estate",
+				"us_equity",
+			],
+			pricingSource: ["manual", "market"],
+		},
+	},
+} satisfies BackupFormatContract;
+
+/**
+ * The contract of backup `formatVersion` 9: version 8 plus per-split Member
+ * Attribution (`attributedUserId`) on Auto-Split Transaction Rule lines.
+ * Frozen: never edit this constant.
+ */
+const FORMAT_9 = {
+	...FORMAT_8,
 	transactionRules: {
-		...FORMAT_7.transactionRules,
+		...FORMAT_8.transactionRules,
 		nested: {
-			...FORMAT_7.transactionRules.nested,
+			...FORMAT_8.transactionRules.nested,
 			fields: [
 				"actions.addTagIds[]",
 				"actions.classification.categoryId",
 				"actions.classification.lines[].attributedUserId",
-				...FORMAT_7.transactionRules.nested.fields.slice(2),
+				...FORMAT_8.transactionRules.nested.fields.slice(2),
 			],
 		},
 	},
@@ -738,6 +815,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	6: FORMAT_6,
 	7: FORMAT_7,
 	8: FORMAT_8,
+	9: FORMAT_9,
 };
 
 /**
@@ -811,7 +889,8 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
 	6: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
 	7: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
-	8: "108b5914c4e8935a18926defc7aab32a84cf4976a59b6f24dee8a2943ac4f4a9",
+	8: "e36ac3e7a2d49d9747753744467534c2d659182241e2142b977bbbd03078704a",
+	9: "65df930bdef3ee8dac4662071f066a2ca2c574902b73aba186ff31d8ab796080",
 };
 
 /**

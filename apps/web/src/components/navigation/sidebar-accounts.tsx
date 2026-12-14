@@ -26,7 +26,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { showsAttribution } from "@/lib/budget-groups";
 import type { BudgetSummary } from "@/lib/contracts/budget";
-import { SHARED_ATTRIBUTION_FILTER } from "@/lib/contracts/common";
+import {
+	isInvestmentAccountType,
+	SHARED_ATTRIBUTION_FILTER,
+} from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -110,8 +113,17 @@ export function SidebarAccounts({
 						accounts: openAccounts.filter((account) => account.onBudget),
 					},
 					{
+						title: "Investment Accounts",
+						accounts: openAccounts.filter((account) =>
+							isInvestmentAccountType(account.type),
+						),
+					},
+					{
 						title: "Tracking Accounts",
-						accounts: openAccounts.filter((account) => !account.onBudget),
+						accounts: openAccounts.filter(
+							(account) =>
+								!account.onBudget && !isInvestmentAccountType(account.type),
+						),
 					},
 					closedSection,
 				];
@@ -224,11 +236,19 @@ function AccountGroup({
 								<SidebarMenuButton
 									isActive={accountId === account.id}
 									render={
-										<Link
-											to="/budgets/$budgetId/accounts/$accountId"
-											params={{ budgetId: budget.id, accountId: account.id }}
-											activeOptions={{ exact: true }}
-										/>
+										isInvestmentAccountType(account.type) ? (
+											<Link
+												to="/budgets/$budgetId/investments/$accountId"
+												params={{ budgetId: budget.id, accountId: account.id }}
+												activeOptions={{ exact: true }}
+											/>
+										) : (
+											<Link
+												to="/budgets/$budgetId/accounts/$accountId"
+												params={{ budgetId: budget.id, accountId: account.id }}
+												activeOptions={{ exact: true }}
+											/>
+										)
 									}
 									onClick={() => setOpenMobile(false)}
 								>

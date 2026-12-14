@@ -5,6 +5,7 @@ import {
 	ClipboardCheck,
 	LayoutDashboard,
 	Settings,
+	TrendingUp,
 	Wallet,
 } from "lucide-react";
 import { DASHBOARD_LANDING_TAB_LABELS } from "@/lib/contracts/common";
@@ -40,6 +41,12 @@ export const workspaceNavigation = [
 		to: "/budgets/$budgetId/review",
 		icon: ClipboardCheck,
 		section: "review",
+	},
+	{
+		label: "Investments",
+		to: "/budgets/$budgetId/investments",
+		icon: TrendingUp,
+		section: "investments",
 	},
 	{
 		label: DASHBOARD_LANDING_TAB_LABELS.accounts,

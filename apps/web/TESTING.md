@@ -22,7 +22,8 @@ bun run test     # Watch mode
 
 Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run build` or `bun run typecheck` runs.
 
-From `apps/web`, select a Vitest project:
+Select a Vitest project from `apps/web`, or from the repository root for
+`test:run`, which forwards its arguments to `apps/web`:
 
 ```sh
 bun run test:run --project unit
@@ -30,10 +31,18 @@ bun run test:run --project browser
 bun run test --project browser --browser.headless=false
 ```
 
-To run a targeted file from the repository root, switch to `apps/web` first.
-The root Turbo script does not forward positional test file paths to Vitest.
+With no arguments, root `bun run test:run` runs the whole suite through Turbo.
+With arguments, it runs `bun run test:run` in `apps/web` with them
+(`scripts/test-run.sh`), so paths are relative to `apps/web`. Other
+Turbo flags such as `--filter` are not accepted there; they reach Vitest.
+Root `bun run test` (watch mode) does not forward arguments, so run it from
+`apps/web` when you pass any.
+
+To run a targeted file, pass its path relative to `apps/web` from either
+directory; the two forms are equivalent:
 
 ```sh
+bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 cd apps/web && bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 ```
 

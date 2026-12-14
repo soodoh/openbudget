@@ -5,9 +5,9 @@ Repo conventions layered on the vendored `/implement`, `/to-tickets` and `/pr` s
 ## `/implement`
 
 1. **Parent spec:** if a ticket names a parent spec, read the sections that define requirements for the ticket before agreeing on test seams or editing.
-2. **During implementation:** run typechecking and the affected test files, then commit your work to the current branch. Save the full suite for after review (step 4).
-3. **Review:** give code-review's Spec reviewer the ticket and any applicable parent-spec excerpts. Commit any fixes on top.
-4. **Full suite:** run the full test suite on the final reviewed commit before pushing or handing off.
+2. **During implementation:** run typechecking and the affected test files, then commit your work to the current branch. Save the full suite for the final commit (step 4).
+3. **Review:** skip this step when a later stage runs code-review on the PR (the T3 workflow's pr-lifecycle review stage does), and don't report it as skipped. Otherwise, give code-review's Spec reviewer the ticket and any applicable parent-spec excerpts, and commit any fixes on top.
+4. **Full suite:** run the full test suite on the final commit before pushing or handing off, whether or not step 3 ran.
 
 ## `/to-tickets`
 

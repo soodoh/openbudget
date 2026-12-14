@@ -94,6 +94,47 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 		money_available: "Money Available",
 	};
 
+export const FORECAST_BUILT_IN_FOCUSED_VIEWS = [
+	"all",
+	"overspent",
+	"under_budget",
+] as const;
+export type ForecastBuiltInFocusedView =
+	(typeof FORECAST_BUILT_IN_FOCUSED_VIEWS)[number];
+export const FORECAST_BUILT_IN_FOCUSED_VIEW_LABELS: Record<
+	ForecastBuiltInFocusedView,
+	string
+> = {
+	all: "All",
+	overspent: "Overspent",
+	under_budget: "Under Budget",
+};
+
+export const FORECAST_CALENDAR_HORIZONS = ["monthly", "yearly"] as const;
+export type ForecastCalendarHorizon =
+	(typeof FORECAST_CALENDAR_HORIZONS)[number];
+export const FORECAST_CALENDAR_HORIZON_LABELS: Record<
+	ForecastCalendarHorizon,
+	string
+> = {
+	monthly: "Monthly",
+	yearly: "Yearly",
+};
+
+export const FORECAST_ANNUAL_TOTAL_MODES = [
+	"projected_actual",
+	"full_year_planned",
+] as const;
+export type ForecastAnnualTotalMode =
+	(typeof FORECAST_ANNUAL_TOTAL_MODES)[number];
+export const FORECAST_ANNUAL_TOTAL_MODE_LABELS: Record<
+	ForecastAnnualTotalMode,
+	string
+> = {
+	projected_actual: "Projected Actual",
+	full_year_planned: "Full-Year Planned",
+};
+
 export type CategoryPlanStatus =
 	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
 
@@ -210,6 +251,24 @@ export function crossBoundaryTransferRequiresCategory(
 	return mode === "zero_based";
 }
 
+/**
+ * How a Scheduled Transaction (or one of its splits) treats its Category given
+ * its transfer: `drop` for same-side transfers (no Category), `required` for
+ * cross-boundary transfers where the Budget Mode demands one, otherwise
+ * `optional`. `destination` is `null` for non-transfers.
+ */
+export type ScheduledTransferCategoryRule = "drop" | "required" | "optional";
+
+export function scheduledTransferCategoryRule(
+	source: { onBudget: boolean },
+	destination: { onBudget: boolean } | null | undefined,
+	mode: BudgetMode,
+): ScheduledTransferCategoryRule {
+	if (!destination) return "optional";
+	if (!isCrossBoundaryTransfer(source, destination)) return "drop";
+	return crossBoundaryTransferRequiresCategory(mode) ? "required" : "optional";
+}
+
 export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Hide from reports",
 	forecast: "Hide from budget & reports",
@@ -261,9 +320,21 @@ export const TRACKING_ACCOUNT_TYPES = [
 ] as const;
 export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
 
+export const INVESTMENT_ACCOUNT_TYPES = [
+	"inv_brokerage",
+	"inv_401k_403b",
+	"inv_ira",
+	"inv_hsa",
+	"inv_529",
+	"inv_crypto",
+	"inv_other",
+] as const;
+export type InvestmentAccountType = (typeof INVESTMENT_ACCOUNT_TYPES)[number];
+
 export const ACCOUNT_TYPES = [
 	...BUDGET_ACCOUNT_TYPES,
 	...TRACKING_ACCOUNT_TYPES,
+	...INVESTMENT_ACCOUNT_TYPES,
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -277,6 +348,13 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
 	valuable: "Valuable",
 	other_asset: "Other Asset",
 	other_liability: "Other Liability",
+	inv_brokerage: "Brokerage",
+	inv_401k_403b: "401(k) / 403(b)",
+	inv_ira: "IRA",
+	inv_hsa: "HSA",
+	inv_529: "529 Plan",
+	inv_crypto: "Crypto",
+	inv_other: "Other Investment",
 };
 
 export function isTrackingAccountType(
@@ -288,6 +366,93 @@ export function isTrackingAccountType(
 	);
 }
 
+export function isInvestmentAccountType(
+	value: unknown,
+): value is InvestmentAccountType {
+	return (
+		typeof value === "string" &&
+		(INVESTMENT_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isOffBudgetOnlyAccountType(
+	value: unknown,
+): value is TrackingAccountType | InvestmentAccountType {
+	return isTrackingAccountType(value) || isInvestmentAccountType(value);
+}
+
+/**
+ * Shared off-budget invariant for account creation, updates, and Migration
+ * Import validation. Returns the refusal reason, or `null` when allowed.
+ */
+export function accountOnBudgetRefusal(
+	type: AccountType,
+	onBudget: boolean,
+): string | null {
+	if (!onBudget) return null;
+	if (isTrackingAccountType(type))
+		return "Tracking accounts must be off-budget";
+	if (isInvestmentAccountType(type))
+		return "Investment accounts must be off-budget";
+	return null;
+}
+
+export const DEFAULT_INVESTMENT_VALUATION_MODE: InvestmentValuationMode =
+	"holdings";
+export const DEFAULT_CASH_SETTLEMENT_BALANCE: Minor = 0;
+
+export const ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE =
+	"Valuation mode and cash settlement balance apply only to investment accounts";
+export const CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE =
+	"Cash settlement balance must be an integer minor amount";
+
+/**
+ * Shared invariant for `valuationMode` and `cashSettlementBalance` on an
+ * account: validates integer minor units and refuses non-default investment
+ * settings on non-investment accounts, while permitting the default
+ * `"holdings"` / `0` values exported on non-investment backup rows.
+ */
+export function accountInvestmentSettingsRefusal(
+	type: AccountType,
+	settings: {
+		valuationMode?: InvestmentValuationMode;
+		cashSettlementBalance?: Minor;
+	},
+): string | null {
+	const { valuationMode, cashSettlementBalance } = settings;
+	if (
+		cashSettlementBalance !== undefined &&
+		!isValidMinor(cashSettlementBalance)
+	) {
+		return CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE;
+	}
+	if (isInvestmentAccountType(type)) return null;
+	if (
+		(valuationMode !== undefined &&
+			valuationMode !== DEFAULT_INVESTMENT_VALUATION_MODE) ||
+		(cashSettlementBalance !== undefined &&
+			cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE)
+	) {
+		return ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE;
+	}
+	return null;
+}
+
+export function accountClassificationLabel(account: {
+	onBudget: boolean;
+	type: AccountType;
+}): string {
+	if (account.onBudget) return "On-Budget";
+	if (isInvestmentAccountType(account.type)) return "Investment";
+	return "Tracking";
+}
+
+export function offBudgetSubtypeFieldLabel(type: AccountType): string {
+	return isInvestmentAccountType(type)
+		? "Investment Account Subtype"
+		: "Tracking Account Subtype";
+}
+
 export function isBudgetAccountType(
 	value: unknown,
 ): value is BudgetAccountType {
@@ -296,6 +461,53 @@ export function isBudgetAccountType(
 		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
 	);
 }
+
+/** How an Investment Account calculates its live working balance. */
+export const INVESTMENT_VALUATION_MODES = ["holdings", "balance_only"] as const;
+export type InvestmentValuationMode =
+	(typeof INVESTMENT_VALUATION_MODES)[number];
+export const INVESTMENT_VALUATION_MODE_LABELS: Record<
+	InvestmentValuationMode,
+	string
+> = {
+	holdings: "Holdings",
+	balance_only: "Balance Only",
+};
+
+export const INVESTMENT_ASSET_CLASSES = [
+	"us_equity",
+	"intl_equity",
+	"fixed_income",
+	"cash_equiv",
+	"crypto",
+	"real_estate",
+	"commodity",
+	"other",
+] as const;
+export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
+export const INVESTMENT_ASSET_CLASS_LABELS: Record<
+	InvestmentAssetClass,
+	string
+> = {
+	us_equity: "US Equity",
+	intl_equity: "International Equity",
+	fixed_income: "Fixed Income",
+	cash_equiv: "Cash & Equivalents",
+	crypto: "Cryptocurrency",
+	real_estate: "Real Estate",
+	commodity: "Commodity",
+	other: "Other",
+};
+
+export const HOLDING_PRICING_SOURCES = ["market", "manual"] as const;
+export type HoldingPricingSource = (typeof HOLDING_PRICING_SOURCES)[number];
+export const HOLDING_PRICING_SOURCE_LABELS: Record<
+	HoldingPricingSource,
+	string
+> = {
+	market: "Market Price",
+	manual: "Manual Price",
+};
 
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",
@@ -1326,18 +1538,6 @@ export const PLAID_ENVIRONMENT_LABELS: Record<PlaidEnvironment, string> = {
 	production: "Production",
 };
 
-export const INVESTMENT_ASSET_CLASSES = [
-	"us_equity",
-	"intl_equity",
-	"fixed_income",
-	"cash_equiv",
-	"crypto",
-	"real_estate",
-	"commodity",
-	"other",
-] as const;
-export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
-
 export const BANK_CONNECTION_STATUSES = [
 	"active",
 	"reconnect_required",
@@ -1510,4 +1710,25 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	recent_transactions: "Recent Transactions",
 	accounts_summary: "Accounts Summary",
 	investments_summary: "Investments Summary",
+};
+
+/** Canonical account families aggregated by the **Dashboard** Accounts Summary band. */
+export const DASHBOARD_ACCOUNT_FAMILIES = [
+	"cash",
+	"credit_cards",
+	"loans",
+	"investments",
+	"tracking",
+] as const;
+export type DashboardAccountFamily =
+	(typeof DASHBOARD_ACCOUNT_FAMILIES)[number];
+export const DASHBOARD_ACCOUNT_FAMILY_LABELS: Record<
+	DashboardAccountFamily,
+	string
+> = {
+	cash: "Cash",
+	credit_cards: "Credit Cards",
+	loans: "Loans",
+	investments: "Investments",
+	tracking: "Tracking",
 };

@@ -4,11 +4,14 @@ import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
+const forecast = (budgetId: string) => ["forecast", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
 const recurring = (budgetId: string) => ["recurring", budgetId] as const;
+const dashboards = (budgetId: string) => ["dashboard", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
+const investments = (budgetId: string) => ["investments", budgetId] as const;
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
@@ -28,17 +31,34 @@ export const queryKeys = {
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,
+	forecast,
+	forecastMonth: (budgetId: string, month: Month) =>
+		[...forecast(budgetId), "month", month] as const,
+	forecastCalendar: (budgetId: string, year: number) =>
+		[...forecast(budgetId), "calendar", year] as const,
+	forecastStructure: (budgetId: string, month?: Month) =>
+		month === undefined
+			? ([...forecast(budgetId), "structure"] as const)
+			: ([...forecast(budgetId), "structure", month] as const),
 	recentMoves: (budgetId: string, categoryId?: string) =>
 		categoryId === undefined
 			? (["recent-moves", budgetId] as const)
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	investments,
+	investmentPortfolio: (budgetId: string) =>
+		[...investments(budgetId), "portfolio"] as const,
+	investmentAccount: (budgetId: string, accountId: string) =>
+		[...investments(budgetId), "account", accountId] as const,
 	bankSync: (budgetId: string) => ["bank-sync", budgetId] as const,
 	/** Nested under `bankSync` so a sync refreshes the Pending section too. */
 	pendingTransactions: (budgetId: string) =>
 		["bank-sync", budgetId, "pending"] as const,
 	starredAccounts: (userId: string, budgetId: string) =>
 		["starred-accounts", userId, budgetId] as const,
+	dashboards,
+	dashboard: (userId: string, budgetId: string) =>
+		[...dashboards(budgetId), userId] as const,
 	dashboardPreferences: (userId: string, budgetId: string) =>
 		["dashboard-preferences", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
@@ -119,7 +139,10 @@ export async function invalidateBudgetFinancialQueries(
 ): Promise<void> {
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
+		queryKeys.forecast(budgetId),
+		queryKeys.dashboards(budgetId),
 		queryKeys.accounts(budgetId),
+		queryKeys.investments(budgetId),
 		queryKeys.accountSnapshots(budgetId),
 		queryKeys.payees(budgetId),
 		queryKeys.tags(budgetId),

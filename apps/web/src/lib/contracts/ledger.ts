@@ -5,6 +5,7 @@ import type {
 	BulkPayeeAction,
 	Day,
 	EntryKind,
+	InvestmentValuationMode,
 	Minor,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
@@ -24,6 +25,8 @@ export interface AccountSummary {
 	sortOrder: number;
 	/** Member Attribution: the member's user ID, or null for Shared. */
 	attributedUserId?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -36,6 +39,8 @@ export interface CreateAccountInput {
 	onBudget?: boolean;
 	notes?: string | null;
 	attributedUserId?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -304,8 +309,12 @@ export type UpdateTransactionInput = Partial<
 
 export interface TransactionListFilter {
 	accountId?: string;
+	onBudget?: boolean;
+	entryKind?: EntryKind;
 	transactionId?: string;
 	categoryId?: string;
+	categoryIds?: string[];
+	uncategorized?: boolean;
 	payeeId?: string;
 	startDate?: Day;
 	endDate?: Day;

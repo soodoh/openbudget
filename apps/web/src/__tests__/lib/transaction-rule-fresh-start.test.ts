@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import type { CreateTransactionRuleInput } from "@/lib/contracts/transaction-rules";
 import { MigrationImportService } from "@/lib/migration/migration-import-service";
 import { AccountService } from "@/lib/services/account-service";
@@ -971,7 +972,7 @@ describe("Fresh Start Transaction Rules", () => {
 
 		// 3. Export (formatVersion 8) and restore via Migration Import.
 		const backup = new ExportService(db).exportBackup(targetId, "owner");
-		expect(backup.formatVersion).toBe(8);
+		expect(backup.formatVersion).toBe(BACKUP_FORMAT_VERSION);
 		const contents = JSON.stringify(backup);
 		const migration = new MigrationImportService(db);
 		const preview = await migration.preview({

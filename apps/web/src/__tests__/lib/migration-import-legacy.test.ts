@@ -134,6 +134,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 				accounts: 4,
 				budgetAccounts: 2,
 				trackingAccounts: 2,
+				investmentAccounts: 0,
 				tags: 2,
 				transactions: 7,
 				splits: 2,

@@ -13,6 +13,7 @@ import {
 	forecastRolloverMove,
 	forecastRolloverReset,
 	importMapping,
+	investmentHolding,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -30,8 +31,14 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import {
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+} from "@/lib/contracts/common";
+import { createHoldingInputSchema } from "@/lib/contracts/investments";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
+import { normalizeDecimalString } from "@/lib/investments/decimal";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
 import {
@@ -155,6 +162,10 @@ export function commitNormalizedImport(
 					onBudget: account.onBudget,
 					closed: account.closed,
 					notes: account.notes,
+					valuationMode:
+						account.valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE,
+					cashSettlementBalance:
+						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
 					sortOrder: account.sortOrder,
 				})),
 			);
@@ -270,6 +281,28 @@ export function commitNormalizedImport(
 						tagId: tagId(ref),
 					})),
 				),
+			);
+			insertAll(
+				tx,
+				investmentHolding,
+				data.investmentHoldings.map((holding) => {
+					// Write what validation accepted: trimmed, upper-cased and
+					// normalized, as the Holding service stores it.
+					const parsed = createHoldingInputSchema.parse(holding);
+					return {
+						id: generateId(),
+						accountId: accountId(holding.accountRef),
+						symbol: parsed.symbol ?? null,
+						name: parsed.name,
+						assetClass: parsed.assetClass,
+						quantity: normalizeDecimalString(parsed.quantity),
+						averageCostBasis: parsed.averageCostBasis,
+						quoteCurrency: parsed.quoteCurrency ?? holding.quoteCurrency,
+						pricingSource: holding.pricingSource,
+						manualPrice: parsed.manualPrice ?? null,
+						externalHoldingId: parsed.externalHoldingId ?? null,
+					};
+				}),
 			);
 			insertAll(
 				tx,

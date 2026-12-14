@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { BudgetMode } from "@/lib/contracts/common";
+import {
+	ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE,
+	type BudgetMode,
+	CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE,
+	INVESTMENT_ACCOUNT_TYPES,
+	TRACKING_ACCOUNT_TYPES,
+} from "@/lib/contracts/common";
 import { FOCUSED_VIEW_NAME_MAX_LENGTH } from "@/lib/contracts/focused-views";
 import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
@@ -2160,6 +2166,132 @@ describe("validateNormalizedImport", () => {
 				'Import mapping "Bank CSV": columnMap.date is required for CSV mappings.',
 			]);
 		});
+	});
+
+	describe("account rules", () => {
+		it.each(TRACKING_ACCOUNT_TYPES)(
+			"rejects an on-budget Tracking Account (%s)",
+			(type) => {
+				const data = makeNormalizedImport({
+					accounts: [makeAccount({ name: "Home", type, onBudget: true })],
+				});
+				expect(validateNormalizedImport(data)).toEqual([
+					'Account "Home": Tracking accounts must be off-budget',
+				]);
+			},
+		);
+
+		it.each(INVESTMENT_ACCOUNT_TYPES)(
+			"rejects an on-budget Investment Account (%s) and accepts off-budget with valuation settings",
+			(type) => {
+				const invalid = makeNormalizedImport({
+					accounts: [makeAccount({ name: "Portfolio", type, onBudget: true })],
+				});
+				expect(validateNormalizedImport(invalid)).toEqual([
+					'Account "Portfolio": Investment accounts must be off-budget',
+				]);
+
+				const valid = makeNormalizedImport({
+					accounts: [
+						makeAccount({
+							name: "Portfolio",
+							type,
+							onBudget: false,
+							valuationMode: "balance_only",
+							cashSettlementBalance: 2500,
+						}),
+					],
+				});
+				expect(validateNormalizedImport(valid)).toEqual([]);
+			},
+		);
+
+		it("permits default holdings/0 investment columns on non-investment accounts", () => {
+			const data = makeNormalizedImport({
+				accounts: [
+					makeAccount({
+						ref: "a1",
+						name: "Checking",
+						type: "checking",
+						onBudget: true,
+						valuationMode: "holdings",
+						cashSettlementBalance: 0,
+					}),
+					makeAccount({
+						ref: "a2",
+						name: "House",
+						type: "real_estate",
+						onBudget: false,
+						valuationMode: undefined,
+						cashSettlementBalance: undefined,
+					}),
+				],
+			});
+			expect(validateNormalizedImport(data)).toEqual([]);
+		});
+
+		it("rejects non-default valuationMode or non-zero cashSettlementBalance on non-investment accounts", () => {
+			const withBalanceOnly = makeNormalizedImport({
+				accounts: [
+					makeAccount({
+						name: "Checking",
+						type: "checking",
+						onBudget: true,
+						valuationMode: "balance_only",
+					}),
+				],
+			});
+			expect(validateNormalizedImport(withBalanceOnly)).toEqual([
+				`Account "Checking": ${ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE}`,
+			]);
+
+			const withCashSettlement = makeNormalizedImport({
+				accounts: [
+					makeAccount({
+						name: "House",
+						type: "real_estate",
+						onBudget: false,
+						cashSettlementBalance: 500,
+					}),
+				],
+			});
+			expect(validateNormalizedImport(withCashSettlement)).toEqual([
+				`Account "House": ${ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE}`,
+			]);
+		});
+
+		it.each([1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
+			"rejects invalid non-integer cashSettlementBalance (%s) on both investment and non-investment accounts",
+			(cashSettlementBalance) => {
+				const onChecking = makeNormalizedImport({
+					accounts: [
+						makeAccount({
+							name: "Checking",
+							type: "checking",
+							onBudget: true,
+							cashSettlementBalance,
+						}),
+					],
+				});
+				expect(validateNormalizedImport(onChecking)).toEqual([
+					`Account "Checking": ${CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE}`,
+				]);
+
+				const onInvestment = makeNormalizedImport({
+					accounts: [
+						makeAccount({
+							name: "Brokerage",
+							type: "inv_brokerage",
+							onBudget: false,
+							cashSettlementBalance,
+						}),
+					],
+				});
+				expect(validateNormalizedImport(onInvestment)).toEqual([
+					`Account "Brokerage": ${CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE}`,
+				]);
+			},
+		);
 	});
 
 	describe("error cap", () => {

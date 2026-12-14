@@ -33,6 +33,7 @@ import {
 	canDuplicateEntryKind,
 	canMoveEntryKind,
 	DUPLICATE_ENTRY_KIND_FORBIDDEN,
+	ENTRY_KINDS,
 	isMoveDestination,
 	isValidDay,
 	isValidMinor,
@@ -121,8 +122,12 @@ const updateInput = createInput.omit({ originalStatement: true }).partial();
 const filterInput = z
 	.object({
 		accountId: id,
+		onBudget: z.boolean(),
+		entryKind: z.enum(ENTRY_KINDS),
 		transactionId: id,
 		categoryId: id,
+		categoryIds: z.array(id),
+		uncategorized: z.boolean(),
 		payeeId: id,
 		startDate: day,
 		endDate: day,
@@ -1673,12 +1678,41 @@ export class TransactionService {
 		)`;
 		const contains = (column: SQLWrapper) =>
 			sql`instr(lower(${column}), lower(${term})) > 0`;
+		const filterCategoryIds = [
+			...new Set([
+				...(categoryId ? [categoryId] : []),
+				...(f.categoryIds ?? []),
+			]),
+		];
 		const categoryMatch =
-			categoryId &&
-			or(
-				eq(transaction.categoryId, categoryId),
-				splitMatch(eq(transactionSplit.categoryId, categoryId)),
-			);
+			filterCategoryIds.length > 0
+				? or(
+						inArray(transaction.categoryId, filterCategoryIds),
+						splitMatch(inArray(transactionSplit.categoryId, filterCategoryIds)),
+					)
+				: undefined;
+		const uncategorizedPred = sql`(
+			(
+				${transaction.categoryId} is null
+				and ${transaction.transferTransactionId} is null
+				and not exists (
+					select 1 from ${transactionSplit}
+					where ${transactionSplit.transactionId} = ${transaction.id}
+				)
+			)
+			or exists (
+				select 1 from ${transactionSplit}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${transactionSplit.categoryId} is null
+					and ${transactionSplit.transferTransactionId} is null
+			)
+		)`;
+		const uncategorizedMatch =
+			f.uncategorized === undefined
+				? undefined
+				: f.uncategorized
+					? uncategorizedPred
+					: sql`not ${uncategorizedPred}`;
 		// Matches the Payee reference counts, which include split-line Payees.
 		const payeeMatch =
 			payeeId &&
@@ -1751,9 +1785,22 @@ export class TransactionService {
 					select 1 from ${transactionAttachment}
 					where ${transactionAttachment.transactionId} = ${transaction.id}
 				)`;
-		const { cleared, reviewStatus: statusFilter, reconciled, isHidden } = f;
+		const {
+			cleared,
+			reviewStatus: statusFilter,
+			reconciled,
+			isHidden,
+			onBudget,
+			entryKind,
+		} = f;
 		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
+			onBudget === undefined
+				? undefined
+				: eq(financialAccount.onBudget, onBudget),
+			entryKind === undefined
+				? undefined
+				: eq(transaction.entryKind, entryKind),
 			f.transactionId ? eq(entryId, f.transactionId) : undefined,
 			payeeMatch || undefined,
 			startDate ? gte(date, startDate) : undefined,
@@ -1784,6 +1831,7 @@ export class TransactionService {
 				? undefined
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
+			uncategorizedMatch,
 			tagMatch || undefined,
 			attachmentMatch,
 			search || undefined,

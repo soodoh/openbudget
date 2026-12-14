@@ -2463,4 +2463,169 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			txSplitBoth.id,
 		]);
 	});
+
+	it("filters transactions by onBudget and entryKind and rejects invalid filter values", async () => {
+		const { listHandler } = await loadHandlers("viewer");
+		const accounts = new AccountService(db);
+		const txService = new TransactionService(db);
+
+		const trackingAccount = accounts.create(budgetId, {
+			name: "Home Equity",
+			type: "real_estate",
+			onBudget: false,
+			openingBalance: 250_000_00,
+			openingDate: "2026-03-01",
+		});
+
+		const budgetNormal = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-05",
+			amount: -4_500,
+			memo: "Budget normal",
+		});
+		const trackingNormal = txService.create(budgetId, {
+			accountId: trackingAccount.id,
+			date: "2026-03-06",
+			amount: -1_200,
+			memo: "Tracking normal",
+		});
+		const reconcileRes = accounts.reconcile(budgetId, {
+			accountId,
+			statementBalance: 20_000,
+			date: "2026-03-07",
+			createAdjustment: true,
+		});
+		expect(reconcileRes.adjustmentTransactionId).not.toBeNull();
+
+		const fetchList = async (qs: string) => {
+			const res = await listHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/transactions?${qs}`,
+				),
+				params: { budgetId },
+			} as Parameters<typeof listHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return res;
+		};
+
+		const onBudgetNormalRes = await fetchList("onBudget=true&entryKind=normal");
+		expect(onBudgetNormalRes.status).toBe(200);
+		const onBudgetNormalBody =
+			(await onBudgetNormalRes.json()) as TransactionListResponse;
+		expect(onBudgetNormalBody.transactions.map((t) => t.id)).toEqual([
+			budgetNormal.id,
+		]);
+
+		const trackingRes = await fetchList("onBudget=false&entryKind=normal");
+		expect(trackingRes.status).toBe(200);
+		const trackingBody = (await trackingRes.json()) as TransactionListResponse;
+		expect(trackingBody.transactions.map((t) => t.id)).toEqual([
+			trackingNormal.id,
+		]);
+
+		const adjustmentsRes = await fetchList("entryKind=adjustment");
+		expect(adjustmentsRes.status).toBe(200);
+		const adjustmentsBody =
+			(await adjustmentsRes.json()) as TransactionListResponse;
+		expect(adjustmentsBody.transactions.map((t) => t.id)).toEqual([
+			reconcileRes.adjustmentTransactionId,
+		]);
+
+		const badOnBudget = await fetchList("onBudget=maybe");
+		expect(badOnBudget.status).toBe(400);
+
+		const badEntryKind = await fetchList("entryKind=bogus");
+		expect(badEntryKind.status).toBe(400);
+
+		// Multi-category (categoryIds) and uncategorized filtering across non-splits, splits, transfers, and pagination
+		const cats = new CategoryService(db);
+		const group = cats.createGroup(budgetId, { name: "Everyday" });
+		const groceries = cats.createCategory(budgetId, group.id, {
+			name: "Groceries",
+		});
+		const coffee = cats.createCategory(budgetId, group.id, {
+			name: "Coffee",
+		});
+		const rent = cats.createCategory(budgetId, group.id, {
+			name: "Rent",
+		});
+		const savings = accounts.create(budgetId, {
+			name: "Savings",
+			type: "savings",
+			onBudget: true,
+		});
+
+		const txGroceries = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-10",
+			amount: -6_000,
+			categoryId: groceries.id,
+		});
+		const txSplitCoffeeAndTransfer = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-11",
+			amount: -3_500,
+			splits: [
+				{ categoryId: coffee.id, amount: -1_500 },
+				{ transferAccountId: savings.id, amount: -2_000 },
+			],
+		});
+		const txSplitWithUncat = txService.create(budgetId, {
+			accountId,
+			date: "2026-03-12",
+			amount: -4_000,
+			splits: [
+				{ categoryId: rent.id, amount: -2_500 },
+				{ categoryId: null, amount: -1_500 },
+			],
+		});
+		txService.create(budgetId, {
+			accountId,
+			transferAccountId: savings.id,
+			date: "2026-03-13",
+			amount: -5_000,
+		});
+		txService.create(budgetId, {
+			accountId,
+			date: "2026-03-14",
+			amount: -20_000,
+			categoryId: rent.id,
+		});
+
+		const multiCatRes = await fetchList(
+			`categoryIds=${groceries.id}&categoryIds=${coffee.id}&onBudget=true&entryKind=normal`,
+		);
+		expect(multiCatRes.status).toBe(200);
+		const multiCatBody = (await multiCatRes.json()) as TransactionListResponse;
+		expect(multiCatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitCoffeeAndTransfer.id,
+			txGroceries.id,
+		]);
+
+		const uncatRes = await fetchList(
+			"uncategorized=true&onBudget=true&entryKind=normal",
+		);
+		expect(uncatRes.status).toBe(200);
+		const uncatBody = (await uncatRes.json()) as TransactionListResponse;
+		// Includes txSplitWithUncat and budgetNormal; excludes transfers and fully categorized splits!
+		expect(uncatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitWithUncat.id,
+			budgetNormal.id,
+		]);
+
+		// Paginated uncategorized (limit=1) returns the first matching row directly despite newer categorized/transfer rows
+		const pagedUncatRes = await fetchList(
+			"uncategorized=true&onBudget=true&entryKind=normal&limit=1",
+		);
+		expect(pagedUncatRes.status).toBe(200);
+		const pagedUncatBody =
+			(await pagedUncatRes.json()) as TransactionListResponse;
+		expect(pagedUncatBody.transactions.map((t) => t.id)).toEqual([
+			txSplitWithUncat.id,
+		]);
+		expect(pagedUncatBody.nextCursor).not.toBeNull();
+
+		const badUncat = await fetchList("uncategorized=maybe");
+		expect(badUncat.status).toBe(400);
+	});
 });
