@@ -17,6 +17,8 @@ import {
 	accountOnBudgetRefusal,
 	type BudgetRole,
 	type Day,
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentValuationMode,
 	isInvestmentAccountType,
@@ -567,6 +569,8 @@ export class AccountService {
 					!nextOnBudget;
 				const isSameOffBudgetFamilySwitch =
 					isTrackingSubtypeSwitch || isInvestmentSubtypeSwitch;
+				const leavingInvestment =
+					isInvestmentAccountType(current.type) && !nextIsInvestment;
 				if (classificationChanged && !isSameOffBudgetFamilySwitch) {
 					if (hasTransactions(tx, accountId)) {
 						throw new ServiceError(
@@ -580,10 +584,41 @@ export class AccountService {
 							"Cannot change account type or on-budget status while holdings exist",
 						);
 					}
+					if (
+						leavingInvestment &&
+						current.cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE
+					) {
+						throw new ServiceError(
+							409,
+							"Clear the cash settlement balance before changing account type",
+						);
+					}
+				}
+				const nextValuationMode = leavingInvestment
+					? DEFAULT_INVESTMENT_VALUATION_MODE
+					: current.valuationMode;
+				const nextCashSettlementBalance = leavingInvestment
+					? DEFAULT_CASH_SETTLEMENT_BALANCE
+					: current.cashSettlementBalance;
+				const investmentSettingsRefusal = accountInvestmentSettingsRefusal(
+					nextType,
+					{
+						valuationMode: nextValuationMode,
+						cashSettlementBalance: nextCashSettlementBalance,
+					},
+				);
+				if (investmentSettingsRefusal) {
+					throw new ServiceError(422, investmentSettingsRefusal);
 				}
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
 					...input,
 					onBudget: nextOnBudget,
+					...(leavingInvestment
+						? {
+								valuationMode: nextValuationMode,
+								cashSettlementBalance: nextCashSettlementBalance,
+							}
+						: {}),
 					updatedAt: new Date(),
 				};
 				if (normalizedNotes !== undefined) {

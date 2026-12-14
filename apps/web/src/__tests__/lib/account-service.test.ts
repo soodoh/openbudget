@@ -10,8 +10,15 @@ import {
 	transaction,
 	user,
 } from "@/db/schema";
-import { INVESTMENT_ACCOUNT_TYPES } from "@/lib/contracts/common";
+import {
+	accountInvestmentSettingsRefusal,
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+	INVESTMENT_ACCOUNT_TYPES,
+} from "@/lib/contracts/common";
+import { MigrationImportService } from "@/lib/migration/migration-import-service";
 import { AccountService } from "@/lib/services/account-service";
+import { ExportService } from "@/lib/services/export-service";
 import { InvestmentService } from "@/lib/services/investment-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
@@ -771,6 +778,103 @@ describe("AccountService", () => {
 				.where(eq(investmentHolding.accountId, crypto.id))
 				.all(),
 		).toHaveLength(1);
+	});
+
+	it("enforces investment settings invariants when changing an Investment Account to a non-investment type so backups stay restorable", async () => {
+		const investments = new InvestmentService(db);
+		const brokerage = service.create(
+			"budget",
+			{
+				name: "Empty Brokerage",
+				type: "inv_brokerage",
+				valuationMode: "balance_only",
+				cashSettlementBalance: 2_500,
+			},
+			"editor",
+		);
+
+		// Non-zero cash settlement balance blocks switching away from Investment Account
+		expect(() =>
+			service.update("budget", brokerage.id, { type: "other_asset" }, "editor"),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			service.update(
+				"budget",
+				brokerage.id,
+				{ type: "checking", onBudget: true },
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 409 }));
+
+		// After clearing cashSettlementBalance, switching away resets valuationMode to default
+		investments.updateAccountSettings(
+			"budget",
+			brokerage.id,
+			{ cashSettlementBalance: 0 },
+			"editor",
+		);
+		const convertedTracking = service.update(
+			"budget",
+			brokerage.id,
+			{ type: "other_asset" },
+			"editor",
+		);
+		expect(convertedTracking).toMatchObject({
+			type: "other_asset",
+			onBudget: false,
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+		const trackingRow = db
+			.select()
+			.from(financialAccount)
+			.where(eq(financialAccount.id, brokerage.id))
+			.get();
+		expect(trackingRow).toMatchObject({
+			type: "other_asset",
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+		expect(
+			accountInvestmentSettingsRefusal(convertedTracking.type, {
+				valuationMode: convertedTracking.valuationMode,
+				cashSettlementBalance: convertedTracking.cashSettlementBalance,
+			}),
+		).toBeNull();
+
+		// Same reset applies when switching an empty Investment Account to a Budget Account
+		const crypto = service.create(
+			"budget",
+			{
+				name: "Empty Crypto",
+				type: "inv_crypto",
+				valuationMode: "balance_only",
+			},
+			"editor",
+		);
+		const convertedChecking = service.update(
+			"budget",
+			crypto.id,
+			{ type: "checking", onBudget: true },
+			"editor",
+		);
+		expect(convertedChecking).toMatchObject({
+			type: "checking",
+			onBudget: true,
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+
+		// Exported v7 backup passes Migration Import validation cleanly
+		const backupJson = JSON.stringify(
+			new ExportService(db).exportBackup("budget", "owner"),
+		);
+		const preview = await new MigrationImportService(db).preview({
+			source: "openbudget_json",
+			contents: backupJson,
+		});
+		expect(preview.errors).toEqual([]);
+		expect(preview.canCommit).toBe(true);
 	});
 
 	afterEach(() => {
