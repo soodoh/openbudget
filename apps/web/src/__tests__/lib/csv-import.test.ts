@@ -203,7 +203,7 @@ describe("detectCsvColumns", () => {
 			},
 		});
 
-		// Preserves first-column date fallback for bank CSVs without "date" in header
+		// Leaves date empty when no date-like header is present (matching origin/main without colliding with column 0)
 		expect(detectCsvColumns(["Posted", "Description", "Amount"])).toEqual({
 			preset: null,
 			amountMode: "single",
@@ -215,7 +215,25 @@ describe("detectCsvColumns", () => {
 		});
 		expect(
 			detectCsvColumns(["Buchungstag", "Name", "Amount"]).columnMap.date,
-		).toBe("Buchungstag");
+		).toBe("");
+		expect(detectCsvColumns(["Payee", "Amount"])).toEqual({
+			preset: null,
+			amountMode: "single",
+			columnMap: {
+				date: "",
+				payee: "Payee",
+				amount: "Amount",
+			},
+		});
+		expect(detectCsvColumns(["Account", "Payee", "Amount"])).toEqual({
+			preset: null,
+			amountMode: "single",
+			columnMap: {
+				date: "",
+				payee: "Payee",
+				amount: "Amount",
+			},
+		});
 
 		expect(inferCsvAmountMode({ date: "Date", outflow: "Debit" })).toBe(
 			"split",

@@ -237,11 +237,8 @@ export function detectCsvColumns(
 			"posted date",
 			"posted",
 			"txn date",
-			"value date",
-			"effective date",
 		]) ??
 		findContains(["date"]) ??
-		columns[0] ??
 		"";
 
 	const inflow =

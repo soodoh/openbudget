@@ -328,6 +328,8 @@ export function parseOfxDate(raw: string): Day | null {
 const COMMA_DECIMAL_CURRENCIES = new Set([
 	"ARS",
 	"BRL",
+	"CAD",
+	"CHF",
 	"CLP",
 	"COP",
 	"CZK",
@@ -348,12 +350,13 @@ const COMMA_DECIMAL_CURRENCIES = new Set([
 
 const US_GROUPED_NUMBER_RE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
 const SPACE_GROUPED_DOT_OR_WHOLE_RE =
-	/^\d{1,3}(?:[\s\u00A0\u202F]\d{3})+(?:\.\d+)?$/;
-const SWISS_GROUPED_NUMBER_RE = /^\d{1,3}(?:['’]\d{3})+(?:\.\d+)?$/;
+	/^\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:\.\d+)?$/;
+const SWISS_GROUPED_NUMBER_RE = /^\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?$/;
 const INDIAN_GROUPED_NUMBER_RE = /^\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
 const DOT_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:\.\d{3})+,\d+$/;
-const SPACE_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:[\s\u00A0\u202F]\d{3})+,\d+$/;
+const SPACE_GROUPED_COMMA_DEC_RE = /^\d{1,3}(?:[ \u00A0\u202F]\d{3})+,\d+$/;
 const ZERO_DEC_DOT_GROUPED_RE = /^\d{1,3}(?:\.\d{3})+$/;
+const MULTI_DOT_GROUPED_WHOLE_RE = /^\d{1,3}(?:\.\d{3}){2,}$/;
 const PLAIN_COMMA_DEC_RE = /^\d+,\d+$/;
 
 const UNIVERSAL_SYMBOL_SOURCE = String.raw`(?:[A-Z][a-zA-Z]{0,2}\p{Sc}|\p{Sc})`;
@@ -388,10 +391,13 @@ const CURRENCY_SCOPED_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
 	ZAR: ["R"],
 };
 
-const SUFFIX_ISO_RE = /(?:\s+[A-Z]{3}|(?<=\d)[A-Z]{3})$/;
+const PREFIX_ISO_RE = new RegExp(
+	String.raw`^[A-Z]{3}(?=[ \u00A0\u202F+-]|${UNIVERSAL_SYMBOL_SOURCE}|\d)`,
+	"u",
+);
+const SUFFIX_ISO_RE = /(?:[ \u00A0\u202F]+[A-Z]{3}|(?<=\d)[A-Z]{3})$/;
 
 interface CompiledCurrencyMatchers {
-	prefixIsoRe: RegExp;
 	prefixSymbolRe: RegExp;
 	suffixSymbolRe: RegExp;
 }
@@ -413,16 +419,12 @@ function getCurrencyMatchers(currencyCode: string): CompiledCurrencyMatchers {
 			: UNIVERSAL_SYMBOL_SOURCE;
 
 	const compiled: CompiledCurrencyMatchers = {
-		prefixIsoRe: new RegExp(
-			String.raw`^[A-Z]{3}(?=[\s+-]|${symbolSource}|\d)`,
-			"u",
-		),
 		prefixSymbolRe: new RegExp(
-			String.raw`^(${symbolSource})(?=[\s+-]|\d)`,
+			String.raw`^(${symbolSource})(?=[ \u00A0\u202F+-]|\d)`,
 			"u",
 		),
 		suffixSymbolRe: new RegExp(
-			String.raw`(?:\s+|(?<=\d))(${symbolSource})$`,
+			String.raw`(?:[ \u00A0\u202F]+|(?<=\d))(${symbolSource})$`,
 			"u",
 		),
 	};
@@ -436,9 +438,9 @@ function normalizeAmountDigits(
 	exponent: number,
 ): string | null {
 	if (
-		exponent === 0 &&
 		COMMA_DECIMAL_CURRENCIES.has(currencyCode) &&
-		ZERO_DEC_DOT_GROUPED_RE.test(value)
+		(MULTI_DOT_GROUPED_WHOLE_RE.test(value) ||
+			(exponent === 0 && ZERO_DEC_DOT_GROUPED_RE.test(value)))
 	) {
 		return value.replace(/\./g, "");
 	}
@@ -446,10 +448,10 @@ function normalizeAmountDigits(
 		return value.replace(/,/g, "");
 	}
 	if (SPACE_GROUPED_DOT_OR_WHOLE_RE.test(value)) {
-		return value.replace(/[\s\u00A0\u202F]/g, "");
+		return value.replace(/[ \u00A0\u202F]/g, "");
 	}
 	if (SWISS_GROUPED_NUMBER_RE.test(value)) {
-		return value.replace(/['’]/g, "");
+		return value.replace(/['’]/g, "").replace(",", ".");
 	}
 	if (INDIAN_GROUPED_NUMBER_RE.test(value)) {
 		return value.replace(/,/g, "");
@@ -458,7 +460,7 @@ function normalizeAmountDigits(
 		return value.replace(/\./g, "").replace(",", ".");
 	}
 	if (SPACE_GROUPED_COMMA_DEC_RE.test(value)) {
-		return value.replace(/[\s\u00A0\u202F]/g, "").replace(",", ".");
+		return value.replace(/[ \u00A0\u202F]/g, "").replace(",", ".");
 	}
 	if (
 		exponent > 0 &&
@@ -483,7 +485,7 @@ export function parseImportAmount(
 	currencyCode: string,
 ): Minor | null {
 	let value = raw.replace(/[\u200E\u200F\u061C]/g, "").trim();
-	if (!value) return null;
+	if (!value || /[\r\n\t]/.test(value)) return null;
 
 	let negative = false;
 	let hasParens = false;
@@ -515,12 +517,11 @@ export function parseImportAmount(
 
 	if (!consumeSign()) return null;
 
-	const { prefixIsoRe, prefixSymbolRe, suffixSymbolRe } =
-		getCurrencyMatchers(currencyCode);
+	const { prefixSymbolRe, suffixSymbolRe } = getCurrencyMatchers(currencyCode);
 	let hasPrefixIso = false;
 	let hasPrefixSymbol = false;
 
-	if (prefixIsoRe.test(value)) {
+	if (PREFIX_ISO_RE.test(value)) {
 		hasPrefixIso = true;
 		value = value.slice(3).trimStart();
 		if (!consumeSign()) return null;

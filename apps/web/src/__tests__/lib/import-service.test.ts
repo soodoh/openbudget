@@ -473,6 +473,25 @@ describe("ImportService", () => {
 			expect(parseImportAmount("$1.250", "CLP")).toBe(1250);
 			expect(parseImportAmount("1.250 kr", "ISK")).toBe(1250);
 			expect(parseImportAmount("25.000 ₫", "VND")).toBe(25000);
+			expect(parseImportAmount("1.500.000", "EUR")).toBe(150000000);
+			expect(parseImportAmount("R$ 1.500.000", "BRL")).toBe(150000000);
+			expect(parseImportAmount("Rp 1.500.000", "IDR")).toBe(150000000);
+			expect(parseImportAmount("1.500.000 Ft", "HUF")).toBe(150000000);
+			expect(parseImportAmount("COL$ 1.500.000", "COP")).toBe(150000000);
+			expect(parseImportAmount("CHF 1'250,50", "CHF")).toBe(125050);
+			expect(parseImportAmount("CHF 42,50", "CHF")).toBe(4250);
+			expect(parseImportAmount("1 250,50 $", "CAD")).toBe(125050);
+			expect(parseImportAmount("42,50 $", "CAD")).toBe(4250);
+			expect(parseImportAmount("0,00 $", "CAD")).toBe(0);
+
+			// Rejects concatenated 3-letter word + scoped symbol, newlines, and tabs inside amounts
+			expect(parseImportAmount("BARR100", "ZAR")).toBeNull();
+			expect(parseImportAmount("WORKD100", "KWD")).toBeNull();
+			expect(parseImportAmount("ZAR R 100", "ZAR")).toBe(10000);
+			expect(parseImportAmount("1\n250.00", "USD")).toBeNull();
+			expect(parseImportAmount("1\t250", "USD")).toBeNull();
+			expect(parseImportAmount("1\n250,50", "EUR")).toBeNull();
+			expect(parseImportAmount("1\t250,50", "EUR")).toBeNull();
 
 			// Ambiguous bare textual currency abbreviations must be scoped to their matching currencyCode
 			for (const mismatched of [
