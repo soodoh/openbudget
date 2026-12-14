@@ -27,6 +27,8 @@ import {
 	BUDGET_MOVE_KINDS,
 	BUDGETING_SCOPES,
 	CATEGORY_GROUP_KINDS,
+	DASHBOARD_LANDING_TABS,
+	type DashboardWidgetId,
 	ENTRY_KINDS,
 	FLEX_BUCKETS,
 	FORECAST_LAYOUTS,
@@ -1396,5 +1398,48 @@ export const syncTombstone = sqliteTable(
 			table.deletedRevision,
 		),
 		index("sync_tombstone_deleted_at_idx").on(table.deletedAt),
+	],
+);
+
+// --- Dashboard Preferences ---
+
+/** Per-user per-**Budget** **Dashboard** layout and default landing tab preferences. */
+export const userBudgetDashboardPref = sqliteTable(
+	"user_budget_dashboard_pref",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		defaultLandingTab: text("default_landing_tab", {
+			enum: DASHBOARD_LANDING_TABS,
+		})
+			.notNull()
+			.default("auto"),
+		widgetOrder: text("widget_order", { mode: "json" })
+			.$type<DashboardWidgetId[]>()
+			.notNull()
+			.default([]),
+		hiddenWidgetIds: text("hidden_widget_ids", { mode: "json" })
+			.$type<DashboardWidgetId[]>()
+			.notNull()
+			.default([]),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("user_budget_dashboard_pref_user_budget_idx").on(
+			table.userId,
+			table.budgetId,
+		),
+		index("user_budget_dashboard_pref_budget_id_idx").on(table.budgetId),
 	],
 );
