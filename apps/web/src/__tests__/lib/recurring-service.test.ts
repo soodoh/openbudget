@@ -1335,6 +1335,79 @@ describe("RecurringService", () => {
 					"skipped",
 				]);
 			});
+
+			it("worked example: a cadence moved from the 15th to the 20th strands a live-posted and a skipped date, and Skip, Link and Enter Now agree on both", () => {
+				// On the 20th, 02-20 is linked to `held`; the schedule advances to 03-20.
+				const bill = schedule({ nextDate: "2026-02-20" });
+				const held = ledgerRow({
+					date: "2026-02-19",
+					amount: -299,
+					cleared: true,
+				});
+				schedules.linkOccurrence("budget", bill, "2026-02-20", held, "editor");
+				// Briefly on the 15th: 04-15 is entered (live ledger row), 05-15 skipped.
+				schedules.update("budget", bill, {
+					nextDate: "2026-03-15",
+					expectedNextDate: "2026-03-20",
+				});
+				const { transactionId } = schedules.postOccurrence(
+					"budget",
+					bill,
+					"2026-04-15",
+				);
+				schedules.skipOccurrence("budget", bill, "2026-05-15");
+				// Back on the 20th: both 15th records are now stranded after nextDate.
+				schedules.update("budget", bill, {
+					nextDate: "2026-03-20",
+					expectedNextDate: "2026-03-15",
+				});
+				const before = occurrenceRows(bill);
+				expect(before.map(({ occurrenceDate }) => occurrenceDate)).toEqual([
+					"2026-02-20",
+					"2026-04-15",
+					"2026-05-15",
+				]);
+				const posted = expect.objectContaining({
+					status: 409,
+					message: "Scheduled occurrence has already been posted",
+				});
+				const notAnOccurrence = expect.objectContaining({
+					status: 409,
+					message: NOT_AN_OCCURRENCE,
+				});
+
+				expect(() =>
+					schedules.skipOccurrence("budget", bill, "2026-05-15"),
+				).toThrow(notAnOccurrence);
+				expect(() =>
+					schedules.linkOccurrence(
+						"budget",
+						bill,
+						"2026-05-15",
+						held,
+						"editor",
+					),
+				).toThrow(notAnOccurrence);
+				expect(() =>
+					schedules.postOccurrence("budget", bill, "2026-04-15"),
+				).toThrow(posted);
+				expect(() =>
+					schedules.skipOccurrence("budget", bill, "2026-04-15"),
+				).toThrow(posted);
+				expect(occurrenceRows(bill)).toEqual(before);
+				expect(occurrenceRows(bill)[0]).toMatchObject({
+					occurrenceDate: "2026-02-20",
+					status: "linked",
+					linkedTransactionId: held,
+				});
+				expect(postedRows(bill).map(({ id }) => id)).toEqual([transactionId]);
+
+				// An on-cadence date with no record is still skippable, and nextDate stays.
+				expect(schedules.skipOccurrence("budget", bill, "2026-04-20")).toEqual({
+					nextDate: "2026-03-20",
+					completed: false,
+				});
+			});
 		});
 
 		it("links only a visible, unscheduled transaction for the schedule's Payee that no other occurrence holds", () => {
