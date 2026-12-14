@@ -54,6 +54,7 @@ import { generateId } from "../id";
 import {
 	advanceScheduledDate,
 	getTodayInTimezone,
+	isAnchoredDay,
 	isPastOccurrence,
 	isStaleOverride,
 	isUpcomingOccurrence,
@@ -252,7 +253,8 @@ export class ScheduledTransactionService {
 					memo = current.memo,
 				} = input;
 				const anchorDay =
-					nextDate === current.nextDate
+					nextDate === current.nextDate &&
+					isAnchoredDay(nextDate, frequency, current.anchorDay)
 						? current.anchorDay
 						: dayOfMonth(nextDate);
 				const values: ScheduleValues = {

@@ -4,6 +4,7 @@ import {
 	advanceScheduledDate,
 	expandOccurrencesInMonth,
 	getTodayInTimezone,
+	isAnchoredDay,
 } from "@/lib/planning/occurrences";
 import {
 	targetDefinitionFromInput,
@@ -386,6 +387,65 @@ describe("expandOccurrencesInMonth", () => {
 				"2026-03",
 			),
 		).toEqual(["2026-03-04"]);
+	});
+});
+
+describe("isAnchoredDay", () => {
+	it("matches month-based cadences on the anchor day or clamped month end", () => {
+		for (const frequency of [
+			"monthly",
+			"every_other_month",
+			"every_3_months",
+			"every_4_months",
+			"twice_a_year",
+			"yearly",
+			"every_other_year",
+		] as const) {
+			expect(isAnchoredDay("2026-02-15", frequency, 15)).toBe(true);
+			expect(isAnchoredDay("2026-02-15", frequency, 1)).toBe(false);
+			expect(isAnchoredDay("2026-02-28", frequency, 31)).toBe(true);
+			expect(isAnchoredDay("2026-04-30", frequency, 31)).toBe(true);
+			expect(isAnchoredDay("2024-02-28", frequency, 29)).toBe(false);
+			expect(isAnchoredDay("2024-02-29", frequency, 31)).toBe(true);
+			expect(isAnchoredDay("2025-02-28", frequency, 29)).toBe(true);
+		}
+	});
+
+	it("matches twice_a_month on either paired day including short-month clamping", () => {
+		expect(isAnchoredDay("2026-02-01", "twice_a_month", 1)).toBe(true);
+		expect(isAnchoredDay("2026-02-15", "twice_a_month", 1)).toBe(true);
+		expect(isAnchoredDay("2026-02-16", "twice_a_month", 1)).toBe(false);
+		expect(isAnchoredDay("2026-02-28", "twice_a_month", 1)).toBe(false);
+
+		expect(isAnchoredDay("2026-02-15", "twice_a_month", 15)).toBe(true);
+		expect(isAnchoredDay("2026-02-28", "twice_a_month", 15)).toBe(true);
+		expect(isAnchoredDay("2026-03-30", "twice_a_month", 15)).toBe(true);
+		expect(isAnchoredDay("2026-03-31", "twice_a_month", 15)).toBe(false);
+
+		expect(isAnchoredDay("2026-02-16", "twice_a_month", 31)).toBe(true);
+		expect(isAnchoredDay("2026-02-28", "twice_a_month", 31)).toBe(true);
+		expect(isAnchoredDay("2026-03-31", "twice_a_month", 16)).toBe(true);
+	});
+
+	it("accepts any valid anchor day for day-based and one-time cadences and rejects invalid inputs", () => {
+		for (const frequency of [
+			"once",
+			"daily",
+			"weekly",
+			"biweekly",
+			"every_4_weeks",
+			"custom_days",
+		] as const) {
+			expect(isAnchoredDay("2026-02-15", frequency, 1)).toBe(true);
+			expect(isAnchoredDay("2026-02-15", frequency, 31)).toBe(true);
+		}
+
+		expect(isAnchoredDay("2026-02-30", "monthly", 28)).toBe(false);
+		expect(isAnchoredDay("2026-02-30", "weekly", 1)).toBe(false);
+		for (const invalidAnchor of [0, 32, 1.5, Number.NaN]) {
+			expect(isAnchoredDay("2026-02-15", "monthly", invalidAnchor)).toBe(false);
+			expect(isAnchoredDay("2026-02-15", "weekly", invalidAnchor)).toBe(false);
+		}
 	});
 });
 

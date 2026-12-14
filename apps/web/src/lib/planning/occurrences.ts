@@ -3,6 +3,7 @@ import {
 	clampDayToMonth,
 	type Day,
 	isValidDay,
+	isValidDayOfMonth,
 	isValidMonth,
 	isValidTimezone,
 	lastDayOfMonth,
@@ -60,12 +61,7 @@ function monthInterval(frequency: ScheduleFrequency): number | null {
 }
 
 function resolveAnchorDay(date: Day, anchorDay?: number | null): number {
-	if (
-		anchorDay != null &&
-		Number.isSafeInteger(anchorDay) &&
-		anchorDay >= 1 &&
-		anchorDay <= 31
-	) {
+	if (anchorDay != null && isValidDayOfMonth(anchorDay)) {
 		return anchorDay;
 	}
 	return Number(date.slice(8));
@@ -267,6 +263,31 @@ export function isUpcomingOccurrence(
 }
 
 /**
+ * Whether `date` sits on `anchorDay` (clamped to `date`'s month) for
+ * `frequency`. Cadences that do not use an anchor day always match when both
+ * `date` and `anchorDay` are valid.
+ */
+export function isAnchoredDay(
+	date: Day,
+	frequency: ScheduleFrequency,
+	anchorDay: number,
+): boolean {
+	if (!isValidDay(date) || !isValidDayOfMonth(anchorDay)) {
+		return false;
+	}
+	const month = monthFromDay(date);
+	if (frequency === "twice_a_month") {
+		return twiceAMonthDays(anchorDay).some(
+			(target) => clampDayToMonth(month, target) === date,
+		);
+	}
+	if (monthInterval(frequency) !== null) {
+		return clampDayToMonth(month, anchorDay) === date;
+	}
+	return true;
+}
+
+/**
  * Whether `date`, before `nextDate`, is an occurrence of the schedule's
  * current cadence: it falls on the cadence's day, and stepping the cadence
  * forward from it lands on `nextDate`. An occurrence recorded before a cadence
@@ -281,16 +302,7 @@ export function isPastOccurrence(
 		return false;
 	}
 	const anchorDay = resolveAnchorDay(nextDate, schedule.anchorDay);
-	const month = monthFromDay(date);
-	if (frequency === "twice_a_month") {
-		const days = twiceAMonthDays(anchorDay).map((target) =>
-			clampDayToMonth(month, target),
-		);
-		if (!days.includes(date)) return false;
-	} else if (
-		monthInterval(frequency) !== null &&
-		date !== clampDayToMonth(month, anchorDay)
-	) {
+	if (!isAnchoredDay(date, frequency, anchorDay)) {
 		return false;
 	}
 	let day: Day | null = date;
