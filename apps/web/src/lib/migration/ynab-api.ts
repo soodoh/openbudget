@@ -1470,6 +1470,7 @@ export function mapYnabPlanToNormalizedImport(
 		targetSnoozes,
 		scheduledTransactions,
 		balanceSnapshots: [],
+		investmentHoldings: [],
 		transactionRules: [],
 		focusedViews: [],
 		importMappings: [],

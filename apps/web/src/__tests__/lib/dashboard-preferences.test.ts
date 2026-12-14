@@ -283,5 +283,11 @@ describe("dashboard preference contracts and pure helpers", () => {
 		expect(
 			classifyDashboardAccountFamily({ type: "savings", onBudget: false }),
 		).toBe("tracking");
+		expect(
+			classifyDashboardAccountFamily({
+				type: "inv_brokerage",
+				onBudget: false,
+			}),
+		).toBe("investments");
 	});
 });

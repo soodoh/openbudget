@@ -11,6 +11,9 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	HOLDING_PRICING_SOURCES,
+	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_VALUATION_MODES,
 	isTargetType,
 	isValidDay,
 	isValidMonth,
@@ -81,6 +84,12 @@ const RULES_AND_VIEWS_SECTIONS = [
 	"importMappings",
 ] as const;
 
+/** Sections formatVersion 8 added: Investment Account Holdings. */
+const INVESTMENT_HOLDINGS_SECTIONS = ["investmentHoldings"] as const;
+
+/** The first formatVersion that carries `INVESTMENT_HOLDINGS_SECTIONS`. */
+const INVESTMENT_HOLDINGS_FORMAT_VERSION = 8;
+
 /**
  * Sections this build understands. A section missing here means the file came
  * from a newer OpenBudget, so the import is blocked rather than losing data.
@@ -92,6 +101,7 @@ const RESTORED_SECTIONS = [
 	"budget",
 	"accounts",
 	"accountBalanceSnapshots",
+	...INVESTMENT_HOLDINGS_SECTIONS,
 	"groups",
 	"categories",
 	"payees",
@@ -240,6 +250,8 @@ const backupSchema = z.object({
 			onBudget: z.boolean(),
 			closed: z.boolean().default(false),
 			notes: text,
+			valuationMode: z.enum(INVESTMENT_VALUATION_MODES).default("holdings"),
+			cashSettlementBalance: minor.default(0),
 			sortOrder: z.number().int().default(0),
 		}),
 	),
@@ -394,6 +406,20 @@ const backupSchema = z.object({
 			balance: minor,
 			source: z.enum(ACCOUNT_BALANCE_SNAPSHOT_SOURCES).default("manual"),
 			createdAt: z.iso.datetime().nullable().default(null),
+		}),
+	),
+	investmentHoldings: z.array(
+		z.object({
+			accountId: id,
+			symbol: text,
+			name: z.string(),
+			assetClass: z.enum(INVESTMENT_ASSET_CLASSES),
+			quantity: z.string(),
+			averageCostBasis: minor,
+			quoteCurrency: z.string(),
+			pricingSource: z.enum(HOLDING_PRICING_SOURCES),
+			manualPrice: minor.nullable().default(null),
+			externalHoldingId: text,
 		}),
 	),
 	scheduledTransactions: z
@@ -566,6 +592,8 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			onBudget: a.onBudget,
 			closed: a.closed,
 			notes: a.notes,
+			valuationMode: a.valuationMode,
+			cashSettlementBalance: a.cashSettlementBalance,
 			sortOrder: a.sortOrder,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
@@ -682,6 +710,18 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			source: snapshot.source,
 			createdAt:
 				snapshot.createdAt === null ? null : new Date(snapshot.createdAt),
+		})),
+		investmentHoldings: backup.investmentHoldings.map((holding) => ({
+			accountRef: holding.accountId,
+			symbol: holding.symbol,
+			name: holding.name,
+			assetClass: holding.assetClass,
+			quantity: holding.quantity,
+			averageCostBasis: holding.averageCostBasis,
+			quoteCurrency: holding.quoteCurrency,
+			pricingSource: holding.pricingSource,
+			manualPrice: holding.manualPrice,
+			externalHoldingId: holding.externalHoldingId,
 		})),
 		assignments: backup.monthlyBudgets.map((m) => ({
 			categoryRef: m.categoryId,
@@ -1046,6 +1086,25 @@ function upgradeFromVersion6(
 	return { ...record, formatVersion: 7 };
 }
 
+/**
+ * Reads a formatVersion 7 file as version 8. Version 7 had no investment
+ * valuation fields on `accounts`, so they default to `holdings` and `0`.
+ */
+function upgradeFromVersion7(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		accounts: mapRows(record.accounts, (row) => ({
+			valuationMode: "holdings",
+			cashSettlementBalance: 0,
+			...row,
+		})),
+		...Object.fromEntries(INVESTMENT_HOLDINGS_SECTIONS.map((s) => [s, []])),
+		formatVersion: 8,
+	};
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1330,12 +1389,23 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have Transaction Rules, Focused Views or import mappings.`,
 			],
 		};
+	if (
+		formatVersion < INVESTMENT_HOLDINGS_FORMAT_VERSION &&
+		INVESTMENT_HOLDINGS_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Investment Account Holdings.`,
+			],
+		};
 	let upgraded = record;
 	if (formatVersion <= 2) upgraded = upgradeFromVersion2(upgraded);
 	if (formatVersion <= 3) upgraded = upgradeFromVersion3(upgraded);
 	if (formatVersion <= 4) upgraded = upgradeFromVersion4(upgraded);
 	if (formatVersion <= 5) upgraded = upgradeFromVersion5(upgraded);
 	if (formatVersion <= 6) upgraded = upgradeFromVersion6(upgraded);
+	if (formatVersion <= 7) upgraded = upgradeFromVersion7(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1370,7 +1440,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 7, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 8, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

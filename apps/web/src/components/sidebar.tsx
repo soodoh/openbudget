@@ -127,7 +127,11 @@ export function AppSidebar({
 												<Link
 													to={item.to}
 													params={{ budgetId }}
-													activeOptions={{ exact: item.section !== "accounts" }}
+													activeOptions={{
+														exact:
+															item.section !== "accounts" &&
+															item.section !== "investments",
+													}}
 												/>
 											}
 											onClick={() => setOpenMobile(false)}

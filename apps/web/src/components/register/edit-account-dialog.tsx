@@ -20,7 +20,12 @@ import {
 } from "@/components/ui/select";
 import {
 	ACCOUNT_TYPE_LABELS,
+	INVESTMENT_ACCOUNT_TYPES,
+	type InvestmentAccountType,
+	isInvestmentAccountType,
+	isOffBudgetOnlyAccountType,
 	isTrackingAccountType,
+	offBudgetSubtypeFieldLabel,
 	TRACKING_ACCOUNT_TYPES,
 	type TrackingAccountType,
 } from "@/lib/contracts/common";
@@ -42,10 +47,11 @@ export function EditAccountDialog({
 	onOpenChange,
 }: EditAccountDialogProps) {
 	const isTracking = isTrackingAccountType(account.type);
+	const isInvestment = isInvestmentAccountType(account.type);
 	const [name, setName] = useState(account.name);
-	const [subtype, setSubtype] = useState<TrackingAccountType>(
-		isTrackingAccountType(account.type) ? account.type : "other_asset",
-	);
+	const [subtype, setSubtype] = useState<
+		TrackingAccountType | InvestmentAccountType
+	>(isOffBudgetOnlyAccountType(account.type) ? account.type : "other_asset");
 	const [notes, setNotes] = useState(account.notes ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const updateAccount = useUpdateAccount(budgetId);
@@ -53,7 +59,7 @@ export function EditAccountDialog({
 	useEffect(() => {
 		if (open) {
 			setName(account.name);
-			if (isTrackingAccountType(account.type)) {
+			if (isOffBudgetOnlyAccountType(account.type)) {
 				setSubtype(account.type);
 			}
 			setNotes(account.notes ?? "");
@@ -74,7 +80,9 @@ export function EditAccountDialog({
 			{
 				accountId: account.id,
 				name: trimmed,
-				...(isTracking && subtype !== account.type ? { type: subtype } : {}),
+				...((isTracking || isInvestment) && subtype !== account.type
+					? { type: subtype }
+					: {}),
 				notes: normalizedNotes,
 			},
 			{
@@ -102,6 +110,10 @@ export function EditAccountDialog({
 			},
 		);
 	}
+
+	const subtypeOptions = isInvestment
+		? INVESTMENT_ACCOUNT_TYPES
+		: TRACKING_ACCOUNT_TYPES;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -131,10 +143,10 @@ export function EditAccountDialog({
 						/>
 					</div>
 
-					{isTracking && (
+					{(isTracking || isInvestment) && (
 						<div className="space-y-1.5">
 							<Label htmlFor="edit-account-subtype">
-								Tracking Account Subtype
+								{offBudgetSubtypeFieldLabel(account.type)}
 							</Label>
 							<Select
 								value={subtype}
@@ -145,7 +157,7 @@ export function EditAccountDialog({
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									{TRACKING_ACCOUNT_TYPES.map((value) => (
+									{subtypeOptions.map((value) => (
 										<SelectItem key={value} value={value}>
 											{ACCOUNT_TYPE_LABELS[value]}
 										</SelectItem>

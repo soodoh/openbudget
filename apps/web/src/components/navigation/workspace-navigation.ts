@@ -4,6 +4,7 @@ import {
 	ChartNoAxesCombined,
 	LayoutDashboard,
 	Settings,
+	TrendingUp,
 	Wallet,
 } from "lucide-react";
 import { DASHBOARD_LANDING_TAB_LABELS } from "@/lib/contracts/common";
@@ -33,6 +34,12 @@ export const workspaceNavigation = [
 		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
 		section: "reports",
+	},
+	{
+		label: "Investments",
+		to: "/budgets/$budgetId/investments",
+		icon: TrendingUp,
+		section: "investments",
 	},
 	{
 		label: DASHBOARD_LANDING_TAB_LABELS.accounts,

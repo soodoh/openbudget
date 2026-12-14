@@ -516,6 +516,59 @@ describe("Bank Account linking, backfill and Sync Now", () => {
 			rowsIn(accountId).find((row) => row.externalTransactionId === "TRN-1"),
 		).toMatchObject({ bankConnectionId: null, cleared: true });
 	});
+
+	it("links a new Investment Account off-budget and defaults Sync Mode to Balance Only", async () => {
+		const { links } = await service.link("budget", "connection", "owner", {
+			links: [
+				{
+					externalAccountId: "ACT-1",
+					target: {
+						kind: "new",
+						name: "Vanguard Brokerage",
+						type: "inv_brokerage",
+					},
+				},
+			],
+		});
+		expect(links).toHaveLength(1);
+		expect(links[0]).toMatchObject({
+			accountName: "Vanguard Brokerage",
+			accountType: "inv_brokerage",
+			syncMode: "balance_only",
+		});
+		const created = accounts.getById("budget", links[0].accountId);
+		expect(created).toMatchObject({
+			type: "inv_brokerage",
+			onBudget: false,
+			valuationMode: "balance_only",
+		});
+		expect(created.workingBalance).toBe(created.clearedBalance);
+		expect(created.workingBalance).not.toBe(0);
+	});
+
+	it("values a new Investment Account from its ledger even when it syncs Transactions + Balance", async () => {
+		const { links } = await service.link("budget", "connection", "owner", {
+			links: [
+				{
+					externalAccountId: "ACT-1",
+					syncMode: "transactions_and_balance",
+					target: {
+						kind: "new",
+						name: "Vanguard Brokerage",
+						type: "inv_brokerage",
+					},
+				},
+			],
+		});
+		expect(links[0].syncMode).toBe("transactions_and_balance");
+		const created = accounts.getById("budget", links[0].accountId);
+		expect(created).toMatchObject({
+			type: "inv_brokerage",
+			valuationMode: "balance_only",
+		});
+		// Holdings mode would show $0 here, as nothing syncs Holdings yet.
+		expect(created.workingBalance).not.toBe(0);
+	});
 });
 
 async function serviceError(action: () => unknown): Promise<ServiceError> {
