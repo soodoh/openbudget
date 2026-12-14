@@ -23,7 +23,10 @@ import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
 import { assignFlexBucket } from "./forecast-settings-service";
 import { ServiceError } from "./payee-service";
-import { flagRulesNamingDeletedRows } from "./transaction-rule-warnings";
+import {
+	pruneAndFlagRulesNamingDeletedRows,
+	repointRulesToCategory,
+} from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
@@ -328,7 +331,7 @@ export class CategoryService {
 	deleteGroup(budgetId: string, groupId: string): void {
 		this.db.transaction((tx) => {
 			requireGroup(tx, budgetId, groupId);
-			flagRulesNamingDeletedRows(
+			pruneAndFlagRulesNamingDeletedRows(
 				tx,
 				budgetId,
 				"category",
@@ -404,8 +407,10 @@ export class CategoryService {
 						),
 					)
 					.run();
+				repointRulesToCategory(tx, budgetId, categoryId, reassignToCategoryId);
+			} else {
+				pruneAndFlagRulesNamingDeletedRows(tx, budgetId, "category", [deleted]);
 			}
-			flagRulesNamingDeletedRows(tx, budgetId, "category", [deleted]);
 			tx.delete(category).where(eq(category.id, categoryId)).run();
 		});
 	}
