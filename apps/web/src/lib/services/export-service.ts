@@ -40,7 +40,7 @@ import { UserSettingsService } from "@/lib/services/user-settings-service";
 import {
 	isRowReference,
 	mapRuleReferences,
-	withoutRemovedMemberWarnings,
+	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
@@ -175,12 +175,13 @@ function scrubTransaction(
 function scrubRule(
 	row: typeof transactionRule.$inferSelect,
 ): typeof transactionRule.$inferSelect {
+	const mapped = mapRuleReferences(row, (reference) =>
+		isRowReference(reference) ? reference.id : null,
+	);
 	return {
 		...row,
-		...mapRuleReferences(row, (reference) =>
-			isRowReference(reference) ? reference.id : null,
-		),
-		...withoutRemovedMemberWarnings(row),
+		...mapped,
+		...withoutRemovedMemberWarningsForRule(row, mapped),
 	};
 }
 

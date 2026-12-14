@@ -341,8 +341,22 @@
     {
       "idx": 48,
       "version": "6",
-      "when": 1797228122780,
-      "tag": "0048_investment_accounts_holdings",
+      "when": 1797235490526,
+      "tag": "0048_recurring_detection_dismissal",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797247422390,
+      "tag": "0049_move_log_token_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797262026303,
+      "tag": "0050_investment_accounts_holdings",
       "breakpoints": true
     }
   ]

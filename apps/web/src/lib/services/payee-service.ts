@@ -42,7 +42,6 @@ import {
 	emptyPayeeReferenceCounts,
 	getPayeeReferenceCounts,
 } from "@/lib/services/payee-references";
-import { flagRulesNamingDeletedRows } from "@/lib/services/transaction-rule-warnings";
 
 export type LedgerDb = BunSQLiteDatabase<typeof schema>;
 export type DbExecutor =
@@ -433,7 +432,6 @@ export class PayeeService {
 				// this immediate transaction keeps a delete from orphaning a row
 				// added after the client made its selection.
 				assertDeletable(tx, budgetId, orderedRows);
-				flagRulesNamingDeletedRows(tx, budgetId, "payee", orderedRows);
 				tx.delete(payee).where(inBudget).run();
 				return { count: rows.length };
 			},

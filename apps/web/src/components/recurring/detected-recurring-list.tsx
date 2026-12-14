@@ -1,9 +1,26 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { type Day, SCHEDULE_FREQUENCY_LABELS } from "@/lib/contracts/common";
+import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import {
+	type Day,
+	DETECTED_RECURRING_FREQUENCIES,
+	type DetectedRecurringFrequency,
+	SCHEDULE_FREQUENCY_LABELS,
+} from "@/lib/contracts/common";
 import type { DetectedRecurringCandidateDto } from "@/lib/contracts/recurring";
 import { useFormatAmount } from "@/lib/hide-amounts";
-import { useDetectedRecurring } from "@/lib/hooks/use-recurring";
+import {
+	useDetectedRecurring,
+	useDismissDetectedRecurring,
+	usePromoteDetectedRecurring,
+} from "@/lib/hooks/use-recurring";
 
 /** A candidate shows this many of its latest transactions until expanded. */
 const HISTORY_PREVIEW = 6;
@@ -19,14 +36,18 @@ function formatHistoryDate(day: Day): string {
 
 /**
  * The Detected Recurring tab: repeating ledger patterns that no Scheduled
- * Transaction covers yet, each with its history and suggestions. Read-only.
+ * Transaction covers yet, each with its history and suggestions. Owners and
+ * Editors can Add to Recurring or Dismiss a candidate; Viewers only read.
  */
 export function DetectedRecurringList({
 	budgetId,
 	currency,
+	readOnly,
 }: {
 	budgetId: string;
 	currency: string;
+	/** Viewer: hides Add to Recurring and Dismiss. */
+	readOnly: boolean;
 }) {
 	const { data, error } = useDetectedRecurring(budgetId);
 	if (error) {
@@ -61,8 +82,10 @@ export function DetectedRecurringList({
 				{data.map((candidate) => (
 					<DetectedCandidate
 						key={candidate.patternKey}
+						budgetId={budgetId}
 						candidate={candidate}
 						currency={currency}
+						readOnly={readOnly}
 					/>
 				))}
 			</ul>
@@ -71,14 +94,20 @@ export function DetectedRecurringList({
 }
 
 function DetectedCandidate({
+	budgetId,
 	candidate,
 	currency,
+	readOnly,
 }: {
+	budgetId: string;
 	candidate: DetectedRecurringCandidateDto;
 	currency: string;
+	readOnly: boolean;
 }) {
 	const formatAmount = useFormatAmount();
 	const [showAll, setShowAll] = useState(false);
+	const [adding, setAdding] = useState(false);
+	const dismiss = useDismissDetectedRecurring(budgetId);
 	const { payeeName, minAmount, maxAmount, history } = candidate;
 	// The smaller amount first, whatever the sign.
 	const [low, high] =
@@ -144,6 +173,123 @@ function DetectedCandidate({
 					{showAll ? "Show fewer" : `Show all ${history.length}`}
 				</Button>
 			)}
+			{!readOnly && adding && (
+				<PromoteForm
+					budgetId={budgetId}
+					candidate={candidate}
+					onDone={() => setAdding(false)}
+				/>
+			)}
+			{!readOnly && !adding && (
+				<div className="flex flex-wrap items-center gap-2">
+					<Button type="button" size="sm" onClick={() => setAdding(true)}>
+						Add to Recurring
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						disabled={dismiss.isPending}
+						onClick={() => dismiss.mutate({ patternKey: candidate.patternKey })}
+					>
+						Dismiss
+					</Button>
+					{dismiss.error && (
+						<p role="alert" className="text-sm text-destructive">
+							{dismiss.error.message}
+						</p>
+					)}
+				</div>
+			)}
 		</li>
+	);
+}
+
+/**
+ * Promotes a candidate into a Scheduled Transaction. The frequency and
+ * `autoPost` start at the suggestions; the rest comes from the candidate.
+ */
+function PromoteForm({
+	budgetId,
+	candidate,
+	onDone,
+}: {
+	budgetId: string;
+	candidate: DetectedRecurringCandidateDto;
+	onDone: () => void;
+}) {
+	const id = useId();
+	const [frequency, setFrequency] = useState<DetectedRecurringFrequency>(
+		candidate.frequency,
+	);
+	const [autoPost, setAutoPost] = useState(candidate.suggestedAutoPost);
+	const promote = usePromoteDetectedRecurring(budgetId);
+	return (
+		<form
+			aria-label={`Add ${candidate.payeeName} to Recurring`}
+			className="space-y-3 rounded-lg border bg-muted/30 p-3"
+			onSubmit={(event) => {
+				event.preventDefault();
+				promote.mutate({
+					patternKey: candidate.patternKey,
+					frequency,
+					autoPost,
+				});
+			}}
+		>
+			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+				<div className="space-y-1">
+					<Label htmlFor={`${id}-frequency`}>Frequency</Label>
+					<Select
+						value={frequency}
+						onValueChange={(value) => {
+							if (value) setFrequency(value as DetectedRecurringFrequency);
+						}}
+					>
+						<SelectTrigger id={`${id}-frequency`} className="w-full">
+							<SelectValue>{SCHEDULE_FREQUENCY_LABELS[frequency]}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							{DETECTED_RECURRING_FREQUENCIES.map((option) => (
+								<SelectItem key={option} value={option}>
+									{SCHEDULE_FREQUENCY_LABELS[option]}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+				<div className="flex items-center gap-2 self-end pb-1">
+					<input
+						id={`${id}-auto-post`}
+						type="checkbox"
+						checked={autoPost}
+						onChange={(event) => setAutoPost(event.target.checked)}
+						className="size-4 rounded border-input accent-primary"
+					/>
+					<Label htmlFor={`${id}-auto-post`} className="cursor-pointer">
+						Auto-post on due date
+					</Label>
+				</div>
+			</div>
+			{promote.error && (
+				<p role="alert" className="text-sm text-destructive">
+					{promote.error.message}
+				</p>
+			)}
+			<div className="flex gap-2">
+				<Button type="submit" size="sm" disabled={promote.isPending}>
+					Add schedule
+				</Button>
+				<Button
+					type="button"
+					size="sm"
+					variant="ghost"
+					disabled={promote.isPending}
+					onClick={onDone}
+				>
+					Cancel
+				</Button>
+			</div>
+		</form>
 	);
 }

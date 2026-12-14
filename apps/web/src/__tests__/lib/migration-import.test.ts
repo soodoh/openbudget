@@ -2822,33 +2822,33 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		expect(rowCounts(db)).toEqual(before);
 	});
 
-	it("restores a formatVersion 6 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 7 Investment Accounts", async () => {
+	it("restores a formatVersion 7 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 8 Investment Accounts", async () => {
 		const source = seedWorkedExample(db, ownerId);
-		const v6 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 6);
-		for (const row of v6.accounts as Record<string, unknown>[]) {
+		const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
+		for (const row of v7.accounts as Record<string, unknown>[]) {
 			delete row.valuationMode;
 			delete row.cashSettlementBalance;
 		}
-		const v6Preview = await service.preview({
+		const v7Preview = await service.preview({
 			source: SOURCE,
-			contents: JSON.stringify(v6),
+			contents: JSON.stringify(v7),
 		});
-		expect(v6Preview.canCommit).toBe(true);
-		const restoredV6 = await service.commit(restorerId, {
+		expect(v7Preview.canCommit).toBe(true);
+		const restoredV7 = await service.commit(restorerId, {
 			source: SOURCE,
-			contents: JSON.stringify(v6),
-			name: "From v6",
+			contents: JSON.stringify(v7),
+			name: "From v7",
 		});
-		const v6Accounts = db
+		const v7Accounts = db
 			.select()
 			.from(schema.financialAccount)
-			.where(eq(schema.financialAccount.budgetId, restoredV6.id))
+			.where(eq(schema.financialAccount.budgetId, restoredV7.id))
 			.all();
-		expect(v6Accounts.every((a) => a.valuationMode === "holdings")).toBe(true);
-		expect(v6Accounts.every((a) => a.cashSettlementBalance === 0)).toBe(true);
+		expect(v7Accounts.every((a) => a.valuationMode === "holdings")).toBe(true);
+		expect(v7Accounts.every((a) => a.cashSettlementBalance === 0)).toBe(true);
 
-		const v7 = JSON.parse(backupOf(source.budget.id));
-		v7.accounts.push({
+		const v8 = JSON.parse(backupOf(source.budget.id));
+		v8.accounts.push({
 			id: "inv-acc-1",
 			budgetId: source.budget.id,
 			name: "Crypto Wallet",
@@ -2862,20 +2862,20 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			createdAt: new Date().toISOString(),
 			updatedAt: new Date().toISOString(),
 		});
-		const v7Preview = await service.preview({
+		const v8Preview = await service.preview({
 			source: SOURCE,
-			contents: JSON.stringify(v7),
+			contents: JSON.stringify(v8),
 		});
-		expect(v7Preview.canCommit).toBe(true);
-		const restoredV7 = await service.commit(restorerId, {
+		expect(v8Preview.canCommit).toBe(true);
+		const restoredV8 = await service.commit(restorerId, {
 			source: SOURCE,
-			contents: JSON.stringify(v7),
-			name: "From v7",
+			contents: JSON.stringify(v8),
+			name: "From v8",
 		});
 		const restoredInv = db
 			.select()
 			.from(schema.financialAccount)
-			.where(eq(schema.financialAccount.budgetId, restoredV7.id))
+			.where(eq(schema.financialAccount.budgetId, restoredV8.id))
 			.all()
 			.find((a) => a.name === "Crypto Wallet");
 		expect(restoredInv).toMatchObject({
@@ -2885,7 +2885,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			cashSettlementBalance: 2500,
 		});
 
-		const invalidOnBudgetInv = structuredClone(v7);
+		const invalidOnBudgetInv = structuredClone(v8);
 		invalidOnBudgetInv.accounts[
 			invalidOnBudgetInv.accounts.length - 1
 		].onBudget = true;

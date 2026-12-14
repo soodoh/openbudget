@@ -690,13 +690,23 @@ const FORMAT_6 = {
 } satisfies BackupFormatContract;
 
 /**
- * The contract of backup `formatVersion` 7: version 6 plus off-budget
+ * The contract of backup `formatVersion` 7: version 6 plus explicit unresolved
+ * blank reference slots (`[]` criterion ID lists and Auto-Split line
+ * `categoryId: ""`) on disabled+warned Transaction Rules. Frozen: never edit
+ * this constant.
+ */
+const FORMAT_7 = {
+	...FORMAT_6,
+} satisfies BackupFormatContract;
+
+/**
+ * The contract of backup `formatVersion` 8: version 7 plus off-budget
  * Investment Account subtypes and per-account valuation fields
  * (`valuationMode`, `cashSettlementBalance`). Frozen: never edit this
  * constant.
  */
-const FORMAT_7 = {
-	...FORMAT_6,
+const FORMAT_8 = {
+	...FORMAT_7,
 	accounts: {
 		fields: [
 			"budgetId",
@@ -753,6 +763,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	5: FORMAT_5,
 	6: FORMAT_6,
 	7: FORMAT_7,
+	8: FORMAT_8,
 };
 
 /**
@@ -825,7 +836,8 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	4: "1d60bac0705bd4c2c8d8f7748315d55a280263eca4b06e50aaa0399b2322bee3",
 	5: "0ae1b4adab2742715df23eeaad950368f6c48ffe150c14ef4a01a2587a26be53",
 	6: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
-	7: "b02e834df591189f62f7e84174db83ea6128a4cd3261f8d3db43b4d20e9f28ac",
+	7: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
+	8: "b02e834df591189f62f7e84174db83ea6128a4cd3261f8d3db43b4d20e9f28ac",
 };
 
 /**

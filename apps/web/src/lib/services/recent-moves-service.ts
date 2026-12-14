@@ -24,12 +24,22 @@ function requireMember(db: DbExecutor, budgetId: string, userId: string) {
 	return member;
 }
 
+/**
+ * What made a move other than the member in the web app: a Personal Access
+ * Token over `/api/v1`. The move is still attributed to the token's owner.
+ */
+export interface BudgetMoveSource {
+	tokenId: string;
+	tokenName: string;
+}
+
 export function startBudgetMoveBatch(
 	tx: Parameters<Parameters<LedgerDb["transaction"]>[0]>[0],
 	budgetId: string,
 	month: Month,
 	kind: BudgetMoveKind,
 	actorUserId: string,
+	source?: BudgetMoveSource,
 ) {
 	const { role, name } = requireMember(tx, budgetId, actorUserId);
 	requireWriteRole(role === "owner" || role === "editor" ? role : "viewer");
@@ -39,6 +49,8 @@ export function startBudgetMoveBatch(
 		kind,
 		actorUserId,
 		actorNameSnapshot: name,
+		sourceTokenId: source?.tokenId ?? null,
+		sourceTokenName: source?.tokenName ?? null,
 		batchId: generateId(),
 		createdAt: new Date(),
 	};
@@ -116,6 +128,8 @@ export class RecentMovesService {
 				kind,
 				actorUserId,
 				actorNameSnapshot,
+				sourceTokenId,
+				sourceTokenName,
 				createdAt,
 				sourceCategoryId,
 				targetCategoryId,
@@ -140,6 +154,8 @@ export class RecentMovesService {
 					actorUserId,
 					actorNameSnapshot,
 					actorImage,
+					sourceTokenId,
+					sourceTokenName,
 					createdAt: createdAt.toISOString(),
 					moves: [move],
 				});

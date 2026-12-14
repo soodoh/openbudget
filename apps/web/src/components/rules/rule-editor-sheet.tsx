@@ -1,4 +1,10 @@
-import { ChevronLeft, ChevronRight, Copy, OctagonX } from "lucide-react";
+import {
+	AlertTriangle,
+	ChevronLeft,
+	ChevronRight,
+	Copy,
+	OctagonX,
+} from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -138,6 +144,10 @@ function RuleEditorBody({
 	const [pendingStep, setPendingStep] = useState<number | null>(null);
 	const position = saved ? index : 0;
 	const issues = useMemo(() => (draft ? ruleDraftIssues(draft) : []), [draft]);
+	const savedHasIssues = useMemo(
+		() => (saved ? ruleDraftIssues(draftFromRule(saved)).length > 0 : false),
+		[saved],
+	);
 	const previewInput = useDebounced<PreviewTransactionRuleInput | null>(
 		useMemo(
 			() =>
@@ -193,7 +203,7 @@ function RuleEditorBody({
 	}
 
 	function duplicate() {
-		if (!saved) return;
+		if (!saved || savedHasIssues) return;
 		createRule.mutate(
 			{
 				...draftFromRule(saved),
@@ -280,7 +290,7 @@ function RuleEditorBody({
 							size="sm"
 							variant="ghost"
 							className="h-7 gap-1 text-xs"
-							disabled={saving}
+							disabled={saving || savedHasIssues}
 							onClick={duplicate}
 						>
 							<Copy aria-hidden="true" className="size-3.5" />
@@ -293,6 +303,21 @@ function RuleEditorBody({
 						? "Viewers have read-only access to rules."
 						: "Changes preview live against existing transactions at this rule's place in the cascade."}
 				</SheetDescription>
+				{saved?.hasWarning && (
+					<output
+						aria-label="Rule warning"
+						className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+					>
+						<AlertTriangle
+							aria-hidden="true"
+							className="mt-0.5 size-3.5 shrink-0"
+						/>
+						<span>
+							{saved.warningMessage ??
+								"This rule needs attention before it can run."}
+						</span>
+					</output>
+				)}
 				{pendingStep !== null && (
 					<div
 						role="alertdialog"

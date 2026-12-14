@@ -130,6 +130,16 @@ export const UNCATEGORIZED_TRANSACTION_LABELS: Record<BudgetMode, string> = {
 	forecast: "Uncategorized",
 };
 
+/** Label for an empty Category: transfers show "Uncategorized", and non-transfers follow the Budget Mode. */
+export function nullCategoryLabel(
+	{ transferAccountId }: { transferAccountId: string | null | undefined },
+	budgetMode: BudgetMode,
+): string {
+	return transferAccountId
+		? "Uncategorized"
+		: UNCATEGORIZED_TRANSACTION_LABELS[budgetMode];
+}
+
 export function isCrossBoundaryTransfer(
 	source: { onBudget: boolean },
 	destination: { onBudget: boolean },
@@ -1365,6 +1375,10 @@ export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
 	payee: "Payee",
 	tag: "Tag",
 };
+/** Placeholder for an empty list criterion in summaries and read-only pickers. */
+export const RULE_UNSET_REFERENCE_LABEL = "(unset)";
+/** Placeholder for a blank Auto-Split line Category in rule summaries. */
+export const RULE_UNSET_CATEGORY_LABEL = "(unset Category)";
 
 // --- Bank Sync ---
 
@@ -1374,6 +1388,39 @@ export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
 	simplefin: "SimpleFIN",
 	teller: "Teller",
 	plaid: "Plaid",
+};
+export const BANK_SYNC_CONNECT_LABELS: Record<BankSyncProviderId, string> = {
+	simplefin: "Connect SimpleFIN",
+	teller: "Connect Teller",
+	plaid: "Connect Plaid",
+};
+export const BANK_SYNC_REPLACE_CREDENTIALS_LABELS: Partial<
+	Record<BankSyncProviderId, string>
+> = {
+	teller: "Replace mTLS certificate",
+	plaid: "Update API keys",
+};
+
+export const TELLER_ENVIRONMENTS = [
+	"sandbox",
+	"development",
+	"production",
+] as const;
+export type TellerEnvironment = (typeof TELLER_ENVIRONMENTS)[number];
+export const TELLER_ENVIRONMENT_LABELS: Record<TellerEnvironment, string> = {
+	sandbox: "Sandbox",
+	development: "Development",
+	production: "Production",
+};
+
+export const TELLER_DISCONNECT_QUOTA_WARNING =
+	"Deleting a Teller development enrollment does not restore your 100 lifetime quota";
+
+export const PLAID_ENVIRONMENTS = ["sandbox", "production"] as const;
+export type PlaidEnvironment = (typeof PLAID_ENVIRONMENTS)[number];
+export const PLAID_ENVIRONMENT_LABELS: Record<PlaidEnvironment, string> = {
+	sandbox: "Sandbox",
+	production: "Production",
 };
 
 export const BANK_CONNECTION_STATUSES = [
@@ -1548,4 +1595,25 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	recent_transactions: "Recent Transactions",
 	accounts_summary: "Accounts Summary",
 	investments_summary: "Investments Summary",
+};
+
+/** Canonical account families aggregated by the **Dashboard** Accounts Summary band. */
+export const DASHBOARD_ACCOUNT_FAMILIES = [
+	"cash",
+	"credit_cards",
+	"loans",
+	"investments",
+	"tracking",
+] as const;
+export type DashboardAccountFamily =
+	(typeof DASHBOARD_ACCOUNT_FAMILIES)[number];
+export const DASHBOARD_ACCOUNT_FAMILY_LABELS: Record<
+	DashboardAccountFamily,
+	string
+> = {
+	cash: "Cash",
+	credit_cards: "Credit Cards",
+	loans: "Loans",
+	investments: "Investments",
+	tracking: "Tracking",
 };

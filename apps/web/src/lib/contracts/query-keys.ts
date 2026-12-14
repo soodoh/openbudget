@@ -7,6 +7,7 @@ const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
 const recurring = (budgetId: string) => ["recurring", budgetId] as const;
+const dashboards = (budgetId: string) => ["dashboard", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
 const investments = (budgetId: string) => ["investments", budgetId] as const;
@@ -43,6 +44,9 @@ export const queryKeys = {
 		["bank-sync", budgetId, "pending"] as const,
 	starredAccounts: (userId: string, budgetId: string) =>
 		["starred-accounts", userId, budgetId] as const,
+	dashboards,
+	dashboard: (userId: string, budgetId: string) =>
+		[...dashboards(budgetId), userId] as const,
 	dashboardPreferences: (userId: string, budgetId: string) =>
 		["dashboard-preferences", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
@@ -119,6 +123,7 @@ export async function invalidateBudgetFinancialQueries(
 ): Promise<void> {
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
+		queryKeys.dashboards(budgetId),
 		queryKeys.accounts(budgetId),
 		queryKeys.investments(budgetId),
 		queryKeys.accountSnapshots(budgetId),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	budget,
 	category,
@@ -210,6 +210,7 @@ describe("PayeeService", () => {
 				splits: 2,
 				scheduledTransactions: 0,
 				scheduledSplits: 1,
+				transactionRules: 0,
 				total: 5,
 			});
 			expect(counts.get(landlord.id)).toEqual({
@@ -217,7 +218,121 @@ describe("PayeeService", () => {
 				splits: 1,
 				scheduledTransactions: 3,
 				scheduledSplits: 0,
+				transactionRules: 0,
 				total: 5,
+			});
+		});
+
+		it("counts distinct Transaction Rules per Payee across criteria, setPayeeId, and Auto-Split lines while ignoring setPayeeName", () => {
+			const costco = service.findOrCreateByName("budget", "Costco");
+			const cornerShop = service.findOrCreateByName("budget", "Corner Shop");
+			const unused = service.findOrCreateByName("budget", "Unused");
+			const foreign = service.findOrCreateByName("other", "Foreign Costco");
+			const rules = new TransactionRuleService(db);
+
+			// Single rule naming Costco in two slots (IF Payee is Costco + Auto-Split line payeeId = Costco) counts once.
+			rules.create(
+				"budget",
+				{
+					name: "Costco wholesale split",
+					conditions: [
+						{
+							field: "payee",
+							operator: "is",
+							payeeIds: [costco.id],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: "cat-budget",
+									payeeId: costco.id,
+									share: { type: "percent", basisPoints: 7000 },
+								},
+								{
+									categoryId: "cat-budget",
+									payeeId: cornerShop.id,
+									share: { type: "percent", basisPoints: 3000 },
+								},
+							],
+						},
+					},
+				},
+				"owner",
+			);
+
+			// Second rule using setPayeeName: "Unused" and payee contains does not count toward Unused.
+			rules.create(
+				"budget",
+				{
+					name: "Dynamic name rule",
+					conditions: [
+						{ field: "payee", operator: "contains", value: "Unused" },
+					],
+					actions: { setPayeeName: "Unused" },
+				},
+				"owner",
+			);
+
+			// Disabled rule naming Corner Shop in is_not and setPayeeId still counts once for Corner Shop.
+			rules.create(
+				"budget",
+				{
+					name: "Disabled Corner Shop rule",
+					enabled: false,
+					conditions: [
+						{
+							field: "payee",
+							enabled: false,
+							operator: "is_not",
+							payeeIds: [cornerShop.id],
+						},
+					],
+					actions: { setPayeeId: cornerShop.id },
+				},
+				"owner",
+			);
+
+			// Another budget's rule does not affect this budget.
+			rules.create(
+				"other",
+				{
+					name: "Foreign rule",
+					conditions: [
+						{ field: "payee", operator: "is", payeeIds: [foreign.id] },
+					],
+					actions: { setHidden: true },
+				},
+				"owner",
+			);
+
+			const counts = service.referenceCounts("budget");
+			expect(counts.get(costco.id)).toEqual({
+				transactions: 0,
+				splits: 0,
+				scheduledTransactions: 0,
+				scheduledSplits: 0,
+				transactionRules: 1,
+				total: 1,
+			});
+			expect(counts.get(cornerShop.id)).toEqual({
+				transactions: 0,
+				splits: 0,
+				scheduledTransactions: 0,
+				scheduledSplits: 0,
+				transactionRules: 2,
+				total: 2,
+			});
+			expect(counts.get(unused.id)).toEqual({
+				transactions: 0,
+				splits: 0,
+				scheduledTransactions: 0,
+				scheduledSplits: 0,
+				transactionRules: 0,
+				total: 0,
 			});
 		});
 
@@ -251,6 +366,7 @@ describe("PayeeService", () => {
 				splits: 0,
 				scheduledTransactions: 0,
 				scheduledSplits: 1,
+				transactionRules: 0,
 				total: 1,
 			});
 			expect(counts.get(unused.id)).toEqual({
@@ -258,6 +374,7 @@ describe("PayeeService", () => {
 				splits: 0,
 				scheduledTransactions: 0,
 				scheduledSplits: 0,
+				transactionRules: 0,
 				total: 0,
 			});
 		});
@@ -281,6 +398,7 @@ describe("PayeeService", () => {
 						splits: 0,
 						scheduledTransactions: 0,
 						scheduledSplits: 0,
+						transactionRules: 0,
 						total: 1,
 					},
 				},
@@ -292,6 +410,7 @@ describe("PayeeService", () => {
 						splits: 0,
 						scheduledTransactions: 0,
 						scheduledSplits: 1,
+						transactionRules: 0,
 						total: 2,
 					},
 				},
@@ -303,6 +422,7 @@ describe("PayeeService", () => {
 						splits: 0,
 						scheduledTransactions: 0,
 						scheduledSplits: 0,
+						transactionRules: 0,
 						total: 0,
 					},
 				},
@@ -502,37 +622,30 @@ describe("PayeeService", () => {
 				expect(service.getById("budget", oldCafe.id)).toEqual(oldCafe);
 			});
 
-			afterEach(() => {
-				vi.useRealTimers();
-			});
-
-			it("flags Transaction Rules naming a deleted Payee on single and bulk delete, and flags nothing when refused", () => {
-				vi.useFakeTimers();
-				vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
-
-				const { gym, oldCafe } = seedWorkedExample();
+			it("refuses deleting Payees referenced by Transaction Rules (worked example: Costco vs setPayeeName Unused)", () => {
 				const costco = service.findOrCreateByName("budget", "Costco");
-				const cornerShop = service.findOrCreateByName("budget", "Corner Shop");
+				const unused = service.findOrCreateByName("budget", "Unused");
+				const setPayeeTarget = service.findOrCreateByName(
+					"budget",
+					"Cafe Target",
+				);
+				const isNotTarget = service.findOrCreateByName("budget", "Excluded");
+				const otherLinePayee = service.findOrCreateByName(
+					"budget",
+					"Bakery Line",
+				);
 				const rules = new TransactionRuleService(db);
 
-				const setPayeeRule = rules.create(
+				// Rule 1: Costco referenced in two slots (IF Payee is Costco + Auto-Split line payeeId = Costco).
+				const costcoRule = rules.create(
 					"budget",
 					{
-						name: "Rename cafe",
-						conditions: [{ field: "memo", operator: "contains", value: "CAF" }],
-						actions: { setPayeeId: oldCafe.id },
-					},
-					"owner",
-				);
-				const criterionAndSplitRule = rules.create(
-					"budget",
-					{
-						name: "Wholesale split",
+						name: "Costco wholesale split",
 						conditions: [
 							{
 								field: "payee",
 								operator: "is",
-								payeeIds: [oldCafe.id, costco.id, cornerShop.id],
+								payeeIds: [costco.id],
 							},
 						],
 						actions: {
@@ -547,7 +660,7 @@ describe("PayeeService", () => {
 									},
 									{
 										categoryId: "cat-budget",
-										payeeId: cornerShop.id,
+										payeeId: otherLinePayee.id,
 										share: { type: "percent", basisPoints: 3000 },
 									},
 								],
@@ -556,86 +669,159 @@ describe("PayeeService", () => {
 					},
 					"owner",
 				);
+
+				// Rule 2: Unused referenced only dynamically by setPayeeName: "Unused".
 				const nameOnlyRule = rules.create(
 					"budget",
 					{
-						name: "Set Payee by name",
+						name: "Dynamic Unused rename",
 						conditions: [
-							{ field: "payee", operator: "contains", value: "Costco" },
+							{
+								field: "originalStatement",
+								operator: "contains",
+								value: "UNUSED",
+							},
 						],
-						actions: { setPayeeName: "Costco" },
+						actions: { setPayeeName: "Unused" },
 					},
 					"owner",
 				);
-				const usedPayeeRule = rules.create(
+
+				// Rule 3: Exercises payee is_not and setPayeeId slots.
+				const setAndExcludeRule = rules.create(
 					"budget",
 					{
-						name: "Gym match",
+						name: "Rename unless excluded",
 						conditions: [
-							{ field: "payee", operator: "is", payeeIds: [gym.id] },
+							{
+								field: "payee",
+								operator: "is_not",
+								payeeIds: [isNotTarget.id],
+							},
 						],
-						actions: { setHidden: true },
+						actions: { setPayeeId: setPayeeTarget.id },
 					},
 					"owner",
 				);
 
-				vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
+				const counts = service.referenceCounts("budget");
+				expect(counts.get(costco.id)).toEqual({
+					transactions: 0,
+					splits: 0,
+					scheduledTransactions: 0,
+					scheduledSplits: 0,
+					transactionRules: 1,
+					total: 1,
+				});
+				expect(counts.get(unused.id)).toEqual({
+					transactions: 0,
+					splits: 0,
+					scheduledTransactions: 0,
+					scheduledSplits: 0,
+					transactionRules: 0,
+					total: 0,
+				});
 
-				// Refused single and bulk deletes (used Payee) flag nothing.
-				expect(() => service.delete("budget", gym.id, "owner")).toThrow(
-					expect.objectContaining({ status: 409 }),
-				);
+				// Select Unused picks only "Unused", excluding rule-referenced Payees.
+				expect(
+					service
+						.listWithReferences("budget")
+						.filter(isUnusedPayee)
+						.map(({ name }) => name),
+				).toEqual(["Unused"]);
+
+				// Bulk Delete of ["Costco", "Unused"] fails atomically with 409, deleting neither.
 				expect(() =>
 					service.bulkAction(
 						"budget",
-						{ action: "delete", payeeIds: [oldCafe.id, gym.id] },
+						{ action: "delete", payeeIds: [costco.id, unused.id] },
 						"owner",
 					),
+				).toThrow(
+					expect.objectContaining({
+						status: 409,
+						message: '"Costco" is still used and can\'t be deleted',
+					}),
+				);
+				expect(names()).toEqual([
+					"Bakery Line",
+					"Cafe Target",
+					"Costco",
+					"Excluded",
+					"Unused",
+				]);
+
+				// Single Delete of every rule-referenced slot fails with 409.
+				for (const guarded of [
+					costco,
+					otherLinePayee,
+					setPayeeTarget,
+					isNotTarget,
+				]) {
+					expect(() => service.delete("budget", guarded.id, "owner")).toThrow(
+						expect.objectContaining({ status: 409 }),
+					);
+				}
+
+				// Hiding rule-referenced Payees still works and leaves rules untouched.
+				expect(
+					service.bulkAction(
+						"budget",
+						{ action: "hide", payeeIds: [costco.id] },
+						"owner",
+					),
+				).toEqual({ count: 1 });
+				expect(service.getById("budget", costco.id).isHidden).toBe(true);
+
+				// Single Delete of "Unused" (referenced only by setPayeeName) succeeds, leaving rules untouched.
+				service.delete("budget", unused.id, "owner");
+				expect(names()).toEqual([
+					"Bakery Line",
+					"Cafe Target",
+					"Costco",
+					"Excluded",
+				]);
+				expect(rules.list("budget")).toEqual([
+					costcoRule,
+					nameOnlyRule,
+					setAndExcludeRule,
+				]);
+			});
+
+			it("refuses bulk delete when a selected payee gains a Transaction Rule reference before apply", () => {
+				const staleA = service.findOrCreateByName("budget", "Stale A");
+				const staleB = service.findOrCreateByName("budget", "Stale B");
+				const selection = service
+					.listWithReferences("budget")
+					.filter(isUnusedPayee)
+					.map(({ id }) => id);
+				expect(selection).toEqual([staleA.id, staleB.id]);
+
+				const rule = new TransactionRuleService(db).create(
+					"budget",
+					{
+						name: "New rule referencing Stale B",
+						conditions: [
+							{
+								field: "originalStatement",
+								operator: "contains",
+								value: "STALE",
+							},
+						],
+						actions: { setPayeeId: staleB.id },
+					},
+					"editor",
+				);
+
+				expect(() =>
+					service.bulkAction(
+						"budget",
+						{ action: "delete", payeeIds: selection },
+						"editor",
+					),
 				).toThrow(expect.objectContaining({ status: 409 }));
-				expect(
-					rules
-						.list("budget")
-						.every((rule) => !rule.hasWarning && rule.warningMessage === null),
-				).toBe(true);
-
-				// Hiding Payees does not flag rules.
-				service.bulkAction(
-					"budget",
-					{ action: "hide", payeeIds: [oldCafe.id] },
-					"owner",
-				);
-				expect(
-					rules
-						.list("budget")
-						.every((rule) => !rule.hasWarning && rule.warningMessage === null),
-				).toBe(true);
-
-				// Single delete flags rules naming that Payee.
-				service.delete("budget", oldCafe.id, "owner");
-
-				// Bulk delete appends one warning per deleted Payee each rule names.
-				service.bulkAction(
-					"budget",
-					{ action: "delete", payeeIds: [costco.id, cornerShop.id] },
-					"owner",
-				);
-
-				const byId = new Map(
-					rules.list("budget").map((rule) => [rule.id, rule]),
-				);
-				expect(byId.get(setPayeeRule.id)).toMatchObject({
-					enabled: true,
-					hasWarning: true,
-					warningMessage: 'Payee "Old Cafe" was deleted.',
-				});
-				expect(byId.get(criterionAndSplitRule.id)).toMatchObject({
-					enabled: true,
-					hasWarning: true,
-					warningMessage:
-						'Payee "Old Cafe" was deleted. Payee "Costco" was deleted. Payee "Corner Shop" was deleted.',
-				});
-				expect(byId.get(nameOnlyRule.id)).toEqual(nameOnlyRule);
-				expect(byId.get(usedPayeeRule.id)).toEqual(usedPayeeRule);
+				expect(names()).toEqual(["Stale A", "Stale B"]);
+				expect(new TransactionRuleService(db).list("budget")).toEqual([rule]);
 			});
 		});
 	});

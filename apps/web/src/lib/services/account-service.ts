@@ -8,6 +8,7 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
+	transactionRule,
 } from "@/db/schema";
 import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
@@ -46,6 +47,7 @@ import {
 	computeHoldingsMarketValueByAccount,
 	safeAddMinor,
 } from "@/lib/investments/valuation";
+import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -56,7 +58,6 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { flagRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
@@ -672,7 +673,7 @@ export class AccountService {
 		requireWriteRole(actorRole);
 		this.db.transaction(
 			(tx) => {
-				const account = requireAccount(tx, budgetId, accountId);
+				requireAccount(tx, budgetId, accountId);
 				if (hasTransactions(tx, accountId)) {
 					throw new ServiceError(
 						409,
@@ -705,7 +706,22 @@ export class AccountService {
 						409,
 						"Remove this account from scheduled split transfers before deleting it",
 					);
-				flagRulesNamingDeletedRows(tx, budgetId, "account", [account]);
+				const referencedByRule = tx
+					.select({
+						conditions: transactionRule.conditions,
+						actions: transactionRule.actions,
+					})
+					.from(transactionRule)
+					.where(eq(transactionRule.budgetId, budgetId))
+					.all()
+					.some((rule) =>
+						ruleReferenceIds(rule, "account").includes(accountId),
+					);
+				if (referencedByRule)
+					throw new ServiceError(
+						409,
+						"Remove this account from Transaction Rules before deleting it",
+					);
 				tx.delete(financialAccount)
 					.where(eq(financialAccount.id, accountId))
 					.run();

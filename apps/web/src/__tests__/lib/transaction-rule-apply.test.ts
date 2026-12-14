@@ -312,4 +312,98 @@ describe("Transaction Rule retroactive apply", () => {
 		).toThrow(ServiceError);
 		expect(category(rows.a)).toBeNull();
 	});
+
+	it("rejects single-rule preview and apply with 422 on disabled+warned or unresolved rules", () => {
+		const brokenWarnedId = "broken-warned";
+		db.insert(schema.transactionRule)
+			.values({
+				id: brokenWarnedId,
+				budgetId: "budget",
+				name: "Disabled warned rule",
+				priority: 1,
+				enabled: false,
+				stopProcessing: false,
+				hasWarning: true,
+				warningMessage: 'Category "Old" was deleted.',
+				conditions: [
+					{
+						field: "category",
+						enabled: true,
+						operator: "is_not",
+						categoryIds: [],
+					},
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: "",
+								payeeId: null,
+								memo: null,
+								tagIds: [],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								payeeId: null,
+								memo: null,
+								tagIds: [],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		const disabledWarnedNoBlankId = "disabled-warned-no-blank";
+		db.insert(schema.transactionRule)
+			.values({
+				id: disabledWarnedNoBlankId,
+				budgetId: "budget",
+				name: "Disabled warned without blanks",
+				priority: 2,
+				enabled: false,
+				stopProcessing: false,
+				hasWarning: true,
+				warningMessage: 'Category "Old" was deleted.',
+				conditions: [
+					{
+						field: "payee",
+						enabled: true,
+						operator: "is",
+						payeeIds: [chipotleId],
+					},
+				],
+				actions: {
+					classification: { type: "unchanged" },
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		for (const targetRuleId of [brokenWarnedId, disabledWarnedNoBlankId]) {
+			expect(() =>
+				apply.preview("budget", { ruleId: targetRuleId }, "editor"),
+			).toThrow(expect.objectContaining({ status: 422 }));
+			expect(() =>
+				apply.apply(
+					"budget",
+					{ ruleId: targetRuleId, previewVersion: "any" },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+		}
+
+		// Run All still works and skips the disabled+warned rules.
+		expect(apply.preview("budget", { ruleId: null }, "editor")).toMatchObject({
+			willUpdate: 1,
+		});
+		expect(category(rows.a)).toBeNull();
+	});
 });

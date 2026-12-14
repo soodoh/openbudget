@@ -64,6 +64,7 @@ function costco(overrides: Partial<PayeeListItem> = {}): PayeeListItem {
 			splits: 0,
 			scheduledTransactions: 0,
 			scheduledSplits: 0,
+			transactionRules: 0,
 			total: 3,
 		},
 		...overrides,
