@@ -203,8 +203,9 @@ describe("Occurrence State: recorded tier", () => {
 		it("lists one resolution per date when two rows share one, preferring the row on its own date", () => {
 			const id = schedule();
 			// A row of the schedule with no recorded occurrence of its own, so it
-			// falls back to the nearest post.
-			ledgerRow("2026-02-24", { scheduledTransactionId: id });
+			// falls back to the nearest post. Dated before the post's own row, so
+			// only the own-date preference keeps that row.
+			ledgerRow("2026-02-16", { scheduledTransactionId: id });
 			const onDate = post(id, "2026-02-20");
 
 			const recorded = load();

@@ -119,8 +119,8 @@ const SKIPPED: RecordedOccurrenceState = { kind: "skipped" };
  * every visible row of their schedule, wherever it is dated.
  *
  * With `after`, answers only for later dates: the Skips and Links on or before
- * it are never loaded, and the ledger is only read for schedules with a post
- * after it. Every post is still loaded so an earlier re-dated row stays paired
+ * it are never loaded, and posted rows are only read for schedules with a
+ * post after it. Every post is still loaded so an earlier re-dated row stays paired
  * with its own occurrence.
  */
 export function loadRecordedOccurrences(
@@ -269,6 +269,10 @@ export function loadRecordedOccurrences(
 	};
 }
 
+/**
+ * A ledger row `withPostedFor` can pair. Exported only for its signature until
+ * it becomes internal (#428).
+ */
 export interface PostedLedgerRowCandidate {
 	id: string;
 	accountId: string;
