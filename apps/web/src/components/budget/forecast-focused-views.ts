@@ -19,8 +19,7 @@ import type {
 } from "@/lib/contracts/forecast";
 
 export type ForecastViewFilter =
-	| ForecastBuiltInFocusedView
-	| ReadonlySet<string>;
+	ForecastBuiltInFocusedView | ReadonlySet<string>;
 export type FlexBucketFilter = FlexBucket | "all";
 
 export function formatShortMonth(month: Month, includeYear = false): string {

@@ -76,6 +76,9 @@ it("switches report tabs and carries valid preset and custom date ranges into re
 	});
 	vi.stubGlobal("fetch", reportRequests);
 	await renderReports();
+	await expect
+		.element(page.getByRole("heading", { name: "Reports" }))
+		.toBeVisible();
 	const month = currentReportMonth();
 	const requestUrl = (report: string, startMonth: string, endMonth = month) =>
 		`/api/budgets/report-budget/reports/${report}?startMonth=${startMonth}&endMonth=${endMonth}`;

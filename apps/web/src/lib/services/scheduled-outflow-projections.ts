@@ -29,13 +29,13 @@ export interface ScheduledCategoryLine {
 	amount: number;
 	schedule: typeof scheduledTransaction.$inferSelect;
 	/**
-	 * Dates of the schedule already posted or resolved by a Skip or live Link.
-	 * Those occurrences are not projected.
+	 * Dates of the schedule resolved by a live posted ledger row, a Skip, or a
+	 * live Link. Those occurrences are not projected.
 	 */
 	resolvedDates: ReadonlySet<Day>;
 }
 
-/** The schedule's occurrences in `month` not already posted, skipped or live-linked. */
+/** The schedule's occurrences in `month` not already resolved by a live post, Skip, or live Link. */
 function projectedOccurrencesInMonth(
 	{ schedule, resolvedDates }: ScheduledCategoryLine,
 	month: Month,
@@ -105,7 +105,7 @@ export function loadScheduledCategoryLines(
 		)
 		.all();
 	// Only occurrences on or after a schedule's `nextDate` are projected, so
-	// its posted history before the earliest one is never needed.
+	// resolved dates before the earliest `nextDate` are never needed.
 	const earliestNextDate = rows.reduce<Day | null>(
 		(earliest, { schedule }) =>
 			earliest === null || schedule.nextDate < earliest
@@ -142,7 +142,7 @@ export function loadScheduledCategoryLines(
 /**
  * Net signed scheduled amount per Category in `month`: each line's amount
  * times its schedule's upcoming occurrences in that month, leaving out
- * those already posted or resolved by a Skip or live Link.
+ * those resolved by a live posted ledger row, a Skip, or a live Link.
  */
 export function scheduledCategoryNetInMonth(
 	lines: readonly ScheduledCategoryLine[],

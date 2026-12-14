@@ -4,24 +4,28 @@ A **Migration Import** turns one source file into a brand-new **Budget** that
 only the importing user owns. It never merges into an existing Budget.
 
 ```
-source file ──adapter.parse──▶ NormalizedBudgetImport ──validate──▶ preview
-                                                         └────────▶ commitNormalizedImport (one SQLite transaction)
+source payload ──adapter.load──▶ NormalizedBudgetImport ──validate──▶ preview
+                                                          └────────▶ commitNormalizedImport (one SQLite transaction)
 ```
 
-| File                          | Role                                                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `normalized-import.ts`        | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
-| `source-adapter.ts`           | The `MigrationSourceAdapter` seam: `parse(contents) → IR + warnings`, or blocking errors.                                                                         |
-| `sources/`                    | One adapter per source, registered in `sources/index.ts`.                                                                                                         |
-| `validate.ts`                 | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
-| `preview.ts`                  | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
-| `commit.ts`                   | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
-| `migration-import-service.ts` | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
+| File                             | Role                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normalized-import.ts`           | The IR every source produces. Rows refer to each other by `ref`, never by database id.                                                                            |
+| `source-adapter.ts`              | The `MigrationSourceAdapter` seam: `load(input) → IR + warnings + optional preview metadata`, or blocking errors.                                                 |
+| `sources/`                       | One adapter per source, registered in `sources/index.ts` (`openbudget-json.ts`, `ynab.ts`, `monarch-csv.ts`).                                                     |
+| `ynab-shared.ts` / `ynab-api.ts` | Shared YNAB mapping helpers (milliunits, accounts/loans, Flag → Tag registry) and strict `https://api.ynab.com/v1`-pinned Direct API client (in-memory PAT only). |
+| `validate.ts`                    | Source-independent checks on the IR, run before anything is written. See [What `validate.ts` checks](#what-validatets-checks).                                    |
+| `preview.ts`                     | Parse & Stage preview: counts, per-account balance check, Budget Mode summary, warnings. Writes nothing.                                                          |
+| `commit.ts`                      | `commitNormalizedImport`: creates the Budget and every row in one transaction, then checks every account balance against the IR. Any error rolls everything back. |
+| `migration-import-service.ts`    | `stageMigrationImport` (adapter + validation) shared by the preview and the commit, plus the HTTP helper the routes use.                                          |
 
-Routes: `POST /api/budgets/import/preview` (writes nothing) and
-`POST /api/budgets/import` (commit, `201` with the new Budget's id). Both take
-`{ source, contents }`; the commit also takes `name`. The wizard is at
-`/budgets/import`.
+Routes: `POST /api/budgets/import/ynab/plans` (lists sanitized YNAB plans for an
+in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
+`POST /api/budgets/import` (commit, `201` with the new Budget's id). Preview and
+commit take a discriminated payload by `source` (`{ source: "openbudget_json", contents }`,
+`{ source: "ynab", ynabApi: { accessToken, planId } }`, or
+`{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`);
+commit also takes `name`. The wizard is at `/budgets/import`.
 
 ## What `validate.ts` checks
 
@@ -78,18 +82,28 @@ source.
   counts any other linked occurrence; they agree on app-made data because
   `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
+- Transaction Rules: the create schema (`createTransactionRuleInput`), no
+  unshipped feature (`unavailableRuleFeature`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every Payee,
+  Category, Tag and account ref (`listRuleReferences` / `isRowReference`).
+- Focused Views: the save schema (`saveFocusedViewInput`) and every Category
+  ref.
+- Import mappings: a name, a supported file type (`csv` or `ofx`), and a
+  `date` column for CSV mappings (`importMappingProblem`).
 
 ## Adding a source (YNAB, Monarch)
 
-1. Write `sources/<source>.ts` exporting a `MigrationSourceAdapter`. Parse the
-   file and map it into `NormalizedBudgetImport`: pick a `ref` per row (the
-   source's own ids are fine), fill every field, and set `sourceBalance` on an
-   account when the source reports one, so the preview can check it. Return
-   `{ ok: false, errors }` for files you can't read, and warnings for anything
-   you drop or change.
-2. Register it in `sources/index.ts` and set its entry in `MIGRATION_SOURCES`
-   (`lib/contracts/migration.ts`) to `available`.
-3. Test the adapter through `MigrationImportService` with a fixture file.
+1. Write `sources/<source>.ts` exporting a `MigrationSourceAdapter<TSource>`.
+   Implement `load(input)` (sync or async) to parse/fetch the source payload and
+   map it into `NormalizedBudgetImport`: pick a `ref` per row (the source's own
+   ids are fine), fill every field, and set `sourceBalance` on an account when
+   the source reports one, so the preview can check it. Return
+   `{ ok: false, errors }` for payloads you can't read, and warnings (plus
+   optional `previewMetadata`) for anything you drop, change, or annotate.
+2. Register it in `sources/index.ts`, add its discriminated payload variant to
+   `migrationPreviewInput` / `migrationCommitInput`, and set its entry in
+   `MIGRATION_SOURCES` (`lib/contracts/migration.ts`) to `available`.
+3. Test the adapter through `MigrationImportService` with a fixture payload.
 
 A new validation rule is tested on the IR itself: add failing rows to
 `__tests__/lib/migration-validate.test.ts`, building the input with
@@ -124,13 +138,27 @@ already has one, and a copy drifts from it:
 
 The OpenBudget JSON adapter keeps the backup's own **Budget Mode** (ADR-0001),
 except a v0.2.0 export, which has none and restores as Zero-Based, and the
-wizard offers no mode choice. A source that needs one (a Budget Mode
-override, or binary input such as a YNAB export ZIP, since `contents` is text
-today) widens `parse` and the request with it; the commit stays unchanged.
+wizard offers no mode choice. A source that needs extra options (such as a
+Budget Mode override or binary input for a YNAB export ZIP) widens its
+discriminated `load(input)` payload and request variant; `commitNormalizedImport`
+stays unchanged.
+
+## Monarch Money CSV bundles
+
+`sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
+(`bundle.transactionsFiles`, plus extensible optional slots for Balance History
+CSV, Budget CSV, and Preview overrides) into a **Forecast Mode** IR without
+touching `commitNormalizedImport`. Overlapping split exports deduplicate via
+Monarch's `Id` (`monarch:<id>`) with a deterministic SHA-256 content-hash
+fallback incorporating per-file occurrence index so genuine same-day duplicate
+purchases survive. Non-zero `Transfer` and `Credit Card Payment` rows pair
+reciprocally across distinct accounts within ±3 days, clearing `categoryRef` on
+same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
+`MigrationPreview` with non-blocking warnings.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 5 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 6 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -168,12 +196,13 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by           | Adds                                                                                                        |
-| --------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13  | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14      | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16 | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+     | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| `formatVersion` | Written by                                  | Adds                                                                                                        |
+| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
+| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
+| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
+| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
+| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -197,6 +226,10 @@ already has either section is reported as damaged. Its schedules still restore,
 but without a record of which occurrences already posted, so the preview warns
 (`scheduledTransactionOccurrences_missing`). The check is on `formatVersion`,
 not on which sections the file has.
+
+`upgradeFromVersion5` then reads a version 5 file as version 6 with no
+Transaction Rules, Focused Views or import mappings. A file older than version
+6 that already has one of those sections is reported as damaged.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -257,6 +290,36 @@ empty one and the preview warns that nothing is recorded as posted. **Account
 Balance Snapshots** (`accountBalanceSnapshots`) restore per account and day,
 with their `createdAt`. A schedule section row
 whose parent is missing blocks the import rather than being dropped.
+
+**Transaction Rules** come back in cascade order, with their enabled, stop
+and Needs Attention flags. Their `conditions` and `actions` name Payees,
+Categories, Tags and Accounts by id inside JSON, so the commit maps each one
+through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
+restored row. A user reference (such as a Needs Review Reviewer) belongs to
+the source instance: the export writes it as Anyone and strips any
+removed-member warning (clearing Needs Attention when no other warning text
+remains), and the commit does the same for any that remain.
+Validation applies the rules API's own checks (`createTransactionRuleInput`,
+`unavailableRuleFeature`, `autoSplitRuleIssues`), and the adapter reads both
+columns with the API's schemas, which the contract test freezes like the other
+JSON columns. A transfer rule whose target account has since closed still
+restores: the API checks the account is open only when the rule is saved.
+Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
+Fresh Start that couldn't carry one over, and the backup has no row to map
+that id to. Before validation, restore first safe-prunes semantically lossless
+dead references so the rule keeps working with no source id surviving: dead ids
+in `is` / `has_any` criteria when at least one known id remains, dead Tag ids
+in `addTagIds`, `removeTagIds` and Auto-Split line `tagIds`, and a dead
+optional `payeeId` on an Auto-Split line (`null`). It then drops any rule that
+still has an unresolvable row reference—widening criteria (`is_not`,
+`has_none`, `has_all`), emptied `is` / `has_any` criteria, or primary THEN
+actions (`setPayeeId`, `setCategory`, `convertToTransfer`, Auto-Split line
+`categoryId`)—and the preview warns (`transaction_rules_dropped`).
+
+Saved **Focused Views** come back in their order, with their Categories
+mapped to the restored ones. Import mappings name columns in the user's file,
+not rows, so they come back as they are; restore checks them with
+`importMappingProblem` (`lib/contracts/planning.ts`), as `ImportService` does.
 
 ### Legacy unversioned exports
 

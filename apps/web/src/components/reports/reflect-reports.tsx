@@ -33,7 +33,7 @@ export function ReflectReports({
 	return (
 		<div className="mx-auto max-w-6xl space-y-5">
 			<div>
-				<h1 className="text-2xl font-semibold">Reflect</h1>
+				<h1 className="text-2xl font-semibold">Reports</h1>
 				<p className="text-sm text-muted-foreground">
 					See where your money goes and how your balances change over time.
 				</p>

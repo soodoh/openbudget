@@ -3,8 +3,7 @@ import type { BuiltInFocusedView, ForecastBuiltInFocusedView } from "./common";
 
 export type FocusedViewSelection = BuiltInFocusedView | { savedViewId: string };
 export type ForecastFocusedViewSelection =
-	| ForecastBuiltInFocusedView
-	| { savedViewId: string };
+	ForecastBuiltInFocusedView | { savedViewId: string };
 
 export interface SavedFocusedView {
 	id: string;

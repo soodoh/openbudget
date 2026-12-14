@@ -18,10 +18,14 @@ export const Route = createFileRoute("/api/budgets/import")({
 		handlers: {
 			POST: async ({ request }) => {
 				const session = await requireSession(request);
-				return migrationImportResponse(request, migrationCommitInput, (input) =>
-					Response.json(migrationImportService.commit(session.user.id, input), {
-						status: 201,
-					}),
+				return migrationImportResponse(
+					request,
+					migrationCommitInput,
+					async (input) =>
+						Response.json(
+							await migrationImportService.commit(session.user.id, input),
+							{ status: 201 },
+						),
 				);
 			},
 		},

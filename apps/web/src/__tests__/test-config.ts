@@ -6,6 +6,8 @@ import {
 	createSecretStore,
 	DEFAULT_ATTACHMENT_MAX_BYTES,
 	DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
+	DEFAULT_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS,
+	DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS,
 } from "@/server/config";
 
 export interface TestConfigOverrides {
@@ -19,7 +21,10 @@ export interface TestConfigOverrides {
 	dataDir?: string;
 	attachments?: Pick<
 		Partial<AttachmentConfig>,
-		"maxBytes" | "maxPerTransaction"
+		| "maxBytes"
+		| "maxPerTransaction"
+		| "orphanSweepIntervalMs"
+		| "orphanSweepGraceMs"
 	> &
 		(AttachmentStorageConfig | { storageDriver?: undefined });
 }
@@ -47,6 +52,12 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 			maxPerTransaction:
 				overrides.attachments?.maxPerTransaction ??
 				DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION,
+			orphanSweepIntervalMs:
+				overrides.attachments?.orphanSweepIntervalMs ??
+				DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS,
+			orphanSweepGraceMs:
+				overrides.attachments?.orphanSweepGraceMs ??
+				DEFAULT_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS,
 		},
 		secrets: createSecretStore({
 			betterAuthSecret: "test-better-auth-secret-0123456789abcdef",

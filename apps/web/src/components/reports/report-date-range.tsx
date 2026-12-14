@@ -1,9 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { addMonths, isValidMonth, type Month } from "@/lib/contracts/common";
-
-const MAX_REPORT_MONTHS = 60;
+import {
+	addMonths,
+	exceedsReportRangeCap,
+	isValidMonth,
+	MAX_REPORT_MONTHS,
+	type Month,
+} from "@/lib/contracts/common";
 
 export type ReportRange = { startMonth: Month; endMonth: Month };
 
@@ -15,9 +19,7 @@ export function getReportRangeError({ startMonth, endMonth }: ReportRange) {
 	) {
 		return "Choose a valid start and end month. The start month must be on or before the end month.";
 	}
-	const years = Number(endMonth.slice(0, 4)) - Number(startMonth.slice(0, 4));
-	const months = Number(endMonth.slice(5)) - Number(startMonth.slice(5));
-	if (years * 12 + months + 1 > MAX_REPORT_MONTHS) {
+	if (exceedsReportRangeCap(startMonth, endMonth)) {
 		return `Please select a range of ${MAX_REPORT_MONTHS} months or fewer.`;
 	}
 }

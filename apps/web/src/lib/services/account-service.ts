@@ -1,4 +1,4 @@
-import { and, eq, inArray, lte, max, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
 	category,
@@ -39,6 +39,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { flagRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
@@ -91,6 +92,7 @@ function accountSummaries(
 	db: DbExecutor,
 	budgetId: string,
 	accountId?: string,
+	changedAfterRevision?: number,
 ) {
 	return db
 		.select({
@@ -116,6 +118,9 @@ function accountSummaries(
 				accountId === undefined
 					? undefined
 					: eq(financialAccount.id, accountId),
+				changedAfterRevision === undefined
+					? undefined
+					: gt(financialAccount.updatedRevision, changedAfterRevision),
 			),
 		)
 		.groupBy(financialAccount.id, category.id)
@@ -361,8 +366,13 @@ function summarizeCleared(
 export class AccountService {
 	constructor(private readonly db: LedgerDb) {}
 
-	list(budgetId: string): AccountSummary[] {
-		return accountSummaries(this.db, budgetId)
+	/**
+	 * The Budget's accounts. With `changedAfterRevision`, only those whose
+	 * row changed after that **Budget Revision** (Delta Sync). A transaction
+	 * moving an account's balance doesn't count as a change to the account row.
+	 */
+	list(budgetId: string, changedAfterRevision?: number): AccountSummary[] {
+		return accountSummaries(this.db, budgetId, undefined, changedAfterRevision)
 			.all()
 			.map(validateAccountSummary);
 	}
@@ -495,7 +505,7 @@ export class AccountService {
 		requireWriteRole(actorRole);
 		this.db.transaction(
 			(tx) => {
-				requireAccount(tx, budgetId, accountId);
+				const account = requireAccount(tx, budgetId, accountId);
 				if (hasTransactions(tx, accountId)) {
 					throw new ServiceError(
 						409,
@@ -522,6 +532,7 @@ export class AccountService {
 						409,
 						"Remove this account from scheduled split transfers before deleting it",
 					);
+				flagRulesNamingDeletedRows(tx, budgetId, "account", [account]);
 				tx.delete(financialAccount)
 					.where(eq(financialAccount.id, accountId))
 					.run();

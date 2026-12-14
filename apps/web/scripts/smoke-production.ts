@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import type { DashboardPreferences } from "../src/lib/contracts/dashboard";
 import { BACKUP_FORMAT_VERSION } from "../src/lib/contracts/export";
 import type { SavedFocusedView } from "../src/lib/contracts/focused-views";
 import type {
@@ -601,6 +602,24 @@ async function checkStandardBudget(
 		{ accountId: checking.id, starred: true },
 		403,
 	);
+	const dashboardPrefsPath = `${path}/dashboard/preferences`;
+	const dashboardPrefsResetPath = `${dashboardPrefsPath}/reset`;
+	await client().request(dashboardPrefsPath, "GET", undefined, 401);
+	await client().request(
+		dashboardPrefsPath,
+		"PUT",
+		{ defaultLandingTab: "reports" },
+		401,
+	);
+	await client().request(dashboardPrefsResetPath, "POST", undefined, 401);
+	await viewer.request(dashboardPrefsPath, "GET", undefined, 403);
+	await viewer(
+		dashboardPrefsPath,
+		"PUT",
+		{ defaultLandingTab: "reports" },
+		403,
+	);
+	await viewer.request(dashboardPrefsResetPath, "POST", undefined, 403);
 	const membersPath = `${path}/members`;
 	const member = await owner<BudgetMemberDto>(
 		membersPath,
@@ -640,6 +659,67 @@ async function checkStandardBudget(
 	await owner(`${accountsPath}/${tracking.id}`, "DELETE");
 	assert.deepEqual(await viewer(starredPath), []);
 
+	const ownerDefaultPrefs =
+		await owner<DashboardPreferences>(dashboardPrefsPath);
+	assert.equal(ownerDefaultPrefs.defaultLandingTab, "auto");
+	assert.equal(ownerDefaultPrefs.resolvedLandingTab, "budget");
+	assert.deepEqual(ownerDefaultPrefs.hiddenWidgetIds, []);
+	assert.deepEqual(
+		await viewer<DashboardPreferences>(dashboardPrefsPath),
+		ownerDefaultPrefs,
+	);
+	await viewer(
+		dashboardPrefsPath,
+		"PUT",
+		{ defaultLandingTab: "reflect" },
+		400,
+	);
+	await viewer(
+		dashboardPrefsPath,
+		"PUT",
+		{ hiddenWidgetIds: ["goals_progress"] },
+		422,
+	);
+	const viewerUpdatedPrefs = await viewer<DashboardPreferences>(
+		dashboardPrefsPath,
+		"PUT",
+		{ defaultLandingTab: "dashboard", hiddenWidgetIds: ["accounts_summary"] },
+	);
+	assert.equal(viewerUpdatedPrefs.defaultLandingTab, "dashboard");
+	assert.equal(viewerUpdatedPrefs.resolvedLandingTab, "dashboard");
+	assert.deepEqual(viewerUpdatedPrefs.hiddenWidgetIds, ["accounts_summary"]);
+	assert.deepEqual(
+		await viewer<DashboardPreferences>(dashboardPrefsPath),
+		viewerUpdatedPrefs,
+	);
+	assert.deepEqual(
+		await owner<DashboardPreferences>(dashboardPrefsPath),
+		ownerDefaultPrefs,
+	);
+	const ownerUpdatedPrefs = await owner<DashboardPreferences>(
+		dashboardPrefsPath,
+		"PUT",
+		{ defaultLandingTab: "reports" },
+	);
+	assert.equal(ownerUpdatedPrefs.defaultLandingTab, "reports");
+	assert.equal(ownerUpdatedPrefs.resolvedLandingTab, "reports");
+	assert.deepEqual(
+		await viewer<DashboardPreferences>(dashboardPrefsPath),
+		viewerUpdatedPrefs,
+	);
+	assert.deepEqual(
+		await viewer<DashboardPreferences>(dashboardPrefsResetPath, "POST"),
+		ownerDefaultPrefs,
+	);
+	assert.deepEqual(
+		await owner<DashboardPreferences>(dashboardPrefsPath),
+		ownerUpdatedPrefs,
+	);
+	assert.deepEqual(
+		await owner<DashboardPreferences>(dashboardPrefsResetPath, "POST"),
+		ownerDefaultPrefs,
+	);
+
 	const viewsPath = `${path}/focused-views`;
 	const weekly = { name: "Weekly", categoryIds: [groceries.id] };
 	const empty = { name: "Empty view", categoryIds: [] };
@@ -651,6 +731,30 @@ async function checkStandardBudget(
 		{ id: second.id, ...empty },
 		{ id: first.id, ...weekly },
 	]);
+	// The backup carries saved Focused Views; nothing else changed since `original`.
+	const withViews = await owner<BudgetBackup>(jsonExportPath);
+	assert.deepEqual(
+		withViews.focusedViews.map(({ id, name, sortOrder }) => ({
+			id,
+			name,
+			sortOrder,
+		})),
+		[
+			{ id: second.id, name: empty.name, sortOrder: 0 },
+			{ id: first.id, name: weekly.name, sortOrder: 1 },
+		],
+	);
+	assert.deepEqual(withViews.focusedViewCategories, [
+		{ focusedViewId: first.id, categoryId: groceries.id },
+	]);
+	assert.deepEqual(
+		withoutExportedAt({
+			...withViews,
+			focusedViews: [],
+			focusedViewCategories: [],
+		}),
+		withoutExportedAt(original),
+	);
 	const originalAccounts = await owner<AccountSummary[]>(accountsPath);
 	assert.deepEqual(
 		await viewer<AccountSummary[]>(accountsPath),
@@ -702,14 +806,14 @@ async function checkStandardBudget(
 	}
 	assert.deepEqual(
 		withoutExportedAt(await owner<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 	);
 	await viewer(`${path}/grid/assign`, "PUT", assignment, 403);
 	await viewer(hideAmountsPath, "PUT", { hideAmounts: false });
 	await checkPreferenceOnReload(viewer, budget.id, hideAmountsLabel, false);
 	assert.deepEqual(
 		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 	);
 	for (const [csvPath, body] of csvExports) {
 		assert.equal(await viewer.text(csvPath), body);
@@ -812,7 +916,7 @@ async function checkStandardBudget(
 	await owner.request(jsonExportPath, "GET", undefined, 403);
 	assert.deepEqual(
 		withoutExportedAt(await viewer<BudgetBackup>(jsonExportPath)),
-		withoutExportedAt(original),
+		withoutExportedAt(withViews),
 		"Fresh Start leaves the original budget data untouched",
 	);
 	assert.deepEqual(await owner(membersPath), originalMembers);
@@ -871,7 +975,15 @@ async function checkStandardBudget(
 		[{ entryKind: "opening", date: `${freshMonth}-01`, amount: assets }],
 	);
 
-	for (const section of ["", "/accounts", "/reflect", "/settings"]) {
+	for (const section of [
+		"",
+		"/dashboard",
+		"/budget",
+		"/recurring",
+		"/reports",
+		"/accounts",
+		"/settings",
+	]) {
 		const pagePath = `/budgets/${budget.id}${section}`;
 		const page = await owner.request(pagePath);
 		assert.match(
@@ -887,6 +999,17 @@ async function checkStandardBudget(
 			`${pagePath} renders the authenticated shell`,
 		);
 	}
+	const legacyReflect = await owner.request(
+		`/budgets/${budget.id}/reflect`,
+		"GET",
+		undefined,
+		307,
+	);
+	assert.equal(
+		new URL(legacyReflect.headers.get("location") ?? "", baseURL).pathname,
+		`/budgets/${budget.id}/reports`,
+		"/reflect redirects to /reports",
+	);
 }
 
 try {

@@ -20,6 +20,7 @@ import {
 	type TransactionXRayInput,
 	transactionXRayInput,
 	type UpdateTransactionRuleInput,
+	unavailableRuleFeature,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
@@ -75,17 +76,8 @@ function toDto(row: RuleRow): TransactionRuleDto {
 	};
 }
 
-/**
- * Actions and criteria whose behavior has not shipped yet. Each later ticket
- * removes its entry when the engine learns to apply it.
- */
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
-	const unavailable = [
-		actions.linkGoalId !== undefined && "Link to Goal",
-		(actions.setMemberAttribution !== undefined ||
-			conditions.some((c) => c.field === "memberAttribution")) &&
-			"Member attribution",
-	].find(Boolean);
+	const unavailable = unavailableRuleFeature(conditions, actions);
 	if (unavailable) {
 		throw new ServiceError(
 			422,
@@ -145,40 +137,6 @@ function requireRuleReferences(
 	}
 	for (const reviewerId of ids("reviewer")) {
 		requireReviewer(db, budgetId, reviewerId);
-	}
-}
-
-/**
- * Flags the Budget's rules that name a member who just left it, as Reviewer
- * or Member Attribution, so Needs Attention lists them until they are fixed.
- */
-export function flagRulesNamingRemovedMember(
-	db: DbExecutor,
-	budgetId: string,
-	member: { userId: string; name: string },
-) {
-	const warning = `Member "${member.name}" was removed from this Budget.`;
-	for (const rule of db
-		.select()
-		.from(transactionRule)
-		.where(eq(transactionRule.budgetId, budgetId))
-		.all()) {
-		const names = listRuleReferences(rule).some(
-			(ref) =>
-				(ref.kind === "reviewer" || ref.kind === "memberAttribution") &&
-				ref.id === member.userId,
-		);
-		if (!names) continue;
-		db.update(transactionRule)
-			.set({
-				hasWarning: true,
-				warningMessage: rule.warningMessage
-					? `${rule.warningMessage} ${warning}`
-					: warning,
-				updatedAt: new Date(),
-			})
-			.where(eq(transactionRule.id, rule.id))
-			.run();
 	}
 }
 

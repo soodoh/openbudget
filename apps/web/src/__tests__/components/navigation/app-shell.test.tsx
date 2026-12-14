@@ -6,6 +6,7 @@ import {
 	createRouter,
 	Outlet,
 	RouterProvider,
+	redirect,
 	useParams,
 	useSearch,
 } from "@tanstack/react-router";
@@ -150,7 +151,20 @@ async function renderShell(width = 1280, withRegister = false) {
 			}),
 			budget.addChildren([
 				createRoute({ getParentRoute: () => budget, path: "/" }),
-				createRoute({ getParentRoute: () => budget, path: "reflect" }),
+				createRoute({ getParentRoute: () => budget, path: "dashboard" }),
+				createRoute({ getParentRoute: () => budget, path: "budget" }),
+				createRoute({ getParentRoute: () => budget, path: "reports" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "reflect",
+					beforeLoad: ({ params }) => {
+						throw redirect({
+							to: "/budgets/$budgetId/reports",
+							params,
+							replace: true,
+						});
+					},
+				}),
 				createRoute({ getParentRoute: () => budget, path: "recurring" }),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
@@ -212,7 +226,7 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	);
 	const router = await renderShell();
 	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
-	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Plan/);
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Budget/);
 	await expect
 		.element(page.getByRole("link", { name: "Checking $125.00" }))
 		.toBeVisible();
@@ -235,7 +249,7 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 		.getByRole("button", { name: "Switch budget: Household (USD)" })
 		.click();
 	await page.getByRole("menuitem", { name: "Travel JPY" }).click();
-	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Plan/);
+	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Budget/);
 	await expect.element(page.getByText("Loading accounts")).toBeInTheDocument();
 	await expect
 		.element(page.getByRole("link", { name: /Checking|Investments|Old Bank/ }))
@@ -286,6 +300,52 @@ it("opens the Recurring page from the workspace navigation", async () => {
 
 	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Recurring/);
 	expect(router.state.location.pathname).toBe("/budgets/a/recurring");
+});
+
+it("displays refreshed workspace navigation labels, retires Plan and Reflect, and redirects /reflect to /reports", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell();
+	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+
+	const expectedLinks = [
+		["Dashboard", "/budgets/a/dashboard"],
+		["Budget", "/budgets/a/budget"],
+		["Recurring", "/budgets/a/recurring"],
+		["Reports", "/budgets/a/reports"],
+		["All Accounts", "/budgets/a/accounts"],
+		["Settings", "/budgets/a/settings"],
+	] as const;
+
+	for (const [label] of expectedLinks) {
+		await expect
+			.element(page.getByRole("link", { name: label, exact: true }))
+			.toBeVisible();
+	}
+	await expect
+		.element(page.getByRole("link", { name: "Plan", exact: true }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("link", { name: "Reflect", exact: true }))
+		.not.toBeInTheDocument();
+
+	for (const [label, path] of expectedLinks) {
+		await page.getByRole("link", { name: label, exact: true }).click();
+		expect(router.state.location.pathname).toBe(path);
+		await expect
+			.element(breadcrumb)
+			.toMatchTextContent(new RegExp(`Household\\s*${label}`));
+	}
+
+	await router.navigate({
+		to: "/budgets/$budgetId/reflect",
+		params: { budgetId: "a" },
+	});
+	expect(router.state.location.pathname).toBe("/budgets/a/reports");
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Reports/);
 });
 
 it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {

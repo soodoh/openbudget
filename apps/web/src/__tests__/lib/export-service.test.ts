@@ -992,7 +992,76 @@ describe("ExportService", () => {
 					})
 					.run();
 
+				db.insert(schema.transactionRule)
+					.values({
+						id: generateId(),
+						budgetId,
+						name: "Needs review",
+						priority: 0,
+						conditions: [
+							{
+								field: "originalStatement",
+								enabled: true,
+								operator: "contains",
+								value: "TAX",
+							},
+							{
+								field: "memberAttribution",
+								enabled: true,
+								operator: "is",
+								userIds: [reviewerId],
+							},
+						],
+						actions: {
+							classification: { type: "unchanged" },
+							addTagIds: [tagId],
+							removeTagIds: [],
+							setReviewStatus: { status: "needs_review", reviewerId },
+							setMemberAttribution: { userId: reviewerId },
+						},
+						hasWarning: true,
+						warningMessage: 'Member "Reviewer" was removed from this Budget.',
+					})
+					.run();
+				const focusedViewId = generateId();
+				db.insert(schema.focusedView)
+					.values({ id: focusedViewId, budgetId, name: "View", sortOrder: 0 })
+					.run();
+				db.insert(schema.focusedViewCategory)
+					.values({ focusedViewId, categoryId })
+					.run();
+				db.insert(schema.importMapping)
+					.values({
+						id: generateId(),
+						budgetId,
+						name: "Bank CSV",
+						fileType: "csv",
+						columnMap: { date: "Date" },
+					})
+					.run();
+
 				const backup = service.exportBackup(budgetId, userId);
+				// User references inside JSON rule columns and removed-member warnings
+				// naming source members are scrubbed on export.
+				const serialized = JSON.stringify(backup);
+				expect(serialized).not.toContain(reviewerId);
+				expect(serialized).not.toContain("Reviewer");
+				expect(backup.transactionRules[0]).toMatchObject({
+					conditions: [
+						{
+							field: "originalStatement",
+							enabled: true,
+							operator: "contains",
+							value: "TAX",
+						},
+					],
+					actions: {
+						setReviewStatus: { status: "needs_review", reviewerId: null },
+						setMemberAttribution: { userId: null },
+					},
+					hasWarning: false,
+					warningMessage: null,
+				});
 				const forbidden = new Set([
 					"createdBy",
 					"reviewerId",
@@ -1011,7 +1080,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(22);
+				expect(tables).toHaveLength(26);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);

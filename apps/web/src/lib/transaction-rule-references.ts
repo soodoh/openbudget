@@ -1,23 +1,35 @@
+import {
+	RULE_ROW_REFERENCE_LABELS,
+	type RuleRowReferenceKind,
+} from "@/lib/contracts/common";
 import type {
 	RuleActions,
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 
+export type { RuleRowReferenceKind };
+
+/** The kinds that name a user rather than a row of the Budget. */
+export type RuleUserReferenceKind = "reviewer" | "memberAttribution";
+
 /** The kinds of record a Transaction Rule can name by ID. */
-export type RuleReferenceKind =
-	| "payee"
-	| "category"
-	| "account"
-	| "tag"
-	| "reviewer"
-	| "memberAttribution";
+export type RuleReferenceKind = RuleRowReferenceKind | RuleUserReferenceKind;
 
 /**
  * Where a reference sits: an IF criterion's list, a THEN action, or a line of
  * an Auto-Split action.
  */
 export type RuleReferenceSite = "condition" | "action" | "splitLine";
+
+/** Whether the reference names a Payee, Category, Tag or Account row. */
+export function isRowReference(
+	reference: RuleReference,
+): reference is RuleReference & { kind: RuleRowReferenceKind } {
+	return (
+		reference.kind !== "reviewer" && reference.kind !== "memberAttribution"
+	);
+}
 
 export interface RuleReference {
 	kind: RuleReferenceKind;
@@ -209,4 +221,40 @@ export function ruleReferenceIds(
 				.map((reference) => reference.id),
 		),
 	];
+}
+
+/** The Needs Attention message placed on rules naming a deleted Budget row. */
+export function deletedRowRuleWarning(
+	kind: RuleRowReferenceKind,
+	name: string,
+): string {
+	return `${RULE_ROW_REFERENCE_LABELS[kind]} "${name}" was deleted.`;
+}
+
+/** The Needs Attention message placed on rules naming a member who left the Budget. */
+export function removedMemberRuleWarning(memberName: string): string {
+	return `Member "${memberName}" was removed from this Budget.`;
+}
+
+const REMOVED_MEMBER_WARNING_RE =
+	/(?:^|(?<=\s))Member "[\s\S]*?" was removed from this Budget\.\s*/g;
+
+/**
+ * Strips warnings placed by `flagRulesNamingRemovedMember`, clearing
+ * `hasWarning` when no other warning text remains. Used when user references
+ * are scrubbed to Anyone on export and restore so removed source member names
+ * and stale broken-reference flags don't carry over.
+ */
+export function withoutRemovedMemberWarnings(warning: {
+	hasWarning: boolean;
+	warningMessage: string | null;
+}): { hasWarning: boolean; warningMessage: string | null } {
+	const { hasWarning, warningMessage } = warning;
+	if (warningMessage === null) return { hasWarning, warningMessage };
+	const replaced = warningMessage.replace(REMOVED_MEMBER_WARNING_RE, "");
+	if (replaced === warningMessage) return { hasWarning, warningMessage };
+	const remaining = replaced.trim();
+	return remaining.length > 0
+		? { hasWarning, warningMessage: remaining }
+		: { hasWarning: false, warningMessage: null };
 }

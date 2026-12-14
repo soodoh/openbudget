@@ -1,5 +1,89 @@
 # web
 
+## 0.28.5
+
+### Patch Changes
+
+- 5e19594: Batch scheduled-outflow projection lookups for Scheduled Transaction occurrences entered ahead of `nextDate` into a single occurrence query and a single ledger query per call, keeping live and re-dated posted occurrences excluded across Targets, Auto-Assign, and Forecast Quick-Fill until deleted or hidden.
+
+## 0.28.4
+
+### Patch Changes
+
+- ffab0f0: Reject Enter Now (`postOccurrence`) with 409 when an occurrence is already resolved by automatic Transaction Match or Payee matching, sharing `RecurringService`'s global resolution logic so stale tabs cannot post duplicate transactions.
+
+## 0.28.3
+
+### Patch Changes
+
+- 44aded2: Treat an Occurrence Link whose linked transaction is hidden as unresolved everywhere (`nextDate` advancement, Enter Now, auto-post catch-up, undo rewind, and scheduled-outflow projections), sharing one live-Link definition with the Recurring read model and resolving via the Link again if the transaction is later unhidden.
+
+## 0.28.2
+
+### Patch Changes
+
+- 3c55c26: Flag Transaction Rules under Needs Attention when a Category, Category Group, Tag, Payee, or account they reference is deleted.
+
+## 0.28.1
+
+### Patch Changes
+
+- 6cc6413: Keep `nextDate` unchanged when undoing a Recurring Skip or Occurrence Link before `nextDate` if an unresolved cadence occurrence (such as one jumped over by a manual `nextDate` edit or a Link whose transaction was deleted) lies in between, so auto-post catch-up and register advancement do not re-open skipped-over dates.
+
+## 0.28.0
+
+### Minor Changes
+
+- 493646e: Refresh top-level workspace navigation to Dashboard, Budget, Recurring, Reports, All Accounts, and Settings (retiring Plan and Reflect, with `/reflect` redirecting to `/reports`), add per-user per-Budget Dashboard preferences, and redirect opening a Budget to the user's mode-aware landing tab (Budget in Zero-Based Mode, Dashboard in Forecast Mode, or their Settings override).
+
+## 0.27.0
+
+### Minor Changes
+
+- 511d4c0: Auto-detect YNAB Register CSV exports in single-account Register Import, sharing one CSV column-detection and preset-recognition module between `ImportService` and the Register Import dialog, selecting split `Outflow` / `Inflow` mode with a detected-preset indicator, and parsing `$0.00` unused amount cells and formatted currency amounts across all supported currencies.
+
+## 0.26.0
+
+### Minor Changes
+
+- 250b320: Restoring an OpenBudget JSON backup now brings back Transaction Rules, saved Focused Views and import mappings.
+  - Transaction Rules keep their cascade order and their on/off, stop and Needs Attention flags. Every Payee, Category, Tag and account a rule names points at the restored one, so the rules work straight after the restore. A Needs Review rule assigns Anyone, because the backup leaves out users.
+  - Saved Focused Views keep their order and filter to the restored Categories. Saved CSV/OFX import mappings come back as they were.
+  - The JSON backup has a new `formatVersion` that includes them (`transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`). Older backups still restore, without them. An OpenBudget from before this change refuses the new file as coming from a newer version.
+  - A rule that names a Payee, Category, Tag or account deleted before the backup isn't restored, and the import preview warns about it. The preview also counts rules, Focused Views and import mappings.
+- 63157de: Enter Now on any unresolved Recurring occurrence, past or future, not just the schedule's next one. It posts a reviewed transaction dated on that occurrence, which then shows Paid; entering an occurrence other than the next one leaves the schedule's next date alone. A second Enter Now on the same occurrence is rejected, Skipped, Linked, and already-resolved occurrences offer no Enter Now, and Viewers see no action.
+
+## 0.25.0
+
+### Minor Changes
+
+- 48cfb70: Add an orphan sweep that keeps Attachment storage in line with the database after a crash or an interrupted delete.
+  - Every 24 hours (waiting one interval after startup before the first run), it deletes every file still queued for deletion and every file with no Attachment that is older than 1 hour. A file it cannot delete is logged and retried on the next run.
+  - `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS` sets how often it runs (`0` turns it off), and `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS` sets how old a file must be before it counts as an orphan.
+- 7165d6f: Single-account Register CSV import now auto-detects Monarch Money Transactions CSV exports (`Date`, `Merchant`, `Category`, `Account`, `Original Statement`, `Notes`, `Amount`, `Tags`, plus optional `Owner`, `Hidden`, and `Id`), mapping `Merchant` to Payee, `Original Statement` to immutable Original Statement, `Notes` to memo, `Amount` to single signed amount, and `Id` (when present) to `importId`. The Register Import dialog also exposes an optional Original Statement column selector and shows a detected-preset indicator while keeping manual overrides and saved mapping presets unchanged.
+- d38b314: Add an All Recurring tab to the Recurring page. It groups every Scheduled Transaction into Active, Paused and Ended, and each schedule expands to the occurrences it posted or had linked. Owners and Editors can add and edit schedules there with the register's schedule editor, and Pause, Resume or End a schedule from the tab or from one of its occurrences in the List or Calendar day agenda. Viewers get a read-only tab.
+
+## 0.24.0
+
+### Minor Changes
+
+- 65ca2ed: The Recurring page has a Detected Recurring tab. It lists repeating transactions that no Scheduled Transaction covers yet, found locally in the ledger: each Payee's streams by amount and weekly, biweekly, monthly, quarterly or yearly cadence, with their history, a suggested frequency and a suggested auto-post setting (off when the amounts vary). Hide Amounts masks their amounts.
+
+## 0.23.0
+
+### Minor Changes
+
+- 7c7caf2: Cap report month ranges at 60 months, counting both end months, on the server.
+  - The in-app report endpoints (`/api/budgets/{budgetId}/reports/spending-breakdown`, `income-expense` and `net-worth`) answer `400` with an `error` message for a longer range.
+  - The `/api/v1` report endpoints answer `400 invalid_request` with `query.end_month: range must cover at most 60 months, counting start_month and end_month`. The limit is stated in `/api/v1/openapi.json`.
+  - Ranges of exactly 60 months still succeed. The Reflect page already enforced the same limit in the browser.
+
+## 0.22.0
+
+### Minor Changes
+
+- 7a50bbc: Manage accounts over `/api/v1`: list, create and update them, and record account balance snapshots in integer minor units. The account list supports Delta Sync: `?since_revision=<n>` returns `{ data, deleted_ids, revision }`, and answers `410` with `cursor_expired` once pruning has removed the deletes the cursor needs. The new endpoints are in `/api/v1/openapi.json`.
+
 ## 0.21.4
 
 ### Patch Changes

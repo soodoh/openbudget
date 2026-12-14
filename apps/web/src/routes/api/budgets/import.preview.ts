@@ -18,7 +18,8 @@ export const Route = createFileRoute("/api/budgets/import/preview")({
 				return migrationImportResponse(
 					request,
 					migrationPreviewInput,
-					(input) => Response.json(migrationImportService.preview(input)),
+					async (input) =>
+						Response.json(await migrationImportService.preview(input)),
 				);
 			},
 		},
