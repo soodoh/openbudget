@@ -1,5 +1,11 @@
 # web
 
+## 0.29.0
+
+### Minor Changes
+
+- b27e87c: Add Teller (in-memory mTLS with vault-encrypted PEM certificates) and BYO Plaid (`/link/token/create` with Update Mode, `/item/public_token/exchange`, cursor-based `/transactions/sync`, and `/investments/holdings/get`) Bank Sync adapters and Settings > Bank Sync setup/reconnect wizards.
+
 ## 0.28.5
 
 ### Patch Changes
