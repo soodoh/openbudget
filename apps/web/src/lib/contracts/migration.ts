@@ -1,13 +1,14 @@
 import { z } from "zod";
-import type {
-	AccountType,
-	BudgetMode,
-	CategoryGroupKind,
-	Day,
-	FlexBucket,
-	ForecastLayout,
-	Minor,
-	TagColor,
+import {
+	ACCOUNT_TYPE_LABELS,
+	type AccountType,
+	type BudgetMode,
+	type CategoryGroupKind,
+	type Day,
+	type FlexBucket,
+	type ForecastLayout,
+	type Minor,
+	type TagColor,
 } from "./common";
 
 /**
@@ -26,7 +27,7 @@ export const MIGRATION_SOURCES = [
 		id: "ynab",
 		label: "YNAB",
 		description: "Direct API or Export ZIP.",
-		status: "coming_soon",
+		status: "available",
 	},
 	{
 		id: "monarch",
@@ -44,6 +45,9 @@ export const MIGRATION_SOURCE_IDS = MIGRATION_SOURCES.map(({ id }) => id) as [
 
 /** The largest upload a Migration Import accepts (the JSON request body). */
 export const MAX_MIGRATION_IMPORT_BYTES = 64 * 1024 * 1024;
+
+/** Maximum request body for small control endpoints like listing YNAB plans. */
+export const MAX_YNAB_PLANS_REQUEST_BYTES = 16 * 1024;
 
 export const NEWER_BACKUP_MESSAGE =
 	"This backup was made by a newer version of OpenBudget. Update OpenBudget, then try again.";
@@ -67,16 +71,70 @@ export const monarchBundlePayloadSchema = z.object({
 });
 export type MonarchBundlePayload = z.infer<typeof monarchBundlePayloadSchema>;
 
-const budgetNameSchema = z.string().trim().min(1).max(200);
+export const YNAB_LOAN_SUBTYPE_LABELS = {
+	mortgage: "Mortgage",
+	autoLoan: "Auto Loan",
+	studentLoan: "Student Loan",
+	personalLoan: "Personal Loan",
+	medicalDebt: "Medical Debt",
+	otherDebt: "Other Debt",
+} as const;
 
-const openBudgetPreviewInput = z.object({
+export type YnabLoanAccountType = keyof typeof YNAB_LOAN_SUBTYPE_LABELS;
+
+/** Display labels for source-platform account types shown in Migration Preview. */
+export const MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS: Record<string, string> = {
+	checking: ACCOUNT_TYPE_LABELS.checking,
+	savings: ACCOUNT_TYPE_LABELS.savings,
+	cash: ACCOUNT_TYPE_LABELS.cash,
+	creditCard: ACCOUNT_TYPE_LABELS.credit_card,
+	lineOfCredit: "Line of Credit",
+	otherAsset: ACCOUNT_TYPE_LABELS.other_asset,
+	otherLiability: ACCOUNT_TYPE_LABELS.other_liability,
+	...YNAB_LOAN_SUBTYPE_LABELS,
+};
+
+/**
+ * Strict allowlist for YNAB `plan_id` path segments (UUIDs or YNAB aliases like
+ * `last-used` / `default`). Blocks path traversal, slashes, percent-encoding,
+ * query strings, and fragments.
+ */
+export const YNAB_PLAN_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function isValidYnabPlanId(planId: string): boolean {
+	return YNAB_PLAN_ID_PATTERN.test(planId);
+}
+
+export const ynabListPlansInput = z.object({
+	accessToken: z.string().trim().min(1).max(4096),
+});
+export type YnabListPlansInput = z.infer<typeof ynabListPlansInput>;
+
+/** Sanitized YNAB plan summary returned by `POST /api/budgets/import/ynab/plans`. */
+export interface YnabPlanSummary {
+	id: string;
+	name: string;
+	lastModifiedOn: string | null;
+	currencyCode: string | null;
+}
+
+export const ynabApiSourceInput = z.object({
+	accessToken: z.string().trim().min(1).max(4096),
+	planId: z
+		.string()
+		.trim()
+		.refine(isValidYnabPlanId, "Invalid YNAB plan identifier"),
+});
+export type YnabApiSourceInput = z.infer<typeof ynabApiSourceInput>;
+
+const openBudgetJsonPreviewInput = z.object({
 	source: z.literal("openbudget_json"),
 	contents: z.string(),
 });
 
 const ynabPreviewInput = z.object({
 	source: z.literal("ynab"),
-	contents: z.string(),
+	ynabApi: ynabApiSourceInput,
 });
 
 const monarchPreviewInput = z.object({
@@ -85,16 +143,18 @@ const monarchPreviewInput = z.object({
 });
 
 export const migrationPreviewInput = z.discriminatedUnion("source", [
-	openBudgetPreviewInput,
+	openBudgetJsonPreviewInput,
 	ynabPreviewInput,
 	monarchPreviewInput,
 ]);
 export type MigrationPreviewInput = z.infer<typeof migrationPreviewInput>;
 
+const commitNameField = { name: z.string().trim().min(1).max(200) };
+
 export const migrationCommitInput = z.discriminatedUnion("source", [
-	openBudgetPreviewInput.extend({ name: budgetNameSchema }),
-	ynabPreviewInput.extend({ name: budgetNameSchema }),
-	monarchPreviewInput.extend({ name: budgetNameSchema }),
+	openBudgetJsonPreviewInput.extend(commitNameField),
+	ynabPreviewInput.extend(commitNameField),
+	monarchPreviewInput.extend(commitNameField),
 ]);
 export type MigrationCommitInput = z.infer<typeof migrationCommitInput>;
 
@@ -108,8 +168,13 @@ export interface MigrationWarning {
 }
 
 export interface MigrationPreviewAccount {
+	ref: string;
 	name: string;
 	type: AccountType;
+	/** Source platform's raw account type (e.g. "lineOfCredit", "mortgage"), if known. */
+	sourceAccountType: string | null;
+	/** True when this account can be overridden to a Credit Card Budget Account in Preview. */
+	canOverrideAsCreditCard: boolean;
 	family: "budget" | "tracking";
 	onBudget: boolean;
 	closed: boolean;
@@ -172,6 +237,15 @@ export interface MigrationPreviewTransferPairing {
 	unpaired: MigrationPreviewUnpairedTransfer[];
 }
 
+/** Preview entry showing how a source flag color/name maps to an OpenBudget **Tag**. */
+export interface MigrationFlagTagMapping {
+	flagColor: string;
+	flagName: string | null;
+	tagName: string;
+	tagColor: TagColor;
+	transactionCount: number;
+}
+
 export interface MigrationPreviewCounts {
 	accounts: number;
 	budgetAccounts: number;
@@ -190,6 +264,9 @@ export interface MigrationPreviewCounts {
 	targetSnoozes: number;
 	scheduledTransactions: number;
 	balanceSnapshots: number;
+	transactionRules: number;
+	focusedViews: number;
+	importMappings: number;
 }
 
 /**
@@ -221,6 +298,8 @@ export interface MigrationPreview {
 	tags: MigrationPreviewTag[];
 	memberAttribution: MigrationPreviewMemberAttribution[];
 	transferPairing: MigrationPreviewTransferPairing | null;
+	/** Source Flag → OpenBudget **Tag** mapping preview. */
+	flagTagMappings: MigrationFlagTagMapping[];
 }
 
 export interface MigrationCommitResult {

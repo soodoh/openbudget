@@ -20,6 +20,7 @@ import {
 	type TransactionXRayInput,
 	transactionXRayInput,
 	type UpdateTransactionRuleInput,
+	unavailableRuleFeature,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
@@ -51,9 +52,11 @@ import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpar
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 import {
+	isRowReference,
 	listRuleReferences,
 	type RuleReferenceKind,
 	type RuleReferenceSite,
+	removedMemberRuleWarning,
 } from "@/lib/transaction-rule-references";
 
 type RuleRow = typeof transactionRule.$inferSelect;
@@ -75,17 +78,8 @@ function toDto(row: RuleRow): TransactionRuleDto {
 	};
 }
 
-/**
- * Actions and criteria whose behavior has not shipped yet. Each later ticket
- * removes its entry when the engine learns to apply it.
- */
 function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
-	const unavailable = [
-		actions.linkGoalId !== undefined && "Link to Goal",
-		(actions.setMemberAttribution !== undefined ||
-			conditions.some((c) => c.field === "memberAttribution")) &&
-			"Member attribution",
-	].find(Boolean);
+	const unavailable = unavailableRuleFeature(conditions, actions);
 	if (unavailable) {
 		throw new ServiceError(
 			422,
@@ -157,16 +151,14 @@ export function flagRulesNamingRemovedMember(
 	budgetId: string,
 	member: { userId: string; name: string },
 ) {
-	const warning = `Member "${member.name}" was removed from this Budget.`;
+	const warning = removedMemberRuleWarning(member.name);
 	for (const rule of db
 		.select()
 		.from(transactionRule)
 		.where(eq(transactionRule.budgetId, budgetId))
 		.all()) {
 		const names = listRuleReferences(rule).some(
-			(ref) =>
-				(ref.kind === "reviewer" || ref.kind === "memberAttribution") &&
-				ref.id === member.userId,
+			(ref) => !isRowReference(ref) && ref.id === member.userId,
 		);
 		if (!names) continue;
 		db.update(transactionRule)

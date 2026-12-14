@@ -43,7 +43,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		service = new MigrationImportService(db);
 	});
 
-	it("parses RFC 4180 CSV with UTF-8 BOM, maps all ledger fields, deduplicates Payees/Tags, and commits a Forecast Mode Budget", () => {
+	it("parses RFC 4180 CSV with UTF-8 BOM, maps all ledger fields, deduplicates Payees/Tags, and commits a Forecast Mode Budget", async () => {
 		const csv = [
 			"\uFEFFDate,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Hidden,Id",
 			'2026-02-01,"Acme, Inc.",Paychecks,Checking,"ACH ACME PAYROLL","Monthly salary, ""net""",3500.00,"Income Tag, Work",,false,m-pay-1',
@@ -53,7 +53,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			"2026-02-08,Market,Groceries,Checking,MARKET 01,One hidden,-12.00,,,1,m-market-1",
 		].join("\r\n");
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "transactions.csv", contents: csv }],
@@ -101,7 +101,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			expect(TAG_COLORS).toContain(t.color);
 		}
 
-		const created = service.commit(userId, {
+		const created = await service.commit(userId, {
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "transactions.csv", contents: csv }],
@@ -185,7 +185,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		expect(market?.isHidden).toBe(true);
 	});
 
-	it("deduplicates overlapping multi-file exports via Id and content-hash fallback while preserving genuine same-day duplicates", () => {
+	it("deduplicates overlapping multi-file exports via Id and content-hash fallback while preserving genuine same-day duplicates", async () => {
 		const fileA = [
 			"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Id",
 			"2026-02-28,Blue Bottle,Coffee,Checking,BLUE BOTTLE #42,Client chat,-5.50,m-1",
@@ -200,7 +200,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			"2026-03-01,Trader Joe's,Groceries,Checking,TRADER JOES #10,,-42.15,",
 		].join("\n");
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [
@@ -220,7 +220,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			},
 		]);
 
-		const created = service.commit(userId, {
+		const created = await service.commit(userId, {
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [
@@ -240,7 +240,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		expect(subways[1].importId).toMatch(/^monarch:hash:/);
 	});
 
-	it("returns blocking errors on empty, malformed, missing-column, or bad-row CSVs and commits nothing", () => {
+	it("returns blocking errors on empty, malformed, missing-column, or bad-row CSVs and commits nothing", async () => {
 		const before = rowCounts(db);
 
 		const cases = [
@@ -278,25 +278,25 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 					transactionsFiles: [{ fileName: `${label}.csv`, contents: csv }],
 				},
 			};
-			const preview = service.preview(input);
+			const preview = await service.preview(input);
 			expect(preview.canCommit, label).toBe(false);
 			expect(preview.errors[0], label).toMatch(expectedError);
-			expect(() =>
+			await expect(
 				service.commit(userId, { ...input, name: "Should Fail" }),
-			).toThrow(MigrationImportError);
+			).rejects.toThrow(MigrationImportError);
 		}
 
 		expect(rowCounts(db)).toEqual(before);
 	});
 
-	it("keeps Forecast Mode Actual accurate for imported income and expenses", () => {
+	it("keeps Forecast Mode Actual accurate for imported income and expenses", async () => {
 		const csv = [
 			"Date,Merchant,Category,Account,Amount,Id",
 			"2026-02-01,Employer,Paychecks,Checking,4000.00,m-inc",
 			"2026-02-10,Grocery Co,Groceries,Checking,-125.50,m-exp",
 		].join("\n");
 
-		const created = service.commit(userId, {
+		const created = await service.commit(userId, {
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "feb.csv", contents: csv }],
@@ -323,7 +323,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		).toBe(12_550);
 	});
 
-	it("surfaces Owner -> Member Attribution preview summary with a non-blocking warning when household owners appear", () => {
+	it("surfaces Owner -> Member Attribution preview summary with a non-blocking warning when household owners appear", async () => {
 		const csv = [
 			"Date,Merchant,Category,Account,Amount,Owner,Id",
 			"2026-02-01,Cafe,Coffee,Checking,-5.00,Alex,m-1",
@@ -332,7 +332,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			"2026-02-04,Utility,Bills,Checking,-80.00,,m-4",
 		].join("\n");
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "owners.csv", contents: csv }],
@@ -368,7 +368,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		);
 	});
 
-	it("pairs reciprocal Transfer and Credit Card Payment rows within ±3 days with deterministic tie-breaking and warns on unpaired rows", () => {
+	it("pairs reciprocal Transfer and Credit Card Payment rows within ±3 days with deterministic tie-breaking and warns on unpaired rows", async () => {
 		const csv = [
 			"Date,Merchant,Category,Account,Amount,Id",
 			// Closest-date tie-break: 2026-03-01 outflow matches 2026-03-01 (dist 0) over 2026-02-27 (dist 2)
@@ -389,7 +389,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			"2026-03-26,Zero,Transfer,Checking,0.00,zero-tx",
 		].join("\n");
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "transfers.csv", contents: csv }],
@@ -427,7 +427,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			}),
 		);
 
-		const created = service.commit(userId, {
+		const created = await service.commit(userId, {
 			source: "monarch",
 			bundle: {
 				transactionsFiles: [{ fileName: "transfers.csv", contents: csv }],
@@ -460,7 +460,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		).toBeNull();
 	});
 
-	it("passes the #358 worked acceptance example end-to-end across Preview, Commit, and Forecast Mode Actual", () => {
+	it("passes the #358 worked acceptance example end-to-end across Preview, Commit, and Forecast Mode Actual", async () => {
 		const fileA = [
 			"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Hidden,Id",
 			'2026-02-28,Blue Bottle,Coffee,Checking,BLUE BOTTLE #42,Client chat,-5.50,"Work, Reimbursable",Alex,false,m-1',
@@ -488,7 +488,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			},
 		};
 
-		const preview = service.preview(input);
+		const preview = await service.preview(input);
 		expect(preview.canCommit).toBe(true);
 		expect(preview.errors).toEqual([]);
 		expect(preview.budget?.mode).toBe("forecast");
@@ -534,7 +534,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			]),
 		);
 
-		const created = service.commit(userId, {
+		const created = await service.commit(userId, {
 			...input,
 			name: "Monarch Worked Example",
 		});

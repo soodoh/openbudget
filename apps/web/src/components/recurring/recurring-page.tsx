@@ -3,6 +3,8 @@ import {
 	formatMonth,
 	MonthNavigator,
 } from "@/components/budget/month-navigator";
+import { AllRecurringManager } from "@/components/recurring/all-recurring-manager";
+import { DetectedRecurringList } from "@/components/recurring/detected-recurring-list";
 import { RecurringCalendar } from "@/components/recurring/recurring-calendar";
 import {
 	formatDueDate,
@@ -17,7 +19,9 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+	type BudgetMode,
 	type Month,
 	monthFromDay,
 	RECURRING_TYPE_FILTERS,
@@ -36,7 +40,11 @@ import {
 	useRecurringMonth,
 	useUndoScheduledOccurrenceOverride,
 } from "@/lib/hooks/use-recurring";
-import { useSkipScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
+import {
+	usePostScheduledOccurrence,
+	useSkipScheduledOccurrence,
+	useUpdateScheduledTransaction,
+} from "@/lib/hooks/use-scheduled-transactions";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 
 /**
@@ -52,6 +60,19 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 	);
 }
 
+/**
+ * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
+ * future, that nothing yet resolves and that has no Skip or Link override.
+ */
+function canEnter(occurrence: RecurringOccurrenceDto): boolean {
+	return (
+		occurrence.scheduleStatus === "active" &&
+		occurrence.status !== "skipped" &&
+		occurrence.override === null &&
+		occurrence.resolution === null
+	);
+}
+
 /** Whether an Editor can Undo skip or Unlink: an Active schedule's override. */
 function canUndo(occurrence: RecurringOccurrenceDto): boolean {
 	return occurrence.scheduleStatus === "active" && occurrence.override !== null;
@@ -64,14 +85,78 @@ const RECURRING_VIEWS: { id: RecurringView; label: string }[] = [
 	{ id: "list", label: "List" },
 ];
 
+type RecurringTab = "schedule" | "all" | "detected";
+
 /**
- * The top-level Recurring page: every Scheduled Transaction occurrence in
- * the viewed month, with its confirmation-gated status, narrowed by type pill
- * and totalled in a summary strip, as a Calendar or a List. Owners and
- * Editors can Skip an occurrence or Link an existing transaction to it, and
- * undo either; Viewers only read.
+ * The top-level Recurring page: the viewed month's Scheduled Transaction
+ * occurrences (Calendar or List), the All Recurring manager that groups every
+ * schedule as Active, Paused or Ended, and the Detected Recurring candidates
+ * that local cadence detection finds in the ledger. Owners and Editors can
+ * Enter Now, Skip or Link an occurrence and undo either override, Pause, Resume
+ * or End its schedule, and create or edit schedules; Viewers only read.
  */
 export function RecurringPage({
+	budgetId,
+	budgetMode,
+	currency,
+	timezone,
+	readOnly,
+}: {
+	budgetId: string;
+	budgetMode: BudgetMode;
+	currency: string;
+	/** The budget's timezone: the page opens on its current month. */
+	timezone: string;
+	/** Viewer: hides every write action. */
+	readOnly: boolean;
+}) {
+	const [tab, setTab] = useState<RecurringTab>("schedule");
+	return (
+		<div className="mx-auto max-w-4xl space-y-5">
+			<div>
+				<h1 className="text-2xl font-semibold">Recurring</h1>
+				<p className="text-sm text-muted-foreground">
+					Bills, income, and transfers from your Scheduled Transactions.
+				</p>
+			</div>
+			<Tabs
+				value={tab}
+				onValueChange={(value) => setTab(value as RecurringTab)}
+				className="gap-5"
+			>
+				<TabsList aria-label="Recurring">
+					<TabsTrigger value="schedule">Schedule</TabsTrigger>
+					<TabsTrigger value="all">All Recurring</TabsTrigger>
+					<TabsTrigger value="detected">Detected Recurring</TabsTrigger>
+				</TabsList>
+				<TabsContent value="schedule" className="space-y-5">
+					<RecurringSchedule
+						budgetId={budgetId}
+						currency={currency}
+						timezone={timezone}
+						readOnly={readOnly}
+					/>
+				</TabsContent>
+				<TabsContent value="all">
+					<AllRecurringManager
+						budgetId={budgetId}
+						budgetMode={budgetMode}
+						currency={currency}
+						timezone={timezone}
+						month={monthFromDay(getTodayInTimezone(timezone))}
+						readOnly={readOnly}
+					/>
+				</TabsContent>
+				<TabsContent value="detected">
+					<DetectedRecurringList budgetId={budgetId} currency={currency} />
+				</TabsContent>
+			</Tabs>
+		</div>
+	);
+}
+
+/** The viewed month's occurrences, as a Calendar or a List. */
+function RecurringSchedule({
 	budgetId,
 	currency,
 	timezone,
@@ -79,9 +164,8 @@ export function RecurringPage({
 }: {
 	budgetId: string;
 	currency: string;
-	/** The budget's timezone: the page opens on its current month. */
 	timezone: string;
-	/** Viewer: hides Skip, Link, Undo skip and Unlink. */
+	/** Viewer: hides Enter Now, Skip, Link, Undo skip and Unlink. */
 	readOnly: boolean;
 }) {
 	const [month, setMonth] = useState<Month>(() =>
@@ -94,57 +178,77 @@ export function RecurringPage({
 		? filterRecurringOccurrences(data.occurrences, filter)
 		: [];
 	const skip = useSkipScheduledOccurrence(budgetId);
+	const enter = usePostScheduledOccurrence(budgetId);
 	const undo = useUndoScheduledOccurrenceOverride(budgetId);
+	const updateSchedule = useUpdateScheduledTransaction(budgetId);
 	const [linking, setLinking] = useState<RecurringOccurrenceDto | null>(null);
-	const actionError = skip.error ?? undo.error;
+	const actionError =
+		enter.error ?? skip.error ?? undo.error ?? updateSchedule.error;
 	const actionsFor = (
 		occurrence: RecurringOccurrenceDto,
 	): OccurrenceActions | null => {
 		if (readOnly) return null;
-		const target = {
-			scheduleId: occurrence.scheduleId,
-			occurrenceDate: occurrence.dueDate,
+		const { scheduleId } = occurrence;
+		const target = { scheduleId, occurrenceDate: occurrence.dueDate };
+		// Only one mutation's error shows at a time.
+		const resetErrors = () => {
+			enter.reset();
+			skip.reset();
+			undo.reset();
+			updateSchedule.reset();
 		};
 		const overridable = canOverride(occurrence);
 		const undoable = canUndo(occurrence);
-		if (!overridable && !undoable) return null;
 		return {
-			pending: skip.isPending || undo.isPending,
-			onSkip: overridable ? () => skip.mutate(target) : null,
+			pending:
+				enter.isPending ||
+				skip.isPending ||
+				undo.isPending ||
+				updateSchedule.isPending,
+			onEnter: canEnter(occurrence)
+				? () => {
+						resetErrors();
+						enter.mutate(target);
+					}
+				: null,
+			onSkip: overridable
+				? () => {
+						resetErrors();
+						skip.mutate(target);
+					}
+				: null,
 			onLink: overridable ? () => setLinking(occurrence) : null,
-			onUndo: undoable ? () => undo.mutate(target) : null,
+			onUndo: undoable
+				? () => {
+						resetErrors();
+						undo.mutate(target);
+					}
+				: null,
+			onStatus: (status) => {
+				resetErrors();
+				updateSchedule.mutate({ scheduleId, status });
+			},
 		};
 	};
 
 	return (
-		<div className="mx-auto max-w-4xl space-y-5">
-			<div className="flex flex-wrap items-end justify-between gap-3">
-				<div>
-					<h1 className="text-2xl font-semibold">Recurring</h1>
-					<p className="text-sm text-muted-foreground">
-						Bills, income, and transfers from your Scheduled Transactions.
-					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					<fieldset
-						aria-label="View"
-						className="flex min-w-0 gap-1 border-0 p-0"
-					>
-						{RECURRING_VIEWS.map(({ id, label }) => (
-							<Button
-								key={id}
-								type="button"
-								size="sm"
-								variant={view === id ? "default" : "outline"}
-								aria-pressed={view === id}
-								onClick={() => setView(id)}
-							>
-								{label}
-							</Button>
-						))}
-					</fieldset>
-					<MonthNavigator month={month} onMonthChange={setMonth} />
-				</div>
+		<>
+			<div className="flex flex-wrap items-center justify-end gap-2">
+				<fieldset aria-label="View" className="flex min-w-0 gap-1 border-0 p-0">
+					{RECURRING_VIEWS.map(({ id, label }) => (
+						<Button
+							key={id}
+							type="button"
+							size="sm"
+							variant={view === id ? "default" : "outline"}
+							aria-pressed={view === id}
+							onClick={() => setView(id)}
+						>
+							{label}
+						</Button>
+					))}
+				</fieldset>
+				<MonthNavigator month={month} onMonthChange={setMonth} />
 			</div>
 			{actionError && (
 				<p role="alert" className="text-sm text-destructive">
@@ -220,7 +324,7 @@ export function RecurringPage({
 					onClose={() => setLinking(null)}
 				/>
 			)}
-		</div>
+		</>
 	);
 }
 

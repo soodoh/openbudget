@@ -5,23 +5,21 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	MigrationPreview,
-	MigrationPreviewMemberAttribution,
-	MigrationPreviewTransferPairing,
 	MigrationSourceId,
 	MigrationWarning,
 } from "@/lib/contracts/migration";
 import type { NormalizedBudgetImport } from "./normalized-import";
+import type { MigrationPreviewMetadata } from "./source-adapter";
 import { importedBalances } from "./validate";
 
-/** A parsed, validated upload, ready to preview or commit. */
+/** A parsed, validated source payload, ready to preview or commit. */
 export interface StagedMigrationImport {
 	source: MigrationSourceId;
 	data: NormalizedBudgetImport | null;
 	warnings: MigrationWarning[];
-	/** How the adapter read the file when it isn't the current format. */
+	/** How the adapter read the source when it isn't the current format. */
 	sourceFormat: string | null;
-	memberAttribution: MigrationPreviewMemberAttribution[];
-	transferPairing: MigrationPreviewTransferPairing | null;
+	previewMetadata?: MigrationPreviewMetadata;
 	/** Blocking: when not empty the commit refuses the import. */
 	errors: string[];
 }
@@ -35,6 +33,9 @@ function modeSummary(
 		mode === "forecast"
 			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
 			: BUDGET_MODE_LABELS[mode];
+	if (source === "ynab") {
+		return `${label} (default for YNAB imports). To switch modes later, use Fresh Start.`;
+	}
 	if (source === "monarch") {
 		return `${label} (default for Monarch Money). To switch modes later, use Fresh Start.`;
 	}
@@ -47,8 +48,7 @@ export function buildMigrationPreview({
 	data,
 	warnings,
 	sourceFormat,
-	memberAttribution,
-	transferPairing,
+	previewMetadata,
 	errors,
 }: StagedMigrationImport): MigrationPreview {
 	if (!data)
@@ -66,6 +66,7 @@ export function buildMigrationPreview({
 			tags: [],
 			memberAttribution: [],
 			transferPairing: null,
+			flagTagMappings: [],
 		};
 
 	const totals = importedBalances(data);
@@ -76,9 +77,13 @@ export function buildMigrationPreview({
 				balance: 0,
 				transactionCount: 0,
 			};
+			const metadata = previewMetadata?.accounts?.get(account.ref);
 			return {
+				ref: account.ref,
 				name: account.name,
 				type: account.type,
+				sourceAccountType: metadata?.sourceAccountType ?? null,
+				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
 				family: isTrackingAccountType(account.type)
 					? ("tracking" as const)
 					: ("budget" as const),
@@ -165,11 +170,15 @@ export function buildMigrationPreview({
 			targetSnoozes: data.targetSnoozes.length,
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
+			transactionRules: data.transactionRules.length,
+			focusedViews: data.focusedViews.length,
+			importMappings: data.importMappings.length,
 		},
 		accounts,
 		categoryGroups,
 		tags,
-		memberAttribution,
-		transferPairing,
+		memberAttribution: previewMetadata?.memberAttribution ?? [],
+		transferPairing: previewMetadata?.transferPairing ?? null,
+		flagTagMappings: previewMetadata?.flagTagMappings ?? [],
 	};
 }

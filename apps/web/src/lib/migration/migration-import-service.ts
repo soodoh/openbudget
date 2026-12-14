@@ -8,6 +8,7 @@ import {
 	type MigrationCommitResult,
 	type MigrationPreview,
 	type MigrationPreviewInput,
+	type MigrationSourceId,
 } from "@/lib/contracts/migration";
 import {
 	ImportServiceError,
@@ -15,33 +16,24 @@ import {
 } from "@/lib/services/import-service";
 import { commitNormalizedImport } from "./commit";
 import { buildMigrationPreview, type StagedMigrationImport } from "./preview";
-import type { MigrationParseResult } from "./source-adapter";
+import {
+	MigrationImportError,
+	type MigrationImportErrorStatus,
+	type MigrationParseResult,
+	type MigrationSourceAdapter,
+} from "./source-adapter";
 import { MIGRATION_SOURCE_ADAPTERS } from "./sources";
 import { validateNormalizedImport } from "./validate";
 
+export { MigrationImportError, type MigrationImportErrorStatus };
+
 type Db = BunSQLiteDatabase<typeof schema>;
 
-export class MigrationImportError extends Error {
-	constructor(
-		message: string,
-		readonly status: 400 | 422,
-	) {
-		super(message);
-		this.name = "MigrationImportError";
-	}
-}
-
-function parseWithAdapter(
-	input: MigrationPreviewInput,
-): MigrationParseResult | null {
-	switch (input.source) {
-		case "openbudget_json":
-			return MIGRATION_SOURCE_ADAPTERS.openbudget_json?.parse(input) ?? null;
-		case "monarch":
-			return MIGRATION_SOURCE_ADAPTERS.monarch?.parse(input) ?? null;
-		case "ynab":
-			return MIGRATION_SOURCE_ADAPTERS.ynab?.parse(input) ?? null;
-	}
+async function runSourceAdapter<S extends MigrationSourceId>(
+	adapter: MigrationSourceAdapter<S>,
+	input: Extract<MigrationPreviewInput, { source: S }>,
+): Promise<MigrationParseResult> {
+	return adapter.load(input);
 }
 
 /**
@@ -49,11 +41,13 @@ function parseWithAdapter(
  * preview and the commit both start here, so the commit never accepts an
  * import the preview blocked.
  */
-export function stageMigrationImport(
+export async function stageMigrationImport(
 	input: MigrationPreviewInput,
-): StagedMigrationImport {
-	const parsed = parseWithAdapter(input);
-	if (!parsed) {
+): Promise<StagedMigrationImport> {
+	const adapter = MIGRATION_SOURCE_ADAPTERS[input.source] as
+		| MigrationSourceAdapter<typeof input.source>
+		| undefined;
+	if (!adapter) {
 		const label =
 			MIGRATION_SOURCES.find(({ id }) => id === input.source)?.label ??
 			input.source;
@@ -62,19 +56,16 @@ export function stageMigrationImport(
 			data: null,
 			warnings: [],
 			sourceFormat: null,
-			memberAttribution: [],
-			transferPairing: null,
 			errors: [`${label} imports are coming soon.`],
 		};
 	}
+	const parsed = await runSourceAdapter(adapter, input);
 	if (!parsed.ok)
 		return {
 			source: input.source,
 			data: null,
 			warnings: [],
 			sourceFormat: null,
-			memberAttribution: [],
-			transferPairing: null,
 			errors: parsed.errors,
 		};
 	return {
@@ -82,29 +73,31 @@ export function stageMigrationImport(
 		data: parsed.data,
 		warnings: parsed.warnings,
 		sourceFormat: parsed.sourceFormat,
-		memberAttribution: parsed.memberAttribution ?? [],
-		transferPairing: parsed.transferPairing ?? null,
+		previewMetadata: parsed.previewMetadata,
 		errors: validateNormalizedImport(parsed.data),
 	};
 }
 
 /**
- * **Migration Import**: any signed-in user can preview a source file and
- * restore it into a new **Budget** they alone own.
+ * **Migration Import**: any signed-in user can preview a source payload and
+ * import it into a new **Budget** they alone own.
  */
 export class MigrationImportService {
 	constructor(private readonly db: Db) {}
 
 	/** Writes nothing. */
-	preview(input: MigrationPreviewInput): MigrationPreview {
-		return buildMigrationPreview(stageMigrationImport(input));
+	async preview(input: MigrationPreviewInput): Promise<MigrationPreview> {
+		return buildMigrationPreview(await stageMigrationImport(input));
 	}
 
-	commit(userId: string, input: MigrationCommitInput): MigrationCommitResult {
-		const staged = stageMigrationImport(input);
+	async commit(
+		userId: string,
+		input: MigrationCommitInput,
+	): Promise<MigrationCommitResult> {
+		const staged = await stageMigrationImport(input);
 		if (!staged.data || staged.errors.length > 0)
 			throw new MigrationImportError(
-				staged.errors[0] ?? "This file can't be imported.",
+				staged.errors[0] ?? "This import can't be committed.",
 				422,
 			);
 		return commitNormalizedImport(this.db, userId, staged.data, {
@@ -114,27 +107,32 @@ export class MigrationImportService {
 }
 
 /**
- * Reads a Migration Import request body (bounded, since it carries the whole
+ * Reads a Migration Import request body (bounded, since it can carry a full
  * source file), validates it with `schema`, and maps import errors to JSON
  * responses. Routes stay transport-only.
  */
 export async function migrationImportResponse<T>(
 	request: Request,
 	schema: z.ZodType<T>,
-	run: (input: T) => Response,
+	run: (input: T) => Response | Promise<Response>,
+	options?: { maxBytes?: number; invalidMessage?: string },
 ): Promise<Response> {
 	try {
 		const body = await readBoundedJsonObject(
 			request,
-			MAX_MIGRATION_IMPORT_BYTES,
+			options?.maxBytes ?? MAX_MIGRATION_IMPORT_BYTES,
 		);
 		const input = schema.safeParse(body);
 		if (!input.success)
 			return Response.json(
-				{ error: "Choose a source, a file and a Budget name" },
+				{
+					error:
+						options?.invalidMessage ??
+						"Provide a valid import source, payload, and Budget name.",
+				},
 				{ status: 400 },
 			);
-		return run(input.data);
+		return await run(input.data);
 	} catch (error) {
 		if (
 			error instanceof ImportServiceError ||

@@ -457,6 +457,37 @@ export const SCHEDULE_FREQUENCY_LABELS: Record<ScheduleFrequency, string> = {
 	every_other_year: "Every Other Year",
 	custom_days: "Custom Days",
 };
+/** What a schedule's cadence reads as: "Monthly", or "Every 10d". */
+export function scheduleFrequencyLabel({
+	frequency,
+	intervalDays,
+}: {
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+}): string {
+	return frequency === "custom_days" && intervalDays
+		? `Every ${intervalDays}d`
+		: SCHEDULE_FREQUENCY_LABELS[frequency];
+}
+export function scheduleAutoPostLabel(autoPost: boolean): string {
+	return autoPost ? "Auto-post" : "Reminder only";
+}
+export function scheduleSplitLabel(splitCount: number): string {
+	return `Split (${splitCount})`;
+}
+/**
+ * The cadences local detection proposes for a Detected Recurring candidate:
+ * weekly, biweekly, monthly, quarterly and yearly.
+ */
+export const DETECTED_RECURRING_FREQUENCIES = [
+	"weekly",
+	"biweekly",
+	"monthly",
+	"every_3_months",
+	"yearly",
+] as const satisfies readonly ScheduleFrequency[];
+export type DetectedRecurringFrequency =
+	(typeof DETECTED_RECURRING_FREQUENCIES)[number];
 export const SCHEDULE_STATUSES = ["active", "paused", "ended"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
 /**

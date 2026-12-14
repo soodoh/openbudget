@@ -729,6 +729,9 @@ function parseMonarchBundle(
 		scheduledTransactions: [],
 		balanceSnapshots: [],
 		syncedTransactionTombstones: [],
+		transactionRules: [],
+		focusedViews: [],
+		importMappings: [],
 	};
 
 	return {
@@ -736,8 +739,10 @@ function parseMonarchBundle(
 		data,
 		warnings,
 		sourceFormat: null,
-		memberAttribution,
-		transferPairing,
+		previewMetadata: {
+			memberAttribution,
+			transferPairing,
+		},
 	};
 }
 
@@ -747,5 +752,5 @@ function parseMonarchBundle(
  */
 export const monarchCsvAdapter: MigrationSourceAdapter<"monarch"> = {
 	id: "monarch",
-	parse: ({ bundle }) => parseMonarchBundle(bundle.transactionsFiles),
+	load: ({ bundle }) => parseMonarchBundle(bundle.transactionsFiles),
 };

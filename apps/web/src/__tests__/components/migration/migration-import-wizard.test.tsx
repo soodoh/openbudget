@@ -3,10 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MigrationImportWizard } from "@/components/migration/migration-import-wizard";
-import type { MigrationPreview } from "@/lib/contracts/migration";
+import type {
+	MigrationCommitResult,
+	MigrationPreview,
+	YnabPlanSummary,
+} from "@/lib/contracts/migration";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 const BACKUP = JSON.stringify({ formatVersion: 2, budget: { name: "Home" } });
@@ -49,11 +54,17 @@ const preview: MigrationPreview = {
 		targetSnoozes: 0,
 		scheduledTransactions: 1,
 		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
 	},
 	accounts: [
 		{
+			ref: "acc-checking",
 			name: "Checking",
 			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -63,8 +74,11 @@ const preview: MigrationPreview = {
 			matches: true,
 		},
 		{
+			ref: "acc-visa",
 			name: "Visa",
 			type: "credit_card",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -78,6 +92,7 @@ const preview: MigrationPreview = {
 	tags: [],
 	memberAttribution: [],
 	transferPairing: null,
+	flagTagMappings: [],
 };
 
 const monarchPreview: MigrationPreview = {
@@ -123,11 +138,17 @@ const monarchPreview: MigrationPreview = {
 		targetSnoozes: 0,
 		scheduledTransactions: 0,
 		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
 	},
 	accounts: [
 		{
+			ref: "account-1",
 			name: "Checking",
 			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -137,8 +158,11 @@ const monarchPreview: MigrationPreview = {
 			matches: true,
 		},
 		{
+			ref: "account-2",
 			name: "Sapphire",
 			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -203,29 +227,166 @@ const monarchPreview: MigrationPreview = {
 			},
 		],
 	},
+	flagTagMappings: [],
 };
 
-function stubApi(previewBody: MigrationPreview) {
-	const fetchMock = vi.fn(async (url: string) =>
-		url === "/api/budgets/import/preview"
-			? Response.json(previewBody)
-			: Response.json(
-					{ id: "new-budget", name: "Home (restored)", mode: "zero_based" },
-					{ status: 201 },
-				),
-	);
+const ynabPreview: MigrationPreview = {
+	source: "ynab",
+	canCommit: true,
+	errors: [],
+	sourceFormat: null,
+	warnings: [
+		{
+			code: "ynab_loan_accounts_mapped_to_tracking",
+			message:
+				"1 YNAB loan account (Home Mortgage) will be imported as Tracking Accounts (Other Liability) with loan subtype, APR, and minimum monthly payment saved in account notes.",
+		},
+	],
+	budget: {
+		name: "YNAB Household",
+		currency: "USD",
+		mode: "zero_based",
+		timezone: "UTC",
+		forecastLayout: "flex",
+	},
+	modeSummary:
+		"Zero-Based Mode (default for YNAB imports). To switch modes later, use Fresh Start.",
+	counts: {
+		accounts: 3,
+		budgetAccounts: 1,
+		trackingAccounts: 2,
+		closedAccounts: 1,
+		categoryGroups: 2,
+		categories: 4,
+		payees: 3,
+		tags: 2,
+		transactions: 10,
+		splits: 2,
+		transfers: 1,
+		assignedMonths: 3,
+		targets: 0,
+		targetSnoozes: 0,
+		scheduledTransactions: 0,
+		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
+	},
+	accounts: [
+		{
+			ref: "acc-checking",
+			name: "Checking",
+			type: "checking",
+			sourceAccountType: "checking",
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 5,
+			balance: 150_000,
+			sourceBalance: 150_000,
+			matches: true,
+		},
+		{
+			ref: "acc-mortgage",
+			name: "Home Mortgage",
+			type: "other_liability",
+			sourceAccountType: "mortgage",
+			canOverrideAsCreditCard: false,
+			family: "tracking",
+			onBudget: false,
+			closed: false,
+			transactionCount: 3,
+			balance: -25_000_000,
+			sourceBalance: -25_000_000,
+			matches: true,
+		},
+		{
+			ref: "acc-old-loc",
+			name: "Old HELOC",
+			type: "other_liability",
+			sourceAccountType: "lineOfCredit",
+			canOverrideAsCreditCard: true,
+			family: "tracking",
+			onBudget: false,
+			closed: true,
+			transactionCount: 2,
+			balance: 0,
+			sourceBalance: 0,
+			matches: true,
+		},
+	],
+	categoryGroups: [],
+	tags: [],
+	memberAttribution: [],
+	transferPairing: null,
+	flagTagMappings: [
+		{
+			flagColor: "red",
+			flagName: "Tax Deductible",
+			tagName: "Tax Deductible",
+			tagColor: "red",
+			transactionCount: 4,
+		},
+		{
+			flagColor: "blue",
+			flagName: null,
+			tagName: "Blue",
+			tagColor: "blue",
+			transactionCount: 1,
+		},
+	],
+};
+
+const DEFAULT_YNAB_PLANS: YnabPlanSummary[] = [
+	{
+		id: "plan-1",
+		name: "YNAB Household",
+		lastModifiedOn: "2026-03-10T12:00:00Z",
+		currencyCode: "USD",
+	},
+	{
+		id: "plan-2",
+		name: "Side Business",
+		lastModifiedOn: "2026-02-01T12:00:00Z",
+		currencyCode: "USD",
+	},
+];
+
+function stubApi(
+	previewBody: MigrationPreview,
+	options?: {
+		ynabPlans?: YnabPlanSummary[];
+		commitBody?: MigrationCommitResult;
+	},
+) {
+	const plans = options?.ynabPlans ?? DEFAULT_YNAB_PLANS;
+	const commitBody: MigrationCommitResult = options?.commitBody ?? {
+		id: "new-budget",
+		name: "Home (restored)",
+		mode: "zero_based",
+	};
+	const fetchMock = vi.fn(async (url: string) => {
+		if (url === "/api/budgets/import/ynab/plans") {
+			return Response.json({ plans });
+		}
+		if (url === "/api/budgets/import/preview") {
+			return Response.json(previewBody);
+		}
+		return Response.json(commitBody, { status: 201 });
+	});
 	vi.stubGlobal("fetch", fetchMock);
 	return fetchMock;
 }
 
-async function renderWizard() {
+async function renderWizard(queryClient = new QueryClient()) {
 	const onCommitted = vi.fn();
-	await render(
-		<QueryClientProvider client={new QueryClient()}>
+	const rendered = await render(
+		<QueryClientProvider client={queryClient}>
 			<MigrationImportWizard onCommitted={onCommitted} />
 		</QueryClientProvider>,
 	);
-	return onCommitted;
+	return { onCommitted, queryClient, unmount: rendered.unmount };
 }
 
 async function uploadBackup() {
@@ -236,20 +397,15 @@ async function uploadBackup() {
 
 it("uploads a backup, previews it without a mode choice, and restores it under the chosen name", async () => {
 	const fetchMock = stubApi(preview);
-	const onCommitted = await renderWizard();
+	const { onCommitted } = await renderWizard();
 
 	await expect
 		.element(page.getByRole("radio", { name: "OpenBudget JSON Backup" }))
 		.toBeChecked();
-	await expect
-		.element(page.getByRole("radio", { name: "YNAB" }))
-		.toBeDisabled();
+	await expect.element(page.getByRole("radio", { name: "YNAB" })).toBeEnabled();
 	await expect
 		.element(page.getByRole("radio", { name: "Monarch Money" }))
 		.toBeEnabled();
-	await expect
-		.element(page.getByRole("radio", { name: "YNAB" }))
-		.toHaveAccessibleDescription(/^Coming soon\./);
 
 	await uploadBackup();
 
@@ -312,7 +468,7 @@ it("shows the newer-OpenBudget error and blocks the restore", async () => {
 		counts: null,
 		accounts: [],
 	});
-	const onCommitted = await renderWizard();
+	const { onCommitted } = await renderWizard();
 
 	await uploadBackup();
 
@@ -351,8 +507,14 @@ it("shows no format label for a current backup", async () => {
 });
 
 it("uploads and removes multiple Monarch Transactions CSV files, renders the Monarch preview, and commits", async () => {
-	const fetchMock = stubApi(monarchPreview);
-	const onCommitted = await renderWizard();
+	const fetchMock = stubApi(monarchPreview, {
+		commitBody: {
+			id: "new-monarch-budget",
+			name: "Household Monarch",
+			mode: "forecast",
+		},
+	});
+	const { onCommitted } = await renderWizard();
 
 	const monarchRadio = page.getByRole("radio", { name: "Monarch Money" });
 	await expect.element(monarchRadio).toBeEnabled();
@@ -425,7 +587,7 @@ it("uploads and removes multiple Monarch Transactions CSV files, renders the Mon
 	await page.getByRole("button", { name: "Import Budget" }).click();
 
 	await vi.waitFor(() =>
-		expect(onCommitted).toHaveBeenCalledWith("new-budget"),
+		expect(onCommitted).toHaveBeenCalledWith("new-monarch-budget"),
 	);
 	expect(fetchMock).toHaveBeenNthCalledWith(
 		1,
@@ -476,7 +638,7 @@ it("blocks Monarch commit when preview reports malformed CSV errors", async () =
 		memberAttribution: [],
 		transferPairing: null,
 	});
-	const onCommitted = await renderWizard();
+	const { onCommitted } = await renderWizard();
 
 	await page.getByRole("radio", { name: "Monarch Money" }).click();
 	await page
@@ -563,4 +725,268 @@ it("renders OpenBudget backup previews with duplicate Category Group and Categor
 
 	await expect.element(page.getByText("Rent")).toBeVisible();
 	await expect.element(page.getByText("Utilities").first()).toBeVisible();
+});
+
+it("connects YNAB via in-memory PAT without touching browser storage, previews Flag -> Tag and account mappings, and commits", async () => {
+	const secretPat = "ynab_wizard_secret_pat_never_store";
+	const localSetItem = vi.spyOn(Storage.prototype, "setItem");
+	const fetchMock = stubApi(ynabPreview, {
+		commitBody: {
+			id: "new-ynab-budget",
+			name: "YNAB Household",
+			mode: "zero_based",
+		},
+	});
+
+	const { onCommitted, queryClient } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await expect.element(page.getByText("Connect YNAB API (PAT)")).toBeVisible();
+	await expect.element(page.getByText(/never saved/i)).toBeVisible();
+
+	const tokenInput = page.getByLabelText("YNAB Personal Access Token");
+	await expect.element(tokenInput).toHaveAttribute("type", "password");
+	await tokenInput.fill(secretPat);
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+
+	const planSelect = page.getByLabelText("YNAB Plan");
+	await expect.element(planSelect).toBeVisible();
+	await planSelect.selectOptions("plan-1");
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	// Preview displays mode summary, warnings, closed account count, account type mapping, and Flag -> Tag table
+	await expect
+		.element(page.getByText(/Zero-Based Mode \(default for YNAB imports\)/))
+		.toBeVisible();
+	await expect
+		.element(page.getByText(/1 YNAB loan account \(Home Mortgage\)/))
+		.toBeVisible();
+	const counts = page.getByRole("table", { name: "Import counts" });
+	await expect
+		.element(counts.getByRole("row", { name: "Closed accounts 1" }))
+		.toBeVisible();
+	const balances = page.getByRole("table", { name: "Account balances" });
+	await expect
+		.element(
+			balances.getByRole("row", {
+				name: /Home Mortgage.*Other Liability.*Mortgage.*Matches/,
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(
+			balances.getByRole("row", {
+				name: /Old HELOC.*Closed.*Line of Credit.*Matches/,
+			}),
+		)
+		.toBeVisible();
+	const flagTable = page.getByRole("table", { name: "Flag to Tag mapping" });
+	await expect
+		.element(flagTable.getByRole("row", { name: /Red.*Tax Deductible.*4/ }))
+		.toBeVisible();
+	await expect
+		.element(flagTable.getByRole("row", { name: /Blue.*Blue.*1/ }))
+		.toBeVisible();
+
+	// Commit
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() =>
+		expect(onCommitted).toHaveBeenCalledWith("new-ynab-budget"),
+	);
+
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		1,
+		"/api/budgets/import/ynab/plans",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({ accessToken: secretPat }),
+		}),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		2,
+		"/api/budgets/import/preview",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({
+				source: "ynab",
+				ynabApi: { accessToken: secretPat, planId: "plan-1" },
+			}),
+		}),
+	);
+	expect(fetchMock).toHaveBeenNthCalledWith(
+		3,
+		"/api/budgets/import",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({
+				source: "ynab",
+				ynabApi: { accessToken: secretPat, planId: "plan-1" },
+				name: "YNAB Household",
+			}),
+		}),
+	);
+
+	// Zero browser storage persistence and mutation cache evicted (gcTime: 0)
+	expect(localSetItem).not.toHaveBeenCalled();
+	expect(JSON.stringify(window.localStorage)).not.toContain(secretPat);
+	expect(JSON.stringify(window.sessionStorage)).not.toContain(secretPat);
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secretPat);
+	});
+	localSetItem.mockRestore();
+});
+
+it("clears the in-memory YNAB PAT when resetting from Preview", async () => {
+	const secretPat = "ynab_wizard_secret_reset_test";
+	stubApi(ynabPreview, {
+		ynabPlans: [
+			{
+				id: "plan-1",
+				name: "YNAB Household",
+				lastModifiedOn: null,
+				currencyCode: "USD",
+			},
+		],
+	});
+
+	const { queryClient } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByLabelText("YNAB Personal Access Token").fill(secretPat);
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+	await expect
+		.element(page.getByRole("button", { name: "Import Budget" }))
+		.toBeVisible();
+
+	await page.getByRole("button", { name: "Start over" }).click();
+	const tokenInput = page.getByLabelText("YNAB Personal Access Token");
+	await expect.element(tokenInput).toHaveValue("");
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secretPat);
+	});
+});
+
+it("evicts PAT mutation variables on token edit after plan load and on unmount", async () => {
+	const firstPat = "ynab_wizard_secret_first_pat";
+	const secondPat = "ynab_wizard_secret_unmount_pat";
+	stubApi(ynabPreview);
+
+	const { queryClient, unmount } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	const tokenInput = page.getByLabelText("YNAB Personal Access Token");
+	await tokenInput.fill(firstPat);
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+
+	// Editing the PAT input after a successful plan load drops the prior PAT from MutationCache.
+	await tokenInput.fill(secondPat);
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(firstPat);
+	});
+
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+
+	// Unmounting the wizard clears transient PAT variables from MutationCache.
+	await unmount();
+	await vi.waitFor(() => {
+		expect(
+			JSON.stringify(
+				queryClient
+					.getMutationCache()
+					.getAll()
+					.map((m) => m.state.variables),
+			),
+		).not.toContain(secondPat);
+	});
+});
+
+it("renders Preview errors safely without crashing when the source currency is unsupported", async () => {
+	stubApi(
+		{
+			...ynabPreview,
+			canCommit: false,
+			errors: ["The currency NOT_ISO isn't supported."],
+			budget: {
+				name: "Bad Currency Plan",
+				currency: "NOT_ISO",
+				mode: "zero_based",
+				timezone: "UTC",
+				forecastLayout: "flex",
+			},
+			accounts: [
+				{
+					ref: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					sourceAccountType: "checking",
+					canOverrideAsCreditCard: false,
+					family: "budget",
+					onBudget: true,
+					closed: false,
+					transactionCount: 1,
+					balance: 150_000,
+					sourceBalance: 140_000,
+					matches: false,
+				},
+			],
+		},
+		{
+			ynabPlans: [
+				{
+					id: "plan-bad-currency",
+					name: "Bad Currency Plan",
+					lastModifiedOn: null,
+					currencyCode: "NOT_ISO",
+				},
+			],
+		},
+	);
+
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByLabelText("YNAB Personal Access Token").fill("pat-token");
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByText("The currency NOT_ISO isn't supported."))
+		.toBeVisible();
+	const balances = page.getByRole("table", { name: "Account balances" });
+	await expect
+		.element(
+			balances.getByRole("row", {
+				name: /Checking.*1500\.00 NOT_ISO.*Source shows 1400\.00 NOT_ISO/,
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Import Budget" }))
+		.toBeDisabled();
 });

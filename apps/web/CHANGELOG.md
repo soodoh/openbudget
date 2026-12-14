@@ -1,5 +1,32 @@
 # web
 
+## 0.26.0
+
+### Minor Changes
+
+- 250b320: Restoring an OpenBudget JSON backup now brings back Transaction Rules, saved Focused Views and import mappings.
+  - Transaction Rules keep their cascade order and their on/off, stop and Needs Attention flags. Every Payee, Category, Tag and account a rule names points at the restored one, so the rules work straight after the restore. A Needs Review rule assigns Anyone, because the backup leaves out users.
+  - Saved Focused Views keep their order and filter to the restored Categories. Saved CSV/OFX import mappings come back as they were.
+  - The JSON backup has a new `formatVersion` that includes them (`transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`). Older backups still restore, without them. An OpenBudget from before this change refuses the new file as coming from a newer version.
+  - A rule that names a Payee, Category, Tag or account deleted before the backup isn't restored, and the import preview warns about it. The preview also counts rules, Focused Views and import mappings.
+- 63157de: Enter Now on any unresolved Recurring occurrence, past or future, not just the schedule's next one. It posts a reviewed transaction dated on that occurrence, which then shows Paid; entering an occurrence other than the next one leaves the schedule's next date alone. A second Enter Now on the same occurrence is rejected, Skipped, Linked, and already-resolved occurrences offer no Enter Now, and Viewers see no action.
+
+## 0.25.0
+
+### Minor Changes
+
+- 48cfb70: Add an orphan sweep that keeps Attachment storage in line with the database after a crash or an interrupted delete.
+  - Every 24 hours (waiting one interval after startup before the first run), it deletes every file still queued for deletion and every file with no Attachment that is older than 1 hour. A file it cannot delete is logged and retried on the next run.
+  - `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS` sets how often it runs (`0` turns it off), and `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS` sets how old a file must be before it counts as an orphan.
+- 7165d6f: Single-account Register CSV import now auto-detects Monarch Money Transactions CSV exports (`Date`, `Merchant`, `Category`, `Account`, `Original Statement`, `Notes`, `Amount`, `Tags`, plus optional `Owner`, `Hidden`, and `Id`), mapping `Merchant` to Payee, `Original Statement` to immutable Original Statement, `Notes` to memo, `Amount` to single signed amount, and `Id` (when present) to `importId`. The Register Import dialog also exposes an optional Original Statement column selector and shows a detected-preset indicator while keeping manual overrides and saved mapping presets unchanged.
+- d38b314: Add an All Recurring tab to the Recurring page. It groups every Scheduled Transaction into Active, Paused and Ended, and each schedule expands to the occurrences it posted or had linked. Owners and Editors can add and edit schedules there with the register's schedule editor, and Pause, Resume or End a schedule from the tab or from one of its occurrences in the List or Calendar day agenda. Viewers get a read-only tab.
+
+## 0.24.0
+
+### Minor Changes
+
+- 65ca2ed: The Recurring page has a Detected Recurring tab. It lists repeating transactions that no Scheduled Transaction covers yet, found locally in the ledger: each Payee's streams by amount and weekly, biweekly, monthly, quarterly or yearly cadence, with their history, a suggested frequency and a suggested auto-post setting (off when the amounts vary). Hide Amounts masks their amounts.
+
 ## 0.23.0
 
 ### Minor Changes
