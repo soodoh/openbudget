@@ -12,6 +12,13 @@ import {
 	getNetWorthReport,
 	getSpendingReport,
 } from "./endpoints/reports";
+import {
+	createScheduledTransaction,
+	deleteScheduledTransaction,
+	getScheduledTransaction,
+	listScheduledTransactions,
+	updateScheduledTransaction,
+} from "./endpoints/scheduled-transactions";
 import { createTarget, listTargets, updateTarget } from "./endpoints/targets";
 import {
 	createTransaction,
@@ -48,6 +55,11 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	listTargets,
 	createTarget,
 	updateTarget,
+	listScheduledTransactions,
+	getScheduledTransaction,
+	createScheduledTransaction,
+	updateScheduledTransaction,
+	deleteScheduledTransaction,
 	getSpendingReport,
 	getIncomeExpenseReport,
 	getNetWorthReport,

@@ -158,7 +158,8 @@ function toApiTransaction(
 	return toApiTransactions(db, budgetId, [row])[0];
 }
 
-const splitLine = z.object({
+/** A split line in a create or update body; Scheduled Transactions reuse it. */
+export const splitLine = z.object({
 	category_id: id.nullable().optional(),
 	payee_id: id.nullable().optional(),
 	transfer_account_id: id
