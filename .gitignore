@@ -55,6 +55,7 @@ coverage/
 apps/web/e2e/.auth/
 apps/web/test-results/
 apps/web/playwright-report/
+apps/web/visual-results/
 
 # Worktrees
 .worktrees/
