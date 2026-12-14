@@ -272,32 +272,33 @@ export function MigrationImportWizard({
 		showingYnabApiPreview ||
 		showingYnabZipPreview
 	) {
-		const sourceLabel =
-			source === "ynab"
-				? ynabMethod === "zip"
-					? (ynabZipUpload?.fileName ?? result.budget?.name ?? "")
-					: (selectedYnabPlan?.name ??
-						result.budget?.name ??
-						selectedYnabPlanId)
-				: (upload?.fileName ?? "");
-		const sourcePrefix =
-			source === "ynab"
-				? ynabMethod === "zip"
-					? "YNAB Export ZIP"
-					: "YNAB Plan"
-				: "File";
-		const errorTitle =
-			source === "ynab"
-				? ynabMethod === "zip"
-					? "This YNAB export ZIP can't be imported"
-					: "This YNAB plan can't be imported"
-				: "This file can't be imported";
+		const previewSourceMeta =
+			source === "openbudget_json"
+				? {
+						sourcePrefix: "File",
+						sourceLabel: upload?.fileName ?? "",
+						errorTitle: "This file can't be imported",
+					}
+				: ynabMethod === "zip"
+					? {
+							sourcePrefix: "YNAB Export ZIP",
+							sourceLabel: ynabZipUpload?.fileName ?? result.budget?.name ?? "",
+							errorTitle: "This YNAB export ZIP can't be imported",
+						}
+					: {
+							sourcePrefix: "YNAB Plan",
+							sourceLabel:
+								selectedYnabPlan?.name ??
+								result.budget?.name ??
+								selectedYnabPlanId,
+							errorTitle: "This YNAB plan can't be imported",
+						};
 		return (
 			<MigrationPreviewStep
 				preview={result}
-				sourcePrefix={sourcePrefix}
-				sourceLabel={sourceLabel}
-				errorTitle={errorTitle}
+				sourcePrefix={previewSourceMeta.sourcePrefix}
+				sourceLabel={previewSourceMeta.sourceLabel}
+				errorTitle={previewSourceMeta.errorTitle}
 				name={name}
 				onNameChange={setName}
 				onSubmit={submit}
@@ -354,31 +355,19 @@ export function MigrationImportWizard({
 			</fieldset>
 
 			{source === "openbudget_json" && (
-				<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
-					<Upload className="size-6 text-muted-foreground" />
-					<p className="text-sm font-medium">
-						{preview.isPending
+				<FileUploadDropzone
+					inputRef={fileInputRef}
+					accept=".json,application/json"
+					inputAriaLabel="Choose backup file"
+					prompt={
+						preview.isPending
 							? `Reading ${upload?.fileName ?? "file"}…`
-							: "Choose the Budget Backup's .json file"}
-					</p>
-					<input
-						ref={fileInputRef}
-						type="file"
-						accept=".json,application/json"
-						aria-label="Choose backup file"
-						className="sr-only"
-						onChange={(event) => void chooseFile(event.target.files?.[0])}
-					/>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={preview.isPending}
-						onClick={() => fileInputRef.current?.click()}
-					>
-						Choose File
-					</Button>
-				</section>
+							: "Choose the Budget Backup's .json file"
+					}
+					buttonLabel="Choose File"
+					disabled={preview.isPending}
+					onSelectFile={(file) => void chooseFile(file)}
+				/>
 			)}
 
 			{source === "ynab" && (
@@ -497,33 +486,19 @@ export function MigrationImportWizard({
 								</CardDescription>
 							</CardHeader>
 							<CardContent>
-								<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
-									<Upload className="size-6 text-muted-foreground" />
-									<p className="text-sm font-medium">
-										{preview.isPending
+								<FileUploadDropzone
+									inputRef={ynabZipInputRef}
+									accept=".zip,application/zip,application/x-zip-compressed"
+									inputAriaLabel="Choose YNAB export ZIP file"
+									prompt={
+										preview.isPending
 											? `Reading ${ynabZipUpload?.fileName ?? "archive"}…`
-											: "Choose your YNAB Export .zip file"}
-									</p>
-									<input
-										ref={ynabZipInputRef}
-										type="file"
-										accept=".zip,application/zip,application/x-zip-compressed"
-										aria-label="Choose YNAB export ZIP file"
-										className="sr-only"
-										onChange={(event) =>
-											void chooseYnabZipFile(event.target.files?.[0])
-										}
-									/>
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										disabled={preview.isPending}
-										onClick={() => ynabZipInputRef.current?.click()}
-									>
-										Choose ZIP File
-									</Button>
-								</section>
+											: "Choose your YNAB Export .zip file"
+									}
+									buttonLabel="Choose ZIP File"
+									disabled={preview.isPending}
+									onSelectFile={(file) => void chooseYnabZipFile(file)}
+								/>
 							</CardContent>
 						</Card>
 					</TabsContent>
@@ -536,6 +511,48 @@ export function MigrationImportWizard({
 				</p>
 			)}
 		</div>
+	);
+}
+
+function FileUploadDropzone({
+	inputRef,
+	accept,
+	inputAriaLabel,
+	prompt,
+	buttonLabel,
+	disabled,
+	onSelectFile,
+}: {
+	inputRef: React.RefObject<HTMLInputElement | null>;
+	accept: string;
+	inputAriaLabel: string;
+	prompt: string;
+	buttonLabel: string;
+	disabled: boolean;
+	onSelectFile: (file: File | undefined) => void;
+}) {
+	return (
+		<section className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center">
+			<Upload className="size-6 text-muted-foreground" />
+			<p className="text-sm font-medium">{prompt}</p>
+			<input
+				ref={inputRef}
+				type="file"
+				accept={accept}
+				aria-label={inputAriaLabel}
+				className="sr-only"
+				onChange={(event) => onSelectFile(event.target.files?.[0])}
+			/>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				disabled={disabled}
+				onClick={() => inputRef.current?.click()}
+			>
+				{buttonLabel}
+			</Button>
+		</section>
 	);
 }
 

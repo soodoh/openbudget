@@ -1,4 +1,3 @@
-import { deflateRawSync } from "node:zlib";
 import { eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +10,7 @@ import {
 import { AccountService } from "@/lib/services/account-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
+import { buildZipArchive } from "./zip-fixture";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -30,113 +30,6 @@ function insertUser(db: Db): string {
 		})
 		.run();
 	return id;
-}
-
-const CRC_TABLE = (() => {
-	const table = new Uint32Array(256);
-	for (let i = 0; i < 256; i++) {
-		let c = i;
-		for (let j = 0; j < 8; j++) {
-			c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-		}
-		table[i] = c >>> 0;
-	}
-	return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-	let crc = 0xffffffff;
-	for (let i = 0; i < bytes.length; i++) {
-		crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-	}
-	return (crc ^ 0xffffffff) >>> 0;
-}
-
-interface ZipEntrySpec {
-	name: string;
-	content: string | Uint8Array;
-	method?: "store" | "deflate";
-	flags?: number;
-	overrideUncompressedSize?: number;
-	overrideCrc32?: number;
-}
-
-/** Builds a real standard PKZIP archive in memory for fixture tests. */
-function buildZipArchive(entries: ZipEntrySpec[]): Buffer {
-	const localChunks: Buffer[] = [];
-	const centralChunks: Buffer[] = [];
-	let offset = 0;
-
-	for (const entry of entries) {
-		const nameBytes = Buffer.from(entry.name, "utf8");
-		const rawBytes =
-			typeof entry.content === "string"
-				? Buffer.from(entry.content, "utf8")
-				: Buffer.from(entry.content);
-		const method = entry.method ?? "deflate";
-		const compressionMethod = method === "store" ? 0 : 8;
-		const compressedBytes =
-			method === "store" ? rawBytes : deflateRawSync(rawBytes);
-		const flags = entry.flags ?? 0x0800; // UTF-8 filename flag
-		const entryCrc = entry.overrideCrc32 ?? crc32(rawBytes);
-		const uncompressedSize =
-			entry.overrideUncompressedSize ?? rawBytes.byteLength;
-
-		// Local File Header (30 bytes + name)
-		const localHeader = Buffer.alloc(30);
-		localHeader.writeUInt32LE(0x04034b50, 0);
-		localHeader.writeUInt16LE(20, 4); // version needed
-		localHeader.writeUInt16LE(flags, 6);
-		localHeader.writeUInt16LE(compressionMethod, 8);
-		localHeader.writeUInt16LE(0, 10); // mod time
-		localHeader.writeUInt16LE(0, 12); // mod date
-		localHeader.writeUInt32LE(entryCrc, 14);
-		localHeader.writeUInt32LE(compressedBytes.byteLength, 18);
-		localHeader.writeUInt32LE(uncompressedSize, 22);
-		localHeader.writeUInt16LE(nameBytes.byteLength, 26);
-		localHeader.writeUInt16LE(0, 28); // extra length
-
-		localChunks.push(localHeader, nameBytes, compressedBytes);
-
-		// Central Directory Header (46 bytes + name)
-		const centralHeader = Buffer.alloc(46);
-		centralHeader.writeUInt32LE(0x02014b50, 0);
-		centralHeader.writeUInt16LE(20, 4); // version made by
-		centralHeader.writeUInt16LE(20, 6); // version needed
-		centralHeader.writeUInt16LE(flags, 8);
-		centralHeader.writeUInt16LE(compressionMethod, 10);
-		centralHeader.writeUInt16LE(0, 12); // mod time
-		centralHeader.writeUInt16LE(0, 14); // mod date
-		centralHeader.writeUInt32LE(entryCrc, 16);
-		centralHeader.writeUInt32LE(compressedBytes.byteLength, 20);
-		centralHeader.writeUInt32LE(uncompressedSize, 24);
-		centralHeader.writeUInt16LE(nameBytes.byteLength, 28);
-		centralHeader.writeUInt16LE(0, 30); // extra length
-		centralHeader.writeUInt16LE(0, 32); // comment length
-		centralHeader.writeUInt16LE(0, 34); // disk number
-		centralHeader.writeUInt16LE(0, 36); // internal attrs
-		centralHeader.writeUInt32LE(0, 38); // external attrs
-		centralHeader.writeUInt32LE(offset, 42); // local header offset
-
-		centralChunks.push(centralHeader, nameBytes);
-		offset +=
-			localHeader.byteLength +
-			nameBytes.byteLength +
-			compressedBytes.byteLength;
-	}
-
-	const centralDir = Buffer.concat(centralChunks);
-	const eocd = Buffer.alloc(22);
-	eocd.writeUInt32LE(0x06054b50, 0);
-	eocd.writeUInt16LE(0, 4); // disk number
-	eocd.writeUInt16LE(0, 6); // central dir disk
-	eocd.writeUInt16LE(entries.length, 8);
-	eocd.writeUInt16LE(entries.length, 10);
-	eocd.writeUInt32LE(centralDir.byteLength, 12);
-	eocd.writeUInt32LE(offset, 16);
-	eocd.writeUInt16LE(0, 20); // comment length
-
-	return Buffer.concat([...localChunks, centralDir, eocd]);
 }
 
 describe("YNAB Export ZIP Migration Import", () => {
@@ -780,5 +673,47 @@ describe("YNAB Export ZIP Migration Import", () => {
 			{ name: "Register.csv", content: "Account,Date,Outflow,Inflow\n" },
 		]);
 		await expectBlocked(missingHeaders.toString("base64"), /required "Month"/i);
+	});
+
+	it("handles negative ISO-prefixed currency, distinct Slate vs custom flags, and signed negative Inflow values", async () => {
+		const planCsv = [
+			"Month,Category Group,Category,Assigned",
+			'Mar 2026,Living,Refunds,"-EUR 100,00"',
+		].join("\n");
+		const registerCsv = [
+			"Account,Flag,Date,Payee,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+			'Giro,Slate,2026-03-01,Store A,Living,Refunds,Reversal,"EUR 0,00","-EUR 25,00",Cleared',
+			'Giro,Tax Deductible,2026-03-02,Store B,Living,Refunds,Purchase,"EUR 10,00","EUR 0,00",Cleared',
+		].join("\n");
+
+		const zip = buildZipArchive([
+			{ name: "Edge - Plan.csv", content: planCsv },
+			{ name: "Edge - Register.csv", content: registerCsv },
+		]);
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabZip: { zipBase64: zip.toString("base64") },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.budget?.currency).toBe("EUR");
+		// -25.00 (signed negative inflow) + -10.00 (outflow) = -35.00 EUR
+		expect(preview.accounts[0]?.balance).toBe(-3_500);
+		expect(preview.counts?.tags).toBe(2);
+		expect(preview.flagTagMappings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					tagName: "Slate",
+					tagColor: "slate",
+					transactionCount: 1,
+				}),
+				expect.objectContaining({
+					tagName: "Tax Deductible",
+					tagColor: "slate",
+					transactionCount: 1,
+				}),
+			]),
+		);
 	});
 });

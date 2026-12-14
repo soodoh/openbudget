@@ -10,7 +10,7 @@ export interface CsvColumnDetectionResult {
 	amountMode: CsvAmountMode;
 }
 
-function normalizeHeader(header: string): string {
+export function normalizeHeader(header: string): string {
 	return header
 		.replace(/^\uFEFF/, "")
 		.trim()
