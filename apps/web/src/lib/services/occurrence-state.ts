@@ -298,8 +298,8 @@ export const liveLink = sql<boolean>`(${and(
 
 /**
  * The linked transaction id when the occurrence has a `liveLink`, or null.
- * The Recurring read model selects this so it shares the same visibility rule
- * as `resolvedByOverride`.
+ * The recorded tier and the Recurring read model select this so they share
+ * the same visibility rule as `resolvedByOverride`.
  */
 export const liveLinkedTransactionId = sql<
 	string | null
@@ -308,8 +308,9 @@ export const liveLinkedTransactionId = sql<
 /**
  * A Skip, or a Link whose transaction still exists and is not hidden, resolves
  * its occurrence. A Link whose transaction was deleted or hidden reverts to
- * automatic resolution. `nextDate` advancement and auto-post catch-up share
- * this rule with the recorded tier.
+ * automatic resolution. Exported only for ScheduledTransactionService's
+ * `nextDate` advancement and auto-post catch-up until they move onto
+ * `loadRecordedOccurrences` (#427).
  */
 export const resolvedByOverride = or(
 	eq(scheduledTransactionOccurrence.status, "skipped"),
@@ -330,8 +331,9 @@ const resolvedOccurrence = or(
 /**
  * The dates resolved by a Skip, a live Link, or a posted occurrence whose
  * ledger row still exists, per schedule id. With `after`, only dates later
- * than it. Schedules with none are absent. Used by `nextDate` advancement and
- * the undo rewind until they move onto `loadRecordedOccurrences`.
+ * than it. Schedules with none are absent. Exported only for `nextDate`
+ * advancement and the undo rewind until they move onto
+ * `loadRecordedOccurrences` (#427).
  */
 export function loadResolvedOccurrenceDates(
 	db: DbExecutor,
@@ -507,6 +509,7 @@ function pairPostedRows(
 	}
 	return live;
 }
+
 function nearest(dates: Day[], date: Day): Day | undefined {
 	return dates.reduce<Day | undefined>(
 		(best, candidate) =>

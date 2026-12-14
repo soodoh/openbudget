@@ -116,12 +116,12 @@ describe("Occurrence State: recorded tier", () => {
 		db.delete(schema.transaction).where(eq(schema.transaction.id, id)).run();
 	}
 
-	function loaded(): OccurrenceSchedule[] {
+	function allSchedules(): OccurrenceSchedule[] {
 		return db.select().from(schema.scheduledTransaction).all();
 	}
 
 	function load(options?: { after?: Day }) {
-		return loadRecordedOccurrences(db, loaded(), options);
+		return loadRecordedOccurrences(db, allSchedules(), options);
 	}
 
 	describe("open", () => {
@@ -204,7 +204,7 @@ describe("Occurrence State: recorded tier", () => {
 			const id = schedule();
 			// A row of the schedule with no recorded occurrence of its own, so it
 			// falls back to the nearest post.
-			const redated = ledgerRow("2026-02-24", { scheduledTransactionId: id });
+			ledgerRow("2026-02-24", { scheduledTransactionId: id });
 			const onDate = post(id, "2026-02-20");
 
 			const recorded = load();
@@ -215,7 +215,6 @@ describe("Occurrence State: recorded tier", () => {
 			expect(
 				recorded.resolutions(id).map(({ date, state }) => [date, state.row.id]),
 			).toEqual([["2026-02-20", onDate]]);
-			expect(redated).not.toBe(onDate);
 		});
 
 		it("runs the worked example: a re-dated post and a row moved onto its date each resolve one occurrence", () => {
@@ -225,22 +224,24 @@ describe("Occurrence State: recorded tier", () => {
 			// Posted for 2026-01-20, then re-dated onto 2026-02-20.
 			const january = post(id, "2026-01-20", "2026-02-20");
 
+			// Pairing is by date: nothing records which post a row was entered for,
+			// so the row on 2026-02-20 keeps that occurrence and the re-dated row
+			// takes the only post left without a row on its own date.
 			const recorded = load();
-			const state = recorded.stateOf(id, "2026-02-20");
-			expect(state.kind).toBe("posted");
-			expect(recorded.stateOf(id, "2026-01-20").kind).toBe("posted");
-			const resolutions = recorded.resolutions(id);
-			expect(resolutions.map(({ date }) => date)).toEqual([
-				"2026-02-20",
-				"2026-01-20",
+			expect(recorded.stateOf(id, "2026-02-20")).toMatchObject({
+				kind: "posted",
+				row: { id: january, date: "2026-02-20" },
+			});
+			expect(recorded.stateOf(id, "2026-01-20")).toMatchObject({
+				kind: "posted",
+				row: { id: february, date: "2026-02-24" },
+			});
+			expect(
+				recorded.resolutions(id).map(({ date, state }) => [date, state.row.id]),
+			).toEqual([
+				["2026-02-20", january],
+				["2026-01-20", february],
 			]);
-			// Each row resolves exactly one occurrence, and 2026-02-20 keeps the
-			// row on its own date.
-			expect(resolutions.map(({ state }) => state.row.id).sort()).toEqual(
-				[february, january].sort(),
-			);
-			expect(resolutions[0].state.row).toMatchObject({ date: "2026-02-20" });
-			expect(state).toEqual(resolutions[0].state);
 		});
 
 		it("keeps a stale post whose ledger row is still live as posted", () => {
