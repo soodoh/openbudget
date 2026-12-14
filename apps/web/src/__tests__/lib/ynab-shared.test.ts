@@ -422,7 +422,7 @@ describe("YNAB shared migration helpers", () => {
 						rolloverBehavior: "set_aside",
 						amount: 40_000,
 						targetDate: "2026-09-30",
-						startMonth: "2026-04",
+						startMonth: "2026-05",
 						intervalCount: 5,
 						intervalUnit: "months",
 					},
@@ -443,7 +443,7 @@ describe("YNAB shared migration helpers", () => {
 						rolloverBehavior: "set_aside",
 						amount: 90_000,
 						targetDate: "2029-01-31",
-						startMonth: "2026-01",
+						startMonth: "2026-02",
 						intervalCount: 3,
 						intervalUnit: "years",
 					},
@@ -535,6 +535,117 @@ describe("YNAB shared migration helpers", () => {
 					).toBe(true);
 				}
 			}
+		});
+
+		it("clamps old goal_creation_month to the current cycle start for repeating cadences while preserving it for one-time dated targets", () => {
+			const yearlyOld = mapYnabCategoryGoalToTarget({
+				goal: {
+					goal_type: "NEED",
+					goal_cadence: 13,
+					goal_cadence_frequency: 1,
+					goal_target: 1_200_000,
+					goal_creation_month: "2023-01-01",
+					goal_target_month: "2026-12-01",
+				},
+				currency: "USD",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(yearlyOld).toMatchObject({
+				ok: true,
+				definition: {
+					cadence: "yearly",
+					targetDate: "2026-12-31",
+					startMonth: "2026-01",
+				},
+			});
+
+			const quarterlyOld = mapYnabCategoryGoalToTarget({
+				goal: {
+					goal_type: "NEED",
+					goal_cadence: 4,
+					goal_target: 300_000,
+					goal_creation_month: "2024-01-01",
+					goal_target_month: "2026-06-01",
+				},
+				currency: "USD",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(quarterlyOld).toMatchObject({
+				ok: true,
+				definition: {
+					cadence: "custom",
+					intervalCount: 3,
+					intervalUnit: "months",
+					targetDate: "2026-06-30",
+					startMonth: "2026-04",
+				},
+			});
+
+			const biennialOld = mapYnabCategoryGoalToTarget({
+				goal: {
+					goal_type: "NEED",
+					goal_cadence: 14,
+					goal_target: 240_000,
+					goal_creation_month: "2023-01-01",
+					goal_target_month: "2027-06-01",
+				},
+				currency: "USD",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(biennialOld).toMatchObject({
+				ok: true,
+				definition: {
+					cadence: "custom",
+					intervalCount: 2,
+					intervalUnit: "years",
+					targetDate: "2027-06-30",
+					startMonth: "2025-07",
+				},
+			});
+
+			const oneTimeOld = mapYnabCategoryGoalToTarget({
+				goal: {
+					goal_type: "TBD",
+					goal_cadence: 0,
+					goal_target: 600_000,
+					goal_creation_month: "2023-01-01",
+					goal_target_month: "2026-12-01",
+				},
+				currency: "USD",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(oneTimeOld).toMatchObject({
+				ok: true,
+				definition: {
+					cadence: "custom",
+					intervalCount: null,
+					intervalUnit: null,
+					targetDate: "2026-12-31",
+					startMonth: "2023-01",
+				},
+			});
+		});
+
+		it("converts goal_target milliunits accurately for 0-decimal (JPY) and 3-decimal (KWD) currencies", () => {
+			const jpy = mapYnabCategoryGoalToTarget({
+				goal: { goal_type: "MF", goal_cadence: 1, goal_target: 50_000_000 },
+				currency: "JPY",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(jpy).toMatchObject({ ok: true, definition: { amount: 50_000 } });
+
+			const kwd = mapYnabCategoryGoalToTarget({
+				goal: { goal_type: "MF", goal_cadence: 1, goal_target: 12_345 },
+				currency: "KWD",
+				linkedAccount: null,
+				fallbackStartMonth: "2026-04",
+			});
+			expect(kwd).toMatchObject({ ok: true, definition: { amount: 12_345 } });
 		});
 
 		it("rejects incomplete or unmappable goals with clear reasons instead of throwing", () => {

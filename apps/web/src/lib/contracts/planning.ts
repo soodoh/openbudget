@@ -129,8 +129,10 @@ export function canFundCardPayoff(account: {
  * Note: `validateNormalizedImport` still allows OpenBudget JSON backups to restore
  * an app-created snooze on a Category that was relinked to a card afterwards.
  */
-export function canSnoozeCategoryTarget(linkedAccount: string | null): boolean {
-	return linkedAccount === null;
+export function canSnoozeCategoryTarget(
+	linkedAccountId: string | null,
+): boolean {
+	return linkedAccountId === null;
 }
 
 export type { AutoAssignStrategy } from "./common";

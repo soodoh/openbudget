@@ -757,19 +757,27 @@ export function mapYnabPlanToNormalizedImport(
 		return syntheticRef;
 	}
 
+	function resolveKeptCategoryId(
+		categoryId: string | null | undefined,
+	): string | null {
+		if (!categoryId) return null;
+		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
+		if (!keptCategoryIds.has(categoryId)) return null;
+		return categoryId;
+	}
+
 	function resolveCategoryRef(
 		categoryId: string | null | undefined,
 		sourceAccount: NormalizedAccount,
 		transferTargetAccount: NormalizedAccount | undefined,
 	): string | null {
-		if (!categoryId) return null;
-		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
-		if (!keptCategoryIds.has(categoryId)) return null;
+		const kept = resolveKeptCategoryId(categoryId);
+		if (!kept) return null;
 		// Budget-to-budget transfers carry no Category in Zero-Based Mode;
 		// tracking-side rows carry no Category either.
 		if (!sourceAccount.onBudget) return null;
 		if (transferTargetAccount?.onBudget) return null;
-		return categoryId;
+		return kept;
 	}
 
 	function resolveScheduledCategoryRef(
@@ -777,19 +785,16 @@ export function mapYnabPlanToNormalizedImport(
 		sourceAccount: NormalizedAccount,
 		transferTargetAccount: NormalizedAccount | undefined,
 	): string | null {
-		if (!categoryId) return null;
-		if (inflowOrInternalCategoryIds.has(categoryId)) return null;
-		if (!keptCategoryIds.has(categoryId)) return null;
-		// Scheduled Transactions are single-sided: cross-boundary transfers
-		// (in either direction) require a Category in Zero-Based Mode so posting
-		// attaches it to the Budget Account leg; same-side transfers and
-		// non-transfer Tracking Account schedules carry no Category.
+		const kept = resolveKeptCategoryId(categoryId);
+		if (!kept) return null;
+		// Matches ScheduledTransactionService.normalizeScheduleTransfer:
+		// cross-boundary transfers keep the Category; same-side transfers drop it.
 		if (transferTargetAccount) {
 			return isCrossBoundaryTransfer(sourceAccount, transferTargetAccount)
-				? categoryId
+				? kept
 				: null;
 		}
-		return sourceAccount.onBudget ? categoryId : null;
+		return kept;
 	}
 
 	// 4. Transactions, Subtransactions (top-level & nested), Transfers, Flags -> Tags
@@ -1371,11 +1376,28 @@ export function mapYnabPlanToNormalizedImport(
 		}
 	}
 
+	// Warn on goals/snoozes attached to unlinked YNAB Credit Card Payment
+	// categories (e.g. lineOfCredit) that were not imported as Categories.
+	for (const rawCcCat of ynabCcCategories) {
+		if (keptCategoryIds.has(rawCcCat.id)) continue;
+		const name = rawCcCat.name.trim() || "Untitled Category";
+		if (normalizeYnabText(rawCcCat.goal_type) !== null) {
+			skippedTargets.push(
+				`${name} (unlinked Credit Card Payment Category was not imported)`,
+			);
+		}
+		if (normalizeYnabText(rawCcCat.goal_snoozed_at) !== null) {
+			skippedCcSnoozes.push(name);
+		}
+	}
+
+	const wasOrWere = (count: number) => (count === 1 ? "was" : "were");
+
 	if (skippedTargets.length > 0) {
 		const noun = skippedTargets.length === 1 ? "Target" : "Targets";
 		warnings.push({
 			code: "ynab_targets_skipped",
-			message: `${skippedTargets.length} YNAB Category ${noun} could not be mapped and ${skippedTargets.length === 1 ? "was" : "were"} skipped: ${skippedTargets.join(", ")}.`,
+			message: `${skippedTargets.length} YNAB Category ${noun} could not be mapped and ${wasOrWere(skippedTargets.length)} skipped: ${skippedTargets.join(", ")}.`,
 		});
 	}
 	if (skippedCcSnoozes.length > 0) {

@@ -2890,4 +2890,155 @@ describe("Migration Import: YNAB Direct API end-to-end", () => {
 			.all();
 		expect(payees).toEqual([]);
 	});
+
+	it("warns when unlinked YNAB Credit Card Payment categories (e.g. lineOfCredit) drop goals or snoozes, and converts 0-/3-decimal currencies for targets and scheduled splits", async () => {
+		stubYnabPlan({
+			id: PLAN_ID,
+			name: "Unlinked CC Goal & JPY Plan",
+			currency_format: { iso_code: "JPY" },
+			accounts: [
+				{
+					id: "acc-checking",
+					name: "Checking",
+					type: "checking",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+				{
+					id: "acc-loc",
+					name: "HELOC",
+					type: "lineOfCredit",
+					on_budget: true,
+					closed: false,
+					balance: 0,
+					deleted: false,
+				},
+			],
+			category_groups: [
+				{
+					id: "grp-cc",
+					name: "Credit Card Payments",
+					hidden: false,
+					deleted: false,
+				},
+				{
+					id: "grp-bills",
+					name: "Bills",
+					hidden: false,
+					deleted: false,
+				},
+			],
+			categories: [
+				{
+					id: "cat-loc-cc",
+					category_group_id: "grp-cc",
+					name: "HELOC",
+					hidden: false,
+					deleted: false,
+					goal_type: "TBD",
+					goal_target: 500_000,
+					goal_target_month: "2026-10-01",
+					goal_snoozed_at: "2026-04-02T10:00:00Z",
+				},
+				{
+					id: "cat-rent",
+					category_group_id: "grp-bills",
+					name: "Rent",
+					hidden: false,
+					deleted: false,
+					goal_type: "NEED",
+					goal_cadence: 13,
+					goal_cadence_frequency: 1,
+					goal_target: 120_000_000, // 120,000 JPY
+					goal_creation_month: "2023-01-01",
+					goal_target_month: "2026-12-01",
+				},
+			],
+			payees: [],
+			transactions: [],
+			subtransactions: [],
+			scheduled_transactions: [
+				{
+					id: "sched-jpy-split",
+					date_first: "2026-05-01",
+					date_next: "2026-05-01",
+					frequency: "monthly",
+					amount: -10_000_000, // -10,000 JPY
+					memo: "JPY split",
+					account_id: "acc-checking",
+					deleted: false,
+					subtransactions: [
+						{
+							id: "sched-jpy-sub-1",
+							scheduled_transaction_id: "sched-jpy-split",
+							amount: -3_333_333,
+							category_id: "cat-rent",
+							deleted: false,
+						},
+						{
+							id: "sched-jpy-sub-2",
+							scheduled_transaction_id: "sched-jpy-split",
+							amount: -3_333_334,
+							category_id: "cat-rent",
+							deleted: false,
+						},
+						{
+							id: "sched-jpy-sub-3",
+							scheduled_transaction_id: "sched-jpy-split",
+							amount: -3_333_333,
+							category_id: "cat-rent",
+							deleted: false,
+						},
+					],
+				},
+			],
+			scheduled_subtransactions: [],
+			months: [],
+		});
+
+		const preview = await service.preview({
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+		});
+
+		expect(preview.canCommit).toBe(true);
+		expect(preview.errors).toEqual([]);
+		expect(preview.counts).toMatchObject({
+			targets: 1,
+			targetSnoozes: 0,
+			scheduledTransactions: 1,
+		});
+		expect(preview.warnings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "ynab_targets_skipped",
+					message: expect.stringContaining("HELOC"),
+				}),
+				expect.objectContaining({
+					code: "ynab_cc_target_snoozes_skipped",
+					message: expect.stringContaining("HELOC"),
+				}),
+			]),
+		);
+
+		const committed = await service.commit(userId, {
+			source: "ynab",
+			ynabApi: { accessToken: SECRET_PAT, planId: PLAN_ID },
+			name: "JPY Targets & Schedules",
+		});
+
+		const [target] = new TargetService(db).list(committed.id);
+		expect(target).toMatchObject({
+			cadence: "yearly",
+			amount: 120_000,
+			startMonth: "2026-01",
+			targetDate: "2026-12-31",
+		});
+
+		const [schedule] = new ScheduledTransactionService(db).list(committed.id);
+		expect(schedule.amount).toBe(-10_000);
+		expect(schedule.splits.reduce((sum, s) => sum + s.amount, 0)).toBe(-10_000);
+	});
 });

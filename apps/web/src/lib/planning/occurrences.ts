@@ -77,6 +77,25 @@ function twiceAMonthDays(anchorDay: number): [number, number] {
 	return [anchorDay - 15, anchorDay];
 }
 
+function matchesMonthlyAnchorDay(
+	frequency: ScheduleFrequency,
+	date: Day,
+	anchorDay: number,
+): boolean {
+	const month = monthFromDay(date);
+	if (frequency === "twice_a_month") {
+		const [firstTarget, secondTarget] = twiceAMonthDays(anchorDay);
+		return (
+			date === clampDayToMonth(month, firstTarget) ||
+			date === clampDayToMonth(month, secondTarget)
+		);
+	}
+	if (monthInterval(frequency) !== null) {
+		return date === clampDayToMonth(month, anchorDay);
+	}
+	return false;
+}
+
 /**
  * Derives a schedule's `anchorDay` from an optional original start date
  * (`firstDate`) and its current `nextDate`, preserving end-of-month clamping
@@ -90,25 +109,13 @@ export function deriveScheduleAnchorDay(
 	nextDate: Day,
 	firstDate?: Day | null,
 ): number {
+	if (!isValidDay(nextDate)) return 1;
 	const nextDay = Number(nextDate.slice(8));
-	if (!firstDate || !isValidDay(firstDate) || !isValidDay(nextDate)) {
-		return nextDay;
-	}
+	if (!firstDate || !isValidDay(firstDate)) return nextDay;
 	const firstDay = Number(firstDate.slice(8));
-	const nextMonth = monthFromDay(nextDate);
-	if (frequency === "twice_a_month") {
-		const [firstTarget, secondTarget] = twiceAMonthDays(firstDay);
-		return nextDate === clampDayToMonth(nextMonth, firstTarget) ||
-			nextDate === clampDayToMonth(nextMonth, secondTarget)
-			? firstDay
-			: nextDay;
-	}
-	if (monthInterval(frequency) !== null) {
-		return nextDate === clampDayToMonth(nextMonth, firstDay)
-			? firstDay
-			: nextDay;
-	}
-	return nextDay;
+	return matchesMonthlyAnchorDay(frequency, nextDate, firstDay)
+		? firstDay
+		: nextDay;
 }
 
 function addDays(day: Day, days: number): Day | null {
@@ -118,7 +125,7 @@ function addDays(day: Day, days: number): Day | null {
 	return isValidDay(nextDay) ? nextDay : null;
 }
 
-function tryAddMonths(month: Month, delta: number): Month | null {
+export function tryAddMonths(month: Month, delta: number): Month | null {
 	try {
 		return addMonths(month, delta);
 	} catch {
@@ -315,15 +322,9 @@ export function canRewindNextDate(
 		return false;
 	}
 	const anchorDay = resolveAnchorDay(nextDate, schedule.anchorDay);
-	const month = monthFromDay(date);
-	if (frequency === "twice_a_month") {
-		const days = twiceAMonthDays(anchorDay).map((target) =>
-			clampDayToMonth(month, target),
-		);
-		if (!days.includes(date)) return false;
-	} else if (
-		monthInterval(frequency) !== null &&
-		date !== clampDayToMonth(month, anchorDay)
+	if (
+		(frequency === "twice_a_month" || monthInterval(frequency) !== null) &&
+		!matchesMonthlyAnchorDay(frequency, date, anchorDay)
 	) {
 		return false;
 	}

@@ -1,7 +1,6 @@
 import type { TargetDefinition } from "@/lib/contracts/budget";
 import {
 	type AccountType,
-	addMonths,
 	type CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
 	clampDayToMonth,
 	type Day,
@@ -31,6 +30,7 @@ import {
 	type UpsertTargetInput,
 } from "@/lib/contracts/planning";
 import { formatSafeCurrency, getMinorUnitExponent } from "@/lib/currency";
+import { tryAddMonths } from "@/lib/planning/occurrences";
 import {
 	isAcceptedTargetDefinition,
 	targetDefinitionFromInput,
@@ -559,18 +559,25 @@ function resolveDatedStartMonth(params: {
 	fallbackStartMonth: Month | null;
 }): Month {
 	const dueMonth = monthFromDay(params.targetDate);
+	const cycleStart =
+		params.intervalMonths !== null && params.intervalMonths >= 1
+			? (tryAddMonths(dueMonth, 1 - params.intervalMonths) ?? dueMonth)
+			: null;
 	const creationMonth = parseYnabMonth(params.goalCreationMonth);
 	if (creationMonth !== null) {
-		return startsAfterDueMonth(creationMonth, params.targetDate)
-			? dueMonth
-			: creationMonth;
-	}
-	if (params.intervalMonths !== null && params.intervalMonths >= 1) {
-		try {
-			return addMonths(dueMonth, 1 - params.intervalMonths);
-		} catch {
+		if (startsAfterDueMonth(creationMonth, params.targetDate)) {
 			return dueMonth;
 		}
+		// For repeating cadences, YNAB's goal_target_month is the next due month
+		// while goal_creation_month can be years earlier; clamp to the current
+		// cycle start so prior years' Assigned history doesn't over-credit it.
+		if (cycleStart !== null && creationMonth < cycleStart) {
+			return cycleStart;
+		}
+		return creationMonth;
+	}
+	if (cycleStart !== null) {
+		return cycleStart;
 	}
 	if (params.fallbackStartMonth !== null) {
 		return startsAfterDueMonth(params.fallbackStartMonth, params.targetDate)
