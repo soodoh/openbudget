@@ -1,5 +1,11 @@
 # web
 
+## 0.28.0
+
+### Minor Changes
+
+- 493646e: Refresh top-level workspace navigation to Dashboard, Budget, Recurring, Reports, All Accounts, and Settings (retiring Plan and Reflect, with `/reflect` redirecting to `/reports`), add per-user per-Budget Dashboard preferences, and redirect opening a Budget to the user's mode-aware landing tab (Budget in Zero-Based Mode, Dashboard in Forecast Mode, or their Settings override).
+
 ## 0.27.0
 
 ### Minor Changes
