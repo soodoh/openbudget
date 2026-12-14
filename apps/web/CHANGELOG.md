@@ -1,5 +1,11 @@
 # web
 
+## 0.28.2
+
+### Patch Changes
+
+- 3c55c26: Flag Transaction Rules under Needs Attention when a Category, Category Group, Tag, Payee, or account they reference is deleted.
+
 ## 0.28.1
 
 ### Patch Changes
