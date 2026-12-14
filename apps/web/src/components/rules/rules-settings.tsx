@@ -16,6 +16,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, FlaskConical, Play, Plus, Search } from "lucide-react";
 import { useState } from "react";
+import { MemberAttributionFilterSelect } from "@/components/member-attribution-controls";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -46,8 +47,10 @@ import {
 	useUpdateTransactionRule,
 } from "@/lib/hooks/use-transaction-rules";
 import {
+	canShowRuleAttribution,
 	describeRuleActions,
 	describeRuleConditions,
+	ruleMatchesAttributionFilter,
 	ruleMatchesFilter,
 } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
@@ -95,6 +98,8 @@ export function RulesSettings({
 	const reorderRules = useReorderTransactionRules(budgetId);
 	const [search, setSearch] = useState("");
 	const [filter, setFilter] = useState<TransactionRuleFilter>("all");
+	/** A member's user ID, `shared`, or empty for every rule (Member Attribution). */
+	const [attribution, setAttribution] = useState("");
 	const [ruleToDelete, setRuleToDelete] = useState<TransactionRuleDto | null>(
 		null,
 	);
@@ -118,19 +123,21 @@ export function RulesSettings({
 	const visible = rows.filter(
 		({ rule, summary }) =>
 			ruleMatchesFilter(rule, filter) &&
+			ruleMatchesAttributionFilter(rule, attribution) &&
 			[rule.name, summary.conditions, summary.actions, rule.warningMessage]
 				.join("\n")
 				.toLocaleLowerCase()
 				.includes(term),
 	);
 	// Reordering a subset would hide where the hidden rules end up.
-	const dragDisabled = filter !== "all" || term !== "";
+	const dragDisabled = filter !== "all" || attribution !== "" || term !== "";
 	const mutationError =
 		updateRule.error ?? deleteRule.error ?? reorderRules.error;
 
 	function clearFilters() {
 		setSearch("");
 		setFilter("all");
+		setAttribution("");
 	}
 
 	function handleDragEnd({ active, over }: DragEndEvent) {
@@ -248,6 +255,18 @@ export function RulesSettings({
 							{TRANSACTION_RULE_FILTER_LABELS[id]}
 						</button>
 					))}
+					{canShowRuleAttribution(names) && (
+						<MemberAttributionFilterSelect
+							ariaLabel="Member Attribution"
+							members={[...names.members].map(([userId, name]) => ({
+								userId,
+								name,
+							}))}
+							value={attribution}
+							onChange={setAttribution}
+							className="ml-1"
+						/>
+					)}
 				</fieldset>
 			</div>
 

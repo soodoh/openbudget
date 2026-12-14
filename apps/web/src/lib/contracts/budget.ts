@@ -176,12 +176,21 @@ export interface MemberAvatarDto {
 	hasAvatarImage: boolean;
 }
 
+/** The longest avatar emoji (a family or flag sequence), in code points. */
+export const AVATAR_EMOJI_MAX_CODE_POINTS = 16;
+
 export const avatarAppearanceInput = z.object({
 	mode: z.enum(AVATAR_MODES, {
 		error: "Choose initials, an emoji, or an image",
 	}),
 	/** Required when `mode` is `emoji`. */
-	emoji: z.string().nullable().optional(),
+	emoji: z
+		.string()
+		.refine((value) => [...value].length <= AVATAR_EMOJI_MAX_CODE_POINTS, {
+			error: "Choose a single emoji",
+		})
+		.nullable()
+		.optional(),
 });
 export type AvatarAppearanceInput = z.infer<typeof avatarAppearanceInput>;
 

@@ -321,7 +321,8 @@ export interface ReconciledRuleReferences {
  * 2. Strips any remaining dead IDs from non-lossless slots (`is_not`,
  *    `has_none`, `has_all`, emptied `is`/`has_any`, `setPayeeId`,
  *    `setCategory`, `convertToTransfer`, `addTagIds`, Auto-Split line
- *    `categoryId` → `""`, and `setMemberAttribution` → `null`), preserving
+ *    `categoryId` → `""`, and `setMemberAttribution` and Auto-Split line
+ *    `attributedUserId` → `null`), preserving
  *    empty criterion rows and returning every non-lossless dead reference so
  *    the caller can disable and warn on the rule without retaining dead IDs.
  */
@@ -391,6 +392,7 @@ export function reconcileDeadRuleReferences(
 	} else if (classification.type === "autoSplit") {
 		let splitChanged = false;
 		const lines = classification.lines.map((line) => {
+			let next = line;
 			if (
 				line.categoryId !== "" &&
 				isDead({ kind: "category", id: line.categoryId })
@@ -401,9 +403,21 @@ export function reconcileDeadRuleReferences(
 					site: "splitLine",
 				});
 				splitChanged = true;
-				return { ...line, categoryId: "" };
+				next = { ...next, categoryId: "" };
 			}
-			return line;
+			if (
+				typeof line.attributedUserId === "string" &&
+				isDead({ kind: "memberAttribution", id: line.attributedUserId })
+			) {
+				nonLosslessDead.push({
+					kind: "memberAttribution",
+					id: line.attributedUserId,
+					site: "splitLine",
+				});
+				splitChanged = true;
+				next = { ...next, attributedUserId: null };
+			}
+			return next;
 		});
 		if (splitChanged) {
 			nextActions.classification = { ...classification, lines };

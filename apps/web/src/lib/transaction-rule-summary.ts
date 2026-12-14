@@ -5,6 +5,7 @@ import {
 	RULE_OPERATOR_LABELS,
 	RULE_UNSET_CATEGORY_LABEL,
 	RULE_UNSET_REFERENCE_LABEL,
+	SHARED_ATTRIBUTION_FILTER,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	type TransactionRuleFilter,
@@ -209,4 +210,38 @@ export function ruleMatchesFilter(
 		case "needs_attention":
 			return rule.hasWarning;
 	}
+}
+
+/**
+ * Whether a rule names the Member Attribution `filter` picks: a criterion
+ * listing the member, Set Member Attribution, or an Auto-Split line's
+ * attribution. `""` matches every rule; `shared` matches a rule that sets
+ * Shared (on the row or on a split line).
+ */
+export function ruleMatchesAttributionFilter(
+	rule: Pick<TransactionRuleDto, "conditions" | "actions">,
+	filter: string,
+): boolean {
+	if (filter === "") return true;
+	const target = filter === SHARED_ATTRIBUTION_FILTER ? null : filter;
+	if (
+		rule.conditions.some(
+			(condition) =>
+				condition.field === "memberAttribution" &&
+				target !== null &&
+				condition.userIds.includes(target),
+		)
+	) {
+		return true;
+	}
+	const { setMemberAttribution, classification } = rule.actions;
+	if (setMemberAttribution && setMemberAttribution.userId === target)
+		return true;
+	return (
+		classification.type === "autoSplit" &&
+		classification.lines.some(
+			(line) =>
+				line.attributedUserId !== undefined && line.attributedUserId === target,
+		)
+	);
 }

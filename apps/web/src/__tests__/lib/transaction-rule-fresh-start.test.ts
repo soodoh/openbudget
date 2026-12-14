@@ -490,6 +490,63 @@ describe("Fresh Start Transaction Rules", () => {
 		]);
 	});
 
+	it("disables and flags a rule whose Auto-Split line attribution is reset by the opt-out", () => {
+		addPartner();
+		db.insert(schema.transactionRule)
+			.values({
+				id: "attributed-split",
+				budgetId: sourceId,
+				name: "Partner's split",
+				priority: 0,
+				conditions: [
+					{
+						field: "originalStatement",
+						enabled: true,
+						operator: "contains",
+						value: "COSTCO",
+					},
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: groceriesId,
+								payeeId: null,
+								memo: null,
+								tagIds: [],
+								attributedUserId: "partner",
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								payeeId: null,
+								memo: null,
+								tagIds: [],
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+					addTagIds: [],
+					removeTagIds: [],
+				},
+			})
+			.run();
+
+		const targetId = freshStart("zero_based", true);
+
+		const [cloned] = rules.list(targetId);
+		expect(cloned).toMatchObject({ enabled: false, hasWarning: true });
+		expect(cloned.warningMessage).toBe(
+			'Not carried over by Fresh Start: Member Attribution "Partner".',
+		);
+		const { classification } = cloned.actions;
+		if (classification.type !== "autoSplit") throw new Error("Expected split");
+		expect(classification.lines[0].attributedUserId).toBeNull();
+		expect(classification.lines[1].attributedUserId).toBeUndefined();
+	});
+
 	it("blanks a criterion whose records were all lost, keeping the row so the flagged rule never matches more rows than before", () => {
 		const tags = new TagService(db);
 		const travelId = tags.create(sourceId, { name: "Travel" }, "owner").id;

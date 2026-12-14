@@ -372,6 +372,41 @@ describe("MemberService", () => {
 			});
 		});
 
+		it("keeps the Reviewer on rows already marked Reviewed when the member is demoted or removed", () => {
+			seedShared();
+			db.insert(schema.transaction)
+				.values({
+					id: "t3",
+					accountId: "acct",
+					date: "2026-01-03",
+					amount: -900,
+					reviewStatus: "reviewed",
+					reviewerId: "v",
+				})
+				.run();
+			const memberId =
+				service.list("b").find((m) => m.userId === "v")?.id ?? "";
+
+			service.updateRole("b", memberId, "viewer");
+			expect(
+				db
+					.select({ reviewerId: schema.transaction.reviewerId })
+					.from(schema.transaction)
+					.where(eq(schema.transaction.id, "t3"))
+					.get(),
+			).toEqual({ reviewerId: "v" });
+			expect(row("t1")?.reviewerId).toBeNull();
+
+			service.remove("b", memberId);
+			expect(
+				db
+					.select({ reviewerId: schema.transaction.reviewerId })
+					.from(schema.transaction)
+					.where(eq(schema.transaction.id, "t3"))
+					.get(),
+			).toEqual({ reviewerId: "v" });
+		});
+
 		it("does not touch assignments when a member changes between Owner and Editor", () => {
 			seedShared();
 			const memberId =

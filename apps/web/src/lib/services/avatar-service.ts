@@ -5,6 +5,7 @@ import { detectAttachmentType } from "@/lib/attachments/file-type";
 import { formatBytes } from "@/lib/attachments/limits";
 import { deleteQueuedAttachmentFiles } from "@/lib/attachments/storage-deletion";
 import {
+	AVATAR_EMOJI_MAX_CODE_POINTS,
 	type AvatarAppearanceInput,
 	avatarAppearanceInput,
 	type MemberAvatarDto,
@@ -40,12 +41,20 @@ export interface AvatarLimits {
 export const DEFAULT_AVATAR_LIMITS: AvatarLimits = { maxBytes: 512 * 1024 };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const PICTOGRAPHIC_EMOJI = /\p{Extended_Pictographic}/u;
+/** One pictographic element: optional variation selector or skin tone, and tag characters (subdivision flags). */
+const PICTOGRAPHIC_ELEMENT =
+	"\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?[\\u{E0020}-\\u{E007F}]*";
+/** Anchored: pictographs joined by ZWJ only, so a combining mark can't ride along. */
+const PICTOGRAPHIC_EMOJI = new RegExp(
+	`^${PICTOGRAPHIC_ELEMENT}(?:\\u200D${PICTOGRAPHIC_ELEMENT})*$`,
+	"u",
+);
 const FLAG_EMOJI = /^\p{Regional_Indicator}{2}$/u;
 const KEYCAP_EMOJI = /^[0-9#*]\uFE0F?\u20E3$/u;
 
 /** One emoji (a grapheme such as a flag or a family counts as one). */
 export function isSingleEmoji(value: string): boolean {
+	if ([...value].length > AVATAR_EMOJI_MAX_CODE_POINTS) return false;
 	const parts = [...graphemes.segment(value)];
 	return (
 		parts.length === 1 &&

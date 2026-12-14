@@ -109,6 +109,29 @@ describe("AvatarService", () => {
 			).rejects.toMatchObject({ status: 400 });
 		});
 
+		it("accepts emoji sequences: skin tone, ZWJ family, flag and keycap", async () => {
+			for (const emoji of ["👍🏽", "👨‍👩‍👧‍👦", "🇯🇵", "❤️", "1️⃣"]) {
+				await avatars.setAppearance("ana", { mode: "emoji", emoji });
+				expect(profile("ana")).toMatchObject({ avatarEmoji: emoji });
+			}
+		});
+
+		it("rejects an emoji stretched by combining marks, and an over-long value", async () => {
+			await expect(
+				avatars.setAppearance("ana", {
+					mode: "emoji",
+					emoji: `😀${"\u0301".repeat(5000)}`,
+				}),
+			).rejects.toMatchObject({ status: 400 });
+			// A single grapheme with a combining mark is not a clean emoji.
+			await expect(
+				avatars.setAppearance("ana", { mode: "emoji", emoji: "😀\u0301" }),
+			).rejects.toMatchObject({ status: 400 });
+			await expect(
+				avatars.setAppearance("ana", { mode: "emoji", emoji: "😀".repeat(17) }),
+			).rejects.toMatchObject({ status: 400 });
+		});
+
 		it("rejects an unknown mode and uploaded_image without an upload", async () => {
 			await expect(
 				avatars.setAppearance("ana", { mode: "rainbow" as "emoji" }),

@@ -30,13 +30,15 @@ function budgetAccountIds(tx: Tx, budgetId: string) {
 		.where(eq(financialAccount.budgetId, budgetId));
 }
 
-/** Reverts every open Reviewer assignment to `userId` to Anyone. */
+/** Reverts every open (Needs Review) Reviewer assignment to `userId` to Anyone. */
 function clearReviewerAssignments(tx: Tx, budgetId: string, userId: string) {
 	tx.update(transaction)
 		.set({ reviewerId: null })
 		.where(
 			and(
 				eq(transaction.reviewerId, userId),
+				// A Reviewed row keeps its reviewer as the record of who reviewed it.
+				eq(transaction.reviewStatus, "needs_review"),
 				inArray(transaction.accountId, budgetAccountIds(tx, budgetId)),
 			),
 		)

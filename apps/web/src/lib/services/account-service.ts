@@ -252,11 +252,6 @@ function hasTransactions(db: DbExecutor, accountId: string): boolean {
 }
 
 /**
- * Inserts an account at the end of the Budget's order inside the caller's
- * open DB transaction, with its Credit Card Payment category when a Zero-Based
- * Budget gets an on-budget credit card. Returns the new account id.
- */
-/**
  * Retroactive Member Attribution: every transaction in the account takes the
  * new attribution, and so does each split line that still carried its parent's
  * (a line the user overrode keeps its own).
@@ -287,6 +282,11 @@ function reattributeExisting(
 		.run();
 }
 
+/**
+ * Inserts an account at the end of the Budget's order inside the caller's
+ * open DB transaction, with its Credit Card Payment category when a Zero-Based
+ * Budget gets an on-budget credit card. Returns the new account id.
+ */
 export function insertAccount(
 	tx: DbExecutor,
 	budgetId: string,
