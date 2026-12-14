@@ -44,11 +44,12 @@ interface RuleReferenceSource {
 
 /**
  * Rewrites one reference: the ID to use instead, or null to drop it. A
- * dropped reference leaves the rule doing less: a list loses the ID (and a
- * criterion whose list empties is removed), Set Payee is removed, Set
+ * dropped reference leaves the rule doing less: a list loses the ID (empty
+ * criterion rows stay in place as unresolved), Set Payee is removed, Set
  * Category and Convert to Transfer become Unchanged, and a Reviewer or Member
- * Attribution becomes Anyone. An Auto-Split line's Category cannot be dropped,
- * so it keeps its ID.
+ * Attribution becomes Anyone. A blank Auto-Split line `categoryId: ""` is
+ * already unresolved and is preserved without calling the mapper; a non-blank
+ * Auto-Split line `categoryId` keeps its ID when the mapper returns null.
  */
 export type RuleReferenceMapper = (reference: RuleReference) => string | null;
 
@@ -114,7 +115,7 @@ export function mapRuleReferences(
 
 	const conditions = rule.conditions.flatMap((condition): RuleCondition[] => {
 		const list = conditionList(condition);
-		if (!list) return [condition];
+		if (!list || list.ids.length === 0) return [condition];
 		const ids = mapList(list.kind, "condition", list.ids);
 		return ids.length > 0 ? [withConditionIds(condition, ids)] : [];
 	});
@@ -197,8 +198,13 @@ function mapClassification(
 				lines: classification.lines.map((line) => ({
 					...line,
 					categoryId:
-						map({ kind: "category", id: line.categoryId, site: "splitLine" }) ??
-						line.categoryId,
+						line.categoryId === ""
+							? ""
+							: (map({
+									kind: "category",
+									id: line.categoryId,
+									site: "splitLine",
+								}) ?? line.categoryId),
 					payeeId:
 						line.payeeId === null
 							? null
@@ -287,6 +293,143 @@ export function pruneLosslessRuleReferences(
 			? { ...actions, classification, removeTagIds }
 			: actions,
 		changed,
+	};
+}
+
+export interface ReconciledRuleReferences {
+	conditions: RuleCondition[];
+	actions: RuleActions;
+	/** True when any slot (lossless or non-lossless) changed. */
+	changed: boolean;
+	/** Dead references stripped from non-lossless slots, in rule order. */
+	nonLosslessDead: RuleReference[];
+}
+
+/**
+ * Applies the shared lossless-vs-non-lossless dead-reference policy:
+ * 1. Silently prunes lossless slots via `pruneLosslessRuleReferences`.
+ * 2. Strips any remaining dead IDs from non-lossless slots (`is_not`,
+ *    `has_none`, `has_all`, emptied `is`/`has_any`, `setPayeeId`,
+ *    `setCategory`, `convertToTransfer`, `addTagIds`, Auto-Split line
+ *    `categoryId` → `""`, and `setMemberAttribution` → `null`), preserving
+ *    empty criterion rows and returning every non-lossless dead reference so
+ *    the caller can disable and warn on the rule without retaining dead IDs.
+ */
+export function reconcileDeadRuleReferences(
+	rule: RuleReferenceSource,
+	isDead: (reference: { kind: RuleReferenceKind; id: string }) => boolean,
+): ReconciledRuleReferences {
+	const pruned = pruneLosslessRuleReferences(rule, isDead);
+	const nonLosslessDead: RuleReference[] = [];
+
+	const conditions = pruned.conditions.map((condition): RuleCondition => {
+		const list = conditionList(condition);
+		if (!list) return condition;
+		const kept: string[] = [];
+		for (const id of list.ids) {
+			if (isDead({ kind: list.kind, id })) {
+				nonLosslessDead.push({ kind: list.kind, id, site: "condition" });
+			} else {
+				kept.push(id);
+			}
+		}
+		return kept.length === list.ids.length
+			? condition
+			: withConditionIds(condition, kept);
+	});
+
+	const actions = pruned.actions;
+	let actionsChanged = false;
+	const nextActions: RuleActions = { ...actions };
+
+	if (
+		actions.setPayeeId !== undefined &&
+		isDead({ kind: "payee", id: actions.setPayeeId })
+	) {
+		nonLosslessDead.push({
+			kind: "payee",
+			id: actions.setPayeeId,
+			site: "action",
+		});
+		delete nextActions.setPayeeId;
+		actionsChanged = true;
+	}
+
+	const { classification } = actions;
+	if (
+		classification.type === "setCategory" &&
+		isDead({ kind: "category", id: classification.categoryId })
+	) {
+		nonLosslessDead.push({
+			kind: "category",
+			id: classification.categoryId,
+			site: "action",
+		});
+		nextActions.classification = { type: "unchanged" };
+		actionsChanged = true;
+	} else if (
+		classification.type === "convertToTransfer" &&
+		isDead({ kind: "account", id: classification.targetAccountId })
+	) {
+		nonLosslessDead.push({
+			kind: "account",
+			id: classification.targetAccountId,
+			site: "action",
+		});
+		nextActions.classification = { type: "unchanged" };
+		actionsChanged = true;
+	} else if (classification.type === "autoSplit") {
+		let splitChanged = false;
+		const lines = classification.lines.map((line) => {
+			if (
+				line.categoryId !== "" &&
+				isDead({ kind: "category", id: line.categoryId })
+			) {
+				nonLosslessDead.push({
+					kind: "category",
+					id: line.categoryId,
+					site: "splitLine",
+				});
+				splitChanged = true;
+				return { ...line, categoryId: "" };
+			}
+			return line;
+		});
+		if (splitChanged) {
+			nextActions.classification = { ...classification, lines };
+			actionsChanged = true;
+		}
+	}
+
+	const keptAddTagIds: string[] = [];
+	for (const id of actions.addTagIds) {
+		if (isDead({ kind: "tag", id })) {
+			nonLosslessDead.push({ kind: "tag", id, site: "action" });
+		} else {
+			keptAddTagIds.push(id);
+		}
+	}
+	if (keptAddTagIds.length !== actions.addTagIds.length) {
+		nextActions.addTagIds = keptAddTagIds;
+		actionsChanged = true;
+	}
+
+	const attributedId = actions.setMemberAttribution?.userId;
+	if (attributedId && isDead({ kind: "memberAttribution", id: attributedId })) {
+		nonLosslessDead.push({
+			kind: "memberAttribution",
+			id: attributedId,
+			site: "action",
+		});
+		nextActions.setMemberAttribution = { userId: null };
+		actionsChanged = true;
+	}
+
+	return {
+		conditions,
+		actions: actionsChanged ? nextActions : actions,
+		changed: pruned.changed || nonLosslessDead.length > 0,
+		nonLosslessDead,
 	};
 }
 

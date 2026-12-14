@@ -23,6 +23,7 @@ export const RULE_TEXT_MAX_LENGTH = 200;
 
 const id = z.string().min(1);
 const ids = z.array(id).min(1);
+const storedIds = z.array(id);
 const needle = z.string().trim().min(1).max(RULE_TEXT_MAX_LENGTH);
 /** Positive minor units; the amount condition's direction carries the sign. */
 const magnitude = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -51,147 +52,224 @@ const amountCondition = z.discriminatedUnion("operator", [
 		}),
 ]);
 
+function buildRuleConditionSchema(idList: typeof ids | typeof storedIds) {
+	return z.union([
+		z.object({
+			field: z.literal("originalStatement"),
+			enabled,
+			operator: z.enum(RULE_TEXT_OPERATORS),
+			value: needle,
+		}),
+		z.object({
+			field: z.literal("payee"),
+			enabled,
+			operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
+			payeeIds: idList,
+		}),
+		z.object({
+			field: z.literal("payee"),
+			enabled,
+			operator: z.enum(RULE_CONTAINS_OPERATORS),
+			value: needle,
+		}),
+		amountCondition,
+		z.object({
+			field: z.literal("account"),
+			enabled,
+			operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
+			accountIds: idList,
+		}),
+		z.object({
+			field: z.literal("category"),
+			enabled,
+			operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
+			categoryIds: idList,
+		}),
+		z.object({
+			field: z.literal("category"),
+			enabled,
+			operator: z.enum(RULE_CATEGORY_STATE_OPERATORS),
+		}),
+		z.object({
+			field: z.literal("memo"),
+			enabled,
+			operator: z.enum(RULE_CONTAINS_OPERATORS),
+			value: needle,
+		}),
+		z.object({
+			field: z.literal("memo"),
+			enabled,
+			operator: z.enum(RULE_MEMO_STATE_OPERATORS),
+		}),
+		z.object({
+			field: z.literal("tags"),
+			enabled,
+			operator: z.enum(RULE_TAG_OPERATORS),
+			tagIds: idList,
+		}),
+		// Schema hook for Member attribution (v0.6); the rules API rejects it.
+		z.object({
+			field: z.literal("memberAttribution"),
+			enabled,
+			operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
+			userIds: idList,
+		}),
+	]);
+}
+
 /**
- * One IF criterion. Payee `is`/`is_not` compare Payee IDs (stable across
- * renames and repointed by Payee merges); Payee `contains` compares its name.
+ * One IF criterion (strict authoring schema). Payee `is`/`is_not` compare Payee
+ * IDs (stable across renames and repointed by Payee merges); Payee `contains`
+ * compares its name.
  */
-export const ruleConditionSchema = z.union([
-	z.object({
-		field: z.literal("originalStatement"),
-		enabled,
-		operator: z.enum(RULE_TEXT_OPERATORS),
-		value: needle,
-	}),
-	z.object({
-		field: z.literal("payee"),
-		enabled,
-		operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
-		payeeIds: ids,
-	}),
-	z.object({
-		field: z.literal("payee"),
-		enabled,
-		operator: z.enum(RULE_CONTAINS_OPERATORS),
-		value: needle,
-	}),
-	amountCondition,
-	z.object({
-		field: z.literal("account"),
-		enabled,
-		operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
-		accountIds: ids,
-	}),
-	z.object({
-		field: z.literal("category"),
-		enabled,
-		operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
-		categoryIds: ids,
-	}),
-	z.object({
-		field: z.literal("category"),
-		enabled,
-		operator: z.enum(RULE_CATEGORY_STATE_OPERATORS),
-	}),
-	z.object({
-		field: z.literal("memo"),
-		enabled,
-		operator: z.enum(RULE_CONTAINS_OPERATORS),
-		value: needle,
-	}),
-	z.object({
-		field: z.literal("memo"),
-		enabled,
-		operator: z.enum(RULE_MEMO_STATE_OPERATORS),
-	}),
-	z.object({
-		field: z.literal("tags"),
-		enabled,
-		operator: z.enum(RULE_TAG_OPERATORS),
-		tagIds: ids,
-	}),
-	// Schema hook for Member attribution (v0.6); the rules API rejects it.
-	z.object({
-		field: z.literal("memberAttribution"),
-		enabled,
-		operator: z.enum(RULE_MEMBERSHIP_OPERATORS),
-		userIds: ids,
-	}),
-]);
+export const ruleConditionSchema = buildRuleConditionSchema(ids);
+/**
+ * Persisted/stored IF criterion schema: permits empty ID lists on list criteria
+ * when a disabled+warned rule holds unresolved references.
+ */
+export const storedRuleConditionSchema = buildRuleConditionSchema(storedIds);
 export type RuleCondition = z.infer<typeof ruleConditionSchema>;
+
+function buildAutoSplitLineSchema(categoryIdSchema: z.ZodString) {
+	return z.object({
+		categoryId: categoryIdSchema,
+		payeeId: id.nullable().default(null),
+		memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable().default(null),
+		tagIds: z.array(id).default([]),
+		share: z.discriminatedUnion("type", [
+			z.object({ type: z.literal("fixed"), amount: magnitude }),
+			z.object({
+				type: z.literal("percent"),
+				basisPoints: z.number().int().min(0).max(10000),
+			}),
+		]),
+	});
+}
 
 /**
  * One Auto-Split line (#131). A `percent` share is in basis points
  * (10000 = 100%) so allocation stays in integer math.
  */
-export const autoSplitLineSchema = z.object({
-	categoryId: id,
-	payeeId: id.nullable().default(null),
-	memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable().default(null),
-	tagIds: z.array(id).default([]),
-	share: z.discriminatedUnion("type", [
-		z.object({ type: z.literal("fixed"), amount: magnitude }),
-		z.object({
-			type: z.literal("percent"),
-			basisPoints: z.number().int().min(0).max(10000),
-		}),
-	]),
-});
+export const autoSplitLineSchema = buildAutoSplitLineSchema(id);
+/**
+ * Persisted/stored Auto-Split line schema: permits `categoryId: ""` when a
+ * disabled+warned rule holds an unresolved split line Category.
+ */
+export const storedAutoSplitLineSchema = buildAutoSplitLineSchema(z.string());
 export type AutoSplitLine = z.infer<typeof autoSplitLineSchema>;
+
+function buildRuleClassificationSchema(
+	lineSchema: typeof autoSplitLineSchema | typeof storedAutoSplitLineSchema,
+) {
+	return z.discriminatedUnion("type", [
+		z.object({ type: z.literal("unchanged") }),
+		z.strictObject({ type: z.literal("setCategory"), categoryId: id }),
+		z.strictObject({
+			type: z.literal("convertToTransfer"),
+			targetAccountId: id,
+		}),
+		z.object({
+			type: z.literal("autoSplit"),
+			mode: z.enum(AUTO_SPLIT_MODES),
+			lines: z.array(lineSchema).min(2),
+		}),
+	]);
+}
 
 /**
  * The mutually exclusive ways a rule can classify a row. Set Category and
  * Convert to Transfer are strict, so a rule mixing their fields is rejected
  * instead of having the extra one silently dropped.
  */
-export const ruleClassificationSchema = z.discriminatedUnion("type", [
-	z.object({ type: z.literal("unchanged") }),
-	z.strictObject({ type: z.literal("setCategory"), categoryId: id }),
-	z.strictObject({ type: z.literal("convertToTransfer"), targetAccountId: id }),
-	z.object({
-		type: z.literal("autoSplit"),
-		mode: z.enum(AUTO_SPLIT_MODES),
-		lines: z.array(autoSplitLineSchema).min(2),
-	}),
-]);
+export const ruleClassificationSchema =
+	buildRuleClassificationSchema(autoSplitLineSchema);
+export const storedRuleClassificationSchema = buildRuleClassificationSchema(
+	storedAutoSplitLineSchema,
+);
 export type RuleClassification = z.infer<typeof ruleClassificationSchema>;
 
-export const ruleActionsSchema = z
-	.object({
-		setPayeeId: id.optional(),
-		setPayeeName: z.string().trim().min(1).max(RULE_TEXT_MAX_LENGTH).optional(),
-		classification: ruleClassificationSchema.default({ type: "unchanged" }),
-		addTagIds: z.array(id).default([]),
-		removeTagIds: z.array(id).default([]),
-		setMemo: z
-			.object({
-				mode: z.enum(RULE_MEMO_MODES),
-				text: z.string().trim().min(1).max(RULE_TEXT_MAX_LENGTH),
-			})
-			.optional(),
-		setHidden: z.boolean().optional(),
-		setReviewStatus: z
-			.discriminatedUnion("status", [
-				z.object({
-					status: z.literal("needs_review"),
-					/** `null` means Anyone. */
-					reviewerId: id.nullable().default(null),
-				}),
-				z.object({ status: z.literal("reviewed") }),
-			])
-			.optional(),
-		// Schema hooks: Forecast goal link (v0.5) and Member attribution (v0.6).
-		// The rules API rejects them until those specs land.
-		linkGoalId: id.optional(),
-		setMemberAttribution: z.object({ userId: id.nullable() }).optional(),
-	})
-	.refine(
-		(actions) =>
-			actions.setPayeeId === undefined || actions.setPayeeName === undefined,
-		{ message: "Set the Payee by ID or by name, not both" },
-	);
+function buildRuleActionsSchema(
+	classificationSchema:
+		| typeof ruleClassificationSchema
+		| typeof storedRuleClassificationSchema,
+) {
+	return z
+		.object({
+			setPayeeId: id.optional(),
+			setPayeeName: z
+				.string()
+				.trim()
+				.min(1)
+				.max(RULE_TEXT_MAX_LENGTH)
+				.optional(),
+			classification: classificationSchema.default({ type: "unchanged" }),
+			addTagIds: z.array(id).default([]),
+			removeTagIds: z.array(id).default([]),
+			setMemo: z
+				.object({
+					mode: z.enum(RULE_MEMO_MODES),
+					text: z.string().trim().min(1).max(RULE_TEXT_MAX_LENGTH),
+				})
+				.optional(),
+			setHidden: z.boolean().optional(),
+			setReviewStatus: z
+				.discriminatedUnion("status", [
+					z.object({
+						status: z.literal("needs_review"),
+						/** `null` means Anyone. */
+						reviewerId: id.nullable().default(null),
+					}),
+					z.object({ status: z.literal("reviewed") }),
+				])
+				.optional(),
+			// Schema hooks: Forecast goal link (v0.5) and Member attribution (v0.6).
+			// The rules API rejects them until those specs land.
+			linkGoalId: id.optional(),
+			setMemberAttribution: z.object({ userId: id.nullable() }).optional(),
+		})
+		.refine(
+			(actions) =>
+				actions.setPayeeId === undefined || actions.setPayeeName === undefined,
+			{ message: "Set the Payee by ID or by name, not both" },
+		);
+}
+
+export const ruleActionsSchema = buildRuleActionsSchema(
+	ruleClassificationSchema,
+);
+export const storedRuleActionsSchema = buildRuleActionsSchema(
+	storedRuleClassificationSchema,
+);
 export type RuleActions = z.infer<typeof ruleActionsSchema>;
 export type RuleActionsInput = z.input<typeof ruleActionsSchema>;
 export type RuleConditionInput = z.input<typeof ruleConditionSchema>;
+
+/**
+ * Whether a rule holds any explicit unresolved blank reference slot: an empty
+ * ID list on a list criterion or a blank `categoryId: ""` on an Auto-Split line.
+ * Shared by services, validation, and Migration Import.
+ */
+export function hasUnresolvedRuleReferences(rule: {
+	conditions: readonly RuleCondition[];
+	actions: RuleActions;
+}): boolean {
+	for (const condition of rule.conditions) {
+		if ("payeeIds" in condition && condition.payeeIds.length === 0) return true;
+		if ("accountIds" in condition && condition.accountIds.length === 0)
+			return true;
+		if ("categoryIds" in condition && condition.categoryIds.length === 0)
+			return true;
+		if ("tagIds" in condition && condition.tagIds.length === 0) return true;
+		if ("userIds" in condition && condition.userIds.length === 0) return true;
+	}
+	if (
+		rule.actions.classification.type === "autoSplit" &&
+		rule.actions.classification.lines.some((line) => line.categoryId === "")
+	) {
+		return true;
+	}
+	return false;
+}
 
 /**
  * The first action or criterion whose behavior hasn't shipped yet, by name, or
@@ -262,6 +340,36 @@ export const updateTransactionRuleInput = z.object({
 export type UpdateTransactionRuleInput = z.input<
 	typeof updateTransactionRuleInput
 >;
+
+/** Strict authoring schema for the combined IF/THEN logic of a rule. */
+export const authoringRuleLogicSchema = z.object({
+	conditions: z.array(ruleConditionSchema).min(1),
+	actions: ruleActionsSchema,
+});
+
+/**
+ * Stored/persisted Transaction Rule schema used by Budget Backup and Migration
+ * Import: permits unresolved blank slots only when `enabled === false` and
+ * `hasWarning === true`.
+ */
+export const storedTransactionRuleSchema = z
+	.object({
+		name: ruleName,
+		enabled: z.boolean().default(true),
+		stopProcessing: z.boolean().default(false),
+		conditions: z.array(storedRuleConditionSchema).min(1),
+		actions: storedRuleActionsSchema,
+		hasWarning: z.boolean().default(false),
+		warningMessage: z.string().nullable().default(null),
+	})
+	.refine(
+		(rule) =>
+			!hasUnresolvedRuleReferences(rule) || (!rule.enabled && rule.hasWarning),
+		{
+			message:
+				"Transaction Rules with unresolved references must be disabled and flagged with a warning",
+		},
+	);
 
 export const reorderTransactionRulesInput = z.object({
 	orderedIds: z.array(id),

@@ -3,8 +3,10 @@ import { payee, transactionRule } from "@/db/schema";
 import { autoSplitRuleIssues } from "@/lib/auto-split";
 import type { BudgetRole } from "@/lib/contracts/common";
 import {
+	authoringRuleLogicSchema,
 	type CreateTransactionRuleInput,
 	createTransactionRuleInput,
+	hasUnresolvedRuleReferences,
 	type PreviewTransactionRuleInput,
 	previewTransactionRuleInput,
 	type ReorderTransactionRulesInput,
@@ -493,18 +495,26 @@ export class TransactionRuleService {
 					input.conditions !== undefined || input.actions !== undefined;
 				if (
 					input.enabled === true &&
-					!existing.enabled &&
-					existing.hasWarning &&
-					!resolvesWarning
+					!resolvesWarning &&
+					((!existing.enabled && existing.hasWarning) ||
+						hasUnresolvedRuleReferences(existing))
 				) {
 					throw new ServiceError(
 						422,
 						`Fix and save this rule before turning it on. ${existing.warningMessage ?? ""}`.trim(),
 					);
 				}
-				rejectUnavailable(conditions, actions);
-				requireValidAutoSplit(conditions, actions);
-				requireRuleReferences(tx, budgetId, conditions, actions);
+				const metadataOnlyOnDisabledWarned =
+					!resolvesWarning &&
+					input.enabled !== true &&
+					!existing.enabled &&
+					existing.hasWarning;
+				if (!metadataOnlyOnDisabledWarned) {
+					ledgerInput(authoringRuleLogicSchema, { conditions, actions });
+					rejectUnavailable(conditions, actions);
+					requireValidAutoSplit(conditions, actions);
+					requireRuleReferences(tx, budgetId, conditions, actions);
+				}
 				const row = tx
 					.update(transactionRule)
 					.set({

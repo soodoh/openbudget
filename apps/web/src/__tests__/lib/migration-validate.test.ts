@@ -1638,6 +1638,70 @@ describe("validateNormalizedImport", () => {
 					`${OWNER} isn't one OpenBudget accepts (Amount between needs a minimum no larger than its maximum).`,
 				]);
 			});
+
+			it("accepts unresolved blank slots only when disabled and warned", () => {
+				const unresolved = {
+					conditions: [
+						{
+							field: "category" as const,
+							enabled: true,
+							operator: "is_not" as const,
+							categoryIds: [],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit" as const,
+							mode: "percent" as const,
+							lines: [
+								{
+									categoryId: "",
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent" as const, basisPoints: 5000 },
+								},
+								{
+									categoryId: "category-1",
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent" as const, basisPoints: 5000 },
+								},
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				};
+
+				expect(
+					validateNormalizedImport(
+						withRule({
+							...unresolved,
+							enabled: false,
+							hasWarning: true,
+							warningMessage: 'Category "Dining" was deleted.',
+						}),
+					),
+				).toEqual([]);
+
+				expect(
+					validateNormalizedImport(
+						withRule({ ...unresolved, enabled: true, hasWarning: true }),
+					),
+				).toEqual([
+					`${OWNER} isn't one OpenBudget accepts (Transaction Rules with unresolved references must be disabled and flagged with a warning).`,
+				]);
+
+				expect(
+					validateNormalizedImport(
+						withRule({ ...unresolved, enabled: false, hasWarning: false }),
+					),
+				).toEqual([
+					`${OWNER} isn't one OpenBudget accepts (Transaction Rules with unresolved references must be disabled and flagged with a warning).`,
+				]);
+			});
 		});
 
 		describe("unavailableRuleFeature", () => {

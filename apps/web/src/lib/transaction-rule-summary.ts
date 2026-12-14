@@ -30,6 +30,7 @@ function namesOf(
 	names: ReadonlyMap<string, string>,
 	missing: string,
 ) {
+	if (ids.length === 0) return "(unset)";
 	return ids.map((id) => names.get(id) ?? missing).join(", ");
 }
 
@@ -114,7 +115,12 @@ export function describeRuleActions(
 								line.share.type === "percent"
 									? `${line.share.basisPoints / 100}%`
 									: formatCurrency(line.share.amount, names.currency)
-							} ${names.categories.get(line.categoryId) ?? "Unknown Category"}`,
+							} ${
+								line.categoryId === ""
+									? "(unset Category)"
+									: (names.categories.get(line.categoryId) ??
+										"Unknown Category")
+							}`,
 					)
 					.join(" / ")})`,
 			);

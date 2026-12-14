@@ -241,6 +241,7 @@ function ConditionValue({
 		options,
 		selected: ids,
 		readOnly,
+		emptyLabel: "(unset)",
 	});
 	switch (condition.field) {
 		case "payee":

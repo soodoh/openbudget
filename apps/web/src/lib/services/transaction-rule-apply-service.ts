@@ -10,6 +10,7 @@ import type { BudgetRole } from "@/lib/contracts/common";
 import {
 	type ApplyTransactionRulesInput,
 	applyTransactionRulesInput,
+	hasUnresolvedRuleReferences,
 	type PreviewTransactionRuleApplyInput,
 	previewTransactionRuleApplyInput,
 	type TransactionRuleApplyPreview,
@@ -113,6 +114,15 @@ export class TransactionRuleApplyService {
 			)
 			.get();
 		if (!rule) throw new ServiceError(404, "Transaction Rule not found");
+		if (
+			(!rule.enabled && rule.hasWarning) ||
+			hasUnresolvedRuleReferences(rule)
+		) {
+			throw new ServiceError(
+				422,
+				`Fix and save this rule before applying it. ${rule.warningMessage ?? ""}`.trim(),
+			);
+		}
 		// Applying one rule runs it even while it is switched off for imports.
 		return [{ ...rule, enabled: true, stopProcessing: false, priority: 0 }];
 	}

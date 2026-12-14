@@ -419,3 +419,160 @@ it("opens a pre-filled new rule, such as Set Payee from Payee settings", async (
 	await userEvent.keyboard("{Escape}");
 	await expect.element(editor()).not.toBeInTheDocument();
 });
+
+const unresolvedBrokenRule = makeRule({
+	id: "r-broken",
+	name: "Broken Split Rule",
+	enabled: false,
+	hasWarning: true,
+	warningMessage: 'Category "Dining" was deleted.',
+	conditions: [
+		{
+			field: "category",
+			enabled: true,
+			operator: "is_not",
+			categoryIds: [],
+		},
+	],
+	actions: {
+		classification: {
+			type: "autoSplit",
+			mode: "percent",
+			lines: [
+				{
+					categoryId: "",
+					payeeId: null,
+					memo: null,
+					tagIds: [],
+					share: { type: "percent", basisPoints: 5000 },
+				},
+				{
+					categoryId: "c-groceries",
+					payeeId: null,
+					memo: null,
+					tagIds: [],
+					share: { type: "percent", basisPoints: 5000 },
+				},
+			],
+		},
+		addTagIds: [],
+		removeTagIds: [],
+	},
+});
+
+it("shows the warning banner, blank pickers, and blocks saving, previewing, and duplicating an unresolved rule until fixed", async () => {
+	const previewSpy = vi.fn(() => ({ total: 1, rows: [blueBottleRow()] }));
+	const { mutations } = stubRulesApi(
+		[unresolvedBrokenRule],
+		{},
+		{ preview: previewSpy },
+	);
+	await renderRulesSettings("editor");
+
+	// Rules table formats empty criterion and blank Auto-Split cleanly.
+	const row = page.getByRole("row").filter({ hasText: "Broken Split Rule" });
+	await expect.element(row).toMatchTextContent("IF Category is not (unset)");
+	await expect
+		.element(row)
+		.toMatchTextContent("Auto-Split (50% (unset Category) / 50% Groceries)");
+
+	await page
+		.getByRole("button", { name: "Broken Split Rule", exact: true })
+		.click();
+
+	await expect
+		.element(editor().getByRole("status", { name: "Rule warning" }))
+		.toMatchTextContent('Category "Dining" was deleted.');
+	await expect
+		.element(editor().getByRole("combobox", { name: "Condition 1 value" }))
+		.toHaveValue("");
+	await expect
+		.element(editor().getByRole("combobox", { name: "Split line 1 category" }))
+		.toHaveDisplayValue("Pick a Category…");
+	await expect
+		.element(editor().getByRole("button", { name: "Save Rule" }))
+		.toBeDisabled();
+	await expect
+		.element(editor().getByRole("button", { name: "Duplicate" }))
+		.toBeDisabled();
+	await expect
+		.element(editor().getByText("Finish the rule to preview its matches."))
+		.toBeVisible();
+	expect(
+		editor()
+			.getByRole("button", { name: /^Apply to / })
+			.elements(),
+	).toHaveLength(0);
+	expect(previewSpy).not.toHaveBeenCalled();
+
+	// Repair both blank slots.
+	await editor()
+		.getByRole("combobox", { name: "Condition 1 value" })
+		.selectOptions("Coffee");
+	await editor()
+		.getByRole("combobox", { name: "Split line 1 category" })
+		.selectOptions("Household");
+
+	await expect
+		.element(editor().getByRole("button", { name: "Save Rule" }))
+		.toBeEnabled();
+	await expect
+		.element(editor().getByRole("article", { name: "SQ *BLUE BOTTLE 0423" }))
+		.toBeVisible();
+	expect(previewSpy).toHaveBeenCalled();
+
+	await editor().getByRole("button", { name: "Save Rule" }).click();
+	expect(mutations).toHaveBeenCalledWith(
+		`${rulesUrl}/r-broken`,
+		"PATCH",
+		expect.objectContaining({
+			conditions: [
+				{
+					field: "category",
+					enabled: true,
+					operator: "is_not",
+					categoryIds: ["c-coffee"],
+				},
+			],
+			actions: expect.objectContaining({
+				classification: expect.objectContaining({
+					lines: expect.arrayContaining([
+						expect.objectContaining({ categoryId: "c-household" }),
+						expect.objectContaining({ categoryId: "c-groceries" }),
+					]),
+				}),
+			}),
+		}),
+	);
+});
+
+it("renders an unresolved disabled+warned rule read-only for a Viewer", async () => {
+	const previewSpy = vi.fn(() => ({ total: 0, rows: [] }));
+	stubRulesApi([unresolvedBrokenRule], {}, { preview: previewSpy });
+	await renderRulesSettings("viewer");
+
+	await page
+		.getByRole("button", { name: "Broken Split Rule", exact: true })
+		.click();
+
+	await expect
+		.element(editor().getByRole("status", { name: "Rule warning" }))
+		.toMatchTextContent('Category "Dining" was deleted.');
+	await expect.element(editor().getByText("(unset)")).toBeVisible();
+	await expect
+		.element(editor().getByRole("combobox", { name: "Split line 1 category" }))
+		.toBeDisabled();
+	await expect
+		.element(editor().getByRole("combobox", { name: "Split line 1 category" }))
+		.toHaveDisplayValue("Pick a Category…");
+	await expect
+		.element(editor().getByRole("button", { name: "Save Rule" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(editor().getByRole("button", { name: "Duplicate" }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(editor().getByText("Finish the rule to preview its matches."))
+		.toBeVisible();
+	expect(previewSpy).not.toHaveBeenCalled();
+});
