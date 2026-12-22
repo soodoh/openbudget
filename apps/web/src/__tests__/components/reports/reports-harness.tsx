@@ -15,6 +15,7 @@ import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type { SpendingTrendsReport } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
@@ -230,11 +231,28 @@ export function stubReports({
 	members = [ANA],
 	showAttributionOnSolo = false,
 	drillDown = () => DRILL_DOWN,
+	trends = () => ({
+		months: ["2026-05"],
+		groups: [
+			{
+				id: "food",
+				name: "Food",
+				colorIndex: 0,
+				amounts: [12050],
+				categories: [
+					{ id: "dining", name: "Dining Out", colorIndex: 0, amounts: [12050] },
+				],
+			},
+		],
+	}),
 }: {
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
+	trends?: (
+		params: URLSearchParams,
+	) => Pick<SpendingTrendsReport, "months" | "groups">;
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -257,6 +275,8 @@ export function stubReports({
 				},
 			]);
 		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
+		if (path.endsWith("/spending-trends"))
+			return Response.json({ ...range, ...trends(params) });
 		if (path.endsWith("/spending-breakdown"))
 			return Response.json({
 				...range,

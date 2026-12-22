@@ -11,6 +11,7 @@ import type {
 	IncomeExpenseReport,
 	NetWorthReport,
 	SpendingBreakdownReport,
+	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import {
@@ -37,6 +38,7 @@ import { computeIncomeExpense } from "./reports/income-expense";
 import { computeNetWorth } from "./reports/net-worth";
 import { loadReportFilter } from "./reports/report-filter";
 import { computeSpendingBreakdown } from "./reports/spending-breakdown";
+import { computeSpendingTrends } from "./reports/spending-trends";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -79,6 +81,16 @@ export class ReportService {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
 		return computeSpendingBreakdown(this.db, budgetId, range, filter);
+	}
+
+	getSpendingTrends(
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters = NO_REPORT_FILTERS,
+	): SpendingTrendsReport {
+		const range = this.resolveRange(budgetId, period);
+		const filter = loadReportFilter(this.db, budgetId, filters);
+		return computeSpendingTrends(this.db, budgetId, range, filter);
 	}
 
 	getIncomeExpense(

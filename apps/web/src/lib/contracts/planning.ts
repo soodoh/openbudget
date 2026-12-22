@@ -390,6 +390,30 @@ export interface SpendingBreakdownReport extends ReportDateRange {
 	items: SpendingBreakdownItem[];
 }
 
+/** A Category Group's or a Category's net spending in each month of a report. */
+export interface SpendingTrendsSeries {
+	/** `null` is Uncategorized. */
+	id: string | null;
+	name: string | null;
+	/**
+	 * Its place among the Budget's expense groups, or among its group's
+	 * Categories, so filters never change its color. `null` is Uncategorized.
+	 */
+	colorIndex: number | null;
+	/** One amount per month, spending positive. A net refund is negative. */
+	amounts: Minor[];
+}
+
+export interface SpendingTrendsGroup extends SpendingTrendsSeries {
+	categories: SpendingTrendsSeries[];
+}
+
+export interface SpendingTrendsReport extends ReportDateRange {
+	months: Month[];
+	/** In the Budget's order, Uncategorized last. */
+	groups: SpendingTrendsGroup[];
+}
+
 export interface IncomeExpenseMonthRow {
 	month: Month;
 	income: Minor;

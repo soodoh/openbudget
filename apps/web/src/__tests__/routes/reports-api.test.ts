@@ -10,7 +10,12 @@ type Handler = (args: {
 	params: Record<string, string>;
 }) => Promise<unknown>;
 
-const REPORTS = ["spending-breakdown", "income-expense", "net-worth"] as const;
+const REPORTS = [
+	"spending-breakdown",
+	"spending-trends",
+	"income-expense",
+	"net-worth",
+] as const;
 /** Every endpoint that reads a period and filters. */
 const ENDPOINTS = [...REPORTS, "drill-down"] as const;
 

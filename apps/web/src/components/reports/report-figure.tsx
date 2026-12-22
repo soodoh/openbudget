@@ -17,6 +17,10 @@ export const ReportDrillDownContext = createContext<{
 	open: (figure: ReportFigureSource) => void;
 }>({ openId: null, open: () => {} });
 
+/** Keeps a focused figure clear of the command bar and the open drawer. */
+export const reportFigureScrollClass =
+	"scroll-mt-28 scroll-mb-[calc(45svh+1rem)]";
+
 /**
  * A figure that opens the drill-down drawer. A zero has nothing to list, so it
  * renders as plain content.
@@ -47,8 +51,7 @@ export function ReportFigure({
 				// Text figures; a chart bar has no children to underline.
 				children != null &&
 					"underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid aria-[current=true]:decoration-solid",
-				// Keeps a focused figure clear of the command bar and the drawer.
-				openId !== null && "scroll-mt-28 scroll-mb-[calc(45svh+1rem)]",
+				openId !== null && reportFigureScrollClass,
 				className,
 			)}
 			{...props}
