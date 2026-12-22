@@ -101,6 +101,24 @@ export interface RecurringOccurrenceDto {
 	resolution: RecurringResolutionDto | null;
 }
 
+/**
+ * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
+ * future, that nothing yet resolves and that has no Skip or Link override.
+ */
+export function canEnterOccurrence(
+	occurrence: Pick<
+		RecurringOccurrenceDto,
+		"scheduleStatus" | "status" | "override" | "resolution"
+	>,
+): boolean {
+	return (
+		occurrence.scheduleStatus === "active" &&
+		occurrence.status !== "skipped" &&
+		occurrence.override === null &&
+		occurrence.resolution === null
+	);
+}
+
 /** How an occurrence is named in the List: its Payee, or the transfer. */
 export function recurringOccurrenceName({
 	payeeName,
