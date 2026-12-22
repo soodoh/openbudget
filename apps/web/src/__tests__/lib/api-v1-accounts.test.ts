@@ -388,6 +388,42 @@ describe("/api/v1 accounts", () => {
 	describe("role ceiling", () => {
 		const draft = { name: "Nope", type: "checking" };
 
+		it("creates a loan with zero terms that the app can then edit, and refuses one on budget", async () => {
+			const budget = budgetAs("editor");
+			const secret = token("read_write");
+			const path = `/budgets/${budget.id}/accounts`;
+			const loan = {
+				name: "Car",
+				type: "loan_auto",
+				opening_balance: -900_000,
+			};
+
+			const response = await call(secret, "POST", path, loan);
+
+			expect(response.status).toBe(201);
+			const { data } = await response.json();
+			expect(data).toMatchObject({
+				type: "loan_auto",
+				on_budget: false,
+				working_balance: -900_000,
+			});
+			const accounts = new AccountService(db);
+			expect(accounts.getById(budget.id, data.id).loanTerms).toEqual({
+				aprBasisPoints: 0,
+				minimumPayment: 0,
+				monthlyEscrowFees: 0,
+				paymentDueDay: 1,
+			});
+			accounts.update(budget.id, data.id, { loanTerms: { paymentDueDay: 9 } });
+			expect(accounts.getById(budget.id, data.id).loanTerms).toMatchObject({
+				paymentDueDay: 9,
+			});
+
+			expect(
+				(await call(secret, "POST", path, { ...loan, on_budget: true })).status,
+			).toBe(422);
+		});
+
 		it("refuses a Viewer's read_write token on every write", async () => {
 			const budget = budgetAs("viewer");
 			const account = new AccountService(db).create(budget.id, {

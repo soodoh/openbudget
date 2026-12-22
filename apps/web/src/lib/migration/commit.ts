@@ -15,6 +15,7 @@ import {
 	importMapping,
 	investmentHolding,
 	investmentTransaction,
+	loanAccountProfile,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -204,6 +205,13 @@ export function commitNormalizedImport(
 						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
 					sortOrder: account.sortOrder,
 				})),
+			);
+			insertAll(
+				tx,
+				loanAccountProfile,
+				data.accounts.flatMap(({ ref, loanTerms }) =>
+					loanTerms ? [{ accountId: accountId(ref), ...loanTerms }] : [],
+				),
 			);
 			insertAll(
 				tx,

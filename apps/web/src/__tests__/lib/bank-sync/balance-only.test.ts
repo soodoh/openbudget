@@ -422,6 +422,43 @@ describe("Balance Only Sync Mode", () => {
 		]);
 	});
 
+	it("Create New gives a Loan Account the bank's debt and terms the user can fill in", async () => {
+		reportBalance("HOUSE", -28_450_000);
+
+		const { links: created } = await links.link(
+			"budget",
+			"connection",
+			"owner",
+			{
+				links: [
+					{
+						externalAccountId: "HOUSE",
+						target: { kind: "new", name: "Mortgage", type: "loan_mortgage" },
+					},
+				],
+			},
+		);
+		const [{ accountId, syncMode }] = created;
+
+		expect(syncMode).toBe("balance_only");
+		expect(accounts.getById("budget", accountId)).toMatchObject({
+			type: "loan_mortgage",
+			onBudget: false,
+			workingBalance: -28_450_000,
+			loanTerms: {
+				aprBasisPoints: 0,
+				minimumPayment: 0,
+				monthlyEscrowFees: 0,
+				paymentDueDay: 1,
+			},
+		});
+		expect(
+			accounts.update("budget", accountId, {
+				loanTerms: { aprBasisPoints: 625 },
+			}).loanTerms,
+		).toMatchObject({ aprBasisPoints: 625 });
+	});
+
 	it.each([
 		["an existing", () => ({ kind: "existing" as const, accountId: "" })],
 		[

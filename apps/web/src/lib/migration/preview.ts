@@ -2,6 +2,7 @@ import {
 	BUDGET_MODE_LABELS,
 	FORECAST_LAYOUT_LABELS,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	isOffBudgetOnlyAccountType,
 } from "@/lib/contracts/common";
 import type {
@@ -92,9 +93,11 @@ export function buildMigrationPreview({
 				openingAnchor: metadata?.openingAnchor ?? null,
 				family: isInvestmentAccountType(account.type)
 					? ("investment" as const)
-					: isOffBudgetOnlyAccountType(account.type)
-						? ("tracking" as const)
-						: ("budget" as const),
+					: isLoanAccountType(account.type)
+						? ("loan" as const)
+						: isOffBudgetOnlyAccountType(account.type)
+							? ("tracking" as const)
+							: ("budget" as const),
 				onBudget: account.onBudget,
 				closed: account.closed,
 				transactionCount,
@@ -164,6 +167,7 @@ export function buildMigrationPreview({
 			investmentAccounts: accounts.filter(
 				({ family }) => family === "investment",
 			).length,
+			loanAccounts: accounts.filter(({ family }) => family === "loan").length,
 			trackingAccounts: accounts.filter(({ family }) => family === "tracking")
 				.length,
 			closedAccounts: accounts.filter(({ closed }) => closed).length,

@@ -9,7 +9,9 @@ import {
 	type FreshStartInvestmentAccount,
 	isHoldingsValuedAccount,
 } from "@/lib/contracts/investments";
+import type { LoanTerms } from "@/lib/contracts/loans";
 import { requireFreshStartOwner } from "./forecast-fresh-start";
+import { loadLoanProfiles } from "./loan-account-profile";
 import type { DbExecutor } from "./payee-service";
 
 /** What a **Fresh Start** carries over of one open account's value. */
@@ -17,6 +19,8 @@ export interface AccountCarryOver {
 	account: typeof financialAccount.$inferSelect;
 	/** Current **Holdings** to copy: only for an account valued from them. */
 	holdings: (typeof investmentHolding.$inferSelect)[];
+	/** A **Loan Account**'s terms, or null for any other account. */
+	loanTerms: LoanTerms | null;
 	/** Posted as the copy's Opening Balance unless it is 0. */
 	openingBalance: Minor;
 }
@@ -26,7 +30,7 @@ export interface AccountCarryOver {
  * (ADR-0005). An **Investment Account** in `Holdings` mode keeps its Holdings
  * and cash settlement balance, and any leftover ledger balance stays behind.
  * Every other account, `Balance Only` ones included, keeps its ledger balance,
- * and inactive Holdings stay behind. The one rule behind both the review step
+ * and inactive Holdings stay behind. A **Loan Account** also keeps its terms. The one rule behind both the review step
  * and the copy.
  */
 export function readAccountCarryOvers(
@@ -55,6 +59,7 @@ export function readAccountCarryOvers(
 		if (list) list.push(holding);
 		else holdingsByAccount.set(holding.accountId, [holding]);
 	}
+	const loanTerms = loadLoanProfiles(db, sourceBudgetId);
 	return db
 		.select({
 			account: financialAccount,
@@ -71,11 +76,13 @@ export function readAccountCarryOvers(
 				? {
 						account,
 						holdings: holdingsByAccount.get(account.id) ?? [],
+						loanTerms: null,
 						openingBalance: 0,
 					}
 				: {
 						account,
 						holdings: [],
+						loanTerms: loanTerms.get(account.id) ?? null,
 						openingBalance: ledgerBalance,
 					},
 		);

@@ -579,6 +579,7 @@ export function buildInvestmentAccountDetail(
 			clearedBalance: balances.cleared,
 			unclearedBalance: balances.uncleared,
 			linkedCategoryId: null,
+			loanTerms: null,
 		},
 		budgetCurrency: budgetRow.currency,
 		valuationMode: account.valuationMode,
