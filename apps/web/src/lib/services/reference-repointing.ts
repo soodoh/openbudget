@@ -1,5 +1,8 @@
 import { eq, inArray } from "drizzle-orm";
 import {
+	category,
+	categoryGroup,
+	goalLiabilityLink,
 	savedReport,
 	scheduledTransaction,
 	scheduledTransactionSplit,
@@ -8,6 +11,7 @@ import {
 	transactionSplit,
 } from "@/db/schema";
 import { foldPayeeName } from "@/lib/contracts/common";
+import { isForecastExpenseGroup } from "@/lib/contracts/forecast";
 import {
 	mapReportFilterReferences,
 	type ReportFilterIdField,
@@ -32,6 +36,29 @@ const REPORT_FILTER_FIELDS = {
 	payee: "payeeIds",
 } as const satisfies Record<RepointableKind, ReportFilterIdField>;
 
+/**
+ * Moves the Category that also pays a **Pay Down** Goal's liability. Only an
+ * expense Category can, so for any other survivor the links stay behind and
+ * lose their Category when it is deleted.
+ */
+function repointLiabilityLinks(
+	tx: DbExecutor,
+	replacedIds: string[],
+	survivorId: string,
+): void {
+	const survivor = tx
+		.select({ kind: categoryGroup.kind })
+		.from(category)
+		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+		.where(eq(category.id, survivorId))
+		.get();
+	if (!survivor || !isForecastExpenseGroup(survivor.kind)) return;
+	tx.update(goalLiabilityLink)
+		.set({ expenseCategoryId: survivorId })
+		.where(inArray(goalLiabilityLink.expenseCategoryId, replacedIds))
+		.run();
+}
+
 function repointColumns(
 	tx: DbExecutor,
 	kind: RepointableKind,
@@ -53,6 +80,7 @@ function repointColumns(
 			.where(inArray(table.categoryId, replacedIds))
 			.run();
 	}
+	repointLiabilityLinks(tx, replacedIds, survivorId);
 }
 
 function repointRules(
@@ -128,8 +156,8 @@ function repointSavedReports(
 
 /**
  * Points every reference in the Budget from the `replaced` rows to `survivorId`:
- * ledger and schedule foreign keys, Transaction Rules and Saved Report filters.
- * Rules and reports that name no replaced row are not written.
+ * ledger, schedule and Goal liability foreign keys, Transaction Rules and Saved
+ * Report filters. Rules and reports that name no replaced row are not written.
  *
  * Call inside the transaction that then deletes the replaced rows: the foreign
  * keys are ON DELETE SET NULL, so deleting first loses them. The caller checks

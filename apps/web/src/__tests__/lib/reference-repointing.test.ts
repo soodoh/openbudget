@@ -1,4 +1,4 @@
-import { getTableColumns, getTableName, is } from "drizzle-orm";
+import { eq, getTableColumns, getTableName, is } from "drizzle-orm";
 import {
 	getTableConfig,
 	type SQLiteColumn,
@@ -35,6 +35,7 @@ const REPOINTED_COLUMNS: Record<RepointableKind, SQLiteColumn[]> = {
 		schema.transactionSplit.categoryId,
 		schema.scheduledTransaction.categoryId,
 		schema.scheduledTransactionSplit.categoryId,
+		schema.goalLiabilityLink.expenseCategoryId,
 		schema.transactionRule.conditions,
 		schema.transactionRule.actions,
 		schema.savedReport.filters,
@@ -199,7 +200,10 @@ describe("repointReferences", () => {
 			})
 			.run();
 		db.insert(schema.categoryGroup)
-			.values({ id: "group", budgetId: "budget", name: "Group" })
+			.values([
+				{ id: "group", budgetId: "budget", name: "Group" },
+				{ id: "income", budgetId: "budget", name: "Income", kind: "income" },
+			])
 			.run();
 		for (const row of ["old", "older", "new", "other"]) {
 			db.insert(schema.category)
@@ -273,8 +277,8 @@ describe("repointReferences", () => {
 			.run();
 	}
 
-	/** One of each ledger row, naming the given Category and Payee. */
-	function addLedgerRows(name: string) {
+	/** One of each row with a foreign key to the given Category or Payee. */
+	function addForeignKeyRows(name: string) {
 		const names = { categoryId: `category-${name}`, payeeId: `payee-${name}` };
 		db.insert(schema.transaction)
 			.values({
@@ -309,6 +313,24 @@ describe("repointReferences", () => {
 				scheduledTransactionId: `schedule-${name}`,
 				amount: -100,
 				...names,
+			})
+			.run();
+		db.insert(schema.goal)
+			.values({
+				id: `goal-${name}`,
+				budgetId: "budget",
+				kind: "pay_down",
+				name,
+				targetAmount: 0,
+			})
+			.run();
+		db.insert(schema.goalLiabilityLink)
+			.values({
+				id: `link-${name}`,
+				goalId: `goal-${name}`,
+				accountId: "checking",
+				trackingPath: "expense_category",
+				expenseCategoryId: names.categoryId,
 			})
 			.run();
 	}
@@ -367,7 +389,7 @@ describe("repointReferences", () => {
 	it.each(KINDS)(
 		"moves every kind of reference from a replaced %s to the survivor",
 		(kind) => {
-			addLedgerRows("old");
+			addForeignKeyRows("old");
 			addRule("split", {
 				conditions: [
 					{
@@ -517,8 +539,8 @@ describe("repointReferences", () => {
 		});
 
 		it("folds several replaced rows into the survivor at once", () => {
-			addLedgerRows("old");
-			addLedgerRows("older");
+			addForeignKeyRows("old");
+			addForeignKeyRows("older");
 			addRule("rule", {
 				conditions: [listCondition(kind, "is", ["old", "other", "older"])],
 			});
@@ -535,6 +557,12 @@ describe("repointReferences", () => {
 					`${kind}-new`,
 					`${kind}-new`,
 				],
+				...(kind === "category" && {
+					"goal_liability_link.expense_category_id": [
+						"category-new",
+						"category-new",
+					],
+				}),
 				"transaction_rule.conditions": [`${kind}-new`, `${kind}-other`],
 				"transaction_rule.actions": [],
 				"saved_report.filters": [`${kind}-new`, `${kind}-other`],
@@ -542,7 +570,7 @@ describe("repointReferences", () => {
 		});
 
 		it("does nothing when no row is replaced", () => {
-			addLedgerRows("old");
+			addForeignKeyRows("old");
 			addRule("rule", { conditions: [listCondition(kind, "is", ["old"])] });
 			addReport("report", listFilters(kind, ["old"], []));
 			const before = allRows();
@@ -581,6 +609,21 @@ describe("repointReferences", () => {
 				{ categoryId: "category-other", payeeId: null },
 			),
 		);
+	});
+
+	it("leaves a liability link on the replaced Category when the survivor isn't an expense Category", () => {
+		addForeignKeyRows("old");
+		db.update(schema.category)
+			.set({ groupId: "income" })
+			.where(eq(schema.category.id, "category-new"))
+			.run();
+
+		repoint("category", "old");
+
+		expect(heldIds("category")).toMatchObject({
+			"transaction.category_id": ["category-new"],
+			"goal_liability_link.expense_category_id": ["category-old"],
+		});
 	});
 
 	it("repoints Set Payee and Auto-Split line Payees, leaving lines with no Payee", () => {
