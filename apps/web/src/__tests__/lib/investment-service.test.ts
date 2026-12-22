@@ -222,24 +222,72 @@ describe("InvestmentService", () => {
 		);
 		expect(afterDelete.holdings).toHaveLength(1);
 		expect(afterDelete.account.workingBalance).toBe(308_642 + 15_000);
+	});
 
-		// Manual pricing requires manualPrice
+	it("rejects a refused create or update (400) and leaves the Holding and account balance unchanged", async () => {
+		const brokerage = accounts.create(
+			"budget-zb",
+			{ name: "Brokerage", type: "inv_brokerage" },
+			"owner",
+		);
+		const vti = await investments.createHolding(
+			"budget-zb",
+			brokerage.id,
+			{
+				symbol: "VTI",
+				name: "Vanguard Total Stock",
+				assetClass: "us_equity",
+				quantity: "10",
+				averageCostBasis: 12_000,
+				quoteCurrency: "USD",
+				pricingSource: "manual",
+				manualPrice: 15_000, // $150.00
+			},
+			"editor",
+		);
+		const before = await investments.getAccountDetail(
+			"budget-zb",
+			brokerage.id,
+		);
+		expect(before.account.workingBalance).toBe(150_000);
+
 		await expect(
 			investments.createHolding(
-				"budget-fc",
+				"budget-zb",
 				brokerage.id,
 				{
 					symbol: "AAPL",
 					name: "Apple",
-					assetClass: "us_equity",
 					quantity: "1",
-					averageCostBasis: 15_000,
 					pricingSource: "manual",
 					manualPrice: null,
 				},
 				"editor",
 			),
-		).rejects.toThrow(expect.objectContaining({ status: 400 }));
+		).rejects.toThrow(
+			expect.objectContaining({
+				status: 400,
+				message: "Manual price is required when pricing source is manual",
+			}),
+		);
+		await expect(
+			investments.updateHolding(
+				"budget-zb",
+				brokerage.id,
+				vti.id,
+				{ quoteCurrency: "JPY" },
+				"editor",
+			),
+		).rejects.toThrow(
+			expect.objectContaining({
+				status: 400,
+				message: "Manual price is required when the quote currency changes",
+			}),
+		);
+
+		expect(
+			await investments.getAccountDetail("budget-zb", brokerage.id),
+		).toEqual(before);
 	});
 
 	it("gracefully reports unavailable market prices and foreign-currency FX rates and accepts custom PriceResolver / FxRateResolver seams", async () => {

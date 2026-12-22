@@ -484,6 +484,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 					{
 						quantity: HUGE.quantity,
 						manualPrice: HUGE.manualPrice,
+						averageCostBasis: SAP.averageCostBasis,
 						quoteCurrency: "EUR",
 					},
 					"editor",

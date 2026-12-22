@@ -51,13 +51,13 @@ export function isHoldingsValuedAccount(account: {
 	);
 }
 
+export const MANUAL_PRICE_REQUIRED_MESSAGE =
+	"Manual price is required when pricing source is manual";
+
 /**
  * The single rule for a manual-priced holding: it needs a manual price.
  * Returns the refusal message, or `null` when the pricing is consistent.
  */
-export const MANUAL_PRICE_REQUIRED_MESSAGE =
-	"Manual price is required when pricing source is manual";
-
 export function manualPriceRefusal(
 	pricingSource: HoldingPricingSource,
 	manualPrice: Minor | null,
@@ -65,17 +65,6 @@ export function manualPriceRefusal(
 	return pricingSource === "manual" && manualPrice === null
 		? MANUAL_PRICE_REQUIRED_MESSAGE
 		: null;
-}
-
-/**
- * The pricing source a new Holding gets when none is given: manual when it
- * has a manual price or no symbol to look up, otherwise market.
- */
-export function defaultHoldingPricingSource(
-	symbol: string | null,
-	manualPrice: Minor | null,
-): HoldingPricingSource {
-	return manualPrice !== null || symbol === null ? "manual" : "market";
 }
 
 const QUANTITY_REGEX = /^\d+(?:\.\d{1,18})?$/;
