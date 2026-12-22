@@ -1,5 +1,11 @@
 # web
 
+## 0.61.3
+
+### Patch Changes
+
+- a03be34: Saved Reports filtered by a Category now follow it when the Category is deleted and its transactions are reassigned to another one. Before, the filter was dropped and the report covered every Category. The expense Category linked to a Pay Down Goal's liability follows it too, so the Double-Count Guard keeps working.
+
 ## 0.61.2
 
 ### Patch Changes
