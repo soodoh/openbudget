@@ -4,6 +4,7 @@ import { render } from "vitest-browser-react";
 import { ReconcileDialog } from "@/components/register/reconcile-dialog";
 import type { BankAccountLinkDto } from "@/lib/contracts/bank-sync";
 import type { AccountSummary, ReconcilePreview } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 const { reconcileMutate, previewQueryImpl, bankLinks } = vi.hoisted(() => ({
 	reconcileMutate: vi.fn(),
@@ -35,21 +36,13 @@ vi.mock("@/lib/hooks/use-accounts", () => ({
 	}),
 }));
 
-const account: AccountSummary = {
+const account: AccountSummary = makeAccount({
 	id: "acc-checking",
-	budgetId: "budget-1",
 	name: "Checking",
 	type: "checking",
-	onBudget: true,
-	closed: false,
-	closedDate: null,
-	notes: null,
-	sortOrder: 0,
 	workingBalance: 100000,
 	clearedBalance: 100000,
-	unclearedBalance: 0,
-	linkedCategoryId: null,
-};
+});
 
 beforeEach(() => {
 	bankLinks.current = [];

@@ -9,6 +9,7 @@ import type {
 	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 const { createMutate, updateMutate } = vi.hoisted(() => ({
 	createMutate: vi.fn(),
@@ -97,51 +98,30 @@ vi.mock("@/lib/hooks/use-transactions", () => ({
 }));
 
 const accounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-checking",
-		budgetId: "budget-1",
 		name: "Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
 		workingBalance: 200000,
 		clearedBalance: 200000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
-	{
+	}),
+	makeAccount({
 		id: "acc-savings",
-		budgetId: "budget-1",
 		name: "Savings",
 		type: "savings",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
 		sortOrder: 1,
 		workingBalance: 500000,
 		clearedBalance: 500000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
-	{
+	}),
+	makeAccount({
 		id: "acc-brokerage",
-		budgetId: "budget-1",
 		name: "Brokerage",
 		type: "other_asset",
 		onBudget: false,
-		closed: false,
-		closedDate: null,
-		notes: null,
 		sortOrder: 2,
 		workingBalance: 1000000,
 		clearedBalance: 1000000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 const categoryDefaults = {

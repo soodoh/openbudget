@@ -8,6 +8,7 @@ import type { BudgetMode } from "@/lib/contracts/common";
 import type { AccountSummary, TransactionDto } from "@/lib/contracts/ledger";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { HideAmountsProvider } from "@/lib/hide-amounts";
+import { makeAccount } from "../../account-fixture";
 
 const member = (
 	userId: string,
@@ -71,36 +72,20 @@ function row(
 }
 
 const defaultAccounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "a",
 		budgetId: "b",
 		name: "Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
-	{
+	}),
+	makeAccount({
 		id: "track",
 		budgetId: "b",
 		name: "Brokerage",
 		type: "other_asset",
 		onBudget: false,
-		closed: false,
-		closedDate: null,
-		notes: null,
 		sortOrder: 1,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 /** Answers the page's reads; every write is recorded and answered ok. */

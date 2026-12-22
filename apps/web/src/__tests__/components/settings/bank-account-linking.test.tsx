@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { makeAccount } from "../../account-fixture";
 import {
 	connectionsUrl,
 	enabledStatus,
-	makeAccount,
 	makeConnection,
 	makeLink,
 	renderBankSyncSettings,
