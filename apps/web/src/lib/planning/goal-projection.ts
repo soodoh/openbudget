@@ -172,6 +172,28 @@ export function computeSaveUpProjection(
 			? Math.min(100, Math.round((netFunded / targetAmount) * 100))
 			: 100;
 
+	const targetMonthOffset =
+		input.targetDate === null
+			? null
+			: monthDifference(input.currentMonth, monthFromDay(input.targetDate));
+	const targetsCurrentMonth = targetMonthOffset === 0;
+	// A target in the current month still has this month's contribution to come
+	// (the prototype's one-month minimum horizon); past targets have none left.
+	const monthsRemaining =
+		targetMonthOffset === null
+			? null
+			: targetsCurrentMonth
+				? 1
+				: Math.max(0, targetMonthOffset);
+
+	/** Labels a contribution count; a current-month target's first one lands this month. */
+	function monthAfterContributions(count: number): Month {
+		return addMonths(
+			input.currentMonth,
+			targetsCurrentMonth ? Math.max(0, count - 1) : count,
+		);
+	}
+
 	const projectedCompletionMonths = solveMonthsToTarget(
 		netFunded,
 		monthlyPlanned,
@@ -181,15 +203,7 @@ export function computeSaveUpProjection(
 	const projectedCompletionMonth =
 		projectedCompletionMonths === null
 			? null
-			: addMonths(input.currentMonth, projectedCompletionMonths);
-
-	const monthsRemaining =
-		input.targetDate === null
-			? null
-			: Math.max(
-					0,
-					monthDifference(input.currentMonth, monthFromDay(input.targetDate)),
-				);
+			: monthAfterContributions(projectedCompletionMonths);
 
 	const requiredMonthlyToHitTarget =
 		monthsRemaining === null
@@ -218,7 +232,7 @@ export function computeSaveUpProjection(
 		);
 		projectionCurve.push({
 			monthOffset,
-			month: addMonths(input.currentMonth, monthOffset),
+			month: monthAfterContributions(monthOffset),
 			balance: projectFutureValueMinor(
 				netFunded,
 				monthlyPlanned,
@@ -244,8 +258,10 @@ export function computeSaveUpProjection(
 	} else if (projectedCompletionMonths === null) {
 		status = "at_risk";
 	} else {
+		// With no deadline, a reachable Goal meets its target; judging the
+		// completion-month balance would reward overshoot from the last contribution.
 		status = classifyGoalStatus(
-			Math.max(netFunded, projectedAtTarget),
+			Math.max(netFunded, targetAmount),
 			targetAmount,
 		);
 	}

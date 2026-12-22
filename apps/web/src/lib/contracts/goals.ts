@@ -91,13 +91,16 @@ export interface SaveUpGoalProjection {
 	contributionsLinked: Minor;
 	remainingToTarget: Minor;
 	progressPct: number;
-	/** Months from the current budget month to `targetDate`, or `null` when undated. */
+	/**
+	 * Monthly contributions left until `targetDate`: `1` when it falls in the
+	 * current budget month, `0` when it is past, or `null` when undated.
+	 */
 	monthsRemaining: number | null;
 	/** Projected balance at target date (or end of projection horizon when undated). */
 	projectedAtTarget: Minor;
 	/** Projected month when balance reaches `targetAmount`, or `null` if unreachable. */
 	projectedCompletionMonth: Month | null;
-	/** Months until `projectedCompletionMonth`, or `null` if unreachable. */
+	/** Monthly contributions needed to reach `targetAmount`, or `null` if unreachable. */
 	projectedCompletionMonths: number | null;
 	/** Required monthly contribution to hit `targetAmount` by `targetDate`, or `null` when undated. */
 	requiredMonthlyToHitTarget: Minor | null;

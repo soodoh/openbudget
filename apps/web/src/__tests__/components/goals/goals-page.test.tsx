@@ -744,6 +744,23 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 			.toBeDisabled();
 	});
 
+	it("colours Left to Budget by sign when amounts are visible", async () => {
+		await renderGoalsPage({
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					monthlyPlanned: 560_000, // $10,000 - $4,500 - $5,600 = -$100
+				}),
+			],
+		});
+
+		const leftToBudget = page.getByTestId("ribbon-left-to-budget");
+		await expect.element(leftToBudget).toHaveTextContent("-$100.00");
+		await expect.element(leftToBudget).toHaveClass("text-destructive");
+	});
+
 	it("masks all monetary values and tooltips uniformly when Hide Amounts is active", async () => {
 		await renderGoalsPage({
 			hideAmounts: true,
@@ -752,7 +769,7 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 					id: "goal-ef",
 					name: "Emergency Fund",
 					targetAmount: 2_000_000,
-					monthlyPlanned: 65_000,
+					monthlyPlanned: 560_000, // Left to Budget is -$100
 				}),
 			],
 		});
@@ -763,6 +780,13 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 		await expect
 			.element(page.getByTestId("ribbon-left-to-budget"))
 			.toHaveTextContent(AMOUNT_MASK);
+		// The tone would reveal the sign of the masked Left to Budget
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.not.toHaveClass("text-destructive");
+		await expect
+			.element(page.getByTestId("ribbon-left-to-budget"))
+			.not.toHaveClass("text-emerald-700");
 		await expect
 			.element(page.getByTestId("projection-tooltip"))
 			.toMatchTextContent(new RegExp(AMOUNT_MASK));

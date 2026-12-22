@@ -6,7 +6,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Minor } from "@/lib/contracts/common";
 import type { GoalDto, UpdateGoalInput } from "@/lib/contracts/goals";
-import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
+import {
+	useAmountEditsLocked,
+	useFormatAmount,
+	useHideAmounts,
+} from "@/lib/hide-amounts";
 import { useForecastMonth } from "@/lib/hooks/use-forecast";
 import {
 	useCreateGoal,
@@ -50,6 +54,7 @@ export function GoalsPage({
 	) => React.ReactNode;
 }) {
 	const formatAmount = useFormatAmount();
+	const hideAmounts = useHideAmounts();
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const currentMonth = useMemo(() => currentBudgetMonth(timezone), [timezone]);
 
@@ -227,9 +232,10 @@ export function GoalsPage({
 								data-testid="ribbon-left-to-budget"
 								className={cn(
 									"font-semibold tabular-nums",
-									liveLeftToBudget < 0
-										? "text-destructive"
-										: "text-emerald-700 dark:text-emerald-400",
+									!hideAmounts &&
+										(liveLeftToBudget < 0
+											? "text-destructive"
+											: "text-emerald-700 dark:text-emerald-400"),
 								)}
 							>
 								{formatAmount(liveLeftToBudget, currency)}

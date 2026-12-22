@@ -138,7 +138,51 @@ describe("Save Up Goal compounding projection math", () => {
 		expect(stalled.projectionCurve[6].balance).toBe(0);
 	});
 
-	it("handles current or past targetDate gracefully without division by zero", () => {
+	it("counts this month's contribution when targetDate falls in the current month", () => {
+		const input = {
+			targetAmount: 50_000,
+			targetDate: "2026-12-31",
+			monthlyPlanned: 50_000,
+			expectedAnnualGrowthBps: 0,
+			currentMonth: "2026-12",
+			netFunded: 0,
+		};
+		const funded = computeSaveUpProjection(input);
+		expect(funded.monthsRemaining).toBe(1);
+		expect(funded.projectedAtTarget).toBe(50_000);
+		expect(funded.requiredMonthlyToHitTarget).toBe(50_000);
+		expect(funded.status).toBe("on_track");
+		expect(funded.projectedCompletionMonth).toBe("2026-12");
+		expect(funded.projectionCurve).toHaveLength(7);
+		expect(funded.projectionCurve[0].balance).toBe(0);
+		expect(funded.projectionCurve[6].balance).toBe(50_000);
+		// Every point stays labelled with the real target month, never January.
+		expect(new Set(funded.projectionCurve.map((pt) => pt.month))).toEqual(
+			new Set(["2026-12"]),
+		);
+
+		// Half the needed contribution misses the date and completes next month.
+		const short = computeSaveUpProjection({ ...input, monthlyPlanned: 25_000 });
+		expect(short.projectedAtTarget).toBe(25_000);
+		expect(short.status).toBe("at_risk");
+		expect(short.projectedCompletionMonth).toBe("2027-01");
+	});
+
+	it("keeps undated status independent of how far the last contribution overshoots", () => {
+		// $1,000 target: $300/mo ends at $1,200, $500/mo ends at exactly $1,000.
+		for (const monthlyPlanned of [30_000, 50_000]) {
+			const projection = computeSaveUpProjection({
+				targetAmount: 100_000,
+				targetDate: null,
+				monthlyPlanned,
+				expectedAnnualGrowthBps: 0,
+				currentMonth: "2026-12",
+			});
+			expect(projection.status).toBe("on_track");
+		}
+	});
+
+	it("handles past targetDate gracefully without division by zero", () => {
 		const past = computeSaveUpProjection({
 			targetAmount: 500_000,
 			targetDate: "2026-03-01",
