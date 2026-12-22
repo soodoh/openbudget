@@ -1,5 +1,11 @@
 # web
 
+## 0.63.2
+
+### Patch Changes
+
+- f36ae81: Give Pay Down Goals one payoff estimate when two liabilities have the same APR and balance, whatever order the accounts are in.
+
 ## 0.63.1
 
 ### Patch Changes
