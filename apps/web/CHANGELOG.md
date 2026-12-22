@@ -1,5 +1,17 @@
 # web
 
+## 0.51.2
+
+### Patch Changes
+
+- e730acc: Keep the Register's Add Scheduled button inside its card on narrow screens.
+
+## 0.51.1
+
+### Patch Changes
+
+- 67e7bcb: Load the compiled stylesheet and bundled font in production builds.
+
 ## 0.51.0
 
 ### Minor Changes
