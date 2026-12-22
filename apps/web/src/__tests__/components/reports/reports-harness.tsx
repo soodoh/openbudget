@@ -16,6 +16,7 @@ import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type {
+	IncomeExpenseReport,
 	NetWorthPoint,
 	SpendingBreakdownReport,
 	SpendingTrendsReport,
@@ -222,6 +223,40 @@ export const DRILL_DOWN: ReportDrillDown = {
 	nextCursor: null,
 };
 
+/** Income from Acme and spending on Dining Out, each in May 2026 alone. */
+export function mayIncomeExpense(
+	income: number,
+	expenses: number,
+): IncomeExpenseReport {
+	const row = (amount: number) => ({ amounts: [amount], total: amount });
+	const net = income - expenses;
+	return {
+		...MAY,
+		rows: [{ month: "2026-05", income, expenses, net }],
+		total: { income, expenses, net },
+		incomeRows: income
+			? [{ source: "payee", id: "acme", name: "Acme", ...row(income) }]
+			: [],
+		expenseGroups: expenses
+			? [
+					{
+						groupId: "food",
+						groupName: "Food",
+						...row(expenses),
+						categories: [
+							{
+								categoryId: "dining",
+								categoryName: "Dining Out",
+								...row(expenses),
+							},
+						],
+					},
+				]
+			: [],
+		uncategorizedExpenses: null,
+	};
+}
+
 const MAY_NET_WORTH: NetWorthPoint[] = [
 	{
 		month: "2026-05",
@@ -250,6 +285,7 @@ export function stubReports({
 	showAttributionOnSolo = false,
 	mode = "zero_based",
 	drillDown = () => DRILL_DOWN,
+	incomeExpense = mayIncomeExpense(25000, 12050),
 	trends = () => ({
 		months: ["2026-05"],
 		groups: [
@@ -272,6 +308,7 @@ export function stubReports({
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
+	incomeExpense?: IncomeExpenseReport;
 	trends?: (
 		params: URLSearchParams,
 	) => Pick<SpendingTrendsReport, "months" | "groups">;
@@ -311,12 +348,7 @@ export function stubReports({
 				positiveInflowCategories,
 			});
 		if (path.endsWith("/income-expense"))
-			return Response.json({
-				...range,
-				rows: [
-					{ month: "2026-05", income: 25000, expenses: 12050, net: 12950 },
-				],
-			});
+			return Response.json({ ...incomeExpense, ...range });
 		if (path.endsWith("/net-worth"))
 			return Response.json({ ...range, points: netWorth });
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);

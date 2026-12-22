@@ -276,10 +276,14 @@ async function checkStandardBudget(
 			categories: ["Emergency Fund", "Vacation", "Tech/Home"],
 		},
 	]);
-	const groceries = starterGrid.groups
-		.flatMap((group) => group.categories)
-		.find(({ name }) => name === "Groceries");
-	assert.ok(groceries, "Standard budget has a Groceries category");
+	const everyday = starterGrid.groups.find(({ name }) => name === "Everyday");
+	const groceries = everyday?.categories.find(
+		({ name }) => name === "Groceries",
+	);
+	assert.ok(
+		everyday && groceries,
+		"Standard budget has a Groceries category in Everyday",
+	);
 	assert.equal(starterGrid.readyToAssign, 0);
 
 	const accountsPath = `${path}/accounts`;
@@ -549,9 +553,38 @@ async function checkStandardBudget(
 		},
 		"Reports spending counts the card purchase once, not its payment",
 	);
+	const payroll = (
+		await owner<{ id: string; name: string }[]>(`${path}/payees`)
+	).find(({ name }) => name === "Smoke Payroll");
+	assert.ok(payroll, "The import created the Smoke Payroll Payee");
+	const oneMonth = (amount: number) => ({ amounts: [amount], total: amount });
 	assert.deepEqual(await owner(reportPaths.income), {
 		...reportRange,
 		rows: [{ month, income: 12500, expenses, net }],
+		total: { income: 12500, expenses, net },
+		incomeRows: [
+			{
+				source: "payee",
+				id: payroll.id,
+				name: payroll.name,
+				...oneMonth(12500),
+			},
+		],
+		expenseGroups: [
+			{
+				groupId: everyday.id,
+				groupName: everyday.name,
+				...oneMonth(groceriesSpent),
+				categories: [
+					{
+						categoryId: groceries.id,
+						categoryName: groceries.name,
+						...oneMonth(groceriesSpent),
+					},
+				],
+			},
+		],
+		uncategorizedExpenses: oneMonth(475),
 	});
 	assert.deepEqual(await owner(reportPaths.netWorth), {
 		...reportRange,

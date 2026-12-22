@@ -20,6 +20,10 @@ const spendingTable = page.getByRole("table", {
 });
 const diningFigure = spendingTable.getByRole("button", { name: "$120.50" });
 
+const matrix = page.getByRole("table", {
+	name: "Income and expenses by month",
+});
+
 /** The parameters of every drill-down request, oldest first. */
 function drillDownRequests(urls: string[]) {
 	return urls
@@ -45,11 +49,7 @@ const rowNames = () =>
 
 async function openIncomeExpense() {
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
-	await expect
-		.element(
-			page.getByRole("table", { name: "Monthly income and expense details" }),
-		)
-		.toBeVisible();
+	await expect.element(matrix).toBeVisible();
 }
 
 async function excludePayeeStoreB() {
@@ -133,15 +133,12 @@ it("switches to another figure, and closes with the report tab", async () => {
 	await openIncomeExpense();
 	await expect.element(drawer).not.toBeInTheDocument();
 
-	const row = page.getByRole("row", { name: /^May 2026/ });
+	const cell = (figure: string) =>
+		matrix.getByTitle(`Show transactions for ${figure}, May 2026`);
 	for (const [figure, name, shown] of [
-		[row.getByRole("button", { name: "$250.00" }), "Income", "Income $250.00"],
-		[
-			row.getByRole("button", { name: "$120.50" }),
-			"Expenses",
-			"Net spending $120.50",
-		],
-		[row.getByRole("button", { name: "$129.50" }), "Net", "Net $129.50"],
+		[cell("Income"), "Income", "Income $250.00"],
+		[cell("Expenses"), "Expenses", "Net spending $120.50"],
+		[cell("Net"), "Net", "Net $129.50"],
 		[button("Income, May 2026: $250.00"), "Income", "Income $250.00"],
 	] as const) {
 		await figure.click();

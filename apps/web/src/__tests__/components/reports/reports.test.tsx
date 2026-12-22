@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { stubAmountsWorkspaceFetch } from "@/__tests__/components/amounts-workspace";
 import {
 	MAY,
+	mayIncomeExpense,
 	renderReports,
 	renderReportsInShell,
 	requestUrl,
@@ -292,10 +293,7 @@ it("masks monthly report totals and details without hiding dates or savings rate
 				positiveInflowCategories: [],
 			});
 		if (path.endsWith("/income-expense"))
-			return Response.json({
-				...range,
-				rows: [{ month, income: 6000, expenses: 4000, net: 2000 }],
-			});
+			return Response.json(mayIncomeExpense(6000, 4000));
 		if (path.endsWith("/net-worth"))
 			return Response.json({
 				...range,
@@ -318,40 +316,48 @@ it("masks monthly report totals and details without hiding dates or savings rate
 	await renderReports();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
 	await expect
-		.element(page.getByRole("cell", { name: "$60.00" }))
+		.element(page.getByRole("row", { name: "Acme $60.00 $60.00" }))
 		.toBeVisible();
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
 
-	async function expectMaskedMonthlyDetails(name: string, metrics: string[]) {
+	async function expectMaskedMonthlyDetails(
+		name: string,
+		rows: string[],
+		metrics: string[],
+	) {
 		const table = page.getByRole("table", { name });
-		await expect
-			.element(
-				table.getByRole("row", {
-					name: /^[A-Z][a-z]{2} \d{4} •••••• •••••• ••••••$/,
-				}),
-			)
-			.toBeVisible();
+		for (const row of rows) {
+			await expect
+				.element(table.getByRole("row", { name: row, exact: true }))
+				.toBeVisible();
+		}
 		for (const metric of metrics) {
 			await expect.element(reportStat(metric)).toHaveTextContent("••••••");
 		}
 	}
 
-	await expectMaskedMonthlyDetails("Monthly income and expense details", [
-		"Total Income",
-		"Total Expenses",
-		"Net Savings",
-	]);
+	await expectMaskedMonthlyDetails(
+		"Income and expenses by month",
+		[
+			"Acme •••••• ••••••",
+			"Total Income •••••• ••••••",
+			"Food •••••• ••••••",
+			"Dining Out •••••• ••••••",
+			"Total Expenses •••••• ••••••",
+			"Net •••••• ••••••",
+		],
+		["Total Income", "Total Expenses", "Net Savings"],
+	);
 	await expect.element(reportStat("Savings Rate")).toHaveTextContent("33.3%");
 	await page.getByRole("tab", { name: "Net Worth" }).click();
-	await expectMaskedMonthlyDetails("Monthly net worth details", [
-		"Latest Assets",
-		"Latest Liabilities",
-		"Latest Net Worth",
-	]);
+	await expectMaskedMonthlyDetails(
+		"Monthly net worth details",
+		["May 2026 •••••• •••••• ••••••"],
+		["Latest Assets", "Latest Liabilities", "Latest Net Worth"],
+	);
 });
 
 it("shows empty states for no spending and all-zero monthly income and expenses", async () => {
-	const month = "2026-05";
 	const range = MAY;
 	vi.stubGlobal(
 		"fetch",
@@ -365,10 +371,7 @@ it("shows empty states for no spending and all-zero monthly income and expenses"
 					positiveInflowCategories: [],
 				});
 			if (path.endsWith("/income-expense"))
-				return Response.json({
-					...range,
-					rows: [{ month, income: 0, expenses: 0, net: 0 }],
-				});
+				return Response.json(mayIncomeExpense(0, 0));
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -385,7 +388,6 @@ it("shows empty states for no spending and all-zero monthly income and expenses"
 });
 
 it("renders refund-only negative monthly expenses without triggering empty state or negative bar heights", async () => {
-	const month = "2026-05";
 	const range = MAY;
 	vi.stubGlobal(
 		"fetch",
@@ -399,10 +401,7 @@ it("renders refund-only negative monthly expenses without triggering empty state
 					positiveInflowCategories: [],
 				});
 			if (path.endsWith("/income-expense"))
-				return Response.json({
-					...range,
-					rows: [{ month, income: 0, expenses: -5000, net: 5000 }],
-				});
+				return Response.json(mayIncomeExpense(0, -5000));
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -411,15 +410,14 @@ it("renders refund-only negative monthly expenses without triggering empty state
 	await expect
 		.element(page.getByText("No income or expenses in this date range."))
 		.not.toBeInTheDocument();
-	await expect
-		.element(
-			page.getByRole("table", { name: "Monthly income and expense details" }),
-		)
-		.toBeVisible();
-	await expect
-		.element(page.getByRole("cell", { name: "-$50.00" }))
-		.toBeVisible();
-	await expect
-		.element(page.getByRole("cell", { name: "$50.00" }))
-		.toBeVisible();
+	for (const name of [
+		"Total Income $0.00 $0.00",
+		"Food -$50.00 -$50.00",
+		"Total Expenses -$50.00 -$50.00",
+		"Net $50.00 $50.00",
+	]) {
+		await expect
+			.element(page.getByRole("row", { name, exact: true }))
+			.toBeVisible();
+	}
 });
