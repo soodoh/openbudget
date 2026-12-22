@@ -62,6 +62,13 @@ import {
 	TRANSACTION_MATCH_STATES,
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
+import type { ReportFilters } from "@/lib/contracts/report-filters";
+import { REPORT_GROUPING_MODES } from "@/lib/contracts/report-grouping";
+import {
+	REPORT_DATE_PRESETS,
+	REPORT_PERIOD_KINDS,
+} from "@/lib/contracts/report-period";
+import { REPORT_TYPES } from "@/lib/contracts/report-types";
 import type {
 	RuleActions,
 	RuleApplyBatchSnapshot,
@@ -446,6 +453,46 @@ export const focusedViewCategory = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.focusedViewId, table.categoryId] }),
 		index("focused_view_category_category_idx").on(table.categoryId),
+	],
+);
+
+/**
+ * A **Saved Report**. A `relative` one has a `datePreset` and no dates; a `fixed`
+ * one has both dates and no preset.
+ */
+export const savedReport = sqliteTable(
+	"saved_report",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		reportType: text("report_type", { enum: REPORT_TYPES }).notNull(),
+		/** Null for a report that has no grouping. */
+		groupingMode: text("grouping_mode", { enum: REPORT_GROUPING_MODES }),
+		dateRangeKind: text("date_range_kind", {
+			enum: REPORT_PERIOD_KINDS,
+		}).notNull(),
+		datePreset: text("date_preset", { enum: REPORT_DATE_PRESETS }),
+		startDate: text("start_date"),
+		endDate: text("end_date"),
+		/** Read through `reportFiltersInput`, which fills in fields added since. */
+		filters: text("filters", { mode: "json" }).$type<ReportFilters>().notNull(),
+		sortOrder: integer("sort_order").notNull(),
+		createdByUserId: text("created_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("saved_report_budget_order_idx").on(table.budgetId, table.sortOrder),
 	],
 );
 
