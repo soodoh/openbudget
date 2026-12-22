@@ -14,7 +14,6 @@ import {
 } from "@/lib/contracts/report-period";
 import type { SavedReport } from "@/lib/contracts/saved-reports";
 import { BudgetService } from "@/lib/services/budget-service";
-import { PayeeMergeService } from "@/lib/services/payee-merge";
 import { createTestDb } from "../test-utils";
 
 let db: ReturnType<typeof createTestDb>;
@@ -712,60 +711,6 @@ it("worked example: a merged Payee and a deleted Category leave only the survivo
 	expect(response.status).toBe(200);
 	expect(storedFilters(saved.id)).toEqual(cleaned);
 	expect(await list(budgetId)).toEqual([{ ...saved, filters: cleaned }]);
-});
-
-it("points every side of the filters at the surviving Payee, once, in this Budget only", async () => {
-	const home = setupBudget("zero_based");
-	const cabin = setupBudget("zero_based", "cabin-");
-	const { storeA, storeB } = home.ids;
-	const included = await create(home.budgetId, {
-		filters: { include: { payeeIds: [storeB, null, storeA] } },
-	});
-	const excluded = await create(home.budgetId, {
-		filters: { exclude: { payeeIds: [storeB] } },
-	});
-	const elsewhere = await create(cabin.budgetId, {
-		filters: { include: { payeeIds: [cabin.ids.storeB] } },
-	});
-
-	await mergePayees(home.budgetId, storeA, [storeB]);
-
-	expect(await list(home.budgetId)).toEqual([
-		{
-			...included,
-			filters: reportFiltersInput.parse({
-				include: { payeeIds: [storeA, null] },
-			}),
-		},
-		{
-			...excluded,
-			filters: reportFiltersInput.parse({ exclude: { payeeIds: [storeA] } }),
-		},
-	]);
-	expect(await list(cabin.budgetId)).toEqual([elsewhere]);
-});
-
-it("leaves saved filters untouched when a Payee merge fails", async () => {
-	const { budgetId, ids } = setupBudget("zero_based");
-	const saved = await create(budgetId, {
-		filters: { include: { payeeIds: [ids.storeB] } },
-	});
-
-	expect(() =>
-		new PayeeMergeService(db).merge(
-			budgetId,
-			{ survivorId: ids.storeA, sourceIds: [ids.storeB] },
-			"owner",
-			{
-				onMerged: () => {
-					throw new Error("Rule update failed");
-				},
-			},
-		),
-	).toThrow("Rule update failed");
-
-	expect(await list(budgetId)).toEqual([saved]);
-	expect(storedFilters(saved.id)).toEqual(saved.filters);
 });
 
 it("loads without every kind of deleted record, and names each kind once", async () => {

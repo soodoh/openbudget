@@ -1,5 +1,29 @@
 # web
 
+## 0.62.0
+
+### Minor Changes
+
+- c72a994: The Public API now reads, creates and updates Forecast Mode Goals at `/api/v1/budgets/{budgetId}/goals`, with Delta Sync. Creating, editing or deleting a Goal, including its Fund Allocations and linked debts, now moves the Budget Revision.
+
+## 0.61.3
+
+### Patch Changes
+
+- a03be34: Saved Reports filtered by a Category now follow it when the Category is deleted and its transactions are reassigned to another one. Before, the filter was dropped and the report covered every Category. The expense Category linked to a Pay Down Goal's liability follows it too, so the Double-Count Guard keeps working.
+
+## 0.61.2
+
+### Patch Changes
+
+- 20e6f22: A Pay Down Goal with no liability left that it can pay down, such as after its only card is closed, now plans nothing and no longer lowers Left to Budget.
+
+## 0.61.1
+
+### Patch Changes
+
+- d90af95: Stop offering Enter Now on the Recurring page and the Dashboard for a Scheduled Transaction that posts to a closed account.
+
 ## 0.61.0
 
 ### Minor Changes

@@ -48,6 +48,8 @@ import { AccountsSummaryBand } from "./accounts-summary-band";
 import { BudgetSnapshotBand } from "./budget-snapshot-band";
 import { CashFlowBand } from "./cash-flow-band";
 import { DashboardWidgetDock } from "./dashboard-widget-dock";
+import { GoalsProgressBand } from "./goals-progress-band";
+import { InvestmentsSummaryBand } from "./investments-summary-band";
 import { NetWorthTrendBand } from "./net-worth-trend-band";
 import { RecentTransactionsBand } from "./recent-transactions-band";
 import { UpcomingRecurringBand } from "./upcoming-recurring-band";
@@ -132,6 +134,28 @@ function renderWidgetBody(
 				mode={dashboard.mode}
 				currency={dashboard.currency}
 				readOnly={readOnly}
+			/>
+		);
+	}
+	if (widgetId === "goals_progress") {
+		const payload = dashboard.payloads.goals_progress;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<GoalsProgressBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "investments_summary") {
+		const payload = dashboard.payloads.investments_summary;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<InvestmentsSummaryBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
 			/>
 		);
 	}
