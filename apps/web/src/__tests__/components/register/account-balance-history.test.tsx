@@ -9,6 +9,7 @@ import type {
 	AccountSummary,
 	ImportAccountBalanceSnapshotsCsvResult,
 } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 const { useSnapshotsMock, upsertMutate, deleteMutate, importMutate } =
 	vi.hoisted(() => ({
@@ -34,21 +35,15 @@ vi.mock("@/lib/hooks/use-account-balance-snapshots", () => ({
 	}),
 }));
 
-const mockAccount: AccountSummary = {
+const mockAccount: AccountSummary = makeAccount({
 	id: "acc-home",
-	budgetId: "budget-1",
 	name: "Primary Home",
 	type: "real_estate",
 	onBudget: false,
-	closed: false,
-	closedDate: null,
 	notes: "123 Oak St",
-	sortOrder: 0,
 	workingBalance: 45000000,
 	clearedBalance: 45000000,
-	unclearedBalance: 0,
-	linkedCategoryId: null,
-};
+});
 
 const mockSnapshots: AccountBalanceSnapshotDto[] = [
 	{

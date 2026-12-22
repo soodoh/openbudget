@@ -9,6 +9,7 @@ import {
 } from "@/lib/contracts/common";
 import type { AccountSummary, TagSummary } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
+import { makeAccount } from "../../account-fixture";
 
 const {
 	useScheduledMock,
@@ -83,21 +84,13 @@ vi.mock("@/lib/hooks/use-scheduled-transactions", () => ({
 }));
 
 const accounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-checking",
-		budgetId: "budget-1",
 		name: "Main Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
 		workingBalance: 100000,
 		clearedBalance: 100000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 const transferAccounts: AccountSummary[] = [

@@ -17,6 +17,7 @@ import type {
 	InvestmentTransactionDto,
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { makeAccount } from "../../account-fixture";
 import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 const ACCOUNT_URL = "/api/budgets/b1/investments/inv-1";
@@ -67,23 +68,17 @@ const toyota: HoldingDto = {
 
 function buildDetail(): InvestmentAccountDetail {
 	return {
-		account: {
+		account: makeAccount({
 			id: "inv-1",
 			budgetId: "b1",
 			name: "Taxable Brokerage",
 			type: "inv_brokerage",
 			onBudget: false,
-			closed: false,
-			closedDate: null,
-			notes: null,
-			sortOrder: 0,
 			valuationMode: "holdings",
 			cashSettlementBalance: 908_300,
 			workingBalance: 1_048_300,
 			clearedBalance: 1_048_300,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		},
+		}),
 		budgetCurrency: "USD",
 		valuationMode: "holdings",
 		cashSettlementBalance: 908_300,

@@ -27,6 +27,7 @@ import {
 	trimAllocationsToFit,
 } from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
+import { makeAccount } from "../../account-fixture";
 import { makeTransaction } from "../register/register-harness";
 
 const BUDGET_ID = "budget-forecast-1";
@@ -88,25 +89,6 @@ function linkedTotal(
 		)
 		.filter((line) => line.goalId === goalId && line.goalLinkKind === kind)
 		.reduce((sum, { amount }) => sum + Math.abs(amount), 0);
-}
-
-function makeAccount(
-	overrides: Pick<AccountSummary, "id" | "name" | "type"> &
-		Partial<AccountSummary>,
-): AccountSummary {
-	return {
-		budgetId: BUDGET_ID,
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-		...overrides,
-	};
 }
 
 interface FundingAccountStub {
@@ -1399,11 +1381,13 @@ describe("Spend from Goal & Contributions on the Save Up canvas", () => {
 	const ledgerAccounts = [
 		makeAccount({
 			id: "savings",
+			budgetId: BUDGET_ID,
 			name: "High-Yield Savings",
 			type: "savings",
 		}),
 		makeAccount({
 			id: "sapphire",
+			budgetId: BUDGET_ID,
 			name: "Sapphire Preferred",
 			type: "credit_card",
 		}),
