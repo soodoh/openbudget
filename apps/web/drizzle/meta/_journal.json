@@ -400,6 +400,13 @@
       "when": 1797921996575,
       "tag": "0056_goal_fund_allocations",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797923242266,
+      "tag": "0057_goal_transaction_links",
+      "breakpoints": true
     }
   ]
 }

@@ -85,7 +85,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 100_000,
 			expectedAnnualGrowthBps: null,
 			currentMonth: "2026-05",
-			netFunded: 0,
+			allocated: 0,
 		});
 		expect(projection.projectionCurve).toHaveLength(7);
 		expect(projection.projectionCurve[0]).toEqual({
@@ -109,7 +109,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 50_000,
 			expectedAnnualGrowthBps: 0,
 			currentMonth: "2026-05",
-			netFunded: 0,
+			allocated: 0,
 		});
 		expect(funded.monthsRemaining).toBeNull();
 		expect(funded.requiredMonthlyToHitTarget).toBeNull();
@@ -128,7 +128,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 0,
 			expectedAnnualGrowthBps: 0,
 			currentMonth: "2026-05",
-			netFunded: 0,
+			allocated: 0,
 		});
 		expect(stalled.projectedCompletionMonth).toBeNull();
 		expect(stalled.projectedCompletionMonths).toBeNull();
@@ -145,7 +145,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 50_000,
 			expectedAnnualGrowthBps: 0,
 			currentMonth: "2026-12",
-			netFunded: 0,
+			allocated: 0,
 		};
 		const funded = computeSaveUpProjection(input);
 		expect(funded.monthsRemaining).toBe(1);
@@ -189,7 +189,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 50_000,
 			expectedAnnualGrowthBps: 400,
 			currentMonth: "2026-05",
-			netFunded: 200_000,
+			allocated: 200_000,
 		});
 		expect(past.monthsRemaining).toBe(0);
 		expect(past.projectedAtTarget).toBe(200_000);
@@ -208,7 +208,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 50_000,
 			expectedAnnualGrowthBps: 10_000, // 100% APR
 			currentMonth: "2026-05",
-			netFunded: 100_000,
+			allocated: 100_000,
 		});
 		const elapsedMs = performance.now() - startedAt;
 
@@ -243,7 +243,7 @@ describe("Save Up Goal compounding projection math", () => {
 			monthlyPlanned: 1_000,
 			expectedAnnualGrowthBps: 400,
 			currentMonth: "2026-12",
-			netFunded: 0,
+			allocated: 0,
 		});
 		const last = projection.projectionCurve.at(-1);
 		expect(last?.month).toBe("9999-12");

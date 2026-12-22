@@ -18,6 +18,10 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
+	BulkGoalLinkMenu,
+	type LinkableGoal,
+} from "@/components/goals/goal-link-controls";
+import {
 	MemberAttributionFilterSelect,
 	MemberAttributionGroupButton,
 } from "@/components/member-attribution-controls";
@@ -107,6 +111,8 @@ interface RegisterToolbarProps {
 	tags: TagSummary[];
 	/** The Budget's members, when Member Attribution chrome is on. */
 	attributionMembers?: readonly MemberAvatarDto[];
+	/** The Budget's Goals; only a Forecast Mode Budget has any to link. */
+	goals?: readonly LinkableGoal[];
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
@@ -130,6 +136,7 @@ export function RegisterToolbar({
 	groups,
 	tags,
 	attributionMembers,
+	goals,
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
@@ -682,6 +689,26 @@ export function RegisterToolbar({
 								))}
 							</DropdownMenuContent>
 						</DropdownMenu>
+					)}
+
+					{goals && (
+						<BulkGoalLinkMenu
+							goals={goals}
+							amounts={selectedTransactions.flatMap((tx) =>
+								(tx.splits.length > 0 ? tx.splits : [tx]).map(
+									({ amount }) => amount,
+								),
+							)}
+							disabled={bulkAction.isPending}
+							onSelect={(link) =>
+								runBulk({
+									transactionIds: selectedIds,
+									action: "set_goal_link",
+									goalId: link?.goalId ?? null,
+									goalLinkKind: link?.goalLinkKind ?? null,
+								})
+							}
+						/>
 					)}
 
 					<DropdownMenu>

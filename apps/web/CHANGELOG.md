@@ -1,5 +1,12 @@
 # web
 
+## 0.44.0
+
+### Minor Changes
+
+- 113b168: Link transactions to your Goals in Forecast Mode. Mark a purchase as **Spend from Goal** and it comes out of the Save Up Goal's Net Funded instead of that month's Actual, so a planned trip no longer blows your Travel budget, even when you pay by credit card. Mark a deposit as a **Contribution** and it counts toward the Goal. Link or unlink from the Register (one transaction, one split line, or a whole selection) or with one click from the Goal itself, where linked card purchases remind you to pay the card back from savings.
+- a730f83: Net Worth now uses Account Balance Snapshots for every account, ends with a Today point that matches your account balances, and breaks assets and liabilities down by account family. Click a point to list that month's transactions.
+
 ## 0.43.0
 
 ### Minor Changes

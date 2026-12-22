@@ -4,6 +4,7 @@ import {
 	type Day,
 	type GoalAllocationMode,
 	type GoalKind,
+	type GoalLinkKind,
 	type GoalStatus,
 	isInvestmentAccountType,
 	isValidDay,
@@ -106,6 +107,58 @@ export function fundedGoalRefusal(kind: GoalKind): string | null {
 		: "Only Save Up Goals can have Fund Allocations";
 }
 
+/** A transaction or split line's link to a **Goal**. */
+export interface GoalLink {
+	goalId: string;
+	goalLinkKind: GoalLinkKind;
+}
+
+/** Goal link fields as stored, sent or requested: both set, or neither. */
+export interface GoalLinkFields {
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
+}
+
+/** The link in `fields`, or null when they don't name a Goal. */
+export function goalLinkOf(fields: GoalLinkFields): GoalLink | null {
+	const { goalId, goalLinkKind } = fields;
+	return goalId && goalLinkKind ? { goalId, goalLinkKind } : null;
+}
+
+/** Why a line of `amount` can't have a link of this kind, or null when it can. */
+export function goalLinkAmountRefusal(
+	kind: GoalLinkKind,
+	amount: Minor,
+): string | null {
+	return kind === "spend_from_goal" && amount >= 0
+		? "Only outflows can be linked as Spend from Goal"
+		: null;
+}
+
+/** Why a Goal can't take a link of this kind, or null when it can. */
+export function goalLinkGoalRefusal(
+	kind: GoalLinkKind,
+	goalKind: GoalKind,
+): string | null {
+	return kind === "spend_from_goal" && goalKind !== "save_up"
+		? "Only Save Up Goals can be linked as Spend from Goal"
+		: null;
+}
+
+/**
+ * Whether a line is a **Spend from Goal** purchase, which Forecast **Actual**
+ * leaves out. A link whose Goal was deleted no longer counts.
+ */
+export function isSpendFromGoal(
+	line: GoalLinkFields & { amount: Minor },
+): boolean {
+	return (
+		line.amount < 0 &&
+		line.goalLinkKind === "spend_from_goal" &&
+		line.goalId != null
+	);
+}
+
 /**
  * Sets one Goal's **Fund Allocation** on one account. A `fixed_amount` of 0
  * removes the allocation; `full_balance` follows the live working balance.
@@ -165,12 +218,14 @@ export interface GoalProjectionPoint {
 
 /** Compounding projection and status summary for a **Save Up** **Goal**. */
 export interface SaveUpGoalProjection {
-	/** Net funded balance in minor units: the total of the Goal's Fund Allocations. */
-	netFunded: Minor;
-	/** Outflows linked as **Spend from Goal** in minor units. */
+	/** Total of the Goal's **Fund Allocations** in minor units. */
+	allocated: Minor;
+	/** Total linked as **Spend from Goal** in minor units. */
 	spendFromGoal: Minor;
-	/** Inflows linked as contributions in minor units. */
+	/** Total linked as **Contribution** in minor units, whichever way it moved. */
 	contributionsLinked: Minor;
+	/** `allocated + contributionsLinked - spendFromGoal`, never below 0. */
+	netFunded: Minor;
 	remainingToTarget: Minor;
 	progressPct: number;
 	/**

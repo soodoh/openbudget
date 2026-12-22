@@ -6,6 +6,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import type {
 	RuleApplyBatchSnapshot,
 	RuleApplyRowState,
@@ -86,6 +87,7 @@ export function captureRuleApplyRows(
 				amount: line.amount,
 				memo: line.memo,
 				attributedUserId: line.attributedUserId,
+				...goalLinkOf(line),
 				tagIds: tagsBySplit.get(line.id) ?? [],
 			});
 			splitsByRow.set(line.transactionId, list);
@@ -110,6 +112,7 @@ export function captureRuleApplyRows(
 				reviewerId: row.reviewerId,
 				reviewNote: row.reviewNote,
 				attributedUserId: row.attributedUserId,
+				...goalLinkOf(row),
 				isHidden: row.isHidden,
 				tagIds: tagsByRow.get(row.id) ?? [],
 				splits: splitsByRow.get(row.id) ?? [],

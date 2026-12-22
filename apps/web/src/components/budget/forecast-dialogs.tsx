@@ -31,6 +31,7 @@ import {
 	type ForecastQuickFillResult,
 	forecastPlanTargetKey,
 } from "@/lib/contracts/forecast";
+import { isSpendFromGoal } from "@/lib/contracts/goals";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import {
 	useAmountEditsLocked,
@@ -425,17 +426,25 @@ export function ForecastMoveRolloverDialog({
 	);
 }
 
+/**
+ * What a transaction adds to the Actual of these Categories, or null when it
+ * adds nothing. Like Actual, it leaves out **Spend from Goal** purchases.
+ */
 export function transactionAmountForCategories(
 	txn: TransactionDto,
 	categoryIds: ReadonlySet<string>,
 	uncategorizedOnly: boolean,
 ): Minor | null {
-	if (txn.entryKind !== "normal" || txn.isHidden) return null;
+	if (txn.entryKind !== "normal" || txn.isHidden || isSpendFromGoal(txn))
+		return null;
 	if (uncategorizedOnly) {
 		if (txn.transferTransactionId !== null) return null;
 		if (txn.splits.length > 0) {
 			const matching = txn.splits.filter(
-				(s) => s.categoryId === null && s.transferTransactionId === null,
+				(s) =>
+					s.categoryId === null &&
+					s.transferTransactionId === null &&
+					!isSpendFromGoal(s),
 			);
 			if (matching.length === 0) return null;
 			return matching.reduce((sum, s) => sum + s.amount, 0);
@@ -444,7 +453,10 @@ export function transactionAmountForCategories(
 	}
 	if (txn.splits.length > 0) {
 		const matching = txn.splits.filter(
-			(s) => s.categoryId !== null && categoryIds.has(s.categoryId),
+			(s) =>
+				s.categoryId !== null &&
+				categoryIds.has(s.categoryId) &&
+				!isSpendFromGoal(s),
 		);
 		if (matching.length === 0) return null;
 		return matching.reduce((sum, s) => sum + s.amount, 0);

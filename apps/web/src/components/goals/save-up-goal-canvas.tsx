@@ -24,6 +24,7 @@ import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
 import { FundAllocations, fundAllocationRows } from "./fund-allocations";
 import { formatGoalMonth, GoalProjectionChart } from "./goal-projection-chart";
 import { GoalStatusBadge } from "./goal-status-badge";
+import { GoalTransactions } from "./goal-transactions";
 import { useAllocationDrafts } from "./use-allocation-drafts";
 
 function sliderStepForCurrency(currency: string): number {
@@ -161,7 +162,7 @@ export function SaveUpGoalCanvas({
 		monthlyPlanned: draftMonthlyPlanned,
 		expectedAnnualGrowthBps: draftGrowthBps,
 		currentMonth,
-		netFunded: goal.projection.netFunded + allocationDelta,
+		allocated: goal.projection.allocated + allocationDelta,
 		spendFromGoal: goal.projection.spendFromGoal,
 		contributionsLinked: goal.projection.contributionsLinked,
 	});
@@ -450,6 +451,8 @@ export function SaveUpGoalCanvas({
 				onEdit={edit}
 				onFlush={(accountId) => void flush(accountId)}
 			/>
+
+			<GoalTransactions goal={goal} currency={currency} readOnly={readOnly} />
 		</div>
 	);
 }

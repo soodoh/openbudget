@@ -1,4 +1,3 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
 	AlertCircle,
@@ -22,6 +21,7 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { GoalLinkBadge } from "@/components/goals/goal-link-controls";
 import {
 	groupByMemberAttribution,
 	MemberAttributionBadge,
@@ -71,22 +71,22 @@ import type {
 	ConfirmedSplitRemoval,
 	TransactionDto,
 	TransactionListFilter,
-	TransactionListResponse,
 } from "@/lib/contracts/ledger";
-import { queryKeys } from "@/lib/contracts/query-keys";
 import {
 	AMOUNT_MASK,
 	useAmountEditsLocked,
 	useFormatAmount,
 	useHideAmounts,
 } from "@/lib/hide-amounts";
-import { ledgerRequest, useAccounts } from "@/lib/hooks/use-accounts";
+import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
+import { useGoals } from "@/lib/hooks/use-goals";
 import { useTags } from "@/lib/hooks/use-tags";
 import {
-	buildTransactionFilterParams,
+	mergeTransactionPages,
 	useDeleteTransaction,
+	useTransactionPages,
 	useUpdateTransaction,
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
@@ -221,6 +221,10 @@ function TransactionRegisterInner({
 		currentBudget && showsAttribution(currentBudget)
 			? currentBudget.members
 			: undefined;
+	const hasGoals = budgetMode === "forecast";
+	const { data: goalsData } = useGoals(budgetId, hasGoals);
+	/** Undefined in Zero-Based Mode, which hides every Goal link control. */
+	const goals = hasGoals ? (goalsData?.goals ?? []) : undefined;
 	const canEdit =
 		currentBudget?.role === "owner" || currentBudget?.role === "editor";
 	const formatAmount = useFormatAmount();
@@ -292,39 +296,15 @@ function TransactionRegisterInner({
 		hasNextPage,
 		isFetchingNextPage,
 		fetchNextPage,
-	} = useInfiniteQuery({
-		queryKey: [...queryKeys.transactionList(budgetId, txFilter), "infinite"],
-		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) => {
-			const query = buildTransactionFilterParams({
-				...txFilter,
-				...(pageParam ? { cursor: pageParam } : {}),
-			});
-			return ledgerRequest<TransactionListResponse>(
-				`/api/budgets/${encodeURIComponent(budgetId)}/transactions?${query}`,
-			);
-		},
-		getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-		enabled: Boolean(budgetId),
-	});
+	} = useTransactionPages(budgetId, txFilter);
 
 	const updateTransaction = useUpdateTransaction(budgetId);
 	const deleteTransaction = useDeleteTransaction(budgetId);
 
-	const visibleTransactions = useMemo(() => {
-		if (!txPages) return [];
-		const seen = new Set<string>();
-		const merged: TransactionDto[] = [];
-		for (const page of txPages.pages) {
-			for (const tx of page.transactions) {
-				if (!seen.has(tx.id)) {
-					seen.add(tx.id);
-					merged.push(tx);
-				}
-			}
-		}
-		return merged;
-	}, [txPages]);
+	const visibleTransactions = useMemo(
+		() => mergeTransactionPages(txPages?.pages),
+		[txPages],
+	);
 
 	const hiddenCount = txPages?.pages[0]?.hiddenCount ?? 0;
 
@@ -628,6 +608,7 @@ function TransactionRegisterInner({
 						groups={groups}
 						tags={tags}
 						attributionMembers={attributionMembers}
+						goals={goals}
 						showAccountFilter={isAllAccounts}
 						selectedTransactions={selectedTransactions}
 						onClearSelection={() => setSelectedIds(new Set())}
@@ -751,6 +732,7 @@ function TransactionRegisterInner({
 					groups={groups}
 					tags={tags}
 					attributionMembers={attributionMembers}
+					goals={goals}
 					currency={currency}
 					defaultAccountId={accountId}
 					mode="create"
@@ -890,6 +872,7 @@ function TransactionRegisterInner({
 															groups={groups}
 															tags={tags}
 															attributionMembers={attributionMembers}
+															goals={goals}
 															currency={currency}
 															defaultAccountId={accountId}
 															initialTransferAccountId={counterpartAccountId}
@@ -1012,6 +995,13 @@ function TransactionRegisterInner({
 																		userId={tx.attributedUserId ?? null}
 																		members={attributionMembers}
 																		showSrLabel
+																	/>
+																)}
+																{goals && (
+																	<GoalLinkBadge
+																		testId={`goal-link-badge-${tx.id}`}
+																		fields={tx}
+																		goals={goals}
 																	/>
 																)}
 																{tx.reviewStatus === "needs_review" && (
@@ -1350,6 +1340,13 @@ function TransactionRegisterInner({
 																			userId={split.attributedUserId ?? null}
 																			members={attributionMembers}
 																			showSrLabel
+																		/>
+																	)}
+																	{goals && (
+																		<GoalLinkBadge
+																			testId={`split-goal-link-badge-${split.id}`}
+																			fields={split}
+																			goals={goals}
 																		/>
 																	)}
 																</div>
