@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
 	scheduledTransactionSplitTag,
@@ -282,19 +282,25 @@ function applyRequestedOrder(
 export class TagService {
 	constructor(private readonly db: DbExecutor) {}
 
+	/** With `changedAfterRevision`, only Tags changed after that Budget Revision. */
 	list(
 		budgetId: string,
-		options?: { includeArchived?: boolean },
+		options?: { includeArchived?: boolean; changedAfterRevision?: number },
 	): TagSummary[] {
 		requireBudget(this.db, budgetId);
 		const includeArchived = options?.includeArchived ?? true;
+		const changedAfter = options?.changedAfterRevision;
 		const rows = this.db
 			.select()
 			.from(tag)
 			.where(
-				includeArchived
-					? eq(tag.budgetId, budgetId)
-					: and(eq(tag.budgetId, budgetId), eq(tag.isArchived, false)),
+				and(
+					eq(tag.budgetId, budgetId),
+					includeArchived ? undefined : eq(tag.isArchived, false),
+					changedAfter === undefined
+						? undefined
+						: gt(tag.updatedRevision, changedAfter),
+				),
 			)
 			.orderBy(...TAG_ORDER_BY)
 			.all();
