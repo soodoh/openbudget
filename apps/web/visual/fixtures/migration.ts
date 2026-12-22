@@ -1,0 +1,172 @@
+/** A Monarch bundle with a Budget CSV, and the preview the server answers. */
+import type { MigrationPreview } from "@/lib/contracts/migration";
+
+export const MONARCH_TRANSACTION_FILES = [
+	"transactions-2025.csv",
+	"transactions-2026-q1.csv",
+];
+
+export const MONARCH_BUDGET_FILE = "monarch-budget.csv";
+
+export const MONARCH_PREVIEW: MigrationPreview = {
+	source: "monarch",
+	canCommit: true,
+	errors: [],
+	sourceFormat: null,
+	warnings: [
+		{
+			code: "monarch_owner_attribution_shared",
+			message:
+				"Monarch Owner labels (Alex) will import as Shared under the importing user because a brand-new Migration Import Budget starts with only you.",
+		},
+		{
+			code: "monarch_unpaired_transfers",
+			message:
+				"1 Transfer / Credit Card Payment row could not be paired within ±3 days and will import as uncategorized.",
+		},
+	],
+	budget: {
+		name: "Monarch Money",
+		currency: "USD",
+		mode: "forecast",
+		timezone: "UTC",
+		forecastLayout: "category",
+	},
+	modeSummary:
+		"Forecast Mode (Category Layout) (default for Monarch Money). To switch modes later, use Fresh Start.",
+	counts: {
+		accounts: 3,
+		budgetAccounts: 2,
+		trackingAccounts: 1,
+		investmentAccounts: 0,
+		closedAccounts: 1,
+		categoryGroups: 3,
+		categories: 6,
+		payees: 48,
+		tags: 2,
+		transactions: 1284,
+		splits: 12,
+		transfers: 37,
+		assignedMonths: 0,
+		plannedMonths: 15,
+		plannedEntries: 84,
+		targets: 0,
+		targetSnoozes: 0,
+		investmentHoldings: 0,
+		investmentTransactions: 0,
+		scheduledTransactions: 0,
+		balanceSnapshots: 0,
+		transactionRules: 0,
+		focusedViews: 0,
+		importMappings: 0,
+	},
+	accounts: [
+		{
+			ref: "account-1",
+			name: "Everyday Checking",
+			type: "checking",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 912,
+			balance: 1_264_310,
+			sourceBalance: null,
+			matches: true,
+		},
+		{
+			ref: "account-2",
+			name: "Sapphire Rewards Card",
+			type: "credit_card",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			family: "budget",
+			onBudget: true,
+			closed: false,
+			transactionCount: 361,
+			balance: -182_000,
+			sourceBalance: null,
+			matches: true,
+		},
+		{
+			ref: "account-3",
+			name: "Old Car",
+			type: "vehicle",
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			family: "tracking",
+			onBudget: false,
+			closed: true,
+			transactionCount: 11,
+			balance: 0,
+			sourceBalance: null,
+			matches: true,
+		},
+	],
+	categoryGroups: [
+		{
+			name: "Income",
+			kind: "income",
+			categories: [{ name: "Paychecks", flexBucket: "flex" }],
+		},
+		{
+			name: "Bills & Utilities",
+			kind: "expense",
+			categories: [
+				{ name: "Rent", flexBucket: "fixed" },
+				{ name: "Internet & Cable", flexBucket: "fixed" },
+				{ name: "Car Insurance", flexBucket: "non_monthly" },
+			],
+		},
+		{
+			name: "Food & Dining",
+			kind: "expense",
+			categories: [
+				{ name: "Groceries", flexBucket: "flex" },
+				{ name: "Restaurants & Bars", flexBucket: "flex" },
+			],
+		},
+	],
+	tags: [
+		{ name: "Work", color: "red" },
+		{ name: "Reimbursable", color: "orange" },
+	],
+	memberAttribution: [
+		{
+			sourceOwner: "Alex",
+			label: "Alex",
+			rowCount: 214,
+			mappedTo: "Shared (importing user)",
+		},
+		{
+			sourceOwner: null,
+			label: "Unassigned",
+			rowCount: 1070,
+			mappedTo: "Shared (importing user)",
+		},
+	],
+	transferPairing: {
+		paired: [
+			{
+				fromAccount: "Everyday Checking",
+				toAccount: "Sapphire Rewards Card",
+				outflowDate: "2026-02-27",
+				inflowDate: "2026-03-01",
+				amount: 60_000,
+				dayDistance: 2,
+				categoryLabel: "Credit Card Payment",
+			},
+		],
+		unpaired: [
+			{
+				account: "Everyday Checking",
+				date: "2026-03-05",
+				amount: -10_000,
+				payee: null,
+				categoryLabel: "Transfer",
+			},
+		],
+	},
+	flagTagMappings: [],
+};
