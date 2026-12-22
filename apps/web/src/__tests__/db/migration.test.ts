@@ -13,8 +13,10 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { catchUpDuePostings } from "@/lib/services/due-postings";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { PayeeService } from "@/lib/services/payee-service";
@@ -1616,6 +1618,65 @@ describe("account closure date migration", () => {
 			["open", null],
 			["snapshot-last", "2026-04-30"],
 			["snapshots", "2026-03-31"],
+		]);
+	});
+});
+
+describe("loan auto-interest migration", () => {
+	it("starts existing loans after the day of the upgrade, off for linked ones", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const autoInterest = journal.entries.find(({ tag }) =>
+			tag.endsWith("_loan_auto_interest"),
+		);
+		if (!autoInterest) throw new Error("Missing loan auto-interest migration");
+		migrateThrough(sqlite, autoInterest.idx - 1);
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+			INSERT INTO budget (id, name, created_by) VALUES ('b1', 'Test Budget', 'u1');
+			INSERT INTO financial_account (id, budget_id, name, type, on_budget) VALUES
+				('linked', 'b1', 'Linked', 'loan_auto', 0), ('manual', 'b1', 'Manual', 'loan_auto', 0);
+			INSERT INTO loan_account_profile (account_id, apr_basis_points, payment_due_day, updated_at) VALUES
+				('linked', 600, 1, 0), ('manual', 600, 1, 0);
+			INSERT INTO "transaction" (id, account_id, date, amount) VALUES
+				('t1', 'linked', '2020-01-01', -1200000), ('t2', 'manual', '2020-01-01', -1200000);
+			INSERT INTO bank_connection (id, budget_id, provider, display_name, encrypted_credentials)
+				VALUES ('c1', 'b1', 'simplefin', 'Bank', 'sealed');
+			INSERT INTO bank_account_link (id, bank_connection_id, account_id, external_account_id, sync_start_date)
+				VALUES ('l1', 'c1', 'linked', 'LOAN', '2020-01-01');
+		`);
+		const db = drizzle(sqlite, { schema });
+		migrate(db, { migrationsFolder });
+		const accounts = new AccountService(db);
+		const states = () =>
+			accounts
+				.list("b1")
+				.map(({ id, autoInterestEnabled, workingBalance }) => [
+					id,
+					autoInterestEnabled,
+					workingBalance,
+				]);
+
+		expect(states()).toEqual([
+			["linked", false, -1_200_000],
+			["manual", true, -1_200_000],
+		]);
+
+		// The first catch-up comes on the due date after the upgrade.
+		const upgraded = new Date();
+		catchUpDuePostings(
+			db,
+			"b1",
+			new Date(
+				Date.UTC(upgraded.getUTCFullYear(), upgraded.getUTCMonth() + 1, 1, 12),
+			),
+		);
+		expect(states()).toEqual([
+			["linked", false, -1_200_000],
+			["manual", true, -1_206_000],
 		]);
 	});
 });

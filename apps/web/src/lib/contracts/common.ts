@@ -331,10 +331,21 @@ export const INVESTMENT_ACCOUNT_TYPES = [
 ] as const;
 export type InvestmentAccountType = (typeof INVESTMENT_ACCOUNT_TYPES)[number];
 
+export const LOAN_ACCOUNT_TYPES = [
+	"loan_mortgage",
+	"loan_auto",
+	"loan_student",
+	"loan_personal",
+	"loan_medical",
+	"loan_other_debt",
+] as const;
+export type LoanAccountType = (typeof LOAN_ACCOUNT_TYPES)[number];
+
 export const ACCOUNT_TYPES = [
 	...BUDGET_ACCOUNT_TYPES,
 	...TRACKING_ACCOUNT_TYPES,
 	...INVESTMENT_ACCOUNT_TYPES,
+	...LOAN_ACCOUNT_TYPES,
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -355,6 +366,12 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
 	inv_529: "529 Plan",
 	inv_crypto: "Crypto",
 	inv_other: "Other Investment",
+	loan_mortgage: "Mortgage",
+	loan_auto: "Auto Loan",
+	loan_student: "Student Loan",
+	loan_personal: "Personal Loan",
+	loan_medical: "Medical Debt",
+	loan_other_debt: "Other Debt",
 };
 
 export function isTrackingAccountType(
@@ -375,10 +392,24 @@ export function isInvestmentAccountType(
 	);
 }
 
+export function isLoanAccountType(value: unknown): value is LoanAccountType {
+	return (
+		typeof value === "string" &&
+		(LOAN_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export type OffBudgetOnlyAccountType =
+	TrackingAccountType | InvestmentAccountType | LoanAccountType;
+
 export function isOffBudgetOnlyAccountType(
 	value: unknown,
-): value is TrackingAccountType | InvestmentAccountType {
-	return isTrackingAccountType(value) || isInvestmentAccountType(value);
+): value is OffBudgetOnlyAccountType {
+	return (
+		isTrackingAccountType(value) ||
+		isInvestmentAccountType(value) ||
+		isLoanAccountType(value)
+	);
 }
 
 /**
@@ -394,6 +425,7 @@ export function accountOnBudgetRefusal(
 		return "Tracking accounts must be off-budget";
 	if (isInvestmentAccountType(type))
 		return "Investment accounts must be off-budget";
+	if (isLoanAccountType(type)) return "Loan Accounts must be off-budget";
 	return null;
 }
 
@@ -444,13 +476,14 @@ export function accountClassificationLabel(account: {
 }): string {
 	if (account.onBudget) return "On-Budget";
 	if (isInvestmentAccountType(account.type)) return "Investment";
+	if (isLoanAccountType(account.type)) return "Loan";
 	return "Tracking";
 }
 
 export function offBudgetSubtypeFieldLabel(type: AccountType): string {
-	return isInvestmentAccountType(type)
-		? "Investment Account Subtype"
-		: "Tracking Account Subtype";
+	if (isInvestmentAccountType(type)) return "Investment Account Subtype";
+	if (isLoanAccountType(type)) return "Loan Account Subtype";
+	return "Tracking Account Subtype";
 }
 
 export function isBudgetAccountType(
@@ -791,13 +824,15 @@ export function foldPayeeName(name: string): string {
 }
 
 /**
- * Payees the ledger resolves by exact name when posting opening balances and
- * reconciliation adjustments, so they cannot be renamed.
+ * Payees the ledger resolves by exact name when posting opening balances,
+ * reconciliation adjustments and Loan Account interest, so they cannot be
+ * renamed.
  */
 export const SYSTEM_PAYEE_NAMES = {
 	startingBalance: "Starting Balance",
 	reconciliationAdjustment: "Reconciliation Balance Adjustment",
 	balanceSyncAdjustment: "Balance Sync Adjustment",
+	loanInterest: "Loan Interest and Fees",
 } as const;
 
 const SYSTEM_PAYEE_FOLDED_NAMES: ReadonlySet<string> = new Set(
@@ -1912,6 +1947,7 @@ export const SYNC_ENTITY_TYPES = [
 	"tag",
 	"transaction",
 	"scheduled_transaction",
+	"goal",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
 
@@ -1959,6 +1995,10 @@ export const GOAL_LIABILITY_TRACKING_PATH_LABELS: Record<
 	expense_category: "Expense Category",
 	unplanned: "Unplanned",
 };
+
+/** How the **Loan Planner** splits a monthly payment across several debts. */
+export const PAYOFF_STRATEGIES = ["minimums", "avalanche", "snowball"] as const;
+export type PayoffStrategy = (typeof PAYOFF_STRATEGIES)[number];
 
 /** Progress classification for a **Goal** projection. */
 export const GOAL_STATUSES = ["ahead", "on_track", "at_risk"] as const;

@@ -1,9 +1,11 @@
 /**
  * Recurring API responses shared by the component visual specs and the
  * full-app E2E visual specs. Every date is literal and the month's `today` is
- * pinned, so nothing here depends on the wall clock. Only types are imported,
- * so both Vite and Playwright can load it.
+ * pinned, so nothing here depends on the wall clock. Playwright can't resolve
+ * Vite-only modules, so its imports are types or relative paths to modules that
+ * import only types.
  */
+import { makeRecurringOccurrence } from "../../src/__tests__/recurring-fixture";
 import type {
 	DetectedRecurringCandidateDto,
 	RecurringMonthDto,
@@ -12,27 +14,6 @@ import type {
 
 export const RECURRING_TODAY = "2026-06-15";
 export const RECURRING_MONTH = "2026-06";
-
-function occurrence(
-	overrides: Partial<RecurringOccurrenceDto> &
-		Pick<RecurringOccurrenceDto, "scheduleId" | "dueDate">,
-): RecurringOccurrenceDto {
-	return {
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
-		payeeName: "Apple",
-		categoryName: "Subscriptions",
-		cannotPost: false,
-		expectedAmount: -299,
-		status: "upcoming",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
-		resolution: null,
-		...overrides,
-	};
-}
 
 function resolution(
 	date: string,
@@ -53,13 +34,13 @@ function resolution(
  * Link (June 5) and a Skipped Occurrence (June 10).
  */
 const WORKED_OCCURRENCES: RecurringOccurrenceDto[] = [
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "apple",
 		dueDate: "2026-06-03",
 		status: "paid_as_expected",
 		resolution: resolution("2026-06-04", -299, "payee"),
 	}),
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "power",
 		dueDate: "2026-06-05",
 		payeeName: "City Power",
@@ -70,7 +51,7 @@ const WORKED_OCCURRENCES: RecurringOccurrenceDto[] = [
 		delta: -300,
 		resolution: resolution("2026-06-05", -5_800, "link"),
 	}),
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "gym",
 		dueDate: "2026-06-08",
 		payeeName: "Gym",
@@ -78,7 +59,7 @@ const WORKED_OCCURRENCES: RecurringOccurrenceDto[] = [
 		expectedAmount: -4_000,
 		status: "missed",
 	}),
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "streaming",
 		dueDate: "2026-06-10",
 		payeeName: "Streamflix",
@@ -86,7 +67,7 @@ const WORKED_OCCURRENCES: RecurringOccurrenceDto[] = [
 		status: "skipped",
 		override: "skipped",
 	}),
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "rent",
 		dueDate: "2026-06-12",
 		payeeName: "Landlord",
@@ -95,7 +76,7 @@ const WORKED_OCCURRENCES: RecurringOccurrenceDto[] = [
 		awaitingConfirmation: true,
 		resolution: resolution("2026-06-12", -150_000, "schedule"),
 	}),
-	occurrence({
+	makeRecurringOccurrence({
 		scheduleId: "salary",
 		dueDate: "2026-06-25",
 		payeeName: "Employer",
@@ -115,7 +96,7 @@ export const BUSY_MONTH: RecurringMonthDto = {
 	...WORKED_MONTH,
 	occurrences: [
 		...WORKED_OCCURRENCES,
-		occurrence({
+		makeRecurringOccurrence({
 			scheduleId: "savings",
 			dueDate: "2026-06-25",
 			payeeName: null,
@@ -123,7 +104,7 @@ export const BUSY_MONTH: RecurringMonthDto = {
 			transferAccountName: "Savings",
 			expectedAmount: -20_000,
 		}),
-		occurrence({
+		makeRecurringOccurrence({
 			scheduleId: "internet",
 			dueDate: "2026-06-25",
 			payeeName: "Metropolitan Fiber Internet Cooperative",

@@ -57,6 +57,7 @@ import {
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	isTrackingAccountType,
 	type Minor,
 	REVIEW_STATUS_LABELS,
@@ -95,6 +96,7 @@ import { AttachmentsSheet } from "./attachments-sheet";
 import { DeleteTransactionsDialog } from "./delete-transactions-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
 import { ImportDialog } from "./import-dialog";
+import { LoanTermsSummary } from "./loan-terms-summary";
 import { PayeeFilterChip } from "./payee-filter-chip";
 import { PendingSection } from "./pending-section";
 import { ReconcileDialog } from "./reconcile-dialog";
@@ -547,8 +549,11 @@ function TransactionRegisterInner({
 	const isHoldingsValued = Boolean(
 		currentAccount && isHoldingsValuedAccount(currentAccount),
 	);
-	const isTrackingAccount = Boolean(
-		currentAccount && isTrackingAccountType(currentAccount.type),
+	// Loan Accounts keep their notes and Balance History beside the ledger too.
+	const showsNotesAndHistory = Boolean(
+		currentAccount &&
+			(isTrackingAccountType(currentAccount.type) ||
+				isLoanAccountType(currentAccount.type)),
 	);
 	const canAddTransaction =
 		canEditAmounts && (isAllAccounts ? openAccountCount > 0 : !isClosedAccount);
@@ -1565,7 +1570,14 @@ function TransactionRegisterInner({
 						</div>
 					</div>
 
-					{isTrackingAccount && currentAccount && (
+					{currentAccount?.loanTerms && (
+						<LoanTermsSummary
+							terms={currentAccount.loanTerms}
+							currency={currency}
+						/>
+					)}
+
+					{showsNotesAndHistory && currentAccount && (
 						<TrackingAccountNotes
 							key={currentAccount.id}
 							budgetId={budgetId}
@@ -1575,7 +1587,7 @@ function TransactionRegisterInner({
 					)}
 				</div>
 
-				{isTrackingAccount && currentAccount ? (
+				{showsNotesAndHistory && currentAccount ? (
 					<Tabs
 						value={activeTab}
 						onValueChange={(value) =>
@@ -1611,6 +1623,7 @@ function TransactionRegisterInner({
 							<EditAccountDialog
 								budgetId={budgetId}
 								account={currentAccount}
+								currency={currency}
 								attributionMembers={attributionMembers}
 								open={editAccountOpen}
 								onOpenChange={setEditAccountOpen}

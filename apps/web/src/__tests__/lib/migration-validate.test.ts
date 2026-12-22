@@ -4,10 +4,14 @@ import {
 	type BudgetMode,
 	CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE,
 	INVESTMENT_ACCOUNT_TYPES,
+	LOAN_ACCOUNT_TYPES,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
 import { FOCUSED_VIEW_NAME_MAX_LENGTH } from "@/lib/contracts/focused-views";
-import type { NormalizedInvestmentTransaction } from "@/lib/migration/normalized-import";
+import type {
+	NormalizedAccount,
+	NormalizedInvestmentTransaction,
+} from "@/lib/migration/normalized-import";
 import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
 	makeAccount,
@@ -2209,6 +2213,59 @@ describe("validateNormalizedImport", () => {
 				expect(validateNormalizedImport(valid)).toEqual([]);
 			},
 		);
+
+		describe("loan terms", () => {
+			const loanTerms = {
+				aprBasisPoints: 600,
+				minimumPayment: 40_000,
+				monthlyEscrowFees: 5_000,
+				paymentDueDay: 17,
+			};
+			const problems = (overrides: Partial<NormalizedAccount>) =>
+				validateNormalizedImport(
+					makeNormalizedImport({
+						accounts: [
+							makeAccount({
+								name: "Debt",
+								type: "loan_auto",
+								onBudget: false,
+								loanTerms,
+								...overrides,
+							}),
+						],
+					}),
+				);
+
+			it.each(LOAN_ACCOUNT_TYPES)("accepts a %s only off budget", (type) => {
+				expect(problems({ type })).toEqual([]);
+				expect(problems({ type, onBudget: true })).toEqual([
+					'Account "Debt": Loan Accounts must be off-budget',
+				]);
+			});
+
+			it.each<[Partial<NormalizedAccount>, string]>([
+				[{ loanTerms: null }, "A Loan Account must have loan terms"],
+				[{ type: "other_liability" }, "Loan terms apply only to Loan Accounts"],
+				[
+					{ loanTerms: { ...loanTerms, aprBasisPoints: 10_001 } },
+					"APR cannot exceed 100%",
+				],
+				[
+					{ loanTerms: { ...loanTerms, minimumPayment: -1 } },
+					"Payments must be nonnegative",
+				],
+				[
+					{ loanTerms: { ...loanTerms, paymentDueDay: 32 } },
+					"Payment due day must be from 1 to 31, as a whole number",
+				],
+				[
+					{ loanTerms: { ...loanTerms, monthlyEscrowFees: 40_001 } },
+					"Escrow and fees are part of the minimum payment, so they can't exceed it",
+				],
+			])("rejects %j", (overrides, message) => {
+				expect(problems(overrides)).toEqual([`Account "Debt": ${message}`]);
+			});
+		});
 
 		it("permits default holdings/0 investment columns on non-investment accounts", () => {
 			const data = makeNormalizedImport({

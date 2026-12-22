@@ -40,6 +40,7 @@ import {
 	FLEX_BUCKET_NOT_CONFIGURED,
 	ROLLOVER_NOT_CONFIGURED,
 } from "@/lib/contracts/forecast";
+import { DEFAULT_AUTO_INTEREST_ENABLED } from "@/lib/contracts/loans";
 import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
@@ -99,6 +100,12 @@ const INVESTMENT_TRANSACTIONS_SECTIONS = ["investmentTransactions"] as const;
 /** The first formatVersion that carries `INVESTMENT_TRANSACTIONS_SECTIONS`. */
 const INVESTMENT_TRANSACTIONS_FORMAT_VERSION = 11;
 
+/** Sections formatVersion 12 added: Loan Account terms. */
+const LOAN_PROFILES_SECTIONS = ["loanAccountProfiles"] as const;
+
+/** The first formatVersion that carries `LOAN_PROFILES_SECTIONS`. */
+const LOAN_PROFILES_FORMAT_VERSION = 12;
+
 /**
  * Sections this build understands. A section missing here means the file came
  * from a newer OpenBudget, so the import is blocked rather than losing data.
@@ -112,6 +119,7 @@ const RESTORED_SECTIONS = [
 	"accountBalanceSnapshots",
 	...INVESTMENT_HOLDINGS_SECTIONS,
 	...INVESTMENT_TRANSACTIONS_SECTIONS,
+	...LOAN_PROFILES_SECTIONS,
 	"groups",
 	"categories",
 	"payees",
@@ -448,6 +456,19 @@ const backupSchema = z.object({
 			createdAt: z.iso.datetime().nullable().default(null),
 		}),
 	),
+	// `validateNormalizedImport` applies the limits `AccountService` does.
+	loanAccountProfiles: z.array(
+		z.object({
+			accountId: id,
+			aprBasisPoints: z.number(),
+			minimumPayment: minor,
+			monthlyEscrowFees: minor,
+			paymentDueDay: z.number(),
+			autoInterestEnabled: z.boolean(),
+			interestStartsAfter: day.nullable(),
+			lastInterestPostedMonth: optionalMonth,
+		}),
+	),
 	scheduledTransactions: z
 		.array(
 			z.object({
@@ -588,6 +609,27 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 		backup.focusedViewCategories,
 		(r) => r.focusedViewId,
 	);
+	const loans = new Map(
+		backup.loanAccountProfiles.map(
+			({
+				accountId,
+				autoInterestEnabled,
+				interestStartsAfter,
+				lastInterestPostedMonth,
+				...loanTerms
+			}) => [
+				accountId,
+				{
+					loanTerms,
+					autoInterest: {
+						enabled: autoInterestEnabled,
+						startsAfter: interestStartsAfter,
+						lastPostedMonth: lastInterestPostedMonth,
+					},
+				},
+			],
+		),
+	);
 	const { budget } = backup;
 
 	return {
@@ -610,6 +652,8 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			notes: a.notes,
 			valuationMode: a.valuationMode,
 			cashSettlementBalance: a.cashSettlementBalance,
+			loanTerms: null,
+			...loans.get(a.id),
 			sortOrder: a.sortOrder,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
@@ -1173,6 +1217,41 @@ function upgradeFromVersion10(
 	};
 }
 
+/**
+ * Reads a formatVersion 11 file as version 12. Version 11 had no Loan Accounts,
+ * so there are no terms to restore; the caller rejects an older file that has
+ * them.
+ */
+function upgradeFromVersion11(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		...Object.fromEntries(LOAN_PROFILES_SECTIONS.map((s) => [s, []])),
+		formatVersion: 12,
+	};
+}
+
+/**
+ * Reads a formatVersion 12 file as version 13. Version 12 loans had no
+ * auto-interest, so they restore as manual loans do: on, starting from the day
+ * of the restore.
+ */
+function upgradeFromVersion12(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		loanAccountProfiles: mapRows(record.loanAccountProfiles, (row) => ({
+			...row,
+			autoInterestEnabled: DEFAULT_AUTO_INTEREST_ENABLED,
+			interestStartsAfter: null,
+			lastInterestPostedMonth: null,
+		})),
+		formatVersion: 13,
+	};
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1419,6 +1498,15 @@ function orphanedRows(backup: Backup): string[] {
 			problems.push(
 				`A Focused View Category refers to a missing Focused View (${focusedViewId}).`,
 			);
+	const accounts = new Set(backup.accounts.map(({ id }) => id));
+	const profiled = new Set<string>();
+	for (const { accountId } of backup.loanAccountProfiles) {
+		if (!accounts.has(accountId))
+			problems.push(`Loan terms refer to a missing account (${accountId}).`);
+		if (profiled.has(accountId))
+			problems.push(`An account has two sets of loan terms (${accountId}).`);
+		profiled.add(accountId);
+	}
 	return problems;
 }
 
@@ -1513,6 +1601,16 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have Investment Transactions.`,
 			],
 		};
+	if (
+		formatVersion < LOAN_PROFILES_FORMAT_VERSION &&
+		LOAN_PROFILES_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Loan Account terms.`,
+			],
+		};
 	let upgraded = record;
 	if (formatVersion <= 2) upgraded = upgradeFromVersion2(upgraded);
 	if (formatVersion <= 3) upgraded = upgradeFromVersion3(upgraded);
@@ -1523,6 +1621,8 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 8) upgraded = upgradeFromVersion8(upgraded);
 	if (formatVersion <= 9) upgraded = upgradeFromVersion9(upgraded);
 	if (formatVersion <= 10) upgraded = upgradeFromVersion10(upgraded);
+	if (formatVersion <= 11) upgraded = upgradeFromVersion11(upgraded);
+	if (formatVersion <= 12) upgraded = upgradeFromVersion12(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1557,7 +1657,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 11, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 13, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

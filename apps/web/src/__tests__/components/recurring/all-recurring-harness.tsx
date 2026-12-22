@@ -14,6 +14,7 @@ import type {
 	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
 import { makeAccount } from "../../account-fixture";
+import { makeRecurringOccurrence } from "../../recurring-fixture";
 
 /** Today in the harness budget (UTC): the month the List opens on. */
 export const TODAY_MONTH = new Date().toISOString().slice(0, 7);
@@ -57,20 +58,10 @@ export function schedule(
 export function historyEntry(
 	overrides: Partial<RecurringOccurrenceDto>,
 ): RecurringOccurrenceDto {
-	return {
+	return makeRecurringOccurrence({
 		scheduleId: "music",
 		dueDate: "2026-02-03",
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
-		payeeName: "Apple",
-		categoryName: "Subscriptions",
-		cannotPost: false,
-		expectedAmount: -299,
 		status: "paid_as_expected",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
 		resolution: {
 			transactionId: "t1",
 			accountId: "checking",
@@ -79,7 +70,7 @@ export function historyEntry(
 			via: "link",
 		},
 		...overrides,
-	};
+	});
 }
 
 export interface AllRecurringApi {

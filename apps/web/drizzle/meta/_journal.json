@@ -428,6 +428,27 @@
       "when": 1797964334076,
       "tag": "0060_pay_down_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797968449390,
+      "tag": "0061_goal_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797974894646,
+      "tag": "0062_loan_account_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797977413646,
+      "tag": "0063_loan_auto_interest",
+      "breakpoints": true
     }
   ]
 }

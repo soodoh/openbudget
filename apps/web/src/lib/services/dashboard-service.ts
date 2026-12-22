@@ -47,12 +47,16 @@ import {
 	readStoredPreferenceRow,
 	requireBudgetForMember,
 } from "./dashboard-preferences-service";
+import {
+	createDashboardProviders,
+	type DashboardProviders,
+} from "./dashboard-providers";
+import { catchUpDuePostings } from "./due-postings";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
 import { RecurringService } from "./recurring-service";
 import { ReportService } from "./report-service";
 import { ReviewQueueService } from "./review-queue-service";
-import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
 
 interface DashboardWidgetContext {
@@ -65,6 +69,7 @@ interface DashboardWidgetContext {
 	today: Day;
 	month: Month;
 	reports: ReportService;
+	providers: DashboardProviders;
 	ensureScheduledCatchUp: () => void;
 }
 
@@ -393,6 +398,12 @@ function loadUpcomingRecurring(
 	};
 }
 
+function loadGoalsProgress(ctx: DashboardWidgetContext) {
+	// Scheduled postings move the balances that fund and owe on Goals.
+	ctx.ensureScheduledCatchUp();
+	return ctx.providers.goals.load(ctx.budgetId, ctx.now);
+}
+
 const RECENT_TRANSACTIONS_LIMIT = 5;
 
 function loadRecentTransactions(
@@ -481,6 +492,31 @@ const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
 		},
 	],
 	[
+		"goals_progress",
+		{
+			id: "goals_progress",
+			description: () =>
+				"Funding progress, monthly Planned contributions, and status of active Goals.",
+			// Mode eligibility is settled before this, in the preferences' order.
+			isEligible: (ctx) => ctx.providers.goals.countActive(ctx.budgetId) > 0,
+			load: loadGoalsProgress,
+		},
+	],
+	[
+		"investments_summary",
+		{
+			id: "investments_summary",
+			description: () =>
+				"Portfolio value, unrealized gain/loss, and asset allocation of open Investment Accounts.",
+			isEligible: (ctx) =>
+				ctx.providers.investments.countOpenAccounts(ctx.budgetId) > 0,
+			load: (ctx) => {
+				ctx.ensureScheduledCatchUp();
+				return ctx.providers.investments.load(ctx.budgetId, ctx.now);
+			},
+		},
+	],
+	[
 		"upcoming_recurring",
 		{
 			id: "upcoming_recurring",
@@ -509,10 +545,18 @@ async function assignPayload<K extends RegisteredDashboardWidgetId>(
 }
 
 export class DashboardService {
+	private readonly providers: DashboardProviders;
+
 	constructor(
 		private readonly db: LedgerDb,
 		private readonly fxRates: FxRateRefresher = createFxRateService(db),
-	) {}
+		providers: Partial<DashboardProviders> = {},
+	) {
+		this.providers = {
+			...createDashboardProviders(db, fxRates),
+			...providers,
+		};
+	}
 
 	/**
 	 * The member's dashboard. When the Accounts Summary widget is shown, today's
@@ -544,10 +588,11 @@ export class DashboardService {
 			today,
 			month,
 			reports: new ReportService(this.db, undefined, this.fxRates, () => now),
+			providers: this.providers,
 			ensureScheduledCatchUp: () => {
 				if (caughtUp) return;
 				caughtUp = true;
-				new ScheduledTransactionService(this.db).catchUp(budgetRow.id, now);
+				catchUpDuePostings(this.db, budgetRow.id, now);
 			},
 		};
 

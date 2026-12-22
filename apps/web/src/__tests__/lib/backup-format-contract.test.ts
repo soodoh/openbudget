@@ -70,6 +70,7 @@ const SECTION_TABLES: Record<
 	accountBalanceSnapshots: schema.accountBalanceSnapshot,
 	investmentHoldings: schema.investmentHolding,
 	investmentTransactions: schema.investmentTransaction,
+	loanAccountProfiles: schema.loanAccountProfile,
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
@@ -333,6 +334,20 @@ function exportFullBackup(): BudgetBackup {
 			totalAmount: 100,
 			currency: "USD",
 		})
+		.run();
+	const loanAccountId = generateId();
+	db.insert(schema.financialAccount)
+		.values({
+			id: loanAccountId,
+			budgetId,
+			name: "Mortgage",
+			type: "loan_mortgage",
+			onBudget: false,
+			sortOrder: 2,
+		})
+		.run();
+	db.insert(schema.loanAccountProfile)
+		.values({ accountId: loanAccountId })
 		.run();
 	db.insert(schema.scheduledTransactionTag)
 		.values({ scheduledTransactionId: scheduleId, tagId })

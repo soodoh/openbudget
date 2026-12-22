@@ -569,6 +569,7 @@ function parseMonarchBundle(
 			onBudget: true,
 			closed: false,
 			notes: null,
+			loanTerms: null,
 			sortOrder: accounts.length,
 			sourceBalance: null,
 		});

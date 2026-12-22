@@ -4,22 +4,30 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { EditAccountDialog } from "@/components/register/edit-account-dialog";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDialog(account: AccountSummary, onOpenChange = vi.fn()) {
+function renderDialog(
+	account: AccountSummary,
+	onOpenChange = vi.fn(),
+	hideAmounts = false,
+) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	return render(
 		<QueryClientProvider client={client}>
-			<EditAccountDialog
-				budgetId="household"
-				account={account}
-				open
-				onOpenChange={onOpenChange}
-			/>
+			<HideAmountsProvider hideAmounts={hideAmounts}>
+				<EditAccountDialog
+					budgetId="household"
+					account={account}
+					currency="USD"
+					open
+					onOpenChange={onOpenChange}
+				/>
+			</HideAmountsProvider>
 		</QueryClientProvider>,
 	);
 }
@@ -173,6 +181,136 @@ describe("EditAccountDialog", () => {
 			name: "Retirement",
 			type: "inv_401k_403b",
 			notes: "Vanguard IRA",
+		});
+	});
+
+	describe("Loan Accounts", () => {
+		const loan = makeAccount({
+			id: "acc-loan",
+			budgetId: "household",
+			name: "Car",
+			type: "loan_personal",
+			onBudget: false,
+			workingBalance: -900_000,
+			loanTerms: {
+				aprBasisPoints: 499,
+				minimumPayment: 30_000,
+				monthlyEscrowFees: 1_000,
+				paymentDueDay: 12,
+			},
+			autoInterestEnabled: true,
+		});
+
+		function stubPatch() {
+			const bodies: unknown[] = [];
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string, init?: RequestInit) => {
+					if (
+						url !== "/api/budgets/household/accounts/acc-loan" ||
+						init?.method !== "PATCH"
+					)
+						throw new Error(`Unexpected request ${url}`);
+					bodies.push(JSON.parse(String(init.body)));
+					return Response.json(loan);
+				}),
+			);
+			return bodies;
+		}
+
+		it("switches loan type and saves only the terms that changed", async () => {
+			const bodies = stubPatch();
+			const onOpenChange = vi.fn();
+			await renderDialog(loan, onOpenChange);
+			const dialog = page.getByRole("dialog", { name: "Edit Account" });
+			await expect.element(dialog.getByLabelText("APR %")).toHaveValue(4.99);
+
+			await dialog
+				.getByRole("combobox", { name: "Loan Account Subtype" })
+				.click();
+			await expect
+				.element(page.getByRole("option", { name: "Other Liability" }))
+				.not.toBeInTheDocument();
+			await page.getByRole("option", { name: "Auto Loan" }).click();
+			await dialog.getByLabelText("Minimum Monthly Payment (USD)").fill("5.00");
+			await dialog.getByRole("button", { name: "Save Changes" }).click();
+			await expect
+				.element(dialog.getByRole("alert"))
+				.toMatchTextContent("they can't exceed it");
+			expect(bodies).toEqual([]);
+
+			await dialog
+				.getByLabelText("Minimum Monthly Payment (USD)")
+				.fill("350.00");
+			await dialog.getByRole("button", { name: "Save Changes" }).click();
+			await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+			expect(bodies).toEqual([
+				{
+					name: "Car",
+					type: "loan_auto",
+					loanTerms: { minimumPayment: 35_000 },
+					notes: null,
+				},
+			]);
+		});
+
+		it.each([true, false])(
+			"turns auto-interest from %s to the opposite",
+			async (autoInterestEnabled) => {
+				const bodies = stubPatch();
+				const onOpenChange = vi.fn();
+				await renderDialog({ ...loan, autoInterestEnabled }, onOpenChange);
+				const dialog = page.getByRole("dialog", { name: "Edit Account" });
+				const toggle = dialog.getByRole("checkbox", {
+					name: "Post interest automatically",
+				});
+				if (autoInterestEnabled) await expect.element(toggle).toBeChecked();
+				else await expect.element(toggle).not.toBeChecked();
+
+				await toggle.click();
+				await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+				await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+				expect(bodies).toEqual([
+					{
+						name: "Car",
+						autoInterestEnabled: !autoInterestEnabled,
+						notes: null,
+					},
+				]);
+			},
+		);
+
+		it("shows no auto-interest toggle for other accounts", async () => {
+			await renderDialog(makeAccount({ type: "other_liability" }));
+			const dialog = page.getByRole("dialog", { name: "Edit Account" });
+			await expect.element(dialog.getByLabelText("Account Name")).toBeVisible();
+
+			await expect
+				.element(dialog.getByRole("checkbox"))
+				.not.toBeInTheDocument();
+		});
+
+		it("masks and locks the minimum and escrow with Hide Amounts", async () => {
+			const bodies = stubPatch();
+			const onOpenChange = vi.fn();
+			await renderDialog(loan, onOpenChange, true);
+			const dialog = page.getByRole("dialog", { name: "Edit Account" });
+
+			for (const label of [
+				"Minimum Monthly Payment (USD)",
+				"Monthly Escrow and Fees (USD)",
+			]) {
+				const field = dialog.getByLabelText(label);
+				await expect.element(field).toHaveValue(AMOUNT_MASK);
+				await expect.element(field).toBeDisabled();
+			}
+			await dialog.getByLabelText("Payment Due Day").fill("28");
+			await dialog.getByRole("button", { name: "Save Changes" }).click();
+			await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+			expect(bodies).toEqual([
+				{ name: "Car", loanTerms: { paymentDueDay: 28 }, notes: null },
+			]);
 		});
 	});
 });

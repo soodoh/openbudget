@@ -10,11 +10,16 @@ import {
 	type DashboardWidgetId,
 	type Day,
 	type ForecastLayout,
+	type GoalKind,
+	type GoalStatus,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	type Minor,
 	type Month,
 	type ResolvedDashboardLandingTab,
 } from "./common";
+import type { PayDownGoalDto } from "./goals";
+import type { InvestmentPortfolioSummary } from "./investments";
 import type { TransactionDto } from "./ledger";
 import type { IncomeExpenseMonthRow } from "./planning";
 import type { RecurringOccurrenceDto } from "./recurring";
@@ -246,6 +251,7 @@ export function classifyDashboardAccountFamily(account: {
 	onBudget: boolean;
 }): DashboardAccountFamily {
 	if (isInvestmentAccountType(account.type)) return "investments";
+	if (isLoanAccountType(account.type)) return "loans";
 	if (!account.onBudget) return "tracking";
 	if (account.type === "credit_card") return "credit_cards";
 	return "cash";
@@ -406,7 +412,39 @@ export interface DashboardRecentTransactionsPayload {
 	transactions: DashboardRecentTransaction[];
 }
 
+/** One active **Goal** as the Goals Progress band shows it. */
+export interface DashboardGoal {
+	id: string;
+	name: string;
+	kind: GoalKind;
+	/** The monthly **Planned** contribution. */
+	monthlyPlanned: Minor;
+	status: GoalStatus;
+	/** Funded against the target, or null for a Goal without a target amount. */
+	funding: { funded: Minor; target: Minor; progressPct: number } | null;
+	/** What a **Pay Down** **Goal** still owes and when it pays off. */
+	payDown: Pick<PayDownGoalDto, "liabilities" | "projection"> | null;
+	/** Whether the Goal draws from an over-allocated account. */
+	overAllocated: boolean;
+}
+
+export interface DashboardGoalsProgressPayload {
+	/** Active Goals, in Goal sort order. */
+	goals: DashboardGoal[];
+}
+
+/** The open **Investment Accounts** as the Investments Summary band shows them. */
+export type DashboardInvestmentsSummaryPayload = Pick<
+	InvestmentPortfolioSummary,
+	| "totalValue"
+	| "totalUnrealizedGainLoss"
+	| "totalUnrealizedGainLossPercent"
+	| "allocation"
+> & { openAccountCount: number };
+
 export interface DashboardWidgetPayloads {
+	goals_progress?: DashboardGoalsProgressPayload;
+	investments_summary?: DashboardInvestmentsSummaryPayload;
 	budget_snapshot?: DashboardBudgetSnapshotPayload;
 	net_worth?: DashboardNetWorthPayload;
 	cash_flow?: DashboardCashFlowPayload;

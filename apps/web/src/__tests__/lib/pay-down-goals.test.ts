@@ -313,6 +313,28 @@ describe("Pay Down Goals", () => {
 			expect(list().doubleCountConflicts).toEqual([]);
 		});
 
+		it("still guards the liability after its Category is reassigned to another", () => {
+			new CategoryService(db).deleteCategory(BUDGET, "mortgage", "everyday");
+
+			expect(load(goalId).liabilities).toMatchObject([
+				{ accountId: mortgage, expenseCategoryId: "everyday" },
+			]);
+			expect(list().doubleCountConflicts).toMatchObject([
+				{
+					accountId: mortgage,
+					categories: [{ categoryId: "everyday", planned: 450_000 }],
+				},
+			]);
+		});
+
+		it("clears the link's Category when it is reassigned to an income Category", () => {
+			new CategoryService(db).deleteCategory(BUDGET, "mortgage", "salary");
+
+			expect(load(goalId).liabilities).toMatchObject([
+				{ accountId: mortgage, expenseCategoryId: null },
+			]);
+		});
+
 		it("keeps the link, without its Category, when the Category is deleted", () => {
 			new CategoryService(db).deleteCategory(BUDGET, "mortgage");
 			expect(load(goalId)).toMatchObject({

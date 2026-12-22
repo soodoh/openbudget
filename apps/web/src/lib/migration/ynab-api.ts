@@ -516,6 +516,7 @@ export function mapYnabPlanToNormalizedImport(
 			onBudget: mapped.onBudget,
 			closed: Boolean(rawAccount.closed),
 			notes,
+			loanTerms: null,
 			sortOrder: accounts.length,
 			sourceBalance: milliunitsToMinor(rawAccount.balance, currency),
 		};

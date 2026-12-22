@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them; **Loan Accounts** keep their terms), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -171,7 +171,7 @@ _Avoid_: Duplicate check, conflict warning
 ### Debt & Wealth
 
 **Loan Account**:
-An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, and optional escrow/fees for amortization and payoff planning.
+An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning. With auto-interest on, each payment due date posts that month's interest plus escrow/fees as one editable transaction.
 _Avoid_: Debt account, mortgage account
 
 **Loan Planner**:
@@ -273,7 +273,7 @@ An unsettled authorization received from a **Bank Connection** that appears in t
 _Avoid_: Hold, uncleared transaction, authorization
 
 **Sync Mode**:
-A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**). An **Investment Account** valued from its **Holdings** syncs those instead when the provider reports them, and imports no transactions.
+A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts** and **Loan Accounts**). An **Investment Account** valued from its **Holdings** syncs those instead when the provider reports them, and imports no transactions.
 _Avoid_: Import mode, sync type
 
 **Transaction Match**:
@@ -299,7 +299,7 @@ An optional ownership tag (`Shared` or a specific **Budget** member) on an accou
 _Avoid_: Account owner, transaction owner, shared view tag
 
 **Review Queue**:
-The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions**, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
+The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions** and **Loan Account** interest, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
 _Avoid_: Approval queue, unapproved list, inbox
 
 **Reviewer**:

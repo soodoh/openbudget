@@ -5,27 +5,17 @@ import {
 	recurringOccurrenceType,
 	summarizeRecurringOccurrences,
 } from "@/lib/contracts/recurring";
+import { makeRecurringOccurrence } from "../recurring-fixture";
 
 function occurrence(
 	overrides: Partial<RecurringOccurrenceDto>,
 ): RecurringOccurrenceDto {
-	return {
-		scheduleId: "schedule",
-		dueDate: "2026-03-03",
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
+	return makeRecurringOccurrence({
 		payeeName: "Payee",
 		categoryName: null,
-		cannotPost: false,
 		expectedAmount: -100,
-		status: "upcoming",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
-		resolution: null,
 		...overrides,
-	};
+	});
 }
 
 describe("recurringOccurrenceType", () => {

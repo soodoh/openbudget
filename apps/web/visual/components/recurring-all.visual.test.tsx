@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import type { RecurringOccurrenceDto } from "@/lib/contracts/recurring";
+import { makeRecurringOccurrence } from "../../src/__tests__/recurring-fixture";
 import {
 	captureRecurring,
 	openRecurringTab,
@@ -78,19 +79,14 @@ function historyEntry(
 	via: "schedule" | "link",
 ): RecurringOccurrenceDto {
 	const changed = amount !== -5_500;
-	return {
+	return makeRecurringOccurrence({
 		scheduleId: "power",
 		dueDate,
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
 		payeeName: "City Power",
 		categoryName: "Utilities",
-		cannotPost: false,
 		expectedAmount: -5_500,
 		status: changed ? "paid_amount_changed" : "paid_as_expected",
 		override: via === "link" ? "linked" : null,
-		awaitingConfirmation: false,
 		delta: changed ? amount + 5_500 : null,
 		resolution: {
 			transactionId: `transaction-${dueDate}`,
@@ -99,7 +95,7 @@ function historyEntry(
 			amount,
 			via,
 		},
-	};
+	});
 }
 
 const HISTORY = {
