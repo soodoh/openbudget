@@ -48,6 +48,12 @@ const dayFormatter = new Intl.DateTimeFormat("en-US", {
 	timeZone: "UTC",
 });
 
+const changePercentFormatter = new Intl.NumberFormat("en-US", {
+	style: "percent",
+	maximumFractionDigits: 1,
+	signDisplay: "exceptZero",
+});
+
 export function formatReportMonth(month: Month) {
 	return monthFormatter.format(new Date(`${month}-01T00:00:00Z`));
 }
@@ -60,6 +66,11 @@ export function formatReportDateRange({ startDate, endDate }: ReportDateRange) {
 	return startDate === endDate
 		? formatReportDay(startDate)
 		: `${formatReportDay(startDate)} – ${formatReportDay(endDate)}`;
+}
+
+/** A change as a signed percentage. */
+export function formatReportChangePercent(ratio: number) {
+	return changePercentFormatter.format(ratio);
 }
 
 export function useReportAmount(currency: string) {

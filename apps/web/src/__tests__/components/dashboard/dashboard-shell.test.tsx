@@ -22,6 +22,8 @@ import {
 import {
 	type DashboardAccountsSummaryPayload,
 	type DashboardBudgetSnapshotPayload,
+	type DashboardCashFlowPayload,
+	type DashboardNetWorthPayload,
 	type DashboardPreferences,
 	type DashboardResponse,
 	DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE,
@@ -150,7 +152,36 @@ const defaultAccountsPayload: DashboardAccountsSummaryPayload = {
 	],
 };
 
+const netWorthPayload: DashboardNetWorthPayload = {
+	netWorth: 20_480_000,
+	change: { amount: 100_000, ratio: 0.0049, sinceMonth: "2026-01" },
+	families: [
+		{ family: "cash", label: "Cash", netWorth: 600_000 },
+		{ family: "credit_cards", label: "Credit Cards", netWorth: -120_000 },
+		{ family: "tracking", label: "Tracking", netWorth: 20_000_000 },
+	],
+	points: [
+		{ month: "2026-01", isToday: false, netWorth: 20_380_000 },
+		{ month: "2026-02", isToday: false, netWorth: 20_280_000 },
+		{ month: "2026-03", isToday: true, netWorth: 20_480_000 },
+	],
+};
+
+const cashFlowPayload: DashboardCashFlowPayload = {
+	month: "2026-03",
+	income: 600_000,
+	expenses: 400_000,
+	net: 200_000,
+	savingsRate: 1 / 3,
+	months: [
+		{ month: "2026-02", income: 300_000, expenses: 450_000, net: -150_000 },
+		{ month: "2026-03", income: 600_000, expenses: 400_000, net: 200_000 },
+	],
+};
+
 interface FakeDashboardApiOptions {
+	netWorth?: DashboardNetWorthPayload;
+	cashFlow?: DashboardCashFlowPayload;
 	budget: BudgetSummary;
 	budgetSnapshot: DashboardBudgetSnapshotPayload;
 	accountsSummary?: DashboardAccountsSummaryPayload;
@@ -164,6 +195,8 @@ function createFakeDashboardApi({
 	accountsSummary = defaultAccountsPayload,
 	initialPrefsByUser = {},
 	activeUserId = "user-1",
+	netWorth,
+	cashFlow,
 }: FakeDashboardApiOptions) {
 	const prefsByUser = new Map<string, DashboardPreferences>(
 		Object.entries(initialPrefsByUser),
@@ -183,16 +216,15 @@ function createFakeDashboardApi({
 		const registered: DashboardWidgetId[] = [
 			"budget_snapshot",
 			"accounts_summary",
+			...(netWorth ? (["net_worth"] as const) : []),
+			...(cashFlow ? (["cash_flow"] as const) : []),
 		];
 		const widgets = preferences.widgetOrder
 			.filter((id) => registered.includes(id))
 			.map((id) => ({
 				id,
 				label: DASHBOARD_WIDGET_LABELS[id],
-				description:
-					id === "budget_snapshot"
-						? "Monthly budget status and progress."
-						: "Open account balances by family.",
+				description: `${DASHBOARD_WIDGET_LABELS[id]} description.`,
 				visible: !hidden.has(id),
 			}));
 		const payloads: DashboardResponse["payloads"] = {};
@@ -202,6 +234,8 @@ function createFakeDashboardApi({
 		if (!hidden.has("accounts_summary")) {
 			payloads.accounts_summary = accountsSummary;
 		}
+		if (netWorth && !hidden.has("net_worth")) payloads.net_worth = netWorth;
+		if (cashFlow && !hidden.has("cash_flow")) payloads.cash_flow = cashFlow;
 		return {
 			budgetId: budget.id,
 			mode: budget.mode,
@@ -330,6 +364,11 @@ async function renderDashboardApp({
 				}),
 				createRoute({
 					getParentRoute: () => budgetRoute,
+					path: "reports",
+					component: () => <h1>Reports View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
 					path: "settings",
 					component: () => <h1>Settings View</h1>,
 				}),
@@ -339,6 +378,18 @@ async function renderDashboardApp({
 	});
 	const rendered = await render(<RouterProvider router={router} />);
 	return { router, client, ...rendered };
+}
+
+/** Fails on a currency figure in visible text, tooltips or accessible labels. */
+function expectNoRawAmounts(container: Element) {
+	expect(container.textContent).not.toMatch(/\$[\d,]+/);
+	for (const element of container.querySelectorAll(
+		"[title], [aria-label], [aria-valuetext]",
+	)) {
+		for (const attribute of ["title", "aria-label", "aria-valuetext"]) {
+			expect(element.getAttribute(attribute) ?? "").not.toMatch(/\$[\d,]+/);
+		}
+	}
 }
 
 function visibleBandTitles(): string[] {
@@ -958,5 +1009,134 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 				page.getByRole("button", { name: "Budget Snapshot", exact: true }),
 			)
 			.toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("shows the Net Worth Trend with its change, account families and sparkline, and opens the Net Worth report", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+		});
+		const { router } = await renderDashboardApp({ budget: zeroBasedBudget });
+		const band = page.getByRole("region", { name: "Net Worth Trend" });
+
+		await expect.element(band.getByText("$204,800.00").first()).toBeVisible();
+		await expect
+			.element(band.getByText("+$1,000.00 (+0.5%) since end of Jan 2026"))
+			.toBeVisible();
+		await expect.element(band.getByText("Credit Cards")).toBeVisible();
+		await expect.element(band.getByText("-$1,200.00")).toBeVisible();
+		await expect.element(band.getByText("$200,000.00")).toBeVisible();
+		await expect
+			.element(
+				band.getByRole("img", {
+					name: "Net Worth, Jan 2026 to Today: $203,800.00 to $204,800.00",
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(band.getByRole("img", { name: "Feb 2026: $202,800.00" }))
+			.toHaveAttribute("title", "Feb 2026: $202,800.00");
+
+		await band.getByRole("link", { name: "Net Worth report" }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/reports"),
+		);
+		expect(router.state.location.search).toEqual({ report: "net_worth" });
+	});
+
+	it("shows this month's Cash Flow with bars scaled to the largest month", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			cashFlow: cashFlowPayload,
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+		const band = page.getByRole("region", {
+			name: "Cash Flow / Spending Trend",
+		});
+
+		await expect.element(band.getByText("+$2,000.00")).toBeVisible();
+		await expect.element(band.getByText("$6,000.00").first()).toBeVisible();
+		await expect.element(band.getByText("$4,000.00")).toBeVisible();
+		await expect.element(band.getByText("33.3%")).toBeVisible();
+		const bar = (name: string) =>
+			band.getByRole("img", { name }).element() as HTMLElement;
+		expect(bar("Income, Mar 2026: $6,000.00").title).toBe(
+			"Income, Mar 2026: $6,000.00",
+		);
+		const height = (name: string) =>
+			(bar(name).firstElementChild as HTMLElement).style.height;
+		expect(height("Income, Mar 2026: $6,000.00")).toBe("100%");
+		expect(height("Expenses, Feb 2026: $4,500.00")).toBe("75%");
+		expect(height("Income, Feb 2026: $3,000.00")).toBe("50%");
+	});
+
+	it("completes the worked acceptance example (T2 + T3): hides Net Worth Trend and masks every figure, keeping Cash Flow's shape", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+			cashFlow: cashFlowPayload,
+			initialPrefsByUser: {
+				"user-1": normalizeDashboardPreferences(
+					{ hiddenWidgetIds: ["net_worth"] },
+					"zero_based",
+				),
+			},
+		});
+		const { router, container } = await renderDashboardApp({
+			budget: zeroBasedBudget,
+			hideAmounts: true,
+		});
+		const band = page.getByRole("region", {
+			name: "Cash Flow / Spending Trend",
+		});
+
+		await expect.element(band.getByText("33.3%")).toBeVisible();
+		await expect.element(band.getByText("Mar 2026").first()).toBeVisible();
+		await expect
+			.element(page.getByRole("region", { name: "Net Worth Trend" }))
+			.not.toBeInTheDocument();
+		const bar = band
+			.getByRole("img", { name: `Income, Feb 2026: ${AMOUNT_MASK}` })
+			.element() as HTMLElement;
+		expect(bar.title).toBe(`Income, Feb 2026: ${AMOUNT_MASK}`);
+		expect((bar.firstElementChild as HTMLElement).style.height).toBe("50%");
+		expectNoRawAmounts(container);
+
+		await band.getByRole("link", { name: "Income vs. Expense report" }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/reports"),
+		);
+		expect(router.state.location.search).toEqual({ report: "income_expense" });
+	});
+
+	it("masks the Net Worth Trend's amounts and change, keeping its line and months", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+		});
+		const { container } = await renderDashboardApp({
+			budget: zeroBasedBudget,
+			hideAmounts: true,
+		});
+		const band = page.getByRole("region", { name: "Net Worth Trend" });
+
+		await expect
+			.element(band.getByText(`${AMOUNT_MASK} since end of Jan 2026`))
+			.toBeVisible();
+		await expect
+			.element(band.getByText("Jan 2026", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(band.getByRole("img", { name: `Feb 2026: ${AMOUNT_MASK}` }))
+			.toBeVisible();
+		expect(band.element().textContent).not.toContain("%");
+		expect(
+			band.element().querySelector("polyline")?.getAttribute("points"),
+		).toContain(",100 ");
+		expectNoRawAmounts(container);
 	});
 });

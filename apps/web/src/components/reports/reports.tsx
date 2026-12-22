@@ -70,6 +70,7 @@ export function Reports({
 	timezone,
 	mode,
 	readOnly,
+	initialReportType = reportTabs[0].type,
 }: {
 	budgetId: string;
 	currency: string;
@@ -77,6 +78,8 @@ export function Reports({
 	mode: BudgetMode;
 	/** Whether the member is a Viewer, who can load Saved Reports but not save. */
 	readOnly: boolean;
+	/** The report open at first, such as the one a Dashboard band links to. */
+	initialReportType?: ReportType;
 }) {
 	const [period, setPeriod] = useState<ReportPeriod>({
 		kind: "relative",
@@ -86,7 +89,7 @@ export function Reports({
 	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
 	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
-	const [reportType, setReportType] = useState<ReportType>(reportTabs[0].type);
+	const [reportType, setReportType] = useState<ReportType>(initialReportType);
 	const tab =
 		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
 	/** The Saved Report loaded or saved last; `loads` tells apart two loads of one. */
