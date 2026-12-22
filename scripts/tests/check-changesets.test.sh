@@ -67,7 +67,7 @@ bash "$check" "$valid" >/dev/null
 	exit 1
 }
 
-# A package changed since main without a changeset is a review concern, not a failure here,
+# A package changed since main without a changeset is require-changeset.sh's job, not a failure here,
 # even when the root is a git repository with a main branch.
 changed="$tmp/changed"
 repo "$changed"
