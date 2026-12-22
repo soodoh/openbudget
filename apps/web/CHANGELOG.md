@@ -1,5 +1,17 @@
 # web
 
+## 0.59.0
+
+### Minor Changes
+
+- 0981dd2: A Fresh Start from Forecast Mode to Forecast Mode now carries over your Goals that aren't archived, with their Fund Allocations and linked debts on open accounts, and keeps Transaction Rules linked to them. A Pay Down Goal left with no tracked debt arrives with no Monthly Planned. The preview says what happens to Goals when you switch Budget Modes.
+
+## 0.58.0
+
+### Minor Changes
+
+- 97ef225: Monarch Money imports now accept an optional Budget CSV. It sets up your Category Groups and Categories, and brings in monthly Planned amounts, with the latest month carrying forward. The import preview also shows how many Planned entries and months will be imported.
+
 ## 0.57.0
 
 ### Minor Changes

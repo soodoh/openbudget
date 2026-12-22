@@ -12,6 +12,8 @@ import { ForecastPlanningService } from "@/lib/services/forecast-planning-servic
 import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
 import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
 import { MemberService } from "@/lib/services/member-service";
+import { PayeeService } from "@/lib/services/payee-service";
+import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -204,6 +206,8 @@ describe("DashboardService", () => {
 		expect(dashboard.today).toBe("2026-03-15");
 		expect(dashboard.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["budget_snapshot", true],
+			["upcoming_recurring", true],
+			["recent_transactions", true],
 			["cash_flow", true],
 			["net_worth", true],
 			["accounts_summary", true],
@@ -580,7 +584,13 @@ describe("DashboardService", () => {
 
 		// 1) Hide budget_snapshot -> accounts_summary runs, budget grid / target / category queries must NOT run.
 		prefs.update(ownerId, zb.id, {
-			hiddenWidgetIds: ["budget_snapshot", "net_worth", "cash_flow"],
+			hiddenWidgetIds: [
+				"budget_snapshot",
+				"upcoming_recurring",
+				"recent_transactions",
+				"net_worth",
+				"cash_flow",
+			],
 		});
 		const rec1 = recordSqlQueries(db);
 		const onlyAccounts = await dashboardService.getDashboard(ownerId, zb.id, {
@@ -592,6 +602,8 @@ describe("DashboardService", () => {
 		expect(onlyAccounts.payloads.accounts_summary).toBeDefined();
 		expect(onlyAccounts.widgets).toEqual([
 			expect.objectContaining({ id: "budget_snapshot", visible: false }),
+			expect.objectContaining({ id: "upcoming_recurring", visible: false }),
+			expect.objectContaining({ id: "recent_transactions", visible: false }),
 			expect.objectContaining({ id: "cash_flow", visible: false }),
 			expect.objectContaining({ id: "net_worth", visible: false }),
 			expect.objectContaining({ id: "accounts_summary", visible: true }),
@@ -606,7 +618,13 @@ describe("DashboardService", () => {
 
 		// 2) Hide accounts_summary -> budget_snapshot runs, accounts summary query must NOT run.
 		prefs.update(ownerId, zb.id, {
-			hiddenWidgetIds: ["accounts_summary", "net_worth", "cash_flow"],
+			hiddenWidgetIds: [
+				"accounts_summary",
+				"upcoming_recurring",
+				"recent_transactions",
+				"net_worth",
+				"cash_flow",
+			],
 		});
 		const rec2 = recordSqlQueries(db);
 		const onlyBudget = await dashboardService.getDashboard(ownerId, zb.id, {
@@ -626,6 +644,8 @@ describe("DashboardService", () => {
 		prefs.update(ownerId, zb.id, {
 			hiddenWidgetIds: [
 				"budget_snapshot",
+				"upcoming_recurring",
+				"recent_transactions",
 				"net_worth",
 				"cash_flow",
 				"accounts_summary",
@@ -693,6 +713,8 @@ describe("DashboardService", () => {
 			["accounts_summary", true],
 			["net_worth", true],
 			["cash_flow", true],
+			["upcoming_recurring", true],
+			["recent_transactions", true],
 			["budget_snapshot", false],
 		]);
 		expect("budget_snapshot" in viewerDash.payloads).toBe(false);
@@ -707,6 +729,8 @@ describe("DashboardService", () => {
 				["budget_snapshot", true],
 				["net_worth", true],
 				["cash_flow", true],
+				["upcoming_recurring", true],
+				["recent_transactions", true],
 				["accounts_summary", true],
 			]);
 			expect(dash.payloads.budget_snapshot).toBeDefined();
@@ -918,5 +942,203 @@ describe("DashboardService", () => {
 			net: -25_000,
 			savingsRate: null,
 		});
+	});
+
+	/**
+	 * The worked acceptance example (T2 + T4): on 2026-03-25, Rent was due on
+	 * the 20th and never posted, Internet is due next month, and one visible and
+	 * one hidden transaction need review.
+	 */
+	function seedActivityExample() {
+		const budget = new BudgetService(db).create(ownerId, {
+			name: "Activity",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+		new MemberService(db).addByEmail(budget.id, {
+			email: "editor@example.com",
+			role: "editor",
+		});
+		const checking = new AccountService(db).create(
+			budget.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 500_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const schedules = new ScheduledTransactionService(db);
+		const schedule = (name: string, amount: number, nextDate: string) =>
+			schedules.create(budget.id, {
+				accountId: checking.id,
+				payeeId: new PayeeService(db).create(budget.id, { name }, "owner").id,
+				frequency: "monthly",
+				nextDate,
+				amount,
+				autoPost: false,
+			});
+		const rent = schedule("Rent", -150_000, "2026-03-20");
+		const internet = schedule("Internet", -8_000, "2026-04-05");
+		const transactions = new TransactionService(db);
+		const market = transactions.create(
+			budget.id,
+			{
+				accountId: checking.id,
+				date: "2026-03-24",
+				amount: -4_500,
+				payeeName: "Market",
+				reviewStatus: "needs_review",
+			},
+			"owner",
+		);
+		transactions.create(
+			budget.id,
+			{
+				accountId: checking.id,
+				date: "2026-03-24",
+				amount: -999,
+				payeeName: "Secret",
+				reviewStatus: "needs_review",
+				isHidden: true,
+			},
+			"owner",
+		);
+		return { budget, checking, rent, internet, market };
+	}
+
+	const exampleNow = { now: new Date("2026-03-25T12:00:00Z") };
+
+	it("lists the missed and upcoming Scheduled Transactions across the month boundary with the total due", async () => {
+		const { budget, rent, internet } = seedActivityExample();
+
+		const dashboard = await new DashboardService(db).getDashboard(
+			editorId,
+			budget.id,
+			exampleNow,
+		);
+
+		expect(dashboard.payloads.upcoming_recurring).toMatchObject({
+			through: "2026-04-24",
+			totalDue: 158_000,
+			occurrences: [
+				{ scheduleId: rent.id, dueDate: "2026-03-20", status: "missed" },
+				{ scheduleId: internet.id, dueDate: "2026-04-05", status: "upcoming" },
+			],
+		});
+		expect(dashboard.payloads.upcoming_recurring?.occurrences).toHaveLength(2);
+	});
+
+	it("returns the latest visible register rows with the Budget's Needs Review count", async () => {
+		const { budget, market } = seedActivityExample();
+		const service = new DashboardService(db);
+
+		const before = await service.getDashboard(editorId, budget.id, exampleNow);
+
+		expect(before.payloads.recent_transactions?.needsReviewCount).toBe(1);
+		expect(
+			before.payloads.recent_transactions?.transactions.map(
+				(row) => row.payeeName,
+			),
+		).not.toContain("Secret");
+		expect(before.payloads.recent_transactions?.transactions[0]).toMatchObject({
+			id: market.id,
+			date: "2026-03-24",
+			amount: -4_500,
+			payeeName: "Market",
+			categoryName: null,
+			accountName: "Checking",
+			reviewStatus: "needs_review",
+			accountClosed: false,
+			isTransfer: false,
+			splitCount: 0,
+		});
+
+		new TransactionService(db).update(
+			budget.id,
+			market.id,
+			{ reviewStatus: "reviewed" },
+			"editor",
+		);
+		const after = await service.getDashboard(editorId, budget.id, exampleNow);
+		expect(after.payloads.recent_transactions?.needsReviewCount).toBe(0);
+		expect(
+			after.payloads.recent_transactions?.transactions[0].reviewStatus,
+		).toBe("reviewed");
+	});
+
+	it("keeps every occurrence in the window until one is missed, and counts no income in the total due", async () => {
+		const { budget, checking } = seedActivityExample();
+		const schedules = new ScheduledTransactionService(db);
+		for (const schedule of schedules.list(budget.id)) {
+			schedules.delete(budget.id, schedule.id);
+		}
+		const salary = schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "weekly",
+			nextDate: "2026-03-27",
+			amount: 100_000,
+			autoPost: false,
+		});
+		const gym = schedules.create(budget.id, {
+			accountId: checking.id,
+			frequency: "weekly",
+			nextDate: "2026-03-11",
+			amount: -1_000,
+			autoPost: false,
+		});
+
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			budget.id,
+			exampleNow,
+		);
+
+		const payload = dashboard.payloads.upcoming_recurring;
+		const dates = (scheduleId: string) =>
+			payload?.occurrences
+				.filter((occurrence) => occurrence.scheduleId === scheduleId)
+				.map((occurrence) => occurrence.dueDate);
+		// Gym is behind: what is missed or due today shows; later ones wait.
+		expect(dates(gym.id)).toEqual(["2026-03-11", "2026-03-18", "2026-03-25"]);
+		expect(dates(salary.id)).toEqual([
+			"2026-03-27",
+			"2026-04-03",
+			"2026-04-10",
+			"2026-04-17",
+			"2026-04-24",
+		]);
+		expect(payload?.totalDue).toBe(3_000);
+	});
+
+	it("skips both activity bands and their queries when hidden", async () => {
+		const { budget } = seedActivityExample();
+		new DashboardPreferencesService(db).update(ownerId, budget.id, {
+			hiddenWidgetIds: [
+				"budget_snapshot",
+				"net_worth",
+				"cash_flow",
+				"accounts_summary",
+				"upcoming_recurring",
+				"recent_transactions",
+			],
+		});
+
+		const recording = recordSqlQueries(db);
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			budget.id,
+			exampleNow,
+		);
+		recording.restore();
+
+		expect(dashboard.payloads).toEqual({});
+		expect(
+			recording.queries.filter((sql) =>
+				/\b(transaction|scheduled_transaction)\b/i.test(sql),
+			),
+		).toEqual([]);
 	});
 });

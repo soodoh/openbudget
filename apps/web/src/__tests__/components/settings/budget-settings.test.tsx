@@ -413,6 +413,9 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 		.element(preview.getByText(/Suggests a Flex Bucket/i))
 		.toBeVisible();
 	await expect
+		.element(preview.getByRole("note"))
+		.toMatchTextContent("No Goals are created for you");
+	await expect
 		.element(dialog.getByRole("button", { name: "Next" }))
 		.toBeVisible();
 	await expect
@@ -841,6 +844,17 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 
 	// Same-mode Forecast preview, followed by the Rollover balances step
 	await expect
+		.element(
+			preview.getByText(
+				/^Active Save Up and Pay Down Goals with their Fund Allocations/,
+			),
+		)
+		.toBeVisible();
+	await expect
+		.element(preview.getByText(/archived Goals.*stay archived in Household/))
+		.toBeVisible();
+	await expect.element(preview.getByRole("note")).not.toBeInTheDocument();
+	await expect
 		.element(preview.getByText(/^Saved Reports\..*closed accounts/))
 		.toBeVisible();
 	await expect
@@ -853,6 +867,14 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 	// Switch to Zero-Based Mode -> cross-mode preview with no review step
 	await zeroBasedRadio.click();
 	await expect.element(zeroBasedRadio).toBeChecked();
+	await expect
+		.element(preview.getByRole("note"))
+		.toMatchTextContent(
+			"Goals and Fund Allocations stay archived in Household.",
+		);
+	await expect
+		.element(preview.getByText(/^Active Save Up and Pay Down Goals/))
+		.not.toBeInTheDocument();
 	await expect
 		.element(dialog.getByRole("button", { name: "Next" }))
 		.not.toBeInTheDocument();

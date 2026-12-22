@@ -239,6 +239,8 @@ describe("/api/budgets/$budgetId/dashboard route", () => {
 			["budget_snapshot", true],
 			["net_worth", true],
 			["cash_flow", true],
+			["upcoming_recurring", true],
+			["recent_transactions", true],
 			["accounts_summary", true],
 		]);
 		expect(ownerDash.payloads.budget_snapshot).toMatchObject({
@@ -286,6 +288,8 @@ describe("/api/budgets/$budgetId/dashboard route", () => {
 			["accounts_summary", true],
 			["net_worth", true],
 			["cash_flow", true],
+			["upcoming_recurring", true],
+			["recent_transactions", true],
 			["budget_snapshot", false],
 		]);
 		expect(
