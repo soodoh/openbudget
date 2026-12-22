@@ -296,6 +296,8 @@ export function loadBalanceLineItems(
 				accountId: transaction.accountId,
 				payeeId: transaction.payeeId,
 				attributedUserId: transaction.attributedUserId,
+				goalId: transaction.goalId,
+				goalLinkKind: transaction.goalLinkKind,
 				date: transaction.date,
 				createdAt: transaction.createdAt,
 				categoryId: transaction.categoryId,
@@ -306,6 +308,8 @@ export function loadBalanceLineItems(
 				id: transactionSplit.id,
 				payeeId: transactionSplit.payeeId,
 				attributedUserId: transactionSplit.attributedUserId,
+				goalId: transactionSplit.goalId,
+				goalLinkKind: transactionSplit.goalLinkKind,
 				categoryId: transactionSplit.categoryId,
 				amount: transactionSplit.amount,
 				transferTransactionId: transactionSplit.transferTransactionId,
@@ -326,14 +330,22 @@ export function loadBalanceLineItems(
 		)
 		.all()
 		.map(({ entry, split }) => {
-			const { attributedUserId, categoryId, amount, transferTransactionId } =
-				split ?? entry;
+			const {
+				attributedUserId,
+				goalId,
+				goalLinkKind,
+				categoryId,
+				amount,
+				transferTransactionId,
+			} = split ?? entry;
 			return {
 				transactionId: entry.id,
 				splitId: split?.id ?? null,
 				accountId: entry.accountId,
 				payeeId: split?.payeeId ?? entry.payeeId,
 				attributedUserId,
+				goalId,
+				goalLinkKind,
 				date: entry.date,
 				createdAt: entry.createdAt,
 				categoryId,
