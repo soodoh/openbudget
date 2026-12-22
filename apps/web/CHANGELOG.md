@@ -1,5 +1,20 @@
 # web
 
+## 0.61.1
+
+### Patch Changes
+
+- d90af95: Stop offering Enter Now on the Recurring page and the Dashboard for a Scheduled Transaction that posts to a closed account.
+
+## 0.61.0
+
+### Minor Changes
+
+- e344dde: The public API can list, create and update category groups, categories, payees and tags (`/api/v1/budgets/:budgetId/category-groups`, `categories`, `payees`, `tags`), each with incremental sync through `since_revision`.
+- a718cba: Monarch Money imports now accept an optional Balance History CSV. It brings in past account balances and adds a Starting Balance to each account, so its balance matches Monarch's. In the import preview you can also enter an account's current balance yourself, or clear it to import only the transactions.
+- 173710f: Investment Accounts linked through Plaid now sync their Holdings: quantities, average cost, cash and the institution's prices. Holdings you added yourself and manual prices you set are kept. The account page shows the Bank Connection's status with a Sync Now button and marks synced Holdings.
+- bafed63: Reports can be downloaded as CSV or TSV from the command bar, using the period, filters and grouping on screen. Hide Amounts locks the export.
+
 ## 0.60.0
 
 ### Minor Changes
