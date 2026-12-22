@@ -14,6 +14,7 @@ import {
 } from "@/lib/contracts/report-period";
 import type { SavedReport } from "@/lib/contracts/saved-reports";
 import { BudgetService } from "@/lib/services/budget-service";
+import { PayeeMergeService } from "@/lib/services/payee-merge";
 import { createTestDb } from "../test-utils";
 
 let db: ReturnType<typeof createTestDb>;
@@ -102,13 +103,17 @@ async function respond(
 	method: string,
 	request: Request,
 	budgetId: string,
+	params: Record<string, string> = {},
 ): Promise<Response> {
 	const handlers = route.Route.options.server?.handlers as Record<
 		string,
 		(context: unknown) => Promise<Response>
 	>;
 	try {
-		return await handlers[method]({ request, params: { budgetId } });
+		return await handlers[method]({
+			request,
+			params: { budgetId, ...params },
+		});
 	} catch (thrown) {
 		if (thrown instanceof Response) return thrown;
 		throw thrown;
@@ -134,6 +139,83 @@ async function get(budgetId: string) {
 		new Request("http://localhost/saved-reports"),
 		budgetId,
 	);
+}
+
+async function send(
+	route: Parameters<typeof respond>[0],
+	method: string,
+	budgetId: string,
+	{ body, reportId }: { body?: unknown; reportId?: string } = {},
+) {
+	return respond(
+		route,
+		method,
+		new Request("http://localhost/saved-reports", {
+			method,
+			...(body !== undefined && { body: JSON.stringify(body) }),
+		}),
+		budgetId,
+		reportId === undefined ? {} : { reportId },
+	);
+}
+
+async function patch(budgetId: string, reportId: string, body: unknown) {
+	return send(
+		await import("@/routes/api/budgets/$budgetId/saved-reports/$reportId"),
+		"PATCH",
+		budgetId,
+		{ body, reportId },
+	);
+}
+
+async function remove(budgetId: string, reportId: string) {
+	return send(
+		await import("@/routes/api/budgets/$budgetId/saved-reports/$reportId"),
+		"DELETE",
+		budgetId,
+		{ reportId },
+	);
+}
+
+async function reorder(budgetId: string, reportIds: string[]) {
+	return send(
+		await import("@/routes/api/budgets/$budgetId/saved-reports/index"),
+		"PUT",
+		budgetId,
+		{ body: { reportIds } },
+	);
+}
+
+async function mergePayees(
+	budgetId: string,
+	survivorId: string,
+	sourceIds: string[],
+) {
+	return send(
+		await import("@/routes/api/budgets/$budgetId/payees/merge"),
+		"POST",
+		budgetId,
+		{ body: { survivorId, sourceIds } },
+	);
+}
+
+/** Saves a report as the active user and returns it. */
+async function create(
+	budgetId: string,
+	overrides: Record<string, unknown> = {},
+): Promise<SavedReport> {
+	const response = await post(budgetId, setup(overrides));
+	expect(response.status).toBe(201);
+	return response.json();
+}
+
+/** The filters as the database holds them, before any cleaning. */
+function storedFilters(reportId: string) {
+	return db
+		.select({ filters: schema.savedReport.filters })
+		.from(schema.savedReport)
+		.where(eq(schema.savedReport.id, reportId))
+		.get()?.filters;
 }
 
 async function list(budgetId: string): Promise<SavedReport[]> {
@@ -322,6 +404,7 @@ it.each(CASES)(
 			...input,
 			id: expect.any(String),
 			filters: reportFiltersInput.parse(filters),
+			removedFilters: [],
 		});
 		activeUserId = "viewer";
 		expect(await list(budgetId)).toEqual([saved]);
@@ -455,4 +538,291 @@ it("lets an Owner save, and refuses a Viewer", async () => {
 	activeUserId = "owner";
 	expect((await post(budgetId, setup())).status).toBe(201);
 	expect(await list(budgetId)).toHaveLength(1);
+});
+
+it("renames a Saved Report and saves changes over it, for every member to see", async () => {
+	const { budgetId, ids } = setupBudget("zero_based");
+	const saved = await create(budgetId, {
+		filters: { include: { payeeIds: [ids.storeA] } },
+	});
+
+	const renamed = await patch(budgetId, saved.id, { name: "  Groceries  " });
+	expect(renamed.status).toBe(200);
+	expect(await renamed.json()).toEqual({ ...saved, name: "Groceries" });
+
+	const changes = {
+		reportType: "income_expense",
+		groupingMode: "payee",
+		period: { kind: "fixed", startDate: "2026-01-10", endDate: "2026-02-20" },
+		filters: reportFiltersInput.parse({ exclude: { tagIds: [ids.vacation] } }),
+	};
+	activeUserId = "owner";
+	const updated = await patch(budgetId, saved.id, changes);
+	expect(updated.status).toBe(200);
+	const expected = {
+		...changes,
+		id: saved.id,
+		name: "Groceries",
+		removedFilters: [],
+	};
+	expect(await updated.json()).toEqual(expected);
+	activeUserId = "viewer";
+	expect(await list(budgetId)).toEqual([expected]);
+});
+
+it("reorders and deletes Saved Reports for every member", async () => {
+	const { budgetId } = setupBudget("zero_based");
+	const [first, second, third] = [
+		await create(budgetId, { name: "First" }),
+		await create(budgetId, { name: "Second" }),
+		await create(budgetId, { name: "Third" }),
+	];
+	const names = async () => (await list(budgetId)).map(({ name }) => name);
+
+	expect(
+		(await reorder(budgetId, [third.id, first.id, second.id])).status,
+	).toBe(200);
+	activeUserId = "viewer";
+	expect(await names()).toEqual(["Third", "First", "Second"]);
+
+	activeUserId = "owner";
+	expect((await remove(budgetId, first.id)).status).toBe(200);
+	expect((await remove(budgetId, first.id)).status).toBe(404);
+	await create(budgetId, { name: "Fourth" });
+	activeUserId = "viewer";
+	expect(await names()).toEqual(["Third", "Second", "Fourth"]);
+});
+
+it.each<[string, (ids: string[]) => string[]]>([
+	["leaves one out", ([first]) => [first]],
+	["repeats one", ([first]) => [first, first]],
+	["names one too many", (ids) => [...ids, "other"]],
+])("answers 409 to an order that %s", async (_, order) => {
+	const { budgetId } = setupBudget("zero_based");
+	const reports = [
+		await create(budgetId, { name: "First" }),
+		await create(budgetId, { name: "Second" }),
+	];
+	const response = await reorder(budgetId, order(reports.map(({ id }) => id)));
+	expect(response.status).toBe(409);
+	expect(await list(budgetId)).toEqual(reports);
+});
+
+it("answers 403 to a Viewer's rename, save, reorder and delete", async () => {
+	const { budgetId } = setupBudget("zero_based");
+	const first = await create(budgetId, { name: "First" });
+	const second = await create(budgetId, { name: "Second" });
+
+	activeUserId = "viewer";
+	const { name: _, ...changes } = setup({ reportType: "spending_trends" });
+	expect((await patch(budgetId, first.id, { name: "Mine" })).status).toBe(403);
+	expect((await patch(budgetId, first.id, changes)).status).toBe(403);
+	expect((await reorder(budgetId, [second.id, first.id])).status).toBe(403);
+	expect((await remove(budgetId, first.id)).status).toBe(403);
+	expect(await list(budgetId)).toEqual([first, second]);
+});
+
+it("can't change another Budget's Saved Report", async () => {
+	const home = setupBudget("zero_based");
+	const cabin = setupBudget("zero_based", "cabin-");
+	const saved = await create(home.budgetId);
+
+	expect((await patch(cabin.budgetId, saved.id, { name: "Mine" })).status).toBe(
+		404,
+	);
+	expect((await remove(cabin.budgetId, saved.id)).status).toBe(404);
+	expect((await reorder(cabin.budgetId, [saved.id])).status).toBe(409);
+	expect(await list(home.budgetId)).toEqual([saved]);
+});
+
+const { name: _, ...SETUP_CHANGES } = setup();
+it.each<[string, number, Record<string, unknown>]>([
+	["an empty body", 400, {}],
+	["a blank name", 400, { name: " " }],
+	["a name beside a setup", 400, { ...SETUP_CHANGES, name: "Both" }],
+	["half a setup", 400, { reportType: "net_worth" }],
+	[
+		"reversed dates",
+		400,
+		{
+			...SETUP_CHANGES,
+			period: { kind: "fixed", startDate: "2026-02-20", endDate: "2026-01-10" },
+		},
+	],
+	[
+		"a grouping the report doesn't have",
+		422,
+		{ ...SETUP_CHANGES, groupingMode: "payee" },
+	],
+	[
+		"a filter naming no record of the Budget",
+		404,
+		{ ...SETUP_CHANGES, filters: { include: { tagIds: ["gone"] } } },
+	],
+])("refuses an update with %s (%i)", async (_, status, body) => {
+	const { budgetId } = setupBudget("zero_based");
+	const saved = await create(budgetId);
+	expect((await patch(budgetId, saved.id, body)).status).toBe(status);
+	expect(await list(budgetId)).toEqual([saved]);
+});
+
+it("worked example: a merged Payee and a deleted Category leave only the survivor, and the saved copy waits for a save", async () => {
+	const { budgetId, ids } = setupBudget("zero_based");
+	db.insert(schema.payee)
+		.values([
+			{ id: "amazon", budgetId, name: "Amazon" },
+			{ id: "amzn", budgetId, name: "AMZN Mktp" },
+		])
+		.run();
+	db.insert(schema.category)
+		.values({ id: "gym", groupId: ids.food, name: "Gym" })
+		.run();
+	const saved = await create(budgetId, {
+		filters: {
+			include: { payeeIds: ["amazon", "amzn"] },
+			exclude: { categoryIds: ["gym"] },
+		},
+	});
+
+	expect((await mergePayees(budgetId, "amazon", ["amzn"])).status).toBe(200);
+	db.delete(schema.category).where(eq(schema.category.id, "gym")).run();
+
+	const merged = reportFiltersInput.parse({
+		include: { payeeIds: ["amazon"] },
+		exclude: { categoryIds: ["gym"] },
+	});
+	const cleaned = reportFiltersInput.parse({
+		include: { payeeIds: ["amazon"] },
+	});
+	activeUserId = "viewer";
+	expect(await list(budgetId)).toEqual([
+		{ ...saved, filters: cleaned, removedFilters: ["categoryIds"] },
+	]);
+	// Loading leaves the saved copy as the merge left it.
+	expect(storedFilters(saved.id)).toEqual(merged);
+
+	activeUserId = "editor";
+	const { reportType, groupingMode, period } = saved;
+	const response = await patch(budgetId, saved.id, {
+		reportType,
+		groupingMode,
+		period,
+		filters: cleaned,
+	});
+	expect(response.status).toBe(200);
+	expect(storedFilters(saved.id)).toEqual(cleaned);
+	expect(await list(budgetId)).toEqual([{ ...saved, filters: cleaned }]);
+});
+
+it("points every side of the filters at the surviving Payee, once, in this Budget only", async () => {
+	const home = setupBudget("zero_based");
+	const cabin = setupBudget("zero_based", "cabin-");
+	const { storeA, storeB } = home.ids;
+	const included = await create(home.budgetId, {
+		filters: { include: { payeeIds: [storeB, null, storeA] } },
+	});
+	const excluded = await create(home.budgetId, {
+		filters: { exclude: { payeeIds: [storeB] } },
+	});
+	const elsewhere = await create(cabin.budgetId, {
+		filters: { include: { payeeIds: [cabin.ids.storeB] } },
+	});
+
+	await mergePayees(home.budgetId, storeA, [storeB]);
+
+	expect(await list(home.budgetId)).toEqual([
+		{
+			...included,
+			filters: reportFiltersInput.parse({
+				include: { payeeIds: [storeA, null] },
+			}),
+		},
+		{
+			...excluded,
+			filters: reportFiltersInput.parse({ exclude: { payeeIds: [storeA] } }),
+		},
+	]);
+	expect(await list(cabin.budgetId)).toEqual([elsewhere]);
+});
+
+it("leaves saved filters untouched when a Payee merge fails", async () => {
+	const { budgetId, ids } = setupBudget("zero_based");
+	const saved = await create(budgetId, {
+		filters: { include: { payeeIds: [ids.storeB] } },
+	});
+
+	expect(() =>
+		new PayeeMergeService(db).merge(
+			budgetId,
+			{ survivorId: ids.storeA, sourceIds: [ids.storeB] },
+			"owner",
+			{
+				onMerged: () => {
+					throw new Error("Rule update failed");
+				},
+			},
+		),
+	).toThrow("Rule update failed");
+
+	expect(await list(budgetId)).toEqual([saved]);
+	expect(storedFilters(saved.id)).toEqual(saved.filters);
+});
+
+it("loads without every kind of deleted record, and names each kind once", async () => {
+	const { budgetId, ids } = setupBudget("zero_based");
+	const saved = await create(budgetId, {
+		filters: {
+			include: {
+				accountFamilies: ["cash"],
+				accountIds: [ids.checking],
+				categoryGroupIds: [ids.food],
+				categoryIds: [null, ids.rent],
+				payeeIds: [ids.storeA],
+				tagIds: [ids.vacation],
+				attributedUserIds: [null, "viewer"],
+			},
+			exclude: { payeeIds: [null, ids.storeB] },
+		},
+	});
+
+	db.delete(schema.financialAccount)
+		.where(eq(schema.financialAccount.id, ids.checking))
+		.run();
+	db.delete(schema.categoryGroup)
+		.where(eq(schema.categoryGroup.id, ids.food))
+		.run();
+	db.delete(schema.category).where(eq(schema.category.id, ids.rent)).run();
+	db.delete(schema.payee).where(eq(schema.payee.budgetId, budgetId)).run();
+	db.delete(schema.tag).where(eq(schema.tag.id, ids.vacation)).run();
+	db.delete(schema.budgetMember)
+		.where(eq(schema.budgetMember.userId, "viewer"))
+		.run();
+
+	expect(await list(budgetId)).toEqual([
+		{
+			...saved,
+			filters: reportFiltersInput.parse({
+				include: {
+					accountFamilies: ["cash"],
+					categoryIds: [null],
+					attributedUserIds: [null],
+				},
+				exclude: { payeeIds: [null] },
+			}),
+			removedFilters: [
+				"accountIds",
+				"categoryGroupIds",
+				"categoryIds",
+				"payeeIds",
+				"tagIds",
+				"attributedUserIds",
+			],
+		},
+	]);
+	expect(storedFilters(saved.id)).toEqual(saved.filters);
+
+	// Renaming changes the name only.
+	const renamed = await patch(budgetId, saved.id, { name: "Renamed" });
+	expect(await renamed.json()).toMatchObject({ name: "Renamed" });
+	expect(storedFilters(saved.id)).toEqual(saved.filters);
 });

@@ -252,7 +252,7 @@ export function ScheduledSection({
 			data-testid="scheduled-transactions-section"
 		>
 			<Collapsible open={open} onOpenChange={setOpen}>
-				<div className="flex items-center justify-between gap-2 px-3 py-2">
+				<div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
 					<CollapsibleTrigger
 						render={
 							<Button

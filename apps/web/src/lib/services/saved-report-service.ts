@@ -1,21 +1,34 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { savedReport } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
-import { reportFiltersInput } from "@/lib/contracts/report-filters";
+import {
+	mapReportFilterReferences,
+	reportFiltersInput,
+} from "@/lib/contracts/report-filters";
 import {
 	type ReportPeriod,
 	reportDateRangeError,
 	reportPeriodInput,
 } from "@/lib/contracts/report-period";
 import {
+	type ReportSetup,
 	reportSetupRefusal,
 	type SavedReport,
 	type SaveReportInput,
+	type UpdateSavedReportInput,
 } from "@/lib/contracts/saved-reports";
 import { generateId } from "@/lib/id";
 import { requireModeAllows } from "./budget-mode-guard";
-import { type LedgerDb, requireWriteRole, ServiceError } from "./payee-service";
-import { loadReportFilter } from "./reports/report-filter";
+import {
+	type DbExecutor,
+	type LedgerDb,
+	requireWriteRole,
+	ServiceError,
+} from "./payee-service";
+import {
+	loadKnownReportReferences,
+	loadReportFilter,
+} from "./reports/report-filter";
 
 type SavedReportRow = typeof savedReport.$inferSelect;
 
@@ -35,7 +48,8 @@ function periodColumns(period: ReportPeriod) {
 			};
 }
 
-function toSavedReport(row: SavedReportRow): SavedReport {
+/** The saved copy, before anything it names is checked. */
+function toStoredReport(row: SavedReportRow) {
 	return {
 		id: row.id,
 		name: row.name,
@@ -51,18 +65,102 @@ function toSavedReport(row: SavedReportRow): SavedReport {
 	};
 }
 
+/**
+ * The rows as they load now: without the filter values that name records no
+ * longer in the Budget. The saved copies are left as they are.
+ */
+function toSavedReports(
+	db: DbExecutor,
+	budgetId: string,
+	rows: SavedReportRow[],
+): SavedReport[] {
+	const reports = rows.map(toStoredReport);
+	const known = loadKnownReportReferences(
+		db,
+		budgetId,
+		reports.map(({ filters }) => filters),
+	);
+	return reports.map((report) => {
+		const { filters, removedFields } = mapReportFilterReferences(
+			report.filters,
+			(field, id) => (known[field].has(id) ? id : undefined),
+		);
+		return { ...report, filters, removedFilters: removedFields };
+	});
+}
+
+/** The columns that store `setup`, or a `ServiceError` for why it can't be saved. */
+function setupColumns(
+	db: DbExecutor,
+	budgetId: string,
+	{ reportType, groupingMode, period, filters }: ReportSetup,
+) {
+	if (period.kind === "fixed") {
+		const error = reportDateRangeError(period.startDate, period.endDate);
+		if (error) throw new ServiceError(400, error);
+	}
+	requireModeAllows(
+		db,
+		budgetId,
+		(mode) => reportSetupRefusal({ reportType, groupingMode, filters }, mode),
+		{ createError: (message, status) => new ServiceError(status, message) },
+	);
+	// Refuses the filters that running the report would refuse.
+	loadReportFilter(db, budgetId, filters);
+	return { reportType, groupingMode, ...periodColumns(period), filters };
+}
+
+function inBudget(budgetId: string, reportId: string) {
+	return and(eq(savedReport.budgetId, budgetId), eq(savedReport.id, reportId));
+}
+
+/**
+ * Points the Payee filters of the Budget's Saved Reports from merged-away Payees
+ * to the survivor. Runs inside the merge transaction.
+ */
+export function repointSavedReportPayees(
+	tx: DbExecutor,
+	budgetId: string,
+	sourceIds: readonly string[],
+	survivorId: string,
+): void {
+	const merged = new Set(sourceIds);
+	const rows = tx
+		.select({ id: savedReport.id, filters: savedReport.filters })
+		.from(savedReport)
+		.where(eq(savedReport.budgetId, budgetId))
+		.all();
+	for (const row of rows) {
+		const stored = reportFiltersInput.parse(row.filters);
+		if (
+			![...stored.include.payeeIds, ...stored.exclude.payeeIds].some(
+				(id) => id !== null && merged.has(id),
+			)
+		) {
+			continue;
+		}
+		const { filters } = mapReportFilterReferences(stored, (field, id) =>
+			field === "payeeIds" && merged.has(id) ? survivorId : id,
+		);
+		tx.update(savedReport)
+			.set({ filters })
+			.where(eq(savedReport.id, row.id))
+			.run();
+	}
+}
+
 export class SavedReportService {
 	constructor(private readonly db: LedgerDb) {}
 
 	/** The Budget's Saved Reports, in their shared order. */
 	list(budgetId: string): SavedReport[] {
-		return this.db
+		const rows = this.db
 			.select()
 			.from(savedReport)
 			.where(eq(savedReport.budgetId, budgetId))
 			.orderBy(savedReport.sortOrder, savedReport.id)
-			.all()
-			.map(toSavedReport);
+			.all();
+		return toSavedReports(this.db, budgetId, rows);
 	}
 
 	/** Adds a Saved Report after the Budget's others. */
@@ -72,20 +170,8 @@ export class SavedReportService {
 		actor: { userId: string; role: BudgetRole },
 	): SavedReport {
 		requireWriteRole(actor.role);
-		const { name, reportType, groupingMode, period, filters } = input;
-		if (period.kind === "fixed") {
-			const error = reportDateRangeError(period.startDate, period.endDate);
-			if (error) throw new ServiceError(400, error);
-		}
 		return this.db.transaction((tx) => {
-			requireModeAllows(
-				tx,
-				budgetId,
-				(mode) => reportSetupRefusal(input, mode),
-				{ createError: (message, status) => new ServiceError(status, message) },
-			);
-			// Refuses the filters that running the report would refuse.
-			loadReportFilter(tx, budgetId, filters);
+			const columns = setupColumns(tx, budgetId, input);
 			const last = tx
 				.select({ sortOrder: savedReport.sortOrder })
 				.from(savedReport)
@@ -95,19 +181,78 @@ export class SavedReportService {
 			const row = tx
 				.insert(savedReport)
 				.values({
+					...columns,
 					id: generateId(),
 					budgetId,
-					name,
-					reportType,
-					groupingMode,
-					...periodColumns(period),
-					filters,
+					name: input.name,
 					sortOrder: (last?.sortOrder ?? -1) + 1,
 					createdByUserId: actor.userId,
 				})
 				.returning()
 				.get();
-			return toSavedReport(row);
+			return toSavedReports(tx, budgetId, [row])[0];
 		});
+	}
+
+	/** Renames a Saved Report, or saves a new setup over it. */
+	update(
+		budgetId: string,
+		reportId: string,
+		input: UpdateSavedReportInput,
+		role: BudgetRole,
+	): SavedReport {
+		requireWriteRole(role);
+		return this.db.transaction((tx) => {
+			const row = tx
+				.update(savedReport)
+				.set(
+					"name" in input
+						? { name: input.name }
+						: setupColumns(tx, budgetId, input),
+				)
+				.where(inBudget(budgetId, reportId))
+				.returning()
+				.get();
+			if (!row) throw new ServiceError(404, "Saved Report not found");
+			return toSavedReports(tx, budgetId, [row])[0];
+		});
+	}
+
+	reorder(budgetId: string, reportIds: string[], role: BudgetRole): void {
+		requireWriteRole(role);
+		this.db.transaction((tx) => {
+			const existing = tx
+				.select({ id: savedReport.id })
+				.from(savedReport)
+				.where(eq(savedReport.budgetId, budgetId))
+				.all();
+			const requested = new Set(reportIds);
+			if (
+				requested.size !== reportIds.length ||
+				existing.length !== requested.size ||
+				existing.some(({ id }) => !requested.has(id))
+			) {
+				throw new ServiceError(
+					409,
+					"Reorder must include each Saved Report in this Budget exactly once",
+				);
+			}
+			for (const [sortOrder, id] of reportIds.entries()) {
+				tx.update(savedReport)
+					.set({ sortOrder })
+					.where(inBudget(budgetId, id))
+					.run();
+			}
+		});
+	}
+
+	delete(budgetId: string, reportId: string, role: BudgetRole): void {
+		requireWriteRole(role);
+		const result = this.db
+			.delete(savedReport)
+			.where(inBudget(budgetId, reportId))
+			.returning({ id: savedReport.id })
+			.get();
+		if (!result) throw new ServiceError(404, "Saved Report not found");
 	}
 }
