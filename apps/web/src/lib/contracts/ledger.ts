@@ -23,6 +23,8 @@ export interface AccountSummary {
 	closed: boolean;
 	notes: string | null;
 	sortOrder: number;
+	/** Member Attribution: the member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	valuationMode?: InvestmentValuationMode;
 	cashSettlementBalance?: Minor;
 	workingBalance: Minor;
@@ -36,6 +38,7 @@ export interface CreateAccountInput {
 	type: AccountType;
 	onBudget?: boolean;
 	notes?: string | null;
+	attributedUserId?: string | null;
 	valuationMode?: InvestmentValuationMode;
 	cashSettlementBalance?: Minor;
 	openingBalance?: Minor;
@@ -49,6 +52,9 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+	attributedUserId?: string | null;
+	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
+	applyAttributionToExisting?: boolean;
 }
 
 export interface AccountBalanceSnapshotDto {
@@ -208,6 +214,8 @@ export interface SplitDraft {
 	amount: Minor;
 	memo?: string | null;
 	tagIds?: string[];
+	/** Member Attribution override; omitted keeps the line's, or inherits the parent's. */
+	attributedUserId?: string | null;
 }
 
 export interface TransactionSplitDto {
@@ -220,6 +228,8 @@ export interface TransactionSplitDto {
 	categoryName: string | null;
 	amount: Minor;
 	memo: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
 	tags: TagReference[];
 }
 
@@ -242,6 +252,8 @@ export interface TransactionDto {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
 	splitTransferParent?: {
@@ -284,6 +296,7 @@ export interface CreateTransactionInput {
 	reviewStatus?: ReviewStatus;
 	reviewerId?: string | null;
 	reviewNote?: string | null;
+	attributedUserId?: string | null;
 	isHidden?: boolean;
 	transferAccountId?: string | null;
 	tagIds?: string[];
@@ -308,6 +321,10 @@ export interface TransactionListFilter {
 	cleared?: boolean;
 	reconciled?: boolean;
 	reviewStatus?: ReviewStatus;
+	/** A member's user ID, or `none` for Anyone (unassigned). */
+	reviewerId?: string;
+	/** A member's user ID, or `shared` for Shared. */
+	attributedUserId?: string;
 	isHidden?: boolean;
 	tagIds?: string[];
 	tagFilterMode?: TagFilterMode;
@@ -359,6 +376,9 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 			reviewNote?: string | null;
 	  }
 	| { action: "set_review_note"; reviewNote: string | null }
+	/** Reassigns the Reviewer of rows in the Review Queue; `null` is Anyone. */
+	| { action: "set_reviewer"; reviewerId: string | null }
+	| { action: "set_attribution"; attributedUserId: string | null }
 	| { action: "set_memo"; memo: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }

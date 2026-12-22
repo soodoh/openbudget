@@ -12,6 +12,7 @@ import { usesHoldingsValuation } from "@/lib/contracts/investments";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { useInvestmentPortfolio } from "@/lib/hooks/use-investments";
 import { AssetAllocationChart } from "./asset-allocation-chart";
+import { RefreshPrices } from "./refresh-prices";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface InvestmentsPortfolioProps {
@@ -83,6 +84,8 @@ export function InvestmentsPortfolio({
 					/>
 				)}
 			</div>
+
+			<RefreshPrices budgetId={budgetId} readOnly={readOnly} />
 
 			<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 				<Card size="sm">

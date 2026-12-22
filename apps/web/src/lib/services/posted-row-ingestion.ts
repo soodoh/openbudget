@@ -1,7 +1,18 @@
-import { payee, transaction, transactionTag } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import {
+	financialAccount,
+	payee,
+	transaction,
+	transactionTag,
+} from "@/db/schema";
 import type { Day, Minor } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import {
+	attributedReviewerId,
+	decideNewRowReview,
+	loadReviewPolicy,
+} from "@/lib/services/review-policy";
 import {
 	addCatalogPayee,
 	type BudgetRuleSet,
@@ -73,6 +84,28 @@ export function ingestPostedRow(
 ): string {
 	const now = new Date();
 	const trimmedName = row.payeeName?.trim();
+	// The row inherits its account's Member Attribution and the Budget's
+	// auto-flag preferences decide whether it starts as Needs Review.
+	const policy = loadReviewPolicy(tx, account.budgetId);
+	const accountRow = tx
+		.select({
+			attributedUserId: financialAccount.attributedUserId,
+			onBudget: financialAccount.onBudget,
+		})
+		.from(financialAccount)
+		.where(eq(financialAccount.id, account.id))
+		.get();
+	const attributedUserId = accountRow?.attributedUserId ?? null;
+	const attributedReviewer = attributedReviewerId(
+		tx,
+		account.budgetId,
+		attributedUserId,
+	);
+	const initial = decideNewRowReview(policy, {
+		origin: "imported",
+		uncategorized: false,
+		attributedReviewerId: attributedReviewer,
+	});
 	const evaluation = ruleSet.evaluate({
 		accountId: account.id,
 		amount: row.amount,
@@ -86,11 +119,38 @@ export function ingestPostedRow(
 		memo: row.memo,
 		tagIds: [],
 		isHidden: false,
-		reviewStatus: "needs_review",
-		reviewerId: null,
+		reviewStatus: initial.reviewStatus,
+		reviewerId: initial.reviewerId,
+		attributedUserId,
 		entryKind: "normal",
 	});
-	const result = evaluation.after;
+	const result = { ...evaluation.after };
+	const ruleSetReview = ruleSet.rules.some(
+		(rule) =>
+			evaluation.matchedRuleIds.includes(rule.id) &&
+			rule.actions.setReviewStatus !== undefined,
+	);
+	// Unless a matched rule explicitly set reviewStatus, re-decide from the
+	// post-rule classification and final Member Attribution.
+	if (!ruleSetReview) {
+		const uncategorized =
+			accountRow?.onBudget !== false &&
+			result.categoryId === null &&
+			result.transferAccountId === null &&
+			!result.splitLines;
+		Object.assign(
+			result,
+			decideNewRowReview(policy, {
+				origin: "imported",
+				uncategorized,
+				attributedReviewerId: attributedReviewerId(
+					tx,
+					account.budgetId,
+					result.attributedUserId,
+				),
+			}),
+		);
+	}
 
 	// The Payee is created only once the cascade settles, so a raw
 	// statement a rule renamed never becomes a Payee.
@@ -130,6 +190,7 @@ export function ingestPostedRow(
 			reconciled: false,
 			reviewStatus: result.reviewStatus,
 			reviewerId: result.reviewerId,
+			attributedUserId: result.attributedUserId ?? null,
 			isHidden: result.isHidden,
 			entryKind: "normal",
 			importId: synced ? null : row.externalId,
@@ -145,7 +206,12 @@ export function ingestPostedRow(
 			.run();
 	}
 	if (result.splitLines) {
-		writeRuleSplitLines(tx, transactionId, result.splitLines);
+		writeRuleSplitLines(
+			tx,
+			transactionId,
+			result.splitLines,
+			result.attributedUserId ?? null,
+		);
 	}
 	if (result.transferAccountId !== null) {
 		linkTransferCounterpart(

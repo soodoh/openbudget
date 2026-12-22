@@ -9,6 +9,9 @@ import {
 import { InvestmentService } from "@/lib/services/investment-service";
 import { createTestDb } from "../test-utils";
 
+/** These tests value from cached FX rates only; fx-rate-service.test.ts covers fetching. */
+const noFx = { refreshBudgetRates: async () => {} };
+
 const HEADER =
 	"symbol,name,asset_class,quantity,average_cost_basis,quote_currency,manual_price";
 
@@ -19,10 +22,10 @@ describe("HoldingsCsvImportService", () => {
 	let accountId: string;
 	let vtiId: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		db = createTestDb();
-		investments = new InvestmentService(db);
-		importer = new HoldingsCsvImportService(db);
+		investments = new InvestmentService(db, { fxRates: noFx });
+		importer = new HoldingsCsvImportService(db, { fxRates: noFx });
 		db.insert(user)
 			.values({ id: "owner", name: "Owner", email: "owner@example.com" })
 			.run();
@@ -40,25 +43,27 @@ describe("HoldingsCsvImportService", () => {
 			{ name: "Brokerage", type: "inv_brokerage" },
 			"owner",
 		).id;
-		vtiId = investments.createHolding(
-			"b1",
-			accountId,
-			{
-				symbol: "VTI",
-				name: "Vanguard Total Stock",
-				assetClass: "us_equity",
-				quantity: "1",
-				averageCostBasis: 20_000,
-				pricingSource: "manual",
-				manualPrice: 21_000,
-			},
-			"owner",
+		vtiId = (
+			await investments.createHolding(
+				"b1",
+				accountId,
+				{
+					symbol: "VTI",
+					name: "Vanguard Total Stock",
+					assetClass: "us_equity",
+					quantity: "1",
+					averageCostBasis: 20_000,
+					pricingSource: "manual",
+					manualPrice: 21_000,
+				},
+				"owner",
+			)
 		).id;
 	});
 
 	const csv = (...rows: string[]) => [HEADER, ...rows].join("\n");
 
-	it("previews then atomically upserts matching symbols and creates new and custom holdings", () => {
+	it("previews then atomically upserts matching symbols and creates new and custom holdings", async () => {
 		const contents = csv(
 			"vti,Vanguard Total Stock Market,us_equity,12.345678,220.50,USD,",
 			"BTC,Bitcoin,crypto,0.12345678,60000,usd,80000.00",
@@ -89,16 +94,21 @@ describe("HoldingsCsvImportService", () => {
 			quoteCurrency: "EUR",
 		});
 		// Preview writes nothing
-		expect(investments.listHoldings("b1", accountId)).toHaveLength(1);
+		expect(await investments.listHoldings("b1", accountId)).toHaveLength(1);
 
-		const result = importer.commit("b1", accountId, { contents }, "editor");
+		const result = await importer.commit(
+			"b1",
+			accountId,
+			{ contents },
+			"editor",
+		);
 		expect(result).toEqual({
 			importedCount: 4,
 			createdCount: 3,
 			updatedCount: 1,
 		});
 
-		const holdings = investments.listHoldings("b1", accountId);
+		const holdings = await investments.listHoldings("b1", accountId);
 		expect(holdings).toHaveLength(4);
 		const bySymbol = new Map(holdings.map((h) => [h.symbol, h]));
 		expect(bySymbol.get("VTI")).toMatchObject({
@@ -129,24 +139,28 @@ describe("HoldingsCsvImportService", () => {
 		});
 	});
 
-	it("requires a new manual price when an update changes the quote currency of a manually priced holding", () => {
-		const acmeId = investments.createHolding(
-			"b1",
-			accountId,
-			{
-				symbol: "ACME",
-				name: "Acme",
-				assetClass: "intl_equity",
-				quantity: "1",
-				averageCostBasis: 1_500,
-				quoteCurrency: "JPY",
-				pricingSource: "manual",
-				manualPrice: 2_000,
-			},
-			"owner",
+	it("requires a new manual price when an update changes the quote currency of a manually priced holding", async () => {
+		const acmeId = (
+			await investments.createHolding(
+				"b1",
+				accountId,
+				{
+					symbol: "ACME",
+					name: "Acme",
+					assetClass: "intl_equity",
+					quantity: "1",
+					averageCostBasis: 1_500,
+					quoteCurrency: "JPY",
+					pricingSource: "manual",
+					manualPrice: 2_000,
+				},
+				"owner",
+			)
 		).id;
-		const findAcme = () =>
-			investments.listHoldings("b1", accountId).find((h) => h.id === acmeId);
+		const findAcme = async () =>
+			(await investments.listHoldings("b1", accountId)).find(
+				(h) => h.id === acmeId,
+			);
 
 		const blankPrice = csv("ACME,Acme,intl_equity,1,15.00,USD,");
 		const noPriceColumn = [
@@ -160,34 +174,34 @@ describe("HoldingsCsvImportService", () => {
 				action: null,
 				errors: ["Manual price is required when the quote currency changes"],
 			});
-			expect(() =>
+			await expect(
 				importer.commit("b1", accountId, { contents }, "owner"),
-			).toThrow(
+			).rejects.toThrow(
 				expect.objectContaining({
 					status: 400,
 					message: expect.stringMatching(/Row 2: Manual price is required/),
 				}),
 			);
-			expect(findAcme()).toMatchObject({
+			expect(await findAcme()).toMatchObject({
 				quoteCurrency: "JPY",
 				manualPrice: 2_000,
 			});
 		}
 
-		importer.commit(
+		await importer.commit(
 			"b1",
 			accountId,
 			{ contents: csv("ACME,Acme,intl_equity,1,15.00,USD,20.00") },
 			"owner",
 		);
-		expect(findAcme()).toMatchObject({
+		expect(await findAcme()).toMatchObject({
 			quoteCurrency: "USD",
 			manualPrice: 2_000,
 		});
 	});
 
-	it("changes the quote currency without a manual price when the holding has none", () => {
-		investments.createHolding(
+	it("changes the quote currency without a manual price when the holding has none", async () => {
+		await investments.createHolding(
 			"b1",
 			accountId,
 			{
@@ -201,13 +215,15 @@ describe("HoldingsCsvImportService", () => {
 			"owner",
 		);
 		const contents = csv("SAP,SAP SE,intl_equity,3,110.00,USD,");
-		importer.commit("b1", accountId, { contents }, "owner");
+		await importer.commit("b1", accountId, { contents }, "owner");
 		expect(
-			investments.listHoldings("b1", accountId).find((h) => h.symbol === "SAP"),
+			(await investments.listHoldings("b1", accountId)).find(
+				(h) => h.symbol === "SAP",
+			),
 		).toMatchObject({ quoteCurrency: "USD", manualPrice: null });
 	});
 
-	it("reports row-numbered errors and writes nothing when any row is invalid", () => {
+	it("reports row-numbered errors and writes nothing when any row is invalid", async () => {
 		const contents = csv(
 			"AAPL,Apple,us_equity,10,150.00,USD,",
 			"BAD1,Bad Qty,us_equity,1.5e3,10,USD,",
@@ -245,18 +261,18 @@ describe("HoldingsCsvImportService", () => {
 			).rows[0].errors,
 		).toEqual(["Average cost basis: is not a valid amount"]);
 
-		expect(() =>
+		await expect(
 			importer.commit("b1", accountId, { contents }, "owner"),
-		).toThrow(
+		).rejects.toThrow(
 			expect.objectContaining({
 				status: 400,
 				message: expect.stringMatching(/Row 3: .*quantity/i),
 			}),
 		);
-		expect(investments.listHoldings("b1", accountId)).toHaveLength(1);
+		expect(await investments.listHoldings("b1", accountId)).toHaveLength(1);
 	});
 
-	it("rejects missing headers, empty files, oversize files and too many rows", () => {
+	it("rejects missing headers, empty files, oversize files and too many rows", async () => {
 		expect(() =>
 			importer.preview(
 				"b1",
@@ -295,11 +311,11 @@ describe("HoldingsCsvImportService", () => {
 		);
 	});
 
-	it("refuses Viewer previews and commits (403), non-investment accounts (422) and closed accounts in preview and commit (409)", () => {
+	it("refuses Viewer previews and commits (403), non-investment accounts (422) and closed accounts in preview and commit (409)", async () => {
 		const contents = csv("AAPL,Apple,us_equity,10,150.00,USD,");
-		expect(() =>
+		await expect(
 			importer.commit("b1", accountId, { contents }, "viewer"),
-		).toThrow(expect.objectContaining({ status: 403 }));
+		).rejects.toThrow(expect.objectContaining({ status: 403 }));
 		expect(() =>
 			importer.preview("b1", accountId, { contents }, "viewer"),
 		).toThrow(expect.objectContaining({ status: 403 }));
@@ -319,9 +335,9 @@ describe("HoldingsCsvImportService", () => {
 		expect(() =>
 			importer.preview("b1", accountId, { contents }, "owner"),
 		).toThrow(expect.objectContaining({ status: 409 }));
-		expect(() =>
+		await expect(
 			importer.commit("b1", accountId, { contents }, "owner"),
-		).toThrow(expect.objectContaining({ status: 409 }));
-		expect(investments.listHoldings("b1", accountId)).toHaveLength(1);
+		).rejects.toThrow(expect.objectContaining({ status: 409 }));
+		expect(await investments.listHoldings("b1", accountId)).toHaveLength(1);
 	});
 });

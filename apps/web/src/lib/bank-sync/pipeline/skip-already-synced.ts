@@ -1,6 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { transaction, transactionSplit } from "@/db/schema";
 import { isImmutableToSync } from "@/lib/bank-sync/reconciliation";
+import {
+	clearIneligibleReviewers,
+	loadReviewPolicy,
+} from "@/lib/services/review-policy";
 import { CONTINUE, type PostedRowStage } from "./types";
 
 /**
@@ -8,7 +12,8 @@ import { CONTINUE, type PostedRowStage } from "./types";
  * imported again, so overlapping sync windows stay idempotent. When a cursor
  * provider explicitly flags a `modified` update on an unreconciled, unsplit,
  * non-transfer, non-matched synced row, its date, amount, and Original
- * Statement update in place.
+ * Statement update in place. A changed date or amount sends the row back to the
+ * Review Queue when the Budget flags imported rows (`autoFlagImported`).
  */
 export const skipAlreadySynced: PostedRowStage = (ctx, row) => {
 	const existing = ctx.tx
@@ -51,6 +56,9 @@ export const skipAlreadySynced: PostedRowStage = (ctx, row) => {
 				row.originalStatement ?? existing.originalStatement ?? null;
 			const ledgerChanged =
 				existing.date !== row.date || existing.amount !== row.amount;
+			const reflag =
+				ledgerChanged &&
+				loadReviewPolicy(ctx.tx, ctx.budgetId).autoFlagImported;
 			if (ledgerChanged || existing.originalStatement !== nextStatement) {
 				ctx.tx
 					.update(transaction)
@@ -58,11 +66,14 @@ export const skipAlreadySynced: PostedRowStage = (ctx, row) => {
 						date: row.date,
 						amount: row.amount,
 						originalStatement: nextStatement,
-						...(ledgerChanged ? { reviewStatus: "needs_review" as const } : {}),
+						...(reflag ? { reviewStatus: "needs_review" as const } : {}),
 						updatedAt: ctx.now,
 					})
 					.where(eq(transaction.id, existing.id))
 					.run();
+				if (reflag) {
+					clearIneligibleReviewers(ctx.tx, ctx.budgetId, [existing.id]);
+				}
 			}
 		}
 	}

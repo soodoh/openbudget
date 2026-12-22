@@ -31,18 +31,18 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
-import { isValidMonth } from "@/lib/contracts/common";
+import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
+import {
+	COLLABORATION_SETTING_KEYS,
+	isValidMonth,
+} from "@/lib/contracts/common";
 import {
 	BACKUP_FORMAT_VERSION,
 	EXPORTS_DISABLED_MESSAGE,
 } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
-import {
-	isRowReference,
-	mapRuleReferences,
-	withoutRemovedMemberWarningsForRule,
-} from "@/lib/transaction-rule-references";
+import { scrubRuleUserReferences } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
@@ -83,18 +83,44 @@ function withoutSyncState<T extends object>(row: T): WithoutSyncState<T> {
  * still reads it after a restore. Add a column here to drop it; the types and
  * the removal both follow this list.
  */
-const DROPPED_BUDGET_COLUMNS = ["createdBy"] as const;
-const DROPPED_TRANSACTION_COLUMNS = ["reviewerId", "bankConnectionId"] as const;
+const DROPPED_BUDGET_COLUMNS = [
+	"createdBy",
+	// Household collaboration settings: restored Budgets start from the defaults.
+	...COLLABORATION_SETTING_KEYS,
+] as const;
+/** Member Attribution names a user of this instance, so a backup leaves it out. */
+const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId"] as const;
+const DROPPED_TRANSACTION_COLUMNS = [
+	"reviewerId",
+	"bankConnectionId",
+	"attributedUserId",
+] as const;
+const DROPPED_SPLIT_COLUMNS = ["attributedUserId"] as const;
 
 type BackupBudget = WithoutSyncState<
 	Omit<typeof budget.$inferSelect, (typeof DROPPED_BUDGET_COLUMNS)[number]>
 >;
+type BackupAccount = WithoutSyncState<
+	Omit<
+		typeof financialAccount.$inferSelect,
+		(typeof DROPPED_ACCOUNT_COLUMNS)[number]
+	>
+>;
+type BackupSplit = Omit<
+	typeof transactionSplit.$inferSelect,
+	(typeof DROPPED_SPLIT_COLUMNS)[number]
+>;
+/** The match snapshot without its Reviewer, a user of this instance. */
+type BackupMatchSnapshot = {
+	previous: Omit<TransactionMatchSnapshot["previous"], "reviewerId">;
+	imported: TransactionMatchSnapshot["imported"];
+};
 type BackupTransaction = WithoutSyncState<
 	Omit<
 		typeof transaction.$inferSelect,
-		(typeof DROPPED_TRANSACTION_COLUMNS)[number]
+		(typeof DROPPED_TRANSACTION_COLUMNS)[number] | "matchedPreviousSnapshot"
 	>
->;
+> & { matchedPreviousSnapshot: BackupMatchSnapshot | null };
 
 /** The versioned, portable, metadata-only JSON backup. */
 export interface BudgetBackup {
@@ -102,7 +128,7 @@ export interface BudgetBackup {
 	exportedAt: string;
 	appVersion: string;
 	budget: BackupBudget;
-	accounts: Array<WithoutSyncState<typeof financialAccount.$inferSelect>>;
+	accounts: BackupAccount[];
 	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	/** Investment Account **Holdings**: the positions behind a Holdings-mode balance. */
 	investmentHoldings: Array<typeof investmentHolding.$inferSelect>;
@@ -114,7 +140,7 @@ export interface BudgetBackup {
 	tags: Array<WithoutSyncState<typeof tag.$inferSelect>>;
 	transactions: BackupTransaction[];
 	transactionTags: Array<typeof transactionTag.$inferSelect>;
-	splits: Array<typeof transactionSplit.$inferSelect>;
+	splits: BackupSplit[];
 	transactionSplitTags: Array<typeof transactionSplitTag.$inferSelect>;
 	scheduledTransactions: Array<
 		WithoutSyncState<typeof scheduledTransaction.$inferSelect>
@@ -167,25 +193,32 @@ function scrubBudget(row: typeof budget.$inferSelect): BackupBudget {
 function scrubTransaction(
 	row: typeof transaction.$inferSelect,
 ): BackupTransaction {
-	return withoutSyncState(withoutColumns(row, DROPPED_TRANSACTION_COLUMNS));
+	const { matchedPreviousSnapshot: match, ...rest } = withoutSyncState(
+		withoutColumns(row, DROPPED_TRANSACTION_COLUMNS),
+	);
+	return {
+		...rest,
+		matchedPreviousSnapshot: match && {
+			...match,
+			previous: withoutColumns(match.previous, ["reviewerId"]),
+		},
+	};
 }
 
 /**
- * A rule's user references (such as its Needs Review Reviewer) belong to the
- * source instance, so they become Anyone, as a transaction's `reviewerId` is
- * dropped, and any removed-member warning is stripped.
+ * A rule's user references (Reviewer and Member Attribution) belong to the
+ * source instance: Reviewers become Anyone, Member Attribution actions/lines
+ * become Shared, widened multi-condition rules are turned off, rules whose
+ * criteria matched only on Member Attribution (or were already emptied by
+ * member removal) are omitted, and removed-member warnings are stripped.
  */
-function scrubRule(
-	row: typeof transactionRule.$inferSelect,
-): typeof transactionRule.$inferSelect {
-	const mapped = mapRuleReferences(row, (reference) =>
-		isRowReference(reference) ? reference.id : null,
-	);
-	return {
-		...row,
-		...mapped,
-		...withoutRemovedMemberWarningsForRule(row, mapped),
-	};
+function scrubRules(
+	rows: readonly (typeof transactionRule.$inferSelect)[],
+): Array<typeof transactionRule.$inferSelect> {
+	return rows.flatMap((row) => {
+		const scrubbed = scrubRuleUserReferences(row);
+		return scrubbed ? [scrubbed] : [];
+	});
 }
 
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]/;
@@ -860,7 +893,9 @@ export class ExportService {
 			exportedAt: new Date().toISOString(),
 			appVersion,
 			budget: scrubBudget(budgetRow),
-			accounts: accounts.map(withoutSyncState),
+			accounts: accounts.map((row) =>
+				withoutSyncState(withoutColumns(row, DROPPED_ACCOUNT_COLUMNS)),
+			),
 			accountBalanceSnapshots,
 			investmentHoldings,
 			groups: groups.map(withoutSyncState),
@@ -871,7 +906,7 @@ export class ExportService {
 			tags: tags.map(withoutSyncState),
 			transactions: transactions.map(scrubTransaction),
 			transactionTags,
-			splits,
+			splits: splits.map((row) => withoutColumns(row, DROPPED_SPLIT_COLUMNS)),
 			transactionSplitTags,
 			scheduledTransactions: scheduledTransactions.map(withoutSyncState),
 			scheduledTransactionOccurrences,
@@ -883,7 +918,7 @@ export class ExportService {
 			forecastRolloverMoves,
 			forecastRolloverResets,
 			syncedTransactionTombstones,
-			transactionRules: transactionRules.map(scrubRule),
+			transactionRules: scrubRules(transactionRules),
 			focusedViews,
 			focusedViewCategories,
 			importMappings,

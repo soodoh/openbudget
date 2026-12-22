@@ -10,6 +10,7 @@ import {
 import {
 	type AssetAllocationSlice,
 	type HoldingDto,
+	isForeignCurrencyHolding,
 	usesHoldingsValuation,
 } from "@/lib/contracts/investments";
 import { getMinorUnitExponent } from "@/lib/currency";
@@ -18,6 +19,7 @@ import { ServiceError } from "@/lib/services/payee-service";
 import {
 	computeAllocationPercentages,
 	computeConvertedMinorValue,
+	computeMinorProduct,
 	computePercentageString,
 } from "./decimal";
 import {
@@ -175,7 +177,12 @@ export function valuateHoldings({
 	const budgetExp = getMinorUnitExponent(budgetCurrency);
 	const prices = resolvers.priceResolver.resolvePrices(budgetId, rows);
 	const uniqueCurrencies = [
-		...new Set(rows.map((row) => row.quoteCurrency.toUpperCase())),
+		...new Set([
+			...rows.map((row) => row.quoteCurrency.toUpperCase()),
+			...[...prices.values()].flatMap(({ quote }) =>
+				quote ? [quote.currency.toUpperCase()] : [],
+			),
+		]),
 	];
 	const rates = resolvers.fxRateResolver.resolveRates(
 		budgetId,
@@ -189,11 +196,17 @@ export function valuateHoldings({
 		const quoteCurrency = row.quoteCurrency.toUpperCase();
 		const quoteExp = getMinorUnitExponent(quoteCurrency);
 		const resolvedPrice = prices.get(row.id);
-		const effectivePrice = resolvedPrice?.unitPrice ?? null;
-		const priceUnavailable = effectivePrice === null;
+		const quote = resolvedPrice?.quote;
+		let effectivePrice = resolvedPrice?.unitPrice ?? null;
 		const resolvedFx = rates.get(fxPairKey(quoteCurrency, budgetCurrency));
 		const fxRate = resolvedFx?.rate ?? null;
-		const fxUnavailable = fxRate === null;
+		// A provider can quote a security in another currency than the holding
+		// (a US listing of a holding kept in EUR), so its price has its own rate.
+		const priceFxRate = quote
+			? (rates.get(fxPairKey(quote.currency, budgetCurrency))?.rate ?? null)
+			: fxRate;
+		const fxUnavailable = fxRate === null || priceFxRate === null;
+		const isForeign = isForeignCurrencyHolding(row, budgetCurrency);
 
 		let holdingCostBasis: Minor | null = null;
 		let holdingMarketValue: Minor | null = null;
@@ -201,6 +214,20 @@ export function valuateHoldings({
 		let holdingGainLossPercent: string | null = null;
 
 		try {
+			if (quote) {
+				if (quote.currency.toUpperCase() === quoteCurrency) {
+					effectivePrice = computeMinorProduct({
+						factors: [quote.price],
+						currencyExponent: quoteExp,
+					});
+				} else if (fxRate !== null && priceFxRate !== null) {
+					effectivePrice = computeMinorProduct({
+						factors: [quote.price, priceFxRate],
+						divisor: fxRate,
+						currencyExponent: quoteExp,
+					});
+				}
+			}
 			if (fxRate !== null) {
 				holdingCostBasis = computeConvertedMinorValue({
 					quantity: row.quantity,
@@ -211,13 +238,19 @@ export function valuateHoldings({
 				});
 
 				if (effectivePrice !== null) {
-					holdingMarketValue = computeConvertedMinorValue({
-						quantity: row.quantity,
-						unitMinor: effectivePrice,
-						quoteCurrencyExponent: quoteExp,
-						budgetCurrencyExponent: budgetExp,
-						fxRate,
-					});
+					holdingMarketValue =
+						quote && priceFxRate !== null
+							? computeMinorProduct({
+									factors: [row.quantity, quote.price, priceFxRate],
+									currencyExponent: budgetExp,
+								})
+							: computeConvertedMinorValue({
+									quantity: row.quantity,
+									unitMinor: effectivePrice,
+									quoteCurrencyExponent: quoteExp,
+									budgetCurrencyExponent: budgetExp,
+									fxRate,
+								});
 					holdingGainLoss = holdingMarketValue - holdingCostBasis;
 					if (!Number.isSafeInteger(holdingGainLoss)) {
 						throw new ServiceError(
@@ -257,9 +290,12 @@ export function valuateHoldings({
 			manualPrice: row.manualPrice,
 			externalHoldingId: row.externalHoldingId,
 			effectivePrice,
-			priceUnavailable,
+			priceUnavailable: effectivePrice === null,
 			fxRate,
 			fxUnavailable,
+			fxRateDate:
+				isForeign && fxRate !== null ? (resolvedFx?.asOf ?? null) : null,
+			fxRateStale: isForeign && fxRate !== null && resolvedFx?.stale === true,
 			marketValue: holdingMarketValue,
 			totalCostBasis: holdingCostBasis,
 			unrealizedGainLoss: holdingGainLoss,

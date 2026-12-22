@@ -191,7 +191,7 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 		}
 	});
 
-	it("excludes hidden transactions (regular, splits, refunds, transfers) from Forecast Actual while keeping them in account balances and Net Worth", () => {
+	it("excludes hidden transactions (regular, splits, refunds, transfers) from Forecast Actual while keeping them in account balances and Net Worth", async () => {
 		const now = new Date();
 		const visibleSplitId = generateId();
 		const hiddenSplitId = generateId();
@@ -481,7 +481,8 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 			570000,
 		);
 		expect(
-			reports.getNetWorth(forecastBudgetId, "2026-03", "2026-03").points,
+			(await reports.getNetWorth(forecastBudgetId, "2026-03", "2026-03"))
+				.points,
 		).toEqual([
 			{ month: "2026-03", assets: 611000, liabilities: 0, netWorth: 611000 },
 		]);

@@ -1,13 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronsUpDown, LayoutDashboard, Wallet } from "lucide-react";
+import { MemberAvatarStack } from "@/components/member-avatar";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
+	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
+import { groupBudgets, isSharedBudget } from "@/lib/budget-groups";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 
 export function BudgetSwitcher({
@@ -18,6 +22,11 @@ export function BudgetSwitcher({
 	budgets: readonly BudgetSummary[];
 }) {
 	const { setOpenMobile } = useSidebar();
+	const { personal, shared } = groupBudgets(budgets);
+	const sections = [
+		{ label: "Personal", items: personal },
+		{ label: "Shared", items: shared },
+	].filter(({ items }) => items.length > 0);
 
 	return (
 		<DropdownMenu>
@@ -48,24 +57,32 @@ export function BudgetSwitcher({
 					<LayoutDashboard /> All Budgets
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				{budgets.map((item) => (
-					<DropdownMenuItem
-						key={item.id}
-						render={
-							<Link
-								to="/budgets/$budgetId"
-								params={{ budgetId: item.id }}
-								activeOptions={{ exact: true }}
-							/>
-						}
-						onClick={() => setOpenMobile(false)}
-					>
-						<span className="flex-1 truncate">{item.name}</span>
-						<span className="text-xs text-muted-foreground">
-							{item.currency}
-						</span>
-						{item.id === budget.id && <Check aria-label="Current budget" />}
-					</DropdownMenuItem>
+				{sections.map(({ label, items }) => (
+					<DropdownMenuGroup key={label}>
+						<DropdownMenuLabel>{label}</DropdownMenuLabel>
+						{items.map((item) => (
+							<DropdownMenuItem
+								key={item.id}
+								render={
+									<Link
+										to="/budgets/$budgetId"
+										params={{ budgetId: item.id }}
+										activeOptions={{ exact: true }}
+									/>
+								}
+								onClick={() => setOpenMobile(false)}
+							>
+								<span className="flex-1 truncate">{item.name}</span>
+								{isSharedBudget(item) && item.members && (
+									<MemberAvatarStack members={item.members} />
+								)}
+								<span className="text-xs text-muted-foreground">
+									{item.currency}
+								</span>
+								{item.id === budget.id && <Check aria-label="Current budget" />}
+							</DropdownMenuItem>
+						))}
+					</DropdownMenuGroup>
 				))}
 			</DropdownMenuContent>
 		</DropdownMenu>

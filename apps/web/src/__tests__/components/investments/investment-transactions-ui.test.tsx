@@ -17,6 +17,7 @@ import type {
 	InvestmentTransactionDto,
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 const ACCOUNT_URL = "/api/budgets/b1/investments/inv-1";
 
@@ -36,6 +37,8 @@ const acme: HoldingDto = {
 	priceUnavailable: false,
 	fxRate: "1",
 	fxUnavailable: false,
+	fxRateDate: null,
+	fxRateStale: false,
 	marketValue: 140_000,
 	totalCostBasis: 110_340,
 	unrealizedGainLoss: 29_660,
@@ -165,6 +168,7 @@ function stubApi(transactions: InvestmentTransactionDto[] = [sell]) {
 			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 			requests.push({ url, method, body });
 			if (url === ACCOUNT_URL) return Response.json(buildDetail());
+			if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 			if (url === `${ACCOUNT_URL}/transactions` && method === "GET") {
 				return Response.json(list);
 			}

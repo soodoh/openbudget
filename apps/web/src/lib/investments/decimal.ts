@@ -43,6 +43,14 @@ export function normalizeDecimalString(input: string): string {
 	return fraction.length > 0 ? `${integer}.${fraction}` : integer;
 }
 
+/** The plain, normalized decimal string of a parsed decimal. */
+export function formatDecimal({ unscaled, scale }: ParsedDecimal): string {
+	const digits = unscaled.toString().padStart(scale + 1, "0");
+	return normalizeDecimalString(
+		scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`,
+	);
+}
+
 /**
  * Exact integer division rounded half away from zero (`0.5 -> 1`, `-0.5 -> -1`).
  */
@@ -101,15 +109,43 @@ export function computeConvertedMinorValue({
 	} else if (exponentDiff < 0) {
 		denominatorScale += -exponentDiff;
 	}
-	const rounded = divideAndRoundHalfAwayFromZero(
-		numerator,
-		pow10BigInt(denominatorScale),
+	return toSafeMinor(
+		divideAndRoundHalfAwayFromZero(numerator, pow10BigInt(denominatorScale)),
 	);
+}
+
+function toSafeMinor(rounded: bigint): Minor {
 	const asNumber = Number(rounded);
 	if (!Number.isSafeInteger(asNumber)) {
 		throw new RangeError("Computed valuation exceeds safe integer range");
 	}
 	return asNumber;
+}
+
+/**
+ * The product of exact decimals (such as `quantity * price * rate`), optionally
+ * divided by another, in minor units of a currency. It rounds once, at the end,
+ * so a sub-cent unit price keeps its full precision.
+ */
+export function computeMinorProduct({
+	factors,
+	divisor = "1",
+	currencyExponent,
+}: {
+	factors: readonly string[];
+	divisor?: string;
+	currencyExponent: number;
+}): Minor {
+	const parsed = factors.map(parseDecimal);
+	const by = parseDecimal(divisor);
+	const numerator = parsed.reduce((product, f) => product * f.unscaled, 1n);
+	const scale = parsed.reduce((sum, f) => sum + f.scale, 0);
+	return toSafeMinor(
+		divideAndRoundHalfAwayFromZero(
+			numerator * pow10BigInt(currencyExponent + by.scale),
+			by.unscaled * pow10BigInt(scale),
+		),
+	);
 }
 
 /**
@@ -161,18 +197,6 @@ export function computeAllocationPercentages<K>(
 				2,
 			) ?? "0.00",
 	}));
-}
-
-/** Render an unscaled `BigInt` and scale as a normalized non-negative decimal string. */
-export function formatDecimal({ unscaled, scale }: ParsedDecimal): string {
-	if (unscaled < 0n) {
-		throw new RangeError("Expected a non-negative decimal");
-	}
-	if (scale === 0) return unscaled.toString();
-	const digits = unscaled.toString().padStart(scale + 1, "0");
-	return normalizeDecimalString(
-		`${digits.slice(0, -scale)}.${digits.slice(-scale)}`,
-	);
 }
 
 /** Bring two decimals to a common scale so their unscaled values compare and add. */

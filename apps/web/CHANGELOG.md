@@ -1,5 +1,23 @@
 # web
 
+## 0.37.0
+
+### Minor Changes
+
+- 0c2fcd5: Price Holdings automatically from your own Tiingo, Twelve Data or CoinGecko Demo API key. Owners add, replace, turn off and remove keys in **Settings > Market Data**; keys are encrypted with `OPENBUDGET_ENCRYPTION_KEY_FILE` and never shown again or included in a Budget Backup. Prices refresh once a day, and Owners and Editors can use the new **Refresh Prices** button on Investments and each Investment Account. Manual prices are never overwritten. Each refresh records a daily Account Balance Snapshot for every Investment Account valued from Holdings, and the Net Worth report now uses those snapshots for each month instead of today's value.
+
+## 0.36.0
+
+### Minor Changes
+
+- 0142665: Convert foreign-currency Holdings into the budget's currency with zero-key daily FX rates from Frankfurter (falling back to ExchangeRate-API), cached in `fx_rate_cache`. Foreign-currency Holdings show an FX badge with the applied rate, `OPENBUDGET_FRANKFURTER_BASE_URL` sets the instance's Frankfurter server, and a budget Owner can point a budget at its own server in the new **Settings > Market Data** page.
+
+## 0.35.0
+
+### Minor Changes
+
+- df816f1: Household collaboration and the Review Queue. Owners can share a Budget with a single-use, 14-day invite link (no email needed) that works for existing and newly registered users, and any member can Leave Budget or an Owner can Transfer Ownership. Removing a member or demoting them to Viewer now clears their Reviewer assignments, and removal also resets their Member Attribution to Shared. Transaction Rules that named them fall back to Anyone or Shared with a warning. Accounts, transactions and split lines carry a Member Attribution (Shared by default, inherited from the account, overridable per split) with badges and filters on shared Budgets. New transactions are flagged for review per Budget settings (imported, scheduled, uncategorized, and an opt-in Reviewer from attribution). The new Review Queue page has Reviewer tabs, batch groupings, bulk Mark Reviewed and Reassign, mobile quick-review cards with Undo, and a navigation badge. Members can pick initials, an emoji or an uploaded image as their avatar. Fresh Start carries over members, roles and account attribution, with an opt-out. Budget Backups leave out Member Attribution and the new review preferences, so a restored Budget starts from the defaults.
+
 ## 0.34.0
 
 ### Minor Changes

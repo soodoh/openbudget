@@ -100,15 +100,19 @@ export function linkTransferCounterpart(
 ): { counterpartId: string; created: boolean } {
 	const accounts = new Map(
 		db
-			.select({ id: financialAccount.id, onBudget: financialAccount.onBudget })
+			.select({
+				id: financialAccount.id,
+				onBudget: financialAccount.onBudget,
+				attributedUserId: financialAccount.attributedUserId,
+			})
 			.from(financialAccount)
 			.where(inArray(financialAccount.id, [source.accountId, targetAccountId]))
 			.all()
-			.map((account) => [account.id, account.onBudget]),
+			.map((account) => [account.id, account]),
 	);
 	const counterpartCarriesCategory =
-		accounts.get(targetAccountId) === true &&
-		accounts.get(source.accountId) === false;
+		accounts.get(targetAccountId)?.onBudget === true &&
+		accounts.get(source.accountId)?.onBudget === false;
 	const now = new Date();
 	const found = findTransferCounterpart(db, source, targetAccountId);
 	let counterpartId: string;
@@ -139,6 +143,8 @@ export function linkTransferCounterpart(
 				transferTransactionId: source.id,
 				reviewStatus: source.reviewStatus,
 				reviewerId: source.reviewerId,
+				attributedUserId:
+					accounts.get(targetAccountId)?.attributedUserId ?? null,
 				isHidden: source.isHidden,
 				entryKind: "normal",
 				createdAt: now,

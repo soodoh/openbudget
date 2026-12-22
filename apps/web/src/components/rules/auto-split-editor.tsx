@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { MoneyInput } from "@/components/money-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,10 @@ import type {
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleAttribution,
+	type RuleNames,
+} from "@/lib/transaction-rule-summary";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
 export type AutoSplitClassification = Extract<
@@ -327,6 +331,33 @@ export function AutoSplitEditor({
 									</option>
 								))}
 							</select>
+							{(canShowRuleAttribution(names) ||
+								line.attributedUserId !== undefined) && (
+								<MemberAttributionSelect
+									ariaLabel={`Split line ${n} Member Attribution`}
+									members={[...names.members].map(([userId, name]) => ({
+										userId,
+										name,
+									}))}
+									value={line.attributedUserId}
+									inheritLabel="Same attribution"
+									disabled={readOnly}
+									onChange={(next) =>
+										onChange({
+											...split,
+											lines: split.lines.map((entry, i) => {
+												if (i !== index) return entry;
+												if (next === undefined) {
+													const { attributedUserId: _omit, ...rest } = entry;
+													return rest;
+												}
+												return { ...entry, attributedUserId: next };
+											}),
+										})
+									}
+									className={selectClass}
+								/>
+							)}
 							<Input
 								aria-label={`Split line ${n} memo`}
 								placeholder="Memo"

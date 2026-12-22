@@ -96,6 +96,14 @@ function AutoSplitPreviewLines({
 							<span className="min-w-0 truncate">
 								{names.categories.get(line.categoryId) ?? "Unknown Category"}
 							</span>
+							{line.attributedUserId !== undefined && (
+								<span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+									{line.attributedUserId === null
+										? "Shared"
+										: (names.members.get(line.attributedUserId) ??
+											"Unknown member")}
+								</span>
+							)}
 							<span className="ml-auto font-mono tabular-nums">
 								{formatCurrency(line.amount, names.currency)}
 							</span>
@@ -227,6 +235,24 @@ export function RulePreviewCard({
 							after.isHidden
 								? TRANSACTION_HIDDEN_BADGE_LABELS[names.mode]
 								: "Shown"
+						}
+					/>
+				)}
+				{(before.attributedUserId ?? null) !==
+					(after.attributedUserId ?? null) && (
+					<Diff
+						label="Member Attribution"
+						before={
+							before.attributedUserId
+								? (names.members.get(before.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
+						}
+						after={
+							after.attributedUserId
+								? (names.members.get(after.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
 						}
 					/>
 				)}

@@ -19,18 +19,19 @@ import {
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	applyInvestmentTransaction,
 	InvestmentTransactionRefusal,
 	investmentTransactionTotal,
 } from "@/lib/investments/transaction-engine";
 import { safeAddMinor } from "@/lib/investments/valuation";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import {
 	buildInvestmentAccountDetail,
+	type InvestmentServiceDeps,
 	InvestmentServiceError,
 	requireInvestmentAccount,
 	requireOpenInvestmentAccount,
@@ -107,10 +108,19 @@ function selectTransactions(db: DbExecutor) {
  * Holding edits make an exact reversal undefined.
  */
 export class InvestmentTransactionService {
+	private readonly resolvers: InvestmentValuationResolvers;
+	private readonly fxRates: FxRateRefresher;
+
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
-	) {}
+		{
+			resolvers,
+			fxRates,
+		}: Pick<InvestmentServiceDeps, "resolvers" | "fxRates"> = {},
+	) {
+		this.resolvers = resolvers ?? createInvestmentValuationResolvers(db);
+		this.fxRates = fxRates ?? createFxRateService(db);
+	}
 
 	list(budgetId: string, accountId: string): InvestmentTransactionDto[] {
 		requireInvestmentAccount(this.db, budgetId, accountId);
@@ -125,15 +135,17 @@ export class InvestmentTransactionService {
 			.map(toDto);
 	}
 
-	create(
+	async create(
 		budgetId: string,
 		accountId: string,
 		draft: CreateInvestmentTransactionInput,
 		actorRole: BudgetRole,
-	): InvestmentTransactionDto {
+	): Promise<InvestmentTransactionDto> {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createInvestmentTransactionInputSchema, draft);
 
+		// As in InvestmentService: cached first, so the write is valued with them.
+		await this.fxRates.refreshBudgetRates(budgetId);
 		try {
 			return this.recordInTransaction(budgetId, accountId, parsed);
 		} catch (error) {

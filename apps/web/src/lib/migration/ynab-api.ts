@@ -15,6 +15,7 @@ import {
 import {
 	isValidYnabPlanId,
 	type MigrationWarning,
+	type YnabImportOptions,
 	type YnabPlanSummary,
 } from "@/lib/contracts/migration";
 import { canSnoozeCategoryTarget } from "@/lib/contracts/planning";
@@ -58,7 +59,7 @@ import {
 
 /** Hard-pinned YNAB v1 API base URL. Never configurable by callers. */
 export const YNAB_API_BASE_URL = "https://api.ynab.com/v1";
-/** Imports always create a Zero-Based Mode Budget. */
+/** The adapter stages a Zero-Based Mode Budget; `applyYnabTargetMode` converts it. */
 const IMPORT_BUDGET_MODE = "zero_based";
 const YNAB_API_ORIGIN = "https://api.ynab.com";
 const DEFAULT_YNAB_TIMEOUT_MS = 30_000;
@@ -465,7 +466,15 @@ export async function fetchYnabPlan(
  */
 export function mapYnabPlanToNormalizedImport(
 	plan: YnabPlanSnapshot,
+	options: YnabImportOptions = {},
 ): MigrationParseResult {
+	const lineOfCreditAsCreditCard = new Set(
+		options.lineOfCreditAsCreditCard ?? [],
+	);
+	// Only the cross-boundary scheduled-transfer Category rule depends on the
+	// target Budget Mode at mapping time; the rest of the conversion is
+	// `applyYnabTargetMode`'s.
+	const targetMode = options.targetMode ?? IMPORT_BUDGET_MODE;
 	const currency =
 		normalizeYnabText(plan.currency_format?.iso_code)?.toUpperCase() ?? "USD";
 	const warnings: MigrationWarning[] = [];
@@ -479,10 +488,11 @@ export function mapYnabPlanToNormalizedImport(
 
 	for (const rawAccount of plan.accounts) {
 		if (rawAccount.deleted) continue;
-		const mapped = mapYnabAccountType(rawAccount.type, {
-			onBudget: rawAccount.on_budget,
-			balance: rawAccount.balance,
-		});
+		const mapped = mapYnabAccountType(
+			rawAccount.type,
+			{ onBudget: rawAccount.on_budget, balance: rawAccount.balance },
+			{ asCreditCard: lineOfCreditAsCreditCard.has(rawAccount.id) },
+		);
 		const name = rawAccount.name.trim() || "Untitled Account";
 		const notes =
 			mapped.isLoan && mapped.loanSubtypeLabel
@@ -804,7 +814,7 @@ export function mapYnabPlanToNormalizedImport(
 		const rule: ScheduledTransferCategoryRule = scheduledTransferCategoryRule(
 			sourceAccount,
 			transferTargetAccount,
-			IMPORT_BUDGET_MODE,
+			targetMode,
 		);
 		if (rule === "drop") {
 			return { categoryRef: null, missingRequiredCategory: false };

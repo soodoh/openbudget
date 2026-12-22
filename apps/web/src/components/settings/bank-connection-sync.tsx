@@ -8,7 +8,7 @@ import {
 	SYNC_INTERVAL_OPTIONS,
 	type SyncIntervalMinutes,
 } from "@/lib/contracts/bank-sync";
-import { LedgerRequestError } from "@/lib/hooks/use-accounts";
+import { retryAfterSeconds } from "@/lib/hooks/use-accounts";
 import {
 	useSyncBankConnection,
 	useUpdateBankConnectionSchedule,
@@ -22,16 +22,6 @@ const timestamp = new Intl.DateTimeFormat(undefined, {
 const intervalLabel = (minutes: number) =>
 	SYNC_INTERVAL_LABELS[minutes as SyncIntervalMinutes] ??
 	`Every ${minutes} minutes`;
-
-/** Seconds a refused Sync Now asks to wait, from a `429` body. */
-function retryAfterSeconds(error: unknown): number | null {
-	if (!(error instanceof LedgerRequestError) || error.status !== 429) {
-		return null;
-	}
-	const seconds = (error.body as { retryAfterSeconds?: unknown } | null)
-		?.retryAfterSeconds;
-	return typeof seconds === "number" && seconds > 0 ? seconds : null;
-}
 
 /**
  * Sync Now for one connection and its linked accounts. They share one

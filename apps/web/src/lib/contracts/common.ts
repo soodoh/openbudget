@@ -3,6 +3,54 @@ export type Month = string;
 export type Day = string;
 export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
 export type BudgetRole = (typeof BUDGET_ROLES)[number];
+export const BUDGET_ROLE_LABELS: Record<BudgetRole, string> = {
+	owner: "Owner",
+	editor: "Editor",
+	viewer: "Viewer",
+};
+
+/** Roles a Shareable Invite Link can grant; an Owner is added directly. */
+export const INVITE_ROLES = ["editor", "viewer"] as const;
+export type InviteRole = (typeof INVITE_ROLES)[number];
+export const INVITE_ROLE_LABELS: Record<InviteRole, string> = {
+	editor: BUDGET_ROLE_LABELS.editor,
+	viewer: BUDGET_ROLE_LABELS.viewer,
+};
+
+/** A Shareable Invite Link stays redeemable for 14 days. */
+export const INVITE_LIFETIME_DAYS = 14;
+
+/** List filter sentinel for rows whose Reviewer is Anyone (`reviewerId IS NULL`). */
+export const UNASSIGNED_REVIEWER_FILTER = "none" as const;
+
+/** List filter sentinel for rows or accounts attributed to Shared (`attributedUserId IS NULL`). */
+export const SHARED_ATTRIBUTION_FILTER = "shared" as const;
+
+/** Canonical per-Budget Review Queue auto-flag and attribution defaults. */
+export const DEFAULT_BUDGET_COLLABORATION_SETTINGS = {
+	showAttributionOnSolo: false,
+	autoFlagImported: true,
+	autoFlagScheduled: true,
+	autoFlagUncategorized: true,
+	autoAssignReviewerFromAttribution: false,
+} as const;
+
+export const COLLABORATION_SETTING_KEYS = [
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const satisfies readonly (keyof typeof DEFAULT_BUDGET_COLLABORATION_SETTINGS)[];
+export type CollaborationSettingKey =
+	(typeof COLLABORATION_SETTING_KEYS)[number];
+
+export const AVATAR_MODES = [
+	"initials_color",
+	"emoji",
+	"uploaded_image",
+] as const;
+export type AvatarMode = (typeof AVATAR_MODES)[number];
 
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
@@ -617,6 +665,54 @@ export function isIsoCurrencyCode(value: unknown): value is string {
 		/^[A-Z]{3}$/.test(value) &&
 		(ISO_CURRENCY_CODES.size === 0 || ISO_CURRENCY_CODES.has(value))
 	);
+}
+
+/** Where a cached FX rate came from (`fx_rate_cache.source`). */
+export const FX_RATE_SOURCES = ["frankfurter", "exchangerate_api"] as const;
+export type FxRateSource = (typeof FX_RATE_SOURCES)[number];
+
+/** Security price feeds a **Budget** brings its own API key for. */
+export const MARKET_DATA_PROVIDERS = [
+	"tiingo",
+	"twelve_data",
+	"coingecko_demo",
+] as const;
+export type MarketDataProviderId = (typeof MARKET_DATA_PROVIDERS)[number];
+export const MARKET_DATA_PROVIDER_LABELS: Record<MarketDataProviderId, string> =
+	{
+		tiingo: "Tiingo",
+		twelve_data: "Twelve Data",
+		coingecko_demo: "CoinGecko Demo",
+	};
+
+export function isMarketDataProvider(
+	value: unknown,
+): value is MarketDataProviderId {
+	return (
+		typeof value === "string" &&
+		(MARKET_DATA_PROVIDERS as readonly string[]).includes(value)
+	);
+}
+
+/** What a market symbol names, so a stock and a coin can share a ticker. */
+export const ASSET_KINDS = ["equity", "crypto"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+/** The kind of symbol each provider prices. */
+export const MARKET_DATA_PROVIDER_ASSET_KINDS: Record<
+	MarketDataProviderId,
+	AssetKind
+> = {
+	tiingo: "equity",
+	twelve_data: "equity",
+	coingecko_demo: "crypto",
+};
+
+/** A Holding's symbol is a coin when its asset class is Cryptocurrency. */
+export function assetKindForAssetClass(
+	assetClass: InvestmentAssetClass,
+): AssetKind {
+	return assetClass === "crypto" ? "crypto" : "equity";
 }
 
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
@@ -1461,7 +1557,12 @@ export const RULE_CONDITION_FIELDS = [
 	"memo",
 	"tags",
 ] as const;
-export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+/**
+ * A criterion can also test Member Attribution; the editor offers it only on a
+ * Budget that shows attribution chrome, so it is not in the menu list above.
+ */
+export type RuleConditionField =
+	(typeof RULE_CONDITION_FIELDS)[number] | "memberAttribution";
 export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	originalStatement: "Original Statement",
 	payee: "Payee",
@@ -1470,6 +1571,7 @@ export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	category: "Category",
 	memo: "Memo",
 	tags: "Tags",
+	memberAttribution: "Member Attribution",
 };
 
 export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;

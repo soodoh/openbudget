@@ -21,10 +21,10 @@ import {
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import {
 	ImportServiceError,
 	MAX_IMPORT_BYTES,
@@ -34,6 +34,7 @@ import {
 } from "./import-service";
 import {
 	buildInvestmentAccountDetail,
+	type InvestmentServiceDeps,
 	InvestmentServiceError,
 	requireInvestmentAccount,
 	requireOpenInvestmentAccount,
@@ -285,16 +286,46 @@ function requireImportableAccount(
 	return accountId;
 }
 
+/** Refuses a file with any row error, naming the first few rows. */
+function requireValidRows(preview: HoldingsCsvPreview): void {
+	const failed = preview.rows.filter((row) => row.errors.length > 0);
+	if (failed.length > 0) {
+		const shown = failed
+			.slice(0, MAX_ERRORS_IN_MESSAGE)
+			.map((row) => `Row ${row.rowNumber}: ${row.errors.join(", ")}`)
+			.join("; ");
+		const more =
+			failed.length > MAX_ERRORS_IN_MESSAGE
+				? ` (+${failed.length - MAX_ERRORS_IN_MESSAGE} more)`
+				: "";
+		throw new InvestmentServiceError(
+			400,
+			`Invalid Holdings CSV: ${shown}${more}`,
+		);
+	}
+}
+
 /**
  * Previews and imports **Holdings** from CSV into an **Investment Account**.
  * Every row is validated before anything is written, and the import commits
- * in one DB transaction, so a failing file leaves the account untouched.
+ * in one DB transaction, so a failing file leaves the account untouched. A
+ * commit caches today's FX rates for the file's currencies before that
+ * transaction, as InvestmentService's writes do.
  */
 export class HoldingsCsvImportService {
+	private readonly resolvers: InvestmentValuationResolvers;
+	private readonly fxRates: FxRateRefresher;
+
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
-	) {}
+		{
+			resolvers,
+			fxRates,
+		}: Pick<InvestmentServiceDeps, "resolvers" | "fxRates"> = {},
+	) {
+		this.resolvers = resolvers ?? createInvestmentValuationResolvers(db);
+		this.fxRates = fxRates ?? createFxRateService(db);
+	}
 
 	preview(
 		budgetId: string,
@@ -311,15 +342,25 @@ export class HoldingsCsvImportService {
 		);
 	}
 
-	commit(
+	async commit(
 		budgetId: string,
 		accountId: string,
 		draft: HoldingsCsvInput,
 		actorRole: BudgetRole,
-	): HoldingsCsvImportResult {
+	): Promise<HoldingsCsvImportResult> {
 		requireWriteRole(actorRole);
 		const { contents } = ledgerInput(holdingsCsvInputSchema, draft);
 
+		const checked = previewRows(
+			this.db,
+			requireImportableAccount(this.db, budgetId, accountId),
+			contents,
+		);
+		requireValidRows(checked);
+		await this.fxRates.refreshBudgetRates(
+			budgetId,
+			checked.rows.flatMap((row) => row.quoteCurrency ?? []),
+		);
 		return this.db.transaction(
 			(tx) => {
 				const preview = previewRows(
@@ -327,21 +368,7 @@ export class HoldingsCsvImportService {
 					requireImportableAccount(tx, budgetId, accountId),
 					contents,
 				);
-				const failed = preview.rows.filter((row) => row.errors.length > 0);
-				if (failed.length > 0) {
-					const shown = failed
-						.slice(0, MAX_ERRORS_IN_MESSAGE)
-						.map((row) => `Row ${row.rowNumber}: ${row.errors.join(", ")}`)
-						.join("; ");
-					const more =
-						failed.length > MAX_ERRORS_IN_MESSAGE
-							? ` (+${failed.length - MAX_ERRORS_IN_MESSAGE} more)`
-							: "";
-					throw new InvestmentServiceError(
-						400,
-						`Invalid Holdings CSV: ${shown}${more}`,
-					);
-				}
+				requireValidRows(preview);
 
 				for (const row of preview.rows) {
 					const values = {

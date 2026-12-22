@@ -240,14 +240,20 @@ function stripClientTlsCredentials(
  * `fetch` for user-supplied servers. Moves `user:pass@` into a Basic
  * `Authorization` header (so the URL with credentials never reaches `fetch`),
  * connects only to addresses it checked, follows at most a few redirects
- * itself, re-validating and re-pinning each hop and dropping credentials (both
- * `Authorization` and mTLS client cert/key) once the origin changes, and times
- * out after 30 seconds.
+ * itself, re-validating and re-pinning each hop and dropping credentials
+ * (`Authorization`, the caller's `secretHeaders` and mTLS client cert/key) once
+ * the origin changes, and times out after 30 seconds.
  */
 export async function safeFetch(
 	url: string,
 	init: BunFetchRequestInit,
 	deps: SafeFetchDeps = {},
+	{
+		secretHeaders = [],
+	}: {
+		/** Other headers of `init` that carry a credential, such as an API key. */
+		secretHeaders?: readonly string[];
+	} = {},
 ): Promise<Response> {
 	const doFetch = deps.fetch ?? fetch;
 	const lookup = deps.lookup ?? defaultLookup;
@@ -304,6 +310,7 @@ export async function safeFetch(
 				);
 			}
 			headers.delete("authorization");
+			for (const name of secretHeaders) headers.delete(name);
 			tls = stripClientTlsCredentials(tls);
 		}
 	}
