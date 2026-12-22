@@ -109,6 +109,9 @@ cd apps/web && bun run test:run <file> --silent=false
     helpers in `visual/helpers.tsx`, and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
+  - To capture a page taller than the viewport, use `expectFullPageScreenshot`
+    from `e2e/helpers/full-page-capture.ts`. Playwright's `fullPage: true` does
+    not repeat exactly on pages with dotted underlines below the fold.
   - Run compare-only locally or in CI:
 
     ```sh
