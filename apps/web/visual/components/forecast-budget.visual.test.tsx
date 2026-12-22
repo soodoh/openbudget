@@ -5,7 +5,7 @@ import { BudgetGrid } from "@/components/budget/budget-grid";
 import { BudgetView } from "@/components/budget/budget-view";
 import { CategoryInspector } from "@/components/budget/category-inspector";
 import type { GridData } from "@/lib/contracts/budget";
-import { parkPointer } from "../fixtures/pointer";
+import { captureVisual } from "../capture";
 import {
 	VISUAL_BUDGET_ID,
 	VISUAL_DAY,
@@ -13,11 +13,7 @@ import {
 	VISUAL_NOW,
 	zeroBasedGrid,
 } from "../fixtures/zero-based-budget";
-import {
-	type RenderVisualOptions,
-	renderVisual,
-	settleVisualFrame,
-} from "../helpers";
+import { type RenderVisualOptions, renderVisual } from "../helpers";
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["Date"] });
@@ -28,15 +24,6 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
-
-async function capture(
-	root: ReturnType<typeof page.getByTestId>,
-	name: string,
-) {
-	await parkPointer();
-	await settleVisualFrame();
-	await expect(root).toMatchScreenshot(name);
-}
 
 /** Controls only a Zero-Based Budget offers. */
 async function expectNoZeroBasedControls() {
@@ -151,18 +138,20 @@ describe("Budget grid and Category Inspector in Forecast Mode", () => {
 		async ({ selected, name }) => {
 			const { root } = await renderForecastGrid(selected);
 			await expectNoZeroBasedControls();
-			await capture(root, name);
+			await captureVisual(root, name);
 		},
 	);
 
 	it("stacks the grid and Inspector at 390x844", async () => {
 		await renderForecastGrid("Groceries", { viewport: "phone" });
 		await expectNoZeroBasedControls();
-		await capture(
+		await captureVisual(
 			page.getByRole("region", { name: "Budget grid" }),
 			"phone-forecast-grid",
+			// The grid scrolls sideways at this width.
+			{ clipped: true },
 		);
-		await capture(
+		await captureVisual(
 			page.getByRole("complementary"),
 			"phone-forecast-grid-category",
 		);
@@ -190,7 +179,7 @@ describe("Forecast Mode Budget workspace", () => {
 		"shows the monthly ledger at 1280x800 in the %s theme",
 		async (theme) => {
 			const { root } = await renderLedger({ theme });
-			await capture(root, `forecast-ledger-desktop-${theme}`);
+			await captureVisual(root, `forecast-ledger-desktop-${theme}`);
 		},
 	);
 
@@ -200,7 +189,8 @@ describe("Forecast Mode Budget workspace", () => {
 			wrapperClassName:
 				"h-dvh overflow-hidden bg-background p-4 text-foreground",
 		});
-		await capture(root, "forecast-ledger-phone");
+		// The ledger runs on below the first screen.
+		await captureVisual(root, "forecast-ledger-phone", { clipped: true });
 	});
 
 	it("stacks every ledger row at 390 wide", async () => {
@@ -208,6 +198,6 @@ describe("Forecast Mode Budget workspace", () => {
 		const { root } = await renderLedger({
 			viewport: { width: 390, height: 1600 },
 		});
-		await capture(root, "forecast-ledger-phone-all-rows");
+		await captureVisual(root, "forecast-ledger-phone-all-rows");
 	});
 });

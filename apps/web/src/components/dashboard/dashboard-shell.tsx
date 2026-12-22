@@ -46,7 +46,11 @@ import {
 import { cn } from "@/lib/utils";
 import { AccountsSummaryBand } from "./accounts-summary-band";
 import { BudgetSnapshotBand } from "./budget-snapshot-band";
+import { CashFlowBand } from "./cash-flow-band";
 import { DashboardWidgetDock } from "./dashboard-widget-dock";
+import { NetWorthTrendBand } from "./net-worth-trend-band";
+import { RecentTransactionsBand } from "./recent-transactions-band";
+import { UpcomingRecurringBand } from "./upcoming-recurring-band";
 
 function WidgetBodySkeleton(): React.ReactElement {
 	return (
@@ -60,12 +64,35 @@ function WidgetBodySkeleton(): React.ReactElement {
 function renderWidgetBody(
 	widgetId: DashboardWidgetId,
 	dashboard: DashboardResponse,
+	readOnly: boolean,
 ): React.ReactElement {
 	if (widgetId === "budget_snapshot") {
 		const payload = dashboard.payloads.budget_snapshot;
 		if (!payload) return <WidgetBodySkeleton />;
 		return (
 			<BudgetSnapshotBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "net_worth") {
+		const payload = dashboard.payloads.net_worth;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<NetWorthTrendBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "cash_flow") {
+		const payload = dashboard.payloads.cash_flow;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<CashFlowBand
 				payload={payload}
 				budgetId={dashboard.budgetId}
 				currency={dashboard.currency}
@@ -83,18 +110,46 @@ function renderWidgetBody(
 			/>
 		);
 	}
+	if (widgetId === "upcoming_recurring") {
+		const payload = dashboard.payloads.upcoming_recurring;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<UpcomingRecurringBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+				readOnly={readOnly}
+			/>
+		);
+	}
+	if (widgetId === "recent_transactions") {
+		const payload = dashboard.payloads.recent_transactions;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<RecentTransactionsBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				mode={dashboard.mode}
+				currency={dashboard.currency}
+				readOnly={readOnly}
+			/>
+		);
+	}
 	return <p className="text-sm text-muted-foreground">Widget unavailable.</p>;
 }
 
 function SortableStreamBand({
 	widget,
 	dashboard,
+	readOnly,
 	showControls,
 	saving,
 	onHide,
 }: {
 	widget: DashboardWidgetMeta;
 	dashboard: DashboardResponse;
+	/** Viewer: hides the bands' write actions, not their layout controls. */
+	readOnly: boolean;
 	showControls: boolean;
 	saving: boolean;
 	onHide: (widgetId: DashboardWidgetId) => void;
@@ -159,7 +214,7 @@ function SortableStreamBand({
 				</div>
 
 				<div className="md:col-span-8">
-					{renderWidgetBody(widget.id, dashboard)}
+					{renderWidgetBody(widget.id, dashboard, readOnly)}
 				</div>
 			</div>
 		</section>
@@ -340,6 +395,7 @@ export function DashboardShell({
 											key={widget.id}
 											widget={widget}
 											dashboard={dashboard}
+											readOnly={budget.role === "viewer"}
 											showControls={dockOpen}
 											saving={saving}
 											onHide={handleToggleWidget}

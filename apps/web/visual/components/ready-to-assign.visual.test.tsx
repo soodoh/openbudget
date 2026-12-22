@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { ReadyToAssign } from "@/components/budget/ready-to-assign";
+import { captureVisual } from "../capture";
 import { renderVisual } from "../helpers";
 
 const positiveBreakdown = {
@@ -35,7 +36,7 @@ describe("ReadyToAssign visual tracer", () => {
 			{ theme: "dark", viewport: { width: 520, height: 260 } },
 		);
 
-		await expect(root).toMatchScreenshot("ready-to-assign-positive-dark");
+		await captureVisual(root, "ready-to-assign-positive-dark");
 	});
 
 	it("renders overspent Ready to Assign in light theme without leaking dark mode", async () => {
@@ -52,6 +53,6 @@ describe("ReadyToAssign visual tracer", () => {
 			{ theme: "light", viewport: { width: 520, height: 320 } },
 		);
 
-		await expect(root).toMatchScreenshot("ready-to-assign-overspent-light");
+		await captureVisual(root, "ready-to-assign-overspent-light");
 	});
 });

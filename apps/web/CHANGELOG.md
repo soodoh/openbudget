@@ -1,5 +1,65 @@
 # web
 
+## 0.60.0
+
+### Minor Changes
+
+- 467224b: Add Upcoming Recurring and Recent Transactions bands to the Dashboard, with Enter Now, Mark Reviewed and a Review Queue shortcut into All Accounts.
+
+## 0.59.0
+
+### Minor Changes
+
+- 0981dd2: A Fresh Start from Forecast Mode to Forecast Mode now carries over your Goals that aren't archived, with their Fund Allocations and linked debts on open accounts, and keeps Transaction Rules linked to them. A Pay Down Goal left with no tracked debt arrives with no Monthly Planned. The preview says what happens to Goals when you switch Budget Modes.
+
+## 0.58.0
+
+### Minor Changes
+
+- 97ef225: Monarch Money imports now accept an optional Budget CSV. It sets up your Category Groups and Categories, and brings in monthly Planned amounts, with the latest month carrying forward. The import preview also shows how many Planned entries and months will be imported.
+
+## 0.57.0
+
+### Minor Changes
+
+- f4c4e8b: Forecast Mode budgets can now have Pay Down Goals. Link credit cards and other liability accounts to one monthly payment, and see the payoff date and estimated total interest. The Double-Count Guard flags a debt that an expense Category also plans, and one click keeps either the Goal or the Category.
+
+## 0.56.0
+
+### Minor Changes
+
+- 60d4092: Add Net Worth Trend and Cash Flow / Spending Trend bands to the Dashboard.
+
+## 0.55.0
+
+### Minor Changes
+
+- 4df369c: Fresh Start now carries open Investment Accounts over in their valuation mode: an account valued from Holdings keeps its Holdings and cash settlement balance with no opening balance, and a Balance Only account starts from its current balance. A new review step summarizes them first. Budget Backups now include Investment Transactions (backup format 11), and restoring one brings them back. Older backups still restore.
+
+## 0.54.0
+
+### Minor Changes
+
+- 8794af5: Fresh Start now copies your Dashboard layout and default landing tab into the new budget. Converting to the other Budget Mode removes or adds Goals Progress and keeps your order and hidden widgets.
+
+## 0.53.0
+
+### Minor Changes
+
+- aff3aa3: Fresh Start now copies Saved Reports into the new budget, with their order, date ranges and creators. Their filters point at the copied records, and filters on anything that doesn't carry over or that the new Budget Mode doesn't support are removed.
+
+## 0.52.1
+
+### Patch Changes
+
+- 4eb9e31: Fix layout problems: the Reconcile dialog no longer overflows sideways on phones when the account has a synced bank balance, the Auto-Split tag picker no longer covers the remove-line button, the Transaction Rule editor shows its Close button again, and the transaction entry row wraps its header controls on phones instead of squashing them.
+
+## 0.52.0
+
+### Minor Changes
+
+- ae5f142: Owners and Editors can save changes over a loaded Saved Report, and rename, reorder and delete Saved Reports. Merging Payees now points saved filters at the surviving Payee. A report that names a deleted account, Category, Category Group, Payee, Tag or member loads without it and says which kinds of filter were removed.
+
 ## 0.51.2
 
 ### Patch Changes

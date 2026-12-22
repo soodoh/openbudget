@@ -5,6 +5,7 @@ import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
 import { ReportComparisonSelect } from "@/components/reports/report-comparison";
+import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
 	ReportDrillDownContext,
 	type ReportFigureSource,
@@ -15,6 +16,8 @@ import {
 } from "@/components/reports/report-filters-popover";
 import type { ReportProps } from "@/components/reports/report-layout";
 import {
+	RemovedFiltersNotice,
+	SaveChangesControl,
 	SavedReportsMenu,
 	SaveReportControl,
 } from "@/components/reports/saved-reports";
@@ -67,6 +70,7 @@ export function Reports({
 	timezone,
 	mode,
 	readOnly,
+	initialReportType = reportTabs[0].type,
 }: {
 	budgetId: string;
 	currency: string;
@@ -74,6 +78,8 @@ export function Reports({
 	mode: BudgetMode;
 	/** Whether the member is a Viewer, who can load Saved Reports but not save. */
 	readOnly: boolean;
+	/** The report open at first, such as the one a Dashboard band links to. */
+	initialReportType?: ReportType;
 }) {
 	const [period, setPeriod] = useState<ReportPeriod>({
 		kind: "relative",
@@ -82,7 +88,8 @@ export function Reports({
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
 	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
-	const [reportType, setReportType] = useState<ReportType>(reportTabs[0].type);
+	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
+	const [reportType, setReportType] = useState<ReportType>(initialReportType);
 	const tab =
 		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
 	/** The Saved Report loaded or saved last; `loads` tells apart two loads of one. */
@@ -95,6 +102,11 @@ export function Reports({
 		period,
 		filters: applicableReportFilters(filters, tab.type),
 	};
+	// A report loaded without some filters differs from its saved copy.
+	const modified =
+		savedReport !== null &&
+		(savedReport.removedFilters.length > 0 ||
+			!isSameReportSetup(savedReport, setup));
 	/** The figure in the drawer; `opening` tells apart two clicks on one. */
 	const [drillDown, setDrillDown] = useState<{
 		figure: ReportFigureSource;
@@ -128,6 +140,7 @@ export function Reports({
 		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
 		// Not saved, so a load returns it to its default.
 		setComparison(DEFAULT_REPORT_COMPARISON);
+		setIncludeCurrentMonth(false);
 		setSavedReport(report);
 		setLoads((count) => count + 1);
 		setDrillDown(null);
@@ -157,19 +170,40 @@ export function Reports({
 						budgetId={budgetId}
 						reportTypes={REPORT_TAB_TYPES}
 						loaded={savedReport}
-						modified={
-							savedReport !== null && !isSameReportSetup(savedReport, setup)
-						}
+						modified={modified}
 						onLoad={loadReport}
+						readOnly={readOnly}
+						onRenamed={({ id, name }) =>
+							setSavedReport((loaded) =>
+								loaded?.id === id ? { ...loaded, name } : loaded,
+							)
+						}
+						// The page keeps its setup, no longer tied to a Saved Report.
+						onDeleted={(id) =>
+							setSavedReport((loaded) => (loaded?.id === id ? null : loaded))
+						}
 					/>
 				}
 				saveReport={
 					!readOnly && (
-						<SaveReportControl
-							budgetId={budgetId}
-							setup={setup}
-							onSaved={setSavedReport}
-						/>
+						<>
+							{savedReport && (
+								<SaveChangesControl
+									// A load clears the last save's error.
+									key={loads}
+									budgetId={budgetId}
+									reportId={savedReport.id}
+									setup={setup}
+									modified={modified}
+									onSaved={setSavedReport}
+								/>
+							)}
+							<SaveReportControl
+								budgetId={budgetId}
+								setup={setup}
+								onSaved={setSavedReport}
+							/>
+						</>
 					)
 				}
 				filters={
@@ -183,12 +217,28 @@ export function Reports({
 				comparison={
 					<ReportComparisonSelect value={comparison} onChange={setComparison} />
 				}
+				exportControl={
+					<ReportExportMenu
+						// A failed export's message belongs to the report it was for.
+						key={`${tab.type}:${loads}`}
+						budgetId={budgetId}
+						request={{
+							report: tab.type,
+							period,
+							filters,
+							grouping,
+							includeCurrentMonth,
+						}}
+					/>
+				}
 			/>
+			{savedReport && <RemovedFiltersNotice report={savedReport} />}
 			<Tabs.Root
 				value={tab.type}
 				onValueChange={(type) => {
 					setReportType(type);
 					setDrillDown(null);
+					setIncludeCurrentMonth(false);
 				}}
 				className="min-w-0 space-y-4"
 			>
@@ -215,8 +265,8 @@ export function Reports({
 					>
 						<ReportDrillDownContext value={drillDownContext}>
 							<View
-								// A load starts the report afresh, so what isn't saved, such as
-								// Include current month, returns to its default.
+								// A load starts the report afresh, so what the view holds and
+								// isn't saved, such as collapsed groups, returns to its default.
 								key={loads}
 								budgetId={budgetId}
 								currency={currency}
@@ -227,6 +277,8 @@ export function Reports({
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}
+								includeCurrentMonth={includeCurrentMonth}
+								onIncludeCurrentMonthChange={setIncludeCurrentMonth}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>

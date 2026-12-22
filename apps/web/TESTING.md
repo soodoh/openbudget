@@ -106,9 +106,21 @@ cd apps/web && bun run test:run <file> --silent=false
     `OPENBUDGET_DATA_DIR`, a mode-`0400` `OPENBUDGET_BETTER_AUTH_SECRET_FILE`,
     loopback `OPENBUDGET_ORIGIN`, and `0` tick/sweep intervals).
   - Shared browser options live in `visual-browser-options.mjs`, component render
-    helpers in `visual/helpers.tsx`, and Playwright clock/theme/seeding helpers
+    helpers in `visual/helpers.tsx` (frozen date, fake API and dialog settling in
+    `visual/fixtures.ts`), and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
+  - Component specs capture with `captureVisual` from `visual/capture.ts`, never
+    `toMatchScreenshot` directly. It parks the pointer in a corner
+    (`userEvent.unhover` hovers the body's centre instead), blurs focus
+    (`keepFocus` keeps it for a focus ring), settles the frame, and fails if the
+    element is larger than the viewport or cuts off its own content. Grow the
+    viewport to fit, or pass `clipped: true` for a capture that is meant to be
+    cut off, such as a short-viewport dialog. `architecture.test.ts` enforces
+    this and rejects `fullPage: true` under `e2e/`.
+  - To capture a page taller than the viewport, use `expectFullPageScreenshot`
+    from `e2e/helpers/full-page-capture.ts`. Playwright's `fullPage: true` does
+    not repeat exactly on pages with dotted underlines below the fold.
   - Run compare-only locally or in CI:
 
     ```sh
@@ -116,6 +128,9 @@ cd apps/web && bun run test:run <file> --silent=false
     bash apps/web/scripts/visual-test.sh app
     bash apps/web/scripts/visual-test.sh app --repeat 2
     ```
+
+    A local run first runs the web typecheck inside the container and stops on a
+    type error. GitHub Actions skips it because CI has its own typecheck job.
   - Regenerate committed reference PNGs (`__screenshots__/`) for a targeted spec
     (requires an explicit filter argument; refused only when `GITHUB_ACTIONS` is
     non-empty so self-hosted T3 agents can update baselines directly):
@@ -124,6 +139,10 @@ cd apps/web && bun run test:run <file> --silent=false
     bash apps/web/scripts/visual-test.sh components --update ready-to-assign
     bash apps/web/scripts/visual-test.sh app --update login
     ```
+
+    If a test fails during `--update`, the PNGs that did change are still copied
+    back, the run still exits non-zero, and a warning lists them. Check each one
+    before committing it.
   - Failure diff artifacts (`expected` / `actual` / `diff`) are copied to the
     gitignored `apps/web/visual-results/<suite>/` directory (and uploaded as CI
     artifacts on failure).

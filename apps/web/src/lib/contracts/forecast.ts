@@ -73,6 +73,14 @@ export function isForecastExpenseGroup(kind: CategoryGroupKind): boolean {
 	return kind === "expense";
 }
 
+/** Whether a Category in a Category Group of `kind` has a Flex Bucket. */
+export function takesFlexBucket(
+	mode: BudgetMode,
+	kind: CategoryGroupKind,
+): boolean {
+	return mode === "forecast" && isForecastExpenseGroup(kind);
+}
+
 /**
  * Whether a Category in a Category Group of `kind` can hold a Planned amount:
  * income and expense Categories can, Credit Card Payment Categories never do.

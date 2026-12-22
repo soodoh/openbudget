@@ -13,6 +13,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { BudgetLandingRedirect } from "@/components/navigation/budget-landing-redirect";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import {
 	type BudgetRole,
@@ -22,13 +23,20 @@ import {
 import {
 	type DashboardAccountsSummaryPayload,
 	type DashboardBudgetSnapshotPayload,
+	type DashboardCashFlowPayload,
+	type DashboardNetWorthPayload,
 	type DashboardPreferences,
+	type DashboardRecentTransactionsPayload,
 	type DashboardResponse,
+	type DashboardUpcomingRecurringPayload,
 	DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE,
 	normalizeDashboardPreferences,
 	type UpdateDashboardPreferencesInput,
 } from "@/lib/contracts/dashboard";
+import type { RecurringOccurrenceDto } from "@/lib/contracts/recurring";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { Route as AccountsRoute } from "@/routes/_authenticated/budgets/$budgetId/accounts/index";
+import { stubRegisterApi } from "../register/register-harness";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -150,7 +158,96 @@ const defaultAccountsPayload: DashboardAccountsSummaryPayload = {
 	],
 };
 
+const netWorthPayload: DashboardNetWorthPayload = {
+	netWorth: 20_480_000,
+	change: { amount: 100_000, ratio: 0.0049, sinceMonth: "2026-01" },
+	families: [
+		{ family: "cash", label: "Cash", netWorth: 600_000 },
+		{ family: "credit_cards", label: "Credit Cards", netWorth: -120_000 },
+		{ family: "tracking", label: "Tracking", netWorth: 20_000_000 },
+	],
+	points: [
+		{ month: "2026-01", isToday: false, netWorth: 20_380_000 },
+		{ month: "2026-02", isToday: false, netWorth: 20_280_000 },
+		{ month: "2026-03", isToday: true, netWorth: 20_480_000 },
+	],
+};
+
+const cashFlowPayload: DashboardCashFlowPayload = {
+	month: "2026-03",
+	income: 600_000,
+	expenses: 400_000,
+	net: 200_000,
+	savingsRate: 1 / 3,
+	months: [
+		{ month: "2026-02", income: 300_000, expenses: 450_000, net: -150_000 },
+		{ month: "2026-03", income: 600_000, expenses: 400_000, net: 200_000 },
+	],
+};
+
+function makeOccurrence(
+	overrides: Partial<RecurringOccurrenceDto> &
+		Pick<RecurringOccurrenceDto, "scheduleId" | "dueDate" | "payeeName">,
+): RecurringOccurrenceDto {
+	return {
+		scheduleStatus: "active",
+		accountName: "Checking",
+		transferAccountName: null,
+		categoryName: null,
+		expectedAmount: -150_000,
+		status: "upcoming",
+		override: null,
+		awaitingConfirmation: false,
+		delta: null,
+		resolution: null,
+		...overrides,
+	};
+}
+
+/** The worked acceptance example's two Scheduled Transactions. */
+const upcomingPayload: DashboardUpcomingRecurringPayload = {
+	through: "2026-04-24",
+	totalDue: 158_000,
+	occurrences: [
+		makeOccurrence({
+			scheduleId: "rent",
+			dueDate: "2026-03-20",
+			payeeName: "Rent",
+			status: "missed",
+		}),
+		makeOccurrence({
+			scheduleId: "internet",
+			dueDate: "2026-04-05",
+			payeeName: "Internet",
+			expectedAmount: -8_000,
+		}),
+	],
+};
+
+const recentPayload: DashboardRecentTransactionsPayload = {
+	needsReviewCount: 1,
+	transactions: [
+		{
+			id: "tx-market",
+			date: "2026-03-24",
+			amount: -4_500,
+			accountName: "Checking",
+			payeeName: "Market",
+			categoryName: "Groceries",
+			reviewStatus: "needs_review",
+			entryKind: "normal",
+			isTransfer: false,
+			splitCount: 0,
+			accountClosed: false,
+		},
+	],
+};
+
 interface FakeDashboardApiOptions {
+	upcomingRecurring?: DashboardUpcomingRecurringPayload;
+	recentTransactions?: DashboardRecentTransactionsPayload;
+	netWorth?: DashboardNetWorthPayload;
+	cashFlow?: DashboardCashFlowPayload;
 	budget: BudgetSummary;
 	budgetSnapshot: DashboardBudgetSnapshotPayload;
 	accountsSummary?: DashboardAccountsSummaryPayload;
@@ -164,7 +261,14 @@ function createFakeDashboardApi({
 	accountsSummary = defaultAccountsPayload,
 	initialPrefsByUser = {},
 	activeUserId = "user-1",
+	netWorth,
+	cashFlow,
+	upcomingRecurring,
+	recentTransactions,
 }: FakeDashboardApiOptions) {
+	let upcoming = upcomingRecurring;
+	let recent = recentTransactions;
+	const writes = vi.fn();
 	const prefsByUser = new Map<string, DashboardPreferences>(
 		Object.entries(initialPrefsByUser),
 	);
@@ -183,16 +287,17 @@ function createFakeDashboardApi({
 		const registered: DashboardWidgetId[] = [
 			"budget_snapshot",
 			"accounts_summary",
+			...(netWorth ? (["net_worth"] as const) : []),
+			...(cashFlow ? (["cash_flow"] as const) : []),
+			...(upcoming ? (["upcoming_recurring"] as const) : []),
+			...(recent ? (["recent_transactions"] as const) : []),
 		];
 		const widgets = preferences.widgetOrder
 			.filter((id) => registered.includes(id))
 			.map((id) => ({
 				id,
 				label: DASHBOARD_WIDGET_LABELS[id],
-				description:
-					id === "budget_snapshot"
-						? "Monthly budget status and progress."
-						: "Open account balances by family.",
+				description: `${DASHBOARD_WIDGET_LABELS[id]} description.`,
 				visible: !hidden.has(id),
 			}));
 		const payloads: DashboardResponse["payloads"] = {};
@@ -201,6 +306,14 @@ function createFakeDashboardApi({
 		}
 		if (!hidden.has("accounts_summary")) {
 			payloads.accounts_summary = accountsSummary;
+		}
+		if (netWorth && !hidden.has("net_worth")) payloads.net_worth = netWorth;
+		if (cashFlow && !hidden.has("cash_flow")) payloads.cash_flow = cashFlow;
+		if (upcoming && !hidden.has("upcoming_recurring")) {
+			payloads.upcoming_recurring = upcoming;
+		}
+		if (recent && !hidden.has("recent_transactions")) {
+			payloads.recent_transactions = recent;
 		}
 		return {
 			budgetId: budget.id,
@@ -258,6 +371,33 @@ function createFakeDashboardApi({
 				prefsByUser.set(currentUserId, reset);
 				return Response.json(reset);
 			}
+			const post = /\/scheduled-transactions\/([^/]+)\/post$/.exec(url);
+			if (method === "POST" && post && upcoming) {
+				writes(method, url, body);
+				const occurrences = upcoming.occurrences.filter(
+					({ scheduleId }) => scheduleId !== post[1],
+				);
+				upcoming = {
+					...upcoming,
+					totalDue: occurrences.reduce(
+						(total, { expectedAmount }) => total - expectedAmount,
+						0,
+					),
+					occurrences,
+				};
+				return Response.json({ transactionId: "tx-posted" });
+			}
+			const patch = /\/transactions\/([^/]+)$/.exec(url);
+			if (method === "PATCH" && patch && recent) {
+				writes(method, url, body);
+				recent = {
+					needsReviewCount: recent.needsReviewCount - 1,
+					transactions: recent.transactions.map((row) =>
+						row.id === patch[1] ? { ...row, ...body } : row,
+					),
+				};
+				return Response.json({});
+			}
 			throw new Error(`Unexpected request: ${method} ${url}`);
 		},
 	);
@@ -265,6 +405,7 @@ function createFakeDashboardApi({
 
 	return {
 		mutations,
+		writes,
 		fetchMock,
 		getPrefs,
 		setActiveUser(userId: string) {
@@ -330,6 +471,11 @@ async function renderDashboardApp({
 				}),
 				createRoute({
 					getParentRoute: () => budgetRoute,
+					path: "reports",
+					component: () => <h1>Reports View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
 					path: "settings",
 					component: () => <h1>Settings View</h1>,
 				}),
@@ -339,6 +485,18 @@ async function renderDashboardApp({
 	});
 	const rendered = await render(<RouterProvider router={router} />);
 	return { router, client, ...rendered };
+}
+
+/** Fails on a currency figure in visible text, tooltips or accessible labels. */
+function expectNoRawAmounts(container: Element) {
+	expect(container.textContent).not.toMatch(/\$[\d,]+/);
+	for (const element of container.querySelectorAll(
+		"[title], [aria-label], [aria-valuetext]",
+	)) {
+		for (const attribute of ["title", "aria-label", "aria-valuetext"]) {
+			expect(element.getAttribute(attribute) ?? "").not.toMatch(/\$[\d,]+/);
+		}
+	}
 }
 
 function visibleBandTitles(): string[] {
@@ -958,5 +1116,293 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 				page.getByRole("button", { name: "Budget Snapshot", exact: true }),
 			)
 			.toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("shows the Net Worth Trend with its change, account families and sparkline, and opens the Net Worth report", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+		});
+		const { router } = await renderDashboardApp({ budget: zeroBasedBudget });
+		const band = page.getByRole("region", { name: "Net Worth Trend" });
+
+		await expect.element(band.getByText("$204,800.00").first()).toBeVisible();
+		await expect
+			.element(band.getByText("+$1,000.00 (+0.5%) since end of Jan 2026"))
+			.toBeVisible();
+		await expect.element(band.getByText("Credit Cards")).toBeVisible();
+		await expect.element(band.getByText("-$1,200.00")).toBeVisible();
+		await expect.element(band.getByText("$200,000.00")).toBeVisible();
+		await expect
+			.element(
+				band.getByRole("img", {
+					name: "Net Worth, Jan 2026 to Today: $203,800.00 to $204,800.00",
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(band.getByRole("img", { name: "Feb 2026: $202,800.00" }))
+			.toHaveAttribute("title", "Feb 2026: $202,800.00");
+
+		await band.getByRole("link", { name: "Net Worth report" }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/reports"),
+		);
+		expect(router.state.location.search).toEqual({ report: "net_worth" });
+	});
+
+	it("shows this month's Cash Flow with bars scaled to the largest month", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			cashFlow: cashFlowPayload,
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+		const band = page.getByRole("region", {
+			name: "Cash Flow / Spending Trend",
+		});
+
+		await expect.element(band.getByText("+$2,000.00")).toBeVisible();
+		await expect.element(band.getByText("$6,000.00").first()).toBeVisible();
+		await expect.element(band.getByText("$4,000.00")).toBeVisible();
+		await expect.element(band.getByText("33.3%")).toBeVisible();
+		const bar = (name: string) =>
+			band.getByRole("img", { name }).element() as HTMLElement;
+		expect(bar("Income, Mar 2026: $6,000.00").title).toBe(
+			"Income, Mar 2026: $6,000.00",
+		);
+		const height = (name: string) =>
+			(bar(name).firstElementChild as HTMLElement).style.height;
+		expect(height("Income, Mar 2026: $6,000.00")).toBe("100%");
+		expect(height("Expenses, Feb 2026: $4,500.00")).toBe("75%");
+		expect(height("Income, Feb 2026: $3,000.00")).toBe("50%");
+	});
+
+	it("completes the worked acceptance example (T2 + T3): hides Net Worth Trend and masks every figure, keeping Cash Flow's shape", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+			cashFlow: cashFlowPayload,
+			initialPrefsByUser: {
+				"user-1": normalizeDashboardPreferences(
+					{ hiddenWidgetIds: ["net_worth"] },
+					"zero_based",
+				),
+			},
+		});
+		const { router, container } = await renderDashboardApp({
+			budget: zeroBasedBudget,
+			hideAmounts: true,
+		});
+		const band = page.getByRole("region", {
+			name: "Cash Flow / Spending Trend",
+		});
+
+		await expect.element(band.getByText("33.3%")).toBeVisible();
+		await expect.element(band.getByText("Mar 2026").first()).toBeVisible();
+		await expect
+			.element(page.getByRole("region", { name: "Net Worth Trend" }))
+			.not.toBeInTheDocument();
+		const bar = band
+			.getByRole("img", { name: `Income, Feb 2026: ${AMOUNT_MASK}` })
+			.element() as HTMLElement;
+		expect(bar.title).toBe(`Income, Feb 2026: ${AMOUNT_MASK}`);
+		expect((bar.firstElementChild as HTMLElement).style.height).toBe("50%");
+		expectNoRawAmounts(container);
+
+		await band.getByRole("link", { name: "Income vs. Expense report" }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.pathname).toBe("/budgets/zb-1/reports"),
+		);
+		expect(router.state.location.search).toEqual({ report: "income_expense" });
+	});
+
+	it("masks the Net Worth Trend's amounts and change, keeping its line and months", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			netWorth: netWorthPayload,
+		});
+		const { container } = await renderDashboardApp({
+			budget: zeroBasedBudget,
+			hideAmounts: true,
+		});
+		const band = page.getByRole("region", { name: "Net Worth Trend" });
+
+		await expect
+			.element(band.getByText(`${AMOUNT_MASK} since end of Jan 2026`))
+			.toBeVisible();
+		await expect
+			.element(band.getByText("Jan 2026", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(band.getByRole("img", { name: `Feb 2026: ${AMOUNT_MASK}` }))
+			.toBeVisible();
+		expect(band.element().textContent).not.toContain("%");
+		expect(
+			band.element().querySelector("polyline")?.getAttribute("points"),
+		).toContain(",100 ");
+		expectNoRawAmounts(container);
+	});
+});
+
+describe("Dashboard activity bands", () => {
+	const upcomingBand = () =>
+		page.getByRole("region", { name: "Upcoming Recurring" });
+	const recentBand = () =>
+		page.getByRole("region", { name: "Recent Transactions" });
+
+	function stubActivity(budget: BudgetSummary) {
+		return createFakeDashboardApi({
+			budget,
+			budgetSnapshot: zeroBasedSnapshot,
+			upcomingRecurring: upcomingPayload,
+			recentTransactions: recentPayload,
+		});
+	}
+
+	it("shows an Editor the due schedules and recent rows, with Enter Now and Mark Reviewed refreshing them", async () => {
+		const budget: BudgetSummary = { ...zeroBasedBudget, role: "editor" };
+		const api = stubActivity(budget);
+		const { router } = await renderDashboardApp({ budget });
+
+		const upcoming = upcomingBand();
+		await expect.element(upcoming.getByText("$1,580.00")).toBeVisible();
+		await expect.element(upcoming.getByText("Missed / Past due")).toBeVisible();
+		await expect.element(upcoming.getByText("Upcoming / Due")).toBeVisible();
+		await expect
+			.element(upcoming.getByRole("link", { name: /Recurring/ }))
+			.toHaveAttribute("href", "/budgets/zb-1/recurring");
+
+		const recent = recentBand();
+		await expect.element(recent.getByText("Market")).toBeVisible();
+		await expect.element(recent.getByText("-$45.00")).toBeVisible();
+		await expect.element(recent.getByText(/Groceries/)).toBeVisible();
+		await expect
+			.element(recent.getByRole("link", { name: "1 Needs Review" }))
+			.toHaveAttribute(
+				"href",
+				"/budgets/zb-1/accounts?reviewStatus=needs_review",
+			);
+
+		await recent
+			.getByRole("button", { name: "Mark transaction Market as reviewed" })
+			.click();
+		await expect
+			.element(recent.getByRole("link", { name: "0 Needs Review" }))
+			.toBeVisible();
+		await expect.element(recent.getByText("Reviewed")).toBeVisible();
+		await expect
+			.element(recent.getByRole("button", { name: /as reviewed/ }))
+			.not.toBeInTheDocument();
+		expect(api.writes).toHaveBeenLastCalledWith(
+			"PATCH",
+			"/api/budgets/zb-1/transactions/tx-market",
+			{ reviewStatus: "reviewed" },
+		);
+
+		await upcoming
+			.getByRole("button", { name: "Enter Now Rent on Fri, Mar 20" })
+			.click();
+		await expect.element(upcoming.getByText("$80.00").first()).toBeVisible();
+		await expect.element(upcoming.getByText("Rent")).not.toBeInTheDocument();
+		expect(api.writes).toHaveBeenLastCalledWith(
+			"POST",
+			"/api/budgets/zb-1/scheduled-transactions/rent/post",
+			{ occurrenceDate: "2026-03-20" },
+		);
+
+		await recent.getByRole("link", { name: "0 Needs Review" }).click();
+		await vi.waitFor(() =>
+			expect(router.state.location.href).toBe(
+				"/budgets/zb-1/accounts?reviewStatus=needs_review",
+			),
+		);
+	});
+
+	it("shows a Viewer the same data with no write actions, and still lets them hide the bands", async () => {
+		const budget: BudgetSummary = { ...zeroBasedBudget, role: "viewer" };
+		stubActivity(budget);
+		await renderDashboardApp({ budget });
+
+		await expect.element(upcomingBand().getByText("$1,580.00")).toBeVisible();
+		await expect.element(recentBand().getByText("Market")).toBeVisible();
+		await expect
+			.element(recentBand().getByRole("link", { name: "1 Needs Review" }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole("button", { name: /Enter Now/ }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: /as reviewed/ }))
+			.not.toBeInTheDocument();
+
+		await page.getByRole("button", { name: "Hide Upcoming Recurring" }).click();
+		await expect.element(upcomingBand()).not.toBeInTheDocument();
+	});
+
+	it("masks every amount and locks Enter Now while Hide Amounts is on", async () => {
+		stubActivity(zeroBasedBudget);
+		await renderDashboardApp({ budget: zeroBasedBudget, hideAmounts: true });
+
+		await expect.element(recentBand().getByText("Market")).toBeVisible();
+		await expect.element(upcomingBand().getByText("Internet")).toBeVisible();
+		expectNoRawAmounts(upcomingBand().element());
+		expectNoRawAmounts(recentBand().element());
+		expect(
+			upcomingBand().element().textContent?.split(AMOUNT_MASK),
+		).toHaveLength(4);
+		await expect
+			.element(page.getByRole("button", { name: /Enter Now/ }))
+			.not.toBeInTheDocument();
+		// Reviewing changes no amount, so it stays available.
+		await expect
+			.element(page.getByRole("button", { name: /as reviewed/ }))
+			.toBeVisible();
+	});
+
+	it("opens All Accounts from the reviewStatus search param with the Needs Review filter active", async () => {
+		const { transactionListRequests } = stubRegisterApi("editor", []);
+		const root = createRootRoute({
+			component: () => (
+				<QueryClientProvider
+					client={
+						new QueryClient({
+							defaultOptions: { queries: { retry: false } },
+						})
+					}
+				>
+					<TooltipProvider>
+						<Outlet />
+					</TooltipProvider>
+				</QueryClientProvider>
+			),
+		});
+		const accounts = AccountsRoute.update({
+			id: "/budgets/$budgetId/accounts/",
+			path: "/budgets/$budgetId/accounts",
+			getParentRoute: () => root,
+		} as never);
+		const router = createRouter({
+			routeTree: root.addChildren([accounts]),
+			history: createMemoryHistory({
+				initialEntries: [
+					"/budgets/budget-1/accounts?reviewStatus=needs_review",
+				],
+			}),
+		});
+		await render(<RouterProvider router={router} />);
+
+		const pill = page
+			.getByRole("group", { name: "Quick status filters" })
+			.getByRole("button", { name: "Needs Review", exact: true });
+		await expect.element(pill).toHaveAttribute("aria-pressed", "true");
+		await vi.waitFor(() =>
+			expect(transactionListRequests.at(-1)).toContain(
+				"reviewStatus=needs_review",
+			),
+		);
 	});
 });

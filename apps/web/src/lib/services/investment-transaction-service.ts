@@ -7,7 +7,6 @@ import {
 import {
 	type BudgetRole,
 	type Day,
-	INVESTMENT_TRANSACTION_KIND_TRAITS,
 	investmentTransactionMovesCash,
 } from "@/lib/contracts/common";
 import {
@@ -23,7 +22,7 @@ import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	applyInvestmentTransaction,
 	InvestmentTransactionRefusal,
-	investmentTransactionTotal,
+	recordedTotalAmount,
 } from "@/lib/investments/transaction-engine";
 import { safeAddMinor } from "@/lib/investments/valuation";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
@@ -188,10 +187,12 @@ export class InvestmentTransactionService {
 				}
 
 				const currency = holding?.quoteCurrency ?? budgetRow.currency;
-				const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[parsed.kind];
-				const totalAmount = traits.unitPrice
-					? investmentTransactionTotal(quantity, unitPrice)
-					: (parsed.totalAmount ?? 0);
+				const totalAmount = recordedTotalAmount({
+					kind: parsed.kind,
+					quantity,
+					unitPrice,
+					totalAmount: parsed.totalAmount,
+				});
 				const currencyRefusal = cashSettlementCurrencyRefusal(
 					currency,
 					budgetRow.currency,

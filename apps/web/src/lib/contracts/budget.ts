@@ -232,7 +232,8 @@ export interface UpdateBudgetInput
 }
 
 /** A Fresh Start review step shown after its details, before confirming. */
-export type FreshStartReviewStepId = "flex-buckets" | "rollover-balances";
+export type FreshStartReviewStepId =
+	"flex-buckets" | "rollover-balances" | "investment-accounts";
 
 export interface FreshStartInput {
 	name: string;

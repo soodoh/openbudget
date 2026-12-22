@@ -95,6 +95,14 @@ source.
 - Account Balance Snapshots: a valid date, and one per account and day.
 - Investment Holdings: belong to an Investment Account, pass the Holding
   input rules, and a manually priced Holding has a manual price.
+- Investment Transactions: belong to an Investment Account, any Holding they
+  name is in that account, and `investmentTransactionRecordRefusal`
+  (`lib/investments/transaction-engine.ts`): the recording rules
+  (`createInvestmentTransactionInputSchema`), a total equal to the one the
+  service would store (`recordedTotalAmount`, which it shares), and an ISO
+  currency. A buy, sell or split may name no Holding, since deleting a Holding
+  keeps its entries, and the currency may differ from the Holding's, which can
+  change later.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
   when `enabled === false && hasWarning === true`), Auto-Split line totals and
@@ -184,19 +192,68 @@ stages exactly what the preview showed:
 ## Monarch Money CSV bundles
 
 `sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
-(`bundle.transactionsFiles`, plus extensible optional slots for Balance History
-CSV, Budget CSV, and Preview overrides) into a **Forecast Mode** IR without
-touching `commitNormalizedImport`. Overlapping split exports deduplicate via
-Monarch's `Id` (`monarch:<id>`) with a deterministic SHA-256 content-hash
-fallback incorporating per-file occurrence index so genuine same-day duplicate
-purchases survive. Non-zero `Transfer` and `Credit Card Payment` rows pair
-reciprocally across distinct accounts within ±3 days, clearing `categoryRef` on
-same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
-`MigrationPreview` with non-blocking warnings.
+(`bundle.transactionsFiles`), an optional Budget CSV (`bundle.budgetFile`), an
+optional Balance History CSV (`bundle.balanceHistoryFile`) and the Preview
+overrides (`bundle.overrides`) into a **Forecast Mode** IR without touching
+`commitNormalizedImport`. An account's `ref` comes from its name, not its
+position, so overrides keyed by it survive a change of files. Overlapping
+split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
+deterministic SHA-256 content-hash fallback incorporating per-file occurrence
+index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
+`Credit Card Payment` rows pair reciprocally across distinct accounts within ±3
+days, clearing `categoryRef` on same-boundary pairs; unpaired transfer rows and
+`Owner` labels surface in `MigrationPreview` with non-blocking warnings.
+
+`sources/monarch-budget-csv.ts` parses the Budget CSV: one row per Category,
+with `Category Group` (or `Group`), `Category`, and one **Planned** column per
+month (`2026-01`, `2026-01-01`, `Jan 2026` or `January 2026`). No real Monarch
+export has been checked against this layout yet (see the human verification
+checklist in #61).
+
+- The file defines the Category Groups and their order. A group is `income` when
+  its name reads as income (`isRecognizedIncomeName`), otherwise `expense`.
+- The `Transfers` group is skipped with a warning. Transactions in its
+  Categories import as uncategorized.
+- Transactions attach to Categories by name, ignoring case and extra spaces. A
+  Category that only transactions use goes in the `Expenses` expense group with
+  a warning.
+- The latest month with an amount becomes a `from` Planned entry, so later
+  months inherit it. Earlier months become `month` entries. Blank cells store
+  nothing.
+- Unreadable CSVs, headers or amounts, and negative amounts, block the import.
+  Other columns, and rows without a Category, are skipped with a warning.
+
+`sources/monarch-balance-history-csv.ts` parses the Balance History CSV into
+**Account Balance Snapshots** with `source: "migration"`. No real Monarch export
+has been checked against this layout yet either.
+
+- The columns are `Date`, `Balance` and `Account`. `Account` can be missing when
+  the Transactions CSVs have exactly one account. Other columns are ignored.
+- Account names match those in the Transactions CSVs, ignoring case and extra
+  spaces. An account that only this file lists is imported too.
+- When an account has several rows for one day, the last one listed is kept,
+  with a warning.
+- Unreadable CSVs, missing columns, bad dates or amounts, and a file without
+  balances block the import.
+
+`sources/monarch-opening-balance.ts` (`anchorOpeningBalance`) works out each
+account's `opening` entry (Payee `Starting Balance`), since Monarch exports often
+start mid-history:
+
+- By default, an account is anchored to its latest snapshot: the opening amount
+  is the snapshot balance minus the transactions dated on or before its day.
+  Later transactions add to it.
+- `bundle.overrides.currentBalances[ref]` replaces that with a balance the user
+  entered, which is the balance after every imported transaction. `null` turns
+  anchoring off. Refs of unknown accounts are ignored.
+- The entry is dated on the earliest transaction, or on the snapshot's day when
+  that is earlier. A zero amount adds no entry.
+- `sourceBalance` is the anchored balance, so the Preview's balance check covers
+  it. It is `null` for an account that isn't anchored.
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 10 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 11 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -245,6 +302,7 @@ new version and adds the next one.
 | 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
 | 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
 | 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
+| 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -294,6 +352,16 @@ the optional `goalLinkKind` that goes with a rule's `linkGoalId`. No version 9
 rule could be saved with a Link to Goal action, so there is nothing to convert.
 Backups leave Goals out, so a rule that links to one restores without the
 action, disabled in Needs Attention.
+
+`upgradeFromVersion10` then reads a version 10 file as version 11 with no
+Investment Transactions. A file older than version 11 that already has the
+section is reported as damaged. Holdings and cash settlement balances are
+backed up as they stand, so restore never replays Investment Transactions: they
+come back as records only, on the restored Holding they name, with their
+`createdAt`, which orders the entries of one day.
+
+A backup never holds Market Data API keys, the Budget's Market Data settings, or
+the price and FX rate caches.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only

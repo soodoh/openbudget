@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import {
 	budgetMember,
+	category,
 	categoryGroup,
 	financialAccount,
 	payee,
@@ -12,14 +13,15 @@ import type { FlexBucket } from "@/lib/contracts/common";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
 import {
 	REPORT_FILTER_DIMENSION_FIELDS,
+	REPORT_FILTER_ID_FIELDS,
 	type ReportFilterDimension,
-	type ReportFilterField,
+	type ReportFilterIdField,
 	type ReportFilterRule,
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
 import { flexBucketsByCategory } from "@/lib/planning/forecast-month-engine";
 import { requireForecastMode } from "../budget-mode-guard";
-import { loadForecastStructure } from "../forecast-planning-service";
+import { loadForecastStructure } from "../forecast-structure";
 import {
 	type EffectiveLedgerLineItem,
 	type LedgerReadDb,
@@ -77,32 +79,12 @@ export function loadReportFilter(
 				},
 			]),
 	);
-	requireKnown(filters, "accountIds", accountById, "Account");
-	requireKnown(filters, "categoryIds", categoryById, "Category");
-	requireKnown(
-		filters,
-		"categoryGroupIds",
-		idsInBudget(db, categoryGroup, budgetId, filters, "categoryGroupIds"),
-		"Category Group",
-	);
-	requireKnown(
-		filters,
-		"payeeIds",
-		idsInBudget(db, payee, budgetId, filters, "payeeIds"),
-		"Payee",
-	);
-	requireKnown(
-		filters,
-		"tagIds",
-		idsInBudget(db, tag, budgetId, filters, "tagIds"),
-		"Tag",
-	);
-	requireKnown(
-		filters,
-		"attributedUserIds",
-		memberUserIds(db, budgetId),
-		"Member",
-	);
+	const known = loadKnownReportReferences(db, budgetId, [filters]);
+	for (const field of REPORT_FILTER_ID_FIELDS) {
+		if (listedIds(filters, field).some((id) => !known[field].has(id))) {
+			throw new ServiceError(404, `${REFERENCE_LABELS[field]} not found`);
+		}
+	}
 
 	const bucketByCategory = loadFlexBuckets(db, budgetId, filters);
 
@@ -219,50 +201,78 @@ function tagsByRow(
 	return tags;
 }
 
-function memberUserIds(db: LedgerReadDb, budgetId: string): Set<string> {
-	const rows = db
+const REFERENCE_LABELS: Record<ReportFilterIdField, string> = {
+	accountIds: "Account",
+	categoryGroupIds: "Category Group",
+	categoryIds: "Category",
+	payeeIds: "Payee",
+	tagIds: "Tag",
+	attributedUserIds: "Member",
+};
+
+/** Which of the records that any of `filtersList` names are in the Budget. */
+export function loadKnownReportReferences(
+	db: LedgerReadDb,
+	budgetId: string,
+	filtersList: readonly ReportFilters[],
+): Record<ReportFilterIdField, ReadonlySet<string>> {
+	const listed = (field: ReportFilterIdField) => [
+		...new Set(filtersList.flatMap((filters) => listedIds(filters, field))),
+	];
+	const inBudget = (
+		table:
+			| typeof financialAccount
+			| typeof categoryGroup
+			| typeof payee
+			| typeof tag,
+		field: ReportFilterIdField,
+	) => {
+		const ids = listed(field);
+		if (ids.length === 0) return new Set<string>();
+		const rows = db
+			.select({ id: table.id })
+			.from(table)
+			.where(and(eq(table.budgetId, budgetId), inArray(table.id, ids)))
+			.all();
+		return new Set(rows.map(({ id }) => id));
+	};
+	const categoryIds = listed("categoryIds");
+	const categories =
+		categoryIds.length === 0
+			? []
+			: db
+					.select({ id: category.id })
+					.from(category)
+					.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+					.where(
+						and(
+							eq(categoryGroup.budgetId, budgetId),
+							inArray(category.id, categoryIds),
+						),
+					)
+					.all();
+	const members = db
 		.select({ userId: budgetMember.userId })
 		.from(budgetMember)
 		.where(eq(budgetMember.budgetId, budgetId))
 		.all();
-	return new Set(rows.map(({ userId }) => userId));
+	return {
+		accountIds: inBudget(financialAccount, "accountIds"),
+		categoryGroupIds: inBudget(categoryGroup, "categoryGroupIds"),
+		categoryIds: new Set(categories.map(({ id }) => id)),
+		payeeIds: inBudget(payee, "payeeIds"),
+		tagIds: inBudget(tag, "tagIds"),
+		attributedUserIds: new Set(members.map(({ userId }) => userId)),
+	};
 }
 
-/** Every filter field that names rows by ID. */
-type IdField = Exclude<ReportFilterField, "accountFamilies" | "flexBuckets">;
-
-function listedIds(filters: ReportFilters, field: IdField): string[] {
+function listedIds(
+	filters: ReportFilters,
+	field: ReportFilterIdField,
+): string[] {
 	return [...filters.include[field], ...filters.exclude[field]].filter(
 		(id) => id !== null,
 	);
-}
-
-function idsInBudget(
-	db: LedgerReadDb,
-	table: typeof categoryGroup | typeof payee | typeof tag,
-	budgetId: string,
-	filters: ReportFilters,
-	field: IdField,
-): Set<string> {
-	const ids = listedIds(filters, field);
-	if (ids.length === 0) return new Set();
-	const rows = db
-		.select({ id: table.id })
-		.from(table)
-		.where(and(eq(table.budgetId, budgetId), inArray(table.id, ids)))
-		.all();
-	return new Set(rows.map(({ id }) => id));
-}
-
-function requireKnown(
-	filters: ReportFilters,
-	field: IdField,
-	known: { has(id: string): boolean },
-	label: string,
-): void {
-	if (listedIds(filters, field).some((id) => !known.has(id))) {
-		throw new ServiceError(404, `${label} not found`);
-	}
 }
 
 /**

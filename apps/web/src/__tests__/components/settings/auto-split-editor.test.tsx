@@ -404,3 +404,36 @@ it("offers Member Attribution condition, action, and per-split selectors on a so
 		}),
 	);
 });
+
+it("keeps a split line's tag picker clear of its remove button on a phone", async () => {
+	await page.viewport(390, 844);
+	stubRulesApi([]);
+	await openDraft(
+		[costco],
+		splitActions({
+			type: "autoSplit",
+			mode: "percent",
+			lines: [
+				percentLine("c-groceries", 5000),
+				percentLine("c-household", 5000),
+			],
+		}),
+	);
+
+	for (const n of [1, 2]) {
+		const tags = line(n)
+			.getByRole("combobox", { name: `Split line ${n} tags` })
+			.element()
+			.getBoundingClientRect();
+		const remove = line(n)
+			.getByRole("button", { name: `Remove split line ${n}` })
+			.element()
+			.getBoundingClientRect();
+		const overlaps =
+			tags.left < remove.right &&
+			remove.left < tags.right &&
+			tags.top < remove.bottom &&
+			remove.top < tags.bottom;
+		expect(overlaps).toBe(false);
+	}
+});

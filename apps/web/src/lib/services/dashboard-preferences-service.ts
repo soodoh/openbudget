@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { budgetMember, userBudgetDashboardPref } from "@/db/schema";
-import { BUDGET_MODE_LABELS } from "@/lib/contracts/common";
+import { BUDGET_MODE_LABELS, type BudgetMode } from "@/lib/contracts/common";
 import {
 	type DashboardPreferences,
 	findModeIneligibleDashboardWidgets,
@@ -64,6 +64,40 @@ export function readStoredPreferenceRow(
 			),
 		)
 		.get();
+}
+
+/**
+ * Fresh Start copies the initiating user's saved preferences onto the new
+ * Budget, adapted to its mode. Without a saved row, the new Budget gets none.
+ */
+export function cloneDashboardPreference(
+	tx: DbExecutor,
+	{
+		userId,
+		sourceBudgetId,
+		targetBudgetId,
+		targetMode,
+	}: {
+		userId: string;
+		sourceBudgetId: string;
+		targetBudgetId: string;
+		targetMode: BudgetMode;
+	},
+) {
+	const stored = readStoredPreferenceRow(tx, userId, sourceBudgetId);
+	if (!stored) return;
+	const { defaultLandingTab, widgetOrder, hiddenWidgetIds } =
+		normalizeDashboardPreferences(stored, targetMode);
+	tx.insert(userBudgetDashboardPref)
+		.values({
+			id: generateId(),
+			userId,
+			budgetId: targetBudgetId,
+			defaultLandingTab,
+			widgetOrder,
+			hiddenWidgetIds,
+		})
+		.run();
 }
 
 export class DashboardPreferencesService {

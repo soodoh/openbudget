@@ -13,9 +13,9 @@ import type {
 	FlexBucketSuggestion,
 	FreshStartRolloverBalance,
 } from "@/lib/contracts/forecast";
-import { parkPointer } from "../fixtures/pointer";
+import { captureVisual } from "../capture";
 import { VISUAL_BUDGET_ID, VISUAL_NOW } from "../fixtures/zero-based-budget";
-import { renderVisual, settleVisualFrame } from "../helpers";
+import { renderVisual } from "../helpers";
 
 const suggestions: FlexBucketSuggestion[] = [
 	{
@@ -120,9 +120,7 @@ describe("Fresh Start Forecast review steps", () => {
 			await expect
 				.element(dialog.getByLabelText("Flex Bucket for Dining Out"))
 				.toBeVisible();
-			await parkPointer();
-			await settleVisualFrame();
-			await expect(dialog).toMatchScreenshot(`fresh-start-flex-${viewport}`);
+			await captureVisual(dialog, `fresh-start-flex-${viewport}`);
 		},
 	);
 
@@ -133,11 +131,7 @@ describe("Fresh Start Forecast review steps", () => {
 			await expect
 				.element(dialog.getByLabelText("Starting balance for Flex Budget"))
 				.toBeVisible();
-			await parkPointer();
-			await settleVisualFrame();
-			await expect(dialog).toMatchScreenshot(
-				`fresh-start-rollover-${viewport}`,
-			);
+			await captureVisual(dialog, `fresh-start-rollover-${viewport}`);
 		},
 	);
 });

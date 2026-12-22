@@ -10,13 +10,14 @@ case ${1:-} in
 	pr-scope)
 		[[ $# -eq 3 ]] || fail 'usage: ci-gate.sh pr-scope <base> <head>'
 		# Keep this path list in sync with CI's push trigger so releases are unchanged.
-		# bunfig.toml and renovate.json are PR-only: a change to either must run
-		# check:release-age, but releases nothing.
+		# bunfig.toml, renovate.json and lefthook.yml are PR-only: they release nothing, but a
+		# change to either of the first two must run check:release-age, and a change to
+		# lefthook.yml must run the pre-commit typecheck test.
 		status=0
 		git diff --quiet --no-ext-diff --no-renames "$2...$3" -- \
 			.nvmrc Dockerfile .dockerignore apps/web/ deploy/ scripts/ package.json \
 			bun.lock turbo.json biome.json .changeset/ .github/workflows/ci.yml \
-			.github/workflows/release.yml bunfig.toml renovate.json || status=$?
+			.github/workflows/release.yml bunfig.toml renovate.json lefthook.yml || status=$?
 		case "$status" in
 			0) printf 'false\n' ;;
 			1) printf 'true\n' ;;

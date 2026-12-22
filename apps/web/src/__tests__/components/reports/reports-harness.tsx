@@ -102,7 +102,7 @@ export async function renderReports() {
 }
 
 /** Mounts the real page, as the generated route tree does, beside a stub Register. */
-export async function renderReportsPage() {
+export async function renderReportsPage(search = "") {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -128,7 +128,7 @@ export async function renderReportsPage() {
 	const router = createRouter({
 		routeTree: root.addChildren([reports, register]),
 		history: createMemoryHistory({
-			initialEntries: ["/budgets/report-budget/reports"],
+			initialEntries: [`/budgets/report-budget/reports${search}`],
 		}),
 	});
 	await render(<RouterProvider router={router} />);
@@ -249,7 +249,7 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
-		if (path.endsWith("/saved-reports")) return savedReports(init);
+		if (path.includes("/saved-reports")) return savedReports(url, init);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);

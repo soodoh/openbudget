@@ -18,6 +18,7 @@ import type {
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
+import { BANK_SYNC_URL, bankSyncOverview } from "../bank-sync-fixtures";
 import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 const ACCOUNT_URL = "/api/budgets/b1/investments/inv-1";
@@ -165,6 +166,7 @@ function stubApi(transactions: InvestmentTransactionDto[] = [sell]) {
 			requests.push({ url, method, body });
 			if (url === ACCOUNT_URL) return Response.json(buildDetail());
 			if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+			if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 			if (url === `${ACCOUNT_URL}/transactions` && method === "GET") {
 				return Response.json(list);
 			}

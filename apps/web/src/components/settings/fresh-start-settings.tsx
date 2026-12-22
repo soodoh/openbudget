@@ -5,6 +5,7 @@ import {
 	chosenFlexBuckets,
 	FreshStartFlexBucketsStep,
 } from "@/components/settings/fresh-start-flex-buckets-step";
+import { FreshStartInvestmentAccountsStep } from "@/components/settings/fresh-start-investment-accounts-step";
 import {
 	chosenRolloverBalances,
 	currentRolloverBalances,
@@ -47,17 +48,28 @@ import { useBankSyncOverview } from "@/lib/hooks/use-bank-sync";
 import {
 	useFlexBucketSuggestions,
 	useFreshStartBudget,
+	useFreshStartInvestmentAccounts,
 	useFreshStartRolloverBalances,
 } from "@/lib/hooks/use-budgets";
 import { useMembers } from "@/lib/hooks/use-members";
 
-/** The review steps a Fresh Start from `sourceMode` into `targetMode` shows. */
+/**
+ * The review steps a Fresh Start from `sourceMode` into `targetMode` shows:
+ * the mode pair's own, then any Investment Accounts, which carry over the same
+ * way into either mode.
+ */
 function freshStartReviewSteps(
 	sourceMode: BudgetMode,
 	targetMode: BudgetMode,
+	reviewsInvestmentAccounts: boolean,
 ): FreshStartReviewStepId[] {
-	if (targetMode !== "forecast") return [];
-	return sourceMode === "zero_based" ? ["flex-buckets"] : ["rollover-balances"];
+	const steps: FreshStartReviewStepId[] = [];
+	if (targetMode === "forecast")
+		steps.push(
+			sourceMode === "zero_based" ? "flex-buckets" : "rollover-balances",
+		);
+	if (reviewsInvestmentAccounts) steps.push("investment-accounts");
+	return steps;
 }
 
 function getConversionPreview(
@@ -68,10 +80,14 @@ function getConversionPreview(
 	carriesOver: string[];
 	transforms: string[];
 	staysArchived: string;
+	/** What happens to Goals when the Budget Mode changes (ADR-0005). */
+	goalsNotice?: string;
 } {
 	const sharedCarryOver = [
 		"Currency, timezone, and open Budget Accounts & Tracking Accounts (non-zero net balances become opening balances on the start month).",
+		"Open Investment Accounts in their current valuation mode: with their Holdings and cash settlement balance, or as Balance Only with an opening balance.",
 		"Expense Category Groups and Categories (including notes and hidden state), Tags, Payees, active Scheduled Transactions, and Import Mappings.",
+		"Saved Reports. Filters on anything that doesn't carry over, such as closed accounts, are removed.",
 	];
 
 	if (sourceMode === "zero_based" && targetMode === "zero_based") {
@@ -81,7 +97,7 @@ function getConversionPreview(
 				"Credit Card Payment Categories (linked to cloned credit cards) and Targets; positive cash opening balances feed Ready to Assign.",
 			],
 			transforms: [],
-			staysArchived: `Transaction history, monthly assignments, and closed accounts stay archived in ${budgetName}.`,
+			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly assignments, and closed accounts stay archived in ${budgetName}.`,
 		};
 	}
 
@@ -91,9 +107,10 @@ function getConversionPreview(
 				...sharedCarryOver,
 				"Income Category Groups and Categories (no Credit Card Payment Categories or Targets are created).",
 				"Forecast Layout, By Group and By Category settings, Flex Buckets, and Rollover settings. You choose each Rollover's starting balance before creating the budget.",
+				"Active Save Up and Pay Down Goals with their Fund Allocations and linked liabilities on open accounts, including completed Goals. Save Up progress restarts from Fund Allocations, without linked transactions. A Pay Down Goal with no tracked liability left carries over with no Monthly Planned.",
 			],
 			transforms: [],
-			staysArchived: `Transaction history, monthly plans, Rollover history, and closed accounts stay archived in ${budgetName}.`,
+			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly plans, Rollover history, archived Goals, transaction links to Goals, and closed accounts stay archived in ${budgetName}.`,
 		};
 	}
 
@@ -106,7 +123,9 @@ function getConversionPreview(
 				"Suggests a Flex Bucket for each expense Category for you to review before creating the budget.",
 				"Cloned credit card accounts become plain Budget Accounts without payment categories.",
 			],
-			staysArchived: `Transaction history, monthly assignments, Targets, Credit Card Payment Categories, and closed accounts stay archived in ${budgetName}.`,
+			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly assignments, Targets, Credit Card Payment Categories, and closed accounts stay archived in ${budgetName}.`,
+			goalsNotice:
+				"No Goals are created for you, and Targets don't become Goals. Add Save Up and Pay Down Goals in the new budget.",
 		};
 	}
 
@@ -116,8 +135,10 @@ function getConversionPreview(
 			"Drops Income Category Groups and Forecast-only metadata.",
 			"Auto-creates 1:1 linked Credit Card Payment Categories for open credit card Budget Accounts.",
 			"Positive cash opening balances route to Ready to Assign.",
+			"Removes Flex Bucket and income Category filters from Saved Reports, and groups Income vs. Expense reports by Payee.",
 		],
-		staysArchived: `Transaction history, Income Category Groups, Forecast-only metadata, and closed accounts stay archived in ${budgetName}.`,
+		staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, Income Category Groups, Forecast-only metadata, and closed accounts stay archived in ${budgetName}.`,
+		goalsNotice: `Goals and Fund Allocations stay archived in ${budgetName}. Zero-Based Mode has no Goals, so none are created, and Transaction Rules that link to one are turned off with a warning.`,
 	};
 }
 
@@ -132,9 +153,10 @@ export function FreshStartSettings({ budget }: { budget: BudgetSummary }) {
 				<CardDescription>
 					Create a new budget in the same Budget Mode or convert to the other
 					mode with your open accounts, categories, tags, payees, active
-					scheduled transactions, and import mappings. Current account balances
-					become opening balances in the new budget. Your original budget stays
-					untouched.
+					scheduled transactions, Saved Reports, and import mappings. Current
+					account balances become opening balances in the new budget, and
+					Investment Accounts valued from Holdings keep their Holdings. Your
+					original budget stays untouched.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -189,12 +211,21 @@ function FreshStartForm({
 	const [flexBucketChoices, setFlexBucketChoices] = useState<
 		Partial<Record<string, FlexBucket>>
 	>({});
-	/** 0 is the details step; review steps follow in order. */
-	const [stepIndex, setStepIndex] = useState(0);
+	const [chosenStepIndex, setStepIndex] = useState(0);
 	const valid = Boolean(name.trim()) && isValidMonth(month);
 	const preview = getConversionPreview(budget.mode, targetMode, budget.name);
 	const isCrossMode = budget.mode !== targetMode;
-	const reviewSteps = freshStartReviewSteps(budget.mode, targetMode);
+	const investmentAccounts = useFreshStartInvestmentAccounts(budget.id);
+	const reviewSteps = freshStartReviewSteps(
+		budget.mode,
+		targetMode,
+		investmentAccounts.isError || Boolean(investmentAccounts.data?.length),
+	);
+	/**
+	 * 0 is the details step; review steps follow in order. A refetch can drop the
+	 * Investment Accounts step while it is open.
+	 */
+	const stepIndex = Math.min(chosenStepIndex, reviewSteps.length);
 	const reviewStep = stepIndex > 0 ? reviewSteps[stepIndex - 1] : undefined;
 	const isLastStep = stepIndex >= reviewSteps.length;
 	const reviewsFlexBuckets = reviewSteps.includes("flex-buckets");
@@ -292,6 +323,14 @@ function FreshStartForm({
 					error={rolloverBalances.error?.message}
 				/>
 			)}
+			{reviewStep === "investment-accounts" && (
+				<FreshStartInvestmentAccountsStep
+					accounts={investmentAccounts.data ?? []}
+					budgetName={budget.name}
+					currency={budget.currency}
+					error={investmentAccounts.error?.message}
+				/>
+			)}
 			{stepIndex === 0 && (
 				<FreshStartDetails
 					budget={budget}
@@ -335,7 +374,15 @@ function FreshStartForm({
 						Back
 					</Button>
 				)}
-				<Button type="submit" disabled={!valid || freshStart.isPending}>
+				<Button
+					type="submit"
+					disabled={
+						!valid ||
+						freshStart.isPending ||
+						// Until these load, it isn't known whether they need a review.
+						investmentAccounts.isPending
+					}
+				>
 					{!isLastStep
 						? "Next"
 						: freshStart.isPending
@@ -421,6 +468,14 @@ function FreshStartDetails({
 						</ul>
 					</div>
 				)}
+				{preview.goalsNotice && (
+					<p
+						role="note"
+						className="rounded-md border border-foreground/20 bg-background p-2 font-medium text-foreground"
+					>
+						{preview.goalsNotice}
+					</p>
+				)}
 				<div>
 					<p className="font-medium text-foreground">Stays archived</p>
 					<p className="mt-1 text-muted-foreground">{preview.staysArchived}</p>
@@ -452,7 +507,7 @@ function ResetMemberAttributionOption({
 			</Label>
 			<p className="text-sm text-muted-foreground">
 				{checked
-					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning."
+					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning, and Saved Reports lose their filters for members."
 					: memberCount > 1
 						? `All ${memberCount} members and their roles carry over, and each open account keeps its Member Attribution.`
 						: "Each open account keeps its Member Attribution."}

@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances, categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -164,6 +164,10 @@ _Avoid_: Goal expense, goal withdrawal
 A transaction or split line linked to a **Goal** in **Forecast Mode** that adds its amount to the goal's funded balance without changing monthly **Actual**.
 _Avoid_: Goal deposit, goal credit
 
+**Double-Count Guard**:
+The check in **Forecast Mode** that a liability's payments are planned in one place: it flags a liability tracked by an active **Pay Down** **Goal** while an expense **Category** that also pays it has a **Planned** amount this month, and resolves the conflict by keeping either one. Each linked liability is tracked as `Pay Down Goal`, `Expense Category` or `Unplanned`.
+_Avoid_: Duplicate check, conflict warning
+
 ### Debt & Wealth
 
 **Loan Account**:
@@ -179,7 +183,7 @@ An off-budget wealth account (brokerage, retirement, HSA, 529, crypto, or other 
 _Avoid_: Brokerage account, portfolio account
 
 **Holding**:
-A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
+A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation. A synced Holding was reported by a **Bank Connection**, which keeps its quantity and average cost basis up to date and removes it once the position is closed; one a user added is never changed by a sync.
 _Avoid_: Position, ticker, lot
 
 **Investment Transaction**:
@@ -261,7 +265,7 @@ _Avoid_: Home screen, spotlight, overview
 ### Bank Sync
 
 **Bank Connection**:
-A **Budget**-scoped authenticated link to an external bank-sync provider that polls balances and transactions for one or more financial accounts.
+A **Budget**-scoped authenticated link to an external bank-sync provider that polls balances, transactions and (Plaid only) **Holdings** for one or more financial accounts.
 _Avoid_: Institution link, bridge, bank integration
 
 **Pending Transaction**:
@@ -269,7 +273,7 @@ An unsettled authorization received from a **Bank Connection** that appears in t
 _Avoid_: Hold, uncleared transaction, authorization
 
 **Sync Mode**:
-A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**).
+A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**). An **Investment Account** valued from its **Holdings** syncs those instead when the provider reports them, and imports no transactions.
 _Avoid_: Import mode, sync type
 
 **Transaction Match**:

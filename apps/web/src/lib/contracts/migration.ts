@@ -59,15 +59,33 @@ export const migrationNamedFileSchema = z.object({
 export type MigrationNamedFile = z.infer<typeof migrationNamedFileSchema>;
 
 /**
+ * Preview overrides for a Monarch Money **Migration Import**. Preview and
+ * Commit both stage with the same overrides, so the commit writes exactly what
+ * the preview showed.
+ */
+export const monarchImportOverridesSchema = z.strictObject({
+	/**
+	 * The balance each account should end at, by `MigrationPreviewAccount.ref`,
+	 * or null to import it without a Starting Balance. An account left out is
+	 * anchored to its latest **Account Balance Snapshot**, if it has one. Refs of
+	 * unknown accounts are ignored.
+	 */
+	currentBalances: z.record(z.string(), z.int().nullable()).optional(),
+});
+export type MonarchImportOverrides = z.infer<
+	typeof monarchImportOverridesSchema
+>;
+
+/**
  * Structured multi-file Monarch Money CSV bundle payload.
- * `balanceHistoryFile`, `budgetFile`, and `overrides` are extensible slots
- * reserved for follow-up Monarch bundle stages.
+ * `balanceHistoryFile` adds **Account Balance Snapshots**, and `budgetFile` the
+ * **Category Group** hierarchy and monthly **Planned** amounts.
  */
 export const monarchBundlePayloadSchema = z.object({
 	transactionsFiles: z.array(migrationNamedFileSchema).min(1),
 	balanceHistoryFile: migrationNamedFileSchema.nullable().optional(),
 	budgetFile: migrationNamedFileSchema.nullable().optional(),
-	overrides: z.record(z.string(), z.unknown()).optional(),
+	overrides: monarchImportOverridesSchema.optional(),
 });
 export type MonarchBundlePayload = z.infer<typeof monarchBundlePayloadSchema>;
 
@@ -216,6 +234,14 @@ export interface MigrationWarning {
 	message: string;
 }
 
+/** How Preview worked out an account's opening entry. */
+export interface MigrationPreviewOpeningAnchor {
+	/** The latest imported **Account Balance Snapshot**, the default anchor. */
+	latestSnapshot: { date: Day; balance: Minor } | null;
+	/** The Starting Balance entry to import, or null when none is needed. */
+	opening: { date: Day; amount: Minor } | null;
+}
+
 export interface MigrationPreviewAccount {
 	ref: string;
 	name: string;
@@ -224,6 +250,8 @@ export interface MigrationPreviewAccount {
 	sourceAccountType: string | null;
 	/** True when this account can be overridden to a Credit Card Budget Account in Preview. */
 	canOverrideAsCreditCard: boolean;
+	/** Null when the source has no Starting Balance to anchor. */
+	openingAnchor: MigrationPreviewOpeningAnchor | null;
 	family: "budget" | "tracking" | "investment";
 	onBudget: boolean;
 	closed: boolean;
@@ -310,9 +338,13 @@ export interface MigrationPreviewCounts {
 	/** Transfer pairs, each counted once (a split transfer line is one). */
 	transfers: number;
 	assignedMonths: number;
+	/** Months with at least one stored **Planned** entry. */
+	plannedMonths: number;
+	plannedEntries: number;
 	targets: number;
 	targetSnoozes: number;
 	investmentHoldings: number;
+	investmentTransactions: number;
 	scheduledTransactions: number;
 	balanceSnapshots: number;
 	transactionRules: number;

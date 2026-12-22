@@ -38,14 +38,15 @@ git add deploy/compose.yaml
 git commit -qm 'change the reference deployment'
 [[ $(bash "$gate" pr-scope main deploy) == true ]]
 
-# A change to either half of the dependency cooldown runs the check that compares them.
-for config in bunfig.toml renovate.json; do
+# PR-only paths run web CI for the checks that read them: either half of the dependency
+# cooldown, and the Git hooks that the pre-commit typecheck test copies.
+for config in bunfig.toml renovate.json lefthook.yml; do
 	git switch -q main
-	git switch -qc "cooldown-$config"
+	git switch -qc "pr-only-$config"
 	printf 'changed\n' > "$config"
 	git add "$config"
 	git commit -qm "change $config"
-	[[ $(bash "$gate" pr-scope main "cooldown-$config") == true ]]
+	[[ $(bash "$gate" pr-scope main "pr-only-$config") == true ]]
 done
 
 expect_failure() {

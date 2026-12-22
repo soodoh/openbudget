@@ -41,7 +41,7 @@ export function SyncedBalanceChip({
 			type="button"
 			variant="outline"
 			size="sm"
-			className="h-auto w-full justify-start gap-2 rounded-full py-1.5 text-xs font-normal"
+			className="h-auto w-full flex-wrap justify-start gap-x-2 gap-y-1 rounded-full py-1.5 text-left text-xs font-normal whitespace-normal"
 			aria-label={`Use synced bank balance of ${amount} from ${syncedAt}`}
 			onClick={() => onUse(balance)}
 		>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { BudgetView } from "@/components/budget/budget-view";
-import { parkPointer } from "../fixtures/pointer";
+import { captureVisual } from "../capture";
 import {
 	stubZeroBasedBudgetApi,
 	VISUAL_BUDGET_ID,
@@ -89,9 +89,7 @@ describe("Zero-Based Budget grid and sticky Inspector at 1280x800", () => {
 			const gridBox = grid().element().getBoundingClientRect();
 			const asideBox = aside().element().getBoundingClientRect();
 			expect(asideBox.left).toBeGreaterThan(gridBox.right);
-			await parkPointer();
-			await settleVisualFrame();
-			await expect(root).toMatchScreenshot(`desktop-month-summary-${theme}`);
+			await captureVisual(root, `desktop-month-summary-${theme}`);
 		},
 	);
 
@@ -100,9 +98,10 @@ describe("Zero-Based Budget grid and sticky Inspector at 1280x800", () => {
 		await expect
 			.element(page.getByRole("button", { name: "Cover Overspending" }))
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(root).toMatchScreenshot("desktop-ready-to-assign-overspent");
+		// The banner pushes the last pixels of the page below 800.
+		await captureVisual(root, "desktop-ready-to-assign-overspent", {
+			clipped: true,
+		});
 	});
 
 	it("keeps the Inspector beside the grid with a Category selected", async () => {
@@ -111,9 +110,7 @@ describe("Zero-Based Budget grid and sticky Inspector at 1280x800", () => {
 		await expect
 			.element(inspector().getByRole("heading", { name: "Groceries" }))
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(root).toMatchScreenshot("desktop-category-selected");
+		await captureVisual(root, "desktop-category-selected");
 	});
 
 	it("masks every figure and locks assignment with Hide Amounts", async () => {
@@ -129,9 +126,7 @@ describe("Zero-Based Budget grid and sticky Inspector at 1280x800", () => {
 		const bars = Array.from(grid().element().querySelectorAll("progress"));
 		expect(bars.length).toBeGreaterThan(0);
 		expect(bars.filter((bar) => bar.hasAttribute("value"))).toEqual([]);
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(root).toMatchScreenshot("desktop-hide-amounts");
+		await captureVisual(root, "desktop-hide-amounts");
 	});
 });
 
@@ -172,9 +167,7 @@ describe("Zero-Based Available status cues and Target progress", () => {
 					"circle-exclamation-point",
 				),
 			});
-			await parkPointer();
-			await settleVisualFrame();
-			await expect(grid()).toMatchScreenshot(`status-grid-${name}`);
+			await captureVisual(grid(), `status-grid-${name}`);
 		},
 	);
 });
@@ -185,9 +178,7 @@ describe("Zero-Based Inspector cards", () => {
 		await expect
 			.element(inspector().getByRole("heading", { name: "Targets Summary" }))
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(aside()).toMatchScreenshot("inspector-month-summary");
+		await captureVisual(aside(), "inspector-month-summary");
 	});
 
 	it("shows a Target category with its editor and Auto-Assign", async () => {
@@ -196,9 +187,7 @@ describe("Zero-Based Inspector cards", () => {
 		await expect
 			.element(inspector().getByRole("region", { name: "Auto-Assign" }))
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(aside()).toMatchScreenshot("inspector-target-category");
+		await captureVisual(aside(), "inspector-target-category");
 	});
 
 	it("shows a Credit Card Payment Category's debt and underfunded notice", async () => {
@@ -207,9 +196,7 @@ describe("Zero-Based Inspector cards", () => {
 		await expect
 			.element(inspector().getByRole("status"))
 			.toMatchTextContent("Credit Card Payment Underfunded");
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(aside()).toMatchScreenshot("inspector-card-payment");
+		await captureVisual(aside(), "inspector-card-payment");
 	});
 
 	it("totals a multi-selected Category Group", async () => {
@@ -220,9 +207,7 @@ describe("Zero-Based Inspector cards", () => {
 				inspector().getByRole("heading", { name: "3 Categories Selected" }),
 			)
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(aside()).toMatchScreenshot("inspector-multi-select");
+		await captureVisual(aside(), "inspector-multi-select");
 	});
 });
 
@@ -236,9 +221,7 @@ describe("Zero-Based Budget and bottom Sheet Inspector at 390x844", () => {
 		async (theme) => {
 			await renderBudget({ ...phone, theme });
 			await expect.element(aside()).not.toBeInTheDocument();
-			await parkPointer();
-			await settleVisualFrame();
-			await expect(viewport()).toMatchScreenshot(`phone-grid-${theme}`);
+			await captureVisual(viewport(), `phone-grid-${theme}`);
 		},
 	);
 
@@ -247,18 +230,14 @@ describe("Zero-Based Budget and bottom Sheet Inspector at 390x844", () => {
 		const scroller = grid().element();
 		scroller.scrollLeft = scroller.scrollWidth;
 		expect(scroller.scrollLeft).toBeGreaterThan(0);
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(viewport()).toMatchScreenshot("phone-grid-available-column");
+		await captureVisual(viewport(), "phone-grid-available-column");
 	});
 
 	it("opens the month summary in a bottom Sheet", async () => {
 		await renderBudget(phone);
 		await openInspector();
 		await expect.element(sheet()).toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(viewport()).toMatchScreenshot("phone-sheet-month-summary");
+		await captureVisual(viewport(), "phone-sheet-month-summary");
 	});
 
 	it("opens the Credit Card Payment Category in a bottom Sheet", async () => {
@@ -269,9 +248,7 @@ describe("Zero-Based Budget and bottom Sheet Inspector at 390x844", () => {
 		await expect
 			.element(sheet().getByRole("status"))
 			.toMatchTextContent("Credit Card Payment Underfunded");
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(viewport()).toMatchScreenshot("phone-sheet-card-payment");
+		await captureVisual(viewport(), "phone-sheet-card-payment");
 	});
 
 	it("opens a multi-selected Category Group in a bottom Sheet", async () => {
@@ -280,8 +257,6 @@ describe("Zero-Based Budget and bottom Sheet Inspector at 390x844", () => {
 		await expect
 			.element(sheet().getByRole("heading", { name: "3 Categories Selected" }))
 			.toBeVisible();
-		await parkPointer();
-		await settleVisualFrame();
-		await expect(viewport()).toMatchScreenshot("phone-sheet-multi-select");
+		await captureVisual(viewport(), "phone-sheet-multi-select");
 	});
 });

@@ -14,6 +14,7 @@ import {
 	forecastRolloverReset,
 	importMapping,
 	investmentHolding,
+	investmentTransaction,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -139,6 +140,8 @@ export interface BudgetBackup {
 	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	/** Investment Account **Holdings**: the positions behind a Holdings-mode balance. */
 	investmentHoldings: Array<typeof investmentHolding.$inferSelect>;
+	/** Off-budget **Investment Transactions**; `holdingId` is null once deleted. */
+	investmentTransactions: Array<typeof investmentTransaction.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
@@ -237,9 +240,13 @@ export function neutralizeFormulaInjection(value: string): string {
 	return value;
 }
 
-function quoteCsvCell(value: string): string {
+/** What separates the cells of a row: CSV's comma or TSV's tab. */
+export type CellDelimiter = "," | "\t";
+
+/** Quotes a cell that would otherwise shift columns or rows. */
+function quoteCell(value: string, delimiter: CellDelimiter): string {
 	if (
-		value.includes(",") ||
+		value.includes(delimiter) ||
 		value.includes('"') ||
 		value.includes("\n") ||
 		value.includes("\r")
@@ -249,16 +256,24 @@ function quoteCsvCell(value: string): string {
 	return value;
 }
 
-export function formatCsvTextCell(value: string | null | undefined): string {
+/** A text cell that no spreadsheet evaluates or splits. */
+export function formatTextCell(
+	value: string | null | undefined,
+	delimiter: CellDelimiter,
+): string {
 	if (value === null || value === undefined || value.length === 0) {
 		return "";
 	}
-	return quoteCsvCell(neutralizeFormulaInjection(value));
+	return quoteCell(neutralizeFormulaInjection(value), delimiter);
+}
+
+export function formatCsvTextCell(value: string | null | undefined): string {
+	return formatTextCell(value, ",");
 }
 
 export function formatCsvNumericCell(value: string): string {
 	if (value.length === 0) return "";
-	return quoteCsvCell(value);
+	return quoteCell(value, ",");
 }
 
 export function formatMinorUnitsForCsv(
@@ -307,7 +322,8 @@ export class ExportService {
 		this.userSettings = new UserSettingsService(db);
 	}
 
-	private requireExportsEnabled(userId: string): void {
+	/** Refuses every export while the user has Hide Amounts on. */
+	requireExportsEnabled(userId: string): void {
 		if (this.userSettings.getHideAmounts(userId)) {
 			throw new ExportServiceError(403, EXPORTS_DISABLED_MESSAGE);
 		}
@@ -799,6 +815,26 @@ export class ExportService {
 			);
 		}
 
+		const investmentTransactions: Array<
+			typeof investmentTransaction.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				investmentTransactions,
+				this.db
+					.select()
+					.from(investmentTransaction)
+					.where(inArray(investmentTransaction.accountId, chunk))
+					.orderBy(
+						asc(investmentTransaction.accountId),
+						asc(investmentTransaction.date),
+						asc(investmentTransaction.createdAt),
+						asc(investmentTransaction.id),
+					)
+					.all(),
+			);
+		}
+
 		const scheduledTransactionSplitTags: Array<
 			typeof scheduledTransactionSplitTag.$inferSelect
 		> = [];
@@ -906,6 +942,7 @@ export class ExportService {
 			),
 			accountBalanceSnapshots,
 			investmentHoldings,
+			investmentTransactions,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),

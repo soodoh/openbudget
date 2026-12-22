@@ -604,3 +604,29 @@ it("renders an unresolved disabled+warned rule read-only for a Viewer", async ()
 		.toBeVisible();
 	expect(previewSpy).not.toHaveBeenCalled();
 });
+
+it.each([
+	["desktop", 1280, 800],
+	["phone", 390, 844],
+])(
+	"keeps Close clickable above the sticky header on %s",
+	async (_size, width, height) => {
+		await page.viewport(width, height);
+		stubRulesApi([coffee]);
+		await renderRulesSettings("editor", {
+			initialEditor: { ruleId: coffee.id },
+		});
+		await expect.element(nameInput()).toHaveValue("Blue Bottle is coffee");
+
+		const close = editor().getByRole("button", { name: "Close" });
+		await expect
+			.poll(() => {
+				const button = close.element();
+				const { x, y, width, height } = button.getBoundingClientRect();
+				return button.contains(
+					document.elementFromPoint(x + width / 2, y + height / 2),
+				);
+			})
+			.toBe(true);
+	},
+);

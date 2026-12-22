@@ -89,6 +89,7 @@ export function buildMigrationPreview({
 				type: account.type,
 				sourceAccountType: metadata?.sourceAccountType ?? null,
 				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
+				openingAnchor: metadata?.openingAnchor ?? null,
 				family: isInvestmentAccountType(account.type)
 					? ("investment" as const)
 					: isOffBudgetOnlyAccountType(account.type)
@@ -176,11 +177,15 @@ export function buildMigrationPreview({
 				plainTransfers / 2 +
 				splits.filter(({ transferRef }) => transferRef !== null).length,
 			assignedMonths: new Set(data.assignments.map(({ month }) => month)).size,
+			plannedMonths: new Set(data.plannedEntries.map(({ month }) => month))
+				.size,
+			plannedEntries: data.plannedEntries.length,
 			targets: data.targets.length,
 			targetSnoozes: data.targetSnoozes.length,
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
 			investmentHoldings: data.investmentHoldings.length,
+			investmentTransactions: data.investmentTransactions.length,
 			transactionRules: data.transactionRules.length,
 			focusedViews: data.focusedViews.length,
 			importMappings: data.importMappings.length,
