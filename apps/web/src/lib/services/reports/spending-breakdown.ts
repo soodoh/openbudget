@@ -1,8 +1,8 @@
-import type { Month } from "@/lib/contracts/common";
 import type {
 	SpendingBreakdownItem,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
+import type { ReportDateRange } from "@/lib/contracts/report-period";
 import {
 	type LedgerReadDb,
 	loadBudgetLedgerContext,
@@ -10,19 +10,18 @@ import {
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
 
-/** Net spending by Category over an already-validated range. */
+/** Net spending by Category over an already-resolved range. */
 export function computeSpendingBreakdown(
 	db: LedgerReadDb,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	{ startDate, endDate }: ReportDateRange,
 ): SpendingBreakdownReport {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
 	const lines = loadOnBudgetVisibleNormalLineItems(
 		db,
 		budgetId,
-		startMonth,
-		endMonth,
+		startDate,
+		endDate,
 	);
 
 	// Map categoryId (or null for uncategorized) -> net signed sum (negative = net spending)
@@ -60,8 +59,8 @@ export function computeSpendingBreakdown(
 	const total = items.reduce((sum, item) => sum + item.amount, 0);
 
 	return {
-		startMonth,
-		endMonth,
+		startDate,
+		endDate,
 		total,
 		items,
 	};

@@ -5,6 +5,7 @@ import {
 	investmentHolding,
 	user,
 } from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { createVault } from "@/lib/crypto/vault";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import {
@@ -262,8 +263,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		);
 		const report = await new ReportService(db, resolvers, fx).getNetWorth(
 			"budget-usd",
-			"2026-12",
-			"2026-12",
+			monthsReportPeriod("2026-12", "2026-12"),
 		);
 		expect(report.points.map((point) => point.netWorth)).toEqual([162_500]);
 		expect(server.fetch).toHaveBeenCalledTimes(3);

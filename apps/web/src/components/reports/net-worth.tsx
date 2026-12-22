@@ -1,5 +1,6 @@
 import {
 	formatReportMonth,
+	ReportBody,
 	ReportChart,
 	ReportEmpty,
 	ReportError,
@@ -23,13 +24,8 @@ const trendSeries = [
 	{ label: "Net Worth", key: "netWorth", color: "text-primary" },
 ] as const;
 
-export function NetWorth({
-	budgetId,
-	currency,
-	startMonth,
-	endMonth,
-}: ReportProps) {
-	const { data, error } = useNetWorth(budgetId, startMonth, endMonth);
+export function NetWorth({ budgetId, currency, period }: ReportProps) {
+	const { data, error } = useNetWorth(budgetId, period);
 	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -38,10 +34,14 @@ export function NetWorth({
 		!latest ||
 		!data.points.some((point) => point.assets || point.liabilities)
 	)
-		return <ReportEmpty>No account balances in this date range.</ReportEmpty>;
+		return (
+			<ReportBody range={data}>
+				<ReportEmpty>No account balances in this date range.</ReportEmpty>
+			</ReportBody>
+		);
 
 	return (
-		<div className="space-y-4">
+		<ReportBody range={data}>
 			<ReportStats
 				stats={trendSeries.map(({ label, key }) => ({
 					label: `Latest ${label}`,
@@ -62,7 +62,7 @@ export function NetWorth({
 					],
 				}))}
 			/>
-		</div>
+		</ReportBody>
 	);
 }
 

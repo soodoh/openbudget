@@ -1,6 +1,7 @@
 import {
 	formatReportMonth,
 	formatReportPercent,
+	ReportBody,
 	ReportChart,
 	ReportEmpty,
 	ReportError,
@@ -12,13 +13,8 @@ import {
 } from "@/components/reports/report-layout";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
 
-export function IncomeExpense({
-	budgetId,
-	currency,
-	startMonth,
-	endMonth,
-}: ReportProps) {
-	const { data, error } = useIncomeExpense(budgetId, startMonth, endMonth);
+export function IncomeExpense({ budgetId, currency, period }: ReportProps) {
+	const { data, error } = useIncomeExpense(budgetId, period);
 	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -27,7 +23,11 @@ export function IncomeExpense({
 		(row) => row.income !== 0 || row.expenses !== 0,
 	);
 	if (!hasActivity)
-		return <ReportEmpty>No income or expenses in this date range.</ReportEmpty>;
+		return (
+			<ReportBody range={data}>
+				<ReportEmpty>No income or expenses in this date range.</ReportEmpty>
+			</ReportBody>
+		);
 
 	const totals = data.rows.reduce(
 		(sum, row) => ({
@@ -46,7 +46,7 @@ export function IncomeExpense({
 		totals.maxBar > 0 ? `${(Math.max(0, value) / totals.maxBar) * 100}%` : "0%";
 
 	return (
-		<div className="space-y-4">
+		<ReportBody range={data}>
 			<ReportStats
 				stats={[
 					{ label: "Total Income", value: money(totals.income) },
@@ -114,6 +114,6 @@ export function IncomeExpense({
 					],
 				}))}
 			/>
-		</div>
+		</ReportBody>
 	);
 }

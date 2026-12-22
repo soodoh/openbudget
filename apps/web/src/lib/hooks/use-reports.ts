@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Month } from "@/lib/contracts/common";
 import type {
 	IncomeExpenseReport,
 	NetWorthReport,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	type ReportPeriod,
+	reportPeriodParams,
+} from "@/lib/contracts/report-period";
 
 async function fetchReport<T>(
 	url: string,
@@ -27,56 +30,38 @@ async function fetchReport<T>(
 	return res.json() as Promise<T>;
 }
 
-export function useSpendingBreakdown(
-	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
-) {
+export function useSpendingBreakdown(budgetId: string, period: ReportPeriod) {
 	return useQuery({
-		queryKey: queryKeys.spendingBreakdown(budgetId, startMonth, endMonth),
-		queryFn: () => {
-			const params = new URLSearchParams({ startMonth, endMonth });
-			return fetchReport<SpendingBreakdownReport>(
-				`/api/budgets/${budgetId}/reports/spending-breakdown?${params.toString()}`,
+		queryKey: queryKeys.spendingBreakdown(budgetId, period),
+		queryFn: () =>
+			fetchReport<SpendingBreakdownReport>(
+				`/api/budgets/${budgetId}/reports/spending-breakdown?${reportPeriodParams(period)}`,
 				"Failed to fetch spending breakdown report",
-			);
-		},
-		enabled: Boolean(budgetId && startMonth && endMonth),
+			),
+		enabled: Boolean(budgetId),
 	});
 }
 
-export function useIncomeExpense(
-	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
-) {
+export function useIncomeExpense(budgetId: string, period: ReportPeriod) {
 	return useQuery({
-		queryKey: queryKeys.incomeExpense(budgetId, startMonth, endMonth),
-		queryFn: () => {
-			const params = new URLSearchParams({ startMonth, endMonth });
-			return fetchReport<IncomeExpenseReport>(
-				`/api/budgets/${budgetId}/reports/income-expense?${params.toString()}`,
+		queryKey: queryKeys.incomeExpense(budgetId, period),
+		queryFn: () =>
+			fetchReport<IncomeExpenseReport>(
+				`/api/budgets/${budgetId}/reports/income-expense?${reportPeriodParams(period)}`,
 				"Failed to fetch income vs expense report",
-			);
-		},
-		enabled: Boolean(budgetId && startMonth && endMonth),
+			),
+		enabled: Boolean(budgetId),
 	});
 }
 
-export function useNetWorth(
-	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
-) {
+export function useNetWorth(budgetId: string, period: ReportPeriod) {
 	return useQuery({
-		queryKey: queryKeys.netWorth(budgetId, startMonth, endMonth),
-		queryFn: () => {
-			const params = new URLSearchParams({ startMonth, endMonth });
-			return fetchReport<NetWorthReport>(
-				`/api/budgets/${budgetId}/reports/net-worth?${params.toString()}`,
+		queryKey: queryKeys.netWorth(budgetId, period),
+		queryFn: () =>
+			fetchReport<NetWorthReport>(
+				`/api/budgets/${budgetId}/reports/net-worth?${reportPeriodParams(period)}`,
 				"Failed to fetch net worth report",
-			);
-		},
-		enabled: Boolean(budgetId && startMonth && endMonth),
+			),
+		enabled: Boolean(budgetId),
 	});
 }

@@ -11,6 +11,7 @@ import {
 	syncDueConnections,
 } from "@/lib/bank-sync/sync-scheduler";
 import type { ProviderTransaction } from "@/lib/bank-sync/types";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
@@ -128,8 +129,7 @@ describe("Pending Transactions", () => {
 		grid: new BudgetGridService(db).getGridData("budget", "2025-12"),
 		report: new ReportService(db).getIncomeExpense(
 			"budget",
-			"2025-11",
-			"2025-12",
+			monthsReportPeriod("2025-11", "2025-12"),
 		),
 		actual: computeForecastActuals(db, "budget", "2025-11", "2025-12"),
 	});

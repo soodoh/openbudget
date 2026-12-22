@@ -32,9 +32,18 @@ describe("budget query keys", () => {
 			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.recurringLinkCandidates(budgetId, "schedule", "2026-03-03"),
 			queryKeys.recurringScheduleHistory(budgetId, "schedule"),
-			queryKeys.spendingBreakdown(budgetId, "2026-01", "2026-06"),
-			queryKeys.incomeExpense(budgetId, "2026-01", "2026-06"),
-			queryKeys.netWorth(budgetId, "2026-01", "2026-06"),
+			queryKeys.spendingBreakdown(budgetId, {
+				kind: "relative",
+				preset: "ytd",
+			}),
+			queryKeys.incomeExpense(budgetId, {
+				kind: "relative",
+				preset: "ytd",
+			}),
+			queryKeys.netWorth(budgetId, {
+				kind: "relative",
+				preset: "ytd",
+			}),
 			queryKeys.transactionRuleMatches(budgetId),
 			queryKeys.transactionRulePreview(budgetId, { position: 0 }),
 			queryKeys.transactionRuleXRay(budgetId, { source: "sandbox" }),
@@ -51,7 +60,10 @@ describe("budget query keys", () => {
 			queryKeys.forecastCalendar(otherBudget, 2026),
 			queryKeys.forecastStructure(otherBudget, "2026-03"),
 			queryKeys.transactionList(otherBudget),
-			queryKeys.netWorth(otherBudget, "2026-01", "2026-06"),
+			queryKeys.netWorth(otherBudget, {
+				kind: "relative",
+				preset: "ytd",
+			}),
 			queryKeys.recurringMonth(otherBudget, "2026-03"),
 		];
 		for (const key of [...affected, ...unaffected]) {

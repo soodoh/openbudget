@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { MemberService } from "@/lib/services/member-service";
@@ -285,7 +286,10 @@ describe("/api/v1 reports", () => {
 		const [start, end] = ["2026-02", "2026-04"];
 		const query = `start_month=${start}&end_month=${end}`;
 
-		const spending = service.getSpendingBreakdown(budgetId, start, end);
+		const spending = service.getSpendingBreakdown(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiSpending } = (await (
 			await call(token, `/budgets/${budgetId}/reports/spending?${query}`)
 		).json()) as { data: { total: number; items: Array<{ amount: number }> } };
@@ -294,13 +298,19 @@ describe("/api/v1 reports", () => {
 			spending.items.map(({ amount }) => amount),
 		);
 
-		const incomeExpense = service.getIncomeExpense(budgetId, start, end);
+		const incomeExpense = service.getIncomeExpense(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiRows } = (await (
 			await call(token, `/budgets/${budgetId}/reports/income-expense?${query}`)
 		).json()) as { data: { rows: unknown[] } };
 		expect(apiRows.rows).toEqual(incomeExpense.rows);
 
-		const netWorth = await service.getNetWorth(budgetId, start, end);
+		const netWorth = await service.getNetWorth(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiPoints } = (await (
 			await call(token, `/budgets/${budgetId}/reports/net-worth?${query}`)
 		).json()) as {

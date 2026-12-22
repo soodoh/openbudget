@@ -3,6 +3,7 @@ import type {
 	IncomeExpenseMonthRow,
 	IncomeExpenseReport,
 } from "@/lib/contracts/planning";
+import type { ReportDateRange } from "@/lib/contracts/report-period";
 import {
 	type LedgerReadDb,
 	loadBudgetLedgerContext,
@@ -10,15 +11,17 @@ import {
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
 
-/** Monthly income, expenses and net over an already-validated range. */
+/**
+ * Monthly income, expenses and net over an already-resolved range. A month only
+ * partly in range counts only its days in range.
+ */
 export function computeIncomeExpense(
 	db: LedgerReadDb,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	{ startDate, endDate }: ReportDateRange,
 ): IncomeExpenseReport {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const months = monthRange(startMonth, endMonth);
+	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
 	const totalsByMonth = new Map<
 		Month,
 		{ income: number; expenseNet: number }
@@ -30,8 +33,8 @@ export function computeIncomeExpense(
 	const lines = loadOnBudgetVisibleNormalLineItems(
 		db,
 		budgetId,
-		startMonth,
-		endMonth,
+		startDate,
+		endDate,
 	);
 
 	for (const line of lines) {
@@ -59,8 +62,8 @@ export function computeIncomeExpense(
 	});
 
 	return {
-		startMonth,
-		endMonth,
+		startDate,
+		endDate,
 		rows,
 	};
 }
