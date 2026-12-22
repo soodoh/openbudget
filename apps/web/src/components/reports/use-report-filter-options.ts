@@ -5,6 +5,8 @@ import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	DASHBOARD_ACCOUNT_FAMILIES,
 	DASHBOARD_ACCOUNT_FAMILY_LABELS,
+	FLEX_BUCKET_LABELS,
+	FLEX_BUCKETS,
 } from "@/lib/contracts/common";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
 import type {
@@ -12,9 +14,10 @@ import type {
 	PayeeSummary,
 	TagSummary,
 } from "@/lib/contracts/ledger";
-import type {
-	ReportFilterDimension,
-	ReportFilterValue,
+import {
+	REPORT_FILTER_DIMENSIONS,
+	type ReportFilterDimension,
+	type ReportFilterValue,
 } from "@/lib/contracts/report-filters";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
@@ -87,6 +90,18 @@ function categoryOptions(groups: GridGroup[]): ReportFilterOptionGroup[] {
 					})),
 			}))
 			.filter(({ options }) => options.length > 0),
+	];
+}
+
+function flexBucketOptions(): ReportFilterOptionGroup[] {
+	return [
+		{
+			options: FLEX_BUCKETS.map((bucket) => ({
+				field: "flexBuckets",
+				value: bucket,
+				name: FLEX_BUCKET_LABELS[bucket],
+			})),
+		},
 	];
 }
 
@@ -180,9 +195,11 @@ export function useReportFilterOptions(
 			return undefined;
 		const budget = budgets.data.find(({ id }) => id === budgetId);
 		const attribution = budget !== undefined && showsAttribution(budget);
+		const forecast = budget?.mode === "forecast";
 		const all: ReportFilterOptions = {
 			account: accountOptions(accounts.data),
 			category: categoryOptions(grid.data.groups),
+			flexBucket: forecast ? flexBucketOptions() : [],
 			payee: payeeOptions(payees.data),
 			tag: tagOptions(tags.data),
 			member: attribution ? memberOptions(budget.members ?? []) : [],
@@ -201,8 +218,15 @@ export function useReportFilterOptions(
 			offeredKeys: new Set(namesByKey(offered).keys()),
 			/** The names of all options, offered or not. */
 			names: namesByKey(all),
-			/** Whether the Budget shows Member Attribution at all. */
-			showsAttribution: attribution,
+			/**
+			 * The dimensions the Budget has at all: Member Attribution only where
+			 * it shows, and Flex Buckets only in Forecast Mode.
+			 */
+			dimensions: REPORT_FILTER_DIMENSIONS.filter(
+				(dimension) =>
+					(dimension !== "member" || attribution) &&
+					(dimension !== "flexBucket" || forecast),
+			),
 		};
 	}, [
 		accounts.data,

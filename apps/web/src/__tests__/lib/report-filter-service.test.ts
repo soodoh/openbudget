@@ -487,6 +487,128 @@ describe("ReportService filters", () => {
 		).toEqual({});
 	});
 
+	/**
+	 * The ticket's Forecast ledger: Home budgets By Group as Fixed, over Rent's
+	 * own dormant Flex; Lifestyle budgets By Category.
+	 */
+	function addFlexBucketExample() {
+		db.update(schema.budget).set({ mode: "forecast" }).run();
+		db.update(schema.categoryGroup)
+			.set({ budgetingScope: "by_group", flexBucket: "fixed" })
+			.where(eq(schema.categoryGroup.id, "home"))
+			.run();
+		db.insert(schema.categoryGroup)
+			.values([
+				// By Category, so the group's own dormant bucket counts for nothing.
+				{
+					id: "lifestyle",
+					budgetId: "budget",
+					name: "Lifestyle",
+					flexBucket: "fixed",
+				},
+				{ id: "pay", budgetId: "budget", name: "Pay", kind: "income" },
+			])
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "eating-out", groupId: "lifestyle", name: "Dining" },
+				{
+					id: "travel",
+					groupId: "lifestyle",
+					name: "Travel",
+					flexBucket: "non_monthly",
+				},
+				{ id: "salary", groupId: "pay", name: "Salary" },
+			])
+			.run();
+		addEntry(-200_000, { categoryId: "rent" });
+		addEntry(-30_000, { categoryId: "eating-out", payeeId: "cafe" });
+		addEntry(-50_000, { categoryId: "travel" });
+	}
+
+	it("worked example: each Flex Bucket counts By Group spending in the group's bucket", () => {
+		addFlexBucketExample();
+
+		expect(spending({ include: { flexBuckets: ["flex"] } })).toEqual({
+			"eating-out": 30_000,
+		});
+		expect(spending({ include: { flexBuckets: ["fixed"] } })).toEqual({
+			rent: 200_000,
+		});
+		expect(spending({ include: { flexBuckets: ["non_monthly"] } })).toEqual({
+			travel: 50_000,
+		});
+		expect(
+			spending({
+				include: { flexBuckets: ["fixed", "flex"] },
+				exclude: { categoryGroupIds: ["lifestyle"] },
+			}),
+		).toEqual({ rent: 200_000 });
+		expect(spending({ exclude: { flexBuckets: ["fixed"] } })).toEqual({
+			"eating-out": 30_000,
+			travel: 50_000,
+		});
+		expect(
+			spending({
+				include: { payeeIds: ["cafe"] },
+				exclude: { flexBuckets: ["flex"] },
+			}),
+		).toEqual({});
+		expect(incomeExpense({ include: { flexBuckets: ["flex"] } })).toEqual({
+			income: 0,
+			expenses: 30_000,
+		});
+	});
+
+	it("an included Flex Bucket matches expense lines only, refunds included", () => {
+		addFlexBucketExample();
+		addEntry(900_000, { categoryId: "salary" });
+		addEntry(5_000);
+		addEntry(-700);
+		addEntry(1_000, { categoryId: "eating-out" });
+		split(addEntry(-600), [
+			{ categoryId: "eating-out", amount: -400 },
+			{ categoryId: "travel", amount: -200 },
+		]);
+
+		expect(
+			incomeExpense({
+				include: { flexBuckets: ["fixed", "non_monthly", "flex"] },
+			}),
+		).toEqual({ income: 0, expenses: 279_600 });
+		expect(spending({ include: { flexBuckets: ["flex"] } })).toEqual({
+			"eating-out": 29_400,
+		});
+		// Income and Uncategorized lines have no bucket to exclude.
+		expect(incomeExpense({ exclude: { flexBuckets: ["flex"] } })).toEqual({
+			income: 905_000,
+			expenses: 250_900,
+		});
+	});
+
+	it("rejects a Flex Bucket filter on a Zero-Based Budget", async () => {
+		for (const filters of [
+			{ include: { flexBuckets: ["flex" as const] } },
+			{ exclude: { flexBuckets: ["fixed" as const] } },
+		]) {
+			const refusal = expect.objectContaining({
+				status: 422,
+				message: "The Flex Bucket filter is only available in Forecast Mode",
+			});
+			expect(() => spending(filters)).toThrow(refusal);
+			expect(() => incomeExpense(filters)).toThrow(refusal);
+			await expect(netWorth(filters)).rejects.toEqual(refusal);
+		}
+	});
+
+	it("leaves Net Worth unfiltered by Flex Bucket", async () => {
+		addFlexBucketExample();
+
+		expect(await netWorth({ include: { flexBuckets: ["fixed"] } })).toEqual(
+			await netWorth({}),
+		);
+	});
+
 	it.each<BudgetMode>(["zero_based", "forecast"])(
 		"never brings back transfers, Pending or hidden transactions (%s)",
 		(mode) => {
