@@ -1,38 +1,23 @@
-import {
-	Archive,
-	ArchiveRestore,
-	CheckCircle2,
-	Pencil,
-	RotateCcw,
-	Target,
-	Trash2,
-} from "lucide-react";
+import { Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Minor, Month } from "@/lib/contracts/common";
 import type {
 	AccountAllocationSummary,
-	GoalDto,
+	SaveUpGoalDto,
 	SetFundAllocationInput,
-	UpdateGoalInput,
+	UpdateSaveUpGoalInput,
 } from "@/lib/contracts/goals";
-import { getMinorUnitExponent } from "@/lib/currency";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
 import { FundAllocations, fundAllocationRows } from "./fund-allocations";
+import { GoalCanvasActions } from "./goal-canvas-actions";
 import { formatGoalMonth, GoalProjectionChart } from "./goal-projection-chart";
+import { goalSliderStep } from "./goal-slider-step";
 import { GoalStatusBadge } from "./goal-status-badge";
 import { GoalTransactions } from "./goal-transactions";
-import { useAllocationDrafts } from "./use-allocation-drafts";
-
-function sliderStepForCurrency(currency: string): number {
-	const exp = getMinorUnitExponent(currency);
-	if (exp === 0) return 100;
-	if (exp === 3) return 25_000;
-	return 2_500;
-}
+import { useKeyedDrafts } from "./use-keyed-drafts";
 
 export function SaveUpGoalCanvas({
 	goal,
@@ -47,13 +32,13 @@ export function SaveUpGoalCanvas({
 	accountAllocations,
 	onSetAllocation,
 }: {
-	goal: GoalDto;
+	goal: SaveUpGoalDto;
 	currentMonth: Month;
 	currency: string;
 	readOnly: boolean;
 	amountLocked: boolean;
 	onEdit: () => void;
-	onUpdate: (input: UpdateGoalInput) => Promise<boolean>;
+	onUpdate: (input: UpdateSaveUpGoalInput) => Promise<boolean>;
 	onDelete: () => void;
 	onPreviewMonthlyPlannedDelta: (delta: Minor) => void;
 	accountAllocations: AccountAllocationSummary[];
@@ -69,7 +54,7 @@ export function SaveUpGoalCanvas({
 	);
 	const [draftGrowthBps, setDraftGrowthBps] = useState(persistedGrowthBps);
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const pendingPatchRef = useRef<UpdateGoalInput | null>(null);
+	const pendingPatchRef = useRef<UpdateSaveUpGoalInput | null>(null);
 	const isMountedRef = useRef(true);
 	const monthlySeqRef = useRef(0);
 	const growthSeqRef = useRef(0);
@@ -96,7 +81,7 @@ export function SaveUpGoalCanvas({
 		};
 	}, []);
 
-	async function commitPatch(toSend: UpdateGoalInput) {
+	async function commitPatch(toSend: UpdateSaveUpGoalInput) {
 		const monthlySeq =
 			toSend.monthlyPlanned !== undefined ? monthlySeqRef.current : null;
 		const growthSeq =
@@ -123,7 +108,7 @@ export function SaveUpGoalCanvas({
 		}
 	}
 
-	function scheduleCommit(patch: UpdateGoalInput) {
+	function scheduleCommit(patch: UpdateSaveUpGoalInput) {
 		if (patch.monthlyPlanned !== undefined) monthlySeqRef.current += 1;
 		if (patch.expectedAnnualGrowthBps !== undefined) growthSeqRef.current += 1;
 		pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
@@ -149,7 +134,7 @@ export function SaveUpGoalCanvas({
 		}
 	}
 
-	const { drafts, edit, flush } = useAllocationDrafts(onSetAllocation);
+	const { drafts, edit, flush } = useKeyedDrafts(onSetAllocation);
 	const allocationRows = fundAllocationRows(goal, accountAllocations, drafts);
 	const allocationDelta = allocationRows.reduce(
 		(sum, row) => sum + row.amount - row.savedAmount,
@@ -169,7 +154,7 @@ export function SaveUpGoalCanvas({
 
 	// Compute slider bounds from persisted goal values so track scale stays
 	// stable while dragging.
-	const step = sliderStepForCurrency(currency);
+	const step = goalSliderStep(currency);
 	const maxMonthlySlider = Math.max(
 		step * 80,
 		goal.monthlyPlanned * 2,
@@ -226,73 +211,14 @@ export function SaveUpGoalCanvas({
 							</div>
 						</div>
 
-						<div className="flex flex-wrap items-center gap-1.5">
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={amountLocked}
-								onClick={onEdit}
-								className="h-8 gap-1 text-xs"
-							>
-								<Pencil className="size-3.5" aria-hidden="true" />
-								Edit
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={readOnly}
-								onClick={() =>
-									void onUpdate({ isCompleted: !goal.isCompleted })
-								}
-								className="h-8 gap-1 text-xs"
-							>
-								{goal.isCompleted ? (
-									<>
-										<RotateCcw className="size-3.5" aria-hidden="true" />
-										Reopen
-									</>
-								) : (
-									<>
-										<CheckCircle2 className="size-3.5" aria-hidden="true" />
-										Complete
-									</>
-								)}
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={readOnly}
-								onClick={() => void onUpdate({ isArchived: !goal.isArchived })}
-								className="h-8 gap-1 text-xs"
-							>
-								{goal.isArchived ? (
-									<>
-										<ArchiveRestore className="size-3.5" aria-hidden="true" />
-										Unarchive
-									</>
-								) : (
-									<>
-										<Archive className="size-3.5" aria-hidden="true" />
-										Archive
-									</>
-								)}
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								disabled={readOnly}
-								onClick={onDelete}
-								aria-label={`Delete ${goal.name}`}
-								className="h-8 gap-1 text-xs text-destructive hover:text-destructive"
-							>
-								<Trash2 className="size-3.5" aria-hidden="true" />
-								Delete
-							</Button>
-						</div>
+						<GoalCanvasActions
+							goal={goal}
+							readOnly={readOnly}
+							amountLocked={amountLocked}
+							onEdit={onEdit}
+							onUpdate={onUpdate}
+							onDelete={onDelete}
+						/>
 					</div>
 				</CardHeader>
 

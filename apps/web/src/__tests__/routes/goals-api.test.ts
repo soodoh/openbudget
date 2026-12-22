@@ -400,4 +400,113 @@ describe("Goals API routes", () => {
 		).toBe(422);
 		expect((await callAllocationRoute("trim", zeroBased)).status).toBe(422);
 	});
+
+	async function callLiabilityRoute(
+		route: "tracking" | "resolve",
+		params: { budgetId: string; goalId: string; accountId: string },
+		body: unknown,
+	): Promise<Response> {
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({
+			requireBudgetAccess: vi.fn(async () => ({
+				user: { id: userId },
+				budgetRole: actorRole,
+			})),
+		}));
+		const mod =
+			route === "tracking"
+				? await import(
+						"@/routes/api/budgets/$budgetId/goals/$goalId.liabilities.$accountId.tracking"
+					)
+				: await import(
+						"@/routes/api/budgets/$budgetId/goals/$goalId.liabilities.$accountId.resolve"
+					);
+		const handlers = mod.Route.options.server?.handlers as Record<
+			string,
+			RouteHandler
+		>;
+		const method = route === "tracking" ? "PUT" : "POST";
+		const res = await handlers[method]({
+			request: new Request("http://localhost/liability", {
+				method,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			}),
+			params,
+		});
+		if (!(res instanceof Response)) throw new Error("Expected Response");
+		return res;
+	}
+
+	it("creates a Pay Down Goal, switches its tracking, and guards mode, role and input", async () => {
+		const budgetId = seedBudget("forecast");
+		const { AccountService } = await import("@/lib/services/account-service");
+		const accountId = new AccountService(db).create(
+			budgetId,
+			{
+				name: "Visa",
+				type: "credit_card",
+				openingBalance: -100_000,
+				openingDate: "2026-01-01",
+			},
+			"owner",
+		).id;
+		const draft = {
+			kind: "pay_down",
+			name: "Card Freedom",
+			liabilities: [{ accountId, minimumPayment: 5_000 }],
+		};
+		for (const [body, code] of [
+			[{ ...draft, monthlyPlanned: 4_999 }, 422],
+			[{ ...draft, liabilities: [] }, 400],
+			[{ ...draft, targetAmount: 100_000 }, 400],
+		] as const) {
+			expect((await callCollection("POST", budgetId, body)).status).toBe(code);
+		}
+		const created = await callCollection("POST", budgetId, draft);
+		expect(created.status).toBe(201);
+		const { id: goalId } = (await created.json()) as GoalDto;
+		const target = { budgetId, goalId, accountId };
+
+		const switched = await callLiabilityRoute("tracking", target, {
+			trackingPath: "unplanned",
+		});
+		expect(switched.status).toBe(200);
+		expect(((await switched.json()) as GoalListResponse).goals).toMatchObject([
+			{ monthlyPlanned: 0, liabilities: [{ trackingPath: "unplanned" }] },
+		]);
+
+		const resolution = { resolution: "use_pay_down_goal" };
+		for (const [route, params, body, code] of [
+			["tracking", target, { trackingPath: "both" }, 400],
+			["resolve", target, resolution, 409],
+			["resolve", { ...target, goalId: "missing" }, resolution, 404],
+			[
+				"tracking",
+				{ ...target, accountId: "missing" },
+				{ trackingPath: "unplanned" },
+				404,
+			],
+		] as const) {
+			expect((await callLiabilityRoute(route, params, body)).status).toBe(code);
+		}
+
+		const zeroBased = { ...target, budgetId: seedBudget("zero_based") };
+		expect(
+			(await callCollection("POST", zeroBased.budgetId, draft)).status,
+		).toBe(422);
+		const tracking = { trackingPath: "unplanned" };
+		for (const [params, role, code] of [
+			[zeroBased, "owner", 422],
+			[target, "viewer", 403],
+		] as const) {
+			actorRole = role;
+			expect(
+				(await callLiabilityRoute("tracking", params, tracking)).status,
+			).toBe(code);
+			expect(
+				(await callLiabilityRoute("resolve", params, resolution)).status,
+			).toBe(code);
+		}
+	});
 });

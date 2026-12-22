@@ -8,7 +8,7 @@ import {
 } from "@/lib/contracts/common";
 import type {
 	AccountAllocationSummary,
-	GoalDto,
+	SaveUpGoalDto,
 	SetFundAllocationInput,
 } from "@/lib/contracts/goals";
 import { useFormatAmount } from "@/lib/hide-amounts";
@@ -18,7 +18,7 @@ import {
 	safeAllocationHeadroom,
 } from "@/lib/planning/goal-allocation";
 import { cn } from "@/lib/utils";
-import type { AllocationDrafts } from "./use-allocation-drafts";
+import type { KeyedDrafts } from "./use-keyed-drafts";
 
 /** Width of the browser's range thumb, whose center stops half of it short of each end. */
 const THUMB_PX = 16;
@@ -33,9 +33,9 @@ export interface FundAllocationRowData {
 
 /** One row per eligible account, with unsaved edits applied. */
 export function fundAllocationRows(
-	goal: GoalDto,
+	goal: SaveUpGoalDto,
 	accounts: AccountAllocationSummary[],
-	drafts: AllocationDrafts,
+	drafts: KeyedDrafts<SetFundAllocationInput>,
 ): FundAllocationRowData[] {
 	return accounts.map((account) => {
 		const saved = goal.allocations.find(
@@ -77,7 +77,7 @@ export function FundAllocations({
 	onEdit,
 	onFlush,
 }: {
-	goal: GoalDto;
+	goal: SaveUpGoalDto;
 	rows: FundAllocationRowData[];
 	currency: string;
 	sliderStep: Minor;

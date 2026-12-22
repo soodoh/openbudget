@@ -1,10 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import {
-	type CreateSaveUpGoalInput,
-	listGoalsQuery,
-} from "@/lib/contracts/goals";
+import { type CreateGoalInput, listGoalsQuery } from "@/lib/contracts/goals";
 import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import { GoalService } from "@/lib/services/goal-service";
 import {
@@ -36,7 +33,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/goals/")({
 					const { budgetRole } = await requireBudgetAccess(request, budgetId);
 					return service.create(
 						budgetId,
-						(await readLedgerJson(request)) as CreateSaveUpGoalInput,
+						(await readLedgerJson(request)) as CreateGoalInput,
 						budgetRole,
 					);
 				}, 201),
