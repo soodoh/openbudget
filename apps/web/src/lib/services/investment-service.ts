@@ -570,6 +570,7 @@ export function buildInvestmentAccountDetail(
 			type: account.type,
 			onBudget: account.onBudget,
 			closed: account.closed,
+			closedDate: account.closedDate,
 			notes: account.notes,
 			sortOrder: account.sortOrder,
 			valuationMode: account.valuationMode,

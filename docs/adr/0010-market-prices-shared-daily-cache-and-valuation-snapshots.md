@@ -22,4 +22,4 @@ Three rules decide what a price means:
 - With `OPENBUDGET_SYNC_SCHEDULER_ENABLED=false`, prices and snapshots update only through Refresh Prices. The external cron trigger runs Bank Sync only.
 - The snapshot of a day replaces one entered by hand for the same day and account.
 - A snapshot is written even when some Holdings have no price or FX Rate yet, and leaves them out as the account's balance does. An account whose prices start arriving later therefore shows a rise in Net Worth on that day.
-- The daily refresh skips closed accounts, so closing a `Holdings`-mode account, or switching a closed one to `Holdings`, writes its final snapshot. An account emptied and then closed counts as zero from that month on.
+- The daily refresh skips closed accounts, so closing a `Holdings`-mode account, or switching a closed one to `Holdings`, writes its final snapshot. Net Worth leaves a closed account out from its closure date on, so that snapshot only shows in history once the account is reopened.

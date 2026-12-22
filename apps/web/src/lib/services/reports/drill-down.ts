@@ -7,6 +7,7 @@ import {
 	transactionSplit,
 } from "@/db/schema";
 import {
+	countsInNetWorth,
 	type Day,
 	lastDayOfMonth,
 	type Month,
@@ -92,7 +93,10 @@ function monthToDate(month: Month, today: Day): ReportDateRange {
 	};
 }
 
-/** The ledger entries of the accounts a Net Worth point includes. */
+/**
+ * The ledger entries of the accounts a Net Worth point includes. `endDate` is
+ * the point's day, so an account closed by then is left out.
+ */
 function balanceLines(
 	db: LedgerReadDb,
 	budgetId: string,
@@ -100,8 +104,21 @@ function balanceLines(
 	filter: ReportFilter,
 	targetFilter: ReportFilter,
 ): EffectiveLedgerLineItem[] {
+	const closed = new Set(
+		db
+			.select({
+				id: financialAccount.id,
+				closedDate: financialAccount.closedDate,
+			})
+			.from(financialAccount)
+			.where(eq(financialAccount.budgetId, budgetId))
+			.all()
+			.filter((account) => !countsInNetWorth(account, endDate))
+			.map(({ id }) => id),
+	);
 	return loadBalanceLineItems(db, budgetId, startDate, endDate).filter(
 		({ accountId }) =>
+			!closed.has(accountId) &&
 			filter.matchesAccountBalance(accountId) &&
 			targetFilter.matchesAccountBalance(accountId),
 	);

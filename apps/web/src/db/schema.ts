@@ -607,6 +607,8 @@ export const financialAccount = sqliteTable(
 		type: text("type", { enum: ACCOUNT_TYPES }).notNull(),
 		onBudget: integer("on_budget", { mode: "boolean" }).notNull().default(true),
 		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+		/** The day (`YYYY-MM-DD`) a closed account closed; `null` while open. */
+		closedDate: text("closed_date"),
 		notes: text("notes"),
 		valuationMode: text("valuation_mode", { enum: INVESTMENT_VALUATION_MODES })
 			.notNull()

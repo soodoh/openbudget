@@ -74,6 +74,7 @@ function buildDetail(): InvestmentAccountDetail {
 			type: "inv_brokerage",
 			onBudget: false,
 			closed: false,
+			closedDate: null,
 			notes: null,
 			sortOrder: 0,
 			valuationMode: "holdings",

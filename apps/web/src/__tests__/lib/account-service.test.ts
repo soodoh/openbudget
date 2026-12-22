@@ -77,6 +77,36 @@ describe("AccountService", () => {
 		expect(service.list("other")).toEqual([other]);
 	});
 
+	it("records the day an account closed, in the Budget's timezone, and clears it on reopening", () => {
+		db.update(budget)
+			.set({ timezone: "America/Los_Angeles" })
+			.where(eq(budget.id, "budget"))
+			.run();
+		// Still April 19 in the Budget's timezone, though April 20 in UTC.
+		let now = new Date("2026-04-20T03:00:00Z");
+		const accounts = new AccountService(db, undefined, undefined, () => now);
+		const { id, closedDate } = accounts.create("budget", {
+			name: "Old Savings",
+			type: "savings",
+		});
+		expect(closedDate).toBeNull();
+
+		expect(accounts.update("budget", id, { closed: true }).closedDate).toBe(
+			"2026-04-19",
+		);
+
+		now = new Date("2026-06-15T19:00:00Z");
+		for (const edit of [{ name: "Older Savings" }, { closed: true }])
+			expect(accounts.update("budget", id, edit).closedDate).toBe("2026-04-19");
+
+		expect(
+			accounts.update("budget", id, { closed: false }).closedDate,
+		).toBeNull();
+		expect(accounts.update("budget", id, { closed: true }).closedDate).toBe(
+			"2026-06-15",
+		);
+	});
+
 	it.each([
 		["working", [true, false], [Number.MAX_SAFE_INTEGER, 1]],
 		["cleared", [true, true, false], [Number.MAX_SAFE_INTEGER, 1, -1]],

@@ -87,6 +87,7 @@ export function makeAccount(
 		type: "checking",
 		onBudget: true,
 		closed: false,
+		closedDate: null,
 		notes: null,
 		sortOrder: 0,
 		workingBalance: 0,

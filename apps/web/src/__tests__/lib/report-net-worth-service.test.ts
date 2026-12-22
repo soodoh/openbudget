@@ -337,6 +337,141 @@ describe("ReportService Net Worth", () => {
 		]);
 	});
 
+	describe("closed accounts", () => {
+		const MARCH_TO_JUNE = monthsReportPeriod("2026-03", "2026-06");
+		const accounts = () =>
+			new AccountService(db, undefined, undefined, () => now);
+
+		/** Closes the account as of noon on `day`, then returns to `now`. */
+		function closeOn(day: string, accountId: string) {
+			const today = now;
+			now = new Date(`${day}T19:00:00Z`);
+			accounts().update("budget", accountId, { closed: true });
+			now = today;
+		}
+
+		/** Old Savings closes on April 20 with its $5,000 still in it. */
+		function addClosedSavings() {
+			addAccount("checking", "checking");
+			addEntry("checking", "2026-01-01", 100_000, {
+				...opening,
+				id: "checking-opening",
+			});
+			addAccount("old-savings", "savings");
+			addEntry("old-savings", "2026-01-01", 500_000, {
+				...opening,
+				id: "savings-opening",
+			});
+			addEntry("old-savings", "2026-04-02", 0, { id: "last-interest" });
+			closeOn("2026-04-20", "old-savings");
+		}
+
+		it("counts an account at the points dated before it closed, until it is reopened", async () => {
+			addClosedSavings();
+
+			expect(await netWorth(MARCH_TO_JUNE)).toEqual([
+				["2026-03", 600_000],
+				["2026-04", 100_000],
+				["2026-05", 100_000],
+				["today", 100_000],
+			]);
+			expect(
+				await netWorth(MARCH_TO_JUNE, {
+					exclude: { accountIds: ["old-savings"] },
+				}),
+			).toMatchObject([["2026-03", 100_000], {}, {}, {}]);
+
+			accounts().update("budget", "old-savings", { closed: false });
+			expect(await netWorth(MARCH_TO_JUNE)).toEqual([
+				["2026-03", 600_000],
+				["2026-04", 600_000],
+				["2026-05", 600_000],
+				["today", 600_000],
+			]);
+		});
+
+		it("leaves it out on its closure date itself", async () => {
+			addAccount("checking", "checking");
+			addEntry("checking", "2026-01-01", 700, opening);
+
+			closeOn("2026-04-30", "checking");
+			expect(await netWorth(monthsReportPeriod("2026-03", "2026-04"))).toEqual([
+				["2026-03", 700],
+				["2026-04", 0],
+			]);
+		});
+
+		it("counts a closed Holdings account's snapshot values before closure and nothing after", async () => {
+			addAccount("ira", "inv_ira", {
+				onBudget: false,
+				cashSettlementBalance: 9_000,
+			});
+			addSnapshot("ira", "2026-03-31", 6_000);
+			addSnapshot("ira", "2026-04-30", 7_000);
+
+			closeOn("2026-05-10", "ira");
+
+			const { points } = await getNetWorth(MARCH_TO_JUNE);
+			expect(points).toMatchObject([
+				{ month: "2026-03", netWorth: 6_000 },
+				{ month: "2026-04", netWorth: 7_000 },
+				{ month: "2026-05", netWorth: 0, families: [] },
+				{ isToday: true, netWorth: 0, families: [] },
+			]);
+		});
+
+		it("applies the closure date to /api/v1's month-end points", async () => {
+			addClosedSavings();
+
+			const { points } = await reports().getMonthEndNetWorth(
+				"budget",
+				"2026-03",
+				"2026-07",
+			);
+			expect(points.map(({ netWorth }) => netWorth)).toEqual([
+				600_000, 100_000, 100_000, 100_000, 100_000,
+			]);
+		});
+
+		it("drills down to the entries of the accounts the point counts", () => {
+			addClosedSavings();
+			const drillDown = (month: string) =>
+				reports()
+					.getDrillDown("budget", MARCH_TO_JUNE, reportFiltersInput.parse({}), {
+						target: reportDrillDownTargetInput.parse({
+							role: "net_worth",
+							month,
+						}),
+						search: "",
+						cursor: null,
+					})
+					.rows.map(({ id }) => id)
+					.sort();
+
+			expect(drillDown("2026-01")).toEqual([
+				"checking-opening",
+				"savings-opening",
+			]);
+			expect(drillDown("2026-04")).toEqual([]);
+		});
+
+		it("keeps a closed account's transactions in the spending and income reports", () => {
+			addAccount("old-checking", "checking");
+			addEntry("old-checking", "2026-03-05", 90_000, { id: "salary" });
+			addEntry("old-checking", "2026-03-06", -4_000, { id: "rent" });
+			const report = () => ({
+				income: reports().getIncomeExpense("budget", MARCH_TO_JUNE),
+				spending: reports().getSpendingBreakdown("budget", MARCH_TO_JUNE),
+			});
+			const open = report();
+
+			closeOn("2026-04-20", "old-checking");
+
+			expect(report()).toEqual(open);
+			expect(open.spending).toMatchObject({ total: 4_000 });
+		});
+	});
+
 	describe("drill-down", () => {
 		function drillDown(
 			month: string,

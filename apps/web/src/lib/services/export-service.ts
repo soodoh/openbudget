@@ -89,7 +89,7 @@ const DROPPED_BUDGET_COLUMNS = [
 	...COLLABORATION_SETTING_KEYS,
 ] as const;
 /** Member Attribution names a user of this instance, so a backup leaves it out. */
-const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId"] as const;
+const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId", "closedDate"] as const;
 const DROPPED_TRANSACTION_COLUMNS = [
 	"reviewerId",
 	"bankConnectionId",

@@ -47,6 +47,7 @@ import {
 	computeHoldingsMarketValueByAccount,
 	resolveInvestmentBalances,
 } from "@/lib/investments/valuation";
+import { budgetValuationDate } from "@/lib/market-data/budget-valuation-date";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
@@ -134,6 +135,7 @@ function accountSummaries(
 			type: sql<AccountType>`${financialAccount.type}`,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			closedDate: financialAccount.closedDate,
 			notes: financialAccount.notes,
 			valuationMode: financialAccount.valuationMode,
 			cashSettlementBalance: financialAccount.cashSettlementBalance,
@@ -730,6 +732,14 @@ export class AccountService {
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
 					...accountInput,
 					onBudget: nextOnBudget,
+					// Editing an account that is already closed keeps its date.
+					...(input.closed === undefined || input.closed === current.closed
+						? {}
+						: {
+								closedDate: input.closed
+									? budgetValuationDate(tx, budgetId, this.now())
+									: null,
+							}),
 					...(leavingInvestment
 						? {
 								valuationMode: nextValuationMode,

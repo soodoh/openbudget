@@ -21,6 +21,8 @@ export interface AccountSummary {
 	type: AccountType;
 	onBudget: boolean;
 	closed: boolean;
+	/** The day a closed account closed; `null` while open. */
+	closedDate: string | null;
 	notes: string | null;
 	sortOrder: number;
 	/** Member Attribution: the member's user ID, or null for Shared. */
