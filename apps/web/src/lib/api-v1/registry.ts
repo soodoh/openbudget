@@ -6,6 +6,7 @@ import {
 	upsertBalanceSnapshot,
 } from "./endpoints/accounts";
 import { getBudget, listBudgets } from "./endpoints/budgets";
+import { createGoal, listGoals, updateGoal } from "./endpoints/goals";
 import { getMonth, updateMonth } from "./endpoints/months";
 import {
 	getIncomeExpenseReport,
@@ -55,6 +56,9 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	listTargets,
 	createTarget,
 	updateTarget,
+	listGoals,
+	createGoal,
+	updateGoal,
 	listScheduledTransactions,
 	getScheduledTransaction,
 	createScheduledTransaction,

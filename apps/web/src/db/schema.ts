@@ -1890,6 +1890,7 @@ export const goal = sqliteTable(
 		isArchived: integer("is_archived", { mode: "boolean" })
 			.notNull()
 			.default(false),
+		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

@@ -1901,6 +1901,7 @@ export const SYNC_ENTITY_TYPES = [
 	"tag",
 	"transaction",
 	"scheduled_transaction",
+	"goal",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
 
