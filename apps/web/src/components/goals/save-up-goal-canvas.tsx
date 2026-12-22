@@ -411,6 +411,7 @@ export function SaveUpGoalCanvas({
 							<GoalProjectionChart
 								goalName={goal.name}
 								targetAmount={goal.targetAmount}
+								targetDate={goal.targetDate}
 								projection={liveProjection}
 								currency={currency}
 							/>

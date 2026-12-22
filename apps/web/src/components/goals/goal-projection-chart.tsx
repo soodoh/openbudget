@@ -1,5 +1,10 @@
 import { useState } from "react";
-import type { Minor, Month } from "@/lib/contracts/common";
+import {
+	type Day,
+	type Minor,
+	type Month,
+	monthFromDay,
+} from "@/lib/contracts/common";
 import type { SaveUpGoalProjection } from "@/lib/contracts/goals";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
@@ -28,11 +33,13 @@ export function formatGoalMonth(month: Month): string {
 export function GoalProjectionChart({
 	goalName,
 	targetAmount,
+	targetDate,
 	projection,
 	currency,
 }: {
 	goalName: string;
 	targetAmount: Minor;
+	targetDate: Day | null;
 	projection: SaveUpGoalProjection;
 	currency: string;
 }) {
@@ -196,8 +203,10 @@ export function GoalProjectionChart({
 						textAnchor="end"
 						className="fill-muted-foreground text-[10px]"
 					>
-						{projection.monthsRemaining !== null ? "Target: " : "Horizon: "}
-						{formatGoalMonth(endPoint.month)}
+						{/* A past target has a zero-month horizon, so its curve ends at the current month. */}
+						{targetDate !== null
+							? `Target: ${formatGoalMonth(monthFromDay(targetDate))}`
+							: `Horizon: ${formatGoalMonth(endPoint.month)}`}
 					</text>
 				)}
 			</svg>

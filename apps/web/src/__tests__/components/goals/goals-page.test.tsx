@@ -365,6 +365,26 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 			.toMatchTextContent(/Rainy Day Fund/);
 	});
 
+	it("captions the projection chart with the real target month once targetDate has passed", async () => {
+		await renderGoalsPage({
+			goals: [
+				makeGoal({
+					id: "goal-overdue",
+					name: "Overdue Fund",
+					targetAmount: 2_000_000,
+					targetDate: "2026-03-31",
+					monthlyPlanned: 65_000,
+				}),
+			],
+		});
+
+		const canvas = page.getByRole("region", { name: "Goal Detail Canvas" });
+		await expect.element(canvas).toMatchTextContent(/by Mar 2026 \(0 months\)/);
+		await expect
+			.element(canvas.getByText(/^Target: /))
+			.toHaveTextContent("Target: Mar 2026");
+	});
+
 	it("updates live Forecast ribbon and commits PATCH when sliders change", async () => {
 		const api = await renderGoalsPage({
 			goals: [
