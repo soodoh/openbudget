@@ -1,5 +1,11 @@
 # web
 
+## 0.66.0
+
+### Minor Changes
+
+- 5185731: The new Loan Planner page, in both Budget Modes, shows when each open Loan Account is paid off at its minimum payment, with total interest, an Amortization Schedule, this month's estimated interest and escrow, and a switch for posting interest automatically.
+
 ## 0.65.0
 
 ### Minor Changes
