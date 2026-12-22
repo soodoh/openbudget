@@ -243,6 +243,25 @@ describe("/api/budgets/import routes", () => {
 			).status,
 		).toBe(400);
 
+		// Preview overrides reach staging; ones it doesn't know are rejected
+		const withOverrides = (overrides: object) =>
+			post({ source: "monarch", bundle: { ...bundle, overrides } });
+		const sapphire = "account:sapphire";
+		const anchored = await preview(
+			withOverrides({ currentBalances: { [sapphire]: 0 } }),
+		);
+		expect(await anchored.json()).toMatchObject({
+			accounts: [
+				{ name: "Checking", sourceBalance: null },
+				{ ref: sapphire, balance: 0, sourceBalance: 0, matches: true },
+			],
+		});
+		for (const overrides of [
+			{ currentBalances: { [sapphire]: 1.5 } },
+			{ mode: "zero_based" },
+		])
+			expect((await preview(withOverrides(overrides))).status).toBe(400);
+
 		// Malformed CSV rejected with 422 on commit and writes nothing
 		const badBundle = {
 			transactionsFiles: [

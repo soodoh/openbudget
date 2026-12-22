@@ -4,7 +4,9 @@ import {
 	dayDistance,
 	foldPayeeName,
 	isCrossBoundaryTransfer,
+	isValidMinor,
 	type Minor,
+	SYSTEM_PAYEE_NAMES,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
 import {
@@ -27,8 +29,10 @@ import {
 	parseImportAmount,
 	parseImportDate,
 } from "@/lib/services/import-service";
+import { groupBy } from "../group-by";
 import type {
 	NormalizedAccount,
+	NormalizedBalanceSnapshot,
 	NormalizedBudgetImport,
 	NormalizedCategory,
 	NormalizedCategoryGroup,
@@ -38,10 +42,13 @@ import type {
 	NormalizedTransaction,
 } from "../normalized-import";
 import type {
+	MigrationAccountPreviewMetadata,
 	MigrationParseResult,
 	MigrationSourceAdapter,
 } from "../source-adapter";
+import { parseMonarchBalanceHistoryCsv } from "./monarch-balance-history-csv";
 import { parseMonarchBudgetCsv } from "./monarch-budget-csv";
+import { anchorOpeningBalance } from "./monarch-opening-balance";
 import {
 	cell,
 	isRecognizedIncomeName,
@@ -56,6 +63,22 @@ const EXPENSE_GROUP_NAME = "Expenses";
 const MAX_REPORTED_ERRORS = 20;
 const MONARCH_TRANSFER_PAIRING_WINDOW_DAYS = 3;
 const OWNER_MAPPED_TO_LABEL = "Shared (importing user)";
+
+/** What every imported ledger row shares, opening entries included. */
+const IMPORTED_ENTRY_DEFAULTS = {
+	cleared: true,
+	reconciled: false,
+	transferRef: null,
+	reviewStatus: "reviewed",
+	reviewNote: null,
+	externalTransactionId: null,
+	matchState: "none",
+	matchedPreviousSnapshot: null,
+	transferPairSnapshot: null,
+	transferPairUnlinked: false,
+	scheduleRef: null,
+	createdAt: null,
+} as const satisfies Partial<NormalizedTransaction>;
 
 interface ColumnIndexes {
 	date: number;
@@ -392,25 +415,6 @@ function capErrors(errors: string[]): string[] {
 	];
 }
 
-function warnUnsupportedOptionalSlots(
-	bundle: MonarchBundlePayload,
-	warnings: MigrationWarning[],
-): void {
-	if (bundle.balanceHistoryFile != null) {
-		warnings.push({
-			code: "monarch_balance_history_not_yet_imported",
-			message: `Balance History CSV (${bundle.balanceHistoryFile.fileName}) isn't imported yet and was skipped.`,
-		});
-	}
-	if (bundle.overrides && Object.keys(bundle.overrides).length > 0) {
-		warnings.push({
-			code: "monarch_overrides_not_yet_applied",
-			message:
-				"Custom Monarch preview overrides aren't applied yet and were ignored.",
-		});
-	}
-}
-
 function parseMonarchBundle(
 	bundle: MonarchBundlePayload,
 ): MigrationParseResult {
@@ -424,7 +428,6 @@ function parseMonarchBundle(
 
 	const errors: string[] = [];
 	const warnings: MigrationWarning[] = [];
-	warnUnsupportedOptionalSlots(bundle, warnings);
 	const seenImportIds = new Set<string>();
 	const dedupedRows: ParsedMonarchRow[] = [];
 
@@ -524,6 +527,21 @@ function parseMonarchBundle(
 	const budget = bundle.budgetFile
 		? parseMonarchBudgetCsv(bundle.budgetFile, errors, warnings)
 		: null;
+	const balances = bundle.balanceHistoryFile
+		? parseMonarchBalanceHistoryCsv(
+				bundle.balanceHistoryFile,
+				[
+					...new Map(
+						dedupedRows.map(({ accountName }) => [
+							normalizeKeyPart(accountName),
+							accountName,
+						]),
+					).values(),
+				],
+				errors,
+				warnings,
+			)
+		: null;
 
 	if (errors.length > 0) {
 		return { ok: false, errors: capErrors(errors) };
@@ -537,13 +555,13 @@ function parseMonarchBundle(
 	}
 
 	const accounts: NormalizedAccount[] = [];
-	const accountRefByKey = new Map<string, string>();
+	const accountRefs = new Set<string>();
 	const ensureAccount = (name: string): string => {
 		const key = normalizeKeyPart(name);
-		const existing = accountRefByKey.get(key);
-		if (existing) return existing;
-		const ref = `account-${accounts.length + 1}`;
-		accountRefByKey.set(key, ref);
+		// Preview overrides name accounts by ref, so it can't depend on file order.
+		const ref = `account:${key}`;
+		if (accountRefs.has(ref)) return ref;
+		accountRefs.add(ref);
 		accounts.push({
 			ref,
 			name,
@@ -705,6 +723,7 @@ function parseMonarchBundle(
 
 	const transactions: NormalizedTransaction[] = dedupedRows.map(
 		(row, index) => ({
+			...IMPORTED_ENTRY_DEFAULTS,
 			ref: `tx-${index + 1}`,
 			accountRef: ensureAccount(row.accountName),
 			date: row.date,
@@ -713,23 +732,20 @@ function parseMonarchBundle(
 			categoryRef: transactionCategoryRef(row.rawCategory),
 			memo: row.notes,
 			originalStatement: row.originalStatement,
-			cleared: true,
-			reconciled: false,
-			transferRef: null,
-			reviewStatus: "reviewed",
-			reviewNote: null,
 			isHidden: row.isHidden,
 			entryKind: "normal",
 			importId: row.importId,
-			externalTransactionId: null,
-			matchState: "none",
-			matchedPreviousSnapshot: null,
-			transferPairSnapshot: null,
-			transferPairUnlinked: false,
-			scheduleRef: null,
-			createdAt: null,
 			tagRefs: row.tags.map(ensureTag),
 			splits: [],
+		}),
+	);
+	const balanceSnapshots: NormalizedBalanceSnapshot[] = (balances ?? []).map(
+		({ accountName, date, balance }) => ({
+			accountRef: ensureAccount(accountName),
+			date,
+			balance,
+			source: "migration",
+			createdAt: null,
 		}),
 	);
 
@@ -755,6 +771,48 @@ function parseMonarchBundle(
 	);
 	const memberAttribution = buildMemberAttribution(dedupedRows, warnings);
 
+	const transactionsByAccount = groupBy(transactions, (t) => t.accountRef);
+	const snapshotsByAccount = groupBy(balanceSnapshots, (s) => s.accountRef);
+	const currentBalances = new Map(
+		Object.entries(bundle.overrides?.currentBalances ?? {}),
+	);
+	const accountMetadata = new Map<string, MigrationAccountPreviewMetadata>();
+	for (const account of accounts) {
+		const { opening, latestSnapshot, anchoredBalance } = anchorOpeningBalance(
+			transactionsByAccount.get(account.ref) ?? [],
+			snapshotsByAccount.get(account.ref) ?? [],
+			currentBalances.get(account.ref),
+		);
+		account.sourceBalance = anchoredBalance;
+		accountMetadata.set(account.ref, {
+			sourceAccountType: null,
+			canOverrideAsCreditCard: false,
+			openingAnchor: { latestSnapshot, opening },
+		});
+		if (!opening) continue;
+		if (!isValidMinor(opening.amount)) {
+			errors.push(`${account.name}: the Starting Balance is too large.`);
+			continue;
+		}
+		transactions.push({
+			...IMPORTED_ENTRY_DEFAULTS,
+			ref: `opening:${account.ref}`,
+			accountRef: account.ref,
+			date: opening.date,
+			amount: opening.amount,
+			payeeRef: ensurePayee(SYSTEM_PAYEE_NAMES.startingBalance),
+			categoryRef: null,
+			memo: null,
+			originalStatement: null,
+			isHidden: false,
+			entryKind: "opening",
+			importId: null,
+			tagRefs: [],
+			splits: [],
+		});
+	}
+	if (errors.length > 0) return { ok: false, errors: capErrors(errors) };
+
 	const data: NormalizedBudgetImport = {
 		budget: {
 			name: DEFAULT_BUDGET_NAME,
@@ -779,7 +837,7 @@ function parseMonarchBundle(
 		targets: [],
 		targetSnoozes: [],
 		scheduledTransactions: [],
-		balanceSnapshots: [],
+		balanceSnapshots,
 		investmentHoldings: [],
 		investmentTransactions: [],
 		syncedTransactionTombstones: [],
@@ -794,6 +852,7 @@ function parseMonarchBundle(
 		warnings,
 		sourceFormat: null,
 		previewMetadata: {
+			accounts: accountMetadata,
 			memberAttribution,
 			transferPairing,
 		},
@@ -804,7 +863,8 @@ function parseMonarchBundle(
  * Parses a multi-file Monarch Money CSV bundle into a **Forecast Mode**
  * `NormalizedBudgetImport`. With a Budget CSV, that file defines the
  * **Category Groups** and **Planned** amounts, and transactions attach to its
- * Categories by name.
+ * Categories by name. A Balance History CSV adds **Account Balance Snapshots**,
+ * and accounts anchored to a known balance get an `opening` entry.
  */
 export const monarchCsvAdapter: MigrationSourceAdapter<"monarch"> = {
 	id: "monarch",
