@@ -1,5 +1,11 @@
 # web
 
+## 0.67.3
+
+### Patch Changes
+
+- 785ed1e: The Dashboard's Upcoming Recurring rows show the payee, account and Category in full at desktop width, with the status and Enter Now on a second line.
+
 ## 0.67.2
 
 ### Patch Changes
