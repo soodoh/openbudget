@@ -1,12 +1,18 @@
 import { eq } from "drizzle-orm";
 import { payee } from "@/db/schema";
-import { type Minor, monthFromDay, monthRange } from "@/lib/contracts/common";
+import {
+	type Day,
+	type Minor,
+	monthFromDay,
+	monthRange,
+} from "@/lib/contracts/common";
 import type {
 	IncomeExpenseAmounts,
 	IncomeExpenseGroupRow,
 	IncomeExpenseIncomeRow,
 	IncomeExpenseReport,
 } from "@/lib/contracts/planning";
+import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
 import {
 	type LedgerReadDb,
@@ -19,13 +25,17 @@ import type { ReportFilter } from "./report-filter";
 /**
  * Income, expenses and net by month over an already-resolved range, with the
  * matrix rows they add up from. A month only partly in range counts only its
- * days in range. Filters apply to each line before anything is netted.
+ * days in range. Filters apply to each line before anything is netted. A month
+ * has ended when it is before the month of `today`. `grouping` picks the Forecast
+ * Mode income rows; Zero-Based Mode always groups by Payee.
  */
 export function computeIncomeExpense(
 	db: LedgerReadDb,
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
 	filter: ReportFilter,
+	grouping: ReportGroupingMode,
+	today: Day,
 ): IncomeExpenseReport {
 	const { mode, categories, categoryById } = loadBudgetLedgerContext(
 		db,
@@ -33,7 +43,7 @@ export function computeIncomeExpense(
 	);
 	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
 	const monthIndex = new Map(months.map((month, index) => [month, index]));
-	const incomeSource = mode === "zero_based" ? "payee" : "category";
+	const incomeSource = mode === "zero_based" ? "payee" : grouping;
 	/** Each row's amounts by month, under its Payee or Category ID. */
 	const income = new Map<string | null, Minor[]>();
 	const expenses = new Map<string | null, Minor[]>();
@@ -71,6 +81,8 @@ export function computeIncomeExpense(
 	return {
 		startDate,
 		endDate,
+		completedMonths: months.filter((month) => month < monthFromDay(today))
+			.length,
 		rows: months.map((month, index) => ({
 			month,
 			income: incomeTotals.amounts[index],

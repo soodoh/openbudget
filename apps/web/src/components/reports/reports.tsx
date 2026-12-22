@@ -16,10 +16,12 @@ import {
 import type { ReportProps } from "@/components/reports/report-layout";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
+import type { BudgetMode } from "@/lib/contracts/common";
 import {
 	NO_REPORT_FILTERS,
 	REPORT_FILTER_DIMENSIONS,
 } from "@/lib/contracts/report-filters";
+import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
 import { cn } from "@/lib/utils";
 
@@ -61,16 +63,19 @@ export function Reports({
 	budgetId,
 	currency,
 	timezone,
+	mode,
 }: {
 	budgetId: string;
 	currency: string;
 	timezone: string;
+	mode: BudgetMode;
 }) {
 	const [period, setPeriod] = useState<ReportPeriod>({
 		kind: "relative",
 		preset: "this_month",
 	});
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
+	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
 	const [tabId, setTabId] = useState<string>(reportTabs[0].id);
 	const tab = reportTabs.find(({ id }) => id === tabId) ?? reportTabs[0];
 	/** The figure in the drawer; `opening` tells apart two clicks on one. */
@@ -163,6 +168,9 @@ export function Reports({
 								period={period}
 								filters={filters}
 								filtered={activeReportFilters(filters, scope).length > 0}
+								mode={mode}
+								grouping={grouping}
+								onGroupingChange={setGrouping}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>

@@ -16,6 +16,10 @@ import {
 	setReportFiltersParam,
 } from "@/lib/contracts/report-filters";
 import {
+	type ReportGroupingMode,
+	setReportGroupingParam,
+} from "@/lib/contracts/report-grouping";
+import {
 	type ReportPeriod,
 	reportPeriodParams,
 } from "@/lib/contracts/report-period";
@@ -78,18 +82,30 @@ export function useSpendingTrends(
 	});
 }
 
+/** A new grouping keeps the previous rows until its own arrive. */
 export function useIncomeExpense(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	grouping: ReportGroupingMode,
 ) {
+	const queryKey = queryKeys.incomeExpense(budgetId, period, filters, grouping);
+	const reportKey = hashKey(queryKey.slice(0, -1));
 	return useQuery({
-		queryKey: queryKeys.incomeExpense(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<IncomeExpenseReport>(
-				`/api/budgets/${budgetId}/reports/income-expense?${reportParams(period, filters)}`,
+		queryKey,
+		queryFn: () => {
+			const params = reportParams(period, filters);
+			setReportGroupingParam(params, grouping);
+			return fetchReport<IncomeExpenseReport>(
+				`/api/budgets/${budgetId}/reports/income-expense?${params}`,
 				"Failed to fetch income vs expense report",
-			),
+			);
+		},
+		placeholderData: (previous, previousQuery) =>
+			previousQuery &&
+			hashKey(previousQuery.queryKey.slice(0, -1)) === reportKey
+				? previous
+				: undefined,
 		enabled: Boolean(budgetId),
 	});
 }
