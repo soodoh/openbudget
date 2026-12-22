@@ -43,6 +43,9 @@ export type StageOutcomeKind =
 	| "balance_kept"
 	| "balance_unchanged"
 	| "balance_adjusted"
+	| "holding_added"
+	| "holding_updated"
+	| "holding_removed"
 	| "reconciled_removal_kept"
 	| "transfer_auto_paired";
 

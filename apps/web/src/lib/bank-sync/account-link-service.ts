@@ -27,6 +27,7 @@ import type { BankAccountLinkRow } from "@/lib/bank-sync/pipeline/types";
 import {
 	applySyncResult,
 	budgetToday,
+	cacheHoldingsFxRates,
 	type FetchedLink,
 	fetchSyncRange,
 	openCredentials,
@@ -63,6 +64,7 @@ import {
 	SYNC_MODES,
 	type SyncMode,
 } from "@/lib/contracts/common";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import { getVault, type Vault } from "@/lib/crypto/vault";
 import { generateId } from "@/lib/id";
 import {
@@ -185,6 +187,8 @@ interface PlannedLink {
 	externalAccountId: string;
 	syncStartDate: Day;
 	syncMode: SyncMode;
+	/** Ask the provider for its Holdings, if it reports them. */
+	holdings: boolean;
 	target:
 		| { kind: "existing"; accountId: string }
 		| { kind: "new"; name: string; type: (typeof ACCOUNT_TYPES)[number] };
@@ -202,6 +206,7 @@ export class BankAccountLinkService {
 			vault: () => vault,
 			resolveProvider: this.deps.resolveProvider,
 			providerDeps: this.deps.providerDeps,
+			fxRates: this.deps.fxRates,
 		};
 	}
 
@@ -240,14 +245,21 @@ export class BankAccountLinkService {
 				.run();
 			throw new ServiceError(409, opened.error);
 		}
-		// Balance Only links import no history: they need balances only.
-		const importingLinks = planned.filter((link) =>
-			importsTransactions(link.syncMode),
+		const provider = resolveSyncProvider(deps, connection.provider);
+		const holdingsAccountIds = planned
+			.filter((link) => link.holdings && provider.fetchInvestmentsHoldings)
+			.map((link) => link.externalAccountId);
+		// Balance Only links import no history: they need balances only. Accounts
+		// that sync Holdings import none either.
+		const importingLinks = planned.filter(
+			(link) =>
+				importsTransactions(link.syncMode) &&
+				!holdingsAccountIds.includes(link.externalAccountId),
 		);
 		const [start] = importingLinks.map((link) => link.syncStartDate).sort();
 		const range = start && start <= today ? { start, end: today } : null;
 		const outcome = await fetchSyncRange(
-			resolveSyncProvider(deps, connection.provider),
+			provider,
 			opened.credentials,
 			connection.syncState ?? null,
 			range,
@@ -255,6 +267,7 @@ export class BankAccountLinkService {
 				transactionAccountIds: importingLinks.map(
 					(link) => link.externalAccountId,
 				),
+				holdingsAccountIds,
 			},
 		);
 		if (!outcome.ok) {
@@ -266,6 +279,8 @@ export class BankAccountLinkService {
 				outcome.error.message,
 			);
 		}
+
+		await cacheHoldingsFxRates(this.db, deps, budgetId, outcome);
 
 		const counts = staleSyncAsConflict(() =>
 			this.db.transaction(
@@ -283,11 +298,16 @@ export class BankAccountLinkService {
 										type: link.target.type,
 										onBudget: !isOffBudgetOnlyAccountType(link.target.type),
 										notes: null,
-										// Nothing writes Holdings from bank sync yet, so a Holdings-mode
-										// account would show $0 and hide the synced ledger. Value it from the
-										// ledger whatever the Sync Mode.
+										// Without synced Holdings, a Holdings-mode account would show $0
+										// and hide the synced ledger, so value it from the ledger.
 										...(isInvestmentAccountType(link.target.type)
-											? { valuationMode: "balance_only" as const }
+											? {
+													valuationMode: outcome.holdings?.get(
+														link.externalAccountId,
+													)
+														? ("holdings" as const)
+														: ("balance_only" as const),
+												}
 											: {}),
 									});
 						if (link.target.kind === "new") created.set(link.id, accountId);
@@ -546,16 +566,23 @@ export class BankAccountLinkService {
 					? dayAfterLatestTransaction(this.db, link.target.accountId)
 					: null) ?? addDays(today, -(DEFAULT_BACKFILL_DAYS - 1));
 			const { target } = link;
-			const type =
-				target.kind === "new"
-					? target.type
-					: accounts.find((account) => account.id === target.accountId)?.type;
+			const existing =
+				target.kind === "existing"
+					? accounts.find((account) => account.id === target.accountId)
+					: undefined;
+			const type = target.kind === "new" ? target.type : existing?.type;
 			if (!type) throw new ServiceError(404, "Account not found");
+			const syncMode = resolveSyncMode(type, link.syncMode);
 			return {
 				id: generateId(),
 				externalAccountId: link.externalAccountId,
 				syncStartDate: link.syncStartDate ?? defaultStart,
-				syncMode: resolveSyncMode(type, link.syncMode),
+				syncMode,
+				// A new account whose Owner chose to import transactions is valued
+				// from the ledger they land in.
+				holdings: existing
+					? isHoldingsValuedAccount(existing)
+					: isInvestmentAccountType(type) && !importsTransactions(syncMode),
 				target: link.target,
 			};
 		});

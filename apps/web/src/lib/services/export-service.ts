@@ -240,9 +240,13 @@ export function neutralizeFormulaInjection(value: string): string {
 	return value;
 }
 
-function quoteCsvCell(value: string): string {
+/** What separates the cells of a row: CSV's comma or TSV's tab. */
+export type CellDelimiter = "," | "\t";
+
+/** Quotes a cell that would otherwise shift columns or rows. */
+function quoteCell(value: string, delimiter: CellDelimiter): string {
 	if (
-		value.includes(",") ||
+		value.includes(delimiter) ||
 		value.includes('"') ||
 		value.includes("\n") ||
 		value.includes("\r")
@@ -252,16 +256,24 @@ function quoteCsvCell(value: string): string {
 	return value;
 }
 
-export function formatCsvTextCell(value: string | null | undefined): string {
+/** A text cell that no spreadsheet evaluates or splits. */
+export function formatTextCell(
+	value: string | null | undefined,
+	delimiter: CellDelimiter,
+): string {
 	if (value === null || value === undefined || value.length === 0) {
 		return "";
 	}
-	return quoteCsvCell(neutralizeFormulaInjection(value));
+	return quoteCell(neutralizeFormulaInjection(value), delimiter);
+}
+
+export function formatCsvTextCell(value: string | null | undefined): string {
+	return formatTextCell(value, ",");
 }
 
 export function formatCsvNumericCell(value: string): string {
 	if (value.length === 0) return "";
-	return quoteCsvCell(value);
+	return quoteCell(value, ",");
 }
 
 export function formatMinorUnitsForCsv(
@@ -310,7 +322,8 @@ export class ExportService {
 		this.userSettings = new UserSettingsService(db);
 	}
 
-	private requireExportsEnabled(userId: string): void {
+	/** Refuses every export while the user has Hide Amounts on. */
+	requireExportsEnabled(userId: string): void {
 		if (this.userSettings.getHideAmounts(userId)) {
 			throw new ExportServiceError(403, EXPORTS_DISABLED_MESSAGE);
 		}

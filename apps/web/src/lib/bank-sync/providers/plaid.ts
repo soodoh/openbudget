@@ -12,7 +12,10 @@ import type {
 	BankSyncProviderErrorKind,
 	FetchRequest,
 	FetchResult,
+	HoldingsRequest,
 	ProviderAccount,
+	ProviderHolding,
+	ProviderHoldingsAccount,
 	ProviderTransaction,
 } from "@/lib/bank-sync/types";
 import { BankSyncProviderError } from "@/lib/bank-sync/types";
@@ -64,33 +67,21 @@ export type PlaidLinkTokenRequest =
 			clientUserId: string;
 	  };
 
-export interface PlaidInvestmentAccount {
-	externalAccountId: string;
+export interface PlaidInvestmentAccount extends ProviderHoldingsAccount {
 	name: string;
 	type: string;
 	subtype: string | null;
-	currency: string;
 	balance: Minor;
-	cashSettlementBalance: Minor;
 }
 
-export interface PlaidInvestmentHolding {
-	externalHoldingId: string;
-	externalAccountId: string;
+export interface PlaidInvestmentHolding extends ProviderHolding {
 	securityId: string;
-	symbol: string | null;
-	name: string;
 	securityType: string | null;
-	assetClass: InvestmentAssetClass;
 	isCashEquivalent: boolean;
-	/** Exact plain decimal string without scientific notation. */
-	quantity: string;
-	quoteCurrency: string;
-	institutionPrice: Minor;
+	institutionPrice: string;
 	institutionPriceAsOf: Day | null;
 	institutionValue: Minor;
 	costBasis: Minor | null;
-	averageCostBasis: Minor | null;
 	closePrice: Minor | null;
 	closePriceAsOf: Day | null;
 }
@@ -100,15 +91,9 @@ export interface PlaidInvestmentsHoldingsResult {
 	holdings: PlaidInvestmentHolding[];
 }
 
-export interface PlaidHoldingsConnectionInput {
-	/** Plaintext credentials JSON opened from the vault by the calling service. */
-	credentials: string;
-	externalAccountIds?: readonly string[];
-}
-
 export interface PlaidBankSyncProvider extends BankSyncProvider {
 	fetchInvestmentsHoldings(
-		connection: PlaidHoldingsConnectionInput,
+		request: HoldingsRequest,
 	): Promise<PlaidInvestmentsHoldingsResult>;
 }
 
@@ -537,8 +522,8 @@ function normalizeDecimalToken(rawToken: string): string {
 	);
 }
 
-function formatDecimalQuantity(quantity: number): string {
-	return normalizeDecimalToken(String(quantity));
+function formatDecimalNumber(value: number): string {
+	return normalizeDecimalToken(String(value));
 }
 
 /**
@@ -708,7 +693,7 @@ function classifyPlaidAssetClass(
  * credentials.
  */
 export function fetchInvestmentsHoldings(
-	connection: PlaidHoldingsConnectionInput,
+	connection: HoldingsRequest,
 	deps: SafeFetchDeps = {},
 ): Promise<PlaidInvestmentsHoldingsResult> {
 	return createPlaidProvider(deps).fetchInvestmentsHoldings(connection);
@@ -971,7 +956,7 @@ export function createPlaidProvider(
 	deps: SafeFetchDeps = {},
 ): PlaidBankSyncProvider {
 	async function fetchInvestmentsHoldings(
-		connection: PlaidHoldingsConnectionInput,
+		connection: HoldingsRequest,
 	): Promise<PlaidInvestmentsHoldingsResult> {
 		const credentials = parsePlaidStoredCredentials(connection.credentials);
 		const accountIds = connection.externalAccountIds
@@ -1066,10 +1051,6 @@ export function createPlaidProvider(
 			const externalHoldingId =
 				seen === 0 ? baseHoldingId : `${baseHoldingId}:${seen}`;
 
-			const institutionPrice = toMinorUnits(
-				row.institution_price,
-				quoteCurrency,
-			);
 			const costBasis =
 				row.cost_basis != null
 					? toMinorUnits(row.cost_basis, quoteCurrency)
@@ -1095,10 +1076,9 @@ export function createPlaidProvider(
 				securityType: security?.type?.trim() || null,
 				assetClass,
 				isCashEquivalent,
-				quantity:
-					rawQuantities[rowIndex] ?? formatDecimalQuantity(row.quantity),
+				quantity: rawQuantities[rowIndex] ?? formatDecimalNumber(row.quantity),
 				quoteCurrency,
-				institutionPrice,
+				institutionPrice: formatDecimalNumber(row.institution_price),
 				institutionPriceAsOf: normalizeOptionalDay(row.institution_price_as_of),
 				institutionValue,
 				costBasis,
