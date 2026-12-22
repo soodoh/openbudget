@@ -72,6 +72,7 @@ function seedEveryEntity(db: Db, budgetId: string, p: string) {
 			VALUES ('${p}-transaction', '${p}-account', '2026-01-03', -600, '${p}-category', '${p}-payee');
 		INSERT INTO scheduled_transaction (id, account_id, frequency, next_date, amount)
 			VALUES ('${p}-scheduled_transaction', '${p}-account', 'monthly', '2026-02-03', -600);
+		INSERT INTO goal (id, budget_id, kind, name, target_amount) VALUES ('${p}-goal', '${budgetId}', 'save_up', 'Trip', 600);
 	`);
 }
 
@@ -86,6 +87,7 @@ const ENTITY_ID_SUFFIX: Record<SyncEntityType, string> = {
 	tag: "tag",
 	transaction: "transaction",
 	scheduled_transaction: "scheduled_transaction",
+	goal: "goal",
 };
 
 function updatedRevisionOf(db: Db, table: string, id: string): number {
@@ -257,6 +259,24 @@ describe("Budget Revision", () => {
 			update: "UPDATE target_snooze SET month = '2026-02' WHERE id = 'z1'",
 			remove: "DELETE FROM target_snooze WHERE id = 'z1'",
 		},
+		{
+			parent: "goal",
+			id: "a-goal",
+			insert:
+				"INSERT INTO goal_fund_allocation (id, goal_id, account_id, allocation_mode) VALUES ('f1', 'a-goal', 'a-account', 'full_balance')",
+			update:
+				"UPDATE goal_fund_allocation SET allocation_mode = 'fixed_amount' WHERE id = 'f1'",
+			remove: "DELETE FROM goal_fund_allocation WHERE id = 'f1'",
+		},
+		{
+			parent: "goal",
+			id: "a-goal",
+			insert:
+				"INSERT INTO goal_liability_link (id, goal_id, account_id, tracking_path) VALUES ('l1', 'a-goal', 'a-account', 'pay_down_goal')",
+			update:
+				"UPDATE goal_liability_link SET tracking_path = 'unplanned' WHERE id = 'l1'",
+			remove: "DELETE FROM goal_liability_link WHERE id = 'l1'",
+		},
 	])(
 		"counts $insert as a change to its $parent",
 		({ parent, id, setup, insert, update, remove }) => {
@@ -332,11 +352,34 @@ describe("Budget Revision", () => {
 		expect(updatedRevisionOf(db, "payee", "a-payee")).toBeGreaterThan(start);
 	});
 
-	it("deletes a whole Budget without writing tombstones", () => {
+	it.each([
+		{
+			cascade: "its account is deleted",
+			statement: "DELETE FROM financial_account WHERE id = 'a-account'",
+		},
+		{
+			cascade: "the expense Category paying its liability is deleted",
+			statement: "DELETE FROM category WHERE id = 'a-category'",
+		},
+	])("counts a Goal as changed when $cascade", ({ statement }) => {
 		seedEveryEntity(db, "b1", "a");
 		db.$client.run(
-			"INSERT INTO transaction_tag (transaction_id, tag_id) VALUES ('a-transaction', 'a-tag')",
+			"INSERT INTO goal_liability_link (id, goal_id, account_id, tracking_path, expense_category_id) VALUES ('l1', 'a-goal', 'a-account', 'pay_down_goal', 'a-category')",
 		);
+		const before = revisionOf(db, "b1");
+
+		db.$client.run(statement);
+
+		expect(updatedRevisionOf(db, "goal", "a-goal")).toBeGreaterThan(before);
+	});
+
+	it("deletes a whole Budget without writing tombstones", () => {
+		seedEveryEntity(db, "b1", "a");
+		db.$client.run(`
+			INSERT INTO transaction_tag (transaction_id, tag_id) VALUES ('a-transaction', 'a-tag');
+			INSERT INTO goal_fund_allocation (id, goal_id, account_id, allocation_mode) VALUES ('f1', 'a-goal', 'a-account', 'full_balance');
+			INSERT INTO goal_liability_link (id, goal_id, account_id, tracking_path, expense_category_id) VALUES ('l1', 'a-goal', 'a-account', 'pay_down_goal', 'a-category');
+		`);
 
 		new BudgetService(db).delete("b1");
 

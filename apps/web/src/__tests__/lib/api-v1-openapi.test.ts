@@ -34,6 +34,8 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/categories/{categoryId}",
 			"/budgets/{budgetId}/category-groups",
 			"/budgets/{budgetId}/category-groups/{groupId}",
+			"/budgets/{budgetId}/goals",
+			"/budgets/{budgetId}/goals/{goalId}",
 			"/budgets/{budgetId}/months/{month}",
 			"/budgets/{budgetId}/payees",
 			"/budgets/{budgetId}/payees/{payeeId}",
@@ -54,6 +56,7 @@ describe("/api/v1 OpenAPI document", () => {
 		for (const operation of [
 			document.paths["/budgets/{budgetId}/months/{month}"].patch,
 			document.paths["/budgets/{budgetId}/targets"].post,
+			document.paths["/budgets/{budgetId}/goals"].post,
 		]) {
 			expect(operation.responses["422"]).toBeDefined();
 		}
@@ -113,6 +116,20 @@ describe("/api/v1 OpenAPI document", () => {
 			maximum: 3,
 		});
 		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
+	});
+
+	it("documents both Goal variants by kind", () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		const { Goal } = document.components.schemas;
+		expect(Goal.oneOf).toEqual([
+			{ $ref: "#/components/schemas/SaveUpGoal" },
+			{ $ref: "#/components/schemas/PayDownGoal" },
+		]);
+		const create = document.paths["/budgets/{budgetId}/goals"].post;
+		const body = create.requestBody.content["application/json"].schema;
+		expect(
+			body.oneOf.map((variant: Json) => variant.properties.kind.const),
+		).toEqual(["save_up", "pay_down"]);
 	});
 
 	it("documents the 422 a Scheduled Transaction write can answer", () => {
