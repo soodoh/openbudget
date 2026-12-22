@@ -53,9 +53,9 @@ import {
 	type RuleEngineCatalog,
 	type RuleEvaluation,
 	type RuleSubject,
-	resolveRulePayeeName,
 	ruleGoalLink,
 } from "@/lib/services/rule-engine-service";
+import { newRowRuleSubject } from "@/lib/services/rule-outcome";
 import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
@@ -171,7 +171,7 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 		isHidden: subject.isHidden,
 		reviewStatus: subject.reviewStatus,
 		reviewerId: subject.reviewerId,
-		attributedUserId: subject.attributedUserId ?? null,
+		attributedUserId: subject.attributedUserId,
 		...goalLinkColumns(goalLinkOf(subject)),
 		...(subject.splitLines && {
 			splitLines: subject.splitLines.map(({ payee, ...line }) => ({
@@ -401,7 +401,7 @@ export class TransactionRuleService {
 		}
 
 		const sandbox = input.transaction;
-		const account = requireAccount(this.db, budgetId, sandbox.accountId);
+		requireAccount(this.db, budgetId, sandbox.accountId);
 		requireCategories(
 			this.db,
 			budgetId,
@@ -409,25 +409,18 @@ export class TransactionRuleService {
 		);
 		requireTags(this.db, budgetId, sandbox.tagIds);
 		const ruleSet = loadBudgetRuleSet(this.db, budgetId);
-		const evaluation = ruleSet.evaluate({
+		const subject = newRowRuleSubject(this.db, ruleSet.catalog, {
 			accountId: sandbox.accountId,
 			amount: sandbox.amount,
 			originalStatement: sandbox.originalStatement || null,
-			payee: sandbox.payeeName
-				? resolveRulePayeeName(ruleSet.catalog, sandbox.payeeName)
-				: null,
+			payeeName: sandbox.payeeName,
 			categoryId: sandbox.alreadySplit ? null : sandbox.categoryId,
 			isSplit: sandbox.alreadySplit,
-			transferAccountId: null,
 			memo: sandbox.memo || null,
-			tagIds: [...new Set(sandbox.tagIds)],
-			isHidden: false,
-			reviewStatus: "needs_review",
-			reviewerId: null,
-			// A new row inherits its account's Member Attribution, as on import.
-			attributedUserId: account.attributedUserId,
+			tagIds: sandbox.tagIds,
 			entryKind: sandbox.entryKind,
 		});
+		const evaluation = ruleSet.evaluate(subject);
 		return xrayResult(evaluation, ruleSet.catalog, {
 			transactionId: null,
 			date: null,

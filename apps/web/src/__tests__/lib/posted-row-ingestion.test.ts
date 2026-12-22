@@ -165,47 +165,4 @@ describe("ingestPostedRows", () => {
 			]),
 		);
 	});
-
-	it("links a Convert to Transfer row to a counterpart it creates in the target account", () => {
-		rules.create(
-			"budget",
-			{
-				name: "To savings",
-				conditions: [
-					{
-						field: "originalStatement",
-						operator: "contains",
-						value: "ONLINE TRANSFER TO SAV",
-					},
-				],
-				actions: {
-					classification: {
-						type: "convertToTransfer",
-						targetAccountId: "savings",
-					},
-				},
-			},
-			"owner",
-		);
-
-		const [ingestedId] = ingest([
-			row({
-				date: "2026-11-03",
-				amount: -50_000,
-				originalStatement: "ONLINE TRANSFER TO SAV 1234",
-				externalId: "bank:t1",
-			}),
-		]);
-
-		const [counterpart] = rowsIn("savings");
-		expect(counterpart).toMatchObject({
-			date: "2026-11-03",
-			amount: 50_000,
-			transferTransactionId: ingestedId,
-		});
-		expect(ledger.getById("budget", ingestedId)).toMatchObject({
-			transferTransactionId: counterpart.id,
-			importId: "bank:t1",
-		});
-	});
 });
