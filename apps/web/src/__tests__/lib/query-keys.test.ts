@@ -31,6 +31,9 @@ describe("budget query keys", () => {
 			queryKeys.transactionList(budgetId, { accountId: "checking" }),
 			queryKeys.transactionList(budgetId, { cleared: false }),
 			queryKeys.targets(budgetId),
+			queryKeys.goals(budgetId),
+			queryKeys.forecastMonth(budgetId, "2026-03"),
+			queryKeys.forecastCalendar(budgetId, 2026),
 			queryKeys.scheduledTransactions(budgetId),
 			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.recurringLinkCandidates(budgetId, "schedule", "2026-03-03"),
@@ -56,6 +59,8 @@ describe("budget query keys", () => {
 			queryKeys.transactionList(otherBudget),
 			queryKeys.netWorth(otherBudget, YTD, NO_REPORT_FILTERS),
 			queryKeys.recurringMonth(otherBudget, "2026-03"),
+			queryKeys.goals(otherBudget),
+			queryKeys.forecastMonth(otherBudget, "2026-03"),
 		];
 		for (const key of [...affected, ...unaffected]) {
 			client.setQueryData(key, {});

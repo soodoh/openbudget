@@ -153,6 +153,7 @@ async function renderShell(width = 1280, withRegister = false) {
 				createRoute({ getParentRoute: () => budget, path: "/" }),
 				createRoute({ getParentRoute: () => budget, path: "dashboard" }),
 				createRoute({ getParentRoute: () => budget, path: "budget" }),
+				createRoute({ getParentRoute: () => budget, path: "goals" }),
 				createRoute({ getParentRoute: () => budget, path: "reports" }),
 				createRoute({
 					getParentRoute: () => budget,
@@ -980,6 +981,58 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 				.getByRole("link", { name: "Brokerage -$100.50" }),
 		)
 		.toBeVisible();
+});
+
+it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-Based Mode", async () => {
+	const mixedBudgets: BudgetSummary[] = [
+		{
+			id: "zb",
+			name: "Zero Budget",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+			role: "owner",
+		},
+		{
+			id: "fc",
+			name: "Forecast Budget",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "UTC",
+			role: "owner",
+		},
+	];
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(mixedBudgets);
+		if (url === "/api/budgets/zb/accounts") return Response.json([]);
+		if (url === "/api/budgets/fc/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell(1280);
+	await router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "zb" },
+	});
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Zero Budget\s*Budget/);
+	await expect
+		.element(page.getByRole("link", { name: "Goals" }))
+		.not.toBeInTheDocument();
+
+	await router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "fc" },
+	});
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Dashboard/);
+	await expect.element(page.getByRole("link", { name: "Goals" })).toBeVisible();
+
+	await page.getByRole("link", { name: "Goals" }).click();
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Goals/);
 });
 
 it("groups open Investment Accounts with live totals and navigates to Investments summary and account detail", async () => {
