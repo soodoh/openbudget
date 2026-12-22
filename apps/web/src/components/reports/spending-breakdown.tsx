@@ -22,6 +22,7 @@ export function SpendingBreakdown({
 	filters,
 	filtered,
 	comparison,
+	onIncludeSpendFromGoal,
 }: ReportProps) {
 	const { data, error } = useSpendingBreakdown(
 		budgetId,
@@ -41,7 +42,11 @@ export function SpendingBreakdown({
 	if (!data.items.length || data.total === 0)
 		return (
 			<ReportBody range={data}>
-				<ReportEmpty>
+				<ReportEmpty
+					onIncludeSpendFromGoal={
+						data.spendFromGoalHidden && onIncludeSpendFromGoal
+					}
+				>
 					{filtered
 						? "No spending matches the filters in this date range."
 						: "No spending in this date range."}

@@ -116,7 +116,7 @@ export function GoalLinkBadge({
 	testId,
 }: {
 	fields: GoalLinkFields;
-	goals: readonly LinkableGoal[];
+	goals: readonly Pick<LinkableGoal, "id" | "name">[];
 	testId: string;
 }) {
 	const link = goalLinkOf(fields);

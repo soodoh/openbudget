@@ -83,8 +83,12 @@ const accountsUrl = (budgetId: string) =>
 const accountUrl = (budgetId: string, accountId: string) =>
 	`${accountsUrl(budgetId)}/${encodeURIComponent(accountId)}`;
 
-export function useAccounts(budgetId: string) {
+export function useAccounts(
+	budgetId: string,
+	options?: { refetchOnMount: "always" },
+) {
 	return useQuery({
+		...options,
 		queryKey: queryKeys.accounts(budgetId),
 		queryFn: () => ledgerRequest<AccountSummary[]>(accountsUrl(budgetId)),
 		enabled: Boolean(budgetId),

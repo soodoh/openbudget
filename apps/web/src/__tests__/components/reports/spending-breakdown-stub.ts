@@ -10,7 +10,10 @@ export function spendingBreakdownStub({
 	comparison,
 	...overrides
 }: Partial<
-	Pick<SpendingBreakdownReport, "positiveInflowCategories"> & {
+	Pick<
+		SpendingBreakdownReport,
+		"positiveInflowCategories" | "total" | "items" | "spendFromGoalHidden"
+	> & {
 		comparison: (
 			kind: ReportComparisonKind,
 		) => SpendingBreakdownReport["comparison"];
