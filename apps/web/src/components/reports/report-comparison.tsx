@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import { useId } from "react";
 import {
+	formatReportChangePercent,
 	formatReportDateRange,
 	formatReportDay,
 	useReportAmount,
@@ -23,11 +24,6 @@ export type ReportMeasure<Figure extends string> = {
 	| { rate: (figures: Record<Figure, Minor>) => number | null }
 );
 
-const changePercentFormatter = new Intl.NumberFormat("en-US", {
-	style: "percent",
-	maximumFractionDigits: 1,
-	signDisplay: "exceptZero",
-});
 const pointsFormatter = new Intl.NumberFormat("en-US", {
 	maximumFractionDigits: 1,
 	signDisplay: "exceptZero",
@@ -106,7 +102,7 @@ export function ReportChange<Figure extends string>({
 			measure.figure(earlier),
 		);
 		const sign = amount > 0 ? "+" : amount < 0 ? "-" : "";
-		text = `${sign}${money(Math.abs(amount))} (${ratio === null ? "—" : changePercentFormatter.format(ratio)})`;
+		text = `${sign}${money(Math.abs(amount))} (${ratio === null ? "—" : formatReportChangePercent(ratio)})`;
 		direction = Math.sign(amount);
 	}
 	if (direction === null) return <span>{text}</span>;

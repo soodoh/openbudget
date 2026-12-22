@@ -15,6 +15,7 @@ import {
 	type Month,
 	type ResolvedDashboardLandingTab,
 } from "./common";
+import type { IncomeExpenseMonthRow } from "./planning";
 
 /** Default **Dashboard** widget ordering per **Budget Mode**. */
 export const DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE: Record<
@@ -334,8 +335,45 @@ export interface DashboardAccountsSummaryPayload {
 	families: DashboardAccountFamilySummary[];
 }
 
+export interface DashboardNetWorthFamily {
+	family: DashboardAccountFamily;
+	label: string;
+	/** The family's assets less its liabilities. */
+	netWorth: Minor;
+}
+
+export interface DashboardNetWorthPayload {
+	/** Today's Net Worth. */
+	netWorth: Minor;
+	/** The change since the first of `points`, the end of `sinceMonth`. */
+	change: {
+		amount: Minor;
+		/** The share of the earlier Net Worth, or null when that was zero. */
+		ratio: number | null;
+		sinceMonth: Month;
+	};
+	/** Today's Net Worth by account family, for those with an open account. */
+	families: DashboardNetWorthFamily[];
+	/** Month-ends, then today for the current month. */
+	points: { month: Month; isToday: boolean; netWorth: Minor }[];
+}
+
+export interface DashboardCashFlowPayload {
+	/** The current month, which `income` to `savingsRate` cover. */
+	month: Month;
+	income: Minor;
+	expenses: Minor;
+	net: Minor;
+	/** The share of income kept, or null without income. */
+	savingsRate: number | null;
+	/** The trailing months, oldest first, ending with `month`. */
+	months: IncomeExpenseMonthRow[];
+}
+
 export interface DashboardWidgetPayloads {
 	budget_snapshot?: DashboardBudgetSnapshotPayload;
+	net_worth?: DashboardNetWorthPayload;
+	cash_flow?: DashboardCashFlowPayload;
 	accounts_summary?: DashboardAccountsSummaryPayload;
 }
 
