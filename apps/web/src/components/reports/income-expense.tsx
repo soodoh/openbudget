@@ -17,6 +17,7 @@ import {
 } from "@/components/reports/report-layout";
 import { Button } from "@/components/ui/button";
 import { averagedMonthCount } from "@/lib/contracts/report-average";
+import { reportSavingsRate } from "@/lib/contracts/report-comparison";
 import {
 	REPORT_GROUPING_LABELS,
 	REPORT_GROUPING_MODES,
@@ -30,13 +31,20 @@ export function IncomeExpense({
 	period,
 	filters,
 	filtered,
+	comparison,
 	mode,
 	grouping,
 	onGroupingChange,
 	includeCurrentMonth,
 	onIncludeCurrentMonthChange,
 }: ReportProps) {
-	const { data, error } = useIncomeExpense(budgetId, period, filters, grouping);
+	const { data, error } = useIncomeExpense(
+		budgetId,
+		period,
+		filters,
+		grouping,
+		comparison,
+	);
 	const money = useReportAmount(currency);
 	const [collapsedGroupIds, setCollapsedGroupIds] = useState<
 		ReadonlySet<string>
@@ -62,6 +70,7 @@ export function IncomeExpense({
 		);
 
 	const { total: totals } = data;
+	const savingsRate = reportSavingsRate(totals);
 	const noEndedMonth = data.completedMonths === 0;
 	const maxBar = Math.max(
 		0,
@@ -71,6 +80,10 @@ export function IncomeExpense({
 		const { total: label, role } = INCOME_EXPENSE_FIGURES[key];
 		return {
 			label,
+			measure: {
+				figure: (figures: Record<typeof key, number>) => figures[key],
+				better: key === "expenses" ? ("lower" as const) : ("higher" as const),
+			},
 			value: (
 				<ReportFigure
 					id={`income-expense-total-${key}`}
@@ -96,16 +109,17 @@ export function IncomeExpense({
 	return (
 		<ReportBody range={data}>
 			<ReportStats
+				comparison={data.comparison}
+				currency={currency}
 				stats={[
 					total("income"),
 					total("expenses"),
 					total("net"),
 					{
 						label: "Savings Rate",
+						measure: { rate: reportSavingsRate, better: "higher" },
 						value:
-							totals.income > 0
-								? formatReportPercent(totals.net / totals.income)
-								: "—",
+							savingsRate === null ? "—" : formatReportPercent(savingsRate),
 					},
 				]}
 			/>

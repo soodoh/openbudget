@@ -37,7 +37,7 @@ export function ReportExportMenu({
 
 	if (hideAmounts) {
 		return (
-			<div className="ml-auto">
+			<div>
 				<Tooltip>
 					<TooltipTrigger
 						render={
@@ -64,12 +64,7 @@ export function ReportExportMenu({
 	}
 
 	return (
-		<div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-			{exportReport.error && (
-				<p role="alert" className="text-sm text-destructive">
-					{exportReport.error.message}
-				</p>
-			)}
+		<div className="flex flex-wrap items-center gap-2">
 			<DropdownMenu>
 				<DropdownMenuTrigger
 					render={
@@ -86,7 +81,7 @@ export function ReportExportMenu({
 					{exportReport.isPending ? "Preparing…" : "Export"}
 					<ChevronDown aria-hidden="true" />
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" className="w-44">
+				<DropdownMenuContent className="w-44">
 					{REPORT_EXPORT_FORMATS.map((format) => (
 						<DropdownMenuItem
 							key={format}
@@ -97,6 +92,11 @@ export function ReportExportMenu({
 					))}
 				</DropdownMenuContent>
 			</DropdownMenu>
+			{exportReport.error && (
+				<p role="alert" className="text-sm text-destructive">
+					{exportReport.error.message}
+				</p>
+			)}
 		</div>
 	);
 }

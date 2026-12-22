@@ -38,38 +38,76 @@ export function computeNetWorth(
 	filter: ReportFilter,
 	today: Day | null,
 ): NetWorthReport {
-	const accounts = new AccountService(db, resolvers)
-		.list(budgetId)
-		.filter(({ id }) => filter.matchesAccountBalance(id));
+	const accounts = reportAccounts(db, resolvers, budgetId, filter);
 	const monthEnds = monthRange(monthFromDay(startDate), monthFromDay(endDate))
 		.map(lastDayOfMonth)
 		.filter((day) => day <= endDate && (today === null || day < today));
 
-	/** A point's totals, over the accounts still open on its day. */
-	const totalsOn = (day: Day, balances: Map<string, Minor>) =>
-		totalBalances(
-			accounts.filter((account) => countsInNetWorth(account, day)),
-			balances,
-		);
-
-	const points = monthEndBalances(db, accounts, monthEnds).map(
+	const points = balancesOnDays(db, accounts, monthEnds).map(
 		(balances, index) => ({
 			month: monthFromDay(monthEnds[index]),
 			isToday: false,
-			...totalsOn(monthEnds[index], balances),
+			...totalsOn(accounts, monthEnds[index], balances),
 		}),
 	);
 	if (today !== null && startDate <= today && today <= endDate) {
-		const live = new Map(
-			accounts.map(({ id, workingBalance }) => [id, workingBalance]),
-		);
 		points.push({
 			month: monthFromDay(today),
 			isToday: true,
-			...totalsOn(today, live),
+			...totalsOn(accounts, today, liveBalances(accounts)),
 		});
 	}
 	return { startDate, endDate, points };
+}
+
+/**
+ * The totals `computeNetWorth` gives a point on `day`: the live balances when
+ * `day` is `today`, and the balances at the end of the day otherwise.
+ */
+export function computeBalanceTotals(
+	db: Db,
+	resolvers: InvestmentValuationResolvers,
+	budgetId: string,
+	day: Day,
+	filter: ReportFilter,
+	today: Day,
+): { assets: Minor; liabilities: Minor; netWorth: Minor } {
+	const accounts = reportAccounts(db, resolvers, budgetId, filter);
+	const balances =
+		day === today
+			? liveBalances(accounts)
+			: balancesOnDays(db, accounts, [day])[0];
+	const { assets, liabilities, netWorth } = totalsOn(accounts, day, balances);
+	return { assets, liabilities, netWorth };
+}
+
+function reportAccounts(
+	db: Db,
+	resolvers: InvestmentValuationResolvers,
+	budgetId: string,
+	filter: ReportFilter,
+): AccountSummary[] {
+	return new AccountService(db, resolvers)
+		.list(budgetId)
+		.filter(({ id }) => filter.matchesAccountBalance(id));
+}
+
+function liveBalances(accounts: AccountSummary[]): Map<string, Minor> {
+	return new Map(
+		accounts.map(({ id, workingBalance }) => [id, workingBalance]),
+	);
+}
+
+/** A day's totals, over the accounts still open on it. */
+function totalsOn(
+	accounts: AccountSummary[],
+	day: Day,
+	balances: Map<string, Minor>,
+) {
+	return totalBalances(
+		accounts.filter((account) => countsInNetWorth(account, day)),
+		balances,
+	);
 }
 
 /**
@@ -81,7 +119,7 @@ export function computeNetWorth(
  * Holdings never counts its ledger entries, and holds its live valuation until
  * its first snapshot.
  */
-function monthEndBalances(
+function balancesOnDays(
 	db: Db,
 	accounts: AccountSummary[],
 	days: Day[],

@@ -4,6 +4,7 @@ import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
+import { ReportComparisonSelect } from "@/components/reports/report-comparison";
 import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
 	ReportDrillDownContext,
@@ -18,6 +19,7 @@ import type { ReportProps } from "@/components/reports/report-layout";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
 import type { BudgetMode } from "@/lib/contracts/common";
+import type { ReportComparisonKind } from "@/lib/contracts/report-comparison";
 import type { ReportType } from "@/lib/contracts/report-export";
 import {
 	NO_REPORT_FILTERS,
@@ -82,6 +84,8 @@ export function Reports({
 		preset: "this_month",
 	});
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
+	const [comparison, setComparison] =
+		useState<ReportComparisonKind>("prior_period");
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
 	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
 	const [tabId, setTabId] = useState<string>(reportTabs[0].id);
@@ -139,6 +143,9 @@ export function Reports({
 						onFiltersChange={setFilters}
 					/>
 				}
+				comparison={
+					<ReportComparisonSelect value={comparison} onChange={setComparison} />
+				}
 				exportControl={
 					<ReportExportMenu
 						// A failed export's message belongs to the report it was for.
@@ -191,6 +198,7 @@ export function Reports({
 								period={period}
 								filters={filters}
 								filtered={activeReportFilters(filters, scope).length > 0}
+								comparison={comparison}
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}

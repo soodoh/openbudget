@@ -1,5 +1,11 @@
 # web
 
+## 0.48.0
+
+### Minor Changes
+
+- 72facb4: Income vs. Expense has an Average column, which leaves out months that have not ended unless you include the current month. In Forecast Mode you can group income by Payee as well as by Category.
+
 ## 0.47.0
 
 ### Minor Changes

@@ -49,8 +49,9 @@ export function NetWorth({
 	period,
 	filters,
 	filtered,
+	comparison,
 }: ReportProps) {
-	const { data, error } = useNetWorth(budgetId, period, filters);
+	const { data, error } = useNetWorth(budgetId, period, filters, comparison);
 	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -77,8 +78,15 @@ export function NetWorth({
 	return (
 		<ReportBody range={data}>
 			<ReportStats
+				comparison={data.comparison}
+				currency={currency}
+				balances
 				stats={trendSeries.map(({ label, key }) => ({
 					label: `Latest ${label}`,
+					measure: {
+						figure: (figures: Record<typeof key, number>) => figures[key],
+						better: key === "liabilities" ? "lower" : "higher",
+					},
 					value: money(latest[key]),
 				}))}
 			/>

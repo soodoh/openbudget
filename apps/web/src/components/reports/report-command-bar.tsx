@@ -47,6 +47,7 @@ export function ReportCommandBar({
 	timezone,
 	onPeriodChange,
 	filters,
+	comparison,
 	exportControl,
 }: {
 	period: ReportPeriod;
@@ -54,6 +55,8 @@ export function ReportCommandBar({
 	onPeriodChange: (period: ReportPeriod) => void;
 	/** The filter control. */
 	filters: React.ReactNode;
+	/** The control for what headline figures are compared with. */
+	comparison: React.ReactNode;
 	/** The control that downloads the report. */
 	exportControl: React.ReactNode;
 }) {
@@ -70,7 +73,9 @@ export function ReportCommandBar({
 				onPeriodChange={onPeriodChange}
 			/>
 			{filters}
+			{/* Ahead of the wider comparison, so a phone fits it beside the filters. */}
 			{exportControl}
+			{comparison}
 		</section>
 	);
 }

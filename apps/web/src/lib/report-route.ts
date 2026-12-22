@@ -1,3 +1,7 @@
+import {
+	REPORT_COMPARISON_KINDS,
+	type ReportComparisonKind,
+} from "@/lib/contracts/report-comparison";
 import { parseReportDrillDownParams } from "@/lib/contracts/report-drill-down";
 import {
 	parseReportFiltersParam,
@@ -51,4 +55,15 @@ export function readReportDrillDown(searchParams: URLSearchParams) {
 	const query = parseReportDrillDownParams(searchParams);
 	if (!query) throw new ServiceError(400, "Invalid drill-down target");
 	return query;
+}
+
+/** The `comparison` a request asks for, if any. */
+export function readReportComparison(
+	searchParams: URLSearchParams,
+): ReportComparisonKind | undefined {
+	const value = searchParams.get("comparison");
+	if (value === null) return undefined;
+	const kind = REPORT_COMPARISON_KINDS.find((known) => known === value);
+	if (!kind) throw new ServiceError(400, "Unknown comparison");
+	return kind;
 }
