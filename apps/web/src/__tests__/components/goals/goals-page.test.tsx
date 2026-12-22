@@ -3,15 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { GoalsPage } from "@/components/goals/goals-page";
+import { addMonths } from "@/lib/contracts/common";
 import type { ForecastMonthSummary } from "@/lib/contracts/forecast";
 import type {
 	CreateSaveUpGoalInput,
 	GoalDto,
+	GoalFundAllocationDto,
 	GoalListResponse,
+	SetFundAllocationInput,
 	UpdateGoalInput,
 } from "@/lib/contracts/goals";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import {
+	effectiveAllocation,
+	summarizeAccountAllocation,
+	trimAllocationsToFit,
+} from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
 
 const BUDGET_ID = "budget-forecast-1";
@@ -25,8 +33,8 @@ function makeGoal(
 		monthlyPlanned: number;
 	},
 ): GoalDto {
-	const targetDate = overrides.targetDate ?? "2027-12-31";
-	const expectedAnnualGrowthBps = overrides.expectedAnnualGrowthBps ?? 400;
+	const { targetDate = "2027-12-31", expectedAnnualGrowthBps = 400 } =
+		overrides;
 	return {
 		budgetId: BUDGET_ID,
 		kind: "save_up",
@@ -35,6 +43,8 @@ function makeGoal(
 		sortOrder: 0,
 		isCompleted: false,
 		isArchived: false,
+		allocations: [],
+		hasOverAllocatedAccount: false,
 		createdAt: "2026-05-01T00:00:00.000Z",
 		updatedAt: "2026-05-01T00:00:00.000Z",
 		...overrides,
@@ -44,7 +54,53 @@ function makeGoal(
 			monthlyPlanned: overrides.monthlyPlanned,
 			expectedAnnualGrowthBps,
 			currentMonth: CURRENT_MONTH,
+			netFunded: (overrides.allocations ?? []).reduce(
+				(sum, { amount }) => sum + amount,
+				0,
+			),
 		}),
+	};
+}
+
+interface FundingAccountStub {
+	accountId: string;
+	accountName: string;
+	accountType: "savings" | "inv_brokerage";
+	accountBalance: number;
+}
+
+/** The GET response for `goals`, with their allocations totalled by account. */
+function goalListResponse(
+	goals: GoalDto[],
+	accounts: FundingAccountStub[],
+): Pick<GoalListResponse, "goals" | "accountAllocations"> {
+	const accountAllocations = accounts.map((account) =>
+		summarizeAccountAllocation(
+			account,
+			goals.flatMap((goal) =>
+				goal.allocations
+					.filter(({ accountId }) => accountId === account.accountId)
+					.map(({ allocationMode, amount }) => ({
+						goalId: goal.id,
+						goalName: goal.name,
+						allocationMode,
+						amount,
+					})),
+			),
+		),
+	);
+	return {
+		accountAllocations,
+		goals: goals.map((goal) =>
+			makeGoal({
+				...goal,
+				hasOverAllocatedAccount: accountAllocations.some(
+					({ overAllocated, slices }) =>
+						overAllocated > 0 &&
+						slices.some(({ goalId }) => goalId === goal.id),
+				),
+			}),
+		),
 	};
 }
 
@@ -58,9 +114,29 @@ function createGoalsApiStub(
 			applyDefault: () => Response,
 		) => Promise<Response> | Response;
 		forecastMonthResponse?: () => Promise<Response> | Response;
+		accounts?: FundingAccountStub[];
+		allocationFailureMessage?: string;
 	} = {},
 ) {
+	const accounts = options.accounts ?? [];
 	let goals = initialGoals.map((g) => ({ ...g }));
+
+	function setAllocation(
+		goalId: string,
+		allocation: GoalFundAllocationDto,
+	): void {
+		goals = goals.map((goal) => {
+			if (goal.id !== goalId) return goal;
+			const others = goal.allocations.filter(
+				({ accountId }) => accountId !== allocation.accountId,
+			);
+			return {
+				...goal,
+				allocations: allocation.amount > 0 ? [...others, allocation] : others,
+			};
+		});
+	}
+
 	const calls: Array<{ method: string; url: string; body?: unknown }> = [];
 
 	function totalPlannedGoals(): number {
@@ -103,7 +179,7 @@ function createGoalsApiStub(
 
 			if (url === `/api/budgets/${BUDGET_ID}/goals` && method === "GET") {
 				const response: GoalListResponse = {
-					goals,
+					...goalListResponse(goals, accounts),
 					totalPlannedGoals: totalPlannedGoals(),
 				};
 				return Response.json(response);
@@ -140,6 +216,50 @@ function createGoalsApiStub(
 					goals,
 					totalPlannedGoals: totalPlannedGoals(),
 				});
+			}
+			const allocationMatch = url.match(
+				new RegExp(
+					`^/api/budgets/${BUDGET_ID}/goals/([^/]+)/allocations/([^/]+)$`,
+				),
+			);
+			if (allocationMatch && method === "PUT") {
+				if (options.allocationFailureMessage) {
+					return Response.json(
+						{ error: options.allocationFailureMessage },
+						{ status: 500 },
+					);
+				}
+				const [, goalId, accountId] = allocationMatch;
+				const input = body as SetFundAllocationInput;
+				const account = accounts.find((row) => row.accountId === accountId);
+				setAllocation(goalId, {
+					accountId,
+					allocationMode: input.allocationMode,
+					amount: effectiveAllocation(input, account?.accountBalance ?? 0),
+				});
+				return Response.json({});
+			}
+			const trimMatch = url.match(
+				new RegExp(
+					`^/api/budgets/${BUDGET_ID}/goals/allocations/([^/]+)/trim$`,
+				),
+			);
+			if (trimMatch && method === "POST") {
+				const [, accountId] = trimMatch;
+				const account = goalListResponse(
+					goals,
+					accounts,
+				).accountAllocations.find((row) => row.accountId === accountId);
+				for (const { goalId, amount } of account
+					? trimAllocationsToFit(account)
+					: []) {
+					setAllocation(goalId, {
+						accountId,
+						allocationMode: "fixed_amount",
+						amount,
+					});
+				}
+				return Response.json({});
 			}
 			const itemMatch = url.match(
 				new RegExp(`^/api/budgets/${BUDGET_ID}/goals/([^/]+)$`),
@@ -220,8 +340,12 @@ async function renderGoalsPage({
 	patchFailureMessage,
 	patchResponse,
 	forecastMonthResponse,
+	accounts,
+	allocationFailureMessage,
 }: {
 	goals: GoalDto[];
+	accounts?: FundingAccountStub[];
+	allocationFailureMessage?: string;
 	readOnly?: boolean;
 	hideAmounts?: boolean;
 	width?: number;
@@ -239,6 +363,8 @@ async function renderGoalsPage({
 		patchFailureMessage,
 		patchResponse,
 		forecastMonthResponse,
+		accounts,
+		allocationFailureMessage,
 	});
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -830,5 +956,308 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 		await expect
 			.element(chart)
 			.not.toHaveAttribute("aria-label", expect.stringMatching(/\$\d/));
+	});
+});
+
+describe("Fund Allocations and the Account Allocation Guard", () => {
+	const SAVINGS: FundingAccountStub = {
+		accountId: "acct-hys",
+		accountName: "High-Yield Savings",
+		accountType: "savings",
+		accountBalance: 1_850_000,
+	};
+	const BROKERAGE: FundingAccountStub = {
+		accountId: "acct-vanguard",
+		accountName: "Vanguard Brokerage",
+		accountType: "inv_brokerage",
+		accountBalance: 1_420_000,
+	};
+
+	/** The issue's household: $19,300 claimed on $18,500 of High-Yield Savings. */
+	function overAllocatedHousehold() {
+		const fixed = (amount: number): GoalFundAllocationDto => ({
+			accountId: SAVINGS.accountId,
+			allocationMode: "fixed_amount",
+			amount,
+		});
+		return {
+			accounts: [SAVINGS, BROKERAGE],
+			goals: [
+				makeGoal({
+					id: "goal-ef",
+					name: "Emergency Fund",
+					targetAmount: 2_000_000,
+					targetDate: `${addMonths(CURRENT_MONTH, 7)}-28`,
+					monthlyPlanned: 65_000,
+					expectedAnnualGrowthBps: 420,
+					allocations: [fixed(1_200_000)],
+				}),
+				makeGoal({
+					id: "goal-trip",
+					name: "Japan Trip",
+					targetAmount: 800_000,
+					targetDate: `${addMonths(CURRENT_MONTH, 11)}-28`,
+					monthlyPlanned: 35_000,
+					expectedAnnualGrowthBps: 0,
+					allocations: [fixed(450_000)],
+				}),
+				makeGoal({
+					id: "goal-remodel",
+					name: "Home Remodel",
+					targetAmount: 3_500_000,
+					targetDate: `${addMonths(CURRENT_MONTH, 29)}-28`,
+					monthlyPlanned: 50_000,
+					expectedAnnualGrowthBps: 650,
+					allocations: [
+						fixed(280_000),
+						{
+							accountId: BROKERAGE.accountId,
+							allocationMode: "full_balance",
+							amount: 1_420_000,
+						},
+					],
+				}),
+			],
+		};
+	}
+
+	const rail = () =>
+		page.getByRole("complementary", { name: "Goals Planner Rail" });
+	const guard = () =>
+		page.getByRole("region", { name: "Account Allocation Guard" });
+	const meter = (name: string) => guard().getByRole("listitem", { name });
+	const canvas = () => page.getByRole("region", { name: "Goal Detail Canvas" });
+	const row = (name: string) => canvas().getByRole("group", { name });
+	const slider = (name: string) =>
+		page.getByRole("slider", { name: `Allocate from ${name}` });
+
+	/** How far along the thumb's travel the tick sits, from 0 to 1. */
+	async function tickPosition(name: string): Promise<number> {
+		const track = (await slider(name).element()).getBoundingClientRect();
+		const tick = (
+			await row(name).getByTestId("safe-capacity-tick").element()
+		).getBoundingClientRect();
+		const thumb = 16;
+		return (
+			(tick.x + tick.width / 2 - track.x - thumb / 2) / (track.width - thumb)
+		);
+	}
+
+	it("shows the overflow, the affected Goals and the safe capacity tick, and trims to fit in one click", async () => {
+		const api = await renderGoalsPage(overAllocatedHousehold());
+
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(/Over-Allocated \$800\.00/);
+		await expect
+			.element(
+				meter("High-Yield Savings").getByRole("img", {
+					name: "$19,300.00 allocated of $18,500.00",
+				}),
+			)
+			.toBeVisible();
+		await expect
+			.element(meter("Vanguard Brokerage"))
+			.toMatchTextContent(/\$0\.00 free/);
+		await expect
+			.element(
+				meter("Vanguard Brokerage").getByRole("button", { name: /Trim/ }),
+			)
+			.not.toBeInTheDocument();
+		for (const name of ["Emergency Fund", "Japan Trip", "Home Remodel"]) {
+			await expect
+				.element(
+					rail().getByRole("button", {
+						name: new RegExp(`^${name} Over-allocated`),
+					}),
+				)
+				.toBeVisible();
+		}
+
+		await rail()
+			.getByRole("button", { name: /^Home Remodel/ })
+			.click();
+		await expect.element(canvas()).toMatchTextContent(/Net Funded\$17,000\.00/);
+		await expect
+			.element(canvas())
+			.toMatchTextContent(/Projected at Target\$35,538\.29/);
+		await expect
+			.element(row("High-Yield Savings"))
+			.toMatchTextContent(
+				/Safe headroom \$2,000\.00 of \$18,500\.00 · \$800\.00 over safe capacity/,
+			);
+		expect(await tickPosition("High-Yield Savings")).toBeCloseTo(
+			2_000 / 18_500,
+			2,
+		);
+		// Nothing else draws from the brokerage, so all of it is safe.
+		expect(await tickPosition("Vanguard Brokerage")).toBeCloseTo(1, 2);
+
+		await guard()
+			.getByRole("button", { name: "Trim to fit High-Yield Savings" })
+			.click();
+
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(/\$0\.00 free/);
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(
+				/Emergency Fund\$12,000\.00Japan Trip\$4,500\.00Home Remodel\$2,000\.00/,
+			);
+		await expect.element(canvas()).toMatchTextContent(/Net Funded\$16,200\.00/);
+		await expect
+			.element(canvas())
+			.toMatchTextContent(/Projected at Target\$34,602\.58/);
+		await expect
+			.element(rail().getByLabelText("Over-allocated"))
+			.not.toBeInTheDocument();
+		expect(api.calls.filter(({ url }) => url.endsWith("/trim"))).toHaveLength(
+			1,
+		);
+	});
+
+	it("previews a dragged allocation live, saves it, and flags it once it passes safe capacity", async () => {
+		const { accounts, goals } = overAllocatedHousehold();
+		const api = await renderGoalsPage({
+			accounts,
+			// Without Home Remodel, Japan Trip has $6,500 of safe headroom.
+			goals: goals.slice(0, 2),
+		});
+		await rail()
+			.getByRole("button", { name: /^Japan Trip/ })
+			.click();
+
+		const savings = slider("High-Yield Savings");
+		await savings.fill("700000");
+		await expect
+			.element(savings)
+			.toHaveAttribute("aria-valuetext", "$7,000.00");
+		await expect
+			.element(row("High-Yield Savings").getByRole("status"))
+			.toHaveTextContent("$7,000.00");
+		await expect
+			.element(row("High-Yield Savings"))
+			.toMatchTextContent(/\$500\.00 over safe capacity/);
+		await expect.element(canvas()).toMatchTextContent(/Net Funded\$7,000\.00/);
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(/Over-Allocated \$500\.00/);
+		expect(api.calls.filter(({ method }) => method === "PUT")).toEqual([
+			{
+				method: "PUT",
+				url: `/api/budgets/${BUDGET_ID}/goals/goal-trip/allocations/acct-hys`,
+				body: { allocationMode: "fixed_amount", allocatedAmount: 700_000 },
+			},
+		]);
+	});
+
+	it("reaches a safe headroom and balance that fall between slider stops", async () => {
+		const { goals } = overAllocatedHousehold();
+		const api = await renderGoalsPage({
+			accounts: [{ ...SAVINGS, accountBalance: 1_323_456 }],
+			goals: goals.slice(0, 2).map((goal, index) => ({
+				...goal,
+				allocations: index === 0 ? goal.allocations : [],
+			})),
+		});
+		await rail()
+			.getByRole("button", { name: /^Japan Trip/ })
+			.click();
+
+		const savings = slider("High-Yield Savings");
+		const saved = () =>
+			api.calls
+				.filter(({ method }) => method === "PUT")
+				.map(
+					({ body }) => (body as { allocatedAmount: number }).allocatedAmount,
+				);
+		// $13,234.56 less Emergency Fund's $12,000.
+		await savings.fill("122500");
+		await vi.waitFor(() => expect(saved()).toEqual([123_456]));
+		await savings.fill("1322500");
+		await vi.waitFor(() => expect(saved()).toEqual([123_456, 1_323_456]));
+	});
+
+	it("switches the Full Account Balance toggle on and off", async () => {
+		const { accounts, goals } = overAllocatedHousehold();
+		const api = await renderGoalsPage({ accounts, goals: goals.slice(0, 1) });
+
+		const toggle = row("Vanguard Brokerage").getByRole("switch", {
+			name: "Full Account Balance",
+		});
+		await expect.element(toggle).not.toBeChecked();
+		await toggle.click();
+		await expect.element(toggle).toBeChecked();
+		await expect.element(canvas()).toMatchTextContent(/Net Funded\$26,200\.00/);
+		await expect
+			.element(meter("Vanguard Brokerage"))
+			.toMatchTextContent(/Emergency Fund\$14,200\.00Full balance/);
+
+		await toggle.click();
+		await expect.element(toggle).not.toBeChecked();
+		await expect
+			.element(meter("Vanguard Brokerage"))
+			.not.toMatchTextContent(/Full balance/);
+		expect(
+			api.calls
+				.filter(({ method }) => method === "PUT")
+				.map(({ body }) => body),
+		).toEqual([
+			{ allocationMode: "full_balance" },
+			{ allocationMode: "fixed_amount", allocatedAmount: 1_420_000 },
+		]);
+	});
+
+	it("reverts an allocation that could not be saved", async () => {
+		const { accounts, goals } = overAllocatedHousehold();
+		await renderGoalsPage({
+			accounts,
+			goals: goals.slice(0, 1),
+			allocationFailureMessage: "Server error saving allocation",
+		});
+
+		await slider("High-Yield Savings").fill("500000");
+		await expect
+			.element(page.getByRole("alert"))
+			.toHaveTextContent("Server error saving allocation");
+		await expect
+			.element(slider("High-Yield Savings"))
+			.toHaveAttribute("aria-valuetext", "$12,000.00");
+		await expect.element(canvas()).toMatchTextContent(/Net Funded\$12,000\.00/);
+	});
+
+	async function expectAllocationControlsDisabled() {
+		await expect.element(slider("High-Yield Savings")).toBeDisabled();
+		await expect
+			.element(row("High-Yield Savings").getByRole("switch"))
+			.toBeDisabled();
+		await expect
+			.element(
+				guard().getByRole("button", {
+					name: "Trim to fit High-Yield Savings",
+				}),
+			)
+			.toBeDisabled();
+	}
+
+	it("shows a Viewer the allocations with every control disabled", async () => {
+		await renderGoalsPage({ ...overAllocatedHousehold(), readOnly: true });
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(/Over-Allocated \$800\.00/);
+		await expectAllocationControlsDisabled();
+	});
+
+	it("masks allocation amounts and locks the controls when Hide Amounts is active", async () => {
+		await renderGoalsPage({ ...overAllocatedHousehold(), hideAmounts: true });
+		await expect
+			.element(meter("High-Yield Savings"))
+			.toMatchTextContent(new RegExp(`Over-Allocated ${AMOUNT_MASK}`));
+		await expectAllocationControlsDisabled();
+		await expect
+			.element(slider("High-Yield Savings"))
+			.toHaveAttribute("aria-valuetext", AMOUNT_MASK);
+		expect(document.body.innerHTML).not.toMatch(/\$\d/);
 	});
 });

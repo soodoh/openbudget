@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { goal } from "@/db/schema";
+import { goal, goalFundAllocation } from "@/db/schema";
 import {
 	type BudgetRole,
 	goalModeRefusal,
@@ -7,18 +7,33 @@ import {
 	type Month,
 } from "@/lib/contracts/common";
 import {
+	type AccountAllocationSummary,
 	type CreateSaveUpGoalInput,
 	createSaveUpGoalInput,
+	fundedGoalRefusal,
+	fundingAccountRefusal,
+	type GoalAllocationSlice,
 	type GoalDto,
+	type GoalFundAllocationDto,
 	type GoalListResponse,
 	type ReorderGoalsInput,
 	reorderGoalsInput,
+	type SetFundAllocationInput,
+	setFundAllocationInput,
 	type UpdateGoalInput,
 	updateGoalInput,
 } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import {
+	effectiveAllocation,
+	summarizeAccountAllocation,
+	trimAllocationsToFit,
+} from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
+import { AccountService, requireAccount } from "./account-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
 	type DbExecutor,
@@ -30,6 +45,11 @@ import {
 } from "./payee-service";
 
 type GoalRow = typeof goal.$inferSelect;
+
+interface GoalFunding {
+	accountAllocations: AccountAllocationSummary[];
+	allocationsByGoal: ReadonlyMap<string, GoalFundAllocationDto[]>;
+}
 
 /**
  * Guards every Goal read or write: writes require `Owner`/`Editor` (403
@@ -73,7 +93,75 @@ export function sumActiveGoalMonthlyPlanned(
 	return row?.total ?? 0;
 }
 
-function toGoalDto(row: GoalRow, currentMonth: Month): GoalDto {
+/**
+ * Totals every Fund Allocation on the Budget's eligible accounts. `goalRows`
+ * must hold all of the Budget's Goals in sort order. An archived Goal keeps its
+ * allocations but releases its claim, so it is in no account's slices. An
+ * allocation on an account that is no longer eligible (such as a closed one)
+ * counts for nothing until the account is eligible again.
+ */
+function loadGoalFunding(
+	db: DbExecutor,
+	accounts: AccountService,
+	budgetId: string,
+	goalRows: GoalRow[],
+): GoalFunding {
+	const stored = db
+		.select({
+			goalId: goalFundAllocation.goalId,
+			accountId: goalFundAllocation.accountId,
+			allocationMode: goalFundAllocation.allocationMode,
+			allocatedAmount: goalFundAllocation.allocatedAmount,
+		})
+		.from(goalFundAllocation)
+		.innerJoin(goal, eq(goal.id, goalFundAllocation.goalId))
+		.where(eq(goal.budgetId, budgetId))
+		.all();
+	const allocationsByGoal = new Map<string, GoalFundAllocationDto[]>();
+	const accountAllocations = accounts
+		.list(budgetId)
+		.filter((account) => fundingAccountRefusal(account) === null)
+		.map((account) => {
+			const slices: GoalAllocationSlice[] = [];
+			for (const row of goalRows) {
+				const allocation = stored.find(
+					({ goalId, accountId }) =>
+						goalId === row.id && accountId === account.id,
+				);
+				if (!allocation) continue;
+				const { allocationMode } = allocation;
+				const amount = effectiveAllocation(allocation, account.workingBalance);
+				const goalAllocations = allocationsByGoal.get(row.id) ?? [];
+				goalAllocations.push({ accountId: account.id, allocationMode, amount });
+				allocationsByGoal.set(row.id, goalAllocations);
+				if (!row.isArchived) {
+					slices.push({
+						goalId: row.id,
+						goalName: row.name,
+						allocationMode,
+						amount,
+					});
+				}
+			}
+			return summarizeAccountAllocation(
+				{
+					accountId: account.id,
+					accountName: account.name,
+					accountType: account.type,
+					accountBalance: account.workingBalance,
+				},
+				slices,
+			);
+		});
+	return { accountAllocations, allocationsByGoal };
+}
+
+function toGoalDto(
+	row: GoalRow,
+	currentMonth: Month,
+	{ accountAllocations, allocationsByGoal }: GoalFunding,
+): GoalDto {
+	const allocations = allocationsByGoal.get(row.id) ?? [];
 	return {
 		id: row.id,
 		budgetId: row.budgetId,
@@ -86,16 +174,50 @@ function toGoalDto(row: GoalRow, currentMonth: Month): GoalDto {
 		sortOrder: row.sortOrder,
 		isCompleted: row.isCompleted,
 		isArchived: row.isArchived,
+		allocations,
+		hasOverAllocatedAccount: accountAllocations.some(
+			({ overAllocated, slices }) =>
+				overAllocated > 0 &&
+				slices.some(({ goalId, amount }) => goalId === row.id && amount > 0),
+		),
 		projection: computeSaveUpProjection({
 			targetAmount: row.targetAmount,
 			targetDate: row.targetDate,
 			monthlyPlanned: row.monthlyPlanned,
 			expectedAnnualGrowthBps: row.expectedAnnualGrowthBps,
 			currentMonth,
+			netFunded: allocations.reduce((sum, { amount }) => sum + amount, 0),
 		}),
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};
+}
+
+/** 404s on an account outside the Budget and 422s on one that can't fund Goals. */
+function requireFundingAccount(
+	db: DbExecutor,
+	budgetId: string,
+	accountId: string,
+): void {
+	const refusal = fundingAccountRefusal(
+		requireAccount(db, budgetId, accountId),
+	);
+	if (refusal) throw new ServiceError(422, refusal);
+}
+
+function allocationScope(goalId: string, accountId: string) {
+	return and(
+		eq(goalFundAllocation.goalId, goalId),
+		eq(goalFundAllocation.accountId, accountId),
+	);
+}
+
+function deleteAllocation(
+	db: DbExecutor,
+	goalId: string,
+	accountId: string,
+): void {
+	db.delete(goalFundAllocation).where(allocationScope(goalId, accountId)).run();
 }
 
 function applyRequestedGoalOrder(
@@ -115,12 +237,21 @@ function applyRequestedGoalOrder(
 }
 
 /**
- * Forecast Mode **Goal** lifecycle service: CRUD, archive, complete, and
- * reorder for **Save Up** **Goals**, strictly gated to **Forecast Mode** per
- * ADR-0005.
+ * Forecast Mode **Goal** service: CRUD, archive, complete, reorder and
+ * **Fund Allocations** for **Save Up** **Goals**, strictly gated to
+ * **Forecast Mode** per ADR-0005. `list` and `get` value accounts from cached
+ * FX rates; `loadAll` and `load` are the reads for an API response, which cache
+ * today's rates first (as in `AccountService`).
  */
 export class GoalService {
-	constructor(private readonly db: LedgerDb) {}
+	private readonly accounts: AccountService;
+
+	constructor(
+		private readonly db: LedgerDb,
+		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+	) {
+		this.accounts = new AccountService(db);
+	}
 
 	private scope(budgetId: string, goalId: string) {
 		return and(eq(goal.budgetId, budgetId), eq(goal.id, goalId));
@@ -135,20 +266,53 @@ export class GoalService {
 		const rows = db
 			.select()
 			.from(goal)
-			.where(
-				includeArchived
-					? eq(goal.budgetId, budgetId)
-					: and(eq(goal.budgetId, budgetId), eq(goal.isArchived, false)),
-			)
+			.where(eq(goal.budgetId, budgetId))
 			.orderBy(asc(goal.sortOrder), asc(goal.createdAt), asc(goal.id))
 			.all();
-		const goals = rows.map((row) => toGoalDto(row, currentMonth));
+		const funding = loadGoalFunding(db, this.accounts, budgetId, rows);
+		const goals = rows
+			.filter((row) => includeArchived || !row.isArchived)
+			.map((row) => toGoalDto(row, currentMonth, funding));
 		const totalPlannedGoals = rows.reduce(
 			(sum, row) =>
 				!row.isArchived && !row.isCompleted ? sum + row.monthlyPlanned : sum,
 			0,
 		);
-		return { goals, totalPlannedGoals };
+		return {
+			goals,
+			totalPlannedGoals,
+			accountAllocations: funding.accountAllocations,
+		};
+	}
+
+	private loadGoal(
+		db: DbExecutor,
+		budgetId: string,
+		goalId: string,
+		currentMonth: Month,
+	): GoalDto {
+		const found = this.loadGoalList(db, budgetId, currentMonth).goals.find(
+			({ id }) => id === goalId,
+		);
+		if (!found) throw new ServiceError(404, "Goal not found");
+		return found;
+	}
+
+	/** `list`, after caching today's FX rates for the budget. */
+	async loadAll(
+		budgetId: string,
+		options: { includeArchived?: boolean } = {},
+	): Promise<GoalListResponse> {
+		requireForecastGoals(this.db, budgetId, { read: true });
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.list(budgetId, options);
+	}
+
+	/** `get`, after caching today's FX rates for the budget. */
+	async load(budgetId: string, goalId: string): Promise<GoalDto> {
+		requireForecastGoals(this.db, budgetId, { read: true });
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.get(budgetId, goalId);
 	}
 
 	list(
@@ -171,13 +335,12 @@ export class GoalService {
 		const { timezone } = requireForecastGoals(this.db, budgetId, {
 			read: true,
 		});
-		const row = this.db
-			.select()
-			.from(goal)
-			.where(this.scope(budgetId, goalId))
-			.get();
-		if (!row) throw new ServiceError(404, "Goal not found");
-		return toGoalDto(row, currentBudgetMonth(timezone, now));
+		return this.loadGoal(
+			this.db,
+			budgetId,
+			goalId,
+			currentBudgetMonth(timezone, now),
+		);
 	}
 
 	create(
@@ -198,8 +361,7 @@ export class GoalService {
 				.orderBy(desc(goal.sortOrder))
 				.get();
 			const id = generateId();
-			const row = tx
-				.insert(goal)
+			tx.insert(goal)
 				.values({
 					id,
 					budgetId,
@@ -211,9 +373,8 @@ export class GoalService {
 					expectedAnnualGrowthBps: input.expectedAnnualGrowthBps ?? null,
 					sortOrder: (last?.sortOrder ?? -1) + 1,
 				})
-				.returning()
-				.get();
-			return toGoalDto(row, currentBudgetMonth(timezone, now));
+				.run();
+			return this.loadGoal(tx, budgetId, id, currentBudgetMonth(timezone, now));
 		});
 	}
 
@@ -253,10 +414,15 @@ export class GoalService {
 					}),
 				})
 				.where(this.scope(budgetId, goalId))
-				.returning()
+				.returning({ id: goal.id })
 				.get();
 			if (!updated) throw new ServiceError(404, "Goal not found");
-			return toGoalDto(updated, currentBudgetMonth(timezone, now));
+			return this.loadGoal(
+				tx,
+				budgetId,
+				goalId,
+				currentBudgetMonth(timezone, now),
+			);
 		});
 	}
 
@@ -289,6 +455,106 @@ export class GoalService {
 			}
 			return this.loadGoalList(tx, budgetId, currentBudgetMonth(timezone, now));
 		});
+	}
+
+	/**
+	 * Sets, or with a `fixed_amount` of 0 removes, a Goal's **Fund Allocation**
+	 * on one account. Claiming more than the account holds is allowed: the
+	 * overflow is reported so a member can **Trim to fit**.
+	 */
+	setAllocation(
+		budgetId: string,
+		goalId: string,
+		accountId: string,
+		rawInput: SetFundAllocationInput,
+		actorRole: BudgetRole,
+		now = new Date(),
+	): GoalListResponse {
+		return this.db.transaction(
+			(tx) => {
+				const { timezone } = requireForecastGoals(tx, budgetId, {
+					writeAs: actorRole,
+				});
+				const input = ledgerInput(setFundAllocationInput, rawInput);
+				const goalRow = tx
+					.select({ kind: goal.kind })
+					.from(goal)
+					.where(this.scope(budgetId, goalId))
+					.get();
+				if (!goalRow) throw new ServiceError(404, "Goal not found");
+				const goalRefusal = fundedGoalRefusal(goalRow.kind);
+				if (goalRefusal) throw new ServiceError(422, goalRefusal);
+				requireFundingAccount(tx, budgetId, accountId);
+
+				if (
+					input.allocationMode === "fixed_amount" &&
+					input.allocatedAmount === 0
+				) {
+					deleteAllocation(tx, goalId, accountId);
+				} else {
+					const values = {
+						allocationMode: input.allocationMode,
+						allocatedAmount:
+							input.allocationMode === "fixed_amount"
+								? input.allocatedAmount
+								: 0,
+					};
+					tx.insert(goalFundAllocation)
+						.values({ id: generateId(), goalId, accountId, ...values })
+						.onConflictDoUpdate({
+							target: [goalFundAllocation.goalId, goalFundAllocation.accountId],
+							set: { ...values, updatedAt: new Date() },
+						})
+						.run();
+				}
+				return this.loadGoalList(
+					tx,
+					budgetId,
+					currentBudgetMonth(timezone, now),
+				);
+			},
+			{ behavior: "immediate" },
+		);
+	}
+
+	/**
+	 * **Trim to fit**: reduces an over-allocated account's Fund Allocations in
+	 * one transaction, last Goal in sort order first, until none of it is
+	 * over-allocated. An account that already fits is left as it is.
+	 */
+	trimToFit(
+		budgetId: string,
+		accountId: string,
+		actorRole: BudgetRole,
+		now = new Date(),
+	): GoalListResponse {
+		return this.db.transaction(
+			(tx) => {
+				const { timezone } = requireForecastGoals(tx, budgetId, {
+					writeAs: actorRole,
+				});
+				requireFundingAccount(tx, budgetId, accountId);
+				const currentMonth = currentBudgetMonth(timezone, now);
+				const before = this.loadGoalList(tx, budgetId, currentMonth);
+				const account = before.accountAllocations.find(
+					(summary) => summary.accountId === accountId,
+				);
+				const trimmed = account ? trimAllocationsToFit(account) : [];
+				if (trimmed.length === 0) return before;
+				for (const { goalId, amount } of trimmed) {
+					if (amount === 0) {
+						deleteAllocation(tx, goalId, accountId);
+						continue;
+					}
+					tx.update(goalFundAllocation)
+						.set({ allocationMode: "fixed_amount", allocatedAmount: amount })
+						.where(allocationScope(goalId, accountId))
+						.run();
+				}
+				return this.loadGoalList(tx, budgetId, currentMonth);
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	delete(

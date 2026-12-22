@@ -3,6 +3,7 @@ import type {
 	CreateSaveUpGoalInput,
 	GoalDto,
 	GoalListResponse,
+	SetFundAllocationInput,
 	UpdateGoalInput,
 } from "../contracts/goals";
 import { queryKeys } from "../contracts/query-keys";
@@ -87,6 +88,65 @@ export function useDeleteGoal(budgetId: string) {
 			return res.json() as Promise<{ deleted: true }>;
 		},
 		onSuccess: () => invalidateGoalsAndForecast(client, budgetId),
+	});
+}
+
+/** Allocation writes run one at a time, in the order they were made. */
+const allocationScope = (budgetId: string) => ({
+	id: `goal-allocations-${budgetId}`,
+});
+
+export function useSetFundAllocation(budgetId: string) {
+	const client = useQueryClient();
+	return useMutation({
+		scope: allocationScope(budgetId),
+		mutationFn: async ({
+			goalId,
+			accountId,
+			input,
+		}: {
+			goalId: string;
+			accountId: string;
+			input: SetFundAllocationInput;
+		}) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/goals/${goalId}/allocations/${accountId}`,
+				{
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to save Fund Allocation"),
+				);
+			}
+			return res.json() as Promise<GoalListResponse>;
+		},
+		onSuccess: () =>
+			client.invalidateQueries({ queryKey: queryKeys.goals(budgetId) }),
+	});
+}
+
+export function useTrimToFit(budgetId: string) {
+	const client = useQueryClient();
+	return useMutation({
+		scope: allocationScope(budgetId),
+		mutationFn: async (accountId: string) => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/goals/allocations/${accountId}/trim`,
+				{ method: "POST" },
+			);
+			if (!res.ok) {
+				throw new Error(
+					await readErrorMessage(res, "Failed to trim Fund Allocations"),
+				);
+			}
+			return res.json() as Promise<GoalListResponse>;
+		},
+		onSuccess: () =>
+			client.invalidateQueries({ queryKey: queryKeys.goals(budgetId) }),
 	});
 }
 

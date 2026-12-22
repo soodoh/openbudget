@@ -36,6 +36,7 @@ import {
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
 	FX_RATE_SOURCES,
+	GOAL_ALLOCATION_MODES,
 	GOAL_KINDS,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
@@ -1832,5 +1833,41 @@ export const goal = sqliteTable(
 	},
 	(table) => [
 		index("goal_budget_sort_idx").on(table.budgetId, table.sortOrder),
+	],
+);
+
+/**
+ * **Fund Allocation**: the part of one account's balance set aside for one
+ * **Save Up** **Goal**. A `full_balance` row claims the account's live working
+ * balance, so its `allocatedAmount` is stored as 0 and never read.
+ */
+export const goalFundAllocation = sqliteTable(
+	"goal_fund_allocation",
+	{
+		id: text("id").primaryKey(),
+		goalId: text("goal_id")
+			.notNull()
+			.references(() => goal.id, { onDelete: "cascade" }),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		allocationMode: text("allocation_mode", {
+			enum: GOAL_ALLOCATION_MODES,
+		}).notNull(),
+		allocatedAmount: integer("allocated_amount").notNull().default(0),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("goal_fund_allocation_goal_account_unique").on(
+			table.goalId,
+			table.accountId,
+		),
+		index("goal_fund_allocation_account_id_idx").on(table.accountId),
 	],
 );

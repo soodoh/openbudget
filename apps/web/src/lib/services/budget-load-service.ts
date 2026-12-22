@@ -3,6 +3,7 @@ import type { TransactionListFilter } from "../contracts/ledger";
 import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
+import { GoalService } from "./goal-service";
 import type { LedgerDb } from "./payee-service";
 import { RecurringDetectionService } from "./recurring-detection-service";
 import { RecurringService } from "./recurring-service";
@@ -73,5 +74,16 @@ export class BudgetLoadService {
 	loadAccounts(budgetId: string) {
 		this.schedules.catchUp(budgetId);
 		return new AccountService(this.db).loadAll(budgetId);
+	}
+
+	loadGoals(budgetId: string, options: { includeArchived?: boolean }) {
+		// Fund Allocations read live working balances, which the catch-up changes.
+		this.schedules.catchUp(budgetId);
+		return new GoalService(this.db).loadAll(budgetId, options);
+	}
+
+	loadGoal(budgetId: string, goalId: string) {
+		this.schedules.catchUp(budgetId);
+		return new GoalService(this.db).load(budgetId, goalId);
 	}
 }

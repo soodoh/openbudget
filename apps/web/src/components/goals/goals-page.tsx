@@ -5,7 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Minor } from "@/lib/contracts/common";
-import type { GoalDto, UpdateGoalInput } from "@/lib/contracts/goals";
+import type {
+	GoalDto,
+	SetFundAllocationInput,
+	UpdateGoalInput,
+} from "@/lib/contracts/goals";
 import {
 	useAmountEditsLocked,
 	useFormatAmount,
@@ -17,11 +21,14 @@ import {
 	useDeleteGoal,
 	useGoals,
 	useReorderGoals,
+	useSetFundAllocation,
+	useTrimToFit,
 	useUpdateGoal,
 } from "@/lib/hooks/use-goals";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import { leftToBudget } from "@/lib/planning/forecast-month-engine";
 import { cn } from "@/lib/utils";
+import { AccountAllocationGuard } from "./account-allocation-guard";
 import { GoalFormDialog, type GoalFormSubmitPayload } from "./goal-form-dialog";
 import { formatGoalMonth } from "./goal-projection-chart";
 import {
@@ -37,7 +44,6 @@ export function GoalsPage({
 	timezone,
 	readOnly,
 	extraSections,
-	footerSlot,
 	renderExtraCanvas,
 }: {
 	budgetId: string;
@@ -46,8 +52,6 @@ export function GoalsPage({
 	readOnly: boolean;
 	/** Extension seam for Pay Down Goals (T4) and Loan Planner (#51). */
 	extraSections?: PlannerRailSection[];
-	/** Extension seam for Account Allocation Guard stack (T2). */
-	footerSlot?: React.ReactNode;
 	/** Extension seam for rendering canvases belonging to `extraSections`. */
 	renderExtraCanvas?: (
 		selection: Extract<PlannerSelection, { kind: "custom" }>,
@@ -73,8 +77,11 @@ export function GoalsPage({
 	const updateGoal = useUpdateGoal(budgetId);
 	const deleteGoal = useDeleteGoal(budgetId);
 	const reorderGoals = useReorderGoals(budgetId);
+	const setFundAllocation = useSetFundAllocation(budgetId);
+	const trimToFit = useTrimToFit(budgetId);
 
 	const goals = goalsData?.goals ?? [];
+	const accountAllocations = goalsData?.accountAllocations ?? [];
 	const [selection, setSelection] = useState<PlannerSelection | null>(null);
 	const [mobileShowDetail, setMobileShowDetail] = useState(false);
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -153,6 +160,32 @@ export function GoalsPage({
 				err instanceof Error ? err.message : "Could not update Goal",
 			);
 			return false;
+		}
+	}
+
+	async function handleSetAllocation(
+		goalId: string,
+		accountId: string,
+		input: SetFundAllocationInput,
+	) {
+		setMutationError(null);
+		try {
+			await setFundAllocation.mutateAsync({ goalId, accountId, input });
+		} catch (err) {
+			setMutationError(
+				err instanceof Error ? err.message : "Could not save Fund Allocation",
+			);
+		}
+	}
+
+	async function handleTrimToFit(accountId: string) {
+		setMutationError(null);
+		try {
+			await trimToFit.mutateAsync(accountId);
+		} catch (err) {
+			setMutationError(
+				err instanceof Error ? err.message : "Could not trim Fund Allocations",
+			);
 		}
 	}
 
@@ -311,7 +344,16 @@ export function GoalsPage({
 							}
 							onReorderGoals={(ids) => void handleReorder(ids)}
 							extraSections={extraSections}
-							footerSlot={footerSlot}
+							footerSlot={
+								<AccountAllocationGuard
+									accounts={accountAllocations}
+									goals={goals}
+									currency={currency}
+									amountLocked={amountLocked}
+									trimming={trimToFit.isPending}
+									onTrim={(accountId) => void handleTrimToFit(accountId)}
+								/>
+							}
 						/>
 					</aside>
 
@@ -351,6 +393,10 @@ export function GoalsPage({
 								onUpdate={(input) => handleGoalUpdate(selectedGoal.id, input)}
 								onDelete={() => void handleGoalDelete(selectedGoal.id)}
 								onPreviewMonthlyPlannedDelta={setPreviewMonthlyDelta}
+								accountAllocations={accountAllocations}
+								onSetAllocation={(accountId, input) =>
+									handleSetAllocation(selectedGoal.id, accountId, input)
+								}
 							/>
 						) : (
 							<Card>

@@ -12,12 +12,19 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Minor, Month } from "@/lib/contracts/common";
-import type { GoalDto, UpdateGoalInput } from "@/lib/contracts/goals";
+import type {
+	AccountAllocationSummary,
+	GoalDto,
+	SetFundAllocationInput,
+	UpdateGoalInput,
+} from "@/lib/contracts/goals";
 import { getMinorUnitExponent } from "@/lib/currency";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
+import { FundAllocations, fundAllocationRows } from "./fund-allocations";
 import { formatGoalMonth, GoalProjectionChart } from "./goal-projection-chart";
 import { GoalStatusBadge } from "./goal-status-badge";
+import { useAllocationDrafts } from "./use-allocation-drafts";
 
 function sliderStepForCurrency(currency: string): number {
 	const exp = getMinorUnitExponent(currency);
@@ -36,6 +43,8 @@ export function SaveUpGoalCanvas({
 	onUpdate,
 	onDelete,
 	onPreviewMonthlyPlannedDelta,
+	accountAllocations,
+	onSetAllocation,
 }: {
 	goal: GoalDto;
 	currentMonth: Month;
@@ -46,6 +55,11 @@ export function SaveUpGoalCanvas({
 	onUpdate: (input: UpdateGoalInput) => Promise<boolean>;
 	onDelete: () => void;
 	onPreviewMonthlyPlannedDelta: (delta: Minor) => void;
+	accountAllocations: AccountAllocationSummary[];
+	onSetAllocation: (
+		accountId: string,
+		input: SetFundAllocationInput,
+	) => Promise<void>;
 }) {
 	const formatAmount = useFormatAmount();
 	const persistedGrowthBps = goal.expectedAnnualGrowthBps ?? 0;
@@ -134,13 +148,20 @@ export function SaveUpGoalCanvas({
 		}
 	}
 
+	const { drafts, edit, flush } = useAllocationDrafts(onSetAllocation);
+	const allocationRows = fundAllocationRows(goal, accountAllocations, drafts);
+	const allocationDelta = allocationRows.reduce(
+		(sum, row) => sum + row.amount - row.savedAmount,
+		0,
+	);
+
 	const liveProjection = computeSaveUpProjection({
 		targetAmount: goal.targetAmount,
 		targetDate: goal.targetDate,
 		monthlyPlanned: draftMonthlyPlanned,
 		expectedAnnualGrowthBps: draftGrowthBps,
 		currentMonth,
-		netFunded: goal.projection.netFunded,
+		netFunded: goal.projection.netFunded + allocationDelta,
 		spendFromGoal: goal.projection.spendFromGoal,
 		contributionsLinked: goal.projection.contributionsLinked,
 	});
@@ -419,6 +440,16 @@ export function SaveUpGoalCanvas({
 					</div>
 				</CardContent>
 			</Card>
+
+			<FundAllocations
+				goal={goal}
+				rows={allocationRows}
+				currency={currency}
+				sliderStep={step}
+				amountLocked={amountLocked}
+				onEdit={edit}
+				onFlush={(accountId) => void flush(accountId)}
+			/>
 		</div>
 	);
 }
