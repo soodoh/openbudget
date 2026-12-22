@@ -198,6 +198,7 @@ describe("ReportService periods", () => {
 			endDate: "2026-05-31",
 			total: 0,
 			items: [],
+			positiveInflowCategories: [],
 		});
 	});
 });

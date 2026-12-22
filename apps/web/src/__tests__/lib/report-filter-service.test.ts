@@ -217,6 +217,7 @@ describe("ReportService filters", () => {
 			items: [
 				{ categoryId: "groceries", categoryName: "Groceries", amount: 9_000 },
 			],
+			positiveInflowCategories: [],
 		});
 		expect(incomeExpense(filters)).toEqual({ income: 0, expenses: 9_000 });
 	});
