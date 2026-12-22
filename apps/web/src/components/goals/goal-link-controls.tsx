@@ -15,7 +15,11 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { GOAL_LINK_KINDS, type Minor } from "@/lib/contracts/common";
+import {
+	GOAL_LINK_KINDS,
+	type Minor,
+	NO_GOAL_LABEL,
+} from "@/lib/contracts/common";
 import {
 	type GoalLink,
 	type GoalLinkFields,
@@ -27,7 +31,6 @@ import {
 } from "@/lib/contracts/goals";
 
 const NO_GOAL = "__none__";
-const NO_GOAL_LABEL = "No Goal";
 
 const linkKey = (link: GoalLink) => `${link.goalLinkKind}:${link.goalId}`;
 

@@ -1918,6 +1918,8 @@ export const GOAL_LINK_KIND_LABELS: Record<GoalLinkKind, string> = {
 	contribution: "Contribution",
 	spend_from_goal: "Spend from Goal",
 };
+/** Shown for a transaction or split line that isn't linked to a **Goal**. */
+export const NO_GOAL_LABEL = "No Goal";
 
 /** How a liability payment is tracked in **Forecast Mode** (Double-Count Guard). */
 export const GOAL_LIABILITY_TRACKING_PATHS = [

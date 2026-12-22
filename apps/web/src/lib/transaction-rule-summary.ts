@@ -1,6 +1,7 @@
 import {
 	type BudgetMode,
 	goalModeRefusal,
+	NO_GOAL_LABEL,
 	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_MEMO_MODE_LABELS,
 	RULE_OPERATOR_LABELS,
@@ -55,16 +56,20 @@ export function canShowRuleGoalLink(names: RuleNames): boolean {
 /**
  * The Goal link a preview or X-Ray snapshot has, e.g. `Spend from Goal: Japan
  * Trip`. An Auto-Split gives all its lines the row's link, so the first linked
- * line speaks for them.
+ * line speaks for them. A row split before the cascade comes without its lines,
+ * so the label says where its links are rather than that it has none.
  */
 export function snapshotGoalLinkLabel(
 	snapshot: RulePreviewSnapshot,
 	names: RuleNames,
 ): string {
+	if (snapshot.isSplit && !snapshot.splitLines) {
+		return "Set on each split line";
+	}
 	const link = [snapshot, ...(snapshot.splitLines ?? [])]
 		.map(goalLinkOf)
 		.find((found) => found !== null);
-	return link ? goalLinkLabel(link, names.goals ?? []) : "No Goal";
+	return link ? goalLinkLabel(link, names.goals ?? []) : NO_GOAL_LABEL;
 }
 
 function namesOf(

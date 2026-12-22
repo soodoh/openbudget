@@ -97,10 +97,10 @@ source.
   input rules, and a manually priced Holding has a manual price.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
-  when `enabled === false && hasWarning === true`), no unshipped feature
-  (`unavailableRuleFeature`), Auto-Split line totals and matching `Amount =`
-  condition (`autoSplitRuleIssues`), and every non-blank Payee, Category, Tag
-  and account ref (`listRuleReferences` / `isRowReference`).
+  when `enabled === false && hasWarning === true`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every non-blank
+  Payee, Category, Tag and account ref (`listRuleReferences` /
+  `isRowReference`). The IR has no Goals, so a rule with a Goal ref is refused.
 - Focused Views: the save schema (`saveFocusedViewInput`) and every Category
   ref.
 - Import mappings: a name, a supported file type (`csv` or `ofx`), and a
@@ -370,8 +370,7 @@ no other warning text remains, unless the rule still holds unresolved blank
 slots); the adapter and the commit scrub any user references that remain in
 the same way.
 Validation applies the rules contract's stored checks
-(`storedTransactionRuleSchema`, `unavailableRuleFeature`,
-`autoSplitRuleIssues`), and the adapter reads both columns with the stored
+(`storedTransactionRuleSchema`, `autoSplitRuleIssues`), and the adapter reads both columns with the stored
 schemas, which the contract test freezes like the other JSON columns.
 Disabled+warned rules (`enabled === false && hasWarning === true`) with
 explicit unresolved blank slots (`[]` criterion ID lists or Auto-Split line
@@ -381,15 +380,16 @@ rule whose target account has since closed still restores: the API checks the
 account is open only when the rule is saved.
 Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
 Fresh Start that couldn't carry one over, and the backup has no row to map
-that id to. Before validation, restore reconciles missing row references using
+that id to. The same goes for every Goal a rule links to, since backups leave
+Goals out. Before validation, restore reconciles missing row references using
 the shared lossless-vs-non-lossless helper (`reconcileDeadRuleReferences`):
 semantically lossless dead references (`is` / `has_any` criteria with at least
 one surviving ID, `removeTagIds`, and optional Auto-Split line `payeeId` /
 `tagIds`) are silently pruned so the rule keeps working with no source id
 surviving, while non-lossless dead references (widening criteria `is_not`,
 `has_none`, `has_all`, emptied `is` / `has_any` criteria, primary THEN actions
-`setPayeeId`, `setCategory`, `convertToTransfer`, `addTagIds`, and Auto-Split
-line `categoryId`) are converted into disabled+warned unresolved rules with
+`setPayeeId`, `setCategory`, `convertToTransfer`, `linkGoalId`, `addTagIds`,
+and Auto-Split line `categoryId`) are converted into disabled+warned unresolved rules with
 zero source IDs surviving instead of being dropped, and the preview emits a
 non-blocking `transaction_rules_disabled` warning listing them.
 

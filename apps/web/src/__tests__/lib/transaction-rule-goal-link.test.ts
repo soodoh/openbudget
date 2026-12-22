@@ -506,6 +506,14 @@ describe("Transaction Rules' Link to Goal action", () => {
 			for (const row of [ledger.getById("fc", flight.id), ingest(), created]) {
 				expect(row).toMatchObject({ ...outcome, splits: [link, link] });
 			}
+			// X-Ray reads the row as already split: its links are on lines the
+			// snapshot doesn't carry, not absent.
+			const { before, after } = xrayOf(flight.id);
+			for (const snapshot of [before, after]) {
+				expect(snapshot).toMatchObject({ ...outcome, isSplit: true });
+				expect(snapshot).not.toHaveProperty("splitLines");
+			}
+
 			undo(batchId);
 			expect(ledger.getById("fc", flight.id)).toMatchObject({
 				...outcome,

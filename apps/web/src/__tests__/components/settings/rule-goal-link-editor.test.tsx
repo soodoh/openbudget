@@ -279,6 +279,28 @@ it("shows the link and the skipped-link guard in Transaction X-Ray", async () =>
 	}
 });
 
+it("doesn't claim an already-split row has no Goal, since its lines hold the links", async () => {
+	const split = { ...before, isSplit: true };
+	stubRulesApi(
+		[],
+		{},
+		{
+			goals,
+			transactions: [makeTransaction({ id: "tx-ana" })],
+			xray: () => makeXRay({ alreadySplit: true, before: split, after: split }),
+		},
+	);
+	await renderRulesSettings("viewer", { mode: "forecast" });
+	await page.getByRole("button", { name: "Open Transaction X-Ray" }).click();
+	await page.getByRole("button", { name: /SQ \*BLUE BOTTLE 0423/ }).click();
+
+	for (const name of ["Before", "After"]) {
+		const card = page.getByRole("article", { name });
+		await expect.element(card).toMatchTextContent("GoalSet on each split line");
+		await expect.element(card).not.toMatchTextContent("No Goal");
+	}
+});
+
 it("shows the action read-only for a Viewer, keeping an archived Goal visible", async () => {
 	stubRulesApi(
 		[makeRule({ ...ana, actions: { ...ana.actions, linkGoalId: "g-old" } })],
