@@ -1352,6 +1352,50 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		},
 	);
 
+	it("moves whole and split transfers whose sides have different dates, changing neither date", async () => {
+		const api = await transactionApi();
+		const accounts = new AccountService(db);
+		const [savings, reserve] = ["Savings", "Reserve"].map((name) =>
+			accounts.create(budgetId, { name, type: "savings" }),
+		);
+		const ledger = new TransactionService(db);
+		const posting = { accountId, date: "2026-03-02", amount: -5000 };
+		const whole = ledger.create(budgetId, {
+			...posting,
+			transferAccountId: savings.id,
+		});
+		const split = ledger.create(budgetId, {
+			...posting,
+			splits: [
+				{ transferAccountId: savings.id, amount: -3000 },
+				{ amount: -2000 },
+			],
+		});
+		// The dates each bank reported for its own side.
+		db.update(schema.transaction)
+			.set({ date: "2026-03-06" })
+			.where(eq(schema.transaction.accountId, savings.id))
+			.run();
+
+		const response = await api.bulk({
+			action: "move_to_account",
+			transactionIds: [whole.id, split.id],
+			destinationAccountId: reserve.id,
+		});
+
+		expect(response.status).toBe(200);
+		for (const { id } of [whole, split]) {
+			expect(await api.get(id)).toMatchObject({
+				accountId: reserve.id,
+				date: "2026-03-02",
+			});
+		}
+		expect((await api.list(savings.id)).map((row) => row.date)).toEqual([
+			"2026-03-06",
+			"2026-03-06",
+		]);
+	});
+
 	it.each(BUDGET_MODES)(
 		"preserves posted split transfers when moving either the parent or a counterpart (%s)",
 		async (mode) => {

@@ -425,10 +425,11 @@ console.log(z);`,
 			"lib/services/account-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
 			"lib/services/budget-service.ts": 1,
-			// Convert to Transfer's created counterpart (import and retroactive
-			// apply): the other side of a row the rules already ran on, so no
-			// Transaction Rules and no Payee learning (it has no Payee).
-			"lib/services/rule-transfer-counterpart.ts": 1,
+			// A transfer's created counterpart (register saves, split transfer
+			// lines, Convert to Transfer): the other side of a row whose own path runs
+			// its hooks, so no Transaction Rules and no Payee learning (it has no
+			// Payee).
+			"lib/services/paired-transfer.ts": 1,
 			// Migration Import restore: rows are copied as the source holds them
 			// into a new Budget, so no Transaction Rules and no Payee learning.
 			"lib/migration/commit.ts": 1,

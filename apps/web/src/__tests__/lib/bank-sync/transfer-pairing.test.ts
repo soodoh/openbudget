@@ -502,7 +502,7 @@ describe("Transfer auto-pairing", () => {
 	});
 
 	/** Checking -$500.00 (categorized by a rule) and Visa +$500.00, paired. */
-	async function pairedPayment() {
+	async function pairedPayment(visaDate = "2025-12-04") {
 		const categories = new CategoryService(db);
 		const group = categories.createGroup("budget", { name: "Bills" });
 		const cardPayment = categories.createCategory("budget", group.id, {
@@ -535,7 +535,7 @@ describe("Transfer auto-pairing", () => {
 		household.post({
 			externalTransactionId: "VISA-PAY",
 			externalAccountId: "VISA",
-			date: "2025-12-04",
+			date: visaDate,
 			amount: 50_000,
 			originalStatement: "PAYMENT THANK YOU",
 		});
@@ -635,5 +635,82 @@ describe("Transfer auto-pairing", () => {
 		expect(() => unlinkTransfer(db, "budget", plain.id, "owner")).toThrowError(
 			expect.objectContaining({ status: 409 }),
 		);
+	});
+
+	it("keeps each side's bank date when one side is marked Reviewed and the pair is then unlinked", async () => {
+		const { out, into } = await pairedPayment("2025-12-06");
+
+		ledger.update("budget", out.id, { reviewStatus: "reviewed" });
+		expect(rows(visa)[0]).toMatchObject({ id: into.id, date: "2025-12-06" });
+
+		unlinkTransfer(db, "budget", out.id, "owner");
+		expect(rows(checking)[0]).toMatchObject({ date: "2025-12-02" });
+		expect(rows(visa)[0]).toMatchObject({ date: "2025-12-06" });
+	});
+
+	it("neither re-imports the deleted side nor re-pairs the survivor once a pair becomes a normal row", async () => {
+		const { out } = await pairedPayment();
+
+		ledger.update("budget", out.id, { transferAccountId: null });
+		await household.sync();
+
+		const survivor = expect.objectContaining({
+			id: out.id,
+			matchState: "none",
+			transferTransactionId: null,
+		});
+		expect(rows(checking)).toEqual([survivor]);
+		expect(rows(visa)).toEqual([]);
+
+		household.post({
+			externalTransactionId: "VISA-PAY-2",
+			externalAccountId: "VISA",
+			date: "2025-12-05",
+			amount: 50_000,
+		});
+		await household.sync();
+
+		expect(rows(checking)).toEqual([survivor]);
+		expect(rows(visa)).toEqual([
+			expect.objectContaining({
+				externalTransactionId: "VISA-PAY-2",
+				matchState: "none",
+				transferTransactionId: null,
+			}),
+		]);
+	});
+
+	it("does not re-import a matched split transfer leg after its split line is dropped", async () => {
+		const split = ledger.create("budget", {
+			accountId: checking,
+			date: "2025-12-02",
+			amount: -60_000,
+			splits: [
+				{ amount: -50_000, transferAccountId: visa },
+				{ amount: -10_000 },
+			],
+		});
+		household.post({
+			externalTransactionId: "VISA-PAY",
+			externalAccountId: "VISA",
+			date: "2025-12-03",
+			amount: 50_000,
+		});
+		await household.sync();
+		expect(rows(visa)).toEqual([
+			expect.objectContaining({
+				matchState: "matched",
+				externalTransactionId: "VISA-PAY",
+				transferTransactionId: split.id,
+			}),
+		]);
+
+		const kept = split.splits.find((line) => !line.transferTransactionId);
+		ledger.update("budget", split.id, {
+			splits: [{ id: kept?.id, amount: -60_000 }],
+		});
+		await household.sync();
+
+		expect(rows(visa)).toEqual([]);
 	});
 });
