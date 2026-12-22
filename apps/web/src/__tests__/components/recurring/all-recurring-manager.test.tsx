@@ -393,6 +393,7 @@ function monthWithSchedules(
 				transferAccountName: null,
 				payeeName: "Apple",
 				categoryName: "Subscriptions",
+				cannotPost: false,
 				expectedAmount: -299,
 				status: "upcoming",
 				override: null,
