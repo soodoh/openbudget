@@ -35,6 +35,24 @@ export function isRecognizedIncomeName(name: string): boolean {
 	);
 }
 
+export const MISPLACED_VALUE_MESSAGE =
+	"has a value outside the named columns. Amounts with commas must be in quotes.";
+
+/**
+ * Whether a row has more fields than the header, or a value under a blank
+ * header. An unquoted "3,800" splits in two and shifts every later field. The
+ * extra field can be blank, when the row's last one is.
+ */
+export function hasMisplacedValue(
+	row: readonly string[],
+	headerRow: readonly string[],
+): boolean {
+	return (
+		row.length > headerRow.length ||
+		row.some((value, index) => value.trim() && !headerRow[index]?.trim())
+	);
+}
+
 export function cell(row: string[], index: number | undefined): string {
 	if (index === undefined) return "";
 	return (row[index] ?? "").trim();
