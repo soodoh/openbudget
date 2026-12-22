@@ -24,6 +24,8 @@ import {
 	type DashboardAccountsSummaryPayload,
 	type DashboardBudgetSnapshotPayload,
 	type DashboardCashFlowPayload,
+	type DashboardGoalsProgressPayload,
+	type DashboardInvestmentsSummaryPayload,
 	type DashboardNetWorthPayload,
 	type DashboardPreferences,
 	type DashboardRecentTransactionsPayload,
@@ -251,6 +253,8 @@ interface FakeDashboardApiOptions {
 	budget: BudgetSummary;
 	budgetSnapshot: DashboardBudgetSnapshotPayload;
 	accountsSummary?: DashboardAccountsSummaryPayload;
+	goalsProgress?: DashboardGoalsProgressPayload;
+	investmentsSummary?: DashboardInvestmentsSummaryPayload;
 	initialPrefsByUser?: Record<string, DashboardPreferences>;
 	activeUserId?: string;
 }
@@ -265,6 +269,8 @@ function createFakeDashboardApi({
 	cashFlow,
 	upcomingRecurring,
 	recentTransactions,
+	goalsProgress,
+	investmentsSummary,
 }: FakeDashboardApiOptions) {
 	let upcoming = upcomingRecurring;
 	let recent = recentTransactions;
@@ -291,6 +297,8 @@ function createFakeDashboardApi({
 			...(cashFlow ? (["cash_flow"] as const) : []),
 			...(upcoming ? (["upcoming_recurring"] as const) : []),
 			...(recent ? (["recent_transactions"] as const) : []),
+			...(goalsProgress ? (["goals_progress"] as const) : []),
+			...(investmentsSummary ? (["investments_summary"] as const) : []),
 		];
 		const widgets = preferences.widgetOrder
 			.filter((id) => registered.includes(id))
@@ -314,6 +322,12 @@ function createFakeDashboardApi({
 		}
 		if (recent && !hidden.has("recent_transactions")) {
 			payloads.recent_transactions = recent;
+		}
+		if (goalsProgress && !hidden.has("goals_progress")) {
+			payloads.goals_progress = goalsProgress;
+		}
+		if (investmentsSummary && !hidden.has("investments_summary")) {
+			payloads.investments_summary = investmentsSummary;
 		}
 		return {
 			budgetId: budget.id,
@@ -471,6 +485,16 @@ async function renderDashboardApp({
 				}),
 				createRoute({
 					getParentRoute: () => budgetRoute,
+					path: "goals",
+					component: () => <h1>Goals View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "investments",
+					component: () => <h1>Investments View</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
 					path: "reports",
 					component: () => <h1>Reports View</h1>,
 				}),
@@ -497,6 +521,56 @@ function expectNoRawAmounts(container: Element) {
 			expect(element.getAttribute(attribute) ?? "").not.toMatch(/\$[\d,]+/);
 		}
 	}
+}
+
+/** Drags one band up onto another with the pointer, as @dnd-kit sees it. */
+async function dragBandOnto(dragged: string, target: string) {
+	const handleEl = page
+		.getByRole("button", { name: `Drag to reorder ${dragged}` })
+		.element() as HTMLElement;
+	const draggedBandEl = handleEl.closest("section") as HTMLElement;
+	const targetBandEl = page
+		.getByRole("region", { name: target })
+		.element() as HTMLElement;
+	targetBandEl.scrollIntoView({ block: "start" });
+
+	const handleRect = handleEl.getBoundingClientRect();
+	const targetRect = targetBandEl.getBoundingClientRect();
+	const startX = handleRect.left + handleRect.width / 2;
+	const startY = handleRect.top + handleRect.height / 2;
+	const endX = targetRect.left + targetRect.width / 2;
+	const endY = targetRect.top + 4;
+	const pointer = (
+		node: EventTarget,
+		type: string,
+		clientX: number,
+		clientY: number,
+	) =>
+		node.dispatchEvent(
+			new PointerEvent(type, {
+				bubbles: true,
+				cancelable: true,
+				isPrimary: true,
+				button: 0,
+				buttons: type === "pointerup" ? 0 : 1,
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX,
+				clientY,
+			}),
+		);
+
+	pointer(handleEl, "pointerdown", startX, startY);
+	// Move past the 5px PointerSensor activation constraint and wait for drag activation
+	pointer(document, "pointermove", startX, startY - 12);
+	await vi.waitFor(() => expect(draggedBandEl.className).toContain("ring-2"));
+
+	// Move over the target band and wait until @dnd-kit displaces it before releasing
+	pointer(document, "pointermove", endX, endY);
+	await vi.waitFor(() =>
+		expect(targetBandEl.style.transform).toMatch(/translate3d\(0px,\s*[1-9]/),
+	);
+	pointer(document, "pointerup", endX, endY);
 }
 
 function visibleBandTitles(): string[] {
@@ -839,82 +913,7 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 			]),
 		);
 
-		const handleEl = page
-			.getByRole("button", { name: "Drag to reorder Accounts Summary" })
-			.element() as HTMLElement;
-		const bands = document.querySelectorAll<HTMLElement>(
-			"[data-dashboard-band]",
-		);
-		const targetBandEl = bands[0];
-		const draggedBandEl = bands[1];
-		targetBandEl.scrollIntoView({ block: "start" });
-
-		const handleRect = handleEl.getBoundingClientRect();
-		const targetRect = targetBandEl.getBoundingClientRect();
-
-		const startX = handleRect.left + handleRect.width / 2;
-		const startY = handleRect.top + handleRect.height / 2;
-		const endX = targetRect.left + targetRect.width / 2;
-		const endY = targetRect.top + 4;
-
-		handleEl.dispatchEvent(
-			new PointerEvent("pointerdown", {
-				bubbles: true,
-				cancelable: true,
-				isPrimary: true,
-				button: 0,
-				buttons: 1,
-				pointerId: 1,
-				pointerType: "mouse",
-				clientX: startX,
-				clientY: startY,
-			}),
-		);
-		// Move past the 5px PointerSensor activation constraint and wait for drag activation
-		document.dispatchEvent(
-			new PointerEvent("pointermove", {
-				bubbles: true,
-				cancelable: true,
-				isPrimary: true,
-				buttons: 1,
-				pointerId: 1,
-				pointerType: "mouse",
-				clientX: startX,
-				clientY: startY - 12,
-			}),
-		);
-		await vi.waitFor(() => expect(draggedBandEl.className).toContain("ring-2"));
-
-		// Move over the top band and wait until @dnd-kit displaces it before releasing
-		document.dispatchEvent(
-			new PointerEvent("pointermove", {
-				bubbles: true,
-				cancelable: true,
-				isPrimary: true,
-				buttons: 1,
-				pointerId: 1,
-				pointerType: "mouse",
-				clientX: endX,
-				clientY: endY,
-			}),
-		);
-		await vi.waitFor(() =>
-			expect(targetBandEl.style.transform).toMatch(/translate3d\(0px,\s*[1-9]/),
-		);
-
-		document.dispatchEvent(
-			new PointerEvent("pointerup", {
-				bubbles: true,
-				cancelable: true,
-				isPrimary: true,
-				button: 0,
-				buttons: 0,
-				pointerId: 1,
-				pointerType: "mouse",
-				clientX: endX,
-				clientY: endY,
-			}),
-		);
+		await dragBandOnto("Accounts Summary", "Budget Snapshot");
 
 		await vi.waitFor(() =>
 			expect(visibleBandTitles()).toEqual([
@@ -1404,5 +1403,248 @@ describe("Dashboard activity bands", () => {
 				"reviewStatus=needs_review",
 			),
 		);
+	});
+});
+
+const goalsPayload: DashboardGoalsProgressPayload = {
+	goals: [
+		{
+			id: "emergency",
+			name: "Emergency Fund",
+			kind: "save_up",
+			monthlyPlanned: 50_000,
+			status: "on_track",
+			funding: { funded: 300_000, target: 1_000_000, progressPct: 30 },
+			payDown: null,
+			overAllocated: false,
+		},
+		{
+			id: "car",
+			name: "Car Loan",
+			kind: "pay_down",
+			monthlyPlanned: 40_000,
+			status: "at_risk",
+			funding: { funded: 200_000, target: 800_000, progressPct: 25 },
+			payDown: null,
+			overAllocated: true,
+		},
+	],
+};
+
+const investmentsPayload: DashboardInvestmentsSummaryPayload = {
+	openAccountCount: 1,
+	totalValue: 14_281_000,
+	totalUnrealizedGainLoss: 194_000,
+	totalUnrealizedGainLossPercent: "1.38",
+	allocation: [
+		{
+			assetClass: "us_equity",
+			label: "Equities",
+			marketValue: 9_996_700,
+			percentage: "70.00",
+		},
+		{
+			assetClass: "fixed_income",
+			label: "Bonds",
+			marketValue: 4_284_300,
+			percentage: "30.00",
+		},
+	],
+};
+
+describe("Dashboard Goals Progress and Investments Summary bands", () => {
+	const goalsBand = () =>
+		page.getByRole("region", { name: "Goals Progress", exact: true });
+	const investmentsBand = () =>
+		page.getByRole("region", { name: "Investments Summary", exact: true });
+
+	it("completes the worked acceptance example (T2 + T5) on the Forecast Budget: Cash Flow dragged above Goals Progress", async () => {
+		const stored: DashboardWidgetId[] = [
+			"budget_snapshot",
+			"goals_progress",
+			"cash_flow",
+			"investments_summary",
+		];
+		const api = createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastFlexSnapshot,
+			cashFlow: cashFlowPayload,
+			goalsProgress: goalsPayload,
+			initialPrefsByUser: {
+				"user-1": normalizeDashboardPreferences(
+					{
+						widgetOrder: [
+							...stored,
+							"net_worth",
+							"upcoming_recurring",
+							"recent_transactions",
+							"accounts_summary",
+						],
+						hiddenWidgetIds: ["accounts_summary"],
+					},
+					"forecast",
+				),
+			},
+		});
+		const { router } = await renderDashboardApp({ budget: forecastBudget });
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Budget Snapshot",
+				"Goals Progress",
+				"Cash Flow / Spending Trend",
+			]),
+		);
+
+		await dragBandOnto("Cash Flow / Spending Trend", "Goals Progress");
+		await vi.waitFor(() =>
+			expect(visibleBandTitles()).toEqual([
+				"Budget Snapshot",
+				"Cash Flow / Spending Trend",
+				"Goals Progress",
+			]),
+		);
+		await vi.waitFor(() =>
+			expect(api.getPrefs("user-1").widgetOrder.slice(0, 4)).toEqual([
+				"budget_snapshot",
+				"cash_flow",
+				"goals_progress",
+				"investments_summary",
+			]),
+		);
+
+		const emergency = goalsBand().getByRole("listitem", {
+			name: "Emergency Fund",
+		});
+		await expect.element(emergency.getByText("On track")).toBeVisible();
+		await expect
+			.element(emergency.getByText("$3,000.00 of $10,000.00"))
+			.toBeVisible();
+		await expect.element(emergency.getByText("$500.00/mo")).toBeVisible();
+		await expect
+			.element(emergency.getByRole("progressbar"))
+			.toHaveAttribute("aria-valuenow", "30");
+		const car = goalsBand().getByRole("listitem", { name: "Car Loan" });
+		await expect.element(car.getByText("At risk")).toBeVisible();
+		await expect.element(car.getByText("Over-allocated")).toBeVisible();
+
+		await expect.element(investmentsBand()).not.toBeInTheDocument();
+		await expect
+			.element(
+				page
+					.getByRole("region", { name: "Widget Dock" })
+					.getByText("Investments Summary"),
+			)
+			.not.toBeInTheDocument();
+
+		await userEvent.click(
+			goalsBand().getByRole("link", { name: "Review allocations" }),
+		);
+		await expect
+			.element(page.getByRole("heading", { name: "Goals View" }))
+			.toBeVisible();
+		expect(router.state.location.pathname).toBe("/budgets/fc-1/goals");
+	});
+
+	it("completes the worked acceptance example (T2 + T5) on the Zero-Based Budget: the portfolio, then masked", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			investmentsSummary: investmentsPayload,
+		});
+		const shown = await renderDashboardApp({ budget: zeroBasedBudget });
+
+		const band = investmentsBand();
+		await expect.element(band.getByText("$142,810.00")).toBeVisible();
+		await expect.element(band.getByText("+$1,940.00 (+1.38%)")).toBeVisible();
+		await expect.element(band.getByText("70.00%")).toBeVisible();
+		await expect
+			.element(band.getByRole("img", { name: "Bonds: $42,843.00 (30.00%)" }))
+			.toBeVisible();
+		await expect.element(goalsBand()).not.toBeInTheDocument();
+		await shown.unmount();
+
+		const masked = await renderDashboardApp({
+			budget: zeroBasedBudget,
+			hideAmounts: true,
+		});
+		await expect
+			.element(band.getByRole("img", { name: `Bonds: ${AMOUNT_MASK}` }))
+			.toHaveAttribute("title", `Bonds: ${AMOUNT_MASK}`);
+		expectNoRawAmounts(masked.container);
+		expect(masked.container.textContent).not.toMatch(/\d%/);
+
+		await userEvent.click(band.getByRole("link", { name: "All Investments" }));
+		await expect
+			.element(page.getByRole("heading", { name: "Investments View" }))
+			.toBeVisible();
+	});
+
+	it("shows what a Pay Down Goal still owes, and masks every Goal amount and progress fill", async () => {
+		const payDownPayload: DashboardGoalsProgressPayload = {
+			goals: [
+				goalsPayload.goals[0],
+				{
+					id: "visa",
+					name: "Visa Payoff",
+					kind: "pay_down",
+					monthlyPlanned: 10_000,
+					status: "at_risk",
+					funding: null,
+					payDown: {
+						liabilities: [
+							{
+								accountId: "card",
+								accountName: "Visa",
+								accountType: "credit_card",
+								debtBalance: 1_000_000,
+								aprBasisPoints: 3_600,
+								minimumPayment: 10_000,
+								monthlyEscrowFees: 0,
+								trackingPath: "pay_down_goal",
+								expenseCategoryId: null,
+								expenseCategoryName: null,
+								hasLoanProfile: false,
+								ineligibleReason: null,
+							},
+						],
+						projection: {
+							combinedDebtBalance: 1_000_000,
+							combinedMinimumPayment: 10_000,
+							payoffMonths: null,
+							payoffMonth: null,
+							totalInterest: null,
+							negativeAmortization: true,
+						},
+					},
+					overAllocated: false,
+				},
+			],
+		};
+		createFakeDashboardApi({
+			budget: forecastBudget,
+			budgetSnapshot: forecastFlexSnapshot,
+			goalsProgress: payDownPayload,
+		});
+		const shown = await renderDashboardApp({ budget: forecastBudget });
+
+		const visa = goalsBand().getByRole("listitem", { name: "Visa Payoff" });
+		await expect.element(visa.getByText("$10,000.00 left")).toBeVisible();
+		await expect.element(visa.getByText("No payoff date")).toBeVisible();
+		await expect
+			.element(goalsBand().getByRole("link", { name: "Review allocations" }))
+			.not.toBeInTheDocument();
+		await shown.unmount();
+
+		const masked = await renderDashboardApp({
+			budget: forecastBudget,
+			hideAmounts: true,
+		});
+		await expect.element(visa.getByText(`${AMOUNT_MASK} left`)).toBeVisible();
+		const band = goalsBand().element();
+		expectNoRawAmounts(masked.container);
+		expect(band.textContent).not.toMatch(/\d%/);
+		const bar = band.querySelector('[role="progressbar"]');
+		expect(bar?.getAttribute("aria-valuenow")).toBeNull();
+		expect(bar?.children.length).toBe(0);
 	});
 });
