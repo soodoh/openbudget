@@ -39,6 +39,7 @@ function occurrence(
 		payeeName: "Apple",
 		categoryName: "Subscriptions",
 		cannotPost: false,
+		needsCategory: false,
 		expectedAmount: -299,
 		status: "upcoming",
 		override: null,
@@ -1487,4 +1488,47 @@ describe("Detected Recurring tab", () => {
 				.not.toBeInTheDocument();
 		});
 	});
+});
+
+it("says a schedule needs a Category in place of Enter Now, keeping Skip", async () => {
+	const month = getCurrentMonth();
+	await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					occurrence({
+						scheduleId: "invest",
+						dueDate: `${m}-22`,
+						payeeName: null,
+						transferAccountName: "Brokerage",
+						categoryName: null,
+						needsCategory: true,
+					}),
+					occurrence({
+						scheduleId: "skipped",
+						dueDate: `${m}-24`,
+						needsCategory: true,
+						status: "skipped",
+						override: "skipped",
+					}),
+				],
+			}),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+	const reason = "Add a Category to this schedule to Enter Now";
+	const open = row("invest", `${month}-22`);
+
+	await expect.element(open.getByText(reason)).toBeVisible();
+	await expect
+		.element(open.getByRole("button", { name: /^Enter Now/ }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(open.getByRole("button", { name: /^Skip/ }))
+		.toBeVisible();
+	// Nothing to enter anyway, so there is nothing to explain.
+	await expect
+		.element(row("skipped", `${month}-24`).getByText(reason))
+		.not.toBeInTheDocument();
 });

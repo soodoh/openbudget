@@ -148,6 +148,7 @@ function toDto(
 		payeeName: schedule.payeeName,
 		categoryName: schedule.categoryName,
 		cannotPost: schedule.cannotPost,
+		needsCategory: schedule.needsCategory,
 		expectedAmount: schedule.amount,
 		status,
 		override,

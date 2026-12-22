@@ -195,6 +195,7 @@ function makeOccurrence(
 		transferAccountName: null,
 		categoryName: null,
 		cannotPost: false,
+		needsCategory: false,
 		expectedAmount: -150_000,
 		status: "upcoming",
 		override: null,
@@ -1368,6 +1369,38 @@ describe("Dashboard activity bands", () => {
 		await expect
 			.element(upcomingBand().getByRole("button", { name: /^Enter Now Rent/ }))
 			.not.toBeInTheDocument();
+	});
+
+	it("says a schedule needs a Category in place of Enter Now", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			upcomingRecurring: {
+				...upcomingPayload,
+				occurrences: upcomingPayload.occurrences.map((occurrence) => ({
+					...occurrence,
+					needsCategory: occurrence.scheduleId === "rent",
+				})),
+			},
+			recentTransactions: recentPayload,
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+
+		await expect
+			.element(
+				upcomingBand().getByText(
+					"Add a Category to this schedule to Enter Now",
+				),
+			)
+			.toBeVisible();
+		await expect
+			.element(upcomingBand().getByRole("button", { name: /^Enter Now Rent/ }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(
+				upcomingBand().getByRole("button", { name: /^Enter Now Internet/ }),
+			)
+			.toBeVisible();
 	});
 
 	it("masks every amount and locks Enter Now while Hide Amounts is on", async () => {
