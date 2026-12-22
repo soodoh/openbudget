@@ -371,7 +371,6 @@ export interface StrategySimulationResult {
 export interface MultiDebtSimulationInput {
 	debts: readonly LoanPlannerDebt[];
 	extraMonthlyMinor: Minor;
-	lumpSumMinor?: Minor;
 	startMonth: Month;
 	maxMonths?: number;
 }
@@ -425,7 +424,6 @@ export function simulateSingleStrategy(
 	strategy: DebtPayoffStrategy,
 	{
 		extraMonthlyMinor,
-		lumpSumMinor = 0,
 		startMonth,
 		maxMonths = DEFAULT_MAX_AMORTIZATION_MONTHS,
 	}: Omit<MultiDebtSimulationInput, "debts">,
@@ -502,11 +500,7 @@ export function simulateSingleStrategy(
 				? []
 				: sortPriorityDebts(activeDebts, balances, strategy);
 
-		let availablePool =
-			committedMonthlyBudget +
-			(monthOffset === 1 && strategy !== "minimums"
-				? Math.max(0, lumpSumMinor)
-				: 0);
+		let availablePool = committedMonthlyBudget;
 
 		for (const debt of activeDebts) {
 			const curBal = balances.get(debt.id) ?? 0;
@@ -627,7 +621,6 @@ export function simulateSingleStrategy(
 export function simulateMultiDebtStrategies({
 	debts: rawDebts,
 	extraMonthlyMinor,
-	lumpSumMinor = 0,
 	startMonth,
 	maxMonths = DEFAULT_MAX_AMORTIZATION_MONTHS,
 }: MultiDebtSimulationInput): MultiDebtComparisonResult {
@@ -644,19 +637,16 @@ export function simulateMultiDebtStrategies({
 
 	const minimums = simulateSingleStrategy(debts, "minimums", {
 		extraMonthlyMinor: 0,
-		lumpSumMinor: 0,
 		startMonth,
 		maxMonths,
 	});
 	const avalanche = simulateSingleStrategy(debts, "avalanche", {
 		extraMonthlyMinor: extra,
-		lumpSumMinor,
 		startMonth,
 		maxMonths,
 	});
 	const snowball = simulateSingleStrategy(debts, "snowball", {
 		extraMonthlyMinor: extra,
-		lumpSumMinor,
 		startMonth,
 		maxMonths,
 	});

@@ -150,7 +150,6 @@ export function commitNormalizedImport(
 					sortOrder: account.sortOrder,
 					aprBasisPoints: account.aprBasisPoints,
 					minimumPayment: account.minimumPayment,
-					paymentDueDay: account.paymentDueDay,
 				})),
 			);
 			insertAll(

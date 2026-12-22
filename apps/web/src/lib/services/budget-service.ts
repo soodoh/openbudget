@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
+	bankAccountLink,
 	budget,
 	budgetMember,
 	category,
@@ -418,7 +419,6 @@ export class BudgetService {
 						sortOrder: account.sortOrder,
 						aprBasisPoints: account.aprBasisPoints,
 						minimumPayment: account.minimumPayment,
-						paymentDueDay: account.paymentDueDay,
 					})
 					.run();
 				if (balance !== 0) {
@@ -627,6 +627,22 @@ export class BudgetService {
 
 			const sourceAccountIds = [...accountIds.keys()];
 			if (sourceAccountIds.length > 0) {
+				const unlinkedBalanceOnlyIds = !moveConnections
+					? new Set(
+							tx
+								.select({ accountId: bankAccountLink.accountId })
+								.from(bankAccountLink)
+								.where(
+									and(
+										inArray(bankAccountLink.accountId, sourceAccountIds),
+										eq(bankAccountLink.syncMode, "balance_only"),
+									),
+								)
+								.all()
+								.map(({ accountId }) => accountId),
+						)
+					: new Set<string>();
+
 				const loanProfiles = tx
 					.select()
 					.from(loanAccountProfile)
@@ -642,7 +658,9 @@ export class BudgetService {
 							minimumPayment: profile.minimumPayment,
 							monthlyEscrowFees: profile.monthlyEscrowFees,
 							paymentDueDay: profile.paymentDueDay,
-							autoInterestEnabled: profile.autoInterestEnabled,
+							autoInterestEnabled: unlinkedBalanceOnlyIds.has(profile.accountId)
+								? true
+								: profile.autoInterestEnabled,
 							lastInterestPostedMonth: null,
 							pairedCategoryId:
 								sourceMode === "zero_based" &&

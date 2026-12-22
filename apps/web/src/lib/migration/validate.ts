@@ -5,7 +5,6 @@ import {
 	type CategoryGroupKind,
 	categoryGroupKindRefusal,
 	isLoanAccountType,
-	isOffBudgetAccountType,
 	isValidDay,
 	isValidMonth,
 	isValidReferenceMonthlyIncome,
@@ -30,6 +29,8 @@ import {
 import {
 	creditCardDebtMetadataProblem,
 	loanProfileFieldsSchema,
+	offBudgetAccountProblem,
+	pairedLoanCategoryEligibilityProblem,
 	pairedLoanCategoryModeRefusal,
 	pairedLoanTargetProblem,
 } from "@/lib/contracts/loans";
@@ -142,12 +143,10 @@ export function validateNormalizedImport(
 
 	for (const account of data.accounts) {
 		const owner = `Account "${account.name}"`;
-		if (isOffBudgetAccountType(account.type) && account.onBudget) {
-			fail(
-				`${owner}: ${isLoanAccountType(account.type) ? "Loan accounts must be off-budget" : "Tracking accounts must be off-budget"}`,
-			);
-		}
-		failRefusals(owner, [creditCardDebtMetadataProblem(account)]);
+		failRefusals(owner, [
+			offBudgetAccountProblem(account),
+			creditCardDebtMetadataProblem(account),
+		]);
 	}
 
 	const linkedAccounts = new Set<string>();
@@ -497,14 +496,13 @@ export function validateNormalizedImport(
 			requireRef(categories, profile.pairedCategoryRef, owner, "Category");
 			const pairedCat = categories.get(profile.pairedCategoryRef);
 			const pairedGroup = pairedCat && groups.get(pairedCat.groupRef);
-			if (
-				pairedCat &&
-				(pairedCat.linkedAccountRef !== null ||
-					(pairedGroup && pairedGroup.kind !== "expense"))
-			) {
-				fail(
-					`${owner}: Paired Loan Account categories must be regular expense Categories, not Credit Card Payment Categories.`,
-				);
+			if (pairedCat && pairedGroup) {
+				failRefusals(owner, [
+					pairedLoanCategoryEligibilityProblem({
+						groupKind: pairedGroup.kind,
+						isCreditCardPaymentCategory: pairedCat.linkedAccountRef !== null,
+					}),
+				]);
 			}
 			if (pairedLoanCategories.has(profile.pairedCategoryRef)) {
 				fail(
@@ -518,7 +516,21 @@ export function validateNormalizedImport(
 		}
 	}
 
+	for (const account of data.accounts) {
+		if (
+			isLoanAccountType(account.type) &&
+			!loanProfileAccounts.has(account.ref)
+		) {
+			fail(
+				`Loan Account "${account.name}" is missing its Loan Account profile.`,
+			);
+		}
+	}
+
 	const targetCategories = new Set<string>();
+	const targetByCategoryRef = new Map(
+		data.targets.map((t) => [t.categoryRef, t]),
+	);
 	if (modeAllows(data.targets, "zero_based", "Targets"))
 		for (const t of data.targets) {
 			requireRef(categories, t.categoryRef, "A Target", "Category");
@@ -526,11 +538,6 @@ export function validateNormalizedImport(
 			const owner = `The ${TARGET_CADENCE_LABELS[t.cadence]} Target on ${category ? `Category "${category.name}"` : t.categoryRef}`;
 			if (!isAcceptedTargetDefinition(t))
 				fail(`${owner} isn't one OpenBudget accepts.`);
-			const pairedMin = pairedLoanCategories.get(t.categoryRef);
-			if (pairedMin !== undefined) {
-				const problem = pairedLoanTargetProblem(t, pairedMin);
-				if (problem) fail(`${owner}: ${problem}.`);
-			}
 			if (t.rolloverBehavior === "cc_payoff_by_date") {
 				const card = category?.linkedAccountRef
 					? accounts.get(category.linkedAccountRef)
@@ -544,6 +551,19 @@ export function validateNormalizedImport(
 				);
 			targetCategories.add(t.categoryRef);
 		}
+	if (mode === "zero_based") {
+		for (const [categoryRef, minimumPayment] of pairedLoanCategories) {
+			const pairedCat = categories.get(categoryRef);
+			if (!pairedCat) continue;
+			const problem = pairedLoanTargetProblem(
+				targetByCategoryRef.get(categoryRef),
+				minimumPayment,
+			);
+			if (problem) {
+				fail(`Category "${pairedCat.name}": ${problem}.`);
+			}
+		}
+	}
 	const snoozes = new Set<string>();
 	if (modeAllows(data.targetSnoozes, "zero_based", "Target Snoozes"))
 		for (const s of data.targetSnoozes) {

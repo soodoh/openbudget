@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { CreditCardDebtTermsFields } from "@/components/loans/credit-card-debt-terms-fields";
 import {
 	formatAprBasisPointsInput,
 	parseAprPercentInput,
+	parseCreditCardDebtTermsInputs,
 	parseDueDayInput,
 } from "@/components/loans/loan-form-utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -527,9 +529,6 @@ export function CreditCardTermsDialog({
 			? formatMinorForInput(card.minimumPayment, currency)
 			: "",
 	);
-	const [dueDay, setDueDay] = useState(() =>
-		card.paymentDueDay != null ? String(card.paymentDueDay) : "",
-	);
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -540,27 +539,14 @@ export function CreditCardTermsDialog({
 				? formatMinorForInput(card.minimumPayment, currency)
 				: "",
 		);
-		setDueDay(card.paymentDueDay != null ? String(card.paymentDueDay) : "");
 		setError(null);
 	}, [open, card, currency]);
 
 	function handleSubmit(e: React.FormEvent) {
 		e.preventDefault();
-		const aprBasisPoints = apr.trim() ? parseAprPercentInput(apr) : null;
-		if (apr.trim() && aprBasisPoints === null) {
-			setError("Enter a valid APR between 0% and 100%.");
-			return;
-		}
-		const minimumPayment = minPayment.trim()
-			? evaluateMinorExpression(minPayment, currency)
-			: null;
-		if (minPayment.trim() && (minimumPayment === null || minimumPayment < 0)) {
-			setError("Enter a valid non-negative minimum monthly payment.");
-			return;
-		}
-		const paymentDueDay = dueDay.trim() ? parseDueDayInput(dueDay) : null;
-		if (dueDay.trim() && paymentDueDay === null) {
-			setError("Enter a payment due day between 1 and 31.");
+		const parsedCc = parseCreditCardDebtTermsInputs(apr, minPayment, currency);
+		if (!parsedCc.ok) {
+			setError(parsedCc.error);
 			return;
 		}
 
@@ -568,9 +554,8 @@ export function CreditCardTermsDialog({
 		updateCardTerms.mutate(
 			{
 				accountId: card.accountId,
-				aprBasisPoints,
-				minimumPayment,
-				paymentDueDay,
+				aprBasisPoints: parsedCc.aprBasisPoints,
+				minimumPayment: parsedCc.minimumPayment,
 			},
 			{
 				onSuccess: () => onOpenChange(false),
@@ -602,35 +587,14 @@ export function CreditCardTermsDialog({
 				)}
 
 				<form onSubmit={handleSubmit} className="space-y-4">
-					<div className="grid grid-cols-3 gap-3">
-						<div className="space-y-1.5">
-							<Label htmlFor="cc-terms-apr">APR (%)</Label>
-							<Input
-								id="cc-terms-apr"
-								value={apr}
-								onChange={(e) => setApr(e.target.value)}
-								placeholder="22.90"
-							/>
-						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor="cc-terms-min">Min Payment ({currency})</Label>
-							<Input
-								id="cc-terms-min"
-								value={minPayment}
-								onChange={(e) => setMinPayment(e.target.value)}
-								placeholder="145.00"
-							/>
-						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor="cc-terms-due">Due Day (1–31)</Label>
-							<Input
-								id="cc-terms-due"
-								value={dueDay}
-								onChange={(e) => setDueDay(e.target.value)}
-								placeholder="18"
-							/>
-						</div>
-					</div>
+					<CreditCardDebtTermsFields
+						idPrefix="cc-terms"
+						currency={currency}
+						apr={apr}
+						onAprChange={setApr}
+						minPayment={minPayment}
+						onMinPaymentChange={setMinPayment}
+					/>
 
 					<DialogFooter>
 						<Button

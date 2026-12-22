@@ -35,6 +35,7 @@ const preview: MigrationPreview = {
 	counts: {
 		accounts: 2,
 		budgetAccounts: 2,
+		loanAccounts: 0,
 		trackingAccounts: 0,
 		closedAccounts: 0,
 		categoryGroups: 1,

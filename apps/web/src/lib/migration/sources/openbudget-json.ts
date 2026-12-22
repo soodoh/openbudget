@@ -208,7 +208,6 @@ const backupSchema = z.object({
 			sortOrder: z.number().int().default(0),
 			aprBasisPoints: minor.nullable().default(null),
 			minimumPayment: minor.nullable().default(null),
-			paymentDueDay: z.number().int().nullable().default(null),
 		}),
 	),
 	loanAccountProfiles: z.array(
@@ -519,7 +518,6 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			sortOrder: a.sortOrder,
 			aprBasisPoints: a.aprBasisPoints,
 			minimumPayment: a.minimumPayment,
-			paymentDueDay: a.paymentDueDay,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
 		loanAccountProfiles: backup.loanAccountProfiles.map((p) => ({

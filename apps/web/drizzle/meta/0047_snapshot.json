@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2136e3a1-e78c-462f-8e1a-dd0a6fbb6895",
+  "id": "4d65d347-d750-4639-8f18-f4d83bdee9b9",
   "prevId": "5b02a6f0-de82-435e-8b3a-ba42eab94c8a",
   "tables": {
     "account": {
@@ -1346,13 +1346,6 @@
         },
         "minimum_payment": {
           "name": "minimum_payment",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "payment_due_day": {
-          "name": "payment_due_day",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

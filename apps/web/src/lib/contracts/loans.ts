@@ -4,6 +4,7 @@ import {
 	type BudgetMode,
 	type Day,
 	isLoanAccountType,
+	isTrackingAccountType,
 	isValidDay,
 	isValidDayOfMonth,
 	isValidMinor,
@@ -33,6 +34,24 @@ export function defaultAutoInterestEnabled(
 }
 
 /**
+ * Why `onBudget` is invalid for `account.type`, or null when allowed.
+ * Shared across `AccountService` and Migration Import validation (`validate.ts`).
+ */
+export function offBudgetAccountProblem(account: {
+	type: string;
+	onBudget: boolean;
+}): string | null {
+	if (!account.onBudget) return null;
+	if (isLoanAccountType(account.type)) {
+		return "Loan accounts must be off-budget";
+	}
+	if (isTrackingAccountType(account.type)) {
+		return "Tracking accounts must be off-budget";
+	}
+	return null;
+}
+
+/**
  * Why a Loan Account cannot pair with a Category in `mode`, or null when it can.
  * Shared across `LoanService` and Migration Import validation (`validate.ts`).
  */
@@ -43,21 +62,39 @@ export function pairedLoanCategoryModeRefusal(mode: BudgetMode): string | null {
 }
 
 /**
+ * Why a Category cannot be paired 1:1 with a Loan Account, or null when it is a
+ * regular expense Category. Shared across `LoanService` and `validate.ts`.
+ */
+export function pairedLoanCategoryEligibilityProblem(category: {
+	groupKind: string;
+	isCreditCardPaymentCategory: boolean;
+}): string | null {
+	if (
+		category.groupKind !== "expense" ||
+		category.isCreditCardPaymentCategory
+	) {
+		return "Paired Loan Account categories must be regular expense Categories, not Credit Card Payment Categories";
+	}
+	return null;
+}
+
+export interface CreditCardDebtTerms {
+	aprBasisPoints?: number | null;
+	minimumPayment?: Minor | null;
+}
+
+/**
  * Why a Credit Card APR or minimum payment setting is invalid on `account`, or
- * null when it is allowed. Shared across `AccountService`, `LoanService`, and
- * Migration Import validation (`validate.ts`).
+ * null when it is allowed. Shared across `AccountService` and `validate.ts`.
  */
 export function creditCardDebtMetadataProblem(account: {
 	type: string;
 	onBudget: boolean;
 	aprBasisPoints: number | null | undefined;
 	minimumPayment: Minor | null | undefined;
-	paymentDueDay?: number | null | undefined;
 }): string | null {
 	const hasAny =
-		account.aprBasisPoints != null ||
-		account.minimumPayment != null ||
-		account.paymentDueDay != null;
+		account.aprBasisPoints != null || account.minimumPayment != null;
 	if (!hasAny) return null;
 	if (account.type !== "credit_card" || !account.onBudget) {
 		return "Credit Card APR and minimum payment metadata can only be set on Credit Card Budget Accounts";
@@ -74,23 +111,21 @@ export function creditCardDebtMetadataProblem(account: {
 	) {
 		return "Credit Card minimum payment must be a nonnegative integer amount";
 	}
-	if (
-		account.paymentDueDay != null &&
-		!isValidDayOfMonth(account.paymentDueDay)
-	) {
-		return "Credit Card payment due day must be between 1 and 31";
-	}
 	return null;
 }
 
 /**
- * Why a paired Loan Account's `Monthly Debt Payment` Target is invalid against
- * the loan's `minimumPayment`, or null when valid.
+ * Why a paired Loan Account's `Monthly Debt Payment` Target is missing or
+ * invalid against the loan's `minimumPayment`, or null when valid.
+ * Shared across `LoanService`, `TargetService`, and `validate.ts`.
  */
 export function pairedLoanTargetProblem(
-	target: { cadence: string; amount: Minor },
+	target: { cadence: string; amount: Minor } | null | undefined,
 	minimumPayment: Minor,
 ): string | null {
+	if (!target) {
+		return "A paired Loan Account Category requires a Monthly Debt Payment Target";
+	}
 	if (target.cadence !== "monthly") {
 		return "A paired Loan Account Category requires a monthly Target";
 	}
@@ -212,11 +247,6 @@ export const updateCreditCardTermsInputSchema = z.object({
 		)
 		.nullable()
 		.optional(),
-	paymentDueDay: z
-		.number()
-		.refine(isValidDayOfMonth, "Expected payment due day between 1 and 31")
-		.nullable()
-		.optional(),
 });
 
 export type UpdateCreditCardTermsInput = z.input<
@@ -258,7 +288,6 @@ export interface CarryingCreditCardDto {
 	isCarryingBalance: boolean;
 	aprBasisPoints: number | null;
 	minimumPayment: Minor | null;
-	paymentDueDay: number | null;
 	linkedCategoryId: string | null;
 	syncMode: SyncMode | "manual";
 }
@@ -284,8 +313,4 @@ export interface LoanPlannerOverviewDto {
 	loans: LoanAccountDto[];
 	creditCards: CarryingCreditCardDto[];
 	expenseGroups?: LoanExpenseGroupDto[];
-}
-
-export function isLoanOrCreditCardType(type: string): boolean {
-	return isLoanAccountType(type) || type === "credit_card";
 }

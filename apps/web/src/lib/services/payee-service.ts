@@ -95,7 +95,12 @@ export function normalizeOptionalText(
 
 export function requireBudget(db: DbExecutor, budgetId: string) {
 	const row = db
-		.select({ id: budget.id, mode: budget.mode, timezone: budget.timezone })
+		.select({
+			id: budget.id,
+			mode: budget.mode,
+			currency: budget.currency,
+			timezone: budget.timezone,
+		})
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get();

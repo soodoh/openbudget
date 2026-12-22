@@ -573,7 +573,6 @@ const FORMAT_6 = {
 			"name",
 			"notes",
 			"onBudget",
-			"paymentDueDay",
 			"sortOrder",
 			"type",
 			"updatedAt",

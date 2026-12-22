@@ -19,7 +19,6 @@ import {
 	isOffBudgetAccountType,
 	isTrackingAccountType,
 	isValidDay,
-	isValidDayOfMonth,
 	isValidMinor,
 	type Minor,
 	SYSTEM_PAYEE_NAMES,
@@ -36,6 +35,7 @@ import {
 	creditCardDebtMetadataProblem,
 	isValidAprBasisPoints,
 	loanProfileFieldsSchema,
+	offBudgetAccountProblem,
 } from "@/lib/contracts/loans";
 import { generateId } from "@/lib/id";
 import { upsertLoanAccountProfileInTx } from "./loan-service";
@@ -66,11 +66,6 @@ const accountFields = z.object({
 			(v): v is Minor => isValidMinor(v) && v >= 0,
 			"Expected nonnegative integer minor units",
 		)
-		.nullable()
-		.optional(),
-	paymentDueDay: z
-		.number()
-		.refine(isValidDayOfMonth, "Expected due day 1-31")
 		.nullable()
 		.optional(),
 });
@@ -138,7 +133,6 @@ function accountSummaries(
 			linkedCategoryId: category.id,
 			aprBasisPoints: financialAccount.aprBasisPoints,
 			minimumPayment: financialAccount.minimumPayment,
-			paymentDueDay: financialAccount.paymentDueDay,
 			pairedLoanCategoryId: loanAccountProfile.pairedCategoryId,
 		})
 		.from(financialAccount)
@@ -294,7 +288,6 @@ export function insertAccount(
 		notes: string | null;
 		aprBasisPoints?: number | null;
 		minimumPayment?: Minor | null;
-		paymentDueDay?: number | null;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
@@ -425,21 +418,18 @@ export class AccountService {
 		const parsed = ledgerInput(createInput, draft);
 		const { name, type, openingBalance, openingDate } = parsed;
 		const isOffBudget = isOffBudgetAccountType(type);
-		if (isOffBudget && parsed.onBudget === true) {
-			throw new ServiceError(
-				422,
-				isLoanAccountType(type)
-					? "Loan accounts must be off-budget"
-					: "Tracking accounts must be off-budget",
-			);
-		}
-		const onBudget = isOffBudget ? false : (parsed.onBudget ?? true);
+		const requestedOnBudget = parsed.onBudget ?? !isOffBudget;
+		const offBudgetProblem = offBudgetAccountProblem({
+			type,
+			onBudget: requestedOnBudget,
+		});
+		if (offBudgetProblem) throw new ServiceError(422, offBudgetProblem);
+		const onBudget = isOffBudget ? false : requestedOnBudget;
 		const ccProblem = creditCardDebtMetadataProblem({
 			type,
 			onBudget,
 			aprBasisPoints: parsed.aprBasisPoints,
 			minimumPayment: parsed.minimumPayment,
-			paymentDueDay: parsed.paymentDueDay,
 		});
 		if (ccProblem) throw new ServiceError(422, ccProblem);
 		if (parsed.loanProfile && !isLoanAccountType(type)) {
@@ -457,7 +447,6 @@ export class AccountService {
 				notes,
 				aprBasisPoints: parsed.aprBasisPoints ?? null,
 				minimumPayment: parsed.minimumPayment ?? null,
-				paymentDueDay: parsed.paymentDueDay ?? null,
 			});
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
@@ -500,14 +489,11 @@ export class AccountService {
 						: nextIsOffBudget
 							? false
 							: current.onBudget;
-				if (nextIsOffBudget && nextOnBudget) {
-					throw new ServiceError(
-						422,
-						isLoanAccountType(nextType)
-							? "Loan accounts must be off-budget"
-							: "Tracking accounts must be off-budget",
-					);
-				}
+				const offBudgetProblem = offBudgetAccountProblem({
+					type: nextType,
+					onBudget: nextOnBudget,
+				});
+				if (offBudgetProblem) throw new ServiceError(422, offBudgetProblem);
 				if (input.loanProfile && !isLoanAccountType(nextType)) {
 					throw new ServiceError(
 						422,
@@ -549,18 +535,12 @@ export class AccountService {
 						? input.minimumPayment
 						: current.minimumPayment
 					: (input.minimumPayment ?? null);
-				const nextDue = isNextOnBudgetCard
-					? input.paymentDueDay !== undefined
-						? input.paymentDueDay
-						: current.paymentDueDay
-					: (input.paymentDueDay ?? null);
 
 				const ccProblem = creditCardDebtMetadataProblem({
 					type: nextType,
 					onBudget: nextOnBudget,
 					aprBasisPoints: nextApr,
 					minimumPayment: nextMin,
-					paymentDueDay: nextDue,
 				});
 				if (ccProblem) throw new ServiceError(422, ccProblem);
 
@@ -570,7 +550,6 @@ export class AccountService {
 					onBudget: nextOnBudget,
 					aprBasisPoints: isNextOnBudgetCard ? nextApr : null,
 					minimumPayment: isNextOnBudgetCard ? nextMin : null,
-					paymentDueDay: isNextOnBudgetCard ? nextDue : null,
 					updatedAt: new Date(),
 				};
 				if (normalizedNotes !== undefined) {

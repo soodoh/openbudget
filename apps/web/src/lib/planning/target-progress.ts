@@ -45,7 +45,7 @@ function monthsRemaining(month: Month, targetMonth: Month): number {
 	return Math.max(1, years * 12 + months + 1);
 }
 
-function cardPaymentGap(debt: Minor, available: Minor): Minor {
+export function cardPaymentGap(debt: Minor, available: Minor): Minor {
 	return debt > 0 ? Math.max(0, debt - available) : 0;
 }
 

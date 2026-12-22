@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	ACCOUNT_TYPE_LABELS,
+	accountFamilyBadgeLabel,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
 	isLoanAccountType,
@@ -555,9 +556,6 @@ function TransactionRegisterInner({
 	const isClosedAccount = Boolean(currentAccount?.closed);
 	const isOffBudgetAccount = Boolean(
 		currentAccount && isOffBudgetAccountType(currentAccount.type),
-	);
-	const isLoanAccount = Boolean(
-		currentAccount && isLoanAccountType(currentAccount.type),
 	);
 	const canOpenInLoanPlanner = Boolean(
 		currentAccount &&
@@ -1338,11 +1336,7 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget
-												? "On-Budget"
-												: isLoanAccount
-													? "Loan Account"
-													: "Tracking"}
+											{accountFamilyBadgeLabel(currentAccount)}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>

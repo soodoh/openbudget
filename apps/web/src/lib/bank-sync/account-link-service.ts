@@ -14,7 +14,6 @@ import {
 	bankConnection,
 	budget,
 	financialAccount,
-	loanAccountProfile,
 	transaction,
 } from "@/db/schema";
 import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
@@ -69,6 +68,7 @@ import {
 	insertAccount,
 	postSystemBalanceEntry,
 } from "@/lib/services/account-service";
+import { syncLoanAutoInterestForSyncModeInTx } from "@/lib/services/loan-service";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -290,12 +290,13 @@ export class BankAccountLinkService {
 								syncStartDate: link.syncStartDate,
 							})
 							.run();
-						if (link.syncMode === "balance_only") {
-							tx.update(loanAccountProfile)
-								.set({ autoInterestEnabled: false, updatedAt: new Date() })
-								.where(eq(loanAccountProfile.accountId, accountId))
-								.run();
-						}
+						syncLoanAutoInterestForSyncModeInTx(
+							tx,
+							budgetId,
+							accountId,
+							link.syncMode,
+							this.now(),
+						);
 					}
 					// A new account's Starting Balance carries the bank's balance:
 					// before the sync for Balance Only (so no adjustment is needed),
@@ -395,13 +396,9 @@ export class BankAccountLinkService {
 				if (link.syncMode === syncMode) {
 					return toBankAccountLinkDto(link, account);
 				}
-				// Balance Only records no Pending Transactions and disables auto-interest by default on Loan Accounts.
+				// Balance Only records no Pending Transactions.
 				if (!importsTransactions(syncMode)) {
 					discardPendingTransactions(tx, { accountId: link.accountId });
-					tx.update(loanAccountProfile)
-						.set({ autoInterestEnabled: false, updatedAt: new Date() })
-						.where(eq(loanAccountProfile.accountId, link.accountId))
-						.run();
 				}
 				const updated = tx
 					.update(bankAccountLink)
@@ -419,6 +416,13 @@ export class BankAccountLinkService {
 					.where(eq(bankAccountLink.id, link.id))
 					.returning()
 					.get();
+				syncLoanAutoInterestForSyncModeInTx(
+					tx,
+					budgetId,
+					link.accountId,
+					syncMode,
+					this.now(),
+				);
 				return toBankAccountLinkDto(updated, account);
 			},
 			{ behavior: "immediate" },

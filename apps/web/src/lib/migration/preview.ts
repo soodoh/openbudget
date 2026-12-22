@@ -1,7 +1,7 @@
 import {
+	accountFamilyOf,
 	BUDGET_MODE_LABELS,
 	FORECAST_LAYOUT_LABELS,
-	isOffBudgetAccountType,
 } from "@/lib/contracts/common";
 import type {
 	MigrationPreview,
@@ -63,9 +63,7 @@ export function buildMigrationPreview({
 			return {
 				name: account.name,
 				type: account.type,
-				family: isOffBudgetAccountType(account.type)
-					? ("tracking" as const)
-					: ("budget" as const),
+				family: accountFamilyOf(account),
 				onBudget: account.onBudget,
 				closed: account.closed,
 				transactionCount,
@@ -101,6 +99,7 @@ export function buildMigrationPreview({
 			accounts: accounts.length,
 			budgetAccounts: accounts.filter(({ family }) => family === "budget")
 				.length,
+			loanAccounts: accounts.filter(({ family }) => family === "loan").length,
 			trackingAccounts: accounts.filter(({ family }) => family === "tracking")
 				.length,
 			closedAccounts: accounts.filter(({ closed }) => closed).length,

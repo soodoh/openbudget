@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["accounts", "Accounts"],
 	["budgetAccounts", "Budget Accounts"],
+	["loanAccounts", "Loan Accounts"],
 	["trackingAccounts", "Tracking Accounts"],
 	["closedAccounts", "Closed accounts"],
 	["categoryGroups", "Category Groups"],

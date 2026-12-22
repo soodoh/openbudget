@@ -15,5 +15,4 @@ CREATE TABLE `loan_account_profile` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `loan_account_profile_paired_category_id_unique` ON `loan_account_profile` (`paired_category_id`);--> statement-breakpoint
 ALTER TABLE `financial_account` ADD `apr_basis_points` integer;--> statement-breakpoint
-ALTER TABLE `financial_account` ADD `minimum_payment` integer;--> statement-breakpoint
-ALTER TABLE `financial_account` ADD `payment_due_day` integer;
+ALTER TABLE `financial_account` ADD `minimum_payment` integer;

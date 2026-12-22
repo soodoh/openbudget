@@ -25,9 +25,9 @@ import {
 	autofillCategoryId,
 	type BudgetMode,
 	isCrossBoundaryTransfer,
-	isLoanAccountType,
 	type Minor,
 	TRANSACTION_HIDE_ACTION_LABELS,
+	transferTargetOffBudgetLabel,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
 import type {
@@ -754,16 +754,15 @@ export function TransactionFormRow({
 									<SelectValue>{selectedTransferLabel}</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
-									{transferTargets.map((acc) => (
-										<SelectItem key={acc.id} value={acc.id}>
-											Transfer : {acc.name}
-											{acc.onBudget
-												? ""
-												: isLoanAccountType(acc.type)
-													? " (Loan)"
-													: " (Tracking)"}
-										</SelectItem>
-									))}
+									{transferTargets.map((acc) => {
+										const scopeLabel = transferTargetOffBudgetLabel(acc);
+										return (
+											<SelectItem key={acc.id} value={acc.id}>
+												Transfer : {acc.name}
+												{scopeLabel ? ` (${scopeLabel})` : ""}
+											</SelectItem>
+										);
+									})}
 								</SelectContent>
 							</Select>
 						</>
@@ -815,9 +814,7 @@ export function TransactionFormRow({
 														<span>Transfer : {acc.name}</span>
 														{!acc.onBudget && (
 															<span className="ml-auto text-xs text-muted-foreground">
-																{isLoanAccountType(acc.type)
-																	? "Loan"
-																	: "Tracking"}
+																{transferTargetOffBudgetLabel(acc)}
 															</span>
 														)}
 													</button>

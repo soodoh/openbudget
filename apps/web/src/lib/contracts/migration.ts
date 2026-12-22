@@ -62,7 +62,7 @@ export interface MigrationWarning {
 export interface MigrationPreviewAccount {
 	name: string;
 	type: AccountType;
-	family: "budget" | "tracking";
+	family: "budget" | "loan" | "tracking";
 	onBudget: boolean;
 	closed: boolean;
 	transactionCount: number;
@@ -77,6 +77,7 @@ export interface MigrationPreviewAccount {
 export interface MigrationPreviewCounts {
 	accounts: number;
 	budgetAccounts: number;
+	loanAccounts: number;
 	trackingAccounts: number;
 	closedAccounts: number;
 	categoryGroups: number;

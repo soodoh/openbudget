@@ -13,9 +13,9 @@ import type {
 	TransactionMatchState,
 } from "./common";
 
-import type { LoanProfileFieldsInput } from "./loans";
+import type { CreditCardDebtTerms, LoanProfileFieldsInput } from "./loans";
 
-export interface AccountSummary {
+export interface AccountSummary extends CreditCardDebtTerms {
 	id: string;
 	budgetId: string;
 	name: string;
@@ -28,35 +28,26 @@ export interface AccountSummary {
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
 	linkedCategoryId: string | null;
-	aprBasisPoints?: number | null;
-	minimumPayment?: Minor | null;
-	paymentDueDay?: number | null;
 	pairedLoanCategoryId?: string | null;
 }
 
-export interface CreateAccountInput {
+export interface CreateAccountInput extends CreditCardDebtTerms {
 	name: string;
 	type: AccountType;
 	onBudget?: boolean;
 	notes?: string | null;
 	openingBalance?: Minor;
 	openingDate?: Day;
-	aprBasisPoints?: number | null;
-	minimumPayment?: Minor | null;
-	paymentDueDay?: number | null;
 	loanProfile?: LoanProfileFieldsInput;
 }
 
-export interface UpdateAccountInput {
+export interface UpdateAccountInput extends CreditCardDebtTerms {
 	name?: string;
 	type?: AccountType;
 	onBudget?: boolean;
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
-	aprBasisPoints?: number | null;
-	minimumPayment?: Minor | null;
-	paymentDueDay?: number | null;
 	loanProfile?: Partial<LoanProfileFieldsInput>;
 }
 

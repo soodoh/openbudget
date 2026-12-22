@@ -65,7 +65,6 @@ export function makeAccount(
 		sortOrder: 0,
 		aprBasisPoints: null,
 		minimumPayment: null,
-		paymentDueDay: null,
 		sourceBalance: null,
 		...overrides,
 	};

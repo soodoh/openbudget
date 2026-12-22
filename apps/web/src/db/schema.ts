@@ -526,8 +526,6 @@ export const financialAccount = sqliteTable(
 		aprBasisPoints: integer("apr_basis_points"),
 		/** Optional minimum monthly payment (minor units) on carrying-balance Credit Card Budget Accounts. */
 		minimumPayment: integer("minimum_payment"),
-		/** Optional payment due day (1–31) on carrying-balance Credit Card Budget Accounts. */
-		paymentDueDay: integer("payment_due_day"),
 		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

@@ -97,7 +97,6 @@ export interface NormalizedAccount {
 	sortOrder: number;
 	aprBasisPoints: number | null;
 	minimumPayment: Minor | null;
-	paymentDueDay: number | null;
 	/**
 	 * The balance the source itself reports for the account, if it has one.
 	 * The preview compares it with the sum of the imported rows.

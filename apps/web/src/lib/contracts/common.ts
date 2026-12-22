@@ -259,6 +259,42 @@ export function isOffBudgetAccountType(
 	return isTrackingAccountType(value) || isLoanAccountType(value);
 }
 
+export const ACCOUNT_FAMILY_BADGE_LABELS = {
+	budget: "On-Budget",
+	loan: "Loan Account",
+	tracking: "Tracking",
+} as const;
+
+export const TRANSFER_TARGET_OFF_BUDGET_LABELS = {
+	loan: "Loan",
+	tracking: "Tracking",
+} as const;
+
+export function accountFamilyOf(account: {
+	type: AccountType;
+	onBudget: boolean;
+}): "budget" | "loan" | "tracking" {
+	if (account.onBudget) return "budget";
+	return isLoanAccountType(account.type) ? "loan" : "tracking";
+}
+
+export function accountFamilyBadgeLabel(account: {
+	type: AccountType;
+	onBudget: boolean;
+}): string {
+	return ACCOUNT_FAMILY_BADGE_LABELS[accountFamilyOf(account)];
+}
+
+export function transferTargetOffBudgetLabel(account: {
+	type: AccountType;
+	onBudget: boolean;
+}): string | null {
+	if (account.onBudget) return null;
+	return isLoanAccountType(account.type)
+		? TRANSFER_TARGET_OFF_BUDGET_LABELS.loan
+		: TRANSFER_TARGET_OFF_BUDGET_LABELS.tracking;
+}
+
 export const LOAN_WHAT_IF_TABS = [
 	"extra_monthly",
 	"lump_sum",

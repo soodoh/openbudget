@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, min, sql } from "drizzle-orm";
 import {
 	bankAccountLink,
-	budget,
 	category,
 	categoryGroup,
 	financialAccount,
@@ -11,6 +10,7 @@ import {
 } from "@/db/schema";
 import {
 	addMonths,
+	type BudgetMode,
 	type BudgetRole,
 	clampDayToMonth,
 	type Day,
@@ -27,13 +27,13 @@ import {
 	type CarryingCreditCardDto,
 	type CreateLoanAccountInput,
 	createLoanAccountInputSchema,
-	creditCardDebtMetadataProblem,
 	defaultAutoInterestEnabled,
 	type LoanAccountDto,
 	type LoanExpenseGroupDto,
 	type LoanPlannerOverviewDto,
 	type LoanProfileFieldsInput,
 	loanProfileFieldsSchema,
+	pairedLoanCategoryEligibilityProblem,
 	pairedLoanCategoryModeRefusal,
 	pairedLoanTargetProblem,
 	type UpdateCreditCardTermsInput,
@@ -45,12 +45,15 @@ import { generateId } from "@/lib/id";
 import { computeMonthlyInterestMinor } from "@/lib/planning/loan-planner";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { targetDefinitionFromInput } from "@/lib/planning/target-definition";
+import { cardPaymentGap } from "@/lib/planning/target-progress";
 import { discardPendingTransactions } from "../bank-sync/pending-transactions";
 import {
+	AccountService,
 	insertAccount,
 	postSystemBalanceEntry,
 	requireAccount,
 } from "./account-service";
+import { BudgetGridService } from "./budget-grid-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
 	type DbExecutor,
@@ -64,6 +67,15 @@ import {
 } from "./payee-service";
 
 const MAX_CATCH_UP_MONTHS = 120;
+
+export function interestBaselineBeforeToday(
+	today: Day,
+	paymentDueDay: number,
+): Month {
+	const currentMonth = monthFromDay(today);
+	const dueDateThisMonth = clampDayToMonth(currentMonth, paymentDueDay);
+	return today >= dueDateThisMonth ? currentMonth : addMonths(currentMonth, -1);
+}
 
 function lookupAccountSyncMode(
 	db: DbExecutor,
@@ -166,11 +178,12 @@ function validateAndSyncPairedCategory(
 		.get();
 
 	if (!catRow) throw new ServiceError(404, "Category not found");
-	if (catRow.groupKind !== "expense" || catRow.linkedAccountId !== null) {
-		throw new ServiceError(
-			422,
-			"Paired Loan Account categories must be regular expense Categories, not Credit Card Payment Categories",
-		);
+	const eligibilityProblem = pairedLoanCategoryEligibilityProblem({
+		groupKind: catRow.groupKind,
+		isCreditCardPaymentCategory: catRow.linkedAccountId !== null,
+	});
+	if (eligibilityProblem) {
+		throw new ServiceError(422, eligibilityProblem);
 	}
 
 	const existingPair = tx
@@ -228,6 +241,7 @@ export function upsertLoanAccountProfileInTx(
 		targetAmount?: Minor;
 		createPairedCategory?: { groupId: string; name: string };
 	},
+	now = new Date(),
 ): void {
 	const existing = tx
 		.select()
@@ -284,6 +298,21 @@ export function upsertLoanAccountProfileInTx(
 	const autoInterestEnabled =
 		merged.autoInterestEnabled ?? defaultAutoInterestEnabled(syncMode);
 
+	let lastInterestPostedMonth = merged.lastInterestPostedMonth ?? null;
+	if (
+		existing &&
+		!existing.autoInterestEnabled &&
+		autoInterestEnabled &&
+		draft.lastInterestPostedMonth === undefined
+	) {
+		const budgetRow = requireBudget(tx, budgetId);
+		const today = getTodayInTimezone(budgetRow.timezone, now);
+		const baseline = interestBaselineBeforeToday(today, merged.paymentDueDay);
+		if (!lastInterestPostedMonth || baseline > lastInterestPostedMonth) {
+			lastInterestPostedMonth = baseline;
+		}
+	}
+
 	const values = {
 		accountId,
 		aprBasisPoints: merged.aprBasisPoints,
@@ -291,7 +320,7 @@ export function upsertLoanAccountProfileInTx(
 		monthlyEscrowFees: merged.monthlyEscrowFees,
 		paymentDueDay: merged.paymentDueDay,
 		autoInterestEnabled,
-		lastInterestPostedMonth: merged.lastInterestPostedMonth ?? null,
+		lastInterestPostedMonth,
 		pairedCategoryId: resolvedPairedCategoryId,
 		updatedAt: new Date(),
 	};
@@ -303,6 +332,24 @@ export function upsertLoanAccountProfileInTx(
 			set: values,
 		})
 		.run();
+}
+
+export function syncLoanAutoInterestForSyncModeInTx(
+	tx: DbExecutor,
+	budgetId: string,
+	accountId: string,
+	syncMode: SyncMode,
+	now = new Date(),
+): void {
+	const account = requireAccount(tx, budgetId, accountId);
+	if (!isLoanAccountType(account.type)) return;
+	upsertLoanAccountProfileInTx(
+		tx,
+		budgetId,
+		accountId,
+		{ autoInterestEnabled: defaultAutoInterestEnabled(syncMode) },
+		now,
+	);
 }
 
 function buildLoanAccountDto(
@@ -370,17 +417,41 @@ function buildLoanAccountDto(
 	};
 }
 
+function cardPaymentAvailableByAccountId(
+	db: LedgerDb,
+	budgetId: string,
+	mode: BudgetMode,
+	month: Month,
+): Map<string, Minor> {
+	const availableByCard = new Map<string, Minor>();
+	if (mode !== "zero_based") return availableByCard;
+	const grid = new BudgetGridService(db).getGridData(budgetId, month);
+	for (const group of grid.groups) {
+		for (const cat of group.categories) {
+			if (cat.linkedAccountId !== null) {
+				availableByCard.set(cat.linkedAccountId, cat.available);
+			}
+		}
+	}
+	return availableByCard;
+}
+
 function buildCreditCardDto(
 	tx: DbExecutor,
 	budgetId: string,
 	accountId: string,
+	reservedPaymentAvailable: Minor = 0,
 ): CarryingCreditCardDto {
 	const account = requireAccount(tx, budgetId, accountId);
 	if (account.type !== "credit_card" || !account.onBudget) {
 		throw new ServiceError(422, "Account is not a Credit Card Budget Account");
 	}
 	const workingBalance = accountWorkingBalance(tx, accountId);
-	const principalBalance = Math.max(0, -workingBalance);
+	const rawDebt = Math.max(0, -workingBalance);
+	const principalBalance = cardPaymentGap(
+		rawDebt,
+		Math.max(0, reservedPaymentAvailable),
+	);
 	const linkedCat = tx
 		.select({ id: category.id })
 		.from(category)
@@ -392,10 +463,9 @@ function buildCreditCardDto(
 		closed: account.closed,
 		workingBalance,
 		principalBalance,
-		isCarryingBalance: workingBalance < 0,
+		isCarryingBalance: principalBalance > 0,
 		aprBasisPoints: account.aprBasisPoints ?? null,
 		minimumPayment: account.minimumPayment ?? null,
-		paymentDueDay: account.paymentDueDay ?? null,
 		linkedCategoryId: linkedCat?.id ?? null,
 		syncMode: lookupAccountSyncMode(tx, accountId),
 	};
@@ -453,19 +523,7 @@ export class LoanService {
 	constructor(private readonly db: LedgerDb) {}
 
 	getOverview(budgetId: string, now = new Date()): LoanPlannerOverviewDto {
-		const budgetRow = this.db
-			.select({
-				id: budget.id,
-				mode: budget.mode,
-				currency: budget.currency,
-				timezone: budget.timezone,
-			})
-			.from(budget)
-			.where(eq(budget.id, budgetId))
-			.get();
-		if (!budgetRow) {
-			throw new ServiceError(404, "Budget not found");
-		}
+		const budgetRow = requireBudget(this.db, budgetId);
 		const today = getTodayInTimezone(budgetRow.timezone, now);
 		const currentMonth = monthFromDay(today);
 
@@ -495,6 +553,16 @@ export class LoanService {
 			)
 			.orderBy(asc(financialAccount.sortOrder), asc(financialAccount.id))
 			.all();
+
+		const availableByCard =
+			cardRows.length > 0
+				? cardPaymentAvailableByAccountId(
+						this.db,
+						budgetId,
+						budgetRow.mode,
+						currentMonth,
+					)
+				: new Map<string, Minor>();
 
 		const expenseGroups: LoanExpenseGroupDto[] = [];
 		if (budgetRow.mode === "zero_based") {
@@ -567,7 +635,7 @@ export class LoanService {
 				buildLoanAccountDto(this.db, budgetId, id),
 			),
 			creditCards: cardRows.map(({ id }) =>
-				buildCreditCardDto(this.db, budgetId, id),
+				buildCreditCardDto(this.db, budgetId, id, availableByCard.get(id) ?? 0),
 			),
 			expenseGroups,
 		};
@@ -577,6 +645,7 @@ export class LoanService {
 		budgetId: string,
 		draft: CreateLoanAccountInput,
 		actorRole: BudgetRole,
+		now = new Date(),
 	): LoanAccountDto {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createLoanAccountInputSchema, draft);
@@ -585,7 +654,7 @@ export class LoanService {
 			(tx) => {
 				const budgetRow = requireBudget(tx, budgetId);
 				const openingDate =
-					parsed.openingDate ?? getTodayInTimezone(budgetRow.timezone);
+					parsed.openingDate ?? getTodayInTimezone(budgetRow.timezone, now);
 				const notes = normalizeOptionalText(parsed.notes) ?? null;
 
 				const accountId = insertAccount(tx, budgetId, {
@@ -604,17 +673,23 @@ export class LoanService {
 					});
 				}
 
-				upsertLoanAccountProfileInTx(tx, budgetId, accountId, {
-					aprBasisPoints: parsed.aprBasisPoints,
-					minimumPayment: parsed.minimumPayment,
-					monthlyEscrowFees: parsed.monthlyEscrowFees,
-					paymentDueDay: parsed.paymentDueDay,
-					autoInterestEnabled: parsed.autoInterestEnabled,
-					lastInterestPostedMonth: parsed.lastInterestPostedMonth,
-					pairedCategoryId: parsed.pairedCategoryId,
-					targetAmount: parsed.targetAmount,
-					createPairedCategory: parsed.createPairedCategory,
-				});
+				upsertLoanAccountProfileInTx(
+					tx,
+					budgetId,
+					accountId,
+					{
+						aprBasisPoints: parsed.aprBasisPoints,
+						minimumPayment: parsed.minimumPayment,
+						monthlyEscrowFees: parsed.monthlyEscrowFees,
+						paymentDueDay: parsed.paymentDueDay,
+						autoInterestEnabled: parsed.autoInterestEnabled,
+						lastInterestPostedMonth: parsed.lastInterestPostedMonth,
+						pairedCategoryId: parsed.pairedCategoryId,
+						targetAmount: parsed.targetAmount,
+						createPairedCategory: parsed.createPairedCategory,
+					},
+					now,
+				);
 
 				return buildLoanAccountDto(tx, budgetId, accountId);
 			},
@@ -627,6 +702,7 @@ export class LoanService {
 		accountId: string,
 		draft: UpdateLoanAccountInput,
 		actorRole: BudgetRole,
+		now = new Date(),
 	): LoanAccountDto {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(updateLoanAccountInputSchema, draft);
@@ -655,17 +731,23 @@ export class LoanService {
 					}
 				}
 
-				upsertLoanAccountProfileInTx(tx, budgetId, accountId, {
-					aprBasisPoints: parsed.aprBasisPoints,
-					minimumPayment: parsed.minimumPayment,
-					monthlyEscrowFees: parsed.monthlyEscrowFees,
-					paymentDueDay: parsed.paymentDueDay,
-					autoInterestEnabled: parsed.autoInterestEnabled,
-					lastInterestPostedMonth: parsed.lastInterestPostedMonth,
-					pairedCategoryId: parsed.pairedCategoryId,
-					targetAmount: parsed.targetAmount,
-					createPairedCategory: parsed.createPairedCategory,
-				});
+				upsertLoanAccountProfileInTx(
+					tx,
+					budgetId,
+					accountId,
+					{
+						aprBasisPoints: parsed.aprBasisPoints,
+						minimumPayment: parsed.minimumPayment,
+						monthlyEscrowFees: parsed.monthlyEscrowFees,
+						paymentDueDay: parsed.paymentDueDay,
+						autoInterestEnabled: parsed.autoInterestEnabled,
+						lastInterestPostedMonth: parsed.lastInterestPostedMonth,
+						pairedCategoryId: parsed.pairedCategoryId,
+						targetAmount: parsed.targetAmount,
+						createPairedCategory: parsed.createPairedCategory,
+					},
+					now,
+				);
 
 				return buildLoanAccountDto(tx, budgetId, accountId);
 			},
@@ -678,48 +760,34 @@ export class LoanService {
 		accountId: string,
 		draft: UpdateCreditCardTermsInput,
 		actorRole: BudgetRole,
+		now = new Date(),
 	): CarryingCreditCardDto {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(updateCreditCardTermsInputSchema, draft);
+		const current = requireAccount(this.db, budgetId, accountId);
+		if (current.type !== "credit_card" || !current.onBudget) {
+			throw new ServiceError(
+				422,
+				"Credit Card APR and minimum payment metadata can only be set on Credit Card Budget Accounts",
+			);
+		}
+		new AccountService(this.db).update(budgetId, accountId, parsed, actorRole);
 
-		return this.db.transaction(
-			(tx) => {
-				const current = requireAccount(tx, budgetId, accountId);
-				const nextApr =
-					parsed.aprBasisPoints !== undefined
-						? parsed.aprBasisPoints
-						: current.aprBasisPoints;
-				const nextMin =
-					parsed.minimumPayment !== undefined
-						? parsed.minimumPayment
-						: current.minimumPayment;
-				const nextDue =
-					parsed.paymentDueDay !== undefined
-						? parsed.paymentDueDay
-						: current.paymentDueDay;
-
-				const problem = creditCardDebtMetadataProblem({
-					type: current.type,
-					onBudget: current.onBudget,
-					aprBasisPoints: nextApr,
-					minimumPayment: nextMin,
-					paymentDueDay: nextDue,
-				});
-				if (problem) throw new ServiceError(422, problem);
-
-				tx.update(financialAccount)
-					.set({
-						aprBasisPoints: nextApr,
-						minimumPayment: nextMin,
-						paymentDueDay: nextDue,
-						updatedAt: new Date(),
-					})
-					.where(eq(financialAccount.id, accountId))
-					.run();
-
-				return buildCreditCardDto(tx, budgetId, accountId);
-			},
-			{ behavior: "immediate" },
+		const budgetRow = requireBudget(this.db, budgetId);
+		const currentMonth = monthFromDay(
+			getTodayInTimezone(budgetRow.timezone, now),
+		);
+		const availableByCard = cardPaymentAvailableByAccountId(
+			this.db,
+			budgetId,
+			budgetRow.mode,
+			currentMonth,
+		);
+		return buildCreditCardDto(
+			this.db,
+			budgetId,
+			accountId,
+			availableByCard.get(accountId) ?? 0,
 		);
 	}
 
@@ -771,53 +839,66 @@ export class LoanService {
 							.from(transaction)
 							.where(eq(transaction.accountId, account.id))
 							.get();
-						accountStartDay =
-							earliestTx?.earliest ??
-							getTodayInTimezone(budgetRow.timezone, account.createdAt);
-						cursorMonth = monthFromDay(accountStartDay);
+						accountStartDay = earliestTx?.earliest ?? null;
+						cursorMonth = accountStartDay
+							? monthFromDay(accountStartDay)
+							: currentMonth;
 					}
 
-					let lastPosted = profile.lastInterestPostedMonth;
-					let steps = 0;
+					let latestHandledMonth: Month | null =
+						profile.lastInterestPostedMonth ?? null;
+					let iterations = 0;
 
-					while (cursorMonth <= currentMonth && steps < MAX_CATCH_UP_MONTHS) {
-						steps += 1;
+					while (
+						cursorMonth <= currentMonth &&
+						iterations < MAX_CATCH_UP_MONTHS
+					) {
+						iterations += 1;
 						const dueDate = clampDayToMonth(cursorMonth, profile.paymentDueDay);
-						if (dueDate > today) break;
-
-						if (accountStartDay !== null && dueDate < accountStartDay) {
+						if (dueDate > today) {
+							break;
+						}
+						if (accountStartDay && dueDate < accountStartDay) {
+							latestHandledMonth = cursorMonth;
 							cursorMonth = addMonths(cursorMonth, 1);
 							continue;
 						}
 
 						const workingBalance = accountWorkingBalance(tx, account.id);
 						const principalMinor = Math.max(0, -workingBalance);
-						if (principalMinor > 0) {
-							const interestMinor = computeMonthlyInterestMinor(
-								principalMinor,
-								profile.aprBasisPoints,
-							);
-							const escrowMinor = Math.max(0, profile.monthlyEscrowFees);
-							if (interestMinor + escrowMinor > 0) {
-								postLoanInterestRow(tx, budgetId, {
-									accountId: account.id,
-									date: dueDate,
-									month: cursorMonth,
-									interestMinor,
-									escrowMinor,
-									reviewStatus: "needs_review",
-								});
-								postedCount += 1;
-							}
+						if (principalMinor <= 0) {
+							latestHandledMonth = cursorMonth;
+							break;
 						}
-						lastPosted = cursorMonth;
+
+						const interestMinor = computeMonthlyInterestMinor(
+							principalMinor,
+							profile.aprBasisPoints,
+						);
+						const escrowMinor = Math.max(0, profile.monthlyEscrowFees);
+						if (interestMinor + escrowMinor > 0) {
+							postLoanInterestRow(tx, budgetId, {
+								accountId: account.id,
+								date: dueDate,
+								month: cursorMonth,
+								interestMinor,
+								escrowMinor,
+								reviewStatus: "needs_review",
+							});
+							postedCount += 1;
+						}
+
+						latestHandledMonth = cursorMonth;
 						cursorMonth = addMonths(cursorMonth, 1);
 					}
 
-					if (lastPosted !== profile.lastInterestPostedMonth) {
+					if (
+						latestHandledMonth &&
+						latestHandledMonth !== profile.lastInterestPostedMonth
+					) {
 						tx.update(loanAccountProfile)
 							.set({
-								lastInterestPostedMonth: lastPosted,
+								lastInterestPostedMonth: latestHandledMonth,
 								updatedAt: new Date(),
 							})
 							.where(eq(loanAccountProfile.accountId, account.id))

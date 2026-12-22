@@ -1,7 +1,9 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { CreditCardDebtTermsFields } from "@/components/loans/credit-card-debt-terms-fields";
 import {
 	parseAprPercentInput,
+	parseCreditCardDebtTermsInputs,
 	parseDueDayInput,
 } from "@/components/loans/loan-form-utils";
 import { AccountNotesField } from "@/components/register/account-notes-field";
@@ -37,6 +39,7 @@ import {
 	LOAN_ACCOUNT_TYPES,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
+import type { CreditCardDebtTerms } from "@/lib/contracts/loans";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
@@ -122,13 +125,7 @@ function AddAccountForm({
 					paymentDueDay: number;
 			  }
 			| undefined;
-		let ccFields:
-			| {
-					aprBasisPoints?: number;
-					minimumPayment?: number;
-					paymentDueDay?: number;
-			  }
-			| undefined;
+		let ccFields: CreditCardDebtTerms | undefined;
 
 		if (isLoan) {
 			const aprBasisPoints = parseAprPercentInput(apr || "0");
@@ -166,34 +163,27 @@ function AddAccountForm({
 				paymentDueDay,
 			};
 		} else if (isOnBudgetCreditCard) {
-			const hasApr = apr.trim().length > 0;
-			const hasMin = minPayment.trim().length > 0;
-			if (hasApr || hasMin) {
-				ccFields = {};
-				if (hasApr) {
-					const parsedApr = parseAprPercentInput(apr);
-					if (parsedApr === null) {
-						setValidationError("Enter a valid APR between 0% and 100%.");
-						return;
-					}
-					ccFields.aprBasisPoints = parsedApr;
-				}
-				if (hasMin) {
-					const parsedMin = evaluateMinorExpression(minPayment, currency);
-					if (parsedMin === null || parsedMin < 0) {
-						setValidationError("Enter a valid non-negative minimum payment.");
-						return;
-					}
-					ccFields.minimumPayment = parsedMin;
-				}
-				if (dueDay.trim().length > 0) {
-					const parsedDue = parseDueDayInput(dueDay);
-					if (parsedDue === null) {
-						setValidationError("Enter a payment due day between 1 and 31.");
-						return;
-					}
-					ccFields.paymentDueDay = parsedDue;
-				}
+			const parsedCc = parseCreditCardDebtTermsInputs(
+				apr,
+				minPayment,
+				currency,
+			);
+			if (!parsedCc.ok) {
+				setValidationError(parsedCc.error);
+				return;
+			}
+			if (
+				parsedCc.aprBasisPoints !== null ||
+				parsedCc.minimumPayment !== null
+			) {
+				ccFields = {
+					...(parsedCc.aprBasisPoints !== null
+						? { aprBasisPoints: parsedCc.aprBasisPoints }
+						: {}),
+					...(parsedCc.minimumPayment !== null
+						? { minimumPayment: parsedCc.minimumPayment }
+						: {}),
+				};
 			}
 		}
 
@@ -308,10 +298,10 @@ function AddAccountForm({
 					required
 				/>
 			</div>
-			{(isLoan || isOnBudgetCreditCard) && (
+			{isLoan && (
 				<div className="space-y-3 rounded-lg border bg-muted/30 p-3">
 					<p className="text-xs font-medium text-muted-foreground">
-						{isLoan ? "Loan Terms" : "Optional Debt Payoff Terms"}
+						Loan Terms
 					</p>
 					<div className="grid grid-cols-2 gap-3">
 						<div className="space-y-1.5">
@@ -320,7 +310,7 @@ function AddAccountForm({
 								id="new-account-apr"
 								value={apr}
 								onChange={(event) => setApr(event.target.value)}
-								placeholder={isLoan ? "6.25" : "Optional (e.g. 22.90)"}
+								placeholder="6.25"
 							/>
 						</div>
 						<div className="space-y-1.5">
@@ -331,22 +321,20 @@ function AddAccountForm({
 								id="new-account-min-payment"
 								value={minPayment}
 								onChange={(event) => setMinPayment(event.target.value)}
-								placeholder={isLoan ? "450.00" : "Optional"}
+								placeholder="450.00"
 							/>
 						</div>
-						{isLoan && (
-							<div className="space-y-1.5">
-								<Label htmlFor="new-account-escrow">
-									Monthly Escrow / Fees ({currency})
-								</Label>
-								<Input
-									id="new-account-escrow"
-									value={escrowFees}
-									onChange={(event) => setEscrowFees(event.target.value)}
-									placeholder="0.00"
-								/>
-							</div>
-						)}
+						<div className="space-y-1.5">
+							<Label htmlFor="new-account-escrow">
+								Monthly Escrow / Fees ({currency})
+							</Label>
+							<Input
+								id="new-account-escrow"
+								value={escrowFees}
+								onChange={(event) => setEscrowFees(event.target.value)}
+								placeholder="0.00"
+							/>
+						</div>
 						<div className="space-y-1.5">
 							<Label htmlFor="new-account-due-day">
 								Payment Due Day (1–31)
@@ -359,6 +347,21 @@ function AddAccountForm({
 							/>
 						</div>
 					</div>
+				</div>
+			)}
+			{isOnBudgetCreditCard && (
+				<div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+					<p className="text-xs font-medium text-muted-foreground">
+						Optional Debt Payoff Terms
+					</p>
+					<CreditCardDebtTermsFields
+						idPrefix="new-account"
+						currency={currency}
+						apr={apr}
+						onAprChange={setApr}
+						minPayment={minPayment}
+						onMinPaymentChange={setMinPayment}
+					/>
 				</div>
 			)}
 			<AccountNotesField
