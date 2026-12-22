@@ -6,6 +6,7 @@ import { MAY } from "@/__tests__/components/reports/report-stub";
 import {
 	renderReports,
 	renderReportsInShell,
+	renderReportsPage,
 	requestUrl,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
@@ -90,6 +91,24 @@ it("applies the chosen preset to every report tab and shows the dates it resolve
 		requestUrl("income-expense", "preset=last_2_quarters"),
 		requestUrl("net-worth", "preset=last_2_quarters"),
 	]);
+});
+
+it("opens the report a link names, and the first one for an unknown name", async () => {
+	stubReports();
+	const router = await renderReportsPage("?report=net_worth");
+	await expect
+		.element(page.getByRole("tab", { name: "Net Worth" }))
+		.toHaveAttribute("aria-selected", "true");
+
+	// Leaving the page first mounts it afresh.
+	router.history.push("/budgets/report-budget/accounts/checking");
+	await expect
+		.element(page.getByRole("heading", { name: "Register" }))
+		.toBeVisible();
+	router.history.push("/budgets/report-budget/reports?report=nope");
+	await expect
+		.element(page.getByRole("tab", { name: "Spending Breakdown" }))
+		.toHaveAttribute("aria-selected", "true");
 });
 
 it("applies a custom day range, starting from the dates of the current preset", async () => {

@@ -237,6 +237,8 @@ describe("/api/budgets/$budgetId/dashboard route", () => {
 		const ownerDash = (await ownerDashRes.json()) as DashboardResponse;
 		expect(ownerDash.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["budget_snapshot", true],
+			["net_worth", true],
+			["cash_flow", true],
 			["accounts_summary", true],
 		]);
 		expect(ownerDash.payloads.budget_snapshot).toMatchObject({
@@ -282,6 +284,8 @@ describe("/api/budgets/$budgetId/dashboard route", () => {
 		expect("budget_snapshot" in viewerDash.payloads).toBe(false);
 		expect(viewerDash.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["accounts_summary", true],
+			["net_worth", true],
+			["cash_flow", true],
 			["budget_snapshot", false],
 		]);
 		expect(
