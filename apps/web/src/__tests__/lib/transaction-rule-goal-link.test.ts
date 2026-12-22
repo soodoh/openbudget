@@ -15,6 +15,7 @@ import { ServiceError } from "@/lib/services/payee-service";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { asSaveUp } from "../goal-fixture";
 import { createTestDb } from "../test-utils";
 
 const NOW = new Date("2026-05-20T12:00:00Z");
@@ -83,7 +84,7 @@ describe("Transaction Rules' Link to Goal action", () => {
 	const createGoal = (name: string) =>
 		goals.create("fc", { name, targetAmount: 800_000 }, "owner", NOW).id;
 
-	/** A `pay_down` Goal, which has no create API yet. */
+	/** A `pay_down` Goal; its liabilities make no difference to a link. */
 	function insertPayDownGoal() {
 		db.insert(schema.goal)
 			.values({
@@ -199,7 +200,7 @@ describe("Transaction Rules' Link to Goal action", () => {
 	}
 
 	const spendFromGoal = (goalId = japanTrip) =>
-		goals.get("fc", goalId, NOW).projection.spendFromGoal;
+		asSaveUp(goals.get("fc", goalId, NOW)).projection.spendFromGoal;
 
 	function expectRefusal(run: () => unknown, status: number, message: RegExp) {
 		let caught: unknown;

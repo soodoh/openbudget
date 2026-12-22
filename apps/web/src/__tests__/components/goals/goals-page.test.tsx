@@ -7,12 +7,12 @@ import { addMonths, type GoalLinkKind } from "@/lib/contracts/common";
 import type { ForecastMonthSummary } from "@/lib/contracts/forecast";
 import type {
 	CreateSaveUpGoalInput,
-	GoalDto,
 	GoalFundAllocationDto,
 	GoalLinkFields,
 	GoalListResponse,
+	SaveUpGoalDto,
 	SetFundAllocationInput,
-	UpdateGoalInput,
+	UpdateSaveUpGoalInput,
 } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
@@ -34,14 +34,14 @@ const BUDGET_ID = "budget-forecast-1";
 const CURRENT_MONTH = currentBudgetMonth("UTC");
 
 function makeGoal(
-	overrides: Partial<Omit<GoalDto, "projection">> & {
+	overrides: Partial<Omit<SaveUpGoalDto, "projection">> & {
 		id: string;
 		name: string;
 		targetAmount: number;
 		monthlyPlanned: number;
 	},
 	transactions: readonly TransactionDto[] = [],
-): GoalDto {
+): SaveUpGoalDto {
 	const { targetDate = "2027-12-31", expectedAnnualGrowthBps = 400 } =
 		overrides;
 	return {
@@ -100,7 +100,7 @@ interface FundingAccountStub {
 
 /** The GET response for `goals`, with their allocations totalled by account. */
 function goalListResponse(
-	goals: GoalDto[],
+	goals: SaveUpGoalDto[],
 	accounts: FundingAccountStub[],
 	transactions: readonly TransactionDto[] = [],
 ): Pick<GoalListResponse, "goals" | "accountAllocations"> {
@@ -138,12 +138,12 @@ function goalListResponse(
 }
 
 function createGoalsApiStub(
-	initialGoals: GoalDto[],
+	initialGoals: SaveUpGoalDto[],
 	options: {
 		patchFailureMessage?: string;
 		patchResponse?: (
 			goalId: string,
-			patch: UpdateGoalInput,
+			patch: UpdateSaveUpGoalInput,
 			applyDefault: () => Response,
 		) => Promise<Response> | Response;
 		forecastMonthResponse?: () => Promise<Response> | Response;
@@ -235,6 +235,8 @@ function createGoalsApiStub(
 				const response: GoalListResponse = {
 					...goalListResponse(goals, accounts, transactions),
 					totalPlannedGoals: totalPlannedGoals(),
+					liabilityAccounts: [],
+					doubleCountConflicts: [],
 				};
 				return Response.json(response);
 			}
@@ -260,7 +262,7 @@ function createGoalsApiStub(
 				const byId = new Map(goals.map((g) => [g.id, g]));
 				const reordered = goalIds
 					.map((id) => byId.get(id))
-					.filter((g): g is GoalDto => Boolean(g));
+					.filter((g): g is SaveUpGoalDto => Boolean(g));
 				const rest = goals.filter((g) => !goalIds.includes(g.id));
 				goals = [...reordered, ...rest].map((g, sortOrder) => ({
 					...g,
@@ -320,7 +322,7 @@ function createGoalsApiStub(
 			);
 			if (itemMatch && method === "PATCH") {
 				const goalId = itemMatch[1];
-				const patch = body as UpdateGoalInput;
+				const patch = body as UpdateSaveUpGoalInput;
 				const applyDefault = () => {
 					if (options.patchFailureMessage) {
 						return Response.json(
@@ -428,7 +430,7 @@ async function renderGoalsPage({
 	transactions,
 	linkFailureMessage,
 }: {
-	goals: GoalDto[];
+	goals: SaveUpGoalDto[];
 	ledgerAccounts?: AccountSummary[];
 	transactions?: TransactionDto[];
 	linkFailureMessage?: string;
@@ -441,7 +443,7 @@ async function renderGoalsPage({
 	patchFailureMessage?: string;
 	patchResponse?: (
 		goalId: string,
-		patch: UpdateGoalInput,
+		patch: UpdateSaveUpGoalInput,
 		applyDefault: () => Response,
 	) => Promise<Response> | Response;
 	forecastMonthResponse?: () => Promise<Response> | Response;
@@ -644,7 +646,7 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 					(c) =>
 						c.method === "PATCH" &&
 						c.url.endsWith("/goals/goal-ef") &&
-						(c.body as UpdateGoalInput).monthlyPlanned === 150_000,
+						(c.body as UpdateSaveUpGoalInput).monthlyPlanned === 150_000,
 				),
 			).toBe(true);
 		});
@@ -767,8 +769,8 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 				(c) =>
 					c.method === "PATCH" &&
 					c.url.endsWith("/goals/goal-ef") &&
-					(c.body as UpdateGoalInput).name === "Renamed Fund" &&
-					(c.body as UpdateGoalInput).expectedAnnualGrowthBps === 425,
+					(c.body as UpdateSaveUpGoalInput).name === "Renamed Fund" &&
+					(c.body as UpdateSaveUpGoalInput).expectedAnnualGrowthBps === 425,
 			),
 		).toBe(true);
 
@@ -796,7 +798,7 @@ describe("GoalsPage Variant C Planner Rail & Save Up Canvas", () => {
 	it("ignores stale failed slider PATCHes across overlapping edits and goal switches", async () => {
 		const deferredPatches: Array<{
 			goalId: string;
-			patch: UpdateGoalInput;
+			patch: UpdateSaveUpGoalInput;
 			resolve: (response: Response) => void;
 			applyDefault: () => Response;
 		}> = [];
