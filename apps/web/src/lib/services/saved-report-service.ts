@@ -116,41 +116,6 @@ function inBudget(budgetId: string, reportId: string) {
 	return and(eq(savedReport.budgetId, budgetId), eq(savedReport.id, reportId));
 }
 
-/**
- * Points the Payee filters of the Budget's Saved Reports from merged-away Payees
- * to the survivor. Runs inside the merge transaction.
- */
-export function repointSavedReportPayees(
-	tx: DbExecutor,
-	budgetId: string,
-	sourceIds: readonly string[],
-	survivorId: string,
-): void {
-	const merged = new Set(sourceIds);
-	const rows = tx
-		.select({ id: savedReport.id, filters: savedReport.filters })
-		.from(savedReport)
-		.where(eq(savedReport.budgetId, budgetId))
-		.all();
-	for (const row of rows) {
-		const stored = reportFiltersInput.parse(row.filters);
-		if (
-			![...stored.include.payeeIds, ...stored.exclude.payeeIds].some(
-				(id) => id !== null && merged.has(id),
-			)
-		) {
-			continue;
-		}
-		const { filters } = mapReportFilterReferences(stored, (field, id) =>
-			field === "payeeIds" && merged.has(id) ? survivorId : id,
-		);
-		tx.update(savedReport)
-			.set({ filters })
-			.where(eq(savedReport.id, row.id))
-			.run();
-	}
-}
-
 /** What Fresh Start carried into the new Budget, for copying Saved Reports. */
 export interface SavedReportCloneContext {
 	sourceBudgetId: string;

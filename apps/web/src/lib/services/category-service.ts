@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
+import { and, asc, eq, gt, max, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
@@ -6,11 +6,6 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
-	scheduledTransaction,
-	scheduledTransactionSplit,
-	transaction,
-	transactionRule,
-	transactionSplit,
 } from "../../db/schema";
 import {
 	type BudgetMode,
@@ -23,9 +18,9 @@ import {
 import { takesFlexBucket } from "../contracts/forecast";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
-import { mapRuleReferences } from "../transaction-rule-references";
 import { assignFlexBucket } from "./forecast-settings-service";
 import { ServiceError } from "./payee-service";
+import { repointReferences } from "./reference-repointing";
 import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -150,33 +145,6 @@ function categoriesInGroup(db: Reader, groupId: string) {
 		.where(eq(category.groupId, groupId))
 		.orderBy(asc(category.sortOrder), asc(category.id))
 		.all();
-}
-
-function repointRulesToCategory(
-	db: Pick<Db, "select" | "update">,
-	budgetId: string,
-	fromCategoryId: string,
-	toCategoryId: string,
-): void {
-	for (const rule of db
-		.select()
-		.from(transactionRule)
-		.where(eq(transactionRule.budgetId, budgetId))
-		.all()) {
-		let changed = false;
-		const { conditions, actions } = mapRuleReferences(rule, ({ kind, id }) => {
-			if (kind === "category" && id === fromCategoryId) {
-				changed = true;
-				return toCategoryId;
-			}
-			return id;
-		});
-		if (!changed) continue;
-		db.update(transactionRule)
-			.set({ conditions, actions, updatedAt: new Date() })
-			.where(eq(transactionRule.id, rule.id))
-			.run();
-	}
 }
 
 function applyRequestedOrder(
@@ -452,58 +420,13 @@ export class CategoryService {
 					);
 				}
 				requireCategoryInBudget(tx, budgetId, reassignToCategoryId);
-				const accountIds = tx
-					.select({ id: financialAccount.id })
-					.from(financialAccount)
-					.where(eq(financialAccount.budgetId, budgetId));
-				const transactionIds = tx
-					.select({ id: transaction.id })
-					.from(transaction)
-					.where(inArray(transaction.accountId, accountIds));
-				tx.update(transaction)
-					.set({ categoryId: reassignToCategoryId })
-					.where(
-						and(
-							eq(transaction.categoryId, categoryId),
-							inArray(transaction.accountId, accountIds),
-						),
-					)
-					.run();
-				tx.update(transactionSplit)
-					.set({ categoryId: reassignToCategoryId })
-					.where(
-						and(
-							eq(transactionSplit.categoryId, categoryId),
-							inArray(transactionSplit.transactionId, transactionIds),
-						),
-					)
-					.run();
-				tx.update(scheduledTransaction)
-					.set({ categoryId: reassignToCategoryId })
-					.where(
-						and(
-							eq(scheduledTransaction.categoryId, categoryId),
-							inArray(scheduledTransaction.accountId, accountIds),
-						),
-					)
-					.run();
-				const scheduleIds = tx
-					.select({ id: scheduledTransaction.id })
-					.from(scheduledTransaction)
-					.where(inArray(scheduledTransaction.accountId, accountIds));
-				tx.update(scheduledTransactionSplit)
-					.set({ categoryId: reassignToCategoryId })
-					.where(
-						and(
-							eq(scheduledTransactionSplit.categoryId, categoryId),
-							inArray(
-								scheduledTransactionSplit.scheduledTransactionId,
-								scheduleIds,
-							),
-						),
-					)
-					.run();
-				repointRulesToCategory(tx, budgetId, categoryId, reassignToCategoryId);
+				repointReferences(
+					tx,
+					budgetId,
+					"category",
+					[deleted],
+					reassignToCategoryId,
+				);
 			} else {
 				transitionRulesNamingDeletedRows(tx, budgetId, "category", [deleted]);
 			}
