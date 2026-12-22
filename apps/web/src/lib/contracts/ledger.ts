@@ -217,7 +217,10 @@ export interface SplitDraft {
 	tagIds?: string[];
 	/** Member Attribution override; omitted keeps the line's, or inherits the parent's. */
 	attributedUserId?: string | null;
-	/** With `goalLinkKind`: the line's Goal link. Omitted keeps it; both null unlink. */
+	/**
+	 * With `goalLinkKind`: the line's Goal link; both null unlink. Omitted keeps
+	 * it, or takes the link of the transaction being split if the line can hold it.
+	 */
 	goalId?: string | null;
 	goalLinkKind?: GoalLinkKind | null;
 }

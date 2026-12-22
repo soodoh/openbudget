@@ -43,7 +43,7 @@ export interface SplitLineState extends SplitClassification {
 	selectedTags?: TagReference[];
 	/** Per-split Member Attribution override (`null` = Shared); `undefined` follows parent. */
 	attributedUserId?: string | null;
-	/** The line's Goal link (`null` = none); `undefined` leaves it as saved. */
+	/** The line's Goal link (`null` = none); `undefined` is none, not yet chosen. */
 	goalLink?: GoalLink | null;
 }
 
@@ -112,6 +112,8 @@ export function validateSplitLines(
 
 	let sum = 0n;
 	let lineError: string | null = null;
+	// Kept apart: a linked line still at 0 mustn't block Auto-Distribute.
+	let goalLinkError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
@@ -127,12 +129,12 @@ export function validateSplitLines(
 			};
 		}
 		sum += BigInt(evaluated.amount);
-		if (line.goalLink && lineError === null) {
+		if (line.goalLink && goalLinkError === null) {
 			const refusal = goalLinkAmountRefusal(
 				line.goalLink.goalLinkKind,
 				evaluated.amount,
 			);
-			if (refusal) lineError = `Split line ${i + 1}: ${refusal}.`;
+			if (refusal) goalLinkError = `Split line ${i + 1}: ${refusal}.`;
 		}
 		if (line.transferAccountId && lineError === null) {
 			const destination = accounts.find(
@@ -187,11 +189,12 @@ export function validateSplitLines(
 		};
 	}
 
+	const error = lineError ?? goalLinkError;
 	return {
-		valid: lineError === null,
+		valid: error === null,
 		remaining,
-		error: lineError,
-		drafts: lineError === null ? drafts : [],
+		error,
+		drafts: error === null ? drafts : [],
 		distributableAmounts: null,
 	};
 }

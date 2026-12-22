@@ -46,12 +46,17 @@ import {
 	TAG_FILTER_MODES,
 	UNASSIGNED_REVIEWER_FILTER,
 } from "@/lib/contracts/common";
-import { type GoalLinkFields, goalLinkOf } from "@/lib/contracts/goals";
+import {
+	type GoalLink,
+	type GoalLinkFields,
+	goalLinkOf,
+} from "@/lib/contracts/goals";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
 import {
+	carriedGoalLink,
 	goalLinkColumns,
 	linkUnlessArchived,
 	requireGoalLinkMode,
@@ -1089,6 +1094,8 @@ function saveSplits(
 		/** The parent's Member Attribution now, and before this save. */
 		attributedUserId: string | null;
 		previousAttributedUserId: string | null;
+		/** The link an unsplit transaction leaves to the lines it is split into. */
+		goalLink: GoalLink | null;
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
@@ -1121,7 +1128,10 @@ function saveSplits(
 		return {
 			...line,
 			attributedUserId: lineAttribution,
-			goalLink: resolveGoalLink(line, old),
+			goalLink: resolveGoalLink(
+				line,
+				old ?? goalLinkColumns(carriedGoalLink(parent.goalLink, line.amount)),
+			),
 			id: line.id ?? generateId(),
 			categoryId: line.categoryId ?? null,
 			payeeId:
@@ -1139,7 +1149,7 @@ function saveSplits(
 		lines.map(({ id, amount, goalLink }) => ({
 			amount,
 			link: goalLink,
-			current: before.get(id),
+			current: before.get(id) ?? goalLinkColumns(parent.goalLink),
 		})),
 	);
 	const previousCounterpartIds = previous.flatMap((line) =>
@@ -1398,7 +1408,7 @@ function saveEntry(
 			"Link the split lines to a Goal instead of the split transaction",
 		);
 	}
-	// Splitting a linked transaction leaves the links to its lines.
+	// Splitting a linked transaction leaves its link to the lines (`saveSplits`).
 	const goalLink = splits.length ? null : requestedGoalLink;
 	requireGoalLinks(db, budgetId, [{ amount, link: goalLink, current }]);
 
@@ -1570,6 +1580,7 @@ function saveEntry(
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
 				attributedUserId: nextAttributedUserId,
 				previousAttributedUserId: current?.attributedUserId ?? null,
+				goalLink: requestedGoalLink,
 			},
 			previousSplits,
 			replacementSplits,

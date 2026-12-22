@@ -267,6 +267,67 @@ describe("Register Goal links (Forecast Mode)", () => {
 		}
 	});
 
+	it("auto-distributes a linked transaction, and saves an added line as unlinked", async () => {
+		const { mutations } = stubForecast([
+			{ ...flight, goalId: "japan", goalLinkKind: "spend_from_goal" },
+		]);
+		renderRegister();
+		await page
+			.getByRole("button", { name: "Edit transaction ANA Airlines" })
+			.click();
+		await page.getByRole("button", { name: "Split", exact: true }).click();
+		await page.getByRole("button", { name: "Add Split" }).click();
+		await expect
+			.element(page.getByRole("combobox", { name: "Split 3 Goal" }))
+			.toMatchTextContent("No Goal");
+		// Offered while linked lines are still blank, as on an unlinked split.
+		const distribute = page.getByRole("button", { name: "Auto-Distribute" });
+		const firstOutflow = page.getByLabelText("Split 1 outflow");
+		await firstOutflow.fill("1000");
+		await expect.element(distribute).toBeVisible();
+		await firstOutflow.fill("");
+		await distribute.click();
+		await expect.element(firstOutflow).toHaveValue("473.34");
+		await expect.element(distribute).not.toBeInTheDocument();
+		await page.getByRole("button", { name: "Save Changes" }).click();
+
+		await vi.waitFor(() => expect(mutations).toHaveBeenCalledTimes(1));
+		const link = { goalId: "japan", goalLinkKind: "spend_from_goal" };
+		// The server gives the old link to lines that leave it out.
+		expect(mutations.mock.calls[0][2].splits).toMatchObject([
+			link,
+			link,
+			{ goalId: null, goalLinkKind: null },
+		]);
+	});
+
+	it("follows a Goal changed after leaving split mode", async () => {
+		stubForecast([
+			{ ...flight, goalId: "japan", goalLinkKind: "spend_from_goal" },
+		]);
+		renderRegister();
+		await page
+			.getByRole("button", { name: "Edit transaction ANA Airlines" })
+			.click();
+		const split = page.getByRole("button", { name: "Split", exact: true });
+		const chooseGoal = async (control: string, option: string) => {
+			await page.getByRole("combobox", { name: control, exact: true }).click();
+			await page.getByRole("option", { name: option }).click();
+		};
+		await split.click();
+		await chooseGoal("Split 2 Goal", "Contribution: Japan Trip");
+		await page.getByRole("button", { name: "Single Category" }).click();
+		await chooseGoal("Goal", "No Goal");
+		await split.click();
+		await expect
+			.element(page.getByRole("combobox", { name: "Split 1 Goal" }))
+			.toMatchTextContent("No Goal");
+		// A line's own choice stays.
+		await expect
+			.element(page.getByRole("combobox", { name: "Split 2 Goal" }))
+			.toMatchTextContent("Contribution: Japan Trip");
+	});
+
 	it("shows Viewers the link without any way to change it", async () => {
 		stubForecast(
 			[{ ...flight, goalId: "japan", goalLinkKind: "spend_from_goal" }],

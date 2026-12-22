@@ -326,8 +326,66 @@ describe("Goal links on transactions and split lines", () => {
 			splits: lines,
 		});
 		expect(split).toMatchObject({ goalId: null, goalLinkKind: null });
-		expect(projection(goalId).spendFromGoal).toBe(0);
-		expect(actual()).toBe(100_000);
+		expect(lineOf(split, "travel")).toMatchObject(link);
+		expect(lineOf(split, "dining")).toMatchObject(link);
+		expect(projection(goalId).spendFromGoal).toBe(142_000);
+		expect(actual()).toBe(0);
+		expect(actual("fc-dining")).toBe(0);
+	});
+
+	it("splits a linked transaction with an explicit unlink or an inflow line, which don't take its link", () => {
+		const goalId = createGoal();
+		const link = { goalId, goalLinkKind: "spend_from_goal" } as const;
+		const unlink = { goalId: null, goalLinkKind: null };
+		const flight = addTransaction(link);
+		const split = transactions.update("fc", flight.id, {
+			splits: [
+				{ categoryId: "fc-travel", amount: -100_000, ...unlink },
+				{ categoryId: "fc-dining", amount: -50_000 },
+				{ amount: 8_000 },
+			],
+		});
+		expect(lineOf(split, "travel")).toMatchObject(unlink);
+		expect(lineOf(split, "dining")).toMatchObject(link);
+		expect(split.splits.find(({ amount }) => amount > 0)).toMatchObject(unlink);
+		expect(projection(goalId).spendFromGoal).toBe(50_000);
+
+		const other = addTransaction(link);
+		const unlinked = transactions.update("fc", other.id, {
+			...unlink,
+			splits: [
+				{ categoryId: "fc-travel", amount: -100_000 },
+				{ categoryId: "fc-dining", amount: -42_000 },
+			],
+		});
+		expect(lineOf(unlinked, "travel")).toMatchObject(unlink);
+		expect(projection(goalId).spendFromGoal).toBe(50_000);
+	});
+
+	it("splits a purchase whose Goal was archived since, keeping the link", () => {
+		const goalId = createGoal();
+		const otherId = createGoal("Old Vacation");
+		const link = { goalId, goalLinkKind: "spend_from_goal" } as const;
+		const flight = addTransaction(link);
+		for (const id of [goalId, otherId])
+			goals.update("fc", id, { isArchived: true }, "owner", NOW);
+
+		expect(() =>
+			transactions.update("fc", flight.id, {
+				splits: [{ amount: -142_000, ...link, goalId: otherId }],
+			}),
+		).toThrow(expect.objectContaining({ status: 422 }));
+
+		// As the Register sends it (explicit links), and as an API client may.
+		const split = transactions.update("fc", flight.id, {
+			splits: [
+				{ categoryId: "fc-travel", amount: -100_000, ...link },
+				{ categoryId: "fc-dining", amount: -42_000 },
+			],
+		});
+		expect(lineOf(split, "travel")).toMatchObject(link);
+		expect(lineOf(split, "dining")).toMatchObject(link);
+		expect(actual()).toBe(0);
 	});
 
 	it("links and unlinks a selection in bulk, including every line of a split transaction", () => {

@@ -416,6 +416,18 @@ export function TransactionFormRow({
 		}
 	}
 
+	/** Lines that only took over the transaction's link take over the new one. */
+	function handleGoalLinkChange(next: GoalLink | null) {
+		if (goalLink) {
+			setSplitLines((lines) =>
+				lines.map((line) =>
+					line.goalLink === goalLink ? { ...line, goalLink: undefined } : line,
+				),
+			);
+		}
+		setGoalLink(next);
+	}
+
 	function handleCategoryChange(val: string | null) {
 		setCategoryDirty(true);
 		if (!val || val === RTA_VALUE) {
@@ -584,7 +596,15 @@ export function TransactionFormRow({
 
 				if (isSplit && splitLinesChanged && splitValidation?.valid) {
 					payload.categoryId = null;
-					payload.splits = splitValidation.drafts;
+					// The server gives a split transaction's link to lines that leave
+					// theirs out, so a line showing No Goal says so.
+					payload.splits = goals
+						? splitValidation.drafts.map((draft) => ({
+								goalId: null,
+								goalLinkKind: null,
+								...draft,
+							}))
+						: splitValidation.drafts;
 				} else if (!isSplit && transaction.splits.length > 0) {
 					payload.splits = [];
 				}
@@ -1100,7 +1120,7 @@ export function TransactionFormRow({
 							goals={goals}
 							value={goalLink}
 							amount={evaluatedAmount.amount}
-							onChange={setGoalLink}
+							onChange={handleGoalLinkChange}
 						/>
 					</div>
 				)}

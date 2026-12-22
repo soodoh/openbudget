@@ -47,6 +47,21 @@ export function resolveGoalLink(
 	return link;
 }
 
+/**
+ * The link a new line takes from the linked transaction being split, or null
+ * for a line that can't hold it (an inflow can't be **Spend from Goal**).
+ * Every path that splits a transaction uses it, so the purchase stays linked.
+ */
+export function carriedGoalLink(
+	parentLink: GoalLink | null,
+	amount: Minor,
+): GoalLink | null {
+	return parentLink &&
+		goalLinkAmountRefusal(parentLink.goalLinkKind, amount) === null
+		? parentLink
+		: null;
+}
+
 /** 422s on a Zero-Based Mode Budget, which has no Goals to link (ADR-0005). */
 export function requireGoalLinkMode(db: DbExecutor, budgetId: string): void {
 	requireModeAllows(db, budgetId, goalModeRefusal, {
@@ -138,9 +153,7 @@ export function moveGoalLinkToSplitLines(
 		.from(transactionSplit)
 		.where(eq(transactionSplit.transactionId, transactionId))
 		.all()
-		.filter(
-			({ amount }) => goalLinkAmountRefusal(link.goalLinkKind, amount) === null,
-		)
+		.filter(({ amount }) => carriedGoalLink(link, amount) !== null)
 		.map(({ id }) => id);
 	db.update(transactionSplit)
 		.set(goalLinkColumns(link))
