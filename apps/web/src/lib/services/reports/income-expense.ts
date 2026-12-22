@@ -10,15 +10,18 @@ import {
 	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
+import type { ReportFilter } from "./report-filter";
 
 /**
  * Monthly income, expenses and net over an already-resolved range. A month only
- * partly in range counts only its days in range.
+ * partly in range counts only its days in range. Filters apply to each line
+ * before anything is netted.
  */
 export function computeIncomeExpense(
 	db: LedgerReadDb,
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
+	filter: ReportFilter,
 ): IncomeExpenseReport {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
 	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
@@ -35,7 +38,7 @@ export function computeIncomeExpense(
 		budgetId,
 		startDate,
 		endDate,
-	);
+	).filter(filter.matchesLine);
 
 	for (const line of lines) {
 		const month = monthFromDay(line.date);

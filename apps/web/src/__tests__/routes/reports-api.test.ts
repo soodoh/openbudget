@@ -62,12 +62,16 @@ describe("in-app report routes", () => {
 		return handlers.GET;
 	}
 
-	async function get(handler: Handler, query: string): Promise<Response> {
+	async function get(
+		handler: Handler,
+		query: string,
+		id = budgetId,
+	): Promise<Response> {
 		const response = await handler({
 			request: new Request(
-				`http://localhost/api/budgets/${budgetId}/reports/x?${query}`,
+				`http://localhost/api/budgets/${id}/reports/x?${query}`,
 			),
-			params: { budgetId },
+			params: { budgetId: id },
 		});
 		if (!(response instanceof Response)) throw new Error("Expected Response");
 		return response;
@@ -115,6 +119,71 @@ describe("in-app report routes", () => {
 					error: expect.stringContaining(message),
 				});
 			}
+		},
+	);
+
+	it.each(REPORTS)(
+		"%s lets a Viewer filter, and refuses malformed filters and other Budgets' IDs",
+		async (report) => {
+			const budgets = new BudgetService(db);
+			const ownerId = generateId();
+			db.insert(schema.user)
+				.values({ id: ownerId, name: "Owner", email: "owner@example.com" })
+				.run();
+			const sharedId = budgets.create(ownerId, { name: "Shared" }).id;
+			db.insert(schema.budgetMember)
+				.values({
+					id: generateId(),
+					budgetId: sharedId,
+					userId,
+					role: "viewer",
+				})
+				.run();
+			db.insert(schema.financialAccount)
+				.values(
+					[
+						["shared-checking", sharedId],
+						["own-checking", budgetId],
+					].map(([id, accountBudgetId]) => ({
+						id,
+						budgetId: accountBudgetId,
+						name: id,
+						type: "checking" as const,
+					})),
+				)
+				.run();
+			const handler = await loadHandler(report);
+			const request = (filters: string) =>
+				get(
+					handler,
+					`${new URLSearchParams({ preset: "last_year", filters })}`,
+					sharedId,
+				);
+
+			const filtered = await request(
+				'{"include":{"accountFamilies":["cash"],"categoryIds":[null]},"exclude":{"accountIds":["shared-checking"],"payeeIds":[null]}}',
+			);
+			expect(filtered.status).toBe(200);
+
+			for (const malformed of [
+				"",
+				"{",
+				"null",
+				'{"include":{"accountFamilies":["wallets"]}}',
+				'{"include":{"payees":["x"]}}',
+			]) {
+				const response = await request(malformed);
+				expect(response.status, malformed).toBe(400);
+				expect(await response.json()).toEqual({
+					error: "Invalid report filters",
+				});
+			}
+
+			const foreign = await request(
+				'{"exclude":{"accountIds":["own-checking"]}}',
+			);
+			expect(foreign.status).toBe(404);
+			expect(await foreign.json()).toEqual({ error: "Account not found" });
 		},
 	);
 });

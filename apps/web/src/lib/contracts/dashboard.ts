@@ -237,7 +237,7 @@ export function mergeVisibleDashboardWidgetOrder(
 	return merged;
 }
 
-/** Classifies an open account into its Dashboard **Accounts Summary** family. */
+/** The one account family classification, for the Dashboard and report filters. */
 export function classifyDashboardAccountFamily(account: {
 	type: AccountType;
 	onBudget: boolean;

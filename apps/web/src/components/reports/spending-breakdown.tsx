@@ -12,15 +12,25 @@ import {
 } from "@/components/reports/report-layout";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
-export function SpendingBreakdown({ budgetId, currency, period }: ReportProps) {
-	const { data, error } = useSpendingBreakdown(budgetId, period);
+export function SpendingBreakdown({
+	budgetId,
+	currency,
+	period,
+	filters,
+	filtered,
+}: ReportProps) {
+	const { data, error } = useSpendingBreakdown(budgetId, period, filters);
 	const formatAmount = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 	if (!data.items.length || data.total === 0)
 		return (
 			<ReportBody range={data}>
-				<ReportEmpty>No spending in this date range.</ReportEmpty>
+				<ReportEmpty>
+					{filtered
+						? "No spending matches the filters in this date range."
+						: "No spending in this date range."}
+				</ReportEmpty>
 			</ReportBody>
 		);
 

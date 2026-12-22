@@ -13,6 +13,10 @@ import type {
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
 import {
+	NO_REPORT_FILTERS,
+	type ReportFilters,
+} from "@/lib/contracts/report-filters";
+import {
 	type ReportDateRange,
 	type ReportPeriod,
 	reportDateRangeError,
@@ -26,6 +30,7 @@ import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { requireBudget, ServiceError } from "./payee-service";
 import { computeIncomeExpense } from "./reports/income-expense";
 import { computeNetWorth } from "./reports/net-worth";
+import { loadReportFilter } from "./reports/report-filter";
 import { computeSpendingBreakdown } from "./reports/spending-breakdown";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -38,8 +43,8 @@ export class ReportServiceError extends ServiceError {
 }
 
 /**
- * The entry point for Reports: resolves the period to dates and hands each report
- * to its module under `./reports/`.
+ * The entry point for Reports: resolves the period to dates, checks the filters
+ * and hands each report to its module under `./reports/`.
  */
 export class ReportService {
 	private db: Db;
@@ -64,27 +69,33 @@ export class ReportService {
 	getSpendingBreakdown(
 		budgetId: string,
 		period: ReportPeriod,
+		filters: ReportFilters = NO_REPORT_FILTERS,
 	): SpendingBreakdownReport {
 		const range = this.resolveRange(budgetId, period);
-		return computeSpendingBreakdown(this.db, budgetId, range);
+		const filter = loadReportFilter(this.db, budgetId, filters);
+		return computeSpendingBreakdown(this.db, budgetId, range, filter);
 	}
 
 	getIncomeExpense(
 		budgetId: string,
 		period: ReportPeriod,
+		filters: ReportFilters = NO_REPORT_FILTERS,
 	): IncomeExpenseReport {
 		const range = this.resolveRange(budgetId, period);
-		return computeIncomeExpense(this.db, budgetId, range);
+		const filter = loadReportFilter(this.db, budgetId, filters);
+		return computeIncomeExpense(this.db, budgetId, range, filter);
 	}
 
 	/** Net worth by month, after caching today's FX rates for foreign Holdings. */
 	async getNetWorth(
 		budgetId: string,
 		period: ReportPeriod,
+		filters: ReportFilters = NO_REPORT_FILTERS,
 	): Promise<NetWorthReport> {
 		const range = this.resolveRange(budgetId, period);
+		const filter = loadReportFilter(this.db, budgetId, filters);
 		await this.fxRates.refreshBudgetRates(budgetId);
-		return computeNetWorth(this.db, this.resolvers, budgetId, range);
+		return computeNetWorth(this.db, this.resolvers, budgetId, range, filter);
 	}
 
 	/**

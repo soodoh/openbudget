@@ -66,6 +66,7 @@ export interface EffectiveLedgerLineItem {
 export interface LedgerCategoryMeta {
 	id: string;
 	name: string;
+	groupId: string;
 	groupKind: CategoryGroupKind;
 }
 
@@ -88,6 +89,7 @@ export function loadBudgetLedgerContext(
 		.select({
 			id: category.id,
 			name: category.name,
+			groupId: category.groupId,
 			groupKind: categoryGroup.kind,
 		})
 		.from(category)

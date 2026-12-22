@@ -1918,7 +1918,7 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	investments_summary: "Investments Summary",
 };
 
-/** Canonical account families aggregated by the **Dashboard** Accounts Summary band. */
+/** Canonical account families, for the **Dashboard** Accounts Summary band and report filters. */
 export const DASHBOARD_ACCOUNT_FAMILIES = [
 	"cash",
 	"credit_cards",

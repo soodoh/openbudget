@@ -13,8 +13,8 @@ export const Route = createFileRoute(
 		handlers: {
 			GET: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "viewer");
-				return respondWithReport(request, (period) =>
-					reportService.getIncomeExpense(params.budgetId, period),
+				return respondWithReport(request, (period, filters) =>
+					reportService.getIncomeExpense(params.budgetId, period, filters),
 				);
 			},
 		},

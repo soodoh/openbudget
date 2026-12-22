@@ -46,10 +46,13 @@ export function ReportCommandBar({
 	period,
 	timezone,
 	onPeriodChange,
+	filters,
 }: {
 	period: ReportPeriod;
 	timezone: string;
 	onPeriodChange: (period: ReportPeriod) => void;
+	/** The filter control. */
+	filters: React.ReactNode;
 }) {
 	return (
 		<section
@@ -63,6 +66,7 @@ export function ReportCommandBar({
 				timezone={timezone}
 				onPeriodChange={onPeriodChange}
 			/>
+			{filters}
 		</section>
 	);
 }

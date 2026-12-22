@@ -18,6 +18,7 @@ import type { NetWorthPoint, NetWorthReport } from "@/lib/contracts/planning";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import { AccountService } from "../account-service";
+import type { ReportFilter } from "./report-filter";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -26,13 +27,15 @@ type Db = BunSQLiteDatabase<typeof schema>;
  * cached now. The last month's point is the balance on the range's last day. A
  * Holdings-mode Investment Account counts with its latest Account Balance
  * Snapshot on or before the month's end, or its live valuation before it has one;
- * every other account counts with its ledger balance.
+ * every other account counts with its ledger balance. Of the filters, only those
+ * on accounts apply, because a balance has no Category or Payee.
  */
 export function computeNetWorth(
 	db: Db,
 	resolvers: InvestmentValuationResolvers,
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
+	filter: ReportFilter,
 ): NetWorthReport {
 	const startMonth = monthFromDay(startDate);
 	const months = monthRange(startMonth, monthFromDay(endDate));
@@ -51,14 +54,15 @@ export function computeNetWorth(
 				lte(transaction.date, endDate),
 			),
 		)
-		.all();
+		.all()
+		.filter(({ accountId }) => filter.matchesAccount(accountId));
 
 	// A Holdings-mode Investment Account's balance is never a ledger sum, so
 	// its ledger entries are left out. This is its live valuation, the same
 	// `workingBalance` the sidebar shows, for months without a snapshot.
 	const holdingsValued = new Map<string, number>();
 	for (const account of new AccountService(db, resolvers).list(budgetId)) {
-		if (isHoldingsValuedAccount(account)) {
+		if (isHoldingsValuedAccount(account) && filter.matchesAccount(account.id)) {
 			holdingsValued.set(account.id, account.workingBalance);
 		}
 	}

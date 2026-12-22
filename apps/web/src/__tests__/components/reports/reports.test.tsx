@@ -8,10 +8,13 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { stubAmountsWorkspaceFetch } from "@/__tests__/components/amounts-workspace";
 import {
-	AmountsWorkspace,
-	stubAmountsWorkspaceFetch,
-} from "@/__tests__/components/amounts-workspace";
+	MAY,
+	renderReports,
+	requestUrl,
+	stubReports,
+} from "@/__tests__/components/reports/reports-harness";
 import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,75 +25,8 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-const MAY = { startDate: "2026-05-01", endDate: "2026-05-31" };
-
 function reportStat(label: string) {
 	return page.getByTestId(`report-stat-${label}`).getByRole("definition");
-}
-
-async function renderReports() {
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	await render(
-		<QueryClientProvider client={client}>
-			<AmountsWorkspace>
-				<Reports
-					budgetId="report-budget"
-					currency="USD"
-					timezone="America/Los_Angeles"
-				/>
-			</AmountsWorkspace>
-		</QueryClientProvider>,
-	);
-}
-
-const requestUrl = (report: string, query: string) =>
-	`/api/budgets/report-budget/reports/${report}?${query}`;
-
-/** Answers every report, for May 2026 or the custom dates asked for. */
-function stubReports() {
-	const requests = vi.fn(async (url: string) => {
-		const [path, query] = url.split("?");
-		const params = new URLSearchParams(query);
-		const range = {
-			startDate: params.get("startDate") ?? MAY.startDate,
-			endDate: params.get("endDate") ?? MAY.endDate,
-		};
-		if (path.endsWith("/spending-breakdown"))
-			return Response.json({
-				...range,
-				total: 12050,
-				items: [
-					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
-				],
-			});
-		if (path.endsWith("/income-expense"))
-			return Response.json({
-				...range,
-				rows: [
-					{ month: "2026-05", income: 25000, expenses: 12050, net: 12950 },
-				],
-			});
-		if (path.endsWith("/net-worth"))
-			return Response.json({
-				...range,
-				points: [
-					{
-						month: "2026-05",
-						assets: 75000,
-						liabilities: 20000,
-						netWorth: 55000,
-					},
-				],
-			});
-		throw new Error(`Unexpected request ${url}`);
-	});
-	vi.stubGlobal("fetch", requests);
-	return {
-		requests,
-		urls: () => requests.mock.calls.map(([url]) => url),
-	};
 }
 
 async function openCustomRange() {
