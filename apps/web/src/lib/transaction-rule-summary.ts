@@ -57,14 +57,14 @@ export function canShowRuleGoalLink(names: RuleNames): boolean {
  * The Goal link a preview or X-Ray snapshot has, e.g. `Spend from Goal: Japan
  * Trip`. An Auto-Split gives all its lines the row's link, so the first linked
  * line speaks for them. A row split before the cascade comes without its lines,
- * so the label says where its links are rather than that it has none.
+ * so the label points to them without saying whether any has a link.
  */
 export function snapshotGoalLinkLabel(
 	snapshot: RulePreviewSnapshot,
 	names: RuleNames,
 ): string {
 	if (snapshot.isSplit && !snapshot.splitLines) {
-		return "Set on each split line";
+		return "See split lines";
 	}
 	const link = [snapshot, ...(snapshot.splitLines ?? [])]
 		.map(goalLinkOf)

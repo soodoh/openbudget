@@ -279,7 +279,7 @@ it("shows the link and the skipped-link guard in Transaction X-Ray", async () =>
 	}
 });
 
-it("doesn't claim an already-split row has no Goal, since its lines hold the links", async () => {
+it("points to an already-split row's lines without claiming they do or don't have Goals", async () => {
 	const split = { ...before, isSplit: true };
 	stubRulesApi(
 		[],
@@ -296,7 +296,7 @@ it("doesn't claim an already-split row has no Goal, since its lines hold the lin
 
 	for (const name of ["Before", "After"]) {
 		const card = page.getByRole("article", { name });
-		await expect.element(card).toMatchTextContent("GoalSet on each split line");
+		await expect.element(card).toMatchTextContent("GoalSee split lines");
 		await expect.element(card).not.toMatchTextContent("No Goal");
 	}
 });
