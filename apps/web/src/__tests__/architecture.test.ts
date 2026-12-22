@@ -147,6 +147,30 @@ function findStartupImportProblems(
 	return problems;
 }
 
+// Component visual specs capture through this helper, relative to `visual/`.
+const CAPTURE_HELPER = "capture.ts";
+
+// Captures that can record a wrong baseline which then repeats exactly. Paths
+// are relative to apps/web.
+function findUnsafeCaptures(sources: Record<string, string>): string[] {
+	const found: string[] = [];
+	for (const [path, source] of Object.entries(sources)) {
+		if (
+			path.startsWith("visual/") &&
+			path !== `visual/${CAPTURE_HELPER}` &&
+			/\.\s*toMatchScreenshot\b/.test(source)
+		) {
+			found.push(`${path}: capture with captureVisual from visual/capture.ts`);
+		}
+		if (path.startsWith("e2e/") && /\bfullPage\s*:\s*true\b/.test(source)) {
+			found.push(
+				`${path}: use expectFullPageScreenshot from e2e/helpers/full-page-capture.ts`,
+			);
+		}
+	}
+	return found;
+}
+
 function fromRecord(sources: Record<string, string>) {
 	return (path: string) => sources[path];
 }
@@ -456,5 +480,44 @@ console.log(z);`,
 			// into a new Budget, so no Transaction Rules and no Payee learning.
 			"lib/migration/commit.ts": 1,
 		});
+	});
+
+	it("finds visual captures that bypass the shared helpers", () => {
+		expect(
+			findUnsafeCaptures({
+				"visual/capture.ts": `await expect(target).toMatchScreenshot(name);`,
+				"visual/components/a.visual.test.tsx": `await expect(root)
+	.toMatchScreenshot("a");`,
+				"visual/b-harness.tsx": `await expect.element(root).toMatchScreenshot();`,
+				"visual/components/c.visual.test.tsx": `await captureVisual(root, "c");`,
+				"e2e/visual/d.visual.spec.ts": `toHaveScreenshot(name, { fullPage:true })`,
+				"e2e/visual/e.visual.spec.ts": `toHaveScreenshot(name, { fullPage: false })`,
+			}),
+		).toEqual([
+			"visual/components/a.visual.test.tsx: capture with captureVisual from visual/capture.ts",
+			"visual/b-harness.tsx: capture with captureVisual from visual/capture.ts",
+			"e2e/visual/d.visual.spec.ts: use expectFullPageScreenshot from e2e/helpers/full-page-capture.ts",
+		]);
+	});
+
+	it("captures visual baselines only through the shared helpers", () => {
+		const webRoot = join(srcRoot, "..");
+		const sources: Record<string, string> = {};
+		for (const root of ["visual", "e2e"]) {
+			for (const file of readdirSync(join(webRoot, root), {
+				recursive: true,
+			})) {
+				const path = `${root}/${String(file).replaceAll("\\", "/")}`;
+				if (!/\.tsx?$/.test(path)) continue;
+				const full = join(webRoot, path);
+				// Spec screenshot directories are named after the spec file.
+				if (!statSync(full).isFile()) continue;
+				sources[path] = readFileSync(full, "utf8");
+			}
+		}
+		expect(
+			findUnsafeCaptures(sources),
+			"These captures can keep a hover or clipped content in a baseline",
+		).toEqual([]);
 	});
 });

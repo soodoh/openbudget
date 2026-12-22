@@ -7,6 +7,7 @@ import type {
 	TransactionRulePreview,
 } from "@/lib/contracts/transaction-rules";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
+import { captureVisual } from "../capture";
 import {
 	restoreVisualStubs,
 	settleDialog,
@@ -187,7 +188,7 @@ describe("RuleEditorSheet", () => {
 	it("renders the wide split canvas on desktop", async () => {
 		const dialog = await openEditor("desktop");
 
-		await expect(dialog).toMatchScreenshot("rule-editor-desktop");
+		await captureVisual(dialog, "rule-editor-desktop");
 	});
 
 	it("renders the auto-split editor on desktop", async () => {
@@ -197,13 +198,13 @@ describe("RuleEditorSheet", () => {
 			dialog.getByRole("combobox", { name: "Auto-Split mode" }).element(),
 		);
 
-		await expect(dialog).toMatchScreenshot("rule-editor-desktop-auto-split");
+		await captureVisual(dialog, "rule-editor-desktop-auto-split");
 	});
 
 	it("renders the conditions in a narrow viewport", async () => {
 		const dialog = await openEditor("phone");
 
-		await expect(dialog).toMatchScreenshot("rule-editor-phone");
+		await captureVisual(dialog, "rule-editor-phone");
 	});
 
 	it("renders the auto-split editor in a narrow viewport", async () => {
@@ -213,7 +214,7 @@ describe("RuleEditorSheet", () => {
 			dialog.getByRole("combobox", { name: "Auto-Split mode" }).element(),
 		);
 
-		await expect(dialog).toMatchScreenshot("rule-editor-phone-auto-split");
+		await captureVisual(dialog, "rule-editor-phone-auto-split");
 	});
 
 	it("renders the preview cards in a narrow viewport", async () => {
@@ -221,6 +222,6 @@ describe("RuleEditorSheet", () => {
 
 		await scrollTo(dialog.getByRole("article").first().element());
 
-		await expect(dialog).toMatchScreenshot("rule-editor-phone-preview");
+		await captureVisual(dialog, "rule-editor-phone-preview");
 	});
 });

@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { captureVisual } from "../capture";
 import { renderVisual, settleVisualFrame, type VisualTheme } from "../helpers";
 
 /** A focus starting point, so the next `Tab` lands on the control after it. */
@@ -80,7 +81,7 @@ async function captureKeyboardFocus(
 	await expect.element(target).toHaveFocus();
 	expect(target.element().matches(":focus-visible")).toBe(true);
 	await settleVisualFrame();
-	await expect(root).toMatchScreenshot(`focus-${name}-${theme}`);
+	await captureVisual(root, `focus-${name}-${theme}`, { keepFocus: true });
 }
 
 describe("keyboard focus rings", () => {
@@ -96,7 +97,7 @@ describe("keyboard focus rings", () => {
 		expect(document.documentElement.classList.contains("dark")).toBe(false);
 		expect(document.activeElement).toBe(document.body);
 		expect(root.element().querySelectorAll(":hover, :focus")).toHaveLength(0);
-		await expect(root).toMatchScreenshot("controls-light");
+		await captureVisual(root, "controls-light");
 	});
 
 	it.each([

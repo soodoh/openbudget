@@ -1,10 +1,11 @@
 import "@/styles/globals.css";
 import { afterEach, beforeEach } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import {
 	VISUAL_DISABLE_MOTION_CSS,
 	VISUAL_VIEWPORTS,
 } from "../visual-browser-options.mjs";
+import { parkPointer } from "./fixtures/pointer";
 
 const VISUAL_STYLE_ID = "openbudget-visual-freeze";
 
@@ -24,7 +25,7 @@ async function resetVisualState(): Promise<void> {
 	if (document.activeElement instanceof HTMLElement) {
 		document.activeElement.blur();
 	}
-	await userEvent.unhover(document.body);
+	await parkPointer();
 	await page.viewport(
 		VISUAL_VIEWPORTS.desktop.width,
 		VISUAL_VIEWPORTS.desktop.height,

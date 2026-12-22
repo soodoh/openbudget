@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { CategoryRow } from "@/components/budget/category-row";
 import { GoalStatusBadge } from "@/components/goals/goal-status-badge";
 import { RecurringStatusBadge } from "@/components/recurring/recurring-status-badge";
@@ -12,6 +12,7 @@ import {
 	TAG_COLOR_LABELS,
 	TAG_COLORS,
 } from "@/lib/contracts/common";
+import { captureVisual } from "../capture";
 import { renderVisual, type VisualTheme } from "../helpers";
 
 // Literal class names, so Tailwind generates every token utility.
@@ -205,7 +206,7 @@ describe.each(THEMES)("%s theme tokens", (theme) => {
 			viewport: { width: 720, height: 480 },
 		});
 
-		await expect(root).toMatchScreenshot(`tokens-${theme}`);
+		await captureVisual(root, `tokens-${theme}`);
 	});
 
 	it.each([
@@ -218,6 +219,6 @@ describe.each(THEMES)("%s theme tokens", (theme) => {
 			differentiateWithoutColor,
 		});
 
-		await expect(root).toMatchScreenshot(`${name}-${theme}`);
+		await captureVisual(root, `${name}-${theme}`);
 	});
 });
