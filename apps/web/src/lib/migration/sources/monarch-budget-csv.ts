@@ -194,8 +194,12 @@ export function parseMonarchBudgetCsv(
 		const row = rows[i] ?? [];
 		if (row.every((value) => !value.trim())) continue;
 		const at = `${fileName} row ${i + 1}`;
-		// An unquoted "3,800" splits in two and shifts every later amount.
-		if (row.some((value, index) => value.trim() && !columns.named.has(index))) {
+		// An unquoted "3,800" splits in two and shifts every later amount. The
+		// extra field can be blank, when the row's last month is.
+		if (
+			row.length > headerRow.length ||
+			row.some((value, index) => value.trim() && !columns.named.has(index))
+		) {
 			errors.push(
 				`${at}: has a value outside the named columns. Amounts with commas must be in quotes.`,
 			);
@@ -268,7 +272,7 @@ export function parseMonarchBudgetCsv(
 	if (transferRows > 0)
 		warnings.push({
 			code: "monarch_budget_transfers_skipped",
-			message: `The Budget CSV's Transfers group (${transferRows} ${transferRows === 1 ? "row" : "rows"}) was skipped because transfers aren't budgeted.`,
+			message: `The Budget CSV's Transfers group (${transferRows} ${transferRows === 1 ? "row" : "rows"}) was skipped because transfers don't have Planned amounts.`,
 		});
 	if (rowsWithoutCategory > 0)
 		warnings.push({

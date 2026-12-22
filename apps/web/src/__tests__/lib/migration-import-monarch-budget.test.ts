@@ -394,6 +394,11 @@ describe("Migration Import: Monarch Money Budget CSV", () => {
 			"budget.csv row 2: has a value outside the named columns. Amounts with commas must be in quotes.",
 		],
 		[
+			"unquoted thousands separators before a blank month",
+			"Category Group,Category,2026-01,2026-02\nHome,Rent,$3,800,",
+			"budget.csv row 2: has a value outside the named columns. Amounts with commas must be in quotes.",
+		],
+		[
 			"a Category without a group",
 			"Category Group,Category,2026-02\n,Rent,$1",
 			"budget.csv row 2: missing Category Group.",
