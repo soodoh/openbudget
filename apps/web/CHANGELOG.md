@@ -1,5 +1,17 @@
 # web
 
+## 0.64.1
+
+### Patch Changes
+
+- c510c9d: Label Investment Accounts as "Investment" and Loan Accounts as "Loan" in the transfer suggestions and the transfer account list, instead of "Tracking".
+
+## 0.64.0
+
+### Minor Changes
+
+- 3b6c9ac: Add off-budget Loan Accounts for mortgages and auto, student, personal, medical and other debt. Each stores its APR, minimum monthly payment, escrow and fees, and payment due day. Pay Down Goals use those terms, and Fresh Start and Budget Backups carry them over.
+
 ## 0.63.3
 
 ### Patch Changes

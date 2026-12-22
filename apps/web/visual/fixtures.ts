@@ -10,23 +10,42 @@ export function freezeVisualDate(): void {
 	vi.setSystemTime(new Date("2026-03-15T12:00:00.000Z"));
 }
 
+const unstubbedRequests: string[] = [];
+
 /**
- * Answers `fetch` from `answer`; a request it returns `undefined` for fails the
- * test's request instead of reaching the network.
+ * Answers `fetch` from `answer`, as JSON or as the `Response` it returns (for an
+ * error status). A request it returns `undefined` for throws instead of reaching
+ * the network, and fails the test even when the code under it catches that.
  */
 export function stubVisualApi(
 	answer: (url: string, method: string) => unknown,
 ): void {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (url: string, init?: RequestInit) => {
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
 			const method = init?.method ?? "GET";
 			const body = answer(url, method);
 			if (body === undefined) {
+				unstubbedRequests.push(`${method} ${url}`);
 				throw new Error(`Unexpected request ${method} ${url}`);
 			}
-			return Response.json(body);
+			return body instanceof Response ? body : Response.json(body);
 		}),
+	);
+}
+
+/**
+ * Throws if a `stubVisualApi` stub left a request unanswered since the last
+ * call. `setup.ts` runs it after each test and after each spec file.
+ */
+export function failOnUnstubbedRequests(scope: string): void {
+	if (unstubbedRequests.length === 0) return;
+	const requests = unstubbedRequests.splice(0);
+	throw new Error(
+		`Unanswered requests during the ${scope}:\n\n${requests.join("\n")}\n\n` +
+			"Answer each one in the spec's stub. For an error state, answer with " +
+			"an error `Response`. See apps/web/TESTING.md.",
 	);
 }
 

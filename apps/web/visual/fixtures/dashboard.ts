@@ -10,6 +10,7 @@ import {
 	getDefaultDashboardPreferences,
 } from "@/lib/contracts/dashboard";
 import type { RecurringOccurrenceDto } from "@/lib/contracts/recurring";
+import { makeRecurringOccurrence } from "../../src/__tests__/recurring-fixture";
 
 const WIDGET_DESCRIPTIONS = {
 	budget_snapshot:
@@ -87,20 +88,11 @@ function occurrence(
 	> &
 		Partial<RecurringOccurrenceDto>,
 ): RecurringOccurrenceDto {
-	return {
-		scheduleStatus: "active",
+	return makeRecurringOccurrence({
 		accountName: "Everyday Checking",
-		transferAccountName: null,
 		categoryName: null,
-		cannotPost: false,
-		needsCategory: false,
-		status: "upcoming",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
-		resolution: null,
 		...overrides,
-	};
+	});
 }
 
 /** Every band with data, including an overspent category and a missed bill. */
