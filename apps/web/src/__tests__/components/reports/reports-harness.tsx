@@ -1,8 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { vi } from "vitest";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	Outlet,
+	RouterProvider,
+} from "@tanstack/react-router";
+import { expect, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
+import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { BudgetRole } from "@/lib/contracts/common";
+import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
+import { ThemeProvider } from "@/lib/theme";
+import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
 
 export const MAY = { startDate: "2026-05-01", endDate: "2026-05-31" };
 
@@ -77,16 +92,149 @@ export async function renderReports() {
 	);
 }
 
+/** Mounts the real page, as the generated route tree does, beside a stub Register. */
+export async function renderReportsPage() {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={client}>
+				<AmountsWorkspace>
+					<Outlet />
+				</AmountsWorkspace>
+			</QueryClientProvider>
+		),
+	});
+	const reports = ReportsRoute.update({
+		id: "/budgets/$budgetId/reports",
+		path: "/budgets/$budgetId/reports",
+		getParentRoute: () => root,
+	} as never);
+	const register = createRoute({
+		getParentRoute: () => root,
+		path: "/budgets/$budgetId/accounts/$accountId",
+		component: () => <h1>Register</h1>,
+	});
+	const router = createRouter({
+		routeTree: root.addChildren([reports, register]),
+		history: createMemoryHistory({
+			initialEntries: ["/budgets/report-budget/reports"],
+		}),
+	});
+	await render(<RouterProvider router={router} />);
+	return router;
+}
+
+/** The report as the app lays it out, to test scrolling. */
+export async function renderReportsInShell(width: number) {
+	await page.viewport(width, 600);
+	const { requests } = stubReports();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) =>
+			url.includes("/reports/") ? requests(url) : Response.json([]),
+		),
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const router = createRouter({
+		routeTree: createRootRoute({
+			component: () => (
+				<QueryClientProvider client={client}>
+					<ThemeProvider initialTheme="light">
+						<TooltipProvider>
+							<AppShell
+								user={{ id: "user", name: "Ana", email: "ana@example.com" }}
+							>
+								<Reports
+									budgetId="report-budget"
+									currency="USD"
+									timezone="America/Los_Angeles"
+								/>
+							</AppShell>
+						</TooltipProvider>
+					</ThemeProvider>
+				</QueryClientProvider>
+			),
+		}),
+		history: createMemoryHistory(),
+	});
+	await render(<RouterProvider router={router} />);
+	await expect
+		.element(page.getByRole("table", { name: "Ranked spending categories" }))
+		.toBeVisible();
+}
+
+const drillDownRow = {
+	splitId: null,
+	accountId: "checking",
+	accountName: "Checking",
+	payeeName: "Store A",
+	isTransfer: false,
+	categoryName: "Dining Out",
+	memo: null,
+	reviewStatus: "reviewed" as const,
+	tags: [],
+};
+/** Three lines behind Dining Out's $120.50; the last is one line of a split. */
+export const DRILL_DOWN: ReportDrillDown = {
+	...MAY,
+	total: 12050,
+	count: 3,
+	matchCount: 3,
+	rows: [
+		{
+			...drillDownRow,
+			id: "bought",
+			transactionId: "bought",
+			date: "2026-05-12",
+			amount: -13050,
+			memo: "Anniversary",
+			reviewStatus: "needs_review",
+			tags: [{ id: "trip", name: "Trip", color: "blue", isArchived: false }],
+		},
+		{
+			...drillDownRow,
+			id: "refund",
+			transactionId: "refund",
+			date: "2026-05-11",
+			amount: 3000,
+		},
+		{
+			...drillDownRow,
+			id: "split-line",
+			transactionId: "split-parent",
+			splitId: "split-line",
+			date: "2026-05-05",
+			accountId: "visa",
+			accountName: "Visa",
+			payeeName: null,
+			amount: -2000,
+		},
+	],
+	nextCursor: null,
+};
+
 export const requestUrl = (report: string, query: string) =>
 	`/api/budgets/report-budget/reports/${report}?${query}`;
 
 /**
- * Answers every report, for May 2026 or the custom dates asked for, and the
- * lists the filters offer. The Budget is Ana's alone unless told otherwise.
+ * Answers every report, for May 2026 or the custom dates asked for, the lists
+ * the filters offer, and the drill-down with `drillDown`. The Budget is Ana's
+ * alone unless told otherwise.
  */
 export function stubReports({
+	role = "editor",
 	members = [ANA],
 	showAttributionOnSolo = false,
+	drillDown = () => DRILL_DOWN,
+}: {
+	role?: BudgetRole;
+	members?: { userId: string; name: string }[];
+	showAttributionOnSolo?: boolean;
+	drillDown?: (params: URLSearchParams) => ReportDrillDown;
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -95,6 +243,20 @@ export function stubReports({
 			startDate: params.get("startDate") ?? MAY.startDate,
 			endDate: params.get("endDate") ?? MAY.endDate,
 		};
+		if (path === "/api/budgets")
+			return Response.json([
+				{
+					id: "report-budget",
+					name: "Home",
+					currency: "USD",
+					mode: "zero_based",
+					timezone: "America/Los_Angeles",
+					role,
+					members,
+					showAttributionOnSolo,
+				},
+			]);
+		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
 		if (path.endsWith("/spending-breakdown"))
 			return Response.json({
 				...range,
@@ -126,10 +288,6 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
-		if (path === "/api/budgets")
-			return Response.json([
-				{ id: "report-budget", members, showAttributionOnSolo },
-			]);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);

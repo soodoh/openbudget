@@ -1,8 +1,13 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
+import {
+	ReportDrillDownContext,
+	type ReportFigureSource,
+} from "@/components/reports/report-figure";
 import {
 	activeReportFilters,
 	type ReportFilterScope,
@@ -15,6 +20,7 @@ import {
 	REPORT_FILTER_DIMENSIONS,
 } from "@/lib/contracts/report-filters";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
+import { cn } from "@/lib/utils";
 
 const reportTabs = [
 	{
@@ -59,9 +65,41 @@ export function Reports({
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
 	const [tabId, setTabId] = useState<string>(reportTabs[0].id);
 	const tab = reportTabs.find(({ id }) => id === tabId) ?? reportTabs[0];
+	/** The figure in the drawer; `opening` tells apart two clicks on one. */
+	const [drillDown, setDrillDown] = useState<{
+		figure: ReportFigureSource;
+		opening: number;
+	} | null>(null);
+	const openId = drillDown?.figure.id ?? null;
+	const drillDownContext = useMemo(
+		() => ({
+			openId,
+			open: (figure: ReportFigureSource) =>
+				setDrillDown((current) => ({
+					figure,
+					opening: (current?.opening ?? 0) + 1,
+				})),
+		}),
+		[openId],
+	);
+	const activePanel = useRef<HTMLDivElement>(null);
+
+	function closeDrillDown() {
+		// A filter may have removed the figure since it was clicked.
+		const figure = openId === null ? null : document.getElementById(openId);
+		(figure ?? activePanel.current)?.focus();
+		setDrillDown(null);
+	}
 
 	return (
-		<div className="mx-auto max-w-6xl space-y-5">
+		<div
+			className={cn(
+				"mx-auto max-w-6xl space-y-5",
+				// Fills the page under the app header, so the drawer sits at its bottom.
+				drillDown &&
+					"flex min-h-[calc(100svh-5.5rem)] flex-col md:min-h-[calc(100svh-6.5rem)]",
+			)}
+		>
 			<div>
 				<h1 className="text-2xl font-semibold">Reports</h1>
 				<p className="text-sm text-muted-foreground">
@@ -81,7 +119,14 @@ export function Reports({
 					/>
 				}
 			/>
-			<Tabs.Root value={tabId} onValueChange={setTabId} className="space-y-4">
+			<Tabs.Root
+				value={tabId}
+				onValueChange={(id) => {
+					setTabId(id);
+					setDrillDown(null);
+				}}
+				className="min-w-0 space-y-4"
+			>
 				<Tabs.List
 					aria-label="Budget reports"
 					className="flex flex-wrap gap-1 rounded-xl bg-muted p-1"
@@ -100,18 +145,32 @@ export function Reports({
 					<Tabs.Panel
 						key={id}
 						value={id}
+						ref={id === tab.id ? activePanel : undefined}
 						className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
 					>
-						<View
-							budgetId={budgetId}
-							currency={currency}
-							period={period}
-							filters={filters}
-							filtered={activeReportFilters(filters, scope).length > 0}
-						/>
+						<ReportDrillDownContext value={drillDownContext}>
+							<View
+								budgetId={budgetId}
+								currency={currency}
+								period={period}
+								filters={filters}
+								filtered={activeReportFilters(filters, scope).length > 0}
+							/>
+						</ReportDrillDownContext>
 					</Tabs.Panel>
 				))}
 			</Tabs.Root>
+			{drillDown && (
+				<DrillDownDrawer
+					key={drillDown.opening}
+					budgetId={budgetId}
+					currency={currency}
+					period={period}
+					filters={filters}
+					figure={drillDown.figure}
+					onClose={closeDrillDown}
+				/>
+			)}
 		</div>
 	);
 }

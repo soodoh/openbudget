@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
+import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportFilters } from "./report-filters";
 import type { ReportPeriod } from "./report-period";
 
@@ -122,6 +123,22 @@ export const queryKeys = {
 	) => [...reports(budgetId), "income-expense", period, filters] as const,
 	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
 		[...reports(budgetId), "net-worth", period, filters] as const,
+	/** `search` comes last, so the keys of one figure differ only there. */
+	reportDrillDown: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		target: ReportDrillDownTargetInput,
+		search: string,
+	) =>
+		[
+			...reports(budgetId),
+			"drill-down",
+			period,
+			filters,
+			target,
+			search,
+		] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
 	/** Nested under `transactions` so every ledger write refreshes the badge. */
 	reviewQueueSummary: (budgetId: string) =>
