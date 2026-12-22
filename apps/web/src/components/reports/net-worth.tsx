@@ -11,11 +11,12 @@ import {
 	ReportTable,
 	useReportAmount,
 } from "@/components/reports/report-layout";
-import {
-	DASHBOARD_ACCOUNT_FAMILIES,
-	DASHBOARD_ACCOUNT_FAMILY_LABELS,
-} from "@/lib/contracts/common";
+import { DASHBOARD_ACCOUNT_FAMILY_LABELS } from "@/lib/contracts/common";
 import type { NetWorthPoint } from "@/lib/contracts/planning";
+import {
+	netWorthFamilies,
+	netWorthFamilyAmount,
+} from "@/lib/contracts/report-presentation";
 import { useNetWorth } from "@/lib/hooks/use-reports";
 import { cn } from "@/lib/utils";
 
@@ -127,11 +128,7 @@ function FamilyTable({
 	points: NetWorthPoint[];
 	money: (amount: number) => string;
 }) {
-	const amountOf = (point: NetWorthPoint, family: string) =>
-		point.families.find((entry) => entry.family === family)?.[side] ?? 0;
-	const families = DASHBOARD_ACCOUNT_FAMILIES.filter((family) =>
-		points.some((point) => amountOf(point, family) !== 0),
-	);
+	const families = netWorthFamilies(points, side);
 	if (families.length === 0) return null;
 	return (
 		<section className="space-y-2">
@@ -146,7 +143,9 @@ function FamilyTable({
 					key: point.month,
 					cells: [
 						pointLabel(point),
-						...families.map((family) => money(amountOf(point, family))),
+						...families.map((family) =>
+							money(netWorthFamilyAmount(point, family, side)),
+						),
 					],
 				}))}
 			/>

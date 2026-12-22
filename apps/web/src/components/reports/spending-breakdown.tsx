@@ -1,7 +1,6 @@
 import { useId } from "react";
 import { ReportFigure } from "@/components/reports/report-figure";
 import {
-	formatReportPercent,
 	ReportBody,
 	ReportChart,
 	ReportEmpty,
@@ -13,6 +12,7 @@ import {
 	useReportAmount,
 } from "@/components/reports/report-layout";
 import type { PositiveInflowCategory } from "@/lib/contracts/planning";
+import { formatReportPercent } from "@/lib/contracts/report-presentation";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
 export function SpendingBreakdown({

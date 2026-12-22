@@ -47,12 +47,15 @@ export function ReportCommandBar({
 	timezone,
 	onPeriodChange,
 	filters,
+	exportControl,
 }: {
 	period: ReportPeriod;
 	timezone: string;
 	onPeriodChange: (period: ReportPeriod) => void;
 	/** The filter control. */
 	filters: React.ReactNode;
+	/** The control that downloads the report. */
+	exportControl: React.ReactNode;
 }) {
 	return (
 		<section
@@ -67,6 +70,7 @@ export function ReportCommandBar({
 				onPeriodChange={onPeriodChange}
 			/>
 			{filters}
+			{exportControl}
 		</section>
 	);
 }

@@ -6,7 +6,6 @@ import {
 import { ReportFigure } from "@/components/reports/report-figure";
 import {
 	formatReportMonth,
-	formatReportPercent,
 	ReportBody,
 	ReportChart,
 	ReportEmpty,
@@ -22,6 +21,7 @@ import {
 	REPORT_GROUPING_LABELS,
 	REPORT_GROUPING_MODES,
 } from "@/lib/contracts/report-grouping";
+import { formatReportPercent } from "@/lib/contracts/report-presentation";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
 
 export function IncomeExpense({
@@ -33,13 +33,14 @@ export function IncomeExpense({
 	mode,
 	grouping,
 	onGroupingChange,
+	includeCurrentMonth,
+	onIncludeCurrentMonthChange,
 }: ReportProps) {
 	const { data, error } = useIncomeExpense(budgetId, period, filters, grouping);
 	const money = useReportAmount(currency);
 	const [collapsedGroupIds, setCollapsedGroupIds] = useState<
 		ReadonlySet<string>
 	>(new Set());
-	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
 	const noEndedMonthId = useId();
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -194,7 +195,9 @@ export function IncomeExpense({
 							checked={noEndedMonth || includeCurrentMonth}
 							disabled={noEndedMonth}
 							aria-describedby={noEndedMonth ? noEndedMonthId : undefined}
-							onChange={(event) => setIncludeCurrentMonth(event.target.checked)}
+							onChange={(event) =>
+								onIncludeCurrentMonthChange(event.target.checked)
+							}
 						/>
 						Include current month
 					</label>

@@ -4,6 +4,7 @@ import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
+import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
 	ReportDrillDownContext,
 	type ReportFigureSource,
@@ -17,6 +18,7 @@ import type { ReportProps } from "@/components/reports/report-layout";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
 import type { BudgetMode } from "@/lib/contracts/common";
+import type { ReportType } from "@/lib/contracts/report-export";
 import {
 	NO_REPORT_FILTERS,
 	REPORT_FILTER_DIMENSIONS,
@@ -28,6 +30,7 @@ import { cn } from "@/lib/utils";
 const reportTabs = [
 	{
 		id: "spending",
+		report: "spending-breakdown",
 		label: "Spending Breakdown",
 		View: SpendingBreakdown,
 		dimensions: REPORT_FILTER_DIMENSIONS,
@@ -35,6 +38,7 @@ const reportTabs = [
 	},
 	{
 		id: "trends",
+		report: "spending-trends",
 		label: "Spending Trends",
 		View: SpendingTrends,
 		dimensions: REPORT_FILTER_DIMENSIONS,
@@ -42,6 +46,7 @@ const reportTabs = [
 	},
 	{
 		id: "income-expense",
+		report: "income-expense",
 		label: "Income vs. Expense",
 		View: IncomeExpense,
 		dimensions: REPORT_FILTER_DIMENSIONS,
@@ -49,6 +54,7 @@ const reportTabs = [
 	},
 	{
 		id: "net-worth",
+		report: "net-worth",
 		label: "Net Worth",
 		View: NetWorth,
 		dimensions: ["account", "member"],
@@ -56,6 +62,7 @@ const reportTabs = [
 	},
 ] as const satisfies (ReportFilterScope & {
 	id: string;
+	report: ReportType;
 	View: React.ComponentType<ReportProps>;
 })[];
 
@@ -76,6 +83,7 @@ export function Reports({
 	});
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
+	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
 	const [tabId, setTabId] = useState<string>(reportTabs[0].id);
 	const tab = reportTabs.find(({ id }) => id === tabId) ?? reportTabs[0];
 	/** The figure in the drawer; `opening` tells apart two clicks on one. */
@@ -131,12 +139,27 @@ export function Reports({
 						onFiltersChange={setFilters}
 					/>
 				}
+				exportControl={
+					<ReportExportMenu
+						// A failed export's message belongs to the report it was for.
+						key={tab.id}
+						budgetId={budgetId}
+						request={{
+							report: tab.report,
+							period,
+							filters,
+							grouping,
+							includeCurrentMonth,
+						}}
+					/>
+				}
 			/>
 			<Tabs.Root
 				value={tabId}
 				onValueChange={(id) => {
 					setTabId(id);
 					setDrillDown(null);
+					setIncludeCurrentMonth(false);
 				}}
 				className="min-w-0 space-y-4"
 			>
@@ -154,7 +177,7 @@ export function Reports({
 						</Tabs.Tab>
 					))}
 				</Tabs.List>
-				{reportTabs.map(({ id, View, ...scope }) => (
+				{reportTabs.map(({ id, View, report: _report, ...scope }) => (
 					<Tabs.Panel
 						key={id}
 						value={id}
@@ -171,6 +194,8 @@ export function Reports({
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}
+								includeCurrentMonth={includeCurrentMonth}
+								onIncludeCurrentMonthChange={setIncludeCurrentMonth}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>
