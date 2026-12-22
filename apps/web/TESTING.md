@@ -92,7 +92,11 @@ cd apps/web && bun run test:run <file> --silent=false
   component tests do not use this config or start the application server.
 - **Page API stubs:** Component tests for one page share one fake API and render
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
-  the page starts a new request, answer it in that helper once.
+  the page starts a new request, answer it in that helper once. A page with
+  several independent reports or sections keeps one stub file for each, holding
+  its types, default response and handler; the helper keeps the shared lists and
+  takes per-stub overrides (`reports/reports-harness.tsx`). A new report adds its
+  stub file and one `REPORT_STUBS` line; a changed one edits only its stub.
 - **Account fixtures:** Component tests build `AccountSummary` values with
   `makeAccount` from `src/__tests__/account-fixture.ts`, passing only the fields
   the test cares about.

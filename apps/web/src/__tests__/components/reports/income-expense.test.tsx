@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
 import {
-	DRILL_DOWN,
+	type incomeExpenseStub,
 	mayIncomeExpense,
+} from "@/__tests__/components/reports/income-expense-stub";
+import {
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
@@ -88,15 +91,13 @@ const REPORT: IncomeExpenseReport = {
 };
 
 async function renderMatrix(
-	incomeExpense: NonNullable<
-		Parameters<typeof stubReports>[0]
-	>["incomeExpense"] = REPORT,
+	incomeExpense: Parameters<typeof incomeExpenseStub>[0] = REPORT,
 	mode: BudgetMode = "forecast",
 ) {
 	const stub = stubReports({
 		mode,
-		incomeExpense,
-		drillDown: () => DRILL_DOWN,
+		"income-expense": incomeExpense,
+		"drill-down": () => DRILL_DOWN,
 	});
 	await renderReportsPage();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();

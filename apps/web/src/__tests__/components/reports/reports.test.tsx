@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { stubAmountsWorkspaceFetch } from "@/__tests__/components/amounts-workspace";
+import { mayIncomeExpense } from "@/__tests__/components/reports/income-expense-stub";
+import { MAY } from "@/__tests__/components/reports/report-stub";
 import {
-	MAY,
-	mayIncomeExpense,
 	renderReports,
 	renderReportsInShell,
 	requestUrl,

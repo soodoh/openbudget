@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
 import {
-	DRILL_DOWN,
 	renderReportsInShell,
 	renderReportsPage,
 	stubReports,
@@ -113,7 +113,7 @@ it("lists the lines behind a clicked Category under the report", async () => {
 
 it("switches to another figure, and closes with the report tab", async () => {
 	const { urls } = stubReports({
-		drillDown: (params) => {
+		"drill-down": (params) => {
 			const { role } = JSON.parse(params.get("target") ?? "{}");
 			return {
 				...DRILL_DOWN,
@@ -183,7 +183,7 @@ it("opens from the keyboard and returns focus to the figure on Escape or Close",
 
 it("follows the filters, and still returns focus once they redraw or remove the figure", async () => {
 	const { requests, urls } = stubReports({
-		drillDown: (params) =>
+		"drill-down": (params) =>
 			params.has("filters")
 				? { ...DRILL_DOWN, total: 9000, count: 1, rows: [DRILL_DOWN.rows[1]] }
 				: DRILL_DOWN,
@@ -235,7 +235,7 @@ it("follows the filters, and still returns focus once they redraw or remove the 
 
 it("searches and pages through every row without changing the total or the report", async () => {
 	const { urls } = stubReports({
-		drillDown: (params) => {
+		"drill-down": (params) => {
 			const rows = DRILL_DOWN.rows;
 			if (params.get("search") === "split")
 				return { ...DRILL_DOWN, matchCount: 1, rows: [rows[2]] };

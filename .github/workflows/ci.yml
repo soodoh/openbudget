@@ -94,7 +94,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run lint
-        run: bunx turbo run lint --filter=web
+        run: bun run lint
 
       - name: Check Drizzle migrations
         run: bunx turbo run db:check --filter=web

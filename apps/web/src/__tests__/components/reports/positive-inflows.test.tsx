@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { stubAmountsWorkspaceFetch } from "@/__tests__/components/amounts-workspace";
+import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
+import { MAY } from "@/__tests__/components/reports/report-stub";
 import {
-	DRILL_DOWN,
-	MAY,
 	renderReports,
 	renderReportsPage,
 	stubReports,
@@ -31,8 +31,8 @@ const drawer = page.getByRole("dialog", { name: /^Transactions for / });
 
 it("lists each Category with its group and net inflow apart from spending, and drills into one", async () => {
 	const { urls } = stubReports({
-		positiveInflowCategories: INFLOWS,
-		drillDown: () => ({ ...DRILL_DOWN, total: 4000 }),
+		"spending-breakdown": { positiveInflowCategories: INFLOWS },
+		"drill-down": () => ({ ...DRILL_DOWN, total: 4000 }),
 	});
 	await renderReportsPage();
 
@@ -101,7 +101,9 @@ it("shows the section in a period with only refunds", async () => {
 });
 
 it("masks the inflows under Hide Amounts", async () => {
-	stubReports({ positiveInflowCategories: INFLOWS });
+	stubReports({
+		"spending-breakdown": { positiveInflowCategories: INFLOWS },
+	});
 	const fetch = globalThis.fetch;
 	stubAmountsWorkspaceFetch(fetch);
 	await renderReports();
