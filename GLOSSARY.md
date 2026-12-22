@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them; **Loan Accounts** keep their terms), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them; **Loan Accounts** and credit cards keep their terms), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -179,7 +179,7 @@ A debt amortization and payoff simulator spanning single **Loan Accounts** and m
 _Avoid_: Debt calculator, mortgage tool
 
 **Carrying Balance**:
-The part of a credit card **Budget Account**'s debt that the **Loan Planner** lists: what the card owes in **Forecast Mode**, or what it owes minus the **Available** cash in its **Credit Card Payment Category**, never below zero, in **Zero-Based Mode**.
+The part of a credit card **Budget Account**'s debt that the **Loan Planner** lists: what the card owes in **Forecast Mode**, or what it owes through the current month minus the **Available** cash in its **Credit Card Payment Category**, never below zero, in **Zero-Based Mode**.
 _Avoid_: Revolving balance
 
 **Investment Account**:

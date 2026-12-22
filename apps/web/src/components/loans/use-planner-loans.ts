@@ -52,7 +52,9 @@ export function hasTerms({ kind, terms }: PlannerLoan): boolean {
  * account order. Every mount reads them again and waits for that read, because
  * the server posts due interest before it answers: the planner never starts
  * from a balance cached before then. A card with a Credit Card Payment Category
- * also waits for the budget grid, and is left out if that read fails.
+ * takes both what it owes and what is set aside from the budget grid's current
+ * month, so a transaction dated in a later month counts in neither; it waits for
+ * that read, and is left out if it fails.
  */
 export function usePlannerLoans(
 	budgetId: string,
@@ -77,7 +79,7 @@ export function usePlannerLoans(
 		grid.data?.groups.flatMap(({ categories }) => categories) ?? [];
 
 	const loans = open.flatMap((account): PlannerLoan[] => {
-		const owed = Math.max(0, -account.workingBalance);
+		let owed = Math.max(0, -account.workingBalance);
 		if (isLoanAccountType(account.type)) {
 			const { loanTerms: terms } = account;
 			return terms ? [{ kind: "loan", account, terms, debtBalance: owed }] : [];
@@ -88,7 +90,10 @@ export function usePlannerLoans(
 			const category = paymentCategories.find(
 				({ linkedAccountId }) => linkedAccountId === account.id,
 			);
-			if (!category) return [];
+			const cardPayment = category?.plan.cardPayment;
+			if (!category || !cardPayment) return [];
+			// The working balance counts later months, which Available doesn't.
+			owed = cardPayment.debt;
 			setAside = category.available;
 		}
 		const debtBalance = carryingBalance(owed, setAside);

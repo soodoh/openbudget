@@ -50,6 +50,10 @@ source.
 - Loan terms: every Loan Account has them and no other account does
   (`loanTermsRefusal`), within the limits `AccountService` applies
   (`loanTermsSchema`), both in `lib/contracts/loans.ts`.
+- Card terms: only a credit card Budget Account has them
+  (`cardTermsRefusal`), with both the APR and the minimum payment, within the
+  limits `AccountService` applies (`cardTermsSchema`), both in
+  `lib/contracts/loans.ts`.
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -378,6 +382,9 @@ no auto-interest, so each restores with the manual default (on) and no
 no start day from the first due date after the day of the restore. A version 13
 loan keeps its start day and month, so the next catch-up posts whatever came due
 since the backup, as it does for Scheduled Transactions.
+
+`upgradeFromVersion13` then reads a version 13 file as version 14. Version 13
+`accounts` had no card terms, so its credit cards restore without them.
 
 A backup never holds Market Data API keys, the Budget's Market Data settings, or
 the price and FX rate caches.

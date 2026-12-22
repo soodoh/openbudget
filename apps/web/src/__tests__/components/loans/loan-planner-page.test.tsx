@@ -55,6 +55,7 @@ async function renderPlanner({
 	hideAmounts = false,
 	width = 1280,
 	setAside,
+	owedThisMonth,
 	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -66,6 +67,11 @@ async function renderPlanner({
 	width?: number;
 	/** **Available** in each card's Credit Card Payment Category, by account ID. */
 	setAside?: Record<string, number>;
+	/**
+	 * What the budget grid says each card owes through this month, by account
+	 * ID. Defaults to its working balance, which counts later months too.
+	 */
+	owedThisMonth?: Record<string, number>;
 	client?: QueryClient;
 } = {}) {
 	await page.viewport(width, 900);
@@ -81,7 +87,17 @@ async function renderPlanner({
 			}
 			if (url === `/api/budgets/${BUDGET_ID}/grid?month=2026-01` && setAside) {
 				const categories = Object.entries(setAside).map(
-					([linkedAccountId, available]) => ({ linkedAccountId, available }),
+					([linkedAccountId, available]) => {
+						const card = current.find(({ id }) => id === linkedAccountId);
+						const debt =
+							owedThisMonth?.[linkedAccountId] ??
+							Math.max(0, -(card?.workingBalance ?? 0));
+						return {
+							linkedAccountId,
+							available,
+							plan: { cardPayment: { debt, creditOverspent: 0 } },
+						};
+					},
 				);
 				return Response.json({ groups: [{ categories }] });
 			}
@@ -488,6 +504,45 @@ describe("Loan Planner credit cards", () => {
 				makeCard({ workingBalance, linkedCategoryId: "visa-payment" }),
 			],
 			setAside: { visa: available },
+		});
+
+		await expect
+			.element(rail().getByRole("button", { name: /^Home Mortgage/ }))
+			.toBeVisible();
+		await expect.element(visa()).not.toBeInTheDocument();
+	});
+
+	it.each([
+		// $1,500.00 paid from checking next month is still set aside today.
+		["a payment dated next month", -250_000, 150_000, "$2,500.00"],
+		["a payment of all that's set aside", -200_000, 200_000, "$2,000.00"],
+	])(
+		"takes a Zero-Based card's debt and set-aside cash from this month, despite %s",
+		async (_, workingBalance, available, carried) => {
+			await renderPlanner({
+				accounts: [
+					makeCard({ workingBalance, linkedCategoryId: "visa-payment" }),
+				],
+				setAside: { visa: available },
+				owedThisMonth: { visa: 400_000 },
+			});
+
+			await expect.element(visa()).toMatchTextContent(carried);
+			await expect.element(detail()).toMatchTextContent(carried);
+		},
+	);
+
+	it("leaves out a fully covered card despite a purchase dated next month", async () => {
+		await renderPlanner({
+			accounts: [
+				makeLoan(),
+				makeCard({
+					workingBalance: -450_000,
+					linkedCategoryId: "visa-payment",
+				}),
+			],
+			setAside: { visa: 400_000 },
+			owedThisMonth: { visa: 400_000 },
 		});
 
 		await expect
