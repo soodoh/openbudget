@@ -2,11 +2,11 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import {
 	formatReportMonth,
-	formatReportPercent,
 	useReportAmount,
 } from "@/components/reports/report-layout";
 import { buttonVariants } from "@/components/ui/button";
 import type { DashboardCashFlowPayload } from "@/lib/contracts/dashboard";
+import { formatReportPercent } from "@/lib/contracts/report-presentation";
 import { REPORT_TYPE_LABELS } from "@/lib/contracts/report-types";
 import { cn } from "@/lib/utils";
 import { useSignedAmount } from "./use-signed-amount";

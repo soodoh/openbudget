@@ -6,7 +6,9 @@
  * provider request, in windows of at most 90 days, before any write, (3)
  * apply everything in one immediate write transaction (bun:sqlite
  * transactions cannot await), dispatching each link by Sync Mode and each
- * posted row through `POSTED_ROW_STAGES`.
+ * posted row through `POSTED_ROW_STAGES`. An Investment Account valued from
+ * its Holdings syncs those instead, whatever its Sync Mode, when the provider
+ * reports them (`holdings-sync.ts`).
  */
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -22,6 +24,12 @@ import {
 	openCredentials,
 	type ProviderFetchOutcome,
 } from "@/lib/bank-sync/bank-connection-service";
+import {
+	applyHoldings,
+	fetchAccountHoldings,
+	holdingsCurrencies,
+	syncsHoldings,
+} from "@/lib/bank-sync/holdings-sync";
 import { applyLinkedRows } from "@/lib/bank-sync/pipeline";
 import { runAfterIngestStages } from "@/lib/bank-sync/pipeline/after-ingest";
 import {
@@ -53,7 +61,10 @@ import {
 	chunkDayRange,
 	type Day,
 } from "@/lib/contracts/common";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type { Vault } from "@/lib/crypto/vault";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import type { DbExecutor, LedgerDb } from "@/lib/services/payee-service";
 import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
@@ -71,6 +82,8 @@ export interface SyncRunnerDeps {
 	/** Defaults to the shipped adapter with `providerDeps`. */
 	resolveProvider?: (id: BankSyncProviderId) => BankSyncProvider;
 	providerDeps?: ProviderDeps;
+	/** Caches FX rates before synced Holdings are valued; by default, from the network. */
+	fxRates?: FxRateRefresher;
 }
 
 export function resolveSyncProvider(
@@ -95,6 +108,8 @@ export interface SyncAccountScope {
 	externalAccountIds?: readonly string[];
 	/** Transaction-scope external account IDs (omit to default to `externalAccountIds`). */
 	transactionAccountIds?: readonly string[];
+	/** External account IDs whose Holdings to fetch as well. */
+	holdingsAccountIds?: readonly string[];
 }
 
 export { openCredentials };
@@ -128,17 +143,34 @@ export async function fetchSyncRange(
 		scope.transactionAccountIds && scope.transactionAccountIds.length > 0
 			? [...scope.transactionAccountIds]
 			: undefined;
+	const withHoldings = async (
+		result: FetchResult,
+	): Promise<ProviderFetchOutcome> => {
+		const { holdings, providerErrors } = await fetchAccountHoldings(
+			provider,
+			credentials,
+			scope.holdingsAccountIds ?? [],
+			result.accounts,
+		);
+		return {
+			ok: true,
+			holdings,
+			result: {
+				...result,
+				providerErrors: [...result.providerErrors, ...providerErrors],
+			},
+		};
+	};
 	try {
 		if (windows.length === 0) {
-			return {
-				ok: true,
-				result: await provider.fetch({
+			return await withHoldings(
+				await provider.fetch({
 					credentials,
 					syncState,
 					balancesOnly: true,
 					...(balanceScope ? { externalAccountIds: balanceScope } : {}),
 				}),
-			};
+			);
 		}
 		let state = syncState;
 		const results: FetchResult[] = [];
@@ -155,7 +187,7 @@ export async function fetchSyncRange(
 			state = result.nextSyncState;
 			results.push(result);
 		}
-		return { ok: true, result: mergeFetchResults(results) };
+		return await withHoldings(mergeFetchResults(results));
 	} catch (error) {
 		if (error instanceof BankSyncProviderError) return { ok: false, error };
 		throw error;
@@ -181,6 +213,25 @@ function mergeFetchResults(results: FetchResult[]): FetchResult {
 		nextSyncState: last.nextSyncState,
 		providerErrors: [...errors.values()],
 	};
+}
+
+/**
+ * Caches today's FX rates for the Holdings a fetch reported, so the write can
+ * value them. Network I/O: run it before the write transaction.
+ */
+export async function cacheHoldingsFxRates(
+	db: LedgerDb,
+	deps: Pick<SyncRunnerDeps, "fxRates">,
+	budgetId: string,
+	outcome: ProviderFetchOutcome,
+): Promise<void> {
+	if (!outcome.ok || !outcome.holdings) return;
+	const currencies = holdingsCurrencies(outcome.holdings);
+	if (currencies.length === 0) return;
+	await (deps.fxRates ?? createFxRateService(db)).refreshBudgetRates(
+		budgetId,
+		currencies,
+	);
 }
 
 /** The first day a sync of this link asks for. */
@@ -331,23 +382,37 @@ export function applySyncResult(
 			result.accounts,
 			link.externalAccountId,
 		);
+		const holdings = isHoldingsValuedAccount(account)
+			? outcome.holdings?.get(link.externalAccountId)
+			: undefined;
 		let linkCounts: OutcomeCounts = {};
-		switch (link.syncMode) {
-			case "transactions_and_balance":
-				linkCounts = applyLinkedRows(ctx, rows, collectIngested);
-				Object.assign(
-					linkCounts,
-					applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
-				);
-				break;
-			case "balance_only":
-				if (reported) {
-					linkCounts = applyBalanceOnly(ctx, {
-						balance: reported.balance,
-						today: budgetToday(tx, connection.budgetId, now),
-					});
-				}
-				break;
+		if (holdings !== undefined) {
+			// Valued from its Holdings, so the sync writes no ledger rows. Null means
+			// the provider could not supply them: keep what is stored.
+			if (holdings) {
+				linkCounts = applyHoldings(ctx, {
+					reported: holdings,
+					today: budgetToday(tx, connection.budgetId, now),
+				});
+			}
+		} else {
+			switch (link.syncMode) {
+				case "transactions_and_balance":
+					linkCounts = applyLinkedRows(ctx, rows, collectIngested);
+					Object.assign(
+						linkCounts,
+						applyRemovedRows(ctx, result.removedExternalTransactionIds ?? []),
+					);
+					break;
+				case "balance_only":
+					if (reported) {
+						linkCounts = applyBalanceOnly(ctx, {
+							balance: reported.balance,
+							today: budgetToday(tx, connection.budgetId, now),
+						});
+					}
+					break;
+			}
 		}
 		addOutcomeCounts(counts, linkCounts);
 
@@ -446,26 +511,38 @@ export async function runConnectionSync(
 			.run();
 		return toSyncRunResult(opened, {});
 	}
-	const links = db
-		.select()
+	const provider = resolveSyncProvider(deps, connection.provider);
+	const linked = db
+		.select({ link: bankAccountLink, account: financialAccount })
 		.from(bankAccountLink)
+		.innerJoin(
+			financialAccount,
+			eq(financialAccount.id, bankAccountLink.accountId),
+		)
 		.where(eq(bankAccountLink.bankConnectionId, connection.id))
 		.all()
-		.filter((link) => !linkIds || linkIds.includes(link.id));
-	const range = syncRangeFor(
-		links,
-		budgetToday(db, connection.budgetId, clock()),
+		.filter(({ link }) => !linkIds || linkIds.includes(link.id));
+	const links = linked.map(({ link }) => link);
+	const holdingsAccountIds = linked
+		.filter(({ account }) => syncsHoldings(provider, account))
+		.map(({ link }) => link.externalAccountId);
+	// Their transactions are not fetched either: a skipped row would be lost.
+	const ledgerLinks = links.filter(
+		(link) => !holdingsAccountIds.includes(link.externalAccountId),
 	);
-	const transactionAccountIds = links
-		.filter((link) => importsTransactions(link.syncMode))
-		.map((link) => link.externalAccountId);
 	const outcome = await fetchSyncRange(
-		resolveSyncProvider(deps, connection.provider),
+		provider,
 		opened.credentials,
 		connection.syncState ?? null,
-		range,
-		{ transactionAccountIds },
+		syncRangeFor(ledgerLinks, budgetToday(db, connection.budgetId, clock())),
+		{
+			transactionAccountIds: ledgerLinks
+				.filter((link) => importsTransactions(link.syncMode))
+				.map((link) => link.externalAccountId),
+			holdingsAccountIds,
+		},
 	);
+	await cacheHoldingsFxRates(db, deps, connection.budgetId, outcome);
 	try {
 		const outcomes = db.transaction(
 			(tx) => {

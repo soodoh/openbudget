@@ -12,6 +12,8 @@ import type {
 } from "./common";
 import {
 	FIXED_SYNC_MODE_DESCRIPTION,
+	HOLDINGS_SYNC_DESCRIPTION,
+	isInvestmentAccountType,
 	isOffBudgetOnlyAccountType,
 	SYNC_MODE_DESCRIPTIONS,
 } from "./common";
@@ -283,9 +285,11 @@ export function allowedSyncModes(type: AccountType): readonly SyncMode[] {
 
 /** What `mode` does for an account of `type`, for the Sync Mode picker. */
 export function syncModeDescription(mode: SyncMode, type: AccountType): string {
-	return allowedSyncModes(type).length === 1
-		? FIXED_SYNC_MODE_DESCRIPTION
-		: SYNC_MODE_DESCRIPTIONS[mode];
+	if (allowedSyncModes(type).length === 1) return FIXED_SYNC_MODE_DESCRIPTION;
+	const description = SYNC_MODE_DESCRIPTIONS[mode];
+	return mode === "balance_only" && isInvestmentAccountType(type)
+		? `${description} ${HOLDINGS_SYNC_DESCRIPTION}`
+		: description;
 }
 
 /** True for Sync Modes that import transactions (all but Balance Only). */

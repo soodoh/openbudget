@@ -14,7 +14,8 @@ import {
 	useUpdateBankConnectionSchedule,
 } from "@/lib/hooks/use-bank-sync";
 
-const timestamp = new Intl.DateTimeFormat(undefined, {
+/** "Dec 1, 2025, 12:00 PM", for sync times. */
+export const syncTimestamp = new Intl.DateTimeFormat(undefined, {
 	dateStyle: "medium",
 	timeStyle: "short",
 });
@@ -28,7 +29,11 @@ const intervalLabel = (minutes: number) =>
  * cooldown, so a refusal disables every Sync Now of the connection until the
  * server's `Retry-After` passes.
  */
-export function useSyncNow(budgetId: string, connectionId: string) {
+export function useSyncNow(
+	budgetId: string,
+	connectionId: string,
+	startedMessage = "Sync started. New transactions appear when it finishes.",
+) {
 	const sync = useSyncBankConnection(budgetId);
 	const [blocked, setBlocked] = useState(false);
 	const wait = retryAfterSeconds(sync.error);
@@ -43,7 +48,7 @@ export function useSyncNow(budgetId: string, connectionId: string) {
 		? sync.error.message
 		: sync.data
 			? sync.data.started
-				? "Sync started. New transactions appear when it finishes."
+				? startedMessage
 				: "A sync is already running."
 			: null;
 	return {
@@ -57,14 +62,26 @@ export function useSyncNow(budgetId: string, connectionId: string) {
 
 export type SyncNowController = ReturnType<typeof useSyncNow>;
 
-/** Owner or Editor: syncs every linked account of the connection. */
-export function SyncNowButton({ sync }: { sync: SyncNowController }) {
+/**
+ * Owner or Editor: syncs every linked account of the connection, or only the
+ * one `linkId` names.
+ */
+export function SyncNowButton({
+	sync,
+	linkId,
+	size,
+}: {
+	sync: SyncNowController;
+	linkId?: string;
+	size?: "sm";
+}) {
 	return (
 		<Button
 			type="button"
 			variant="outline"
+			size={size}
 			disabled={sync.disabled}
-			onClick={() => sync.start()}
+			onClick={() => sync.start(linkId)}
 		>
 			<RefreshCcw aria-hidden="true" />
 			{sync.pending ? "Starting…" : "Sync Now"}
@@ -133,7 +150,7 @@ export function ConnectionSchedule({
 			<div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
 				<p>
 					{connection.lastSyncedAt
-						? `Last synced ${timestamp.format(new Date(connection.lastSyncedAt))}`
+						? `Last synced ${syncTimestamp.format(new Date(connection.lastSyncedAt))}`
 						: "Not synced yet"}
 				</p>
 				{connection.syncing ? (
@@ -146,7 +163,7 @@ export function ConnectionSchedule({
 						<p className="flex items-center gap-1">
 							<Clock aria-hidden="true" className="size-3.5" />
 							{connection.nextSyncAt
-								? `Next sync ${timestamp.format(new Date(connection.nextSyncAt))}`
+								? `Next sync ${syncTimestamp.format(new Date(connection.nextSyncAt))}`
 								: "Next sync soon"}
 						</p>
 					)

@@ -31,6 +31,9 @@ export type ReportProps = {
 	/** The chosen grouping, for the reports that offer one. */
 	grouping: ReportGroupingMode;
 	onGroupingChange: (grouping: ReportGroupingMode) => void;
+	/** Income vs. Expense: whether its averages cover unfinished months. */
+	includeCurrentMonth: boolean;
+	onIncludeCurrentMonthChange: (include: boolean) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
@@ -43,10 +46,6 @@ const dayFormatter = new Intl.DateTimeFormat("en-US", {
 	day: "numeric",
 	year: "numeric",
 	timeZone: "UTC",
-});
-const percentFormatter = new Intl.NumberFormat("en-US", {
-	style: "percent",
-	maximumFractionDigits: 1,
 });
 
 const changePercentFormatter = new Intl.NumberFormat("en-US", {
@@ -67,10 +66,6 @@ export function formatReportDateRange({ startDate, endDate }: ReportDateRange) {
 	return startDate === endDate
 		? formatReportDay(startDate)
 		: `${formatReportDay(startDate)} – ${formatReportDay(endDate)}`;
-}
-
-export function formatReportPercent(ratio: number) {
-	return percentFormatter.format(ratio);
 }
 
 /** A change as a signed percentage. */

@@ -85,6 +85,11 @@ export interface RecurringOccurrenceDto {
 	transferAccountName: string | null;
 	payeeName: string | null;
 	categoryName: string | null;
+	/**
+	 * The schedule's account, transfer destination or a split's transfer
+	 * destination is closed, so none of its occurrences can be posted.
+	 */
+	cannotPost: boolean;
 	/** The schedule's amount, signed from its account's point of view. */
 	expectedAmount: Minor;
 	status: RecurringOccurrenceStatus;
@@ -103,19 +108,21 @@ export interface RecurringOccurrenceDto {
 
 /**
  * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
- * future, that nothing yet resolves and that has no Skip or Link override.
+ * future, that nothing yet resolves, that has no Skip or Link override and
+ * that posts to no closed account.
  */
 export function canEnterOccurrence(
 	occurrence: Pick<
 		RecurringOccurrenceDto,
-		"scheduleStatus" | "status" | "override" | "resolution"
+		"scheduleStatus" | "status" | "override" | "resolution" | "cannotPost"
 	>,
 ): boolean {
 	return (
 		occurrence.scheduleStatus === "active" &&
 		occurrence.status !== "skipped" &&
 		occurrence.override === null &&
-		occurrence.resolution === null
+		occurrence.resolution === null &&
+		!occurrence.cannotPost
 	);
 }
 

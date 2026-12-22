@@ -65,6 +65,7 @@ export function historyEntry(
 		transferAccountName: null,
 		payeeName: "Apple",
 		categoryName: "Subscriptions",
+		cannotPost: false,
 		expectedAmount: -299,
 		status: "paid_as_expected",
 		override: null,
