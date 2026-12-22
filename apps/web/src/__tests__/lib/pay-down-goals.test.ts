@@ -313,6 +313,28 @@ describe("Pay Down Goals", () => {
 			expect(list().doubleCountConflicts).toEqual([]);
 		});
 
+		it("still guards the liability after its Category is reassigned to another", () => {
+			new CategoryService(db).deleteCategory(BUDGET, "mortgage", "everyday");
+
+			expect(load(goalId).liabilities).toMatchObject([
+				{ accountId: mortgage, expenseCategoryId: "everyday" },
+			]);
+			expect(list().doubleCountConflicts).toMatchObject([
+				{
+					accountId: mortgage,
+					categories: [{ categoryId: "everyday", planned: 450_000 }],
+				},
+			]);
+		});
+
+		it("clears the link's Category when it is reassigned to an income Category", () => {
+			new CategoryService(db).deleteCategory(BUDGET, "mortgage", "salary");
+
+			expect(load(goalId).liabilities).toMatchObject([
+				{ accountId: mortgage, expenseCategoryId: null },
+			]);
+		});
+
 		it("keeps the link, without its Category, when the Category is deleted", () => {
 			new CategoryService(db).deleteCategory(BUDGET, "mortgage");
 			expect(load(goalId)).toMatchObject({
@@ -659,6 +681,96 @@ describe("Pay Down Goals", () => {
 				"Closed accounts can't be paid down",
 				null,
 			]);
+		});
+
+		it("plans nothing once the only linked account is closed", () => {
+			plan("salary", 100_000);
+			const card = addAccount("Sapphire", "credit_card", 0);
+			const goal = createPayDown({
+				monthlyPlanned: 20_000,
+				liabilities: [{ accountId: card }],
+			});
+			expect(totals()).toMatchObject({
+				plannedGoals: 20_000,
+				leftToBudget: 80_000,
+			});
+
+			accounts.update(BUDGET, card, { closed: true }, "owner");
+
+			expect(list().totalPlannedGoals).toBe(0);
+			expect(load(goal.id).monthlyPlanned).toBe(0);
+			expect(totals()).toMatchObject({
+				plannedGoals: 0,
+				leftToBudget: 100_000,
+			});
+		});
+
+		it.each([
+			["account type", { type: "checking" }],
+			["on-budget status", { onBudget: false }],
+		] as const)(
+			"plans nothing once a change of %s stops the only linked account counting",
+			(_, change) => {
+				const card = addAccount("Sapphire", "credit_card", 0);
+				const goal = createPayDown({
+					monthlyPlanned: 20_000,
+					liabilities: [{ accountId: card }],
+				});
+
+				accounts.update(BUDGET, card, change, "owner");
+
+				expect(list().totalPlannedGoals).toBe(0);
+				expect(load(goal.id).monthlyPlanned).toBe(0);
+				expect(totals().plannedGoals).toBe(0);
+			},
+		);
+
+		it("keeps what a Goal plans while it still tracks a liability, and what a Save Up Goal plans", () => {
+			const card = addAccount("Sapphire", "credit_card", 0);
+			const loan = addAccount("Student Loan", "other_liability", -1_000_000);
+			const goal = createPayDown({
+				monthlyPlanned: 30_000,
+				liabilities: [{ accountId: card }, { accountId: loan }],
+			});
+			goals.create(
+				BUDGET,
+				{ name: "Emergency Fund", targetAmount: 1e6, monthlyPlanned: 50_000 },
+				"owner",
+				NOW,
+			);
+
+			accounts.update(BUDGET, card, { closed: true }, "owner");
+
+			expect(load(goal.id).monthlyPlanned).toBe(30_000);
+			expect(list().totalPlannedGoals).toBe(80_000);
+			expect(totals().plannedGoals).toBe(80_000);
+		});
+
+		it("starts from nothing when a Goal left with a closed account tracks another", () => {
+			const card = addAccount("Sapphire", "credit_card", 0);
+			const loan = addAccount("Student Loan", "other_liability", -1_000_000);
+			const goal = createPayDown({
+				liabilities: [
+					{ accountId: card },
+					{ accountId: loan, minimumPayment: 5_000 },
+				],
+			});
+			const track = (trackingPath: "pay_down_goal" | "unplanned") =>
+				goals.setLiabilityTracking(
+					BUDGET,
+					goal.id,
+					loan,
+					{ trackingPath },
+					"owner",
+					NOW,
+				);
+			track("unplanned");
+			goals.update(BUDGET, goal.id, { monthlyPlanned: 20_000 }, "owner", NOW);
+			accounts.update(BUDGET, card, { closed: true }, "owner");
+
+			track("pay_down_goal");
+
+			expect(load(goal.id).monthlyPlanned).toBe(5_000);
 		});
 
 		it("refuses income Categories and escrow above the minimum", () => {

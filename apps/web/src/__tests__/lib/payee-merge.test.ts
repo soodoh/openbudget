@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	budget,
 	category,
@@ -12,12 +13,10 @@ import {
 	user,
 } from "@/db/schema";
 import type { PayeeAutoCategoryMode } from "@/lib/contracts/common";
-import {
-	type PayeeMergedContext,
-	PayeeMergeService,
-} from "@/lib/services/payee-merge";
+import { reportFiltersInput } from "@/lib/contracts/report-filters";
+import { PayeeMergeService } from "@/lib/services/payee-merge";
 import { PayeeService } from "@/lib/services/payee-service";
-import { transactionRulePayeeMergeHooks } from "@/lib/services/transaction-rule-payee-merge";
+import { SavedReportService } from "@/lib/services/saved-report-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -159,7 +158,7 @@ describe("PayeeMergeService.merge", () => {
 
 		const merged = merger.merge(
 			"budget",
-			{ survivorId: survivor.id, sourceIds: ["p-raw"] },
+			{ survivorId: survivor.id, sourceIds: ["p-raw", "p-raw"] },
 			"editor",
 		);
 
@@ -202,160 +201,58 @@ describe("PayeeMergeService.merge", () => {
 		return survivor;
 	}
 
-	it("folds several sources into the survivor across all four reference kinds", () => {
+	it("rolls the whole merge back when creating a Rename Payee rule fails", () => {
 		const survivor = seedThreePayees();
-
-		merger.merge(
-			"budget",
-			{ survivorId: survivor.id, sourceIds: ["p-a", "p-b", "p-a"] },
-			"owner",
-		);
-
-		expect(service.list("budget").map(({ id }) => id)).toEqual([survivor.id]);
-		expect(service.referenceCounts("budget").get(survivor.id)).toEqual({
-			transactions: 3,
-			splits: 1,
-			scheduledTransactions: 1,
-			scheduledSplits: 2,
-			transactionRules: 0,
-			total: 7,
-		});
-		expect(new Set(referencedPayeeIds())).toEqual(new Set([survivor.id, null]));
-	});
-
-	it("repoints SQL foreign-key tables and JSON Transaction Rule references via merge hooks, updating rule reference counts", () => {
-		const survivor = addPayee("p-survivor", "Amazon");
-		const source = addPayee("p-source", "AMZN");
-		addTransaction("tx-source", source.id);
 		const rules = new TransactionRuleService(db);
-		const rule = rules.create(
+		rules.create(
 			"budget",
 			{
-				name: "Amazon split",
-				conditions: [
-					{
-						field: "payee",
-						operator: "is",
-						payeeIds: [source.id, survivor.id],
-					},
-				],
-				actions: {
-					setPayeeId: source.id,
-					classification: {
-						type: "autoSplit",
-						mode: "percent",
-						lines: [
-							{
-								categoryId: "coffee-budget",
-								payeeId: source.id,
-								share: { type: "percent", basisPoints: 5000 },
-							},
-							{
-								categoryId: "dining-budget",
-								payeeId: null,
-								share: { type: "percent", basisPoints: 5000 },
-							},
-						],
-					},
-				},
+				name: "Corner Store",
+				conditions: [{ field: "payee", operator: "is", payeeIds: ["p-a"] }],
+				actions: { setPayeeId: "p-b" },
 			},
 			"owner",
 		);
-
-		expect(service.referenceCounts("budget").get(source.id)).toEqual({
-			transactions: 1,
-			splits: 0,
-			scheduledTransactions: 0,
-			scheduledSplits: 0,
-			transactionRules: 1,
-			total: 2,
-		});
-
-		// Without hooks, SQL FK columns repoint cleanly without attempting a SQL UPDATE on transaction_rule.
-		// With transactionRulePayeeMergeHooks, JSON rule references repoint to the survivor in the same transaction.
-		merger.merge(
+		const reports = new SavedReportService(db);
+		reports.create(
 			"budget",
-			{ survivorId: survivor.id, sourceIds: [source.id] },
-			"owner",
-			transactionRulePayeeMergeHooks,
+			{
+				name: "Corner Store",
+				reportType: "spending_breakdown",
+				groupingMode: null,
+				period: { kind: "relative", preset: "this_month" },
+				filters: reportFiltersInput.parse({ include: { payeeIds: ["p-a"] } }),
+			},
+			{ userId: "owner", role: "owner" },
 		);
-
-		expect(service.referenceCounts("budget").get(survivor.id)).toEqual({
-			transactions: 1,
-			splits: 0,
-			scheduledTransactions: 0,
-			scheduledSplits: 0,
-			transactionRules: 1,
-			total: 2,
+		const state = () => ({
+			...ledgerState(),
+			rules: rules.list("budget"),
+			reports: reports.list("budget"),
 		});
-		expect(rules.list("budget")).toEqual([
-			expect.objectContaining({
-				id: rule.id,
-				conditions: [
-					{
-						field: "payee",
-						enabled: true,
-						operator: "is",
-						payeeIds: [survivor.id],
-					},
-				],
-				actions: expect.objectContaining({
-					setPayeeId: survivor.id,
-					classification: expect.objectContaining({
-						lines: [
-							expect.objectContaining({ payeeId: survivor.id }),
-							expect.objectContaining({ payeeId: null }),
-						],
-					}),
-				}),
-			}),
-		]);
-	});
-
-	it("rolls the whole merge back when a follow-up hook fails", () => {
-		const survivor = seedThreePayees();
-		const before = ledgerState();
-		const onMerged = vi.fn(() => {
-			throw new Error("rule creation failed");
-		});
+		const before = state();
+		// Two sources create two rules; the second insert fails.
+		db.run(sql`
+			CREATE TRIGGER fail_second_rename_rule
+			BEFORE INSERT ON transaction_rule
+			WHEN (SELECT COUNT(*) FROM transaction_rule) >= 2
+			BEGIN
+				SELECT RAISE(ABORT, 'simulated rule failure');
+			END
+		`);
 
 		expect(() =>
 			merger.merge(
 				"budget",
-				{ survivorId: survivor.id, sourceIds: ["p-a", "p-b"] },
+				{
+					survivorId: survivor.id,
+					sourceIds: ["p-a", "p-b"],
+					createRenameRule: true,
+				},
 				"editor",
-				{ onMerged },
 			),
-		).toThrow("rule creation failed");
-		expect(onMerged).toHaveBeenCalledOnce();
-		expect(ledgerState()).toEqual(before);
-	});
-
-	it("hands the follow-up hook the merge transaction and the deleted source names", () => {
-		const survivor = seedThreePayees();
-		const onMerged = vi.fn((context: PayeeMergedContext) => {
-			// Writes through the hook's transaction see the merge in progress.
-			expect(
-				new PayeeService(context.tx).referenceCounts("budget").get(survivor.id)
-					?.total,
-			).toBe(7);
-		});
-
-		merger.merge(
-			"budget",
-			{ survivorId: survivor.id, sourceIds: ["p-b", "p-a"] },
-			"editor",
-			{ onMerged },
-		);
-
-		expect(onMerged).toHaveBeenCalledWith(
-			expect.objectContaining({
-				budgetId: "budget",
-				survivorId: survivor.id,
-				sourceIds: ["p-b", "p-a"],
-				sourceNames: ["Corner Str", "CORNER STORE 01"],
-			}),
-		);
+		).toThrow(/simulated rule failure/);
+		expect(state()).toEqual(before);
 	});
 
 	it.each(["Starting Balance", "reconciliation balance adjustment"])(
