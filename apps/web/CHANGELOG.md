@@ -1,5 +1,11 @@
 # web
 
+## 0.61.1
+
+### Patch Changes
+
+- d90af95: Stop offering Enter Now on the Recurring page and the Dashboard for a Scheduled Transaction that posts to a closed account.
+
 ## 0.61.0
 
 ### Minor Changes
