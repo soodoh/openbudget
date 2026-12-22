@@ -22,6 +22,24 @@ export const ReportDrillDownContext = createContext<{
 	open: (figure: ReportFigureSource) => void;
 }>({ openId: null, open: () => {} });
 
+/** What makes a button open the drawer for a figure. */
+export function useReportFigureButton() {
+	const { openId, open } = use(ReportDrillDownContext);
+	return ({ id, title, target }: ReportFigureSource) => ({
+		description: `Show transactions for ${title}`,
+		props: {
+			id,
+			"aria-current": openId === id || undefined,
+			onClick: () => open({ id, title, target }),
+			// Keeps a focused figure clear of the command bar and the drawer.
+			className:
+				openId !== null
+					? "scroll-mt-28 scroll-mb-[calc(45svh+1rem)]"
+					: undefined,
+		},
+	});
+}
+
 /**
  * A figure that opens the drill-down drawer. A zero `amount` has nothing to
  * list, so it renders as plain content; leave `amount` out when a zero can still
@@ -43,24 +61,26 @@ export function ReportFigure({
 		React.ComponentProps<"button">,
 		"aria-label" | "className" | "style" | "children"
 	>) {
-	const { openId, open } = use(ReportDrillDownContext);
+	const figureButton = useReportFigureButton();
 	if (amount === 0) return children;
-	const hint = `Show transactions for ${title}`;
+	const {
+		description,
+		props: { className: scrollClass, ...figureProps },
+	} = figureButton({ id, title, target });
 	const button = (
 		<button
 			type="button"
-			id={id}
 			// The browser's own tooltip would cover ours.
-			{...(tooltip ? { "aria-description": hint } : { title: hint })}
-			aria-current={openId === id || undefined}
-			onClick={() => open({ id, title, target })}
+			{...(tooltip
+				? { "aria-description": description }
+				: { title: description })}
+			{...figureProps}
 			className={cn(
 				"cursor-pointer rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
 				// Text figures; a chart bar has no children to underline.
 				children != null &&
 					"underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid aria-[current=true]:decoration-solid",
-				// Keeps a focused figure clear of the command bar and the drawer.
-				openId !== null && "scroll-mt-28 scroll-mb-[calc(45svh+1rem)]",
+				scrollClass,
 				className,
 			)}
 			{...props}

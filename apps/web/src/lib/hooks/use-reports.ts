@@ -3,6 +3,7 @@ import type {
 	IncomeExpenseReport,
 	NetWorthReport,
 	SpendingBreakdownReport,
+	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
 import {
@@ -56,6 +57,22 @@ export function useSpendingBreakdown(
 			fetchReport<SpendingBreakdownReport>(
 				`/api/budgets/${budgetId}/reports/spending-breakdown?${reportParams(period, filters)}`,
 				"Failed to fetch spending breakdown report",
+			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+export function useSpendingTrends(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+) {
+	return useQuery({
+		queryKey: queryKeys.spendingTrends(budgetId, period, filters),
+		queryFn: () =>
+			fetchReport<SpendingTrendsReport>(
+				`/api/budgets/${budgetId}/reports/spending-trends?${reportParams(period, filters)}`,
+				"Failed to fetch spending trends report",
 			),
 		enabled: Boolean(budgetId),
 	});
