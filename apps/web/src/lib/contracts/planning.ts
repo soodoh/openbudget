@@ -4,9 +4,14 @@ import {
 	type AccountType,
 	AUTO_ASSIGN_STRATEGIES,
 	type AutoAssignStrategy,
+	type AvatarMode,
 	type BudgetRole,
+	type BuiltInCsvPreset,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
+	type DashboardAccountFamily,
 	type Day,
+	INVITE_ROLES,
+	type InviteRole,
 	isValidDay,
 	isValidDayOfMonth,
 	isValidDayOfWeek,
@@ -22,6 +27,7 @@ import {
 	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
+import type { ReportDateRange } from "./report-period";
 
 export interface TargetDto extends TargetSpec {
 	id: string;
@@ -121,6 +127,17 @@ export function canFundCardPayoff(account: {
 	onBudget: boolean;
 }) {
 	return account.onBudget && account.type === "credit_card";
+}
+
+/**
+ * Only non-credit-card Categories can snooze a Target (`TargetService.setSnoozed`).
+ * Note: `validateNormalizedImport` still allows OpenBudget JSON backups to restore
+ * an app-created snooze on a Category that was relinked to a card afterwards.
+ */
+export function canSnoozeCategoryTarget(
+	linkedAccountId: string | null,
+): boolean {
+	return linkedAccountId === null;
 }
 
 export type { AutoAssignStrategy } from "./common";
@@ -347,6 +364,7 @@ export interface ImportRowPreview {
 export interface ImportPreviewResponse {
 	columns: string[];
 	rows: ImportRowPreview[];
+	detectedPreset?: BuiltInCsvPreset | null;
 }
 
 export interface ImportCommitInput {
@@ -368,11 +386,44 @@ export interface SpendingBreakdownItem {
 	amount: Minor;
 }
 
-export interface SpendingBreakdownReport {
-	startMonth: Month;
-	endMonth: Month;
+/** An expense Category that was refunded more than it spent. */
+export interface PositiveInflowCategory {
+	categoryId: string;
+	categoryName: string;
+	groupName: string;
+	/** Refunds less spending; always positive. */
+	amount: Minor;
+}
+
+export interface SpendingBreakdownReport extends ReportDateRange {
 	total: Minor;
 	items: SpendingBreakdownItem[];
+	/** Largest first. None of them counts towards `items` or `total`. */
+	positiveInflowCategories: PositiveInflowCategory[];
+}
+
+/** A Category Group's or a Category's net spending in each month of a report. */
+export interface SpendingTrendsSeries {
+	/** `null` is Uncategorized. */
+	id: string | null;
+	name: string | null;
+	/**
+	 * Its place among the Budget's expense groups, or among its group's
+	 * Categories, so filters never change its color. `null` is Uncategorized.
+	 */
+	colorIndex: number | null;
+	/** One amount per month, spending positive. A net refund is negative. */
+	amounts: Minor[];
+}
+
+export interface SpendingTrendsGroup extends SpendingTrendsSeries {
+	categories: SpendingTrendsSeries[];
+}
+
+export interface SpendingTrendsReport extends ReportDateRange {
+	months: Month[];
+	/** In the Budget's order, Uncategorized last. */
+	groups: SpendingTrendsGroup[];
 }
 
 export interface IncomeExpenseMonthRow {
@@ -382,22 +433,70 @@ export interface IncomeExpenseMonthRow {
 	net: Minor;
 }
 
-export interface IncomeExpenseReport {
-	startMonth: Month;
-	endMonth: Month;
+/** What one matrix row shows: an amount for each of the report's months, in order. */
+export interface IncomeExpenseAmounts {
+	amounts: Minor[];
+	total: Minor;
+}
+
+/**
+ * Income from one source: a Payee, or in Forecast Mode an income Category unless
+ * grouped by Payee. A `null` ID is No Payee or Uncategorized Income.
+ */
+export interface IncomeExpenseIncomeRow extends IncomeExpenseAmounts {
+	source: "payee" | "category";
+	id: string | null;
+	name: string | null;
+}
+
+/** Spending less refunds, so it is negative when refunds are larger. */
+export interface IncomeExpenseCategoryRow extends IncomeExpenseAmounts {
+	categoryId: string;
+	categoryName: string;
+}
+
+export interface IncomeExpenseGroupRow extends IncomeExpenseAmounts {
+	groupId: string;
+	groupName: string;
+	categories: IncomeExpenseCategoryRow[];
+}
+
+/**
+ * The matrix's income rows add up to `income`, and its groups and uncategorized
+ * expenses to `expenses`, in each month and in `total`. Rows with nothing but
+ * zeros are left out.
+ */
+export interface IncomeExpenseReport extends ReportDateRange {
 	rows: IncomeExpenseMonthRow[];
+	/** How many of `rows`, from the first, are months that have ended. */
+	completedMonths: number;
+	total: Omit<IncomeExpenseMonthRow, "month">;
+	incomeRows: IncomeExpenseIncomeRow[];
+	/** Category Groups and their Categories, in the Budget's own order. */
+	expenseGroups: IncomeExpenseGroupRow[];
+	uncategorizedExpenses: IncomeExpenseAmounts | null;
+}
+
+export interface NetWorthFamily {
+	family: DashboardAccountFamily;
+	/** The sum of the family's positive balances. */
+	assets: Minor;
+	/** The sum of its negative balances, as a positive amount. */
+	liabilities: Minor;
 }
 
 export interface NetWorthPoint {
 	month: Month;
+	/** Today's live balances, in place of the current month's end. */
+	isToday: boolean;
 	assets: Minor;
 	liabilities: Minor;
 	netWorth: Minor;
+	/** The same totals by account family, for those with an account included. */
+	families: NetWorthFamily[];
 }
 
-export interface NetWorthReport {
-	startMonth: Month;
-	endMonth: Month;
+export interface NetWorthReport extends ReportDateRange {
 	points: NetWorthPoint[];
 }
 
@@ -430,12 +529,54 @@ export interface BudgetMemberDto {
 	name: string;
 	email: string;
 	role: BudgetRole;
+	avatarMode: AvatarMode;
+	avatarEmoji: string | null;
+	/** Whether an uploaded Member Avatar exists to serve. */
+	hasAvatarImage: boolean;
 }
 
 export interface AddMemberInput {
 	email: string;
 	role: BudgetRole;
 }
+
+/** A pending Shareable Invite Link, as the server holds it. */
+export interface BudgetInviteDto {
+	id: string;
+	budgetId: string;
+	role: InviteRole;
+	createdByUserId: string | null;
+	createdAt: Date;
+	expiresAt: Date;
+}
+
+/** A pending Shareable Invite Link as it arrives over JSON. */
+export type BudgetInviteSummary = Omit<
+	BudgetInviteDto,
+	"createdAt" | "expiresAt"
+> & { createdAt: string; expiresAt: string };
+
+export const createInviteInput = z.object({
+	role: z.enum(INVITE_ROLES, {
+		error: "Invites grant the Editor or Viewer role",
+	}),
+});
+export type CreateInviteInput = z.infer<typeof createInviteInput>;
+
+export const redeemInviteInput = z.object({
+	token: z.string().trim().min(1, "An invite token is required"),
+});
+export type RedeemInviteInput = z.infer<typeof redeemInviteInput>;
+
+export const transferOwnershipInput = z.object({
+	targetUserId: z
+		.string()
+		.trim()
+		.min(1, "Choose a member to transfer ownership to"),
+	/** Stay an Owner beside the new one instead of stepping down to Editor. */
+	keepCoOwner: z.boolean().optional(),
+});
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipInput>;
 
 export interface UpdateMemberRoleInput {
 	role: BudgetRole;

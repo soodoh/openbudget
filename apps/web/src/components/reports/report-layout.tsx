@@ -1,17 +1,35 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Month } from "@/lib/contracts/common";
+import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
+import type { ReportFilters } from "@/lib/contracts/report-filters";
+import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
+import type {
+	ReportDateRange,
+	ReportPeriod,
+} from "@/lib/contracts/report-period";
 import { useFormatAmount } from "@/lib/hide-amounts";
 
 export type ReportProps = {
 	budgetId: string;
 	currency: string;
-	startMonth: Month;
-	endMonth: Month;
+	period: ReportPeriod;
+	filters: ReportFilters;
+	/** Whether any of the filters applies to this report. */
+	filtered: boolean;
+	mode: BudgetMode;
+	/** The chosen grouping, for the reports that offer one. */
+	grouping: ReportGroupingMode;
+	onGroupingChange: (grouping: ReportGroupingMode) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
 	month: "short",
+	year: "numeric",
+	timeZone: "UTC",
+});
+const dayFormatter = new Intl.DateTimeFormat("en-US", {
+	month: "short",
+	day: "numeric",
 	year: "numeric",
 	timeZone: "UTC",
 });
@@ -22,6 +40,16 @@ const percentFormatter = new Intl.NumberFormat("en-US", {
 
 export function formatReportMonth(month: Month) {
 	return monthFormatter.format(new Date(`${month}-01T00:00:00Z`));
+}
+
+export function formatReportDay(day: Day) {
+	return dayFormatter.format(new Date(`${day}T00:00:00Z`));
+}
+
+export function formatReportDateRange({ startDate, endDate }: ReportDateRange) {
+	return startDate === endDate
+		? formatReportDay(startDate)
+		: `${formatReportDay(startDate)} – ${formatReportDay(endDate)}`;
 }
 
 export function formatReportPercent(ratio: number) {
@@ -63,10 +91,28 @@ export function ReportEmpty({ children }: { children: React.ReactNode }) {
 	);
 }
 
+/** A loaded report under the dates the server resolved its period to. */
+export function ReportBody({
+	range,
+	children,
+}: {
+	range: ReportDateRange;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className="space-y-4">
+			<p className="text-sm text-muted-foreground">
+				{formatReportDateRange(range)}
+			</p>
+			{children}
+		</div>
+	);
+}
+
 export function ReportStats({
 	stats,
 }: {
-	stats: { label: string; value: string }[];
+	stats: { label: string; value: React.ReactNode }[];
 }) {
 	return (
 		<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">

@@ -1,11 +1,9 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { generateId } from "@/lib/id";
-import {
-	ReportService,
-	ReportServiceError,
-} from "@/lib/services/report-service";
+import { ReportService } from "@/lib/services/report-service";
 import { createTestDb } from "../test-utils";
 
 describe("ReportService", () => {
@@ -164,61 +162,58 @@ describe("ReportService", () => {
 			.run();
 	});
 
-	describe("month validation", () => {
-		it("rejects invalid startMonth, invalid endMonth, or startMonth > endMonth with 400", () => {
-			const invalidCases: Array<[string, string]> = [
-				["2026-13", "2026-13"],
-				["2026-01", "not-a-month"],
-				["2026-05", "2026-03"],
-			];
-
-			for (const [start, end] of invalidCases) {
-				for (const fn of [
-					() => service.getSpendingBreakdown(budgetId, start, end),
-					() => service.getIncomeExpense(budgetId, start, end),
-					() => service.getNetWorth(budgetId, start, end),
-				]) {
-					try {
-						fn();
-						expect.unreachable("Should have thrown 400");
-					} catch (err) {
-						expect(err).toBeInstanceOf(ReportServiceError);
-						expect((err as ReportServiceError).status).toBe(400);
-					}
-				}
-			}
-		});
-	});
-
-	describe("range cap", () => {
+	describe("fixed date validation", () => {
 		const reports: Array<[string, (start: string, end: string) => unknown]> = [
 			[
 				"getSpendingBreakdown",
-				(s, e) => service.getSpendingBreakdown(budgetId, s, e),
+				(startDate, endDate) =>
+					service.getSpendingBreakdown(budgetId, {
+						kind: "fixed",
+						startDate,
+						endDate,
+					}),
 			],
-			["getIncomeExpense", (s, e) => service.getIncomeExpense(budgetId, s, e)],
-			["getNetWorth", (s, e) => service.getNetWorth(budgetId, s, e)],
+			[
+				"getIncomeExpense",
+				(startDate, endDate) =>
+					service.getIncomeExpense(budgetId, {
+						kind: "fixed",
+						startDate,
+						endDate,
+					}),
+			],
+			[
+				"getNetWorth",
+				(startDate, endDate) =>
+					service.getNetWorth(budgetId, { kind: "fixed", startDate, endDate }),
+			],
 		];
 
-		it.each(reports)("%s accepts 60 months and rejects 61", (_name, run) => {
-			expect(run("2020-01", "2024-12")).toMatchObject({
-				startMonth: "2020-01",
-				endMonth: "2024-12",
-			});
-			for (const [start, end] of [
-				["2020-01", "2025-01"],
-				["0001-01", "9999-12"],
-			]) {
-				const thrown = () => run(start, end);
-				expect(thrown).toThrow(
-					expect.objectContaining({
-						name: "ReportServiceError",
-						status: 400,
-						message: expect.stringMatching(/60 months/),
-					}),
-				);
-			}
-		});
+		it.each(reports)(
+			"%s accepts 60 months and rejects longer, invalid and reversed ranges",
+			async (_name, run) => {
+				// getNetWorth is async (it caches FX rates first); the others are not.
+				expect(await run("2020-01-01", "2024-12-31")).toMatchObject({
+					startDate: "2020-01-01",
+					endDate: "2024-12-31",
+				});
+				for (const [start, end, message] of [
+					["2020-01-31", "2025-01-01", /60 months/],
+					["0001-01-01", "9999-12-31", /60 months/],
+					["2026-02-30", "2026-03-01", /valid start and end date/],
+					["2026-01-01", "not-a-day", /valid start and end date/],
+					["2026-05-02", "2026-05-01", /on or before/],
+				] as const) {
+					await expect(async () => run(start, end)).rejects.toThrow(
+						expect.objectContaining({
+							name: "ReportServiceError",
+							status: 400,
+							message: expect.stringMatching(message),
+						}),
+					);
+				}
+			},
+		);
 	});
 
 	describe("getSpendingBreakdown", () => {
@@ -389,12 +384,11 @@ describe("ReportService", () => {
 
 			const report = service.getSpendingBreakdown(
 				budgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			);
 
-			expect(report.startMonth).toBe("2026-03");
-			expect(report.endMonth).toBe("2026-03");
+			expect(report.startDate).toBe("2026-03-01");
+			expect(report.endDate).toBe("2026-03-31");
 			// Rent: 150000, Groceries: 6000 - 1500 = 4500, Dining: 4000 - 5000 = -1000 (excluded)
 			expect(report.items).toEqual([
 				{ categoryId: rentId, categoryName: "Rent", amount: 150000 },
@@ -503,7 +497,10 @@ describe("ReportService", () => {
 				])
 				.run();
 
-			const report = service.getIncomeExpense(budgetId, "2026-01", "2026-03");
+			const report = service.getIncomeExpense(
+				budgetId,
+				monthsReportPeriod("2026-01", "2026-03"),
+			);
 
 			expect(report.rows).toEqual([
 				{ month: "2026-01", income: 500000, expenses: 180000, net: 320000 },
@@ -639,8 +636,7 @@ describe("ReportService", () => {
 
 			const incomeExpense = service.getIncomeExpense(
 				budgetId,
-				"2026-01",
-				"2026-02",
+				monthsReportPeriod("2026-01", "2026-02"),
 			);
 			// Jan: income = 500000 (Ready to Assign only)
 			// Jan expenses = 150000 + 6000 + 4000 + 2500 - 1500 - 5000 - 2000 - 1000 = 153000
@@ -653,8 +649,7 @@ describe("ReportService", () => {
 
 			const janBreakdown = service.getSpendingBreakdown(
 				budgetId,
-				"2026-01",
-				"2026-01",
+				monthsReportPeriod("2026-01", "2026-01"),
 			);
 			// Rent: 150000, Groceries: 6000 - 1500 - 2000 = 2500, Uncategorized: 2500, Dining: 4000 - 5000 - 1000 = -2000 (excluded)
 			expect(janBreakdown.items).toEqual([
@@ -666,8 +661,7 @@ describe("ReportService", () => {
 
 			const febBreakdown = service.getSpendingBreakdown(
 				budgetId,
-				"2026-02",
-				"2026-02",
+				monthsReportPeriod("2026-02", "2026-02"),
 			);
 			expect(febBreakdown.items).toEqual([]);
 			expect(febBreakdown.total).toBe(0);
@@ -675,8 +669,7 @@ describe("ReportService", () => {
 			// Multi-month Spending Breakdown nets Feb's +10000 Rent refund against Jan's -150000 Rent
 			const twoMonthBreakdown = service.getSpendingBreakdown(
 				budgetId,
-				"2026-01",
-				"2026-02",
+				monthsReportPeriod("2026-01", "2026-02"),
 			);
 			expect(twoMonthBreakdown.items).toEqual([
 				{ categoryId: rentId, categoryName: "Rent", amount: 140000 },
@@ -886,8 +879,7 @@ describe("ReportService", () => {
 
 			const incomeExpense = service.getIncomeExpense(
 				forecastBudgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			);
 			// Income: 400000 - 5000 + 15000 + 25000 = 435000
 			// Expenses: 60000 - 3000 + 2000 - 4500 = 54500
@@ -898,8 +890,7 @@ describe("ReportService", () => {
 
 			const breakdown = service.getSpendingBreakdown(
 				forecastBudgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			);
 			// Groceries: 60000 - 3000 = 57000; Dining: -2500 (excluded); Paycheck/Interest excluded
 			expect(breakdown.items).toEqual([
@@ -997,17 +988,24 @@ describe("ReportService", () => {
 				.run();
 
 			expect(
-				service.getIncomeExpense(budgetId, "2026-04", "2026-04").rows,
+				service.getIncomeExpense(
+					budgetId,
+					monthsReportPeriod("2026-04", "2026-04"),
+				).rows,
 			).toEqual([
 				{ month: "2026-04", income: 0, expenses: 20000, net: -20000 },
 			]);
 			expect(
-				service.getSpendingBreakdown(budgetId, "2026-04", "2026-04"),
+				service.getSpendingBreakdown(
+					budgetId,
+					monthsReportPeriod("2026-04", "2026-04"),
+				),
 			).toEqual({
-				startMonth: "2026-04",
-				endMonth: "2026-04",
+				startDate: "2026-04-01",
+				endDate: "2026-04-30",
 				total: 20000,
 				items: [{ categoryId: rentId, categoryName: "Rent", amount: 20000 }],
+				positiveInflowCategories: [],
 			});
 
 			// Forecast Mode: uncategorized cross-boundary transfers excluded; categorized expense & income transfers included
@@ -1237,15 +1235,21 @@ describe("ReportService", () => {
 				.run();
 
 			expect(
-				service.getIncomeExpense(forecastBudgetId, "2026-04", "2026-04").rows,
+				service.getIncomeExpense(
+					forecastBudgetId,
+					monthsReportPeriod("2026-04", "2026-04"),
+				).rows,
 			).toEqual([
 				{ month: "2026-04", income: 22000, expenses: 18000, net: 4000 },
 			]);
 			expect(
-				service.getSpendingBreakdown(forecastBudgetId, "2026-04", "2026-04"),
+				service.getSpendingBreakdown(
+					forecastBudgetId,
+					monthsReportPeriod("2026-04", "2026-04"),
+				),
 			).toEqual({
-				startMonth: "2026-04",
-				endMonth: "2026-04",
+				startDate: "2026-04-01",
+				endDate: "2026-04-30",
 				total: 18000,
 				items: [
 					{
@@ -1254,12 +1258,13 @@ describe("ReportService", () => {
 						amount: 18000,
 					},
 				],
+				positiveInflowCategories: [],
 			});
 		});
 	});
 
 	describe("getNetWorth", () => {
-		it("includes tracking accounts, opening/adjustment entries, transfers, and prior balances accurately", () => {
+		it("includes tracking accounts, opening/adjustment entries, transfers, and prior balances accurately", async () => {
 			const now = new Date();
 			const tOut = generateId();
 			const tIn = generateId();
@@ -1351,9 +1356,12 @@ describe("ReportService", () => {
 				])
 				.run();
 
-			const report = service.getNetWorth(budgetId, "2026-01", "2026-03");
+			const report = await service.getNetWorth(
+				budgetId,
+				monthsReportPeriod("2026-01", "2026-03"),
+			);
 
-			expect(report.points).toEqual([
+			expect(report.points).toMatchObject([
 				// Jan: Tracking 500k + Checking 100k = 600k assets; CC -20k = 20k liabilities; NW = 580k
 				{
 					month: "2026-01",
@@ -1375,7 +1383,7 @@ describe("ReportService", () => {
 	});
 
 	describe("per-transaction isHidden semantics (ADR-0002)", () => {
-		it("excludes hidden transactions and their splits from Spending Breakdown and Income vs. Expense while keeping them in Net Worth (Zero-Based Mode)", () => {
+		it("excludes hidden transactions and their splits from Spending Breakdown and Income vs. Expense while keeping them in Net Worth (Zero-Based Mode)", async () => {
 			const now = new Date();
 			const hiddenSplitId = generateId();
 			const hiddenTransferOutId = generateId();
@@ -1504,8 +1512,7 @@ describe("ReportService", () => {
 
 			const spending = service.getSpendingBreakdown(
 				budgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			);
 			expect(spending.total).toBe(12000);
 			expect(spending.items).toEqual([
@@ -1514,8 +1521,7 @@ describe("ReportService", () => {
 
 			const incomeExpense = service.getIncomeExpense(
 				budgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			);
 			expect(incomeExpense.rows).toEqual([
 				{ month: "2026-03", income: 50000, expenses: 12000, net: 38000 },
@@ -1525,13 +1531,16 @@ describe("ReportService", () => {
 			// Checking = 100000 + 50000 + 20000 - 12000 - 8000 - 15000 - 10000 = 125000
 			// Tracking = +10000
 			// Total assets = 135000
-			const netWorth = service.getNetWorth(budgetId, "2026-03", "2026-03");
-			expect(netWorth.points).toEqual([
+			const netWorth = await service.getNetWorth(
+				budgetId,
+				monthsReportPeriod("2026-03", "2026-03"),
+			);
+			expect(netWorth.points).toMatchObject([
 				{ month: "2026-03", assets: 135000, liabilities: 0, netWorth: 135000 },
 			]);
 		});
 
-		it("excludes hidden income and expense transactions from Forecast Mode reports while keeping them in Net Worth", () => {
+		it("excludes hidden income and expense transactions from Forecast Mode reports while keeping them in Net Worth", async () => {
 			const now = new Date();
 			const forecastBudgetId = generateId();
 			const forecastCheckingId = generateId();
@@ -1655,20 +1664,31 @@ describe("ReportService", () => {
 				.run();
 
 			expect(
-				service.getSpendingBreakdown(forecastBudgetId, "2026-03", "2026-03"),
+				service.getSpendingBreakdown(
+					forecastBudgetId,
+					monthsReportPeriod("2026-03", "2026-03"),
+				),
 			).toMatchObject({
 				total: 40000,
 				items: [{ categoryId: foodCatId, categoryName: "Food", amount: 40000 }],
 			});
 			expect(
-				service.getIncomeExpense(forecastBudgetId, "2026-03", "2026-03").rows,
+				service.getIncomeExpense(
+					forecastBudgetId,
+					monthsReportPeriod("2026-03", "2026-03"),
+				).rows,
 			).toEqual([
 				{ month: "2026-03", income: 300000, expenses: 40000, net: 260000 },
 			]);
 			// Net worth includes hidden +100k and -25k: 300k + 100k - 40k - 25k = 335k
 			expect(
-				service.getNetWorth(forecastBudgetId, "2026-03", "2026-03").points,
-			).toEqual([
+				(
+					await service.getNetWorth(
+						forecastBudgetId,
+						monthsReportPeriod("2026-03", "2026-03"),
+					)
+				).points,
+			).toMatchObject([
 				{ month: "2026-03", assets: 335000, liabilities: 0, netWorth: 335000 },
 			]);
 		});

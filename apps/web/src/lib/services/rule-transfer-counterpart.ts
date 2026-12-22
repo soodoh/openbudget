@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, ne, notExists } from "drizzle-orm";
+import { and, eq, gte, isNull, lte, ne, notExists } from "drizzle-orm";
 import { financialAccount, transaction, transactionSplit } from "@/db/schema";
 import {
 	addDays,
@@ -6,7 +6,7 @@ import {
 	type ReviewStatus,
 } from "@/lib/contracts/common";
 import type { TransferCounterpartPlan } from "@/lib/contracts/transaction-rules";
-import { generateId } from "@/lib/id";
+import { linkLegs, saveCounterpart } from "@/lib/services/paired-transfer";
 import type { DbExecutor } from "@/lib/services/payee-service";
 
 /** How far apart, in days, a counterpart's date may be from the row's. */
@@ -89,8 +89,7 @@ export function planTransferCounterpart(
 
 /**
  * Pairs `source` with the other side in `targetAccountId`: links an existing
- * counterpart, or creates one. The counterpart keeps a Category only when it
- * is the Budget Account side of a transfer with a Tracking Account.
+ * counterpart, or creates one.
  */
 export function linkTransferCounterpart(
 	db: DbExecutor,
@@ -98,58 +97,33 @@ export function linkTransferCounterpart(
 	targetAccountId: string,
 	observer?: TransferWriteObserver,
 ): { counterpartId: string; created: boolean } {
-	const accounts = new Map(
-		db
-			.select({ id: financialAccount.id, onBudget: financialAccount.onBudget })
-			.from(financialAccount)
-			.where(inArray(financialAccount.id, [source.accountId, targetAccountId]))
-			.all()
-			.map((account) => [account.id, account.onBudget]),
-	);
-	const counterpartCarriesCategory =
-		accounts.get(targetAccountId) === true &&
-		accounts.get(source.accountId) === false;
-	const now = new Date();
 	const found = findTransferCounterpart(db, source, targetAccountId);
 	let counterpartId: string;
 	if (found) {
 		counterpartId = found.id;
 		observer?.touch(counterpartId);
-		db.update(transaction)
-			.set({
-				transferTransactionId: source.id,
-				...(counterpartCarriesCategory ? {} : { categoryId: null }),
-				updatedAt: now,
-			})
-			.where(eq(transaction.id, counterpartId))
-			.run();
 	} else {
-		counterpartId = generateId();
-		db.insert(transaction)
-			.values({
-				id: counterpartId,
-				accountId: targetAccountId,
-				date: source.date,
-				amount: -source.amount,
-				payeeId: null,
-				categoryId: null,
+		const target = db
+			.select({ attributedUserId: financialAccount.attributedUserId })
+			.from(financialAccount)
+			.where(eq(financialAccount.id, targetAccountId))
+			.get();
+		counterpartId = saveCounterpart(db, {
+			leg: source,
+			counterpart: undefined,
+			destination: { id: targetAccountId, ...target },
+			categoryId: null,
+			newLeg: {
 				memo: source.memo,
 				cleared: false,
-				reconciled: false,
-				transferTransactionId: source.id,
 				reviewStatus: source.reviewStatus,
 				reviewerId: source.reviewerId,
 				isHidden: source.isHidden,
-				entryKind: "normal",
-				createdAt: now,
-				updatedAt: now,
-			})
-			.run();
+			},
+			allowReconciled: false,
+		});
 		observer?.recordCreated(counterpartId);
 	}
-	db.update(transaction)
-		.set({ transferTransactionId: counterpartId, updatedAt: now })
-		.where(eq(transaction.id, source.id))
-		.run();
+	linkLegs(db, [source.id, counterpartId]);
 	return { counterpartId, created: !found };
 }

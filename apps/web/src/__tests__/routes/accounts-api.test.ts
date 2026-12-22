@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
 import { generateId } from "@/lib/id";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
+import { mockConfig } from "../test-config";
 import { createTestDb } from "../test-utils";
 
 describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts", () => {
@@ -37,9 +39,11 @@ describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts"
 	afterEach(() => {
 		vi.doUnmock("@/db");
 		vi.doUnmock("@/lib/auth-middleware");
+		vi.doUnmock("@/server/config");
 	});
 
 	async function loadHandlers(initialRole: BudgetRole = "owner") {
+		mockConfig();
 		let currentRole: BudgetRole = initialRole;
 		const requireBudgetAccess = vi.fn(
 			async (
@@ -225,5 +229,76 @@ describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts"
 		if (!(viewerDelete instanceof Response))
 			throw new Error("Expected Response");
 		expect(viewerDelete.status).toBe(403);
+	});
+
+	it("returns 409 when DELETE targets an account referenced by a Transaction Rule and deletes unreferenced accounts", async () => {
+		const { createHandler, deleteHandler, listHandler } =
+			await loadHandlers("owner");
+
+		const createEmpty = async (name: string) => {
+			const res = await createHandler({
+				request: new Request(
+					`http://localhost/api/budgets/${budgetId}/accounts`,
+					{
+						method: "POST",
+						body: JSON.stringify({ name, type: "savings" }),
+					},
+				),
+				params: { budgetId },
+			} as Parameters<typeof createHandler>[0]);
+			if (!(res instanceof Response)) throw new Error("Expected Response");
+			return (await res.json()) as { id: string; name: string };
+		};
+
+		const savings = await createEmpty("Savings");
+		const unused = await createEmpty("Unused");
+		const rules = new TransactionRuleService(db);
+		const rule = rules.create(
+			budgetId,
+			{
+				name: "Transfer to Savings",
+				conditions: [{ field: "memo", operator: "contains", value: "SAVE" }],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: savings.id,
+					},
+				},
+			},
+			"owner",
+		);
+
+		const conflict = await deleteHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/accounts/${savings.id}`,
+				{ method: "DELETE" },
+			),
+			params: { budgetId, accountId: savings.id },
+		} as Parameters<typeof deleteHandler>[0]);
+		if (!(conflict instanceof Response)) throw new Error("Expected Response");
+		expect(conflict.status).toBe(409);
+		expect(await conflict.json()).toEqual({
+			error: "Remove this account from Transaction Rules before deleting it",
+		});
+
+		const deleted = await deleteHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/accounts/${unused.id}`,
+				{ method: "DELETE" },
+			),
+			params: { budgetId, accountId: unused.id },
+		} as Parameters<typeof deleteHandler>[0]);
+		if (!(deleted instanceof Response)) throw new Error("Expected Response");
+		expect(deleted.status).toBe(200);
+
+		const remaining = await listHandler({
+			request: new Request(`http://localhost/api/budgets/${budgetId}/accounts`),
+			params: { budgetId },
+		} as Parameters<typeof listHandler>[0]);
+		if (!(remaining instanceof Response)) throw new Error("Expected Response");
+		expect(await remaining.json()).toEqual([
+			expect.objectContaining({ id: savings.id }),
+		]);
+		expect(rules.list(budgetId)).toEqual([rule]);
 	});
 });

@@ -1,0 +1,785 @@
+import { createHash } from "node:crypto";
+import {
+	type Day,
+	dayDistance,
+	foldPayeeName,
+	isCrossBoundaryTransfer,
+	type Minor,
+	TAG_COLORS,
+} from "@/lib/contracts/common";
+import {
+	BUDGETING_SCOPE_NOT_CONFIGURED,
+	FLEX_BUCKET_NOT_CONFIGURED,
+	ROLLOVER_NOT_CONFIGURED,
+} from "@/lib/contracts/forecast";
+import type {
+	MigrationPreviewMemberAttribution,
+	MigrationPreviewPairedTransfer,
+	MigrationPreviewTransferPairing,
+	MigrationPreviewUnpairedTransfer,
+	MigrationWarning,
+	MonarchBundlePayload,
+} from "@/lib/contracts/migration";
+import {
+	ImportServiceError,
+	parseCsv,
+	parseImportAmount,
+	parseImportDate,
+} from "@/lib/services/import-service";
+import type {
+	NormalizedAccount,
+	NormalizedBudgetImport,
+	NormalizedCategory,
+	NormalizedCategoryGroup,
+	NormalizedPayee,
+	NormalizedTag,
+	NormalizedTransaction,
+} from "../normalized-import";
+import type {
+	MigrationParseResult,
+	MigrationSourceAdapter,
+} from "../source-adapter";
+
+const DEFAULT_BUDGET_NAME = "Monarch Money";
+const DEFAULT_CURRENCY = "USD";
+const DEFAULT_TIMEZONE = "UTC";
+const MAX_REPORTED_ERRORS = 20;
+const MONARCH_TRANSFER_PAIRING_WINDOW_DAYS = 3;
+const OWNER_MAPPED_TO_LABEL = "Shared (importing user)";
+
+const RECOGNIZED_INCOME_CATEGORIES = new Set([
+	"income",
+	"paycheck",
+	"paychecks",
+	"salary",
+	"salaries",
+	"wages",
+	"payroll",
+	"bonus",
+	"bonuses",
+	"interest",
+	"dividend",
+	"dividends",
+	"dividends & capital gains",
+	"commission",
+	"commissions",
+	"pension",
+	"social security",
+]);
+
+interface ColumnIndexes {
+	date: number;
+	account: number;
+	amount: number;
+	merchant: number | undefined;
+	category: number | undefined;
+	originalStatement: number | undefined;
+	notes: number | undefined;
+	tags: number | undefined;
+	owner: number | undefined;
+	hidden: number | undefined;
+	id: number | undefined;
+}
+
+interface ParsedMonarchRow {
+	stableIndex: number;
+	date: Day;
+	accountName: string;
+	amount: Minor;
+	merchant: string | null;
+	rawCategory: string | null;
+	originalStatement: string | null;
+	notes: string | null;
+	tags: string[];
+	owner: string | null;
+	isHidden: boolean;
+	importId: string;
+}
+
+function normalizeHeader(header: string): string {
+	return header
+		.trim()
+		.toLowerCase()
+		.replace(/[_-]+/g, " ")
+		.replace(/\s+/g, " ");
+}
+
+function normalizeKeyPart(value: string | null): string {
+	if (!value) return "";
+	return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+}
+
+function isRecognizedIncomeCategory(name: string): boolean {
+	const normalized = name.trim().toLowerCase().replace(/\s+/g, " ");
+	return (
+		RECOGNIZED_INCOME_CATEGORIES.has(normalized) ||
+		normalized.endsWith(" income")
+	);
+}
+
+function isMonarchTransferCategory(name: string | null): boolean {
+	if (!name) return false;
+	const normalized = name.trim().toLowerCase().replace(/\s+/g, " ");
+	return normalized === "transfer" || normalized === "credit card payment";
+}
+
+function parseHiddenFlag(raw: string): boolean {
+	const normalized = raw.trim().toLowerCase();
+	return normalized === "true" || normalized === "yes" || normalized === "1";
+}
+
+function parseTagsCell(raw: string): string[] {
+	if (!raw.trim()) return [];
+	const seen = new Set<string>();
+	const tags: string[] = [];
+	for (const part of raw.split(",")) {
+		const trimmed = part.trim();
+		if (!trimmed) continue;
+		const key = normalizeKeyPart(trimmed);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		tags.push(trimmed);
+	}
+	return tags;
+}
+
+function cell(row: string[], index: number | undefined): string {
+	if (index === undefined) return "";
+	return (row[index] ?? "").trim();
+}
+
+function resolveColumns(
+	headerRow: string[],
+	fileName: string,
+	errors: string[],
+): ColumnIndexes | null {
+	const byName = new Map<string, number>();
+	for (let i = 0; i < headerRow.length; i++) {
+		const normalized = normalizeHeader(headerRow[i] ?? "");
+		if (normalized && !byName.has(normalized)) {
+			byName.set(normalized, i);
+		}
+	}
+
+	const date = byName.get("date");
+	const account = byName.get("account");
+	const amount = byName.get("amount");
+	const missing: string[] = [];
+	if (date === undefined) missing.push("Date");
+	if (account === undefined) missing.push("Account");
+	if (amount === undefined) missing.push("Amount");
+
+	if (missing.length > 0) {
+		errors.push(
+			`${fileName}: missing required column${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}.`,
+		);
+		return null;
+	}
+
+	return {
+		date: date as number,
+		account: account as number,
+		amount: amount as number,
+		merchant: byName.get("merchant"),
+		category: byName.get("category"),
+		originalStatement: byName.get("original statement"),
+		notes: byName.get("notes"),
+		tags: byName.get("tags"),
+		owner: byName.get("owner"),
+		hidden:
+			byName.get("hidden") ??
+			byName.get("hide from reports") ??
+			byName.get("is hidden"),
+		id: byName.get("id") ?? byName.get("transaction id"),
+	};
+}
+
+function computeContentHashImportId(
+	baseKey: string,
+	occurrenceIndex: number,
+): string {
+	const digest = createHash("sha256")
+		.update(`${baseKey}\u0000${occurrenceIndex}`)
+		.digest("hex")
+		.slice(0, 24);
+	return `monarch:hash:${digest}`;
+}
+
+function buildMemberAttribution(
+	rows: readonly ParsedMonarchRow[],
+	warnings: MigrationWarning[],
+): MigrationPreviewMemberAttribution[] {
+	const countsByKey = new Map<string, { label: string; rowCount: number }>();
+	let unassignedCount = 0;
+
+	for (const row of rows) {
+		if (!row.owner) {
+			unassignedCount += 1;
+			continue;
+		}
+		const key = normalizeKeyPart(row.owner);
+		const entry = countsByKey.get(key);
+		if (entry) {
+			entry.rowCount += 1;
+		} else {
+			countsByKey.set(key, { label: row.owner, rowCount: 1 });
+		}
+	}
+
+	if (countsByKey.size === 0) return [];
+
+	const named = [...countsByKey.values()]
+		.sort((a, b) => b.rowCount - a.rowCount || a.label.localeCompare(b.label))
+		.map(({ label, rowCount }) => ({
+			sourceOwner: label,
+			label,
+			rowCount,
+			mappedTo: OWNER_MAPPED_TO_LABEL,
+		}));
+
+	const result: MigrationPreviewMemberAttribution[] = [...named];
+	if (unassignedCount > 0) {
+		result.push({
+			sourceOwner: null,
+			label: "Unassigned",
+			rowCount: unassignedCount,
+			mappedTo: OWNER_MAPPED_TO_LABEL,
+		});
+	}
+
+	const ownerList = named.map(({ label }) => label).join(", ");
+	warnings.push({
+		code: "monarch_owner_attribution_shared",
+		message: `Monarch Owner labels (${ownerList}) will import as Shared under the importing user because a brand-new Migration Import Budget starts with only you.`,
+	});
+
+	return result;
+}
+
+interface TransferCandidatePair {
+	outflowIndex: number;
+	inflowIndex: number;
+	distance: number;
+	minDate: Day;
+	maxDate: Day;
+	minStableIndex: number;
+	maxStableIndex: number;
+}
+
+function pairMonarchTransfers(
+	rows: readonly ParsedMonarchRow[],
+	transactions: NormalizedTransaction[],
+	accountsByRef: ReadonlyMap<string, NormalizedAccount>,
+	warnings: MigrationWarning[],
+): MigrationPreviewTransferPairing | null {
+	const outflowsByAbsAmount = new Map<number, number[]>();
+	const inflowsByAbsAmount = new Map<number, number[]>();
+	const candidateIndexes: number[] = [];
+
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i];
+		if (!row || !isMonarchTransferCategory(row.rawCategory) || row.amount === 0)
+			continue;
+		candidateIndexes.push(i);
+		const absAmount = Math.abs(row.amount);
+		const bucket = row.amount < 0 ? outflowsByAbsAmount : inflowsByAbsAmount;
+		const list = bucket.get(absAmount) ?? [];
+		list.push(i);
+		bucket.set(absAmount, list);
+	}
+
+	if (candidateIndexes.length === 0) return null;
+
+	const candidatePairs: TransferCandidatePair[] = [];
+	for (const [absAmount, outflowIndexes] of outflowsByAbsAmount) {
+		const inflowIndexes = inflowsByAbsAmount.get(absAmount);
+		if (!inflowIndexes) continue;
+		for (const outflowIndex of outflowIndexes) {
+			const outTx = transactions[outflowIndex];
+			const outRow = rows[outflowIndex];
+			if (!outTx || !outRow) continue;
+			for (const inflowIndex of inflowIndexes) {
+				const inTx = transactions[inflowIndex];
+				const inRow = rows[inflowIndex];
+				if (!inTx || !inRow) continue;
+				if (outTx.accountRef === inTx.accountRef) continue;
+				const distance = dayDistance(outRow.date, inRow.date);
+				if (distance > MONARCH_TRANSFER_PAIRING_WINDOW_DAYS) continue;
+				const [minDate, maxDate] =
+					outRow.date <= inRow.date
+						? [outRow.date, inRow.date]
+						: [inRow.date, outRow.date];
+				const [minStableIndex, maxStableIndex] =
+					outRow.stableIndex <= inRow.stableIndex
+						? [outRow.stableIndex, inRow.stableIndex]
+						: [inRow.stableIndex, outRow.stableIndex];
+				candidatePairs.push({
+					outflowIndex,
+					inflowIndex,
+					distance,
+					minDate,
+					maxDate,
+					minStableIndex,
+					maxStableIndex,
+				});
+			}
+		}
+	}
+
+	candidatePairs.sort(
+		(a, b) =>
+			a.distance - b.distance ||
+			a.minDate.localeCompare(b.minDate) ||
+			a.maxDate.localeCompare(b.maxDate) ||
+			a.minStableIndex - b.minStableIndex ||
+			a.maxStableIndex - b.maxStableIndex,
+	);
+
+	const pairedIndexes = new Set<number>();
+	const paired: MigrationPreviewPairedTransfer[] = [];
+
+	for (const pair of candidatePairs) {
+		if (
+			pairedIndexes.has(pair.outflowIndex) ||
+			pairedIndexes.has(pair.inflowIndex)
+		)
+			continue;
+		const outTx = transactions[pair.outflowIndex];
+		const inTx = transactions[pair.inflowIndex];
+		const outRow = rows[pair.outflowIndex];
+		const inRow = rows[pair.inflowIndex];
+		if (!outTx || !inTx || !outRow || !inRow) continue;
+
+		pairedIndexes.add(pair.outflowIndex);
+		pairedIndexes.add(pair.inflowIndex);
+
+		outTx.transferRef = inTx.ref;
+		inTx.transferRef = outTx.ref;
+
+		const outAccount = accountsByRef.get(outTx.accountRef);
+		const inAccount = accountsByRef.get(inTx.accountRef);
+		if (
+			outAccount &&
+			inAccount &&
+			!isCrossBoundaryTransfer(outAccount, inAccount)
+		) {
+			outTx.categoryRef = null;
+			inTx.categoryRef = null;
+		}
+
+		paired.push({
+			fromAccount: outAccount?.name ?? outRow.accountName,
+			toAccount: inAccount?.name ?? inRow.accountName,
+			outflowDate: outRow.date,
+			inflowDate: inRow.date,
+			amount: inRow.amount,
+			dayDistance: pair.distance,
+			categoryLabel: outRow.rawCategory ?? inRow.rawCategory ?? "Transfer",
+		});
+	}
+
+	paired.sort(
+		(a, b) =>
+			a.outflowDate.localeCompare(b.outflowDate) ||
+			a.inflowDate.localeCompare(b.inflowDate) ||
+			a.fromAccount.localeCompare(b.fromAccount) ||
+			a.toAccount.localeCompare(b.toAccount) ||
+			a.amount - b.amount,
+	);
+
+	const unpaired: MigrationPreviewUnpairedTransfer[] = [];
+	for (const index of candidateIndexes) {
+		if (pairedIndexes.has(index)) continue;
+		const row = rows[index];
+		const tx = transactions[index];
+		if (!row || !tx) continue;
+		unpaired.push({
+			account: accountsByRef.get(tx.accountRef)?.name ?? row.accountName,
+			date: row.date,
+			amount: row.amount,
+			payee: row.merchant,
+			categoryLabel: row.rawCategory ?? "Transfer",
+		});
+	}
+
+	if (unpaired.length > 0) {
+		warnings.push({
+			code: "monarch_unpaired_transfers",
+			message: `${unpaired.length} Transfer / Credit Card Payment ${unpaired.length === 1 ? "row could" : "rows could"} not be paired within ±${MONARCH_TRANSFER_PAIRING_WINDOW_DAYS} days and will import as uncategorized.`,
+		});
+	}
+
+	return { paired, unpaired };
+}
+
+function capErrors(errors: string[]): string[] {
+	if (errors.length <= MAX_REPORTED_ERRORS) return errors;
+	return [
+		...errors.slice(0, MAX_REPORTED_ERRORS),
+		`…and ${errors.length - MAX_REPORTED_ERRORS} more problems.`,
+	];
+}
+
+function warnUnsupportedOptionalSlots(
+	bundle: MonarchBundlePayload,
+	warnings: MigrationWarning[],
+): void {
+	if (bundle.balanceHistoryFile != null) {
+		warnings.push({
+			code: "monarch_balance_history_not_yet_imported",
+			message: `Balance History CSV (${bundle.balanceHistoryFile.fileName}) isn't imported yet and was skipped.`,
+		});
+	}
+	if (bundle.budgetFile != null) {
+		warnings.push({
+			code: "monarch_budget_csv_not_yet_imported",
+			message: `Budget CSV (${bundle.budgetFile.fileName}) isn't imported yet and was skipped.`,
+		});
+	}
+	if (bundle.overrides && Object.keys(bundle.overrides).length > 0) {
+		warnings.push({
+			code: "monarch_overrides_not_yet_applied",
+			message:
+				"Custom Monarch preview overrides aren't applied yet and were ignored.",
+		});
+	}
+}
+
+function parseMonarchBundle(
+	bundle: MonarchBundlePayload,
+): MigrationParseResult {
+	const files = bundle.transactionsFiles;
+	if (files.length === 0) {
+		return {
+			ok: false,
+			errors: ["Upload at least one Monarch Transactions CSV file."],
+		};
+	}
+
+	const errors: string[] = [];
+	const warnings: MigrationWarning[] = [];
+	warnUnsupportedOptionalSlots(bundle, warnings);
+	const seenImportIds = new Set<string>();
+	const dedupedRows: ParsedMonarchRow[] = [];
+
+	for (const file of files) {
+		let rows: string[][];
+		try {
+			rows = parseCsv(file.contents);
+		} catch (error) {
+			if (error instanceof ImportServiceError) {
+				errors.push(`${file.fileName}: ${error.message}`);
+				continue;
+			}
+			throw error;
+		}
+
+		if (rows.length === 0) {
+			errors.push(`${file.fileName}: CSV file is empty.`);
+			continue;
+		}
+
+		const columns = resolveColumns(rows[0] ?? [], file.fileName, errors);
+		if (!columns) continue;
+
+		const perFileOccurrences = new Map<string, number>();
+
+		for (let i = 1; i < rows.length; i++) {
+			const row = rows[i] ?? [];
+			const rowNumber = i + 1;
+			const rawDate = cell(row, columns.date);
+			const accountName = cell(row, columns.account);
+			const rawAmount = cell(row, columns.amount);
+
+			const date = parseImportDate(rawDate);
+			if (!date) {
+				errors.push(
+					`${file.fileName} row ${rowNumber}: invalid Date "${rawDate}".`,
+				);
+			}
+			if (!accountName) {
+				errors.push(`${file.fileName} row ${rowNumber}: missing Account.`);
+			}
+			const amount = parseImportAmount(rawAmount, DEFAULT_CURRENCY);
+			if (amount === null) {
+				errors.push(
+					`${file.fileName} row ${rowNumber}: invalid Amount "${rawAmount}".`,
+				);
+			}
+			if (!date || !accountName || amount === null) continue;
+
+			const merchant = cell(row, columns.merchant) || null;
+			const rawCategory = cell(row, columns.category) || null;
+			const originalStatement = cell(row, columns.originalStatement) || null;
+			const notes = cell(row, columns.notes) || null;
+			const tags = parseTagsCell(cell(row, columns.tags));
+			const owner = cell(row, columns.owner) || null;
+			const isHidden = parseHiddenFlag(cell(row, columns.hidden));
+			const explicitId = cell(row, columns.id);
+
+			let importId: string;
+			if (explicitId) {
+				importId = `monarch:${explicitId}`;
+			} else {
+				const baseKey = [
+					normalizeKeyPart(accountName),
+					date,
+					String(amount),
+					normalizeKeyPart(merchant),
+					normalizeKeyPart(originalStatement),
+					normalizeKeyPart(notes),
+					normalizeKeyPart(rawCategory),
+				].join("\u0000");
+				const occurrenceIndex = perFileOccurrences.get(baseKey) ?? 0;
+				perFileOccurrences.set(baseKey, occurrenceIndex + 1);
+				importId = computeContentHashImportId(baseKey, occurrenceIndex);
+			}
+
+			if (seenImportIds.has(importId)) continue;
+			seenImportIds.add(importId);
+
+			dedupedRows.push({
+				stableIndex: dedupedRows.length,
+				date,
+				accountName,
+				amount,
+				merchant,
+				rawCategory,
+				originalStatement,
+				notes,
+				tags,
+				owner,
+				isHidden,
+				importId,
+			});
+		}
+	}
+
+	if (errors.length > 0) {
+		return { ok: false, errors: capErrors(errors) };
+	}
+
+	if (dedupedRows.length === 0) {
+		return {
+			ok: false,
+			errors: ["No transactions found in the uploaded Monarch CSV files."],
+		};
+	}
+
+	const accounts: NormalizedAccount[] = [];
+	const accountRefByKey = new Map<string, string>();
+	const ensureAccount = (name: string): string => {
+		const key = normalizeKeyPart(name);
+		const existing = accountRefByKey.get(key);
+		if (existing) return existing;
+		const ref = `account-${accounts.length + 1}`;
+		accountRefByKey.set(key, ref);
+		accounts.push({
+			ref,
+			name,
+			type: "checking",
+			onBudget: true,
+			closed: false,
+			notes: null,
+			sortOrder: accounts.length,
+			sourceBalance: null,
+		});
+		return ref;
+	};
+
+	const categoryGroups: NormalizedCategoryGroup[] = [];
+	let incomeGroupRef: string | null = null;
+	let expenseGroupRef: string | null = null;
+	const ensureGroup = (kind: "income" | "expense"): string => {
+		if (kind === "income") {
+			if (!incomeGroupRef) {
+				incomeGroupRef = "group-income";
+				categoryGroups.push({
+					ref: incomeGroupRef,
+					name: "Income",
+					kind: "income",
+					sortOrder: 0,
+					isHidden: false,
+					budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
+					flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+					rollover: { ...ROLLOVER_NOT_CONFIGURED },
+				});
+			}
+			return incomeGroupRef;
+		}
+		if (!expenseGroupRef) {
+			expenseGroupRef = "group-expenses";
+			categoryGroups.push({
+				ref: expenseGroupRef,
+				name: "Expenses",
+				kind: "expense",
+				sortOrder: 1,
+				isHidden: false,
+				budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
+				flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+				rollover: { ...ROLLOVER_NOT_CONFIGURED },
+			});
+		}
+		return expenseGroupRef;
+	};
+
+	const categories: NormalizedCategory[] = [];
+	const categoryRefByKey = new Map<string, string>();
+	const categoryCountByGroup = new Map<string, number>();
+	const ensureCategory = (name: string): string => {
+		const key = normalizeKeyPart(name);
+		const existing = categoryRefByKey.get(key);
+		if (existing) return existing;
+		const kind = isRecognizedIncomeCategory(name) ? "income" : "expense";
+		const groupRef = ensureGroup(kind);
+		const sortOrder = categoryCountByGroup.get(groupRef) ?? 0;
+		categoryCountByGroup.set(groupRef, sortOrder + 1);
+		const ref = `category-${categories.length + 1}`;
+		categoryRefByKey.set(key, ref);
+		categories.push({
+			ref,
+			groupRef,
+			name,
+			sortOrder,
+			isHidden: false,
+			notes: null,
+			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
+			rollover: { ...ROLLOVER_NOT_CONFIGURED },
+			linkedAccountRef: null,
+		});
+		return ref;
+	};
+
+	const payees: NormalizedPayee[] = [];
+	const payeeRefByFolded = new Map<string, string>();
+	const ensurePayee = (name: string | null): string | null => {
+		if (!name) return null;
+		const folded = foldPayeeName(name);
+		if (!folded) return null;
+		const existing = payeeRefByFolded.get(folded);
+		if (existing) return existing;
+		const ref = `payee-${payees.length + 1}`;
+		payeeRefByFolded.set(folded, ref);
+		payees.push({
+			ref,
+			name,
+			autoCategoryRef: null,
+			autoCategoryMode: "auto_learn",
+			isHidden: false,
+		});
+		return ref;
+	};
+
+	const tags: NormalizedTag[] = [];
+	const tagRefByKey = new Map<string, string>();
+	const ensureTag = (name: string): string => {
+		const key = normalizeKeyPart(name);
+		const existing = tagRefByKey.get(key);
+		if (existing) return existing;
+		const index = tags.length;
+		const ref = `tag-${index + 1}`;
+		tagRefByKey.set(key, ref);
+		tags.push({
+			ref,
+			name,
+			color: TAG_COLORS[index % TAG_COLORS.length],
+			isArchived: false,
+			sortOrder: index,
+		});
+		return ref;
+	};
+
+	const transactions: NormalizedTransaction[] = dedupedRows.map(
+		(row, index) => ({
+			ref: `tx-${index + 1}`,
+			accountRef: ensureAccount(row.accountName),
+			date: row.date,
+			amount: row.amount,
+			payeeRef: ensurePayee(row.merchant),
+			categoryRef:
+				row.rawCategory && !isMonarchTransferCategory(row.rawCategory)
+					? ensureCategory(row.rawCategory)
+					: null,
+			memo: row.notes,
+			originalStatement: row.originalStatement,
+			cleared: true,
+			reconciled: false,
+			transferRef: null,
+			reviewStatus: "reviewed",
+			reviewNote: null,
+			isHidden: row.isHidden,
+			entryKind: "normal",
+			importId: row.importId,
+			externalTransactionId: null,
+			matchState: "none",
+			matchedPreviousSnapshot: null,
+			transferPairSnapshot: null,
+			transferPairUnlinked: false,
+			scheduleRef: null,
+			createdAt: null,
+			tagRefs: row.tags.map(ensureTag),
+			splits: [],
+		}),
+	);
+
+	const accountsByRef = new Map(accounts.map((a) => [a.ref, a]));
+	const transferPairing = pairMonarchTransfers(
+		dedupedRows,
+		transactions,
+		accountsByRef,
+		warnings,
+	);
+	const memberAttribution = buildMemberAttribution(dedupedRows, warnings);
+
+	const data: NormalizedBudgetImport = {
+		budget: {
+			name: DEFAULT_BUDGET_NAME,
+			currency: DEFAULT_CURRENCY,
+			mode: "forecast",
+			timezone: DEFAULT_TIMEZONE,
+			referenceMonthlyIncome: null,
+			forecastLayout: "category",
+			flexLayoutInitialized: false,
+			flexBudgetRollover: { ...ROLLOVER_NOT_CONFIGURED },
+		},
+		accounts,
+		categoryGroups,
+		categories,
+		payees,
+		tags,
+		transactions,
+		assignments: [],
+		plannedEntries: [],
+		rolloverMoves: [],
+		rolloverResets: [],
+		targets: [],
+		targetSnoozes: [],
+		scheduledTransactions: [],
+		balanceSnapshots: [],
+		investmentHoldings: [],
+		syncedTransactionTombstones: [],
+		transactionRules: [],
+		focusedViews: [],
+		importMappings: [],
+	};
+
+	return {
+		ok: true,
+		data,
+		warnings,
+		sourceFormat: null,
+		previewMetadata: {
+			memberAttribution,
+			transferPairing,
+		},
+	};
+}
+
+/**
+ * Parses a multi-file Monarch Money CSV bundle into a **Forecast Mode**
+ * `NormalizedBudgetImport`.
+ */
+export const monarchCsvAdapter: MigrationSourceAdapter<"monarch"> = {
+	id: "monarch",
+	load: ({ bundle }) => parseMonarchBundle(bundle),
+};

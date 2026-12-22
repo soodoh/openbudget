@@ -1,8 +1,10 @@
 import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { payee, transactionRule } from "@/db/schema";
 import { autoSplitRuleIssues } from "@/lib/auto-split";
-import type { BudgetRole } from "@/lib/contracts/common";
+import { type BudgetRole, RULE_GUARD_STATUSES } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import {
+	authoringRuleLogicSchema,
 	type CreateTransactionRuleInput,
 	createTransactionRuleInput,
 	type PreviewTransactionRuleInput,
@@ -12,6 +14,7 @@ import {
 	type RuleCondition,
 	type RulePreviewSnapshot,
 	reorderTransactionRulesInput,
+	ruleRequiresRepair,
 	type TransactionRuleDefinition,
 	type TransactionRuleDto,
 	type TransactionRulePreview,
@@ -20,7 +23,6 @@ import {
 	type TransactionXRayInput,
 	transactionXRayInput,
 	type UpdateTransactionRuleInput,
-	unavailableRuleFeature,
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
@@ -28,6 +30,11 @@ import {
 	requireAccount,
 	requireOpenAccounts,
 } from "@/lib/services/account-service";
+import {
+	goalLinkColumns,
+	requireRuleGoalLink,
+} from "@/lib/services/goal-links";
+import { requireAttributionMember } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -47,16 +54,15 @@ import {
 	type RuleEvaluation,
 	type RuleSubject,
 	resolveRulePayeeName,
+	ruleGoalLink,
 } from "@/lib/services/rule-engine-service";
 import { planTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 import { requireTags } from "@/lib/services/tag-service";
 import { requireReviewer } from "@/lib/services/transaction-service";
 import {
-	isRowReference,
 	listRuleReferences,
 	type RuleReferenceKind,
 	type RuleReferenceSite,
-	removedMemberRuleWarning,
 } from "@/lib/transaction-rule-references";
 
 type RuleRow = typeof transactionRule.$inferSelect;
@@ -76,16 +82,6 @@ function toDto(row: RuleRow): TransactionRuleDto {
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};
-}
-
-function rejectUnavailable(conditions: RuleCondition[], actions: RuleActions) {
-	const unavailable = unavailableRuleFeature(conditions, actions);
-	if (unavailable) {
-		throw new ServiceError(
-			422,
-			`${unavailable} Transaction Rules are not available yet`,
-		);
-	}
 }
 
 /** Blocks an Auto-Split whose lines don't add up for the rule's conditions. */
@@ -114,12 +110,17 @@ function requirePayees(db: DbExecutor, budgetId: string, ids: string[]) {
 	}
 }
 
-/** Rejects a rule naming a Payee, Category, Tag, Account, or Reviewer outside the Budget. */
+/**
+ * Rejects a rule naming a Payee, Category, Tag, Account, Goal, or Reviewer
+ * outside the Budget.
+ */
 function requireRuleReferences(
 	db: DbExecutor,
 	budgetId: string,
 	conditions: RuleCondition[],
 	actions: RuleActions,
+	/** Whether its Goal may be archived, which the cascade then skips. */
+	{ allowArchivedGoal = false } = {},
 ) {
 	const references = listRuleReferences({ conditions, actions });
 	const ids = (kind: RuleReferenceKind, site?: RuleReferenceSite) => [
@@ -137,40 +138,13 @@ function requireRuleReferences(
 	for (const accountId of ids("account", "condition")) {
 		requireAccount(db, budgetId, accountId);
 	}
+	const link = ruleGoalLink(actions);
+	if (link) requireRuleGoalLink(db, budgetId, link, { allowArchivedGoal });
 	for (const reviewerId of ids("reviewer")) {
 		requireReviewer(db, budgetId, reviewerId);
 	}
-}
-
-/**
- * Flags the Budget's rules that name a member who just left it, as Reviewer
- * or Member Attribution, so Needs Attention lists them until they are fixed.
- */
-export function flagRulesNamingRemovedMember(
-	db: DbExecutor,
-	budgetId: string,
-	member: { userId: string; name: string },
-) {
-	const warning = removedMemberRuleWarning(member.name);
-	for (const rule of db
-		.select()
-		.from(transactionRule)
-		.where(eq(transactionRule.budgetId, budgetId))
-		.all()) {
-		const names = listRuleReferences(rule).some(
-			(ref) => !isRowReference(ref) && ref.id === member.userId,
-		);
-		if (!names) continue;
-		db.update(transactionRule)
-			.set({
-				hasWarning: true,
-				warningMessage: rule.warningMessage
-					? `${rule.warningMessage} ${warning}`
-					: warning,
-				updatedAt: new Date(),
-			})
-			.where(eq(transactionRule.id, rule.id))
-			.run();
+	for (const userId of ids("memberAttribution")) {
+		requireAttributionMember(db, budgetId, userId);
 	}
 }
 
@@ -181,8 +155,7 @@ const PREVIEW_ROW_LIMIT = 50;
 const FIRED_STATUSES: ReadonlySet<string> = new Set([
 	"matched",
 	"stopped_chain",
-	"already_split_guarded",
-	"transfer_category_skipped",
+	...Object.values(RULE_GUARD_STATUSES),
 ]);
 
 function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
@@ -198,6 +171,8 @@ function previewSnapshot(subject: RuleSubject): RulePreviewSnapshot {
 		isHidden: subject.isHidden,
 		reviewStatus: subject.reviewStatus,
 		reviewerId: subject.reviewerId,
+		attributedUserId: subject.attributedUserId ?? null,
+		...goalLinkColumns(goalLinkOf(subject)),
 		...(subject.splitLines && {
 			splitLines: subject.splitLines.map(({ payee, ...line }) => ({
 				...line,
@@ -240,6 +215,7 @@ function previewRow(
 							order: index + 1,
 							isDraft: step.ruleId === draftId,
 							stopped: step.status === "stopped_chain",
+							...(step.guards.length > 0 && { guards: step.guards }),
 						},
 					]
 				: [],
@@ -425,7 +401,7 @@ export class TransactionRuleService {
 		}
 
 		const sandbox = input.transaction;
-		requireAccount(this.db, budgetId, sandbox.accountId);
+		const account = requireAccount(this.db, budgetId, sandbox.accountId);
 		requireCategories(
 			this.db,
 			budgetId,
@@ -448,6 +424,8 @@ export class TransactionRuleService {
 			isHidden: false,
 			reviewStatus: "needs_review",
 			reviewerId: null,
+			// A new row inherits its account's Member Attribution, as on import.
+			attributedUserId: account.attributedUserId,
 			entryKind: sandbox.entryKind,
 		});
 		return xrayResult(evaluation, ruleSet.catalog, {
@@ -468,7 +446,6 @@ export class TransactionRuleService {
 			createTransactionRuleInput,
 			draft,
 		);
-		rejectUnavailable(input.conditions, input.actions);
 		requireValidAutoSplit(input.conditions, input.actions);
 		return this.db.transaction(
 			(tx) => {
@@ -527,18 +504,28 @@ export class TransactionRuleService {
 					input.conditions !== undefined || input.actions !== undefined;
 				if (
 					input.enabled === true &&
-					!existing.enabled &&
-					existing.hasWarning &&
-					!resolvesWarning
+					!resolvesWarning &&
+					ruleRequiresRepair(existing)
 				) {
 					throw new ServiceError(
 						422,
 						`Fix and save this rule before turning it on. ${existing.warningMessage ?? ""}`.trim(),
 					);
 				}
-				rejectUnavailable(conditions, actions);
-				requireValidAutoSplit(conditions, actions);
-				requireRuleReferences(tx, budgetId, conditions, actions);
+				const metadataOnlyOnDisabledWarned =
+					!resolvesWarning &&
+					input.enabled !== true &&
+					!existing.enabled &&
+					existing.hasWarning;
+				if (!metadataOnlyOnDisabledWarned) {
+					ledgerInput(authoringRuleLogicSchema, { conditions, actions });
+					requireValidAutoSplit(conditions, actions);
+					// Renaming a rule or turning it off doesn't link it to its Goal
+					// again, so one archived since is no reason to refuse.
+					requireRuleReferences(tx, budgetId, conditions, actions, {
+						allowArchivedGoal: !resolvesWarning && input.enabled !== true,
+					});
+				}
 				const row = tx
 					.update(transactionRule)
 					.set({

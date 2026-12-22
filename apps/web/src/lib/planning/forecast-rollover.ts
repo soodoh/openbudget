@@ -101,7 +101,7 @@ export interface RolloverMonth {
 }
 
 /** One stretch of a target's Rollover; `endMonth` is exclusive, null if open. */
-interface RolloverSpan {
+export interface RolloverSpan {
 	startMonth: Month;
 	startBalance: Minor;
 	endMonth: Month | null;
@@ -123,7 +123,7 @@ function rolloverSpans(settings: RolloverSettings): RolloverSpan[] {
 	);
 }
 
-function spanContaining(
+export function spanContaining(
 	settings: RolloverSettings,
 	month: Month,
 ): RolloverSpan | undefined {

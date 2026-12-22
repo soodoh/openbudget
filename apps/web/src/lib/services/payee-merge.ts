@@ -3,7 +3,7 @@ import { z } from "zod";
 import { payee } from "@/db/schema";
 import { type BudgetRole, isSystemPayeeName } from "@/lib/contracts/common";
 import type { MergePayeesInput, PayeeSummary } from "@/lib/contracts/ledger";
-import { PAYEE_REFERENCE_KINDS } from "@/lib/services/payee-references";
+import { PAYEE_FOREIGN_KEY_KINDS } from "@/lib/services/payee-references";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -88,7 +88,7 @@ export class PayeeMergeService {
 				}
 
 				// The payee FKs are ON DELETE SET NULL, so repoint before deleting.
-				for (const { table, column } of PAYEE_REFERENCE_KINDS) {
+				for (const { table, column } of PAYEE_FOREIGN_KEY_KINDS) {
 					tx.update(table)
 						.set({ payeeId: survivorId })
 						.where(inArray(column, sourceIds))

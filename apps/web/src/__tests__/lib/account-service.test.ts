@@ -5,11 +5,22 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	investmentHolding,
 	payee,
 	transaction,
 	user,
 } from "@/db/schema";
+import {
+	accountInvestmentSettingsRefusal,
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+	INVESTMENT_ACCOUNT_TYPES,
+} from "@/lib/contracts/common";
+import { MigrationImportService } from "@/lib/migration/migration-import-service";
 import { AccountService } from "@/lib/services/account-service";
+import { ExportService } from "@/lib/services/export-service";
+import { InvestmentService } from "@/lib/services/investment-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { createTestDb } from "../test-utils";
 
 describe("AccountService", () => {
@@ -64,6 +75,36 @@ describe("AccountService", () => {
 			{ ...saving, workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
 		]);
 		expect(service.list("other")).toEqual([other]);
+	});
+
+	it("records the day an account closed, in the Budget's timezone, and clears it on reopening", () => {
+		db.update(budget)
+			.set({ timezone: "America/Los_Angeles" })
+			.where(eq(budget.id, "budget"))
+			.run();
+		// Still April 19 in the Budget's timezone, though April 20 in UTC.
+		let now = new Date("2026-04-20T03:00:00Z");
+		const accounts = new AccountService(db, undefined, undefined, () => now);
+		const { id, closedDate } = accounts.create("budget", {
+			name: "Old Savings",
+			type: "savings",
+		});
+		expect(closedDate).toBeNull();
+
+		expect(accounts.update("budget", id, { closed: true }).closedDate).toBe(
+			"2026-04-19",
+		);
+
+		now = new Date("2026-06-15T19:00:00Z");
+		for (const edit of [{ name: "Older Savings" }, { closed: true }])
+			expect(accounts.update("budget", id, edit).closedDate).toBe("2026-04-19");
+
+		expect(
+			accounts.update("budget", id, { closed: false }).closedDate,
+		).toBeNull();
+		expect(accounts.update("budget", id, { closed: true }).closedDate).toBe(
+			"2026-06-15",
+		);
 	});
 
 	it.each([
@@ -643,5 +684,361 @@ describe("AccountService", () => {
 		expect(
 			service.list("budget").some((acc) => acc.id === emptyAccount.id),
 		).toBe(false);
+	});
+
+	it("enforces off-budget rules, subtype switching, holding-deletion guard, and live valuation for all 7 Investment Account subtypes", async () => {
+		for (const subtype of INVESTMENT_ACCOUNT_TYPES) {
+			expect(() =>
+				service.create(
+					"budget",
+					{ name: `Bad ${subtype}`, type: subtype, onBudget: true },
+					"editor",
+				),
+			).toThrow(expect.objectContaining({ status: 422 }));
+
+			const created = service.create(
+				"budget",
+				{ name: `Acc ${subtype}`, type: subtype },
+				"editor",
+			);
+			expect(created).toMatchObject({
+				type: subtype,
+				onBudget: false,
+				valuationMode: "holdings",
+				cashSettlementBalance: 0,
+			});
+		}
+
+		const crypto = service.create(
+			"budget",
+			{
+				name: "Crypto Vault",
+				type: "inv_crypto",
+				openingBalance: 50_000, // $500.00 ledger
+				cashSettlementBalance: 2_500, // $25.00 cash settlement
+			},
+			"editor",
+		);
+		db.insert(investmentHolding)
+			.values({
+				id: "h-btc",
+				accountId: crypto.id,
+				symbol: "BTC",
+				name: "Bitcoin",
+				assetClass: "crypto",
+				quantity: "0.12345678",
+				averageCostBasis: 6_000_000,
+				quoteCurrency: "USD",
+				pricingSource: "manual",
+				manualPrice: 8_000_000,
+			})
+			.run();
+
+		// Holdings mode reports live holdings + cashSettlementBalance as working/cleared, uncleared=0
+		expect(service.getById("budget", crypto.id)).toMatchObject({
+			workingBalance: 990_154,
+			clearedBalance: 990_154,
+			unclearedBalance: 0,
+			valuationMode: "holdings",
+			cashSettlementBalance: 2_500,
+		});
+
+		// Reject switching Investment Account to on-budget (422)
+		expect(() =>
+			service.update("budget", crypto.id, { onBudget: true }, "editor"),
+		).toThrow(expect.objectContaining({ status: 422 }));
+
+		// Allow switching among the 7 investment subtypes even with transactions and holdings
+		const switched = service.update(
+			"budget",
+			crypto.id,
+			{ type: "inv_brokerage" },
+			"editor",
+		);
+		expect(switched).toMatchObject({
+			type: "inv_brokerage",
+			onBudget: false,
+			workingBalance: 990_154,
+		});
+
+		// Require closing instead of deleting when holdings exist (409)
+		const holdingsOnlyAccount = service.create(
+			"budget",
+			{ name: "IRA", type: "inv_ira" },
+			"editor",
+		);
+		db.insert(investmentHolding)
+			.values({
+				id: "h-vti",
+				accountId: holdingsOnlyAccount.id,
+				symbol: "VTI",
+				name: "Vanguard Total Stock",
+				assetClass: "us_equity",
+				quantity: "10",
+				averageCostBasis: 20_000,
+				quoteCurrency: "USD",
+				pricingSource: "manual",
+				manualPrice: 25_000,
+			})
+			.run();
+		expect(() =>
+			service.delete("budget", holdingsOnlyAccount.id, "editor"),
+		).toThrow(expect.objectContaining({ status: 409 }));
+
+		// Toggling to balance_only via InvestmentService reports ledger balance ($500.00) while keeping holdings intact
+		const investments = new InvestmentService(db);
+		await investments.updateAccountSettings(
+			"budget",
+			crypto.id,
+			{ valuationMode: "balance_only" },
+			"editor",
+		);
+		const balanceOnly = service.getById("budget", crypto.id);
+		expect(balanceOnly).toMatchObject({
+			valuationMode: "balance_only",
+			workingBalance: 50_000,
+			clearedBalance: 50_000,
+			unclearedBalance: 0,
+			cashSettlementBalance: 2_500,
+		});
+		expect(
+			db
+				.select()
+				.from(investmentHolding)
+				.where(eq(investmentHolding.accountId, crypto.id))
+				.all(),
+		).toHaveLength(1);
+	});
+
+	it("enforces investment settings invariants when changing an Investment Account to a non-investment type so backups stay restorable", async () => {
+		const investments = new InvestmentService(db);
+		const brokerage = service.create(
+			"budget",
+			{
+				name: "Empty Brokerage",
+				type: "inv_brokerage",
+				valuationMode: "balance_only",
+				cashSettlementBalance: 2_500,
+			},
+			"editor",
+		);
+
+		// Non-zero cash settlement balance blocks switching away from Investment Account
+		expect(() =>
+			service.update("budget", brokerage.id, { type: "other_asset" }, "editor"),
+		).toThrow(expect.objectContaining({ status: 409 }));
+		expect(() =>
+			service.update(
+				"budget",
+				brokerage.id,
+				{ type: "checking", onBudget: true },
+				"editor",
+			),
+		).toThrow(expect.objectContaining({ status: 409 }));
+
+		// After clearing cashSettlementBalance, switching away resets valuationMode to default
+		await investments.updateAccountSettings(
+			"budget",
+			brokerage.id,
+			{ cashSettlementBalance: 0 },
+			"editor",
+		);
+		const convertedTracking = service.update(
+			"budget",
+			brokerage.id,
+			{ type: "other_asset" },
+			"editor",
+		);
+		expect(convertedTracking).toMatchObject({
+			type: "other_asset",
+			onBudget: false,
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+		const trackingRow = db
+			.select()
+			.from(financialAccount)
+			.where(eq(financialAccount.id, brokerage.id))
+			.get();
+		expect(trackingRow).toMatchObject({
+			type: "other_asset",
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+		expect(
+			accountInvestmentSettingsRefusal(convertedTracking.type, {
+				valuationMode: convertedTracking.valuationMode,
+				cashSettlementBalance: convertedTracking.cashSettlementBalance,
+			}),
+		).toBeNull();
+
+		// Same reset applies when switching an empty Investment Account to a Budget Account
+		const crypto = service.create(
+			"budget",
+			{
+				name: "Empty Crypto",
+				type: "inv_crypto",
+				valuationMode: "balance_only",
+			},
+			"editor",
+		);
+		const convertedChecking = service.update(
+			"budget",
+			crypto.id,
+			{ type: "checking", onBudget: true },
+			"editor",
+		);
+		expect(convertedChecking).toMatchObject({
+			type: "checking",
+			onBudget: true,
+			valuationMode: DEFAULT_INVESTMENT_VALUATION_MODE,
+			cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
+		});
+
+		// Exported v7 backup passes Migration Import validation cleanly
+		const backupJson = JSON.stringify(
+			new ExportService(db).exportBackup("budget", "owner"),
+		);
+		const preview = await new MigrationImportService(db).preview({
+			source: "openbudget_json",
+			contents: backupJson,
+		});
+		expect(preview.errors).toEqual([]);
+		expect(preview.canCommit).toBe(true);
+	});
+
+	it("refuses deleting an Account referenced by any Transaction Rule in criteria or Convert to Transfer while allowing close and unreferenced delete", () => {
+		const reserveIs = service.create("budget", {
+			name: "Reserve",
+			type: "savings",
+		});
+		const vaultIsNot = service.create("budget", {
+			name: "Vault",
+			type: "savings",
+		});
+		const savingsTarget = service.create("budget", {
+			name: "Savings",
+			type: "savings",
+		});
+		const cashClosed = service.create("budget", {
+			name: "Petty Cash",
+			type: "cash",
+		});
+		const unreferenced = service.create("budget", {
+			name: "Scratch Account",
+			type: "checking",
+		});
+		const foreignAccount = service.create("other", {
+			name: "Foreign Account",
+			type: "checking",
+		});
+		const rules = new TransactionRuleService(db);
+
+		const isCriterionRule = rules.create(
+			"budget",
+			{
+				name: "Reserve match",
+				conditions: [
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [reserveIs.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const isNotDisabledRule = rules.create(
+			"budget",
+			{
+				name: "Exclude Vault",
+				enabled: false,
+				conditions: [
+					{
+						field: "account",
+						enabled: false,
+						operator: "is_not",
+						accountIds: [vaultIsNot.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+		const transferRule = rules.create(
+			"budget",
+			{
+				name: "Sweep to Savings",
+				conditions: [{ field: "memo", operator: "contains", value: "SWEEP" }],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: savingsTarget.id,
+					},
+				},
+			},
+			"owner",
+		);
+		const cashRule = rules.create(
+			"budget",
+			{
+				name: "Petty Cash transfer",
+				conditions: [{ field: "memo", operator: "contains", value: "PETTY" }],
+				actions: {
+					classification: {
+						type: "convertToTransfer",
+						targetAccountId: cashClosed.id,
+					},
+				},
+			},
+			"owner",
+		);
+		rules.create(
+			"other",
+			{
+				name: "Foreign rule",
+				conditions: [
+					{
+						field: "account",
+						operator: "is",
+						accountIds: [foreignAccount.id],
+					},
+				],
+				actions: { setHidden: true },
+			},
+			"owner",
+		);
+
+		for (const guarded of [reserveIs, vaultIsNot, savingsTarget, cashClosed]) {
+			expect(() => service.delete("budget", guarded.id, "owner")).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message:
+						"Remove this account from Transaction Rules before deleting it",
+				}),
+			);
+		}
+
+		// Closing a rule-referenced account remains allowed and leaves rules untouched.
+		expect(
+			service.update("budget", cashClosed.id, { closed: true }, "owner").closed,
+		).toBe(true);
+
+		// Unreferenced account with no transactions or scheduled transfers still deletes normally.
+		service.delete("budget", unreferenced.id, "owner");
+
+		expect(service.list("budget").map(({ id }) => id)).toEqual([
+			reserveIs.id,
+			vaultIsNot.id,
+			savingsTarget.id,
+			cashClosed.id,
+		]);
+		expect(rules.list("budget")).toEqual([
+			isCriterionRule,
+			isNotDisabledRule,
+			transferRule,
+			cashRule,
+		]);
 	});
 });

@@ -16,6 +16,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, FlaskConical, Play, Plus, Search } from "lucide-react";
 import { useState } from "react";
+import { MemberAttributionFilterSelect } from "@/components/member-attribution-controls";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -34,7 +35,10 @@ import {
 	TRANSACTION_RULE_FILTERS,
 	type TransactionRuleFilter,
 } from "@/lib/contracts/common";
-import type { TransactionRuleDto } from "@/lib/contracts/transaction-rules";
+import {
+	ruleRequiresRepair,
+	type TransactionRuleDto,
+} from "@/lib/contracts/transaction-rules";
 import {
 	useDeleteTransactionRule,
 	useReorderTransactionRules,
@@ -43,8 +47,10 @@ import {
 	useUpdateTransactionRule,
 } from "@/lib/hooks/use-transaction-rules";
 import {
+	canShowRuleAttribution,
 	describeRuleActions,
 	describeRuleConditions,
+	ruleMatchesAttributionFilter,
 	ruleMatchesFilter,
 } from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
@@ -65,12 +71,14 @@ export function RulesSettings({
 	role,
 	mode,
 	currency,
+	showAttributionOnSolo,
 	initialEditor,
 }: {
 	budgetId: string;
 	role: BudgetRole;
 	mode: BudgetMode;
 	currency: string;
+	showAttributionOnSolo?: boolean;
 	/** Opens the editor on load: a saved rule or a pre-filled new rule. */
 	initialEditor?: RuleEditorTarget;
 }) {
@@ -84,12 +92,14 @@ export function RulesSettings({
 	const readOnly = role === "viewer";
 	const rulesQuery = useTransactionRules(budgetId);
 	const matches = useTransactionRuleMatches(budgetId).data;
-	const names = useRuleNames(budgetId, mode, currency);
+	const names = useRuleNames(budgetId, mode, currency, showAttributionOnSolo);
 	const updateRule = useUpdateTransactionRule(budgetId);
 	const deleteRule = useDeleteTransactionRule(budgetId);
 	const reorderRules = useReorderTransactionRules(budgetId);
 	const [search, setSearch] = useState("");
 	const [filter, setFilter] = useState<TransactionRuleFilter>("all");
+	/** A member's user ID, `shared`, or empty for every rule (Member Attribution). */
+	const [attribution, setAttribution] = useState("");
 	const [ruleToDelete, setRuleToDelete] = useState<TransactionRuleDto | null>(
 		null,
 	);
@@ -113,19 +123,21 @@ export function RulesSettings({
 	const visible = rows.filter(
 		({ rule, summary }) =>
 			ruleMatchesFilter(rule, filter) &&
+			ruleMatchesAttributionFilter(rule, attribution) &&
 			[rule.name, summary.conditions, summary.actions, rule.warningMessage]
 				.join("\n")
 				.toLocaleLowerCase()
 				.includes(term),
 	);
 	// Reordering a subset would hide where the hidden rules end up.
-	const dragDisabled = filter !== "all" || term !== "";
+	const dragDisabled = filter !== "all" || attribution !== "" || term !== "";
 	const mutationError =
 		updateRule.error ?? deleteRule.error ?? reorderRules.error;
 
 	function clearFilters() {
 		setSearch("");
 		setFilter("all");
+		setAttribution("");
 	}
 
 	function handleDragEnd({ active, over }: DragEndEvent) {
@@ -243,6 +255,18 @@ export function RulesSettings({
 							{TRANSACTION_RULE_FILTER_LABELS[id]}
 						</button>
 					))}
+					{canShowRuleAttribution(names) && (
+						<MemberAttributionFilterSelect
+							ariaLabel="Member Attribution"
+							members={[...names.members].map(([userId, name]) => ({
+								userId,
+								name,
+							}))}
+							value={attribution}
+							onChange={setAttribution}
+							className="ml-1"
+						/>
+					)}
 				</fieldset>
 			</div>
 
@@ -384,8 +408,12 @@ export function RulesSettings({
 				rules={rules}
 				target={editor}
 				onTargetChange={setEditor}
-				renderFooterActions={({ ruleId, dirty, preview }) =>
-					ruleId && !dirty && !readOnly ? (
+				renderFooterActions={({ ruleId, dirty, preview }) => {
+					const savedRule = ruleId
+						? rules.find((rule) => rule.id === ruleId)
+						: undefined;
+					const blocked = !savedRule || ruleRequiresRepair(savedRule);
+					return ruleId && !dirty && !readOnly && !blocked ? (
 						<Button
 							type="button"
 							size="sm"
@@ -395,15 +423,15 @@ export function RulesSettings({
 								setEditor(null);
 								setApplyScope({
 									ruleId,
-									name: rules.find((rule) => rule.id === ruleId)?.name ?? null,
+									name: savedRule.name,
 								});
 							}}
 						>
 							<Play aria-hidden="true" className="size-3.5" />
 							Apply to {preview?.total ?? "…"}…
 						</Button>
-					) : null
-				}
+					) : null;
+				}}
 				renderPreviewCardActions={(row) => (
 					<Button
 						type="button"

@@ -289,15 +289,15 @@ describe("Migration Import: Forecast planning state", () => {
 		);
 	}
 
-	it("restores the same Remaining for every row and month, in both layouts", () => {
+	it("restores the same Remaining for every row and month, in both layouts", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const contents = backupOf(budgetId);
 
-		const preview = service.preview({ source: SOURCE, contents });
+		const preview = await service.preview({ source: SOURCE, contents });
 		expect(preview.errors).toEqual([]);
 		expect(preview.warnings).toEqual([]);
 		expect(preview.canCommit).toBe(true);
-		const restored = service.commit(restorerId, {
+		const restored = await service.commit(restorerId, {
 			source: SOURCE,
 			contents,
 			name: "Forecast",
@@ -339,7 +339,7 @@ describe("Migration Import: Forecast planning state", () => {
 		expect(forecastGrid(db, budgetId)).toEqual(sourceFlex);
 	});
 
-	it("blocks a damaged backup whose Planned, Move or Reset points at a missing target", () => {
+	it("blocks a damaged backup whose Planned, Move or Reset points at a missing target", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 		const [entry] = backup.forecastPlanEntries.filter(
@@ -353,7 +353,7 @@ describe("Migration Import: Forecast planning state", () => {
 		const [reset] = backup.forecastRolloverResets;
 		reset.month = "2026-13";
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(backup),
 		});
@@ -366,7 +366,7 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
-	it("blocks a damaged backup with a self-Move, Planned stored twice or two Reset Rollovers", () => {
+	it("blocks a damaged backup with a self-Move, Planned stored twice or two Reset Rollovers", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 		const [move] = backup.forecastRolloverMoves;
@@ -378,7 +378,7 @@ describe("Migration Import: Forecast planning state", () => {
 		const [reset] = backup.forecastRolloverResets;
 		backup.forecastRolloverResets.push({ ...reset, balance: 0 });
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(backup),
 		});
@@ -391,7 +391,7 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
-	it("blocks a damaged backup whose Planned, Move or Reset breaks a planning service rule", () => {
+	it("blocks a damaged backup whose Planned, Move or Reset breaks a planning service rule", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 		const income = backup.groups.find(
@@ -410,7 +410,7 @@ describe("Migration Import: Forecast planning state", () => {
 		);
 		groupReset.categoryGroupId = income.id;
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(backup),
 		});
@@ -435,43 +435,43 @@ describe("Migration Import: Forecast planning state", () => {
 			return { backup, salary };
 		}
 
-		it("a Move whose from Category is an income Category", () => {
+		it("a Move whose from Category is an income Category", async () => {
 			const { backup, salary } = seededBackup();
 			const move = backup.forecastRolloverMoves.find(
 				(m: { fromTargetKind: string }) => m.fromTargetKind === "category",
 			);
 			move.fromCategoryId = salary.id;
 
-			blocked(JSON.stringify(backup), [
+			await blocked(JSON.stringify(backup), [
 				`A Move Rollover in ${move.month} refers to Category "Salary", which isn't an expense Category.`,
 			]);
 		});
 
-		it("a Move whose to Category is an income Category", () => {
+		it("a Move whose to Category is an income Category", async () => {
 			const { backup, salary } = seededBackup();
 			const move = backup.forecastRolloverMoves.find(
 				(m: { toTargetKind: string }) => m.toTargetKind === "category",
 			);
 			move.toCategoryId = salary.id;
 
-			blocked(JSON.stringify(backup), [
+			await blocked(JSON.stringify(backup), [
 				`A Move Rollover in ${move.month} refers to Category "Salary", which isn't an expense Category.`,
 			]);
 		});
 
-		it("a Reset on an income Category", () => {
+		it("a Reset on an income Category", async () => {
 			const { backup, salary } = seededBackup();
 			const reset = backup.forecastRolloverResets.find(
 				(r: { targetKind: string }) => r.targetKind === "category",
 			);
 			reset.categoryId = salary.id;
 
-			blocked(JSON.stringify(backup), [
+			await blocked(JSON.stringify(backup), [
 				`A Reset Rollover in ${reset.month} refers to Category "Salary", which isn't an expense Category.`,
 			]);
 		});
 
-		it("but Planned still restores on an income Category", () => {
+		it("but Planned still restores on an income Category", async () => {
 			const { backup, salary } = seededBackup();
 			expect(
 				backup.forecastPlanEntries.some(
@@ -480,12 +480,15 @@ describe("Migration Import: Forecast planning state", () => {
 			).toBe(true);
 
 			expect(
-				service.preview({ source: SOURCE, contents: JSON.stringify(backup) }),
+				await service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				}),
 			).toMatchObject({ canCommit: true, errors: [] });
 		});
 	});
 
-	it("blocks a damaged backup whose Planned is on a Credit Card Payment Category", () => {
+	it("blocks a damaged backup whose Planned is on a Credit Card Payment Category", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const backup = JSON.parse(backupOf(budgetId));
 		const [income] = backup.groups.filter(
@@ -511,21 +514,21 @@ describe("Migration Import: Forecast planning state", () => {
 
 		// A Forecast Budget can't hold a Credit Card Payment Category Group at all, so
 		// the group is refused too; the Planned row is reported on its own.
-		blocked(JSON.stringify(backup), [
+		await blocked(JSON.stringify(backup), [
 			'Category Group "Credit Cards": Credit Card Payment category groups are not allowed in Forecast Mode',
 			`Planned for ${entry.month} refers to Category "Visa", which is a Credit Card Payment Category.`,
 		]);
 	});
 
 	/** The preview and the commit both refuse `contents`; nothing is written. */
-	function blocked(contents: string, errors: string[]) {
-		const preview = service.preview({ source: SOURCE, contents });
+	async function blocked(contents: string, errors: string[]) {
+		const preview = await service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(false);
 		expect(preview.errors).toEqual(errors);
 		const before = rowCounts(db);
-		expect(() =>
+		await expect(
 			service.commit(restorerId, { source: SOURCE, contents, name: "Blocked" }),
-		).toThrow(expect.objectContaining({ status: 422, message: errors[0] }));
+		).rejects.toMatchObject({ status: 422, message: errors[0] });
 		expect(rowCounts(db)).toEqual(before);
 	}
 
@@ -574,29 +577,29 @@ describe("Migration Import: Forecast planning state", () => {
 			});
 		}
 
-		it("Planned in a Zero-Based budget", () => {
-			blocked(zeroBasedWith("forecastPlanEntries"), [
+		it("Planned in a Zero-Based budget", async () => {
+			await blocked(zeroBasedWith("forecastPlanEntries"), [
 				"This Zero-Based Mode Budget has Planned amounts, which only Forecast Mode uses.",
 			]);
 		});
 
-		it("Move Rollovers in a Zero-Based budget", () => {
-			blocked(zeroBasedWith("forecastRolloverMoves"), [
+		it("Move Rollovers in a Zero-Based budget", async () => {
+			await blocked(zeroBasedWith("forecastRolloverMoves"), [
 				"This Zero-Based Mode Budget has Move Rollovers, which only Forecast Mode uses.",
 			]);
 		});
 
-		it("Reset Rollovers in a Zero-Based budget", () => {
-			blocked(zeroBasedWith("forecastRolloverResets"), [
+		it("Reset Rollovers in a Zero-Based budget", async () => {
+			await blocked(zeroBasedWith("forecastRolloverResets"), [
 				"This Zero-Based Mode Budget has Reset Rollovers, which only Forecast Mode uses.",
 			]);
 		});
 
-		it("a Reference Monthly Income in a Forecast budget", () => {
+		it("a Reference Monthly Income in a Forecast budget", async () => {
 			const { budgetId } = seedForecastBudget(db, ownerId);
 			const backup = JSON.parse(backupOf(budgetId));
 			backup.budget.referenceMonthlyIncome = 500_000;
-			blocked(JSON.stringify(backup), [
+			await blocked(JSON.stringify(backup), [
 				"The Budget: Reference Monthly Income is only available in Zero-Based Mode",
 			]);
 		});
@@ -612,14 +615,14 @@ describe("Migration Import: Forecast planning state", () => {
 				{ flexLayoutInitialized: true },
 				"The Budget: An initialized Flex Layout is only allowed in Forecast Mode",
 			],
-		])("%s in a Zero-Based budget", (_label, settings, error) => {
+		])("%s in a Zero-Based budget", async (_label, settings, error) => {
 			const backup = JSON.parse(zeroBasedWith("forecastPlanEntries"));
 			backup.forecastPlanEntries = [];
 			Object.assign(backup.budget, settings);
-			blocked(JSON.stringify(backup), [error]);
+			await blocked(JSON.stringify(backup), [error]);
 		});
 
-		it("Assigned in a Forecast budget, with one error for several rows", () => {
+		it("Assigned in a Forecast budget, with one error for several rows", async () => {
 			const { budgetId } = seedForecastBudget(db, ownerId);
 			const backup = JSON.parse(backupOf(budgetId));
 			const [first, second] = backup.categories;
@@ -632,7 +635,7 @@ describe("Migration Import: Forecast planning state", () => {
 				updatedAt: backup.exportedAt,
 			});
 
-			blocked(
+			await blocked(
 				JSON.stringify({
 					...backup,
 					monthlyBudgets: [
@@ -647,12 +650,12 @@ describe("Migration Import: Forecast planning state", () => {
 		});
 	});
 
-	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", () => {
+	it("restores a formatVersion 2 backup, made before Forecast planning was exported, with a warning", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const older = backupAtVersion(JSON.parse(backupOf(budgetId)), 2);
 		const contents = JSON.stringify(older);
 
-		const preview = service.preview({ source: SOURCE, contents });
+		const preview = await service.preview({ source: SOURCE, contents });
 		expect(preview.canCommit).toBe(true);
 		expect(preview.warnings).toEqual([
 			{
@@ -661,7 +664,7 @@ describe("Migration Import: Forecast planning state", () => {
 					"This backup was made before OpenBudget saved Forecast planning, so Planned amounts, Move Rollovers and Reset Rollovers aren't restored. Set Planned again in the new Budget.",
 			},
 		]);
-		const restored = service.commit(restorerId, {
+		const restored = await service.commit(restorerId, {
 			source: SOURCE,
 			contents,
 			name: "Older",
@@ -677,11 +680,11 @@ describe("Migration Import: Forecast planning state", () => {
 			budget: { ...(older.budget as object), mode: "zero_based" },
 		});
 		expect(
-			service.preview({ source: SOURCE, contents: zeroBased }).warnings,
+			(await service.preview({ source: SOURCE, contents: zeroBased })).warnings,
 		).toEqual([]);
 	});
 
-	it("blocks a formatVersion 2 backup that has a Forecast planning section", () => {
+	it("blocks a formatVersion 2 backup that has a Forecast planning section", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const full = JSON.parse(backupOf(budgetId));
 		const backup = {
@@ -690,7 +693,7 @@ describe("Migration Import: Forecast planning state", () => {
 			forecastRolloverResets: full.forecastRolloverResets,
 		};
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(backup),
 		});
@@ -701,12 +704,12 @@ describe("Migration Import: Forecast planning state", () => {
 		]);
 	});
 
-	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", () => {
+	it("blocks a formatVersion 3 backup that lacks a Forecast planning section", async () => {
 		const { budgetId } = seedForecastBudget(db, ownerId);
 		const damaged = backupAtVersion(JSON.parse(backupOf(budgetId)), 3);
 		delete damaged.forecastRolloverResets;
 
-		const preview = service.preview({
+		const preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(damaged),
 		});

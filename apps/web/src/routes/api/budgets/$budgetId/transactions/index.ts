@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import type { ReviewStatus, TagFilterMode } from "@/lib/contracts/common";
+import type {
+	EntryKind,
+	ReviewStatus,
+	TagFilterMode,
+} from "@/lib/contracts/common";
 import type {
 	CreateTransactionInput,
 	TransactionListFilter,
@@ -22,6 +26,11 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		if (value === "false") return false;
 		throw new ServiceError(400, `${name} must be true or false`);
 	};
+	const rawCategoryIds = query
+		.getAll("categoryIds")
+		.flatMap((entry) => entry.split(","))
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
 	const rawTagIds = query
 		.getAll("tagIds")
 		.flatMap((entry) => entry.split(","))
@@ -30,8 +39,12 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 	const limit = query.get("limit");
 	return {
 		accountId: query.get("accountId") ?? undefined,
+		onBudget: bool("onBudget"),
+		entryKind: (query.get("entryKind") ?? undefined) as EntryKind | undefined,
 		transactionId: query.get("transactionId") ?? undefined,
 		categoryId: query.get("categoryId") ?? undefined,
+		categoryIds: rawCategoryIds.length > 0 ? rawCategoryIds : undefined,
+		uncategorized: bool("uncategorized"),
 		payeeId: query.get("payeeId") ?? undefined,
 		startDate: query.get("startDate") ?? undefined,
 		endDate: query.get("endDate") ?? undefined,
@@ -40,6 +53,9 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 		reviewStatus: (query.get("reviewStatus") ?? undefined) as
 			| ReviewStatus
 			| undefined,
+		reviewerId: query.get("reviewerId") ?? undefined,
+		attributedUserId: query.get("attributedUserId") ?? undefined,
+		goalId: query.get("goalId") ?? undefined,
 		isHidden: bool("isHidden"),
 		tagIds: rawTagIds.length > 0 ? rawTagIds : undefined,
 		tagFilterMode: (query.get("tagFilterMode") ?? undefined) as

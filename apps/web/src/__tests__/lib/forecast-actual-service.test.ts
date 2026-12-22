@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import {
@@ -191,7 +192,7 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 		}
 	});
 
-	it("excludes hidden transactions (regular, splits, refunds, transfers) from Forecast Actual while keeping them in account balances and Net Worth", () => {
+	it("excludes hidden transactions (regular, splits, refunds, transfers) from Forecast Actual while keeping them in account balances and Net Worth", async () => {
 		const now = new Date();
 		const visibleSplitId = generateId();
 		const hiddenSplitId = generateId();
@@ -467,7 +468,10 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 
 		// Matches Income vs. Expense report totals 1:1 in Forecast Mode
 		expect(
-			reports.getIncomeExpense(forecastBudgetId, "2026-03", "2026-03").rows,
+			reports.getIncomeExpense(
+				forecastBudgetId,
+				monthsReportPeriod("2026-03", "2026-03"),
+			).rows,
 		).toEqual([
 			{ month: "2026-03", income: 403000, expenses: 55000, net: 348000 },
 		]);
@@ -481,8 +485,13 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 			570000,
 		);
 		expect(
-			reports.getNetWorth(forecastBudgetId, "2026-03", "2026-03").points,
-		).toEqual([
+			(
+				await reports.getNetWorth(
+					forecastBudgetId,
+					monthsReportPeriod("2026-03", "2026-03"),
+				)
+			).points,
+		).toMatchObject([
 			{ month: "2026-03", assets: 611000, liabilities: 0, netWorth: 611000 },
 		]);
 	});

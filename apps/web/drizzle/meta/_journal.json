@@ -330,6 +330,90 @@
       "when": 1796880421503,
       "tag": "0046_recurring_occurrence_override",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1797198161154,
+      "tag": "0047_user_budget_dashboard_pref",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797235490526,
+      "tag": "0048_recurring_detection_dismissal",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797247422390,
+      "tag": "0049_move_log_token_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797262026303,
+      "tag": "0050_investment_accounts_holdings",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1797265936454,
+      "tag": "0051_household_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1797913300723,
+      "tag": "0052_fx_rate_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1797914782146,
+      "tag": "0053_market_data_providers",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797918060615,
+      "tag": "0054_investment_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797921113755,
+      "tag": "0055_forecast_goals",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797921996575,
+      "tag": "0056_goal_fund_allocations",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797923242266,
+      "tag": "0057_goal_transaction_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797925980154,
+      "tag": "0058_account_closed_date",
+      "breakpoints": true
     }
   ]
 }

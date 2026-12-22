@@ -6,6 +6,7 @@ import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { PayeeService } from "@/lib/services/payee-service";
+import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -185,6 +186,7 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 					splits: 0,
 					scheduledTransactions: 0,
 					scheduledSplits: 0,
+					transactionRules: 0,
 					total: 1,
 				},
 			},
@@ -373,6 +375,84 @@ describe("/api/budgets/$budgetId/payees routes", () => {
 			expect(
 				new TransactionService(db).getById(budgetId, entry.id).payeeId,
 			).toBe(entry.payeeId);
+		});
+
+		it("refuses with 409 when single or bulk delete targets a Payee referenced by a Transaction Rule, while allowing setPayeeName-only Payees", async () => {
+			const costco = seedPayee("Costco");
+			const unused = seedPayee("Unused");
+			const rules = new TransactionRuleService(db);
+			const costcoRule = rules.create(
+				budgetId,
+				{
+					name: "Costco rule",
+					conditions: [
+						{ field: "payee", operator: "is", payeeIds: [costco.id] },
+					],
+					actions: { setHidden: true },
+				},
+				"owner",
+			);
+			const nameRule = rules.create(
+				budgetId,
+				{
+					name: "Name-only rule",
+					conditions: [
+						{
+							field: "originalStatement",
+							operator: "contains",
+							value: "UNUSED",
+						},
+					],
+					actions: { setPayeeName: "Unused" },
+				},
+				"owner",
+			);
+			const api = await loadHandlers("owner");
+
+			const catalog = await api.list("?include=references");
+			expect(await catalog.json()).toEqual([
+				expect.objectContaining({
+					id: costco.id,
+					references: {
+						transactions: 0,
+						splits: 0,
+						scheduledTransactions: 0,
+						scheduledSplits: 0,
+						transactionRules: 1,
+						total: 1,
+					},
+				}),
+				expect.objectContaining({
+					id: unused.id,
+					references: {
+						transactions: 0,
+						splits: 0,
+						scheduledTransactions: 0,
+						scheduledSplits: 0,
+						transactionRules: 0,
+						total: 0,
+					},
+				}),
+			]);
+
+			const bulkConflict = await api.bulk({
+				action: "delete",
+				payeeIds: [costco.id, unused.id],
+			});
+			expect(bulkConflict.status).toBe(409);
+			expect(await bulkConflict.json()).toEqual({
+				error: '"Costco" is still used and can\'t be deleted',
+			});
+
+			const singleConflict = await api.remove(costco.id);
+			expect(singleConflict.status).toBe(409);
+
+			const deleteUnused = await api.remove(unused.id);
+			expect(deleteUnused.status).toBe(200);
+			expect(
+				new PayeeService(db).list(budgetId).map(({ name }) => name),
+			).toEqual(["Costco"]);
+			expect(rules.list(budgetId)).toEqual([costcoRule, nameRule]);
 		});
 	});
 

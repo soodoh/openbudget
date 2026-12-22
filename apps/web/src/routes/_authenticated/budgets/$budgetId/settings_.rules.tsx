@@ -32,6 +32,7 @@ function RulesSettingsPage(): React.ReactElement {
 			role={budget.role}
 			mode={budget.mode}
 			currency={budget.currency}
+			showAttributionOnSolo={budget.showAttributionOnSolo}
 			initialEditor={ruleEditorTargetFromSearch(search)}
 		/>
 	);

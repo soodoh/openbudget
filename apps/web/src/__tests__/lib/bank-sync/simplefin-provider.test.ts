@@ -212,6 +212,45 @@ describe("SimpleFIN v2 accounts fetch", () => {
 		);
 	});
 
+	it("keeps balance-scope accounts unfiltered when only transactionAccountIds is set", async () => {
+		const { simplefin, fetch } = provider(() =>
+			Response.json({
+				...accountSet,
+				accounts: [
+					accountSet.accounts[0],
+					{
+						...accountSet.accounts[1],
+						transactions: [
+							{
+								id: "TX-JPY-1",
+								posted: 1764460800,
+								amount: "-500",
+								description: "CONVENIENCE STORE",
+							},
+						],
+					},
+				],
+			}),
+		);
+
+		const result = await simplefin.fetch({
+			credentials: ACCESS_URL,
+			syncState: null,
+			window: { start: "2025-11-01", end: "2025-11-30" },
+			transactionAccountIds: ["ACT-1"],
+		});
+
+		const url = requestedUrl(fetch.mock.calls[0] as FetchCall);
+		expect(url.searchParams.getAll("account")).toEqual([]);
+		expect(result.accounts.map((a) => a.externalAccountId)).toEqual([
+			"ACT-1",
+			"ACT-2",
+		]);
+		expect(
+			result.transactions.every((tx) => tx.externalAccountId === "ACT-1"),
+		).toBe(true);
+	});
+
 	it("requests balances only without transactions", async () => {
 		const { simplefin, fetch } = provider(() => Response.json(accountSet));
 

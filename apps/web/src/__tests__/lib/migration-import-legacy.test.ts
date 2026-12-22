@@ -115,8 +115,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 	}
 
 	describe("without budget.mode (OpenBudget v0.2.0)", () => {
-		it("previews as a Zero-Based Mode Legacy backup (v0.2.0)", () => {
-			const preview = service.preview({
+		it("previews as a Zero-Based Mode Legacy backup (v0.2.0)", async () => {
+			const preview = await service.preview({
 				source: SOURCE,
 				contents: fixture("v0.2.0-export.json"),
 			});
@@ -134,6 +134,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 				accounts: 4,
 				budgetAccounts: 2,
 				trackingAccounts: 2,
+				investmentAccounts: 0,
 				tags: 2,
 				transactions: 7,
 				splits: 2,
@@ -162,8 +163,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			]);
 		});
 
-		it("restores tracking accounts as typed, off-budget Tracking Accounts", () => {
-			const { id } = restore(fixture("v0.2.0-export.json"));
+		it("restores tracking accounts as typed, off-budget Tracking Accounts", async () => {
+			const { id } = await restore(fixture("v0.2.0-export.json"));
 
 			const accounts = new AccountService(db).list(id);
 			const byName = Object.fromEntries(accounts.map((a) => [a.name, a]));
@@ -180,8 +181,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			expect(byName.Checking).toMatchObject({ onBudget: true });
 		});
 
-		it("turns a flagColor into a Tag and approved into reviewStatus", () => {
-			const { id } = restore(fixture("v0.2.0-export.json"));
+		it("turns a flagColor into a Tag and approved into reviewStatus", async () => {
+			const { id } = await restore(fixture("v0.2.0-export.json"));
 
 			const tags = db
 				.select()
@@ -220,8 +221,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			).toBe("reviewed");
 		});
 
-		it("restores the Credit Card Payment group, Targets, schedules and Assigned", () => {
-			const { id } = restore(fixture("v0.2.0-export.json"));
+		it("restores the Credit Card Payment group, Targets, schedules and Assigned", async () => {
+			const { id } = await restore(fixture("v0.2.0-export.json"));
 
 			const groups = db
 				.select()
@@ -288,28 +289,28 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			return JSON.stringify(backup);
 		}
 
-		it("makes a tracking account with no balance an Other Asset", () => {
+		it("makes a tracking account with no balance an Other Asset", async () => {
 			const contents = legacy((backup) => {
 				backup.transactions = backup.transactions.filter(
 					(tx: { accountId: string }) => tx.accountId !== "a-car",
 				);
 			});
-			const { id } = restore(contents);
+			const { id } = await restore(contents);
 			const car = new AccountService(db).list(id).find((a) => a.name === "Car");
 			expect(car).toMatchObject({ type: "other_asset", onBudget: false });
 		});
 
-		it("reads a padded, mixed-case flagColor and ignores one that isn't a flag", () => {
+		it("reads a padded, mixed-case flagColor and ignores one that isn't a flag", async () => {
 			const contents = legacy((backup) => {
 				for (const tx of backup.transactions) {
 					if (tx.id === "x-groceries") tx.flagColor = "  rEd ";
 					if (tx.id === "x-rent") tx.flagColor = "pink";
 				}
 			});
-			const preview = service.preview({ source: SOURCE, contents });
+			const preview = await service.preview({ source: SOURCE, contents });
 			expect(preview.errors).toEqual([]);
 			expect(preview.counts?.tags).toBe(1);
-			const { id } = restore(contents);
+			const { id } = await restore(contents);
 			expect(
 				db
 					.select({ name: schema.tag.name })
@@ -319,7 +320,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			).toEqual([{ name: "Red" }]);
 		});
 
-		it("maps every v0.2.0 Target type to its cadence and rollover behavior", () => {
+		it("maps every v0.2.0 Target type to its cadence and rollover behavior", async () => {
 			const contents = legacy((backup) => {
 				backup.targets = [
 					["c-groceries", "refill_up_to", null],
@@ -334,11 +335,11 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 					monthlyContribution: null,
 				}));
 			});
-			const preview = service.preview({ source: SOURCE, contents });
+			const preview = await service.preview({ source: SOURCE, contents });
 			// A debt_payoff Target on a Credit Card Payment Category is one the app
 			// itself accepts; the other two are plain monthly Targets.
 			expect(preview.errors).toEqual([]);
-			const { id } = restore(contents);
+			const { id } = await restore(contents);
 			const targets = targetsOf(id);
 			expect(targets).toEqual([
 				{
@@ -365,7 +366,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			]);
 		});
 
-		it("reports a Target type no build had as a damaged file", () => {
+		it("reports a Target type no build had as a damaged file", async () => {
 			const contents = legacy((backup) => {
 				backup.targets = [
 					{
@@ -378,7 +379,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 					},
 				];
 			});
-			const preview = service.preview({ source: SOURCE, contents });
+			const preview = await service.preview({ source: SOURCE, contents });
 			expect(preview.canCommit).toBe(false);
 			expect(preview.errors[0]).toMatch(
 				/^This backup is damaged: targets\.0\.cadence/,
@@ -387,8 +388,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 	});
 
 	describe("with budget.mode (OpenBudget v0.3.0 and later, before formatVersion)", () => {
-		it("previews a Forecast Mode budget as a Legacy backup", () => {
-			const preview = service.preview({
+		it("previews a Forecast Mode budget as a Legacy backup", async () => {
+			const preview = await service.preview({
 				source: SOURCE,
 				contents: fixture("v0.3.0-forecast-export.json"),
 			});
@@ -408,8 +409,10 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			]);
 		});
 
-		it("restores as Forecast Mode with the balances the fixture holds", () => {
-			const { id, mode } = restore(fixture("v0.3.0-forecast-export.json"));
+		it("restores as Forecast Mode with the balances the fixture holds", async () => {
+			const { id, mode } = await restore(
+				fixture("v0.3.0-forecast-export.json"),
+			);
 			expect(mode).toBe("forecast");
 
 			const balances = Object.fromEntries(
@@ -422,8 +425,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			});
 		});
 
-		it("keeps the Tags and reviewStatus the file already carries", () => {
-			const { id } = restore(fixture("v0.3.0-forecast-export.json"));
+		it("keeps the Tags and reviewStatus the file already carries", async () => {
+			const { id } = await restore(fixture("v0.3.0-forecast-export.json"));
 
 			const groceries = txByMemo(id, "Bulk shop");
 			expect(groceries).toMatchObject({
@@ -435,8 +438,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			]);
 		});
 
-		it("restores the Scheduled Transaction and the transaction it posted", () => {
-			const { id } = restore(fixture("v0.3.0-forecast-export.json"));
+		it("restores the Scheduled Transaction and the transaction it posted", async () => {
+			const { id } = await restore(fixture("v0.3.0-forecast-export.json"));
 
 			const [schedule] = db
 				.select()
@@ -462,8 +465,8 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			expect(posted.map(({ amount }) => amount)).toEqual([-45_000]);
 		});
 
-		it("keeps the rollover settings and match state the file carries", () => {
-			const { id } = restore(fixture("v0.3.0-forecast-export.json"));
+		it("keeps the rollover settings and match state the file carries", async () => {
+			const { id } = await restore(fixture("v0.3.0-forecast-export.json"));
 
 			expect(
 				db.select().from(schema.budget).where(eq(schema.budget.id, id)).get(),
@@ -491,7 +494,7 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 	describe("v0.3.0 Targets", () => {
 		// The v0.3.0 exporter wrote a Target's stored columns plus a derived `type`.
 		// A Forecast Budget can't hold Targets, so this is a Zero-Based v0.3.0 file.
-		it("restores a Target by its stored cadence and ignores the derived type", () => {
+		it("restores a Target by its stored cadence and ignores the derived type", async () => {
 			const backup = JSON.parse(fixture("v0.2.0-export.json"));
 			backup.budget.mode = "zero_based";
 			backup.budget.timezone = "UTC";
@@ -524,10 +527,10 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 			];
 			const contents = JSON.stringify(backup);
 
-			const preview = service.preview({ source: SOURCE, contents });
+			const preview = await service.preview({ source: SOURCE, contents });
 			expect(preview.errors).toEqual([]);
 			expect(preview.sourceFormat).toBe("Legacy backup");
-			const { id } = restore(contents);
+			const { id } = await restore(contents);
 			expect(targetsOf(id)).toEqual([
 				{
 					category: "Groceries",
@@ -548,43 +551,48 @@ describe("Migration Import: legacy unversioned OpenBudget exports", () => {
 	});
 
 	describe("files that aren't legacy exports", () => {
-		function refused(contents: string, message: string) {
-			const preview = service.preview({ source: SOURCE, contents });
+		async function refused(contents: string, message: string) {
+			const preview = await service.preview({ source: SOURCE, contents });
 			expect(preview.canCommit).toBe(false);
 			expect(preview.errors).toEqual([message]);
 			const before = rowCounts(db);
-			expect(() => restore(contents)).toThrow(
-				expect.objectContaining({ status: 422, message }),
-			);
+			await expect(restore(contents)).rejects.toMatchObject({
+				status: 422,
+				message,
+			});
 			expect(rowCounts(db)).toEqual(before);
 		}
 
-		it("refuses an unversioned object that is not a Budget export", () => {
-			refused(
+		it("refuses an unversioned object that is not a Budget export", async () => {
+			await refused(
 				JSON.stringify({ hello: "world" }),
 				"This file isn't an OpenBudget backup.",
 			);
 		});
 
-		it("refuses an unversioned file with a section no legacy build wrote", () => {
+		it("refuses an unversioned file with a section no legacy build wrote", async () => {
 			const backup = JSON.parse(fixture("v0.2.0-export.json"));
 			backup.forecastPlanEntries = [];
-			refused(JSON.stringify(backup), "This file isn't an OpenBudget backup.");
+			await refused(
+				JSON.stringify(backup),
+				"This file isn't an OpenBudget backup.",
+			);
 		});
 
-		it("reports a damaged legacy file instead of dropping rows", () => {
+		it("reports a damaged legacy file instead of dropping rows", async () => {
 			const backup = JSON.parse(fixture("v0.2.0-export.json"));
 			backup.accounts[0].type = "piggy_bank";
 			const contents = JSON.stringify(backup);
-			const preview = service.preview({ source: SOURCE, contents });
+			const preview = await service.preview({ source: SOURCE, contents });
 			expect(preview.canCommit).toBe(false);
 			expect(preview.errors[0]).toMatch(
 				/^This backup is damaged: accounts\.0\.type/,
 			);
 			const before = rowCounts(db);
-			expect(() => restore(contents)).toThrow(
-				expect.objectContaining({ status: 422, message: preview.errors[0] }),
-			);
+			await expect(restore(contents)).rejects.toMatchObject({
+				status: 422,
+				message: preview.errors[0],
+			});
 			expect(rowCounts(db)).toEqual(before);
 		});
 	});

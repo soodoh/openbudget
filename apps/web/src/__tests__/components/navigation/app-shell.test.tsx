@@ -6,6 +6,7 @@ import {
 	createRouter,
 	Outlet,
 	RouterProvider,
+	redirect,
 	useParams,
 	useSearch,
 } from "@tanstack/react-router";
@@ -24,6 +25,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { ThemeProvider } from "@/lib/theme";
+import { makeAccount } from "../../account-fixture";
 
 const budgets: BudgetSummary[] = [
 	{
@@ -50,21 +52,14 @@ function account(
 	balance: number,
 	overrides: Partial<AccountSummary> = {},
 ): AccountSummary {
-	return {
+	return makeAccount({
 		id: name.toLowerCase(),
 		budgetId,
 		name,
 		workingBalance: balance,
 		clearedBalance: balance,
-		unclearedBalance: 0,
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
-		type: "checking",
-		linkedCategoryId: null,
 		...overrides,
-	};
+	});
 }
 
 const marketTransaction: TransactionDto = {
@@ -150,8 +145,28 @@ async function renderShell(width = 1280, withRegister = false) {
 			}),
 			budget.addChildren([
 				createRoute({ getParentRoute: () => budget, path: "/" }),
-				createRoute({ getParentRoute: () => budget, path: "reflect" }),
+				createRoute({ getParentRoute: () => budget, path: "dashboard" }),
+				createRoute({ getParentRoute: () => budget, path: "budget" }),
+				createRoute({ getParentRoute: () => budget, path: "goals" }),
+				createRoute({ getParentRoute: () => budget, path: "reports" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "reflect",
+					beforeLoad: ({ params }) => {
+						throw redirect({
+							to: "/budgets/$budgetId/reports",
+							params,
+							replace: true,
+						});
+					},
+				}),
 				createRoute({ getParentRoute: () => budget, path: "recurring" }),
+				createRoute({ getParentRoute: () => budget, path: "review" }),
+				createRoute({ getParentRoute: () => budget, path: "investments" }),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "investments/$accountId",
+				}),
 				createRoute({ getParentRoute: () => budget, path: "settings" }),
 				createRoute({ getParentRoute: () => budget, path: "accounts" }),
 				accountRoute,
@@ -162,6 +177,15 @@ async function renderShell(width = 1280, withRegister = false) {
 	await render(<RouterProvider router={router} />);
 	return router;
 }
+
+/** An empty Review Queue, so the nav badge stays hidden. */
+const noReview = {
+	total: 0,
+	assignedToMe: 0,
+	anyone: 0,
+	byReviewer: [],
+	groups: { uncategorized: 0, matchedImports: 0, transfers: 0 },
+};
 
 function stubWorkspaceFetch(respond: (url: string) => Response) {
 	vi.stubGlobal(
@@ -178,6 +202,7 @@ function stubWorkspaceFetch(respond: (url: string) => Response) {
 			if (init?.method && init.method !== "GET")
 				throw new Error(`Unexpected write ${url}`);
 			if (url.endsWith("/starred-accounts")) return Response.json([]);
+			if (url.endsWith("/review-queue/summary")) return Response.json(noReview);
 			return respond(url);
 		}),
 	);
@@ -207,12 +232,14 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 			if (url === "/api/budgets/b/accounts") return travelAccounts.promise;
 			if (url.endsWith("/starred-accounts"))
 				return Promise.resolve(Response.json([]));
+			if (url.endsWith("/review-queue/summary"))
+				return Promise.resolve(Response.json(noReview));
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
 	const router = await renderShell();
 	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
-	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Plan/);
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Budget/);
 	await expect
 		.element(page.getByRole("link", { name: "Checking $125.00" }))
 		.toBeVisible();
@@ -235,10 +262,12 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 		.getByRole("button", { name: "Switch budget: Household (USD)" })
 		.click();
 	await page.getByRole("menuitem", { name: "Travel JPY" }).click();
-	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Plan/);
+	await expect.element(breadcrumb).toMatchTextContent(/Travel\s*Budget/);
 	await expect.element(page.getByText("Loading accounts")).toBeInTheDocument();
 	await expect
-		.element(page.getByRole("link", { name: /Checking|Investments|Old Bank/ }))
+		.element(
+			page.getByRole("link", { name: /Checking \$|Investments \$|Old Bank/ }),
+		)
 		.not.toBeInTheDocument();
 	await expect
 		.element(page.getByText("$150.00", { exact: true }))
@@ -286,6 +315,53 @@ it("opens the Recurring page from the workspace navigation", async () => {
 
 	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Recurring/);
 	expect(router.state.location.pathname).toBe("/budgets/a/recurring");
+});
+
+it("displays refreshed workspace navigation labels, retires Plan and Reflect, and redirects /reflect to /reports", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell();
+	const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+
+	const expectedLinks = [
+		["Dashboard", "/budgets/a/dashboard"],
+		["Budget", "/budgets/a/budget"],
+		["Recurring", "/budgets/a/recurring"],
+		["Reports", "/budgets/a/reports"],
+		["Review", "/budgets/a/review"],
+		["All Accounts", "/budgets/a/accounts"],
+		["Settings", "/budgets/a/settings"],
+	] as const;
+
+	for (const [label] of expectedLinks) {
+		await expect
+			.element(page.getByRole("link", { name: label, exact: true }))
+			.toBeVisible();
+	}
+	await expect
+		.element(page.getByRole("link", { name: "Plan", exact: true }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("link", { name: "Reflect", exact: true }))
+		.not.toBeInTheDocument();
+
+	for (const [label, path] of expectedLinks) {
+		await page.getByRole("link", { name: label, exact: true }).click();
+		expect(router.state.location.pathname).toBe(path);
+		await expect
+			.element(breadcrumb)
+			.toMatchTextContent(new RegExp(`Household\\s*${label}`));
+	}
+
+	await router.navigate({
+		to: "/budgets/$budgetId/reflect",
+		params: { budgetId: "a" },
+	});
+	expect(router.state.location.pathname).toBe("/budgets/a/reports");
+	await expect.element(breadcrumb).toMatchTextContent(/Household\s*Reports/);
 });
 
 it("lets a Viewer star either account kind, collapse Starred, and open each Register without moving the original links", async () => {
@@ -801,6 +877,28 @@ it("lets a Viewer jump from a counterpart to its expanded parent in another Regi
 		.not.toBeInTheDocument();
 });
 
+it("shows only the transaction a link names, saying whether it is split", async () => {
+	stubSplitTransferRegister("viewer");
+	const router = await renderShell(1280, true);
+	const open = (transactionId: string) =>
+		router.navigate({
+			to: "/budgets/$budgetId/accounts/$accountId",
+			params: { budgetId: "a", accountId: "checking" },
+			search: { transactionId },
+		});
+	await open("unrelated");
+	await expect.element(page.getByText("Showing one transaction")).toBeVisible();
+	await expect
+		.element(page.getByTestId("transaction-row-unrelated"))
+		.toBeVisible();
+
+	await open("split-parent");
+	await expect.element(page.getByText("Showing parent split")).toBeVisible();
+	await expect
+		.element(page.getByTestId("transaction-row-unrelated"))
+		.not.toBeInTheDocument();
+});
+
 it("shows a read-only zero amount while allowing counterpart memo and clearing edits", async () => {
 	const patched = stubSplitTransferRegister("editor");
 	await renderShell(1280, true);
@@ -899,4 +997,99 @@ it("submits an off-budget tracking account and refreshes the sidebar balance", a
 				.getByRole("link", { name: "Brokerage -$100.50" }),
 		)
 		.toBeVisible();
+});
+
+it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-Based Mode", async () => {
+	const mixedBudgets: BudgetSummary[] = [
+		{
+			id: "zb",
+			name: "Zero Budget",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+			role: "owner",
+		},
+		{
+			id: "fc",
+			name: "Forecast Budget",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "UTC",
+			role: "owner",
+		},
+	];
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(mixedBudgets);
+		if (url === "/api/budgets/zb/accounts") return Response.json([]);
+		if (url === "/api/budgets/fc/accounts") return Response.json([]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell(1280);
+	await router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "zb" },
+	});
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Zero Budget\s*Budget/);
+	await expect
+		.element(page.getByRole("link", { name: "Goals" }))
+		.not.toBeInTheDocument();
+
+	await router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "fc" },
+	});
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Dashboard/);
+	await expect.element(page.getByRole("link", { name: "Goals" })).toBeVisible();
+
+	await page.getByRole("link", { name: "Goals" }).click();
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Goals/);
+});
+
+it("groups open Investment Accounts with live totals and navigates to Investments summary and account detail", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts")
+			return Response.json([
+				account("a", "Checking", 12_500),
+				account("a", "Crypto Vault", 990_154, {
+					id: "crypto-vault",
+					onBudget: false,
+					type: "inv_crypto",
+					valuationMode: "holdings",
+					cashSettlementBalance: 2_500,
+				}),
+				account("a", "Roth IRA", 250_000, {
+					onBudget: false,
+					type: "inv_ira",
+					valuationMode: "holdings",
+					cashSettlementBalance: 0,
+				}),
+			]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const router = await renderShell(1280);
+	const invList = page.getByRole("list", { name: "Investment Accounts" });
+	await expect
+		.element(invList.getByRole("link", { name: "Crypto Vault $9,901.54" }))
+		.toBeVisible();
+	await expect
+		.element(invList.getByRole("link", { name: "Roth IRA $2,500.00" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByText("$12,401.54", { exact: true }))
+		.toBeVisible();
+
+	await invList.getByRole("link", { name: "Crypto Vault $9,901.54" }).click();
+	expect(router.state.location.pathname).toBe(
+		"/budgets/a/investments/crypto-vault",
+	);
+
+	await page.getByRole("link", { name: "Investments", exact: true }).click();
+	expect(router.state.location.pathname).toBe("/budgets/a/investments");
 });

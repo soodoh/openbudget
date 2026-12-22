@@ -12,6 +12,7 @@ import { render } from "vitest-browser-react";
 import type { RuleEditorTarget } from "@/components/rules/rule-editor-draft";
 import { RulesSettings } from "@/components/rules/rules-settings";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import type { LinkableGoal } from "@/lib/contracts/goals";
 import type { TransactionDto } from "@/lib/contracts/ledger";
 import type {
 	ApplyTransactionRulesInput,
@@ -164,7 +165,8 @@ const catalog = {
  * own list, answers Matches counts from `matches`, and answers the editor's
  * preview from `preview`. Retroactive apply answers come from `applyPreview`,
  * `apply`, and `undo`; return a `Response` to answer with an error. X-Ray
- * answers come from `xray`, and its ledger picker lists `transactions`.
+ * answers come from `xray`, and its ledger picker lists `transactions`. Goals
+ * are answered only when `goals` is set, so a Zero-Based page must not ask.
  */
 export function stubRulesApi(
 	initial: TransactionRuleDto[],
@@ -182,6 +184,8 @@ export function stubRulesApi(
 		undo = () => ({ restoredCount: 0 }),
 		xray = () => makeXRay(),
 		transactions = [],
+		members = [],
+		goals,
 	}: {
 		preview?: (body: PreviewTransactionRuleInput) => TransactionRulePreview;
 		applyPreview?: (body: {
@@ -194,6 +198,17 @@ export function stubRulesApi(
 		xray?: (body: TransactionXRayInput) => TransactionXRay;
 		/** Ledger rows the X-Ray picker lists. */
 		transactions?: TransactionDto[];
+		/** Budget members returned by `/api/budgets/:id/members`. */
+		members?: Array<{
+			id: string;
+			budgetId: string;
+			userId: string;
+			name: string;
+			email: string;
+			role: BudgetRole;
+		}>;
+		/** The Budget's Goals, for a Forecast Mode page. */
+		goals?: LinkableGoal[];
 	} = {},
 ) {
 	let rules = initial;
@@ -215,7 +230,9 @@ export function stubRulesApi(
 				if (url === `/api/budgets/${budgetId}/accounts`)
 					return Response.json(catalog.accounts);
 				if (url === `/api/budgets/${budgetId}/members`)
-					return Response.json([]);
+					return Response.json(members);
+				if (goals && url === `/api/budgets/${budgetId}/goals`)
+					return Response.json({ goals });
 				if (url === `/api/budgets/${budgetId}/tags`)
 					return Response.json(catalog.tags);
 				if (url.startsWith(`/api/budgets/${budgetId}/grid`))
@@ -281,8 +298,13 @@ export async function renderRulesSettings(
 	role: BudgetRole,
 	{
 		mode = "zero_based",
+		showAttributionOnSolo,
 		initialEditor,
-	}: { mode?: BudgetMode; initialEditor?: RuleEditorTarget } = {},
+	}: {
+		mode?: BudgetMode;
+		showAttributionOnSolo?: boolean;
+		initialEditor?: RuleEditorTarget;
+	} = {},
 ) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -305,6 +327,7 @@ export async function renderRulesSettings(
 						role={role}
 						mode={mode}
 						currency="USD"
+						showAttributionOnSolo={showAttributionOnSolo}
 						initialEditor={initialEditor}
 					/>
 				),

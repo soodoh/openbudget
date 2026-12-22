@@ -25,11 +25,13 @@ import {
 	SYNC_LEASE_MINUTES,
 	syncNowRetryAfterSeconds,
 } from "@/lib/bank-sync/sync-timing";
+import { cooldownError } from "@/lib/cooldown";
 import {
-	type DbExecutor,
-	type LedgerDb,
-	ServiceError,
-} from "@/lib/services/payee-service";
+	describeError,
+	SCHEDULER_TICK_MS,
+	startInProcessScheduler,
+} from "@/lib/in-process-scheduler";
+import type { DbExecutor, LedgerDb } from "@/lib/services/payee-service";
 import type { AttachmentStorage } from "@/lib/storage/attachment-storage";
 
 /**
@@ -171,22 +173,6 @@ function finishSync(
 		.run();
 }
 
-/** A log line that never carries credentials embedded in URLs. */
-function describeError(error: unknown): string {
-	if (!(error instanceof Error)) return "Unknown error";
-	return `${error.name}: ${error.message.replace(/\/\/[^/\s@]+@/g, "//[redacted]@")}`;
-}
-
-function syncNowCooldownError(retryAfterSeconds: number) {
-	const minutesLeft = Math.ceil(retryAfterSeconds / 60);
-	return new ServiceError(
-		429,
-		`Sync Now is available again in ${minutesLeft} ${minutesLeft === 1 ? "minute" : "minutes"}.`,
-		{ retryAfterSeconds },
-		{ "Retry-After": String(retryAfterSeconds) },
-	);
-}
-
 /**
  * Sync Now: starts a sync of the connection (or of some of its links) in the
  * background and returns at once. Throws 429 with `Retry-After` within the
@@ -215,7 +201,7 @@ export function startManualSync(
 				row?.lastManualSyncAt ?? null,
 				now,
 			);
-			if (retryAfter > 0) throw syncNowCooldownError(retryAfter);
+			if (retryAfter > 0) throw cooldownError("Sync Now", retryAfter);
 			const taken = acquireSyncLease(tx, connectionId, now);
 			if (taken) {
 				tx.update(bankConnection)
@@ -292,8 +278,7 @@ export async function syncDueConnections(
 	return outcomes;
 }
 
-/** How often the in-process scheduler looks for due connections. */
-export const SCHEDULER_TICK_MS = 60_000;
+export { SCHEDULER_TICK_MS };
 
 /**
  * The in-process scheduler: every tick syncs the due connections. A tick
@@ -306,20 +291,11 @@ export function startBankSyncScheduler(
 		intervalMs = SCHEDULER_TICK_MS,
 	}: { deps: SyncRunnerDeps; intervalMs?: number },
 ): () => void {
-	let running = false;
-	const timer = setInterval(() => {
-		if (running) return;
-		running = true;
-		syncDueConnections(db, { clock: () => new Date(), deps })
-			.catch((error: unknown) => {
-				console.error("Bank Sync scheduler tick failed", describeError(error));
-			})
-			.finally(() => {
-				running = false;
-			});
-	}, intervalMs);
-	timer.unref();
-	return () => clearInterval(timer);
+	return startInProcessScheduler(
+		"Bank Sync",
+		() => syncDueConnections(db, { clock: () => new Date(), deps }),
+		intervalMs,
+	);
 }
 
 /**

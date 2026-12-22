@@ -3,9 +3,11 @@ import {
 	desc,
 	eq,
 	getTableColumns,
+	gt,
 	gte,
 	inArray,
 	isNotNull,
+	isNull,
 	lte,
 	or,
 	type SQL,
@@ -31,6 +33,8 @@ import {
 	canDuplicateEntryKind,
 	canMoveEntryKind,
 	DUPLICATE_ENTRY_KIND_FORBIDDEN,
+	ENTRY_KINDS,
+	GOAL_LINK_KINDS,
 	isMoveDestination,
 	isValidDay,
 	isValidMinor,
@@ -38,28 +42,57 @@ import {
 	type Minor,
 	MOVE_ENTRY_KIND_FORBIDDEN,
 	REVIEW_STATUSES,
+	SHARED_ATTRIBUTION_FILTER,
 	TAG_FILTER_MODES,
+	UNASSIGNED_REVIEWER_FILTER,
 } from "@/lib/contracts/common";
+import {
+	type GoalLink,
+	type GoalLinkFields,
+	goalLinkOf,
+} from "@/lib/contracts/goals";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
+import {
+	carriedGoalLink,
+	goalLinkColumns,
+	linkUnlessArchived,
+	requireGoalLinkMode,
+	requireGoalLinks,
+	resolveGoalLink,
+} from "./goal-links";
+import {
+	propagateAttributionToInheritedSplits,
+	requireAttributionMember,
+} from "./member-attribution";
+import {
+	removeCounterparts,
+	requireCounterpartUnlocked,
+	saveCounterpart,
+} from "./paired-transfer";
 import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
 	normalizeOptionalText,
 	PayeeService,
+	ReconciledTransactionError,
 	requireBudget,
 	requireCategories,
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
-	insertSplitTags,
-	newSplitCounterpart,
-} from "./transaction-split-persistence";
+	attributedReviewerId,
+	clearIneligibleReviewers,
+	decideNewRowReview,
+	eligibleReviewerId,
+	loadReviewPolicy,
+} from "./review-policy";
+import { replaceSplitLines, splitLineOrder } from "./split-lines";
+import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -73,6 +106,11 @@ const nullableId = id.nullable();
 const memo = z.string().nullable();
 const reviewNote = z.string().nullable().optional();
 const tagIdList = z.array(id);
+/** Whether the two go together is `resolveGoalLink`'s rule (422). */
+const goalLinkFields = {
+	goalId: nullableId.optional(),
+	goalLinkKind: z.enum(GOAL_LINK_KINDS).nullable().optional(),
+};
 const split = z.object({
 	id: id.optional(),
 	categoryId: nullableId.default(null),
@@ -81,6 +119,8 @@ const split = z.object({
 	amount: minor,
 	memo: memo.optional(),
 	tagIds: tagIdList.optional(),
+	attributedUserId: nullableId.optional(),
+	...goalLinkFields,
 });
 const createInput = z.object({
 	accountId: id,
@@ -95,6 +135,8 @@ const createInput = z.object({
 	reviewStatus: reviewStatus.optional(),
 	reviewerId: nullableId.optional(),
 	reviewNote,
+	attributedUserId: nullableId.optional(),
+	...goalLinkFields,
 	isHidden: z.boolean().optional(),
 	transferAccountId: nullableId.optional(),
 	tagIds: tagIdList.optional(),
@@ -104,14 +146,21 @@ const updateInput = createInput.omit({ originalStatement: true }).partial();
 const filterInput = z
 	.object({
 		accountId: id,
+		onBudget: z.boolean(),
+		entryKind: z.enum(ENTRY_KINDS),
 		transactionId: id,
 		categoryId: id,
+		categoryIds: z.array(id),
+		uncategorized: z.boolean(),
 		payeeId: id,
 		startDate: day,
 		endDate: day,
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
 		reviewStatus,
+		reviewerId: id,
+		attributedUserId: id,
+		goalId: id,
 		isHidden: z.boolean(),
 		tagIds: tagIdList,
 		tagFilterMode: z.enum(TAG_FILTER_MODES),
@@ -165,6 +214,19 @@ const bulkInput = z.discriminatedUnion("action", [
 		action: z.literal("set_review_note"),
 		reviewNote: z.string().nullable(),
 	}),
+	selection.extend({
+		action: z.literal("set_reviewer"),
+		reviewerId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_attribution"),
+		attributedUserId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_goal_link"),
+		splitIds: z.array(id).min(1).max(MAX_BULK_TRANSACTION_IDS).optional(),
+		...goalLinkFields,
+	}),
 	selection.extend({ action: z.literal("set_memo"), memo }),
 	selection.extend({
 		action: z.literal("set_hidden"),
@@ -184,7 +246,36 @@ const bulkInput = z.discriminatedUnion("action", [
 	}),
 ]);
 const cursorInput = z.tuple([day, z.number().int(), id]);
+
+/**
+ * How an update or delete treats reconciled rows:
+ * - `protect_facts` (the Register): reconciled amounts, dates, accounts,
+ *   splits and clearing can't change, and reconciled rows can't be deleted.
+ * - `refuse` (`/api/v1`): no change at all to a reconciled row, or to a row
+ *   whose transfer or split-transfer link is reconciled.
+ * - `override` (`/api/v1` `allow_reconciled_override`): anything goes; a row
+ *   that is uncleared or moved to another account stops being reconciled.
+ */
+export type ReconciledPolicy = "protect_facts" | "refuse" | "override";
+
+export interface ReconciledOptions {
+	/** Defaults to `protect_facts`. */
+	reconciled?: ReconciledPolicy;
+}
+
+/** What `listForDeltaSync` narrows to; every field is optional. */
+export interface DeltaSyncTransactionFilter
+	extends Pick<
+		Ledger.TransactionListFilter,
+		"accountId" | "startDate" | "endDate" | "reviewStatus"
+	> {
+	/** Matches the row's Category or any of its split lines'. */
+	categoryId?: string;
+	/** Only rows whose **Budget Revision** moved past this one. */
+	changedAfterRevision?: number;
+}
 const immediate = { behavior: "immediate" } as const;
+const DTO_CHUNK_SIZE = 500;
 
 function decodeCursor(cursor: string) {
 	try {
@@ -335,6 +426,7 @@ function deleteSelectedTransactions(
 	budgetId: string,
 	ids: string[],
 	confirmed: Ledger.ConfirmedSplitRemoval[] = [],
+	options: ReconciledOptions = {},
 ) {
 	return db.transaction((tx) => {
 		deleteEntries(
@@ -342,6 +434,7 @@ function deleteSelectedTransactions(
 			budgetId,
 			loadAffectedEntries(tx, budgetId, ids),
 			confirmed,
+			options,
 		);
 		return { ok: true as const, count: ids.length };
 	}, immediate);
@@ -355,6 +448,7 @@ function deleteEntries(
 		splitTransferParentByCounterpart,
 	}: ReturnType<typeof loadAffectedEntries>,
 	confirmed: Ledger.ConfirmedSplitRemoval[],
+	{ reconciled: policy = "protect_facts" }: ReconciledOptions = {},
 ) {
 	const byId = new Map(affected.map((row) => [row.id, row]));
 	const deleteIds = new Set(byId.keys());
@@ -386,9 +480,11 @@ function deleteEntries(
 		budgetId,
 		[...byId.values()].map((row) => row.accountId),
 	);
-	if ([...byId.values()].some((row) => row.reconciled)) {
-		throw new ServiceError(
-			409,
+	if (
+		policy !== "override" &&
+		[...byId.values()].some((row) => row.reconciled)
+	) {
+		throw new ReconciledTransactionError(
 			"Cannot delete a reconciled transaction or change a reconciled parent split",
 		);
 	}
@@ -488,7 +584,7 @@ function splitRows(
 			eq(splitCounterpart.id, transactionSplit.transferTransactionId),
 		)
 		.where(inArray(transactionSplit.transactionId, ids))
-		.orderBy(transactionSplit.createdAt, transactionSplit.id)
+		.orderBy(splitLineOrder())
 		.all();
 	const tagsBySplit = loadTagsByOwnerId(
 		db,
@@ -657,11 +753,7 @@ function moveEntries(
 	for (const row of affected) {
 		const other = counterparts.get(row.id);
 		if (!other || categoryUpdatesByTransactionId.has(row.id)) continue;
-		if (
-			row.amount !== -other.amount ||
-			row.date !== other.date ||
-			(row.categoryId && other.categoryId)
-		) {
+		if (row.amount !== -other.amount || (row.categoryId && other.categoryId)) {
 			throw new ServiceError(409, "Invalid paired transfer");
 		}
 		const categoryId = row.categoryId ?? other.categoryId;
@@ -687,8 +779,7 @@ function moveEntries(
 			parent.transferTransactionId ||
 			splitParents.has(leg.id) ||
 			categoryUpdatesByTransactionId.has(leg.id) ||
-			leg.amount !== -line.amount ||
-			leg.date !== parent.date
+			leg.amount !== -line.amount
 		) {
 			throw new ServiceError(409, "Invalid split transfer");
 		}
@@ -797,6 +888,8 @@ function duplicateEntries(
 			payeeId: row.payeeId,
 			categoryId: row.categoryId,
 			memo: row.memo,
+			attributedUserId: row.attributedUserId,
+			...goalLinkColumns(linkUnlessArchived(db, row)),
 			transferTransactionId: row.transferTransactionId
 				? copyId(row.transferTransactionId)
 				: null,
@@ -809,15 +902,11 @@ function duplicateEntries(
 				.run();
 		}
 	}
-	// Split lines are displayed by creation time then ID. Allocate IDs in order
-	// so copies retain line positions even though they share a creation time.
-	const splitIds = splits.map(() => generateId()).sort();
-	for (const [index, line] of splits.entries()) {
-		const id = splitIds[index];
-		db.insert(transactionSplit)
-			.values({
-				id,
-				transactionId: copyId(line.transactionId),
+	for (const [parentId, lines] of groupSplitRows(splits)) {
+		replaceSplitLines(
+			db,
+			copyId(parentId),
+			lines.map((line) => ({
 				categoryId: line.categoryId,
 				payeeId: line.payeeId,
 				transferTransactionId: line.transferTransactionId
@@ -825,11 +914,11 @@ function duplicateEntries(
 					: null,
 				amount: line.amount,
 				memo: line.memo,
-				createdAt: now,
-				updatedAt: now,
-			})
-			.run();
-		insertSplitTags(db, [{ id, tagIds: line.tags.map((tag) => tag.id) }]);
+				attributedUserId: line.attributedUserId ?? null,
+				goalLink: linkUnlessArchived(db, line),
+				tagIds: line.tags.map((tag) => tag.id),
+			})),
+		);
 	}
 }
 
@@ -870,10 +959,10 @@ function toDtos(
 					date: transaction.date,
 					splitId: linkedSplit.id,
 					splitMemo: linkedSplit.memo,
-					// Match the createdAt/id order of splitRows in the parent Register.
+					// Match the order of splitRows in the parent Register.
 					splitPosition: sql<number>`(select count(*) from ${transactionSplit}
 						where ${transactionSplit.transactionId} = ${transaction.id}
-						and (${transactionSplit.createdAt}, ${transactionSplit.id}) <= (${linkedSplit.createdAt}, ${linkedSplit.id}))`,
+						and ${splitLineOrder()} <= ${splitLineOrder(linkedSplit)})`,
 					splitCount: sql<number>`(select count(*) from ${transactionSplit} where ${transactionSplit.transactionId} = ${transaction.id})`,
 				})
 				.from(linkedSplit)
@@ -947,6 +1036,16 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+/** Whether a draft leaves the line's Goal link as it is. */
+function keepsGoalLink(draft: GoalLinkFields, line: GoalLinkFields) {
+	if (draft.goalId === undefined && draft.goalLinkKind === undefined)
+		return true;
+	const link = goalLinkColumns(goalLinkOf(line));
+	return (
+		draft.goalId === link.goalId && draft.goalLinkKind === link.goalLinkKind
+	);
+}
+
 function sameSplitDrafts(
 	existing: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[],
@@ -965,6 +1064,9 @@ function sameSplitDrafts(
 				(draft.payeeId === undefined || draft.payeeId === line.payeeId) &&
 				(draft.transferAccountId === undefined ||
 					draft.transferAccountId === line.transferAccountId) &&
+				(draft.attributedUserId === undefined ||
+					draft.attributedUserId === (line.attributedUserId ?? null)) &&
+				keepsGoalLink(draft, line) &&
 				draft.amount === line.amount &&
 				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
 				tagIds.size === line.tags.length &&
@@ -981,10 +1083,16 @@ function saveSplits(
 		Entry,
 		"id" | "accountId" | "date" | "scheduledTransactionId"
 	> & {
-		previousAccountId?: string;
+		/** Before this save; absent for a new row. */
+		previous?: { accountId: string; date: string };
+		/** The parent's Member Attribution before this save. */
+		previousAttributedUserId: string | null;
+		/** The link an unsplit transaction leaves to the lines it is split into. */
+		goalLink: GoalLink | null;
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
+	allowReconciled = false,
 ) {
 	const before = new Map(previous.map((line) => [line.id, line]));
 	const visited = new Set<string>();
@@ -999,9 +1107,22 @@ function saveSplits(
 			visited.add(line.id);
 		}
 		const old = line.id ? before.get(line.id) : undefined;
+		// An explicit value (null is Shared) is an override; otherwise a line
+		// keeps its own, or inherits (undefined) when it still followed the parent.
+		const lineAttribution =
+			"attributedUserId" in line && line.attributedUserId !== undefined
+				? line.attributedUserId
+				: old && old.attributedUserId !== parent.previousAttributedUserId
+					? old.attributedUserId
+					: undefined;
+		requireAttributionMember(db, budgetId, lineAttribution);
 		return {
 			...line,
-			id: line.id ?? generateId(),
+			attributedUserId: lineAttribution,
+			goalLink: resolveGoalLink(
+				line,
+				old ?? goalLinkColumns(carriedGoalLink(parent.goalLink, line.amount)),
+			),
 			categoryId: line.categoryId ?? null,
 			payeeId:
 				line.payeeId === undefined ? (old?.payeeId ?? null) : line.payeeId,
@@ -1012,6 +1133,15 @@ function saveSplits(
 			oldCounterpartId: old?.transferTransactionId,
 		};
 	});
+	requireGoalLinks(
+		db,
+		budgetId,
+		lines.map(({ id, amount, goalLink }) => ({
+			amount,
+			link: goalLink,
+			current: before.get(id ?? "") ?? goalLinkColumns(parent.goalLink),
+		})),
+	);
 	const previousCounterpartIds = previous.flatMap((line) =>
 		line.transferTransactionId ? [line.transferTransactionId] : [],
 	);
@@ -1027,12 +1157,6 @@ function saveSplits(
 		oldCounterparts.some((leg) => leg.transferTransactionId !== parent.id)
 	) {
 		throw new ServiceError(409, "Invalid reciprocal split transfer link");
-	}
-	if (
-		parent.previousAccountId !== parent.accountId &&
-		oldCounterparts.some((leg) => leg.reconciled)
-	) {
-		throw new ServiceError(409, "Cannot change reconciled transaction facts");
 	}
 	const remaining = new Map(oldCounterparts.map((leg) => [leg.id, leg]));
 	const accounts = requireOpenAccounts(db, budgetId, [
@@ -1057,67 +1181,37 @@ function saveSplits(
 				? remaining.get(line.oldCounterpartId)
 				: undefined;
 			const retained = prior?.accountId === destination.id ? prior : undefined;
-			counterpartId = retained?.id ?? generateId();
-			const { memo, cleared, ...posting } = newSplitCounterpart({
-				parent,
+			if (retained) remaining.delete(retained.id);
+			counterpartId = saveCounterpart(db, {
+				leg: { ...parent, amount: line.amount },
+				counterpart: retained,
 				destination,
-				categoryAccountId,
-				line,
-			});
-			const paired = { id: counterpartId, ...posting };
-			if (retained) {
-				remaining.delete(retained.id);
-				const changesFacts =
-					retained.amount !== paired.amount || retained.date !== paired.date;
-				if (retained.reconciled && changesFacts) {
-					throw new ServiceError(
-						409,
-						"Cannot change reconciled transaction facts",
-					);
-				}
-				if (changesFacts || retained.categoryId !== paired.categoryId)
-					writeEntry(db, paired, retained);
-			} else {
-				writeEntry(db, {
-					...paired,
-					memo,
-					cleared,
+				categoryId:
+					categoryAccountId === destination.id ? line.categoryId : null,
+				newLeg: {
+					memo: line.memo,
+					cleared: destination.type === "cash",
 					scheduledTransactionId: parent.scheduledTransactionId,
-				});
-			}
+				},
+				allowReconciled,
+			});
 		}
 		return {
 			id: line.id,
-			transactionId: parent.id,
 			categoryId: line.categoryId,
 			payeeId: payees.resolveTransactionPayee(budgetId, line),
 			transferTransactionId: counterpartId,
 			amount: line.amount,
 			memo: line.memo,
+			attributedUserId: line.attributedUserId,
+			goalLink: line.goalLink,
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
-	if ([...remaining.values()].some((leg) => leg.reconciled)) {
-		throw new ServiceError(
-			409,
-			"Cannot remove a reconciled split transfer counterpart",
-		);
-	}
-	if (drafts !== undefined) {
-		db.delete(transactionSplit)
-			.where(eq(transactionSplit.transactionId, parent.id))
-			.run();
-		if (replacements.length) {
-			db.insert(transactionSplit)
-				.values(replacements.map(({ tagIds: _tagIds, ...line }) => line))
-				.run();
-			insertSplitTags(db, replacements);
-		}
-	}
-	if (remaining.size)
-		db.delete(transaction)
-			.where(inArray(transaction.id, [...remaining.keys()]))
-			.run();
+	if (drafts !== undefined) replaceSplitLines(db, parent.id, replacements);
+	removeCounterparts(db, parent.id, [...remaining.values()], {
+		allowReconciled,
+	});
 }
 
 export function requireReviewer(
@@ -1145,6 +1239,37 @@ export function requireReviewer(
 	}
 }
 
+/**
+ * Refuses any change to `row` when it, its transfer's other side, its split
+ * parent or one of its split-transfer legs is reconciled.
+ */
+function refuseReconciledLinks(db: DbExecutor, budgetId: string, row: Entry) {
+	const legIds = db
+		.select({ id: transactionSplit.transferTransactionId })
+		.from(transactionSplit)
+		.where(
+			and(
+				eq(transactionSplit.transactionId, row.id),
+				isNotNull(transactionSplit.transferTransactionId),
+			),
+		)
+		.all()
+		.flatMap(({ id }) => id ?? []);
+	const linkedIds = row.transferTransactionId
+		? [...legIds, row.transferTransactionId]
+		: legIds;
+	const linkedReconciled =
+		linkedIds.length > 0 &&
+		entries(db, budgetId, inArray(transaction.id, linkedIds))
+			.all()
+			.some((linked) => linked.reconciled);
+	if (row.reconciled || linkedReconciled) {
+		throw new ReconciledTransactionError(
+			"Cannot change a reconciled transaction or one linked to it",
+		);
+	}
+}
+
 const SPECIAL_ENTRY_HIDE_FORBIDDEN =
 	"Opening balance and reconciliation adjustment transactions cannot be hidden";
 
@@ -1155,6 +1280,7 @@ function saveEntry(
 	current?: Entry,
 	other?: Entry,
 	isSplitCounterpart = false,
+	allowReconciled = false,
 ) {
 	const accountId = input.accountId ?? current?.accountId;
 	const date = input.date ?? current?.date;
@@ -1214,14 +1340,22 @@ function saveEntry(
 			"Change split transfer amounts and structure from the parent transaction",
 		);
 	}
-	const changesClearingOrSplits =
-		input.cleared === false || replacementSplits !== undefined;
 	if (
-		(current?.reconciled && changesClearingOrSplits) ||
-		(structuralEdit && (current?.reconciled || other?.reconciled))
+		!allowReconciled &&
+		current?.reconciled &&
+		(structuralEdit ||
+			input.cleared === false ||
+			replacementSplits !== undefined)
 	) {
-		throw new ServiceError(409, "Cannot change reconciled transaction facts");
+		throw new ReconciledTransactionError(
+			"Cannot change reconciled transaction facts",
+		);
 	}
+	const entryId = current?.id ?? generateId();
+	const posting = { id: entryId, accountId, date, amount };
+	const leg = { ...posting, previous: current };
+	// Before Category validation, so a reconciled counterpart answers 409 first.
+	requireCounterpartUnlocked(other, leg, transferAccountId, allowReconciled);
 	if (
 		current &&
 		current.entryKind !== "normal" &&
@@ -1245,6 +1379,17 @@ function saveEntry(
 	if (destination && categoryAccountId !== undefined) {
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
 	}
+
+	const requestedGoalLink = resolveGoalLink(input, current);
+	if (splits.length && input.goalId) {
+		throw new ServiceError(
+			422,
+			"Link the split lines to a Goal instead of the split transaction",
+		);
+	}
+	// Splitting a linked transaction leaves its link to the lines (`saveSplits`).
+	const goalLink = splits.length ? null : requestedGoalLink;
+	requireGoalLinks(db, budgetId, [{ amount, link: goalLink, current }]);
 
 	const normalizedReviewNote = normalizeOptionalText(input.reviewNote);
 	const isProtectedEntry = Boolean(current && current.entryKind !== "normal");
@@ -1271,23 +1416,68 @@ function saveEntry(
 	if (input.reviewerId !== undefined) {
 		requireReviewer(db, budgetId, input.reviewerId);
 	}
+	requireAttributionMember(db, budgetId, input.attributedUserId);
+	// A new row inherits its account's Member Attribution; an edit keeps its own.
+	const nextAttributedUserId =
+		input.attributedUserId !== undefined
+			? input.attributedUserId
+			: current
+				? current.attributedUserId
+				: (accounts[accountId].attributedUserId ?? null);
 
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
-	const entryId = current?.id ?? generateId();
-	const otherId = destination ? (other?.id ?? generateId()) : null;
 	const {
 		memo = current?.memo,
 		originalStatement,
 		cleared,
 		isHidden = current?.isHidden,
 	} = input;
+	// A new manual entry is Reviewed unless it still needs a Category and the
+	// Budget flags uncategorized rows, or the caller explicitly flagged/assigned
+	// it; edits never re-decide.
+	const policy =
+		current || isSplitCounterpart ? undefined : loadReviewPolicy(db, budgetId);
+	const rowAttributedReviewerId =
+		current || isSplitCounterpart
+			? null
+			: attributedReviewerId(db, budgetId, nextAttributedUserId);
+	const newEntryReview = policy
+		? decideNewRowReview(policy, {
+				origin: "manual",
+				uncategorized:
+					Boolean(accounts[accountId].onBudget) &&
+					categoryId === null &&
+					!destination &&
+					splits.length === 0,
+				attributedReviewerId: rowAttributedReviewerId,
+			})
+		: undefined;
+	const explicitlyAssignedOnCreate =
+		!current &&
+		!isSplitCounterpart &&
+		input.reviewerId !== undefined &&
+		input.reviewerId !== null;
 	const nextReviewStatus =
-		input.reviewStatus ?? current?.reviewStatus ?? "reviewed";
+		input.reviewStatus ??
+		current?.reviewStatus ??
+		(explicitlyAssignedOnCreate
+			? "needs_review"
+			: newEntryReview?.reviewStatus) ??
+		"reviewed";
 	const nextReviewerId =
 		input.reviewerId !== undefined
 			? input.reviewerId
-			: (current?.reviewerId ?? null);
+			: current
+				? // A Reviewed row keeps its reviewer; back in the queue it can't be
+					// assigned to someone who is no longer an Owner or Editor.
+					nextReviewStatus === "needs_review"
+					? eligibleReviewerId(db, budgetId, current.reviewerId)
+					: current.reviewerId
+				: nextReviewStatus === "needs_review" &&
+						policy?.autoAssignReviewerFromAttribution
+					? rowAttributedReviewerId
+					: null;
 	const nextReviewNote =
 		input.reviewStatus === "reviewed" ||
 		(!current && nextReviewStatus === "reviewed")
@@ -1295,8 +1485,12 @@ function saveEntry(
 			: normalizedReviewNote !== undefined
 				? normalizedReviewNote
 				: (current?.reviewNote ?? null);
-	const posting = { id: entryId, accountId, date, amount };
+	// An override can unclear or move a reconciled row; it isn't reconciled then.
+	const leavesReconciliation =
+		current?.reconciled &&
+		(cleared === false || accountId !== current.accountId);
 	const metadata = {
+		...(leavesReconciliation ? { reconciled: false } : {}),
 		payeeId,
 		memo,
 		...(current ? {} : { originalStatement: originalStatement ?? null }),
@@ -1304,8 +1498,26 @@ function saveEntry(
 		reviewStatus: nextReviewStatus,
 		reviewerId: nextReviewerId,
 		reviewNote: nextReviewNote,
+		attributedUserId: nextAttributedUserId,
+		...goalLinkColumns(goalLink),
 		isHidden,
 	};
+	const otherId = destination
+		? saveCounterpart(db, {
+				leg,
+				counterpart: other,
+				destination,
+				categoryId: categoryAccountId === destination.id ? categoryId : null,
+				newLeg: {
+					memo,
+					reviewStatus: nextReviewStatus,
+					reviewerId: nextReviewerId,
+					reviewNote: nextReviewNote,
+					isHidden,
+				},
+				allowReconciled,
+			})
+		: null;
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
 		transferTransactionId: isSplitCounterpart
@@ -1313,34 +1525,8 @@ function saveEntry(
 			: otherId,
 	};
 	writeEntry(db, { ...posting, ...metadata, ...link }, current);
-	if (destination && otherId) {
-		const reciprocal = {
-			id: otherId,
-			accountId: destination.id,
-			date,
-			amount: -amount,
-		};
-		const paired = {
-			...reciprocal,
-			categoryId: categoryAccountId === destination.id ? categoryId : null,
-			transferTransactionId: entryId,
-		};
-		writeEntry(
-			db,
-			other
-				? paired
-				: {
-						...paired,
-						reviewStatus: nextReviewStatus,
-						reviewerId: nextReviewerId,
-						reviewNote: nextReviewNote,
-						isHidden,
-						memo,
-					},
-			other,
-		);
-	} else if (other)
-		db.delete(transaction).where(eq(transaction.id, other.id)).run();
+	if (other && !destination)
+		removeCounterparts(db, entryId, [other], { allowReconciled });
 
 	if (input.tagIds !== undefined) {
 		if (current) {
@@ -1368,12 +1554,23 @@ function saveEntry(
 			{
 				id: entryId,
 				accountId,
-				previousAccountId: current?.accountId,
+				previous: current,
 				date,
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
+				previousAttributedUserId: current?.attributedUserId ?? null,
+				goalLink: requestedGoalLink,
 			},
 			previousSplits,
 			replacementSplits,
+			allowReconciled,
+		);
+	}
+	if (current && replacementSplits === undefined) {
+		propagateAttributionToInheritedSplits(
+			db,
+			entryId,
+			current.attributedUserId,
+			nextAttributedUserId,
 		);
 	}
 	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
@@ -1451,6 +1648,61 @@ function setBulkCategory(
 			.run();
 }
 
+/**
+ * Links or unlinks a selection. A split transaction holds its links on its
+ * lines, so all of them change; `splitIds` narrows the change to those lines.
+ */
+function setBulkGoalLink(
+	db: DbExecutor,
+	budgetId: string,
+	input: Extract<Ledger.BulkTransactionInput, { action: "set_goal_link" }>,
+	rows: Entry[],
+	splits: ReturnType<typeof splitsByEntry>,
+) {
+	requireGoalLinkMode(db, budgetId);
+	if (input.goalId === undefined && input.goalLinkKind === undefined) {
+		throw new ServiceError(422, "Provide goalId and goalLinkKind");
+	}
+	const link = resolveGoalLink(input);
+	const lines = rows.flatMap((row) => splits.get(row.id) ?? []);
+	const requested = input.splitIds && new Set(input.splitIds);
+	const targetLines = requested
+		? lines.filter((line) => requested.has(line.id))
+		: lines;
+	if (requested && targetLines.length !== requested.size) {
+		throw new ServiceError(404, "Split line not found");
+	}
+	const targetRows = requested ? [] : rows.filter((row) => !splits.has(row.id));
+	requireGoalLinks(
+		db,
+		budgetId,
+		[...targetRows, ...targetLines].map((current) => ({
+			amount: current.amount,
+			link,
+			current,
+		})),
+	);
+	const columns = goalLinkColumns(link);
+	db.update(transaction)
+		.set(columns)
+		.where(
+			inArray(
+				transaction.id,
+				targetRows.map((row) => row.id),
+			),
+		)
+		.run();
+	db.update(transactionSplit)
+		.set(columns)
+		.where(
+			inArray(
+				transactionSplit.id,
+				targetLines.map((line) => line.id),
+			),
+		)
+		.run();
+}
+
 export class TransactionService {
 	constructor(private readonly db: LedgerDb) {}
 
@@ -1477,12 +1729,41 @@ export class TransactionService {
 		)`;
 		const contains = (column: SQLWrapper) =>
 			sql`instr(lower(${column}), lower(${term})) > 0`;
+		const filterCategoryIds = [
+			...new Set([
+				...(categoryId ? [categoryId] : []),
+				...(f.categoryIds ?? []),
+			]),
+		];
 		const categoryMatch =
-			categoryId &&
-			or(
-				eq(transaction.categoryId, categoryId),
-				splitMatch(eq(transactionSplit.categoryId, categoryId)),
-			);
+			filterCategoryIds.length > 0
+				? or(
+						inArray(transaction.categoryId, filterCategoryIds),
+						splitMatch(inArray(transactionSplit.categoryId, filterCategoryIds)),
+					)
+				: undefined;
+		const uncategorizedPred = sql`(
+			(
+				${transaction.categoryId} is null
+				and ${transaction.transferTransactionId} is null
+				and not exists (
+					select 1 from ${transactionSplit}
+					where ${transactionSplit.transactionId} = ${transaction.id}
+				)
+			)
+			or exists (
+				select 1 from ${transactionSplit}
+				where ${transactionSplit.transactionId} = ${transaction.id}
+					and ${transactionSplit.categoryId} is null
+					and ${transactionSplit.transferTransactionId} is null
+			)
+		)`;
+		const uncategorizedMatch =
+			f.uncategorized === undefined
+				? undefined
+				: f.uncategorized
+					? uncategorizedPred
+					: sql`not ${uncategorizedPred}`;
 		// Matches the Payee reference counts, which include split-line Payees.
 		const payeeMatch =
 			payeeId &&
@@ -1555,9 +1836,22 @@ export class TransactionService {
 					select 1 from ${transactionAttachment}
 					where ${transactionAttachment.transactionId} = ${transaction.id}
 				)`;
-		const { cleared, reviewStatus: statusFilter, reconciled, isHidden } = f;
+		const {
+			cleared,
+			reviewStatus: statusFilter,
+			reconciled,
+			isHidden,
+			onBudget,
+			entryKind,
+		} = f;
 		const baseWhere = and(
 			accountId ? eq(transaction.accountId, accountId) : undefined,
+			onBudget === undefined
+				? undefined
+				: eq(financialAccount.onBudget, onBudget),
+			entryKind === undefined
+				? undefined
+				: eq(transaction.entryKind, entryKind),
 			f.transactionId ? eq(entryId, f.transactionId) : undefined,
 			payeeMatch || undefined,
 			startDate ? gte(date, startDate) : undefined,
@@ -1566,10 +1860,35 @@ export class TransactionService {
 			statusFilter === undefined
 				? undefined
 				: eq(transaction.reviewStatus, statusFilter),
+			f.reviewerId === undefined
+				? undefined
+				: f.reviewerId === UNASSIGNED_REVIEWER_FILTER
+					? isNull(transaction.reviewerId)
+					: eq(transaction.reviewerId, f.reviewerId),
+			f.attributedUserId === undefined
+				? undefined
+				: f.attributedUserId === SHARED_ATTRIBUTION_FILTER
+					? or(
+							isNull(transaction.attributedUserId),
+							splitMatch(isNull(transactionSplit.attributedUserId)),
+						)
+					: or(
+							eq(transaction.attributedUserId, f.attributedUserId),
+							splitMatch(
+								eq(transactionSplit.attributedUserId, f.attributedUserId),
+							),
+						),
+			f.goalId === undefined
+				? undefined
+				: or(
+						eq(transaction.goalId, f.goalId),
+						splitMatch(eq(transactionSplit.goalId, f.goalId)),
+					),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
 			categoryMatch || undefined,
+			uncategorizedMatch,
 			tagMatch || undefined,
 			attachmentMatch,
 			search || undefined,
@@ -1614,6 +1933,76 @@ export class TransactionService {
 		};
 	}
 
+	/**
+	 * Every matching row, newest first and unpaged, for Delta Sync readers
+	 * that need the whole set under one **Budget Revision**. A split-line or
+	 * Tag edit counts as a change to its transaction (the revision triggers
+	 * stamp the parent).
+	 */
+	listForDeltaSync(
+		budgetId: string,
+		filter: DeltaSyncTransactionFilter = {},
+	): Ledger.TransactionDto[] {
+		const { accountId, categoryId, startDate, endDate, reviewStatus } = filter;
+		const { changedAfterRevision } = filter;
+		const where = and(
+			accountId ? eq(transaction.accountId, accountId) : undefined,
+			categoryId
+				? or(
+						eq(transaction.categoryId, categoryId),
+						sql`exists (
+							select 1 from ${transactionSplit}
+							where ${transactionSplit.transactionId} = ${transaction.id}
+								and ${transactionSplit.categoryId} = ${categoryId}
+						)`,
+					)
+				: undefined,
+			startDate ? gte(transaction.date, startDate) : undefined,
+			endDate ? lte(transaction.date, endDate) : undefined,
+			reviewStatus ? eq(transaction.reviewStatus, reviewStatus) : undefined,
+			changedAfterRevision === undefined
+				? undefined
+				: gt(transaction.updatedRevision, changedAfterRevision),
+		);
+		const rows = entries(this.db, budgetId, where)
+			.orderBy(
+				desc(transaction.date),
+				desc(transaction.createdAt),
+				desc(transaction.id),
+			)
+			.all();
+		// toDtos binds every id; chunk to stay under SQLite's variable limit.
+		const dtos: Ledger.TransactionDto[] = [];
+		for (let start = 0; start < rows.length; start += DTO_CHUNK_SIZE) {
+			dtos.push(
+				...toDtos(this.db, budgetId, rows.slice(start, start + DTO_CHUNK_SIZE)),
+			);
+		}
+		return dtos;
+	}
+
+	/** The account of each transfer's other side, keyed by that side's id. */
+	transferAccountIds(
+		budgetId: string,
+		rows: readonly Ledger.TransactionDto[],
+	): Map<string, string> {
+		const ids = [
+			...new Set(rows.flatMap((row) => row.transferTransactionId ?? [])),
+		];
+		const accounts = new Map<string, string>();
+		for (let start = 0; start < ids.length; start += DTO_CHUNK_SIZE) {
+			const chunk = ids.slice(start, start + DTO_CHUNK_SIZE);
+			for (const other of entries(
+				this.db,
+				budgetId,
+				inArray(transaction.id, chunk),
+			).all()) {
+				accounts.set(other.id, other.accountId);
+			}
+		}
+		return accounts;
+	}
+
 	create(
 		budgetId: string,
 		draft: Ledger.CreateTransactionInput,
@@ -1631,6 +2020,7 @@ export class TransactionService {
 		transactionId: string,
 		draft: Ledger.UpdateTransactionInput,
 		actorRole: BudgetRole = "editor",
+		{ reconciled: policy = "protect_facts" }: ReconciledOptions = {},
 	): Ledger.TransactionDto {
 		requireWriteRole(actorRole);
 		if (
@@ -1651,6 +2041,7 @@ export class TransactionService {
 				counterparts,
 				splitTransferParentByCounterpart,
 			} = loadAffectedEntries(db, budgetId, [transactionId]);
+			if (policy === "refuse") refuseReconciledLinks(db, budgetId, current);
 			saveEntry(
 				db,
 				budgetId,
@@ -1658,6 +2049,7 @@ export class TransactionService {
 				current,
 				counterparts.get(transactionId),
 				splitTransferParentByCounterpart.has(transactionId),
+				policy === "override",
 			);
 			return toDtos(db, budgetId, [
 				requireEntry(db, budgetId, transactionId),
@@ -1670,6 +2062,7 @@ export class TransactionService {
 		transactionId: string,
 		actorRole: BudgetRole = "editor",
 		draft: Ledger.DeleteTransactionInput = {},
+		options: ReconciledOptions = {},
 	): void {
 		requireWriteRole(actorRole);
 		const { confirmedSplitRemovals } = ledgerInput(deleteInput, draft);
@@ -1678,6 +2071,7 @@ export class TransactionService {
 			budgetId,
 			[transactionId],
 			confirmedSplitRemovals,
+			options,
 		);
 	}
 
@@ -1747,6 +2141,40 @@ export class TransactionService {
 					accounts,
 					splits,
 				);
+			} else if (input.action === "set_reviewer") {
+				requireReviewer(db, budgetId, input.reviewerId);
+				if (
+					input.reviewerId !== null &&
+					rows.some(
+						(row) =>
+							row.entryKind !== "normal" || row.reviewStatus !== "needs_review",
+					)
+				) {
+					throw new ServiceError(
+						422,
+						"Only transactions that need review can be assigned a reviewer",
+					);
+				}
+				db.update(transaction)
+					.set({ reviewerId: input.reviewerId })
+					.where(inArray(transaction.id, ids))
+					.run();
+			} else if (input.action === "set_attribution") {
+				requireAttributionMember(db, budgetId, input.attributedUserId);
+				for (const row of rows) {
+					propagateAttributionToInheritedSplits(
+						db,
+						row.id,
+						row.attributedUserId,
+						input.attributedUserId,
+					);
+				}
+				db.update(transaction)
+					.set({ attributedUserId: input.attributedUserId })
+					.where(inArray(transaction.id, ids))
+					.run();
+			} else if (input.action === "set_goal_link") {
+				setBulkGoalLink(db, budgetId, input, rows, splits);
 			} else if (input.action === "add_tags") {
 				const tagIds = requireTags(db, budgetId, input.tagIds);
 				const pairs = ids.flatMap((transactionId) =>
@@ -1781,7 +2209,9 @@ export class TransactionService {
 			} else {
 				const unclearing = input.action === "set_cleared" && !input.cleared;
 				if (unclearing && rows.some((row) => row.reconciled)) {
-					throw new ServiceError(409, "Cannot unclear reconciled transactions");
+					throw new ReconciledTransactionError(
+						"Cannot unclear reconciled transactions",
+					);
 				}
 				let change: Partial<typeof transaction.$inferInsert>;
 				if (input.action === "set_cleared") {
@@ -1831,6 +2261,12 @@ export class TransactionService {
 					.set(change)
 					.where(inArray(transaction.id, ids))
 					.run();
+				if (
+					input.action === "set_review_status" &&
+					input.reviewStatus === "needs_review"
+				) {
+					clearIneligibleReviewers(db, budgetId, ids);
+				}
 				if (
 					input.action === "set_review_status" &&
 					input.reviewStatus === "reviewed"

@@ -1,33 +1,87 @@
 import {
+	Calculator,
 	CalendarSync,
 	ChartNoAxesCombined,
+	ClipboardCheck,
 	LayoutDashboard,
+	type LucideIcon,
 	Settings,
+	Target,
+	TrendingUp,
 	Wallet,
 } from "lucide-react";
+import {
+	BUDGET_MODES,
+	type BudgetMode,
+	DASHBOARD_LANDING_TAB_LABELS,
+	goalModeRefusal,
+} from "@/lib/contracts/common";
+import {
+	DASHBOARD_LANDING_TAB_ROUTES,
+	type DashboardLandingRoutePath,
+} from "@/lib/contracts/dashboard";
 
-export const workspaceNavigation = [
+export interface WorkspaceNavItem {
+	readonly label: string;
+	readonly to:
+		| DashboardLandingRoutePath
+		| "/budgets/$budgetId/goals"
+		| "/budgets/$budgetId/investments"
+		| "/budgets/$budgetId/review"
+		| "/budgets/$budgetId/settings";
+	readonly icon: LucideIcon;
+	readonly section: string;
+	/** When set, this entry is shown only in the listed Budget Modes. */
+	readonly modes?: readonly BudgetMode[];
+}
+
+export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 	{
-		label: "Plan",
-		to: "/budgets/$budgetId",
+		label: DASHBOARD_LANDING_TAB_LABELS.dashboard,
+		to: DASHBOARD_LANDING_TAB_ROUTES.dashboard,
 		icon: LayoutDashboard,
-		section: "",
+		section: "dashboard",
 	},
 	{
-		label: "Recurring",
-		to: "/budgets/$budgetId/recurring",
+		label: DASHBOARD_LANDING_TAB_LABELS.budget,
+		to: DASHBOARD_LANDING_TAB_ROUTES.budget,
+		icon: Calculator,
+		section: "budget",
+	},
+	{
+		label: "Goals",
+		to: "/budgets/$budgetId/goals",
+		icon: Target,
+		section: "goals",
+		modes: BUDGET_MODES.filter((mode) => goalModeRefusal(mode) === null),
+	},
+	{
+		label: DASHBOARD_LANDING_TAB_LABELS.recurring,
+		to: DASHBOARD_LANDING_TAB_ROUTES.recurring,
 		icon: CalendarSync,
 		section: "recurring",
 	},
 	{
-		label: "Reflect",
-		to: "/budgets/$budgetId/reflect",
+		label: DASHBOARD_LANDING_TAB_LABELS.reports,
+		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
-		section: "reflect",
+		section: "reports",
 	},
 	{
-		label: "All Accounts",
-		to: "/budgets/$budgetId/accounts",
+		label: "Review",
+		to: "/budgets/$budgetId/review",
+		icon: ClipboardCheck,
+		section: "review",
+	},
+	{
+		label: "Investments",
+		to: "/budgets/$budgetId/investments",
+		icon: TrendingUp,
+		section: "investments",
+	},
+	{
+		label: DASHBOARD_LANDING_TAB_LABELS.accounts,
+		to: DASHBOARD_LANDING_TAB_ROUTES.accounts,
 		icon: Wallet,
 		section: "accounts",
 	},
@@ -37,4 +91,14 @@ export const workspaceNavigation = [
 		icon: Settings,
 		section: "settings",
 	},
-] as const;
+];
+
+export function getWorkspaceNavigation(
+	mode?: BudgetMode,
+): readonly WorkspaceNavItem[] {
+	return workspaceNavigation.filter(
+		(item) =>
+			item.modes === undefined ||
+			(mode !== undefined && item.modes.includes(mode)),
+	);
+}

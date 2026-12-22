@@ -22,7 +22,8 @@ bun run test     # Watch mode
 
 Fresh checkouts and git worktrees do not contain the gitignored `apps/web/src/routeTree.gen.ts` until the first `bun run typecheck` (which runs `apps/web/scripts/generate-route-tree.ts`), `bun --cwd apps/web scripts/generate-route-tree.ts`, or `bun run build` runs.
 
-From `apps/web`, select a Vitest project:
+Select a Vitest project from `apps/web`, or from the repository root for
+`test:run`, which forwards its arguments to `apps/web`:
 
 ```sh
 bun run test:run --project unit
@@ -30,10 +31,18 @@ bun run test:run --project browser
 bun run test --project browser --browser.headless=false
 ```
 
-To run a targeted file from the repository root, switch to `apps/web` first.
-The root Turbo script does not forward positional test file paths to Vitest.
+With no arguments, root `bun run test:run` runs the whole suite through Turbo.
+With arguments, it runs `bun run test:run` in `apps/web` with them
+(`scripts/test-run.sh`), so paths are relative to `apps/web`. Other
+Turbo flags such as `--filter` are not accepted there; they reach Vitest.
+Root `bun run test` (watch mode) does not forward arguments, so run it from
+`apps/web` when you pass any.
+
+To run a targeted file, pass its path relative to `apps/web` from either
+directory; the two forms are equivalent:
 
 ```sh
+bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 cd apps/web && bun run test:run src/__tests__/components/register/transaction-register.test.tsx
 ```
 
@@ -83,10 +92,34 @@ cd apps/web && bun run test:run <file> --silent=false
   component tests do not use this config or start the application server.
 - **Page API stubs:** Component tests for one page share one fake API and render
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
-  the page starts a new request, answer it in that helper once.
+  the page starts a new request, answer it in that helper once. A page with
+  several independent reports or sections keeps one stub file for each, holding
+  its types, default response and handler; the helper keeps the shared lists and
+  takes per-stub overrides (`reports/reports-harness.tsx`). A new report adds its
+  stub file and one `REPORT_STUBS` line; a changed one edits only its stub.
+- **Account fixtures:** Component tests build `AccountSummary` values with
+  `makeAccount` from `src/__tests__/account-fixture.ts`, passing only the fields
+  the test cares about.
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
+
+To look at a component's layout, add a temporary screenshot after `render()`,
+run the test, open the PNG, then remove the call. From a test in
+`src/__tests__/components/<area>/`:
+
+```ts
+import { page } from "vitest/browser";
+
+await page.screenshot({ path: "../../../../.vitest/layout.png" });
+```
+
+This writes `apps/web/.vitest/layout.png`. A relative `path` resolves against
+the test file's directory, not `apps/web`, so adjust the number of `../` for a
+test at another depth. Paths outside the repository, such as `/tmp`, are refused
+with `Access denied`; other paths inside it can leave untracked files. Always
+pass `path`: the default is a `__screenshots__/` directory beside the test,
+which Git does not ignore.
 
 ## Console output
 

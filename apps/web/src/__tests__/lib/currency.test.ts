@@ -3,6 +3,7 @@ import {
 	CURATED_CURRENCIES,
 	formatCurrency,
 	formatMinorForInput,
+	formatSafeCurrency,
 	fromMinorUnits,
 	getMinorUnitExponent,
 	isSupportedCurrency,
@@ -23,6 +24,11 @@ describe("currency", () => {
 		expect(formatCurrency(123456, "EUR", "de-DE")).toBe("1.234,56\u00a0€");
 		expect(formatCurrency(1500, "JPY")).toBe("¥1,500");
 		expect(formatCurrency(1234, "KWD")).toBe("KWD\u00a01.234");
+	});
+
+	it("falls back safely instead of throwing RangeError on unsupported currencies", () => {
+		expect(formatSafeCurrency(123456, "USD")).toBe("$1,234.56");
+		expect(formatSafeCurrency(-15000, "NOT_ISO")).toBe("-150.00 NOT_ISO");
 	});
 
 	it("formats unlocalized inputs with exactly the currency exponent", () => {

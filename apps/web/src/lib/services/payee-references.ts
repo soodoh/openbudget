@@ -5,6 +5,7 @@ import {
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
+	transactionRule,
 	transactionSplit,
 } from "@/db/schema";
 import {
@@ -13,8 +14,14 @@ import {
 	type PayeeReferenceKind,
 } from "@/lib/contracts/ledger";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 
-/** The column each reference kind points at a Payee with; one per kind. */
+type PayeeForeignKeyReferenceKind = Exclude<
+	PayeeReferenceKind,
+	"transactionRules"
+>;
+
+/** The SQL foreign-key column each ledger reference kind points at a Payee with. */
 const PAYEE_REFERENCE_COLUMNS = {
 	transactions: { table: transaction, column: transaction.payeeId },
 	splits: { table: transactionSplit, column: transactionSplit.payeeId },
@@ -27,22 +34,25 @@ const PAYEE_REFERENCE_COLUMNS = {
 		column: scheduledTransactionSplit.payeeId,
 	},
 } as const satisfies Record<
-	PayeeReferenceKind,
+	PayeeForeignKeyReferenceKind,
 	{ table: SQLiteTable; column: SQLiteColumn }
 >;
 
 /**
- * Every place a Payee can be referenced. Counting, merging and unused-payee
- * detection all iterate this list; the kinds come from the contracts.
+ * SQL foreign-key tables that point at a Payee. `PayeeMergeService` repoints
+ * these columns directly, while JSON Transaction Rule references are counted
+ * via `ruleReferenceIds` and repointed through `PayeeMergeHooks`.
  */
-export const PAYEE_REFERENCE_KINDS = PAYEE_REFERENCE_KIND_KEYS.map((key) => ({
+export const PAYEE_FOREIGN_KEY_KINDS = (
+	Object.keys(PAYEE_REFERENCE_COLUMNS) as PayeeForeignKeyReferenceKind[]
+).map((key) => ({
 	key,
 	...PAYEE_REFERENCE_COLUMNS[key],
 }));
 
 export function emptyPayeeReferenceCounts(): PayeeReferenceCounts {
 	const counts = { total: 0 } as PayeeReferenceCounts;
-	for (const { key } of PAYEE_REFERENCE_KINDS) counts[key] = 0;
+	for (const key of PAYEE_REFERENCE_KIND_KEYS) counts[key] = 0;
 	return counts;
 }
 
@@ -65,8 +75,9 @@ export function getPayeeReferenceCounts(
 
 	const payees = db.select({ id: payee.id }).from(payee).where(scope).all();
 	for (const { id } of payees) counts.set(id, emptyPayeeReferenceCounts());
+	if (counts.size === 0) return counts;
 
-	for (const { key, table, column } of PAYEE_REFERENCE_KINDS) {
+	for (const { key, table, column } of PAYEE_FOREIGN_KEY_KINDS) {
 		const rows = db
 			.select({ payeeId: payee.id, count: sql<number>`count(*)` })
 			.from(table)
@@ -80,9 +91,24 @@ export function getPayeeReferenceCounts(
 		}
 	}
 
+	const rules = db
+		.select({
+			conditions: transactionRule.conditions,
+			actions: transactionRule.actions,
+		})
+		.from(transactionRule)
+		.where(eq(transactionRule.budgetId, budgetId))
+		.all();
+	for (const rule of rules) {
+		for (const payeeId of ruleReferenceIds(rule, "payee")) {
+			const entry = counts.get(payeeId);
+			if (entry) entry.transactionRules += 1;
+		}
+	}
+
 	for (const entry of counts.values())
-		entry.total = PAYEE_REFERENCE_KINDS.reduce(
-			(sum, { key }) => sum + entry[key],
+		entry.total = PAYEE_REFERENCE_KIND_KEYS.reduce(
+			(sum, key) => sum + entry[key],
 			0,
 		);
 	return counts;

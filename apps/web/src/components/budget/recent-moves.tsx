@@ -88,6 +88,11 @@ function RecentMovesList({
 								>
 									{moveTimestamp.format(new Date(batch.createdAt))}
 								</time>
+								{batch.sourceTokenName === null ? null : (
+									<p className="break-words text-xs text-muted-foreground">
+										via {batch.sourceTokenName}
+									</p>
+								)}
 							</div>
 						</div>
 						<p className="text-xs font-medium">

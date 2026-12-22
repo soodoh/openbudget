@@ -53,13 +53,32 @@ export class ServiceError extends Error {
 	 * `headers` are extra response headers (such as `Retry-After`).
 	 */
 	constructor(
-		readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 503,
+		readonly status:
+			| 400
+			| 401
+			| 403
+			| 404
+			| 409
+			| 410
+			| 413
+			| 415
+			| 422
+			| 429
+			| 503,
 		message: string,
 		readonly details?: Record<string, unknown>,
 		readonly headers?: Record<string, string>,
 	) {
 		super(message);
 		this.name = "ServiceError";
+	}
+}
+
+/** A write refused because it touches a reconciled transaction. */
+export class ReconciledTransactionError extends ServiceError {
+	constructor(message: string) {
+		super(409, message);
+		this.name = "ReconciledTransactionError";
 	}
 }
 
@@ -94,7 +113,12 @@ export function normalizeOptionalText(
 
 export function requireBudget(db: DbExecutor, budgetId: string) {
 	const row = db
-		.select({ id: budget.id, mode: budget.mode, timezone: budget.timezone })
+		.select({
+			id: budget.id,
+			mode: budget.mode,
+			timezone: budget.timezone,
+			currency: budget.currency,
+		})
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get();
@@ -418,10 +442,15 @@ export class PayeeService {
 						.run();
 					return { count: rows.length };
 				}
+				const byId = new Map(rows.map((row) => [row.id, row]));
+				const orderedRows = payeeIds.flatMap((id) => {
+					const row = byId.get(id);
+					return row ? [row] : [];
+				});
 				// The payee FKs are ON DELETE SET NULL. Checking references inside
 				// this immediate transaction keeps a delete from orphaning a row
 				// added after the client made its selection.
-				assertDeletable(tx, budgetId, rows);
+				assertDeletable(tx, budgetId, orderedRows);
 				tx.delete(payee).where(inBudget).run();
 				return { count: rows.length };
 			},

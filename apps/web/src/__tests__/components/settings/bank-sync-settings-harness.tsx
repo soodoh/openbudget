@@ -17,6 +17,8 @@ import {
 	type BankSyncStatus,
 	bankSyncPermissions,
 	type LinkBankAccountsInput,
+	type PlaidLinkTokenDto,
+	type ReconnectSessionDto,
 } from "@/lib/contracts/bank-sync";
 import type { BudgetRole, SyncMode } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
@@ -75,26 +77,6 @@ export function makeConnection(
 	};
 }
 
-export function makeAccount(
-	overrides: Partial<AccountSummary> = {},
-): AccountSummary {
-	return {
-		id: "account-1",
-		budgetId,
-		name: "Joint Checking",
-		type: "checking",
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-		...overrides,
-	};
-}
-
 export function makeLink(
 	overrides: Partial<BankAccountLinkDto> = {},
 ): BankAccountLinkDto {
@@ -142,6 +124,10 @@ export interface BankSyncApiOptions {
 	syncStarted?: boolean;
 	/** What a frequency change reports besides the new interval. */
 	rescheduled?: Partial<BankConnectionDto>;
+	plaidLinkToken?: PlaidLinkTokenDto;
+	plaidLinkTokenFailure?: FakeFailure;
+	reconnectSession?: ReconnectSessionDto;
+	reconnectSessionFailure?: FakeFailure;
 }
 
 export function stubBankSyncApi({
@@ -158,6 +144,13 @@ export function stubBankSyncApi({
 	syncFailure,
 	syncStarted = true,
 	rescheduled = {},
+	plaidLinkToken = {
+		linkToken: "link-sandbox-stub-1",
+		expiration: "2026-12-13T16:00:00.000Z",
+	},
+	plaidLinkTokenFailure,
+	reconnectSession,
+	reconnectSessionFailure,
 }: BankSyncApiOptions) {
 	const state = { connections: [...connections], links: [...links] };
 	const fail = ({ status, error, retryAfterSeconds }: FakeFailure) =>
@@ -179,7 +172,7 @@ export function stubBankSyncApi({
 	const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		const connectionMatch = new RegExp(
-			`^${connectionsUrl}/([^/]+)(/reconnect|/refresh|/links|/sync|/links/[^/]+/sync|/links/[^/]+)?$`,
+			`^${connectionsUrl}/([^/]+)(/reconnect-session|/reconnect|/refresh|/links|/sync|/links/[^/]+/sync|/links/[^/]+)?$`,
 		).exec(url);
 		if (url === bankSyncUrl && method === "GET") {
 			const overview: BankSyncOverview = {
@@ -189,6 +182,10 @@ export function stubBankSyncApi({
 				links: state.links,
 			};
 			return Response.json(overview);
+		}
+		if (url === `${bankSyncUrl}/plaid/link-token` && method === "POST") {
+			if (plaidLinkTokenFailure) return fail(plaidLinkTokenFailure);
+			return Response.json(plaidLinkToken);
 		}
 		if (url === connectionsUrl && method === "POST") {
 			if (connectFailure) return fail(connectFailure);
@@ -236,6 +233,26 @@ export function stubBankSyncApi({
 					{ connection, started: syncStarted },
 					{ status: 202 },
 				);
+			}
+			if (action === "/reconnect-session") {
+				if (reconnectSessionFailure) return fail(reconnectSessionFailure);
+				const found = state.connections.find((c) => c.id === id);
+				const session: ReconnectSessionDto =
+					reconnectSession ??
+					(found?.provider === "teller"
+						? {
+								provider: "teller",
+								applicationId: "app_stub_1",
+								environment: "development",
+								enrollmentId: "enr_stub_1",
+							}
+						: {
+								provider: "plaid",
+								environment: "sandbox",
+								linkToken: "link-sandbox-update-stub-1",
+								expiration: "2026-12-13T16:00:00.000Z",
+							});
+				return Response.json(session);
 			}
 			if (action === "/reconnect") {
 				if (reconnectFailure) return fail(reconnectFailure);

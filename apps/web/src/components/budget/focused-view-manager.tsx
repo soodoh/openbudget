@@ -11,13 +11,19 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { GridGroup } from "@/lib/contracts/budget";
 import {
 	FOCUSED_VIEW_NAME_MAX_LENGTH,
 	type SavedFocusedView,
 	type SaveFocusedViewInput,
 } from "@/lib/contracts/focused-views";
 import { useChangeFocusedView } from "@/lib/hooks/use-focused-views";
+
+export interface FocusedViewGroupOption {
+	id: string;
+	name: string;
+	isHidden: boolean;
+	categories: { id: string; name: string; isHidden: boolean }[];
+}
 
 type Panel =
 	| { kind: "manage" }
@@ -31,7 +37,7 @@ export function FocusedViewManager({
 	readOnly,
 }: {
 	budgetId: string;
-	groups: GridGroup[];
+	groups: readonly FocusedViewGroupOption[];
 	views?: SavedFocusedView[];
 	readOnly: boolean;
 }) {
@@ -204,7 +210,7 @@ function FocusedViewForm({
 	onDelete,
 }: {
 	view?: SavedFocusedView;
-	groups: GridGroup[];
+	groups: readonly FocusedViewGroupOption[];
 	pending: boolean;
 	onSave: (input: SaveFocusedViewInput) => void;
 	onCancel: () => void;

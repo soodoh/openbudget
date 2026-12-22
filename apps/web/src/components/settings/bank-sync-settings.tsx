@@ -1,21 +1,24 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, KeyRound, Landmark } from "lucide-react";
+import { ChevronLeft, Landmark } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
-import type {
-	BankSyncOverview,
-	BankSyncStatus,
-} from "@/lib/contracts/bank-sync";
-import { useBankSyncOverview, useConnectBank } from "@/lib/hooks/use-bank-sync";
+	BANK_SYNC_CONNECT_LABELS,
+	BANK_SYNC_PROVIDERS,
+	type BankSyncProviderId,
+} from "@/lib/contracts/common";
+import {
+	useBankSyncOverview,
+	useConnectBank,
+	useCreatePlaidLinkToken,
+} from "@/lib/hooks/use-bank-sync";
 import { BankConnectionCard } from "./bank-connection-card";
+import { PlaidConnectDialog } from "./plaid-connect-dialog";
 import { SetupTokenDialog } from "./setup-token-dialog";
+import { TellerConnectDialog } from "./teller-connect-dialog";
+import { VaultSetupNotice } from "./vault-setup-notice";
 
 export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 	const { data: overview, isPending, isError } = useBankSyncOverview(budgetId);
@@ -46,52 +49,14 @@ export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 			) : overview.status.enabled ? (
 				<BankConnections budgetId={budgetId} overview={overview} />
 			) : (
-				<BankSyncSetupNotice status={overview.status} />
+				<VaultSetupNotice
+					title="Bank Sync is not set up"
+					message={overview.status.message}
+					purpose="Bank Sync encrypts bank credentials with a dedicated key that only the server administrator can set:"
+					secrets="Saved bank credentials"
+				/>
 			)}
 		</div>
-	);
-}
-
-function BankSyncSetupNotice({
-	status,
-}: {
-	status: Extract<BankSyncStatus, { enabled: false }>;
-}) {
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>
-					<h2 className="flex items-center gap-2">
-						<KeyRound aria-hidden="true" className="size-4" />
-						Bank Sync is not set up
-					</h2>
-				</CardTitle>
-				<CardDescription>{status.message}</CardDescription>
-			</CardHeader>
-			<CardContent className="space-y-3 text-sm">
-				<p>
-					Bank Sync encrypts bank credentials with a dedicated key that only the
-					server administrator can set:
-				</p>
-				<ol className="list-decimal space-y-2 pl-5">
-					<li>
-						Generate a key into a file only the server can read:{" "}
-						<code>openssl rand -base64 32</code>
-					</li>
-					<li>
-						Point the server at that file:{" "}
-						<code>OPENBUDGET_ENCRYPTION_KEY_FILE=&lt;path to the file&gt;</code>
-					</li>
-					<li>Restart OpenBudget.</li>
-				</ol>
-				<p className="text-muted-foreground">
-					Keep the key backed up. Saved bank credentials cannot be opened
-					without it. To rotate it, add the old key as a line of the file{" "}
-					<code>OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE</code> names and put
-					the new one in the key file.
-				</p>
-			</CardContent>
-		</Card>
 	);
 }
 
@@ -119,7 +84,7 @@ function BankConnections({
 						/>
 						<p className="font-medium">No bank connections yet</p>
 						{permissions.canConfigure ? (
-							<ConnectSimpleFinButton budgetId={budgetId} />
+							<ConnectProviderButtons budgetId={budgetId} />
 						) : (
 							<p className="text-sm text-muted-foreground">
 								Only the budget Owner can connect banks.
@@ -130,8 +95,8 @@ function BankConnections({
 			) : (
 				<>
 					{permissions.canConfigure && (
-						<div className="flex justify-end">
-							<ConnectSimpleFinButton budgetId={budgetId} />
+						<div className="flex flex-wrap justify-end gap-2">
+							<ConnectProviderButtons budgetId={budgetId} />
 						</div>
 					)}
 					{connections.map((connection) => (
@@ -149,21 +114,55 @@ function BankConnections({
 	);
 }
 
-function ConnectSimpleFinButton({ budgetId }: { budgetId: string }) {
+function ConnectProviderButtons({ budgetId }: { budgetId: string }) {
 	const connect = useConnectBank(budgetId);
-	const [open, setOpen] = useState(false);
+	const createPlaidToken = useCreatePlaidLinkToken(budgetId);
+	const [activeDialog, setActiveDialog] = useState<BankSyncProviderId | null>(
+		null,
+	);
+
 	return (
 		<>
-			<Button type="button" onClick={() => setOpen(true)}>
-				Connect SimpleFIN
-			</Button>
+			<div className="flex flex-wrap justify-center gap-2">
+				{BANK_SYNC_PROVIDERS.map((provider, index) => (
+					<Button
+						key={provider}
+						type="button"
+						variant={index === 0 ? "default" : "outline"}
+						onClick={() => setActiveDialog(provider)}
+					>
+						{BANK_SYNC_CONNECT_LABELS[provider]}
+					</Button>
+				))}
+			</div>
 			<SetupTokenDialog
-				open={open}
-				onOpenChange={setOpen}
-				title="Connect SimpleFIN"
+				open={activeDialog === "simplefin"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
+				title={BANK_SYNC_CONNECT_LABELS.simplefin}
 				submitLabel="Connect"
 				onSubmit={(setupToken) =>
 					connect.mutateAsync({ provider: "simplefin", setupToken })
+				}
+			/>
+			<TellerConnectDialog
+				open={activeDialog === "teller"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
+				onSubmit={(setupToken) =>
+					connect.mutateAsync({ provider: "teller", setupToken })
+				}
+			/>
+			<PlaidConnectDialog
+				open={activeDialog === "plaid"}
+				onOpenChange={(open) => {
+					if (!open) setActiveDialog(null);
+				}}
+				onCreateLinkToken={(input) => createPlaidToken.mutateAsync(input)}
+				onSubmit={(setupToken) =>
+					connect.mutateAsync({ provider: "plaid", setupToken })
 				}
 			/>
 		</>

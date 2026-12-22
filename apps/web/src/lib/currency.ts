@@ -49,6 +49,11 @@ export function fromMinorUnits(
 	return minorUnits / 10 ** exponent;
 }
 
+/** Negates a minor-unit integer while normalizing `-0` to `0`. */
+export function negateMinor(minorUnits: number): number {
+	return minorUnits === 0 ? 0 : -minorUnits;
+}
+
 export const CURATED_CURRENCIES = [
 	"USD",
 	"EUR",
@@ -114,6 +119,22 @@ export function formatCurrency(
 		minimumFractionDigits: decimals,
 		maximumFractionDigits: decimals,
 	}).format(fromMinorUnits(minorUnits, currency));
+}
+
+/**
+ * Formats a minor-unit amount with `Intl.NumberFormat` when `currency` is a
+ * supported ISO currency, falling back to `<decimal> <code>` so malformed or
+ * unsupported source currencies never throw `RangeError`.
+ */
+export function formatSafeCurrency(
+	minorUnits: number,
+	currency: string,
+	locale = "en-US",
+): string {
+	if (isSupportedCurrency(currency)) {
+		return formatCurrency(minorUnits, currency, locale);
+	}
+	return `${formatMinorForInput(minorUnits, currency)} ${currency}`;
 }
 
 export function formatMinorForInput(

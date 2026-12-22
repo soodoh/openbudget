@@ -4,6 +4,13 @@ pre-commit:
       run: bunx --bun biome check --write --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
 
+    # Runs at commit time, so it sees edits chained before `git commit`. A
+    # pathspec diff also catches deletions and renames out, which `glob` misses.
+    - name: typecheck
+      run: bun run typecheck --output-logs=errors-only
+      only:
+        - run: "! git diff --cached --quiet -- apps/web package.json bun.lock turbo.json"
+
 commit-msg:
   jobs:
     - name: commitlint

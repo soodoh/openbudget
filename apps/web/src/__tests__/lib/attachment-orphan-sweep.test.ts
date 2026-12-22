@@ -1,9 +1,10 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { sweepAttachmentStorage } from "@/lib/attachments/orphan-sweep";
 import { AccountService } from "@/lib/services/account-service";
 import { AttachmentService } from "@/lib/services/attachment-service";
+import { AvatarService } from "@/lib/services/avatar-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import type {
@@ -242,5 +243,63 @@ describe("sweepAttachmentStorage", () => {
 		expect(deleted).toEqual([]);
 		expect(failed).toEqual([]);
 		expect(storage.keys()).toEqual([invalidKey]);
+	});
+
+	it("keeps live Member Avatars, retains failed avatar deletes in the queue, and queues deleted users' avatars", async () => {
+		db.insert(schema.user)
+			.values({ id: "partner", name: "Partner", email: "partner@example.com" })
+			.run();
+		const avatars = new AvatarService(db, storage);
+		storage.writtenAt = ago(2 * DAY_MS);
+
+		await avatars.uploadImage("owner", PNG);
+		await avatars.uploadImage("partner", PNG);
+		const ownerFirstKey =
+			db
+				.select({ key: schema.user.avatarImageKey })
+				.from(schema.user)
+				.where(eq(schema.user.id, "owner"))
+				.get()?.key ?? "";
+		const partnerKey =
+			db
+				.select({ key: schema.user.avatarImageKey })
+				.from(schema.user)
+				.where(eq(schema.user.id, "partner"))
+				.get()?.key ?? "";
+		expect(ownerFirstKey).toMatch(/^avatars\/owner\//);
+		expect(partnerKey).toMatch(/^avatars\/partner\//);
+
+		// Live avatars older than graceMs are never swept away.
+		expect(await sweep()).toEqual({ deleted: [], failed: [] });
+		expect(storage.keys()).toEqual([ownerFirstKey, partnerKey].sort());
+
+		// Replacing an avatar while storage delete fails keeps the old key queued.
+		storage.failing.add(ownerFirstKey);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		await avatars.uploadImage("owner", PNG);
+		expect(logged).toHaveBeenCalledWith(
+			expect.stringContaining("Could not delete Attachment file"),
+			expect.any(Error),
+		);
+		logged.mockRestore();
+		const ownerSecondKey =
+			db
+				.select({ key: schema.user.avatarImageKey })
+				.from(schema.user)
+				.where(eq(schema.user.id, "owner"))
+				.get()?.key ?? "";
+		expect(queued(db)).toEqual([ownerFirstKey]);
+
+		// Deleting a user row fires the SQLite trigger to queue their avatar key.
+		db.delete(schema.user).where(eq(schema.user.id, "partner")).run();
+		expect(queued(db)).toEqual([ownerFirstKey, partnerKey].sort());
+
+		storage.failing.clear();
+		const cleaned = await sweep();
+		expect([...cleaned.deleted].sort()).toEqual(
+			[ownerFirstKey, partnerKey].sort(),
+		);
+		expect(storage.keys()).toEqual([ownerSecondKey]);
+		expect(queued(db)).toEqual([]);
 	});
 });

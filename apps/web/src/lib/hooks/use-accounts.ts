@@ -30,6 +30,16 @@ export class LedgerRequestError extends Error {
 	}
 }
 
+/** Seconds an action on cooldown asks to wait, from a `429` body. */
+export function retryAfterSeconds(error: unknown): number | null {
+	if (!(error instanceof LedgerRequestError) || error.status !== 429) {
+		return null;
+	}
+	const seconds = (error.body as { retryAfterSeconds?: unknown } | null)
+		?.retryAfterSeconds;
+	return typeof seconds === "number" && seconds > 0 ? seconds : null;
+}
+
 export async function ledgerRequest<T>(
 	url: string,
 	method = "GET",

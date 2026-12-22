@@ -28,6 +28,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import { transitionRulesNamingDeletedRows } from "@/lib/services/transaction-rule-warnings";
 
 export const EMPTY_TAG_USAGE: TagUsageCounts = {
 	transactions: 0,
@@ -440,7 +441,7 @@ export class TagService {
 		return this.db.transaction(
 			(tx) => {
 				const existing = tx
-					.select({ id: tag.id })
+					.select({ id: tag.id, name: tag.name })
 					.from(tag)
 					.where(this.scope(budgetId, tagId))
 					.get();
@@ -450,6 +451,7 @@ export class TagService {
 				const usage =
 					getTagUsageCounts(tx, budgetId, [tagId]).get(tagId) ??
 					EMPTY_TAG_USAGE;
+				transitionRulesNamingDeletedRows(tx, budgetId, "tag", [existing]);
 				tx.delete(tag).where(this.scope(budgetId, tagId)).run();
 				return {
 					deletedTagId: tagId,

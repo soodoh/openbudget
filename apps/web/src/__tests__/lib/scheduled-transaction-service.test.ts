@@ -370,6 +370,249 @@ describe("ScheduledTransactionService", () => {
 		]);
 	});
 
+	it("catch-up re-reads occurrence state each iteration, posting over a dead Link and an orphaned post but never over a Skip", () => {
+		const schedule = service.create("budget", {
+			...base,
+			nextDate: "2026-01-01",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "hidden-link",
+				accountId: "checking",
+				date: "2026-01-02",
+				amount: -1500,
+				isHidden: true,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values([
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-01-01",
+					status: "linked",
+					linkedTransactionId: "hidden-link",
+				},
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-02-01",
+					status: "skipped",
+				},
+				{
+					scheduledTransactionId: schedule.id,
+					occurrenceDate: "2026-03-01",
+					status: "posted",
+				},
+			])
+			.run();
+
+		service.catchUp("budget", new Date("2026-03-05T12:00:00Z"));
+
+		const posted = db
+			.select()
+			.from(schema.transaction)
+			.where(eq(schema.transaction.scheduledTransactionId, schedule.id))
+			.all();
+		expect(posted.map(({ date }) => date).sort()).toEqual([
+			"2026-01-01",
+			"2026-03-01",
+		]);
+		expect(
+			db
+				.select({
+					date: schema.scheduledTransactionOccurrence.occurrenceDate,
+					status: schema.scheduledTransactionOccurrence.status,
+					linkedTransactionId:
+						schema.scheduledTransactionOccurrence.linkedTransactionId,
+				})
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all(),
+		).toEqual([
+			{ date: "2026-01-01", status: "posted", linkedTransactionId: null },
+			{ date: "2026-02-01", status: "skipped", linkedTransactionId: null },
+			{ date: "2026-03-01", status: "posted", linkedTransactionId: null },
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2026-04-01");
+	});
+
+	it("catch-up neither posts nor overwrites a nextDate with a live Link, and advances past it", () => {
+		const schedule = service.create("budget", {
+			...base,
+			nextDate: "2026-01-01",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "live-link",
+				accountId: "checking",
+				date: "2026-01-02",
+				amount: -1500,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values({
+				scheduledTransactionId: schedule.id,
+				occurrenceDate: "2026-01-01",
+				status: "linked",
+				linkedTransactionId: "live-link",
+			})
+			.run();
+
+		service.catchUp("budget", new Date("2026-02-05T12:00:00Z"));
+
+		expect(
+			db
+				.select({ date: schema.transaction.date })
+				.from(schema.transaction)
+				.where(eq(schema.transaction.scheduledTransactionId, schedule.id))
+				.all(),
+		).toEqual([{ date: "2026-02-01" }]);
+		expect(
+			db
+				.select()
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all(),
+		).toMatchObject([
+			{
+				occurrenceDate: "2026-01-01",
+				status: "linked",
+				linkedTransactionId: "live-link",
+			},
+			{
+				occurrenceDate: "2026-02-01",
+				status: "posted",
+				linkedTransactionId: null,
+			},
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2026-03-01");
+	});
+
+	it("worked example: stale, orphaned and skipped records each get their own answer from Enter Now and Skip", () => {
+		const { id } = service.create("budget", {
+			...base,
+			nextDate: "2026-03-20",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "stale-posted-row",
+				accountId: "checking",
+				date: "2026-04-15",
+				amount: -1500,
+				scheduledTransactionId: id,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values([
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-01-20",
+					status: "skipped",
+				},
+				// Its ledger row was deleted.
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-02-20",
+					status: "posted",
+				},
+				// Off the 20th cadence, on or after nextDate: stale.
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-04-15",
+					status: "posted",
+				},
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-05-15",
+					status: "skipped",
+				},
+			])
+			.run();
+		const postedDates = () =>
+			db
+				.select({ date: schema.transaction.date })
+				.from(schema.transaction)
+				.where(eq(schema.transaction.scheduledTransactionId, id))
+				.orderBy(schema.transaction.date)
+				.all()
+				.map(({ date }) => date);
+		const records = () =>
+			db
+				.select({
+					date: schema.scheduledTransactionOccurrence.occurrenceDate,
+					status: schema.scheduledTransactionOccurrence.status,
+				})
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all()
+				.map(({ date, status }) => [date, status]);
+		const before = records();
+
+		expect(() => service.postOccurrence("budget", id, "2026-04-15")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has already been posted",
+			}),
+		);
+		expect(() => service.skipOccurrence("budget", id, "2026-05-15")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message:
+					"That date is not an occurrence of this schedule. Refresh and try again.",
+			}),
+		);
+		expect(() => service.postOccurrence("budget", id, "2026-01-20")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has been skipped",
+			}),
+		);
+		expect(records()).toEqual(before);
+		expect(postedDates()).toEqual(["2026-04-15"]);
+
+		// The orphaned post is entered afresh, taking over its record.
+		expect(service.postOccurrence("budget", id, "2026-02-20")).toMatchObject({
+			nextDate: "2026-03-20",
+			completed: false,
+		});
+		expect(service.list("budget")[0].nextDate).toBe("2026-03-20");
+		expect(records()).toEqual(before);
+		expect(postedDates()).toEqual(["2026-02-20", "2026-04-15"]);
+
+		// Entering nextDate steps over 04-20, already resolved by a Skip.
+		service.skipOccurrence("budget", id, "2026-04-20");
+		expect(service.postOccurrence("budget", id, "2026-03-20")).toMatchObject({
+			nextDate: "2026-05-20",
+			completed: false,
+		});
+		expect(service.list("budget")[0].nextDate).toBe("2026-05-20");
+		expect(postedDates()).toEqual(["2026-02-20", "2026-03-20", "2026-04-15"]);
+	});
+
+	it("enters an orphaned posted occurrence afresh but refuses one a live row still resolves", () => {
+		const schedule = service.create("budget", base);
+		const ledger = new TransactionService(db);
+		service.catchUp("budget", new Date("2024-01-31T12:00:00Z"));
+		const [first] = ledger.list("budget").transactions;
+
+		expect(() =>
+			service.postOccurrence("budget", schedule.id, "2024-01-31"),
+		).toThrow("Scheduled occurrence has already been posted");
+		expect(() =>
+			service.skipOccurrence("budget", schedule.id, "2024-01-31"),
+		).toThrow("Scheduled occurrence has already been posted");
+
+		ledger.delete("budget", first.id);
+		const result = service.postOccurrence("budget", schedule.id, "2024-01-31");
+
+		expect(ledger.list("budget").transactions).toMatchObject([
+			{
+				id: result.transactionId,
+				date: "2024-01-31",
+				reviewStatus: "reviewed",
+			},
+		]);
+	});
+
 	it("validates and round-trips split templates on create and partial update", () => {
 		const tag = new TagService(db).create("budget", { name: "Bills" });
 		const splits = [
@@ -560,6 +803,30 @@ describe("ScheduledTransactionService", () => {
 		expect(ledger.list("budget").transactions).toHaveLength(3);
 		ledger.delete("budget", parent.id);
 		expect(ledger.list("budget").transactions).toEqual([]);
+	});
+
+	it("lists schedules sharing a nextDate in creation order, not id order", () => {
+		const first = service.create("budget", { ...base, memo: "first" });
+		const second = service.create("budget", { ...base, memo: "second" });
+		const third = service.create("budget", { ...base, memo: "third" });
+		// Ids are random, so pin them against creation order to prove the
+		// tie-break does not lean on them.
+		for (const [id, newId] of [
+			[first.id, "z-id"],
+			[second.id, "m-id"],
+			[third.id, "a-id"],
+		] as const) {
+			db.update(schema.scheduledTransaction)
+				.set({ id: newId })
+				.where(eq(schema.scheduledTransaction.id, id))
+				.run();
+		}
+
+		expect(service.list("budget").map(({ memo }) => memo)).toEqual([
+			"first",
+			"second",
+			"third",
+		]);
 	});
 
 	it("lists joined DTOs by nextDate and supports partial update, explicit nulls, and deletion", () => {
@@ -771,6 +1038,173 @@ describe("ScheduledTransactionService", () => {
 			expectedNextDate: "2026-03-31",
 		});
 		expect(reanchored.anchorDay).toBe(15);
+	});
+
+	it("reanchors to nextDate when editing frequency leaves nextDate off the prior anchor day", () => {
+		const twice = service.create("budget", {
+			...base,
+			frequency: "twice_a_month",
+			nextDate: "2026-02-01",
+		});
+		expect(twice.anchorDay).toBe(1);
+		expect(
+			service.postOccurrence("budget", twice.id, "2026-02-01"),
+		).toMatchObject({
+			nextDate: "2026-02-15",
+			completed: false,
+		});
+
+		const monthly = service.update("budget", twice.id, {
+			frequency: "monthly",
+		});
+		expect(monthly).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-02-15",
+			anchorDay: 15,
+		});
+		expect(
+			service.postOccurrence("budget", twice.id, "2026-02-15"),
+		).toMatchObject({
+			nextDate: "2026-03-15",
+			completed: false,
+		});
+
+		// Skipping and undoing the Skip restores nextDate because the anchor matches the monthly cadence
+		expect(service.skipOccurrence("budget", twice.id, "2026-03-15")).toEqual({
+			nextDate: "2026-04-15",
+			completed: false,
+		});
+		expect(
+			service.undoOccurrenceOverride(
+				"budget",
+				twice.id,
+				"2026-03-15",
+				"editor",
+			),
+		).toEqual({
+			nextDate: "2026-03-15",
+			completed: false,
+		});
+	});
+
+	it("preserves a clamped month-end anchor across month-based edits and resets on non-anchored cadences", () => {
+		const scheduled = service.create("budget", {
+			...base,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-01-31"),
+		).toMatchObject({
+			nextDate: "2026-02-28",
+			completed: false,
+		});
+
+		// Omitting nextDate on a memo-only edit or another month-based cadence preserves anchorDay 31
+		expect(
+			service.update("budget", scheduled.id, { memo: "Quarterly rent" }),
+		).toMatchObject({
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		});
+		const quarterly = service.update("budget", scheduled.id, {
+			frequency: "every_3_months",
+		});
+		expect(quarterly).toMatchObject({
+			frequency: "every_3_months",
+			nextDate: "2026-02-28",
+			anchorDay: 31,
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-02-28"),
+		).toMatchObject({
+			nextDate: "2026-05-31",
+			completed: false,
+		});
+		expect(
+			service.postOccurrence("budget", scheduled.id, "2026-05-31"),
+		).toMatchObject({
+			nextDate: "2026-08-31",
+			completed: false,
+		});
+
+		// Switching a clamped date to a non-anchored cadence reanchors to nextDate's day of month
+		const clamped = service.create("budget", {
+			...base,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+		});
+		service.postOccurrence("budget", clamped.id, "2026-01-31");
+		expect(
+			service.update("budget", clamped.id, { frequency: "weekly" }),
+		).toMatchObject({
+			frequency: "weekly",
+			nextDate: "2026-02-28",
+			anchorDay: 28,
+		});
+	});
+
+	it("reanchors when switching from a day-based cadence even if nextDate coincidentally matches the stale anchor", () => {
+		// Case 1: weekly created on 2026-01-01 (anchorDay 1), advanced twice to 2026-01-15 -> twice_a_month
+		const weeklyFirst = service.create("budget", {
+			...base,
+			frequency: "weekly",
+			nextDate: "2026-01-01",
+		});
+		expect(weeklyFirst.anchorDay).toBe(1);
+		service.postOccurrence("budget", weeklyFirst.id, "2026-01-01");
+		expect(
+			service.postOccurrence("budget", weeklyFirst.id, "2026-01-08"),
+		).toMatchObject({
+			nextDate: "2026-01-15",
+			completed: false,
+		});
+
+		const twice = service.update("budget", weeklyFirst.id, {
+			frequency: "twice_a_month",
+		});
+		expect(twice).toMatchObject({
+			frequency: "twice_a_month",
+			nextDate: "2026-01-15",
+			anchorDay: 15,
+		});
+		expect(
+			service.postOccurrence("budget", weeklyFirst.id, "2026-01-15"),
+		).toMatchObject({
+			nextDate: "2026-01-30",
+			completed: false,
+		});
+
+		// Case 2: weekly created on 2026-01-31 (anchorDay 31), advanced 4 weeks to 2026-02-28 -> monthly
+		const weeklyMonthEnd = service.create("budget", {
+			...base,
+			frequency: "weekly",
+			nextDate: "2026-01-31",
+		});
+		expect(weeklyMonthEnd.anchorDay).toBe(31);
+		for (const dueDate of [
+			"2026-01-31",
+			"2026-02-07",
+			"2026-02-14",
+			"2026-02-21",
+		] as const) {
+			service.postOccurrence("budget", weeklyMonthEnd.id, dueDate);
+		}
+
+		const monthly = service.update("budget", weeklyMonthEnd.id, {
+			frequency: "monthly",
+		});
+		expect(monthly).toMatchObject({
+			frequency: "monthly",
+			nextDate: "2026-02-28",
+			anchorDay: 28,
+		});
+		expect(
+			service.postOccurrence("budget", weeklyMonthEnd.id, "2026-02-28"),
+		).toMatchObject({
+			nextDate: "2026-03-28",
+			completed: false,
+		});
 	});
 
 	it.each([

@@ -14,7 +14,7 @@
 # - Startup: scripts/start.ts validates the configuration fail-closed, then loads the built
 #   Nitro server, which runs database migrations before it serves.
 
-FROM oven/bun:1.4.5-slim AS base
+FROM oven/bun:1.5.0-slim AS base
 WORKDIR /app
 
 # Stage 1: install dependencies and build the Nitro server bundle.
@@ -29,7 +29,7 @@ RUN bun run build --filter=web
 
 # Stage 2: the runtime image. The server bundle is self-contained; startup also needs the
 # configuration module it validates with and the migrations.
-FROM oven/bun:1.4.5-slim AS runner
+FROM oven/bun:1.5.0-slim AS runner
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
@@ -46,6 +46,7 @@ COPY --from=builder /app/apps/web/drizzle ./drizzle
 COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts
 COPY --from=builder /app/apps/web/src/server/config.ts ./src/server/config.ts
 COPY --from=builder /app/apps/web/src/lib/crypto/vault-key.ts ./src/lib/crypto/vault-key.ts
+COPY --from=builder /app/apps/web/src/lib/net/https-base-url.ts ./src/lib/net/https-base-url.ts
 
 VOLUME ["/data"]
 EXPOSE 3000

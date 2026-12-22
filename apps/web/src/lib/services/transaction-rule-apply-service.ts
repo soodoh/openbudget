@@ -7,11 +7,13 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import {
 	type ApplyTransactionRulesInput,
 	applyTransactionRulesInput,
 	type PreviewTransactionRuleApplyInput,
 	previewTransactionRuleApplyInput,
+	ruleRequiresRepair,
 	type TransactionRuleApplyPreview,
 	type TransactionRuleApplyResult,
 	type TransactionRuleDefinition,
@@ -20,6 +22,8 @@ import {
 	undoTransactionRuleApplyInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
+import { goalLinkColumns } from "@/lib/services/goal-links";
+import { propagateAttributionToInheritedSplits } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -44,12 +48,13 @@ import {
 	type RuleEngineCatalog,
 	type RuleSubject,
 	resolveRulePayeeName,
+	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 import {
 	findTransferCounterpart,
 	linkTransferCounterpart,
 } from "@/lib/services/rule-transfer-counterpart";
+import { replaceSplitLines } from "@/lib/services/split-lines";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -113,6 +118,12 @@ export class TransactionRuleApplyService {
 			)
 			.get();
 		if (!rule) throw new ServiceError(404, "Transaction Rule not found");
+		if (ruleRequiresRepair(rule)) {
+			throw new ServiceError(
+				422,
+				`Fix and save this rule before applying it. ${rule.warningMessage ?? ""}`.trim(),
+			);
+		}
 		// Applying one rule runs it even while it is switched off for imports.
 		return [{ ...rule, enabled: true, stopProcessing: false, priority: 0 }];
 	}
@@ -285,7 +296,7 @@ export class TransactionRuleApplyService {
 						"Some transactions changed after the apply, so Undo changed nothing.",
 					);
 				}
-				restoreRuleApplyBatch(tx, batch.snapshot);
+				restoreRuleApplyBatch(tx, budgetId, batch.snapshot);
 				tx.delete(transactionRuleApplyBatch)
 					.where(eq(transactionRuleApplyBatch.budgetId, budgetId))
 					.run();
@@ -347,6 +358,8 @@ function writeRuleOutcome(
 			isHidden: after.isHidden,
 			reviewStatus: after.reviewStatus,
 			reviewerId: after.reviewerId,
+			attributedUserId: after.attributedUserId ?? null,
+			...goalLinkColumns(goalLinkOf(after)),
 			updatedAt: new Date(),
 		})
 		.where(eq(transaction.id, transactionId))
@@ -359,9 +372,21 @@ function writeRuleOutcome(
 			.values(after.tagIds.map((tagId) => ({ transactionId, tagId })))
 			.run();
 	}
-	// Set only on rows the rules split; already-split rows keep their lines.
+	// Set only on rows the rules split; already-split rows keep their lines,
+	// with inherited split lines following any parent attribution change.
 	if (after.splitLines) {
-		writeRuleSplitLines(db, transactionId, after.splitLines);
+		replaceSplitLines(
+			db,
+			transactionId,
+			after.splitLines.map(ruleSplitLineToWrite),
+		);
+	} else if (before.isSplit) {
+		propagateAttributionToInheritedSplits(
+			db,
+			transactionId,
+			before.attributedUserId ?? null,
+			after.attributedUserId ?? null,
+		);
 	}
 	if (
 		!linkedInBatch &&

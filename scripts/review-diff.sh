@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A copy outside any repo (as PR reviewers run it) uses the caller's repo. The
+# root has its own assignment so that a failed lookup stops the script.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || git rev-parse --show-toplevel)"
+cd "$root"
+
 BASE="${1:-main}"
 HEAD_REF="${2:-HEAD}"
 git rev-parse --verify "$BASE" >/dev/null
@@ -14,19 +20,24 @@ EXCLUDES=(
 	':(exclude)**/src/routeTree.gen.ts'
 )
 
+# prod.diff leaves these out and tests.diff holds only these.
+TESTS=(
+	'**/__tests__/**'
+	'**/*.test.ts'
+	'**/*.test.tsx'
+	'**/*.test.sh'
+	'**/*.smoke.ts'
+)
+
 git diff --stat "${BASE}...${HEAD_REF}" > "${OUT_DIR}/stat.txt"
 
 git diff "${BASE}...${HEAD_REF}" -- . \
 	"${EXCLUDES[@]}" \
-	':(exclude)**/__tests__/**' \
-	':(exclude)**/*.test.ts' \
-	':(exclude)**/*.test.tsx' \
+	"${TESTS[@]/#/:(exclude)}" \
 	> "${OUT_DIR}/prod.diff"
 
 git diff "${BASE}...${HEAD_REF}" -- \
-	'**/__tests__/**' \
-	'**/*.test.ts' \
-	'**/*.test.tsx' \
+	"${TESTS[@]}" \
 	"${EXCLUDES[@]}" \
 	> "${OUT_DIR}/tests.diff"
 

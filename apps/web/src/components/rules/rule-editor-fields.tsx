@@ -11,12 +11,14 @@ export function IdListPicker({
 	selected,
 	onChange,
 	readOnly,
+	emptyLabel,
 }: {
 	label: string;
 	options: ReadonlyMap<string, string>;
 	selected: readonly string[];
 	onChange: (ids: string[]) => void;
 	readOnly: boolean;
+	emptyLabel?: string;
 }) {
 	const unselected = [...options].filter(([id]) => !selected.includes(id));
 	return (
@@ -42,6 +44,11 @@ export function IdListPicker({
 					</span>
 				);
 			})}
+			{readOnly && selected.length === 0 && emptyLabel && (
+				<span className="text-xs italic text-muted-foreground">
+					{emptyLabel}
+				</span>
+			)}
 			{!readOnly && (
 				<select
 					aria-label={label}

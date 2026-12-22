@@ -23,9 +23,9 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	type Day,
+	type GoalLinkKind,
 	isValidMonth,
-	lastDayOfMonth,
-	type Month,
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
@@ -50,15 +50,31 @@ export function validateMonthRange(
 }
 
 export interface EffectiveLedgerLineItem {
+	transactionId: string;
+	/** `null` for an unsplit transaction. */
+	splitId: string | null;
+	accountId: string;
+	/** A split line without its own Payee carries its parent's. */
+	payeeId: string | null;
+	/** Member Attribution: `null` is Shared. */
+	attributedUserId: string | null;
+	/** The linked **Goal**; a split transaction's links are on its lines. */
+	goalId: string | null;
+	goalLinkKind: GoalLinkKind | null;
 	date: string;
+	/** When the transaction was entered, which orders lines of the same day. */
+	createdAt: Date;
 	categoryId: string | null;
 	amount: number;
-	isCrossBoundaryTransfer: boolean;
+	/** Income and spending lines are only ever cross-boundary transfers. */
+	isTransfer: boolean;
 }
 
 export interface LedgerCategoryMeta {
 	id: string;
 	name: string;
+	groupId: string;
+	groupName: string;
 	groupKind: CategoryGroupKind;
 }
 
@@ -81,6 +97,8 @@ export function loadBudgetLedgerContext(
 		.select({
 			id: category.id,
 			name: category.name,
+			groupId: category.groupId,
+			groupName: categoryGroup.name,
 			groupKind: categoryGroup.kind,
 		})
 		.from(category)
@@ -124,7 +142,7 @@ export function linksToTrackingAccount(
 
 /**
  * Loads effective on-budget, visible (`isHidden = false`), normal line items within
- * [startMonth, endMonth], excluding Budget <-> Budget transfers (and orphaned
+ * [startDay, endDay], excluding Budget <-> Budget transfers (and orphaned
  * transfer links), including Budget <-> Tracking cross-boundary transfers
  * (on-budget leg only), and replacing split parent transactions with their
  * constituent split lines so amounts are never double-counted.
@@ -135,12 +153,9 @@ export function linksToTrackingAccount(
 export function loadOnBudgetVisibleNormalLineItems(
 	db: LedgerReadDb,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	startDay: Day,
+	endDay: Day,
 ): EffectiveLedgerLineItem[] {
-	const startDay = `${startMonth}-01`;
-	const endDay = lastDayOfMonth(endMonth);
-
 	const baseConditions = and(
 		eq(financialAccount.budgetId, budgetId),
 		eq(financialAccount.onBudget, true),
@@ -156,7 +171,13 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const rawParents = db
 		.select({
 			id: transaction.id,
+			accountId: transaction.accountId,
+			payeeId: transaction.payeeId,
+			attributedUserId: transaction.attributedUserId,
+			goalId: transaction.goalId,
+			goalLinkKind: transaction.goalLinkKind,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
 			transferTransactionId: transaction.transferTransactionId,
@@ -187,7 +208,15 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const splitRows = db
 		.select({
 			transactionId: transactionSplit.transactionId,
+			splitId: transactionSplit.id,
+			accountId: transaction.accountId,
+			payeeId: transactionSplit.payeeId,
+			parentPayeeId: transaction.payeeId,
+			attributedUserId: transactionSplit.attributedUserId,
+			goalId: transactionSplit.goalId,
+			goalLinkKind: transactionSplit.goalLinkKind,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
 			transferTransactionId: transactionSplit.transferTransactionId,
@@ -211,22 +240,117 @@ export function loadOnBudgetVisibleNormalLineItems(
 	for (const tx of parentRows) {
 		if (!splitParentIds.has(tx.id)) {
 			lines.push({
+				transactionId: tx.id,
+				splitId: null,
+				accountId: tx.accountId,
+				payeeId: tx.payeeId,
+				attributedUserId: tx.attributedUserId,
+				goalId: tx.goalId,
+				goalLinkKind: tx.goalLinkKind,
 				date: tx.date,
+				createdAt: tx.createdAt,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
-				isCrossBoundaryTransfer: tx.transferTransactionId !== null,
+				isTransfer: tx.transferTransactionId !== null,
 			});
 		}
 	}
 	for (const split of splitRows) {
 		if (!split.effective) continue;
 		lines.push({
+			transactionId: split.transactionId,
+			splitId: split.splitId,
+			accountId: split.accountId,
+			payeeId: split.payeeId ?? split.parentPayeeId,
+			attributedUserId: split.attributedUserId,
+			goalId: split.goalId,
+			goalLinkKind: split.goalLinkKind,
 			date: split.date,
+			createdAt: split.createdAt,
 			categoryId: split.categoryId,
 			amount: split.amount,
-			isCrossBoundaryTransfer: split.transferTransactionId !== null,
+			isTransfer: split.transferTransactionId !== null,
 		});
 	}
 
 	return lines;
+}
+
+/**
+ * Loads every ledger entry dated within [startDay, endDay] in all of the
+ * Budget's accounts, with a split one as its split lines. These are the entries
+ * behind account balances, so unlike the loader above it keeps off-budget
+ * accounts, `opening` and `adjustment` entries, hidden transactions and both
+ * sides of every transfer.
+ */
+export function loadBalanceLineItems(
+	db: LedgerReadDb,
+	budgetId: string,
+	startDay: Day,
+	endDay: Day,
+): EffectiveLedgerLineItem[] {
+	return db
+		.select({
+			entry: {
+				id: transaction.id,
+				accountId: transaction.accountId,
+				payeeId: transaction.payeeId,
+				attributedUserId: transaction.attributedUserId,
+				goalId: transaction.goalId,
+				goalLinkKind: transaction.goalLinkKind,
+				date: transaction.date,
+				createdAt: transaction.createdAt,
+				categoryId: transaction.categoryId,
+				amount: transaction.amount,
+				transferTransactionId: transaction.transferTransactionId,
+			},
+			split: {
+				id: transactionSplit.id,
+				payeeId: transactionSplit.payeeId,
+				attributedUserId: transactionSplit.attributedUserId,
+				goalId: transactionSplit.goalId,
+				goalLinkKind: transactionSplit.goalLinkKind,
+				categoryId: transactionSplit.categoryId,
+				amount: transactionSplit.amount,
+				transferTransactionId: transactionSplit.transferTransactionId,
+			},
+		})
+		.from(transaction)
+		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
+		.leftJoin(
+			transactionSplit,
+			eq(transactionSplit.transactionId, transaction.id),
+		)
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				gte(transaction.date, startDay),
+				lte(transaction.date, endDay),
+			),
+		)
+		.all()
+		.map(({ entry, split }) => {
+			const {
+				attributedUserId,
+				goalId,
+				goalLinkKind,
+				categoryId,
+				amount,
+				transferTransactionId,
+			} = split ?? entry;
+			return {
+				transactionId: entry.id,
+				splitId: split?.id ?? null,
+				accountId: entry.accountId,
+				payeeId: split?.payeeId ?? entry.payeeId,
+				attributedUserId,
+				goalId,
+				goalLinkKind,
+				date: entry.date,
+				createdAt: entry.createdAt,
+				categoryId,
+				amount,
+				isTransfer: transferTransactionId !== null,
+			};
+		});
 }

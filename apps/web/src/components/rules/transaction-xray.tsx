@@ -9,6 +9,8 @@ import {
 	type EntryKind,
 	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_FALLBACK_SKIP_REASON_LABELS,
+	RULE_GUARD_STATUSES,
+	RULE_GUARDS,
 	RULE_TRACE_STATUS_LABELS,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
@@ -23,7 +25,11 @@ import type {
 import { formatCurrency } from "@/lib/currency";
 import { useTransactionXRay } from "@/lib/hooks/use-transaction-rules";
 import { useTransactions } from "@/lib/hooks/use-transactions";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleGoalLink,
+	type RuleNames,
+	snapshotGoalLinkLabel,
+} from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 import { classificationLabel } from "./rule-preview-cards";
@@ -36,17 +42,20 @@ const PICKER_LIMIT = 25;
 /** The trace status as X-Ray words it, e.g. `Halted by #2 Amazon`. */
 export function xrayStepLabel(step: TransactionXRayStep): string {
 	const label = RULE_TRACE_STATUS_LABELS[step.status];
+	// A step's status names its most prominent guard; the rest follow it.
+	const guardLabels = RULE_GUARDS.filter(
+		(guard) =>
+			step.guards.includes(guard) && RULE_GUARD_STATUSES[guard] !== step.status,
+	).map((guard) => RULE_TRACE_STATUS_LABELS[RULE_GUARD_STATUSES[guard]]);
 	switch (step.status) {
 		case "stopped_chain":
-			return `${RULE_TRACE_STATUS_LABELS.matched} · ${label}${
-				step.guards.includes("already_split")
-					? ` · ${RULE_TRACE_STATUS_LABELS.already_split_guarded}`
-					: step.guards.includes("transfer_category")
-						? ` · ${RULE_TRACE_STATUS_LABELS.transfer_category_skipped}`
-						: ""
-			}`;
 		case "transfer_category_skipped":
-			return `${RULE_TRACE_STATUS_LABELS.matched} · ${label}`;
+		case "goal_link_skipped":
+			return [RULE_TRACE_STATUS_LABELS.matched, label, ...guardLabels].join(
+				" · ",
+			);
+		case "already_split_guarded":
+			return [label, ...guardLabels].join(" · ");
 		case "halted":
 			return `${label} #${step.haltedByOrder} ${step.haltedByRuleName}`;
 		case "condition_not_met":
@@ -63,6 +72,7 @@ const STEP_TONES: Record<TransactionXRayStep["status"], string> = {
 	stopped_chain: "border-amber-500/40 bg-amber-500/10",
 	already_split_guarded: "border-amber-500/40 bg-amber-500/10",
 	transfer_category_skipped: "border-amber-500/40 bg-amber-500/10",
+	goal_link_skipped: "border-amber-500/40 bg-amber-500/10",
 	halted: "bg-muted/40 text-muted-foreground",
 	condition_not_met: "bg-background text-muted-foreground",
 	disabled: "bg-muted/40 text-muted-foreground",
@@ -472,6 +482,9 @@ function SnapshotCard({
 		],
 		["Memo", snapshot.memo ?? "—"],
 	];
+	if (canShowRuleGoalLink(names)) {
+		rows.push(["Goal", snapshotGoalLinkLabel(snapshot, names)]);
+	}
 	if (snapshot.isHidden) {
 		rows.push(["Visibility", TRANSACTION_HIDDEN_BADGE_LABELS[names.mode]]);
 	}

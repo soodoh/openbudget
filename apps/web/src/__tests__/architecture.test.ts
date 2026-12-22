@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	BUDGET_MODE_LABELS,
@@ -22,6 +22,10 @@ const LEDGER_INSERT = /\binsert\w*\(\s*(?:\w+\s*,\s*)?transaction\s*[,)]/g;
 function countLedgerInserts(source: string): number {
 	return source.match(LEDGER_INSERT)?.length ?? 0;
 }
+
+// The same, for `transactionSplit`; `transactionSplitTag` is kept out.
+const SPLIT_LINE_INSERT =
+	/\binsert\w*\(\s*(?:\w+\s*,\s*)?transactionSplit\s*[,)]/;
 
 // Display-label maps whose values must not be retyped as whole string literals.
 const LITERAL_BANNED_LABEL_MAPS = {
@@ -96,6 +100,55 @@ function findErrorsOutsideServiceError(
 	return [...parentOf.keys()]
 		.filter((name) => !reachesServiceError(name))
 		.map((name) => ({ file: declaredIn.get(name) ?? "", name }));
+}
+
+// The runtime image has no node_modules or tsconfig, and receives the startup
+// sources from `COPY` lines in the root Dockerfile. Follows the static imports
+// and re-exports of `scripts/start.ts` (paths are relative to apps/web) and
+// describes each one that would be missing from the image.
+function findStartupImportProblems(
+	dockerfile: string,
+	readSource: (path: string) => string | undefined,
+): string[] {
+	const copied = [
+		...dockerfile.matchAll(
+			/^COPY --from=builder \/app\/apps\/web\/(\S+?)\/?\s/gm,
+		),
+	].map((match) => match[1]);
+	const transpiler = new Bun.Transpiler({ loader: "ts" });
+	const problems: string[] = [];
+	const reached = new Set(["scripts/start.ts"]);
+	// A Set iterates over entries added while it is being walked.
+	for (const file of reached) {
+		if (!copied.some((path) => file === path || file.startsWith(`${path}/`))) {
+			problems.push(
+				`Add to Dockerfile: COPY --from=builder /app/apps/web/${file} ./${file}`,
+			);
+		}
+		const source = readSource(file);
+		if (source === undefined || !/\.[cm]?[jt]sx?$/.test(file)) continue;
+		// Bun's own scanner: type-only imports and exports are already dropped.
+		for (const { kind, path } of transpiler.scanImports(source)) {
+			if (kind !== "import-statement" || path.startsWith("node:")) continue;
+			if (!path.startsWith(".")) {
+				problems.push(
+					`${file} imports "${path}": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work`,
+				);
+				continue;
+			}
+			const target = posix.join(posix.dirname(file), path);
+			const resolved = ["", ".ts", ".tsx", "/index.ts"]
+				.map((suffix) => target + suffix)
+				.find((candidate) => readSource(candidate) !== undefined);
+			if (resolved) reached.add(resolved);
+			else problems.push(`${file} imports "${path}", which matches no file`);
+		}
+	}
+	return problems;
+}
+
+function fromRecord(sources: Record<string, string>) {
+	return (path: string) => sources[path];
 }
 
 describe("architecture guardrails", () => {
@@ -226,6 +279,66 @@ class LocalError extends Error {}`,
 		).toEqual([]);
 	});
 
+	it("accepts startup imports that the Dockerfile copies, however they are reached", () => {
+		expect(
+			findStartupImportProblems(
+				`COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts
+COPY --from=builder /app/apps/web/src/a.ts ./src/a.ts
+COPY --from=builder /app/apps/web/src/lib ./src/lib`,
+				fromRecord({
+					"scripts/start.ts": `import { existsSync } from "node:fs";
+import type { T } from "../src/types";
+export type { U } from "../src/types";
+import { a } from "../src/a";
+console.log(existsSync, a);
+await import(new URL("../.output/server/index.mjs", import.meta.url).href);`,
+					"src/a.ts": `export * from "./lib/b";`,
+					"src/lib/b.ts": `import "./c";`,
+					"src/lib/c/index.ts": "",
+				}),
+			),
+		).toEqual([]);
+	});
+
+	it("names the COPY line, package or alias that would break the image at startup", () => {
+		expect(
+			findStartupImportProblems(
+				"COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts",
+				fromRecord({
+					"scripts/start.ts": `import "../src/config";`,
+					"src/config.ts": `import { z } from "zod";
+export { key } from "@/lib/key";
+export * from "./net/url";
+import "./gone";
+console.log(z);`,
+					"src/net/url.ts": "",
+				}),
+			),
+		).toEqual([
+			"Add to Dockerfile: COPY --from=builder /app/apps/web/src/config.ts ./src/config.ts",
+			'src/config.ts imports "zod": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work',
+			'src/config.ts imports "@/lib/key": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work',
+			'src/config.ts imports "./gone", which matches no file',
+			"Add to Dockerfile: COPY --from=builder /app/apps/web/src/net/url.ts ./src/net/url.ts",
+		]);
+	});
+
+	it("copies every file scripts/start.ts imports into the runtime image", () => {
+		const webRoot = join(srcRoot, "..");
+		expect(
+			findStartupImportProblems(
+				readFileSync(join(webRoot, "../../Dockerfile"), "utf8"),
+				(path) => {
+					const file = join(webRoot, path);
+					return statSync(file, { throwIfNoEntry: false })?.isFile()
+						? readFileSync(file, "utf8")
+						: undefined;
+				},
+			),
+			"The image would crash at startup",
+		).toEqual([]);
+	});
+
 	it("counts ledger transaction inserts, including through insert helpers", () => {
 		expect(countLedgerInserts("tx.insert(transaction)")).toBe(1);
 		expect(countLedgerInserts("db.insert( transaction )")).toBe(1);
@@ -235,6 +348,24 @@ class LocalError extends Error {}`,
 		).toBe(1);
 		expect(countLedgerInserts("insertAll(tx, transactionTag, rows)")).toBe(0);
 		expect(countLedgerInserts("tx.insert(transactionSplit)")).toBe(0);
+	});
+
+	it("inserts split lines only through split-lines and Migration Import", () => {
+		const inserting = (source: string) => SPLIT_LINE_INSERT.test(source);
+		expect(inserting("db.insert(transactionSplit)")).toBe(true);
+		expect(inserting("insertAll(\n\ttx,\n\ttransactionSplit,\n\trows)")).toBe(
+			true,
+		);
+		expect(inserting("db.insert(transactionSplitTag)")).toBe(false);
+
+		const writers = readdirSync(srcRoot, { recursive: true })
+			.map((file) => String(file).replaceAll("\\", "/"))
+			.filter((path) => /\.tsx?$/.test(path) && !path.startsWith("__tests__/"))
+			.filter((path) => inserting(readFileSync(join(srcRoot, path), "utf8")));
+		expect(
+			writers.sort(),
+			"Write split lines with replaceSplitLines, which keeps their order",
+		).toEqual(["lib/migration/commit.ts", "lib/services/split-lines.ts"]);
 	});
 
 	it("uses canonical contract constants instead of inline enum literals in schema.ts", () => {
@@ -316,10 +447,11 @@ class LocalError extends Error {}`,
 			"lib/services/account-service.ts": 1,
 			// Fresh Start opening balances: system rows, no hooks.
 			"lib/services/budget-service.ts": 1,
-			// Convert to Transfer's created counterpart (import and retroactive
-			// apply): the other side of a row the rules already ran on, so no
-			// Transaction Rules and no Payee learning (it has no Payee).
-			"lib/services/rule-transfer-counterpart.ts": 1,
+			// A transfer's created counterpart (register saves, split transfer
+			// lines, Convert to Transfer): the other side of a row whose own path runs
+			// its hooks, so no Transaction Rules and no Payee learning (it has no
+			// Payee).
+			"lib/services/paired-transfer.ts": 1,
 			// Migration Import restore: rows are copied as the source holds them
 			// into a new Budget, so no Transaction Rules and no Payee learning.
 			"lib/migration/commit.ts": 1,

@@ -1,17 +1,20 @@
-import type {
-	BudgetMode,
-	BudgetRole,
-	CategoryPlanStatus,
-	Day,
-	FlexBucket,
-	ForecastLayout,
-	LegacyDatedTargetType,
-	Minor,
-	Month,
-	TargetCadence,
-	TargetIntervalUnit,
-	TargetRolloverBehavior,
-	TargetType,
+import { z } from "zod";
+import {
+	AVATAR_MODES,
+	type AvatarMode,
+	type BudgetMode,
+	type BudgetRole,
+	type CategoryPlanStatus,
+	type Day,
+	type FlexBucket,
+	type ForecastLayout,
+	type LegacyDatedTargetType,
+	type Minor,
+	type Month,
+	type TargetCadence,
+	type TargetIntervalUnit,
+	type TargetRolloverBehavior,
+	type TargetType,
 } from "./common";
 
 /**
@@ -164,22 +167,64 @@ export interface MoveMoneyInput {
 
 export type BudgetTemplateId = "blank" | "standard";
 
-export interface BudgetSummary {
+/** What a Member Avatar needs to draw: no email, just the member's look. */
+export interface MemberAvatarDto {
+	userId: string;
+	name: string;
+	avatarMode: AvatarMode;
+	avatarEmoji: string | null;
+	hasAvatarImage: boolean;
+}
+
+/** The longest avatar emoji (a family or flag sequence), in code points. */
+export const AVATAR_EMOJI_MAX_CODE_POINTS = 16;
+
+export const avatarAppearanceInput = z.object({
+	mode: z.enum(AVATAR_MODES, {
+		error: "Choose initials, an emoji, or an image",
+	}),
+	/** Required when `mode` is `emoji`. */
+	emoji: z
+		.string()
+		.refine((value) => [...value].length <= AVATAR_EMOJI_MAX_CODE_POINTS, {
+			error: "Choose a single emoji",
+		})
+		.nullable()
+		.optional(),
+});
+export type AvatarAppearanceInput = z.infer<typeof avatarAppearanceInput>;
+
+export interface BudgetSummary extends Partial<BudgetCollaborationSettings> {
 	id: string;
 	name: string;
 	currency: string;
 	mode: BudgetMode;
 	timezone: string;
 	role: BudgetRole;
+	/** Every member, for the switcher's avatar stack (always sent by the list API). */
+	members?: MemberAvatarDto[];
 }
 
-export interface BudgetDetails extends Omit<BudgetSummary, "role"> {
+/** Per-Budget Review Queue auto-flag preferences and attribution chrome. */
+export interface BudgetCollaborationSettings {
+	/** Show Member Attribution chrome even on a single-member Budget. */
+	showAttributionOnSolo: boolean;
+	autoFlagImported: boolean;
+	autoFlagScheduled: boolean;
+	autoFlagUncategorized: boolean;
+	autoAssignReviewerFromAttribution: boolean;
+}
+
+export interface BudgetDetails
+	extends Omit<BudgetSummary, "role">,
+		Partial<BudgetCollaborationSettings> {
 	referenceMonthlyIncome: Minor | null;
 	/** Meaningful only in Forecast Mode. */
 	forecastLayout: ForecastLayout;
 }
 
-export interface UpdateBudgetInput {
+export interface UpdateBudgetInput
+	extends Partial<BudgetCollaborationSettings> {
 	name?: string;
 	currency?: string;
 	timezone?: string;
@@ -193,6 +238,13 @@ export interface FreshStartInput {
 	name: string;
 	month: Month;
 	mode?: BudgetMode;
+	/**
+	 * Fresh Start carries over the source Budget's members, their roles and the
+	 * open accounts' **Member Attribution**. Set this to start every account as
+	 * Shared instead; Transaction Rules that named a member's attribution are
+	 * then turned off with a warning.
+	 */
+	resetMemberAttribution?: boolean;
 	/**
 	 * Zero-Based → Forecast only: the chosen **Flex Bucket** per source expense
 	 * Category id. Categories left out get their suggested bucket.
@@ -210,4 +262,22 @@ export interface FreshStartInput {
 	 * unlinked and the source Budget keeps syncing.
 	 */
 	moveBankConnections?: boolean;
+}
+
+/** What the Review Queue header, tabs and navigation badge show. */
+export interface ReviewQueueSummary {
+	/** Every row that needs review. */
+	total: number;
+	/** Assigned to the asking member. */
+	assignedToMe: number;
+	/** Anyone: no Reviewer assigned. */
+	anyone: number;
+	/** Rows assigned to each other member, most first. */
+	byReviewer: { userId: string; count: number }[];
+	/** The YNAB-style batch groupings; a row can sit in more than one. */
+	groups: {
+		uncategorized: number;
+		matchedImports: number;
+		transfers: number;
+	};
 }

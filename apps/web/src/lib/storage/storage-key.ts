@@ -33,12 +33,27 @@ export function sortByKey<T extends { readonly key: string }>(
 	return entries.sort((a, b) => a.key.localeCompare(b.key));
 }
 
+export const AVATAR_STORAGE_PREFIX = "avatars/";
+
+/** Whether a storage key belongs to the Member Avatars namespace (`avatars/<userId>/<imageId>`). */
+export function isAvatarStorageKey(key: string): boolean {
+	return key.startsWith(AVATAR_STORAGE_PREFIX);
+}
+
+/** Where a member's uploaded avatar lives: `avatars/<userId>/<imageId>`. */
+export function avatarStorageKey(userId: string, imageId: string): string {
+	const key = `${AVATAR_STORAGE_PREFIX}${userId}/${imageId}`;
+	parseStorageKey(key);
+	return key;
+}
+
 /** Where an Attachment's file lives: `<budgetId>/<attachmentId>`. */
 export function attachmentStorageKey(
 	budgetId: string,
 	attachmentId: string,
 ): string {
 	const key = `${budgetId}/${attachmentId}`;
+	if (isAvatarStorageKey(key)) throw new InvalidStorageKeyError(key);
 	parseStorageKey(key);
 	return key;
 }

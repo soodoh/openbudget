@@ -27,6 +27,7 @@ function parseMoneyInput(
  * such as a fill-all action.
  */
 export function MoneyInput({
+	id,
 	label,
 	value,
 	currency,
@@ -35,6 +36,7 @@ export function MoneyInput({
 	signed = false,
 	className,
 }: {
+	id?: string;
 	label: string;
 	value: number;
 	currency: string;
@@ -51,6 +53,7 @@ export function MoneyInput({
 	}
 	return (
 		<Input
+			id={id}
 			aria-label={label}
 			inputMode="decimal"
 			value={text}
