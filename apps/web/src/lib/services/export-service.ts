@@ -15,6 +15,7 @@ import {
 	importMapping,
 	investmentHolding,
 	investmentTransaction,
+	loanAccountProfile,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -142,6 +143,8 @@ export interface BudgetBackup {
 	investmentHoldings: Array<typeof investmentHolding.$inferSelect>;
 	/** Off-budget **Investment Transactions**; `holdingId` is null once deleted. */
 	investmentTransactions: Array<typeof investmentTransaction.$inferSelect>;
+	/** The terms of every **Loan Account**, one row each. */
+	loanAccountProfiles: Array<typeof loanAccountProfile.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
@@ -835,6 +838,20 @@ export class ExportService {
 			);
 		}
 
+		const loanAccountProfiles: Array<typeof loanAccountProfile.$inferSelect> =
+			[];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				loanAccountProfiles,
+				this.db
+					.select()
+					.from(loanAccountProfile)
+					.where(inArray(loanAccountProfile.accountId, chunk))
+					.orderBy(asc(loanAccountProfile.accountId))
+					.all(),
+			);
+		}
+
 		const scheduledTransactionSplitTags: Array<
 			typeof scheduledTransactionSplitTag.$inferSelect
 		> = [];
@@ -943,6 +960,7 @@ export class ExportService {
 			accountBalanceSnapshots,
 			investmentHoldings,
 			investmentTransactions,
+			loanAccountProfiles,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),

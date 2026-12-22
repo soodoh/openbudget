@@ -68,6 +68,7 @@ export function makeAccount(
 		notes: null,
 		valuationMode: "holdings",
 		cashSettlementBalance: 0,
+		loanTerms: null,
 		sortOrder: 0,
 		sourceBalance: null,
 		...overrides,

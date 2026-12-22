@@ -94,7 +94,7 @@ const accountFields = {
 	on_budget: z
 		.boolean()
 		.describe(
-			"Whether it counts toward the budget. Defaults to true; tracking account types must be off-budget",
+			"Whether it counts toward the budget. Defaults to true for budget account types; tracking, investment and loan account types must be off-budget and default to false",
 		),
 	notes: z.string().nullable(),
 };
@@ -142,6 +142,8 @@ export const createAccount = defineBudgetEndpoint(
 		path: "/budgets/{budgetId}/accounts",
 		operationId: "createAccount",
 		summary: "Create an account",
+		description:
+			"A loan account (`loan_*`) starts with a 0% APR, no minimum payment, no escrow or fees and payment due on the 1st. Those terms are edited in the app, not through this API.",
 		tag: "Accounts",
 		access: "write",
 		successStatus: 201,
@@ -151,7 +153,7 @@ export const createAccount = defineBudgetEndpoint(
 			on_budget: accountFields.on_budget.optional(),
 			notes: accountFields.notes.optional(),
 			opening_balance: minor(
-				"The balance to open with, 0 if omitted",
+				"The balance to open with, 0 if omitted. Negative for what a loan or other liability owes",
 			).optional(),
 			opening_date: day
 				.describe("Day of the opening balance. Defaults to today (UTC)")
@@ -159,7 +161,7 @@ export const createAccount = defineBudgetEndpoint(
 		}),
 		response: dataEnvelope(apiV1AccountSchema),
 		errors: {
-			422: "A tracking account can't be on-budget",
+			422: "A tracking, investment or loan account can't be on-budget",
 		},
 	},
 	({ db, budget, body }) => {
@@ -201,7 +203,7 @@ export const updateAccount = defineBudgetEndpoint(
 		errors: {
 			404: "The account doesn't exist in this Budget",
 			409: "The type or on-budget status can't change once the account has transactions",
-			422: "A tracking account can't be on-budget",
+			422: "A tracking, investment or loan account can't be on-budget",
 		},
 	},
 	({ db, budget, params, body }) => {

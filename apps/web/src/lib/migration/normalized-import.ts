@@ -30,6 +30,7 @@ import type {
 	ForecastPlanTarget,
 	RolloverColumns,
 } from "@/lib/contracts/forecast";
+import type { LoanTerms } from "@/lib/contracts/loans";
 import type { ImportFileType } from "@/lib/contracts/planning";
 import type {
 	RuleActions,
@@ -114,6 +115,8 @@ export interface NormalizedAccount {
 	notes: string | null;
 	valuationMode?: InvestmentValuationMode;
 	cashSettlementBalance?: Minor;
+	/** The terms every **Loan Account** has; null for any other account. */
+	loanTerms: LoanTerms | null;
 	sortOrder: number;
 	/**
 	 * The balance the source itself reports for the account, if it has one.
