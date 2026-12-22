@@ -3,6 +3,54 @@ export type Month = string;
 export type Day = string;
 export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
 export type BudgetRole = (typeof BUDGET_ROLES)[number];
+export const BUDGET_ROLE_LABELS: Record<BudgetRole, string> = {
+	owner: "Owner",
+	editor: "Editor",
+	viewer: "Viewer",
+};
+
+/** Roles a Shareable Invite Link can grant; an Owner is added directly. */
+export const INVITE_ROLES = ["editor", "viewer"] as const;
+export type InviteRole = (typeof INVITE_ROLES)[number];
+export const INVITE_ROLE_LABELS: Record<InviteRole, string> = {
+	editor: BUDGET_ROLE_LABELS.editor,
+	viewer: BUDGET_ROLE_LABELS.viewer,
+};
+
+/** A Shareable Invite Link stays redeemable for 14 days. */
+export const INVITE_LIFETIME_DAYS = 14;
+
+/** List filter sentinel for rows whose Reviewer is Anyone (`reviewerId IS NULL`). */
+export const UNASSIGNED_REVIEWER_FILTER = "none" as const;
+
+/** List filter sentinel for rows or accounts attributed to Shared (`attributedUserId IS NULL`). */
+export const SHARED_ATTRIBUTION_FILTER = "shared" as const;
+
+/** Canonical per-Budget Review Queue auto-flag and attribution defaults. */
+export const DEFAULT_BUDGET_COLLABORATION_SETTINGS = {
+	showAttributionOnSolo: false,
+	autoFlagImported: true,
+	autoFlagScheduled: true,
+	autoFlagUncategorized: true,
+	autoAssignReviewerFromAttribution: false,
+} as const;
+
+export const COLLABORATION_SETTING_KEYS = [
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const satisfies readonly (keyof typeof DEFAULT_BUDGET_COLLABORATION_SETTINGS)[];
+export type CollaborationSettingKey =
+	(typeof COLLABORATION_SETTING_KEYS)[number];
+
+export const AVATAR_MODES = [
+	"initials_color",
+	"emoji",
+	"uploaded_image",
+] as const;
+export type AvatarMode = (typeof AVATAR_MODES)[number];
 
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
@@ -1303,7 +1351,12 @@ export const RULE_CONDITION_FIELDS = [
 	"memo",
 	"tags",
 ] as const;
-export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+/**
+ * A criterion can also test Member Attribution; the editor offers it only on a
+ * Budget that shows attribution chrome, so it is not in the menu list above.
+ */
+export type RuleConditionField =
+	(typeof RULE_CONDITION_FIELDS)[number] | "memberAttribution";
 export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	originalStatement: "Original Statement",
 	payee: "Payee",
@@ -1312,6 +1365,7 @@ export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	category: "Category",
 	memo: "Memo",
 	tags: "Tags",
+	memberAttribution: "Member Attribution",
 };
 
 export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;

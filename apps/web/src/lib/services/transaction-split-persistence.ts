@@ -9,7 +9,11 @@ export function newSplitCounterpart({
 	line,
 }: {
 	parent: { id: string; date: Day };
-	destination: { id: string; type: AccountType };
+	destination: {
+		id: string;
+		type: AccountType;
+		attributedUserId?: string | null;
+	};
 	categoryAccountId: string | undefined;
 	line: { amount: Minor; categoryId: string | null; memo?: string | null };
 }) {
@@ -21,6 +25,7 @@ export function newSplitCounterpart({
 		categoryId: categoryAccountId === destination.id ? line.categoryId : null,
 		memo: line.memo ?? null,
 		cleared: destination.type === "cash",
+		attributedUserId: destination.attributedUserId ?? null,
 	};
 }
 

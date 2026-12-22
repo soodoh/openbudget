@@ -1219,12 +1219,17 @@ describe("TransactionService", () => {
 			])
 			.run();
 
-		// Default create is reviewed with null reviewerId and null reviewNote
-		const normal = create();
+		// A categorized create is reviewed with null reviewerId and null reviewNote
+		const normal = create({ categoryId: "cat-budget" });
 		expect(normal).toMatchObject({
 			reviewStatus: "reviewed",
 			reviewerId: null,
 			reviewNote: null,
+		});
+		// An uncategorized manual entry is flagged (autoFlagUncategorized defaults on)
+		expect(create()).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewerId: null,
 		});
 
 		// Creating with needs_review + reviewNote + valid editor reviewer persists them

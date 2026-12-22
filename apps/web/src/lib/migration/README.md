@@ -196,7 +196,7 @@ same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 8 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 9 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -243,6 +243,7 @@ new version and adds the next one.
 | 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                                                    |
 | 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules                            |
 | 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
+| 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -282,6 +283,10 @@ version 8 that already has an `investmentHoldings` section is reported as
 damaged. A Holding must belong to an Investment Account and pass the same
 checks as one created in the app (`createHoldingInputSchema`, and a manual
 price when it is manually priced); otherwise the preview refuses the file.
+
+`upgradeFromVersion8` then reads a version 8 file as version 9. Version 9 adds
+optional per-split `attributedUserId` on Auto-Split Transaction Rule lines;
+version 8 rules omit it, so their lines inherit the row's Member Attribution.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -347,10 +352,16 @@ whose parent is missing blocks the import rather than being dropped.
 and Needs Attention flags. Their `conditions` and `actions` name Payees,
 Categories, Tags and Accounts by id inside JSON, so the commit maps each one
 through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
-restored row. A user reference (such as a Needs Review Reviewer) belongs to
-the source instance: the export writes it as Anyone and strips any
-removed-member warning (clearing Needs Attention when no other warning text
-remains), and the commit does the same for any that remain.
+restored row. A user reference (such as a Needs Review Reviewer or a Member Attribution in a
+criterion, `setMemberAttribution`, or Auto-Split line `attributedUserId`)
+belongs to the source instance: the export scrubs Reviewers to Anyone, Member
+Attribution actions/lines to Shared, omits rules whose criteria matched only on
+Member Attribution, switches off multi-condition rules that lost a Member
+Attribution criterion so they cannot widen, and strips any removed-member
+warning (including its widened-criteria suffix, clearing Needs Attention when
+no other warning text remains, unless the rule still holds unresolved blank
+slots); the adapter and the commit scrub any user references that remain in
+the same way.
 Validation applies the rules contract's stored checks
 (`storedTransactionRuleSchema`, `unavailableRuleFeature`,
 `autoSplitRuleIssues`), and the adapter reads both columns with the stored

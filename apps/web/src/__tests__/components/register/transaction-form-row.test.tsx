@@ -762,6 +762,22 @@ describe("TransactionFormRow hidden payees", () => {
 		});
 		expect(createMutate.mock.calls[0][0].payeeName).toBeUndefined();
 	});
+
+	it("omits reviewStatus on create so the Budget's ReviewPolicy decides autoFlagUncategorized", async () => {
+		await renderCreateForm();
+
+		await page.getByLabelText("Outflow (USD)").fill("18.25");
+		await page.getByRole("button", { name: "Save Transaction" }).click();
+
+		expect(createMutate).toHaveBeenCalledTimes(1);
+		const payload = createMutate.mock.calls[0][0];
+		expect(payload).toMatchObject({
+			accountId: "acc-checking",
+			amount: -1825,
+			categoryId: null,
+		});
+		expect("reviewStatus" in payload).toBe(false);
+	});
 });
 
 describe("TransactionFormRow uncategorized label", () => {

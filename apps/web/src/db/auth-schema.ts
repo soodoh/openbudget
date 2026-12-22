@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { AVATAR_MODES } from "@/lib/contracts/common";
 
 export const user = sqliteTable("user", {
 	id: text("id").primaryKey(),
@@ -18,6 +19,14 @@ export const user = sqliteTable("user", {
 	})
 		.notNull()
 		.default(false),
+	/** Member Avatar: initials on a deterministic color, an emoji, or an upload. */
+	avatarMode: text("avatar_mode", { enum: AVATAR_MODES })
+		.notNull()
+		.default("initials_color"),
+	avatarEmoji: text("avatar_emoji"),
+	/** The AttachmentStorage object key of an uploaded avatar (ADR-0003). */
+	avatarImageKey: text("avatar_image_key"),
+	avatarImageMimeType: text("avatar_image_mime_type"),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),
