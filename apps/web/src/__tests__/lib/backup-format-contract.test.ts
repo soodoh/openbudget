@@ -143,6 +143,7 @@ const EXCLUDED_TABLES = new Map<SQLiteTable, string>([
 		"A backup has no Goals (see export-service.ts). No ticket covers it.",
 	],
 	[schema.goalFundAllocation, "Part of a Goal, which a backup doesn't have."],
+	[schema.goalLiabilityLink, "Part of a Goal, which a backup doesn't have."],
 	[
 		schema.transactionAttachment,
 		"A Budget Backup leaves out Attachments; the files live in AttachmentStorage (ADR-0003).",

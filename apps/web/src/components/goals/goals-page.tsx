@@ -4,9 +4,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Minor } from "@/lib/contracts/common";
 import type {
+	GoalKind,
+	GoalLiabilityTrackingPath,
+	Minor,
+} from "@/lib/contracts/common";
+import type {
+	DoubleCountConflict,
 	GoalDto,
+	ResolveDoubleCountInput,
 	SetFundAllocationInput,
 	UpdateGoalInput,
 } from "@/lib/contracts/goals";
@@ -21,7 +27,9 @@ import {
 	useDeleteGoal,
 	useGoals,
 	useReorderGoals,
+	useResolveDoubleCount,
 	useSetFundAllocation,
+	useSetLiabilityTracking,
 	useTrimToFit,
 	useUpdateGoal,
 } from "@/lib/hooks/use-goals";
@@ -29,9 +37,13 @@ import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import { leftToBudget } from "@/lib/planning/forecast-month-engine";
 import { cn } from "@/lib/utils";
 import { AccountAllocationGuard } from "./account-allocation-guard";
+import { DoubleCountGuardBanner } from "./double-count-guard-banner";
 import { GoalFormDialog, type GoalFormSubmitPayload } from "./goal-form-dialog";
 import { formatGoalMonth } from "./goal-projection-chart";
+import { PayDownGoalCanvas } from "./pay-down-goal-canvas";
+import { PayDownGoalFormDialog } from "./pay-down-goal-form-dialog";
 import {
+	LOAN_PLANNER_SECTION_ID,
 	PlannerRail,
 	type PlannerRailSection,
 	type PlannerSelection,
@@ -50,7 +62,7 @@ export function GoalsPage({
 	currency: string;
 	timezone: string;
 	readOnly: boolean;
-	/** Extension seam for Pay Down Goals (T4) and Loan Planner (#51). */
+	/** Extension seam for the Loan Planner (#51). */
 	extraSections?: PlannerRailSection[];
 	/** Extension seam for rendering canvases belonging to `extraSections`. */
 	renderExtraCanvas?: (
@@ -66,6 +78,7 @@ export function GoalsPage({
 		data: goalsData,
 		isPending: goalsPending,
 		error: goalsError,
+		refetch: refetchGoals,
 	} = useGoals(budgetId);
 	const {
 		data: forecastMonth,
@@ -79,14 +92,21 @@ export function GoalsPage({
 	const reorderGoals = useReorderGoals(budgetId);
 	const setFundAllocation = useSetFundAllocation(budgetId);
 	const trimToFit = useTrimToFit(budgetId);
+	const setLiabilityTracking = useSetLiabilityTracking(budgetId);
+	const resolveDoubleCount = useResolveDoubleCount(budgetId);
+	const trackingPending =
+		setLiabilityTracking.isPending || resolveDoubleCount.isPending;
 
 	const goals = goalsData?.goals ?? [];
 	const accountAllocations = goalsData?.accountAllocations ?? [];
 	const [selection, setSelection] = useState<PlannerSelection | null>(null);
 	const [mobileShowDetail, setMobileShowDetail] = useState(false);
-	const [dialogOpen, setDialogOpen] = useState(false);
-	const [editingGoal, setEditingGoal] = useState<GoalDto | null>(null);
-	if (amountLocked && dialogOpen) setDialogOpen(false);
+	/** The open form: a new Goal of `kind`, or `goal` being edited. */
+	const [dialog, setDialog] = useState<{
+		kind: GoalKind;
+		goal: GoalDto | null;
+	} | null>(null);
+	if (amountLocked && dialog) setDialog(null);
 	const [mutationError, setMutationError] = useState<string | null>(null);
 	const [previewMonthlyDelta, setPreviewMonthlyDelta] = useState<Minor>(0);
 
@@ -94,19 +114,24 @@ export function GoalsPage({
 	const effectiveSelection: PlannerSelection | null = useMemo(() => {
 		if (selection?.kind === "custom") return selection;
 		if (
-			selection?.kind === "save_up" &&
-			goals.some((goal) => goal.id === selection.id)
+			selection &&
+			goals.some(
+				(goal) => goal.kind === selection.kind && goal.id === selection.id,
+			)
 		) {
 			return selection;
 		}
 		const first = goals.find((g) => !g.isArchived) ?? goals[0];
-		return first ? { kind: "save_up", id: first.id } : null;
+		return first ? { kind: first.kind, id: first.id } : null;
 	}, [selection, goals]);
 
 	const selectedGoal =
-		effectiveSelection?.kind === "save_up"
+		effectiveSelection && effectiveSelection.kind !== "custom"
 			? (goals.find((g) => g.id === effectiveSelection.id) ?? null)
 			: null;
+	const hasLoanPlanner =
+		renderExtraCanvas !== undefined &&
+		(extraSections ?? []).some(({ id }) => id === LOAN_PLANNER_SECTION_ID);
 
 	const handleSelect = useCallback((next: PlannerSelection) => {
 		setSelection(next);
@@ -114,16 +139,14 @@ export function GoalsPage({
 		setMobileShowDetail(true);
 	}, []);
 
-	function openCreateDialog() {
+	function openCreateDialog(kind: GoalKind) {
 		setMutationError(null);
-		setEditingGoal(null);
-		setDialogOpen(true);
+		setDialog({ kind, goal: null });
 	}
 
 	function openEditDialog(goal: GoalDto) {
 		setMutationError(null);
-		setEditingGoal(goal);
-		setDialogOpen(true);
+		setDialog({ kind: goal.kind, goal });
 	}
 
 	async function handleDialogSubmit(payload: GoalFormSubmitPayload) {
@@ -131,7 +154,7 @@ export function GoalsPage({
 		try {
 			if (payload.mode === "create") {
 				const created = await createGoal.mutateAsync(payload.input);
-				setSelection({ kind: "save_up", id: created.id });
+				setSelection({ kind: created.kind, id: created.id });
 				setMobileShowDetail(true);
 			} else {
 				await updateGoal.mutateAsync({
@@ -139,7 +162,7 @@ export function GoalsPage({
 					input: payload.input,
 				});
 			}
-			setDialogOpen(false);
+			setDialog(null);
 		} catch (err) {
 			setMutationError(
 				err instanceof Error ? err.message : "Could not save Goal",
@@ -189,6 +212,45 @@ export function GoalsPage({
 		}
 	}
 
+	async function handleSetTracking(
+		goalId: string,
+		accountId: string,
+		trackingPath: GoalLiabilityTrackingPath,
+	) {
+		setMutationError(null);
+		try {
+			await setLiabilityTracking.mutateAsync({
+				goalId,
+				accountId,
+				input: { trackingPath },
+			});
+		} catch (err) {
+			setMutationError(
+				err instanceof Error ? err.message : "Could not change tracking",
+			);
+		}
+	}
+
+	async function handleResolveDoubleCount(
+		{ goalId, accountId }: DoubleCountConflict,
+		resolution: ResolveDoubleCountInput["resolution"],
+	) {
+		setMutationError(null);
+		try {
+			await resolveDoubleCount.mutateAsync({
+				goalId,
+				accountId,
+				input: { resolution },
+			});
+		} catch (err) {
+			setMutationError(
+				err instanceof Error ? err.message : "Could not resolve double count",
+			);
+			// Another member may have resolved it first; show how it stands now.
+			void refetchGoals();
+		}
+	}
+
 	async function handleGoalDelete(goalId: string) {
 		setMutationError(null);
 		try {
@@ -212,6 +274,18 @@ export function GoalsPage({
 			);
 		}
 	}
+
+	const dialogProps = {
+		open: true,
+		onOpenChange: (open: boolean) => {
+			if (!open) setDialog(null);
+		},
+		currency,
+		saving: createGoal.isPending || updateGoal.isPending,
+		error: mutationError,
+		onSubmit: (payload: GoalFormSubmitPayload) =>
+			void handleDialogSubmit(payload),
+	};
 
 	// Live Forecast Planned Goals & Left to Budget ribbon
 	const basePlannedGoals =
@@ -240,8 +314,8 @@ export function GoalsPage({
 						)}
 					</div>
 					<p className="text-xs text-muted-foreground">
-						Plan Save Up Goals and track how monthly contributions shape{" "}
-						{formatGoalMonth(currentMonth)} Left to Budget.
+						Plan Save Up and Pay Down Goals and track how their monthly payments
+						shape {formatGoalMonth(currentMonth)} Left to Budget.
 					</p>
 				</div>
 
@@ -313,6 +387,15 @@ export function GoalsPage({
 				</p>
 			)}
 
+			<DoubleCountGuardBanner
+				conflicts={goalsData?.doubleCountConflicts ?? []}
+				currency={currency}
+				disabled={amountLocked || trackingPending}
+				onResolve={(conflict, resolution) =>
+					void handleResolveDoubleCount(conflict, resolution)
+				}
+			/>
+
 			{goalsPending ? (
 				<div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
 					<Skeleton className="h-64 lg:col-span-4" />
@@ -381,6 +464,37 @@ export function GoalsPage({
 
 						{effectiveSelection?.kind === "custom" && renderExtraCanvas ? (
 							renderExtraCanvas(effectiveSelection)
+						) : selectedGoal?.kind === "pay_down" ? (
+							<PayDownGoalCanvas
+								key={selectedGoal.id}
+								goal={selectedGoal}
+								currentMonth={currentMonth}
+								currency={currency}
+								readOnly={readOnly}
+								amountLocked={amountLocked}
+								trackingPending={trackingPending}
+								onEdit={() => openEditDialog(selectedGoal)}
+								onUpdate={(input) => handleGoalUpdate(selectedGoal.id, input)}
+								onDelete={() => void handleGoalDelete(selectedGoal.id)}
+								onPreviewMonthlyPlannedDelta={setPreviewMonthlyDelta}
+								onSetTracking={(accountId, trackingPath) =>
+									void handleSetTracking(
+										selectedGoal.id,
+										accountId,
+										trackingPath,
+									)
+								}
+								onOpenLoanPlanner={
+									hasLoanPlanner
+										? (accountId) =>
+												handleSelect({
+													kind: "custom",
+													sectionId: LOAN_PLANNER_SECTION_ID,
+													id: accountId,
+												})
+										: undefined
+								}
+							/>
 						) : selectedGoal ? (
 							<SaveUpGoalCanvas
 								key={selectedGoal.id}
@@ -419,7 +533,7 @@ export function GoalsPage({
 									<Button
 										type="button"
 										disabled={amountLocked}
-										onClick={openCreateDialog}
+										onClick={() => openCreateDialog("save_up")}
 										className="gap-1.5"
 									>
 										<Plus className="size-4" aria-hidden="true" />
@@ -432,16 +546,18 @@ export function GoalsPage({
 				</div>
 			)}
 
-			{dialogOpen && (
+			{dialog && dialog.kind === "save_up" && (
 				<GoalFormDialog
-					key={editingGoal?.id ?? "new"}
-					open={dialogOpen}
-					onOpenChange={setDialogOpen}
-					editingGoal={editingGoal}
-					currency={currency}
-					saving={createGoal.isPending || updateGoal.isPending}
-					error={mutationError}
-					onSubmit={(payload) => void handleDialogSubmit(payload)}
+					{...dialogProps}
+					editingGoal={dialog.goal?.kind === "save_up" ? dialog.goal : null}
+				/>
+			)}
+			{dialog && dialog.kind === "pay_down" && (
+				<PayDownGoalFormDialog
+					{...dialogProps}
+					budgetId={budgetId}
+					editingGoal={dialog.goal?.kind === "pay_down" ? dialog.goal : null}
+					liabilityAccounts={goalsData?.liabilityAccounts ?? []}
 				/>
 			)}
 		</div>

@@ -8,6 +8,7 @@ import { AccountService } from "@/lib/services/account-service";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { GoalService } from "@/lib/services/goal-service";
 import { ServiceError } from "@/lib/services/payee-service";
+import { asSaveUp } from "../goal-fixture";
 import { createTestDb } from "../test-utils";
 
 const NOW = new Date("2026-05-15T12:00:00Z");
@@ -106,8 +107,8 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 		);
 		expect(first.kind).toBe("save_up");
 		expect(first.sortOrder).toBe(0);
-		expect(first.projection.monthsRemaining).toBe(7);
-		expect(first.projection.projectionCurve).toHaveLength(7);
+		expect(asSaveUp(first).projection.monthsRemaining).toBe(7);
+		expect(asSaveUp(first).projection.projectionCurve).toHaveLength(7);
 
 		const second = goals.create(
 			budgetId,
@@ -122,8 +123,10 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 			NOW,
 		);
 		expect(second.sortOrder).toBe(1);
-		expect(second.projection.monthsRemaining).toBeNull();
-		expect(second.projection.projectedCompletionMonth).toBe("2027-09");
+		expect(asSaveUp(second).projection.monthsRemaining).toBeNull();
+		expect(asSaveUp(second).projection.projectedCompletionMonth).toBe(
+			"2027-09",
+		);
 
 		const reordered = goals.reorder(
 			budgetId,
@@ -376,7 +379,7 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 		function goalIn(list: ReturnType<GoalService["list"]>, goalId: string) {
 			const found = list.goals.find((row) => row.id === goalId);
 			if (!found) throw new Error("Expected a Goal");
-			return found;
+			return asSaveUp(found);
 		}
 
 		function post(accountId: string, amount: number) {
@@ -428,11 +431,9 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 				unallocated: 0,
 				overAllocated: 0,
 			});
-			expect(before.goals.map((row) => row.hasOverAllocatedAccount)).toEqual([
-				true,
-				true,
-				true,
-			]);
+			expect(
+				before.goals.map((row) => asSaveUp(row).hasOverAllocatedAccount),
+			).toEqual([true, true, true]);
 			expect(goalIn(before, remodel).projection).toMatchObject({
 				netFunded: 1_700_000,
 				progressPct: 49,
@@ -452,9 +453,9 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 					{ goalId: remodel, amount: 200_000 },
 				],
 			});
-			expect(after.goals.some((row) => row.hasOverAllocatedAccount)).toBe(
-				false,
-			);
+			expect(
+				after.goals.some((row) => asSaveUp(row).hasOverAllocatedAccount),
+			).toBe(false);
 			const trimmed = goalIn(after, remodel);
 			expect(trimmed.projection.netFunded).toBe(1_620_000);
 			expect(trimmed.projection.projectedAtTarget).toBe(3_460_258);
@@ -698,9 +699,9 @@ describe("GoalService and Forecast Left to Budget integration", () => {
 			});
 
 			accounts.update(budgetId, savings, { closed: false }, "owner");
-			expect(goals.get(budgetId, goalId, NOW).projection.netFunded).toBe(
-				30_000,
-			);
+			expect(
+				asSaveUp(goals.get(budgetId, goalId, NOW)).projection.netFunded,
+			).toBe(30_000);
 		});
 	});
 });
