@@ -17,7 +17,6 @@ import type {
 	UpsertAccountBalanceSnapshotInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
-import { requireAccount } from "@/lib/services/account-service";
 import {
 	ImportServiceError,
 	MAX_IMPORT_BYTES,
@@ -32,6 +31,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import { requireAccount } from "@/lib/services/require-account";
 import { writeAccountBalanceSnapshot } from "@/lib/services/write-account-balance-snapshot";
 
 const upsertSnapshotSchema = z.object({

@@ -45,7 +45,7 @@ import {
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
 import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
 import { computePayDownProjection } from "@/lib/planning/pay-down-projection";
-import { AccountService, requireAccount } from "./account-service";
+import { AccountService } from "./account-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
 	clearGoalLinks,
@@ -72,6 +72,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { requireAccount } from "./require-account";
 import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type GoalRow = typeof goal.$inferSelect;

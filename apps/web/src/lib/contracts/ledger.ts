@@ -33,6 +33,11 @@ export interface AccountSummary {
 	cashSettlementBalance?: Minor;
 	/** A **Loan Account**'s terms; null for every other account. */
 	loanTerms: LoanTerms | null;
+	/**
+	 * Whether a **Loan Account** posts its interest, escrow and fees on each due
+	 * date; null for every other account.
+	 */
+	autoInterestEnabled: boolean | null;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -63,6 +68,8 @@ export interface UpdateAccountInput {
 	sortOrder?: number;
 	/** **Loan Accounts** only. Terms left out keep their value. */
 	loanTerms?: LoanTermsPatch;
+	/** **Loan Accounts** only. */
+	autoInterestEnabled?: boolean;
 	attributedUserId?: string | null;
 	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
 	applyAttributionToExisting?: boolean;

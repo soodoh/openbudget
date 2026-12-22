@@ -38,6 +38,7 @@ import {
 	DEFAULT_INVESTMENT_VALUATION_MODE,
 } from "@/lib/contracts/common";
 import { createHoldingInputSchema } from "@/lib/contracts/investments";
+import { DEFAULT_AUTO_INTEREST_ENABLED } from "@/lib/contracts/loans";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
@@ -161,6 +162,7 @@ export function commitNormalizedImport(
 				...settings.flexBudgetRollover,
 			});
 			const budgetId = created.id;
+			const today = budgetValuationDate(tx, budgetId, new Date());
 
 			const accountIds = freshIds(data.accounts);
 			const groupIds = freshIds(data.categoryGroups);
@@ -209,8 +211,19 @@ export function commitNormalizedImport(
 			insertAll(
 				tx,
 				loanAccountProfile,
-				data.accounts.flatMap(({ ref, loanTerms }) =>
-					loanTerms ? [{ accountId: accountId(ref), ...loanTerms }] : [],
+				data.accounts.flatMap(({ ref, loanTerms, autoInterest }) =>
+					loanTerms
+						? [
+								{
+									accountId: accountId(ref),
+									...loanTerms,
+									autoInterestEnabled:
+										autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
+									interestStartsAfter: autoInterest?.startsAfter ?? today,
+									lastInterestPostedMonth: autoInterest?.lastPostedMonth,
+								},
+							]
+						: [],
 				),
 			);
 			insertAll(

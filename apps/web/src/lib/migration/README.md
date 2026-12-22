@@ -256,7 +256,7 @@ start mid-history:
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 12 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 13 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -307,6 +307,7 @@ new version and adds the next one.
 | 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
 | 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 | 12              | The release that includes this change       | The six Loan Account types and their terms: `loanAccountProfiles`                                                                |
+| 13              | The release that includes this change       | Loan Account auto-interest: `autoInterestEnabled`, `interestStartsAfter` and `lastInterestPostedMonth` in `loanAccountProfiles`  |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -369,6 +370,13 @@ terms, since version 11 had no Loan Accounts. A file older than version 12 that
 already has a `loanAccountProfiles` section is reported as damaged, as is a file
 with two profiles for one account or one for a missing account. A Loan Account
 without a profile is refused, not given zero terms.
+
+`upgradeFromVersion12` then reads a version 12 file as version 13. Its loans had
+no auto-interest, so each restores with the manual default (on) and no
+`interestStartsAfter` or `lastInterestPostedMonth`. The commit starts a loan with
+no start day from the first due date after the day of the restore. A version 13
+loan keeps its start day and month, so the next catch-up posts whatever came due
+since the backup, as it does for Scheduled Transactions.
 
 A backup never holds Market Data API keys, the Budget's Market Data settings, or
 the price and FX rate caches.

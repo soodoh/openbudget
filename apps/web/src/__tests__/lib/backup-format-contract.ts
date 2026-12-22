@@ -892,6 +892,25 @@ const FORMAT_12 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 13: version 12 plus each Loan
+ * Account's auto-interest (`autoInterestEnabled`, `interestStartsAfter`,
+ * `lastInterestPostedMonth`).
+ * Frozen: never edit this constant.
+ */
+const FORMAT_13 = {
+	...FORMAT_12,
+	loanAccountProfiles: {
+		...FORMAT_12.loanAccountProfiles,
+		fields: [
+			...FORMAT_12.loanAccountProfiles.fields,
+			"autoInterestEnabled",
+			"interestStartsAfter",
+			"lastInterestPostedMonth",
+		].sort(),
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -913,6 +932,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	10: FORMAT_10,
 	11: FORMAT_11,
 	12: FORMAT_12,
+	13: FORMAT_13,
 };
 
 /**
@@ -991,6 +1011,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	10: "1ef43da52ebc1ce472fc2e0acd7f0ae99f140a7fa76d7f181757b35513f0b926",
 	11: "bc9669836d3241a704122e6507d3581bf402f1f4f0264853668d649d4e65a178",
 	12: "1b7e3e75da1fdc2d6a0dfd99105eb94eaf6195418f5ba983e305450c8b9dcb82",
+	13: "eb32503136752673045f94bf760dcb661d29003a7ef160d923a16f7f1a20d2aa",
 };
 
 /**

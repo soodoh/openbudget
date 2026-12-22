@@ -117,6 +117,15 @@ export interface NormalizedAccount {
 	cashSettlementBalance?: Minor;
 	/** The terms every **Loan Account** has; null for any other account. */
 	loanTerms: LoanTerms | null;
+	/**
+	 * A **Loan Account**'s auto-interest. Left out, or with no start day, it
+	 * starts from the first due date after the import, on unless turned off here.
+	 */
+	autoInterest?: {
+		enabled: boolean;
+		startsAfter: Day | null;
+		lastPostedMonth: Month | null;
+	};
 	sortOrder: number;
 	/**
 	 * The balance the source itself reports for the account, if it has one.
