@@ -50,6 +50,7 @@ import {
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
 import { requireModeAllows } from "./budget-mode-guard";
+import { cloneDashboardPreference } from "./dashboard-preferences-service";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole, ServiceError } from "./payee-service";
@@ -989,6 +990,12 @@ export class BudgetService {
 					.run();
 			}
 
+			cloneDashboardPreference(tx, {
+				userId,
+				sourceBudgetId,
+				targetBudgetId: created.id,
+				targetMode,
+			});
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
 			cloneSavedReports(tx, {
 				sourceBudgetId,
