@@ -69,6 +69,7 @@ export interface LedgerCategoryMeta {
 	id: string;
 	name: string;
 	groupId: string;
+	groupName: string;
 	groupKind: CategoryGroupKind;
 }
 
@@ -92,6 +93,7 @@ export function loadBudgetLedgerContext(
 			id: category.id,
 			name: category.name,
 			groupId: category.groupId,
+			groupName: categoryGroup.name,
 			groupKind: categoryGroup.kind,
 		})
 		.from(category)

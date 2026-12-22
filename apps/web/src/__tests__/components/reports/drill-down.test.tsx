@@ -216,6 +216,7 @@ it("follows the filters, and still returns focus once they redraw or remove the 
 						endDate: "2026-05-31",
 						total: 0,
 						items: [],
+						positiveInflowCategories: [],
 					})
 				: requests(url),
 		),

@@ -28,6 +28,7 @@ const TOTAL_LABELS: Record<ReportDrillDownRole, string> = {
 	income: "Income",
 	expense: "Net spending",
 	net_spending: "Net spending",
+	net_inflow: "Net inflow",
 };
 
 /**

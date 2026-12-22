@@ -106,7 +106,8 @@ export function computeDrillDown(
 	return {
 		startDate,
 		endDate,
-		total: role === undefined || role === "income" ? sum : negateMinor(sum),
+		total:
+			role === "expense" || role === "net_spending" ? negateMinor(sum) : sum,
 		count: lines.length,
 		matchCount: listed.length,
 		rows: matches

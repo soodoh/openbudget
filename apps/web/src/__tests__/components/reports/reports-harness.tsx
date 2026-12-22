@@ -15,6 +15,7 @@ import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type { SpendingBreakdownReport } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
@@ -230,11 +231,13 @@ export function stubReports({
 	members = [ANA],
 	showAttributionOnSolo = false,
 	drillDown = () => DRILL_DOWN,
+	positiveInflowCategories = [],
 }: {
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
+	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -264,6 +267,7 @@ export function stubReports({
 				items: [
 					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
 				],
+				positiveInflowCategories,
 			});
 		if (path.endsWith("/income-expense"))
 			return Response.json({

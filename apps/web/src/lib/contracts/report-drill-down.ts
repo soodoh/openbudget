@@ -12,12 +12,14 @@ import type { ReportDateRange } from "./report-period";
 /**
  * Which side of a report a figure counts. `expense` nets refunds against
  * spending. `net_spending` is `expense` for only the Categories that Total
- * Spending counts: those that spent more than they were refunded.
+ * Spending counts: those that spent more than they were refunded. `net_inflow`
+ * is `expense` signed the other way, for a Positive Inflow Category.
  */
 export const REPORT_DRILL_DOWN_ROLES = [
 	"income",
 	"expense",
 	"net_spending",
+	"net_inflow",
 ] as const;
 export type ReportDrillDownRole = (typeof REPORT_DRILL_DOWN_ROLES)[number];
 

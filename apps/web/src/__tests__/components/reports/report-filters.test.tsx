@@ -332,6 +332,7 @@ it("explains a report that the filters leave empty", async () => {
 					endDate: "2026-05-31",
 					total: 0,
 					items: [],
+					positiveInflowCategories: [],
 				});
 			if (url.includes("/grid?")) return Response.json({ groups: [] });
 			return Response.json([]);
