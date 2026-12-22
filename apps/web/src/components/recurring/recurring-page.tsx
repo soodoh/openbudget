@@ -28,6 +28,7 @@ import {
 	type RecurringTypeFilter,
 } from "@/lib/contracts/common";
 import {
+	canEnterOccurrence,
 	filterRecurringOccurrences,
 	type RecurringOccurrenceDto,
 	recurringOccurrenceName,
@@ -57,19 +58,6 @@ function canOverride(occurrence: RecurringOccurrenceDto): boolean {
 		occurrence.scheduleStatus === "active" &&
 		occurrence.status !== "skipped" &&
 		occurrence.resolution?.via !== "schedule"
-	);
-}
-
-/**
- * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
- * future, that nothing yet resolves and that has no Skip or Link override.
- */
-function canEnter(occurrence: RecurringOccurrenceDto): boolean {
-	return (
-		occurrence.scheduleStatus === "active" &&
-		occurrence.status !== "skipped" &&
-		occurrence.override === null &&
-		occurrence.resolution === null
 	);
 }
 
@@ -209,7 +197,7 @@ function RecurringSchedule({
 				skip.isPending ||
 				undo.isPending ||
 				updateSchedule.isPending,
-			onEnter: canEnter(occurrence)
+			onEnter: canEnterOccurrence(occurrence)
 				? () => {
 						resetErrors();
 						enter.mutate(target);

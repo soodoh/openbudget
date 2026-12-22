@@ -763,6 +763,8 @@ async function checkStandardBudget(
 	assert.ok(ownerDashboard.payloads.accounts_summary);
 	assert.ok(ownerDashboard.payloads.net_worth);
 	assert.ok(ownerDashboard.payloads.cash_flow);
+	assert.ok(ownerDashboard.payloads.upcoming_recurring);
+	assert.ok(ownerDashboard.payloads.recent_transactions);
 	const ownerUpdatedPrefs = await owner<DashboardPreferences>(
 		dashboardPrefsPath,
 		"PUT",

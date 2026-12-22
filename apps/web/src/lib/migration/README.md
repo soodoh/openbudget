@@ -192,9 +192,11 @@ stages exactly what the preview showed:
 ## Monarch Money CSV bundles
 
 `sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
-(`bundle.transactionsFiles`), an optional Budget CSV (`bundle.budgetFile`), and
-extensible optional slots for Balance History CSV and Preview overrides into a
-**Forecast Mode** IR without touching `commitNormalizedImport`. Overlapping
+(`bundle.transactionsFiles`), an optional Budget CSV (`bundle.budgetFile`), an
+optional Balance History CSV (`bundle.balanceHistoryFile`) and the Preview
+overrides (`bundle.overrides`) into a **Forecast Mode** IR without touching
+`commitNormalizedImport`. An account's `ref` comes from its name, not its
+position, so overrides keyed by it survive a change of files. Overlapping
 split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
 deterministic SHA-256 content-hash fallback incorporating per-file occurrence
 index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
@@ -220,6 +222,34 @@ checklist in #61).
   nothing.
 - Unreadable CSVs, headers or amounts, and negative amounts, block the import.
   Other columns, and rows without a Category, are skipped with a warning.
+
+`sources/monarch-balance-history-csv.ts` parses the Balance History CSV into
+**Account Balance Snapshots** with `source: "migration"`. No real Monarch export
+has been checked against this layout yet either.
+
+- The columns are `Date`, `Balance` and `Account`. `Account` can be missing when
+  the Transactions CSVs have exactly one account. Other columns are ignored.
+- Account names match those in the Transactions CSVs, ignoring case and extra
+  spaces. An account that only this file lists is imported too.
+- When an account has several rows for one day, the last one listed is kept,
+  with a warning.
+- Unreadable CSVs, missing columns, bad dates or amounts, and a file without
+  balances block the import.
+
+`sources/monarch-opening-balance.ts` (`anchorOpeningBalance`) works out each
+account's `opening` entry (Payee `Starting Balance`), since Monarch exports often
+start mid-history:
+
+- By default, an account is anchored to its latest snapshot: the opening amount
+  is the snapshot balance minus the transactions dated on or before its day.
+  Later transactions add to it.
+- `bundle.overrides.currentBalances[ref]` replaces that with a balance the user
+  entered, which is the balance after every imported transaction. `null` turns
+  anchoring off. Refs of unknown accounts are ignored.
+- The entry is dated on the earliest transaction, or on the snapshot's day when
+  that is earlier. A zero amount adds no entry.
+- `sourceBalance` is the anchored balance, so the Preview's balance check covers
+  it. It is `null` for an account that isn't anchored.
 
 ## OpenBudget JSON backups
 

@@ -1,5 +1,17 @@
 # web
 
+## 0.60.0
+
+### Minor Changes
+
+- 467224b: Add Upcoming Recurring and Recent Transactions bands to the Dashboard, with Enter Now, Mark Reviewed and a Review Queue shortcut into All Accounts.
+
+## 0.59.0
+
+### Minor Changes
+
+- 0981dd2: A Fresh Start from Forecast Mode to Forecast Mode now carries over your Goals that aren't archived, with their Fund Allocations and linked debts on open accounts, and keeps Transaction Rules linked to them. A Pay Down Goal left with no tracked debt arrives with no Monthly Planned. The preview says what happens to Goals when you switch Budget Modes.
+
 ## 0.58.0
 
 ### Minor Changes

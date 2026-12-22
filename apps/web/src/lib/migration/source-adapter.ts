@@ -2,6 +2,7 @@ import type {
 	MigrationFlagTagMapping,
 	MigrationPreviewInput,
 	MigrationPreviewMemberAttribution,
+	MigrationPreviewOpeningAnchor,
 	MigrationPreviewTransferPairing,
 	MigrationSourceId,
 	MigrationWarning,
@@ -24,6 +25,8 @@ export class MigrationImportError extends Error {
 export interface MigrationAccountPreviewMetadata {
 	sourceAccountType: string | null;
 	canOverrideAsCreditCard: boolean;
+	/** Set by sources that let Preview anchor an account's opening entry. */
+	openingAnchor?: MigrationPreviewOpeningAnchor;
 }
 
 /** Preview-only metadata emitted by a source adapter without widening the commit IR. */

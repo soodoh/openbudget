@@ -21,7 +21,9 @@ import {
 } from "@/lib/services/import-service";
 import {
 	cell,
+	hasMisplacedValue,
 	isRecognizedIncomeName,
+	MISPLACED_VALUE_MESSAGE,
 	MONARCH_CURRENCY,
 	normalizeKeyPart,
 } from "./monarch-shared";
@@ -67,8 +69,6 @@ interface BudgetColumns {
 	group: number;
 	category: number;
 	months: { index: number; month: Month; header: string }[];
-	/** Columns with a header; a value in any other column is misplaced. */
-	named: Set<number>;
 }
 
 /** Reads `2026-01`, `2026-01-01`, `Jan 2026` or `January 2026` as a month. */
@@ -94,7 +94,6 @@ function resolveBudgetColumns(
 ): BudgetColumns | null {
 	const problems: string[] = [];
 	const skipped: string[] = [];
-	const named = new Set<number>();
 	const months: BudgetColumns["months"] = [];
 	let group: number | undefined;
 	let category: number | undefined;
@@ -102,7 +101,6 @@ function resolveBudgetColumns(
 	for (let index = 0; index < headerRow.length; index++) {
 		const header = cell(headerRow, index);
 		if (!header) continue;
-		named.add(index);
 		const normalized = normalizeHeader(header);
 		const month = parseMonthHeader(header);
 		if (month) {
@@ -146,7 +144,7 @@ function resolveBudgetColumns(
 			code: "monarch_budget_columns_skipped",
 			message: `Budget CSV columns that aren't a month of Planned amounts were skipped: ${skipped.join(", ")}.`,
 		});
-	return { group, category, months, named };
+	return { group, category, months };
 }
 
 /**
@@ -194,15 +192,8 @@ export function parseMonarchBudgetCsv(
 		const row = rows[i] ?? [];
 		if (row.every((value) => !value.trim())) continue;
 		const at = `${fileName} row ${i + 1}`;
-		// An unquoted "3,800" splits in two and shifts every later amount. The
-		// extra field can be blank, when the row's last month is.
-		if (
-			row.length > headerRow.length ||
-			row.some((value, index) => value.trim() && !columns.named.has(index))
-		) {
-			errors.push(
-				`${at}: has a value outside the named columns. Amounts with commas must be in quotes.`,
-			);
+		if (hasMisplacedValue(row, headerRow)) {
+			errors.push(`${at}: ${MISPLACED_VALUE_MESSAGE}`);
 			continue;
 		}
 
