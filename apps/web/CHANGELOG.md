@@ -1,5 +1,29 @@
 # web
 
+## 0.63.1
+
+### Patch Changes
+
+- e2390d6: Enter Now is no longer offered for a Scheduled Transaction that transfers between a Budget Account and a Tracking Account without a Category, such as after its Category was deleted. Recurring, the Dashboard and the register say the schedule needs one.
+
+## 0.63.0
+
+### Minor Changes
+
+- 228e818: Add Goals Progress (Forecast Mode, shown once a Goal is active) and Investments Summary (shown once an Investment Account is open) bands to the Dashboard.
+
+## 0.62.0
+
+### Minor Changes
+
+- c72a994: The Public API now reads, creates and updates Forecast Mode Goals at `/api/v1/budgets/{budgetId}/goals`, with Delta Sync. Creating, editing or deleting a Goal, including its Fund Allocations and linked debts, now moves the Budget Revision.
+
+## 0.61.3
+
+### Patch Changes
+
+- a03be34: Saved Reports filtered by a Category now follow it when the Category is deleted and its transactions are reassigned to another one. Before, the filter was dropped and the report covered every Category. The expense Category linked to a Pay Down Goal's liability follows it too, so the Double-Count Guard keeps working.
+
 ## 0.61.2
 
 ### Patch Changes

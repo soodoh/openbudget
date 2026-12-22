@@ -6,7 +6,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import type { DashboardUpcomingRecurringPayload } from "@/lib/contracts/dashboard";
 import {
 	canEnterOccurrence,
+	isWithheldForCategory,
 	recurringOccurrenceName,
+	SCHEDULE_NEEDS_CATEGORY_REASON,
 } from "@/lib/contracts/recurring";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
 import { usePostScheduledOccurrence } from "@/lib/hooks/use-scheduled-transactions";
@@ -85,6 +87,11 @@ export function UpcomingRecurringBand({
 											.filter(Boolean)
 											.join(" · ")}
 									</p>
+									{!locked && isWithheldForCategory(occurrence) && (
+										<p className="text-xs text-muted-foreground">
+											{SCHEDULE_NEEDS_CATEGORY_REASON}
+										</p>
+									)}
 								</div>
 								<RecurringStatusBadge
 									status={occurrence.status}
