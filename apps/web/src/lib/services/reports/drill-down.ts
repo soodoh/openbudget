@@ -2,6 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
 	financialAccount,
+	goal,
 	payee,
 	transaction,
 	transactionSplit,
@@ -13,6 +14,7 @@ import {
 	type Month,
 	monthFromDay,
 } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import type { TagReference } from "@/lib/contracts/ledger";
 import type {
 	ReportDrillDown,
@@ -145,7 +147,7 @@ function incomeAndSpendingLines(
 	).filter(filter.matchesLine);
 	const spendingCategories =
 		role === "net_spending"
-			? netSpendingByCategory(reportLines, mode, categoryById)
+			? netSpendingByCategory(reportLines, mode, categoryById, filter)
 			: null;
 
 	return reportLines.filter((line) => {
@@ -153,7 +155,7 @@ function incomeAndSpendingLines(
 			return false;
 		}
 		if (!targetFilter.matchesLine(line)) return false;
-		const lineRole = classifyReportLine(line, mode, categoryById);
+		const lineRole = classifyReportLine(line, mode, categoryById, filter);
 		if (role === undefined) return lineRole !== "excluded";
 		if (role === "income") return lineRole === "income";
 		return (
@@ -255,6 +257,7 @@ function rowContains(row: ReportDrillDownRow, term: string): boolean {
 		row.categoryName,
 		row.accountName,
 		row.memo,
+		row.goalLink?.goalName,
 		...row.tags.map(({ name }) => name),
 	].some((text) => text?.toLowerCase().includes(term));
 }
@@ -289,6 +292,19 @@ function describeLines(
 					.all(),
 		).map(({ id, name }) => [id, name]),
 	);
+	const goalNames = new Map(
+		db
+			.select({ id: goal.id, name: goal.name })
+			.from(goal)
+			.where(eq(goal.budgetId, budgetId))
+			.all()
+			.map(({ id, name }) => [id, name]),
+	);
+	const goalLinkFor = (line: EffectiveLedgerLineItem) => {
+		const link = goalLinkOf(line);
+		const goalName = link && goalNames.get(link.goalId);
+		return link && goalName ? { ...link, goalName } : null;
+	};
 	const parents = new Map(
 		inChunks(transactionIds, (ids) =>
 			db
@@ -347,6 +363,7 @@ function describeLines(
 				parent?.memo ??
 				null,
 			amount: line.amount,
+			goalLink: goalLinkFor(line),
 			reviewStatus: parent?.reviewStatus ?? "reviewed",
 			tags: [...tags.values()],
 		};

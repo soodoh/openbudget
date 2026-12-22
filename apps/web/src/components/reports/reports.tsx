@@ -25,7 +25,10 @@ import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { DEFAULT_REPORT_COMPARISON } from "@/lib/contracts/report-comparison";
-import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
+import {
+	NO_REPORT_FILTERS,
+	withSpendFromGoal,
+} from "@/lib/contracts/report-filters";
 import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
 import {
@@ -133,6 +136,10 @@ export function Reports({
 		setDrillDown(null);
 	}
 
+	function includeSpendFromGoal(include: boolean) {
+		setFilters((current) => withSpendFromGoal(current, include));
+	}
+
 	function loadReport(report: SavedReport) {
 		setReportType(report.reportType);
 		setPeriod(report.period);
@@ -214,6 +221,20 @@ export function Reports({
 						onFiltersChange={setFilters}
 					/>
 				}
+				spendFromGoal={
+					mode === "forecast" &&
+					tab.dimensions.includes("goal") && (
+						<label className="inline-flex h-8 items-center gap-2 px-1 text-sm">
+							<input
+								type="checkbox"
+								className="size-4 rounded border-input accent-primary"
+								checked={filters.includeSpendFromGoal === true}
+								onChange={(event) => includeSpendFromGoal(event.target.checked)}
+							/>
+							Include Spend from Goal
+						</label>
+					)
+				}
 				comparison={
 					<ReportComparisonSelect value={comparison} onChange={setComparison} />
 				}
@@ -279,6 +300,11 @@ export function Reports({
 								onGroupingChange={setGrouping}
 								includeCurrentMonth={includeCurrentMonth}
 								onIncludeCurrentMonthChange={setIncludeCurrentMonth}
+								onIncludeSpendFromGoal={() => {
+									includeSpendFromGoal(true);
+									// The offer leaves with the empty report.
+									activePanel.current?.focus();
+								}}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>

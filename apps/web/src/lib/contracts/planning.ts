@@ -397,6 +397,8 @@ export interface PositiveInflowCategory {
 }
 
 export interface SpendingBreakdownReport extends ReportDateRange {
+	/** Set when the report is empty only because Spend from Goal is left out. */
+	spendFromGoalHidden?: true;
 	/** Only when the request asked for one. */
 	comparison?: ReportComparison<"total">;
 	total: Minor;
@@ -424,6 +426,8 @@ export interface SpendingTrendsGroup extends SpendingTrendsSeries {
 }
 
 export interface SpendingTrendsReport extends ReportDateRange {
+	/** Set when the report is empty only because Spend from Goal is left out. */
+	spendFromGoalHidden?: true;
 	/** Only when the request asked for one. */
 	comparison?: ReportComparison<"total">;
 	months: Month[];
@@ -481,6 +485,8 @@ export interface IncomeExpenseGroupRow extends IncomeExpenseAmounts {
  * zeros are left out.
  */
 export interface IncomeExpenseReport extends ReportDateRange {
+	/** Set when the report is empty only because Spend from Goal is left out. */
+	spendFromGoalHidden?: true;
 	/** Only when the request asked for one. */
 	comparison?: ReportComparison<"income" | "expenses" | "net">;
 	rows: IncomeExpenseMonthRow[];

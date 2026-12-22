@@ -257,7 +257,7 @@ export type LinkableGoal = Pick<GoalDto, "id" | "name" | "kind" | "isArchived">;
 /** "Spend from Goal: Japan Trip", or just the kind while the Goal is unknown. */
 export function goalLinkLabel(
 	link: GoalLink,
-	goals: readonly LinkableGoal[],
+	goals: readonly Pick<LinkableGoal, "id" | "name">[],
 ): string {
 	const kind = GOAL_LINK_KIND_LABELS[link.goalLinkKind];
 	const name = goals.find(({ id }) => id === link.goalId)?.name;

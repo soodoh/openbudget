@@ -4,6 +4,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	goal,
 	payee,
 	tag,
 	transactionSplitTag,
@@ -31,6 +32,10 @@ import { ServiceError } from "../payee-service";
 
 /** Which account balances and ledger lines a report covers under its filters. */
 export interface ReportFilter {
+	/** Whether the report counts **Spend from Goal** purchases as spending. */
+	includeSpendFromGoal: boolean;
+	/** Whether the filters include or exclude any Goal. */
+	namesGoals: boolean;
 	/**
 	 * A balance has no Category, Flex Bucket, Payee or Tag, so only the account
 	 * filters and the account's own Member Attribution apply.
@@ -46,6 +51,7 @@ export interface ReportFilter {
 			| "categoryId"
 			| "payeeId"
 			| "attributedUserId"
+			| "goalId"
 		>,
 	): boolean;
 }
@@ -59,6 +65,14 @@ export function loadReportFilter(
 	budgetId: string,
 	filters: ReportFilters,
 ): ReportFilter {
+	const namesGoals = listedIds(filters, "goalIds").length > 0;
+	if (namesGoals || filters.includeSpendFromGoal !== undefined) {
+		requireForecastMode(db, budgetId, {
+			message:
+				"The Goal filter and Include Spend from Goal are only available in Forecast Mode",
+			createError: (message, status) => new ServiceError(status, message),
+		});
+	}
 	const { categoryById } = loadBudgetLedgerContext(db, budgetId);
 	const accountById = new Map(
 		db
@@ -93,6 +107,7 @@ export function loadReportFilter(
 	const flexBucket = dimensionMatcher(filters, "flexBucket");
 	const payeeMatches = dimensionMatcher(filters, "payee");
 	const member = dimensionMatcher(filters, "member");
+	const goalMatches = dimensionMatcher(filters, "goal");
 	const tagsMatch = tagMatcher(db, filters);
 	const matchesAccount = (accountId: string) =>
 		account({
@@ -100,6 +115,8 @@ export function loadReportFilter(
 			accountIds: accountId,
 		});
 	return {
+		includeSpendFromGoal: filters.includeSpendFromGoal === true,
+		namesGoals,
 		matchesAccountBalance: (accountId) =>
 			matchesAccount(accountId) &&
 			member({
@@ -122,6 +139,7 @@ export function loadReportFilter(
 			}) &&
 			payeeMatches({ payeeIds: line.payeeId }) &&
 			member({ attributedUserIds: line.attributedUserId }) &&
+			goalMatches({ goalIds: line.goalId }) &&
 			tagsMatch(line),
 	};
 }
@@ -208,6 +226,7 @@ const REFERENCE_LABELS: Record<ReportFilterIdField, string> = {
 	payeeIds: "Payee",
 	tagIds: "Tag",
 	attributedUserIds: "Member",
+	goalIds: "Goal",
 };
 
 /** Which of the records that any of `filtersList` names are in the Budget. */
@@ -224,7 +243,8 @@ export function loadKnownReportReferences(
 			| typeof financialAccount
 			| typeof categoryGroup
 			| typeof payee
-			| typeof tag,
+			| typeof tag
+			| typeof goal,
 		field: ReportFilterIdField,
 	) => {
 		const ids = listed(field);
@@ -263,6 +283,8 @@ export function loadKnownReportReferences(
 		payeeIds: inBudget(payee, "payeeIds"),
 		tagIds: inBudget(tag, "tagIds"),
 		attributedUserIds: new Set(members.map(({ userId }) => userId)),
+		// Archived Goals too: they have history.
+		goalIds: inBudget(goal, "goalIds"),
 	};
 }
 

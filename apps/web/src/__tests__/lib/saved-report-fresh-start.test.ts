@@ -8,6 +8,7 @@ import type { SaveReportInput } from "@/lib/contracts/saved-reports";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { GoalService } from "@/lib/services/goal-service";
 import { MemberService } from "@/lib/services/member-service";
 import { PayeeService } from "@/lib/services/payee-service";
 import { SavedReportService } from "@/lib/services/saved-report-service";
@@ -180,6 +181,41 @@ describe("Fresh Start Saved Reports", () => {
 		expect(oldAccount.filters).toEqual(reportFiltersInput.parse({}));
 		expect(storedReports(sourceId)).toEqual(originals);
 	});
+
+	it.each(["forecast", "zero_based"] as const)(
+		"drops Goal filters, and keeps Include Spend from Goal only between Forecast Budgets (to %s)",
+		(targetMode) => {
+			createSource("forecast");
+			const checking = addAccount("Checking");
+			const japan = new GoalService(db).create(
+				sourceId,
+				{ name: "Japan Trip", targetAmount: 500_000 },
+				"owner",
+			).id;
+			save("Japan", {
+				filters: {
+					include: { goalIds: [japan], accountIds: [checking] },
+					includeSpendFromGoal: true,
+				},
+			});
+			save("Not Japan", { filters: { exclude: { goalIds: [japan] } } });
+			const originals = storedReports(sourceId);
+
+			const fresh = freshStart(targetMode);
+
+			const setting = targetMode === "forecast" && {
+				includeSpendFromGoal: true,
+			};
+			expect(storedReports(fresh.id).map((row) => row.filters)).toEqual([
+				reportFiltersInput.parse({
+					include: { accountIds: [copyOf.account(fresh.id, "Checking")] },
+					...setting,
+				}),
+				reportFiltersInput.parse({}),
+			]);
+			expect(storedReports(sourceId)).toEqual(originals);
+		},
+	);
 
 	it.each([
 		["zero_based", "zero_based"],
