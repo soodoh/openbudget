@@ -227,6 +227,18 @@ export function defineBudgetEndpoint<
 	);
 }
 
+/**
+ * The `.refine` arguments every PATCH body takes, so a request changing nothing
+ * answers 400. Unknown keys are stripped before it runs, so they don't count;
+ * neither do `controls`, the fields that only steer how a change is made.
+ */
+export function changesSomething(...controls: string[]) {
+	return [
+		(body: object) => Object.keys(body).some((key) => !controls.includes(key)),
+		{ message: "send at least one field to change" },
+	] as const;
+}
+
 /** Wraps a payload schema in the `{ data }` envelope v1 responses use. */
 export function dataEnvelope<T extends z.ZodType>(data: T) {
 	return z.object({ data });

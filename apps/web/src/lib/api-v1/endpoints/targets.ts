@@ -17,7 +17,12 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	ApiV1Error,
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 import {
 	budgetCurrency,
 	currencyFields,
@@ -125,17 +130,19 @@ const createBody = z.object({
 	start_month: definitionFields.start_month.optional(),
 });
 
-const updateBody = z.object({
-	cadence: definitionFields.cadence.optional(),
-	rollover_behavior: definitionFields.rollover_behavior.optional(),
-	amount: definitionFields.amount.optional(),
-	day_of_week: definitionFields.day_of_week.nullable().optional(),
-	day_of_month: definitionFields.day_of_month.nullable().optional(),
-	interval_count: definitionFields.interval_count.nullable().optional(),
-	interval_unit: definitionFields.interval_unit.nullable().optional(),
-	target_date: definitionFields.target_date.nullable().optional(),
-	start_month: definitionFields.start_month.nullable().optional(),
-});
+const updateBody = z
+	.object({
+		cadence: definitionFields.cadence.optional(),
+		rollover_behavior: definitionFields.rollover_behavior.optional(),
+		amount: definitionFields.amount.optional(),
+		day_of_week: definitionFields.day_of_week.nullable().optional(),
+		day_of_month: definitionFields.day_of_month.nullable().optional(),
+		interval_count: definitionFields.interval_count.nullable().optional(),
+		interval_unit: definitionFields.interval_unit.nullable().optional(),
+		target_date: definitionFields.target_date.nullable().optional(),
+		start_month: definitionFields.start_month.nullable().optional(),
+	})
+	.refine(...changesSomething());
 
 const targetIdParams = z.object({
 	budgetId: z.string().min(1),
