@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	BUDGET_MODE_LABELS,
@@ -96,6 +96,55 @@ function findErrorsOutsideServiceError(
 	return [...parentOf.keys()]
 		.filter((name) => !reachesServiceError(name))
 		.map((name) => ({ file: declaredIn.get(name) ?? "", name }));
+}
+
+// The runtime image has no node_modules or tsconfig, and receives the startup
+// sources from `COPY` lines in the root Dockerfile. Follows the static imports
+// and re-exports of `scripts/start.ts` (paths are relative to apps/web) and
+// describes each one that would be missing from the image.
+function findStartupImportProblems(
+	dockerfile: string,
+	readSource: (path: string) => string | undefined,
+): string[] {
+	const copied = [
+		...dockerfile.matchAll(
+			/^COPY --from=builder \/app\/apps\/web\/(\S+?)\/?\s/gm,
+		),
+	].map((match) => match[1]);
+	const transpiler = new Bun.Transpiler({ loader: "ts" });
+	const problems: string[] = [];
+	const reached = new Set(["scripts/start.ts"]);
+	// A Set iterates over entries added while it is being walked.
+	for (const file of reached) {
+		if (!copied.some((path) => file === path || file.startsWith(`${path}/`))) {
+			problems.push(
+				`Add to Dockerfile: COPY --from=builder /app/apps/web/${file} ./${file}`,
+			);
+		}
+		const source = readSource(file);
+		if (source === undefined || !/\.[cm]?[jt]sx?$/.test(file)) continue;
+		// Bun's own scanner: type-only imports and exports are already dropped.
+		for (const { kind, path } of transpiler.scanImports(source)) {
+			if (kind !== "import-statement" || path.startsWith("node:")) continue;
+			if (!path.startsWith(".")) {
+				problems.push(
+					`${file} imports "${path}": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work`,
+				);
+				continue;
+			}
+			const target = posix.join(posix.dirname(file), path);
+			const resolved = ["", ".ts", ".tsx", "/index.ts"]
+				.map((suffix) => target + suffix)
+				.find((candidate) => readSource(candidate) !== undefined);
+			if (resolved) reached.add(resolved);
+			else problems.push(`${file} imports "${path}", which matches no file`);
+		}
+	}
+	return problems;
+}
+
+function fromRecord(sources: Record<string, string>) {
+	return (path: string) => sources[path];
 }
 
 describe("architecture guardrails", () => {
@@ -223,6 +272,66 @@ class LocalError extends Error {}`,
 		expect(
 			offenders,
 			"Import display labels from lib/contracts/common instead of hardcoding mode/kind ternaries",
+		).toEqual([]);
+	});
+
+	it("accepts startup imports that the Dockerfile copies, however they are reached", () => {
+		expect(
+			findStartupImportProblems(
+				`COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts
+COPY --from=builder /app/apps/web/src/a.ts ./src/a.ts
+COPY --from=builder /app/apps/web/src/lib ./src/lib`,
+				fromRecord({
+					"scripts/start.ts": `import { existsSync } from "node:fs";
+import type { T } from "../src/types";
+export type { U } from "../src/types";
+import { a } from "../src/a";
+console.log(existsSync, a);
+await import(new URL("../.output/server/index.mjs", import.meta.url).href);`,
+					"src/a.ts": `export * from "./lib/b";`,
+					"src/lib/b.ts": `import "./c";`,
+					"src/lib/c/index.ts": "",
+				}),
+			),
+		).toEqual([]);
+	});
+
+	it("names the COPY line, package or alias that would break the image at startup", () => {
+		expect(
+			findStartupImportProblems(
+				"COPY --from=builder /app/apps/web/scripts/start.ts ./scripts/start.ts",
+				fromRecord({
+					"scripts/start.ts": `import "../src/config";`,
+					"src/config.ts": `import { z } from "zod";
+export { key } from "@/lib/key";
+export * from "./net/url";
+import "./gone";
+console.log(z);`,
+					"src/net/url.ts": "",
+				}),
+			),
+		).toEqual([
+			"Add to Dockerfile: COPY --from=builder /app/apps/web/src/config.ts ./src/config.ts",
+			'src/config.ts imports "zod": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work',
+			'src/config.ts imports "@/lib/key": the runtime stage has no node_modules or tsconfig, so only relative and node: imports work',
+			'src/config.ts imports "./gone", which matches no file',
+			"Add to Dockerfile: COPY --from=builder /app/apps/web/src/net/url.ts ./src/net/url.ts",
+		]);
+	});
+
+	it("copies every file scripts/start.ts imports into the runtime image", () => {
+		const webRoot = join(srcRoot, "..");
+		expect(
+			findStartupImportProblems(
+				readFileSync(join(webRoot, "../../Dockerfile"), "utf8"),
+				(path) => {
+					const file = join(webRoot, path);
+					return statSync(file, { throwIfNoEntry: false })?.isFile()
+						? readFileSync(file, "utf8")
+						: undefined;
+				},
+			),
+			"The image would crash at startup",
 		).toEqual([]);
 	});
 
