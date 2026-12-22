@@ -1258,6 +1258,7 @@ describe("ReportService", () => {
 						amount: 18000,
 					},
 				],
+				positiveInflowCategories: [],
 			});
 		});
 	});
