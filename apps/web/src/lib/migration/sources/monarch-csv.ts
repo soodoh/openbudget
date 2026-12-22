@@ -757,6 +757,7 @@ function parseMonarchBundle(
 		scheduledTransactions: [],
 		balanceSnapshots: [],
 		investmentHoldings: [],
+		investmentTransactions: [],
 		syncedTransactionTombstones: [],
 		transactionRules: [],
 		focusedViews: [],

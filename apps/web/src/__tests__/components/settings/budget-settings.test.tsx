@@ -8,7 +8,7 @@ import {
 	RouterProvider,
 	useParams,
 } from "@tanstack/react-router";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -29,6 +29,7 @@ import type {
 	FlexBucketSuggestion,
 	FreshStartRolloverBalance,
 } from "@/lib/contracts/forecast";
+import type { FreshStartInvestmentAccount } from "@/lib/contracts/investments";
 import type { BudgetMemberDto } from "@/lib/contracts/planning";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
@@ -52,6 +53,8 @@ const owner: BudgetMemberDto = {
 	hasAvatarImage: false,
 };
 const memberUrl = "/api/budgets/original/members";
+const investmentAccountsUrl =
+	"/api/budgets/original/fresh-start/investment-accounts";
 const tagsUrl = "/api/budgets/original/tags";
 const dashboardPrefsUrl = "/api/budgets/original/dashboard/preferences";
 const defaultDashboardPrefs = (mode: BudgetMode = "zero_based") =>
@@ -61,15 +64,19 @@ async function renderSettings(options?: {
 	useLandingResolver?: boolean;
 	initialPath?: string;
 	userId?: string;
+	investmentAccounts?: FreshStartInvestmentAccount[];
 }) {
 	const userId = options?.userId ?? owner.userId;
-	// An Owner's Sharing card lists pending invite links; none exist unless a test says so.
+	// An Owner's Sharing card lists pending invite links, and Fresh Start the open
+	// Investment Accounts; none exist unless a test says so.
 	const stubbedFetch = globalThis.fetch;
-	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
-		!init?.method && url === `${memberUrl.replace("/members", "")}/invites`
-			? Promise.resolve(Response.json([]))
-			: stubbedFetch(url, init),
-	);
+	vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+		if (!init?.method && url === `${memberUrl.replace("/members", "")}/invites`)
+			return Promise.resolve(Response.json([]));
+		if (!init?.method && url === investmentAccountsUrl)
+			return Promise.resolve(Response.json(options?.investmentAccounts ?? []));
+		return stubbedFetch(url, init);
+	});
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -626,6 +633,158 @@ it("reviews starting Rollover balances before a Forecast to Forecast Fresh Start
 		},
 	});
 	expect(router.state.location.pathname).toBe("/budgets/fresh-forecast");
+});
+
+describe("Fresh Start's Investment Accounts review step", () => {
+	const investmentAccounts: FreshStartInvestmentAccount[] = [
+		{
+			accountId: "ira",
+			name: "Roth IRA",
+			valuationMode: "holdings",
+			holdingsCount: 2,
+			cashSettlementBalance: 25_000,
+			openingBalance: 0,
+		},
+		{
+			accountId: "hsa",
+			name: "HSA",
+			valuationMode: "holdings",
+			holdingsCount: 1,
+			cashSettlementBalance: 0,
+			openingBalance: 0,
+		},
+		{
+			accountId: "401k",
+			name: "Old 401k",
+			valuationMode: "balance_only",
+			holdingsCount: 0,
+			cashSettlementBalance: 0,
+			openingBalance: 1_500_000,
+		},
+	];
+
+	function stubFreshStart(mode: BudgetMode) {
+		const mutations = vi.fn();
+		const budgets: BudgetSummary[] = [{ ...original, mode }];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (!init?.method) {
+					if (url === "/api/budgets") return Response.json(budgets);
+					if (url === memberUrl) return Response.json([owner]);
+					if (url === tagsUrl) return Response.json([]);
+					if (url.includes("/fresh-start/")) return Response.json([]);
+				}
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs(mode);
+				if (
+					url === "/api/budgets/original/fresh-start" &&
+					init?.method === "POST"
+				) {
+					mutations(JSON.parse(String(init.body)));
+					const fresh = { ...budgets[0], id: "fresh", name: "Fresh" };
+					budgets.push(fresh);
+					return Response.json(fresh, { status: 201 });
+				}
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+		return mutations;
+	}
+
+	const modes = ["zero_based", "forecast"] as const;
+	it.each(modes.flatMap((from) => modes.map((to) => ({ from, to }))))(
+		"summarizes what carries over before creating the budget, $from → $to",
+		async ({ from, to }) => {
+			const mutations = stubFreshStart(from);
+			await renderSettings({ investmentAccounts });
+			await page.getByRole("button", { name: "Fresh Start" }).click();
+			const dialog = page.getByRole("dialog");
+			await dialog
+				.getByRole("radio", {
+					name: to === "forecast" ? /Forecast Mode/ : /Zero-Based Mode/,
+				})
+				.click();
+			await dialog.getByRole("button", { name: "Next" }).click();
+			// Into Forecast Mode, that mode's own review step comes first.
+			if (to === "forecast")
+				await dialog.getByRole("button", { name: "Next" }).click();
+
+			const review = dialog.getByRole("region", {
+				name: "Investment Accounts",
+			});
+			await expect
+				.poll(() =>
+					review
+						.getByRole("listitem")
+						.elements()
+						.map((row) =>
+							[...row.querySelectorAll("p")].map((p) => p.textContent),
+						),
+				)
+				.toEqual([
+					["Roth IRA", "Holdings · 2 Holdings · $250.00 cash settlement"],
+					["HSA", "Holdings · 1 Holding · $0.00 cash settlement"],
+					["Old 401k", "Balance Only · $15,000.00 opening balance"],
+				]);
+			await expect
+				.element(
+					review.getByText(
+						/Investment Transactions and Account Balance Snapshots stay archived in Household/,
+					),
+				)
+				.toBeVisible();
+			expect(mutations).not.toHaveBeenCalled();
+
+			await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+			await expect
+				.element(page.getByRole("heading", { name: "Budget" }))
+				.toBeVisible();
+			expect(mutations).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("masks the amounts, not the Holding counts, while Hide Amounts is on", async () => {
+		stubFreshStart("zero_based");
+		stubAmountsWorkspaceFetch(
+			globalThis.fetch as (
+				url: string,
+				init?: RequestInit,
+			) => Promise<Response>,
+		);
+		await renderSettings({ investmentAccounts });
+		await page.getByRole("button", { name: "Hide Amounts" }).click();
+		await page.getByRole("button", { name: "Fresh Start" }).click();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByRole("button", { name: "Next" }).click();
+
+		const review = dialog.getByRole("region", { name: "Investment Accounts" });
+		await expect
+			.element(
+				review.getByText("Holdings · 2 Holdings · •••••• cash settlement"),
+			)
+			.toBeVisible();
+		await expect
+			.element(review.getByText("Balance Only · •••••• opening balance"))
+			.toBeVisible();
+		expect(review.element().textContent).not.toMatch(/250|15,000|\$/);
+	});
+
+	it("reports accounts that could not be loaded instead of skipping the step", async () => {
+		stubFreshStart("zero_based");
+		const stubbed = globalThis.fetch;
+		await renderSettings();
+		vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+			url === investmentAccountsUrl
+				? Promise.resolve(new Response(null, { status: 500 }))
+				: stubbed(url, init),
+		);
+		await page.getByRole("button", { name: "Fresh Start" }).click();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByRole("button", { name: "Next" }).click();
+		await expect
+			.element(dialog.getByRole("alert"))
+			.toHaveTextContent("Failed to load Investment Accounts");
+	});
 });
 
 it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conversion to Zero-Based Mode", async () => {

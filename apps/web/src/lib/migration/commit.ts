@@ -14,6 +14,7 @@ import {
 	forecastRolloverReset,
 	importMapping,
 	investmentHolding,
+	investmentTransaction,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -163,6 +164,7 @@ export function commitNormalizedImport(
 			const accountIds = freshIds(data.accounts);
 			const groupIds = freshIds(data.categoryGroups);
 			const categoryIds = freshIds(data.categories);
+			const holdingIds = freshIds(data.investmentHoldings);
 			const payeeIds = freshIds(data.payees);
 			const tagIds = freshIds(data.tags);
 			const transactionIds = freshIds(data.transactions);
@@ -174,6 +176,7 @@ export function commitNormalizedImport(
 			const accountId = resolver(accountIds, "account");
 			const groupId = resolver(groupIds, "Category Group");
 			const categoryId = resolver(categoryIds, "Category");
+			const holdingId = resolver(holdingIds, "Holding");
 			const payeeId = resolver(payeeIds, "Payee");
 			const tagId = resolver(tagIds, "Tag");
 			const transactionId = resolver(transactionIds, "transaction");
@@ -323,7 +326,7 @@ export function commitNormalizedImport(
 					// normalized, as the Holding service stores it.
 					const parsed = createHoldingInputSchema.parse(holding);
 					return {
-						id: generateId(),
+						id: holdingId(holding.ref),
 						accountId: accountId(holding.accountRef),
 						symbol: parsed.symbol ?? null,
 						name: parsed.name,
@@ -336,6 +339,26 @@ export function commitNormalizedImport(
 						externalHoldingId: parsed.externalHoldingId ?? null,
 					};
 				}),
+			);
+			// After Holdings: an entry points at one. The Holdings and cash
+			// settlement balances already include what these entries did.
+			insertAll(
+				tx,
+				investmentTransaction,
+				data.investmentTransactions.map((entry) => ({
+					id: generateId(),
+					accountId: accountId(entry.accountRef),
+					holdingId: optional(holdingId)(entry.holdingRef),
+					date: entry.date,
+					kind: entry.kind,
+					quantity: normalizeDecimalString(entry.quantity),
+					unitPrice: entry.unitPrice,
+					totalAmount: entry.totalAmount,
+					fees: entry.fees,
+					currency: entry.currency,
+					memo: entry.memo,
+					...(entry.createdAt ? { createdAt: entry.createdAt } : {}),
+				})),
 			);
 			insertAll(
 				tx,

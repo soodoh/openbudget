@@ -9,6 +9,8 @@ import type {
 	NormalizedCategoryGroup,
 	NormalizedFocusedView,
 	NormalizedImportMapping,
+	NormalizedInvestmentHolding,
+	NormalizedInvestmentTransaction,
 	NormalizedPayee,
 	NormalizedPlannedEntry,
 	NormalizedRollover,
@@ -254,6 +256,46 @@ export function makeBalanceSnapshot(
 	};
 }
 
+/** Ten manually priced shares; needs an Investment Account as `account-1`. */
+export function makeInvestmentHolding(
+	overrides: Partial<NormalizedInvestmentHolding> = {},
+): NormalizedInvestmentHolding {
+	return {
+		ref: "holding-1",
+		accountRef: "account-1",
+		symbol: "ACME",
+		name: "Acme Corp",
+		assetClass: "us_equity",
+		quantity: "10",
+		averageCostBasis: 10_000,
+		quoteCurrency: "USD",
+		pricingSource: "manual",
+		manualPrice: 12_000,
+		externalHoldingId: null,
+		...overrides,
+	};
+}
+
+/** A buy of ten shares of the default Holding. */
+export function makeInvestmentTransaction(
+	overrides: Partial<NormalizedInvestmentTransaction> = {},
+): NormalizedInvestmentTransaction {
+	return {
+		accountRef: "account-1",
+		holdingRef: "holding-1",
+		date: "2025-01-15",
+		kind: "buy",
+		quantity: "10",
+		unitPrice: 10_000,
+		totalAmount: 100_000,
+		fees: 0,
+		currency: "USD",
+		memo: null,
+		createdAt: null,
+		...overrides,
+	};
+}
+
 /** A one-month Planned override on the default Category (Forecast Mode). */
 export function makePlannedEntry(
 	overrides: Partial<NormalizedPlannedEntry> = {},
@@ -418,6 +460,7 @@ export function makeNormalizedImport(
 		scheduledTransactions: [],
 		balanceSnapshots: [],
 		investmentHoldings: [],
+		investmentTransactions: [],
 		syncedTransactionTombstones: [],
 		transactionRules: [],
 		focusedViews: [],

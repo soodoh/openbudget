@@ -313,6 +313,7 @@ export interface MigrationPreviewCounts {
 	targets: number;
 	targetSnoozes: number;
 	investmentHoldings: number;
+	investmentTransactions: number;
 	scheduledTransactions: number;
 	balanceSnapshots: number;
 	transactionRules: number;
