@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	failOnUnstubbedRequests,
 	restoreVisualStubs,
 	stubVisualApi,
 } from "./fixtures";
+
+afterEach(restoreVisualStubs);
 
 describe("stubVisualApi", () => {
 	it("fails the test for a request it does not answer, even when the caller catches it", async () => {
@@ -15,7 +17,6 @@ describe("stubVisualApi", () => {
 		expect(() => failOnUnstubbedRequests("test")).toThrow(
 			"GET /api/members\nPOST /api/payees",
 		);
-		restoreVisualStubs();
 	});
 
 	it("serves an explicit error response without failing the test", async () => {
@@ -25,6 +26,5 @@ describe("stubVisualApi", () => {
 
 		expect(response.status).toBe(500);
 		expect(() => failOnUnstubbedRequests("test")).not.toThrow();
-		restoreVisualStubs();
 	});
 });
