@@ -9,6 +9,7 @@ import type {
 import { reportFiltersInput } from "@/lib/contracts/report-filters";
 import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { createVault } from "@/lib/crypto/vault";
+import { amortizeLoan } from "@/lib/planning/loan-planner";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetLoadService } from "@/lib/services/budget-load-service";
@@ -208,6 +209,27 @@ describe("Loan Account auto-interest", () => {
 			// $12,000.00 - $4,000.00 + $100.00.
 			["2026-03-15", -9_050],
 		]);
+	});
+
+	it("worked example: the Loan Planner starts from the balance with today's interest", async () => {
+		const loan = openLoan();
+		on("2026-02-15");
+
+		const account = (
+			await new BudgetLoadService(db).loadAccounts(budgetId)
+		).find(({ id }) => id === loan);
+		const { schedule } = amortizeLoan(
+			{ id: loan, debtBalance: -(account?.workingBalance ?? 0), ...TERMS },
+			"2026-02",
+		);
+
+		// $12,000.00 plus today's $60.00 interest and $50.00 escrow, then 0.5%.
+		expect(account?.workingBalance).toBe(-1_211_000);
+		expect(schedule[0]).toMatchObject({
+			month: "2026-03",
+			interest: 6_055,
+			endingBalance: 1_182_055,
+		});
 	});
 
 	it("posts from the Dashboard too", async () => {
