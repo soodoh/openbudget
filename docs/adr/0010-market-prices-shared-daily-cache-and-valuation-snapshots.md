@@ -8,7 +8,11 @@ Three rules decide what a price means:
 - **Rows are shared by every Budget on the instance.** Unlike a custom Frankfurter server, the providers' addresses are fixed, so no Owner can change the prices another Budget is valued with, and a symbol held in two Budgets is fetched once.
 - **A price keeps the currency its provider quotes.** When that is not the Holding's quote currency, valuation converts it with the cached FX Rates. Tiingo's end-of-day endpoint names no currency, and besides US securities it lists Chinese ones in yuan and Hong Kong dollars, all with all-digit tickers. Those are never asked of it, so the prices it gives are US dollars: `SAP` held in EUR gets the New York listing's dollar price converted to euros, never a dollar figure read as euros. A symbol held only in other currencies is therefore asked of Twelve Data first when both are enabled.
 
+Bank Sync also stores the price an institution reports for each synced **Holding**, so an account linked through Plaid has a value without a market data API key. These rows break the sharing rule on purpose: an Owner brings their own Plaid credentials, and a sandbox Item reports any price they like. Each row is therefore keyed by the Holding's `external_holding_id` instead of its ticker and prices only that Holding. That also prices positions with no ticker, such as a 401(k)'s collective trusts. `price_date` is the day the institution says the price is from. The most recent price wins, a **Market Data Provider**'s wins a tie, and an institution price no newer than a cached market price is not stored. Refresh Prices still asks the providers for these symbols.
+
 ## Considered Options
+
+- **Caching an institution's price under its ticker**: Rejected because every Budget on the instance would then be valued with it.
 
 - **Reading a price as the Holding's own currency**: Rejected because it misvalues a foreign-currency Holding by the whole exchange rate, with nothing on screen to show it.
 - **Rounding prices to minor units in the cache**: Rejected because a coin worth less than a cent would be worth nothing. Prices stay exact decimals, and a valuation rounds once, at the end.

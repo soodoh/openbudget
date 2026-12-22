@@ -11,6 +11,7 @@ import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import { FxRateService } from "@/lib/market-data/fx-rate-service";
+import { cacheInstitutionPrice } from "@/lib/market-data/price-cache";
 import {
 	PriceRefreshService,
 	startPriceRefreshSchedulerIfEnabled,
@@ -315,6 +316,37 @@ describe("PriceRefreshService", () => {
 
 		// 2 × $200.00 × 0.9
 		expect(snapshots(a, "b-eur")[0].balance).toBe(36_000);
+	});
+
+	it("falls back on a synced Holding's institution price, without reporting its symbol as unpriced", async () => {
+		configure("tiingo");
+		const a = addAccount("A");
+		const synced = addHolding(a, "FUNDX", { quantity: "2" });
+		db.update(schema.investmentHolding)
+			.set({ externalHoldingId: "sec-fundx" })
+			.where(eq(schema.investmentHolding.id, synced))
+			.run();
+		cacheInstitutionPrice(db, {
+			provider: "plaid",
+			externalHoldingId: "sec-fundx",
+			symbol: "FUNDX",
+			assetClass: "us_equity",
+			price: "30",
+			currency: "USD",
+			asOf: "2026-06-12",
+			today: "2026-06-15",
+			fetchedAt: now,
+		});
+
+		const result = await refresher().refreshNow("b1", "owner");
+		expect(requestedTickers()).toEqual(["FUNDX"]);
+		expect(result.unpricedSymbols).toEqual([]);
+		expect(snapshots(a)[0].balance).toBe(6_000);
+
+		now = new Date(now.getTime() + minutes(10));
+		addHolding(addAccount("B"), "FUNDX");
+		const mixed = await refresher().refreshNow("b1", "owner");
+		expect(mixed.unpricedSymbols).toEqual(["FUNDX"]);
 	});
 
 	it("keeps full precision for a coin worth less than a cent", async () => {
