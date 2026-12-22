@@ -241,6 +241,10 @@ export function ReviewQueuePage({
 						<p role="alert" className="text-destructive">
 							Unable to load the review queue.
 						</p>
+					) : groups.length === 0 && rows.hasNextPage ? (
+						<p role="status" className="py-6 text-center text-muted-foreground">
+							No matching transactions loaded yet. Load more to keep looking.
+						</p>
 					) : groups.length === 0 ? (
 						<Card>
 							<CardHeader className="py-6 text-center">

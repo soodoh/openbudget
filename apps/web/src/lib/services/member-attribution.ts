@@ -1,5 +1,5 @@
-import { and, eq, isNull } from "drizzle-orm";
-import { budgetMember, transactionSplit } from "@/db/schema";
+import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { budgetMember, transaction, transactionSplit } from "@/db/schema";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
 /**
@@ -43,6 +43,43 @@ export function propagateAttributionToInheritedSplits(
 				previousAttributedUserId === null
 					? isNull(transactionSplit.attributedUserId)
 					: eq(transactionSplit.attributedUserId, previousAttributedUserId),
+			),
+		)
+		.run();
+}
+
+/**
+ * Reverts Member Attribution to Shared on those of `transactionIds`, and their
+ * split lines, that name someone who is no longer a member of the Budget. Run
+ * after restoring saved rows; Viewers are members, so they keep theirs.
+ */
+export function clearNonMemberAttribution(
+	db: DbExecutor,
+	budgetId: string,
+	transactionIds: readonly string[],
+): void {
+	if (transactionIds.length === 0) return;
+	const memberIds = db
+		.select({ userId: budgetMember.userId })
+		.from(budgetMember)
+		.where(eq(budgetMember.budgetId, budgetId));
+	db.update(transaction)
+		.set({ attributedUserId: null })
+		.where(
+			and(
+				inArray(transaction.id, [...transactionIds]),
+				isNotNull(transaction.attributedUserId),
+				notInArray(transaction.attributedUserId, memberIds),
+			),
+		)
+		.run();
+	db.update(transactionSplit)
+		.set({ attributedUserId: null })
+		.where(
+			and(
+				inArray(transactionSplit.transactionId, [...transactionIds]),
+				isNotNull(transactionSplit.attributedUserId),
+				notInArray(transactionSplit.attributedUserId, memberIds),
 			),
 		)
 		.run();

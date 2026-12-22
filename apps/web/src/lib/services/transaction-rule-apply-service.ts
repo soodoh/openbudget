@@ -293,7 +293,7 @@ export class TransactionRuleApplyService {
 						"Some transactions changed after the apply, so Undo changed nothing.",
 					);
 				}
-				restoreRuleApplyBatch(tx, batch.snapshot);
+				restoreRuleApplyBatch(tx, budgetId, batch.snapshot);
 				tx.delete(transactionRuleApplyBatch)
 					.where(eq(transactionRuleApplyBatch.budgetId, budgetId))
 					.run();

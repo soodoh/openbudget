@@ -476,4 +476,134 @@ describe("Transaction Rules and Member Attribution", () => {
 			expect.unreachable();
 		}
 	});
+
+	describe("Undo after a member was demoted or removed", () => {
+		let members: MemberService;
+
+		beforeEach(() => {
+			members = new MemberService(db);
+			members.updateRole("b", "m2", "editor");
+		});
+
+		/** Applies a Corner Shop rule with `extra` and returns its Undo. */
+		function applyRule(extra: Record<string, unknown>) {
+			const rule = rules.create(
+				"b",
+				{
+					name: "Shop",
+					conditions: [{ field: "payee", operator: "is", payeeIds: [payeeId] }],
+					actions: actions(extra),
+				},
+				"owner",
+			);
+			const { previewVersion } = apply.preview(
+				"b",
+				{ ruleId: rule.id },
+				"editor",
+			);
+			const { batchId } = apply.apply(
+				"b",
+				{ ruleId: rule.id, previewVersion },
+				"editor",
+			);
+			return () => apply.undo("b", { batchId: batchId ?? "" }, "editor");
+		}
+
+		const change = {
+			demoted: () => members.updateRole("b", "m2", "viewer"),
+			removed: () => members.remove("b", "m2"),
+		};
+
+		it.each(["demoted", "removed"] as const)(
+			"returns a row assigned to a %s Reviewer to Anyone",
+			(kind) => {
+				const assign = (reviewerId: string) =>
+					ledger.create("b", {
+						accountId: checking,
+						date: "2026-01-01",
+						amount: -100,
+						payeeId,
+						reviewStatus: "needs_review",
+						reviewerId,
+					}).id;
+				const bos = assign("bo");
+				const anas = assign("ana");
+				const undo = applyRule({
+					setReviewStatus: { status: "reviewed" },
+				});
+				expect(ledger.getById("b", bos).reviewStatus).toBe("reviewed");
+
+				change[kind]();
+				undo();
+
+				expect(ledger.getById("b", bos)).toMatchObject({
+					reviewStatus: "needs_review",
+					reviewerId: null,
+				});
+				expect(ledger.getById("b", anas)).toMatchObject({
+					reviewStatus: "needs_review",
+					reviewerId: "ana",
+				});
+			},
+		);
+
+		it("keeps the reviewer a Reviewed row recorded", () => {
+			const { id } = ledger.create("b", {
+				accountId: checking,
+				date: "2026-01-01",
+				amount: -100,
+				payeeId,
+				reviewStatus: "reviewed",
+				reviewerId: "bo",
+			});
+			const undo = applyRule({ setMemo: { mode: "replace", text: "shop" } });
+			change.demoted();
+			undo();
+			expect(ledger.getById("b", id)).toMatchObject({
+				memo: null,
+				reviewStatus: "reviewed",
+				reviewerId: "bo",
+			});
+		});
+
+		it.each([
+			["demoted", "bo"],
+			["removed", null],
+		] as const)(
+			"restores a %s member's attribution on rows and split lines as %s",
+			(kind, expected) => {
+				const categories = new CategoryService(db);
+				const group = categories.createGroup("b", { name: "Everyday" });
+				const food = categories.createCategory("b", group.id, {
+					name: "Food",
+				}).id;
+				const { id } = ledger.create("b", {
+					accountId: checking,
+					date: "2026-01-01",
+					amount: -300,
+					payeeId,
+					attributedUserId: "bo",
+					splits: [
+						{ amount: -200, categoryId: food },
+						{ amount: -100, categoryId: food, attributedUserId: "ana" },
+					],
+				});
+				const undo = applyRule({ setMemberAttribution: { userId: "ana" } });
+				expect(
+					ledger.getById("b", id).splits.map((line) => line.attributedUserId),
+				).toEqual(["ana", "ana"]);
+
+				change[kind]();
+				undo();
+
+				const restored = ledger.getById("b", id);
+				expect(restored.attributedUserId).toBe(expected);
+				expect(
+					[...restored.splits]
+						.sort((a, b) => a.amount - b.amount)
+						.map((line) => line.attributedUserId),
+				).toEqual([expected, "ana"]);
+			},
+		);
+	});
 });

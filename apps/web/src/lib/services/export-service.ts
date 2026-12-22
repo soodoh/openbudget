@@ -31,6 +31,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import type { TransactionMatchSnapshot } from "@/lib/contracts/bank-sync";
 import {
 	COLLABORATION_SETTING_KEYS,
 	isValidMonth,
@@ -109,12 +110,17 @@ type BackupSplit = Omit<
 	typeof transactionSplit.$inferSelect,
 	(typeof DROPPED_SPLIT_COLUMNS)[number]
 >;
+/** The match snapshot without its Reviewer, a user of this instance. */
+type BackupMatchSnapshot = {
+	previous: Omit<TransactionMatchSnapshot["previous"], "reviewerId">;
+	imported: TransactionMatchSnapshot["imported"];
+};
 type BackupTransaction = WithoutSyncState<
 	Omit<
 		typeof transaction.$inferSelect,
-		(typeof DROPPED_TRANSACTION_COLUMNS)[number]
+		(typeof DROPPED_TRANSACTION_COLUMNS)[number] | "matchedPreviousSnapshot"
 	>
->;
+> & { matchedPreviousSnapshot: BackupMatchSnapshot | null };
 
 /** The versioned, portable, metadata-only JSON backup. */
 export interface BudgetBackup {
@@ -187,7 +193,16 @@ function scrubBudget(row: typeof budget.$inferSelect): BackupBudget {
 function scrubTransaction(
 	row: typeof transaction.$inferSelect,
 ): BackupTransaction {
-	return withoutSyncState(withoutColumns(row, DROPPED_TRANSACTION_COLUMNS));
+	const { matchedPreviousSnapshot: match, ...rest } = withoutSyncState(
+		withoutColumns(row, DROPPED_TRANSACTION_COLUMNS),
+	);
+	return {
+		...rest,
+		matchedPreviousSnapshot: match && {
+			...match,
+			previous: withoutColumns(match.previous, ["reviewerId"]),
+		},
+	};
 }
 
 /**

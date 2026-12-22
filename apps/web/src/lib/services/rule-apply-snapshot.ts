@@ -11,7 +11,9 @@ import type {
 	RuleApplyRowState,
 	RuleApplySplitState,
 } from "@/lib/contracts/transaction-rules";
+import { clearNonMemberAttribution } from "@/lib/services/member-attribution";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import { clearIneligibleReviewers } from "@/lib/services/review-policy";
 
 /** Keeps `inArray` lists well under SQLite's bound-parameter limit. */
 const ID_CHUNK = 500;
@@ -194,9 +196,14 @@ export function changedSinceApply(
 		.map(({ id }) => id);
 }
 
-/** Puts every row back as the batch found it and deletes rows it inserted. */
+/**
+ * Puts every row back as the batch found it and deletes rows it inserted.
+ * Members demoted or removed since the apply are not brought back: an open
+ * Reviewer assignment falls back to Anyone and Member Attribution to Shared.
+ */
 export function restoreRuleApplyBatch(
 	db: DbExecutor,
+	budgetId: string,
 	snapshot: RuleApplyBatchSnapshot,
 ): void {
 	const now = new Date();
@@ -225,6 +232,10 @@ export function restoreRuleApplyBatch(
 					.run();
 			}
 		}
+	}
+	for (const ids of chunks(snapshot.rows.map(({ before }) => before.id))) {
+		clearIneligibleReviewers(db, budgetId, ids);
+		clearNonMemberAttribution(db, budgetId, ids);
 	}
 	const createdIds = snapshot.createdTransactions.map(({ id }) => id);
 	for (const ids of chunks(createdIds)) {

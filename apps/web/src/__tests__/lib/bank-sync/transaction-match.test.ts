@@ -7,6 +7,7 @@ import { unmatchTransaction } from "@/lib/bank-sync/transaction-match";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { AccountService } from "@/lib/services/account-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { MemberService } from "@/lib/services/member-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
@@ -505,6 +506,188 @@ describe("Transaction Match", () => {
 			matchState: "none",
 			reviewStatus: "reviewed",
 			reviewerId: null,
+		});
+	});
+
+	describe("Reviewers on shared Budgets", () => {
+		beforeEach(() => {
+			db.insert(schema.user)
+				.values({ id: "bo", name: "Bo", email: "bo@example.com" })
+				.run();
+			db.insert(schema.budgetMember)
+				.values([
+					{ id: "m-owner", budgetId: "budget", userId: "owner", role: "owner" },
+					{ id: "m-bo", budgetId: "budget", userId: "bo", role: "editor" },
+				])
+				.run();
+		});
+
+		const change = {
+			demoted: () =>
+				new MemberService(db).updateRole("budget", "m-bo", "viewer"),
+			removed: () => new MemberService(db).remove("budget", "m-bo"),
+		};
+		const markReviewed = (id: string) =>
+			ledger.bulkAction(
+				"budget",
+				{
+					transactionIds: [id],
+					action: "set_review_status",
+					reviewStatus: "reviewed",
+				},
+				"owner",
+			);
+
+		it.each(["demoted", "removed"] as const)(
+			"Unmatch returns an entry to Anyone when its Reviewer was %s",
+			async (kind) => {
+				const { id } = ledger.create(
+					"budget",
+					{
+						accountId,
+						date: "2025-12-01",
+						amount: -2_500,
+						reviewStatus: "needs_review",
+						reviewerId: "bo",
+					},
+					"owner",
+				);
+				posted({
+					externalTransactionId: "M-1",
+					date: "2025-12-02",
+					amount: -2_500,
+				});
+				await sync();
+				markReviewed(id);
+				change[kind]();
+				expect(byId(id)).toMatchObject({
+					matchState: "matched",
+					reviewStatus: "reviewed",
+					reviewerId: "bo",
+				});
+
+				unmatchTransaction(db, "budget", id, "owner");
+
+				expect(byId(id)).toMatchObject({
+					matchState: "none",
+					reviewStatus: "needs_review",
+					reviewerId: null,
+				});
+			},
+		);
+
+		it("Unmatch undoes the Reviewer the match assigned from attribution", async () => {
+			db.update(schema.budget)
+				.set({ autoAssignReviewerFromAttribution: true })
+				.where(eq(schema.budget.id, "budget"))
+				.run();
+			const { id } = ledger.create(
+				"budget",
+				{
+					accountId,
+					date: "2025-12-01",
+					amount: -2_500,
+					attributedUserId: "bo",
+					reviewStatus: "needs_review",
+					reviewerId: null,
+				},
+				"owner",
+			);
+			posted({
+				externalTransactionId: "M-1",
+				date: "2025-12-02",
+				amount: -2_500,
+			});
+			await sync();
+			expect(byId(id)?.reviewerId).toBe("bo");
+
+			unmatchTransaction(db, "budget", id, "owner");
+
+			expect(byId(id)).toMatchObject({
+				reviewStatus: "needs_review",
+				reviewerId: null,
+			});
+		});
+
+		it("Unmatch gives a Reviewed entry back the reviewer it recorded", async () => {
+			const { id } = ledger.create(
+				"budget",
+				{
+					accountId,
+					date: "2025-12-01",
+					amount: -2_500,
+					reviewStatus: "reviewed",
+					reviewerId: "bo",
+				},
+				"owner",
+			);
+			posted({
+				externalTransactionId: "M-1",
+				date: "2025-12-02",
+				amount: -2_500,
+			});
+			await sync();
+			unmatchTransaction(db, "budget", id, "owner");
+			expect(byId(id)).toMatchObject({
+				reviewStatus: "reviewed",
+				reviewerId: "bo",
+			});
+		});
+
+		/** A synced row Bo reviewed, which the bank then changes. */
+		async function reviewedThenModified(before: () => void) {
+			posted({
+				externalTransactionId: "S-1",
+				date: "2025-12-02",
+				amount: -2_500,
+			});
+			await sync();
+			const { id } = rows()[0];
+			ledger.update("budget", id, { reviewerId: "bo" }, "owner");
+			markReviewed(id);
+			before();
+			bank.state.transactions = [
+				providerTransaction({
+					externalTransactionId: "S-1",
+					date: "2025-12-03",
+					amount: -2_600,
+					modified: true,
+				}),
+			];
+			await sync();
+			return byId(id);
+		}
+
+		it.each([
+			["is still an Editor", () => {}, "bo"],
+			["was demoted", change.demoted, null],
+			["was removed", change.removed, null],
+		] as const)(
+			"re-flags a row the bank changed when its Reviewer %s",
+			async (_, before, reviewerId) => {
+				expect(await reviewedThenModified(before)).toMatchObject({
+					date: "2025-12-03",
+					amount: -2_600,
+					reviewStatus: "needs_review",
+					reviewerId,
+				});
+			},
+		);
+
+		it("does not re-flag a row the bank changed when autoFlagImported is off", async () => {
+			const row = await reviewedThenModified(() =>
+				db
+					.update(schema.budget)
+					.set({ autoFlagImported: false })
+					.where(eq(schema.budget.id, "budget"))
+					.run(),
+			);
+			expect(row).toMatchObject({
+				date: "2025-12-03",
+				amount: -2_600,
+				reviewStatus: "reviewed",
+				reviewerId: "bo",
+			});
 		});
 	});
 });

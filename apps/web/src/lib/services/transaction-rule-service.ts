@@ -398,7 +398,7 @@ export class TransactionRuleService {
 		}
 
 		const sandbox = input.transaction;
-		requireAccount(this.db, budgetId, sandbox.accountId);
+		const account = requireAccount(this.db, budgetId, sandbox.accountId);
 		requireCategories(
 			this.db,
 			budgetId,
@@ -421,6 +421,8 @@ export class TransactionRuleService {
 			isHidden: false,
 			reviewStatus: "needs_review",
 			reviewerId: null,
+			// A new row inherits its account's Member Attribution, as on import.
+			attributedUserId: account.attributedUserId,
 			entryKind: sandbox.entryKind,
 		});
 		return xrayResult(evaluation, ruleSet.catalog, {

@@ -134,6 +134,7 @@ export function applyMatch(
 			cleared: entry.cleared,
 			originalStatement: entry.originalStatement,
 			reviewStatus: entry.reviewStatus,
+			reviewerId: entry.reviewerId,
 		},
 		imported: {
 			externalTransactionId: row.externalTransactionId,
@@ -180,6 +181,7 @@ export function unmatchTransaction(
 					bankConnectionId: transaction.bankConnectionId,
 					matchState: transaction.matchState,
 					reconciled: transaction.reconciled,
+					reviewerId: transaction.reviewerId,
 					snapshot: transaction.matchedPreviousSnapshot,
 				})
 				.from(transaction)
@@ -205,11 +207,24 @@ export function unmatchTransaction(
 				);
 			}
 			const { previous, imported } = entry.snapshot;
+			// A Reviewed entry gets back the reviewer it recorded. An open one
+			// can't go back to someone who is no longer an Owner or Editor; a
+			// match that recorded no Reviewer falls back to the row's current one.
+			const reviewerId =
+				previous.reviewStatus === "reviewed"
+					? (previous.reviewerId ?? null)
+					: eligibleReviewerId(
+							tx,
+							budgetId,
+							previous.reviewerId === undefined
+								? entry.reviewerId
+								: previous.reviewerId,
+						);
 			// Release the provider id first: it is unique per account.
 			tx.update(transaction)
 				.set({
 					...previous,
-					...(previous.reviewStatus === "reviewed" && { reviewerId: null }),
+					reviewerId,
 					bankConnectionId: null,
 					externalTransactionId: null,
 					matchState: "none",

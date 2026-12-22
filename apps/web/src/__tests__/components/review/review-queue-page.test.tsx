@@ -373,3 +373,34 @@ it("paginates large Review Queues via cursor Load More in list and quick review"
 		.element(page.getByRole("button", { name: "Load More" }))
 		.not.toBeInTheDocument();
 });
+
+it("does not say everything is reviewed while a grouping's rows may be on a later page", async () => {
+	stubFetch([], {
+		pages: {
+			"": {
+				transactions: [row("t1", "First Page Cafe")],
+				nextCursor: "cursor-page-2",
+			},
+			"cursor-page-2": {
+				transactions: [
+					row("t2", "Second Page Bakery", { matchState: "matched" }),
+				],
+				nextCursor: null,
+			},
+		},
+	});
+	await renderQueue({ pageSize: 1 });
+	await page.getByRole("button", { name: "Matched Imports" }).click();
+	await expect
+		.element(page.getByText(/No matching transactions loaded yet/))
+		.toBeVisible();
+	await expect
+		.element(page.getByText("Nothing to review"))
+		.not.toBeInTheDocument();
+
+	await page.getByRole("button", { name: "Load More" }).click();
+	await expect.element(page.getByText("Second Page Bakery")).toBeVisible();
+
+	await page.getByRole("button", { name: "Transfers" }).click();
+	await expect.element(page.getByText("Nothing to review")).toBeVisible();
+});

@@ -113,9 +113,10 @@ export function eligibleReviewerId(
 export const attributedReviewerId = eligibleReviewerId;
 
 /**
- * Sets the Reviewer to Anyone on those of `transactionIds` assigned to someone
- * who is no longer an Owner or Editor of the Budget. Run after rows go back
- * to Needs Review, because a Reviewed row keeps the reviewer who reviewed it.
+ * Sets the Reviewer to Anyone on those of `transactionIds` that are Needs
+ * Review and assigned to someone who is no longer an Owner or Editor of the
+ * Budget. Run after rows go back to Needs Review; Reviewed rows are left alone
+ * because they keep the reviewer who reviewed them.
  */
 export function clearIneligibleReviewers(
 	db: DbExecutor,
@@ -128,6 +129,7 @@ export function clearIneligibleReviewers(
 		.where(
 			and(
 				inArray(transaction.id, [...transactionIds]),
+				eq(transaction.reviewStatus, "needs_review"),
 				isNotNull(transaction.reviewerId),
 				notInArray(
 					transaction.reviewerId,
