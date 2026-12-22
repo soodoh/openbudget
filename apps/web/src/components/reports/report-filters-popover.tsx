@@ -33,6 +33,7 @@ import {
 	type ReportFilterRule,
 	type ReportFilters,
 	withReportFilter,
+	withSpendFromGoal,
 } from "@/lib/contracts/report-filters";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +54,7 @@ const DIMENSION_LABELS: Record<ReportFilterDimension, string> = {
 	payee: "Payees",
 	tag: "Tags",
 	member: "Member Attribution",
+	goal: "Goals",
 };
 /** What each kind of filter value is called. */
 export const FIELD_LABELS: Record<ReportFilterField, string> = {
@@ -64,6 +66,7 @@ export const FIELD_LABELS: Record<ReportFilterField, string> = {
 	payeeIds: "Payee",
 	tagIds: "Tag",
 	attributedUserIds: "Member Attribution",
+	goalIds: "Goal",
 };
 const RULES = [
 	{ rule: "include", label: "Include", relation: "is" },
@@ -124,7 +127,15 @@ export function ReportFiltersPopover(props: FiltersProps) {
 						variant="ghost"
 						size="sm"
 						disabled={listReportFilters(filters).length === 0}
-						onClick={() => onFiltersChange(NO_REPORT_FILTERS)}
+						// Include Spend from Goal isn't a filter, so it stays.
+						onClick={() =>
+							onFiltersChange(
+								withSpendFromGoal(
+									NO_REPORT_FILTERS,
+									filters.includeSpendFromGoal === true,
+								),
+							)
+						}
 					>
 						Clear all
 					</Button>
@@ -221,6 +232,11 @@ function FilterEditor({
 								filters={filters}
 								onFiltersChange={onFiltersChange}
 							>
+								{dimension === "goal" && groups.length === 0 && (
+									<p className="px-2.5 text-muted-foreground">
+										No Goals in this Budget.
+									</p>
+								)}
 								{dimension === "tag" &&
 									(groups.length > 0 ? (
 										<TagMatchSwitch

@@ -9,6 +9,7 @@ import {
 	FLEX_BUCKETS,
 } from "@/lib/contracts/common";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
+import type { GoalDto } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	PayeeSummary,
@@ -22,6 +23,7 @@ import {
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
+import { useGoals } from "@/lib/hooks/use-goals";
 import { usePayees } from "@/lib/hooks/use-payees";
 import { useTags } from "@/lib/hooks/use-tags";
 
@@ -152,6 +154,20 @@ function memberOptions(
 	];
 }
 
+function goalOptions(goals: readonly GoalDto[]): ReportFilterOptionGroup[] {
+	if (goals.length === 0) return [];
+	return [
+		{
+			options: goals.map((goal) => ({
+				field: "goalIds",
+				value: goal.id,
+				name: goal.name,
+				status: goal.isArchived ? "Archived" : undefined,
+			})),
+		},
+	];
+}
+
 /** A key that is unique across fields, for lookups and React lists. */
 export function reportFilterKey({ field, value }: ReportFilterValue): string {
 	return `${field}:${value ?? ""}`;
@@ -171,7 +187,8 @@ function namesByKey(options: ReportFilterOptions): Map<string, string> {
 
 /**
  * What the filters can name in the Budget. Closed accounts, hidden Categories and
- * Payees, and archived Tags are options too, because they have history.
+ * Payees, and archived Tags and Goals are options too, because they have
+ * history.
  */
 export function useReportFilterOptions(
 	budgetId: string,
@@ -183,6 +200,9 @@ export function useReportFilterOptions(
 	const payees = usePayees(budgetId);
 	const tags = useTags(budgetId);
 	const budgets = useBudgets();
+	const budget = budgets.data?.find(({ id }) => id === budgetId);
+	const forecast = budget?.mode === "forecast";
+	const goals = useGoals(budgetId, forecast);
 
 	const data = useMemo(() => {
 		if (
@@ -190,12 +210,11 @@ export function useReportFilterOptions(
 			!grid.data ||
 			!payees.data ||
 			!tags.data ||
-			!budgets.data
+			!budgets.data ||
+			(forecast && !goals.data)
 		)
 			return undefined;
-		const budget = budgets.data.find(({ id }) => id === budgetId);
 		const attribution = budget !== undefined && showsAttribution(budget);
-		const forecast = budget?.mode === "forecast";
 		const all: ReportFilterOptions = {
 			account: accountOptions(accounts.data),
 			category: categoryOptions(grid.data.groups),
@@ -203,6 +222,7 @@ export function useReportFilterOptions(
 			payee: payeeOptions(payees.data),
 			tag: tagOptions(tags.data),
 			member: attribution ? memberOptions(budget.members ?? []) : [],
+			goal: goalOptions(goals.data?.goals ?? []),
 		};
 		const offered = budgetAccountsOnly
 			? {
@@ -220,12 +240,12 @@ export function useReportFilterOptions(
 			names: namesByKey(all),
 			/**
 			 * The dimensions the Budget has at all: Member Attribution only where
-			 * it shows, and Flex Buckets only in Forecast Mode.
+			 * it shows, and Flex Buckets and Goals only in Forecast Mode.
 			 */
 			dimensions: REPORT_FILTER_DIMENSIONS.filter(
 				(dimension) =>
 					(dimension !== "member" || attribution) &&
-					(dimension !== "flexBucket" || forecast),
+					((dimension !== "flexBucket" && dimension !== "goal") || forecast),
 			),
 		};
 	}, [
@@ -234,12 +254,14 @@ export function useReportFilterOptions(
 		payees.data,
 		tags.data,
 		budgets.data,
-		budgetId,
+		goals.data,
+		budget,
+		forecast,
 		budgetAccountsOnly,
 	]);
 	return {
 		data,
-		isError: [accounts, grid, payees, tags, budgets].some(
+		isError: [accounts, grid, payees, tags, budgets, goals].some(
 			({ isError }) => isError,
 		),
 	};

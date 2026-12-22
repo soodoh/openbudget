@@ -8,7 +8,11 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 
 const id = z.string().min(1);
 const name = z.string().trim().min(1).max(50).describe("Unique ignoring case");
@@ -103,12 +107,14 @@ export const updateTag = defineBudgetEndpoint(
 		tag: "Tags",
 		access: "write",
 		params: z.object({ budgetId: id, tagId: id }),
-		body: z.object({
-			name: name.optional(),
-			color: color.optional(),
-			archived: archived.optional(),
-			sort_order: sortOrder.optional(),
-		}),
+		body: z
+			.object({
+				name: name.optional(),
+				color: color.optional(),
+				archived: archived.optional(),
+				sort_order: sortOrder.optional(),
+			})
+			.refine(...changesSomething()),
 		response: dataEnvelope(apiV1TagSchema),
 		errors: {
 			404: "The Tag doesn't exist in this Budget",

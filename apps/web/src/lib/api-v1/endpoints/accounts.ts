@@ -12,7 +12,11 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 import {
 	budgetCurrency,
 	calendarDay,
@@ -191,14 +195,16 @@ export const updateAccount = defineBudgetEndpoint(
 		tag: "Accounts",
 		access: "write",
 		params: accountIdParams,
-		body: z.object({
-			name: accountFields.name.optional(),
-			type: accountFields.type.optional(),
-			on_budget: accountFields.on_budget.optional(),
-			closed: z.boolean().optional(),
-			notes: accountFields.notes.optional(),
-			sort_order: z.int().optional(),
-		}),
+		body: z
+			.object({
+				name: accountFields.name.optional(),
+				type: accountFields.type.optional(),
+				on_budget: accountFields.on_budget.optional(),
+				closed: z.boolean().optional(),
+				notes: accountFields.notes.optional(),
+				sort_order: z.int().optional(),
+			})
+			.refine(...changesSomething()),
 		response: dataEnvelope(apiV1AccountSchema),
 		errors: {
 			404: "The account doesn't exist in this Budget",
