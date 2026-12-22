@@ -43,10 +43,8 @@ import {
 	trimAllocationsToFit,
 } from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
-import {
-	combinedMinimumPayment,
-	computePayDownProjection,
-} from "@/lib/planning/pay-down-projection";
+import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
+import { computePayDownProjection } from "@/lib/planning/pay-down-projection";
 import { AccountService, requireAccount } from "./account-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
