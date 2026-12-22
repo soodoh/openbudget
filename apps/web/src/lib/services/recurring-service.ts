@@ -147,6 +147,7 @@ function toDto(
 		transferAccountName: schedule.transferAccountName,
 		payeeName: schedule.payeeName,
 		categoryName: schedule.categoryName,
+		cannotPost: schedule.cannotPost,
 		expectedAmount: schedule.amount,
 		status,
 		override,

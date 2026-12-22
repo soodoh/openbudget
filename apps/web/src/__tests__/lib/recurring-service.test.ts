@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
+import { canEnterOccurrence } from "@/lib/contracts/recurring";
 import { generateId } from "@/lib/id";
 import { RecurringService } from "@/lib/services/recurring-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
@@ -1927,6 +1928,38 @@ describe("RecurringService", () => {
 				{ dueDate: "2026-03-20", status: "upcoming", resolution: null },
 			]);
 			expect(schedules.list("budget")[0].nextDate).toBe("2026-03-20");
+		});
+
+		it.each([
+			["its account", "checking", {}],
+			["its transfer destination", "savings", { transferAccountId: "savings" }],
+			[
+				"a split's transfer destination",
+				"savings",
+				{
+					splits: [
+						{ amount: -199 },
+						{ amount: -100, transferAccountId: "savings" },
+					],
+				},
+			],
+		])("cannot post an occurrence once %s is closed", (_, closed, input) => {
+			const id = schedule(input);
+			const offered = () => month().occurrences.map(canEnterOccurrence);
+			expect(offered()).toEqual([true]);
+
+			db.update(schema.financialAccount)
+				.set({ closed: true })
+				.where(eq(schema.financialAccount.id, closed))
+				.run();
+
+			expect(offered()).toEqual([false]);
+			expect(month().occurrences).toMatchObject([
+				{ scheduleId: id, status: "missed", cannotPost: true },
+			]);
+			expect(() =>
+				schedules.postOccurrence("budget", id, "2026-03-03"),
+			).toThrow(/account is closed/i);
 		});
 
 		it("rejects a second Enter Now on the same occurrence and creates no duplicate", () => {
