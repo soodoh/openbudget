@@ -1,5 +1,11 @@
 # web
 
+## 0.43.0
+
+### Minor Changes
+
+- 9dd6373: Filter Forecast Mode reports by Flex Bucket (Include or Exclude Fixed, Non-Monthly and Flex). Categories in a By Group Category Group count in the group's bucket.
+
 ## 0.42.0
 
 ### Minor Changes
