@@ -38,6 +38,7 @@ import {
 	FX_RATE_SOURCES,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_TRANSACTION_KINDS,
 	INVESTMENT_VALUATION_MODES,
 	INVITE_ROLES,
 	LEGACY_DATED_TARGET_TYPES,
@@ -704,6 +705,47 @@ export const investmentHolding = sqliteTable(
 	(table) => [
 		index("investment_holding_account_id_idx").on(table.accountId),
 		index("investment_holding_symbol_idx").on(table.symbol),
+	],
+);
+
+/**
+ * Off-budget **Investment Transactions**. These never write the budget
+ * `transaction` table, so they never reach Activity, Actual or reports.
+ * Amounts are integer minor units of `currency`; `quantity` is an exact
+ * decimal string (the split factor for a `split`).
+ */
+export const investmentTransaction = sqliteTable(
+	"investment_transaction",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		holdingId: text("holding_id").references(() => investmentHolding.id, {
+			onDelete: "set null",
+		}),
+		date: text("date").notNull(),
+		kind: text("kind", { enum: INVESTMENT_TRANSACTION_KINDS }).notNull(),
+		quantity: text("quantity").notNull().default("0"),
+		unitPrice: integer("unit_price").notNull().default(0),
+		totalAmount: integer("total_amount").notNull().default(0),
+		fees: integer("fees").notNull().default(0),
+		currency: text("currency").notNull(),
+		memo: text("memo"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		index("investment_transaction_account_date_idx").on(
+			table.accountId,
+			table.date,
+		),
+		index("investment_transaction_holding_id_idx").on(table.holdingId),
 	],
 );
 

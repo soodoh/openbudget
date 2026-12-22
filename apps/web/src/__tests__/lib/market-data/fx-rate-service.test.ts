@@ -13,7 +13,9 @@ import {
 } from "@/lib/market-data/fx-rate-service";
 import type { LookupFn } from "@/lib/net/ssrf";
 import { AccountService } from "@/lib/services/account-service";
+import { HoldingsCsvImportService } from "@/lib/services/holdings-csv-import-service";
 import { InvestmentService } from "@/lib/services/investment-service";
+import { InvestmentTransactionService } from "@/lib/services/investment-transaction-service";
 import { MarketDataSettingsService } from "@/lib/services/market-data-settings-service";
 import { ReportService } from "@/lib/services/report-service";
 import { createTestDb } from "../../test-utils";
@@ -441,7 +443,14 @@ describe("FxRateService and the cached FxRateResolver", () => {
 				{ name: "IRA", type: "inv_ira" },
 				"editor",
 			);
-			return { server, investments, ira };
+			const deps = { resolvers, fxRates: fx };
+			return {
+				server,
+				investments,
+				csvImport: new HoldingsCsvImportService(db, deps),
+				transactions: new InvestmentTransactionService(db, deps),
+				ira,
+			};
 		}
 
 		it("rolls back createHolding when the converted value overflows", async () => {
@@ -513,6 +522,53 @@ describe("FxRateService and the cached FxRateResolver", () => {
 				cashSettlementBalance: 0,
 				holdingsValuationTotal: 11_000,
 			});
+		});
+
+		it("rolls back a Holdings CSV import when the converted value overflows", async () => {
+			const { server, csvImport, ira } = openIra(() =>
+				frankfurterBody("EUR", { USD: 1.1 }),
+			);
+			const contents = [
+				"symbol,name,asset_class,quantity,average_cost_basis,quote_currency,manual_price",
+				"HUGE,Huge,intl_equity,1000000000000,1.00,EUR,1000000.00",
+			].join("\n");
+
+			await expect(
+				csvImport.commit("budget-usd", ira.id, { contents }, "editor"),
+			).rejects.toThrow(badRequest);
+
+			expect(server.fetch).toHaveBeenCalledTimes(1);
+			expect(db.select().from(investmentHolding).all()).toEqual([]);
+		});
+
+		it("rolls back an Investment Transaction when the converted total overflows", async () => {
+			let online = false;
+			const { investments, transactions, ira } = openIra(() =>
+				online
+					? frankfurterBody("EUR", { USD: 1.1 })
+					: new Response("down", { status: 503 }),
+			);
+			await addHolding(investments, "budget-usd", ira.id, SAP);
+			online = true;
+			now = new Date(NOW.getTime() + FX_RETRY_BACKOFF_MS);
+
+			await expect(
+				transactions.create(
+					"budget-usd",
+					ira.id,
+					{
+						date: "2026-12-14",
+						kind: "contribution",
+						totalAmount: Number.MAX_SAFE_INTEGER,
+					},
+					"editor",
+				),
+			).rejects.toThrow(badRequest);
+
+			expect(transactions.list("budget-usd", ira.id)).toEqual([]);
+			expect(
+				await investments.getAccountDetail("budget-usd", ira.id),
+			).toMatchObject({ cashSettlementBalance: 0 });
 		});
 
 		it("returns the converted Holding after one request", async () => {

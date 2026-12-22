@@ -1,14 +1,21 @@
 import { z } from "zod";
 import {
+	type Day,
 	DEFAULT_INVESTMENT_VALUATION_MODE,
 	HOLDING_PRICING_SOURCES,
 	type HoldingPricingSource,
 	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_TRANSACTION_KIND_LABELS,
+	INVESTMENT_TRANSACTION_KIND_TRAITS,
+	INVESTMENT_TRANSACTION_KINDS,
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentAccountType,
 	type InvestmentAssetClass,
+	type InvestmentTransactionKind,
 	type InvestmentValuationMode,
 	isInvestmentAccountType,
+	isIsoCurrencyCode,
+	isValidDay,
 	isValidMinor,
 	type Minor,
 } from "./common";
@@ -60,8 +67,18 @@ export function manualPriceRefusal(
 		: null;
 }
 
+/**
+ * The pricing source a new Holding gets when none is given: manual when it
+ * has a manual price or no symbol to look up, otherwise market.
+ */
+export function defaultHoldingPricingSource(
+	symbol: string | null,
+	manualPrice: Minor | null,
+): HoldingPricingSource {
+	return manualPrice !== null || symbol === null ? "manual" : "market";
+}
+
 const QUANTITY_REGEX = /^\d+(?:\.\d{1,18})?$/;
-const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
 
 export function isValidHoldingQuantity(value: unknown): value is string {
 	if (typeof value !== "string") return false;
@@ -98,10 +115,7 @@ const quoteCurrencySchema = z
 	.string()
 	.trim()
 	.transform((value) => value.toUpperCase())
-	.refine(
-		(value) => CURRENCY_CODE_REGEX.test(value),
-		"Expected a 3-letter ISO 4217 currency code",
-	);
+	.refine(isIsoCurrencyCode, "Expected a 3-letter ISO 4217 currency code");
 
 const holdingBaseFields = {
 	symbol: symbolSchema,
@@ -282,4 +296,168 @@ export interface InvestmentPortfolioSummary {
 	fxUnavailableCount: number;
 	accounts: InvestmentPortfolioAccountItem[];
 	allocation: AssetAllocationSlice[];
+}
+
+/** A valid Holding quantity that is greater than zero. */
+export function isPositiveHoldingQuantity(value: unknown): value is string {
+	return isValidHoldingQuantity(value) && /[1-9]/.test(value);
+}
+
+/**
+ * Cash settlement is kept in the budget currency, so amounts in another
+ * currency can't move it. Returns the refusal, or `null` when they can.
+ */
+export function cashSettlementCurrencyRefusal(
+	currency: string,
+	budgetCurrency: string,
+): string | null {
+	return currency === budgetCurrency
+		? null
+		: `Cash settlement is in ${budgetCurrency}; record ${currency} amounts without cash settlement adjustment`;
+}
+
+export const createInvestmentTransactionInputSchema = z
+	.object({
+		date: z.string().refine(isValidDay, "Expected a valid YYYY-MM-DD date"),
+		kind: z.enum(INVESTMENT_TRANSACTION_KINDS),
+		holdingId: z.string().trim().min(1).nullable().optional(),
+		quantity: holdingBaseFields.quantity.optional(),
+		unitPrice: minorNonNegativeSchema.optional(),
+		totalAmount: minorNonNegativeSchema.optional(),
+		fees: minorNonNegativeSchema.default(0),
+		memo: z
+			.string()
+			.trim()
+			.max(500, "Memo must be 500 characters or fewer")
+			.nullable()
+			.optional()
+			.transform((value) => (value ? value : null)),
+		/** Where settlement is optional (see the kind's traits), whether to move cash. */
+		adjustCashSettlement: z.boolean().default(true),
+	})
+	.superRefine((value, ctx) => {
+		const issue = (path: string, message: string) =>
+			ctx.addIssue({ code: "custom", path: [path], message });
+		const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[value.kind];
+		const kind = INVESTMENT_TRANSACTION_KIND_LABELS[value.kind].toLowerCase();
+		const quantity = value.quantity;
+
+		if (traits.holding === "required" && !value.holdingId)
+			issue("holdingId", "Select a holding");
+		if (traits.holding === "none" && value.holdingId)
+			issue("holdingId", `A ${kind} has no holding`);
+
+		if (traits.quantity === null) {
+			if (quantity !== undefined && isPositiveHoldingQuantity(quantity))
+				issue("quantity", `A ${kind} carries no quantity`);
+		} else if (!isPositiveHoldingQuantity(quantity)) {
+			issue(
+				"quantity",
+				traits.quantity === "split_factor"
+					? "Split factor must be greater than zero"
+					: "Quantity must be greater than zero",
+			);
+		}
+
+		if (traits.unitPrice) {
+			if (value.unitPrice === undefined)
+				issue("unitPrice", "Unit price is required");
+		} else if ((value.unitPrice ?? 0) !== 0) {
+			issue("unitPrice", `A ${kind} carries no unit price`);
+		}
+
+		if (traits.amount) {
+			if (value.totalAmount === undefined)
+				issue("totalAmount", "Amount is required");
+		} else if (value.totalAmount !== undefined) {
+			issue(
+				"totalAmount",
+				traits.unitPrice
+					? `A ${kind} total is quantity × unit price; omit totalAmount`
+					: `A ${kind} carries no amount`,
+			);
+		}
+
+		if (!traits.fees && value.fees !== 0)
+			issue("fees", `A ${kind} carries no fees`);
+		if (!traits.cashSettlementOptional && !value.adjustCashSettlement)
+			issue("adjustCashSettlement", `A ${kind} can't skip cash settlement`);
+	});
+
+export type CreateInvestmentTransactionInput = z.input<
+	typeof createInvestmentTransactionInputSchema
+>;
+export type CreateInvestmentTransactionParsed = z.output<
+	typeof createInvestmentTransactionInputSchema
+>;
+
+export interface InvestmentTransactionDto {
+	id: string;
+	accountId: string;
+	/** `null` for cash-only entries, or after the Holding was deleted. */
+	holdingId: string | null;
+	holdingSymbol: string | null;
+	holdingName: string | null;
+	date: Day;
+	kind: InvestmentTransactionKind;
+	/** Exact decimal string; the split factor for a `split`, `"0"` for cash-only kinds. */
+	quantity: string;
+	/** Per-unit price in `currency` minor units. */
+	unitPrice: Minor;
+	/** Gross amount in `currency` minor units, before fees. */
+	totalAmount: Minor;
+	fees: Minor;
+	/** The Holding's quote currency, or the budget currency for cash-only entries. */
+	currency: string;
+	memo: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export const holdingsCsvInputSchema = z.object({
+	contents: z.string().min(1, "CSV contents are required"),
+});
+
+export type HoldingsCsvInput = z.input<typeof holdingsCsvInputSchema>;
+
+export const HOLDINGS_CSV_REQUIRED_COLUMNS = [
+	"symbol",
+	"name",
+	"asset_class",
+	"quantity",
+	"average_cost_basis",
+	"quote_currency",
+] as const;
+export const HOLDINGS_CSV_OPTIONAL_COLUMNS = ["manual_price"] as const;
+
+export interface HoldingsCsvPreviewRow {
+	/** 1-based row in the file, counting the header as row 1 and skipping blank lines. */
+	rowNumber: number;
+	/** `null` when the row has errors. */
+	action: "create" | "update" | null;
+	/** The Holding an `update` row overwrites. */
+	holdingId: string | null;
+	symbol: string | null;
+	name: string;
+	assetClass: InvestmentAssetClass | null;
+	quantity: string | null;
+	/** Per-unit average cost in `quoteCurrency` minor units. */
+	averageCostBasis: Minor | null;
+	quoteCurrency: string | null;
+	/** Per-unit manual price in `quoteCurrency` minor units. */
+	manualPrice: Minor | null;
+	errors: string[];
+}
+
+export interface HoldingsCsvPreview {
+	rows: HoldingsCsvPreviewRow[];
+	createCount: number;
+	updateCount: number;
+	errorCount: number;
+}
+
+export interface HoldingsCsvImportResult {
+	importedCount: number;
+	createdCount: number;
+	updatedCount: number;
 }

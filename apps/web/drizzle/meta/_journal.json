@@ -379,6 +379,13 @@
       "when": 1797914782146,
       "tag": "0053_market_data_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797918060615,
+      "tag": "0054_investment_transactions",
+      "breakpoints": true
     }
   ]
 }
